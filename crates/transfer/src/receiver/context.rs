@@ -94,6 +94,14 @@ pub struct ReceiverContext {
     /// - `flist.c:103` - `first_flist` pointer
     /// - `receiver.c:699` - `flist_free(first_flist)` advances `first_flist`
     pub(in crate::receiver) first_segment_idx: usize,
+    /// Lists a `--read-batch` replay that writes nothing has passed: upstream
+    /// has freed them, so a later row may not name them (`rsync.c:972-981`).
+    pub(in crate::receiver) replay_freed_lists: usize,
+    /// Lists upstream's generator has been handed in such a replay, and so has
+    /// listed under `--list-only` ([`Self::unfinished_listing`]).
+    pub(in crate::receiver) replay_listed_lists: usize,
+    /// How far such a replay has read the recorded stream.
+    pub(in crate::receiver) replay_stage: super::replay_error::ReplayStage,
     /// Count of per-segment `NDX_DONE`s the streaming incremental driver
     /// already emitted mid-walk (RS-3b). The finalize handshake
     /// (`exchange_phase_done`) emits `ndx_segments.len() - segments_released_mid_walk`
@@ -452,6 +460,9 @@ pub struct ReceiverContext {
     /// before [`Self::read_expected_ndx_done`] expects the sender's NDX_DONE.
     /// `Cell` because the emit site runs behind a `&self` pipeline closure.
     pub(in crate::receiver) hardlink_follower_echoes: std::cell::Cell<usize>,
+    /// Rows of a dry run whose echoes are still to be read, after the
+    /// `NDX_DONE` that ends the rows (see `EchoPacing`).
+    pub(in crate::receiver) dry_run_echoes: usize,
     /// The hard-link followers whose destination name was found missing when
     /// their itemize record was decided. The link pass links those without
     /// stat'ing the name a second time; a link that fails anyway takes the
@@ -836,6 +847,9 @@ impl ReceiverContext {
             segment_list_io_error: vec![0],
             unnamed_files: Vec::new(),
             first_segment_idx: 0,
+            replay_freed_lists: 0,
+            replay_listed_lists: 0,
+            replay_stage: super::replay_error::ReplayStage::default(),
             segments_released_mid_walk: 0,
             segment_echoes_owed: 0,
             touched_blocks_4k: 0,
@@ -878,6 +892,7 @@ impl ReceiverContext {
             name_rows: RefCell::new(BTreeMap::new()),
             progress_active: false,
             hardlink_follower_echoes: std::cell::Cell::new(0),
+            dry_run_echoes: 0,
             hardlink_free_names: RefCell::default(),
             hardlink_verified: RefCell::default(),
             hardlink_skipped: RefCell::default(),

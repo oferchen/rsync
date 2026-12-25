@@ -35,6 +35,11 @@ use super::literal_operands::{name_below, slashed};
 fn filter_chain_error(dir: &Path, error: filters::FilterChainError) -> io::Error {
     match error {
         filters::FilterChainError::Parse { message, .. } => protocol::syntax_violation(message),
+        filters::FilterChainError::Io { source, .. }
+            if filters::PerDirMergeStop::of(&source).is_some() =>
+        {
+            source
+        }
         other => io::Error::other(format!(
             "filter chain error in \"{}\": {other} {}{}",
             fast_io::plain_path(dir).display(),

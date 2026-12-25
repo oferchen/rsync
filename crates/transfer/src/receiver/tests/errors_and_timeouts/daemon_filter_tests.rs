@@ -158,23 +158,25 @@ fn refused_directory_swallows_its_contents_without_a_second_report() {
         .expect("the module declares a rule");
 
     assert!(
-        filters.refuses_ancestor("dir.secret/inner.txt"),
+        filters.refuses_ancestor("dir.secret/inner.txt").unwrap(),
         "a file under a refused directory is dropped silently, not reported again"
     );
     assert!(
-        filters.refuses_ancestor("dir.secret/deep/inner.txt"),
+        filters
+            .refuses_ancestor("dir.secret/deep/inner.txt")
+            .unwrap(),
         "the skip applies at every depth below the refused directory"
     );
     assert!(
-        !filters.refuses_ancestor("sub/nested.secret"),
+        !filters.refuses_ancestor("sub/nested.secret").unwrap(),
         "the entry's own name is the outer refusal's business, not the ancestor probe's"
     );
     assert!(
-        !filters.refuses_ancestor("top.secret"),
+        !filters.refuses_ancestor("top.secret").unwrap(),
         "a top-level entry has no ancestor to inherit a refusal from"
     );
     assert!(
-        !filters.refuses_ancestor("sub/fine.txt"),
+        !filters.refuses_ancestor("sub/fine.txt").unwrap(),
         "an allowed tree must not be swallowed"
     );
 }

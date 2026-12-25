@@ -412,6 +412,114 @@ fn the_hooks_learn_the_same_request_from_both_programs() {
     }
 }
 
+/// Pulls `m/d/f` and returns the hook's report, the client's exit code, the
+/// files it received and the files that are left in the module.
+fn old_protocol_pull(
+    client: &Path,
+    daemon: &Path,
+    options: &[&str],
+) -> (String, Option<i32>, Vec<PathBuf>, Vec<PathBuf>) {
+    let lab = Lab::new();
+    for dir in ["mod/d", "mod/other", "out"] {
+        fs::create_dir(lab.path(dir)).expect("mkdir");
+        fs::set_permissions(lab.path(dir), Permissions::from_mode(0o777)).expect("chmod");
+    }
+    for file in ["mod/d/f", "mod/other/g"] {
+        fs::write(lab.path(file), "data").expect("file");
+    }
+    let all = "echo \"$RSYNC_REQUEST\"; env | grep ^RSYNC_ARG | sort -V";
+    let lines = format!(
+        "use chroot = no\npre-xfer exec = {}\n",
+        lab.reporting("pre", all)
+    );
+    let server = lab.serve(daemon, &lines, &[], devnull());
+    let output = lab
+        .client(client)
+        .arg("-r")
+        .args(options)
+        .arg(format!("rsync://127.0.0.1:{}/m/d/f", server.port()))
+        .arg("out/")
+        .output()
+        .expect("client");
+    server.finish().expect("session");
+    (
+        lab.report("pre").expect("pre-xfer exec"),
+        output.status.code(),
+        files_below(&lab.path("out")),
+        files_below(&lab.path("mod")),
+    )
+}
+
+/// The files below `dir`, as sorted paths relative to it.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut open = vec![dir.to_owned()];
+    while let Some(next) = open.pop() {
+        for entry in fs::read_dir(next).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                open.push(path);
+            } else {
+                files.push(path.strip_prefix(dir).expect("below").to_owned());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+// WHY: below protocol 30 a client with -s names its paths twice. The daemon took
+// the second `.` for the module: a client got every file, exit 0, and
+// --remove-source-files deleted files that nobody named.
+#[test]
+fn a_client_with_secluded_arguments_gets_only_what_it_names() {
+    let old = [
+        UpstreamVersion::V3_0_9,
+        UpstreamVersion::V3_1_3,
+        UpstreamVersion::V3_5_2,
+    ];
+    let old = old.into_iter().filter_map(require_upstream_rsync);
+    let old: Vec<PathBuf> = old.map(|rsync| rsync.binary().to_owned()).collect();
+    let ours = oc_rsync_bin();
+    let pulls = old.iter().chain([&ours]).map(|client| (client, false));
+    // Our own client cannot remove sources below protocol 30 yet (#9270).
+    let moves = old.iter().map(|client| (client, true));
+    for (client, remove) in pulls.chain(moves) {
+        for protocol in ["--protocol=28", "--protocol=29", "--protocol=30"] {
+            for secluded in [None, Some("-s")] {
+                let mut options = vec![protocol];
+                options.extend(secluded);
+                options.extend(remove.then_some("--remove-source-files"));
+                let left: &[&str] = if remove {
+                    &["other/g"]
+                } else {
+                    &["d/f", "other/g"]
+                };
+                let left: Vec<PathBuf> = left.iter().map(PathBuf::from).collect();
+                let mut hooks = Vec::new();
+                for daemon in programs() {
+                    let cell = format!(
+                        "{} from {}: {options:?}",
+                        client.display(),
+                        daemon.display()
+                    );
+                    let (hook, code, copied, kept) = old_protocol_pull(client, &daemon, &options);
+                    assert_eq!(code, Some(0), "{cell}");
+                    assert_eq!(copied, [PathBuf::from("f")], "{cell}");
+                    assert_eq!(kept, left, "{cell}");
+                    assert_eq!(hook.lines().next(), Some("m/d/f"), "{cell}");
+                    hooks.push(hook);
+                }
+                assert!(
+                    hooks.windows(2).all(|pair| pair[0] == pair[1]),
+                    "{} {options:?}: {hooks:#?}",
+                    client.display()
+                );
+            }
+        }
+    }
+}
+
 // WHY: a hook's shell must not get the client's connection or a pipe of another
 // hook. What the daemon got from its caller is not meant: like rsync 3.5.2, it
 // passes that on. The test sees the shell only, not the process that waits for

@@ -52,3 +52,4 @@ pub use encode::{
     encode_varint_to_vec, write_int, write_longint, write_varint, write_varint30_int,
     write_varlong, write_varlong30, write_vstring,
 };
+pub use table::VarintOverflow;

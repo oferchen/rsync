@@ -77,6 +77,10 @@ fn apply_long_form_args(
             "--force" => {
                 config.flags.force = true;
             }
+            // upstream: options.c:748 - the negation resets the same variable.
+            "--no-force" => {
+                config.flags.force = false;
+            }
             // upstream: options.c:3097-3098 - --stats sets do_stats which causes
             // INFO_STATS to level 2+. Without this flag, the generator does not
             // emit NDX_DEL_STATS during the goodbye phase and the client sender's
@@ -139,6 +143,10 @@ fn apply_long_form_args(
             // upstream: options.c:3200-3208
             "--inplace" => {
                 config.write.inplace = true;
+            }
+            // upstream: options.c:732
+            "--no-inplace" => {
+                config.write.inplace = false;
             }
             // upstream: options.c:1871-1876 - OPT_APPEND increments append_mode
             // on the server side. A second `--append` (append_mode == 2) is the

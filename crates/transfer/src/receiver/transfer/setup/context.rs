@@ -185,8 +185,20 @@ impl ReceiverContext {
 
         let (file_count, setup) = self.build_pipeline_setup(file_count)?;
 
-        self.check_server_temp_dir(writer, &setup.dest_dir)?;
-        self.check_server_backup_dir(writer, &setup.dest_dir)?;
+        // upstream: main.c:725-726 - get_local_name() returns before it enters
+        // the destination under `list_only`, so do_recv() resolves both options
+        // against the directory the server started in, a daemon's module root.
+        let working_dir = if self.config.flags.list_only {
+            self.config
+                .connection
+                .served_module_root()
+                .unwrap_or(Path::new(""))
+                .to_path_buf()
+        } else {
+            setup.dest_dir.clone()
+        };
+        self.check_server_temp_dir(writer, &working_dir)?;
+        self.check_server_backup_dir(writer, &working_dir)?;
         self.open_option_dirs_literally()?;
 
         // upstream: main.c:820-821 - the receiver prints `created directory
@@ -221,19 +233,19 @@ impl ReceiverContext {
     }
 
     /// Checks a server receiver's `--temp-dir` and anchors a relative value at
-    /// the destination directory.
+    /// `working_dir`.
     ///
     /// upstream: main.c:1072-1086 do_recv() stats `tmpdir` after
     /// get_local_name() has chdir'd into the destination, so a relative value
-    /// names a directory under the destination. A missing or non-directory
-    /// value ends the transfer with a message the peer prints (`RERR_SYNTAX`);
-    /// any other stat failure is `RERR_FILEIO`. The message names the value
-    /// as given, not the anchored path. A client receiver checked its own
-    /// value before connecting.
+    /// names a directory under the destination, except in a listing. A missing
+    /// or non-directory value ends the transfer with a message the peer prints
+    /// (`RERR_SYNTAX`); any other stat failure is `RERR_FILEIO`. The message
+    /// names the value as given, not the anchored path. A client receiver
+    /// checked its own value before connecting.
     fn check_server_temp_dir<W: crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
         writer: &mut W,
-        dest_dir: &Path,
+        working_dir: &Path,
     ) -> io::Result<()> {
         if self.config.connection.client_mode {
             return Ok(());
@@ -242,7 +254,7 @@ impl ReceiverContext {
             return Ok(());
         };
         // `join` keeps a rooted value as it is.
-        let anchored = dest_dir.join(&shown);
+        let anchored = working_dir.join(&shown);
         let failure = match fast_io::literal_path(&anchored).and_then(std::fs::metadata) {
             Ok(meta) if meta.is_dir() => {
                 self.config.temp_dir = Some(anchored);
@@ -296,7 +308,7 @@ impl ReceiverContext {
     fn check_server_backup_dir<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
-        dest_dir: &Path,
+        working_dir: &Path,
     ) -> io::Result<()> {
         if self.config.connection.client_mode {
             return Ok(());
@@ -304,7 +316,7 @@ impl ReceiverContext {
         let Some(backup_dir) = self.config.backup_dir.as_deref() else {
             return Ok(());
         };
-        let Err(refusal) = crate::receiver::check_backup_dir(backup_dir, dest_dir) else {
+        let Err(refusal) = crate::receiver::check_backup_dir(backup_dir, working_dir) else {
             return Ok(());
         };
         let failure = match refusal {
@@ -599,7 +611,7 @@ impl ReceiverContext {
                 .filter(|dir| !dir.as_os_str().is_empty())
                 .any(|dir| !filters.allows_name(dir, true));
             if hidden {
-                return Err(OptionsRejected.into());
+                return Err(OptionsRejected::HiddenDirectory.into());
             }
         }
         Ok(())
@@ -688,7 +700,7 @@ impl ReceiverContext {
         if filters.allows_name(&self.daemon_filter_name(dir), true) {
             return Ok(());
         }
-        Err(OptionsRejected.into())
+        Err(OptionsRejected::HiddenDirectory.into())
     }
     /// Refuses a destination argument that the daemon module's own filter list
     /// excludes.

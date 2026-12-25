@@ -1070,28 +1070,82 @@ static ZERO_HISTORY: [u8; INFLATE_WINDOW] = [0; INFLATE_WINDOW];
 /// - `receiver.c:616-624` - block-match-with-no-basis absorb (`offset += len`).
 /// - `receiver.c:633-636` - the `see_token` call the discard skips upstream.
 /// - `receiver.c:687` - trailing `read_buf(f_in, sender_file_sum, xfer_sum_len)`.
+///
+/// The returned tally is what the discarded delta described: upstream counts
+/// `stats.literal_data` and `stats.matched_data` for it all the same
+/// (`receiver.c:574`, `:596`).
 pub fn discard_delta_stream<R: Read>(
     reader: &mut R,
     token_reader: &mut TokenReader,
     layout: Option<signature::SignatureLayout>,
     checksum_len: usize,
-) -> io::Result<()> {
+) -> io::Result<DiscardedDelta> {
+    discard_delta(
+        reader,
+        token_reader,
+        TokenReader::read_token,
+        layout,
+        checksum_len,
+    )
+}
+
+/// [`discard_delta_stream`] for a recorded delta that a replay does not write.
+///
+/// A literal run may be longer than one chunk, as rsync 3.5.2 allows it
+/// (`token.c:289-314` `simple_recv_token()`). A dry run needs that: it takes
+/// bytes it skipped for the next row, and has to follow them as far as 3.5.2.
+///
+/// # Errors
+///
+/// As [`discard_delta_stream`], but for the refusal of a long literal run.
+pub fn discard_recorded_delta<R: Read>(
+    reader: &mut R,
+    token_reader: &mut TokenReader,
+    layout: Option<signature::SignatureLayout>,
+    checksum_len: usize,
+) -> io::Result<DiscardedDelta> {
+    discard_delta(
+        reader,
+        token_reader,
+        TokenReader::read_token_of_any_length,
+        layout,
+        checksum_len,
+    )
+}
+
+fn discard_delta<R: Read>(
+    reader: &mut R,
+    token_reader: &mut TokenReader,
+    next_token: fn(&mut TokenReader, &mut R) -> io::Result<DeltaToken>,
+    layout: Option<signature::SignatureLayout>,
+    checksum_len: usize,
+) -> io::Result<DiscardedDelta> {
     debug_log!(Deltasum, 2, "recv delta stream discard start");
 
+    let mut discarded = DiscardedDelta::default();
     let mut scratch = Vec::new();
     loop {
-        match token_reader.read_token(reader)? {
+        match next_token(token_reader, reader)? {
             DeltaToken::End => break,
             // Compressed literal: decoder already consumed + decompressed the
             // wire bytes; drop the payload.
-            DeltaToken::Literal(LiteralData::Ready(_)) => {}
+            DeltaToken::Literal(LiteralData::Ready(data)) => {
+                discarded.literal_bytes += data.len() as u64;
+            }
             // Plain literal: read the raw bytes off the wire and drop them.
             // upstream: receiver.c:579 write_file is skipped when fd == -1.
             DeltaToken::Literal(LiteralData::Pending(len)) => {
-                if scratch.len() < len {
-                    scratch.resize(len, 0);
+                // The length is the peer's; read it in pieces, as upstream's
+                // simple_recv_token() (token.c) does, so that a damaged one
+                // ends at the end of the stream instead of in an allocation.
+                scratch.resize(crate::constants::CHUNK_SIZE, 0);
+                let mut left = len;
+                while left > 0 {
+                    let piece = left.min(scratch.len());
+                    reader.read_exact(&mut scratch[..piece])?;
+                    left -= piece;
                 }
-                reader.read_exact(&mut scratch[..len])?;
+                discarded.literal_bytes += len as u64;
             }
             // Block match with no basis: absorb without reading a basis
             // block (upstream: receiver.c:616-624), but keep the inflate
@@ -1100,6 +1154,7 @@ pub fn discard_delta_stream<R: Read>(
             DeltaToken::BlockRef(index) => {
                 let (_, len) = super::block_span(layout, index)?;
                 token_reader.see_token(&ZERO_HISTORY[..len.min(INFLATE_WINDOW)])?;
+                discarded.matched_bytes += len as u64;
             }
         }
     }
@@ -1113,7 +1168,16 @@ pub fn discard_delta_stream<R: Read>(
     debug_log!(Deltasum, 2, "got file_sum");
 
     debug_log!(Deltasum, 2, "recv delta stream discard complete");
-    Ok(())
+    Ok(discarded)
+}
+
+/// The data a delta dropped by [`discard_delta_stream`] described.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiscardedDelta {
+    /// Bytes carried as literal data.
+    pub literal_bytes: u64,
+    /// Bytes named by block references.
+    pub matched_bytes: u64,
 }
 
 #[cfg(test)]
@@ -1754,8 +1818,17 @@ mod tests {
         let mut cursor = io::Cursor::new(wire);
         let mut token_reader = TokenReader::new(None, 31).expect("plain reader");
 
-        discard_delta_stream(&mut cursor, &mut token_reader, one_block_head(), digest_len)
-            .expect("drains cleanly");
+        let discarded =
+            discard_delta_stream(&mut cursor, &mut token_reader, one_block_head(), digest_len)
+                .expect("drains cleanly");
+        // upstream: receiver.c:574, :596 - discarded data still counts.
+        assert_eq!(
+            discarded,
+            DiscardedDelta {
+                literal_bytes: 3,
+                matched_bytes: 700,
+            }
+        );
 
         // The cursor is positioned exactly after the frame: the next 4 bytes
         // are the untouched sentinel NDX, proving no desync.
@@ -1763,6 +1836,33 @@ mod tests {
         let mut next = [0u8; 4];
         cursor.read_exact(&mut next).expect("sentinel intact");
         assert_eq!(next, sentinel);
+    }
+
+    /// upstream: token.c:289-314 `simple_recv_token()` - a run may be longer
+    /// than one chunk and is read chunk by chunk. A length the stream does not
+    /// hold therefore ends at the end of the stream, whatever its value.
+    #[test]
+    fn discard_reads_a_long_run_and_ends_a_false_one_at_the_end() {
+        let digest_len = 16;
+        let run = crate::constants::CHUNK_SIZE * 2 + 5;
+        let mut wire = (run as i32).to_le_bytes().to_vec();
+        wire.resize(wire.len() + run, b'x');
+        wire.extend_from_slice(&0_i32.to_le_bytes());
+        wire.resize(wire.len() + digest_len, 0);
+        let end = wire.len() as u64;
+        let mut cursor = io::Cursor::new(wire);
+        let mut token_reader = TokenReader::new(None, 31).expect("plain reader");
+        let discarded = discard_recorded_delta(&mut cursor, &mut token_reader, None, digest_len)
+            .expect("drains cleanly");
+        assert_eq!(
+            (discarded.literal_bytes, cursor.position()),
+            (run as u64, end)
+        );
+
+        let mut cursor = io::Cursor::new(i32::MAX.to_le_bytes().to_vec());
+        let err = discard_recorded_delta(&mut cursor, &mut token_reader, None, digest_len)
+            .expect_err("the run is not there");
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     /// Discarding is not a licence to accept any index: upstream bounds the

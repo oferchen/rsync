@@ -58,6 +58,9 @@ fn unbackslash_arg(s: &str) -> String {
 /// The synthetic `"rsync"` arg0 from phase 2 is dropped before the merge
 /// so the daemon's parser does not treat it as a positional path.
 ///
+/// Words that phase 2 repeats are dropped from phase 1, see
+/// [`first_list_end`].
+///
 /// # Upstream Reference
 ///
 /// - `clientserver.c:1059-1086` - two-phase `read_args()` + `parse_arguments()`
@@ -65,14 +68,27 @@ fn unbackslash_arg(s: &str) -> String {
 ///   `--sender`, `argstr`, and the secluded-args NULL split point
 /// - `rsync.c:283-320` - `send_protected_args()` rewrites the NULL slot
 ///   with `"rsync"` and streams the rest as NUL-separated bytes
-fn merge_secluded_args(phase1: Vec<String>, mut phase2: Vec<String>) -> Vec<String> {
+fn merge_secluded_args(mut phase1: Vec<String>, mut phase2: Vec<String>) -> Vec<String> {
     if phase2.first().is_some_and(|a| a == "rsync") {
         phase2.remove(0);
     }
+    phase1.truncate(first_list_end(&phase1));
     let mut merged = Vec::with_capacity(phase1.len() + phase2.len());
     merged.extend(phase1);
     merged.extend(phase2);
     merged
+}
+
+/// Where the words begin that a client with `-s` sends in both phases.
+///
+/// Below protocol 30 phase 1 is the client's complete list, with the NULL
+/// printed as `(null)`, and phase 2 repeats what follows the NULL
+/// (clientserver.c:443-458). Upstream takes the paths from phase 2 only
+/// (clientserver.c:1165-1170); a second `.` would name the whole module. The
+/// first `.` ends the list where a client prints the NULL in another way.
+fn first_list_end(phase1: &[String]) -> usize {
+    let repeated = phase1.iter().position(|arg| arg == "(null)" || arg == ".");
+    repeated.unwrap_or(phase1.len())
 }
 
 /// Applies [`unbackslash_arg`] to every option arg that precedes the `.`
@@ -248,6 +264,20 @@ fn abandon_client_args(
     }
 }
 
+/// The arguments of a client.
+struct ClientArguments {
+    /// The options and paths that the session obeys.
+    words: Vec<String>,
+    /// Where the last list that the client sent begins in `words`.
+    last_list: usize,
+    /// The complete first list of a client that used `-s`, for the hooks.
+    early: Vec<String>,
+    /// Whether the first list asked for `--iconv`, which alone decides how files
+    /// are numbered (options.c:2232-2237); the second one can only change the
+    /// conversion.
+    unsorted_flist: bool,
+}
+
 /// Reads and logs client arguments, handling the two-phase secluded-args
 /// protocol when the client sends `--protect-args` / `-s`.
 ///
@@ -255,10 +285,8 @@ fn abandon_client_args(
 /// If phase-1 args contain `-s`, proceed to phase 2.
 /// Phase 2: read the full argument list via `recv_secluded_args()`.
 ///
-/// Returns the effective client arguments on success, or `None` once a failed
-/// read has been logged. The flag beside them says whether phase 1 asked for
-/// `--iconv`, which alone decides how files are numbered (options.c:2232-2237);
-/// phase 2 can only change the conversion.
+/// Returns the client arguments on success, or `None` once a failed read has
+/// been logged.
 ///
 /// # Upstream Reference
 ///
@@ -267,7 +295,7 @@ fn read_and_log_client_args(
     ctx: &mut ModuleRequestContext<'_>,
     negotiated_protocol: Option<ProtocolVersion>,
     module_timeout: Option<NonZeroU64>,
-) -> io::Result<Option<(Vec<String>, bool)>> {
+) -> io::Result<Option<ClientArguments>> {
     // upstream: clientserver.c:1153-1155 - the module's own `timeout` bounds the
     // argv read, armed ONCE before `@RSYNCD: OK` and spanning BOTH `read_args()`
     // calls, then disarmed at :1169:
@@ -304,7 +332,7 @@ fn read_and_log_client_args(
     // Protocol 28/29 clients may bundle `-s` into compact flag strings like `-logDtprs`.
     let has_secluded = has_secluded_args_flag(&phase1_args);
 
-    let client_args = if has_secluded {
+    let (words, last_list, early) = if has_secluded {
         // Phase 2: read the real args via secluded-args wire format.
         // upstream: clientserver.c:1086-1089 - read_args with rl_nulls=1.
         //
@@ -336,7 +364,10 @@ fn read_and_log_client_args(
             Some(protocol::secluded_args::MAX_DAEMON_ARGS),
             Some(protocol::secluded_args::BIGPATHBUFLEN),
         ) {
-            Ok(full_args) => merge_secluded_args(phase1_args, full_args),
+            Ok(full_args) => {
+                let words = merge_secluded_args(phase1_args.clone(), full_args);
+                (words, first_list_end(&phase1_args), phase1_args)
+            }
             Err(err) => {
                 abandon_client_args(ctx, &err, &deadline);
                 return Ok(None);
@@ -348,7 +379,7 @@ fn read_and_log_client_args(
         // `safe_arg()` are restored before parsing. File args after the `.`
         // separator are NOT unescaped here because upstream funnels them
         // through `glob_expand()` which handles shell metacharacters itself.
-        unescape_phase1_option_args(phase1_args)
+        (unescape_phase1_option_args(phase1_args), 0, Vec::new())
     };
 
     // upstream: clientserver.c:1173 - `set_daemon_handshake_timeout(0)` once the
@@ -364,5 +395,10 @@ fn read_and_log_client_args(
     // runs later, once the argv is parsed and the hooks have fired. See
     // `log_daemon_request`.
 
-    Ok(Some((client_args, unsorted_flist)))
+    Ok(Some(ClientArguments {
+        words,
+        last_list,
+        early,
+        unsorted_flist,
+    }))
 }

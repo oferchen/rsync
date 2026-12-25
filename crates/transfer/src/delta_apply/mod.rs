@@ -35,7 +35,8 @@ mod sparse;
 pub use crate::token_reader::{DeltaToken, LiteralData, TokenReader};
 pub use applicator::{
     BasisWriterKind, BlockMatchWithoutBasis, DeltaApplicator, DeltaApplyConfig, DeltaApplyResult,
-    VerificationFailure, apply_delta_stream, discard_delta_stream,
+    DiscardedDelta, VerificationFailure, apply_delta_stream, discard_delta_stream,
+    discard_recorded_delta,
 };
 pub(crate) use block::block_span;
 pub use checksum::ChecksumVerifier;

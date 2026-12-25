@@ -207,6 +207,27 @@ fn receiver_working_directory(dest: &Path) -> PathBuf {
     }
 }
 
+/// The directory this process resolves a relative `--temp-dir` or
+/// `--backup-dir` against, or `None` when the remote end receives.
+///
+/// A listing stays in the working directory, also with a single operand, which
+/// is then the source.
+///
+/// upstream: main.c:725-726 - `get_local_name()` returns before it enters the
+/// destination under `list_only`; options.c:2376 sets that for one operand.
+fn local_receiver_directory(config: &ClientConfig) -> Option<PathBuf> {
+    let (last, sources) = config.transfer_args().split_last()?;
+    let lists_one_operand = config.list_only() && sources.is_empty();
+    if remote::operand_is_remote(last) && !lists_one_operand {
+        return None;
+    }
+    Some(if config.list_only() {
+        PathBuf::new()
+    } else {
+        receiver_working_directory(Path::new(last))
+    })
+}
+
 /// Reports whether `arg` names a remote-shell or daemon peer, by the operand
 /// forms the transfer dispatch below routes away from a local copy.
 fn operand_names_peer(arg: &std::ffi::OsString) -> bool {
@@ -248,12 +269,7 @@ fn run_client_internal(
     //
     // upstream: main.c:1036-1057 - the same do_recv() stats --backup-dir first,
     // against the same directory.
-    if let Some(working_dir) = config
-        .transfer_args()
-        .last()
-        .filter(|dest| !remote::operand_is_remote(dest))
-        .map(|dest| receiver_working_directory(Path::new(dest)))
-    {
+    if let Some(working_dir) = local_receiver_directory(&config) {
         if let Some(backup_dir) = config.backup_directory() {
             validate_backup_dir(backup_dir, &working_dir)?;
         }

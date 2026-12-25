@@ -72,18 +72,20 @@ impl SubListPlan {
         for (i, entry) in entries.iter().enumerate() {
             let name = entry.path().as_path();
             let parent = entry.dirname().as_ref();
+            // upstream: flist.c:2683-2697 - directories with one name (two
+            // operands that both hold it) share one sub-list, sent under the
+            // first; a later one keeps only its dir_flist slot, which the
+            // receiver clears (flist.c:3168-3174).
+            let owns_list = entry.is_dir() && name != Path::new(".") && !dirs.contains_key(name);
             if parent.as_os_str().is_empty() || parent == Path::new(".") {
-                // upstream: flist.c:2649-2655 - a FLAG_DUPLICATE sibling keeps its
-                // dir_flist slot but owns no sub-list; its children stay with the
-                // surviving directory.
-                if entry.is_dir() && name != Path::new(".") && !entry.duplicate() {
+                if owns_list {
                     let node = tree.add_directory(slots.len(), name.to_path_buf(), None);
                     dirs.insert(name, (node, slots.len()));
                     slots.push((i, Vec::new()));
                 }
                 plan.initial.push(i);
             } else if let Some(&(parent_node, slot)) = dirs.get(parent) {
-                if entry.is_dir() {
+                if owns_list {
                     let node =
                         tree.add_directory(slots.len(), name.to_path_buf(), Some(parent_node));
                     dirs.insert(name, (node, slots.len()));
@@ -422,6 +424,40 @@ mod tests {
             ("sub/deep/c", 10),
         ];
         assert_eq!(got, want.map(|(p, n)| (p.to_owned(), n)).to_vec());
+    }
+
+    /// The layout rsync 3.5.2 recorded for `one/ two/` that both hold `c` and
+    /// `c/r`: both copies of a directory take a dir number (`.` 0 and 1, `c`
+    /// 2 and 3, `c/r` 4 and 5), and the first alone gets the merged list.
+    #[test]
+    fn directories_with_one_name_share_the_firsts_list() {
+        let entries = tree(&[
+            (".", true),
+            ("c", true),
+            ("c/p", false),
+            ("c/r", true),
+            ("c/r/s", false),
+            (".", true),
+            ("c", true),
+            ("c/q", false),
+            ("c/r", true),
+            ("c/r/t", false),
+        ]);
+        let plan = SubListPlan::new(&entries);
+        let got: Vec<(i32, Vec<String>)> = plan
+            .sublists
+            .iter()
+            .map(|s| (s.parent_dir_ndx, names(&entries, &s.members)))
+            .collect();
+        let want = [
+            (2, vec!["c/p", "c/q", "c/r", "c/r"]),
+            (4, vec!["c/r/s", "c/r/t"]),
+        ];
+        assert_eq!(
+            got,
+            want.map(|(n, m)| (n, m.into_iter().map(str::to_owned).collect::<Vec<_>>()))
+        );
+        assert!(plan.orphans.is_empty());
     }
 
     #[test]

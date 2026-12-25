@@ -32,31 +32,6 @@ enum ArgvFilterRefusal {
     },
 }
 
-/// The client's options, read the way the server's popt pass reads them.
-///
-/// Only the tokens ahead of the `.` operand separator are options. They go
-/// through the same `normalize_server_argv` as a remote-shell server's argv,
-/// so a filter inside a short cluster (`-rf- x`), a split `--exclude x` and a
-/// `-F` all arrive as joined `--opt=VALUE` tokens, those ahead of `--server`
-/// twice (options.c:1517-1524). An argv that pass refuses is read as sent:
-/// refusing it is not this reader's job.
-fn normalized_client_options(client_args: &[String]) -> Vec<std::ffi::OsString> {
-    let end = client_args
-        .iter()
-        .position(|arg| arg == ".")
-        .unwrap_or(client_args.len());
-    let options = &client_args[..end];
-    // The rewrite takes an argv, whose first slot is the program name.
-    let argv: Vec<std::ffi::OsString> = std::iter::once("rsyncd")
-        .chain(options.iter().map(String::as_str))
-        .map(std::ffi::OsString::from)
-        .collect();
-    match core::server::server_argv::normalize_server_argv(&argv) {
-        Ok(normalized) => normalized.into_iter().skip(1).collect(),
-        Err(_) => options.iter().map(std::ffi::OsString::from).collect(),
-    }
-}
-
 /// The files a client's argv filter options name, as the daemon reads them.
 ///
 /// upstream: a module without chroot sets `sanitize_paths`
@@ -177,7 +152,11 @@ fn build_argv_filter_rules(
     daemon_rules: &[FilterRuleWireFormat],
     module_root: &Path,
 ) -> Result<Vec<FilterRuleWireFormat>, ArgvFilterRefusal> {
-    let options = normalized_client_options(client_args);
+    let options: Vec<OsString> = split_at_operands(client_args)
+        .0
+        .iter()
+        .map(OsString::from)
+        .collect();
     let from0 = options.iter().any(|arg| arg == "--from0");
     let shown_root = fast_io::plain_path(module_root);
     let files = ModuleArgvFiles {

@@ -161,6 +161,7 @@ pub use merge::{
     filter_file_line_is_rule, filter_file_records, merge_file_basename, merge_name_overflows,
     no_prefixes_record_clears, parse_rules, read_rules, read_rules_recursive,
 };
+pub use merge_open::{PerDirMergeStop, read_per_dir_merge_file};
 pub use overlong::{is_over_long, over_long_filter};
 pub use rule::FilterRule;
 pub use rule_modifiers::{

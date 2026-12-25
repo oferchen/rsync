@@ -135,6 +135,29 @@ impl TokenReader {
         matches!(self, Self::Compressed(_))
     }
 
+    /// [`Self::read_token`] for a caller that reads a pending literal in pieces
+    /// and so reserves nothing for its announced length.
+    ///
+    /// upstream: token.c:289-314 `simple_recv_token()` - a run may exceed
+    /// `CHUNK_SIZE`; it is read `CHUNK_SIZE` bytes at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading from the stream fails or if the
+    /// compressed token stream contains invalid data.
+    pub fn read_token_of_any_length<R: Read>(&mut self, reader: &mut R) -> io::Result<DeltaToken> {
+        if !matches!(self, Self::Plain) {
+            return self.read_token(reader);
+        }
+        let mut buf = [0u8; 4];
+        reader.read_exact(&mut buf)?;
+        Ok(match i32::from_le_bytes(buf) {
+            0 => DeltaToken::End,
+            token if token > 0 => DeltaToken::Literal(LiteralData::Pending(token as usize)),
+            token => DeltaToken::BlockRef(-(token + 1) as usize),
+        })
+    }
+
     /// Reads the next token from the stream.
     ///
     /// For plain mode, reads a 4-byte i32 and returns the token type.
