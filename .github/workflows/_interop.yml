@@ -263,7 +263,7 @@ jobs:
           # The version ci.yml passes stays the first arm; 3.5.2, 3.5.1, 3.5.0 and
           # 3.4.4 are always added. Dedupe so an operator override runs each
           # leg once.
-          SSH_INTEROP_VERSIONS="$(printf '%s\n' "${{ inputs.upstream_rsync_version }}" 3.5.2 3.5.1 3.5.0 3.4.4 | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
+          SSH_INTEROP_VERSIONS="$(printf '%s\n' "${{ inputs.upstream_rsync_version }}" 3.5.3 3.5.2 3.5.1 3.5.0 3.4.4 | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
 
           run_ssh_interop_for_version() {
             local VER="$1"

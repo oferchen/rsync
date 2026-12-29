@@ -21,6 +21,9 @@
 # The fallback source, https://www.mirrorservice.org/sites/rsync.samba.org/src,
 # was downloaded the same way and matched every digest below byte for byte.
 #
+# 3.5.3 was added the same way on 2026-12-29: good signature from Zen Dodd (the
+# key above), and the mirror's copy is identical.
+#
 # To add a version: repeat steps 1-3 and append its line.
 9a8a0057ccb37596c62194d4bc3e51273d77e23178606ec7003bd45df40f4832  rsync-2.6.3.tar.gz
 ca437301becd890e73300bc69a39189ff1564baa761948ff149b3dd7bde633f9  rsync-2.6.9.tar.gz
@@ -32,3 +35,4 @@ bd88cf82fa653da32314fb229136407c5c90f80d1758d8f4b091767877d8fa96  rsync-3.4.4.ta
 c7ffd1ef653e99540f661e47cb00b7f9cad1ee6b972399b16f93d672656e0d33  rsync-3.5.0.tar.gz
 c55f9c9dc10fb8bec397b399a0fdded53cc9a2d8e30891bb0d63724d25c37bef  rsync-3.5.1.tar.gz
 a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8  rsync-3.5.2.tar.gz
+5e7bf581746e89bceb8f07ee0737e8e507ce8502a939354a24da1411c4dc8446  rsync-3.5.3.tar.gz
