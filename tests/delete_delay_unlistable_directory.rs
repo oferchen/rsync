@@ -55,18 +55,23 @@ struct Tree {
     link: &'static str,
     /// The directories that come after `link`.
     later: &'static [&'static str],
+    /// The directory whose filter file `.rules` is a FIFO in the destination,
+    /// which ends the run.
+    fifo: Option<&'static str>,
 }
 
 const FLAT: Tree = Tree {
     dirs: &["a", "y", "z"],
     link: "m",
     later: &["y", "z"],
+    fifo: None,
 };
 
 const NESTED: Tree = Tree {
     dirs: &["a", "b", "c", "c/d"],
     link: "b/m",
     later: &["c", "c/d"],
+    fifo: None,
 };
 
 /// What one run left behind.
@@ -99,6 +104,10 @@ fn run(
     }
     fs::create_dir(root.join("src").join(tree.link)).expect("create directory");
     symlink(locked, root.join("dst").join(tree.link)).expect("create symlink");
+    if let Some(dir) = tree.fifo {
+        let rules = root.join("dst").join(dir).join(".rules");
+        nix::unistd::mkfifo(&rules, nix::sys::stat::Mode::S_IRWXU).expect("mkfifo");
+    }
     let rsh = root.join("rsh");
     fs::write(&rsh, "#!/bin/sh\nshift\nexec sh -c \"$*\"\n").expect("write rsh");
     fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod rsh");
@@ -152,13 +161,21 @@ fn run(
     (outcome, text)
 }
 
-fn check(tree: &Tree, options: &[&str], stops: bool) {
-    let Some(locked) = unlistable() else {
+/// [`unlistable`], or `None` and a note where the cells cannot run.
+fn locked_directory() -> Option<PathBuf> {
+    let locked = unlistable();
+    if locked.is_none() {
         assert!(
             fs::read_dir("/root").is_ok(),
             "no directory of root to test with, and this user is not root"
         );
         capability_missing("root can list every directory");
+    }
+    locked
+}
+
+fn check(tree: &Tree, options: &[&str], stops: bool) {
+    let Some(locked) = locked_directory() else {
         return;
     };
     let want = Outcome {
@@ -212,4 +229,36 @@ fn later_directories_keep_their_files_with_a_delete_limit() {
 #[test]
 fn ignore_errors_deletes_in_every_directory() {
     check(&FLAT, &["--delete-delay", "--ignore-errors"], false);
+}
+
+/// WHY: a filter file that ends the run must not hide that an earlier directory
+/// was left alone for another reason. rsync 3.5.2 waits for the FIFO's writer,
+/// so only oc-rsync runs these cells.
+#[test]
+fn a_later_filter_file_that_ends_the_run_does_not_hide_the_failed_listing() {
+    const STOPPED: Tree = Tree {
+        fifo: Some("z"),
+        ..FLAT
+    };
+    let Some(locked) = locked_directory() else {
+        return;
+    };
+    let oc_rsync = Path::new(env!("CARGO_BIN_EXE_oc-rsync"));
+    for route in [Route::Push, Route::Pull, Route::DaemonPush] {
+        for when in ["--delete-before", "--delete-delay"] {
+            // Without --ignore-errors the failed listing ends the deletion
+            // before the FIFO is reached.
+            let options = [
+                when,
+                "--ignore-errors",
+                "--no-inc-recursive",
+                "--filter=: .rules",
+            ];
+            let (got, text) = run(oc_rsync, &locked, &STOPPED, route, &options);
+            assert_eq!(got.status, Some(11), "{route:?} {when}: {text}");
+            assert_eq!(got.opendir_lines, 1, "{route:?} {when}: {text}");
+            assert!(text.contains("it is a FIFO"), "{route:?} {when}: {text}");
+            assert_eq!(got.extra, STOPPED.dirs, "{route:?} {when}: {text}");
+        }
+    }
 }

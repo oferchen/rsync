@@ -149,3 +149,55 @@ fn dot_and_dotdot_components_match_the_cleaned_root() {
         .expect("matched");
     assert_eq!(read(file.expect("open")), "inside");
 }
+
+/// The byte fast path must return exactly what the component rebuild does:
+/// a spelling it wrongly takes as clean would match no root, or the wrong
+/// one, and the sender would read outside the pinned tree.
+#[test]
+fn full_path_keeps_clean_paths_and_cleans_the_rest() {
+    for (path, want) in [
+        ("/", "/"),
+        ("/a/b", "/a/b"),
+        ("/a/b/", "/a/b"),
+        ("//a//b", "/a/b"),
+        ("/a/./b", "/a/b"),
+        ("/a/b/.", "/a/b"),
+        ("/a/../b", "/b"),
+        ("/a/b/..", "/a"),
+        ("/a/.b/..c", "/a/.b/..c"),
+    ] {
+        assert_eq!(
+            full_path(Path::new(path)).expect("full"),
+            Path::new(want),
+            "{path}"
+        );
+        assert_eq!(is_clean_absolute(Path::new(path)), path == want, "{path}");
+    }
+    assert!(!is_clean_absolute(Path::new("a/b")));
+}
+
+/// A root contains only paths that continue it with a separator: `/x/src`
+/// must not anchor `/x/src2/f`, and `/` anchors everything.
+#[test]
+fn a_root_contains_only_whole_components() {
+    let root = Path::new("/x/src");
+    assert_eq!(beneath(Path::new("/x/src/f"), root), Some(Path::new("f")));
+    assert_eq!(beneath(Path::new("/x/src"), root), Some(Path::new("")));
+    assert_eq!(beneath(Path::new("/x/src2/f"), root), None);
+    assert_eq!(beneath(Path::new("/x/sr"), root), None);
+    assert_eq!(
+        beneath(Path::new("/x/src/f"), Path::new("/")),
+        Some(Path::new("x/src/f"))
+    );
+}
+
+/// A sibling whose name extends a root's name is not beneath that root.
+#[test]
+fn a_sibling_sharing_a_name_prefix_is_not_matched() {
+    let (_tmp, base) = tree();
+    std::fs::create_dir(base.join("src2")).expect("mkdir src2");
+    std::fs::write(base.join("src2/f"), "sibling").expect("write sibling");
+    let roots = SourceRoots::new();
+    remember_dir(&roots, &base.join("src"));
+    assert!(roots.open(&base.join("src2/f"), false).is_none());
+}

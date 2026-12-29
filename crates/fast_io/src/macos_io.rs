@@ -83,11 +83,7 @@ impl MacosWriter {
     /// back to cached I/O silently.
     pub fn create(path: &Path, size_hint: u64) -> io::Result<Self> {
         let file = std::fs::File::create(path)?;
-        let nocache_enabled = if size_hint >= F_NOCACHE_THRESHOLD {
-            Self::try_set_nocache(&file)
-        } else {
-            false
-        };
+        let nocache_enabled = size_hint >= F_NOCACHE_THRESHOLD && Self::try_set_nocache(&file);
         Ok(Self {
             file,
             bytes_written: 0,
@@ -103,11 +99,7 @@ impl MacosWriter {
     /// The `size_hint` controls whether `F_NOCACHE` is applied. Use this
     /// when the file is already open (e.g., from a temp-file strategy).
     pub fn from_file(file: std::fs::File, size_hint: u64) -> Self {
-        let nocache_enabled = if size_hint >= F_NOCACHE_THRESHOLD {
-            Self::try_set_nocache(&file)
-        } else {
-            false
-        };
+        let nocache_enabled = size_hint >= F_NOCACHE_THRESHOLD && Self::try_set_nocache(&file);
         Self {
             file,
             bytes_written: 0,
@@ -455,7 +447,7 @@ pub fn open_sequential_read(path: &Path) -> io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN)
-        .open(crate::win_path::to_extended_path(path))
+        .open(crate::literal_path(path)?)
 }
 
 /// Opens `path` read-only (non-Windows: a plain open; the read-ahead hint, if

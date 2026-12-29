@@ -158,23 +158,25 @@ fn refused_directory_swallows_its_contents_without_a_second_report() {
         .expect("the module declares a rule");
 
     assert!(
-        filters.refuses_ancestor("dir.secret/inner.txt"),
+        filters.refuses_ancestor("dir.secret/inner.txt").unwrap(),
         "a file under a refused directory is dropped silently, not reported again"
     );
     assert!(
-        filters.refuses_ancestor("dir.secret/deep/inner.txt"),
+        filters
+            .refuses_ancestor("dir.secret/deep/inner.txt")
+            .unwrap(),
         "the skip applies at every depth below the refused directory"
     );
     assert!(
-        !filters.refuses_ancestor("sub/nested.secret"),
+        !filters.refuses_ancestor("sub/nested.secret").unwrap(),
         "the entry's own name is the outer refusal's business, not the ancestor probe's"
     );
     assert!(
-        !filters.refuses_ancestor("top.secret"),
+        !filters.refuses_ancestor("top.secret").unwrap(),
         "a top-level entry has no ancestor to inherit a refusal from"
     );
     assert!(
-        !filters.refuses_ancestor("sub/fine.txt"),
+        !filters.refuses_ancestor("sub/fine.txt").unwrap(),
         "an allowed tree must not be swallowed"
     );
 }
@@ -288,7 +290,7 @@ fn ctx_with_staging(temp_dir: Option<&str>, backup_dir: Option<&str>) -> Receive
     }];
     config.connection.daemon_module_root = Some("/srv/mod".into());
     config.temp_dir = temp_dir.map(std::path::PathBuf::from);
-    config.backup_dir = backup_dir.map(str::to_owned);
+    config.backup_dir = backup_dir.map(std::path::PathBuf::from);
     ReceiverContext::new_for_test(&handshake, config)
 }
 
@@ -370,7 +372,7 @@ fn receiver_without_a_daemon_filter_list_never_refuses_staging_dirs() {
     let handshake = test_handshake();
     let mut config = test_config();
     config.connection.daemon_module_root = Some("/srv/mod".into());
-    config.backup_dir = Some("/srv/mod/secret".to_owned());
+    config.backup_dir = Some("/srv/mod/secret".into());
     let ctx = ReceiverContext::new_for_test(&handshake, config);
     assert!(
         ctx.reject_daemon_excluded_staging_dirs().is_ok(),

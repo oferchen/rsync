@@ -25,6 +25,7 @@ use super::super::io_error_flags;
 use super::super::protocol_io::SenderDiagnostic;
 use super::NameType;
 use super::batch_stat::{StatResult, batch_stat_dir_entries};
+use super::literal_operands::{name_below, slashed};
 
 /// The error a failed per-directory filter scope ends the walk with.
 ///
@@ -34,9 +35,14 @@ use super::batch_stat::{StatResult, batch_stat_dir_entries};
 fn filter_chain_error(dir: &Path, error: filters::FilterChainError) -> io::Error {
     match error {
         filters::FilterChainError::Parse { message, .. } => protocol::syntax_violation(message),
+        filters::FilterChainError::Io { source, .. }
+            if filters::PerDirMergeStop::of(&source).is_some() =>
+        {
+            source
+        }
         other => io::Error::other(format!(
             "filter chain error in \"{}\": {other} {}{}",
-            dir.display(),
+            fast_io::plain_path(dir).display(),
             error_location!(),
             crate::role_trailer::sender()
         )),
@@ -86,7 +92,7 @@ fn filter_dir_display(dir: &Path) -> String {
             other => cleaned.push(other),
         }
     }
-    let mut rendered = cleaned.to_string_lossy().into_owned();
+    let mut rendered = fast_io::plain_path(&cleaned).to_string_lossy().into_owned();
     if !rendered.ends_with(['/', '\\']) {
         rendered.push(std::path::MAIN_SEPARATOR);
     }
@@ -200,6 +206,22 @@ impl<'a> WalkScope<'a> {
 }
 
 impl GeneratorContext {
+    /// Reports a list entry that is refused without being opened, as the
+    /// entry's own stat failure.
+    ///
+    /// upstream: `flist.c:2951-2957` - `rsyserr(FERROR_XFER, errno, "link_stat
+    /// %s failed", ...)` with `io_error |= IOERR_GENERAL`. The flag inhibits
+    /// deletions, because the refused line may name an existing file.
+    pub(in crate::generator) fn report_files_from_refusal(
+        &mut self,
+        path: &Path,
+        error: &io::Error,
+    ) {
+        let text = self.link_stat_failure(path, error);
+        self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
+        self.add_io_error(io_error_flags::IOERR_GENERAL);
+    }
+
     /// Enumerates a source directory, confined beneath this transfer's root
     /// when it has one.
     ///
@@ -443,9 +465,10 @@ impl GeneratorContext {
     /// - `flist.c:1697` `make_file()` - `readlink_stat(%s) failed`
     pub(super) fn report_dot_stat_error(&mut self, call: &str, dir: &Path, error: &io::Error) {
         let close = if call.ends_with('(') { ")" } else { "" };
+        let dir = slashed(self.shown(dir));
         let text = format!(
             "rsync: [sender] {call}{}{close} failed: {}\n",
-            full_fname_dot_entry(dir, self.full_fname_paths()),
+            full_fname_dot_entry(&dir, self.full_fname_paths()),
             engine::local_copy::upstream_io_error(error),
         );
         self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
@@ -479,21 +502,21 @@ impl GeneratorContext {
     /// - `flist.c:2963-2966` - `if (S_ISDIR(st.st_mode) && !xfer_dirs) {
     ///   rprintf(FINFO, "skipping directory %s\n", fbuf); continue; }`
     fn report_skipped_directory_arg(&mut self, base: &Path, path: &Path) {
-        let relative = path.strip_prefix(base).unwrap_or(path);
+        let relative = name_below(base, path);
         let is_dotdir = relative.as_os_str().is_empty();
-        if !is_dotdir && !self.filter_chain.allows(relative, true) {
+        if !is_dotdir && !self.filter_chain.allows(&relative, true) {
             return;
         }
         let name: PathBuf = if is_dotdir {
             PathBuf::from(".")
-        } else if base == Path::new("/") {
-            path.components().collect()
+        } else if *self.shown(base) == *Path::new("/") {
+            self.shown(path).components().collect()
         } else {
             relative.components().collect()
         };
         self.queue_flist_diagnostic(
             SenderDiagnostic::Info,
-            format!("skipping directory {}\n", name.display()),
+            format!("skipping directory {}\n", slashed(name.into()).display()),
         );
     }
 
@@ -607,11 +630,11 @@ impl GeneratorContext {
                 // upstream: flist.c:2969-2972 - an excluded operand is skipped
                 // before send_implied_dirs() and send_file_name(), so it
                 // contributes neither its implied parents nor itself.
-                let relative = path.strip_prefix(base).unwrap_or(path);
+                let relative = name_below(base, path);
                 if engine::local_copy::excluded_operand_is_skipped(
                     name_type.is_dotdir() || relative.as_os_str().is_empty(),
                     true,
-                    !self.filter_chain.allows(relative, metadata.is_dir()),
+                    !self.filter_chain.allows(&relative, metadata.is_dir()),
                 ) {
                     return Ok(false);
                 }
@@ -682,7 +705,7 @@ impl GeneratorContext {
     ///
     /// - `flist.c:2491-2497` - `missing_args == 2`: `make_file()` + `file->mode = 0`
     fn emit_delete_sentinel(&mut self, base: &Path, path: &Path) -> io::Result<()> {
-        let relative = path.strip_prefix(base).unwrap_or(path).to_path_buf();
+        let relative = name_below(base, path).into_owned();
         let relative = if relative.as_os_str().is_empty() {
             PathBuf::from(path.file_name().unwrap_or(path.as_os_str()))
         } else {
@@ -847,7 +870,7 @@ impl GeneratorContext {
         is_top_level: bool,
         content_dir: bool,
     ) -> io::Result<Option<PathBuf>> {
-        let relative = path.strip_prefix(scope.base).unwrap_or(&path).to_path_buf();
+        let relative = name_below(scope.base, &path).into_owned();
 
         // upstream: flist.c:2861-2872 - non-relative single-file sources split
         // on the last `/` so the wire-side relative name is just the basename
@@ -871,7 +894,13 @@ impl GeneratorContext {
         if relative.as_os_str().is_empty() && metadata.is_dir() {
             // upstream: flist.c:3021 - a named source argument is stat'ed with
             // NO_FILTERS (0).
-            let mut dot_entry = self.create_entry(&path, PathBuf::from("."), &metadata, 0)?;
+            // upstream: flist.c:3005-3009 - a dropped top directory is not
+            // descended into.
+            let mut dot_entry = match self.create_entry(&path, PathBuf::from("."), &metadata, 0) {
+                Ok(entry) => entry,
+                Err(e) if self.report_acl_drop(&e, false) => return Ok(None),
+                Err(e) => return Err(e),
+            };
             dot_entry.set_top_dir(true);
             self.push_file_item(dot_entry, path.clone());
             return Ok(Some(path));
@@ -924,10 +953,11 @@ impl GeneratorContext {
         // recursion goes through send_directory() with ALL_FILTERS (2)
         // (flist.c:2501-2508).
         let filter_level = if is_top_level { 0 } else { 2 };
+        let dot_child = names_a_dot_child(is_top_level, &relative);
         let mut entry = match self.create_entry(&path, relative, &metadata, filter_level) {
             Ok(e) => e,
             Err(e) => {
-                self.report_entry_error(&path, e)?;
+                self.report_entry_error(&path, e, dot_child)?;
                 return Ok(None);
             }
         };
@@ -1039,7 +1069,7 @@ impl GeneratorContext {
         dir_path: &Path,
         stack: &mut Vec<WalkStep>,
     ) -> io::Result<()> {
-        let depth = name_depth(dir_path.strip_prefix(base).unwrap_or(dir_path));
+        let depth = name_depth(&name_below(base, dir_path));
         let entries = match self.scan_source_dir(dir_path, depth) {
             Ok(entries) => entries,
             Err(e) => {
@@ -1156,8 +1186,8 @@ impl GeneratorContext {
             && meta.file_type().is_symlink()
             && let Ok(target) = self.read_source_link(&path)
         {
-            let relative = path.strip_prefix(base).unwrap_or(&path);
-            if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), relative)
+            let relative = name_below(base, &path);
+            if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), &relative)
             {
                 // upstream: flist.c:232 - INFO_GTE(SYMSAFE, 1) fires before
                 // the target is dereferenced.
@@ -1165,7 +1195,7 @@ impl GeneratorContext {
                     Symsafe,
                     1,
                     "copying unsafe symlink \"{}\" -> \"{}\"",
-                    path.display(),
+                    self.shown(&path).display(),
                     target.display()
                 );
                 match fast_io::pinned_root::metadata(&path) {
@@ -1182,15 +1212,25 @@ impl GeneratorContext {
     }
 
     /// Reports an entry that [`Self::create_entry`] could not make, and records
-    /// its `io_error` bit.
+    /// its `io_error` bit. `dot_child` says that the entry is named `./NAME`
+    /// in the line of a failed ACL read.
     ///
     /// # Errors
     ///
     /// Hands a corrupt `%stat` value back: it ends the run (upstream:
     /// xattrs.c:1253-1258).
-    pub(super) fn report_entry_error(&mut self, path: &Path, e: io::Error) -> io::Result<()> {
+    pub(super) fn report_entry_error(
+        &mut self,
+        path: &Path,
+        e: io::Error,
+        dot_child: bool,
+    ) -> io::Result<()> {
         if metadata::is_corrupt_fake_super(&e) {
             return Err(e);
+        }
+        // upstream: flist.c:2053-2060 - a failed get_acl() drops the entry.
+        if self.report_acl_drop(&e, dot_child) {
+            return Ok(());
         }
         // upstream: flist.c:2062-2067 - a failed get_xattr() drops the entry
         // under IOERR_GENERAL after get_xattr_names() or get_xattr_data() named
@@ -1208,7 +1248,7 @@ impl GeneratorContext {
             ),
             None => format!(
                 "rsync: [sender] make_file failed for \"{}\": {}\n",
-                path.display(),
+                self.shown(path).display(),
                 engine::local_copy::upstream_io_error(&e),
             ),
         };
@@ -1271,8 +1311,8 @@ impl GeneratorContext {
     /// types: the vanished notice is an `FWARNING`, the stat failure an
     /// `FERROR_XFER`.
     fn log_stat_error(&mut self, path: &Path, e: &io::Error) {
-        let fname = full_fname_path(path, self.full_fname_paths());
         let (kind, text) = if e.kind() == io::ErrorKind::NotFound {
+            let fname = full_fname_path(path, self.full_fname_paths());
             // upstream: flist.c:1692-1696 - rprintf(FWARNING, "file has vanished: %s\n", ...)
             (
                 SenderDiagnostic::Warning,
@@ -1280,15 +1320,18 @@ impl GeneratorContext {
             )
         } else {
             // upstream: flist.c:2240 - rsyserr(FERROR_XFER, errno, "link_stat %s failed", ...)
-            (
-                SenderDiagnostic::ErrorXfer,
-                format!(
-                    "rsync: [sender] link_stat {fname} failed: {}\n",
-                    engine::local_copy::upstream_io_error(e),
-                ),
-            )
+            (SenderDiagnostic::ErrorXfer, self.link_stat_failure(path, e))
         };
         self.queue_flist_diagnostic(kind, text);
+    }
+
+    /// upstream: `flist.c:2956` - `"link_stat %s failed"`.
+    fn link_stat_failure(&self, path: &Path, error: &io::Error) -> String {
+        format!(
+            "rsync: [sender] link_stat {} failed: {}\n",
+            full_fname_path(path, self.full_fname_paths()),
+            engine::local_copy::upstream_io_error(error),
+        )
     }
 
     /// Resolves symlink metadata following upstream `flist.c:readlink_stat()`.
@@ -1434,8 +1477,8 @@ impl GeneratorContext {
         // upstream: flist.c:497 - follow unsafe symlinks when --copy-unsafe-links
         if self.config.flags.copy_unsafe_links && meta.file_type().is_symlink() {
             let target = self.read_source_link(path)?;
-            let relative = path.strip_prefix(base).unwrap_or(path);
-            if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), relative)
+            let relative = name_below(base, path);
+            if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), &relative)
             {
                 // upstream: flist.c:232 - INFO_GTE(SYMSAFE, 1) fires before
                 // the unsafe symlink is dereferenced into a regular entry.
@@ -1443,7 +1486,7 @@ impl GeneratorContext {
                     Symsafe,
                     1,
                     "copying unsafe symlink \"{}\" -> \"{}\"",
-                    path.display(),
+                    self.shown(path).display(),
                     target.display()
                 );
                 return fast_io::pinned_root::metadata(path);
@@ -1826,5 +1869,27 @@ mod filter_dir_display_tests {
                 std::path::MAIN_SEPARATOR
             )
         );
+    }
+}
+/// Whether upstream spells this walked entry `./name` in a sender message.
+///
+/// upstream: flist.c:2386-2394 send_directory() builds each child's name as
+/// `fbuf + "/" + d_name`, and `fbuf` is `.` only for a `src/` operand's own
+/// directory; deeper names start from the sub-directory's list name, and a
+/// named operand is reported as given.
+fn names_a_dot_child(is_top_level: bool, relative: &Path) -> bool {
+    !is_top_level && relative.components().count() == 1
+}
+#[cfg(test)]
+mod dot_child_tests {
+    use super::names_a_dot_child;
+    use std::path::Path;
+    /// The `get_acl` line names a direct child of a `src/` operand `./f`,
+    /// like 3.5.2; anything deeper or named on the command line is not.
+    #[test]
+    fn only_a_direct_child_of_the_dot_directory_gains_the_prefix() {
+        assert!(names_a_dot_child(false, Path::new("f")));
+        assert!(!names_a_dot_child(false, Path::new("sub/f")));
+        assert!(!names_a_dot_child(true, Path::new("f")));
     }
 }

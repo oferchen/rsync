@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::loader::{push_file_list_entry, read_file_list_from_reader};
 use super::parser::{operand_is_remote, resolve_files_from_source, transfer_requires_remote};
-use super::resolver::resolve_file_list_entries;
+use super::resolver::{directory_without_markers, resolve_file_list_entries};
 
 #[test]
 fn operand_is_remote_rsync_url() {
@@ -409,6 +409,91 @@ fn resolve_file_list_entries_files_from_never_leaves_a_remote_operand() {
         resolve_file_list_entries(&mut entries, &operands, false, true);
         assert_eq!(entries[0], expected, "{line} below {base}");
         assert!(!operand_is_remote(&entries[0]), "{line} below {base}");
+    }
+}
+
+/// rsync enters the source directory before it reads the list (flist.c:2799),
+/// so nothing in that directory belongs to a listed name. With `s/./q/..` the
+/// name was read as `q/.././b`, and on Windows `b` counted as missing.
+#[test]
+fn a_source_directory_adds_nothing_to_a_listed_name() {
+    let cases = [
+        ("s/./q/..", "s/q/.."),
+        ("./../s", "../s"),
+        ("./s", "s"),
+        ("././s/", "s"),
+        ("s/./", "s"),
+        ("/a/./s/.", "/a/s"),
+        ("./..", ".."),
+        ("s/q/..", "s/q/.."),
+        // Nothing but the marker: the working directory itself.
+        (".", "."),
+        ("./", "."),
+        // Without its `./` this would be a host or a drive.
+        ("./h:x", "./h:x"),
+        ("./C:x/./y", "./C:x/./y"),
+        ("a/./C:x", "a/./C:x"),
+    ];
+    for (directory, expected) in cases {
+        let directory = directory_without_markers(Path::new(directory));
+        // `Path` equality ignores inner `.` components, so compare the text.
+        let text = directory.to_str().expect("UTF-8 path").replace('\\', "/");
+        assert_eq!(text, expected);
+    }
+}
+
+/// Without a marker there is nothing to take out. Messages and the `-R` name
+/// then show the directory as the user wrote it, with the same separators.
+#[test]
+fn a_source_directory_without_a_marker_keeps_its_text() {
+    for written in [
+        "/base",
+        "/base/src",
+        "s/",
+        "s//q",
+        "s/q/..",
+        ".s/s.",
+        "C:/a",
+    ] {
+        let directory = directory_without_markers(Path::new(written));
+        assert_eq!(directory.as_os_str(), written);
+    }
+}
+
+/// The resolver joins the line to that directory, so the first marker of the
+/// operand stands in front of the line.
+#[cfg(windows)]
+#[test]
+fn the_first_marker_of_a_windows_operand_is_in_front_of_the_line() {
+    for directory in ["s/./q/..", r"s\.\q\..", "./../s", r".\..\s", r"C:\a\.\s"] {
+        for line in ["b", r"\x", "d/./f"] {
+            let mut entries = vec![OsString::from(line)];
+            let operands = vec![OsString::from(directory), OsString::from("dest")];
+            resolve_file_list_entries(&mut entries, &operands, false, true);
+            let text = entries[0].to_str().expect("UTF-8 path").replace('\\', "/");
+            assert!(!text.starts_with("./"), "{line} below {directory}: {text}");
+            let (_, name) = text.split_once("/./").expect("a marker");
+            let expected = if line == "d/./f" { "f" } else { line };
+            assert_eq!(
+                name,
+                expected.replace('\\', "/"),
+                "{line} below {directory}"
+            );
+        }
+    }
+}
+
+/// The working directory as the source has only its dot, which must stay.
+#[cfg(windows)]
+#[test]
+fn a_line_below_the_windows_working_directory_keeps_both_dots() {
+    for directory in [".", r".\"] {
+        for (line, expected) in [("b", r".\.\b"), (r"\x", r".\./\x")] {
+            let mut entries = vec![OsString::from(line)];
+            let operands = vec![OsString::from(directory), OsString::from("dest")];
+            resolve_file_list_entries(&mut entries, &operands, false, true);
+            assert_eq!(entries[0], expected, "{line} below {directory}");
+        }
     }
 }
 

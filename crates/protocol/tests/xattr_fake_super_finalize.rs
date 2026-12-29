@@ -55,14 +55,17 @@ fn sender_consumes_generator_bare_terminator() {
     list.entries_mut()[0].set_num(1);
 
     let mut cursor = Cursor::new(request_stream);
-    let indices = protocol::xattr::recv_xattr_request(&mut cursor, &mut list).unwrap();
+    let indices = protocol::xattr::recv_xattr_request(&mut cursor, &mut list, "f").unwrap();
 
     assert!(indices.is_empty(), "no entries should be flagged TODO");
     assert_eq!(list.entries()[0].state(), XattrState::Done);
 
     // Sender's echo: only the terminator, matching upstream's bare 0.
     let mut response_stream = Vec::new();
-    send_sender_xattr_response(&mut response_stream, &mut list).unwrap();
+    send_sender_xattr_response(&mut response_stream, &mut list, |_, item| {
+        Ok(Some(item.datum().into()))
+    })
+    .unwrap();
     assert_eq!(response_stream, vec![0u8]);
 }
 
@@ -98,10 +101,18 @@ fn sender_round_trips_request_into_response() {
     e3.set_num(3);
     sender_list.push(e3);
 
+    // The sender sent each long value as a checksum and marked it
+    // XSTATE_ABBREV (xattrs.c:294); only such an item may be requested
+    // (xattrs.c:767-771).
+    for entry in sender_list.entries_mut() {
+        if entry.should_abbreviate() {
+            entry.set_state(XattrState::Abbrev);
+        }
+    }
     // Sender reads the request, marking the requested entries TODO.
     let mut request_cursor = Cursor::new(request_stream);
     let requested =
-        protocol::xattr::recv_xattr_request(&mut request_cursor, &mut sender_list).unwrap();
+        protocol::xattr::recv_xattr_request(&mut request_cursor, &mut sender_list, "f").unwrap();
     assert_eq!(requested, vec![0usize, 2usize]); // 0-based indices for nums 1 and 3
     assert_eq!(sender_list.entries()[0].state(), XattrState::Todo);
     assert_eq!(sender_list.entries()[1].state(), XattrState::Done);
@@ -109,7 +120,10 @@ fn sender_round_trips_request_into_response() {
 
     // Sender emits the response.
     let mut response_stream = Vec::new();
-    send_sender_xattr_response(&mut response_stream, &mut sender_list).unwrap();
+    send_sender_xattr_response(&mut response_stream, &mut sender_list, |_, item| {
+        Ok(Some(item.datum().into()))
+    })
+    .unwrap();
 
     // Receiver decodes the response - mirrors transfer crate's
     // read_xattr_abbreviation_data layout exactly.
@@ -139,36 +153,36 @@ fn sender_round_trips_request_into_response() {
     assert_eq!(sender_list.entries()[2].state(), XattrState::Done);
 }
 
-/// Confirms the wire byte sequence matches upstream exactly. The bytes
-/// emitted for "two entries, nums 1 and 3, both values of length 5" are:
-///   rel_num=1, len=5, "AAAAA", rel_num=2, len=5, "BBBBB", 0
+/// Confirms the wire byte sequence matches upstream exactly. Only a value
+/// longer than `MAX_FULL_DATUM` (32 bytes) is sent abbreviated and can be
+/// answered (xattrs.c:662-663), so both values are 33 bytes. The bytes
+/// emitted for "two entries, nums 1 and 3" are:
+///   rel_num=1, len=33, 33 x 'A', rel_num=2, len=33, 33 x 'B', 0
 /// All varints in this range are single bytes.
 #[test]
 fn wire_byte_layout_matches_upstream() {
+    let a = vec![b'A'; 33];
+    let b = vec![b'B'; 33];
     let mut list = XattrList::new();
-    let mut e1 = XattrEntry::new(b"user.a".to_vec(), b"AAAAA".to_vec());
+    let mut e1 = XattrEntry::new(b"user.a".to_vec(), a.clone());
     e1.set_num(1);
     e1.mark_todo();
     list.push(e1);
-
-    let mut e2 = XattrEntry::new(b"user.b".to_vec(), b"BBBBB".to_vec());
+    let mut e2 = XattrEntry::new(b"user.b".to_vec(), b.clone());
     e2.set_num(3);
     e2.mark_todo();
     list.push(e2);
 
     let mut buf = Vec::new();
-    send_sender_xattr_response(&mut buf, &mut list).unwrap();
+    send_sender_xattr_response(&mut buf, &mut list, |_, item| Ok(Some(item.datum().into())))
+        .unwrap();
 
-    // Expected layout:
-    //   varint(1)  = 0x01   // rel_num for first entry
-    //   varint(5)  = 0x05   // length
-    //   "AAAAA"             // 5 bytes
-    //   varint(2)  = 0x02   // rel_num = 3 - 1 = 2
-    //   varint(5)  = 0x05   // length
-    //   "BBBBB"             // 5 bytes
-    //   varint(0)  = 0x00   // terminator
-    let expected = vec![
-        0x01, 0x05, b'A', b'A', b'A', b'A', b'A', 0x02, 0x05, b'B', b'B', b'B', b'B', b'B', 0x00,
-    ];
+    // varint(1) rel_num, varint(33) length, value; varint(2) = 3 - 1,
+    // varint(33), value; varint(0) terminator.
+    let mut expected = vec![0x01, 0x21];
+    expected.extend_from_slice(&a);
+    expected.extend_from_slice(&[0x02, 0x21]);
+    expected.extend_from_slice(&b);
+    expected.push(0x00);
     assert_eq!(buf, expected);
 }

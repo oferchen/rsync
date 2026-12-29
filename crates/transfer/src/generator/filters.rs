@@ -464,6 +464,16 @@ impl GeneratorContext {
             } else {
                 crate::sanitize_path::sanitize_path_bytes_default(name, 0)
             };
+            // A daemon opens the line as this platform stores the name: on
+            // Windows `f::$DATA` would read `f` past the rule that hides it.
+            #[cfg(windows)]
+            let sanitized = if self.config.connection.served_module_root().is_some() {
+                protocol::flist::stored_name(&String::from_utf8_lossy(&sanitized))
+                    .into_owned()
+                    .into_bytes()
+            } else {
+                sanitized
+            };
             resolved.push(split_files_from_entry(&base_dir, &sanitized, relative));
         }
 

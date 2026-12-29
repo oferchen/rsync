@@ -5,7 +5,7 @@
 //! rising `position` until the whole value is read; the `xattr` crate and
 //! `rustix` issue a single positionless call and would truncate it.
 //!
-//! upstream: lib/sysxattrs.c:75-96 `sys_lgetxattr()` (`GETXATTR_FETCH_LIMIT`).
+//! upstream: lib/sysxattrs.c:75-95 `sys_lgetxattr()` (`GETXATTR_FETCH_LIMIT`).
 
 use std::ffi::{CStr, CString};
 use std::io;
@@ -55,6 +55,51 @@ pub fn read_full(path: &Path, name: &[u8], follow_symlinks: bool) -> io::Result<
     }
     buf.truncate(offset);
     Ok(Some(buf))
+}
+
+/// The kernel's single-call ceiling for the resource fork.
+/// upstream: lib/sysxattrs.c:28 `GETXATTR_FETCH_LIMIT`.
+const FETCH_LIMIT: usize = 64 * 1024 * 1024;
+
+/// Reads attribute `name` of `path` without following a final symlink, as
+/// upstream's `get_xattr_data()` does on macOS.
+///
+/// A size query, then `sys_lgetxattr()`, which continues a resource fork
+/// past the 64 MiB ceiling with positioned calls and stops at the first
+/// failing or empty one. Nothing is retried; see
+/// [`crate::xattr_staged::StagedRead`].
+///
+/// upstream: lib/sysxattrs.c:75-95 `sys_lgetxattr()`.
+pub fn read_staged(path: &Path, name: &[u8]) -> crate::xattr_staged::StagedRead {
+    use crate::xattr_staged::{StagedRead, staged};
+    let invalid = |what| io::Error::new(io::ErrorKind::InvalidInput, what);
+    let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+        return StagedRead::Query(invalid("path contains NUL byte"));
+    };
+    let Ok(c_name) = CString::new(name) else {
+        return StagedRead::Query(invalid("xattr name contains NUL byte"));
+    };
+    let options = libc::XATTR_NOFOLLOW;
+    staged(
+        || getxattr(&c_path, &c_name, &mut [], 0, options),
+        |buf| {
+            let first = getxattr(&c_path, &c_name, buf, 0, options)?;
+            if first != FETCH_LIMIT || first >= buf.len() {
+                return Ok(first);
+            }
+            let mut retrieved = first;
+            while retrieved < buf.len() {
+                let Ok(position) = u32::try_from(retrieved) else {
+                    break;
+                };
+                match getxattr(&c_path, &c_name, &mut buf[retrieved..], position, options) {
+                    Ok(got) if got > 0 => retrieved += got,
+                    _ => break,
+                }
+            }
+            Ok(retrieved)
+        },
+    )
 }
 
 /// One `getxattr(2)` call into `buf` at `position`; an empty `buf` queries the

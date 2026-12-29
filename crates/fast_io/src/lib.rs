@@ -128,7 +128,7 @@ pub mod dir_sandbox;
 #[cfg(unix)]
 mod entered_dir;
 #[cfg(unix)]
-pub use entered_dir::{EnteredDir, source_parent_beneath};
+pub use entered_dir::{EnteredDir, descriptor_path, source_parent_beneath};
 /// Metadata from whichever stat answered: `fstatat` or the path-based call.
 pub mod entry_metadata;
 /// Unix-only: errno values for classifying `raw_os_error()`.
@@ -262,6 +262,10 @@ pub mod zero_detect;
 /// Extended-attribute access by descriptor or path (Linux).
 #[cfg(target_os = "linux")]
 pub mod xattr;
+
+/// One extended-attribute value read as a size query and a read, by stage.
+#[cfg(unix)]
+pub mod xattr_staged;
 
 /// Positioned extended-attribute reads past the 64 MiB single-call limit (macOS).
 #[cfg(target_os = "macos")]
@@ -545,11 +549,12 @@ pub use owner_walk::{
     operator_open_basis_read, operator_open_create_new, operator_open_create_new_confined,
     operator_open_destination, operator_open_dir, operator_open_read, operator_open_read_confined,
     operator_open_read_confined_at, operator_open_recv, operator_open_rw_create,
-    operator_open_write_create, operator_open_write_create_confined, operator_read_to_string,
-    operator_read_to_string_confined, operator_remove_file_confined, operator_rename,
-    operator_rename_confined, operator_rename_confined_at, operator_symlink_confined,
-    operator_symlink_metadata, operator_symlink_metadata_confined, owner_trusted_parent,
-    owner_trusted_parent_kind, symlink_owner_is_trusted,
+    operator_open_write_create, operator_open_write_create_confined,
+    operator_read_scanned_file_confined, operator_read_to_string, operator_read_to_string_confined,
+    operator_remove_file_confined, operator_rename, operator_rename_confined,
+    operator_rename_confined_at, operator_symlink_confined, operator_symlink_metadata,
+    operator_symlink_metadata_confined, owner_trusted_parent, owner_trusted_parent_kind,
+    symlink_owner_is_trusted,
 };
 #[cfg(unix)]
 pub use path_node::{mkfifo, mknod};
@@ -607,11 +612,13 @@ pub use temp_file_strategy::{
 pub use win_atomic_commit::is_cross_device;
 #[cfg(windows)]
 pub use win_atomic_commit::{create_new_no_follow, rename_no_follow};
-pub use win_path::to_extended_path;
+pub use win_path::{
+    LiteralRoot, absolute_path, literal_path, literal_unless_relative, plain_path, stays_below,
+};
 pub use win_sparse::mark_file_sparse;
 pub use win_symlink::{
     WindowsDirLink, create_directory_symlink_or_junction, create_file_symlink,
-    is_unprivileged_symlink_error,
+    is_unprivileged_symlink_error, read_link_target,
 };
 pub use win_tmpfile::{
     WinDeleteOnCloseSupport, WinTempFileResult, WindowsTempFile, clear_delete_on_close,

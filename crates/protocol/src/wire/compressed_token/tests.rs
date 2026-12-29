@@ -56,6 +56,25 @@ fn encode_decode_literal_roundtrip() {
     assert_eq!(decoded, data);
 }
 
+/// The level reaches the encoder as the user gave it, and the codec is known
+/// only after the negotiation. A level that zlib does not have must give the
+/// stream of the nearest one (upstream: token.c:101-104).
+#[test]
+fn a_level_outside_the_range_of_zlib_gives_the_stream_of_the_nearest_one() {
+    let data: Vec<u8> = (0..40_000u32).flat_map(|n| (n * n).to_le_bytes()).collect();
+    let encode = |level| {
+        let mut encoder = CompressedTokenEncoder::new(CompressionLevel::from_signed(level), 31);
+        let mut wire = Vec::new();
+        encoder.send_literal(&mut wire, &data).expect("literal");
+        encoder.finish(&mut wire).expect("finish");
+        wire
+    };
+    assert_ne!(encode(1), encode(9));
+    for (requested, nearest) in [(-5, 1), (-1, 6), (10, 9), (19, 9), (300, 9)] {
+        assert!(encode(requested) == encode(nearest), "{requested}");
+    }
+}
+
 #[test]
 fn encode_decode_block_match() {
     let mut encoded = Vec::new();

@@ -115,7 +115,8 @@ pub use context::{
 #[cfg(windows)]
 pub use cygwin_errno::ERROR_DISK_FULL;
 pub use errno_text::{
-    rsyserr, rsyserr_io, strerror, upstream_errno, upstream_errno_text, upstream_strerror,
+    errno_in_message, rsyserr, rsyserr_io, strerror, upstream_errno, upstream_errno_text,
+    upstream_strerror,
 };
 pub use error_format::{
     file_basename, format_rsync_error, format_rsync_warning, strip_repo_prefix,

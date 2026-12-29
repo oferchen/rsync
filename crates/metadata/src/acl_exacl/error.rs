@@ -44,3 +44,37 @@ pub(super) fn is_unsupported_error(e: &io::Error) -> bool {
     let msg = e.to_string().to_lowercase();
     msg.contains("not supported") || msg.contains("invalid argument") || msg.contains("no data")
 }
+
+/// Restores the errno of an exacl failure.
+///
+/// exacl 0.13.0's `path_err()` (src/failx.rs:60-62) rebuilds the OS error as
+/// `File "<path>": <error>`, so the errno survives only as the rendered
+/// ` (os error N)` suffix. Upstream prints `strerror(errno) (errno)` for a
+/// failed `sys_acl_get_file()` (acls.c:752-755), which needs the number back.
+pub(super) fn with_os_errno(error: io::Error) -> io::Error {
+    logging::errno_in_message(&error).map_or(error, io::Error::from_raw_os_error)
+}
+
+#[cfg(test)]
+mod errno_tests {
+    use super::*;
+    /// The line upstream prints names the errno; exacl's own wrapped error
+    /// for a missing file must come back as `ENOENT`, not as its text.
+    #[test]
+    fn exacl_path_error_regains_its_errno() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let error = exacl::getfacl(dir.path().join("missing"), None)
+            .expect_err("a missing file has no ACL to read");
+        assert_eq!(
+            with_os_errno(error).raw_os_error(),
+            Some(fast_io::errno::ENOENT)
+        );
+    }
+    /// An error without an OS errno is left as it is.
+    #[test]
+    fn non_os_error_is_unchanged() {
+        let error = with_os_errno(io::Error::other("bad ACL entry"));
+        assert_eq!(error.raw_os_error(), None);
+        assert_eq!(error.to_string(), "bad ACL entry");
+    }
+}

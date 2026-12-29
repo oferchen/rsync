@@ -800,7 +800,7 @@ mod incremental_mode_tests {
 
         // Call the delete pass the same way `run_pipelined_incremental` does.
         let mut writer = TestDeletionWriter;
-        let (delete_stats, _io_error_bits, _) = ctx
+        let (delete_stats, _io_error_bits) = ctx
             .delete_extraneous_files(
                 dest,
                 #[cfg(unix)]
@@ -884,7 +884,7 @@ mod incremental_mode_tests {
             .push(FileEntry::new_file("subdir/child.txt".into(), 4, 0o644));
 
         let mut writer = TestDeletionWriter;
-        let (_stats, io_bits, _) = ctx
+        let (_stats, io_bits) = ctx
             .delete_extraneous_files(
                 dest,
                 #[cfg(unix)]

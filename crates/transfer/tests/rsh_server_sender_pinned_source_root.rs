@@ -7,14 +7,16 @@
 //! by dev/ino, and `sender.c:694-704` opens content beneath that held root, so
 //! the escaping component is refused and the file fails with exit 23.
 //!
-//! The swap is made deterministic with a per-directory merge file (`-F`) that
-//! is a FIFO in a directory scanned after the target: the sender blocks
-//! opening it mid-scan, the test swaps the already-listed directory, then
-//! releases the FIFO so the scan completes and the content opens run.
+//! The swap is made deterministic by holding the file list back: the remote
+//! shell sends the server's output through the test, which swaps the directory
+//! when the name of the file in it arrives and only then passes that name on.
+//! The client cannot ask for a file before it has its name, so the content open
+//! comes after the swap, with and without incremental recursion.
 #![cfg(unix)]
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
@@ -23,38 +25,49 @@ use test_support::{
     CliOutput, LSH_STUB_BIN, LshRunnerStub, OcRsyncCliRunner, create_tempdir, require_binaries,
 };
 
-/// Bounds every wait so a sender that never reaches the FIFO fails the test.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Bounds every wait so a stalled transfer fails the test.
+const TIMEOUT: Duration = Duration::from_secs(60);
+/// As long as [`SECRET`]: a sender that follows the swap sends the listed size.
+const IN_TREE: &[u8] = b"in-tree-secret\n";
 const SECRET: &[u8] = b"outside-secret\n";
+/// The only file. It shares no prefix with `a`, so it is on the wire whole.
+const NAME: &str = "scanned-last";
 
-/// Builds `root/src/a/f`, `root/src/zz/.rsync-filter` (a FIFO) and the
-/// escape target `root/outside/f`.
-fn fixture(root: &Path) -> PathBuf {
-    let src = root.join("src");
-    fs::create_dir_all(src.join("a")).expect("mkdir a");
-    fs::create_dir_all(src.join("zz")).expect("mkdir zz");
-    fs::create_dir_all(root.join("outside")).expect("mkdir outside");
-    fs::write(src.join("a/f"), b"in-tree\n").expect("write a/f");
-    fs::write(root.join("outside/f"), SECRET).expect("write outside/f");
-    let fifo = src.join("zz/.rsync-filter");
-    let status = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
-    assert!(status.success(), "mkfifo failed");
-    fifo
+/// Builds `NAME` in `root/src/a` and in the escape target `root/outside`, and
+/// `root/rsh`: a remote shell whose server writes to the FIFO `listed` and
+/// whose client reads from the FIFO `released`.
+fn fixture(root: &Path) {
+    for (dir, content) in [("src/a", IN_TREE), ("outside", SECRET)] {
+        fs::create_dir_all(root.join(dir)).expect("mkdir");
+        fs::write(root.join(dir).join(NAME), content).expect("write file");
+    }
+    for name in ["listed", "released"] {
+        let status = Command::new("mkfifo").arg(root.join(name)).status();
+        assert!(status.expect("mkfifo").success(), "mkfifo failed");
+    }
+    let rsh = root.join("rsh");
+    let at = root.display();
+    // A background job reads /dev/null unless its input is named.
+    let script = format!(
+        "#!/bin/sh\nshift\nexec 3<&0\n\"$@\" <&3 >'{at}/listed' &\ncat '{at}/released'\nwait $!\n"
+    );
+    fs::write(&rsh, script).expect("write rsh");
+    fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod rsh");
 }
 
-/// Pulls `src/` through the lsh stub with `-F`, on its own thread.
-fn spawn_pull(root: &Path, sandbox_off: bool) -> mpsc::Receiver<CliOutput> {
-    let stub = LshRunnerStub::locate().expect("lsh-stub located");
+/// Pulls `src/` with `root/rsh` on its own thread.
+fn spawn_pull(root: &Path, recursion: &str, sandbox_off: bool) -> mpsc::Receiver<CliOutput> {
     let mut runner = OcRsyncCliRunner::new()
-        .arg("-aF")
-        .arg(format!("--rsh={}", stub.path().display()))
+        .arg("-a")
+        .arg(recursion)
+        .arg(format!("--rsh={}", root.join("rsh").display()))
         .arg(format!(
             "--rsync-path={}",
             test_support::oc_rsync_bin().display()
         ))
         .arg(format!("localhost:{}/", root.join("src").display()))
         .arg(format!("{}/", root.join("dst").display()))
-        .timeout(HANDSHAKE_TIMEOUT);
+        .timeout(TIMEOUT);
     if sandbox_off {
         runner = runner
             .env("OC_RSYNC_NO_LANDLOCK", "1")
@@ -67,35 +80,46 @@ fn spawn_pull(root: &Path, sandbox_off: bool) -> mpsc::Receiver<CliOutput> {
     rx
 }
 
-/// Waits until the sender has opened the FIFO for reading, which proves the
-/// scan has already listed `a`, then swaps `a` for an escaping symlink and
-/// releases the FIFO.
-fn swap_mid_scan(root: &Path, fifo: PathBuf) {
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(fs::OpenOptions::new().write(true).open(fifo));
-    });
-    let writer = rx
-        .recv_timeout(HANDSHAKE_TIMEOUT)
-        .expect("the sender never opened the merge-file FIFO")
-        .expect("open FIFO for writing");
+/// Passes the server's output on, and swaps `a` for an escaping symlink before
+/// it releases the name of the file in it. Returns whether the swap was made.
+fn swap_after_the_scan(root: &Path) -> io::Result<bool> {
+    let mut from_server = File::open(root.join("listed"))?;
+    let mut to_client = File::options().write(true).open(root.join("released"))?;
     let src = root.join("src");
-    fs::rename(src.join("a"), src.join("a.moved")).expect("move a aside");
-    symlink("../outside", src.join("a")).expect("escaping symlink");
-    drop(writer);
+    let mut seen = Vec::new();
+    let mut swapped = false;
+    let mut chunk = [0; 4096];
+    loop {
+        let count = from_server.read(&mut chunk)?;
+        if count == 0 {
+            return Ok(swapped);
+        }
+        seen.extend_from_slice(&chunk[..count]);
+        if !swapped && seen.windows(NAME.len()).any(|name| name == NAME.as_bytes()) {
+            fs::rename(src.join("a"), src.join("a.moved"))?;
+            symlink("../outside", src.join("a"))?;
+            swapped = true;
+        }
+        to_client.write_all(&chunk[..count])?;
+    }
 }
 
-fn pull_with_swap(sandbox_off: bool) {
-    require_binaries!("oc-rsync", LSH_STUB_BIN);
+fn pull_with_swap(recursion: &str, sandbox_off: bool) {
+    require_binaries!("oc-rsync");
     let tmp = create_tempdir();
-    let fifo = fixture(tmp.path());
-    let done = spawn_pull(tmp.path(), sandbox_off);
-    swap_mid_scan(tmp.path(), fifo);
-    let out = done
-        .recv_timeout(HANDSHAKE_TIMEOUT)
-        .expect("pull did not finish");
+    fixture(tmp.path());
+    let done = spawn_pull(tmp.path(), recursion, sandbox_off);
+    let (tx, relayed) = mpsc::channel();
+    let root = tmp.path().to_path_buf();
+    thread::spawn(move || tx.send(swap_after_the_scan(&root)));
+    let swapped = relayed.recv_timeout(TIMEOUT).expect("relay did not finish");
+    assert!(
+        swapped.expect("relay"),
+        "the file list never named the file"
+    );
+    let out = done.recv_timeout(TIMEOUT).expect("pull did not finish");
 
-    let leaked = fs::read(tmp.path().join("dst/a/f")).ok();
+    let leaked = fs::read(tmp.path().join("dst/a").join(NAME)).ok();
     assert_ne!(
         leaked.as_deref(),
         Some(SECRET),
@@ -107,14 +131,24 @@ fn pull_with_swap(sandbox_off: bool) {
 
 #[test]
 fn rsh_sender_refuses_a_directory_swapped_after_the_scan() {
-    pull_with_swap(false);
+    pull_with_swap("--inc-recursive", false);
+}
+
+#[test]
+fn rsh_sender_refuses_a_swapped_directory_without_incremental_recursion() {
+    pull_with_swap("--no-inc-recursive", false);
 }
 
 /// The same refusal must come from the sender's own open, not from the
 /// kernel sandbox layers.
 #[test]
 fn rsh_sender_refuses_a_swapped_directory_without_the_kernel_sandbox() {
-    pull_with_swap(true);
+    pull_with_swap("--inc-recursive", true);
+}
+
+#[test]
+fn rsh_sender_refuses_a_swapped_directory_without_either() {
+    pull_with_swap("--no-inc-recursive", true);
 }
 
 /// `from/sym-to-dir/..` stats as `other` but cleans to `from`, so the held
@@ -147,7 +181,7 @@ fn rsh_sender_refuses_a_parent_dir_operand_through_a_symlinked_component() {
             base.join("from/sym-to-dir/..").display()
         ))
         .arg(format!("{}/", dst.display()))
-        .timeout(HANDSHAKE_TIMEOUT)
+        .timeout(TIMEOUT)
         .run()
         .expect("pull run");
     // The libc's own ELOOP text: glibc and musl word it differently.

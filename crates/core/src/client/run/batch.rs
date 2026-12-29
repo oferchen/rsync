@@ -17,9 +17,10 @@ use crate::rsync_error;
 use super::super::config::{ClientConfig, FilterRuleSpec, StrongChecksumAlgorithm};
 use super::super::error::{
     ClientError, cause_line_error, connection_unexpectedly_closed_error, local_abort_error,
+    remote_exit_error,
 };
 use super::super::remote;
-use super::super::summary::ClientSummary;
+use super::super::summary::{ClientEvent, ClientSummary};
 
 /// Validates that `--read-batch` is not combined with remote destinations
 /// and dispatches to [`replay_batch`] when in read mode.
@@ -441,7 +442,18 @@ fn replay_batch(
         })?;
 
     let start = std::time::Instant::now();
-    let stats = ctx.run_local_replay(body, None).map_err(map_replay_error)?;
+    let stats = match ctx.run_local_replay(body, None) {
+        Ok(stats) => stats,
+        Err(error) => {
+            let lost_place = transfer::ReplayStreamError::from_io(&error).is_some();
+            let error = map_replay_error(error);
+            return Err(if lost_place && (config.dry_run() || config.list_only()) {
+                error.with_unfinished_summary(unfinished_replay(&ctx, start.elapsed()))
+            } else {
+                error
+            });
+        }
+    };
 
     // upstream: main.c:362-373 - the --read-batch side surfaces the replayed
     // totals through output_summary(). The receiver ran for real, so reuse the
@@ -461,17 +473,45 @@ fn replay_batch(
     // its own line; hand each to the CLI's out-format renderer, exactly as the
     // daemon/SSH pull drivers drain their itemize sink. Empty for plain
     // `-v`/`-i` (those printed their own output during the replay).
-    let mut itemize_sink = remote::itemize_sink::ItemizeEventSink::new(true);
-    for row in ctx.drain_event_rows() {
-        use crate::server::ItemizeCallback as _;
-        itemize_sink.on_itemize_row(&row.as_row());
-    }
-    let events = itemize_sink.take_events();
-    if !events.is_empty() {
+    let events = drain_replay_events(&ctx);
+    // A `--list-only` summary already carries the listing as its events.
+    if !events.is_empty() && !config.list_only() {
         summary = summary.with_events(events);
     }
 
     Ok(summary)
+}
+
+/// The buffered `--out-format` rows of a replay as client events.
+fn drain_replay_events(ctx: &crate::server::ReceiverContext) -> Vec<ClientEvent> {
+    use crate::server::ItemizeCallback as _;
+
+    let mut itemize_sink = remote::itemize_sink::ItemizeEventSink::new(true);
+    for row in ctx.drain_event_rows() {
+        itemize_sink.on_itemize_row(&row.as_row());
+    }
+    itemize_sink.take_events()
+}
+
+/// What a replay that lost its place in the batch had listed or logged by then:
+/// the listing under `--list-only`, else the `--out-format` rows.
+fn unfinished_replay(
+    ctx: &crate::server::ReceiverContext,
+    elapsed: std::time::Duration,
+) -> ClientSummary {
+    let listing = remote::daemon_transfer::convert_server_stats_to_summary(
+        crate::server::ServerStats::Receiver(crate::server::TransferStats {
+            list_only_entries: ctx.unfinished_listing(),
+            ..Default::default()
+        }),
+        elapsed,
+    );
+    let rows = drain_replay_events(ctx);
+    if listing.events().is_empty() {
+        listing.with_events(rows)
+    } else {
+        listing
+    }
 }
 
 /// Maps a failed replay of the recorded stream onto upstream's exit codes.
@@ -494,8 +534,57 @@ fn map_replay_error(e: std::io::Error) -> ClientError {
     ) {
         return ClientError::new(2, rsync_error!(2, "{}", e).with_role(Role::Client));
     }
+    if let Some(replay) = transfer::ReplayStreamError::from_io(&e) {
+        return replay_stream_error(replay);
+    }
     let msg = format!("batch replay failed: {e}");
     ClientError::new(1, rsync_error!(1, "{}", msg).with_role(Role::Client))
+}
+
+/// Reports a replay that lost its place in the batch, with the lines and the
+/// exit code of upstream's two processes.
+///
+/// The receiver prints the cause. While rows are read it then sends its code to
+/// the generator, which ends the run with that code and prints nothing, unless
+/// the code is one of those `cleanup.c` leaves to the closed pipe. After the
+/// rows (`shutting_down`) it never sends one: from protocol 31 on the generator
+/// is still reading and finds the pipe closed, below it takes the receiver's
+/// status when it waits for it.
+///
+/// A batch that ends inside a row makes rsync 3.5.2 wait for ever: io.c's
+/// `perform_io()` drops `batch_fd` and never raises the end of file. There is
+/// no code to match, so the run ends here as io.c:299-303 `whine_about_eof()`
+/// reports a closed stream.
+fn replay_stream_error(error: &transfer::ReplayStreamError) -> ClientError {
+    use crate::exit_code::ExitCode;
+    use transfer::ReplayStreamFault;
+
+    let closed =
+        |role| connection_unexpectedly_closed_error(error.bytes_read(), ExitCode::StreamIo, role);
+    let (line, code) = match error.fault() {
+        ReplayStreamFault::Eof => return closed(Role::Receiver),
+        ReplayStreamFault::EofInFileList => return batch_ended_before_rows(),
+        // upstream: the generator ends the run and kills the receiver.
+        ReplayStreamFault::GeneratorProtocol(line) => {
+            return remote_exit_error(ExitCode::Signal1, Role::Receiver)
+                .with_exit_code(ExitCode::Protocol)
+                .after(cause_line_error(
+                    line.clone(),
+                    ExitCode::Protocol,
+                    Role::Generator,
+                ));
+        }
+        ReplayStreamFault::Protocol(line) => (line, ExitCode::Protocol),
+        ReplayStreamFault::Stream(line) => (line, ExitCode::StreamIo),
+    };
+    let receiver = cause_line_error(line.clone(), code, Role::Receiver);
+    if error.at_goodbye() && error.protocol() < 31 {
+        remote_exit_error(code, Role::Generator).after(receiver)
+    } else if error.at_goodbye() || code == ExitCode::StreamIo {
+        closed(Role::Generator).after(receiver)
+    } else {
+        receiver
+    }
 }
 
 /// Reconciles the invocation's options with the batch header's stream flags,
@@ -522,9 +611,27 @@ fn reconcile_with_batch(
     Ok(reconciled.flags)
 }
 
+/// The end of a batch in its header or file list, which upstream reads before
+/// do_recv() forks.
+///
+/// upstream: io.c:299-303 `whine_about_eof()`. The count is always 0: bytes
+/// read from `batch_fd` are not added to `stats.total_read`.
+fn batch_ended_before_rows() -> ClientError {
+    connection_unexpectedly_closed_error(
+        0,
+        crate::exit_code::ExitCode::StreamIo,
+        Role::PreForkReceiver,
+    )
+}
+
 /// Maps a batch open/header/reconcile error onto upstream's exit codes.
 fn map_batch_error(e: engine::batch::BatchError) -> ClientError {
     match e {
+        engine::batch::BatchError::Io(ref io_err)
+            if io_err.kind() == std::io::ErrorKind::UnexpectedEof =>
+        {
+            batch_ended_before_rows()
+        }
         // upstream: batch.c:137-142 - an --iconv mismatch aborts with
         // RERR_SYNTAX (exit 1) printing the bare reconcile message.
         engine::batch::BatchError::FlagMismatch(msg) => {

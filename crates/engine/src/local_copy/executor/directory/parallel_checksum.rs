@@ -12,6 +12,11 @@
 //! Every directory's same-size pairs are hashed in one batch before the
 //! sequential copy loop, which then reads each decision from a
 //! [`ChecksumCache`].
+//!
+//! A `--checksum` run that writes a batch does send the sum somewhere: the
+//! batch's file list holds the whole-file digest of every regular file. Such a
+//! run takes [`ChecksumCache::with_file_digests`], which compares through
+//! those same digests so no source is read twice for its sum.
 
 use std::collections::HashMap;
 use std::io;
@@ -19,7 +24,8 @@ use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use checksums::parallel::{
-    BlockDigests, FileHasher, FileJob, MAX_FILE_DIGEST_LEN, hash_files_blocked,
+    BlockDigests, FileDigest, FileHasher, FileJob, MAX_FILE_DIGEST_LEN, hash_files,
+    hash_files_blocked,
 };
 use checksums::strong::{Md4, Md5, Sha1, StrongDigest, Xxh3, Xxh3_128, Xxh64};
 
@@ -193,6 +199,46 @@ impl ChecksumCache {
         }
     }
 
+    /// Hashes every source, and the destination of every pair, whole and in one
+    /// parallel batch. Returns the pairs' decisions and the sources' digests in
+    /// `sources` order, `None` for a source that could not be read in full.
+    ///
+    /// Each pair's source must be one of `sources`.
+    pub(crate) fn with_file_digests(
+        sources: &[FileJob<'_>],
+        pairs: &[FilePair],
+        algorithm: SignatureAlgorithm,
+    ) -> (Self, Vec<Option<FileDigest>>) {
+        let mut jobs = sources.to_vec();
+        jobs.extend(pairs.iter().map(|pair| FileJob {
+            path: &pair.destination,
+            len: pair.destination_size,
+        }));
+        let mut digests: Vec<Option<FileDigest>> =
+            hash_files(&jobs, || LocalFileHasher::new(algorithm))
+                .into_iter()
+                .map(Result::ok)
+                .collect();
+        let destinations = digests.split_off(sources.len());
+        let by_source: HashMap<&Path, Option<FileDigest>> = sources
+            .iter()
+            .map(|job| job.path)
+            .zip(digests.iter().copied())
+            .collect();
+        let inner = pairs
+            .iter()
+            .zip(destinations)
+            .map(|(pair, destination)| {
+                let source = by_source.get(pair.source.as_path()).copied().flatten();
+                (
+                    pair.source.clone(),
+                    source.is_some() && source == destination,
+                )
+            })
+            .collect();
+        (Self { inner }, digests)
+    }
+
     /// Returns `Some(true)` when the source matched its destination,
     /// `Some(false)` when it differed or could not be read, and `None` when
     /// the path was not in the batch.
@@ -276,6 +322,66 @@ mod tests {
                 pairs[index].source.display()
             );
         }
+    }
+
+    /// The batch arm decides as the comparing arm does, and hands back the
+    /// exact whole-file digest of every source, paired or not, also for a file
+    /// the comparing arm would split into blocks.
+    #[test]
+    fn file_digests_are_whole_file_sums_and_decide_alike() {
+        let dir = create_tempdir();
+        let large = pattern(2 * BLOCK + 4096);
+        let same = pair(dir.path(), "same", &large, &large);
+        let diff = pair(dir.path(), "diff", b"same bytes", b"same bytez");
+        let unpaired = pair(dir.path(), "new", b"", b"");
+        let missing = dir.path().join("missing");
+        let sources = [
+            FileJob {
+                path: &same.source,
+                len: same.source_size,
+            },
+            FileJob {
+                path: &diff.source,
+                len: diff.source_size,
+            },
+            FileJob {
+                path: &unpaired.source,
+                len: 0,
+            },
+            FileJob {
+                path: &missing,
+                len: 4,
+            },
+        ];
+        let pairs = [same.clone(), diff.clone()];
+        let (cache, digests) = ChecksumCache::with_file_digests(&sources, &pairs, md5());
+
+        assert_eq!(cache.lookup(&same.source), Some(true));
+        assert_eq!(cache.lookup(&diff.source), Some(false));
+        assert_eq!(cache.lookup(&unpaired.source), None);
+        let expected: [Option<&[u8]>; 4] = [Some(&large), Some(b"same bytes"), Some(b""), None];
+        for (digest, data) in digests.iter().zip(expected) {
+            assert_eq!(
+                digest.as_ref().map(FileDigest::as_bytes),
+                data.map(Md5::digest).as_ref().map(AsRef::as_ref),
+            );
+        }
+    }
+
+    /// Two unreadable sides are not a match.
+    #[test]
+    fn file_digests_never_match_unreadable_files() {
+        let dir = create_tempdir();
+        let mut gone = pair(dir.path(), "gone", b"content", b"content");
+        fs::remove_file(&gone.source).unwrap();
+        gone.destination = dir.path().join("nonexistent");
+        let sources = [FileJob {
+            path: &gone.source,
+            len: gone.source_size,
+        }];
+        let (cache, _) =
+            ChecksumCache::with_file_digests(&sources, std::slice::from_ref(&gone), md5());
+        assert_eq!(cache.lookup(&gone.source), Some(false));
     }
 
     /// A size mismatch is a change without reading either file, and a

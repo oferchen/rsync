@@ -24,7 +24,7 @@
 //! for protocol >= 29 (`rsync.c:384-385`), the basis-type byte on
 //! `ITEM_BASIS_TYPE_FOLLOWS` (`rsync.c:404-405`) and the xname vstring on
 //! `ITEM_XNAME_FOLLOWS` (`rsync.c:408-410`). That tail lives in
-//! [`SenderAttrs::read_attrs_after_ndx`].
+//! [`SenderAttrs::read_iflags`] and [`SenderAttrs::read_names`].
 //!
 //! # Why a sink trait
 //!
@@ -63,7 +63,7 @@
 //!   the sender's open-coded request loop
 //!   (`generator/transfer/transfer_loop.rs`), which owns a writer.
 //! - **The xname `sanitize_path()` pass** (`rsync.c:426-429`) stays with its
-//!   current owner, [`SenderAttrs::read_attrs_after_ndx`]'s basis-xname
+//!   current owner, [`SenderAttrs::read_names`]'s basis-xname
 //!   sanitizer. The non-regular-file guard (`rsync.c:436-444`) is **not** an
 //!   omission: it lives in [`read_ndx_and_attrs`] via
 //!   [`FlistMarkerSink::ndx_is_regular_file`], and the sender's open-coded
@@ -78,6 +78,7 @@ use protocol::codec::{NDX_DEL_STATS, NDX_DONE, NDX_FLIST_EOF, NDX_FLIST_OFFSET, 
 use protocol::stats::DeleteStats;
 
 use super::ReceiverContext;
+use super::replay_error::ReplayStage;
 use super::wire::SenderAttrs;
 use crate::reader::ServerReader;
 
@@ -703,14 +704,9 @@ where
         }
     };
 
-    // upstream: rsync.c:384-433 - iflags, then the optional basis-type byte
-    // and xname vstring.
-    let attrs = SenderAttrs::read_attrs_after_ndx(
-        reader,
-        protocol_version,
-        preserve_xattrs,
-        want_xattr_optim,
-    )?;
+    // upstream: rsync.c:384-385 - the index is checked before the fields the
+    // flags announce are read.
+    let iflags = SenderAttrs::read_iflags(reader, protocol_version)?;
 
     // upstream: rsync.c:387-392 - the protocol-29 keep-alive frame:
     //   if (protocol_version < 30 && ndx == cur_flist->used && iflags == ITEM_IS_NEW)
@@ -728,7 +724,7 @@ where
     // upstream answers with silence.
     if protocol_version < 30
         && ndx == sink.last_file_ndx() + 1
-        && attrs.iflags == SenderAttrs::ITEM_IS_NEW
+        && iflags == SenderAttrs::ITEM_IS_NEW
     {
         return Ok(NdxAttrsStep::Marker);
     }
@@ -740,6 +736,9 @@ where
     if ndx < first || ndx > last {
         return Err(file_list_index_not_live(ndx, first, last, sink.role()));
     }
+
+    // upstream: rsync.c:404-431 - the optional basis-type byte and xname.
+    let mut attrs = SenderAttrs::read_names(reader, iflags)?;
 
     // upstream: rsync.c:436-444 - an ITEM_TRANSFER frame must name a
     // regular file: `i = ndx - cur_flist->ndx_start; if (i < 0 ||
@@ -755,6 +754,10 @@ where
             non_regular_transfer_request(ndx, sink.role())
         });
     }
+
+    // upstream: receiver.c:913-915 - read by the caller of
+    // read_ndx_and_attrs(), once the row itself is accepted.
+    attrs.read_xattr_values(reader, preserve_xattrs, want_xattr_optim)?;
 
     Ok(NdxAttrsStep::Item(ndx, attrs))
 }
@@ -774,7 +777,10 @@ impl FlistMarkerSink for ReceiverContext {
     fn last_file_ndx(&self) -> i32 {
         // upstream: rsync.c:346-349 - `first_flist->prev->ndx_start +
         // first_flist->prev->used - 1`, i.e. the last index of the newest
-        // segment, or -1 when no list has been received yet.
+        // segment, or -1 when no list has been received yet or all are freed.
+        if self.replay_freed_lists >= self.ndx_segments.len() {
+            return -1;
+        }
         let &(flat_start, ndx_start) = self
             .ndx_segments
             .last()
@@ -787,7 +793,7 @@ impl FlistMarkerSink for ReceiverContext {
         // upstream: rsync.c:972-975 - `first_flist->ndx_start - 1`. Segments
         // below `first_segment_idx` were freed in lockstep with the sender.
         self.ndx_segments
-            .get(self.first_segment_idx)
+            .get(self.first_segment_idx.max(self.replay_freed_lists))
             .map_or(0, |&(_, ndx_start)| ndx_start - 1)
     }
 
@@ -880,10 +886,21 @@ impl FlistMarkerSink for ReceiverContext {
         raw_ndx: i32,
         mark: u64,
     ) -> io::Result<()> {
+        let after_flist_eof = self.flist_eof;
         let Some(point) = self.fork_point().map(Arc::clone) else {
-            return self
-                .receive_one_extra_segment(reader, raw_ndx, mark)
-                .map(|_| ());
+            self.receive_one_extra_segment(reader, raw_ndx, mark)?;
+            // upstream: a dry run's generator keeps no file in progress
+            // (generator.c:2413), so past NDX_FLIST_EOF it has freed every
+            // list. The receiver still holds one and takes the sub-list; the
+            // copy it forwards is refused by the generator (flist.c:3149).
+            if after_flist_eof
+                && self.config.flags.dry_run
+                && self.replay_stage == ReplayStage::Rows
+            {
+                self.replay_stage = ReplayStage::ListForwardedTooLate;
+                return Err(subflist_after_final_flist_freed());
+            }
+            return Ok(());
         };
         // upstream: rsync.c:377-381 - start_flist_forward() writes the dir
         // index as a 4-byte int, then read_buf() copies every byte the

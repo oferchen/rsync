@@ -340,6 +340,40 @@ impl GeneratorContext {
             entry.set_hardlink_ino(identity.file_index as i64);
         }
 
+        // upstream: flist.c:1970-1971 send_file_name() applies the client
+        // `--chmod` (chmod_modes) to each entry's mode as the sender builds the
+        // file list, and clientserver.c:1299 appends the daemon module
+        // `outgoing chmod` to that same `chmod_modes` list. On a push oc is the
+        // sender, so both modifier sources must rewrite the wire-emitted mode
+        // here; only then does the remote receiver materialise the transformed
+        // mode and itemize the `p` (perms-changed) flag. Applied before the
+        // ACL and xattr reads, as upstream tweaks the mode before get_acl().
+        // Symlinks are skipped (upstream `!S_ISLNK(file->mode)`); the chmod
+        // parser preserves the file-type bits, so the entry's S_IFREG/S_IFDIR
+        // classification is untouched. Order mirrors the receiver's
+        // merge_chmod: daemon modes first, then the client's.
+        if !entry.is_symlink() {
+            for modifiers in [
+                self.config.daemon_outgoing_chmod.as_ref(),
+                self.config.chmod.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let rewritten = modifiers.apply(entry.mode(), file_type.is_dir());
+                entry.set_mode(rewritten);
+            }
+        }
+        // upstream: flist.c:2053-2060 send_file_name() reads the ACL with the
+        // tweaked mode, before get_xattr(), and drops the entry when
+        // get_acl() fails.
+        #[cfg(all(
+            feature = "acl",
+            any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+        ))]
+        if self.config.flags.acls && !entry.is_symlink() {
+            self.read_entry_acls(full_path, &mut entry)?;
+        }
         // upstream: flist.c:make_file() -> get_xattr() reads xattrs for -X mode
         #[cfg(any(unix, windows))]
         if self.config.flags.xattrs {
@@ -350,15 +384,17 @@ impl GeneratorContext {
                 flags.devices,
                 flags.specials,
             ) {
-                // Follow symlinks only for non-symlink entries (lgetxattr for symlinks)
-                let follow = !file_type.is_symlink();
                 let xattr_filter = self.xattr_name_filter();
                 let predicate = xattr_filter.map(|set| {
                     move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Sender)
                 });
                 let opts = metadata::XattrSendOptions {
                     role: metadata::XattrRole::Sender,
-                    follow_symlinks: follow,
+                    // upstream: flist.c:2066 get_xattr(fname, -1, ...) lists and
+                    // reads by path with llistxattr/lgetxattr (xattrs.c:161-162,
+                    // 199-200): the entry itself, never a symlink's target, so
+                    // -L changes the entry type but not whose xattrs are sent.
+                    follow_symlinks: false,
                     // upstream: xattrs.c:249 - `am_sender` forces user_only = 0,
                     // so the sender transmits every namespace but system.*;
                     // under --fake-super (`am_root < 0`) it also strips the
@@ -395,31 +431,6 @@ impl GeneratorContext {
                 list.push(sddl_entry);
                 list.sort_by_name();
                 entry.set_xattr_list(list);
-            }
-        }
-
-        // upstream: flist.c:2034-2035 send_file_name() applies the client
-        // `--chmod` (chmod_modes) to each entry's mode as the sender builds the
-        // file list, and clientserver.c:1299 appends the daemon module
-        // `outgoing chmod` to that same `chmod_modes` list. On a push oc is the
-        // sender, so both modifier sources must rewrite the wire-emitted mode
-        // here; only then does the remote receiver materialise the transformed
-        // mode and itemize the `p` (perms-changed) flag. Applied after every
-        // other flist field is populated but before the caller serialises it.
-        // Symlinks are skipped (upstream `!S_ISLNK(file->mode)`); the chmod
-        // parser preserves the file-type bits, so the entry's S_IFREG/S_IFDIR
-        // classification is untouched. Order mirrors the receiver's
-        // merge_chmod: daemon modes first, then the client's.
-        if !entry.is_symlink() {
-            for modifiers in [
-                self.config.daemon_outgoing_chmod.as_ref(),
-                self.config.chmod.as_ref(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                let rewritten = modifiers.apply(entry.mode(), file_type.is_dir());
-                entry.set_mode(rewritten);
             }
         }
 

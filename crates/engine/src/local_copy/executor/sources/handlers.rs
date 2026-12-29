@@ -13,9 +13,9 @@ use crate::local_copy::{is_device, is_fifo};
 use ::metadata::MetadataOptions;
 
 use super::super::{
-    capture_batch_file_entry, copy_device, copy_directory_recursive, copy_directory_walk_one_level,
-    copy_fifo, copy_file, copy_symlink, non_empty_path, symlink_target_is_safe,
-    transcode_filename_component,
+    EntryOrigin, capture_batch_file_entry, copy_device, copy_directory_recursive,
+    copy_directory_walk_one_level, copy_fifo, copy_file, copy_symlink, non_empty_path,
+    prefetch_operand_checksum, symlink_target_is_safe, transcode_filename_component,
 };
 use super::destination::{compute_special_target_path, compute_target_path};
 use super::metadata::resolve_effective_metadata;
@@ -56,6 +56,38 @@ fn record_skipped_symlink(
             }
         }
     }
+}
+
+/// Lists a parent directory a `--relative` operand implies in the batch and the
+/// wire model. A parent whose ACL or xattrs cannot be read is left out, as
+/// upstream leaves it out.
+///
+/// upstream: flist.c:2455-2513 send_implied_dirs(), flist.c:2940-2942 for the
+/// `.` of a leading `./`.
+pub(super) fn capture_implied_parent(
+    context: &mut CopyContext,
+    source_dir: &Path,
+    destination_dir: &Path,
+    relative: &Path,
+    metadata: &Metadata,
+) -> Result<(), LocalCopyError> {
+    if context.batch_writer().is_none() && !context.wire_tally_active() {
+        return Ok(());
+    }
+    if !read_operand_attrs(context, source_dir, metadata, relative) {
+        return Ok(());
+    }
+    let captured = capture_batch_file_entry(
+        context,
+        source_dir,
+        destination_dir,
+        relative,
+        metadata,
+        EntryOrigin::ImpliedParent,
+        0,
+    );
+    context.take_entry_attrs();
+    captured
 }
 
 /// Reads an operand's ACL and xattrs into the entry slot as the sender half
@@ -123,19 +155,22 @@ pub(super) fn handle_directory_contents_copy(
     // so no extra prefix in the relative path.
     context.set_safety_depth_offset(0);
 
-    if !read_operand_attrs(context, source_path, metadata, Path::new(".")) {
+    // A trailing-slash source is listed as "." (DOTDIR_NAME), but under
+    // `--relative` as the directory itself (SLASH_ENDING_NAME).
+    // upstream: flist.c:2893-2907 send_file_list()
+    let listed_name = relative_root
+        .and_then(|root| non_empty_path(root.as_path()))
+        .unwrap_or_else(|| Path::new("."));
+    if !read_operand_attrs(context, source_path, metadata, listed_name) {
         return Ok(true);
     }
-    // upstream: flist.c:send_file_list() - a trailing-slash source becomes
-    // "." (DOTDIR_NAME) as the first flist entry. Capture this root entry
-    // so the batch file matches upstream's wire format.
     capture_batch_file_entry(
         context,
         source_path,
         &target_root,
-        Path::new("."),
+        listed_name,
         metadata,
-        true,
+        EntryOrigin::Operand,
         0,
     )?;
 
@@ -228,10 +263,24 @@ pub(super) fn handle_directory_copy(
     if !read_operand_attrs(context, source_path, metadata, &relative) {
         return Ok(());
     }
-    // upstream: flist.c:send_file_list() - the source directory is sent as
-    // the first flist entry with FLAG_TOP_DIR | FLAG_CONTENT_DIR. Capture
-    // it so the batch file matches upstream's wire format.
-    capture_batch_file_entry(context, source_path, &target, &relative, metadata, true, 0)?;
+    // upstream: flist.c:3003-3024 send_file_list() - with `-r` the source
+    // directory is sent with FLAG_TOP_DIR | FLAG_CONTENT_DIR, without it a
+    // plain name carries neither. Capture it so the batch file matches
+    // upstream's wire format.
+    let origin = if recursion_enabled {
+        EntryOrigin::Operand
+    } else {
+        EntryOrigin::WithoutContents
+    };
+    capture_batch_file_entry(
+        context,
+        source_path,
+        &target,
+        &relative,
+        metadata,
+        origin,
+        0,
+    )?;
 
     copy_directory_recursive(
         context,
@@ -463,6 +512,7 @@ pub(super) fn handle_non_directory_source(
         if !context.claim_destination(&target) {
             return Ok(());
         }
+        prefetch_operand_checksum(context, source_path, effective_metadata.len(), &target);
         // upstream: batch.c - single-file transfers emit flist entry + delta
         // data just like recursive directory transfers.
         if let Some(rel) = record_path {
@@ -472,7 +522,7 @@ pub(super) fn handle_non_directory_source(
                 &target,
                 rel,
                 &effective_metadata,
-                false,
+                EntryOrigin::Operand,
                 0,
             )?;
         }
@@ -482,13 +532,15 @@ pub(super) fn handle_non_directory_source(
         // dir's sweep. Register the file as kept under any deferred deletion
         // queued by an earlier sibling source before the file is written.
         context.register_keep_under_deferred_destination(&target);
-        let _ = copy_file(
+        let copied = copy_file(
             context,
             source_path,
             &target,
             &effective_metadata,
             record_path,
-        )?;
+        );
+        context.clear_checksum_cache();
+        copied?;
     } else if effective_type.is_dir() {
         let target = compute_target_path(
             proc_ctx.destination_path,
