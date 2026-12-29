@@ -16,9 +16,7 @@ use std::time::Duration;
 use logging::debug_log;
 
 use super::stall::{IoStallWatchdog, StallHandle, effective_io_timeout};
-use super::wire::{
-    WireEnds, WireIoPolicy, WirePrimitive, WireReadEnd, WireReader, WireWriteEnd, WireWriter,
-};
+use super::wire::{WireEnds, WirePrimitive, WireReadEnd, WireWriteEnd};
 
 /// Applies stall detection to a completed read/write on a stall-tracked half.
 ///
@@ -108,8 +106,6 @@ pub struct SshConnection {
     stdout: Option<WireReadEnd>,
     /// Kernel primitive behind `stdin`/`stdout`.
     wire_primitive: WirePrimitive,
-    /// io_uring / zero-copy preferences applied to the halves at split time.
-    wire_io: WireIoPolicy,
     connect_watchdog: Option<ConnectWatchdog>,
     /// Data-phase stall watchdog enforcing the negotiated `--timeout`. `None`
     /// when the timeout is disabled (`0`/absent), matching upstream's off state.
@@ -136,7 +132,6 @@ impl SshConnection {
     pub(super) fn new(
         child: Child,
         wire: WireEnds,
-        wire_io: WireIoPolicy,
         connect_timeout: Option<Duration>,
         io_timeout: Option<Duration>,
     ) -> Self {
@@ -149,7 +144,6 @@ impl SshConnection {
             stdin: Some(wire.stdin),
             stdout: Some(wire.stdout),
             wire_primitive: wire.primitive,
-            wire_io,
             connect_watchdog,
             io_stall_watchdog,
             stall,
@@ -276,15 +270,11 @@ impl SshConnection {
     /// - A writer (stdin) for sending data to the remote process
     /// - An owned handle for waiting on the child process
     ///
-    /// On a socketpair wire the halves are driven through io_uring only under
-    /// an explicit `--io-uring` (`IoUringPolicy::Enabled`); otherwise they use
-    /// plain `read`/`write`.
-    ///
     /// # Returns
     ///
     /// Returns `(reader, writer, child_handle)` on success.
     /// Returns an error if stdin, stdout, or the child process has already been
-    /// taken, or if io_uring was explicitly requested but is unavailable.
+    /// taken.
     pub fn split(mut self) -> io::Result<(SshReader, SshWriter, SshChildHandle)> {
         let stdin = self.stdin.take().ok_or_else(|| {
             io::Error::new(io::ErrorKind::BrokenPipe, "stdin has already been closed")
@@ -312,9 +302,6 @@ impl SshConnection {
         // `SshConnection::Drop` from reaping the child we just handed off.
         let child = std::mem::replace(&mut self.child, Arc::new(Mutex::new(None)));
 
-        let stdout = WireReader::new(stdout, self.wire_primitive, self.wire_io)?;
-        let stdin = WireWriter::new(stdin, self.wire_primitive, self.wire_io)?;
-
         let connect_watchdog = self.connect_watchdog.take();
         let io_stall_watchdog = self.io_stall_watchdog.take();
         let stall = self.stall.take();
@@ -337,9 +324,40 @@ impl SshConnection {
 /// Read half of an SSH connection (subprocess stdout).
 #[derive(Debug)]
 pub struct SshReader {
-    stdout: WireReader,
+    stdout: WireReadEnd,
     /// Shared stall handle; `None` when `--timeout` is disabled.
     stall: Option<StallHandle>,
+}
+
+impl SshReader {
+    /// The connection as a transfer uses it, until the transport is dropped.
+    ///
+    /// Both directions are polled together, so that this side takes the remote
+    /// side's output while it waits to write. On Windows the pipes block.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of switching the descriptors to non-blocking mode.
+    ///
+    /// upstream: main.c client_run() - `set_nonblocking(f_in)`,
+    /// `set_nonblocking(f_out)`
+    pub fn transport<'a>(
+        &'a mut self,
+        writer: &'a mut SshWriter,
+    ) -> io::Result<Box<dyn fast_io::transport::Transport + 'a>> {
+        #[cfg(unix)]
+        let transport = fast_io::transport::FdTransport::pair(self, writer)?;
+        #[cfg(not(unix))]
+        let transport = fast_io::transport::BlockingStreams::new(self, writer);
+        Ok(Box::new(transport))
+    }
+}
+
+#[cfg(unix)]
+impl std::os::fd::AsFd for SshReader {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.stdout)
+    }
 }
 
 impl Read for SshReader {
@@ -352,9 +370,16 @@ impl Read for SshReader {
 /// Write half of an SSH connection (subprocess stdin).
 #[derive(Debug)]
 pub struct SshWriter {
-    stdin: WireWriter,
+    stdin: WireWriteEnd,
     /// Shared stall handle; `None` when `--timeout` is disabled.
     stall: Option<StallHandle>,
+}
+
+#[cfg(unix)]
+impl std::os::fd::AsFd for SshWriter {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.stdin)
+    }
 }
 
 impl Write for SshWriter {

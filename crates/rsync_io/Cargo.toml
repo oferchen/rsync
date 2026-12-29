@@ -125,10 +125,6 @@ criterion = { workspace = true }
 aes-gcm = "0.11"
 chacha20poly1305 = "0.11"
 
-# Exercise the io_uring wire paths when this crate is tested on its own.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-fast_io = { path = "../fast_io", default-features = false, features = ["io_uring"] }
-
 [[bench]]
 name = "ssh_cipher"
 harness = false

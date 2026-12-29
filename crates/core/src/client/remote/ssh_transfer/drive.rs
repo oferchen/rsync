@@ -327,7 +327,7 @@ fn run_server_over_ssh_connection(
         build_batch_recording(ctx, is_sender)
     });
 
-    let handshake = match crate::server::perform_handshake_with_max(
+    let mut handshake = match crate::server::perform_handshake_with_max(
         &mut reader,
         &mut writer,
         config.protocol,
@@ -356,6 +356,10 @@ fn run_server_over_ssh_connection(
         ));
     }
     let negotiated_protocol = handshake.protocol.as_u8();
+    // The transfer has its own input buffer; what this one still holds comes
+    // first.
+    handshake.buffered.extend_from_slice(reader.buffer());
+    let mut reader = reader.into_inner();
 
     // upstream: sender.c:699,872 log_item(FCLIENT) - on an SSH push the local
     // side is the sender (ServerRole::Generator) and prints each file's
@@ -390,24 +394,21 @@ fn run_server_over_ssh_connection(
     let fork_point = Arc::new(crate::server::ForkPoint::default());
     let wake_guard = wire_shutdown
         .and_then(|wire| crate::signal::register_io_waker(Arc::new(move || wire.shutdown())));
-    let transfer_result = crate::server::run_server_with_handshake_adopting(
-        config,
-        handshake,
-        &mut reader,
-        &mut writer,
-        crate::server::ServerTransferHooks {
-            progress,
-            batch: batch_recording,
-            itemize: if wants_client_output {
-                Some(&mut itemize_sink as &mut dyn crate::server::ItemizeCallback)
-            } else {
-                None
-            },
-            bytes_read: Some(Arc::clone(&bytes_read)),
-            fork_point: Some(Arc::clone(&fork_point)),
-            ..Default::default()
+    let hooks = crate::server::ServerTransferHooks {
+        progress,
+        batch: batch_recording,
+        itemize: if wants_client_output {
+            Some(&mut itemize_sink as &mut dyn crate::server::ItemizeCallback)
+        } else {
+            None
         },
-    );
+        bytes_read: Some(Arc::clone(&bytes_read)),
+        fork_point: Some(Arc::clone(&fork_point)),
+        ..Default::default()
+    };
+    let transfer_result = reader.transport(&mut writer).and_then(|transport| {
+        crate::server::run_server_over_transport(config, handshake, transport, hooks)
+    });
     // The waker holds duplicates of the wire; release them before the
     // child is waited on, so closing our ends reaches it as end of file.
     drop(wake_guard);

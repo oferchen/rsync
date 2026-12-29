@@ -416,7 +416,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - Capabilities, version and login digests are announced as rsync announces them (#6847, #6984, #6986, #7005)
 - Unexpected indexes, block matches without a basis and a closed connection end with rsync's message and exit code 2, 10 or 12 (#7641, #7642, #8016, #8075, #8237, #8283, #8302, #8921, #9067, #9089, #9165)
 - When the receiving side of a daemon transfer at protocol 29 or 30 (any transfer with rsync 3.0.x) stops with a fatal error, such as a full disk, both sides end: a push exits 12 and a pull 11, as with rsync 3.5.3. Both were 23 in oc-rsync 0.6.4, and builds since then waited for ever (#9626)
-- A push over a remote shell, and a push to or pull from a daemon, no longer stop for ever when many files are asked for at once while the sender is busy sending data, for example 100 files of 4 MiB with `-B700`. **Still open:** a pull over a remote shell, and Windows (#8605, #8753)
+- A push or pull over a remote shell or with a daemon no longer stops for ever when many files are asked for at once while the sender is busy sending data, for example 100 files of 4 MiB with `-B700`. **Still open:** a pull with `ssh://`, a daemon started over a remote shell, and Windows (#8605, #8753)
 - The receiving side of a daemon ends after `--timeout` or the module's `timeout` when the client is silent; it waited for ever. The message names the process as rsync does, for example `[sender] io timeout after 10 seconds -- exiting`, not `[rsyncd]`. A dry-run push to a daemon that stops answering exits 30, not 0 (#8545, #9822)
 
 #### Local copy

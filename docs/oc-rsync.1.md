@@ -983,6 +983,9 @@ exits with an error.
 :   Force io_uring for file I/O (policy *enabled*). Returns an error if
     io_uring is unavailable, including on non-Linux platforms, on Linux
     kernels older than 5.6, or when **io_uring_setup**(2) is blocked.
+    The connection to a remote shell never uses io_uring: both of its directions
+    are watched together, which io_uring calls that wait do not allow.
+    **--debug=pipeline** says so.
     Overrides a previous **--no-io-uring** on the same command line.
 
 **--no-io-uring**

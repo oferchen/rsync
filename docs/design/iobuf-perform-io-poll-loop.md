@@ -9,13 +9,13 @@ Built, by the steps of section 9:
   itself and not by `MuxOut`, so frame boundaries have not changed. The cap is
   checked where a request is admitted (`InFlightRequests::admits`).
 - Step 2 for the daemon's and the client's daemon connection, with the QUIC relay
-  of the daemon, a connect program and `host::module` over a remote shell.
+  of the daemon, a connect program and `host::module` over a remote shell; and for
+  a client over a remote shell.
 - Step 6.
 
-Not built: a client over a remote shell (`ssh_transfer/drive.rs`, embedded SSH),
-a daemon started over a remote shell, QUIC on the client, Windows, and a daemon
-sender with `--zero-copy`. They still use `BlockingStreams`, so case D1 remains
-for a pull over a remote shell.
+Not built: the embedded and the async SSH client, a daemon started over a remote
+shell, QUIC on the client, Windows, and a daemon sender with `--zero-copy`. They
+still use `BlockingStreams`, so case D1 remains for a pull with `ssh://`.
 
 ## 1. Summary
 

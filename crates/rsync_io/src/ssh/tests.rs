@@ -1821,13 +1821,7 @@ fn shutting_the_wire_down_ends_a_blocked_write_with_the_shutdown_error() {
     let mut child = command.spawn().expect("spawn cat");
     drop(command);
     let wire = wire.into_parent_ends(&mut child).expect("parent ends");
-    let connection = super::SshConnection::new(
-        child,
-        wire,
-        super::wire::WireIoPolicy::default(),
-        None,
-        None,
-    );
+    let connection = super::SshConnection::new(child, wire, None, None);
     let shutdown = connection
         .wire_shutdown()
         .expect("dup")
@@ -1862,4 +1856,29 @@ fn shutting_the_wire_down_ends_a_blocked_write_with_the_shutdown_error() {
     );
     wire_thread.join().expect("wire thread");
     fast_io::signal::reset_shutdown_for_testing();
+}
+
+/// WHY: a pull whose requests do not fit into the connection goes on only if the
+/// remote side's data is taken while this side waits for room. A blocking wire
+/// can only wait for one of the two, and both sides then wait for ever.
+#[cfg(unix)]
+#[test]
+fn a_transfer_watches_both_directions_of_the_wire() {
+    let mut command = super::SshCommand::new("");
+    command
+        .set_program("/bin/cat")
+        .set_blocking_io(Some(true))
+        .set_remote_command(Vec::<std::ffi::OsString>::new());
+    let connection = command.spawn().expect("spawn cat");
+    let (mut reader, mut writer, child) = connection.split().expect("split");
+    {
+        let mut transport = reader.transport(&mut writer).expect("transport");
+        assert_eq!(transport.try_write(b"echo").expect("write"), Some(4));
+        assert!(transport.wait(true, false, None).expect("wait").readable);
+        let ready = transport.wait(true, true, None).expect("wait");
+        assert!(ready.readable && ready.writable, "{ready:?}");
+    }
+    drop(writer);
+    drop(reader);
+    assert!(child.wait().expect("reap cat").success());
 }

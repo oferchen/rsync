@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::connection::SshConnection;
 use super::parse::{RemoteShellParseError, parse_remote_shell};
-use super::wire::{WireIoPolicy, configure_wire};
+use super::wire::configure_wire;
 use logging::debug_log;
 use protocol::cmd::{trace_cmd_argv, trace_opening_connection};
 
@@ -83,7 +83,6 @@ pub struct SshCommand {
     target_override: Option<OsString>,
     prefer_aes_gcm: Option<bool>,
     jump_hosts: Option<OsString>,
-    wire_io: WireIoPolicy,
     local_child: bool,
 }
 
@@ -108,7 +107,6 @@ impl SshCommand {
             target_override: None,
             prefer_aes_gcm: None,
             jump_hosts: None,
-            wire_io: WireIoPolicy::default(),
             local_child: false,
         }
     }
@@ -233,24 +231,6 @@ impl SshCommand {
     /// upstream: io.c `set_io_timeout` / `check_timeout`; errcode.h `RERR_TIMEOUT`.
     pub const fn set_io_timeout(&mut self, timeout: Option<Duration>) -> &mut Self {
         self.io_timeout = timeout;
-        self
-    }
-
-    /// Selects whether the parent ends of the socketpair wire are driven
-    /// through io_uring `RECV`/`SEND`. Only `Enabled` (`--io-uring`) does;
-    /// the default `Auto` keeps plain `read`/`write`, since io_uring showed no
-    /// gain on the `AF_UNIX` wire. Pipe-backed wires always use plain
-    /// `read`/`write`.
-    pub const fn set_io_uring_policy(&mut self, policy: fast_io::IoUringPolicy) -> &mut Self {
-        self.wire_io.io_uring = policy;
-        self
-    }
-
-    /// Selects whether the io_uring wire writer asks for `IORING_OP_SEND_ZC`
-    /// (default: `Auto`). The socket is probed once at split time and a
-    /// refusal leaves the writer on plain `SEND`.
-    pub const fn set_zero_copy_policy(&mut self, policy: fast_io::ZeroCopyPolicy) -> &mut Self {
-        self.wire_io.zero_copy = policy;
         self
     }
 
@@ -501,7 +481,6 @@ impl SshCommand {
         Ok(SshConnection::new(
             child,
             wire,
-            self.wire_io,
             self.connect_timeout,
             self.io_timeout,
         ))

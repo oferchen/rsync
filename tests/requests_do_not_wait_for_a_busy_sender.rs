@@ -61,6 +61,17 @@ impl Trees {
         Self { _temp: temp, root }
     }
 
+    /// Options for a remote shell that runs the server here.
+    fn remote_shell(&self) -> [String; 2] {
+        let rsh = self.root.join("rsh");
+        fs::write(&rsh, "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write rsh");
+        fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod rsh");
+        [
+            format!("--rsh={}", rsh.display()),
+            format!("--rsync-path={}", oc().display()),
+        ]
+    }
+
     fn dir(&self, name: &str) -> String {
         format!("{}/", self.root.join(name).display())
     }
@@ -137,11 +148,16 @@ fn a_pull_from_a_daemon_ends() {
 #[test]
 fn a_push_over_a_remote_shell_ends() {
     let trees = Trees::new();
-    let rsh = trees.root.join("rsh");
-    fs::write(&rsh, "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write rsh");
-    fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod rsh");
-    let rsh = format!("--rsh={}", rsh.display());
-    let path = format!("--rsync-path={}", oc().display());
+    let [rsh, path] = trees.remote_shell();
     let to = format!("localhost:{}", trees.dir("dst"));
     trees.copy(&[&rsh, &path], &trees.dir("src"), &to);
+}
+
+/// WHY: here the client receives, over the two descriptors of the remote shell.
+#[test]
+fn a_pull_over_a_remote_shell_ends() {
+    let trees = Trees::new();
+    let [rsh, path] = trees.remote_shell();
+    let from = format!("localhost:{}", trees.dir("src"));
+    trees.copy(&[&rsh, &path], &from, &trees.dir("dst"));
 }
