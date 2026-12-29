@@ -1334,6 +1334,8 @@ fn process_single_source(
         context.record_io_error();
         return Err(LocalCopyError::io("open directory", source_path, error));
     }
+    #[cfg(not(unix))]
+    let _ = multiple_sources;
 
     // upstream: flist.c:make_file() - skip files with bogus zero st_mode
     #[cfg(unix)]
