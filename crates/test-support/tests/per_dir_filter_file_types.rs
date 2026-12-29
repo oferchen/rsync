@@ -1,7 +1,7 @@
 //! What stands at the name of a per-directory filter file is chosen by whoever
 //! can write to the scanned directory.
 //!
-//! A FIFO there must not block a push or pull, and `--delete` must not remove what
+//! A FIFO there must not block a transfer, and `--delete` must not remove what
 //! its rules may protect, so the run ends with exit 11, or with 12 where 3.5.2's
 //! client does not learn its peer's code. rsync 3.5.2 waits for a writer
 //! (exclude.c:1683), so only oc-rsync runs those cells. Everything else that has
@@ -208,9 +208,56 @@ fn check_fifo(route: Route) {
                         "{cell}: {printed}"
                     );
                 }
+                if route == Route::Local {
+                    // upstream: rsync.c who_am_i() names the side that reads.
+                    let role = match *side {
+                        "src" => "sender",
+                        _ => "generator",
+                    };
+                    let line = format!("rsync: [{role}] failed to open exclude file ");
+                    assert!(printed.contains(&line), "{cell}: {printed}");
+                }
             }
         }
     }
+}
+
+#[test]
+fn a_fifo_stops_a_local_copy() {
+    check_fifo(Route::Local);
+}
+
+/// With a source like `later/`, a local copy reads all sources before it deletes
+/// or copies anything. A FIFO found there, also below the top, ends the run at
+/// once: without its rules, the copy cannot know what it may delete.
+#[test]
+fn a_fifo_in_a_later_source_stops_a_local_copy_before_it_deletes() {
+    let dir = fixture();
+    let root = dir.path();
+    write(&root.join("later/z/keep"), "new\n");
+    let fifo = root.join("later/z/.rules");
+    fast_io::mkfifo(&fifo, 0o600_u32).expect("mkfifo");
+
+    let (output, hung) = unblocking(fifo, || {
+        Command::new(oc_rsync_bin())
+            .args(["-r", "--delete-before", "--filter=: .rules"])
+            .arg(root.join("src/m"))
+            .arg(root.join("later/"))
+            .arg(root.join("dst"))
+            .output()
+            .expect("run oc-rsync")
+    });
+
+    assert!(!hung, "hangs");
+    assert_eq!(output.status.code(), Some(11), "{output:?}");
+    let printed = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        printed.contains("rsync: [sender] failed to open exclude file ")
+            && printed.contains("/z/.rules: it is a FIFO"),
+        "{printed}"
+    );
+    assert_eq!(left(root), ENTRIES, "nothing is deleted");
+    assert!(!root.join("dst/m/keep").exists(), "nothing is copied");
 }
 
 #[test]
@@ -579,7 +626,7 @@ fn rules_are_read_from_a_pipe_the_user_names() {
 #[test]
 fn what_has_no_rules_is_passed_over() {
     for program in programs() {
-        for route in [Route::Push, Route::Pull] {
+        for route in [Route::Local, Route::Push, Route::Pull] {
             'kinds: for kind in [
                 "directory",
                 "socket",
@@ -587,6 +634,11 @@ fn what_has_no_rules_is_passed_over() {
                 "link to itself",
                 "unreadable file",
             ] {
+                let unopenable = matches!(kind, "unreadable file" | "link to itself");
+                if unopenable && route == Route::Local && program == oc_rsync_bin() {
+                    // See `a_local_copy_deletes_nothing_without_a_file_it_may_not_open`.
+                    continue;
+                }
                 let dir = fixture();
                 let root = dir.path();
                 for side in ["src", "dst"] {
@@ -619,6 +671,59 @@ fn what_has_no_rules_is_passed_over() {
                 let cell = format!("{route:?} {kind} {}", program.display());
                 assert_eq!(output.status.code(), Some(0), "{cell}: {output:?}");
                 assert_eq!(left(root), ["secret", "sub/secret"], "{cell}");
+            }
+        }
+    }
+}
+
+/// Nobody can tell what the rules in a file that may not be opened protect. A
+/// local copy then copies every file and deletes nothing more. Without a delete
+/// option such a file has no rules, as in rsync.
+///
+/// upstream: exclude.c:1703-1722 goes on without the rules in both cases.
+#[test]
+fn a_local_copy_deletes_nothing_without_a_file_it_may_not_open() {
+    for (side, role) in [("src", "sender"), ("dst", "generator")] {
+        for mode in [
+            "--delete-before",
+            "--delete-during",
+            "--delete-delay",
+            "--delete-after",
+            "-r",
+        ] {
+            for (kind, action) in [("mode 000", "read"), ("link to itself", "inspect")] {
+                let dir = fixture();
+                let root = dir.path();
+                let rules = root.join(side).join("m/.rules");
+                if kind == "mode 000" {
+                    fs::write(&rules, "- extra\n").expect("write");
+                    fs::set_permissions(&rules, fs::Permissions::from_mode(0o000)).expect("chmod");
+                    if fs::read(&rules).is_ok() {
+                        // Root reads the file whatever its mode is.
+                        continue;
+                    }
+                } else {
+                    symlink(".rules", &rules).expect("symlink");
+                }
+                // The first rule keeps `.rules` itself out of the copy.
+                let options = ["--filter=- .rules", "--filter=: .rules", mode];
+                let output = copy(&oc_rsync_bin(), root, Route::Local, &options);
+
+                let cell = format!("{side} {kind} {mode}: {output:?}");
+                let printed = String::from_utf8_lossy(&output.stderr);
+                let named = format!("rsync: [{role}] failed to {action} filter file ");
+                if mode == "-r" {
+                    assert_eq!(output.status.code(), Some(0), "{cell}");
+                    assert!(printed.is_empty(), "{cell}");
+                } else {
+                    assert_eq!(output.status.code(), Some(23), "{cell}");
+                    assert_eq!(printed.matches(&named).count(), 1, "{cell}");
+                }
+                assert_eq!(left(root), ENTRIES, "{cell}");
+                for name in ["keep", "sub/keep"] {
+                    let copied = fs::read_to_string(root.join("dst/m").join(name));
+                    assert_eq!(copied.ok().as_deref(), Some("new\n"), "{name}: {cell}");
+                }
             }
         }
     }

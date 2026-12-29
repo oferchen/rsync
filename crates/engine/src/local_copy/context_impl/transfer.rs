@@ -11,6 +11,25 @@ pub(crate) fn take_limiter_bytes_charged() -> u64 {
     LIMITER_BYTES_CHARGED.with(|charged| charged.replace(0))
 }
 
+/// Words a per-directory merge file that ends the run as rsync words a filter
+/// file it cannot open, with exit code 11. Any other error passes unchanged.
+///
+/// upstream: exclude.c:1711-1716 parse_filter_file().
+fn name_merge_stop(error: LocalCopyError, side: LocalCopySide) -> LocalCopyError {
+    let role = match side {
+        LocalCopySide::Sender => "sender",
+        LocalCopySide::Generator => "generator",
+        LocalCopySide::Receiver => "receiver",
+    };
+    let line = match error.kind() {
+        LocalCopyErrorKind::Io { source, .. } => {
+            filters::PerDirMergeStop::of(source).map(|stop| format!("rsync: [{role}] {stop}"))
+        }
+        _ => None,
+    };
+    line.map_or(error, |line| LocalCopyError::file_io(side, line))
+}
+
 /// What the per-directory merge files are loaded for.
 #[derive(Clone, Copy, PartialEq)]
 enum MergeScan {
@@ -23,11 +42,26 @@ enum MergeScan {
 }
 
 impl MergeScan {
-    /// Whether `error` only says that `candidate` itself could not be opened,
-    /// and this scan goes on without it.
+    /// Whether `error` only says that `candidate` itself could not be read, and
+    /// this scan goes on without it. A file that ends the run does so here too,
+    /// before anything is deleted.
+    ///
+    /// The walk passes over a file that may not be opened and a symlink that
+    /// leads to itself. It stops at any other failure, which it reports.
     fn passes_over(self, error: &LocalCopyError, candidate: &Path) -> bool {
-        self == Self::Listing
-            && matches!(error.kind(), LocalCopyErrorKind::Io { path, .. } if path == candidate)
+        let LocalCopyErrorKind::Io { path, source, .. } = error.kind() else {
+            return false;
+        };
+        path == candidate
+            && filters::PerDirMergeStop::of(source).is_none()
+            && match self {
+                Self::Walk => {
+                    source.kind() == std::io::ErrorKind::PermissionDenied
+                        || fast_io::is_symlink_refusal(source)
+                }
+                Self::Listing => true,
+                Self::Deletion => false,
+            }
     }
 }
 
@@ -82,10 +116,11 @@ impl CopyContext<'_> {
         relative_dir: Option<&Path>,
     ) -> Result<DirectoryFilterGuard, LocalCopyError> {
         self.enter_directory_for_path(source, relative_dir, MergeScan::Walk, &self.dir_merge)
+            .map_err(|error| name_merge_stop(error, LocalCopySide::Sender))
     }
 
     /// Like [`Self::enter_directory`], for a listing made ahead of the walk: a
-    /// merge file that cannot be opened is passed over, and the others in the
+    /// merge file that cannot be read is passed over, and the others in the
     /// directory still apply.
     ///
     /// upstream: exclude.c:1703-1721 `parse_filter_file()` returns without an
@@ -96,6 +131,7 @@ impl CopyContext<'_> {
         relative_dir: Option<&Path>,
     ) -> Result<DirectoryFilterGuard, LocalCopyError> {
         self.enter_directory_for_path(source, relative_dir, MergeScan::Listing, &self.dir_merge)
+            .map_err(|error| name_merge_stop(error, LocalCopySide::Sender))
     }
 
     /// Loads per-dir-merge filter files from the destination directory before a
@@ -144,6 +180,7 @@ impl CopyContext<'_> {
             MergeScan::Deletion,
             &self.delete_dir_merge,
         )
+        .map_err(|error| name_merge_stop(error, LocalCopySide::Generator))
     }
 
     /// Advances the persistent destination delete-filter chain to `destination`.
@@ -322,7 +359,10 @@ impl CopyContext<'_> {
                 rule.pattern(),
                 filters::RuleSource::Argument,
             ) {
-                Err(error) if scan.passes_over(&error, &candidate) => continue,
+                Err(error) if scan.passes_over(&error, &candidate) => {
+                    self.note_unread_source_filter(error);
+                    continue;
+                }
                 present => present?,
             };
             if !present {
@@ -339,7 +379,10 @@ impl CopyContext<'_> {
                 MergeFileOrigin::Argument,
                 self.options.cvs_session(),
             ) {
-                Err(error) if scan.passes_over(&error, &candidate) => continue,
+                Err(error) if scan.passes_over(&error, &candidate) => {
+                    self.note_unread_source_filter(error);
+                    continue;
+                }
                 entries => entries?,
             };
 
@@ -444,6 +487,7 @@ impl CopyContext<'_> {
                 Err(error)
                     if scan.passes_over(&error, &resolve_dir_merge_path(source, &rule.pattern)) =>
                 {
+                    self.note_unread_source_filter(error);
                     continue;
                 }
                 loaded => loaded?,

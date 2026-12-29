@@ -104,6 +104,37 @@ pub fn read_per_dir_merge_file(path: &Path) -> io::Result<Option<String>> {
     read_scanned(path, |_| false)
 }
 
+/// Reads a file as [`read_per_dir_merge_file`] does, for a caller that must
+/// know when rules were lost.
+///
+/// # Errors
+///
+/// As there, and [`io::ErrorKind::PermissionDenied`] for a file that may not
+/// be opened.
+pub fn read_known_per_dir_merge_file(path: &Path) -> io::Result<Option<String>> {
+    #[cfg(unix)]
+    let read = fast_io::operator_read_scanned_file_confined(path);
+    #[cfg(not(unix))]
+    let read = std::fs::read_to_string(path).map(Some);
+    match read {
+        Ok(Some(contents)) => Ok(Some(contents)),
+        Ok(None) => Err(PerDirMergeStop::into_io(path, "it is a FIFO".to_owned())),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(PerDirMergeStop::into_io(
+            path,
+            logging::upstream_errno_text(&error),
+        )),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) || is_refusal(&error) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Reads the merge file in a directory above the transfer as
 /// [`read_per_dir_merge_file`] does.
 ///
@@ -124,31 +155,16 @@ pub(crate) fn read_parent_merge_file(path: &Path) -> io::Result<Option<String>> 
 /// Reads `path`; a refusal that `sandboxed` attributes to this process's own
 /// sandbox stops the run.
 fn read_scanned(path: &Path, sandboxed: impl Fn(&Path) -> bool) -> io::Result<Option<String>> {
-    #[cfg(unix)]
-    let read = fast_io::operator_read_scanned_file_confined(path);
-    #[cfg(not(unix))]
-    let read = std::fs::read_to_string(path).map(Some);
-    match read {
-        Ok(Some(contents)) => Ok(Some(contents)),
-        Ok(None) => Err(PerDirMergeStop::into_io(path, "it is a FIFO".to_owned())),
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(PerDirMergeStop::into_io(
-            path,
-            logging::upstream_errno_text(&error),
-        )),
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied && sandboxed(path) => Err(
-            PerDirMergeStop::into_io(path, logging::upstream_errno_text(&error)),
-        ),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound
-                    | io::ErrorKind::PermissionDenied
-                    | io::ErrorKind::NotADirectory
-            ) || is_refusal(&error) =>
-        {
-            Ok(None)
+    match read_known_per_dir_merge_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            if sandboxed(path) {
+                let reason = logging::upstream_errno_text(&error);
+                Err(PerDirMergeStop::into_io(path, reason))
+            } else {
+                Ok(None)
+            }
         }
-        Err(error) => Err(error),
+        read => read,
     }
 }
 

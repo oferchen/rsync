@@ -206,7 +206,7 @@ impl CopyContext<'_> {
         if errors_count && known_first {
             self.record_delete_listing_error();
         }
-        if !self.deletions_allowed() {
+        if !self.delete_pass_moves_on() {
             return;
         }
         let mut dirs: Vec<_> = dirs
@@ -280,8 +280,7 @@ impl CopyContext<'_> {
     }
 
     /// Whether the source read error found ahead of the walk reaches the pass no
-    /// later than `destination`. The walk itself may never meet that error: it
-    /// leaves out a directory whose merge file cannot be opened.
+    /// later than `destination`. The walk itself may not have met that error yet.
     ///
     /// upstream: generator.c:339-347.
     fn delete_pass_stops_before(&self, destination: &Path) -> bool {
@@ -320,7 +319,7 @@ impl CopyContext<'_> {
     /// upstream: generator.c:1961-1964, generator.c:2877-2886; generator.c:339-347.
     #[cfg(unix)]
     pub(super) fn advance_delete_walk(&mut self, destination: &Path) {
-        if !self.deletions_allowed() || self.delete_pass_stops_before(destination) {
+        if !self.delete_pass_moves_on() || self.delete_pass_stops_before(destination) {
             return;
         }
         let mut devices = self.delete_walk_devices.take();

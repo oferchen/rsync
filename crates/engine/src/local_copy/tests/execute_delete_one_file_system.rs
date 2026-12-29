@@ -737,32 +737,23 @@ mod delete_one_file_system {
         }
     }
 
-    /// `z/sub/.two`, a symlink to itself, cannot be opened. Upstream lists
-    /// `z/sub` all the same and meets the loop again as an entry it cannot read,
-    /// which ends the delete pass. The other merge file there still applies: it
-    /// can hide that entry.
+    /// `z/sub/.two`, a symlink to itself, cannot be opened, so nobody knows which
+    /// files its rules protect: nothing is deleted. That holds also where the
+    /// other merge file there hides it, which leaves no read error behind.
     ///
-    /// Incremental recursion receives the error with the contents of `z/sub`, so
-    /// a pass during the walk has been in `a` and `z` by then.
-    ///
-    /// upstream: exclude.c:1703-1721 and generator.c:339-347.
+    /// upstream: exclude.c `parse_filter_file()` goes on without the rules, and
+    /// the hidden file does not end the delete pass there.
     #[test]
-    fn an_unreadable_merge_file_does_not_hide_a_read_error() {
+    fn a_merge_file_that_cannot_be_opened_stops_every_deletion() {
         for timing in [Timing::Before, Timing::During, Timing::Delay] {
             for (hidden, inc_recurse) in
                 [(false, false), (false, true), (true, false), (true, true)]
             {
-                let fixture = Fixture::new(
-                    &["a/f", "z/f", "z/sub/g", "zz/f"],
-                    &["a/old", "z/old", "zz/old"],
-                    &[("z", MOUNT)],
-                );
-                let dir = fixture.temp.path().join("s/z/sub");
-                std::os::unix::fs::symlink(".two", dir.join(".two")).expect("symlink");
-                if hidden {
-                    fs::write(dir.join(".one"), "- .two\n").expect("merge file");
-                }
-                let _ = fixture.try_run(
+                let old = ["a/old", "z/old", "zz/old"];
+                let fixture =
+                    Fixture::new(&["a/f", "z/f", "z/sub/g", "zz/f"], &old, &[("z", MOUNT)]);
+                unopenable_merge_file(&fixture, "z/sub", hidden);
+                let result = fixture.try_run(
                     &["a", "z", "zz"],
                     LocalCopyExecution::Apply,
                     options(timing)
@@ -770,50 +761,87 @@ mod delete_one_file_system {
                         .inc_recurse(inc_recurse)
                         .with_filter_program(Some(dir_merges(&[".one", ".two"]))),
                 );
-                let old = ["a/old", "z/old", "zz/old"];
-                let gone = match (hidden, timing) {
-                    (true, _) => 3,
-                    (false, Timing::During | Timing::Delay) if inc_recurse => 2,
-                    (false, _) => 0,
-                };
                 let cell = (timing, hidden, inc_recurse);
-                fixture.check(&old[gone..], &old[..gone], cell);
+                assert_eq!(result.expect_err("partial").exit_code(), 23, "{cell:?}");
+                fixture.check(&old, &[], cell);
             }
         }
     }
 
-    /// The walk leaves out a directory whose merge file cannot be opened, so it
-    /// never meets the read error in there. The device to make room on stays
-    /// that of the last directory the pass entered all the same: `m`, a file in
-    /// the source, does not clear a directory on another filesystem.
+    /// Puts a merge file `.two` that leads to itself into the source directory
+    /// `dir`. With `hidden`, the merge file `.one` there excludes it, so it is no
+    /// entry that `--copy-links` cannot read.
+    fn unopenable_merge_file(fixture: &Fixture, dir: &str, hidden: bool) {
+        let dir = fixture.temp.path().join("s").join(dir);
+        std::os::unix::fs::symlink(".two", dir.join(".two")).expect("symlink");
+        if hidden {
+            fs::write(dir.join(".one"), "- .two\n").expect("merge file");
+        }
+    }
+
+    /// A read error ends the delete pass, so the device to make room on stays
+    /// that of the last directory the pass entered: `m`, a file in the source,
+    /// does not clear a directory on another filesystem. A merge file that cannot
+    /// be opened is no such error. Where the other merge file hides it, the pass
+    /// goes on to every operand, although it deletes nothing.
     ///
-    /// upstream: generator.c:339-347 returns before generator.c:351-361 moves
-    /// `filesystem_dev`.
+    /// upstream: generator.c `delete_in_dir()` returns on `io_error` before it
+    /// moves `filesystem_dev`.
     #[test]
-    fn a_read_error_the_walk_never_meets_opens_no_filesystem_to_make_room() {
+    fn only_a_read_error_keeps_the_filesystem_to_make_room_on() {
         for timing in [Timing::During, Timing::Delay] {
-            for (unreadable, in_the_way) in [("a/w", "c/m/sub/v"), ("c/w", "e/m/sub/v")] {
-                let fixture = Fixture::new(
-                    &["a/m", "a/w/g", "c/m", "c/w/g", "e/m", "e/w/g"],
-                    &["a/m/sub/v", "c/m/sub/v", "e/m/sub/v"],
-                    &[("c", MOUNT)],
-                );
-                let merge_file = fixture.temp.path().join("s").join(unreadable).join(".two");
-                std::os::unix::fs::symlink(".two", merge_file).expect("symlink");
-                let result = fixture.try_run(
-                    &["a", "c", "e"],
-                    LocalCopyExecution::Apply,
-                    options(timing)
-                        .copy_links(true)
-                        .force_replacements(true)
-                        .inc_recurse(true)
-                        .with_filter_program(Some(dir_merges(&[".two"]))),
-                );
-                let cell = (timing, unreadable);
-                assert_eq!(result.expect_err("partial").exit_code(), 23, "{cell:?}");
-                fixture.check(&[in_the_way], &["a/m/sub/v"], cell);
+            for (unopenable, in_the_way) in [("a/w", "c/m/sub/v"), ("c/w", "e/m/sub/v")] {
+                for hidden in [false, true] {
+                    let fixture = Fixture::new(
+                        &["a/m", "a/w/g", "c/m", "c/w/g", "e/m", "e/w/g"],
+                        &["a/m/sub/v", "c/m/sub/v", "e/m/sub/v"],
+                        &[("c", MOUNT)],
+                    );
+                    unopenable_merge_file(&fixture, unopenable, hidden);
+                    let result = fixture.try_run(
+                        &["a", "c", "e"],
+                        LocalCopyExecution::Apply,
+                        options(timing)
+                            .copy_links(true)
+                            .force_replacements(true)
+                            .inc_recurse(true)
+                            .with_filter_program(Some(dir_merges(&[".one", ".two"]))),
+                    );
+                    let cell = (timing, unopenable, hidden);
+                    assert_eq!(result.expect_err("partial").exit_code(), 23, "{cell:?}");
+                    if hidden {
+                        fixture.check(&[], &["a/m/sub/v", "c/m/sub/v", "e/m/sub/v"], cell);
+                    } else {
+                        fixture.check(&[in_the_way], &["a/m/sub/v"], cell);
+                    }
+                }
             }
         }
+    }
+
+    /// `--delete-before` has been in every directory before the first file, so
+    /// room is made on the filesystem of the last one, also when a merge file
+    /// that cannot be opened stopped the deletions.
+    ///
+    /// upstream: generator.c `do_delete_pass()` runs over the whole list first.
+    #[test]
+    fn a_pass_before_the_transfer_makes_room_on_the_last_filesystem_without_deleting() {
+        let fixture = Fixture::new(
+            &["a/m", "c/m", "c/w/g"],
+            &["a/m/sub/v", "c/m/sub/v", "c/old"],
+            &[("c", MOUNT)],
+        );
+        unopenable_merge_file(&fixture, "c/w", true);
+        let result = fixture.try_run(
+            &["a", "c"],
+            LocalCopyExecution::Apply,
+            options(Timing::Before)
+                .copy_links(true)
+                .force_replacements(true)
+                .with_filter_program(Some(dir_merges(&[".one", ".two"]))),
+        );
+        assert_eq!(result.expect_err("partial").exit_code(), 23);
+        fixture.check(&["a/m/sub/v", "c/old"], &["c/m/sub/v"], "before");
     }
 
     /// `z/sub/.rules` names a merge file that is not there. Upstream's sender

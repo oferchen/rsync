@@ -19,7 +19,7 @@ use std::path::Path;
 pub(crate) use logging::full_fname;
 use logging::slash_path;
 
-use crate::local_copy::{CopyContext, upstream_io_error};
+use crate::local_copy::{CopyContext, LocalCopyError, LocalCopyErrorKind, upstream_io_error};
 
 /// Reports a failed `mknod` of a FIFO, socket, or device node.
 pub(crate) fn report_mknod_failure(
@@ -92,8 +92,29 @@ pub(crate) fn report_link_failure(
 /// `rsyserr(FERROR_XFER, ...)` from the generator: `who_am_i()` is always
 /// `generator` for `atomic_create()` and for `recv_generator()` itself.
 pub(crate) fn report(context: &mut CopyContext, what: &str, error: &io::Error) {
+    report_as(context, "generator", what, error);
+}
+
+/// Reports a filter file of a source that could not be opened, in a run that
+/// deletes.
+///
+/// upstream: exclude.c `parse_filter_file()` goes on without the rules. Here
+/// the files that they may protect stay, and the run exits 23.
+pub(crate) fn report_unread_source_filter(context: &mut CopyContext, error: &LocalCopyError) {
+    if let LocalCopyErrorKind::Io {
+        action,
+        path,
+        source,
+    } = error.kind()
+    {
+        let what = format!("failed to {action} {}", full_fname(path));
+        report_as(context, "sender", &what, source);
+    }
+}
+
+fn report_as(context: &mut CopyContext, role: &str, what: &str, error: &io::Error) {
     logging::escape::eprint_terminal_fmt(format_args!(
-        "rsync: [generator] {what}: {}",
+        "rsync: [{role}] {what}: {}",
         upstream_io_error(error)
     ));
     context.record_create_error();

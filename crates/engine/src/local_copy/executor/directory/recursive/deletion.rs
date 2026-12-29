@@ -86,19 +86,19 @@ pub(super) fn apply_during_transfer_deletions(
         DeleteTiming::Delay => delay_decides_during(context),
         DeleteTiming::Before | DeleteTiming::After => false,
     };
-    if !sweeps_here {
-        if matches!(
+    // The pass moves on also where nothing is swept, because its rules are
+    // unknown for example: the room for a file is made on its filesystem.
+    if sweeps_here
+        || matches!(
             delete_timing,
             Some(DeleteTiming::During | DeleteTiming::Delay)
-        ) {
-            context.advance_delete_walk(destination);
-        }
+        )
+    {
+        context.advance_delete_walk(destination);
+    }
+    if !sweeps_here || context.delete_pass_blocked_by_io_error() {
         return Ok(());
     }
-    if context.delete_pass_blocked_by_io_error() {
-        return Ok(());
-    }
-    context.advance_delete_walk(destination);
     match timing {
         DeleteTiming::During => {
             // A multi-source transfer can walk the same destination directory
