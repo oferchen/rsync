@@ -212,7 +212,9 @@ pub(crate) fn local_failure_error(
     // upstream: io.c perform_io() - `rprintf(FERROR, "stopping at requested
     // limit\n")`, then exit_cleanup(RERR_TIMEOUT).
     if transfer::shared::is_stop_time_reached(error) {
-        return timed_out_error(side, |_| error.to_string());
+        return timed_out_error(side, |role| {
+            cause_line_error(error.to_string(), ExitCode::Timeout, role)
+        });
     }
     // upstream: io.c:265-272 check_timeout() - no input within --timeout.
     if let Some(seconds) = io_timeout
@@ -221,9 +223,7 @@ pub(crate) fn local_failure_error(
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
         )
     {
-        return timed_out_error(side, |role| {
-            format!("[{role}] io timeout after {seconds} seconds -- exiting")
-        });
+        return timed_out_error(side, |role| process_timeout_error(role, seconds));
     }
     // upstream: io.c:357-364 safe_read() - before multiplexed I/O starts a
     // failed read is RERR_STREAMIO, not perform_io()'s RERR_SOCKETIO.
@@ -313,14 +313,21 @@ pub(crate) fn local_failure_error(
 /// sends the receiver SIGUSR1 (cleanup.c:221-222), whose handler exits
 /// `RERR_SIGNAL1` with its own trailer (main.c:1878-1882); the generator's
 /// `RERR_TIMEOUT` is the run's exit code.
-fn timed_out_error(side: ReportingSide, line: impl Fn(Role) -> String) -> ClientError {
-    let cause = |role: Role| cause_line_error(line(role), ExitCode::Timeout, role);
+fn timed_out_error(side: ReportingSide, cause: impl Fn(Role) -> ClientError) -> ClientError {
     match side {
         ReportingSide::PostFork { .. } => remote_exit_error(ExitCode::Signal1, Role::Receiver)
             .with_exit_code(ExitCode::Timeout)
             .after(cause(Role::Generator)),
         _ => cause(side.local_role()),
     }
+}
+
+/// The line and exit code of the one process that times out.
+///
+/// upstream: io.c check_timeout()
+pub(super) fn process_timeout_error(role: Role, seconds: u64) -> ClientError {
+    let line = format!("[{role}] io timeout after {seconds} seconds -- exiting");
+    cause_line_error(line, ExitCode::Timeout, role)
 }
 
 #[cfg(test)]

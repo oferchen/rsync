@@ -408,7 +408,7 @@ fn run_transfer_over_embedded_ssh(
     let handshake =
         crate::server::perform_handshake_with_max(&mut reader, &mut writer, server_config.protocol)
             .map_err(|e| {
-                version_exchange_failure(&e, None, local_client_role(server_config.role))
+                version_exchange_failure(&e, None, local_client_role(server_config.role), None)
             })?;
     let negotiated_protocol = handshake.protocol.as_u8();
 

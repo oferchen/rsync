@@ -19,16 +19,30 @@ use crate::exit_code::{ExitCode, merge_exit_status};
 use crate::message::Role;
 use crate::server::{VersionExchangeError, VersionExchangeStep};
 
+use super::reporting_side::process_timeout_error;
+
 /// Builds the client error for a failed version exchange.
 ///
 /// `child_exit` is the remote-shell child's mapped exit status when it was
 /// reaped. exit_cleanup() keeps the worse of it and the local code
 /// (cleanup.c:169-170); the diagnostic line stays the local one.
+///
+/// `io_timeout` is the `--timeout` of the run. A step that ran into it exits
+/// `RERR_TIMEOUT` with the line of io.c check_timeout(), which safe_read() and
+/// safe_write() call after each empty wait. The status of the child does not count
+/// then: it was running until this side ended it.
 pub(crate) fn version_exchange_failure(
     error: &io::Error,
     child_exit: Option<ExitCode>,
     role: Role,
+    io_timeout: Option<u64>,
 ) -> ClientError {
+    if let Some(seconds) = io_timeout
+        && VersionExchangeError::of(error).is_some()
+        && error.kind() == io::ErrorKind::TimedOut
+    {
+        return process_timeout_error(role, seconds);
+    }
     let base = if ExitCode::from_io_error(error) == ExitCode::Protocol {
         ExitCode::Protocol
     } else {
@@ -111,7 +125,7 @@ mod tests {
     #[test]
     fn version_write_epipe_exits_stream_io_with_the_safe_write_line() {
         let error = exchange(&[], &mut ClosedPipe(|| io::Error::from_raw_os_error(32)));
-        let failure = version_exchange_failure(&error, None, Role::Sender);
+        let failure = version_exchange_failure(&error, None, Role::Sender, None);
         assert_eq!(failure.code(), ExitCode::StreamIo);
         assert_eq!(
             failure.program_line(),
@@ -124,7 +138,7 @@ mod tests {
     #[test]
     fn version_read_eof_exits_stream_io_with_the_eof_whine() {
         let error = exchange(&[], &mut Vec::new());
-        let failure = version_exchange_failure(&error, None, Role::Receiver);
+        let failure = version_exchange_failure(&error, None, Role::Receiver, None);
         assert_eq!(failure.code(), ExitCode::StreamIo);
         let line = failure.program_line().expect("whine line");
         assert!(
@@ -139,7 +153,7 @@ mod tests {
     fn any_version_write_failure_exits_stream_io() {
         let error = exchange(&[], &mut ClosedPipe(broken_pipe));
         assert_eq!(
-            version_exchange_failure(&error, None, Role::Sender).code(),
+            version_exchange_failure(&error, None, Role::Sender, None).code(),
             ExitCode::StreamIo
         );
     }
@@ -157,7 +171,7 @@ mod tests {
         let error =
             perform_handshake_with_max(&mut ResetPeer, &mut Vec::new(), ProtocolVersion::NEWEST)
                 .expect_err("the read fails");
-        let failure = version_exchange_failure(&error, None, Role::Receiver);
+        let failure = version_exchange_failure(&error, None, Role::Receiver, None);
         assert_eq!(failure.code(), ExitCode::StreamIo);
         let line = failure.program_line().expect("safe_read line");
         assert!(
@@ -166,12 +180,27 @@ mod tests {
         );
     }
 
+    /// WHY: a user, or a script, that looks for rsync's exit code after `--timeout`
+    /// must find it also when the server never sent its version. Ending the remote
+    /// shell gives it a status, which is not the reason.
+    #[test]
+    fn a_silent_peer_exits_timeout_with_the_line_of_rsync() {
+        let error = exchange(&[], &mut ClosedPipe(|| io::ErrorKind::TimedOut.into()));
+        let child = Some(ExitCode::CommandNotFound);
+        let failure = version_exchange_failure(&error, child, Role::Sender, Some(5));
+        assert_eq!(failure.code(), ExitCode::Timeout);
+        assert_eq!(
+            failure.cause_line(),
+            Some("[sender] io timeout after 5 seconds -- exiting")
+        );
+    }
+
     /// A worse raw child status names the trailer; the local line stays.
     #[test]
     fn worse_child_exit_wins_the_code_but_keeps_the_safe_write_line() {
         let error = exchange(&[], &mut ClosedPipe(broken_pipe));
         let failure =
-            version_exchange_failure(&error, Some(ExitCode::CommandNotFound), Role::Sender);
+            version_exchange_failure(&error, Some(ExitCode::CommandNotFound), Role::Sender, None);
         assert_eq!(failure.code(), ExitCode::CommandNotFound);
         assert!(
             failure
@@ -184,7 +213,7 @@ mod tests {
     #[test]
     fn bad_peer_version_exits_protocol() {
         let error = exchange(&[0, 0, 0, 0], &mut Vec::new());
-        let failure = version_exchange_failure(&error, None, Role::Sender);
+        let failure = version_exchange_failure(&error, None, Role::Sender, None);
         assert_eq!(failure.code(), ExitCode::Protocol);
     }
 }
