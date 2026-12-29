@@ -441,9 +441,11 @@ where
 }
 
 /// Refuses a backup whose name is taken by a directory, when `--backup-dir`
-/// and a non-empty suffix are in use: the directory can hold the backups of
-/// `a.d/` while this one is the backup of `a` with the suffix `.d`. In every
-/// other case the caller may clear the name.
+/// and a non-empty suffix are in use.
+///
+/// The directory can hold the backups of `a.d/` while this one is the backup
+/// of `a` with the suffix `.d`. In every other case the caller may clear the
+/// name.
 ///
 /// Called only after placing the backup failed, so a good backup pays nothing.
 ///
