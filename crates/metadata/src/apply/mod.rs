@@ -598,6 +598,52 @@ pub fn apply_file_metadata_with_fd_if_changed(
     Ok(())
 }
 
+/// Applies `metadata` to `backup`, a file, directory or node that was made in the
+/// backup area.
+///
+/// The entry is opened first and changed through its handle. By its name, one that
+/// somebody swaps for a symlink meanwhile would give that symlink our owner; every
+/// later walk would then trust it and put the backups where it leads. A name that
+/// is a symlink by now is refused.
+///
+/// upstream: rsync.c set_file_attrs() - `op_pin`, `op_refuse`
+///
+/// # Errors
+///
+/// The refused open, or the first attribute that cannot be set.
+pub fn apply_backup_metadata(
+    backup: &Path,
+    metadata: &fs::Metadata,
+    options: &MetadataOptions,
+) -> Result<(), MetadataError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+
+        let kind = metadata.file_type();
+        let by_handle = (kind.is_file() || kind.is_dir() || kind.is_fifo())
+            && !options.fake_super_enabled()
+            && !fast_io::confinement::session_optout_allowed();
+        if by_handle {
+            let inspect = |error| MetadataError::new("inspect destination", backup, error);
+            match fast_io::operator_open_for_attrs(backup) {
+                Ok(entry) => {
+                    let found = entry.metadata().map_err(inspect)?.into();
+                    return apply_file_metadata_with_fd_if_changed(
+                        backup, metadata, &found, options, &entry,
+                    );
+                }
+                // An ordinary user may own an entry that it cannot read.
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::PermissionDenied
+                        && !crate::am_root() => {}
+                Err(error) => return Err(inspect(error)),
+            }
+        }
+    }
+    apply_file_metadata_with_options(backup, metadata, options)
+}
+
 /// Returns `true` when the destination's Windows read-only attribute differs
 /// from what the sender's mode requires, so the quick-check must treat the file
 /// as changed and let the apply path re-stamp the bit.

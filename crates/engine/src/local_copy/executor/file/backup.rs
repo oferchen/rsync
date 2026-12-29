@@ -607,17 +607,19 @@ fn apply_backup_dir_attrs(
         // without -p, umask 022 -> backup dir 0707), so force the permission
         // leg on for this one apply while every other leg keeps the caller's
         // options.
-        let mut attrs_options = metadata_options.clone().preserve_permissions(true);
-        // `..` leads out of the destination, and the walk below its root
-        // refuses it: the backup of a private directory would stay readable.
-        // Such a directory gets the walk that confines the whole path.
+        let attrs_options = metadata_options.clone().preserve_permissions(true);
+        // `..` leads out of the destination, and the walk below its root refuses
+        // it: the backup of a private directory would stay readable. Such a
+        // directory gets the walk that confines the whole path.
         let climbs_out = backup_root
             .strip_prefix(destination_root)
             .is_ok_and(|tail| tail.components().any(|c| c == Component::ParentDir));
-        if climbs_out {
-            attrs_options = attrs_options.with_destination_root(None);
-        }
-        let _ = ::metadata::apply_file_metadata_with_options(created, &meta, &attrs_options);
+        let attrs_options = if climbs_out {
+            attrs_options.with_destination_root(None)
+        } else {
+            attrs_options
+        };
+        let _ = ::metadata::apply_backup_metadata(created, &meta, &attrs_options);
     }
 }
 

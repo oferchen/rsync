@@ -1036,16 +1036,14 @@ pub(super) fn is_cross_device(e: &io::Error) -> bool {
 /// sibling `apply_backup_dir_attrs()` on the engine's backup-parent path, and
 /// the engine's own local-copy backup sites, which already do this.
 ///
-/// The apply itself is confined: `metadata::apply` issues
-/// `fast_io::secure_{chmod,chown,utimes}_at`, which re-resolve the parent per
-/// call, so nothing here re-opens `backup_path` with libc path resolution.
+/// The apply itself is confined, see [`metadata::apply_backup_metadata`].
 fn apply_copied_backup_metadata(
     backup_path: &Path,
     source_meta: &fs::Metadata,
     env: BackupEnv<'_>,
 ) {
     let options = env.metadata_opts.cloned().unwrap_or_default();
-    let _ = metadata::apply_file_metadata_with_options(backup_path, source_meta, &options);
+    let _ = metadata::apply_backup_metadata(backup_path, source_meta, &options);
 }
 
 fn backup_rename_or_copy(old_path: &Path, new_path: &Path, env: BackupEnv<'_>) -> io::Result<bool> {
