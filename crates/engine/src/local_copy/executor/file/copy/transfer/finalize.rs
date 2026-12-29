@@ -75,6 +75,7 @@ pub(in crate::local_copy) fn finalize_guard_and_metadata(
                 },
                 destination_path,
                 context.take_entry_attrs(),
+                context.late_start_dir(),
                 #[cfg(all(unix, feature = "xattr"))]
                 preserve_xattrs,
                 #[cfg(all(any(unix, windows), feature = "acl"))]

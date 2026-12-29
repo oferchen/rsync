@@ -128,7 +128,7 @@ pub mod dir_sandbox;
 #[cfg(unix)]
 mod entered_dir;
 #[cfg(unix)]
-pub use entered_dir::{EnteredDir, descriptor_path, source_parent_beneath};
+pub use entered_dir::{EnteredDir, absolute_source_parent, descriptor_path, source_parent_beneath};
 /// Metadata from whichever stat answered: `fstatat` or the path-based call.
 pub mod entry_metadata;
 /// Unix-only: errno values for classifying `raw_os_error()`.

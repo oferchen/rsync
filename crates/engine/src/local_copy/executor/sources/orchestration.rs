@@ -894,6 +894,8 @@ pub(crate) fn copy_sources(
                     continue;
                 }
                 context.set_source_anchor(Some(source_confinement_anchor(source)));
+                #[cfg(unix)]
+                context.enter_start_dir(source);
                 // Without the held base no entry can be resolved through the
                 // ownership walk, so the operand fails rather than falling back
                 // to the path-following open the walk exists to replace.

@@ -1792,7 +1792,12 @@ impl GeneratorContext {
         #[cfg(not(unix))]
         let source = self.reconstruct_source_path(flat_ndx);
         let entry = &self.file_list[flat_ndx];
-        let display_name = entry.path().clone();
+        // upstream: sender.c:429 - `f_name()` keeps the slash of an absolute name.
+        let display_name = if entry.is_rooted() {
+            Path::new("/").join(entry.path())
+        } else {
+            entry.path().clone()
+        };
         let recorded = RecordedSourceIdentity {
             size: entry.size(),
             mtime: entry.mtime(),
