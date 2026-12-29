@@ -11330,7 +11330,7 @@ fn hidden_operand_under_delete_missing_args_sends_its_visible_parents() {
             let context = format!("{rule}, in a list: {files_from}");
             assert_eq!(sent_names(&ctx), sent, "{context}");
             assert!(
-                ctx.file_list().iter().all(|entry| entry.is_dir()),
+                ctx.file_list().iter().all(protocol::flist::FileEntry::is_dir),
                 "{context}"
             );
         }
