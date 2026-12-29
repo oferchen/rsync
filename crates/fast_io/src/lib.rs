@@ -128,7 +128,7 @@ pub mod dir_sandbox;
 #[cfg(unix)]
 mod entered_dir;
 #[cfg(unix)]
-pub use entered_dir::{EnteredDir, source_parent_beneath};
+pub use entered_dir::{EnteredDir, descriptor_path, source_parent_beneath};
 /// Metadata from whichever stat answered: `fstatat` or the path-based call.
 pub mod entry_metadata;
 /// Unix-only: errno values for classifying `raw_os_error()`.
@@ -262,6 +262,10 @@ pub mod zero_detect;
 /// Extended-attribute access by descriptor or path (Linux).
 #[cfg(target_os = "linux")]
 pub mod xattr;
+
+/// One extended-attribute value read as a size query and a read, by stage.
+#[cfg(unix)]
+pub mod xattr_staged;
 
 /// Positioned extended-attribute reads past the 64 MiB single-call limit (macOS).
 #[cfg(target_os = "macos")]

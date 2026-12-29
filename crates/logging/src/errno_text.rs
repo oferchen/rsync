@@ -21,6 +21,24 @@ pub fn upstream_errno(error: &io::Error) -> Option<i32> {
     raw_code(error).map(errno_from_raw)
 }
 
+/// The errno of an OS error, also when another crate flattened it into a message.
+///
+/// `raw_os_error()` answers first. The message is parsed only when it is
+/// `None`: exacl 0.13.0 rebuilds a failed path-level call as
+/// `io::Error::new(err.kind(), format!("File {path:?}: {err}"))` (`path_err()`,
+/// src/failx.rs:60-62), a message-only error that keeps the errno solely as
+/// std's rendered ` (os error N)` suffix. The caller needs the number to
+/// report it as upstream's `rsyserr()` does.
+#[must_use]
+pub fn errno_in_message(error: &io::Error) -> Option<i32> {
+    error.raw_os_error().or_else(|| {
+        error
+            .to_string()
+            .strip_suffix(')')
+            .and_then(|text| text.rsplit_once(" (os error "))
+            .and_then(|(_, code)| code.parse().ok())
+    })
+}
 /// Upstream's `strerror(errno)`.
 #[must_use]
 pub fn strerror(errno: i32) -> String {
@@ -123,6 +141,33 @@ fn platform_strerror(errno: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// An OS error answers with its own code.
+    #[test]
+    fn errno_in_message_takes_the_raw_os_error() {
+        assert_eq!(
+            errno_in_message(&io::Error::from_raw_os_error(13)),
+            Some(13)
+        );
+    }
+    /// A wrapped OS error keeps its errno only in the rendered suffix; it must
+    /// come back as the number, or the caller prints no `(errno)`.
+    #[test]
+    fn errno_in_message_reads_a_flattened_os_error() {
+        let inner = io::Error::from_raw_os_error(2);
+        let wrapped = io::Error::new(inner.kind(), format!("File \"x\": {inner}"));
+        assert_eq!(wrapped.raw_os_error(), None);
+        assert_eq!(errno_in_message(&wrapped), Some(2));
+    }
+    /// A message without the suffix has no errno.
+    #[test]
+    fn errno_in_message_without_the_suffix_is_none() {
+        assert_eq!(errno_in_message(&io::Error::other("bad ACL entry")), None);
+    }
+    /// A suffix whose code is not a number has no errno.
+    #[test]
+    fn errno_in_message_with_a_non_numeric_code_is_none() {
+        assert_eq!(errno_in_message(&io::Error::other("x (os error y)")), None);
+    }
 
     #[test]
     fn a_non_os_error_renders_verbatim() {

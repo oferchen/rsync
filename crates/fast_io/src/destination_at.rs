@@ -466,21 +466,11 @@ fn at_call(
 pub fn with_anchored_path<T>(path: &Path, call: impl FnOnce(Option<&Path>) -> T) -> T {
     #[cfg(unix)]
     if let Some((fd, relative)) = crate::confinement::pinned_destination_relative(path) {
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::fd::AsRawFd;
-            static PROC_FD_MOUNTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if *PROC_FD_MOUNTED.get_or_init(|| Path::new("/proc/self/fd").is_dir()) {
-                let anchored =
-                    std::path::PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()))
-                        .join(relative);
-                let result = call(Some(&anchored));
-                drop(fd);
-                return result;
-            }
-        }
-        drop((fd, relative));
-        return call(None);
+        use std::os::fd::AsFd;
+        let anchored = crate::entered_dir::descriptor_path(fd.as_fd(), &relative);
+        let result = call(anchored.as_deref());
+        drop(fd);
+        return result;
     }
     call(Some(path))
 }
