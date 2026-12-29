@@ -32,6 +32,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::thread;
 use std::time::Duration;
 
 use test_support::inetd_server::{InetdCommand, InetdServer};
@@ -342,9 +344,10 @@ fn transfer(
         Transport::RemoteShell => {
             let stub = root.join("rsh");
             fs::write(&stub, "#!/bin/sh\nshift\nexec sh -c \"$*\"\n").unwrap();
-            fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+            // The shell reads the script. Executing it could fail with "text file
+            // busy": another cell may be forking while it is open for writing.
             command
-                .arg(format!("--rsh={}", stub.display()))
+                .arg(format!("--rsh=sh {}", stub.display()))
                 .arg(format!(
                     "--rsync-path={} --config={}",
                     daemon.display(),
@@ -426,6 +429,23 @@ fn each_transport(directive: &str, op: Op, expect: impl Fn(&Outcome)) {
         }
         expect(&actual);
     }
+}
+
+/// Runs `check` for every cell, a few of them at the same time: a run over TCP
+/// that ends early spends seconds waiting for the daemon to close.
+fn at_once<T>(cells: impl Iterator<Item = T> + Send, check: impl Fn(T) + Sync) {
+    const WORKERS: usize = 8;
+    let cells = Mutex::new(cells);
+    let next = || cells.lock().unwrap().next();
+    thread::scope(|scope| {
+        for _ in 0..WORKERS {
+            scope.spawn(|| {
+                while let Some(cell) = next() {
+                    check(cell);
+                }
+            });
+        }
+    });
 }
 
 /// Runs `op` for every rule and transport, against the oracle when present,
@@ -629,15 +649,16 @@ fn pull_at_or_below_a_hidden_directory_fails_at_the_directory() {
         (&["--list-only"], "d/a1", "change_dir", "d"),
         (&["--list-only", "-R"], "d/a1", "link_stat", "d/a1"),
     ];
-    for directive in DIR_RULES {
-        for (args, operand, call, name) in CELLS {
-            let op = Op::PullWith(args, operand);
-            each_transport(directive, op, |outcome| {
-                let context = format!("{op:?} with `{directive}`: {outcome:#?}");
-                assert_refused_without_content(outcome, &sender_line(call, name), &context);
-            });
-        }
-    }
+    let cells = DIR_RULES
+        .into_iter()
+        .flat_map(|directive| CELLS.map(|cell| (directive, cell)));
+    at_once(cells, |(directive, (args, operand, call, name))| {
+        let op = Op::PullWith(args, operand);
+        each_transport(directive, op, |outcome| {
+            let context = format!("{op:?} with `{directive}`: {outcome:#?}");
+            assert_refused_without_content(outcome, &sender_line(call, name), &context);
+        });
+    });
 }
 
 /// A `--files-from` line below a hidden directory is refused like the same
@@ -715,33 +736,34 @@ fn files_from_a_hidden_base_answers_like_a_missing_one() {
     ];
     let client = require_upstream_rsync(UpstreamVersion::V3_5_2)
         .map_or_else(oc_rsync, |u| u.binary().to_path_buf());
-    for directive in [
+    let cells = [
         "exclude = /d",
         "exclude = d",
         "exclude = /d/",
         "exclude = /d/***",
-    ] {
-        for (args, lines) in CELLS {
-            for transport in TRANSPORTS {
-                let run = |base| {
-                    let op = Op::PullFilesFromBase(base, args, lines);
-                    transfer(&client, &oc_rsync(), directive, transport, op)
-                };
-                let hidden = run("d");
-                let mut missing = run("n");
-                for line in &mut missing.stderr {
-                    *line = line.replace(r#""n""#, r#""d""#);
-                }
-                let context = format!("{args:?} {lines:?} with `{directive}` over {transport:?}");
-                assert_eq!(hidden, missing, "{context}");
-                assert_eq!(hidden.status, Some(3), "{context}: {hidden:#?}");
-                // The error that ends a daemon's run has the program's own name in
-                // front. rsync's is `rsync`.
-                let refusal = format!("oc-{}", sender_line("change_dir", "d"));
-                assert!(hidden.stderr.contains(&refusal), "{context}: {hidden:#?}");
+    ]
+    .into_iter()
+    .flat_map(|directive| CELLS.map(|cell| (directive, cell)));
+    at_once(cells, |(directive, (args, lines))| {
+        for transport in TRANSPORTS {
+            let run = |base| {
+                let op = Op::PullFilesFromBase(base, args, lines);
+                transfer(&client, &oc_rsync(), directive, transport, op)
+            };
+            let hidden = run("d");
+            let mut missing = run("n");
+            for line in &mut missing.stderr {
+                *line = line.replace(r#""n""#, r#""d""#);
             }
+            let context = format!("{args:?} {lines:?} with `{directive}` over {transport:?}");
+            assert_eq!(hidden, missing, "{context}");
+            assert_eq!(hidden.status, Some(3), "{context}: {hidden:#?}");
+            // The error that ends a daemon's run has the program's own name in
+            // front. rsync's is `rsync`.
+            let refusal = format!("oc-{}", sender_line("change_dir", "d"));
+            assert!(hidden.stderr.contains(&refusal), "{context}: {hidden:#?}");
         }
-    }
+    });
 }
 
 /// The message for a refused line names its directory below the directory of the
