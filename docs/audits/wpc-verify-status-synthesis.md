@@ -1,5 +1,7 @@
 # WPC-VERIFY: status synthesis for WPC-3 / WPC-4 / WPC-8 / WPC-9
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracks parent #2869 (Windows real-world parity series).
 Synthesises the WPC-V.1-.5 / .11 / .12 reality-check audits into a single
 status reconciliation across the four WPC cells whose "completed"

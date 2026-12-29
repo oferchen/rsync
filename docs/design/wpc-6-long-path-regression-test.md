@@ -1,5 +1,7 @@
 # Long-path regression test spec (WPC-6)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracks parent #2869 (Windows real-world parity series). Follows WPC-5
 (`docs/audit/windows-long-path-support.md`). Implements the test-fixture
 portion of #2908 (WPC-6: long-path normalisation helper + regression

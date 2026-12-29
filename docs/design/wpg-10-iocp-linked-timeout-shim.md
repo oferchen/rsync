@@ -1,5 +1,7 @@
 # WPG-10 - IOCP linked-timeout shim
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Audit + design-only doc for emulating `IORING_OP_LINK_TIMEOUT` on the
 Windows IOCP backend. This is the design WPG-10's implementation
 follow-ups (WPG-10.a / .b / .c) work from. No source changes are made

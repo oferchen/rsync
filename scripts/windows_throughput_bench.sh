@@ -37,10 +37,8 @@
 #                            --inplace, isolating the IocpWriter per-IO
 #                            blocking drain (audit rows #1, #4, #13).
 #                            Control: native std::fs::copy via `cp`.
-#     - read_only_iocp:      runs oc-rsync with --dry-run against the same
-#                            1 GiB fixture so the file is mapped/read but
-#                            never written, isolating the IocpReader
-#                            blocking drain (audit rows #2, #3).
+#     - dry_run_walk:        runs oc-rsync with --dry-run against the same
+#                            1 GiB fixture, so nothing is written.
 #     - network_only_loopback: pushes a 1 GiB file through two oc-rsync
 #                            daemons over loopback rsync://, isolating the
 #                            IocpSocketWriter / Reader hot paths (audit
@@ -203,19 +201,16 @@ if [ "$OC_RSYNC_BENCH_DRILLDOWN" = "1" ]; then
             "cp '$WRITE_SRC/large.bin' '$WRITE_DST_CP/large.bin'"
 
     # ------------------------------------------------------------------
-    # read_only_iocp
-    #   --dry-run walks and reads the source but never writes the
-    #   destination, isolating IocpReader's per-IO blocking drain
-    #   (audit rows #2, #3). Control is upstream rsync with the same
-    #   flag, so any delta reflects oc-rsync's read-side completion
-    #   handling rather than the dry-run bookkeeping itself.
+    # dry_run_walk
+    #   --dry-run walks the source but never writes the destination.
+    #   Control is upstream rsync with the same flag.
     # ------------------------------------------------------------------
     READ_DST_OC="$DRILL_ROOT/read/dst_oc"
     READ_DST_UP="$DRILL_ROOT/read/dst_up"
     mkdir -p "$READ_DST_OC" "$READ_DST_UP"
 
-    read_only_out="$BENCH_OUT_DIR/read_only_iocp.json"
-    log "running scenario: read_only_iocp -> $read_only_out"
+    read_only_out="$BENCH_OUT_DIR/dry_run_walk.json"
+    log "running scenario: dry_run_walk -> $read_only_out"
     hyperfine \
         --warmup "$BENCH_WARMUP" \
         --runs "$BENCH_RUNS" \

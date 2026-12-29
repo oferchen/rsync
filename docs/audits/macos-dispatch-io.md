@@ -1,5 +1,7 @@
 # macOS `dispatch_io` evaluation as an async I/O backend
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Task: #1653. Branch: `docs/macos-dispatch-io-audit`. No code changes.
 
 ## Overview and decision question

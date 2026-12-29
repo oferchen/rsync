@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::IocpPolicy;
-use crate::traits::{FileReader, FileReaderFactory, FileWriter, FileWriterFactory};
+use crate::traits::{FileWriter, FileWriterFactory};
 use std::io::Write;
 
 #[test]
@@ -54,16 +54,6 @@ fn policy_disabled_writer_uses_std() {
 }
 
 #[test]
-fn policy_disabled_reader_uses_std() {
-    let dir = test_support::create_tempdir();
-    let path = dir.path().join("disabled_reader.txt");
-    std::fs::write(&path, b"hello").unwrap();
-
-    let reader = reader_from_path(&path, IocpPolicy::Disabled).unwrap();
-    assert!(matches!(reader, IocpOrStdReader::Std(_)));
-}
-
-#[test]
 fn policy_auto_falls_back_to_std_writer() {
     let mut tmp = test_support::create_named_tempfile();
     tmp.write_all(b"").unwrap();
@@ -74,34 +64,11 @@ fn policy_auto_falls_back_to_std_writer() {
 }
 
 #[test]
-fn policy_auto_falls_back_to_std_reader() {
-    let dir = test_support::create_tempdir();
-    let path = dir.path().join("auto_reader.txt");
-    std::fs::write(&path, b"world").unwrap();
-
-    let reader = reader_from_path(&path, IocpPolicy::Auto).unwrap();
-    assert!(matches!(reader, IocpOrStdReader::Std(_)));
-}
-
-#[test]
 fn policy_enabled_writer_returns_error() {
     let tmp = test_support::create_named_tempfile();
     let file = tmp.reopen().unwrap();
 
     let result = writer_from_file(file, 8192, IocpPolicy::Enabled);
-    assert!(result.is_err());
-    let err = result.unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-    assert!(err.to_string().contains("IOCP"));
-}
-
-#[test]
-fn policy_enabled_reader_returns_error() {
-    let dir = test_support::create_tempdir();
-    let path = dir.path().join("enabled_reader.txt");
-    std::fs::write(&path, b"data").unwrap();
-
-    let result = reader_from_path(&path, IocpPolicy::Enabled);
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
@@ -136,35 +103,6 @@ fn writer_parity_disabled_vs_auto() {
 }
 
 #[test]
-fn reader_parity_disabled_vs_auto() {
-    let dir = test_support::create_tempdir();
-    let path = dir.path().join("parity_read.bin");
-    let test_data: Vec<u8> = (0..8192).map(|i| ((i * 11 + 3) % 256) as u8).collect();
-    std::fs::write(&path, &test_data).unwrap();
-
-    let mut reader_disabled = reader_from_path(&path, IocpPolicy::Disabled).unwrap();
-    let data_disabled = reader_disabled.read_all().unwrap();
-
-    let mut reader_auto = reader_from_path(&path, IocpPolicy::Auto).unwrap();
-    let data_auto = reader_auto.read_all().unwrap();
-
-    assert_eq!(data_disabled, data_auto);
-    assert_eq!(data_disabled, test_data);
-}
-
-#[test]
-fn factory_reader_forced_fallback_produces_std() {
-    let dir = test_support::create_tempdir();
-    let path = dir.path().join("factory_fallback.txt");
-    std::fs::write(&path, b"factory test").unwrap();
-
-    let factory = IocpReaderFactory::default().force_fallback(true);
-    assert!(!factory.will_use_iocp());
-    let reader = factory.open(&path).unwrap();
-    assert!(matches!(reader, IocpOrStdReader::Std(_)));
-}
-
-#[test]
 fn factory_writer_forced_fallback_produces_std() {
     let dir = test_support::create_tempdir();
     let path = dir.path().join("factory_fallback_write.txt");
@@ -176,25 +114,7 @@ fn factory_writer_forced_fallback_produces_std() {
 }
 
 #[test]
-fn write_then_read_roundtrip_via_policy() {
-    let dir = test_support::create_tempdir();
-    let path = dir.path().join("roundtrip.bin");
-    let test_data: Vec<u8> = (0..65536).map(|i| ((i * 17 + 5) % 256) as u8).collect();
-
-    {
-        let file = std::fs::File::create(&path).unwrap();
-        let mut writer = writer_from_file(file, 16384, IocpPolicy::Disabled).unwrap();
-        writer.write_all(&test_data).unwrap();
-        writer.flush().unwrap();
-    }
-
-    let mut reader = reader_from_path(&path, IocpPolicy::Disabled).unwrap();
-    let read_back = reader.read_all().unwrap();
-    assert_eq!(read_back, test_data);
-}
-
-#[test]
-fn empty_file_roundtrip() {
+fn empty_file_is_created_empty() {
     let dir = test_support::create_tempdir();
     let path = dir.path().join("empty.bin");
 
@@ -205,10 +125,7 @@ fn empty_file_roundtrip() {
         assert_eq!(writer.bytes_written(), 0);
     }
 
-    let mut reader = reader_from_path(&path, IocpPolicy::Disabled).unwrap();
-    assert_eq!(reader.size(), 0);
-    let data = reader.read_all().unwrap();
-    assert!(data.is_empty());
+    assert!(std::fs::read(&path).unwrap().is_empty());
 }
 
 #[test]

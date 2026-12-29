@@ -3,15 +3,12 @@
 //!
 //! These tests exercise IOCP code paths that existing CI does not cover:
 //!
-//! - **Concurrent reader+writer** on the same completion port via the factory
-//!   layer, verifying data round-trips through overlapped I/O end-to-end.
+//! - **Factory writer** beyond one buffer, verifying that the bytes on disk are
+//!   the bytes written.
 //! - **Seek-then-write** to verify that IOCP writes at non-zero offsets land
 //!   at the correct file position.
 //! - **Preallocate-then-overwrite** to confirm `FileWriter::preallocate`
 //!   extends the file and subsequent writes fill the preallocated region.
-//! - **Reader factory size-threshold** to confirm that files below
-//!   `IOCP_MIN_FILE_SIZE` are served by the Std fallback while files above
-//!   the threshold use the IOCP reader.
 //! - **Writer sync durability** to verify that `FileWriter::sync` flushes
 //!   data to stable storage without error.
 //! - **Concurrent IocpDiskBatch instances** to confirm that two independent
@@ -27,19 +24,15 @@
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 
-use fast_io::iocp::{
-    IOCP_MIN_FILE_SIZE, IocpConfig, IocpDiskBatch, IocpReader, IocpReaderFactory, IocpWriter,
-    IocpWriterFactory, is_iocp_available,
-};
-use fast_io::traits::{FileReader, FileReaderFactory, FileWriter, FileWriterFactory};
+use fast_io::iocp::{IocpConfig, IocpDiskBatch, IocpWriter, IocpWriterFactory, is_iocp_available};
+use fast_io::traits::{FileWriter, FileWriterFactory};
 
-// WTD-2.a: IOCP reader + writer round-trip via factory
+// WTD-2.a: IOCP writer round-trip via factory
 
-/// Write data through the IOCP writer factory and read it back through the
-/// IOCP reader factory. The payload exceeds `IOCP_MIN_FILE_SIZE` so both
-/// factories select the IOCP variant.
+/// Data written through the IOCP writer factory must reach the file unchanged,
+/// also when it does not end on a buffer boundary.
 #[test]
-fn factory_roundtrip_above_min_size() {
+fn factory_roundtrip_beyond_one_buffer() {
     if !is_iocp_available() {
         eprintln!("skipping: IOCP unavailable");
         return;
@@ -48,8 +41,7 @@ fn factory_roundtrip_above_min_size() {
     let dir = test_support::create_tempdir();
     let path = dir.path().join("factory_roundtrip.bin");
 
-    // Payload must exceed IOCP_MIN_FILE_SIZE so the reader factory picks IOCP.
-    let payload: Vec<u8> = (0..IOCP_MIN_FILE_SIZE as usize + 1024)
+    let payload: Vec<u8> = (0..IocpConfig::default().buffer_size + 1024)
         .map(|i| (i % 251) as u8)
         .collect();
 
@@ -61,38 +53,7 @@ fn factory_roundtrip_above_min_size() {
         writer.flush().unwrap();
     }
 
-    {
-        let factory = IocpReaderFactory::default();
-        assert!(factory.will_use_iocp());
-        let mut reader = factory.open(&path).unwrap();
-        assert_eq!(reader.size(), payload.len() as u64);
-        let data = reader.read_all().unwrap();
-        assert_eq!(data, payload);
-    }
-}
-
-// WTD-2.b: Reader factory falls back for small files
-
-/// Files below `IOCP_MIN_FILE_SIZE` must be served by the Std reader, not
-/// the IOCP reader, because the overlapped setup cost exceeds the async
-/// benefit.
-#[test]
-fn factory_reader_uses_std_below_threshold() {
-    if !is_iocp_available() {
-        eprintln!("skipping: IOCP unavailable");
-        return;
-    }
-
-    let dir = test_support::create_tempdir();
-    let path = dir.path().join("small.bin");
-    let payload = vec![0xABu8; (IOCP_MIN_FILE_SIZE as usize) - 1];
-    fs::write(&path, &payload).unwrap();
-
-    let factory = IocpReaderFactory::default();
-    let mut reader = factory.open(&path).unwrap();
-    // The Std fallback still produces correct data.
-    let data = reader.read_all().unwrap();
-    assert_eq!(data, payload);
+    assert_eq!(fs::read(&path).unwrap(), payload);
 }
 
 // WTD-2.c: IocpWriter seek + write at non-zero offset
@@ -287,55 +248,6 @@ fn concurrent_disk_batch_instances() {
     let content_b = fs::read(&path_b).unwrap();
     assert_eq!(content_a, payload_a);
     assert_eq!(content_b, payload_b);
-}
-
-// WTD-2.g: IocpReader read_at with explicit offset
-
-/// `IocpReader::read_at` must read data at an arbitrary offset without
-/// affecting the sequential position.
-#[test]
-fn reader_read_at_arbitrary_offset() {
-    if !is_iocp_available() {
-        eprintln!("skipping: IOCP unavailable");
-        return;
-    }
-
-    let dir = test_support::create_tempdir();
-    let path = dir.path().join("read_at.bin");
-    // Write a known pattern.
-    let payload: Vec<u8> = (0..1024).map(|i| (i % 256) as u8).collect();
-    fs::write(&path, &payload).unwrap();
-
-    let config = IocpConfig::default();
-    let mut reader = IocpReader::open(&path, &config).unwrap();
-
-    // Read 16 bytes at offset 512.
-    let mut buf = [0u8; 16];
-    let n = reader.read_at(512, &mut buf).unwrap();
-    assert_eq!(n, 16);
-    assert_eq!(&buf, &payload[512..528]);
-}
-
-// WTD-2.h: IocpReader seek_to validates bounds
-
-/// `IocpReader::seek_to` past the end of the file must return an error.
-#[test]
-fn reader_seek_beyond_eof_errors() {
-    if !is_iocp_available() {
-        eprintln!("skipping: IOCP unavailable");
-        return;
-    }
-
-    let dir = test_support::create_tempdir();
-    let path = dir.path().join("seek_eof.bin");
-    fs::write(&path, b"short").unwrap();
-
-    let config = IocpConfig::default();
-    let mut reader = IocpReader::open(&path, &config).unwrap();
-    assert_eq!(reader.size(), 5);
-
-    let err = reader.seek_to(100).expect_err("seek past EOF must fail");
-    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
 }
 
 // WTD-2.i: IocpWriter create_for_append preserves existing content offset

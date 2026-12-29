@@ -1,5 +1,7 @@
 # fast_io fallback: macOS vs Linux io_uring (#1652)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracking issue: oc-rsync task #1652. Static, code-grounded audit. No
 runs, no traces, no benchmarks were collected for this document. The
 inferred throughput and syscall-count numbers are derived from kernel

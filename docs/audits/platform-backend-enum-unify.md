@@ -1,5 +1,7 @@
 # Platform Backend / Strategy Enum Unification Audit
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracking issue: oc-rsync task #2117. No code changes - audit only.
 
 Related: `docs/audits/init-time-backend-selection.md` (#2116) covers per-call

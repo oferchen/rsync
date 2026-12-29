@@ -1,5 +1,7 @@
 # SEC-1.l - Windows NTFS handle-based dispatch audit
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 **Date:** 2026-05-21
 **Scope:** every receiver-reachable Windows code path that opens a file or directory, mutates the namespace, or applies metadata. Companion to [SEC-1.a](sec-1-a-path-syscall-surface-2026-05-20.md), which catalogues the Unix `*at` cutover sites.
 **Goal:** determine whether the Windows write path is structurally safe from the TOCTOU class fixed upstream in rsync 3.4.3 (CVE-2026-29518, CVE-2026-43619), and produce a SECURITY.md-friendly posture statement.

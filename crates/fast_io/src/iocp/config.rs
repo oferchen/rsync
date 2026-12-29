@@ -16,12 +16,6 @@ static IOCP_STATUS: AtomicU8 = AtomicU8::new(NOT_CHECKED);
 /// Whether FILE_SKIP_SET_EVENT_ON_HANDLE optimization is active.
 static SKIP_EVENT_AVAILABLE: AtomicBool = AtomicBool::new(false);
 
-/// Minimum file size to use IOCP instead of standard buffered I/O.
-///
-/// Files smaller than this are read/written synchronously since the IOCP
-/// setup overhead exceeds the async benefit for tiny files.
-pub const IOCP_MIN_FILE_SIZE: u64 = 64 * 1024;
-
 /// Lower bound for the auto-sized concurrent-ops depth.
 ///
 /// Even on a single-CPU host we keep at least 8 overlapped `WriteFile`

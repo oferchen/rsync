@@ -32,17 +32,11 @@ io_uring equivalent.
 | `FileWriter::preallocate` | `SetFilePointerEx` + `SetEndOfFile` + `SetFilePointerEx` (restore) | `ERROR_DISK_FULL`, `ERROR_INVALID_PARAMETER` | Returns error; file pointer position may be inconsistent on second `SetFilePointerEx` failure |
 | `IocpWriter::drop` | `flush_buffer` + `CloseHandle` | Flush failure | Errors swallowed (`let _ = ...`) |
 
-### 1.3 file_reader.rs
+### 1.3 file_reader.rs (removed)
 
-| Operation | Windows API | Possible Errors | Current Handling |
-|-----------|-------------|-----------------|------------------|
-| `IocpReader::open` | `CreateFileW` | `ERROR_FILE_NOT_FOUND`, `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION` | Returns `io::Error::last_os_error()` when `INVALID_HANDLE_VALUE` |
-| Metadata probe | `File::metadata()` via `FromRawHandle` + `mem::forget` | I/O errors | Propagated via `?` |
-| `read_at` | `ReadFile` | `ERROR_IO_PENDING`, `ERROR_INVALID_PARAMETER`, `ERROR_HANDLE_EOF` | `ERROR_IO_PENDING` enters completion wait; code 87 upgraded via `classify_overlapped_error`; others propagated |
-| `read_at` completion | `GetQueuedCompletionStatus` | `ERROR_HANDLE_EOF`, `ERROR_OPERATION_ABORTED`, `ERROR_ABANDONED_WAIT_0` | Classified via `classify_overlapped_error` |
-| `read_all_batched` | Multiple `ReadFile` submissions | Mix of `ERROR_IO_PENDING` and synchronous errors | Non-pending errors returned immediately; pending ops drained via per-batch completion wait |
-| `read_all_batched` completion ordering | `GetQueuedCompletionStatus` | Completions processed in submission order | Correct only because each batch waits for all ops before moving on; OOO completions within a batch are mapped back by positional index |
-| `IocpReader::drop` | `CloseHandle` | `ERROR_INVALID_HANDLE` (double-close) | Return value ignored |
+The overlapped source reader is gone (#9823). It took the completion of an
+earlier read for its own whenever a read had finished at once, and so could send
+bytes it had not read. Files are read with standard I/O.
 
 ### 1.4 pump.rs (CompletionPump)
 
@@ -110,8 +104,7 @@ io_uring equivalent.
 | `writer_from_file` (Enabled) | `GetFinalPathNameByHandleW` | Anonymous handle (pipe, unnamed) | Returns `Unsupported` with descriptive message |
 | `writer_from_file` (Enabled) | `IocpWriter::create_for_append` (reopen) | `ERROR_ACCESS_DENIED`, unsupported object type | Returns `Unsupported` with path info |
 | `writer_from_file` (Auto) | Same as above | All failures | Transparent fallback to `StdFileWriter` |
-| `reader_from_path` (Enabled) | `IocpReader::open` | All `IocpReader::open` errors | Propagated |
-| Factory `open`/`create` | `IocpReader::open` / `IocpWriter::create` | Any | Silently falls back to Std variant on error |
+| Factory `create` | `IocpWriter::create` | Any | Silently falls back to Std variant on error |
 
 ### 1.10 overlapped.rs
 
@@ -152,7 +145,7 @@ io_uring equivalent.
 | `ERROR_INSUFFICIENT_BUFFER` (below cap) | Pump `drain_loop` | Double the entries buffer, retry |
 | Short write (transferred < requested) | Completion drain in `disk_batch` | Resubmit unwritten tail at adjusted offset |
 | `SetFileCompletionNotificationModes` failure | Writer open | Non-fatal; writer handles inline completions |
-| Factory open/create failure | `IocpReaderFactory` / `IocpWriterFactory` | Fall back to `Std` variant |
+| Factory create failure | `IocpWriterFactory` | Fall back to `Std` variant |
 | `writer_from_file` path recovery failure (Auto) | `GetFinalPathNameByHandleW` | Fall back to `StdFileWriter` |
 | `WSA_IO_PENDING` | Socket recv/send | Normal async completion via pump |
 | `WSAECONNRESET` / `WSAEDISCON` / `WSAESHUTDOWN` | Socket recv | Mapped to `Ok(0)` (graceful EOF) |
@@ -166,7 +159,7 @@ io_uring equivalent.
 
 | Error | Source | Reason |
 |-------|--------|--------|
-| `CloseHandle` failure in Drop impls | `CompletionPort::drop`, `IocpWriter::drop`, `IocpReader::drop` | Double-close or invalid handle during cleanup |
+| `CloseHandle` failure in Drop impls | `CompletionPort::drop`, `IocpWriter::drop` | Double-close or invalid handle during cleanup |
 | Flush failure in `IocpWriter::drop` | Drop impl | Best-effort; consumer no longer interested |
 | Flush failure in `IocpDiskBatch::drop` | Drop impl | Best-effort cleanup |
 | Unregistered OVERLAPPED completion in pump | Handler not found | Caller submitted raw I/O without registering |
@@ -225,7 +218,7 @@ io_uring equivalent.
 |-----------------|------|------|-------|
 | **`CreateIoCompletionPort` failure in `CompletionPort::new`** | `completion_port.rs` | Low | Requires kernel resource exhaustion; tested implicitly (if it fails, every subsequent test fails) |
 | **`CompletionPort::associate` failure (non-overlapped handle)** | `completion_port.rs` | Medium | No unit test passes a non-overlapped handle directly to `associate`; covered indirectly by disk_batch readonly test |
-| **`GetQueuedCompletionStatus` returns error (non-pending)** | `file_writer.rs:211`, `file_reader.rs:149` | Medium | No test drives a real completion failure through the per-file writer/reader path; only tested via the disk_batch drain loop |
+| **`GetQueuedCompletionStatus` returns error (non-pending)** | `file_writer.rs:211` | Medium | No test drives a real completion failure through the per-file writer path; only tested via the disk_batch drain loop |
 | **`FlushFileBuffers` failure** | `file_writer.rs:323` | Medium | Never exercised; would require a read-only handle reaching the sync path |
 | **`SetFilePointerEx` failure in `preallocate` (second call)** | `file_writer.rs:343` | Low | Tested for the success path only; failure leaves writer in inconsistent file-pointer state |
 | **`ERROR_OPERATION_ABORTED` (NTSTATUS `STATUS_CANCELLED`)** | `pump.rs` drain loop | Medium | `ntstatus_to_dos_error` maps it to 995 but no test verifies a cancelled operation propagates correctly to the handler |
@@ -240,7 +233,6 @@ io_uring equivalent.
 | **Pump worker exits before socket completion arrives** | `socket.rs:429-431` | Medium | The `io::Error::other("iocp pump worker exited")` path has no dedicated test |
 | **`TransmitFile` failure with a real `ERROR_NOT_SUPPORTED`** | `transmit_file.rs` | Low | Requires SMB/DFS volume; test uses non-socket for error, not `Unsupported` kind specifically |
 | **`IocpWriter::write_at` zero-byte write (WriteFile returns 0 synchronously)** | `file_writer.rs:181` | Low | Empty writes short-circuit; zero-return from a non-empty request has no dedicated test |
-| **Out-of-order completion delivery in `read_all_batched`** | `file_reader.rs:218-249` | High | Completions are processed by positional index, not by matching OVERLAPPED pointers; reordering within a batch would corrupt data |
 | **`GetFinalPathNameByHandleW` path changes between calls** | `file_factory.rs:386-419` | Very Low | Race condition on shared volumes; defensive buffer sizing handles it |
 | **`IocpDiskBatch` `drain_completions` timeout with `DRAIN_TIMEOUT_MS = u32::MAX`** | `disk_batch/completion.rs:135` | Low | Infinite wait; if `WriteFile` queues but never completes (e.g., disk removed), the thread hangs forever |
 
@@ -252,7 +244,6 @@ io_uring equivalent.
 
 | Race | Location | Severity | Mitigation |
 |------|----------|----------|------------|
-| **Batch read completion ordering** | `file_reader.rs:218-249` | **High** | Completions within a batch are mapped by index, not OVERLAPPED address. If Windows delivers CQEs out of order within a single `GetQueuedCompletionStatus` sequence, the wrong data is written to the wrong buffer offset. Mitigated only by the serial `GetQueuedCompletionStatus` loop (one at a time), but the kernel is not contractually obligated to deliver them in submission order. |
 | **OVERLAPPED lifetime during pump dispatch** | `pump.rs:414-444` | Low | The pump reads `(*entry.lpOverlapped).Internal` after dequeue. The pinned op must still be alive. Correct: the handler is removed from the registry first, then invoked, and the op is dropped only after the handler returns. |
 | **Socket overlapped lifetime** | `socket.rs:159-210` | Low | The `Box<OVERLAPPED>` is kept alive through `await_completion` which borrows it. Correct: the borrow prevents the Box from being freed before `rx.recv()` returns. |
 | **Shutdown vs. in-flight completions** | `pump.rs:299-333` | Low | `shutdown_impl` sets `running = false` and posts a sentinel. In-flight handlers registered before shutdown fires will still be dispatched (the sentinel is just another entry in the queue). Handlers registered after `running = false` may never fire if no operations are submitted. |
@@ -265,7 +256,6 @@ io_uring equivalent.
 | **`CompletionPort` Send+Sync impls** | `completion_port.rs:80-86` | Sound. Windows kernel objects are thread-safe by definition. The manual impls are justified. |
 | **`IocpWriter` Send impl** | `file_writer.rs:366` | Sound for single-threaded use. The writer holds an exclusive HANDLE and is not Sync. Sending it to another thread is safe because HANDLE is a kernel object. |
 | **`OverlappedOp` pin projection** | `overlapped.rs:183-186` | Sound. `get_unchecked_mut` on a `Pin<Box<>>` is safe when only the overlapped field is accessed (structural pin). The buffer pointer is also stable because it is heap-allocated within the Box. |
-| **`IocpReader::open` FromRawHandle + mem::forget** | `file_reader.rs:67-76` | Sound but fragile. Creates a `File` from the raw handle to call `.metadata()`, then forgets it to avoid double-close. A panic between `from_raw_handle` and `mem::forget` would double-close. In practice, `metadata()` is unlikely to panic, but the pattern could be replaced by direct `GetFileSizeEx` for safety. |
 | **OVERLAPPED union access** | `disk_batch/writer.rs:199-204`, `overlapped.rs:229-231` | Sound. The union fields `Offset`/`OffsetHigh` are plain u32 values set by the writer and read after kernel return. No type punning. |
 
 ---
@@ -290,7 +280,7 @@ io_uring equivalent.
 |----------|--------|-------------|
 | **Per-operation timeout** | io_uring | io_uring supports linked timeout SQEs; IOCP disk_batch waits indefinitely (`DRAIN_TIMEOUT_MS = u32::MAX`) - a hung write can block the commit thread forever |
 | **Cancellation** | io_uring | io_uring has `IORING_OP_ASYNC_CANCEL`; IOCP has `CancelIoEx` but it is not wired into the current code |
-| **Completion ordering guarantee** | IOCP (pump) | The pump matches by OVERLAPPED address, so reordering is handled correctly. The `IocpReader::read_all_batched` assumes order - this is WORSE than io_uring which matches by user_data |
+| **Completion ordering guarantee** | IOCP (pump) | The pump matches by OVERLAPPED address, so reordering is handled correctly. |
 | **Buffer growth under pressure** | IOCP (pump) | The pump dynamically grows its drain buffer on `ERROR_INSUFFICIENT_BUFFER`. io_uring CQ is fixed-size and overflows cause `CQ_OVERFLOW` requiring a `io_uring_enter` retry. Both handle it, but the IOCP approach is simpler. |
 | **Typed error classification** | IOCP | `IocpError::InvalidOperation` / `InsufficientBuffer` provide actionable messages. io_uring errors are raw negative errno values without typed wrappers. |
 | **Graceful socket close mapping** | Equivalent | Both map peer-close to `Ok(0)`. IOCP handles 5 Winsock codes; io_uring handles `ECONNRESET`/`EPIPE`. |
@@ -314,10 +304,7 @@ io_uring equivalent.
 
 ### 6.1 High Priority
 
-1. **Fix `read_all_batched` completion ordering (HIGH)**: The reader assumes
-   completions arrive in submission order. Match completions to their
-   OVERLAPPED addresses (as the pump does) to prevent data corruption if
-   the kernel reorders CQEs within a single drain call.
+1. (Done: the reader with the ordering fault was removed.)
 
 2. **Add per-operation timeout to `disk_batch`**: The `DRAIN_TIMEOUT_MS =
    u32::MAX` means a stuck disk blocks the commit thread forever. Add a
@@ -331,18 +318,15 @@ io_uring equivalent.
 
 ### 6.2 Medium Priority
 
-4. **Test `GetQueuedCompletionStatus` failure in per-file writer/reader**:
-   The code paths at `file_writer.rs:211` and `file_reader.rs:149` are
-   only tested indirectly. Add a test that closes the underlying HANDLE
+4. **Test `GetQueuedCompletionStatus` failure in the per-file writer**:
+   The code path at `file_writer.rs:211` is only tested indirectly. Add a test that closes the underlying HANDLE
    while a read/write is pending to exercise `ERROR_OPERATION_ABORTED`.
 
 5. **Test pump worker exit before socket completion**: Shut down the pump
    while a socket `recv_async` is blocked to verify the "worker exited"
    error path.
 
-6. **Replace `FromRawHandle` + `mem::forget` in IocpReader::open**: Use
-   `GetFileSizeEx` directly instead of the fragile pattern that would
-   double-close on panic.
+6. (Done: removed with the reader.)
 
 7. **Add NTSTATUS translation tests**: Write unit tests for each mapped
    NTSTATUS code (`STATUS_CANCELLED`, `STATUS_INSUFFICIENT_RESOURCES`,
@@ -378,8 +362,6 @@ The IOCP error handling is generally well-structured:
 
 The primary gaps are:
 
-- **`read_all_batched` order assumption** - a correctness risk if the
-  kernel reorders completions within a batch drain.
 - **No per-op timeout in disk_batch** - a liveness risk on degraded storage.
 - **No cancellation** - `CancelIoEx` is not wired, so shutdown can hang.
 - **NTSTATUS translation** is minimal (4 codes) - unmapped statuses pass

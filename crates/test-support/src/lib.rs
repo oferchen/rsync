@@ -23,6 +23,8 @@ pub mod log_lines;
 pub mod lsh;
 #[cfg(all(unix, feature = "daemon"))]
 pub mod oc_daemon;
+#[cfg(windows)]
+pub mod partly_cached;
 #[cfg(feature = "quic")]
 pub mod quic_cert;
 pub mod reap;

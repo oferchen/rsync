@@ -1,5 +1,7 @@
 # fast_io fallback path on macOS vs Linux (#1652)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracking issue: oc-rsync task #1652. Static, source-grounded audit of the
 macOS fast_io fallback path. No runtime traces or benchmark numbers were
 collected for this document; every quantitative claim is derived from

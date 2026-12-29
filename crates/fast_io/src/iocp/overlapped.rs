@@ -60,14 +60,6 @@ impl BufferStorage {
         }
     }
 
-    /// Returns a mutable raw pointer to the first byte of the buffer.
-    fn as_mut_ptr(&mut self) -> *mut u8 {
-        match self {
-            Self::Vec(v) => v.as_mut_ptr(),
-            Self::PageAligned { buffer, .. } => buffer.as_mut_ptr(),
-        }
-    }
-
     /// Returns an immutable raw pointer to the first byte of the buffer.
     pub(crate) fn as_ptr(&self) -> *const u8 {
         match self {
@@ -83,58 +75,22 @@ impl BufferStorage {
     }
 }
 
-impl std::ops::Index<std::ops::RangeFrom<usize>> for BufferStorage {
-    type Output = [u8];
-
-    fn index(&self, range: std::ops::RangeFrom<usize>) -> &[u8] {
-        &self.as_slice()[range]
-    }
-}
-
-impl std::ops::Index<std::ops::Range<usize>> for BufferStorage {
-    type Output = [u8];
-
-    fn index(&self, range: std::ops::Range<usize>) -> &[u8] {
-        &self.as_slice()[range]
-    }
-}
-
-impl std::ops::Index<std::ops::RangeTo<usize>> for BufferStorage {
-    type Output = [u8];
-
-    fn index(&self, range: std::ops::RangeTo<usize>) -> &[u8] {
-        &self.as_slice()[range]
-    }
-}
-
 /// A pinned overlapped I/O operation with its associated buffer.
 ///
 /// The OVERLAPPED structure must remain at a stable memory address for the
 /// duration of the async I/O operation. `Pin<Box<_>>` guarantees this.
 /// The buffer is co-located to keep the operation self-contained.
 pub(crate) struct OverlappedOp {
-    /// The OVERLAPPED structure passed to ReadFile/WriteFile.
+    /// The OVERLAPPED structure passed to WriteFile.
     pub(crate) overlapped: OVERLAPPED,
-    /// The I/O buffer. For reads, data is written here by the OS.
-    /// For writes, this contains the data to be written.
+    /// The data to be written.
     pub(crate) buffer: BufferStorage,
-    /// Number of valid bytes in the buffer (for writes).
+    /// Number of valid bytes in the buffer.
     #[allow(dead_code)] // REASON: field set in constructor, read only in tests
     pub(crate) valid_bytes: usize,
 }
 
 impl OverlappedOp {
-    /// Creates a new overlapped operation for a read at the given file offset.
-    pub(crate) fn new_read(offset: u64, buffer_size: usize) -> Pin<Box<Self>> {
-        let mut op = Box::pin(Self {
-            overlapped: zeroed_overlapped(),
-            buffer: BufferStorage::Vec(vec![0u8; buffer_size]),
-            valid_bytes: 0,
-        });
-        set_offset(&mut op, offset);
-        op
-    }
-
     /// Creates a new overlapped operation for a write at the given file offset.
     pub(crate) fn new_write(offset: u64, data: &[u8]) -> Pin<Box<Self>> {
         let mut op = Box::pin(Self {
@@ -170,6 +126,11 @@ impl OverlappedOp {
         op
     }
 
+    /// The address Windows reports for this operation in its completion packet.
+    pub(crate) fn address(&self) -> usize {
+        (&raw const self.overlapped) as usize
+    }
+
     /// Returns a mutable pointer to the OVERLAPPED for Win32 API calls.
     ///
     /// # Safety
@@ -184,24 +145,6 @@ impl OverlappedOp {
         unsafe {
             &raw mut self.as_mut().get_unchecked_mut().overlapped
         }
-    }
-
-    /// Returns a mutable pointer to the buffer for ReadFile.
-    pub(crate) fn buffer_ptr(self: &mut Pin<Box<Self>>) -> *mut u8 {
-        // SAFETY: We need a pointer to the buffer for the OS to write into.
-        // The Pin guarantees the OverlappedOp won't move, and both backing
-        // storages keep heap-allocated memory whose address is stable for
-        // the operation's lifetime.
-        #[allow(unsafe_code)]
-        unsafe {
-            self.as_mut().get_unchecked_mut().buffer.as_mut_ptr()
-        }
-    }
-
-    /// Returns the buffer capacity.
-    #[allow(dead_code)] // REASON: IOCP API completeness; used in tests
-    pub(crate) fn buffer_capacity(&self) -> usize {
-        self.buffer.len()
     }
 
     /// Sets the file offset for this operation.
@@ -236,14 +179,6 @@ mod tests {
     use crate::page_aligned::page_size;
 
     #[test]
-    fn new_read_creates_zeroed_buffer() {
-        let op = OverlappedOp::new_read(0, 4096);
-        assert_eq!(op.buffer.len(), 4096);
-        assert!(op.buffer.as_slice().iter().all(|&b| b == 0));
-        assert_eq!(op.valid_bytes, 0);
-    }
-
-    #[test]
     fn new_write_copies_data() {
         let data = b"hello world";
         let op = OverlappedOp::new_write(0, data);
@@ -269,7 +204,7 @@ mod tests {
     #[test]
     fn offset_set_correctly() {
         let offset: u64 = 0x1_0000_0042;
-        let op = OverlappedOp::new_read(offset, 64);
+        let op = OverlappedOp::new_write(offset, b"data");
         // SAFETY: reading union fields that were set by set_offset
         #[allow(unsafe_code)]
         let (low, high) = unsafe {
@@ -284,7 +219,7 @@ mod tests {
 
     #[test]
     fn overlapped_ptr_is_stable() {
-        let mut op = OverlappedOp::new_read(0, 64);
+        let mut op = OverlappedOp::new_write(0, b"data");
         let ptr1 = op.as_overlapped_ptr();
         let ptr2 = op.as_overlapped_ptr();
         assert_eq!(ptr1, ptr2, "pinned pointer must be stable");

@@ -114,7 +114,7 @@ moved.
 | Scenario                | What it isolates                                                                 | Control                  | Audit rows |
 |-------------------------|----------------------------------------------------------------------------------|--------------------------|------------|
 | `write_only_iocp`       | `IocpWriter` per-IO blocking drain. `--whole-file --inplace` forces every byte through the write path with no temp-file rename. | `cp` (std::fs::copy)     | #1, #4, #13 |
-| `read_only_iocp`        | `IocpReader` per-IO blocking drain. `--dry-run` walks and reads the 1 GiB fixture but writes nothing. | upstream rsync `--dry-run` | #2, #3      |
+| `dry_run_walk`          | The walk of the 1 GiB fixture. `--dry-run` writes nothing.                       | upstream rsync `--dry-run` | - |
 | `network_only_loopback` | `IocpSocketWriter` / `Reader` send/recv path. Pushes a 1 GiB file between two loopback rsync daemons on the same disk so disk bandwidth cancels out. | upstream rsync loopback daemon | #8 - #11    |
 
 Invocation:
