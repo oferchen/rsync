@@ -1169,11 +1169,7 @@ where
     // Implied directories only exist for relative-rooted transfer paths, so
     // when relative paths are disabled implied_dirs is forced off regardless
     // of any explicit `--implied-dirs`. Otherwise it defaults on.
-    let implied_dirs = if effective_relative.unwrap_or(false) {
-        implied_dirs_option.unwrap_or(true)
-    } else {
-        false
-    };
+    let implied_dirs = effective_relative.unwrap_or(false) && implied_dirs_option.unwrap_or(true);
 
     let metadata = match metadata::compute_metadata_settings(metadata::MetadataInputs {
         archive,
