@@ -1366,7 +1366,7 @@ fn process_approved_module(
         module,
         auth_user.as_deref(),
     );
-    let exit_status = outcome.unwrap_or_else(|code| code);
+    let exit_status = outcome.unwrap_or_else(|failure| failure.code);
     // upstream: cleanup.c:286 - the session's process exits with that code.
     if exit_status != 0 {
         *ctx.session_exit_code = Some(SessionExit::Transferred(ExitCode::from_raw(exit_status)));
@@ -1462,23 +1462,31 @@ fn process_approved_module(
     // For stdio streams (remote-shell daemon mode), TCP shutdown is not
     // applicable - the pipe/fd closes naturally when dropped.
 
-    // upstream: a failing daemon receiver closes without the drain. Its
-    // generator reads only the receiver child's pipe (main.c:1248-1255), so
-    // noop_io_until_death() (io.c:1145-1164) never consumes the client's
-    // socket data; cleanup.c:283-286 sleeps 100 ms and close_all() closes the
-    // socket with that data unread, which the client sees as a reset.
-    // Bytes the drain thread read but the transfer never consumed are that
-    // same unread data, so a zero linger gives the close the reset the kernel
-    // gives a socket closed with data still queued.
-    let abortive_close = role == ServerRole::Receiver && outcome.is_err();
-    if abortive_close {
-        std::thread::sleep(Duration::from_millis(100));
-        if drain_holds_unread && let Some(tcp) = ctx.reader.get_mut().tcp_stream() {
+    let failed_receiver = outcome.err().filter(|_| role == ServerRole::Receiver);
+    if let Some(failure) = failed_receiver {
+        let reads_on = failure.reads_on && supports_tcp_shutdown;
+        let stream = ctx.reader.get_mut();
+        let start = std::time::Instant::now();
+        end_failed_receiver(
+            stream,
+            reads_on,
+            io_timeout,
+            |stream| half_close(stream, ctx.log_sink),
+            std::thread::sleep,
+            || start.elapsed(),
+        );
+        // Bytes the drain thread read but the transfer never consumed are
+        // unread data too, so a zero linger gives the close the reset the
+        // kernel gives a socket closed with data still queued.
+        if !reads_on
+            && drain_holds_unread
+            && let Some(tcp) = stream.tcp_stream()
+        {
             let _ = socket2::SockRef::from(tcp).set_linger(Some(Duration::ZERO));
         }
     }
 
-    if supports_tcp_shutdown && !abortive_close {
+    if supports_tcp_shutdown && failed_receiver.is_none() {
         let stream = ctx.reader.get_mut();
 
         // SO_LINGER ensures the final goodbye TX bytes the engine wrote
@@ -1517,20 +1525,7 @@ fn process_approved_module(
         // upstream: cleanup.c:_exit_cleanup() -> close_all() (cleanup.c:286) emits the
         // kernel FIN as the process exits; the threaded daemon collapses
         // that pattern into the explicit shutdown here.
-        if let Some(tcp) = stream.tcp_stream()
-            && let Err(err) = core::server::writer::shutdown_send_side(tcp, Duration::from_secs(5))
-            && let Some(log) = ctx.log_sink
-        {
-            let text = format!("daemon-sender drain-barrier shutdown failed: {err}");
-            let message = rsync_warning!(text).with_role(Role::Daemon);
-            log_message(log, &message);
-        }
-        // A QUIC relay half-closes the same way; the front process turns it
-        // into a QUIC FIN.
-        #[cfg(all(unix, feature = "quic"))]
-        if stream.quic_relay_stream().is_some() {
-            let _ = stream.shutdown(std::net::Shutdown::Write);
-        }
+        half_close(stream, ctx.log_sink);
 
         // Post-shutdown drain: now that our FIN is on the wire, wait for the
         // peer to observe it and close, consuming any last bytes so the final

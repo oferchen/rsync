@@ -405,6 +405,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `--iconv`: file order on pulls, names that cannot be converted, a charset that cannot be opened (exit 4) and the server's messages follow rsync. A `--files-from` list that goes to the other side is converted only with `-s` (#7311, #7867, #7961, #8874, #8880, #9266)
 - Capabilities, version and login digests are announced as rsync announces them (#6847, #6984, #6986, #7005)
 - Unexpected indexes, block matches without a basis and a closed connection end with rsync's message and exit code 2, 10 or 12 (#7641, #7642, #8016, #8075, #8237, #8283, #8302, #8921, #9067, #9089, #9165)
+- When the receiving side of a daemon transfer at protocol 29 or 30 (any transfer with rsync 3.0.x) stops with a fatal error, such as a full disk, both sides end: a push exits 12 and a pull 11, as with rsync 3.5.3. Both were 23 in oc-rsync 0.6.4, and builds since then waited for ever (#9626)
 
 #### Local copy
 

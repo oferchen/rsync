@@ -528,15 +528,24 @@ impl DaemonFileLog for DaemonFileLogWriter {
     }
 }
 
+/// A transfer that a fatal error stopped.
+#[derive(Clone, Copy)]
+struct FailedTransfer {
+    /// The code the session exits with.
+    code: i32,
+    /// Whether the client's data must still be read.
+    /// [`core::server::receiver_reads_on`] decides it.
+    reads_on: bool,
+}
+
 /// Executes the server transfer and logs the result.
 ///
 /// When the module has `transfer_logging` enabled and a log sink is available,
 /// a per-transfer log line is emitted using the module's configured format
 /// string (or `DEFAULT_LOG_FORMAT` as fallback).
 ///
-/// Returns the code the session exits with: `Ok` for a transfer that ran to
-/// its end (0, or the RERR_* its I/O errors map to), `Err` for one a fatal
-/// error stopped.
+/// Returns the code the session exits with if the transfer ran to its end: 0,
+/// or the RERR_* its I/O errors map to.
 ///
 /// upstream: cleanup.c:232-237 maps the run's `io_error` and `got_xfer_error`
 /// into the exit code; cleanup.c:244-245 has a daemon always call log_exit().
@@ -549,7 +558,7 @@ fn execute_transfer(
     role: ServerRole,
     module: &ModuleRuntime,
     auth_user: Option<&str>,
-) -> Result<i32, i32> {
+) -> Result<i32, FailedTransfer> {
     if let Some(log) = ctx.log_sink {
         // upstream: the daemon sender announces the walk with the FLOG-only
         // `building file list` (flist.c:2848) and the daemon receiver mirrors
@@ -609,6 +618,7 @@ fn execute_transfer(
         module_root: config.connection.served_root.clone(),
         ..FatalReportState::default()
     };
+    let protocol = handshake.protocol.as_u8();
     let result = run_daemon_transfer(
         config,
         handshake,
@@ -696,7 +706,10 @@ fn execute_transfer(
             {
                 log_fatal_lines(log, &fatal_lines(&err, code, role, &report));
             }
-            Err(code)
+            Err(FailedTransfer {
+                code,
+                reads_on: core::server::receiver_reads_on(&err, &report.fork_point, protocol),
+            })
         }
     }
 }

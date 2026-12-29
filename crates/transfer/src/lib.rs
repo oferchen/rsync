@@ -175,7 +175,7 @@ pub use self::config::{
     ServerConfig, ServerConfigBuilder,
 };
 pub use self::delta_config::DeltaGeneratorConfig;
-pub use self::error_exit::{ExitWaitFailure, split_exit_wait};
+pub use self::error_exit::{ExitWaitFailure, receiver_reads_on, split_exit_wait};
 pub use self::flags::{InfoFlags, NumericIds, ParseFlagError, ParsedServerFlags};
 pub use self::fork_point::ForkPoint;
 pub use self::generator::{FilesFromBaseError, GeneratorContext, GeneratorStats, io_error_flags};
