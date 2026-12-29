@@ -275,6 +275,11 @@ fn compute_dest_mode(
 /// against the pre-transfer destination, so the tweak must feed the exists
 /// split here rather than bypass it.
 ///
+/// With `file`, the open destination, the mode is read and set through that
+/// handle: a parent directory swapped for a symlink after the rename then
+/// redirects neither, as with the descriptor upstream holds
+/// (rsync.c:837-849, `op_leaf_fd`).
+///
 /// upstream: receiver.c:1350 (`dest_mode()` invocation) + rsync.c:469-492
 /// (`dest_mode()` body)
 #[cfg(unix)]
@@ -283,7 +288,9 @@ pub fn apply_dest_mode_pre_transfer(
     source_metadata: &fs::Metadata,
     options: &MetadataOptions,
     pre_transfer_meta: Option<&fast_io::EntryMetadata>,
+    file: Option<&fs::File>,
 ) -> Result<(), MetadataError> {
+    use std::os::fd::AsFd;
     use std::os::unix::fs::PermissionsExt;
 
     if !source_metadata.file_type().is_file() {
@@ -311,20 +318,16 @@ pub fn apply_dest_mode_pre_transfer(
 
     // Compare against the file's CURRENT (post-rename) mode. If the temp
     // file already happens to match the target we skip the chmod syscall.
-    let current_mode = fast_io::destination_at::metadata(destination)
+    let current_mode = super::written_file_metadata(destination, file)
         .map_err(|error| MetadataError::new("inspect destination permissions", destination, error))?
         .mode();
     if (current_mode & 0o7777) != (new_mode & 0o7777) {
-        settle_mode_update(
-            chmod_path_honoring_keep_dirlinks(
-                destination,
-                new_mode,
-                options,
-                "apply dest_mode",
-                None,
-            ),
-            options,
-        )?;
+        let action = "apply dest_mode";
+        let applied = match file {
+            Some(file) => fchmod_libc(file.as_fd(), new_mode, destination, action),
+            None => chmod_path(destination, new_mode, options, action, None),
+        };
+        settle_mode_update(applied, options)?;
     }
     Ok(())
 }
@@ -362,9 +365,7 @@ fn dest_mode_for_existing_or_new(
 /// read-only flag on Windows).
 ///
 /// On Unix, copies the full mode bits (including suid/sgid/sticky). On
-/// Windows, only the read-only flag is mirrored. The `options` carrier lets
-/// the Unix path honor `--keep-dirlinks` via [`chmod_path_honoring_keep_dirlinks`]
-/// instead of the dirfd sandbox that rejects symlinked parents.
+/// Windows, only the read-only flag is mirrored.
 /// upstream: rsync.c:set_file_attrs() - chmod path for direct permission copy
 pub(super) fn set_permissions_like(
     metadata: &fs::Metadata,
@@ -380,16 +381,7 @@ pub(super) fn set_permissions_like(
         // anchored on the parent dirfd. Mirrors the receiver chmod-apply
         // path through `apply_permissions_from_entry` so chmod-symlink-race
         // cannot redirect this syscall outside the receiver confinement.
-        // Under `--keep-dirlinks` the user has opted into following dest-side
-        // symlinks-to-dirs, so the sandbox refusal is wrong - fall through to
-        // `chmod_path_honoring_keep_dirlinks` which uses `std::fs::set_permissions`.
-        chmod_path_honoring_keep_dirlinks(
-            destination,
-            mode,
-            options,
-            "preserve permissions",
-            None,
-        )?;
+        chmod_path(destination, mode, options, "preserve permissions", None)?;
     }
 
     #[cfg(not(unix))]
@@ -456,7 +448,7 @@ fn apply_fake_super_mode(
         let on_disk_mode = fast_io::destination_at::symlink_metadata(destination)
             .map_err(|error| MetadataError::new("re-stat", destination, error))?
             .mode();
-        chmod_path_honoring_keep_dirlinks(
+        chmod_path(
             destination,
             fake_super_real_mode(on_disk_mode, fmode, is_dir) & 0o7777,
             options,
@@ -549,7 +541,7 @@ pub fn apply_fake_super_stat(
             };
             let plan = StatPlan::new(current, intended);
             return if plan.chmod {
-                chmod_path_honoring_keep_dirlinks(
+                chmod_path(
                     destination,
                     plan.real_mode & 0o7777,
                     options,
@@ -597,7 +589,7 @@ fn apply_fake_super_stat_by_path(
                 )?;
             }
         } else {
-            chmod_path_honoring_keep_dirlinks(
+            chmod_path(
                 destination,
                 plan.real_mode & 0o7777,
                 options,
@@ -865,13 +857,7 @@ pub(super) fn apply_permissions_with_chmod(
             // upstream: syscall.c:do_chmod_at() - symlink-race-safe variant
             // anchored on the parent dirfd.
             settle_mode_update(
-                chmod_path_honoring_keep_dirlinks(
-                    destination,
-                    mode,
-                    options,
-                    "preserve permissions",
-                    None,
-                ),
+                chmod_path(destination, mode, options, "preserve permissions", None),
                 options,
             )?;
             return Ok(());
@@ -916,13 +902,7 @@ pub(super) fn apply_permissions_with_chmod(
                     // An inherited mode is best-effort (`mode_failure_is_best_effort`).
                     // This site also still ignores every other errno; tightening
                     // that is tracked separately.
-                    let _ = chmod_path_honoring_keep_dirlinks(
-                        destination,
-                        new_mode,
-                        options,
-                        "apply dest_mode",
-                        None,
-                    );
+                    let _ = chmod_path(destination, new_mode, options, "apply dest_mode", None);
                 }
             }
         } else if let Some(new_mode) = compute_dest_mode(
@@ -934,13 +914,7 @@ pub(super) fn apply_permissions_with_chmod(
             // An inherited mode is best-effort (`mode_failure_is_best_effort`).
             // This site also still ignores every other errno; tightening
             // that is tracked separately.
-            let _ = chmod_path_honoring_keep_dirlinks(
-                destination,
-                new_mode,
-                options,
-                "apply dest_mode",
-                None,
-            );
+            let _ = chmod_path(destination, new_mode, options, "apply dest_mode", None);
         }
     }
 
@@ -995,13 +969,7 @@ pub(super) fn apply_permissions_with_chmod_fd(
             fchmod_libc(fd, mode, destination, "preserve permissions")
         } else {
             // upstream: syscall.c:do_chmod_at() - symlink-race-safe variant.
-            chmod_path_honoring_keep_dirlinks(
-                destination,
-                mode,
-                options,
-                "preserve permissions",
-                None,
-            )
+            chmod_path(destination, mode, options, "preserve permissions", None)
         };
         settle_mode_update(applied, options)?;
         return Ok(());
@@ -1044,33 +1012,24 @@ pub(super) fn apply_permissions_with_chmod_fd(
         if let Some(fd) = fd {
             let _ = fchmod_libc(fd, new_mode, destination, "apply dest_mode");
         } else {
-            let _ = chmod_path_honoring_keep_dirlinks(
-                destination,
-                new_mode,
-                options,
-                "apply dest_mode",
-                None,
-            );
+            let _ = chmod_path(destination, new_mode, options, "apply dest_mode", None);
         }
     }
 
     Ok(())
 }
 
-/// Issues a path-based chmod that honors `--keep-dirlinks`.
+/// Changes the mode of a non-symlink entry by name.
 ///
-/// When `--keep-dirlinks` is inactive, anchors `fchmodat` on the parent
-/// resolved by [`super::confined_parent`], which rejects symlinked parents
-/// below the destination root (`ELOOP`/`ENOTDIR`) to defeat chmod-symlink-race
-/// attacks against the receiver confinement, while trusting the operator's own
-/// destination path.
+/// Anchors `fchmodat` on the parent resolved by [`super::confined_parent`],
+/// which refuses a symlinked parent that leaves the destination root (`ELOOP`)
+/// to defeat chmod-symlink-race attacks against the receiver confinement, while
+/// trusting the operator's own destination path. A symlink at the last name is
+/// refused too: with `--keep-dirlinks` that is the name of a directory, and
+/// upstream reports the mode it could not set and leaves the target alone.
 ///
-/// When `--keep-dirlinks` is active, the user has explicitly opted into
-/// following dest-side symlinks-to-dirs, so the sandbox refusal is wrong: the
-/// parent in our test path is a symlink to a real directory and the chmod must
-/// land on the canonical file. Falls back to `std::fs::set_permissions`, which
-/// resolves symlinks through the OS path walk like upstream
-/// `generator.c:2153`'s `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`.
+/// Under `--insecure-links` the path is resolved as it is written, like
+/// upstream's `do_chmod()`.
 ///
 /// Both branches remain visible to `fakeroot`: `secure_chmod_at` performs the
 /// mode change with the libc `fchmodat(2)` symbol (only the parent-directory
@@ -1080,16 +1039,16 @@ pub(super) fn apply_permissions_with_chmod_fd(
 /// interposed by fakeroot's LD_PRELOAD wrapper, so no raw-syscall path bypasses
 /// the faked mode here.
 ///
-/// upstream: rsync.c:set_file_attrs() / generator.c:2153 gen_entry_stat()
+/// upstream: rsync.c:837-849 set_file_attrs(), syscall.c:2162 do_fchmodat_nofollow()
 ///
 /// `parent_dirfd` optionally carries the destination's parent directory,
 /// already resolved through the SAME `secure_open_dir` walk `secure_chmod_at`
 /// performs internally (see [`crate::apply::ParentDirFd`]). When present it
 /// anchors the chmod on the shared dirfd instead of re-walking the parent -
-/// byte-identical confinement, one walk per file. It is only `Some` on the
-/// non-`--keep-dirlinks` path, so the `set_permissions` branch is unaffected.
+/// byte-identical confinement, one walk per file. It is only `Some` without
+/// `--insecure-links`, so the `set_permissions` branch is unaffected.
 #[cfg(unix)]
-fn chmod_path_honoring_keep_dirlinks(
+fn chmod_path(
     destination: &Path,
     mode: u32,
     options: &MetadataOptions,
@@ -1110,6 +1069,23 @@ fn chmod_path_honoring_keep_dirlinks(
         )
     }
     .map_err(|error| MetadataError::new(action, destination, error))
+}
+
+/// Gives a directory the mode it keeps while the transfer writes into it.
+///
+/// The name is resolved like any other mode change (see [`chmod_path`]). A
+/// refusal is never best-effort: upstream reports every one.
+///
+/// upstream: generator.c:2341-2347 - gen_entry_chmod(), then rsyserr(FERROR_XFER)
+#[cfg(unix)]
+pub(super) fn raise_directory_mode(
+    destination: &Path,
+    mode: u32,
+    options: &MetadataOptions,
+    parent_dirfd: super::ParentDirFd<'_>,
+) -> Result<(), MetadataError> {
+    let context = crate::error::MODIFY_PERMISSIONS_CONTEXT;
+    chmod_path(destination, mode, options, context, parent_dirfd)
 }
 
 /// `fchmodat(AT_SYMLINK_NOFOLLOW)` on a symlink leaf, anchored on the parent
@@ -1595,7 +1571,7 @@ fn apply_permissions_without_chmod(
             }
 
             // upstream: syscall.c:do_chmod_at() - symlink-race-safe variant.
-            chmod_path_honoring_keep_dirlinks(
+            chmod_path(
                 destination,
                 destination_permissions,
                 options,
@@ -1684,7 +1660,7 @@ pub(super) fn apply_permissions_from_entry(
                     // An inherited mode is best-effort (`mode_failure_is_best_effort`).
                     // This site also still ignores every other errno; tightening
                     // that is tracked separately.
-                    let _ = chmod_path_honoring_keep_dirlinks(
+                    let _ = chmod_path(
                         destination,
                         new_mode,
                         options,
@@ -1748,7 +1724,7 @@ pub(super) fn apply_permissions_from_entry(
                     // An inherited mode is best-effort (`mode_failure_is_best_effort`).
                     // This site also still ignores every other errno; tightening
                     // that is tracked separately.
-                    let _ = chmod_path_honoring_keep_dirlinks(
+                    let _ = chmod_path(
                         destination,
                         new_mode,
                         options,
@@ -1777,9 +1753,8 @@ pub(super) fn apply_permissions_from_entry(
                 // dirfd opened with RESOLVE_NO_SYMLINKS so a
                 // symlink swapped into any parent component cannot redirect
                 // the chmod outside the receiver's confinement (testsuite
-                // chdir-symlink-race). Under `--keep-dirlinks` the helper
-                // follows symlinked parents to mirror upstream `generator.c:2153`.
-                chmod_path_honoring_keep_dirlinks(
+                // chdir-symlink-race).
+                chmod_path(
                     destination,
                     mode,
                     options,
@@ -1830,16 +1805,8 @@ pub(super) fn apply_permissions_from_entry(
             );
             if (new_mode & 0o7777) != (current_mode & 0o7777) {
                 // upstream: syscall.c:do_chmod_at() symlink-race-safe variant.
-                // Helper follows symlinked parents under `--keep-dirlinks` to
-                // mirror upstream `generator.c:2153`.
                 settle_mode_update(
-                    chmod_path_honoring_keep_dirlinks(
-                        destination,
-                        new_mode,
-                        options,
-                        "apply chmod",
-                        parent_dirfd,
-                    ),
+                    chmod_path(destination, new_mode, options, "apply chmod", parent_dirfd),
                     options,
                 )?;
             }
@@ -1879,9 +1846,7 @@ pub(super) fn apply_permissions_from_entry(
             };
             if (current_meta.mode() & 0o7777) != destination_permissions {
                 // upstream: syscall.c:do_chmod_at() symlink-race-safe variant.
-                // Helper follows symlinked parents under `--keep-dirlinks` to
-                // mirror upstream `generator.c:2153`.
-                chmod_path_honoring_keep_dirlinks(
+                chmod_path(
                     destination,
                     destination_permissions,
                     options,
@@ -2114,7 +2079,7 @@ mod tests {
         };
 
         let inherited = mode_options(false, false);
-        apply_dest_mode_pre_transfer(&dest, &source_meta, &inherited, None)
+        apply_dest_mode_pre_transfer(&dest, &source_meta, &inherited, None, None)
             .expect("local copy: an inherited mode is best-effort");
         apply_permissions_with_chmod(&dest, &source_meta, &inherited, None)
             .expect("metadata apply: an inherited mode is best-effort");
@@ -2139,7 +2104,7 @@ mod tests {
 
         let executability = mode_options(false, true);
         refused(
-            apply_dest_mode_pre_transfer(&dest, &source_meta, &executability, None),
+            apply_dest_mode_pre_transfer(&dest, &source_meta, &executability, None, None),
             "local copy: -E must report the refusal",
         );
         refused(

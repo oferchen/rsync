@@ -313,7 +313,7 @@ mod tests {
     }
 
     /// The calls for a destination path refuse one behind a link that leaves
-    /// the destination, and the two that set an attribute refuse the linked
+    /// the destination, and the one that sets the mode refuses the linked
     /// directory itself.
     #[test]
     fn no_call_for_a_destination_path_reaches_behind_a_leaving_link() {
@@ -324,7 +324,6 @@ mod tests {
         fs::write(root.join("real").join("old"), "o").expect("old inside");
         symlink_dir(r"..\outside", root.join("link")).expect("link");
         crate::confinement::set_entered_destination(&root).expect("enter");
-        let epoch = filetime::FileTime::from_unix_time(1_000_000_000, 0);
         let state = |path: &Path| {
             let found = fs::metadata(path).expect("outside");
             (
@@ -334,7 +333,7 @@ mod tests {
         };
         let before = (state(&old), state(&temp.path().join("outside")));
         type Call = Box<dyn Fn(&Path) -> io::Result<()>>;
-        let calls: [(&str, Call); 6] = [
+        let calls: [(&str, Call); 5] = [
             (
                 "entry_metadata",
                 Box::new(|p| at::entry_metadata(p).map(drop)),
@@ -344,7 +343,6 @@ mod tests {
                 Box::new(|p| at::symlink_metadata(p).map(drop)),
             ),
             ("metadata", Box::new(|p| at::metadata(p).map(drop))),
-            ("set_mtime", Box::new(move |p| at::set_mtime(p, epoch))),
             (
                 "set_permissions",
                 Box::new(|p| at::set_permissions(p, 0o644)),
@@ -359,15 +357,11 @@ mod tests {
             );
             call(&root.join("real").join("old")).expect(name);
         }
-        for refused in [
-            at::set_mtime(&root.join("link"), epoch),
-            at::set_permissions(&root.join("link"), 0o444),
-        ] {
-            assert!(
-                refused.as_ref().is_err_and(crate::is_symlink_refusal),
-                "{refused:?}"
-            );
-        }
+        let refused = at::set_permissions(&root.join("link"), 0o444);
+        assert!(
+            refused.as_ref().is_err_and(crate::is_symlink_refusal),
+            "{refused:?}"
+        );
         assert_eq!(
             (state(&old), state(&temp.path().join("outside"))),
             before,

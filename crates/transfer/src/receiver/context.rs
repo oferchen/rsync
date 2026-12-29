@@ -166,6 +166,9 @@ pub struct ReceiverContext {
     /// The ACL cache the appliers read, shared once the initial list is in
     /// and extended from `flist_reader_cache` after every sub-list.
     pub(in crate::receiver) live_acl_cache: Option<crate::disk_commit::LiveAclCache>,
+    /// The destination root the transfer entered, set by the pipeline setup and
+    /// carried by every [`Self::build_metadata_options`] after it.
+    pub(in crate::receiver) destination_root: Option<Arc<metadata::DestinationRoot>>,
     /// UID mappings from remote to local IDs.
     pub(in crate::receiver) uid_list: IdList,
     /// GID mappings from remote to local IDs.
@@ -891,6 +894,7 @@ impl ReceiverContext {
             flist_reader_cache: None,
             xattr_exchange: RefCell::default(),
             live_acl_cache: None,
+            destination_root: None,
             uid_list: IdList::new(),
             gid_list: IdList::new(),
             daemon_filter_set,

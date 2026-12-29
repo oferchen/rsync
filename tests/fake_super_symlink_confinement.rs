@@ -112,7 +112,8 @@ fn a_stand_in_file_is_not_written_behind_a_leaving_symlink() {
 }
 
 /// Only a symlink that leaves the destination is refused, and
-/// `--insecure-links` still allows that one too.
+/// `--insecure-links` still allows that one too. The attributes of the entry
+/// take the same way, so nothing is left to report.
 #[test]
 fn a_stand_in_file_is_written_where_the_symlink_may_lead() {
     for way in [Way::Push, Way::Pull] {
@@ -120,8 +121,9 @@ fn a_stand_in_file_is_written_where_the_symlink_may_lead() {
             [("real", false, "dst/real/e"), ("../out", true, "out/e")]
         {
             let fixture = Fixture::new("l", target);
-            let (_, stderr) = fixture.run(way, insecure_links);
+            let (status, stderr) = fixture.run(way, insecure_links);
             let cell = format!("{way:?} {target}\n{stderr}");
+            assert_eq!(status, Some(0), "{cell}");
             assert_eq!(fixture.read(written).as_deref(), Some("t"), "{cell}");
         }
     }

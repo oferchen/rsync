@@ -27,7 +27,7 @@ use crate::disk_commit::LiveAclCache;
 #[cfg(unix)]
 use logging::info_log;
 #[cfg(unix)]
-use metadata::{AclIdMapper, MetadataOptions, apply_metadata_from_file_entry};
+use metadata::{AclIdMapper, apply_metadata_from_file_entry};
 use protocol::flist::FileEntry;
 #[cfg(unix)]
 use protocol::flist::FileType;
@@ -263,16 +263,7 @@ impl ReceiverContext {
                             is_socket: entry.file_type() == FileType::Socket,
                         }
                     };
-                    let compare_opts = MetadataOptions::new()
-                        .preserve_permissions(self.config.flags.perms)
-                        .preserve_owner(self.config.flags.owner)
-                        .preserve_group(self.config.flags.group)
-                        .preserve_times(self.config.flags.times)
-                        .preserve_atimes(self.config.flags.atimes)
-                        .preserve_crtimes(self.config.flags.crtimes)
-                        .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                        .fake_super(self.config.fake_super)
-                        .super_mode(self.config.super_mode);
+                    let compare_opts = self.non_regular_metadata_options();
                     if crate::receiver::quick_check::try_reference_dest_non(
                         entry,
                         dest_dir,
@@ -376,16 +367,7 @@ impl ReceiverContext {
             // upstream: generator.c:2497/2092 set_file_attrs(fname, file, ...) runs
             // for both the freshly-created and up-to-date branches so the node
             // carries the sender-supplied perms/owner/times.
-            let options = MetadataOptions::new()
-                .preserve_permissions(self.config.flags.perms)
-                .preserve_owner(self.config.flags.owner)
-                .preserve_group(self.config.flags.group)
-                .preserve_times(self.config.flags.times)
-                .preserve_atimes(self.config.flags.atimes)
-                .preserve_crtimes(self.config.flags.crtimes)
-                .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                .fake_super(self.config.fake_super)
-                .super_mode(self.config.super_mode);
+            let options = self.non_regular_metadata_options();
             // upstream: rsync.c:set_file_attrs() - a failed chown/utimes/chmod
             // is rsyserr(FERROR_XFER), so the run ends RERR_PARTIAL (23).
             if let Err(error) = apply_metadata_from_file_entry(&node_path, entry, &options) {

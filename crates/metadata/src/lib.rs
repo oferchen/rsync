@@ -342,11 +342,12 @@ pub use acl_noop::{
 pub use apply::apply_fake_super_stat;
 pub use apply::group_is_settable;
 pub use apply::set_crtime;
+pub use apply::set_directory_mtime;
 #[cfg(unix)]
 pub use apply::{
     apply_dest_mode_pre_transfer, apply_file_metadata_with_fd,
     apply_file_metadata_with_fd_if_changed, directory_dest_mode, init_orig_umask,
-    transfer_root_chmod_self_lock,
+    set_transfer_directory_mode, transfer_root_chmod_self_lock, written_file_metadata,
 };
 pub use apply::{
     apply_directory_metadata, apply_directory_metadata_with_options, apply_file_metadata,

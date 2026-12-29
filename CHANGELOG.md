@@ -82,13 +82,14 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `--temp-dir`, `--backup-dir`, `--log-file`, `--password-file`, `--files-from`, `--early-input`, filter and batch files, and the daemon's config, motd, secrets and lock files are refused when a symlink owned by another user is on the path. Symlinks of root or of the running user are followed (#7398, #7404, #7422, #7424, #7425, #7426, #7439, #7441, #7442, #7443, #7493, #7494, #7496, #7740, #9091, #9108)
 - `--delay-updates` staging and `--backup` copies, also with `--inplace` and across filesystems, are confined to the destination, and so are the final rename and the time set on a kept partial file (#7535, #7538, #7659, #7808, #7812, #8137, #8233, #9099, #9108)
 - `--remove-source-files` removes beneath the source directory that was entered (CVE-2026-53800, #7564, #9709). A server with `--confine-root` can still delete through a symlink to another directory of the same root (#9586)
-- **Still open:** some steps can still follow a directory that is swapped during the run, or a symlink below `--partial-dir`, `-K` or `-H` (#9074, #9082, #9199, #9240, #9242, #9430, #9481, #9492, #9495, #9520, #9521, #9538, #9539, #9586, #9589, #9600, #9611, #9612, #9621, #9623, #9627, #9640, #9645, #9705, #9708). Do not copy into or from a tree that an untrusted user can change during the run
+- **Still open:** some steps can still follow a directory that is swapped during the run, or a symlink below `--partial-dir`, `-K` or `-H` (#9074, #9082, #9199, #9240, #9242, #9430, #9481, #9492, #9495, #9520, #9521, #9539, #9586, #9589, #9600, #9611, #9612, #9621, #9623, #9627, #9640, #9705, #9708). Do not copy into or from a tree that an untrusted user can change during the run
 - A push or pull whose destination lies below a symlink of another user is refused with exit 3 before anything is created (#8201, #8899)
 - A push over a remote shell or to a daemon resolves `--files-from` names through the same ownership check: a name behind another user's symlink is refused with exit 23. It was sent (#8233, #9326)
 - A local copy with `--files-from` takes a line such as `h::m` or `rsync://h/m` as a file name. It connected to the host that the list named (#9491)
 - A local copy with `--inplace`, `--append`, `--append-verify` or `--write-devices` replaces a symlink, FIFO or socket at a file's name. It wrote through the symlink, or waited on the FIFO (#9329)
 - A push or pull with `--delete-before`, or with `--delete-after --ignore-existing`, no longer deletes files behind a destination symlink that has the name of a source directory. With `--insecure-links` that reached files outside the destination (#9730, #9796)
 - A local copy no longer changes the mode of a directory outside the destination when a destination directory is replaced by a symlink during the run. A private directory (700) could become readable by others (#9763, #9798)
+- `-K` changes no attributes of a directory behind a destination symlink, as in rsync. Mode, time and owner of a directory outside the destination could change on every route, also through a daemon without a chroot. A mode that differs is reported, exit 23. With `--insecure-links` the mode still changes (#9538, #9645, part of #9159)
 
 #### Input from the other side
 
@@ -218,6 +219,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A pull with `-X` receives long attribute values in full. oc-rsync 0.6.4 lost every value longer than 32 bytes, exit 0. Unchanged files, new directories and special files get them too (#7091, #7122, #9044)
 - With `-A`, every file of a transfer gets its own ACL, and `--fake-super` stores ACLs. They could be dropped, exit 0 (#6860, #7497, #7520, #7524, #8281, #9094)
 - A root receiver keeps attributes such as `security.*` and `trusted.*` (#8004)
+- A destination path with a symlink in it, such as `/data/backup` with `/data -> /disk1`, works for every kind of entry. Times and owners of symlinks, FIFOs and devices were not set, exit 23, and with `--backup-dir` and `--delete` the backup of a deleted private directory (700) got mode 755, exit 0 (#9355)
 
 #### Windows
 

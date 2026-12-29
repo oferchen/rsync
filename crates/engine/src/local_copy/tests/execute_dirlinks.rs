@@ -982,3 +982,79 @@ fn keep_dirlinks_replaces_a_dirlink_left_dangling_by_delete() {
         "real is extraneous and deleted"
     );
 }
+
+/// The attributes of a copied file belong to the file that was written. When
+/// its directory is moved away right after the file got its name and a symlink
+/// takes its place, the file in the moved directory still gets its mode and
+/// time, and the file of the same name behind the symlink keeps its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_symlink_swapped_in_after_the_rename_does_not_redirect_the_attributes() {
+    // The second time is the source's: a comparison that looks at the outside
+    // file would then find the time already right and not set it.
+    for outside_time in [980_000_000, 1_286_000_000] {
+        swap_after_the_rename(outside_time);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn swap_after_the_rename(outside_time: i64) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let temp = tempdir().expect("tempdir");
+    let at = |name: &str| temp.path().join(name);
+    let set_mode = |name: &str, mode: u32| {
+        fs::set_permissions(at(name), fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    let state = |name: &str| {
+        let metadata = fs::symlink_metadata(at(name)).expect("stat");
+        let time = ::test_support::file_times::mtime_of(&metadata).unix_seconds();
+        (metadata.permissions().mode() & 0o7777, time)
+    };
+    for dir in ["src/sub", "dst/sub", "out"] {
+        fs::create_dir_all(at(dir)).expect("create dir");
+    }
+    fs::write(at("src/sub/e"), b"new content").expect("write source");
+    fs::write(at("dst/sub/e"), b"old").expect("write destination");
+    fs::write(at("out/e"), b"private").expect("write outside file");
+    // The kept mode differs from the one of a new temp file and from out/e.
+    set_mode("src/sub/e", 0o666);
+    set_mode("dst/sub/e", 0o640);
+    set_mode("out/e", 0o600);
+    let time = |seconds| FileTime::from_unix_time(seconds, 0);
+    set_file_mtime(at("src/sub/e"), time(1_286_000_000)).expect("source time");
+    set_file_mtime(at("dst/sub/e"), time(1_000_000_000)).expect("destination time");
+    set_file_mtime(at("out/e"), time(outside_time)).expect("outside time");
+
+    let swapped = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&swapped);
+    let (sub, moved, out) = (at("dst/sub"), at("moved"), at("out"));
+    super::overrides::set_after_commit_hook(move |path| {
+        assert_eq!(path, sub.join("e"), "another file was committed");
+        fs::rename(&sub, &moved).expect("move the directory");
+        symlink(&out, &sub).expect("plant the symlink");
+        seen.set(true);
+    });
+    let mut source_operand = at("src").into_os_string();
+    source_operand.push("/");
+    let plan =
+        LocalCopyPlan::from_operands(&[source_operand, at("dst").into_os_string()]).expect("plan");
+    let result = plan.execute_with_options(
+        LocalCopyExecution::Apply,
+        LocalCopyOptions::default()
+            .recursive(true)
+            .times(true)
+            .keep_dirlinks(true),
+    );
+
+    assert!(
+        swapped.get(),
+        "the file was not committed through the guard"
+    );
+    assert_eq!(fs::read(at("moved/e")).expect("read"), b"new content");
+    assert_eq!(state("moved/e"), (0o640, 1_286_000_000), "written file");
+    assert_eq!(fs::read(at("out/e")).expect("read"), b"private");
+    assert_eq!(state("out/e"), (0o600, outside_time), "outside file");
+    // rsync 3.5.2 exits 0 here as well.
+    result.expect("the run succeeds");
+}

@@ -109,10 +109,7 @@ pub(super) fn apply_final_directory_metadata(
         metadata_options.clone(),
         pre_transfer_meta,
     );
-    let mut fname = logging::full_fname(destination);
-    if destination == context.destination_root() {
-        fname = format!("{}/.\"", fname.strip_suffix('"').unwrap_or(&fname));
-    }
+    let fname = directory_fname(context, destination);
     context.settle_set_file_attrs_named("generator", applied, &fname)?;
 
     // upstream: generator.c:2341-2350 - a directory whose real mode lacks owner
@@ -194,6 +191,16 @@ pub(super) fn apply_final_directory_metadata(
     Ok(())
 }
 
+/// A directory's name as `full_fname()` renders it. A trailing-slash source
+/// root is the file-list entry `.`, so the destination root is `<dest>/.`.
+fn directory_fname(context: &CopyContext, destination: &Path) -> String {
+    let fname = logging::full_fname(destination);
+    if destination == context.destination_root() {
+        return format!("{}/.\"", fname.strip_suffix('"').unwrap_or(&fname));
+    }
+    fname
+}
+
 /// Keeps a directory whose applied mode lacks full owner `rwx` temporarily
 /// writable so the deferred deletions/updates in the final flush can still
 /// write into it, returning the restricted mode for `touch_up_dirs` to
@@ -221,6 +228,11 @@ pub(super) fn apply_final_directory_metadata(
 /// (generator.c:3084). An owner-writable-but-not-executable mode therefore
 /// keeps the transient owner-`rwx` bits on disk (e.g. source 0644 lands 0744),
 /// which is upstream's observed residue.
+///
+/// With `--keep-dirlinks` the name may be a symlink to the directory. Its own
+/// mode says nothing then, so the mode is computed. The raise is tried even if
+/// the directory has the raised mode already: upstream always tries it and
+/// reports the refusal.
 #[cfg(unix)]
 fn keep_directory_writable(
     context: &mut CopyContext,
