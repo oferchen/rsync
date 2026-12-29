@@ -21,7 +21,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 use filetime::FileTime;
@@ -124,7 +124,7 @@ struct Run<'a> {
 /// Runs `check` for oc-rsync at both ends, and for each pair with rsync 3.5.2.
 fn for_each_pair(check: impl Fn(&Pair)) {
     let oc = oc_rsync_bin();
-    let mut programs = vec![oc.clone()];
+    let mut programs = vec![oc];
     if let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) {
         programs.push(upstream.binary().to_path_buf());
     }
