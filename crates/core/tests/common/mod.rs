@@ -529,30 +529,43 @@ fn pump(
     stop.wait();
 }
 
-/// Blocks until some file under `root` has a non-zero length.
+/// What ends one wait of [`wait_for_progress`].
+#[allow(dead_code)]
+enum Wake {
+    /// Something changed below the watched directory.
+    Changed(notify::Result<notify::Event>),
+    /// The client closed its standard error, so it has ended.
+    ClientEnded,
+}
+
+/// Blocks until some file under `root` has a non-zero length, and returns
+/// whether that happened before the client ended.
 ///
 /// Gates the interrupt on real progress instead of a sleep, so the test cannot
 /// kill the client before the receiver has opened and written its temp file.
 /// The tree is re-checked on every filesystem event under `root`, and once
-/// after the watch is armed for a write that landed before it. There is no
-/// timeout: a transfer that never writes fails at the test runner's.
+/// after the watch is armed for a write that landed before it. A client that
+/// ends without writing ends the wait too, so the test can report why.
 #[allow(dead_code)]
-pub fn wait_for_progress(root: &Path) {
-    let (events, received) = mpsc::channel();
-    let mut watcher = notify::recommended_watcher(events).expect("create filesystem watcher");
+fn wait_for_progress(root: &Path, wake: mpsc::Sender<Wake>, woken: &mpsc::Receiver<Wake>) -> bool {
+    let mut watcher = notify::recommended_watcher(move |event| {
+        let _ = wake.send(Wake::Changed(event));
+    })
+    .expect("create filesystem watcher");
     watcher
         .watch(root, RecursiveMode::Recursive)
         .expect("watch destination");
     while !tree_has_data(root) {
-        received
-            .recv()
-            .expect("filesystem watch ended")
-            .expect("filesystem watch event");
+        match woken.recv().expect("filesystem watch ended") {
+            Wake::Changed(event) => drop(event.expect("filesystem watch event")),
+            Wake::ClientEnded => return tree_has_data(root),
+        }
         // Re-walk `root` so `KqueueWatcher` attaches `EVFILT_VNODE` to every
         // newly created directory and temp file before `tree_has_data` stats
         // them (`kqueue` delivers `Create` before its own `add_watch` runs).
         let _ = watcher.watch(root, RecursiveMode::Recursive);
     }
+    true
 }
 
 fn tree_has_data(root: &Path) -> bool {
@@ -584,8 +597,9 @@ pub struct PipeDrain {
 
 #[allow(dead_code)]
 impl PipeDrain {
-    /// Takes the child's pipes and starts draining them.
-    pub fn start(child: &mut Child) -> Self {
+    /// Takes the child's pipes and starts draining them. `ended` runs once the
+    /// child has closed its standard error.
+    pub fn start(child: &mut Child, ended: impl FnOnce() + Send + 'static) -> Self {
         let mut out = child.stdout.take().expect("stdout piped");
         let mut err = child.stderr.take().expect("stderr piped");
         Self {
@@ -597,6 +611,7 @@ impl PipeDrain {
             stderr: thread::spawn(move || {
                 let mut buf = String::new();
                 let _ = err.read_to_string(&mut buf);
+                ended();
                 buf
             }),
         }
@@ -701,6 +716,11 @@ pub struct StalledTransfer {
 #[allow(dead_code)]
 impl StalledTransfer {
     /// Starts the daemon and the proxy. Add payloads with [`Self::add_file`].
+    ///
+    /// Start one per test: the daemon is forked from the test process, which
+    /// must not hold sockets or running threads at that point
+    /// (`test_support::forked_server`), and an earlier fixture's proxy and
+    /// watcher threads end only some time after it is dropped.
     pub fn start() -> Self {
         let daemon = TestDaemon::start(DaemonBinary::OcRsync).expect("start oc-rsync daemon");
         let proxy =
@@ -754,11 +774,30 @@ impl StalledTransfer {
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn client");
-        let drain = PipeDrain::start(&mut child);
+        let (wake, woken) = mpsc::channel();
+        let client_ended = wake.clone();
+        let drain = PipeDrain::start(&mut child, move || {
+            let _ = client_ended.send(Wake::ClientEnded);
+        });
 
-        wait_for_progress(self.dest_path());
+        let pid = child.id();
+        report_step(&format!("waiting for client {pid} to write data"));
+        if !wait_for_progress(self.dest_path(), wake, &woken) {
+            let status = child.wait().expect("reap client");
+            let (stdout, stderr) = drain.join();
+            panic!(
+                "the client ended before it wrote any data: {status}\nstdout: {stdout}\n\
+                 stderr: {stderr}\nproxy forwarded {} bytes\ndaemon log: {}",
+                self.proxy.forwarded(),
+                self.daemon_log()
+            );
+        }
 
+        report_step(&format!(
+            "waiting for client {pid} to end after signal {signal}"
+        ));
         let status = signal_and_wait(&mut child, signal);
+        report_step("waiting for the client's output to close");
         let (_stdout, stderr) = drain.join();
         assert!(
             self.proxy.forwarded() <= FORWARD_CAP,
@@ -772,6 +811,17 @@ impl StalledTransfer {
         );
         status
     }
+}
+
+/// Writes the step a test is in to the real standard error.
+///
+/// The print macros go to the test harness's capture, which is lost when the
+/// runner kills a test that hangs; this output survives and shows where.
+#[cfg(unix)]
+#[allow(dead_code)]
+fn report_step(step: &str) {
+    use std::io::Write;
+    let _ = writeln!(io::stderr(), "{step}");
 }
 
 /// Delivers `signal` to `child` and reaps it.
