@@ -352,7 +352,8 @@ impl Driver {
                 } else {
                     CloseReason::Aborted
                 };
-                c.conn.close(now, reason.code(), Bytes::from_static(reason.text()));
+                c.conn
+                    .close(now, reason.code(), Bytes::from_static(reason.text()));
             }
         }
         progress

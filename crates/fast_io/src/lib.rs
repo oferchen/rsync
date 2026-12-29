@@ -106,6 +106,8 @@ pub mod confined_readdir;
 ///
 /// Pure policy with no I/O, so it builds and is tested on every target.
 pub mod confinement;
+/// The error of a connection the peer cut.
+mod connection_reset;
 /// Rootless container / user-namespace detection for SQPOLL gating.
 pub mod container;
 /// Destination-side calls anchored on the pinned destination root.
@@ -211,8 +213,6 @@ pub mod readiness;
 pub mod readonly_inplace;
 /// The errno a confinement refusal is reported with.
 pub mod refusal_errno;
-/// The error of a connection the peer cut.
-mod connection_reset;
 pub use connection_reset::connection_reset;
 /// Same-filesystem (device) detection for reflink / copy-on-write gating.
 pub mod same_fs;
