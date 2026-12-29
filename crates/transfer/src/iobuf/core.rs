@@ -14,13 +14,18 @@
 //! does (upstream: io.c:1022, io.c:1047-1050). That lets it write the multiplex
 //! output buffer out itself whenever it is about to wait for input
 //! (upstream: io.c:805-807), with no flush from the code that filled it.
+//!
+//! A read never waits for output alone. What the transport has no room for
+//! stays in a backlog, and the wait for input also waits for room for it, as
+//! perform_io() polls both directions whatever its caller needs.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bandwidth::BandwidthLimiter;
 use fast_io::transport::Transport;
@@ -65,6 +70,9 @@ pub(crate) struct Core<'a> {
     /// The multiplexed output buffer, written out before every wait for input
     /// (upstream: io.c:805-807 arms `iobuf.out` whenever it holds data).
     mux: Option<SharedMuxOut>,
+    /// Output the transport had no room for. It leaves ahead of everything
+    /// written later.
+    backlog: VecDeque<u8>,
     /// Whether a read that needed input may queue a keepalive on `mux`; only
     /// the sending side's reads do (upstream: io.c:1762 returns for a process
     /// that is not yet sender, receiver or generator, and a forked
@@ -99,6 +107,7 @@ impl<'a> Core<'a> {
             stop_at: None,
             closing: false,
             mux: None,
+            backlog: VecDeque::new(),
             keepalive_on_read: false,
         }))
     }
@@ -194,7 +203,7 @@ impl<'a> Core<'a> {
             if self.in_eof || out.is_empty() {
                 return Ok(0);
             }
-            if let Err(e) = self.drain_mux() {
+            if let Err(e) = self.offer_output() {
                 // upstream: perform_io() services a readable descriptor
                 // (io.c:941-985) before a writable one (io.c:1018) in the same
                 // pass, so a peer that has gone shows up as the end of its
@@ -204,10 +213,12 @@ impl<'a> Core<'a> {
                     return Err(e);
                 }
                 self.mux = None;
+                self.backlog.clear();
             }
-            // A drain that had to wait for room collected the peer's input
-            // meanwhile; serve that rather than wait for more.
-            if !self.input.is_empty() {
+            // Only the bandwidth limit leaves something over on a transport that
+            // cannot be polled, and the peer may wait for it before it answers.
+            if !self.backlog.is_empty() && !self.transport.can_poll() {
+                self.wait(false, true)?;
                 continue;
             }
             // A request at least as large as the buffer gains nothing from
@@ -232,7 +243,7 @@ impl<'a> Core<'a> {
             // upstream io.c perform_io selects before every read; oc reads
             // first and polls only on EAGAIN, which saves ~7,000 polls per
             // push. Same wire bytes; a deliberate performance deviation.
-            self.wait(false)?;
+            self.wait(true, !self.backlog.is_empty())?;
         }
     }
 
@@ -249,46 +260,54 @@ impl<'a> Core<'a> {
             if let Some(n) = self.transport.try_read(out)? {
                 return Ok(n);
             }
-            self.wait(false)?;
+            self.wait(true, false)?;
         }
     }
 
     /// Hands `buf` to the transport, collecting the peer's input while the
     /// transport has no room (upstream: io.c:1016-1064 with io.c:941-985 in the
     /// same pass).
+    ///
+    /// A stop request seen before or in that wait returns before any byte of
+    /// `buf` was taken, so the caller's frame stays intact.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.check_stop_time()?;
         loop {
-            let written = self
-                .transport
-                .try_write(buf)
-                .map_err(super::PeerWriteError::wrap)?;
-            if let Some(n) = written {
-                if self.buffering() {
-                    self.timeout.mark_io();
-                }
+            self.send_backlog()?;
+            if self.backlog.is_empty()
+                && let Some(n) = self.try_write(buf)?
+            {
                 return Ok(n);
             }
-            self.wait(true)?;
+            self.wait(false, true)?;
         }
     }
 
-    /// [`Self::write`] with output accounting: each write is clamped to the
-    /// bandwidth limiter's burst, then counted and charged by what the
-    /// transport took (upstream: io.c:1022, io.c:1047-1050).
-    ///
-    /// The time a write owes is waited for before the next one, not after it.
-    /// A stop request seen in that wait therefore returns before any byte of
-    /// `buf` was taken, and the caller's frame stays intact.
-    fn write_out(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if let Some(resume_at) = self.resume_at.take() {
-            self.pause_until(resume_at)?;
+    /// Writes what the transport has room for, with output accounting: each
+    /// write is clamped to the bandwidth limiter's burst, then counted and
+    /// charged by what the transport took (upstream: io.c:1022, io.c:1047-1050).
+    /// `None` means that it has no room, or that the last write still owes the
+    /// bandwidth limit time.
+    fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+        if self.time_owed().is_some() {
+            return Ok(None);
         }
-        self.check_stop_time()?;
         let len = match &self.limiter {
             Some(limiter) => buf.len().min(limiter.write_max_bytes().max(1)),
             None => buf.len(),
         };
-        let n = self.write(&buf[..len])?;
+        let written = self
+            .transport
+            .try_write(&buf[..len])
+            .map_err(super::PeerWriteError::wrap)?;
+        let n = match written {
+            None => return Ok(None),
+            Some(0) if len > 0 => return Err(io::ErrorKind::WriteZero.into()),
+            Some(n) => n,
+        };
+        if self.buffering() {
+            self.timeout.mark_io();
+        }
         if let Some(counter) = &self.write_counter {
             counter.fetch_add(n as u64, Ordering::Relaxed);
         }
@@ -297,46 +316,15 @@ impl<'a> Core<'a> {
             let owed = limiter.charge(n, now);
             self.resume_at = (!owed.is_zero()).then(|| now + owed);
         }
-        Ok(n)
+        Ok(Some(n))
     }
 
-    /// Waits until `resume_at` for the bandwidth limit, collecting the peer's
-    /// input meanwhile. A signal or the stop time ends the wait.
-    ///
-    /// upstream: io.c sleep_for_bwlimit() sleeps in select() without a
-    /// descriptor; perform_io() then reads input and checks `got_kill_signal`
-    /// and `stop_at_utime` before it writes again. Doing both inside the wait
-    /// changes neither the rate nor the bytes.
-    fn pause_until(&mut self, resume_at: Instant) -> io::Result<()> {
-        let mut listen = self.buffering() && !self.closing;
-        loop {
-            if !self.closing {
-                crate::shared::check_shutdown()?;
-            }
-            self.check_stop_time()?;
-            let now = self.timeout.now();
-            let mut left = resume_at.saturating_duration_since(now);
-            if left.is_zero() {
-                return Ok(());
-            }
-            if let Some(stop_at) = &self.stop_at {
-                left = left.min(stop_at.remaining(now));
-            }
-            let input = listen && !self.in_eof && self.input.has_room();
-            let ready = match self.transport.pause(input, left) {
-                // Any signal ends a poll. One that asks for no shutdown must not
-                // cut the pause short.
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                other => other?,
-            };
-            if ready.readable {
-                self.fill_input(false)?;
-            } else {
-                // The time has passed, or the wait came back early for a
-                // reason that would end the next one at once, too.
-                listen = false;
-            }
-        }
+    /// How long the bandwidth limit still holds the next write back.
+    fn time_owed(&self) -> Option<Duration> {
+        let left = self
+            .resume_at?
+            .saturating_duration_since(self.timeout.now());
+        (!left.is_zero()).then_some(left)
     }
 
     /// Fails once the `--stop-at` time has been reached (upstream: io.c
@@ -350,20 +338,85 @@ impl<'a> Core<'a> {
         }
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        self.transport.flush()
+    /// Writes as much of the backlog as the transport has room for.
+    fn send_backlog(&mut self) -> io::Result<()> {
+        while !self.backlog.is_empty() {
+            let mut backlog = std::mem::take(&mut self.backlog);
+            let written = self.try_write(backlog.as_slices().0);
+            if let Ok(Some(n)) = written {
+                backlog.drain(..n);
+            }
+            self.backlog = backlog;
+            if written?.is_none() {
+                break;
+            }
+        }
+        Ok(())
     }
 
-    /// Writes out whatever the multiplex buffer holds, so nothing the peer
-    /// may be waiting for stays buffered while this side waits for it
-    /// (upstream: io.c:805-807).
-    fn drain_mux(&mut self) -> io::Result<()> {
-        let Some(mux) = self.mux.clone() else {
+    /// Writes `buf` as far as the transport has room and keeps the rest for
+    /// later, without waiting.
+    fn write_or_keep(&mut self, buf: &[u8]) -> io::Result<()> {
+        self.send_backlog()?;
+        let mut rest = buf;
+        while self.backlog.is_empty() && !rest.is_empty() {
+            match self.try_write(rest)? {
+                Some(n) => rest = &rest[n..],
+                None => break,
+            }
+        }
+        self.backlog.extend(rest);
+        Ok(())
+    }
+
+    /// Writes out what earlier writes left behind, waiting for room.
+    fn flush(&mut self) -> io::Result<()> {
+        loop {
+            self.send_backlog()?;
+            if self.backlog.is_empty() {
+                return self.transport.flush();
+            }
+            self.wait(false, true)?;
+        }
+    }
+
+    /// Writes out whatever the multiplex buffer holds as far as there is room,
+    /// so nothing the peer may be waiting for stays buffered while this side
+    /// waits for it (upstream: io.c:805-807).
+    ///
+    /// The multiplex buffer is left alone while there is a backlog, so what
+    /// piles up here is never more than one buffer's worth.
+    fn offer_output(&mut self) -> io::Result<()> {
+        self.send_backlog()?;
+        let Some(mux) = self.mux.clone().filter(|_| self.backlog.is_empty()) else {
             return Ok(());
         };
         // The writer stack borrows the buffer only inside its own writes,
-        // and a write never waits for input, so the buffer is free here.
-        mux.borrow_mut().flush(&mut Output(self))
+        // and a write never needs input, so the buffer is free here.
+        let mut mux = mux.borrow_mut();
+        mux.flush(&mut Offer(self))?;
+        if !self.backlog.is_empty() {
+            mux.owe_flush();
+        }
+        Ok(())
+    }
+
+    /// Writes out what the role left behind when it ended. Input that arrives
+    /// meanwhile is thrown away, as nothing reads it any more: a peer that is
+    /// itself blocked on a write would otherwise never make room.
+    pub(crate) fn finish_output(core: &SharedCore<'a>) -> io::Result<()> {
+        let mut core = core.borrow_mut();
+        loop {
+            core.send_backlog()?;
+            if core.backlog.is_empty() {
+                return core.transport.flush();
+            }
+            while !core.input.is_empty() {
+                let n = core.input.readable().len();
+                core.input.consume(n);
+            }
+            core.wait(false, true)?;
+        }
     }
 
     /// Reads whatever the transport has ready into the input buffer. `Some(0)`
@@ -385,10 +438,17 @@ impl<'a> Core<'a> {
 
     /// One `perform_io()` pass: waits for output room when `want_output`,
     /// and, once input is buffered, for input whenever the buffer has room
-    /// (upstream: io.c:785-845), then reads what arrived. Before buffering
-    /// starts a wait is for one direction only, as upstream's raw
-    /// safe_read()/safe_write() are (io.c:316, io.c:393). A wait that ends
-    /// with nothing ready checks `--timeout` (upstream: io.c:934, io.c:341).
+    /// (upstream: io.c:785-845), then reads what arrived. `need_input` says that
+    /// a read is waiting for it. Before buffering starts a wait is for one
+    /// direction only, as upstream's raw safe_read()/safe_write() are
+    /// (io.c:316, io.c:393). A wait that ends with nothing ready checks
+    /// `--timeout` (upstream: io.c:934, io.c:341).
+    ///
+    /// Output that the bandwidth limit holds back waits for its time in place of
+    /// room, and the input is still read. upstream: io.c sleep_for_bwlimit()
+    /// sleeps in select() without a descriptor; perform_io() then reads input and
+    /// checks `got_kill_signal` and `stop_at_utime` before it writes again. Doing
+    /// both inside the wait changes neither the rate nor the bytes.
     ///
     /// The wait lasts no longer than the stop time leaves, and the transfer
     /// ends when that time is reached (upstream: io.c perform_io()).
@@ -397,28 +457,45 @@ impl<'a> Core<'a> {
     /// returns, and an interrupted wait counts as an empty one (upstream:
     /// io.c:898-899 and io.c:1067-1068 read `got_kill_signal`; io.c:922-942
     /// treats an interrupted poll like a timeout).
-    fn wait(&mut self, want_output: bool) -> io::Result<()> {
-        crate::shared::check_shutdown()?;
+    fn wait(&mut self, need_input: bool, want_output: bool) -> io::Result<()> {
+        let owed = self.time_owed().filter(|_| want_output);
+        // A signal that has already ended the run makes every poll return at
+        // once, so the exit report sleeps out what it owes.
+        let sleeps = owed.is_some() && self.closing;
+        if !sleeps {
+            crate::shared::check_shutdown()?;
+        }
         let poll_input = if self.buffering() {
             !self.in_eof && self.input.has_room()
         } else {
-            !want_output
+            need_input
         };
-        let mut bound = self.timeout.wait_bound();
-        if let Some(stop_at) = &self.stop_at {
-            let left = stop_at.remaining(self.timeout.now());
-            bound = Some(bound.map_or(left, |bound| bound.min(left)));
-        }
-        let ready = match self.transport.wait(poll_input, want_output, bound) {
+        let left = self
+            .stop_at
+            .as_ref()
+            .map(|stop_at| stop_at.remaining(self.timeout.now()));
+        let bound = [self.timeout.wait_bound(), left, owed]
+            .into_iter()
+            .flatten()
+            .min();
+        let waited = match bound {
+            Some(period) if owed.is_some() => {
+                self.transport.pause(poll_input && !sleeps, period)
+            }
+            _ => self.transport.wait(poll_input, want_output, bound),
+        };
+        let ready = match waited {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => Default::default(),
             other => other?,
         };
-        crate::shared::check_shutdown()?;
-        if !ready.readable && !ready.writable {
+        if !sleeps {
+            crate::shared::check_shutdown()?;
+        }
+        if owed.is_none() && !ready.readable && !ready.writable {
             self.timeout.check()?;
         }
         if ready.readable && self.buffering() {
-            self.fill_input(!want_output)?;
+            self.fill_input(need_input)?;
         }
         self.check_stop_time()
     }
@@ -442,16 +519,18 @@ impl<'a> Core<'a> {
     }
 }
 
-/// The core's own accounted output path, as a sink for the multiplex buffer.
-struct Output<'c, 'a>(&'c mut Core<'a>);
+/// The core's own accounted output path, as a sink for the multiplex buffer
+/// that takes everything and never waits.
+struct Offer<'c, 'a>(&'c mut Core<'a>);
 
-impl Write for Output<'_, '_> {
+impl Write for Offer<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write_out(buf)
+        self.0.write_or_keep(buf)?;
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
+        self.0.transport.flush()
     }
 }
 
@@ -483,7 +562,7 @@ impl<'a> CoreWriter<'a> {
 
 impl Write for CoreWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.borrow_mut().write_out(buf)
+        self.0.borrow_mut().write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -826,16 +905,19 @@ mod tests {
         assert_eq!(written.load(Ordering::Relaxed), 7);
     }
 
-    /// WHY: a drain that waits for output room reads the peer's input in
-    /// the same wait (io.c:941-985); the read must serve that input, not go
-    /// on to wait for more. A peer that already sent its next request and
-    /// now waits for this side's reply would otherwise never be answered.
-    #[test]
-    fn a_drain_that_collects_input_serves_it_without_another_wait() {
+    /// The core of a [`FullUntilWaited`] transport holding `pending_input`, with
+    /// `abc` in the multiplex buffer, and the waits it made.
+    fn full_core_with_output(
+        pending_input: &[u8],
+    ) -> (
+        SharedCore<'static>,
+        crate::writer::multiplex::MultiplexWriter<CoreWriter<'static>>,
+        Rc<RefCell<Vec<(bool, bool)>>>,
+    ) {
         let waits = Rc::new(RefCell::new(Vec::new()));
         let core = Core::new(
             Box::new(FullUntilWaited {
-                pending_input: b"req".to_vec(),
+                pending_input: pending_input.to_vec(),
                 waited: false,
                 waits: Rc::clone(&waits),
             }),
@@ -846,12 +928,140 @@ mod tests {
         let mut mux = crate::writer::multiplex::MultiplexWriter::new(CoreWriter::new(&core));
         Core::attach_mux(&core, mux.shared_out());
         mux.write_all(b"abc").unwrap();
+        (core, mux, waits)
+    }
+
+    /// WHY: a peer that already sent its next request and now waits for this
+    /// side's reply makes no room for output, so a read must take the input that
+    /// is there and never wait for that room first.
+    #[test]
+    fn a_read_takes_ready_input_although_the_output_is_full() {
+        let (core, _mux, waits) = full_core_with_output(b"req");
 
         let mut got = [0u8; 3];
         CoreReader::new(&core).read_exact(&mut got).unwrap();
 
         assert_eq!(&got, b"req");
+        assert!(waits.borrow().is_empty(), "nothing to wait for");
+    }
+
+    /// WHY: what a read could not write must still leave ahead of everything
+    /// written later, and a flush that has nothing new must send it, or the peer
+    /// waits for it for ever.
+    #[test]
+    fn output_a_read_left_behind_leaves_with_the_next_flush() {
+        let (core, mut mux, waits) = full_core_with_output(b"req");
+        let written = Arc::new(AtomicU64::new(0));
+        Core::start_output_accounting(&core, Arc::clone(&written), None);
+        CoreReader::new(&core).read_exact(&mut [0u8; 3]).unwrap();
+        assert_eq!(written.load(Ordering::Relaxed), 0, "there was no room");
+
+        mux.flush().unwrap();
+
         assert_eq!(*waits.borrow(), vec![(true, true)], "one wait, for room");
+        assert_eq!(written.load(Ordering::Relaxed), 7, "the whole frame");
+    }
+
+    /// A peer that makes no room before the `owes` bytes it is writing are taken,
+    /// and that answers with one byte once it has something to answer. It closes
+    /// the connection on a wait that leaves it stuck, so that a test ends.
+    struct BusyPeer {
+        owes: usize,
+        room: bool,
+        gone: bool,
+        taken: Rc<RefCell<Vec<u8>>>,
+    }
+
+    impl Transport for BusyPeer {
+        fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+            if self.gone {
+                return Ok(Some(0));
+            }
+            if self.owes > 0 {
+                let n = self.owes.min(buf.len());
+                self.owes -= n;
+                return Ok(Some(n));
+            }
+            Ok((!self.taken.borrow().is_empty()).then_some(1))
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+            if self.gone {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            if !self.room {
+                return Ok(None);
+            }
+            self.taken.borrow_mut().extend_from_slice(buf);
+            Ok(Some(buf.len()))
+        }
+
+        fn wait(
+            &mut self,
+            input: bool,
+            output: bool,
+            _: Option<Duration>,
+        ) -> io::Result<fast_io::transport::Readiness> {
+            let writes = self.owes > 0;
+            self.gone = if writes { !input } else { !output };
+            self.room = !writes;
+            Ok(fast_io::transport::Readiness {
+                readable: input && (writes || self.gone),
+                writable: output && (!writes || self.gone),
+            })
+        }
+    }
+
+    /// The core of a [`BusyPeer`] that `owes` bytes, with `abc` in the multiplex
+    /// buffer, and what the peer has taken.
+    fn core_of_busy_peer(
+        owes: usize,
+    ) -> (
+        SharedCore<'static>,
+        crate::writer::multiplex::MultiplexWriter<CoreWriter<'static>>,
+        Rc<RefCell<Vec<u8>>>,
+    ) {
+        let taken = Rc::new(RefCell::new(Vec::new()));
+        let core = Core::new(
+            Box::new(BusyPeer {
+                owes,
+                room: false,
+                gone: false,
+                taken: Rc::clone(&taken),
+            }),
+            Vec::new(),
+            IoTimeout::new(None, "sender"),
+        );
+        Core::start_buffering(&core, Arc::new(AtomicU64::new(0)));
+        let mut mux = crate::writer::multiplex::MultiplexWriter::new(CoreWriter::new(&core));
+        Core::attach_mux(&core, mux.shared_out());
+        mux.write_all(b"abc").unwrap();
+        (core, mux, taken)
+    }
+
+    /// WHY: the peer answers only once it has read the request that did not fit,
+    /// so the wait for its answer must also watch for room and use it.
+    #[test]
+    fn a_read_that_waits_sends_pending_output_when_there_is_room() {
+        let (core, _mux, taken) = core_of_busy_peer(0);
+
+        let answered = CoreReader::new(&core).read(&mut [0u8; 1]).unwrap();
+
+        assert_eq!(answered, 1, "the peer closed instead of answering");
+        assert_eq!(*taken.borrow(), b"\x03\x00\x00\x07abc");
+    }
+
+    /// WHY: a peer that is blocked writing more than the input buffer holds makes
+    /// no room for the last output until its input is taken, and after the role
+    /// has ended nobody reads it.
+    #[test]
+    fn the_last_output_leaves_although_the_peer_is_blocked_on_its_own() {
+        let (core, _mux, taken) = core_of_busy_peer(3 * IN_BUFFER_SIZE);
+        CoreReader::new(&core).read_exact(&mut [0u8; 1]).unwrap();
+
+        Core::finish_output(&core).expect("the peer makes room once its data is taken");
+
+        assert_eq!(*taken.borrow(), b"\x03\x00\x00\x07abc");
     }
 
     /// WHY: a read the input buffer can already satisfy never reaches
@@ -1208,7 +1418,7 @@ mod pause_tests {
         assert!(f.log.borrow().pauses.is_empty(), "nothing to wait for yet");
         assert_eq!(writer.write(&[0; 4 * PIECE]).unwrap(), PIECE);
 
-        let rest = PIECE_TIME.saturating_sub(Duration::from_millis(10));
+        let rest = PIECE_TIME - Duration::from_millis(10);
         assert_eq!(f.log.borrow().pauses, [(true, PIECE_TIME), (true, rest)]);
         assert_eq!(f.read.load(Ordering::Relaxed), 7);
     }

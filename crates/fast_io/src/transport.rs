@@ -87,6 +87,13 @@ pub trait Transport {
         Ok(Readiness::default())
     }
 
+    /// Whether [`Transport::wait`] and [`Transport::pause`] watch the input, so
+    /// that a read never blocks. Without it a caller must send what the peer may
+    /// be waiting for before it reads.
+    fn can_poll(&self) -> bool {
+        true
+    }
+
     /// Pushes out anything the transport itself holds back. A descriptor
     /// holds nothing, so the default does nothing.
     ///
@@ -143,6 +150,10 @@ impl<R: io::Read, W: io::Write> Transport for BlockingStreams<R, W> {
             readable: input && !output,
             writable: output,
         })
+    }
+
+    fn can_poll(&self) -> bool {
+        false
     }
 
     /// A blocking stream cannot say whether input is there, so it only sleeps.

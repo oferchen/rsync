@@ -1515,6 +1515,13 @@ fn run_server_on_core(
         }
     };
 
+    // upstream: main.c do_server_sender(), do_server_recv() - io_flush(FULL_FLUSH)
+    // ends each role.
+    let outcome = outcome.and_then(|stats| match iobuf::Core::finish_output(&core) {
+        Err(error) if !is_early_close_error(&error) => Err(error),
+        _ => Ok(stats),
+    });
+
     match outcome {
         Ok(stats) => Ok(stats),
         Err(error) => {
@@ -1564,6 +1571,7 @@ fn run_server_on_core(
                     exit_code
                 }
             };
+            let mut timed_out = error.kind() == io::ErrorKind::TimedOut;
             if error_exit::waits_for_peer(
                 exit_code,
                 negotiated_protocol,
@@ -1579,6 +1587,7 @@ fn run_server_on_core(
                     exit_reader,
                     negotiated_protocol,
                 ) {
+                    timed_out |= matches!(failure, error_exit::ExitWaitFailure::Timeout(_));
                     // upstream: log.c:586-598 - a daemon logit()s the line; a
                     // client's FERROR goes to stderr (log.c:626-635), after
                     // the trailer its caller prints (cleanup.c:242-274).
@@ -1590,6 +1599,12 @@ fn run_server_on_core(
                         None => {}
                     }
                 }
+            }
+            // What the report above could not write at once. A peer that has
+            // proved silent gets no second wait.
+            if !timed_out {
+                iobuf::Core::arm_timeout_if_unset(&core, DEATH_WAIT_SECS);
+                let _ = iobuf::Core::finish_output(&core);
             }
             Err(error)
         }

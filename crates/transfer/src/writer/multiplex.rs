@@ -319,6 +319,12 @@ impl MuxOut {
         Ok(())
     }
 
+    /// Makes the next [`Self::flush`] flush the sink although nothing new is
+    /// buffered: the sink still holds a part of what it took.
+    pub(crate) const fn owe_flush(&mut self) {
+        self.dirty = true;
+    }
+
     /// Writes one frame whose header and payload are staged contiguously.
     ///
     /// upstream: `send_msg()` (io.c:1167) builds every non-`MSG_DATA` frame
