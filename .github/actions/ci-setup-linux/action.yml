@@ -26,7 +26,7 @@ inputs:
     required: false
     default: 'false'
   install_nextest:
-    description: Install cargo-nextest via taiki-e/install-action
+    description: Install cargo-nextest, on Windows the pinned and cached one
     required: false
     default: 'false'
   apt_packages:
@@ -66,8 +66,12 @@ runs:
         PACKAGES: ${{ inputs.apt_packages }}
       run: bash tools/ci/ensure_apt_packages.sh $(bash tools/ci/apt_build_deps.sh $PACKAGES)
 
+    - name: Install cargo-nextest (Windows)
+      if: ${{ inputs.install_nextest == 'true' && runner.os == 'Windows' }}
+      uses: ./.github/actions/install-cargo-nextest-windows
+
     - name: Install cargo-nextest
-      if: ${{ inputs.install_nextest == 'true' }}
+      if: ${{ inputs.install_nextest == 'true' && runner.os != 'Windows' }}
       uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
       with:
         tool: cargo-nextest
