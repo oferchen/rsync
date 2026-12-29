@@ -44,6 +44,14 @@ const RERR_VANISHED: i32 = 24;
 const LARGE: usize = 200_000;
 const SMALL: usize = 5;
 
+/// The last line of a run that exits with `RERR_VANISHED`: a warning, not an
+/// error.
+///
+/// upstream: log.c log_exit()
+#[cfg(target_os = "linux")]
+const VANISHED_LINE: &str =
+    "rsync warning: some files vanished before they could be transferred (code 24) at ";
+
 /// Name, size, and whether the sender can open it.
 type Source = (&'static str, usize, bool);
 
@@ -153,6 +161,12 @@ fn transfer(root: &Path, sender: &Path, leg: Leg, options: &[&str]) -> (i32, Str
     let (client, server) = match leg {
         Leg::ShellPush | Leg::DaemonPush => (sender, receiver.as_path()),
         Leg::ShellPull | Leg::DaemonPull => (receiver.as_path(), sender),
+    };
+    let wrapped = root.join("server");
+    let server = if wrapped.exists() {
+        wrapped.as_path()
+    } else {
+        server
     };
     let mut command = Command::new(client);
     command.arg("-a").args(options).current_dir(root);
@@ -436,6 +450,7 @@ fn a_file_that_vanishes_behind_a_large_one_costs_only_itself() {
                 assert!(!gone.exists(), "{label}: the file never vanished: {stderr}");
                 assert_eq!(code, RERR_VANISHED, "{label}: {stderr}");
                 assert!(stderr.contains("file has vanished: "), "{label}: {stderr}");
+                assert!(stderr.contains(VANISHED_LINE), "{label}: {stderr}");
                 let dst = root.join("dst");
                 let copied = BTreeMap::from([("a".to_owned(), LARGE), ("c".to_owned(), SMALL)]);
                 assert_eq!(files(&dst), copied, "{label}: {stderr}");
@@ -445,6 +460,86 @@ fn a_file_that_vanishes_behind_a_large_one_costs_only_itself() {
                         "{label}: {name} differs"
                     );
                 }
+            }
+        }
+    }
+}
+
+/// Exit code 24 stands for vanished files only, so a script may accept it. When
+/// another file could not be written in the same run, the client exits 23 on
+/// every route, whichever side saw which of the two.
+///
+/// The server runs behind the relay, so the file goes at a fixed point of the
+/// protocol. A directory that is not empty stands in the way of `c`.
+///
+/// One leg ends with 24 also when `c` was not written, as with rsync 3.5.3: a
+/// daemon that runs as `--server` prints that error itself, and
+/// `RSYNC_CONNECT_PROG` hides its exit code, so the client learns nothing of it.
+/// A daemon on a socket, which the relay cannot offer, sends the error.
+///
+/// upstream: cleanup.c merge_exit_status(), check_vanished_status()
+#[cfg(target_os = "linux")]
+#[test]
+fn a_vanished_file_does_not_hide_one_that_was_not_written() {
+    let sources: &[Source] = &[
+        ("a", SMALL, true),
+        ("b-vanishing", SMALL, true),
+        ("c", SMALL, true),
+    ];
+    for (leg, direction) in [
+        (Leg::ShellPush, "up"),
+        (Leg::ShellPull, "down"),
+        (Leg::DaemonPush, "up"),
+        (Leg::DaemonPull, "down"),
+    ] {
+        for blocked in [false, true] {
+            let label = format!("{leg:?}, blocked: {blocked}");
+            let temp = fixture(sources).expect("every file is readable");
+            let root = temp.path();
+            let gone = root.join("src/b-vanishing");
+            let blocker = root.join("dst/c");
+            if blocked {
+                fs::create_dir(&blocker).expect("create the blocker");
+                fs::write(blocker.join("keep"), "k").expect("fill the blocker");
+            }
+            // The relay's pipes are no socket, so the daemon has to be started
+            // the way a remote shell starts it.
+            let arguments = match leg {
+                Leg::ShellPush | Leg::ShellPull => "\"$@\"",
+                Leg::DaemonPush | Leg::DaemonPull => "--server \"$@\" .",
+            };
+            fs::write(root.join("relay.py"), RELAY).expect("write relay");
+            let server = root.join("server");
+            fs::write(
+                &server,
+                format!(
+                    "#!/bin/sh\nexec python3 -I '{}/relay.py' {direction} '{}' '{}' {arguments}\n",
+                    root.display(),
+                    gone.display(),
+                    oc().display()
+                ),
+            )
+            .expect("write server");
+            fs::set_permissions(&server, fs::Permissions::from_mode(0o755)).expect("chmod server");
+
+            let (code, stderr) = transfer(root, &oc(), leg, &[]);
+            assert!(!gone.exists(), "{label}: the file never vanished: {stderr}");
+            assert!(stderr.contains("file has vanished: "), "{label}: {stderr}");
+            if blocked {
+                assert!(
+                    stderr.contains("could not make way for new regular file: c"),
+                    "{label}: {stderr}"
+                );
+                assert!(blocker.join("keep").exists(), "{label}: {stderr}");
+            }
+            let client_knows = !matches!(leg, Leg::DaemonPush);
+            if blocked && client_knows {
+                assert_eq!(code, RERR_PARTIAL, "{label}: {stderr}");
+                assert!(!stderr.contains(VANISHED_LINE), "{label}: {stderr}");
+            } else {
+                assert_eq!(code, RERR_VANISHED, "{label}: {stderr}");
+                assert!(stderr.contains(VANISHED_LINE), "{label}: {stderr}");
+                assert!(!stderr.contains("rsync error:"), "{label}: {stderr}");
             }
         }
     }

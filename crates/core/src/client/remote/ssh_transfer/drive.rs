@@ -35,7 +35,7 @@ use super::super::version_exchange::version_exchange_failure;
 use super::connection::build_ssh_connection;
 use super::exit_status::poll_cleanup_child_deferred;
 use super::exit_status::{
-    convert_server_stats_to_summary, finished_remote_shell_exit, poll_cleanup_child,
+    convert_server_stats_to_summary, finished_remote_shell_exit, own_exit_code, poll_cleanup_child,
 };
 use super::parse::{parse_remote_operands, parse_single_remote, remote_operand_source_paths};
 use super::progress::ServerProgressAdapter;
@@ -291,9 +291,8 @@ pub(super) fn run_push_transfer(
 /// recording either incoming (receiver) or outgoing (sender) protocol data.
 ///
 /// After the transfer completes, the SSH child process is waited on and its exit
-/// status is mapped to an rsync exit code. The worst (highest) exit code from the
-/// transfer result and the child exit status is propagated, mirroring upstream
-/// rsync's `wait_process_with_flush()` behavior.
+/// status is mapped to an rsync exit code. A non-zero status ends the run, as
+/// [`crate::exit_code::finished_run_exit`] describes.
 fn run_server_over_ssh_connection(
     config: ServerConfig,
     connection: SshConnection,
@@ -440,7 +439,7 @@ fn run_server_over_ssh_connection(
     // the child (wait_process_with_flush()) and maps its status. The child
     // wrote its stderr straight to ours (see the handshake-failure path above),
     // so only the exit status is taken here.
-    match finished_remote_shell_exit(child_handle.wait()) {
+    match finished_remote_shell_exit(child_handle.wait(), own_exit_code(&stats)) {
         None => Ok((stats, negotiated_protocol, collected_events)),
         // upstream: log.c:1220 log_exit() renders the winning child code
         // by its rerr_name tagged with the exiting process's role.

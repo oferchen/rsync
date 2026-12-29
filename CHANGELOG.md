@@ -494,6 +494,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - Names in messages: UTF-8 is printed as it is, other bytes and control characters as `\#ooo`, and paths are given as rsync gives them (#6806, #6942, #6954, #6977, #7022, #7024, #7063, #7158, #7733, #7780, #7864, #7923, #8034, #8397, #8911, #8922)
 - `--debug` and `-vvv` print rsync 3.5.2's traces for the filter, receiver and generator, and the `-vv` totals line counts as rsync does (#7226, #7412, #7637, #8252, #8347, #8709, #8921)
 - An unopenable source file is reported once, counted in `--stats` as rsync does, and no longer stops the deletions already decided (#6849, #6934, #7097, #8228)
+- A push or pull over a remote shell exits with 23 when a source file vanished and another file could not be written, as rsync 3.5.3 does. A pull exited with 24, so a script that accepts 24 missed the failed file. The last line for exit 24 begins with `rsync warning:` (#9790)
 
 #### Remote shell and connections
 

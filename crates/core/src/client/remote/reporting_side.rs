@@ -19,7 +19,7 @@ use crate::client::error::{
     ClientError, cause_line_error, connection_unexpectedly_closed_error, copy_as_error,
     local_abort_error, program_line_error, remote_exit_error,
 };
-use crate::exit_code::ExitCode;
+use crate::exit_code::{ExitCode, merge_exit_status};
 use crate::message::{ProcessPhase, Role};
 use crate::server::{
     DestRootMkdirError, DestRootSelectError, FilesFromBaseError, ForkPoint, SafeReadError,
@@ -126,11 +126,7 @@ pub(crate) fn local_failure_error(
 ) -> ClientError {
     let role = side.local_role();
     let who = role.as_str();
-    let worse = |code: ExitCode| {
-        child_exit
-            .filter(|child| child.as_i32() > code.as_i32())
-            .unwrap_or(code)
-    };
+    let worse = |code: ExitCode| child_exit.map_or(code, |child| merge_exit_status(code, child));
     // upstream: main.c:1511 and :1546 client_run() - the switch happens
     // before either side forks, in the process who_am_i() names.
     if let Some(failed) = error
@@ -285,11 +281,15 @@ pub(crate) fn local_failure_error(
             | io::ErrorKind::NotConnected
             | io::ErrorKind::WriteZero
     );
-    let report = match child_exit {
-        Some(child) if peer_went_first && child.as_i32() > transfer_exit.as_i32() => {
-            remote_exit_error(child, side.exit_role())
-        }
-        _ => local_abort_error(error, transfer_exit, role),
+    let exit = if peer_went_first {
+        worse(transfer_exit)
+    } else {
+        transfer_exit
+    };
+    let report = if exit == transfer_exit {
+        local_abort_error(error, transfer_exit, role)
+    } else {
+        remote_exit_error(exit, side.exit_role())
     };
     side.finish(report, ExitCode::StreamIo)
 }

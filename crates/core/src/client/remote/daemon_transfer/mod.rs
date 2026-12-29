@@ -393,7 +393,8 @@ fn fold_remote_shell_exit(
     wait: Option<std::io::Result<std::process::ExitStatus>>,
     role: RemoteRole,
 ) -> Result<ClientSummary, ClientError> {
-    let Some(remote) = wait.and_then(finished_remote_shell_exit) else {
+    let own = summary.io_error_exit_code();
+    let Some(remote) = wait.and_then(|wait| finished_remote_shell_exit(wait, own)) else {
         return Ok(summary);
     };
     let exiting = match role {

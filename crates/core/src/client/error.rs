@@ -8,7 +8,7 @@ use thiserror::Error;
 
 use super::summary::ClientSummary;
 use crate::auth::supported_daemon_digest_list;
-use crate::exit_code::{ErrorCodification, ExitCode, HasExitCode};
+use crate::exit_code::{ErrorCodification, ExitCode, HasExitCode, exit_trailer};
 use crate::message::{Message, ProcessPhase, Role};
 use crate::rsync_error;
 use engine::local_copy::{
@@ -477,11 +477,12 @@ pub(crate) fn invalid_argument_error_typed_with_role(
     ClientError::with_code(exit_code, message)
 }
 
-/// Builds the final `rsync error:` line for a remote/child process exit.
+/// Builds the final line for a remote/child process exit.
 ///
 /// upstream: log.c:1220-1246 log_exit() renders the winning exit code by its
 /// rerr_name (log.c:1233) - or "unexplained error" for an unknown raw code
-/// (log.c:1234-1235) - as `rsync error: <name> (code N) at ... [<role>=<ver>]`.
+/// (log.c:1234-1235) - as `rsync error: <name> (code N) at ... [<role>=<ver>]`,
+/// or `rsync warning: ...` for RERR_VANISHED.
 /// The role is who_am_i() (rsync.c:1074): the local process role, not "client".
 ///
 /// Any stderr the remote/child wrote (genuine ssh-transport diagnostics or the
@@ -490,8 +491,7 @@ pub(crate) fn invalid_argument_error_typed_with_role(
 /// passthrough, so it is never re-appended here.
 #[cold]
 pub(crate) fn remote_exit_error(exit_code: ExitCode, role: Role) -> ClientError {
-    let message = rsync_error!(exit_code.as_i32(), "{}", exit_code.description()).with_role(role);
-    ClientError::with_code(exit_code, message)
+    ClientError::with_code(exit_code, exit_trailer(exit_code).with_role(role))
 }
 
 /// Builds the error for a run the peer ended with `MSG_ERROR_EXIT`, which

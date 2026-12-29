@@ -14,7 +14,17 @@ use rsync_io::ssh::{CleanupChild, SshChildHandle};
 use super::super::super::summary::{
     ClientEntryMetadata, ClientEvent, ClientSummary, ListOnlyEntryFields,
 };
-use crate::exit_code::ExitCode;
+use crate::exit_code::{ExitCode, finished_run_exit, io_error_exit_code};
+use crate::server::ServerStats;
+
+/// The code this side of a finished transfer owes for its own errors.
+pub(super) fn own_exit_code(stats: &ServerStats) -> Option<i32> {
+    let (io_error, got_xfer_error) = match stats {
+        ServerStats::Receiver(s) => (s.io_error, s.got_xfer_error),
+        ServerStats::Generator(s) => (s.io_error, s.got_xfer_error),
+    };
+    io_error_exit_code(io_error, got_xfer_error)
+}
 
 /// Converts server-side statistics to a client summary.
 ///
@@ -24,11 +34,15 @@ use crate::exit_code::ExitCode;
 /// LocalCopySummary with the most relevant fields populated. The elapsed time
 /// is used to calculate the transfer rate (bytes/sec) shown in the summary output.
 pub(in crate::client::remote) fn convert_server_stats_to_summary(
-    stats: crate::server::ServerStats,
+    stats: ServerStats,
     elapsed: Duration,
 ) -> ClientSummary {
-    use crate::server::ServerStats;
     use engine::local_copy::LocalCopySummary;
+
+    // The io_error->RERR_* rule (cleanup.c:229-237, incl. the `|| got_xfer_error`
+    // lift to RERR_PARTIAL) has one owner in the exit funnel; both the daemon
+    // and SSH stat converters route through it so the rule cannot drift.
+    let own_exit = own_exit_code(&stats);
 
     // upstream: generator.c:2020 - in list-only mode the receiver captures every
     // flist entry's metadata instead of requesting file data; convert those into
@@ -58,7 +72,7 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
         ServerStats::Generator(_) => Vec::new(),
     };
 
-    let (local_summary, io_error, got_xfer_error) = match stats {
+    let local_summary = match stats {
         ServerStats::Receiver(ref transfer_stats) => {
             // SSH-pull: local side ran the receiver and its `--delete` sweep.
             let s = LocalCopySummary::from_receiver_stats(
@@ -86,8 +100,7 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
                 transfer_stats.flist_xfertime_ms,
             );
             // upstream: main.c:468-470 prints stats.touched_blocks_4k at protocol 33+.
-            let s = s.with_touched_blocks_4k(transfer_stats.touched_blocks_4k);
-            (s, transfer_stats.io_error, transfer_stats.got_xfer_error)
+            s.with_touched_blocks_4k(transfer_stats.touched_blocks_4k)
         }
         ServerStats::Generator(ref generator_stats) => {
             // SSH-push: local side ran the sender/generator; the remote
@@ -116,8 +129,7 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
                 generator_stats.flist_xfertime_ms,
             );
             // upstream: main.c:468-470 prints stats.touched_blocks_4k at protocol 33+.
-            let s = s.with_touched_blocks_4k(generator_stats.touched_blocks_4k);
-            (s, generator_stats.io_error, generator_stats.got_xfer_error)
+            s.with_touched_blocks_4k(generator_stats.touched_blocks_4k)
         }
     };
 
@@ -126,10 +138,7 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
         summary = summary.with_events(list_only_events);
     }
 
-    // The io_error->RERR_* rule (cleanup.c:229-237, incl. the `|| got_xfer_error`
-    // lift to RERR_PARTIAL) has one owner in the exit funnel; both the daemon
-    // and SSH stat converters route through it so the rule cannot drift.
-    if let Some(exit_code) = crate::exit_code::io_error_exit_code(io_error, got_xfer_error) {
+    if let Some(exit_code) = own_exit {
         summary.set_io_error_exit_code(exit_code);
     }
 
@@ -173,17 +182,16 @@ pub(in crate::client::remote) fn map_child_exit_status(
 /// Reaps a remote shell after a finished transfer and returns its status when
 /// that status decides the client's exit.
 ///
-/// A non-zero status wins outright: the client exits with it, and the local
-/// partial-transfer result (`io_error`, `got_xfer_error`) is only consulted when
-/// the status is zero. A `waitpid()` failure is `RERR_WAITCHILD`.
+/// `own` is the code this side owes for its own errors; [`finished_run_exit`]
+/// weighs the two. A `waitpid()` failure is `RERR_WAITCHILD`.
 ///
-/// upstream: main.c:1526-1534 (push) and :1570-1583 (pull) `client_run()`,
-/// main.c:220-248 `wait_process_with_flush()`, cleanup.c:226-234.
+/// upstream: main.c client_run() and wait_process_with_flush()
 pub(in crate::client::remote) fn finished_remote_shell_exit(
     wait: std::io::Result<std::process::ExitStatus>,
+    own: Option<i32>,
 ) -> Option<ExitCode> {
-    let code = wait.map_or(ExitCode::WaitChild, map_child_exit_status);
-    (!code.is_success()).then_some(code)
+    let remote = wait.map_or(ExitCode::WaitChild, map_child_exit_status);
+    finished_run_exit(remote, own)
 }
 
 /// Maps an SSH child exit status the way an aborting client folds it in.
