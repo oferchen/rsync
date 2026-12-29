@@ -521,6 +521,13 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // server half needs the forwarded `-B%u` for a push. Both roles share this
     // function, so one assignment covers SSH, daemon and embedded-SSH.
     server_config.block_size = config.block_size_override();
+    // upstream: options.c:3026 sets `bwlimit_writemax` in every process, and only
+    // the forked receiver clears it (main.c:1176). The client's half therefore
+    // paces its writes in either role: file data on a push, requests and block
+    // checksums on a pull.
+    server_config.connection.bwlimit = config
+        .bandwidth_limit()
+        .map(crate::client::config::BandwidthLimit::into_components);
     // upstream: options.c:723 / syscall.c:183-191 - `--confine-root` is a
     // LOCAL global consulted by `confinement_root()` on whichever side parsed
     // it; it is never forwarded, so the client's own in-process sender/receiver
@@ -759,6 +766,7 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server::ServerRole;
     use protocol::filters::RuleType;
 
     // upstream: options.c has NO compact 'P' letter; keep_partial is conveyed
@@ -1024,6 +1032,25 @@ mod tests {
         let mut server_config = ServerConfig::default();
         apply_common_server_flags(&config, &mut server_config);
         assert!(server_config.fake_super);
+    }
+
+    /// WHY: on a pull the client sends the block checksums of the files it has.
+    /// On a slow uplink they are what `--bwlimit` is asked for, so the limit must
+    /// reach the client's half in both roles (main.c:1176, :1254).
+    #[test]
+    fn apply_common_server_flags_carries_the_bandwidth_limit_in_both_roles() {
+        let rate = std::num::NonZeroU64::new(4096).unwrap();
+        let limit = crate::client::config::BandwidthLimit::from_bytes_per_second(rate);
+        let config = ClientConfig::builder().bandwidth_limit(Some(limit)).build();
+        for role in [ServerRole::Generator, ServerRole::Receiver] {
+            let mut server_config = ServerConfig {
+                role,
+                ..Default::default()
+            };
+            apply_common_server_flags(&config, &mut server_config);
+            let carried = server_config.connection.bwlimit;
+            assert_eq!(carried.and_then(|limit| limit.rate()), Some(rate), "{role:?}");
+        }
     }
 
     /// The local half of a transfer keeps its own `--super`/`--no-super`

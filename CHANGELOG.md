@@ -398,6 +398,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A pull or push whose destination cannot be used stops with exit 3 or 11 and rsync's message before any transfer, also with `-n` (#8287, #8344, #8404)
 - A file that fails its check is sent again before the receiver waits for more directories. With more than about 1,000 entries behind it, a push or pull did not end; oc-rsync 0.6.4 exited 2 or 12 for any such file (#9696)
 - `--stop-at` and `--stop-after` end a push or pull at that time with exit code 30, as rsync does. They waited for the end of the current file, which took hours with a large file and a low `--bwlimit`. With `--bwlimit`, Ctrl-C no longer waits until buffered output is written (#9817)
+- `--bwlimit` also limits the block checksums that the receiving side sends for files it already has, as in rsync, and so does the `--bwlimit` of a daemon. A pull over a slow uplink could use more than the limit allows. File data is read at full speed meanwhile (#9827)
 
 #### Working with other rsync versions
 

@@ -1582,9 +1582,9 @@ fn apply_value_flags<Err: Write>(
     }
 
     // upstream: options.c:3530 - the client forwards `--bwlimit=%d` (whole KiB)
-    // to the server. When this server is the sender (`--sender`), it paces its
-    // own outbound socket writes (io.c:1022-1023, 1049-1050); a receiver ignores it
-    // (main.c:1176). Parse with the `--bwlimit` KiB default suffix
+    // to the server. It paces its own outbound writes in either role
+    // (io.c:1022-1023, 1049-1050): file data as the sender, requests and block
+    // checksums as the receiving side. Parse with the `--bwlimit` KiB default suffix
     // (options.c:2118) and carry the rate onto the connection so the transfer
     // body installs the limiter.
     if let Some(bwlimit_str) = &long_flags.bwlimit {

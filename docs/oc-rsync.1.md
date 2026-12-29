@@ -862,8 +862,9 @@ NEON) are used where available, with automatic scalar fallbacks.
     28-32.
 
 **--bwlimit**=*RATE*
-:   Limit I/O bandwidth in KiB/s. Supports decimal, binary, and IEC unit
-    suffixes. 0 disables the limit.
+:   Limit what each side sends to the other, in KiB/s: file data, and the
+    requests and block checksums of the receiving side. Supports decimal,
+    binary, and IEC unit suffixes. 0 disables the limit.
 
 **--no-bwlimit**
 :   Remove any configured bandwidth limit.

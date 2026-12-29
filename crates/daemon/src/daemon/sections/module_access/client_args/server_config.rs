@@ -574,10 +574,9 @@ fn build_server_config(
             cfg.connection.msgs2stderr =
                 daemon_message_route(ctx.reader.get_ref().is_remote_shell(), client_args);
 
-            // upstream: options.c:3023-3029 - the daemon sender paces its own
-            // outbound socket writes (io.c:1022-1023,1049-1050) at the client's forwarded
-            // `--bwlimit` capped by the daemon-wide bwlimit.
-            // A receiver ignores this (main.c:1176), so it is set unconditionally.
+            // upstream: options.c:3023-3029 - the daemon paces its own outbound
+            // socket writes (io.c:1022-1023,1049-1050) at the client's forwarded
+            // `--bwlimit` capped by the daemon-wide bwlimit, in either role.
             cfg.connection.bwlimit = bandwidth_limit_in_force(client_args, ctx.daemon_limit)
                 .map(|rate| BandwidthLimitComponents::new(Some(rate)));
 

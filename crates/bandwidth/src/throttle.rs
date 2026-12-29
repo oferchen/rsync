@@ -26,7 +26,7 @@ use crate::BandwidthLimiter;
 /// the pacing threshold), mirroring the clamp-then-`sleep_for_bwlimit` sequence
 /// in `io.c:1022-1050`.
 ///
-/// When `limiter` is `None` (`--bwlimit=0`, or the receiver role) the decorator
+/// When `limiter` is `None` (`--bwlimit=0`, or a receiving side) the decorator
 /// is a zero-overhead passthrough: `write`, `write_vectored`, and `flush`
 /// delegate straight to the inner writer, preserving the un-throttled path's
 /// exact syscall and vectored-batching behaviour.

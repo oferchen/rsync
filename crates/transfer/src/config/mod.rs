@@ -429,24 +429,20 @@ pub struct ConnectionConfig {
     /// [`implied_source_args`]: Self::implied_source_args
     /// [`files_from_data`]: Self::files_from_data
     pub implied_skip_daemon_module: bool,
-    /// Effective `--bwlimit` rate applied to the sender's outbound socket
-    /// writes.
-    ///
-    /// `Some` only when the local process is the sender (`am_sender`) and a
-    /// non-zero limit is in effect: a client push, an SSH `--server --sender`,
-    /// or a daemon-sender on a pull. The receiver leaves this `None`, mirroring
-    /// upstream `main.c:1176` where the receiver sets `bwlimit_writemax = 0`.
-    /// A `None` value (or a zero rate) is a no-op passthrough on the wire.
+    /// Effective `--bwlimit` rate applied to this side's outbound writes, in
+    /// either role: file data as the sender, requests and block checksums as the
+    /// receiving side. `None` (or a zero rate) means no limit.
     ///
     /// The live [`bandwidth::BandwidthLimiter`] is constructed from these
-    /// components at transfer start and installed on the sender's socket writer.
+    /// components at transfer start and installed in the transport core.
     ///
     /// # Upstream Reference
     ///
     /// - `io.c:1022-1023,1050` - clamp each write to `bwlimit_writemax`, then
     ///   `sleep_for_bwlimit(n)`.
     /// - `options.c:3026-3028` - `bwlimit_writemax = bwlimit * 128`, min 512.
-    /// - `main.c:1176` - the receiver disables its own bwlimit.
+    /// - `main.c:1176` - only the forked receiver, which writes nothing to the
+    ///   peer, turns its limit off; the generator (`main.c:1254`) keeps it.
     pub bwlimit: Option<BandwidthLimitComponents>,
 }
 

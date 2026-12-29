@@ -606,22 +606,22 @@ fn requires_multiplex_output(
     }
 }
 
-/// Builds the sender-side bandwidth limiter for this server transfer.
+/// Builds the limiter that paces what this side writes to its peer: file data as
+/// the sender, requests and block checksums as the receiving side.
 ///
-/// Returns `Some` only when the local role is the sender
-/// ([`ServerRole::Generator`], i.e. an SSH `--server --sender`, a client push,
-/// or a daemon-sender on a pull) and a non-zero `--bwlimit` is in effect. The
-/// receiver always returns `None`: upstream `main.c:1176` sets
-/// `bwlimit_writemax = 0` on the receiver, so it never paces its own writes. A
-/// `None` result makes the sender's socket writer a zero-overhead passthrough.
+/// The receiving side is limited only where its connection `can_poll`. It is one
+/// process here and two in rsync, whose receiver goes on reading at full speed
+/// while the generator waits for the limit. On a connection that blocks, that
+/// wait would hold up the file data, so its few writes go out unlimited there.
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:1176` - the receiver disables its own bwlimit.
-/// - `io.c:1022-1023,1049-1050` / `options.c:3026-3028` - the sender clamps each write to
-///   `bwlimit_writemax` then `sleep_for_bwlimit(n)`.
-fn sender_bandwidth_limiter(config: &ServerConfig) -> Option<bandwidth::BandwidthLimiter> {
-    if config.role != ServerRole::Generator {
+/// - `options.c:3026-3028`, `io.c:1022-1023,1049-1050` - each write is clamped to
+///   `bwlimit_writemax`, then `sleep_for_bwlimit(n)`.
+/// - `main.c:1176` - the forked receiver, which writes nothing to the peer, turns
+///   the limit off; the generator goes on with it (`main.c:1254`).
+fn bandwidth_limiter(config: &ServerConfig, can_poll: bool) -> Option<bandwidth::BandwidthLimiter> {
+    if config.role == ServerRole::Receiver && !can_poll {
         return None;
     }
     let components = config.connection.bwlimit?;
@@ -1237,15 +1237,12 @@ fn run_server_on_core(
     // upstream: io.c:1047 - stats.total_written counts every byte the raw
     // descriptor accepts, multiplex frame headers included, in perform_io();
     // the sender samples it at its handle_stats point (main.c:356-357) and
-    // reports it as "Total bytes sent". Only the sender paces its outbound
-    // writes; the receiver sets `bwlimit_writemax = 0` (upstream: main.c:1176).
-    // On this server body that is the Generator role
-    // (SSH `--server --sender`, a client push, or a daemon-sender on a pull).
+    // reports it as "Total bytes sent".
     let bytes_sent_counter = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     iobuf::Core::start_output_accounting(
         &core,
         std::sync::Arc::clone(&bytes_sent_counter),
-        sender_bandwidth_limiter(&config),
+        bandwidth_limiter(&config, iobuf::Core::can_poll(&core)),
     );
     let unsent_output = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     if config.role == ServerRole::Receiver {

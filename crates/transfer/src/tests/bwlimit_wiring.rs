@@ -1,17 +1,17 @@
-//! Tests for the sender-role gating of `--bwlimit` on the server transfer body.
+//! Tests for which side of the server transfer body `--bwlimit` paces.
 //!
-//! These encode the upstream invariant that only the sender paces its own
-//! outbound socket writes: `main.c:1176` disables the receiver's throttle
-//! (`bwlimit_writemax = 0`), while the sender clamps and sleeps per write
-//! (`io.c:1022-1023,1049`). The wiring carries the effective rate on
-//! `ConnectionConfig::bwlimit`; [`crate::sender_bandwidth_limiter`] turns it
-//! into a live limiter only for the Generator (sender) role.
+//! Upstream clamps and sleeps per write (`io.c:1022-1023,1049`) in every process
+//! that writes to the peer: the sender, and the generator of the receiving side.
+//! Only the forked receiver, which writes nothing to it, turns the limit off
+//! (`main.c:1176`). The wiring carries the effective rate on
+//! `ConnectionConfig::bwlimit`; [`crate::bandwidth_limiter`] turns it into a live
+//! limiter.
 
 use std::num::NonZeroU64;
 
 use bandwidth::BandwidthLimitComponents;
 
-use crate::sender_bandwidth_limiter;
+use crate::bandwidth_limiter;
 use crate::{ServerConfig, ServerRole};
 
 fn config_with_bwlimit(
@@ -38,23 +38,32 @@ fn components(rate: u64) -> BandwidthLimitComponents {
 #[test]
 fn generator_with_bwlimit_builds_limiter() {
     let config = config_with_bwlimit(ServerRole::Generator, Some(components(64 * 1024)));
-    let limiter = sender_bandwidth_limiter(&config).expect("sender must throttle");
+    let limiter = bandwidth_limiter(&config, true).expect("sender must throttle");
     assert_eq!(limiter.limit_bytes().get(), 64 * 1024);
 }
 
-/// The receiver never throttles, even when a `--bwlimit` rate is present.
+/// The receiving side throttles its requests and block checksums.
 ///
-/// WHY: upstream `main.c:1176` sets `bwlimit_writemax = 0` on the receiver, so
-/// its writes (of ACKs / file-list requests) are never paced. Forwarding a
-/// `--bwlimit` value to a receiver (upstream always forwards it) must remain a
-/// no-op on its writer.
+/// WHY: on a slow uplink a pull sends more than the user allows if they are not
+/// counted. Upstream's generator writes them and keeps the limit (main.c:1254).
 #[test]
-fn receiver_never_throttles() {
+fn the_receiving_side_throttles_where_it_can_go_on_reading() {
     let config = config_with_bwlimit(ServerRole::Receiver, Some(components(64 * 1024)));
-    assert!(
-        sender_bandwidth_limiter(&config).is_none(),
-        "receiver must not pace its writes (main.c:1154)"
-    );
+    let limiter = bandwidth_limiter(&config, true).expect("the generator's writes are paced");
+    assert_eq!(limiter.limit_bytes().get(), 64 * 1024);
+}
+
+/// A connection that blocks leaves the receiving side unlimited.
+///
+/// WHY: this side has one thread for both directions. While it waits for the
+/// limit there, it could not read the file data, and a pull would become slower
+/// than with rsync. The sender has nothing to read meanwhile and stays limited.
+#[test]
+fn a_blocking_connection_limits_the_sender_only() {
+    for (role, limited) in [(ServerRole::Receiver, false), (ServerRole::Generator, true)] {
+        let config = config_with_bwlimit(role, Some(components(64 * 1024)));
+        assert_eq!(bandwidth_limiter(&config, false).is_some(), limited, "{role:?}");
+    }
 }
 
 /// A generator with no `--bwlimit` (or a zero rate) is a passthrough.
@@ -64,11 +73,11 @@ fn receiver_never_throttles() {
 #[test]
 fn generator_without_bwlimit_is_passthrough() {
     let none = config_with_bwlimit(ServerRole::Generator, None);
-    assert!(sender_bandwidth_limiter(&none).is_none());
+    assert!(bandwidth_limiter(&none, true).is_none());
 
     let zero = config_with_bwlimit(ServerRole::Generator, Some(components(0)));
     assert!(
-        sender_bandwidth_limiter(&zero).is_none(),
+        bandwidth_limiter(&zero, true).is_none(),
         "a zero rate is unlimited, not a throttle"
     );
 }
@@ -83,6 +92,6 @@ fn generator_without_bwlimit_is_passthrough() {
 fn generator_uses_clamped_rate() {
     let comps = BandwidthLimitComponents::new(NonZeroU64::new(64 * 1024));
     let config = config_with_bwlimit(ServerRole::Generator, Some(comps));
-    let limiter = sender_bandwidth_limiter(&config).expect("sender must throttle");
+    let limiter = bandwidth_limiter(&config, true).expect("sender must throttle");
     assert_eq!(limiter.limit_bytes().get(), 64 * 1024);
 }

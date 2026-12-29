@@ -60,7 +60,7 @@ pub(crate) struct Core<'a> {
     /// writes are uncounted, like the setup exchange upstream writes with
     /// safe_write() (io.c:1047 counts only inside perform_io()).
     write_counter: Option<Arc<AtomicU64>>,
-    /// The sender's `--bwlimit` pacing (upstream: io.c:1022 clamps each write
+    /// The `--bwlimit` pacing of this side's writes (upstream: io.c:1022 clamps each write
     /// to `bwlimit_writemax`, io.c:1050 sleep_for_bwlimit()).
     limiter: Option<BandwidthLimiter>,
     /// When the next write may go out, while the last one still owes the
@@ -158,11 +158,25 @@ impl<'a> Core<'a> {
     }
 
     /// Tells the core that the run has failed, so what is still written is its
-    /// exit report. The bandwidth limit goes on applying to it.
+    /// exit report. The bandwidth limit goes on applying to a sender's.
+    ///
+    /// The receiving side's report stands behind requests it has kept, which
+    /// could take minutes at a low limit. They are little more than 64 KiB and
+    /// go out at once. upstream: io.c perform_io() sends `iobuf.msg` ahead of
+    /// `iobuf.out`, so a generator's report waits for no request.
     pub(crate) fn begin_exit(core: &SharedCore<'a>) {
         let mut core = core.borrow_mut();
         core.closing = true;
         core.stop_at = None;
+        if core.unsent.is_some() {
+            core.limiter = None;
+            core.resume_at = None;
+        }
+    }
+
+    /// Whether the connection can be watched for input while output waits.
+    pub(crate) fn can_poll(core: &SharedCore<'a>) -> bool {
+        core.borrow().transport.can_poll()
     }
 
     /// Makes writes and flushes return without waiting for room. What does not
@@ -539,9 +553,7 @@ impl<'a> Core<'a> {
             .flatten()
             .min();
         let waited = match bound {
-            Some(period) if owed.is_some() => {
-                self.transport.pause(poll_input && !sleeps, period)
-            }
+            Some(period) if owed.is_some() => self.transport.pause(poll_input && !sleeps, period),
             _ => self.transport.wait(poll_input, want_output, bound),
         };
         let ready = match waited {
@@ -1389,8 +1401,10 @@ mod pause_tests {
     struct Peer {
         clock: Rc<Cell<Duration>>,
         log: Rc<RefCell<Log>>,
-        /// Input that arrives 10 ms into the first pause.
+        /// Input that arrives at `input_at`.
         input: Vec<u8>,
+        input_at: Duration,
+        polled: bool,
         writable: bool,
         shutdown_in_pause: bool,
         /// A signal ends the next pause after 10 ms.
@@ -1405,7 +1419,7 @@ mod pause_tests {
 
     impl Transport for Peer {
         fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
-            if self.input.is_empty() {
+            if self.input.is_empty() || self.clock.get() < self.input_at {
                 return Ok(None);
             }
             let n = self.input.len().min(buf.len());
@@ -1437,8 +1451,9 @@ mod pause_tests {
                 self.pass(Duration::from_millis(10));
                 return Err(io::ErrorKind::Interrupted.into());
             }
-            if input && !self.input.is_empty() {
-                self.pass(Duration::from_millis(10));
+            let until_input = self.input_at.saturating_sub(self.clock.get());
+            if input && self.polled && !self.input.is_empty() && until_input < period {
+                self.pass(until_input);
                 return Ok(Readiness {
                     readable: true,
                     writable: false,
@@ -1446,6 +1461,10 @@ mod pause_tests {
             }
             self.pass(period);
             Ok(Readiness::default())
+        }
+
+        fn can_poll(&self) -> bool {
+            self.polled
         }
     }
 
@@ -1464,6 +1483,8 @@ mod pause_tests {
             clock: Rc::clone(&clock),
             log: Rc::clone(&log),
             input: Vec::new(),
+            input_at: Duration::from_millis(10),
+            polled: true,
             writable: true,
             shutdown_in_pause: false,
             interrupted: false,
@@ -1503,7 +1524,7 @@ mod pause_tests {
         assert!(f.log.borrow().pauses.is_empty(), "nothing to wait for yet");
         assert_eq!(writer.write(&[0; 4 * PIECE]).unwrap(), PIECE);
 
-        let rest = PIECE_TIME - Duration::from_millis(10);
+        let rest = PIECE_TIME.saturating_sub(Duration::from_millis(10));
         assert_eq!(f.log.borrow().pauses, [(true, PIECE_TIME), (true, rest)]);
         assert_eq!(f.read.load(Ordering::Relaxed), 7);
     }
@@ -1554,7 +1575,10 @@ mod pause_tests {
         assert_eq!(f.log.borrow().written, 0);
 
         for size in [1, IN_BUFFER_SIZE] {
-            let f = paced(|peer| peer.input = b"data".to_vec());
+            let f = paced(|peer| {
+                peer.input = b"data".to_vec();
+                peer.input_at = Duration::ZERO;
+            });
             Core::stop_at(&f.core, Some(TransferDeadline::at(f.start)));
             let err = CoreReader::new(&f.core)
                 .read(&mut vec![0; size])
@@ -1602,5 +1626,89 @@ mod pause_tests {
         assert_eq!(f.log.borrow().written, 3 * PIECE);
         let last = f.log.borrow().pauses.last().copied();
         assert_eq!(last, Some((false, PIECE_TIME)), "still paced");
+    }
+
+    /// [`paced`] for the receiving side, with the first of four pieces written.
+    fn paced_receiver(adjust: impl FnOnce(&mut Peer)) -> (Fixture, Arc<AtomicUsize>) {
+        let f = paced(adjust);
+        let unsent = Arc::new(AtomicUsize::new(0));
+        Core::keep_output(&f.core, Arc::clone(&unsent));
+        CoreWriter::new(&f.core).write_all(&[0; 4 * PIECE]).unwrap();
+        assert!(f.log.borrow().pauses.is_empty(), "a write never waits");
+        assert_eq!(f.log.borrow().written, PIECE);
+        assert_eq!(unsent.load(Ordering::Relaxed), 3 * PIECE);
+        (f, unsent)
+    }
+
+    /// WHY: in rsync a process of its own waits for the limit while the receiver
+    /// reads. Here one thread does both, so file data that is there must be read
+    /// at once, however long the requests still have to wait, or a pull with many
+    /// checksums would take the time of both directions one after the other.
+    /// upstream: main.c do_recv()
+    #[test]
+    fn requests_held_back_by_the_limit_do_not_hold_up_the_file_data() {
+        let data = vec![7; 3 * IN_BUFFER_SIZE];
+        let (f, _) = paced_receiver(|peer| {
+            peer.input = vec![7; 3 * IN_BUFFER_SIZE];
+            peer.input_at = Duration::ZERO;
+        });
+
+        let mut got = vec![0; data.len()];
+        CoreReader::new(&f.core).read_exact(&mut got).unwrap();
+
+        assert_eq!(got, data);
+        assert!(f.log.borrow().pauses.is_empty(), "nothing waited");
+        assert_eq!(f.log.borrow().written, PIECE);
+    }
+
+    /// WHY: the requests must still go out at the full rate that the limit allows
+    /// while this side waits for file data, or the sender would run out of work.
+    #[test]
+    fn a_wait_for_file_data_sends_the_requests_at_the_limit() {
+        let (f, unsent) = paced_receiver(|peer| {
+            peer.input = b"answer".to_vec();
+            peer.input_at = Duration::from_millis(300);
+        });
+
+        let mut got = [0; 6];
+        CoreReader::new(&f.core).read_exact(&mut got).unwrap();
+
+        assert_eq!(&got, b"answer");
+        assert_eq!(f.log.borrow().pauses, [(true, PIECE_TIME); 3]);
+        assert_eq!(f.log.borrow().written, 3 * PIECE);
+        assert_eq!(unsent.load(Ordering::Relaxed), PIECE);
+
+        Core::finish_output(&f.core).unwrap();
+        assert_eq!(f.log.borrow().written, 4 * PIECE);
+        assert_eq!(unsent.load(Ordering::Relaxed), 0);
+    }
+
+    /// WHY: a read that blocks cannot send anything any more. If the peer waits
+    /// for what the limit held back, neither side would go on.
+    #[test]
+    fn output_held_back_leaves_before_a_read_that_blocks() {
+        let (f, _) = paced_receiver(|peer| {
+            peer.input = b"answer".to_vec();
+            peer.input_at = Duration::ZERO;
+            peer.polled = false;
+        });
+
+        CoreReader::new(&f.core).read_exact(&mut [0; 6]).unwrap();
+
+        assert_eq!(f.log.borrow().written, 4 * PIECE);
+    }
+
+    /// WHY: with a low limit a full queue of requests takes minutes. The report of
+    /// a failed receiver stands behind it, and the user waits for that.
+    #[test]
+    fn a_failed_receivers_report_does_not_wait_for_the_limit() {
+        let (f, _) = paced_receiver(|_| {});
+
+        Core::begin_exit(&f.core);
+        CoreWriter::new(&f.core).write_all(b"report").unwrap();
+        Core::finish_output(&f.core).unwrap();
+
+        assert_eq!(f.log.borrow().written, 4 * PIECE + 6);
+        assert!(f.log.borrow().pauses.is_empty());
     }
 }
