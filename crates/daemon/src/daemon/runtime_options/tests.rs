@@ -1469,6 +1469,7 @@ mod runtime_options_tests {
         "numericids",
         "opennoatime",
         "usechroot",
+        "usepam",
         "paralleldeltascan",
     ];
 
