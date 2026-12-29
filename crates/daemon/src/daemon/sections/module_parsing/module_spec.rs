@@ -263,6 +263,7 @@ fn parse_module_definition(
         charset: None,
         forward_lookup: true,
         strict_modes: true,
+        use_pam: false,
         exclude_from: None,
         include_from: None,
         open_noatime: None,

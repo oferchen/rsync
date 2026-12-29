@@ -264,6 +264,13 @@ pub(crate) struct ModuleDefinition {
     /// upstream: daemon-parm.txt:64 `BOOL strict_modes True`.
     /// Controls whether the secrets file must not be world-readable.
     pub(crate) strict_modes: bool,
+    /// When true, the module asks for the PAM account check after a login.
+    ///
+    /// This daemon has no PAM support, so it refuses every client of such a
+    /// module instead of serving it without the check.
+    ///
+    /// upstream: rsync 3.5.3 daemon-parm.txt `BOOL use_pam False`.
+    pub(crate) use_pam: bool,
     /// Path to a file containing exclude patterns for this module.
     ///
     /// upstream: daemon-parm.txt:26 `STRING exclude_from NULL`; loaded via
