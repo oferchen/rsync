@@ -735,7 +735,9 @@ fn files_from_a_hidden_base_answers_like_a_missing_one() {
                 let context = format!("{args:?} {lines:?} with `{directive}` over {transport:?}");
                 assert_eq!(hidden, missing, "{context}");
                 assert_eq!(hidden.status, Some(3), "{context}: {hidden:#?}");
-                let refusal = sender_line("change_dir", "d");
+                // The error that ends a daemon's run has the program's own name in
+                // front. rsync's is `rsync`.
+                let refusal = format!("oc-{}", sender_line("change_dir", "d"));
                 assert!(hidden.stderr.contains(&refusal), "{context}: {hidden:#?}");
             }
         }
