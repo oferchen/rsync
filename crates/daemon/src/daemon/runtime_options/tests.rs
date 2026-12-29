@@ -1363,14 +1363,18 @@ mod runtime_options_tests {
         ("charset", ["utf-8", "latin1"], true, |m| {
             format!("{:?}", m.charset)
         }),
-        ("comment", ["one", "two"], true, |m| format!("{:?}", m.comment)),
+        ("comment", ["one", "two"], true, |m| {
+            format!("{:?}", m.comment)
+        }),
         ("dontcompress", ["*.a", "*.b"], false, |m| {
             format!("{:?}", m.dont_compress)
         }),
         ("earlyexec", ["one", "two"], true, |m| {
             format!("{:?}", m.early_exec)
         }),
-        ("exclude", ["*.a", "*.b"], true, |m| format!("{:?}", m.exclude)),
+        ("exclude", ["*.a", "*.b"], true, |m| {
+            format!("{:?}", m.exclude)
+        }),
         ("excludefrom", ["/a", "/b"], true, |m| {
             format!("{:?}", m.exclude_from)
         }),
@@ -1384,14 +1388,18 @@ mod runtime_options_tests {
         ("hostsdeny", ["10.0.0.1", "10.0.0.2"], true, |m| {
             format!("{:?}", m.hosts_deny)
         }),
-        ("include", ["*.a", "*.b"], true, |m| format!("{:?}", m.include)),
+        ("include", ["*.a", "*.b"], true, |m| {
+            format!("{:?}", m.include)
+        }),
         ("includefrom", ["/a", "/b"], true, |m| {
             format!("{:?}", m.include_from)
         }),
         ("incomingchmod", ["F600", "F640"], true, |m| {
             format!("{:?}", m.incoming_chmod)
         }),
-        ("logfile", ["/a", "/b"], true, |m| format!("{:?}", m.log_file)),
+        ("logfile", ["/a", "/b"], true, |m| {
+            format!("{:?}", m.log_file)
+        }),
         ("logformat", ["%f", "%l"], false, |m| {
             format!("{:?}", m.log_format)
         }),
@@ -1401,7 +1409,9 @@ mod runtime_options_tests {
         ("outgoingchmod", ["F600", "F640"], true, |m| {
             format!("{:?}", m.outgoing_chmod)
         }),
-        ("path", ["/srv/a", "/srv/b"], true, |m| format!("{:?}", m.path)),
+        ("path", ["/srv/a", "/srv/b"], true, |m| {
+            format!("{:?}", m.path)
+        }),
         ("post-xferexec", ["one", "two"], true, |m| {
             format!("{:?}", m.post_xfer_exec)
         }),
@@ -1417,7 +1427,9 @@ mod runtime_options_tests {
         ("syslogtag", ["one", "two"], false, |m| {
             format!("{:?}", m.syslog_tag)
         }),
-        ("tempdir", ["/a", "/b"], true, |m| format!("{:?}", m.temp_dir)),
+        ("tempdir", ["/a", "/b"], true, |m| {
+            format!("{:?}", m.temp_dir)
+        }),
         ("uid", ["1", "2"], true, |m| format!("{:?}", m.uid)),
     ];
 
@@ -1502,13 +1514,55 @@ mod runtime_options_tests {
 
             let late = if default_is_null { &one } else { &unset };
             let cases = [
-                ("the module's empty value", set(first), set(""), String::new(), &nothing),
-                ("an empty value, global below", String::new(), set(""), set(first), &nothing),
-                ("the module's own value", set(first), set(second), String::new(), &two),
-                ("the global value above", set(first), String::new(), String::new(), &one),
-                ("the first global value", set(first), String::new(), set(second), &one),
-                ("an empty global value", set(""), String::new(), set(first), &nothing),
-                ("the global value below", String::new(), String::new(), set(first), late),
+                (
+                    "the module's empty value",
+                    set(first),
+                    set(""),
+                    String::new(),
+                    &nothing,
+                ),
+                (
+                    "an empty value, global below",
+                    String::new(),
+                    set(""),
+                    set(first),
+                    &nothing,
+                ),
+                (
+                    "the module's own value",
+                    set(first),
+                    set(second),
+                    String::new(),
+                    &two,
+                ),
+                (
+                    "the global value above",
+                    set(first),
+                    String::new(),
+                    String::new(),
+                    &one,
+                ),
+                (
+                    "the first global value",
+                    set(first),
+                    String::new(),
+                    set(second),
+                    &one,
+                ),
+                (
+                    "an empty global value",
+                    set(""),
+                    String::new(),
+                    set(first),
+                    &nothing,
+                ),
+                (
+                    "the global value below",
+                    String::new(),
+                    String::new(),
+                    set(first),
+                    late,
+                ),
             ];
             for (rule, before, own, after, expected) in cases {
                 assert_eq!(

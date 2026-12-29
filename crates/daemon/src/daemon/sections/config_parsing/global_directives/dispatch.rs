@@ -190,12 +190,7 @@ fn apply_global_directive(
         "secretsfile" => {
             let path = daemon_parameter_path(value.trim());
             state.module_defaults.secrets_file = Some(Some(path.clone()));
-            store_global_directive(
-                &mut state.global_secrets_file,
-                path,
-                canonical,
-                line_number,
-            );
+            store_global_directive(&mut state.global_secrets_file, path, canonical, line_number);
         }
         "incomingchmod" if value.is_empty() => {
             state.global_incoming_chmod = None;

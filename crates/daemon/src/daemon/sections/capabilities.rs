@@ -50,7 +50,10 @@ fn log_missing_chown_capability(modules: &[ModuleRuntime], log_sink: Option<&Sha
     if caps::has_cap(None, CapSet::Effective, Capability::CAP_CHOWN).unwrap_or(false) {
         return;
     }
-    for module in modules.iter().filter(|module| module_requires_chown(module)) {
+    for module in modules
+        .iter()
+        .filter(|module| module_requires_chown(module))
+    {
         let message = rsync_warning!(missing_chown_hint(&module.name)).with_role(Role::Daemon);
         log_message(log, &message);
     }
