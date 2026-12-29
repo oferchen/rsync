@@ -101,12 +101,6 @@ fn missing_argument_value(option: &str) -> DaemonError {
     config_error(format!("missing value for {option}"))
 }
 
-fn parse_port(value: &OsString) -> Result<u16, DaemonError> {
-    let text = value.to_string_lossy();
-    text.parse::<u16>()
-        .map_err(|_| config_error(format!("invalid value for --port: '{text}'")))
-}
-
 /// Why a daemon bind address did not resolve. rsync 3.5.2 keeps `address` /
 /// `--address` as a string and resolves it only when the listener opens, so
 /// the failure is held here and reported at bind time, not at config load.

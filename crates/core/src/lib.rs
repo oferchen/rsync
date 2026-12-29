@@ -14,6 +14,7 @@ pub mod exit_code;
 /// Process file-descriptor limit management.
 pub mod fd_limit;
 pub mod niceness;
+pub mod popt_number;
 /// Signal handling for graceful shutdown and cleanup.
 pub mod signal;
 /// Timeout configuration and tracking for rsync connections and I/O operations.

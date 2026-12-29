@@ -10,7 +10,7 @@ impl RuntimeOptions {
     /// The answer comes from the parser itself rather than a second list, so it
     /// cannot drift from the chain below. A value-taking option named without
     /// its value still fails, but with a missing-argument error; only
-    /// `unsupported_option` means the spelling is unknown. Host configuration is
+    /// `unknown option` means the spelling is unknown. Host configuration is
     /// excluded so the answer depends on the parser alone.
     #[cfg(test)]
     pub(crate) fn option_is_recognised(option: &str) -> bool {
@@ -86,7 +86,7 @@ impl RuntimeOptions {
             } else if let Some(value) = take_option_value(argument, &mut iter, "--sockopts")? {
                 options.sockopts = Some(value.to_string_lossy().into_owned());
             } else if let Some(value) = take_option_value(argument, &mut iter, "--port")? {
-                options.port = parse_port(&value)?;
+                options.port = read_option_number(argument, &value, brand, parse_popt_port)?;
                 // upstream: clientserver.c:1935 - `--port 0` is treated as
                 // "unspecified": it does not override a config `port` directive
                 // and falls through to the 873 default below. Only a non-zero
@@ -107,10 +107,12 @@ impl RuntimeOptions {
             } else if let Some(value) = take_option_value(argument, &mut iter, "--motd-line")? {
                 options.push_motd_line(value);
             } else if let Some(value) = take_option_value(argument, &mut iter, "--bwlimit")? {
-                let rate = parse_runtime_bwlimit(&value)?;
-                options.set_bandwidth_limit(rate)?;
+                // upstream: options.c long_daemon_options[] - popt stores the
+                // number each time, so the last one counts.
+                options.bandwidth_limit =
+                    read_option_number(argument, &value, brand, parse_runtime_bwlimit)?;
             } else if argument == "--no-bwlimit" {
-                options.set_bandwidth_limit(None)?;
+                options.bandwidth_limit = None;
             } else if argument == "--once" {
                 options.set_max_sessions(NonZeroUsize::new(1).expect("1 is nonzero"))?;
             } else if argument == "--zero-copy" {
@@ -151,7 +153,7 @@ impl RuntimeOptions {
                 // overwrites `logfile_format`, so the last value wins.
                 options.log_file_format = Some(value.to_string_lossy().into_owned());
             } else if let Some(value) = take_option_value(argument, &mut iter, "--log-file")? {
-                options.set_log_file(PathBuf::from(value))?;
+                options.set_log_file(PathBuf::from(value));
             } else if let Some(value) = take_option_value(argument, &mut iter, "--lock-file")? {
                 options.set_lock_file(PathBuf::from(value))?;
             } else if let Some(value) = take_option_value(argument, &mut iter, "--secrets-file")? {
@@ -172,7 +174,7 @@ impl RuntimeOptions {
                     .ok_or_else(|| missing_argument_value("--module"))?;
                 inline_modules.push((options.modules.len() + inline_modules.len(), value));
             } else {
-                return Err(unsupported_option(argument.clone(), brand));
+                return Err(refused_option(argument, "unknown option", brand));
             }
         }
 

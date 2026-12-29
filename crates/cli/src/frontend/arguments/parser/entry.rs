@@ -12,8 +12,7 @@ use compress::algorithm::CompressionAlgorithm;
 
 use crate::frontend::ProgramName;
 use crate::frontend::arguments::popt_error::{
-    first_unsupported_option, option_error, parse_popt_port, popt_error, popt_numbers,
-    unsupported_option_error,
+    first_unsupported_option, option_error, popt_error, popt_numbers, unsupported_option_error,
 };
 use crate::frontend::arguments::short_options::{
     expand_short_options, hoist_options_before_operands,
@@ -27,6 +26,7 @@ use crate::frontend::progress::{NameOutputLevel, ProgressSetting, StderrMode};
 use core::client::{
     AddressMode, DeleteMode, HumanReadableMode, StrongChecksumChoice, TcpFastOpenMode,
 };
+use core::popt_number::parse_popt_port;
 use core::server::server_argv::{ArgvRefusal, PlatformOption, UNSUPPORTED_OPTIONS};
 use engine::operand::operand_is_remote;
 

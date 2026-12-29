@@ -5,45 +5,45 @@
 // parse/IO errors, repeated-CLI-argument errors, module-name validation, and
 // network (bind/accept/stream) errors. Exit codes mirror upstream rsync.
 
-/// Parses the daemon `--bwlimit` value as a bare KiB integer.
+/// Converts the daemon's `--bwlimit`, in KiB per second, to bytes per second.
 ///
-/// upstream: options.c:930 `{"bwlimit", 0, POPT_ARG_INT, &daemon_bwlimit, ...}`
-/// - the daemon `--bwlimit` is a plain integer number of KiB per second, unlike
-///   the client `--bwlimit` (options.c:2111-2118) which accepts a size suffix. There is
-///   no `:BURST` component. `0` disables throttling; the returned value is the
-///   byte-per-second rate (KiB * 1024).
-fn parse_runtime_bwlimit(value: &OsString) -> Result<Option<NonZeroU64>, DaemonError> {
-    let text = value.to_string_lossy();
-    let kib: i64 = text
-        .trim()
-        .parse()
-        .map_err(|_| runtime_bwlimit_error(&text))?;
-    if kib < 0 {
-        return Err(runtime_bwlimit_error(&text));
-    }
-    if kib == 0 {
-        return Ok(None);
-    }
-    let bytes = (kib as u64)
-        .checked_mul(1024)
-        .ok_or_else(|| runtime_bwlimit_error(&text))?;
-    Ok(NonZeroU64::new(bytes))
+/// `0` is no limit. Unlike the client's option it takes no size suffix.
+///
+/// Deviation from upstream: a negative number is refused. rsync takes it and
+/// then paces nothing, although the operator asked for a limit.
+///
+/// upstream: options.c long_daemon_options[] - `bwlimit` is a `POPT_ARG_INT`.
+fn parse_runtime_bwlimit(value: &str) -> Result<Option<NonZeroU64>, &'static str> {
+    let kib = u64::try_from(parse_popt_int(value)?).map_err(|_| OVERFLOW)?;
+    Ok(NonZeroU64::new(kib * 1024))
 }
 
-fn runtime_bwlimit_error(value: &str) -> DaemonError {
-    config_error(format!(
-        "--bwlimit={value} is invalid (expected a whole number of KiB/s, or 0 for unlimited)"
-    ))
-}
-
-/// upstream: options.c:1833-1837 and the `daemon_error:` hint at
-/// options.c:1853-1855 - `rsync: <option>: unknown option (in daemon mode)`.
-fn unsupported_option(option: OsString, brand: Brand) -> DaemonError {
-    let option = option.to_string_lossy();
+/// Refuses the daemon option `argument` with popt's `reason`.
+///
+/// upstream: options.c parse_arguments() - `rsync: <option>: <reason> (in
+/// daemon mode)` and the hint at its `daemon_error:` label.
+fn refused_option(argument: &OsStr, reason: &str, brand: Brand) -> DaemonError {
+    let argument = argument.to_string_lossy();
     let program = brand.daemon_program_name();
     daemon_syntax_error(format!(
-        "rsync: {option}: unknown option (in daemon mode)\n(Type \"{program} --daemon --help\" for assistance with daemon mode.)"
+        "rsync: {argument}: {reason} (in daemon mode)\n(Type \"{program} --daemon --help\" for assistance with daemon mode.)"
     ))
+}
+
+/// Reads the number an option takes, or refuses it naming the word popt names:
+/// the whole `--option=value`, or the value alone when it is a word of its own.
+///
+/// upstream: popt/popt.c poptBadOption() - `argv[next - 1]`.
+fn read_option_number<T>(
+    argument: &OsStr,
+    value: &OsStr,
+    brand: Brand,
+    read: impl FnOnce(&str) -> Result<T, &'static str>,
+) -> Result<T, DaemonError> {
+    read(&value.to_string_lossy()).map_err(|reason| {
+        let attached = argument.as_encoded_bytes().contains(&b'=');
+        refused_option(if attached { argument } else { value }, reason, brand)
+    })
 }
 
 /// upstream: options.c:1810-1814 and the shared `daemon_error:` label at

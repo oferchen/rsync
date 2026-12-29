@@ -41,7 +41,6 @@ mod runtime_options_tests {
     fn default_has_no_bandwidth_limit() {
         let options = RuntimeOptions::default();
         assert!(options.bandwidth_limit().is_none());
-        assert!(!options.bandwidth_limit_configured());
     }
 
     #[test]
@@ -344,7 +343,6 @@ mod runtime_options_tests {
         let args = vec![OsString::from("--bwlimit"), OsString::from("1000")];
         let options = RuntimeOptions::parse(&args).expect("parse");
         assert!(options.bandwidth_limit().is_some());
-        assert!(options.bandwidth_limit_configured());
     }
 
     #[test]
@@ -352,19 +350,38 @@ mod runtime_options_tests {
         let args = vec![OsString::from("--no-bwlimit")];
         let options = RuntimeOptions::parse(&args).expect("parse");
         assert!(options.bandwidth_limit().is_none());
-        assert!(options.bandwidth_limit_configured());
     }
 
     #[test]
-    fn duplicate_bwlimit_is_rejected() {
-        let args = vec![
-            OsString::from("--bwlimit"),
-            OsString::from("1000"),
-            OsString::from("--bwlimit"),
-            OsString::from("2000"),
-        ];
-        let result = RuntimeOptions::parse(&args);
-        assert!(result.is_err());
+    fn the_last_bwlimit_counts() {
+        for (args, kib) in [
+            (["--bwlimit=1000", "--bwlimit=2000"], Some(2000)),
+            (["--bwlimit=2000", "--bwlimit=1000"], Some(1000)),
+            (["--bwlimit=1000", "--bwlimit=0"], None),
+            (["--bwlimit=1000", "--no-bwlimit"], None),
+            (["--no-bwlimit", "--bwlimit=0x10"], Some(16)),
+        ] {
+            let options = RuntimeOptions::parse(&args.map(OsString::from)).expect("parse");
+            let expected = kib.and_then(|kib: u64| NonZeroU64::new(kib * 1024));
+            assert_eq!(options.bandwidth_limit(), expected, "{args:?}");
+        }
+    }
+
+    /// An operator who appends an option to a daemon's command line replaces
+    /// the earlier one, as with rsync. The family of an address that no longer
+    /// counts must not refuse the new one, but `--ipv4` still does.
+    ///
+    /// upstream: options.c long_daemon_options[] stores each value in one
+    /// variable; only `-4` and `-6` set `default_af_hint`.
+    #[test]
+    fn the_last_address_counts() {
+        let args = ["--address=127.0.0.1", "--address=::1"].map(OsString::from);
+        let options = RuntimeOptions::parse(&args).expect("parse");
+        assert_eq!(options.bind_address(), IpAddr::V6(Ipv6Addr::LOCALHOST));
+        assert_eq!(options.address_family(), Some(AddressFamily::Ipv6));
+
+        let args = ["--address=127.0.0.1", "--ipv4", "--address=::1"].map(OsString::from);
+        assert!(RuntimeOptions::parse(&args).is_err());
     }
 
     #[test]
@@ -381,15 +398,18 @@ mod runtime_options_tests {
     }
 
     #[test]
-    fn duplicate_log_file_is_rejected() {
+    fn the_last_log_file_counts() {
         let args = vec![
             OsString::from("--log-file"),
             OsString::from("/var/log/first.log"),
             OsString::from("--log-file"),
             OsString::from("/var/log/second.log"),
         ];
-        let result = RuntimeOptions::parse(&args);
-        assert!(result.is_err());
+        let options = RuntimeOptions::parse(&args).expect("parse");
+        assert_eq!(
+            options.log_file(),
+            Some(&PathBuf::from("/var/log/second.log"))
+        );
     }
 
     /// A global `log file` must reach the daemon-wide sink, not just the

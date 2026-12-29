@@ -45,6 +45,7 @@ use core::{
     branding::{self, Brand, manifest},
     exit_code::ExitCode,
     message::{Message, Role},
+    popt_number::{OVERFLOW, parse_popt_int, parse_popt_port},
     rsync_error, rsync_info, rsync_warning,
     server::{
         DaemonFileLog, DaemonLog, DaemonLogRow, HandshakeResult, ReferenceDirectory,

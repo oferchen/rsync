@@ -420,12 +420,8 @@ include!("tests/chunks/runtime_options_quic_windows_refusal.rs");
 #[cfg(all(unix, feature = "quic"))]
 include!("tests/chunks/runtime_options_quic_listener_enabled.rs");
 include!("tests/chunks/runtime_options_privilege_drop_windows_refusal.rs");
-include!("tests/chunks/runtime_options_reject_duplicate_bwlimit.rs");
 include!("tests/chunks/runtime_options_reject_duplicate_lock_file_argument.rs");
-include!("tests/chunks/runtime_options_reject_duplicate_log_file_argument.rs");
 include!("tests/chunks/runtime_options_reject_duplicate_pid_file_argument.rs");
-include!("tests/chunks/runtime_options_reject_invalid_bwlimit.rs");
-include!("tests/chunks/runtime_options_reject_whitespace_wrapped_bwlimit_argument.rs");
 include!("tests/chunks/runtime_options_loads_a_module_without_path.rs");
 include!("tests/chunks/runtime_options_rejects_duplicate_module_across_config_and_cli.rs");
 include!("tests/chunks/runtime_options_accepts_empty_refuse_options_directive.rs");

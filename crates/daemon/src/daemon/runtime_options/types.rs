@@ -21,8 +21,10 @@ pub(crate) struct RuntimeOptions {
     pub(crate) modules: Vec<ModuleDefinition>,
     motd_lines: Vec<String>,
     bandwidth_limit: Option<NonZeroU64>,
-    bandwidth_limit_configured: bool,
     address_family: Option<AddressFamily>,
+    /// Whether `address_family` is only that of the bind address, not one asked
+    /// for with `--ipv4` or `--ipv6`.
+    family_from_address: bool,
     /// Set when both `--ipv4` and `--ipv6` are requested on the CLI.
     ///
     /// Mirrors upstream rsync's `default_af_hint = 0` ("any protocol") when
@@ -197,8 +199,8 @@ impl Default for RuntimeOptions {
             modules: Vec::new(),
             motd_lines: Vec::new(),
             bandwidth_limit: None,
-            bandwidth_limit_configured: false,
             address_family: None,
+            family_from_address: false,
             dual_stack: false,
             bind_address_overridden: false,
             bind_address_failure: None,
