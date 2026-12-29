@@ -506,7 +506,7 @@ jobs:
     - name: Build oc-rsync (musl, --features quic)
       run: cargo build --locked --bin oc-rsync --target x86_64-unknown-linux-musl --no-default-features --features "zstd,lz4,acl,xattr,iconv,parallel,copy_file_range,quic"
     - name: Check the binary reports quic:// support
-      run: target/x86_64-unknown-linux-musl/debug/oc-rsync --help | grep -q 'quic://'
+      run: grep -q 'quic://' <<< "$(target/x86_64-unknown-linux-musl/debug/oc-rsync --help)"
   windows-test:
     name: Windows (${{ matrix.toolchain }})
     runs-on: ${{ needs.changes.outputs.docs_only == 'true' && 'ubuntu-latest' || 'windows-latest' }}
@@ -707,7 +707,7 @@ jobs:
         fi
         # Verify the binary actually landed rather than trusting an exit code:
         # apt has reported success while leaving the compiler absent.
-        x86_64-w64-mingw32-gcc --version | head -1
+        x86_64-w64-mingw32-gcc --version | sed -n 1p
     - name: Rust cache
       uses: ./.github/actions/rust-cache
       with:

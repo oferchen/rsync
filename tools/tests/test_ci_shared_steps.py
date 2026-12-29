@@ -20,6 +20,9 @@ Three cases are checked here:
 - Third-party actions were pinned to different commits in different files,
   because Dependabot only scanned .github/workflows and the composite actions'
   pins lagged months behind.
+- `rsync --version | head` closes the pipe early. rsync 3.5.3 reports the
+  failed write and exits 13, which stopped the macOS interop job the day
+  Homebrew shipped it. Version and help text must be read to the end.
 """
 
 from __future__ import annotations
@@ -150,6 +153,18 @@ class SharedStepTests(unittest.TestCase):
         self.assertTrue(pins, "the scan found no pinned actions")
         drift = {a: sorted(s) for a, s in pins.items() if len(s) > 1}
         self.assertEqual(drift, {}, "pin every use of an action to the same commit")
+
+    def test_version_and_help_text_is_read_to_the_end(self) -> None:
+        early = re.compile(r"--(?:version|help)\b[^|#]*\|\s*(?:head\b|grep\s+-\w*q)")
+        for line in ("rsync --version | head -3", "$X --help 2>&1 | grep -q quic"):
+            self.assertRegex(line, early)
+        found = [
+            f"{path.relative_to(REPO)}:{number}: {line.strip()}"
+            for path in [*_yaml_files(), *(REPO / "tools" / "ci").glob("*.sh")]
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if not line.lstrip().startswith("#") and early.search(line)
+        ]
+        self.assertEqual(found, [], "these close the pipe before the program is done")
 
     def test_dependabot_updates_the_composite_actions(self) -> None:
         config = yaml.safe_load((GITHUB / "dependabot.yml").read_text())

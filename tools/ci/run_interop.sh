@@ -79,7 +79,7 @@ interop_log_dir="${workspace_root}/target/interop/logs"
 # PROTOCOL_VERSION; 28 first shipped in 2.6.1, 29 in 2.6.4). Forcing
 # --protocol=28 on a modern release is not a substitute: the peer still runs
 # its modern code paths and only shapes the wire to match.
-versions=(2.6.3 2.6.9 3.0.9 3.1.3 3.4.4 3.5.0 3.5.1 3.5.2)
+versions=(2.6.3 2.6.9 3.0.9 3.1.3 3.4.4 3.5.0 3.5.1 3.5.2 3.5.3)
 # Versions we only build and cache (no scenarios wired up yet).
 extra_build_versions=()
 # Versions built only as oracles for the cargo-nextest cross-implementation
@@ -98,7 +98,7 @@ test_oracle_versions=(3.4.1)
 # --protocol=28..31 runs and move the known-failure baseline. The one leg that
 # genuinely needs a protocol floor (xattrs) carries its own `eff_proto >= 30`
 # plus capability check at the point of use.
-extended_matrix_versions=(3.4.4 3.5.0 3.5.1 3.5.2)
+extended_matrix_versions=(3.4.4 3.5.0 3.5.1 3.5.2 3.5.3)
 
 # PROTOCOL_VERSION in each release's rsync.h, which is what a session with
 # that peer negotiates: oc speaks 28 through 33, so the peer is always the
@@ -396,7 +396,7 @@ ensure_upstream_build() {
   recipe=$(upstream_build_recipe)
 
   if [[ -x "$binary" && "$(cat "$stamp" 2>/dev/null)" == "$recipe" ]]; then
-    if "$binary" --version | head -n1 | grep -q "rsync\s\+version\s\+${version}\b"; then
+    if "$binary" --version | sed -n 1p | grep -q "rsync\s\+version\s\+${version}\b"; then
       return
     fi
   fi
@@ -755,7 +755,7 @@ start_upstream_daemon() {
   # `port =` line (2.6.3 loadparm.c has no such parameter) and fall back
   # to 873, so the port goes on the command line instead.
   local -a daemon_args=(--log-file "$log_file")
-  if ! "$binary" --help 2>&1 | grep -q -- '--log-file='; then
+  if ! grep -q -- '--log-file=' <<< "$("$binary" --help 2>&1)"; then
     daemon_args=(${port:+--port "$port"})
     if ! grep -q '^log file = ' "$config"; then
       printf 'log file = %s\n' "$log_file" | cat - "$config" >"${config}.tmp"
@@ -2023,7 +2023,7 @@ is_known_failure() {
 # banner. The install path is not authoritative: a directory named 3.4.4 may
 # hold any binary, and /usr/bin/rsync on macOS is openrsync.
 upstream_release_version() {
-  "$1" --version 2>/dev/null | head -n1 \
+  "$1" --version 2>/dev/null | sed -n 1p \
     | sed -n 's/^rsync[[:space:]]\{1,\}version[[:space:]]\{1,\}\([0-9][0-9.]*\).*/\1/p'
 }
 
