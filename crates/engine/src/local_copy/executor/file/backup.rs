@@ -230,6 +230,7 @@ pub fn compute_backup_path(
 pub(crate) fn create_backup_parents(
     destination_root: &Path,
     backup_dir: Option<&Path>,
+    suffix: &OsStr,
     parent: &Path,
     metadata_options: &::metadata::MetadataOptions,
     cache: &BackupDirCache,
@@ -260,6 +261,7 @@ pub(crate) fn create_backup_parents(
     create_backup_dir_parents(
         destination_root,
         backup_dir,
+        suffix,
         parent,
         metadata_options,
         cache,
@@ -330,6 +332,8 @@ pub struct BackupDirCache {
 /// the chain below it is walked element by element: a directory is kept, a
 /// non-directory (a symlink included) is removed and a missing element is
 /// created with the attributes of the corresponding destination directory.
+/// A non-directory whose name ends in the backup `suffix` can be a backup and
+/// is not removed; see [`refuse_backup_over_directory`] for the reverse case.
 ///
 /// The walk starts at `backup_dir`, never above it, which also avoids
 /// misreading symlinked ancestors (e.g. macOS `/var` -> `/private/var`) as
@@ -349,6 +353,7 @@ pub struct BackupDirCache {
 pub fn create_backup_dir_parents<F>(
     destination_root: &Path,
     backup_dir: &Path,
+    suffix: &OsStr,
     parent: &Path,
     metadata_options: &::metadata::MetadataOptions,
     cache: &BackupDirCache,
@@ -387,6 +392,7 @@ where
             destination_root,
             &backup_root,
             &current,
+            suffix,
             metadata_options,
             &mut mkdir,
         )?;
@@ -400,6 +406,7 @@ fn ensure_backup_dir_element<F>(
     destination_root: &Path,
     backup_root: &Path,
     current: &Path,
+    suffix: &OsStr,
     metadata_options: &::metadata::MetadataOptions,
     mkdir: &mut F,
 ) -> io::Result<()>
@@ -408,6 +415,10 @@ where
 {
     match backup_dir_element_metadata(current) {
         Ok(meta) if meta.is_dir() => return Ok(()),
+        // upstream: rsync 3.5.3 backup.c validate_backup_dir()
+        Ok(_) if has_backup_suffix(current, suffix) => {
+            return Err(backup_name_collision(current));
+        }
         // upstream: backup.c:75-79 - a non-directory (including a symlink) in
         // the way is removed so it can be recreated as a directory. A
         // non-directory is never a recursive tree, so a plain unlink mirrors
@@ -421,6 +432,62 @@ where
     apply_backup_dir_attrs(destination_root, backup_root, current, metadata_options);
     Ok(())
 }
+
+/// Refuses a backup whose name is taken by a directory, when `--backup-dir`
+/// and a non-empty suffix are in use: the directory can hold the backups of
+/// `a.d/` while this one is the backup of `a` with the suffix `.d`. In every
+/// other case the caller may clear the name.
+///
+/// Called only after placing the backup failed, so a good backup pays nothing.
+///
+/// upstream: rsync 3.5.3 backup.c `make_backup_inner()` - `if (backup_dir &&
+/// backup_suffix_len && S_ISDIR(bakst.st_mode))`.
+///
+/// # Errors
+///
+/// `EEXIST` tagged [`CommitOp::BackupCollision`] for a refused name.
+pub fn refuse_backup_over_directory(
+    backup_dir: Option<&Path>,
+    suffix: &OsStr,
+    backup_path: &Path,
+) -> io::Result<()> {
+    if backup_dir.is_some()
+        && !suffix.is_empty()
+        && backup_dir_element_metadata(backup_path).is_ok_and(|meta| meta.is_dir())
+    {
+        return Err(backup_name_collision(backup_path));
+    }
+    Ok(())
+}
+
+/// Whether the last name of `path` ends in a non-empty `suffix` with at least
+/// one byte before it, as every suffixed backup does.
+fn has_backup_suffix(path: &Path, suffix: &OsStr) -> bool {
+    let suffix = suffix.as_encoded_bytes();
+    !suffix.is_empty()
+        && path.file_name().is_some_and(|name| {
+            let name = name.as_encoded_bytes();
+            name.len() > suffix.len() && name.ends_with(suffix)
+        })
+}
+
+/// The refusal of `path`, with the errno upstream sets for it.
+///
+/// upstream: rsync 3.5.3 backup.c `backup_suffix_collision()` - `errno =
+/// EEXIST`.
+fn backup_name_collision(path: &Path) -> io::Error {
+    #[cfg(unix)]
+    const EXISTS: i32 = fast_io::errno::EEXIST;
+    /// `ERROR_ALREADY_EXISTS`.
+    #[cfg(not(unix))]
+    const EXISTS: i32 = 183;
+    attach_commit_op(
+        CommitOp::BackupCollision,
+        path,
+        io::Error::from_raw_os_error(EXISTS),
+    )
+}
+
 /// Stats one element of a `--backup-dir` chain without following it, through
 /// the ownership walk bound to the session's confinement root.
 ///
@@ -954,6 +1021,7 @@ mod tests {
         create_backup_dir_parents(
             dest,
             backup,
+            OsStr::new(".d"),
             parent,
             &::metadata::MetadataOptions::default(),
             cache,
@@ -1050,6 +1118,7 @@ mod tests {
         create_backup_dir_parents(
             &dest,
             &backup,
+            OsStr::new(""),
             &sub,
             &::metadata::MetadataOptions::default(),
             &session,
@@ -1076,5 +1145,58 @@ mod tests {
             backup.join("a/c").is_dir(),
             "a/c is new to the session, so its obstruction is cleared"
         );
+    }
+
+    /// A file in the place of a backup directory can be the backup of another
+    /// file when its name ends in the suffix. Removing it would lose that
+    /// backup, so the name is refused; any other file is still cleared.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `validate_backup_dir()`, which also
+    /// asks for a name longer than the suffix.
+    #[test]
+    fn a_suffixed_backup_in_the_place_of_a_directory_is_refused() {
+        use crate::commit_failure::commit_op_failure;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("dest");
+        let backup = dir.path().join("backup");
+        fs::create_dir(&backup).expect("backup");
+        for (name, refused) in [("a.d", true), (".d", false), ("a.dd", false)] {
+            fs::create_dir_all(dest.join(name)).expect("dest dir");
+            let taken = backup.join(name);
+            fs::write(&taken, b"older backup").expect("write older backup");
+
+            let made = ensure_parents(&dest, &backup, &taken, &BackupDirCache::default());
+
+            if refused {
+                let error = made.expect_err("the name is taken by a backup");
+                assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+                assert_eq!(
+                    commit_op_failure(&error),
+                    Some((CommitOp::BackupCollision, taken.as_path()))
+                );
+                assert_eq!(fs::read(&taken).expect("the backup stays"), b"older backup");
+            } else {
+                made.expect("not a suffixed name");
+                assert!(taken.is_dir(), "{name} is cleared as before");
+            }
+        }
+    }
+
+    /// Only `--backup-dir` with a suffix can give a directory and a backup file
+    /// the same name; in every other case the directory is an obstruction.
+    #[test]
+    fn a_directory_at_the_backup_name_is_refused_only_with_dir_and_suffix() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let taken = dir.path().join("a.d");
+        fs::create_dir(&taken).expect("mkdir");
+        let (with_dir, suffix) = (Some(dir.path()), OsStr::new(".d"));
+
+        refuse_backup_over_directory(with_dir, suffix, &taken).expect_err("both are set");
+        refuse_backup_over_directory(None, suffix, &taken).expect("no --backup-dir");
+        refuse_backup_over_directory(with_dir, OsStr::new(""), &taken).expect("no suffix");
+        let file = dir.path().join("b.d");
+        fs::write(&file, b"older backup").expect("write");
+        refuse_backup_over_directory(with_dir, suffix, &file).expect("a file is replaced");
     }
 }

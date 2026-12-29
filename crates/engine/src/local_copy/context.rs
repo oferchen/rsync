@@ -38,10 +38,10 @@ use super::{
     SparseWriteState, compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup,
     create_backup_parents, delete_extraneous_entries, dir_merge_file_present,
     filter_program_local_error, load_dir_merge_rules_recursive, map_metadata_error,
-    record_directory_subtree, remove_opened_source_if_requested, resolve_dir_merge_path,
-    should_skip_copy, skip_matched_sparse, symlink_target_is_safe, trace_make_backup_copy,
-    trace_make_backup_device, trace_make_backup_hlink, trace_make_backup_rename,
-    trace_make_backup_symlink, write_sparse_chunk,
+    record_directory_subtree, refuse_backup_over_directory, remove_opened_source_if_requested,
+    resolve_dir_merge_path, should_skip_copy, skip_matched_sparse, symlink_target_is_safe,
+    trace_make_backup_copy, trace_make_backup_device, trace_make_backup_hlink,
+    trace_make_backup_rename, trace_make_backup_symlink, write_sparse_chunk,
 };
 use super::{ScanRoot, SourceSpec};
 use crate::block_touch::BlockTouchTracker;

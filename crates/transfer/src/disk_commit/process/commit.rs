@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 
 use engine::{
     CleanupManager, compute_backup_path, copy_pre_image_to_backup, create_backup_dir_parents,
-    trace_make_backup_copy, trace_make_backup_hlink, trace_make_backup_rename,
+    refuse_backup_over_directory, trace_make_backup_copy, trace_make_backup_hlink,
+    trace_make_backup_rename,
 };
 
 use crate::pipeline::messages::{BackupNotice, BeginMessage};
@@ -1398,6 +1399,7 @@ fn create_backup_path_parents(
             create_backup_dir_parents(
                 &backup_config.dest_dir,
                 backup_dir,
+                &backup_config.suffix,
                 parent,
                 &metadata_opts,
                 &backup_config.dir_cache,
@@ -1525,7 +1527,19 @@ pub(crate) fn make_backup(
         return Ok(Some(backup_notice(backup_config, file_path, &backup_path)));
     }
 
-    let was_copy = backup_rename_sandboxed(env, file_path, &backup_path).map_err(failed)?;
+    let was_copy = backup_rename_sandboxed(env, file_path, &backup_path)
+        .map_err(|error| {
+            // upstream: rsync 3.5.3 backup.c make_backup_inner() - a directory
+            // at a suffixed backup name is refused, not removed.
+            refuse_backup_over_directory(
+                backup_config.backup_dir.as_deref(),
+                &backup_config.suffix,
+                &backup_path,
+            )
+            .err()
+            .unwrap_or(error)
+        })
+        .map_err(failed)?;
     if was_copy {
         // upstream: backup.c:414 - DEBUG_GTE(BACKUP, 1) "make_backup: COPY %s
         // successful." when the cross-device copy tier moved the pre-image.

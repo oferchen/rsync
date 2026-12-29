@@ -86,12 +86,14 @@ enum BackupPlacement {
 /// parent already exists, so upstream runs no `copy_valid_path` (backup.c:159)
 /// and a plain `create_dir_all` suffices - byte-identical to the prior path.
 #[cfg(any(unix, windows))]
+#[allow(clippy::too_many_arguments)]
 fn place_existing_backup(
     existing: &Path,
     backup_path: &Path,
     prefer_rename: bool,
     dest_dir: &Path,
     backup_dir: Option<&Path>,
+    suffix: &OsStr,
     metadata_opts: &MetadataOptions,
     backup_dir_cache: &engine::BackupDirCache,
 ) -> io::Result<BackupPlacement> {
@@ -105,6 +107,7 @@ fn place_existing_backup(
                 engine::create_backup_dir_parents(
                     dest_dir,
                     backup_dir,
+                    suffix,
                     parent,
                     metadata_opts,
                     backup_dir_cache,
@@ -118,6 +121,23 @@ fn place_existing_backup(
         }
     }
 
+    // upstream: rsync 3.5.3 backup.c `make_backup_inner()` - a directory at a
+    // suffixed backup name is refused, not removed.
+    place_by_tiers(existing, backup_path, prefer_rename).map_err(|error| {
+        engine::refuse_backup_over_directory(backup_dir, suffix, backup_path)
+            .err()
+            .unwrap_or(error)
+    })
+}
+
+/// Tries the hard-link, rename and copy tiers in turn; see
+/// [`place_existing_backup`].
+#[cfg(any(unix, windows))]
+fn place_by_tiers(
+    existing: &Path,
+    backup_path: &Path,
+    prefer_rename: bool,
+) -> io::Result<BackupPlacement> {
     // upstream: backup.c:191 - the caller's `prefer_rename` suppresses the
     // hard-link tier entirely. Renaming is atomic, so the victim never exists
     // under two names the way a link+unlink pair would leave it.
@@ -430,6 +450,7 @@ fn place_report_and_clear(
         prefer_rename,
         dest_dir,
         backup_dir,
+        suffix,
         metadata_opts,
         backup_dir_cache,
     )
@@ -480,6 +501,7 @@ fn place_report_and_clear(
         prefer_rename,
         dest_dir,
         backup_dir,
+        suffix,
         metadata_opts,
         backup_dir_cache,
     )
@@ -840,6 +862,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -926,6 +949,7 @@ mod tests {
             false,
             &root,
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         );
@@ -974,6 +998,7 @@ mod tests {
             false,
             &root,
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         );
@@ -1052,6 +1077,7 @@ mod tests {
             false,
             &dest,
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1082,6 +1108,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1138,6 +1165,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1180,6 +1208,7 @@ mod tests {
             true,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1231,6 +1260,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1325,6 +1355,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1381,6 +1412,7 @@ mod tests {
             false,
             &dest,
             Some(backup_root.as_path()),
+            OsStr::new("~"),
             &opts,
             &engine::BackupDirCache::default(),
         )
@@ -1447,6 +1479,7 @@ mod tests {
             false,
             &dest,
             Some(backup_root.as_path()),
+            OsStr::new("~"),
             &opts,
             &engine::BackupDirCache::default(),
         )
@@ -1597,6 +1630,7 @@ mod tests {
                 false,
                 &dest,
                 Some(&backup_dir),
+                OsStr::new("~"),
                 &MetadataOptions::default(),
                 &session,
             )
@@ -1696,5 +1730,47 @@ mod tests {
             "No such file or directory (2)"
         );
         assert_eq!(fs::read(&victim).unwrap(), b"precious");
+    }
+
+    /// With `--backup-dir` and a suffix the backup of `a` can have the name of
+    /// the directory that holds the backups of `a.d/`. Neither may replace the
+    /// other: the older backup, the victim and the reason all have to stay.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `backup_suffix_collision()`.
+    #[test]
+    fn a_name_that_is_both_directory_and_suffixed_backup_is_refused() {
+        use crate::temp_guard::{CommitOp, commit_op_failure};
+
+        for (victim, taken, older) in [
+            ("a", "a.d", "a.d/x.d"), // a directory where the backup goes
+            ("a.d/x", "a.d", "a.d"), // a backup where the directory goes
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (dest, bak) = (dir.path().join("dest"), dir.path().join("bak"));
+            for file in [dest.join(victim), bak.join(older)] {
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, b"data").unwrap();
+            }
+
+            let failure = super::remove_file_victim(
+                true,
+                Some(&bak),
+                ".d",
+                &dest.join(victim),
+                Path::new(victim),
+                &dest,
+                None,
+                &MetadataOptions::default(),
+                &engine::BackupDirCache::default(),
+            )
+            .expect_err("the backup name is taken");
+
+            assert_eq!(
+                commit_op_failure(&failure.error),
+                Some((CommitOp::BackupCollision, bak.join(taken).as_path()))
+            );
+            assert_eq!(fs::read(bak.join(older)).unwrap(), b"data", "{older}");
+            assert_eq!(fs::read(dest.join(victim)).unwrap(), b"data", "{victim}");
+        }
     }
 }

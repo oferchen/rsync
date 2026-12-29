@@ -127,6 +127,7 @@ impl CopyContext<'_> {
             create_backup_parents(
                 self.destination_root(),
                 self.options.backup_directory(),
+                self.options.backup_suffix(),
                 parent,
                 &self.metadata_options(),
                 &self.backup_dir_cache,
@@ -142,6 +143,15 @@ impl CopyContext<'_> {
             return Ok(());
         }
 
+        let clear_stale_backup = || {
+            refuse_backup_over_directory(
+                self.options.backup_directory(),
+                self.options.backup_suffix(),
+                &backup_path,
+            )?;
+            remove_stale_backup_entry(&backup_path)
+        };
+
         // upstream: backup.c:239-246 link_or_rename() - try a hard link into
         // the backup area first when the caller doesn't prefer a rename
         // outright. A successful link leaves the destination's inode as the
@@ -155,7 +165,7 @@ impl CopyContext<'_> {
                 // upstream: backup.c:318-327 - a stale backup entry is
                 // removed and the hard link retried once.
                 Err(error) if is_stale_backup_conflict(&error) => {
-                    remove_stale_backup_entry(&backup_path).map_err(failed)?;
+                    clear_stale_backup().map_err(failed)?;
                     match create_backup_hard_link(destination, &backup_path) {
                         Ok(()) => Some(BackupStrategy::HardLink),
                         Err(_) => None,
@@ -194,7 +204,7 @@ impl CopyContext<'_> {
                 // so a genuine permission error falls through to the retry-and-fail
                 // path unchanged.
                 Err(error) if is_stale_backup_conflict(&error) => {
-                    remove_stale_backup_entry(&backup_path).map_err(failed)?;
+                    clear_stale_backup().map_err(failed)?;
                     fs::rename(destination, &backup_path).map_err(failed)?;
                     BackupStrategy::Rename
                 }
@@ -411,6 +421,16 @@ impl CopyContext<'_> {
     fn report_generator_backup_failure(&mut self, error: &io::Error) {
         use crate::commit_failure::{CommitOp, commit_op_destination, commit_op_failure};
 
+        // upstream: rsync 3.5.3 backup.c backup_suffix_collision() - a plain
+        // rprintf(), without role and errno.
+        if let Some((op @ CommitOp::BackupCollision, path)) = commit_op_failure(error)
+            && let Some(line) =
+                op.failure_line(&crate::local_copy::full_fname(path), None, "", None)
+        {
+            logging::escape::eprint_terminal_line(&line);
+            self.record_create_error();
+            return;
+        }
         let what = match commit_op_failure(error) {
             Some((CommitOp::BackupDir, root)) => {
                 format!(
@@ -500,6 +520,7 @@ impl CopyContext<'_> {
             let made = create_backup_parents(
                 self.destination_root(),
                 self.options.backup_directory(),
+                self.options.backup_suffix(),
                 parent,
                 &self.metadata_options(),
                 &self.backup_dir_cache,

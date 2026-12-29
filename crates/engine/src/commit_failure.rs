@@ -44,6 +44,12 @@ pub enum CommitOp {
     /// (`rsync-3.5.2/backup.c:206-208`) and `finish_transfer()` ends the run
     /// on its exit line alone (`rsync-3.5.2/rsync.c:897-900`).
     BackupDir,
+    /// Refusing a backup because its name, or the name of a directory above
+    /// it, is wanted both for a directory and for a suffixed backup file:
+    /// `--backup-dir=bak --suffix=.d` sends `a` and `a.d/x` to `bak/a.d`.
+    /// Removing what has the name would lose a backup. The operand is that
+    /// name (rsync 3.5.3 backup.c `backup_suffix_collision()`).
+    BackupCollision,
     /// Renaming the finished temp file onto its destination. The operand is
     /// the temp file and the destination is the rename target.
     Rename,
@@ -102,6 +108,9 @@ impl CommitOp {
     ///   transfer name (`target`) with no errno. oc stages only a completed
     ///   file, the `--delay-updates` arm, so the second `%s` is always
     ///   `completed file`.
+    /// - rsync 3.5.3 backup.c `backup_suffix_collision()` - `backup path %s is
+    ///   both a directory and a suffixed backup name`, a plain
+    ///   `rprintf(FERROR_XFER)` with no role and no errno.
     #[must_use]
     pub fn failure_line(
         self,
@@ -136,6 +145,9 @@ impl CommitOp {
                 "Unable to create partial-dir for {} -- discarding completed file.",
                 target.unwrap_or_default()
             ),
+            (Self::BackupCollision, _) => {
+                format!("backup path {name} is both a directory and a suffixed backup name")
+            }
             (Self::BackupDir, _) => return None,
         };
         Some(line)
@@ -307,7 +319,11 @@ impl CommitDisposition {
                 Self::SkipFile
             }
             Some((
-                CommitOp::Backup | CommitOp::BackupDir | CommitOp::Write | CommitOp::Seek,
+                CommitOp::Backup
+                | CommitOp::BackupDir
+                | CommitOp::BackupCollision
+                | CommitOp::Write
+                | CommitOp::Seek,
                 _,
             )) => Self::Abort(MessageCode::ErrorXfer),
             Some((CommitOp::Close | CommitOp::Fsync, _)) => Self::Abort(MessageCode::Error),
@@ -372,6 +388,13 @@ mod tests {
         assert_eq!(
             CommitOp::PartialDir.failure_line(name, Some(Path::new("sub/a")), reason, None),
             Some("Unable to create partial-dir for sub/a -- discarding completed file.".into())
+        );
+        // upstream: rsync 3.5.3 backup.c backup_suffix_collision()
+        assert_eq!(
+            CommitOp::BackupCollision.failure_line("\"/d/bak/a.d\"", None, reason, None),
+            Some(
+                "backup path \"/d/bak/a.d\" is both a directory and a suffixed backup name".into()
+            )
         );
         // upstream: backup.c:206-208 - a backup dir that cannot be made ends
         // the run with no line of its own.

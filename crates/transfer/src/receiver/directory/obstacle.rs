@@ -515,6 +515,10 @@ impl ReceiverContext {
     where
         W: crate::writer::MsgInfoSender + ?Sized,
     {
+        if let Some(line) = self.backup_collision_line(&error) {
+            let _ = self.emit_error_xfer_line(writer, line);
+            return Err(error);
+        }
         // `place_report_and_clear` attaches the backup destination it chose, so
         // both operands upstream prints are available here. The line is built by
         // the shared owner the commit path also uses, so the two receiver paths

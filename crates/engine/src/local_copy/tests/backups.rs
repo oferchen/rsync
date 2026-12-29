@@ -4757,3 +4757,158 @@ fn a_destination_file_that_vanished_itself_needs_no_backup() {
         b"newer data"
     );
 }
+
+// With `--backup-dir=bak --suffix=.d` the backup of `a` and the directory for
+// the backups of `a.d/x` have the same name, `bak/a.d`. Whichever comes second
+// must not remove the first: that would lose a backup. The exit codes are those
+// of rsync 3.5.3 for the same trees.
+//
+// upstream: rsync 3.5.3 backup.c `backup_suffix_collision()`.
+
+/// Copies `source` over `dest` with the backups in `bak` and the suffix `.d`,
+/// all three trees given as `(path, contents)`. The source also has a file `z`.
+struct SuffixCollision {
+    temp: tempfile::TempDir,
+}
+
+impl SuffixCollision {
+    fn new(source: &[&str], dest: &[&str], bak: &[&str]) -> Self {
+        let temp = tempdir().expect("tempdir");
+        let base = temp.path();
+        for (tree, names) in [("source", source), ("dest", dest), ("bak", bak)] {
+            fs::create_dir_all(base.join(tree)).expect("create tree");
+            for name in names {
+                let file = base.join(tree).join(name);
+                fs::create_dir_all(file.parent().expect("parent")).expect("create parent");
+                write_stale_dest(&file, format!("{tree} {name}").as_bytes());
+            }
+        }
+        // Newer than the stale files, so the quick check transfers it.
+        for name in source {
+            fs::write(base.join("source").join(name), b"new contents").expect("write source");
+        }
+        fs::write(base.join("source/z"), b"z").expect("write z");
+        Self { temp }
+    }
+
+    fn options(&self) -> LocalCopyOptions {
+        LocalCopyOptions::default()
+            .with_backup_directory(Some(self.temp.path().join("bak")))
+            .with_backup_suffix(Some(".d"))
+    }
+
+    fn run(&self, options: LocalCopyOptions) -> Result<LocalCopySummary, LocalCopyError> {
+        let mut source = self.temp.path().join("source").into_os_string();
+        source.push("/");
+        let operands = vec![source, self.temp.path().join("dest").into_os_string()];
+        LocalCopyPlan::from_operands(&operands)
+            .expect("plan")
+            .execute_with_options(LocalCopyExecution::Apply, options)
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.temp.path().join(path))
+            .unwrap_or_else(|error| panic!("{path} must still be there: {error}"))
+    }
+
+    /// The fatal refusal of a file that would be replaced.
+    fn assert_refused(&self, error: &LocalCopyError) {
+        assert_eq!(error.exit_code(), 11, "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "backup path {} is both a directory and a suffixed backup name",
+                logging::full_fname(&self.temp.path().join("bak/a.d"))
+            )
+        );
+    }
+}
+
+#[test]
+fn a_suffixed_backup_does_not_replace_a_directory_of_backups() {
+    let fx = SuffixCollision::new(&["a"], &["a"], &["a.d/x.d"]);
+    let error = fx.run(fx.options()).expect_err("bak/a.d is taken");
+    fx.assert_refused(&error);
+    assert_eq!(fx.read("bak/a.d/x.d"), "bak a.d/x.d");
+    assert_eq!(fx.read("dest/a"), "dest a");
+}
+
+#[test]
+fn a_directory_of_backups_does_not_replace_a_suffixed_backup() {
+    let fx = SuffixCollision::new(&["a.d/x"], &["a.d/x"], &["a.d"]);
+    let error = fx.run(fx.options()).expect_err("bak/a.d is taken");
+    fx.assert_refused(&error);
+    assert_eq!(fx.read("bak/a.d"), "bak a.d");
+    assert_eq!(fx.read("dest/a.d/x"), "dest a.d/x");
+}
+
+#[test]
+fn a_backup_made_earlier_in_the_run_is_not_replaced_by_a_directory() {
+    let fx = SuffixCollision::new(&["a", "a.d/x"], &["a", "a.d/x"], &[]);
+    let error = fx.run(fx.options()).expect_err("bak/a.d is taken");
+    fx.assert_refused(&error);
+    assert_eq!(fx.read("bak/a.d"), "dest a", "the backup of `a`");
+    assert_eq!(fx.read("dest/a.d/x"), "dest a.d/x");
+}
+
+/// A deletion, a file updated in place and a delayed update are refused one by
+/// one: the run goes on and finishes with exit 23.
+#[test]
+fn a_backup_name_collision_skips_only_the_entry_where_upstream_goes_on() {
+    type Change = fn(LocalCopyOptions) -> LocalCopyOptions;
+    let delete: Change = |options| options.delete(true);
+    let in_place: Change = |options| options.inplace(true);
+    let delayed: Change = |options| options.delay_updates(true);
+    let cases: [(&str, Change, &[&str], &str, &str); 6] = [
+        ("delete a", delete, &[], "a", "a.d/x.d"),
+        ("delete a.d/x", delete, &[], "a.d/x", "a.d"),
+        ("in place a", in_place, &["a"], "a", "a.d/x.d"),
+        ("in place a.d/x", in_place, &["a.d/x"], "a.d/x", "a.d"),
+        ("delayed a", delayed, &["a"], "a", "a.d/x.d"),
+        ("delayed a.d/x", delayed, &["a.d/x"], "a.d/x", "a.d"),
+    ];
+    for (case, change, source, old, older) in cases {
+        let fx = SuffixCollision::new(source, &[old], &[older]);
+        let error = fx
+            .run(change(fx.options()))
+            .expect_err("the refusal is an error");
+        assert_eq!(error.exit_code(), 23, "{case}: {error:?}");
+        assert_eq!(fx.read(&format!("bak/{older}")), format!("bak {older}"));
+        assert_eq!(fx.read(&format!("dest/{old}")), format!("dest {old}"));
+        assert_eq!(fx.read("dest/z"), "z", "{case}: the run goes on");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backup_name_collision_keeps_a_symlink_that_would_be_replaced() {
+    for (link, older) in [("a", "a.d/x.d"), ("a.d/x", "a.d")] {
+        let fx = SuffixCollision::new(&[], &[], &[older]);
+        for (tree, target) in [("source", "new"), ("dest", "old")] {
+            let path = fx.temp.path().join(tree).join(link);
+            fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+            std::os::unix::fs::symlink(target, path).expect("symlink");
+        }
+        let error = fx
+            .run(fx.options().links(true))
+            .expect_err("the refusal is an error");
+        assert_eq!(error.exit_code(), 23, "{link}: {error:?}");
+        assert_eq!(fx.read(&format!("bak/{older}")), format!("bak {older}"));
+        assert_eq!(
+            fs::read_link(fx.temp.path().join("dest").join(link)).expect("the old link stays"),
+            Path::new("old")
+        );
+        assert_eq!(fx.read("dest/z"), "z", "{link}: the run goes on");
+    }
+}
+
+/// Without `--backup-dir` no directory of backups exists, so a directory at
+/// the backup name is cleared, as rsync 3.5.3 still does.
+#[test]
+fn a_directory_at_a_suffixed_name_is_cleared_without_a_backup_dir() {
+    let fx = SuffixCollision::new(&["a"], &["a", "a.d/k"], &[]);
+    let options = LocalCopyOptions::default().with_backup_suffix(Some(".d"));
+    fx.run(options).expect("the directory makes way");
+    assert_eq!(fx.read("dest/a.d"), "dest a");
+    assert_eq!(fx.read("dest/a"), "new contents");
+}
