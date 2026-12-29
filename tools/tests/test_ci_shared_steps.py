@@ -1,7 +1,7 @@
 """Guards that keep common CI operations in one place.
 
 Copied CI steps drift apart: each copy gets its own fixes, and some miss them.
-Three cases are checked here:
+These cases are checked here:
 
 - Building upstream rsync went through eight hand-copied cache, fetch and build
   sequences. Four of their cache keys ignored the tarball pins, so a re-pinned
@@ -23,6 +23,9 @@ Three cases are checked here:
 - `rsync --version | head` closes the pipe early. rsync 3.5.3 reports the
   failed write and exits 13, which stopped the macOS interop job the day
   Homebrew shipped it. Version and help text must be read to the end.
+- The Windows jobs of ci.yml use the ci-setup-linux action, which downloaded
+  cargo-nextest anew in every job. One failed download failed the job before
+  anything was built. On Windows it now comes from the cached install.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ GITHUB = REPO / ".github"
 BUILD_ACTION = GITHUB / "actions" / "build-upstream-rsync" / "action.yml"
 APT_ACTION = GITHUB / "actions" / "apt-packages" / "action.yml"
 RUST_CACHE_ACTION = GITHUB / "actions" / "rust-cache" / "action.yml"
+SETUP_ACTION = GITHUB / "actions" / "ci-setup-linux" / "action.yml"
 RUST_CACHE_USES = "./.github/actions/rust-cache"
 PIN = re.compile(r"uses:\s*([\w.-]+/[\w./-]+)@([0-9a-f]{40})")
 
@@ -153,6 +157,25 @@ class SharedStepTests(unittest.TestCase):
         self.assertTrue(pins, "the scan found no pinned actions")
         drift = {a: sorted(s) for a, s in pins.items() if len(s) > 1}
         self.assertEqual(drift, {}, "pin every use of an action to the same commit")
+
+    def test_the_shared_setup_takes_the_cached_nextest_on_windows(self) -> None:
+        doc = yaml.safe_load(SETUP_ACTION.read_text(encoding="utf-8"))
+        conditions = {
+            step["uses"].split("@")[0]: step["if"]
+            for step in _steps(doc)
+            if "nextest" in step.get("name", "")
+        }
+        self.assertEqual(
+            conditions,
+            {
+                "./.github/actions/install-cargo-nextest-windows": (
+                    "${{ inputs.install_nextest == 'true' && runner.os == 'Windows' }}"
+                ),
+                "taiki-e/install-action": (
+                    "${{ inputs.install_nextest == 'true' && runner.os != 'Windows' }}"
+                ),
+            },
+        )
 
     def test_version_and_help_text_is_read_to_the_end(self) -> None:
         early = re.compile(r"--(?:version|help)\b[^|#]*\|\s*(?:head\b|grep\s+-\w*q)")
