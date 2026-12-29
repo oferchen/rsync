@@ -4,20 +4,81 @@
 // when it is to be replaced by a non-directory. This is only relevant if deletions
 // are not active."
 
+/// Copies `source` with `--force` into the directory `operand`, which holds
+/// `inner/kept`, and checks that the entry is added and nothing is lost.
+fn force_adds_to_the_directory(source: &Path, operand: OsString) {
+    let destination = PathBuf::from(&operand);
+    fs::create_dir_all(destination.join("inner")).expect("create dest dir");
+    fs::write(destination.join("inner/kept"), b"kept").expect("write kept");
+
+    LocalCopyPlan::from_operands(&[source.as_os_str().to_owned(), operand])
+        .expect("plan")
+        .execute_with_options(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default()
+                .devices(true)
+                .force_replacements(true),
+        )
+        .expect("copy into the directory");
+
+    let copied = destination.join(source.file_name().expect("source name"));
+    let kind = |path: &Path| fs::symlink_metadata(path).expect("stat").file_type();
+    assert_eq!(kind(&copied), kind(source), "{}", copied.display());
+    let kept = fs::read(destination.join("inner/kept")).expect("the old contents");
+    assert_eq!(kept, b"kept", "{}", destination.display());
+}
+
+/// A destination that is a directory gets the entry under its own name.
+/// `--force` lets the entry replace a directory of that name, not the
+/// destination: that would delete everything in it. A slash after the
+/// destination changes nothing.
+///
+/// upstream: rsync 3.5.3 main.c `get_local_name()` enters an existing directory
+/// and returns no local name.
+#[test]
+fn force_keeps_a_destination_directory_and_what_it_holds() {
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("item");
+    fs::write(&source, b"new").expect("write source");
+    for name in ["dest", "dest-with-slash/"] {
+        let mut operand = temp.path().as_os_str().to_owned();
+        operand.push(std::path::MAIN_SEPARATOR_STR);
+        operand.push(name);
+        force_adds_to_the_directory(&source, operand);
+    }
+}
+
+/// [`force_keeps_a_destination_directory_and_what_it_holds`] for a device, which
+/// only root can create.
+#[cfg(target_os = "linux")]
+#[test]
+fn force_keeps_a_destination_directory_when_a_device_arrives() {
+    use rustix::fs::{CWD, FileType, Mode, makedev, mknodat};
+
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("null");
+    let device = makedev(1, 3);
+    if let Err(error) = mknodat(CWD, &source, FileType::CharacterDevice, Mode::RUSR, device) {
+        println!("SKIP force_keeps_a_destination_directory_when_a_device_arrives: {error}");
+        return;
+    }
+    force_adds_to_the_directory(&source, temp.path().join("dest").into_os_string());
+}
+
 #[test]
 fn force_file_replaces_non_empty_directory() {
     let temp = tempdir().expect("tempdir");
     let source = temp.path().join("item");
     fs::write(&source, b"file-content").expect("write source file");
 
-    let destination = temp.path().join("dest");
+    let destination = temp.path().join("dest").join("item");
     fs::create_dir_all(destination.join("subdir")).expect("create nested dir");
     fs::write(destination.join("subdir/child.txt"), b"child").expect("write child");
     fs::write(destination.join("existing.txt"), b"existing").expect("write existing");
 
     let operands = vec![
         source.into_os_string(),
-        destination.clone().into_os_string(),
+        temp.path().join("dest").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -81,14 +142,14 @@ fn force_file_replaces_deeply_nested_directory() {
     let source = temp.path().join("item");
     fs::write(&source, b"flat").expect("write source");
 
-    let destination = temp.path().join("dest");
+    let destination = temp.path().join("dest").join("item");
     fs::create_dir_all(destination.join("a/b/c/d")).expect("create deep tree");
     fs::write(destination.join("a/b/c/d/leaf.txt"), b"deep").expect("write leaf");
     fs::write(destination.join("a/top.txt"), b"top").expect("write top");
 
     let operands = vec![
         source.into_os_string(),
-        destination.clone().into_os_string(),
+        temp.path().join("dest").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -430,13 +491,13 @@ fn force_dry_run_does_not_modify_directory() {
     let source = temp.path().join("item");
     fs::write(&source, b"replacement").expect("write source");
 
-    let destination = temp.path().join("dest");
+    let destination = temp.path().join("dest").join("item");
     fs::create_dir_all(destination.join("inner")).expect("create dest dir structure");
     fs::write(destination.join("inner/keep.txt"), b"keep").expect("write keep");
 
     let operands = vec![
         source.into_os_string(),
-        destination.clone().into_os_string(),
+        temp.path().join("dest").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -463,7 +524,7 @@ fn force_dry_run_make_room_for_empty_directory_is_silent() {
     fs::write(&source, b"replacement").expect("write source");
 
     let destination = temp.path().join("dest");
-    fs::create_dir_all(&destination).expect("create dest dir");
+    fs::create_dir_all(destination.join("item")).expect("create dest dir");
 
     let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -500,13 +561,13 @@ fn force_symlink_replaces_non_empty_directory() {
     let source_link = temp.path().join("link");
     symlink(&link_target, &source_link).expect("create symlink");
 
-    let destination = temp.path().join("dest");
+    let destination = temp.path().join("dest").join("link");
     fs::create_dir_all(destination.join("contents")).expect("create dest dir");
     fs::write(destination.join("contents/file.txt"), b"old").expect("write file");
 
     let operands = vec![
         source_link.into_os_string(),
-        destination.clone().into_os_string(),
+        temp.path().join("dest").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -586,13 +647,13 @@ fn force_fifo_replaces_non_empty_directory() {
     let source_fifo = temp.path().join("source.pipe");
     mkfifo_for_tests(&source_fifo, 0o600).expect("mkfifo");
 
-    let destination = temp.path().join("dest");
+    let destination = temp.path().join("dest").join("source.pipe");
     fs::create_dir_all(destination.join("subdir")).expect("create dest dir");
     fs::write(destination.join("subdir/file.txt"), b"old").expect("write file");
 
     let operands = vec![
         source_fifo.into_os_string(),
-        destination.clone().into_os_string(),
+        temp.path().join("dest").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -699,11 +760,12 @@ fn force_replacement_counts_deletion() {
     let source = temp.path().join("item");
     fs::write(&source, b"new-content").expect("write source");
 
-    let destination = temp.path().join("dest");
+    let dest_root = temp.path().join("dest");
+    let destination = dest_root.join("item");
     fs::create_dir_all(destination.join("old-contents")).expect("create dest dir");
     fs::write(destination.join("old-contents/file.txt"), b"old").expect("write old");
 
-    let operands = vec![source.into_os_string(), destination.into_os_string()];
+    let operands = vec![source.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()

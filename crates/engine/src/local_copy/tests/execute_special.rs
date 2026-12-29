@@ -38,12 +38,12 @@ fn execute_fifo_replaces_directory_when_force_enabled() {
     let source_fifo = temp.path().join("source.pipe");
     mkfifo_for_tests(&source_fifo, 0o600).expect("mkfifo");
 
-    let destination_fifo = temp.path().join("dest.pipe");
+    let destination_fifo = temp.path().join("dest").join("source.pipe");
     fs::create_dir_all(&destination_fifo).expect("create conflicting directory");
 
     let operands = vec![
         source_fifo.into_os_string(),
-        destination_fifo.clone().into_os_string(),
+        temp.path().join("dest").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
