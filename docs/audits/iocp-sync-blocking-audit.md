@@ -1,5 +1,7 @@
 # IOCP synchronous blocking point audit (#2304)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracks every synchronous wait, drain, or fsync in `crates/fast_io/src/iocp/`
 that pins the submitter thread before the next overlapped operation can be
 queued. The goal is to identify which sync points sit on the per-IO or

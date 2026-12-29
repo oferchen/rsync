@@ -22,9 +22,7 @@ use crate::iocp::config::IocpConfig;
 use crate::iocp::overlapped::OverlappedOp;
 
 use super::buffer::BOUNCE_COPIES_AVOIDED;
-use super::completion::{
-    drain_all_ignoring_completion_errors, drain_completions, take_injected_write_error,
-};
+use super::completion::{drain_completions, reap_all, take_injected_write_error};
 
 /// RAII guard owning the overlapped handle returned by [`reopen_overlapped`].
 ///
@@ -160,8 +158,7 @@ pub(super) fn submit_write_batch(
                     // OVERLAPPED structs. Reap every outstanding completion
                     // first (crediting the durable prefix), then surface the
                     // original submission error.
-                    *bytes_written_out +=
-                        drain_all_ignoring_completion_errors(port, in_flight.len());
+                    *bytes_written_out += reap_all(port, in_flight);
                     return Err(e);
                 }
             };
@@ -182,7 +179,7 @@ pub(super) fn submit_write_batch(
         let outcome = match drain_completions(port, in_flight.len()) {
             Ok(outcome) => outcome,
             Err(e) => {
-                *bytes_written_out += drain_all_ignoring_completion_errors(port, in_flight.len());
+                *bytes_written_out += reap_all(port, in_flight);
                 return Err(e);
             }
         };
@@ -190,7 +187,7 @@ pub(super) fn submit_write_batch(
         let mut zero_byte_completion = false;
 
         in_flight.retain_mut(|op| {
-            let ptr = pinned_overlapped_addr(op);
+            let ptr = op.address();
             if let Some(transferred) = outcome
                 .completions
                 .iter()
@@ -224,14 +221,14 @@ pub(super) fn submit_write_batch(
         // dequeued (done above), then drain the residual outstanding ops before
         // dropping their pinned buffers, and surface the original error.
         if let Some(err) = outcome.error {
-            *bytes_written_out += drain_all_ignoring_completion_errors(port, in_flight.len());
+            *bytes_written_out += reap_all(port, in_flight);
             return Err(err);
         }
 
         if zero_byte_completion {
             // Reap the ops still outstanding after this partial drain before
             // dropping their pinned buffers under the kernel.
-            *bytes_written_out += drain_all_ignoring_completion_errors(port, in_flight.len());
+            *bytes_written_out += reap_all(port, in_flight);
             return Err(io::Error::new(
                 io::ErrorKind::WriteZero,
                 "overlapped write returned zero bytes",
@@ -244,8 +241,7 @@ pub(super) fn submit_write_batch(
                 Err(e) => {
                     // A resubmission failed synchronously while earlier ops
                     // remain in flight; drain them before dropping the boxes.
-                    *bytes_written_out +=
-                        drain_all_ignoring_completion_errors(port, in_flight.len());
+                    *bytes_written_out += reap_all(port, in_flight);
                     return Err(e);
                 }
             };
@@ -254,11 +250,6 @@ pub(super) fn submit_write_batch(
     }
 
     Ok(())
-}
-
-/// Returns the address of the OVERLAPPED structure pinned inside the boxed op.
-fn pinned_overlapped_addr(op: &Pin<Box<OverlappedOp>>) -> usize {
-    (&raw const op.overlapped) as usize
 }
 
 /// Reads the 64-bit offset out of a populated OVERLAPPED.
@@ -337,4 +328,62 @@ fn submit_one_write(
     }
 
     Ok(op)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::io::Read;
+    use std::os::windows::ffi::OsStrExt;
+
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+    use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
+
+    use super::*;
+
+    /// After an error the buffers of the other writes are needed until Windows
+    /// is done with them. A pipe holds a write back until somebody reads, so
+    /// both writes are pending when the wait begins. It must end with both of
+    /// them complete, because it frees their buffers.
+    #[test]
+    fn a_failed_batch_waits_for_the_writes_in_flight() {
+        let name = format!(r"\\.\pipe\oc-rsync-reap-{}", std::process::id());
+        let wide: Vec<u16> = std::ffi::OsStr::new(&name)
+            .encode_wide()
+            .chain([0])
+            .collect();
+        // SAFETY: `wide` is NUL-terminated and outlives the call; default
+        // security attributes are requested with a null pointer.
+        #[allow(unsafe_code)]
+        let pipe = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_OUTBOUND | FILE_FLAG_OVERLAPPED,
+                PIPE_TYPE_BYTE,
+                1,
+                4096,
+                4096,
+                0,
+                std::ptr::null(),
+            )
+        };
+        assert_ne!(pipe, INVALID_HANDLE_VALUE, "{}", io::Error::last_os_error());
+        let pipe = OverlappedHandle { handle: pipe };
+        let mut reader = File::open(&name).expect("connect to the pipe");
+        let port = CompletionPort::new(1).expect("create completion port");
+        port.associate(pipe.raw(), 1).expect("associate the pipe");
+
+        let data = vec![b'x'; 1024 * 1024];
+        let in_flight: Vec<_> = (0..2)
+            .map(|_| submit_one_write(pipe.raw(), 0, &data, false).expect("start a write"))
+            .collect();
+        let mut arrived = vec![0u8; 2 * data.len()];
+        let bytes = std::thread::scope(|scope| {
+            scope.spawn(|| reader.read_exact(&mut arrived).expect("read the pipe"));
+            reap_all(&port, in_flight)
+        });
+
+        assert_eq!(bytes, 2 * data.len(), "both writes were waited for");
+        assert!(arrived.iter().all(|&byte| byte == b'x'));
+    }
 }

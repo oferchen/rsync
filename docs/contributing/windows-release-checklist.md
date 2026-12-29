@@ -76,22 +76,22 @@ Prerequisites:
 | **Expected outcome** | Debug output mentions IOCP path activation |
 | **Pass/fail criteria** | Log contains "IOCP" or "completion port" references; no "falling back to synchronous" messages |
 
-### 2.2 IOCP with large file (above 64 KB threshold)
+### 2.2 IOCP with a large file
 
 | Field | Value |
 |-------|-------|
-| **Description** | Transfer a file larger than `IOCP_MIN_FILE_SIZE` (64 KB) to confirm async I/O |
+| **Description** | Push a large file to an oc-rsync receiver on Windows to confirm overlapped writes |
 | **Command** | `oc-rsync.exe -av bigfile_1gb.bin dest\` |
 | **Expected outcome** | Transfer completes using IOCP path; throughput consistent with disk bandwidth |
 | **Pass/fail criteria** | No errors; throughput within expected range for the storage device |
 
-### 2.3 IOCP with many small files (below threshold)
+### 2.3 IOCP with many small files
 
 | Field | Value |
 |-------|-------|
-| **Description** | Transfer 10,000 files under 64 KB each to confirm graceful sync I/O fallback |
+| **Description** | Push 10,000 files under 64 KB each to an oc-rsync receiver on Windows |
 | **Command** | `oc-rsync.exe -av small_files_dir\ dest\` |
-| **Expected outcome** | All files transferred via standard buffered I/O path; no IOCP overhead |
+| **Expected outcome** | All files transferred; the receiver writes them through the same IOCP path |
 | **Pass/fail criteria** | All 10,000 files present in destination; exit code 0; no errors |
 
 ### 2.4 IOCP under concurrent load

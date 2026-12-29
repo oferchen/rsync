@@ -1,5 +1,7 @@
 # Windows IOCP file-write wiring status
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracking issues: oc-rsync #1868 (IOCP benchmark), #1899 (IOCP vs
 `std::fs::File` benchmark), #1900 (IOCP CI matrix). Branch:
 `docs/windows-iocp-file-write-audit` (forked from `origin/master`).

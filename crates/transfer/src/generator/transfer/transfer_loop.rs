@@ -1124,7 +1124,7 @@ impl GeneratorContext {
                 // past the existing prefix; the sum_head's count/blength encode
                 // that flength. No block matching, no signature blocks.
                 let (source, _src_fd, opened): (Box<dyn Read>, Option<_>, _) =
-                    match self.open_source_unbuffered(&source_path, file_size) {
+                    match self.open_source_unbuffered(&source_path) {
                         Ok(triple) => triple,
                         // upstream: sender.c:422-424 - a device source without
                         // --copy-devices aborts with exit_cleanup(RERR_PROTOCOL).
@@ -1453,7 +1453,7 @@ impl GeneratorContext {
                             inode: Some(read.inode),
                         },
                     )),
-                    None => self.open_source_unbuffered(&source_path, file_size),
+                    None => self.open_source_unbuffered(&source_path),
                 };
                 let (source, src_fd, opened): (Box<dyn Read>, Option<_>, _) = match opened {
                     Ok(triple) => triple,

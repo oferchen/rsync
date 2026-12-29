@@ -1,5 +1,7 @@
 # IOCP async file reader for the sender pipeline (IOCP-H.2)
 
+> **Status: removed.** The reader this document describes was deleted (#9823): it had one read in flight, so it was no faster than a plain read, and it could take the completion of an earlier read for its own and send wrong bytes. The sender reads files with standard I/O on every platform.
+
 Design for the sender-side file reader that the Windows transfer
 pipeline will use in place of `std::fs::File` + `BufReader`. Closes the
 row-3 gap from `docs/design/iocp-pipeline-audit.md`. Mirrors the shape

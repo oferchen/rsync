@@ -5,9 +5,6 @@
 //! All availability probes report `false` and the configuration values are
 //! informational only on this platform.
 
-/// Minimum file size threshold (informational only on this platform).
-pub const IOCP_MIN_FILE_SIZE: u64 = 64 * 1024;
-
 /// Lower bound for the auto-sized concurrent-ops depth. Mirrors the Windows
 /// surface so cross-platform code can reference the constant unconditionally.
 pub const MIN_CONCURRENT_OPS: u32 = 8;

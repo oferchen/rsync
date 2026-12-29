@@ -1,5 +1,7 @@
 # WIN-P.5: Windows equivalent for Linux io_uring SQPOLL audit
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Status: AUDIT (feeds WIN-P.6 decision matrix and WIN-P.10 impl).
 
 Linux `IORING_SETUP_SQPOLL` dedicates a kernel thread to polling the io_uring

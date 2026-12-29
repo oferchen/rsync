@@ -213,8 +213,8 @@ pub enum CowPolicy {
 ///
 /// When set to `Auto`, the runtime check ([`crate::iocp::is_iocp_available`])
 /// creates a test completion port and caches the result. On Windows Vista+,
-/// IOCP is always available. Files smaller than 64 KB use standard I/O
-/// regardless of this policy since the async overhead exceeds the benefit.
+/// IOCP is always available. The policy covers writes only: files are read
+/// with standard I/O.
 pub type IocpPolicy = BackendPolicy;
 
 /// Policy controlling I/O-level zero-copy syscalls (`sendfile`, `splice`,

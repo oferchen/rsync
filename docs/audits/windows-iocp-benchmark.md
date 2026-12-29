@@ -1,5 +1,7 @@
 # Windows IOCP benchmark plan
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracking issue: oc-rsync task #1899. Branch: `feat/windows-iocp-benchmark-plan-1899`.
 No code changes; this audit proposes a benchmark suite, harness layout, and
 artifact contract for measuring the IOCP file-I/O path on Windows.

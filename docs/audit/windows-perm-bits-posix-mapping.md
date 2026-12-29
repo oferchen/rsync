@@ -1,5 +1,7 @@
 # Windows file-attribute - POSIX mode-bit round-trip audit (WPC-12)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracks parent #2869 (Windows real-world parity series). Sibling
 #2915 / PR #4920 (WPC-13 Windows support matrix) already names the
 read-only mapping and lists the hidden / system / archive gap; this

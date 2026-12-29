@@ -1514,7 +1514,7 @@ dispatch at all is **Linux 5.6** (set by `MIN_KERNEL_VERSION` in
 `crates/fast_io/src/io_uring/config.rs`); below that kernel, and on every
 non-Linux platform, **oc-rsync** falls back transparently to standard
 **read**(2) / **write**(2) and to the platform-specific data paths
-(IOCP-backed writes and sockets on Windows, standard buffered I/O
+(IOCP-backed receiver writes on Windows, standard buffered I/O
 elsewhere). Above the 5.6 floor, individual opcodes are probed at
 runtime; opcodes the kernel rejects are individually downgraded to a
 documented fallback without aborting the transfer.

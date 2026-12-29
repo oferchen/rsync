@@ -1,5 +1,7 @@
 # Platform-agnostic `AsyncFileWriter` trait design
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracker: #1655. Branch: `docs/async-file-writer-trait-1655`. No code changes.
 
 ## Scope

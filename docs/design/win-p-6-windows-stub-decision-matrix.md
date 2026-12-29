@@ -1,5 +1,7 @@
 # WIN-P.6: Windows stub decision matrix
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Status as of 2026-06-11. Synthesises the WIN-P.1..5 audits into a
 single per-stub verdict matrix and a feed-forward scope cut for
 WIN-P.7 through WIN-P.12.

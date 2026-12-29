@@ -1,5 +1,7 @@
 # IOCP transfer pipeline audit (IOCP-H.1)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Inventory of every transfer surface that touches a file handle or socket
 on Windows, classified by whether IOCP is wired in production or not.
 Compares the wiring state on master against the "fully async via IOCP"

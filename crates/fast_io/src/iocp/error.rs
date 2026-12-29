@@ -36,7 +36,7 @@ pub enum IocpError {
     ///
     /// Most often this means the file handle was not opened with
     /// `FILE_FLAG_OVERLAPPED`. The recommended fix is to construct the
-    /// IOCP reader/writer through the path-based factory functions, or to
+    /// IOCP writer through the path-based factory functions, or to
     /// reopen the file via [`super::file_factory::writer_from_file`] under
     /// the [`crate::IocpPolicy::Enabled`] policy, which performs the
     /// `FILE_FLAG_OVERLAPPED` reopen automatically.
@@ -95,7 +95,7 @@ pub fn is_insufficient_buffer(err: &io::Error) -> bool {
 /// `ERROR_INVALID_PARAMETER` into a typed [`IocpError::InvalidOperation`].
 ///
 /// Other errors pass through unchanged. This is the canonical adapter used by
-/// `WriteFile` / `ReadFile` call sites in the IOCP reader/writer.
+/// `WriteFile` / `ReadFile` call sites in this module.
 pub fn classify_overlapped_error(err: io::Error, context: &'static str) -> io::Error {
     if is_invalid_parameter(&err) {
         return IocpError::InvalidOperation { context }.into();

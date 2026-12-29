@@ -18,13 +18,13 @@ flight are marked "Design only" or "Audit only" with a tracking link.
 
 | Feature | Status | Source |
 |---|---|---|
-| Basic file transfer (`-r`, `-a`) | Shipped | `crates/fast_io/src/iocp/file_reader.rs`, `crates/fast_io/src/iocp/file_writer.rs` |
+| Basic file transfer (`-r`, `-a`) | Shipped | `crates/transfer/src/generator/context.rs` (plain reads), `crates/fast_io/src/iocp/disk_batch/` (overlapped writes) |
 | Hard links (`-H`) | Shipped | `crates/transfer/src/receiver/directory/links.rs:367` (`std::fs::hard_link`) |
 | Symbolic links (`-l`) | Shipped (directory links fall back to junctions when unprivileged) | `crates/fast_io/src/win_symlink.rs` (`create_directory_symlink_or_junction` / `create_file_symlink`, called from `crates/engine/src/local_copy/executor/special/symlink.rs::create_symlink`). Directory links try `CreateSymbolicLinkW` with `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` and fall back to a junction (`FSCTL_SET_REPARSE_POINT`) on `ERROR_PRIVILEGE_NOT_HELD`; file links have no fallback and are skipped with a warning and a soft (exit 23) error. Coverage: `crates/fast_io/src/win_symlink.rs` tests + `crates/engine/src/local_copy/tests/execute_symlink_edge_cases.rs` (`windows_directory_symlink_falls_back_to_junction`, `windows_file_symlink_reports_privilege_gracefully`); end-to-end push round-trip at `crates/metadata/tests/windows_symlink_junction_transfer.rs`. |
 | Sparse files (`-S`) | Shipped (cross-platform zero-run detection) | `crates/fast_io/src/policy.rs:144` (no `FSCTL_SET_ZERO_DATA` call site found in tree) |
 | Timestamps (`-t`) | Shipped | `filetime` crate; NTFS 100 ns resolution |
 | NTFS Alternate Data Streams (ADS) via `--xattrs` | Design + backend shipped, preflight rejects flag | `crates/metadata/src/xattr_windows.rs:57` (FindFirstStreamW/FindNextStreamW backend exists); `crates/cli/src/frontend/execution/drive/workflow/preflight.rs:176-180` still rejects `--xattrs` on Windows. Follow-up: PR #5564. |
-| Long paths (>260 chars) via `\\?\` prefix | Audit only | `crates/fast_io/src/iocp/file_reader.rs:315` (`to_wide_path` does NOT prepend `\\?\`). Long-path test at `crates/fast_io/tests/ntfs_edge_cases.rs:128` exercises the kernel acceptance but not a helper. Follow-up: PR #5575. |
+| Long paths (>260 chars) via `\\?\` prefix | Audit only | `crates/fast_io/src/iocp/file_writer.rs` (`to_wide_path` goes through `literal_path`, which adds the prefix). Long-path test at `crates/fast_io/tests/ntfs_edge_cases.rs:128` exercises the kernel acceptance but not a helper. Follow-up: PR #5575. |
 | Reparse-point classification (junctions, mount points, OneDrive) | Design only | No `FSCTL_GET_REPARSE_POINT` or `classify_reparse_point` call site exists under `crates/metadata/src/`. Audit doc: `docs/audit/windows-reparse-point-classification.md`. Follow-up: PR #5579. |
 | Junctions | Followed as directory symlinks (default kernel behaviour); transfer round-trip exercised | Transfer round-trip: `crates/metadata/tests/windows_symlink_junction_transfer.rs::junction_push_preserves_junction` (runs unconditionally; `mklink /j` does not require elevation). |
 | Mount points | Followed as directory symlinks (default kernel behaviour) | No classifier wired. |
@@ -53,7 +53,7 @@ flight are marked "Design only" or "Audit only" with a tracking link.
 
 | Feature | Status | Source |
 |---|---|---|
-| IOCP file I/O | Shipped | `crates/fast_io/src/iocp/` (file_reader, file_writer, completion_port, overlapped) |
+| IOCP file writes | Shipped | `crates/fast_io/src/iocp/` (disk_batch, completion_port, overlapped) |
 | `TransmitFile` (sendfile equivalent) | Shipped | `crates/fast_io/src/iocp/transmit_file.rs` |
 | `FILE_FLAG_DELETE_ON_CLOSE` (O_TMPFILE equivalent) | Shipped | `crates/fast_io/src/win_tmpfile/` |
 | ReFS `FSCTL_DUPLICATE_EXTENTS_TO_FILE` (reflink) | Shipped | `crates/fast_io/src/platform_copy/dispatch.rs:283,499` |

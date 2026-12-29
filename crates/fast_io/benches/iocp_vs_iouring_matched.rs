@@ -104,7 +104,7 @@
 //!   declaring parity.
 //! - Either kernel regresses against `std_baseline` on the 4 KiB row:
 //!   expected and informs the small-file fallback policy
-//!   (`IOCP_MIN_FILE_SIZE` on Windows, `for_small_files` on Linux).
+//!   (none on Windows, `for_small_files` on Linux).
 //!
 //! [#1868]: https://github.com/oferchen/oc-rsync/issues/1868
 //! [`IoUringDiskBatch`]: ../../src/io_uring/disk_batch.rs
