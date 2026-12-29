@@ -67,11 +67,13 @@ impl ReceiverContext {
     /// since the last request or release; the echo of this one proves them read.
     /// With no answer and no echo to come the `NDX_DONE` goes out whatever they
     /// add up to, as nothing else would make the sender go on. They are then the
-    /// messages of the one list before it.
+    /// messages of the one list before it, or as many of those kept back as fit:
+    /// the next ones wait for its echo.
     ///
     /// The sender looks up the file of a `MSG_SUCCESS` in its list, and ends the
-    /// run if it has freed that (`successful_send()`). So the messages queued before
-    /// an `NDX_DONE` leave ahead of it, and while they may not, none goes out.
+    /// run if it has freed that (`successful_send()`). So the queued messages that
+    /// may go out leave ahead of an `NDX_DONE`, and while a `MSG_SUCCESS` of the list
+    /// may not, neither does the `NDX_DONE`.
     ///
     /// Returns whether to flush: the sender goes on listing only once it has read
     /// these, and few entries are left to work on. Upstream asks for that flush at
@@ -90,21 +92,24 @@ impl ReceiverContext {
     ) -> io::Result<bool> {
         // The symlinks created after the walk still send rows of these lists.
         let delayed_rows = self.config.write.delay_symlinks && !self.config.flags.dry_run;
-        if delayed_rows || writer.keeps_messages_back() {
+        if delayed_rows {
             return Ok(false);
         }
         let mut released = false;
         while self.segments_released_mid_walk < current {
             let next_list = self.ndx_segments[self.segments_released_mid_walk + 1].1 - 1;
-            if unfinished.first.is_some_and(|ndx| ndx < next_list) {
+            if unfinished.first.is_some_and(|ndx| ndx < next_list)
+                || writer.keeps_success_back(next_list)
+            {
                 break;
             }
             let ahead = unfinished.bytes
                 + *pending
-                + writer.unbound_message_bytes()
+                + writer.ready_message_bytes()
                 + self.unechoed_release_bytes();
             let sign_to_come = unfinished.awaits_answer || !self.segment_echoes_owed.is_empty();
-            if sign_to_come && ahead + NDX_DONE_FRAME > WINDOW {
+            let full = writer.keeps_messages_back() || ahead + NDX_DONE_FRAME > WINDOW;
+            if sign_to_come && full {
                 break;
             }
             writer.bind_messages();
@@ -293,6 +298,7 @@ impl<'s> ListWalk<'s> {
                 self.finish(ctx, io, segment_idx)?;
             }
             self.limit_messages(ctx, io, segment_idx);
+            self.send_kept_back(ctx, io, segment_idx)?;
             let candidates = match self.prepare_list(ctx, io, segment_idx, range.clone()) {
                 Ok(candidates) => candidates,
                 Err(error) => {
@@ -303,13 +309,12 @@ impl<'s> ListWalk<'s> {
                     return Err(error);
                 }
             };
-            // The rows and requests of this list come behind its messages.
-            while io.writer.keeps_messages_back() {
-                self.answer(ctx, io, segment_idx)?;
-            }
 
             match self.mode {
                 ReceiverMode::NonTransfer(mode) => {
+                    while io.writer.keeps_messages_back() && self.awaits_answer(ctx) {
+                        self.answer(ctx, io, segment_idx)?;
+                    }
                     self.limit_messages(ctx, io, segment_idx);
                     io.writer.limit_messages(None);
                     let (files, size) = ctx.run_non_transfer_segment(
@@ -331,6 +336,7 @@ impl<'s> ListWalk<'s> {
                     self.done.file_size += size;
                 }
                 ReceiverMode::Transfer => {
+                    self.bind_list_messages(ctx, io, segment_idx)?;
                     self.request_list(ctx, io, candidates)?;
                     self.itemize_followers(ctx, io, segment_idx, range.clone())?;
                 }
@@ -397,6 +403,7 @@ impl<'s> ListWalk<'s> {
 
         if self.delete_meets_unsettled(ctx, segment_idx) {
             self.settle(ctx, io, segment_idx)?;
+            self.send_kept_back(ctx, io, segment_idx)?;
         }
         // upstream: generator.c:3317-3338 - delete in this sub-list's parent
         // before walking it, empty sub-lists included (every destination entry of
@@ -603,19 +610,66 @@ impl<'s> ListWalk<'s> {
             self.answer(ctx, io, current)?;
             return Ok(true);
         }
-        let Some(pass) = self.pass.as_mut() else {
-            return Ok(false);
-        };
-        if !pass.is_settled() {
-            pass.collect(ctx, io)?;
-            return Ok(true);
+        if let Some(pass) = &mut self.pass {
+            if !pass.is_settled() {
+                pass.collect(ctx, io)?;
+                return Ok(true);
+            }
+            let redo = pass.take_redo();
+            if !redo.is_empty() {
+                self.request_again(ctx, io, redo)?;
+                return Ok(true);
+            }
         }
-        let redo = pass.take_redo();
-        if redo.is_empty() {
+        if !io.writer.keeps_messages_back() {
             return Ok(false);
         }
-        self.request_again(ctx, io, redo)?;
+        if self.awaits_answer(ctx) {
+            self.answer(ctx, io, current)?;
+        } else {
+            // No answer to come can prove these read.
+            io.writer.limit_messages(None);
+            self.flush(io)?;
+        }
         Ok(true)
+    }
+
+    /// Finishes earlier lists until no message is kept back. Each part of them that
+    /// fits into the smallest pipe goes out with a request or a release, whose
+    /// answer proves it read.
+    ///
+    /// upstream: none - its perform_io() goes on reading while it writes messages.
+    fn send_kept_back<R: Read, W: Write + MsgInfoSender + ?Sized>(
+        &mut self,
+        ctx: &mut ReceiverContext,
+        io: &mut PassIo<'_, '_, R, W>,
+        current: usize,
+    ) -> io::Result<()> {
+        while io.writer.keeps_messages_back() && self.finish_step(ctx, io, current)? {}
+        Ok(())
+    }
+
+    /// Makes the messages of list `current` leave ahead of its rows and requests.
+    /// Those that do not fit next to what is unanswered wait for the answers, and
+    /// then all go out. What these answers add to the queue stays limited.
+    fn bind_list_messages<R: Read, W: Write + MsgInfoSender + ?Sized>(
+        &mut self,
+        ctx: &mut ReceiverContext,
+        io: &mut PassIo<'_, '_, R, W>,
+        current: usize,
+    ) -> io::Result<()> {
+        let mut left = io.writer.unbound_message_bytes();
+        loop {
+            left = left.saturating_sub(io.writer.bind_messages());
+            if left == 0 {
+                return Ok(());
+            }
+            if self.awaits_answer(ctx) {
+                self.answer(ctx, io, current)?;
+            } else {
+                io.writer.limit_messages(Some(left));
+            }
+        }
     }
 
     /// Transfers the files that failed verification a second time, with full
@@ -638,21 +692,29 @@ impl<'s> ListWalk<'s> {
             })
             .collect();
         let files_done = self.done.files + self.pass.as_ref().map_or(0, TransferPass::files);
-        let totals = ctx.run_pipeline_loop_decoupled(
-            &mut *io.reader,
-            &mut *io.writer,
-            self.pipeline_config.clone(),
+        let mut again = TransferPass::open(
+            ctx,
             self.setup,
-            CandidateFeed::Ready(candidates),
-            &mut *io.metadata_errors,
+            self.pipeline_config.clone(),
             true,
             files_done,
-            &mut *io.progress,
-            &mut *io.ndx_write,
-            &mut *io.ndx_read,
-            false,
         )?;
-        self.done.add(totals.into());
+        // What no answer has proved read yet counts for the first of these requests.
+        if let Some(pass) = &mut self.pass {
+            std::mem::swap(again.pending_mut(), pass.pending_mut());
+        }
+        let outcome = ctx.drive_pass(
+            &mut again,
+            io,
+            &mut CandidateFeed::Ready(candidates),
+            &mut CandidateQueue::new(),
+            false,
+        );
+        if let Some(pass) = &mut self.pass {
+            std::mem::swap(again.pending_mut(), pass.pending_mut());
+        }
+        let totals = again.close(ctx, io, outcome)?;
+        self.done.add(totals);
         Ok(())
     }
 
@@ -730,7 +792,7 @@ impl<'s> ListWalk<'s> {
         }
         self.rows.wrote(io.writer.take_message_bytes());
         let used = self.rows.written() + ctx.unechoed_release_bytes();
-        let limited = self.rows.rows() > 0 || !ctx.segment_echoes_owed.is_empty();
+        let limited = self.awaits_answer(ctx) || io.writer.keeps_messages_back();
         io.writer
             .limit_messages(limited.then(|| WINDOW.saturating_sub(used)));
     }
@@ -758,6 +820,12 @@ impl<'s> ListWalk<'s> {
 
     fn is_answered(&self) -> bool {
         self.rows.rows() == 0 && self.pass.as_ref().is_none_or(TransferPass::is_answered)
+    }
+
+    /// Whether the sender still has something to answer: a request, a row or the
+    /// release of a list.
+    fn awaits_answer(&self, ctx: &ReceiverContext) -> bool {
+        !self.is_answered() || !ctx.segment_echoes_owed.is_empty()
     }
 
     /// Reads one answer during the work on list `current`, or with none to come

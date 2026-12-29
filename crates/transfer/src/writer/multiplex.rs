@@ -203,15 +203,51 @@ impl MuxOut {
         self.msgs.len() - self.bound
     }
 
-    /// Makes the queued messages leave ahead of the data written from now on,
-    /// also when later messages exceed the limit. They count as written.
-    pub(crate) fn bind_messages(&mut self) {
-        let bytes = self.unbound_message_bytes();
-        if let Some(room) = &mut self.message_room {
-            *room = room.saturating_sub(bytes);
+    /// Bytes of the unbound messages that may go out: as many whole frames, oldest
+    /// first, as the limit admits.
+    pub(crate) fn ready_message_bytes(&self) -> usize {
+        let unbound = &self.msgs[self.bound..];
+        let room = self.message_room.unwrap_or(usize::MAX);
+        if unbound.len() <= room {
+            return unbound.len();
         }
-        self.message_bytes += bytes;
-        self.bound = self.msgs.len();
+        frames(unbound)
+            .map(|(_, frame)| frame.len())
+            .scan(0, |end, len| {
+                *end += len;
+                Some(*end)
+            })
+            .take_while(|&end| end <= room)
+            .last()
+            .unwrap_or(0)
+    }
+
+    /// Whether a `MSG_SUCCESS` for a file below `ndx` has to wait for room.
+    pub(crate) fn keeps_success_back(&self, ndx: i32) -> bool {
+        let waiting = &self.msgs[self.bound + self.ready_message_bytes()..];
+        frames(waiting).any(|(code, frame)| {
+            code == MessageCode::Success
+                && frame[MESSAGE_HEADER_LEN..]
+                    .first_chunk::<4>()
+                    .is_some_and(|&index| i32::from_le_bytes(index) < ndx)
+        })
+    }
+
+    /// Makes the messages that may go out leave ahead of the data written from now
+    /// on, also when the limit is lowered. They count as written. Returns their
+    /// bytes.
+    pub(crate) fn bind_messages(&mut self) -> usize {
+        let bytes = self.admit_ready_messages();
+        self.bound += bytes;
+        bytes
+    }
+
+    /// Counts the messages that may go out as written and returns their bytes.
+    fn admit_ready_messages(&mut self) -> usize {
+        let bytes = self.ready_message_bytes();
+        let admitted = self.admit_message_bytes(bytes);
+        debug_assert!(admitted, "ready messages fit into the room");
+        bytes
     }
 
     pub(crate) fn take_message_bytes(&mut self) -> usize {
@@ -231,18 +267,14 @@ impl MuxOut {
     }
 
     /// Writes the queued messages, after finishing a stalled data frame. Those
-    /// that are not bound stay queued when the message limit does not admit them.
+    /// past the message limit stay queued.
     /// upstream: perform_io() with `PIO_NEED_MSGROOM` (io.c:807-842).
     fn write_messages<W: Write + ?Sized>(&mut self, sink: &mut W) -> io::Result<()> {
         if self.buffer.is_flushing() {
             self.buffer.finish_flush(sink)?;
             self.mark_written();
         }
-        let ready = if self.admit_message_bytes(self.unbound_message_bytes()) {
-            self.msgs.len()
-        } else {
-            self.bound
-        };
+        let ready = self.bound + self.admit_ready_messages();
         if ready > 0 {
             sink.write_all(&self.msgs[..ready])?;
             self.msgs.drain(..ready);
@@ -348,6 +380,18 @@ impl MuxOut {
         self.dirty = true;
         self.last_io_out = LastWrite::At(Instant::now());
     }
+}
+
+/// The message frames in `queue`, each with its code and header. The queue holds
+/// whole frames only.
+fn frames(mut queue: &[u8]) -> impl Iterator<Item = (MessageCode, &[u8])> {
+    std::iter::from_fn(move || {
+        let header = MessageHeader::decode(queue).ok()?;
+        let (frame, rest) =
+            queue.split_at_checked(MESSAGE_HEADER_LEN + header.payload_len_usize())?;
+        queue = rest;
+        Some((header.code(), frame))
+    })
 }
 
 /// Writer that wraps data in multiplex `MSG_DATA` frames.
@@ -1170,6 +1214,44 @@ mod framing_tests {
         let mut all = before;
         all.extend([(MessageCode::Info, line.clone()), (MessageCode::Info, line)]);
         assert_eq!(parse_frames(&writer.inner.sink), all);
+    }
+
+    /// WHY: messages that wait until all of them fit pile up for as long as new
+    /// ones keep coming, and then leave in one write that fits no pipe. A source
+    /// removal that waits must hold back the release of its list, or the sender
+    /// ends the run.
+    #[test]
+    fn messages_past_the_limit_leave_in_whole_frames() {
+        let mut writer = MultiplexWriter::new(StallingWriter::new(usize::MAX));
+        let line = (MessageCode::Info, vec![b'x'; 10]);
+        let frame = MESSAGE_HEADER_LEN + line.1.len();
+        writer.out.borrow_mut().limit_messages(Some(2 * frame + 1));
+        for _ in 0..3 {
+            writer.send_message(line.0, &line.1).unwrap();
+        }
+        writer
+            .send_message(MessageCode::Success, &7i32.to_le_bytes())
+            .unwrap();
+        assert!(writer.out.borrow().keeps_success_back(8));
+        assert!(!writer.out.borrow().keeps_success_back(7));
+
+        writer.flush().unwrap();
+        assert_eq!(
+            parse_frames(&writer.inner.sink),
+            vec![line.clone(), line.clone()]
+        );
+        let written = writer.out.borrow_mut().take_message_bytes();
+        assert_eq!(written, 2 * frame);
+        assert!(writer.out.borrow().keeps_messages_back());
+
+        writer.out.borrow_mut().limit_messages(Some(2 * frame));
+        assert!(!writer.out.borrow().keeps_success_back(8));
+        writer.flush().unwrap();
+        let last = (MessageCode::Success, 7i32.to_le_bytes().to_vec());
+        assert_eq!(
+            parse_frames(&writer.inner.sink),
+            vec![line.clone(), line.clone(), line, last]
+        );
     }
 
     /// A payload too large for the circular buffer is staged contiguously and

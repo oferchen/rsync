@@ -198,12 +198,26 @@ pub trait MsgInfoSender {
         0
     }
 
-    /// Makes the messages queued so far leave ahead of the data written from now
-    /// on, whatever [`Self::limit_messages`] says. They count as written.
+    /// The part of [`Self::unbound_message_bytes`] that [`Self::limit_messages`]
+    /// lets out: whole messages, oldest first.
+    fn ready_message_bytes(&self) -> usize {
+        0
+    }
+
+    /// Whether a `MSG_SUCCESS` for a file below the wire index `ndx` is kept back.
+    fn keeps_success_back(&self, _ndx: i32) -> bool {
+        false
+    }
+
+    /// Makes the [`Self::ready_message_bytes`] leave ahead of the data written from
+    /// now on, also when the limit is lowered. They count as written. Returns their
+    /// bytes.
     ///
     /// upstream: io.c - perform_io() writes every queued message before
     /// `iobuf.out`.
-    fn bind_messages(&mut self) {}
+    fn bind_messages(&mut self) -> usize {
+        0
+    }
 
     /// The allowed lull (`(timeout + 1) / 2`, io.c:1388), or `None` without
     /// `--timeout` or on a stream that is not multiplexed.
@@ -357,9 +371,24 @@ impl<W: Write> MsgInfoSender for ServerWriter<W> {
         }
     }
 
-    fn bind_messages(&mut self) {
-        if let Self::Multiplex(mux) = self {
-            mux.shared_out().borrow_mut().bind_messages();
+    fn ready_message_bytes(&self) -> usize {
+        match self {
+            Self::Multiplex(mux) => mux.shared_out().borrow().ready_message_bytes(),
+            Self::Plain(_) | Self::Taken => 0,
+        }
+    }
+
+    fn keeps_success_back(&self, ndx: i32) -> bool {
+        match self {
+            Self::Multiplex(mux) => mux.shared_out().borrow().keeps_success_back(ndx),
+            Self::Plain(_) | Self::Taken => false,
+        }
+    }
+
+    fn bind_messages(&mut self) -> usize {
+        match self {
+            Self::Multiplex(mux) => mux.shared_out().borrow_mut().bind_messages(),
+            Self::Plain(_) | Self::Taken => 0,
         }
     }
 
@@ -447,8 +476,16 @@ impl<T: MsgInfoSender + ?Sized> MsgInfoSender for &mut T {
         (**self).unbound_message_bytes()
     }
 
-    fn bind_messages(&mut self) {
-        (**self).bind_messages();
+    fn ready_message_bytes(&self) -> usize {
+        (**self).ready_message_bytes()
+    }
+
+    fn keeps_success_back(&self, ndx: i32) -> bool {
+        (**self).keeps_success_back(ndx)
+    }
+
+    fn bind_messages(&mut self) -> usize {
+        (**self).bind_messages()
     }
 
     fn keepalive_lull(&self) -> Option<std::time::Duration> {
@@ -525,8 +562,16 @@ impl<W: MsgInfoSender> MsgInfoSender for CountingWriter<W> {
         self.inner_ref().unbound_message_bytes()
     }
 
-    fn bind_messages(&mut self) {
-        self.inner_ref_mut().bind_messages();
+    fn ready_message_bytes(&self) -> usize {
+        self.inner_ref().ready_message_bytes()
+    }
+
+    fn keeps_success_back(&self, ndx: i32) -> bool {
+        self.inner_ref().keeps_success_back(ndx)
+    }
+
+    fn bind_messages(&mut self) -> usize {
+        self.inner_ref_mut().bind_messages()
     }
 
     fn keepalive_lull(&self) -> Option<std::time::Duration> {

@@ -50,6 +50,7 @@ struct Sender {
     reads_little: bool,
     removed: Vec<i32>,
     warnings: usize,
+    errors: usize,
     waits: usize,
     /// The most bytes that ever waited to be read.
     most_unread: usize,
@@ -72,6 +73,7 @@ impl Sender {
             reads_little: plan.reads_little,
             removed: Vec::new(),
             warnings: 0,
+            errors: 0,
             waits: 0,
             most_unread: 0,
         }
@@ -119,6 +121,7 @@ impl Sender {
                 self.removed.push(ndx);
             }
             MessageCode::Warning => self.warnings += 1,
+            MessageCode::ErrorXfer => self.errors += 1,
             _ => {}
         }
     }
@@ -206,19 +209,22 @@ impl Write for End {
 struct Plan {
     lists: usize,
     files_per_list: Option<usize>,
-    /// Whether every file is in place already.
-    unchanged: bool,
+    /// Every how many files one is in place already, the first included.
+    unchanged_every: Option<usize>,
     /// The files whose first copy fails its check.
     damaged: Vec<usize>,
     reads_little: bool,
     /// Bytes added to each file name.
     padding: usize,
     remove_source_files: bool,
+    /// Whether the directory of the files is missing, so that none can be written.
+    no_parent: bool,
 }
 
 impl Plan {
     fn name(&self, n: usize) -> String {
-        format!("f{n:05}{}", "x".repeat(self.padding))
+        let parent = if self.no_parent { "gone/" } else { "" };
+        format!("{parent}f{n:05}{}", "x".repeat(self.padding))
     }
 
     fn per_list(&self) -> usize {
@@ -282,8 +288,8 @@ fn context(plan: &Plan) -> ReceiverContext {
 /// Walks the lists as the server of a push and checks the copies.
 fn walk(plan: &Plan) -> Walked {
     let dest = tempfile::TempDir::new().expect("tempdir");
-    if plan.unchanged {
-        for n in 0..plan.files() {
+    if let Some(step) = plan.unchanged_every {
+        for n in (0..plan.files()).step_by(step) {
             let mut file = std::fs::File::create(dest.path().join(plan.name(n))).expect("create");
             file.write_all(DATA).expect("write");
             file.set_modified(std::time::UNIX_EPOCH).expect("utimes");
@@ -326,9 +332,11 @@ fn walk(plan: &Plan) -> Walked {
     writer.flush().expect("the last messages");
     sender.borrow_mut().answer();
     assert_eq!(ctx.segments_released_mid_walk, plan.lists - 1);
-    for n in 0..plan.files() {
-        let copy = std::fs::read(dest.path().join(plan.name(n))).expect("copied");
-        assert_eq!(copy, DATA, "file {n}");
+    if !plan.no_parent {
+        for n in 0..plan.files() {
+            let copy = std::fs::read(dest.path().join(plan.name(n))).expect("copied");
+            assert_eq!(copy, DATA, "file {n}");
+        }
     }
     Walked {
         sender,
@@ -372,10 +380,8 @@ fn a_damaged_file_is_requested_again_before_the_next_list_is_awaited() {
 /// written between two answers share the pipe with the requests, so together they
 /// must fit into the smallest one. None may arrive after the release of its list.
 ///
-/// With `-v` each damaged file has a warning of 290 bytes as well. Those kept back
-/// leave at once when no request is unanswered, so they are not held to the limit.
-/// rsync does not limit them either: outside the sender `send_msg()` only makes its
-/// buffer larger.
+/// With `-v` each damaged file has a warning of 290 bytes as well, far more than its
+/// request, so those of several lists have to leave in parts.
 ///
 /// upstream: receiver.c recv_files() - a first failure is reported only with
 /// `INFO_GTE(NAME, 1) || stdout_format_has_i`
@@ -402,9 +408,49 @@ fn messages_between_the_answers_fit_into_the_smallest_pipe() {
         sender.removed.sort_unstable();
         let all: Vec<i32> = (0..plan.files()).map(|n| plan.wire_ndx(n)).collect();
         assert_eq!(sender.removed, all, "each source is removed once");
-        if verbose == 0 {
-            assert!(sender.most_unread <= 4096, "{}", sender.most_unread);
-        }
+        assert!(sender.most_unread <= 4096, "{}", sender.most_unread);
+    }
+}
+
+/// WHY: with `-vv` a list has a line of its own for a file that is in place, and that
+/// line goes ahead of the requests of the list. The warnings of earlier lists that
+/// come in while it waits must not leave with it, however many they are.
+#[test]
+fn the_messages_of_a_list_do_not_take_earlier_warnings_along() {
+    logging::init(logging::VerbosityConfig::from_verbose_level(2));
+    let plan = Plan {
+        lists: 300,
+        files_per_list: Some(2),
+        unchanged_every: Some(2),
+        damaged: (0..600).skip(1).step_by(2).collect(),
+        reads_little: true,
+        padding: 200,
+        ..Plan::default()
+    };
+    let walked = walk(&plan);
+    let sender = walked.sender.borrow();
+    assert_eq!(walked.redo_count, 300);
+    assert_eq!(sender.warnings, 300);
+    assert!(sender.most_unread <= 2 * 4096, "{}", sender.most_unread);
+}
+
+/// WHY: a file that cannot be written is not requested again, so only the release
+/// of its list can prove its message read. Every message must arrive, and without
+/// filling the pipe while the sender writes its next lists.
+#[test]
+fn errors_of_many_lists_leave_in_parts() {
+    for reads_little in [true, false] {
+        let plan = Plan {
+            lists: 300,
+            reads_little,
+            padding: 200,
+            no_parent: true,
+            ..Plan::default()
+        };
+        let walked = walk(&plan);
+        let sender = walked.sender.borrow();
+        assert_eq!(sender.errors, plan.files());
+        assert!(sender.most_unread <= 4096, "{}", sender.most_unread);
     }
 }
 
@@ -424,7 +470,7 @@ fn a_message_leaves_ahead_of_the_release_that_follows_it() {
     let mut writer = ServerWriter::new_plain(End(Rc::clone(&sender)))
         .activate_multiplex()
         .expect("multiplexed output");
-    writer.limit_messages(Some(20));
+    writer.limit_messages(Some(10));
 
     ctx.send_source_removals(&mut writer, vec![0]).unwrap();
     let unfinished = Unfinished {
@@ -457,6 +503,44 @@ fn a_message_leaves_ahead_of_the_release_that_follows_it() {
     let mut reader = sender.borrow_mut();
     reader.answer();
     assert_eq!(reader.removed.len(), 4, "the others follow");
+}
+
+/// WHY: a success message can wait behind a long line for room. Its list may not be
+/// released before it, although nothing else holds the list back.
+#[test]
+fn a_list_is_not_released_before_its_kept_back_success_message() {
+    let plan = Plan {
+        lists: 2,
+        remove_source_files: true,
+        ..Plan::default()
+    };
+    let mut ctx = context(&plan);
+    let sender = Rc::new(RefCell::new(Sender::new(&plan)));
+    let mut writer = ServerWriter::new_plain(End(Rc::clone(&sender)))
+        .activate_multiplex()
+        .expect("multiplexed output");
+    writer.limit_messages(Some(20));
+    writer.send_msg_info(&[b'x'; 40]).unwrap();
+    ctx.send_source_removals(&mut writer, vec![0]).unwrap();
+
+    let mut ndx_write = MonotonicNdxWriter::new(PROTOCOL);
+    for (room, released) in [(Some(20), 0), (None, 1)] {
+        writer.limit_messages(room);
+        ctx.release_finished_lists(
+            1,
+            Unfinished::default(),
+            &mut 0,
+            &mut ndx_write,
+            &mut writer,
+        )
+        .unwrap();
+        assert_eq!(ctx.segments_released_mid_walk, released);
+    }
+    writer.flush().unwrap();
+    let mut reader = sender.borrow_mut();
+    reader.answer();
+    assert_eq!(reader.removed, [plan.wire_ndx(0)]);
+    assert_eq!(reader.releases, 1);
 }
 
 /// WHY: with several files in each list, some commit while an earlier list waits
@@ -492,7 +576,7 @@ fn messages_without_a_request_do_not_hold_back_the_releases() {
     for reads_little in [true, false] {
         let plan = Plan {
             lists: 1_500,
-            unchanged: true,
+            unchanged_every: Some(1),
             reads_little,
             remove_source_files: true,
             ..Plan::default()

@@ -25,7 +25,7 @@ use crate::receiver::{PipelineSetup, ReceiverContext};
 
 use super::candidate_feed::{CandidateFeed, CandidateQueue};
 use super::echo_pacing::{EchoPacing, FRAME_HEADER};
-use super::request_pass::{InFlightRequests, Load, PassIo, PassTotals, TransferPass};
+use super::request_pass::{InFlightRequests, Load, PassIo, TransferPass};
 use crate::transfer_ops::{RequestConfig, send_file_request};
 
 /// The error for a decline that names no outstanding request: the two ends no
@@ -56,22 +56,6 @@ pub(super) fn sender_dropped_an_echo() -> io::Error {
 /// `stats.total_transferred_size += F_LENGTH(file)`, summed at the same point as
 /// `files_transferred`.
 type PipelineResult = (usize, u64, u64, u64, u64, Vec<usize>, Vec<DelayedUpdate>);
-
-impl From<PipelineResult> for PassTotals {
-    fn from(
-        (files, file_size, bytes_received, literal_bytes, matched_bytes, redo, delayed): PipelineResult,
-    ) -> Self {
-        Self {
-            files,
-            file_size,
-            bytes_received,
-            literal_bytes,
-            matched_bytes,
-            redo,
-            delayed,
-        }
-    }
-}
 
 /// How `recv_generator()` settled an entry it did not request from the sender,
 /// which selects the `remove_source_files` test upstream applies before
@@ -346,7 +330,7 @@ impl ReceiverContext {
 
     /// Requests everything `feed` yields and reads the answers, then settles
     /// the files and itemizes the hard links to them.
-    fn drive_pass<R: Read, W: Write + crate::writer::MsgInfoSender + ?Sized>(
+    pub(super) fn drive_pass<R: Read, W: Write + crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
         pass: &mut TransferPass<'_>,
         io: &mut PassIo<'_, '_, R, W>,

@@ -318,20 +318,25 @@ impl PassTotals {
     }
 }
 
-/// The most a request takes on the wire: index, flags, basis type and basename,
-/// xattr request, sum head and block sums, and a frame header.
+/// The most a file index or an attribute number takes on the wire.
+const INDEX: usize = 5;
+
+/// The most a request without a basis takes on the wire: frame header, index,
+/// flags, basis type, basename length, sum head and the end of the xattr request.
+const PLAIN_REQUEST: usize = FRAME_HEADER + INDEX + 2 + 1 + 2 + 16 + INDEX;
+
+/// The most a request takes on the wire: a plain one, and its basename, xattr
+/// numbers and block sums.
 fn request_len(
     basis: &crate::receiver::basis::BasisFileResult,
     xattrs: Option<&protocol::xattr::XattrList>,
 ) -> usize {
-    const INDEX: usize = 5;
-    const FIXED: usize = FRAME_HEADER + INDEX + 2 + 1 + 2 + 16;
     let blocks = basis.signature.as_ref().map_or(0, |signature| {
         signature.blocks().len() * (4 + usize::from(signature.layout().strong_sum_length().get()))
     });
-    FIXED
+    PLAIN_REQUEST
         + basis.xname.as_ref().map_or(0, Vec::len)
-        + (xattrs.map_or(0, |list| list.iter().count()) + 1) * INDEX
+        + xattrs.map_or(0, |list| list.iter().count()) * INDEX
         + blocks
 }
 
@@ -559,6 +564,12 @@ impl<'s> TransferPass<'s> {
         self.window.is_empty()
     }
 
+    /// Whether the sender still has something to answer: a request, a row or the
+    /// release of a list.
+    fn awaits_answer(&self, ctx: &ReceiverContext) -> bool {
+        !self.is_answered() || !ctx.segment_echoes_owed.is_empty()
+    }
+
     /// Whether the sender ended the phase.
     pub(super) const fn has_ended(&self) -> bool {
         self.ended
@@ -582,23 +593,36 @@ impl<'s> TransferPass<'s> {
 
     /// Counts the messages that went out, which the sender has read once it
     /// answers the next request, and limits the coming ones to the smallest pipe
-    /// ([`WINDOW`]) while a request of another list is unanswered. The sender may
+    /// ([`WINDOW`]) while a file of another list is unfinished. The sender may
     /// be blocked on an answer that nobody reads, and then reads nothing itself.
     ///
-    /// Inside one list they go out freely, as its requests do.
+    /// A plain request still fits next to them, as it may be what proves them read.
+    ///
+    /// Inside one list they go out freely, as its requests do. Those kept back are
+    /// of several lists, so the limit stays until the last of them is out.
     fn limit_messages<W: crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
         ctx: &ReceiverContext,
         writer: &mut W,
     ) {
         self.window.pending += writer.take_message_bytes();
-        let used = self.window.unanswered + self.window.pending + ctx.unechoed_release_bytes();
-        let spans_lists = self
-            .window
-            .loads
-            .front()
-            .is_some_and(|oldest| oldest.list != self.list);
-        let limited = spans_lists || !ctx.segment_echoes_owed.is_empty();
+        let used = self.window.unanswered
+            + self.window.pending
+            + ctx.unechoed_release_bytes()
+            + PLAIN_REQUEST;
+        let requested = self.window.loads.front().map(|oldest| oldest.list);
+        let being_written = self
+            .disk
+            .uncollected_files()
+            .next()
+            .map(|(idx, _)| ctx.list_of_wire_ndx(ctx.flat_to_wire_ndx(idx)));
+        let spans_lists = [requested, being_written]
+            .into_iter()
+            .flatten()
+            .any(|list| list != self.list);
+        let limited = spans_lists
+            || !ctx.segment_echoes_owed.is_empty()
+            || writer.keeps_messages_back();
         writer.limit_messages(limited.then(|| WINDOW.saturating_sub(used)));
     }
 
@@ -685,7 +709,7 @@ impl<'s> TransferPass<'s> {
             bytes: ReceiverContext::hardlink_follower_row_len(leader),
         };
         self.begin_list(ctx, io.writer, load.list);
-        while io.writer.keeps_messages_back()
+        while (io.writer.keeps_messages_back() && self.awaits_answer(ctx))
             || (!self.is_answered()
                 && (self.free_slots() == 0
                     || !self
@@ -878,9 +902,10 @@ impl<'s> TransferPass<'s> {
                 bytes: request_len(&basis_result, xattr_request.as_ref()),
             };
             // Messages kept back go out ahead of the request, as they were
-            // written ahead of it.
+            // written ahead of it. With nothing left to read the request goes
+            // along with those that fit: its answer proves them read.
             self.begin_list(ctx, io.writer, load.list);
-            while io.writer.keeps_messages_back()
+            while (io.writer.keeps_messages_back() && self.awaits_answer(ctx))
                 || !self.window.admits(load, ctx.unechoed_release_bytes())
             {
                 self.answer(ctx, io)?;
