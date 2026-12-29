@@ -257,7 +257,7 @@ fn keep_directory_writable(
     }
 
     // upstream: generator.c:1942-1943 - gen_entry_chmod(fname, file, mode | S_IRWXU).
-    if let Err(error) = fast_io::destination_at::set_permissions(destination, mode | 0o700) {
+    if let Err(error) = context.set_directory_mode(destination, mode | 0o700) {
         // `--super` sets upstream's am_root, which tries no chmod here.
         if !metadata_options.am_root() {
             crate::local_copy::report_generator_failure(
@@ -271,6 +271,81 @@ fn keep_directory_writable(
     // upstream: generator.c:2638 - fix_dir_perms = !am_root && !(file->mode &
     // S_IWUSR): only an owner-non-writable mode is reinstated last.
     Ok((mode & 0o200 == 0).then_some(mode))
+}
+
+/// When [`open_listed_parent`] is called.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParentVisit {
+    /// Before anything is written below the directory.
+    First,
+    /// Right after the source's attributes were applied, which may have closed it
+    /// for the sources that follow.
+    Applied,
+}
+
+/// Gives the owner full access to a directory that `--relative` lists above a
+/// source, so that the copy can work below it. `existing` is what was there
+/// before this visit. A mode without the owner's write bit comes back at the end
+/// of the run.
+///
+/// upstream: generator.c:1932-1949 - a listed parent is a directory like any
+/// other: it gets its mode and then `S_IRWXU`, ahead of what is below it.
+/// generator.c:2638-2643 gives back a mode without `S_IWUSR`. With incremental
+/// recursion that can come too early there: `-rR src/./a/sub` into an `a` of mode
+/// 400 or 000 then fails. Here the mode comes back last.
+#[cfg(unix)]
+pub(crate) fn open_listed_parent(
+    context: &mut CopyContext,
+    destination: &Path,
+    source: &fs::Metadata,
+    existing: &fast_io::EntryMetadata,
+    visit: ParentVisit,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let options = context.metadata_options();
+    // upstream: generator.c:2743 - `dir_tweaking` is off in these runs.
+    let reads_only = context.mode().is_dry_run() || context.list_only_enabled();
+    if reads_only || options.fake_super_enabled() || ::metadata::am_root() {
+        return;
+    }
+    let mode = source.permissions().mode();
+    let target = ::metadata::directory_dest_mode(destination, mode, &options, Some(existing));
+    let is_closed = |mode: u32| mode & 0o700 != 0o700;
+    let now = match visit {
+        ParentVisit::First => existing.mode(),
+        ParentVisit::Applied => target,
+    };
+    if !is_closed(now) {
+        return;
+    }
+    match context.set_directory_mode(destination, target | 0o700) {
+        Ok(()) if target & 0o200 == 0 => {
+            context.record_finalized_directory(destination, None, Some(target));
+        }
+        // Without a raise it is the change that applying the attributes repeats
+        // and reports. `--super` sets upstream's am_root, which tries no chmod.
+        Err(error) if visit == ParentVisit::First && is_closed(target) && !options.am_root() => {
+            let fname = logging::full_fname(destination);
+            crate::local_copy::report_generator_failure(
+                context,
+                &format!("failed to modify permissions on {fname}"),
+                &error,
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Non-Unix stub: POSIX directory write/traversal bits do not apply.
+#[cfg(not(unix))]
+pub(crate) fn open_listed_parent(
+    _context: &mut CopyContext,
+    _destination: &Path,
+    _source: &fs::Metadata,
+    _existing: &fast_io::EntryMetadata,
+    _visit: ParentVisit,
+) {
 }
 
 /// Chmods a pre-existing directory to its during-transfer mode BEFORE its
@@ -328,7 +403,7 @@ pub(super) fn keep_preexisting_directory_writable(
     if pre_transfer.mode() & 0o7777 == during {
         return;
     }
-    let _ = fast_io::destination_at::set_permissions(destination, during);
+    let _ = context.set_directory_mode(destination, during);
 }
 
 /// Non-Unix stub: POSIX directory write/traversal bits do not apply.
@@ -577,5 +652,144 @@ mod tests {
         let path = PathBuf::from("/dst/deep");
         let relative = Path::new("down/3/deep");
         assert_eq!(strip_relative_suffix(&path, relative), None);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod swap_tests {
+    use super::{
+        ParentVisit, keep_directory_writable, keep_preexisting_directory_writable,
+        open_listed_parent,
+    };
+    use crate::local_copy::{CopyContext, LocalCopyExecution, LocalCopyOptions};
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::{Path, PathBuf};
+
+    /// A pinned destination `dst` with a closed directory `a`, and a directory
+    /// `outside` that a symlink in the place of `a` leads to.
+    struct Trees {
+        temp: tempfile::TempDir,
+    }
+
+    impl Drop for Trees {
+        fn drop(&mut self) {
+            fast_io::confinement::clear_destination_root();
+        }
+    }
+
+    impl Trees {
+        fn new() -> Self {
+            let trees = Self {
+                temp: tempfile::tempdir().expect("tempdir"),
+            };
+            for (name, mode) in [("src", 0o755), ("dst/a", 0o500), ("outside", 0o750)] {
+                let dir = trees.path(name);
+                fs::create_dir_all(&dir).expect("directory");
+                fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("chmod");
+            }
+            let dest = trees.path("dst");
+            let anchor = fast_io::operator_open_destination(&dest).expect("open dst");
+            fast_io::confinement::pin_destination_root(&dest, anchor).expect("pin dst");
+            trees
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.temp.path().join(name)
+        }
+
+        fn context(&self) -> CopyContext<'static> {
+            CopyContext::new(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default(),
+                None,
+                self.path("dst"),
+            )
+        }
+
+        fn swap(&self) {
+            fs::remove_dir(self.path("dst/a")).expect("remove");
+            symlink(self.path("outside"), self.path("dst/a")).expect("swap");
+        }
+
+        fn mode(&self, name: &str) -> u32 {
+            let meta = fs::symlink_metadata(self.path(name)).expect("stat");
+            meta.permissions().mode() & 0o777
+        }
+    }
+
+    fn is_root() -> bool {
+        let root = platform::privilege::effective_uid() == 0;
+        if root {
+            eprintln!("skipped: root opens no directory");
+        }
+        root
+    }
+
+    /// WHY: the directory is looked at first and changed after that. A symlink
+    /// put in its place in between leads to a directory that is not part of the
+    /// copy. Its mode must stay, now and when modes are given back at the end.
+    #[test]
+    fn a_parent_swapped_for_a_symlink_leaves_the_outside_mode_alone() {
+        if is_root() {
+            return;
+        }
+        for swap_first in [true, false] {
+            let trees = Trees::new();
+            let parent = trees.path("dst/a");
+            let mut context = trees.context();
+            let seen = fast_io::destination_at::entry_metadata(&parent).expect("stat");
+            let source = fs::metadata(trees.path("src")).expect("source");
+            if swap_first {
+                trees.swap();
+            }
+            open_listed_parent(&mut context, &parent, &source, &seen, ParentVisit::First);
+            if !swap_first {
+                assert_eq!(trees.mode("dst/a"), 0o700);
+                trees.swap();
+            }
+            context.touch_up_dirs();
+            assert_eq!(
+                trees.mode("outside"),
+                0o750,
+                "swapped before the raise: {swap_first}"
+            );
+        }
+    }
+
+    /// WHY: the same holds for a directory that the walk copies into. It is opened
+    /// before its contents and once more when its attributes are applied.
+    #[test]
+    fn a_walked_directory_swapped_for_a_symlink_leaves_the_outside_mode_alone() {
+        type Open = fn(&mut CopyContext, &Path, &fs::Metadata, &fast_io::EntryMetadata);
+        let opens: [(&str, Open); 2] = [
+            ("before the contents", |context, path, source, seen| {
+                keep_preexisting_directory_writable(context, path, source, Some(seen));
+            }),
+            ("with the attributes", |context, path, source, seen| {
+                let options = context.metadata_options();
+                keep_directory_writable(context, path, source, &options, Some(seen), "a")
+                    .expect("a refusal is reported, not returned");
+            }),
+        ];
+        if is_root() {
+            return;
+        }
+        for (when, open) in opens {
+            for swapped in [false, true] {
+                let trees = Trees::new();
+                let path = trees.path("dst/a");
+                let seen = fast_io::destination_at::entry_metadata(&path).expect("stat");
+                let source = fs::metadata(trees.path("src")).expect("source");
+                if swapped {
+                    trees.swap();
+                }
+                open(&mut trees.context(), &path, &source, &seen);
+                if !swapped {
+                    assert_eq!(trees.mode("dst/a"), 0o700, "{when}");
+                }
+                assert_eq!(trees.mode("outside"), 0o750, "{when}, swapped: {swapped}");
+            }
+        }
     }
 }

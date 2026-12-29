@@ -421,6 +421,30 @@ pub fn set_permissions(path: &Path, mode: u32) -> io::Result<()> {
     }
 }
 
+/// [`set_permissions`] for a directory below the pinned destination that was
+/// seen before and may have been replaced since.
+///
+/// The parent resolves through the secure walk (see `secure_parent`) and a
+/// symlink at the last component is refused, so the mode of what it leads to
+/// stays. Unpinned, and for the pinned root itself, it is [`set_permissions`].
+///
+/// # Upstream Reference
+///
+/// - `rsync-3.5.2/generator.c:1449` `gen_entry_chmod()`
+/// - `rsync-3.5.2/syscall.c:1842` `do_fchmodat_nofollow()`
+///
+/// # Errors
+///
+/// `ELOOP` for a symlink, another refusal of the walk, or the chmod error.
+pub fn set_permissions_secure(path: &Path, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Some((dir, leaf)) = secure_parent(path)? {
+        use std::os::fd::AsFd;
+        return crate::secure_chmod_at_dirfd(dir.as_fd(), &leaf, mode, true);
+    }
+    set_permissions(path, mode)
+}
+
 /// Sets a destination path's modification time, leaving its access time,
 /// anchored on the pinned destination. The leaf is followed, as
 /// [`crate::set_path_times`] follows it.

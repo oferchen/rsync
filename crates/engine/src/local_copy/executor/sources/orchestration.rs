@@ -23,6 +23,7 @@ use super::super::delete_named_entry;
 use super::super::destination_directory_metadata;
 use super::super::non_empty_path;
 use super::super::refuse_populated_directory;
+use super::super::{ParentVisit, open_listed_parent};
 use super::super::{
     emit_cannot_convert_filename, name_is_convertible, transcode_filename_component,
 };
@@ -1505,7 +1506,7 @@ fn emit_relative_implied_parents(
     // counted toward "Number of files (dir: N)". `--no-implied-dirs` only tells
     // the receiver not to apply the source dir's attributes, which suppresses
     // the itemize row and the created-dir tally - not the flist entry itself.
-    let itemize = context.implied_dirs_enabled();
+    let implied_dirs = context.implied_dirs_enabled();
 
     let metadata_options = context.metadata_options();
     let omit_dir_times = context.omit_dir_times_enabled();
@@ -1552,13 +1553,13 @@ fn emit_relative_implied_parents(
                 // that root is freshly created this run, upstream itemizes it
                 // `cd+++++++++ ./` and counts it as a created dir (main.c:816-821);
                 // a pre-existing root stays count-only (unchanged, suppressed under
-                // -i). `--no-implied-dirs` (itemize == false) drops both. In dry-run
+                // -i). `--no-implied-dirs` (implied_dirs == false) drops both. In dry-run
                 // the mkdir is elided, so "would create" is inferred from the root's
                 // absence on disk. The itemize row snapshots the source anchor dir,
                 // which exists in both modes (the destination may not yet).
                 let root_created = destination_root_created
                     || (context.mode().is_dry_run() && !destination_path.exists());
-                if itemize
+                if implied_dirs
                     && let Some(meta) = &anchor_meta
                     && meta.file_type().is_dir()
                 {
@@ -1581,6 +1582,13 @@ fn emit_relative_implied_parents(
                         destination_directory_metadata(context.entered_root(), destination_path)
                         && existing.file_type().is_dir()
                     {
+                        open_listed_parent(
+                            context,
+                            destination_path,
+                            meta,
+                            &existing,
+                            ParentVisit::First,
+                        );
                         // Pre-existing transfer root: upstream still placed the
                         // synthetic "." in the flist, so the receiver reaches it
                         // like any other implied parent and itemizes it against
@@ -1684,11 +1692,20 @@ fn emit_relative_implied_parents(
             &source_meta,
         )?;
 
-        // --no-implied-dirs (itemize == false): the receiver applies no source
+        // --no-implied-dirs (implied_dirs == false): the receiver applies no source
         // attributes, so there is no itemize/verbose row and no created-dir
         // bump - the flist count above is the only observable effect.
-        if !itemize {
+        if !implied_dirs {
             continue;
+        }
+        if let Some(existing) = existing_meta.as_ref() {
+            open_listed_parent(
+                context,
+                &destination_dir,
+                &source_meta,
+                existing,
+                ParentVisit::First,
+            );
         }
 
         let snapshot = LocalCopyMetadata::from_metadata(&source_meta, None);
@@ -1776,12 +1793,7 @@ fn retouch_relative_implied_dirs(
     // `src/./f` re-roots the relative path without that entry, so the
     // destination root keeps its own attributes.
     if let Some(anchor) = source.implied_dot_dir() {
-        stamp_directory_from_source(
-            context.entered_root(),
-            destination_path,
-            anchor,
-            &metadata_options,
-        )?;
+        stamp_directory_from_source(context, destination_path, anchor, &metadata_options)?;
     }
 
     // Phase 2: walk every implied parent dir along the relative chain and
@@ -1812,12 +1824,7 @@ fn retouch_relative_implied_dirs(
         accumulated.push(component);
         let src_dir = source_root.join(&accumulated);
         let dst_dir = destination_root.join(&accumulated);
-        stamp_directory_from_source(
-            context.entered_root(),
-            &dst_dir,
-            &src_dir,
-            &metadata_options,
-        )?;
+        stamp_directory_from_source(context, &dst_dir, &src_dir, &metadata_options)?;
     }
 
     Ok(())
@@ -1828,9 +1835,10 @@ fn retouch_relative_implied_dirs(
 /// the pair when either side is not a directory we can stat. Mirrors the
 /// best-effort stance of upstream `set_file_attrs` for implied dirs - the
 /// transfer is allowed to proceed even when an implied parent is unstable
-/// (vanished or replaced with a non-dir between phases).
+/// (vanished or replaced with a non-dir between phases). The directory stays open
+/// to its owner for the sources that follow.
 fn stamp_directory_from_source(
-    entered_root: Option<&Path>,
+    context: &mut CopyContext,
     dest_dir: &Path,
     source_dir: &Path,
     metadata_options: &::metadata::MetadataOptions,
@@ -1839,7 +1847,7 @@ fn stamp_directory_from_source(
         Ok(meta) if meta.file_type().is_dir() => meta,
         _ => return Ok(()),
     };
-    let dest_meta = match destination_directory_metadata(entered_root, dest_dir) {
+    let dest_meta = match destination_directory_metadata(context.entered_root(), dest_dir) {
         Ok(meta) if meta.file_type().is_dir() => meta,
         _ => return Ok(()),
     };
@@ -1853,6 +1861,13 @@ fn stamp_directory_from_source(
         Some(&dest_meta),
     )
     .map_err(crate::local_copy::map_metadata_error)?;
+    open_listed_parent(
+        context,
+        dest_dir,
+        &source_meta,
+        &dest_meta,
+        ParentVisit::Applied,
+    );
     Ok(())
 }
 
