@@ -1494,6 +1494,7 @@ mod tests {
 #[cfg(test)]
 mod remote_exit_tests {
     use super::*;
+    use crate::ssh::embedded::PUSH_UNREAD_LIMIT;
     use russh::server::Server as _;
     use std::io::{Read, Write};
     use tokio::net::TcpListener;
