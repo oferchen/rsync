@@ -323,7 +323,13 @@ impl<'a> Core<'a> {
                 left = left.min(stop_at.remaining(now));
             }
             let input = listen && !self.in_eof && self.input.has_room();
-            if self.transport.pause(input, left)?.readable {
+            let ready = match self.transport.pause(input, left) {
+                // Any signal ends a poll. One that asks for no shutdown must not
+                // cut the pause short.
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => other?,
+            };
+            if ready.readable {
                 self.fill_input(false)?;
             } else {
                 // The time has passed, or the wait came back early for a
@@ -1092,6 +1098,8 @@ mod pause_tests {
         input: Vec<u8>,
         writable: bool,
         shutdown_in_pause: bool,
+        /// A signal ends the next pause after 10 ms.
+        interrupted: bool,
     }
 
     impl Peer {
@@ -1130,6 +1138,10 @@ mod pause_tests {
             if self.shutdown_in_pause {
                 fast_io::signal::mark_shutdown();
             }
+            if std::mem::take(&mut self.interrupted) {
+                self.pass(Duration::from_millis(10));
+                return Err(io::ErrorKind::Interrupted.into());
+            }
             if input && !self.input.is_empty() {
                 self.pass(Duration::from_millis(10));
                 return Ok(Readiness {
@@ -1159,6 +1171,7 @@ mod pause_tests {
             input: Vec::new(),
             writable: true,
             shutdown_in_pause: false,
+            interrupted: false,
         };
         adjust(&mut peer);
         let start = Instant::now();
@@ -1198,6 +1211,20 @@ mod pause_tests {
         let rest = PIECE_TIME.saturating_sub(Duration::from_millis(10));
         assert_eq!(f.log.borrow().pauses, [(true, PIECE_TIME), (true, rest)]);
         assert_eq!(f.read.load(Ordering::Relaxed), 7);
+    }
+
+    /// WHY: a signal such as SIGCHLD ends a poll early. The next piece must still
+    /// wait for the rest of its time, and the peer be heard meanwhile.
+    #[test]
+    fn a_signal_that_asks_for_no_shutdown_does_not_shorten_a_pause() {
+        let f = paced(|peer| peer.interrupted = true);
+        let mut writer = CoreWriter::new(&f.core);
+
+        writer.write_all(&[0; 2 * PIECE]).unwrap();
+
+        let rest = PIECE_TIME.saturating_sub(Duration::from_millis(10));
+        assert_eq!(f.log.borrow().pauses, [(true, PIECE_TIME), (true, rest)]);
+        assert_eq!(f.log.borrow().written, 2 * PIECE);
     }
 
     /// WHY: with a low `--bwlimit` one file can take hours, so `--stop-after`
@@ -1264,7 +1291,11 @@ mod pause_tests {
         fast_io::signal::reset_shutdown_for_testing();
         let _clear = ClearSignal;
 
-        let f = paced(|peer| peer.shutdown_in_pause = true);
+        // The signal also ends the poll of the pause, as in a real run.
+        let f = paced(|peer| {
+            peer.shutdown_in_pause = true;
+            peer.interrupted = true;
+        });
         let mut writer = CoreWriter::new(&f.core);
         writer.write_all(&[0; PIECE]).unwrap();
         let err = writer.write(&[0; PIECE]).unwrap_err();
