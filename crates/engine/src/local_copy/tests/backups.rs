@@ -4912,3 +4912,37 @@ fn a_directory_at_a_suffixed_name_is_cleared_without_a_backup_dir() {
     assert_eq!(fx.read("dest/a.d"), "dest a");
     assert_eq!(fx.read("dest/a"), "new contents");
 }
+
+/// Some filesystems report a failed write only when the file is closed. With
+/// `--inplace` the old data exists nowhere but in the backup once the file is
+/// rewritten, so a backup that fails to close must leave the file alone, with
+/// and without a delta, and the run goes on.
+///
+/// upstream: rsync 3.5.3 util1.c `copy_file_from_fd()` - `close failed on %s`,
+/// then generator.c `recv_generator()`, label `backup_failed`. Measured with
+/// `close()` of the backup made to fail with `EIO`: exit 23, old file kept.
+#[cfg(unix)]
+#[test]
+fn an_inplace_file_is_kept_when_its_backup_fails_to_close() {
+    for whole_file in [true, false] {
+        let fx = VanishingBackupFixture::new();
+        fs::write(fx.source.join("d/f"), b"newer data").expect("write source");
+        write_stale_dest(fx.dest.join("d/f"), b"old");
+        fs::write(fx.source.join("d/z"), b"z").expect("write z");
+        let options = LocalCopyOptions::default()
+            .backup(true)
+            .inplace(true)
+            .whole_file(whole_file);
+
+        let error = with_refused_backup_close(|| fx.run(options))
+            .expect_err("a backup that failed to close is an error");
+
+        assert_eq!(error.exit_code(), 23, "{error:?}");
+        assert_eq!(
+            fs::read(fx.dest.join("d/f")).expect("read f"),
+            b"old",
+            "whole_file={whole_file}: the only good copy must stay"
+        );
+        assert_eq!(fs::read(fx.dest.join("d/z")).expect("read z"), b"z");
+    }
+}

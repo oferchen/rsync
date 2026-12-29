@@ -559,28 +559,27 @@ impl CopyContext<'_> {
             // upstream: generator.c:2383-2396 - `rsyserr(FERROR_XFER, errno,
             // "unlink %s" / "open %s", full_fname(backupptr))`, then `goto
             // cleanup`: the file is skipped and the run finishes with exit 23.
-            Err(BackupCopyError {
-                step: step @ (BackupCopyStep::Unlink | BackupCopyStep::Create),
-                error,
-            }) => {
-                let call = if step == BackupCopyStep::Unlink {
-                    "unlink"
-                } else {
-                    "open"
+            // A failed close of the finished backup does the same (rsync 3.5.3
+            // util1.c copy_file_from_fd()).
+            Err(failure) => {
+                let call = match failure.step {
+                    BackupCopyStep::Unlink => "unlink",
+                    BackupCopyStep::Create => "open",
+                    BackupCopyStep::Close => "close failed on",
+                    BackupCopyStep::Source | BackupCopyStep::Copy => {
+                        return Err(LocalCopyError::io(
+                            "create backup",
+                            backup_path,
+                            failure.error,
+                        ));
+                    }
                 };
                 crate::local_copy::report_generator_failure(
                     self,
                     &format!("{call} {}", crate::local_copy::full_fname(&backup_path)),
-                    &error,
+                    &failure.error,
                 );
                 return Ok(InplaceBackup::Refused);
-            }
-            Err(failure) => {
-                return Err(LocalCopyError::io(
-                    "create backup",
-                    backup_path,
-                    failure.error,
-                ));
             }
         };
 
@@ -774,8 +773,9 @@ pub(crate) enum InplaceBackup {
     Copied(PathBuf),
     /// The destination vanished before it could be read; nothing was backed up.
     Vanished,
-    /// The backup name could not be cleared or created. Upstream's
-    /// `unlink %s` / `open %s` line was printed and the file must be skipped
+    /// The backup name could not be cleared or created, or the finished backup
+    /// failed to close. Upstream's `unlink %s`, `open %s` or `close failed on
+    /// %s` line was printed and the file must be skipped
     /// (generator.c:2383-2396 `goto cleanup`), finishing the run with exit 23.
     Refused,
 }

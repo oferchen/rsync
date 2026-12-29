@@ -60,8 +60,12 @@ use crate::local_copy::create_symlink;
 /// util1.c:347-376 `unlink_and_reopen()`): a name that is not a removable file
 /// - a directory, say - fails the unlink instead of being written through.
 ///
+/// The backup is closed with the result checked: a filesystem that defers its
+/// writes reports a failed one there, and then the old file must stay.
+/// upstream: rsync 3.5.3 util1.c `copy_file_from_fd()`.
+///
 /// The error names the step that failed, so a caller can print upstream's
-/// `unlink %s` or `open %s` line. A vanished source fails the
+/// `unlink %s`, `open %s` or `close failed on %s` line. A vanished source fails the
 /// [`BackupCopyStep::Source`] step with [`io::ErrorKind::NotFound`], so callers
 /// keep their "nothing to back up" arm.
 pub fn copy_pre_image_to_backup(
@@ -98,6 +102,7 @@ pub fn copy_pre_image_to_backup(
     writer
         .set_permissions(permissions)
         .map_err(failed(BackupCopyStep::Copy))?;
+    crate::local_copy::overrides::close_backup(writer).map_err(failed(BackupCopyStep::Close))?;
     Ok(source_meta)
 }
 
@@ -112,6 +117,8 @@ pub enum BackupCopyStep {
     Create,
     /// Copying the bytes or applying the mode.
     Copy,
+    /// Closing the finished backup (upstream's `close failed on %s`).
+    Close,
 }
 
 /// A failed [`copy_pre_image_to_backup`]: the step and its I/O error.
@@ -858,6 +865,26 @@ mod tests {
             backup.join("inside").is_dir(),
             "the directory is left alone"
         );
+    }
+
+    /// A backup whose close fails may not hold what was written to it, so the
+    /// caller has to be told before it touches the old file.
+    ///
+    /// upstream: rsync 3.5.3 util1.c `copy_file_from_fd()` returns -1.
+    #[cfg(unix)]
+    #[test]
+    fn copy_pre_image_to_backup_reports_a_failed_close() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("dest");
+        fs::write(&source, b"PRE-IMAGE").expect("write source");
+
+        let error = crate::local_copy::with_refused_backup_close(|| {
+            copy_pre_image_to_backup(&source, &dir.path().join("dest~"))
+        })
+        .expect_err("the close reports an error");
+
+        assert_eq!(error.step, BackupCopyStep::Close);
+        assert_eq!(error.error.raw_os_error(), Some(fast_io::errno::EIO));
     }
 
     /// generator.c:2391-2396 reports `open %s` when the exclusive create of

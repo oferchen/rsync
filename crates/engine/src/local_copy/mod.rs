@@ -385,6 +385,12 @@ where
 }
 
 #[cfg(test)]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn with_refused_backup_close<R>(action: impl FnOnce() -> R) -> R {
+    overrides::with_refused_backup_close(action)
+}
+
+#[cfg(test)]
 pub(crate) fn with_refused_output_length<R>(action: impl FnOnce() -> R) -> R {
     overrides::with_refused_output_length(action)
 }
