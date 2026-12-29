@@ -17,6 +17,7 @@ use engine::local_copy::{
 use filetime::FileTime;
 use filters::FilterRule;
 use tempfile::{TempDir, tempdir};
+use test_support::file_times::{mtime_of, set_file_mtime};
 
 const PAST: i64 = 1_500_000_000;
 
@@ -47,7 +48,7 @@ fn source() -> (TempDir, PathBuf, PathBuf) {
     fs::write(&file, b"new data").expect("write source");
     fs::write(stream(&file, "one"), b"1").expect("write stream");
     fs::write(stream(&file, "two"), large()).expect("write stream");
-    filetime::set_file_mtime(&file, FileTime::from_unix_time(PAST, 0)).expect("set time");
+    set_file_mtime(&file, FileTime::from_unix_time(PAST, 0)).expect("set time");
     let copied = temp.path().join("dst/src/f");
     (temp, file, copied)
 }
@@ -61,7 +62,7 @@ fn copy(temp: &TempDir, options: LocalCopyOptions) {
 }
 
 fn time(file: &Path) -> i64 {
-    FileTime::from_last_modification_time(&fs::metadata(file).expect("metadata")).unix_seconds()
+    mtime_of(&fs::metadata(file).expect("metadata")).unix_seconds()
 }
 
 #[test]

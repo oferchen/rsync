@@ -150,12 +150,8 @@ pub(in crate::local_copy) fn execute_transfer_once(
         // Read straight off `flags` at the record site below, which needs it
         // after the transfer has run.
         xattrs_changed: _,
-        // Consumed by the standard-path finalize call below on Unix. On
-        // Windows the step that applies the metadata asks the options.
         #[cfg(all(unix, feature = "xattr"))]
         preserve_xattrs,
-        #[cfg(all(windows, feature = "xattr"))]
-            preserve_xattrs: _,
         #[cfg(all(any(unix, windows), feature = "acl"))]
         preserve_acls,
         redoing,

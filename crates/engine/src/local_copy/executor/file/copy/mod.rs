@@ -406,7 +406,7 @@ pub(crate) fn copy_file(
         size_only_enabled,
         ignore_times_enabled,
         checksum_enabled,
-        #[cfg(all(any(unix, windows), feature = "xattr"))]
+        #[cfg(all(unix, feature = "xattr"))]
         preserve_xattrs,
         xattrs_changed,
         #[cfg(all(any(unix, windows), feature = "acl"))]

@@ -300,7 +300,7 @@ mod tests {
                 size_only_enabled: false,
                 ignore_times_enabled: false,
                 checksum_enabled: false,
-                #[cfg(all(any(unix, windows), feature = "xattr"))]
+                #[cfg(all(unix, feature = "xattr"))]
                 preserve_xattrs: false,
                 xattrs_changed: false,
                 #[cfg(all(any(unix, windows), feature = "acl"))]

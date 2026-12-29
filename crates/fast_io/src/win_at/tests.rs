@@ -203,7 +203,7 @@ fn a_file_that_nobody_may_remove_ends_the_removal() {
     let tree = temp.path().join("d").join("t");
     fs::create_dir(&tree).expect("t");
     let used = fs::OpenOptions::new()
-        .create(true)
+        .create_new(true)
         .write(true)
         .share_mode(0)
         .open(tree.join("used"))

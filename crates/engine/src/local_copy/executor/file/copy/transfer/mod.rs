@@ -90,11 +90,9 @@ pub(super) struct TransferFlags {
     pub ignore_times_enabled: bool,
     /// Whether to use checksums for comparison.
     pub checksum_enabled: bool,
-    /// Whether to preserve extended attributes.
-    ///
-    /// On Unix this is POSIX extended attributes; on Windows it maps `-X`
-    /// onto NTFS Alternate Data Streams.
-    #[cfg(all(any(unix, windows), feature = "xattr"))]
+    /// Whether to preserve extended attributes. On Windows the step that applies
+    /// the metadata asks the options.
+    #[cfg(all(unix, feature = "xattr"))]
     pub preserve_xattrs: bool,
     /// Whether the destination's extended attributes differed from the
     /// source's before the copy touched them.
