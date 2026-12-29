@@ -2593,7 +2593,7 @@ mod touch_up_dirs_tests {
             Some(0o577)
         );
         assert_eq!(super::raise_base_mode(&user, &entry, None), None);
-        let superuser = user.clone().super_mode(Some(true));
+        let superuser = user.super_mode(Some(true));
         assert_eq!(
             super::raise_base_mode(&superuser, &entry, Some(&stat)),
             None
