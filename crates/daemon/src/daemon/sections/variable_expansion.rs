@@ -797,14 +797,14 @@ mod variable_expansion_tests {
         let mut by_module = deferred("authusers", "%RSYNC_MODULE_NAME% carol:ro");
         assert!(!by_module.requires_authentication());
         expand_selected_module_vars(&mut by_module, &selected_vars());
-        assert!(by_module.get_auth_user("backup").is_some());
-        assert!(by_module.get_auth_user("carol").is_some());
-        assert!(by_module.get_auth_user("alice").is_none());
+        assert!(by_module.get_auth_user("backup").unwrap().is_some());
+        assert!(by_module.get_auth_user("carol").unwrap().is_some());
+        assert!(by_module.get_auth_user("alice").unwrap().is_none());
 
         let mut by_user = deferred("authusers", "%RSYNC_USER_NAME%");
         expand_selected_module_vars(&mut by_user, &selected_vars());
         assert!(by_user.requires_authentication());
-        assert!(by_user.get_auth_user("alice").is_none());
+        assert!(by_user.get_auth_user("alice").unwrap().is_none());
     }
 
     /// Measured on rsync 3.5.2: `uid = x<template>` answers `@ERROR: invalid
