@@ -37,6 +37,25 @@ use super::delete_failure::{DeleteFailure, DeleteStep};
 #[cfg(any(unix, windows))]
 use crate::receiver::ReceiverContext;
 
+/// What the backup of an entry that is deleted or replaced needs from the options.
+#[derive(Default)]
+pub(in crate::receiver) struct BackupOptions {
+    /// The attributes a new backup directory and a copied backup take over.
+    pub(in crate::receiver) metadata: MetadataOptions,
+    /// Whether `--fsync` syncs a copied backup.
+    pub(in crate::receiver) fsync: bool,
+}
+
+impl ReceiverContext {
+    /// The options for the backups of this session.
+    pub(in crate::receiver) fn backup_options(&self) -> BackupOptions {
+        BackupOptions {
+            metadata: self.build_metadata_options(),
+            fsync: self.config.write.fsync,
+        }
+    }
+}
+
 /// Which mechanism moved the existing entry into the backup area.
 #[cfg(any(unix, windows))]
 enum BackupPlacement {
@@ -61,6 +80,10 @@ enum BackupPlacement {
     /// already unlinked while recreating, so the path is free.
     #[cfg_attr(not(unix), allow(dead_code))]
     CopiedNode,
+    /// A regular file copied because it could not be renamed (upstream copy tier
+    /// "COPY" branch). The original is still there: the caller unlinks it now
+    /// that the copy is complete.
+    CopiedFile,
 }
 
 /// Places `existing` into `backup_path`, mirroring upstream `link_or_rename`.
@@ -94,7 +117,7 @@ fn place_existing_backup(
     dest_dir: &Path,
     backup_dir: Option<&Path>,
     suffix: &OsStr,
-    metadata_opts: &MetadataOptions,
+    backup_opts: &BackupOptions,
     backup_dir_cache: &engine::BackupDirCache,
 ) -> io::Result<BackupPlacement> {
     if let Some(parent) = backup_path.parent() {
@@ -109,7 +132,7 @@ fn place_existing_backup(
                     backup_dir,
                     suffix,
                     parent,
-                    metadata_opts,
+                    &backup_opts.metadata,
                     backup_dir_cache,
                     confined_create_dir_all,
                 )?;
@@ -123,7 +146,7 @@ fn place_existing_backup(
 
     // upstream: rsync 3.5.3 backup.c `make_backup_inner()` - a directory at a
     // suffixed backup name is refused, not removed.
-    place_by_tiers(existing, backup_path, prefer_rename).map_err(|error| {
+    place_by_tiers(existing, backup_path, prefer_rename, backup_opts).map_err(|error| {
         engine::refuse_backup_over_directory(backup_dir, suffix, backup_path)
             .err()
             .unwrap_or(error)
@@ -137,17 +160,18 @@ fn place_by_tiers(
     existing: &Path,
     backup_path: &Path,
     prefer_rename: bool,
+    backup_opts: &BackupOptions,
 ) -> io::Result<BackupPlacement> {
     // upstream: backup.c:761 - the caller's `prefer_rename` suppresses the
     // hard-link tier entirely. Renaming is atomic, so the victim never exists
     // under two names the way a link+unlink pair would leave it.
     if prefer_rename {
-        return rename_or_copy_existing(existing, backup_path);
+        return rename_or_copy_existing(existing, backup_path, backup_opts);
     }
 
     // upstream: backup.c:776 - a failed link sends a non-regular entry
     // straight to the copy tier; only a regular file is renamed instead.
-    let is_regular = fs::symlink_metadata(existing).is_ok_and(|m| m.is_file());
+    let is_regular = is_regular_file(existing);
     match confined_hard_link(existing, backup_path) {
         Ok(()) => Ok(BackupPlacement::Hardlinked),
         // upstream: backup.c:857-870 - remove a stale backup and retry.
@@ -155,10 +179,10 @@ fn place_by_tiers(
             let _ = confined_remove_backup(backup_path);
             match confined_hard_link(existing, backup_path) {
                 Ok(()) => Ok(BackupPlacement::Hardlinked),
-                Err(_) => after_failed_link(existing, backup_path, is_regular),
+                Err(_) => after_failed_link(existing, backup_path, is_regular, backup_opts),
             }
         }
-        Err(_) => after_failed_link(existing, backup_path, is_regular),
+        Err(_) => after_failed_link(existing, backup_path, is_regular, backup_opts),
     }
 }
 
@@ -172,9 +196,10 @@ fn after_failed_link(
     existing: &Path,
     backup_path: &Path,
     is_regular: bool,
+    backup_opts: &BackupOptions,
 ) -> io::Result<BackupPlacement> {
     if is_regular {
-        rename_or_copy_existing(existing, backup_path)
+        rename_or_copy_existing(existing, backup_path, backup_opts)
     } else {
         copy_existing_cross_device(existing, backup_path)
     }
@@ -187,8 +212,9 @@ fn after_failed_link(
     existing: &Path,
     backup_path: &Path,
     _is_regular: bool,
+    backup_opts: &BackupOptions,
 ) -> io::Result<BackupPlacement> {
-    rename_or_copy_existing(existing, backup_path)
+    rename_or_copy_existing(existing, backup_path, backup_opts)
 }
 
 // upstream: backup.c:980-994 `make_backup()` runs the whole ladder under
@@ -241,14 +267,20 @@ fn confined_create_dir_all(path: &Path) -> io::Result<()> {
 /// `do_symlink_at`/`do_mknod_at` for symlinks and specials
 /// (`backup.c:911-923`), then `keep_backup` unlinks the source.
 #[cfg(any(unix, windows))]
-fn rename_or_copy_existing(existing: &Path, backup_path: &Path) -> io::Result<BackupPlacement> {
+fn rename_or_copy_existing(
+    existing: &Path,
+    backup_path: &Path,
+    backup_opts: &BackupOptions,
+) -> io::Result<BackupPlacement> {
     match rename_existing(existing, backup_path) {
         Ok(()) => Ok(BackupPlacement::Renamed),
-        // The copy tier takes no regular file, so the rename's error is the
-        // reason to report for one.
+        Err(_) if is_regular_file(existing) => {
+            copy_regular_file(existing, backup_path, backup_opts)
+        }
+        // What this tier cannot copy keeps the rename's error as its reason.
         #[cfg(unix)]
         Err(renamed) => copy_existing_cross_device(existing, backup_path).map_err(|copied| {
-            if copied.kind() == io::ErrorKind::Unsupported && !is_cross_device(&renamed) {
+            if copied.kind() == io::ErrorKind::Unsupported {
                 renamed
             } else {
                 copied
@@ -259,9 +291,40 @@ fn rename_or_copy_existing(existing: &Path, backup_path: &Path) -> io::Result<Ba
     }
 }
 
-#[cfg(unix)]
-fn is_cross_device(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::CrossesDevices
+#[cfg(any(unix, windows))]
+fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+/// Copies the regular file `existing` to `backup_path`, where no rename could move
+/// it, and leaves it in place, so that a copy that fails loses nothing.
+///
+/// The backup is created private, and gets its owner, times and mode at the end.
+///
+/// upstream: rsync 3.5.3 backup.c `make_backup_inner()` - `copy_file()`, then
+/// `set_file_attrs()`, and it returns 2: delete.c `delete_item_with_stat()` unlinks
+/// the file.
+#[cfg(any(unix, windows))]
+fn copy_regular_file(
+    existing: &Path,
+    backup_path: &Path,
+    backup_opts: &BackupOptions,
+) -> io::Result<BackupPlacement> {
+    use crate::temp_guard::{CommitOp, attach_commit_op_between};
+
+    let copied = engine::copy_pre_image_to_backup(existing, backup_path, backup_opts.fsync);
+    let old = copied.map_err(|failure| {
+        attach_commit_op_between(
+            CommitOp::BackupCopy,
+            existing,
+            Some(backup_path),
+            failure.error,
+        )
+    })?;
+    // A refused attribute leaves a private backup, which is still a backup.
+    let options = backup_opts.metadata.clone().for_backup();
+    let _ = ::metadata::apply_backup_metadata(backup_path, &old, &options);
+    Ok(BackupPlacement::CopiedFile)
 }
 
 #[cfg(all(unix, not(test)))]
@@ -386,6 +449,8 @@ fn report_backup(
         BackupPlacement::CopiedSymlink => engine::trace_make_backup_symlink(&existing_display),
         // upstream: backup.c:913-914 - DEBUG_GTE(BACKUP, 1) DEVICE success.
         BackupPlacement::CopiedNode => engine::trace_make_backup_device(&existing_display),
+        // upstream: rsync 3.5.3 backup.c make_backup_inner() - "COPY %s successful."
+        BackupPlacement::CopiedFile => engine::trace_make_backup_copy(&existing_display),
     }
     // upstream: backup.c:976-977 - INFO_GTE(BACKUP, 1) "backed up %s to %s".
     let file_rel = existing.strip_prefix(dest_dir).unwrap_or(existing);
@@ -416,7 +481,9 @@ pub(in crate::receiver::directory) fn is_backup_file(name: &OsStr, suffix: &str)
 }
 
 /// Moves `existing` into its computed backup location, emits the trace, and
-/// clears the original path so the caller need not unlink again.
+/// clears the original path so the caller need not unlink again. Returns `false`
+/// for a regular file that was copied: the caller unlinks it, and reports it if that
+/// fails.
 ///
 /// Shared by the pre-replace and pre-delete backup callers, which differ only
 /// in `prefer_rename`: `generator.c:2959` passes `False` (hard-link first)
@@ -436,9 +503,9 @@ fn place_report_and_clear(
     suffix: &OsStr,
     sandbox: Option<&fast_io::DirSandbox>,
     prefer_rename: bool,
-    metadata_opts: &MetadataOptions,
+    backup_opts: &BackupOptions,
     backup_dir_cache: &engine::BackupDirCache,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let backup_path = engine::compute_backup_path(dest_dir, existing, None, backup_dir, suffix);
     // upstream: backup.c:945-946 reports BOTH operands - `keep_backup failed:
     // %s -> "%s"` over `full_fname(fname)` and the backup destination `buf`.
@@ -451,7 +518,7 @@ fn place_report_and_clear(
         dest_dir,
         backup_dir,
         suffix,
-        metadata_opts,
+        backup_opts,
         backup_dir_cache,
     )
     .map_err(|e| {
@@ -475,7 +542,7 @@ fn place_report_and_clear(
             fast_io::UnlinkFlags::File,
         );
     }
-    Ok(())
+    Ok(!matches!(placement, BackupPlacement::CopiedFile))
 }
 
 /// Windows variant of [`place_report_and_clear`]: no dirfd sandbox, so the
@@ -487,9 +554,9 @@ fn place_report_and_clear(
     backup_dir: Option<&Path>,
     suffix: &OsStr,
     prefer_rename: bool,
-    metadata_opts: &MetadataOptions,
+    backup_opts: &BackupOptions,
     backup_dir_cache: &engine::BackupDirCache,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let backup_path = engine::compute_backup_path(dest_dir, existing, None, backup_dir, suffix);
     // upstream: backup.c:945-946 reports BOTH operands - `keep_backup failed:
     // %s -> "%s"` over `full_fname(fname)` and the backup destination `buf`.
@@ -502,7 +569,7 @@ fn place_report_and_clear(
         dest_dir,
         backup_dir,
         suffix,
-        metadata_opts,
+        backup_opts,
         backup_dir_cache,
     )
     .map_err(|e| {
@@ -517,7 +584,7 @@ fn place_report_and_clear(
     if matches!(placement, BackupPlacement::Hardlinked) {
         let _ = fs::remove_file(existing);
     }
-    Ok(())
+    Ok(!matches!(placement, BackupPlacement::CopiedFile))
 }
 
 /// Backs up an extraneous destination file before the `--delete` pass unlinks
@@ -525,8 +592,9 @@ fn place_report_and_clear(
 ///
 /// Returns `Ok(true)` when the victim was preserved into the backup area and
 /// its original path is now clear (the caller must NOT unlink again); `Ok(false)`
-/// when no backup applies (`--backup` off, an already-suffixed name with no
-/// `--backup-dir`, or nothing at `existing`); `Err` when the backup mechanism
+/// when the victim is still there to be unlinked, because no backup applies
+/// (`--backup` off, an already-suffixed name with no `--backup-dir`, or nothing at
+/// `existing`) or because its backup is a copy; `Err` when the backup mechanism
 /// failed, which the caller treats as a failed deletion (upstream `DR_FAILURE`).
 ///
 /// upstream: `delete.c:323-342` - `make_backups > 0 && !(flags & DEL_FOR_BACKUP)
@@ -541,7 +609,7 @@ pub(in crate::receiver::directory) fn backup_victim(
     relative_path: &Path,
     dest_dir: &Path,
     sandbox: Option<&fast_io::DirSandbox>,
-    metadata_opts: &MetadataOptions,
+    backup_opts: &BackupOptions,
     backup_dir_cache: &engine::BackupDirCache,
 ) -> io::Result<bool> {
     if !backup {
@@ -573,10 +641,9 @@ pub(in crate::receiver::directory) fn backup_victim(
         OsStr::new(suffix),
         sandbox,
         true,
-        metadata_opts,
+        backup_opts,
         backup_dir_cache,
-    )?;
-    Ok(true)
+    )
 }
 
 /// Windows variant of [`backup_victim`]: no dirfd sandbox is threaded through.
@@ -587,7 +654,7 @@ pub(in crate::receiver::directory) fn backup_victim(
     suffix: &str,
     existing: &Path,
     dest_dir: &Path,
-    metadata_opts: &MetadataOptions,
+    backup_opts: &BackupOptions,
     backup_dir_cache: &engine::BackupDirCache,
 ) -> io::Result<bool> {
     if !backup {
@@ -610,10 +677,9 @@ pub(in crate::receiver::directory) fn backup_victim(
         backup_dir,
         OsStr::new(suffix),
         true,
-        metadata_opts,
+        backup_opts,
         backup_dir_cache,
-    )?;
-    Ok(true)
+    )
 }
 
 /// Names the step of a delete victim whose backup failed with `error`.
@@ -656,7 +722,7 @@ pub(in crate::receiver::directory) fn remove_file_victim(
     relative_path: &Path,
     dest_dir: &Path,
     sandbox: Option<&fast_io::DirSandbox>,
-    metadata_opts: &MetadataOptions,
+    backup_opts: &BackupOptions,
     backup_dir_cache: &engine::BackupDirCache,
 ) -> Result<(), DeleteFailure> {
     let backed_up = backup_victim(
@@ -667,7 +733,7 @@ pub(in crate::receiver::directory) fn remove_file_victim(
         relative_path,
         dest_dir,
         sandbox,
-        metadata_opts,
+        backup_opts,
         backup_dir_cache,
     )
     .map_err(|error| {
@@ -696,7 +762,7 @@ pub(in crate::receiver::directory) fn remove_file_victim(
     suffix: &str,
     existing: &std::path::Path,
     dest_dir: &std::path::Path,
-    metadata_opts: &MetadataOptions,
+    backup_opts: &BackupOptions,
     backup_dir_cache: &engine::BackupDirCache,
 ) -> Result<(), DeleteFailure> {
     #[cfg(windows)]
@@ -707,7 +773,7 @@ pub(in crate::receiver::directory) fn remove_file_victim(
             suffix,
             existing,
             dest_dir,
-            metadata_opts,
+            backup_opts,
             backup_dir_cache,
         )
         .map_err(|error| failed_backup(error, fs::symlink_metadata(existing).err()))?;
@@ -717,7 +783,7 @@ pub(in crate::receiver::directory) fn remove_file_victim(
     }
     #[cfg(not(windows))]
     {
-        let _ = (backup, backup_dir, suffix, dest_dir, metadata_opts);
+        let _ = (backup, backup_dir, suffix, dest_dir, backup_opts);
     }
     std::fs::remove_file(existing).map_err(|error| DeleteFailure::new(DeleteStep::Unlink, error))
 }
@@ -729,8 +795,9 @@ impl ReceiverContext {
     /// Returns `Ok(true)` when a backup was made (the original was hard-linked
     /// or renamed into the backup area and its original path is now clear for
     /// the replacement). Returns `Ok(false)` when no backup applies - either
-    /// `--backup` is off or nothing exists at `existing` to preserve - in which
-    /// case the caller removes any obstacle itself. `Err` signals that the
+    /// `--backup` is off or nothing exists at `existing` to preserve - or when the
+    /// backup is a copy of a regular file; then the caller removes any obstacle
+    /// itself. `Err` signals that the
     /// backup mechanism failed; the caller skips creating the replacement,
     /// mirroring upstream `atomic_create` returning 0 when `make_backup` fails.
     ///
@@ -763,7 +830,7 @@ impl ReceiverContext {
 
         // upstream: generator.c:2462 - `make_backup(fname, False)`, so the
         // hard-link tier runs first for a symlink/special replacement.
-        let metadata_opts = self.build_metadata_options();
+        let backup_opts = self.backup_options();
         place_report_and_clear(
             existing,
             relative_path,
@@ -772,10 +839,9 @@ impl ReceiverContext {
             OsStr::new(self.config.effective_backup_suffix()),
             sandbox,
             false,
-            &metadata_opts,
+            &backup_opts,
             &self.backup_dir_cache,
-        )?;
-        Ok(true)
+        )
     }
 
     /// Windows variant: no dirfd sandbox, so the post-hard-link removal uses a
@@ -795,17 +861,16 @@ impl ReceiverContext {
         }
 
         // upstream: generator.c:2462 - `make_backup(fname, False)`.
-        let metadata_opts = self.build_metadata_options();
+        let backup_opts = self.backup_options();
         place_report_and_clear(
             existing,
             dest_dir,
             self.config.backup_dir.as_deref(),
             OsStr::new(self.config.effective_backup_suffix()),
             false,
-            &metadata_opts,
+            &backup_opts,
             &self.backup_dir_cache,
-        )?;
-        Ok(true)
+        )
     }
 }
 
@@ -817,15 +882,37 @@ mod tests {
     //! below level 1.
 
     use super::{
-        BackupPlacement, backup_victim, copy_existing_cross_device, place_existing_backup,
-        report_backup,
+        BackupOptions, BackupPlacement, backup_victim, copy_existing_cross_device,
+        place_existing_backup, report_backup,
     };
+    use crate::config::ServerConfig;
+    use crate::receiver::ReceiverContext;
     use logging::{DebugFlag, DiagnosticEvent, VerbosityConfig, drain_events, init};
     use metadata::MetadataOptions;
     use std::ffi::OsStr;
     use std::fs;
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
     use std::path::Path;
+
+    fn receiver(config: ServerConfig) -> ReceiverContext {
+        let protocol = protocol::ProtocolVersion::try_from(32u8).unwrap();
+        let handshake = crate::handshake::HandshakeResult {
+            protocol,
+            buffered: Vec::new(),
+            compat_exchanged: false,
+            client_args: None,
+            io_timeout: None,
+            negotiated_algorithms: None,
+            compat_flags: None,
+            checksum_seed: 0,
+        };
+        let config = ServerConfig {
+            role: crate::role::ServerRole::Receiver,
+            protocol,
+            ..config
+        };
+        ReceiverContext::new_for_test(&handshake, config)
+    }
 
     fn backup_debug_messages() -> Vec<String> {
         drain_events()
@@ -863,7 +950,7 @@ mod tests {
             dir.path(),
             None,
             OsStr::new("~"),
-            &::metadata::MetadataOptions::default(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         )
         .unwrap();
@@ -905,6 +992,9 @@ mod tests {
             }
             BackupPlacement::CopiedNode => {
                 format!("make_backup: DEVICE {} successful.", link.display())
+            }
+            BackupPlacement::CopiedFile => {
+                format!("make_backup: COPY {} successful.", link.display())
             }
         };
         assert!(
@@ -950,7 +1040,7 @@ mod tests {
             &root,
             None,
             OsStr::new("~"),
-            &::metadata::MetadataOptions::default(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         );
         // Restore the process-global session before asserting.
@@ -999,7 +1089,7 @@ mod tests {
             &root,
             None,
             OsStr::new("~"),
-            &::metadata::MetadataOptions::default(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         );
         install_local_session(LocalInsecureLinks::default(), None);
@@ -1078,7 +1168,7 @@ mod tests {
             &dest,
             None,
             OsStr::new("~"),
-            &::metadata::MetadataOptions::default(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         )
         .expect("with no confinement root the trusted parent symlink is followed");
@@ -1109,7 +1199,7 @@ mod tests {
             dir.path(),
             None,
             OsStr::new("~"),
-            &::metadata::MetadataOptions::default(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         )
         .expect("the copy tier must place the backup");
@@ -1134,7 +1224,7 @@ mod tests {
         // ENOENT is a plain, non-cross-device failure: with an EXDEV-only
         // guard this returns Err and no backup node is created.
         let _force = super::ForceRenameErrno::new(fast_io::errno::ENOENT);
-        let placement = super::rename_or_copy_existing(&victim, &backup)
+        let placement = super::rename_or_copy_existing(&victim, &backup, &BackupOptions::default())
             .expect("a non-EXDEV rename failure must fall back to the copy tier");
         assert!(
             matches!(placement, BackupPlacement::CopiedSymlink),
@@ -1166,7 +1256,7 @@ mod tests {
             dir.path(),
             None,
             OsStr::new("~"),
-            &::metadata::MetadataOptions::default(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         )
         .unwrap();
@@ -1209,7 +1299,7 @@ mod tests {
             dir.path(),
             None,
             OsStr::new("~"),
-            &::metadata::MetadataOptions::default(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         )
         .unwrap();
@@ -1261,7 +1351,7 @@ mod tests {
             dir.path(),
             None,
             OsStr::new("~"),
-            &::metadata::MetadataOptions::default(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         )
         .unwrap();
@@ -1337,33 +1427,157 @@ mod tests {
         );
     }
 
+    /// WHY: a rename cannot reach a `--backup-dir` on another filesystem, and some
+    /// filesystems know no rename at all. The file that is deleted has to be copied
+    /// then, or it is neither saved nor deleted.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `make_backup_inner()` returns 2 for a copy,
+    /// and delete.c `delete_item_with_stat()` unlinks the file.
+    #[test]
+    fn a_deleted_file_that_cannot_be_renamed_is_copied_to_the_backup_dir() {
+        let mut cfg = VerbosityConfig::default();
+        cfg.debug.backup = 1;
+        init(cfg);
+        let _ = drain_events();
+
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        for errno in [fast_io::errno::EXDEV, fast_io::errno::ENOSYS] {
+            let dir = tempfile::tempdir().unwrap();
+            let dest = dir.path().join("dest");
+            let backup_dir = dir.path().join("bak");
+            let victim = dest.join("gone");
+            fs::create_dir(&dest).unwrap();
+            fs::write(&victim, b"old data").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&victim)
+                .and_then(|file| file.set_modified(old))
+                .unwrap();
+            fs::set_permissions(&victim, fs::Permissions::from_mode(0o604)).unwrap();
+            let _force = super::ForceRenameErrno::new(errno);
+
+            super::remove_file_victim(
+                true,
+                Some(&backup_dir),
+                "",
+                &victim,
+                Path::new("gone"),
+                &dest,
+                None,
+                &BackupOptions {
+                    metadata: MetadataOptions::new().preserve_times(true),
+                    fsync: true,
+                },
+                &engine::BackupDirCache::default(),
+            )
+            .unwrap_or_else(|failure| panic!("rename error {errno}: {failure:?}"));
+
+            let backup = backup_dir.join("gone");
+            let meta = fs::metadata(&backup).unwrap();
+            assert_eq!(fs::read(&backup).unwrap(), b"old data");
+            assert_eq!(meta.permissions().mode() & 0o7777, 0o604);
+            assert_eq!(meta.modified().unwrap(), old);
+            assert!(!victim.exists(), "a backed up file is deleted");
+            assert_eq!(
+                backup_debug_messages(),
+                [format!(
+                    "make_backup: COPY {} successful.",
+                    victim.display()
+                )]
+            );
+        }
+    }
+
+    /// WHY: until its copy is complete the old file is the only one there is, so
+    /// a copy that fails must leave it in place.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `make_backup_inner()` - `keep_backup failed`.
+    #[test]
+    fn a_deleted_file_stays_when_the_copy_to_its_backup_fails() {
+        use super::super::delete_failure::DeleteStep;
+        use crate::temp_guard::{CommitOp, commit_op_destination, commit_op_failure};
+
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("dest");
+        let backup_dir = dir.path().join("bak");
+        let victim = dest.join("gone");
+        let backup = backup_dir.join("gone");
+        fs::create_dir(&dest).unwrap();
+        fs::write(&victim, b"precious").unwrap();
+        // No user can unlink a directory, not even root.
+        fs::create_dir_all(&backup).unwrap();
+        let _force = super::ForceRenameErrno::new(fast_io::errno::EXDEV);
+
+        let failure = super::remove_file_victim(
+            true,
+            Some(&backup_dir),
+            "",
+            &victim,
+            Path::new("gone"),
+            &dest,
+            None,
+            &BackupOptions::default(),
+            &engine::BackupDirCache::default(),
+        )
+        .expect_err("the backup cannot be written");
+
+        assert_eq!(fs::read(&victim).unwrap(), b"precious");
+        assert_eq!(failure.step, DeleteStep::MakeBackup);
+        assert_eq!(
+            commit_op_failure(&failure.error),
+            Some((CommitOp::BackupCopy, victim.as_path()))
+        );
+        assert_eq!(
+            commit_op_destination(&failure.error),
+            Some(backup.as_path())
+        );
+    }
+
+    /// WHY: a symlink that replaces a regular file takes the same way to a
+    /// `--backup-dir` on another filesystem, and the name must be free afterwards.
+    #[test]
+    fn a_file_replaced_by_a_symlink_is_copied_to_another_filesystem() {
+        use super::super::obstacle::MakeWayFor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("dest");
+        let backup_dir = dir.path().join("bak");
+        let old = dest.join("name");
+        fs::create_dir(&dest).unwrap();
+        fs::write(&old, b"old data").unwrap();
+        let mut config = ServerConfig {
+            backup_dir: Some(backup_dir.clone()),
+            ..Default::default()
+        };
+        config.flags.backup = true;
+        let ctx = receiver(config);
+        let _link = super::ForceLinkErrno::new(fast_io::errno::EXDEV);
+        let _rename = super::ForceRenameErrno::new(fast_io::errno::EXDEV);
+
+        ctx.make_way_for_replacement(
+            &mut Vec::<u8>::new(),
+            &old,
+            Path::new("name"),
+            &dest,
+            None,
+            MakeWayFor::Symlink,
+        )
+        .expect("the name is free for the symlink");
+
+        assert_eq!(fs::read(backup_dir.join("name")).unwrap(), b"old data");
+        assert!(!old.exists());
+    }
+
     /// WHY: the receiver merges the client's `--chmod` with the module's `incoming
     /// chmod`. Only the second may change the mode of a backup.
     #[test]
     fn a_backup_gets_the_modules_chmod_and_not_the_clients() {
-        use crate::receiver::ReceiverContext;
-        use protocol::ProtocolVersion;
-
-        let version = ProtocolVersion::try_from(32u8).unwrap();
-        let handshake = crate::handshake::HandshakeResult {
-            protocol: version,
-            buffered: Vec::new(),
-            compat_exchanged: false,
-            client_args: None,
-            io_timeout: None,
-            negotiated_algorithms: None,
-            compat_flags: None,
-            checksum_seed: 0,
-        };
         let incoming = metadata::ChmodModifiers::parse("g-r").unwrap();
-        let config = crate::config::ServerConfig {
-            role: crate::role::ServerRole::Receiver,
-            protocol: version,
+        let ctx = receiver(ServerConfig {
             chmod: Some(metadata::ChmodModifiers::parse("a+rw").unwrap()),
             daemon_incoming_chmod: Some(incoming.clone()),
             ..Default::default()
-        };
-        let ctx = ReceiverContext::new_for_test(&handshake, config);
+        });
 
         let transfer = ctx.build_metadata_options();
         assert_ne!(transfer.chmod(), Some(&incoming));
@@ -1390,7 +1604,7 @@ mod tests {
             dir.path(),
             None,
             OsStr::new("~"),
-            &::metadata::MetadataOptions::default(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         )
         .unwrap();
@@ -1430,7 +1644,10 @@ mod tests {
 
         // upstream: backup.c:459 set_file_attrs honours the transfer's
         // preserve-* policy; here only permissions are preserved.
-        let opts = MetadataOptions::new().preserve_permissions(true);
+        let opts = BackupOptions {
+            metadata: MetadataOptions::new().preserve_permissions(true),
+            fsync: false,
+        };
         // With --backup-dir the suffix is empty (backup.c:487 vs :510).
         let backup_path = engine::compute_backup_path(
             &dest,
@@ -1497,7 +1714,10 @@ mod tests {
         let victim = sub.join("link");
         std::os::unix::fs::symlink("target", &victim).unwrap();
 
-        let opts = MetadataOptions::new().preserve_permissions(true);
+        let opts = BackupOptions {
+            metadata: MetadataOptions::new().preserve_permissions(true),
+            fsync: false,
+        };
         let backup_path = engine::compute_backup_path(
             &dest,
             &victim,
@@ -1553,7 +1773,10 @@ mod tests {
         let victim = sub.join("gone");
         std::os::unix::fs::symlink("was-here", &victim).unwrap();
 
-        let opts = MetadataOptions::new().preserve_permissions(true);
+        let opts = BackupOptions {
+            metadata: MetadataOptions::new().preserve_permissions(true),
+            fsync: false,
+        };
         let backed_up = backup_victim(
             true,
             Some(backup_root.as_path()),
@@ -1620,7 +1843,7 @@ mod tests {
             Path::new("gone"),
             &dest,
             Some(&sandbox),
-            &MetadataOptions::new(),
+            &BackupOptions::default(),
             &engine::BackupDirCache::default(),
         );
 
@@ -1665,7 +1888,7 @@ mod tests {
                 &dest,
                 Some(&backup_dir),
                 OsStr::new("~"),
-                &MetadataOptions::default(),
+                &BackupOptions::default(),
                 &session,
             )
         };
@@ -1717,7 +1940,7 @@ mod tests {
                 &relative,
                 &dest,
                 None,
-                &MetadataOptions::default(),
+                &BackupOptions::default(),
                 &session,
             )
         };
@@ -1738,32 +1961,20 @@ mod tests {
     #[test]
     fn a_missing_backup_side_does_not_pass_for_a_vanished_victim() {
         use super::super::delete_failure::{DeleteStep, DeleteVerdict, classify};
+        use super::failed_backup;
 
-        let dir = tempfile::tempdir().unwrap();
-        let victim = dir.path().join("x");
-        fs::write(&victim, b"precious").unwrap();
-        let _force = super::ForceRenameErrno::new(fast_io::errno::ENOENT);
+        let missing = || std::io::Error::from_raw_os_error(fast_io::errno::ENOENT);
 
-        let failure = super::remove_file_victim(
-            true,
-            None,
-            "~",
-            &victim,
-            Path::new("x"),
-            dir.path(),
-            None,
-            &MetadataOptions::default(),
-            &engine::BackupDirCache::default(),
-        )
-        .expect_err("no backup could be made");
-
+        let failure = failed_backup(missing(), None);
         assert_eq!(failure.step, DeleteStep::MakeBackup);
         assert_eq!(classify(&failure), DeleteVerdict::Failed);
         assert_eq!(
             logging::upstream_errno_text(&failure.error),
             "No such file or directory (2)"
         );
-        assert_eq!(fs::read(&victim).unwrap(), b"precious");
+
+        let vanished = failed_backup(missing(), Some(missing()));
+        assert_eq!(classify(&vanished), DeleteVerdict::Vanished);
     }
 
     /// With `--backup-dir` and a suffix the backup of `a` can have the name of
@@ -1794,7 +2005,7 @@ mod tests {
                 Path::new(victim),
                 &dest,
                 None,
-                &MetadataOptions::default(),
+                &BackupOptions::default(),
                 &engine::BackupDirCache::default(),
             )
             .expect_err("the backup name is taken");

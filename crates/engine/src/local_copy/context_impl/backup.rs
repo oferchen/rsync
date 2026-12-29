@@ -543,7 +543,7 @@ impl CopyContext<'_> {
         // backup path is operator-named, so it resolves through the ownership
         // walk - generator.c:2766 raises `operator_path_resolve` for exactly
         // this copy because it bypasses `make_backup()`.
-        let source_meta = match copy_pre_image_to_backup(destination, &backup_path) {
+        let source_meta = match copy_pre_image_to_backup(destination, &backup_path, false) {
             Ok(meta) => meta,
             // A vanished destination has nothing to back up, mirroring the
             // NotFound arm of the rename path (backup.c:make_backup returns 3).

@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use logging::{debug_log, info_log};
-use metadata::MetadataOptions;
 use protocol::flist::{FileEntry, compare_file_entries};
 use protocol::stats::DeleteStats;
 
+use super::backup::BackupOptions;
 use super::delete_failure::{DeleteFailure, DeleteNotice, DeleteStep, DeleteVerdict, classify};
 use super::normalize_filename_for_compare;
 use crate::receiver::ReceiverContext;
@@ -653,7 +653,7 @@ struct VictimBackupPolicy<'a> {
     enabled: bool,
     backup_dir: Option<&'a Path>,
     suffix: &'a str,
-    metadata_opts: &'a MetadataOptions,
+    backup_opts: &'a BackupOptions,
     backup_dir_cache: &'a engine::BackupDirCache,
 }
 
@@ -726,7 +726,7 @@ fn remove_recorded_victims(
                         &victim.rel,
                         dest_dir,
                         sandbox,
-                        backup.metadata_opts,
+                        backup.backup_opts,
                         backup.backup_dir_cache,
                     )
                 }
@@ -738,7 +738,7 @@ fn remove_recorded_victims(
                         backup.suffix,
                         &path,
                         dest_dir,
-                        backup.metadata_opts,
+                        backup.backup_opts,
                         backup.backup_dir_cache,
                     )
                 }
@@ -1149,7 +1149,7 @@ impl ReceiverContext {
         io_err_bits |= self.report_delete_notices(writer, dest_dir, recorded);
         // upstream: backup.c:copy_valid_path - a --backup-dir victim's parent
         // tree inherits attrs from its source dir; built once for the pass.
-        let metadata_opts = self.build_metadata_options();
+        let backup_opts = self.backup_options();
         for entry in victims {
             let path = dest_dir.join(&entry.rel);
             // upstream: syscall.c:1240-1242 do_unlink() and syscall.c:1951-1953
@@ -1182,7 +1182,7 @@ impl ReceiverContext {
                     enabled: true,
                     backup_dir: self.config.backup_dir.as_deref(),
                     suffix: self.config.effective_backup_suffix(),
-                    metadata_opts: &metadata_opts,
+                    backup_opts: &backup_opts,
                     backup_dir_cache: &self.backup_dir_cache,
                 };
                 remove_recorded_victims(
@@ -1236,7 +1236,7 @@ impl ReceiverContext {
                     &entry.rel,
                     dest_dir,
                     sandbox_ref,
-                    &metadata_opts,
+                    &backup_opts,
                     &self.backup_dir_cache,
                 );
                 #[cfg(not(unix))]
@@ -1246,7 +1246,7 @@ impl ReceiverContext {
                     self.config.effective_backup_suffix(),
                     &path,
                     dest_dir,
-                    &metadata_opts,
+                    &backup_opts,
                     &self.backup_dir_cache,
                 );
                 Removal::of(result)
@@ -1630,7 +1630,7 @@ impl ReceiverContext {
             backup: self.config.flags.backup,
             backup_dir: self.config.backup_dir.clone(),
             backup_suffix: self.config.effective_backup_suffix().to_owned(),
-            metadata_opts: self.build_metadata_options(),
+            backup_opts: self.backup_options(),
             backup_dir_cache: Arc::clone(&self.backup_dir_cache),
             dry_run: self.config.flags.dry_run,
             receiver: self,
@@ -1854,7 +1854,7 @@ impl ReceiverContext {
         // upstream: backup.c:copy_valid_path - the --backup-dir parent tree
         // inherits attrs from the source dir. Workers hold no `self`, so carry
         // the metadata policy as an owned, shareable value.
-        let metadata_opts_owned = self.build_metadata_options();
+        let backup_opts = self.backup_options();
         let backup_dir_cache = Arc::clone(&self.backup_dir_cache);
         // Only a daemon log renders a victim's full mode (`%B`).
         let capture_mode = self.captures_victim_modes();
@@ -2139,7 +2139,7 @@ impl ReceiverContext {
                         enabled: backup_enabled,
                         backup_dir: backup_dir_owned.as_deref(),
                         suffix: &backup_suffix,
-                        metadata_opts: &metadata_opts_owned,
+                        backup_opts: &backup_opts,
                         backup_dir_cache: &backup_dir_cache,
                     };
                     if collect_only || dry_run {
@@ -2243,7 +2243,7 @@ impl ReceiverContext {
                                 &entry_rel,
                                 &dest_dir_owned,
                                 sandbox_ref,
-                                &metadata_opts_owned,
+                                &backup_opts,
                                 &backup_dir_cache,
                             );
                             #[cfg(not(unix))]
@@ -2253,7 +2253,7 @@ impl ReceiverContext {
                                 &backup_suffix,
                                 &path,
                                 &dest_dir_owned,
-                                &metadata_opts_owned,
+                                &backup_opts,
                                 &backup_dir_cache,
                             );
                             Removal::of(result)
@@ -2961,7 +2961,7 @@ impl ReceiverContext {
             backup: self.config.flags.backup,
             backup_dir: self.config.backup_dir.clone(),
             backup_suffix: self.config.effective_backup_suffix().to_owned(),
-            metadata_opts: self.build_metadata_options(),
+            backup_opts: self.backup_options(),
             backup_dir_cache: Arc::clone(&self.backup_dir_cache),
             dry_run: self.config.flags.dry_run,
             receiver: self,
@@ -3058,7 +3058,7 @@ struct CappedDeleteState<'w, W: ?Sized> {
     backup_suffix: String,
     /// Metadata policy applied to `--backup-dir` parent directories created for
     /// a victim (upstream `copy_valid_path` -> `set_file_attrs`).
-    metadata_opts: MetadataOptions,
+    backup_opts: BackupOptions,
     /// Whether the session has made its `--backup-dir`.
     backup_dir_cache: Arc<engine::BackupDirCache>,
     /// `--dry-run`: report and count each victim without removing it.
@@ -3438,7 +3438,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                 rel,
                 self.dest_dir,
                 self.sandbox,
-                &self.metadata_opts,
+                &self.backup_opts,
                 &self.backup_dir_cache,
             )
         }
@@ -3453,7 +3453,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                     &self.backup_suffix,
                     path,
                     self.dest_dir,
-                    &self.metadata_opts,
+                    &self.backup_opts,
                     &self.backup_dir_cache,
                 )
             }

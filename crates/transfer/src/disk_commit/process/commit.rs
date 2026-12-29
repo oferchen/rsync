@@ -1617,7 +1617,7 @@ pub(crate) fn make_backup_copy(
     // opens it by a name relative to the entered destination), and its stat
     // is taken from that descriptor before the copy, so it describes the bytes
     // copied rather than whatever a concurrent write leaves behind.
-    let source_meta = copy_pre_image_to_backup(file_path, &backup_path)?;
+    let source_meta = copy_pre_image_to_backup(file_path, &backup_path, false)?;
     // upstream: generator.c:2930 set_file_attrs(backupptr, back_file, ...) - the
     // in-place backup is a COPY, so it carries no inode identity of its own.
     apply_copied_backup_metadata(&backup_path, &source_meta, env);
