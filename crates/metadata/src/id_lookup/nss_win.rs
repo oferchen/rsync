@@ -31,7 +31,7 @@ use platform::{group, name_resolution};
 /// is not spelled like the account gives [`UserGroupsError::NameDiffers`].
 /// [`UserGroupsError::Lookup`] reports a failed group query.
 ///
-/// upstream: rsync 3.5.3 authenticate.c:458-485 `auth_server()` compares the
+/// upstream: rsync 3.5.3 authenticate.c `auth_server()` compares the
 /// names, resolves the user's groups and `wildmatch`es each against the
 /// `@group` token.
 pub fn groups_for_user(username: &str) -> Result<Vec<String>, UserGroupsError> {

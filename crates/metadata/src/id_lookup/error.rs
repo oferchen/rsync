@@ -84,7 +84,7 @@ impl From<LookupError> for io::Error {
 /// going on to the next `auth users` rule could skip a deny or read-only rule.
 /// The texts are upstream's, for the daemon log.
 ///
-/// upstream: rsync 3.5.3 authenticate.c:458-471 `auth_server()`.
+/// upstream: rsync 3.5.3 authenticate.c `auth_server()`.
 #[derive(Debug, thiserror::Error)]
 pub enum UserGroupsError {
     /// The user database spells the account differently from the login name.

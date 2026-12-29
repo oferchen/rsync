@@ -121,7 +121,7 @@ pub fn supplementary_gids_for_uid(uid: u32) -> Result<Vec<u32>, io::Error> {
 /// The caller must refuse the login in both cases: treating them as "no groups"
 /// would skip an `@group:deny` rule.
 ///
-/// upstream: rsync 3.5.3 authenticate.c:458-479 `auth_server()` - `getpwnam()`,
+/// upstream: rsync 3.5.3 authenticate.c `auth_server()` - `getpwnam()`,
 /// the name comparison, `getallgroups_for_user()`, then `gid_to_group()`.
 pub fn groups_for_user(username: &str) -> Result<Vec<String>, UserGroupsError> {
     match user_db::passwd_entry_by_name(username.as_bytes()).map_err(UserGroupsError::Lookup)? {

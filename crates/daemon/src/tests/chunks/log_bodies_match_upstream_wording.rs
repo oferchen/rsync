@@ -143,7 +143,7 @@ fn auth_users_refusals_name_the_user_and_the_rule() {
 }
 
 /// A login that rsync 3.5.3 refuses because the user's groups cannot be used
-/// carries upstream's reason (authenticate.c:463, uidlist.c
+/// carries upstream's reason (authenticate.c `auth_server()`, uidlist.c
 /// `getallgroups_for_user()`), so an operator can tell a broken user database
 /// from a policy decision.
 #[test]
@@ -161,7 +161,7 @@ fn unusable_groups_are_logged_with_upstreams_reasons() {
     );
     assert_eq!(
         suffix_for(metadata::id_lookup::UserGroupsError::Lookup(
-            io::Error::other("no answer")
+            std::io::Error::other("no answer")
         )),
         " for CAROL: getgrouplist failed"
     );

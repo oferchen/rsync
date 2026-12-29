@@ -94,7 +94,7 @@ pub(crate) enum AuthUserRule {
     DeniedByRule,
     /// The system account's name is spelled differently from the username.
     ///
-    /// upstream: rsync 3.5.3 authenticate.c:463.
+    /// upstream: rsync 3.5.3 authenticate.c.
     NameDiffers,
     /// The groups of a real account could not be read.
     ///
@@ -380,7 +380,7 @@ fn perform_module_authentication(
 
     let auth_match = match module.get_auth_user(username) {
         Ok(Some(matched)) => matched,
-        // upstream: rsync 3.5.3 authenticate.c:462-471 - `err` is set and the
+        // upstream: rsync 3.5.3 authenticate.c - `err` is set and the
         // scan ends, so check_secret() never runs.
         Err(error) => {
             return Ok(AuthenticationStatus::Denied(AuthDenial::UserRule {

@@ -91,7 +91,7 @@ pub(crate) trait GroupMembership {
 /// match - matching upstream, which compiles the `@group` branch only when
 /// `HAVE_GETGROUPLIST` is defined.
 ///
-/// upstream: rsync 3.5.3 authenticate.c:458-485 `auth_server()` resolves the
+/// upstream: rsync 3.5.3 authenticate.c `auth_server()` resolves the
 /// authenticating user's groups with `getallgroups_for_user()` and
 /// `wildmatch`es each against `tok+1`.
 pub(crate) struct SystemGroupMembership;
@@ -148,7 +148,7 @@ pub(crate) struct AuthMatch<'a> {
 /// used. Trying the later entries would step over that token, which may be a
 /// `:deny` or `:ro` rule.
 ///
-/// upstream: rsync 3.5.3 authenticate.c:433-492 `auth_server()` -
+/// upstream: rsync 3.5.3 authenticate.c `auth_server()` -
 /// `wildmatch(tok, line)` for plain tokens; for `@group`,
 /// `wildmatch(tok+1, auth_uid_groups[j])` over the authenticating user's own
 /// groups, with a `break` on either lookup error.
