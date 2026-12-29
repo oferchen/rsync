@@ -11,6 +11,7 @@
 //! - `phases` - protocol phase exchange and goodbye handshake.
 //! - `candidates` - candidate-file selection for the pipelined paths.
 //! - `pipeline` - the inner `run_pipeline_loop_decoupled` plus dry-run loop.
+//! - `request_pass` - the requests of one phase, their answers and disk thread.
 //! - `mode` - the single drive-mode decision both pipelined drivers share, plus
 //!   the one implementation of every mode that moves no file data.
 
@@ -18,12 +19,14 @@ pub(in crate::receiver) mod candidate_feed;
 mod candidates;
 mod echo_attrs;
 mod echo_pacing;
+mod list_walk;
 pub(in crate::receiver) mod mode;
 mod phases;
 mod pipeline;
 mod pipelined;
 mod pipelined_incremental;
 mod replay;
+mod request_pass;
 mod setup;
 
 pub(in crate::receiver) use pipeline::Settled;

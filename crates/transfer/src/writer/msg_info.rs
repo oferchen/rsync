@@ -172,6 +172,39 @@ pub trait MsgInfoSender {
         Ok(())
     }
 
+    /// Lets at most `room` more bytes of messages reach the peer and keeps the
+    /// rest in memory; `None` ends the limit. For a stretch in which this side
+    /// reads nothing: a peer that is blocked on a full pipe of its own reads
+    /// nothing either, so a longer write would never end.
+    ///
+    /// Ordinary data is not limited: the caller knows how much it has written.
+    ///
+    /// upstream: io.c - outside the sender, `send_msg()` doubles a full
+    /// message buffer without a bound instead of waiting for room.
+    fn limit_messages(&mut self, _room: Option<usize>) {}
+
+    /// Whether messages are kept back because of [`Self::limit_messages`].
+    fn keeps_messages_back(&self) -> bool {
+        false
+    }
+
+    /// Bytes of messages and keepalives written since the last call.
+    fn take_message_bytes(&mut self) -> usize {
+        0
+    }
+
+    /// Bytes of queued messages that count neither as written nor as bound.
+    fn unbound_message_bytes(&self) -> usize {
+        0
+    }
+
+    /// Makes the messages queued so far leave ahead of the data written from now
+    /// on, whatever [`Self::limit_messages`] says. They count as written.
+    ///
+    /// upstream: io.c - perform_io() writes every queued message before
+    /// `iobuf.out`.
+    fn bind_messages(&mut self) {}
+
     /// The allowed lull (`(timeout + 1) / 2`, io.c:1388), or `None` without
     /// `--timeout` or on a stream that is not multiplexed.
     fn keepalive_lull(&self) -> Option<std::time::Duration> {
@@ -297,6 +330,39 @@ impl<W: Write> MsgInfoSender for ServerWriter<W> {
         }
     }
 
+    fn limit_messages(&mut self, room: Option<usize>) {
+        if let Self::Multiplex(mux) = self {
+            mux.shared_out().borrow_mut().limit_messages(room);
+        }
+    }
+
+    fn keeps_messages_back(&self) -> bool {
+        match self {
+            Self::Multiplex(mux) => mux.shared_out().borrow().keeps_messages_back(),
+            Self::Plain(_) | Self::Taken => false,
+        }
+    }
+
+    fn take_message_bytes(&mut self) -> usize {
+        match self {
+            Self::Multiplex(mux) => mux.shared_out().borrow_mut().take_message_bytes(),
+            Self::Plain(_) | Self::Taken => 0,
+        }
+    }
+
+    fn unbound_message_bytes(&self) -> usize {
+        match self {
+            Self::Multiplex(mux) => mux.shared_out().borrow().unbound_message_bytes(),
+            Self::Plain(_) | Self::Taken => 0,
+        }
+    }
+
+    fn bind_messages(&mut self) {
+        if let Self::Multiplex(mux) = self {
+            mux.shared_out().borrow_mut().bind_messages();
+        }
+    }
+
     fn keepalive_lull(&self) -> Option<std::time::Duration> {
         Self::allowed_lull(self)
     }
@@ -365,6 +431,26 @@ impl<T: MsgInfoSender + ?Sized> MsgInfoSender for &mut T {
         (**self).keepalive_after_read()
     }
 
+    fn limit_messages(&mut self, room: Option<usize>) {
+        (**self).limit_messages(room);
+    }
+
+    fn keeps_messages_back(&self) -> bool {
+        (**self).keeps_messages_back()
+    }
+
+    fn take_message_bytes(&mut self) -> usize {
+        (**self).take_message_bytes()
+    }
+
+    fn unbound_message_bytes(&self) -> usize {
+        (**self).unbound_message_bytes()
+    }
+
+    fn bind_messages(&mut self) {
+        (**self).bind_messages();
+    }
+
     fn keepalive_lull(&self) -> Option<std::time::Duration> {
         (**self).keepalive_lull()
     }
@@ -421,6 +507,26 @@ impl<W: MsgInfoSender> MsgInfoSender for CountingWriter<W> {
 
     fn keepalive_after_read(&mut self) -> io::Result<()> {
         self.inner_ref_mut().keepalive_after_read()
+    }
+
+    fn limit_messages(&mut self, room: Option<usize>) {
+        self.inner_ref_mut().limit_messages(room);
+    }
+
+    fn keeps_messages_back(&self) -> bool {
+        self.inner_ref().keeps_messages_back()
+    }
+
+    fn take_message_bytes(&mut self) -> usize {
+        self.inner_ref_mut().take_message_bytes()
+    }
+
+    fn unbound_message_bytes(&self) -> usize {
+        self.inner_ref().unbound_message_bytes()
+    }
+
+    fn bind_messages(&mut self) {
+        self.inner_ref_mut().bind_messages();
     }
 
     fn keepalive_lull(&self) -> Option<std::time::Duration> {

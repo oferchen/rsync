@@ -13,8 +13,8 @@ use protocol::codec::{MonotonicNdxWriter, create_ndx_codec};
 
 use crate::pipeline::PipelineConfig;
 use crate::pipeline::receiver::DelayedUpdate;
+use crate::receiver::ReceiverContext;
 use crate::receiver::stats::TransferStats;
-use crate::receiver::{REDO_CHECKSUM_LENGTH, ReceiverContext};
 
 use super::candidate_feed::{CandidateFeed, ChunkedFeed};
 use super::mode::ReceiverMode;
@@ -57,7 +57,7 @@ impl ReceiverContext {
             && !self.should_emit_itemize()
             && matches!(self.select_mode(), ReceiverMode::Transfer);
         self.progress_active = progress.is_some();
-        let (file_count, mut setup) = self.setup_transfer(reader, writer)?;
+        let (file_count, setup) = self.setup_transfer(reader, writer)?;
 
         // upstream: main.c:1560-1568 - a client handed an empty list skips
         // do_recv() entirely and reports the io_error the end marker carried.
@@ -304,7 +304,6 @@ impl ReceiverContext {
                     &mut metadata_errors,
                     false,
                     0,
-                    true,
                     &mut progress,
                     &mut ndx_write_codec,
                     &mut ndx_read_codec,
@@ -319,8 +318,6 @@ impl ReceiverContext {
                 // Phase 2: redo pass for files that failed checksum verification.
                 redo_count = redo_indices.len();
                 if !redo_indices.is_empty() {
-                    setup.checksum_length = REDO_CHECKSUM_LENGTH;
-
                     // upstream: generator.c:3163 - the phase-2 redo re-enters the
                     // ordinary recv_generator() for the redo index, so the retry
                     // is a full re-request: a re-stat of the destination, the
@@ -367,7 +364,6 @@ impl ReceiverContext {
                         &mut metadata_errors,
                         true,
                         files_transferred,
-                        true,
                         &mut progress,
                         &mut ndx_write_codec,
                         &mut ndx_read_codec,

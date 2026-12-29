@@ -864,11 +864,11 @@ impl FlistMarkerSink for ReceiverContext {
     }
 
     fn absorb_segment_echo(&mut self) -> bool {
-        if self.segment_echoes_owed == 0 {
+        let segment = self.segments_released_mid_walk - self.segment_echoes_owed.len();
+        let Some(bytes) = self.segment_echoes_owed.pop_front() else {
             return false;
-        }
-        let segment = self.segments_released_mid_walk - self.segment_echoes_owed;
-        self.segment_echoes_owed -= 1;
+        };
+        self.unechoed_bytes -= bytes;
         self.note_sender_ndx_done();
         self.release_segment_locally(segment);
         true

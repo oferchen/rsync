@@ -128,7 +128,6 @@ fn a_fatal_commit_queued_before_a_network_failure_decides_the_exit() {
             &mut metadata_errors,
             false,
             0,
-            true,
             &mut None,
             &mut ndx_write_codec,
             &mut ndx_read_codec,

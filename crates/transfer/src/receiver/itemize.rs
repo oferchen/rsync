@@ -294,6 +294,13 @@ const FOLLOWER_RECORD_BUDGET: usize = SMALLEST_TRANSPORT_BUFFER - PENDING_NDX_DO
 /// after it, a four-byte multiplex header.
 const MAX_RECORD_OVERHEAD: usize = 13;
 
+/// The item flags of a new hard link's record.
+///
+/// upstream: hlink.c maybe_hard_link().
+pub(in crate::receiver) const FOLLOWER_FLAGS: u32 = crate::generator::ItemFlags::ITEM_LOCAL_CHANGE
+    | crate::generator::ItemFlags::ITEM_XNAME_FOLLOWS
+    | crate::generator::ItemFlags::ITEM_IS_NEW;
+
 impl ReceiverContext {
     /// Returns whether itemize-changes output should be produced for this
     /// transfer.
@@ -1335,90 +1342,30 @@ impl ReceiverContext {
     where
         W: std::io::Write + ?Sized,
     {
-        use protocol::codec::NdxCodec;
-        // Pre-iflags protocols (< 29) carry no itemize attrs.
-        if !self.config.flags.hard_links || !self.protocol.supports_iflags() {
+        if !self.itemizes_hardlink_followers() {
             return Ok(range.end);
         }
-
-        // The dev/ino up-to-date check is Unix-only; on other platforms every
-        // follower is forwarded, matching the pre-existing behaviour.
-        #[cfg(not(unix))]
-        let _ = dest_dir;
 
         let mut emitted = 0usize;
         let mut written = 0usize;
         let mut resume = range.end;
         for flat_idx in range {
-            let Some(entry) = self.file_list.get(flat_idx) else {
-                continue;
-            };
-            if !entry.hlinked()
-                || (entry.hlink_first() && !self.hardlink_first_awaits_link(flat_idx, entry))
-            {
-                continue;
-            }
-            let Some(gnum) = entry.hardlink_idx() else {
-                continue;
-            };
-            // upstream: hlink.c:260-295 check_prior() - a follower is linked
-            // to a finished member only, and a member the generator skipped
-            // (FLAG_SKIP_HLINK) is not linked at all.
-            let Some(source) = self.hardlink_link_source(gnum, entry, leaders) else {
-                continue;
-            };
-            if source == flat_idx || self.hardlink_skipped.borrow().contains(flat_idx) {
-                continue;
-            }
-            // A leader whose segment has been reclaimed no longer carries its
-            // group, and cannot be named.
-            let Some(leader) = self
-                .file_list
-                .get(source)
-                .filter(|leader| leader.hardlink_idx() == Some(gnum))
-            else {
-                continue;
-            };
-            // upstream: generator.c:2165-2187 - a follower --existing skips is
-            // never linked, so it has no record.
-            if self.existing_only_skips_follower(entry, dest_dir) {
-                continue;
-            }
-            let leader_name = leader.name_bytes();
-
-            // upstream: hlink.c:224-241 maybe_hard_link - an up-to-date follower
-            // (destination already shares the leader's dev/ino) itemizes with
-            // ITEM_LOCAL_CHANGE | ITEM_XNAME_FOLLOWS and an EMPTY xname. Neither
-            // flag is in SIGNIFICANT_ITEM_FLAGS (rsync.h:270-271) and the xname
-            // is empty, so the generator.c:671 emit gate is false and NOTHING is
-            // written to the wire for it. Only a new follower (statret != 0 or a
-            // dev/ino mismatch, the atomic_create path at hlink.c:244-251)
-            // carries a non-empty xname and crosses the wire with ITEM_IS_NEW.
-            #[cfg(unix)]
-            if self.hardlink_follower_up_to_date(
+            let Some(leader_name) = self.hardlink_follower_leader(
                 flat_idx,
+                leaders,
                 dest_dir,
+                #[cfg(unix)]
                 sandbox,
-                entry.path(),
-                leader.path(),
-            ) {
+            ) else {
                 continue;
-            }
-
-            let cost = MAX_RECORD_OVERHEAD + leader_name.len();
+            };
+            let cost = Self::hardlink_follower_row_len(&leader_name);
             if emitted > 0 && written + cost > FOLLOWER_RECORD_BUDGET {
                 resume = flat_idx;
                 break;
             }
             let ndx = self.flat_to_wire_ndx(flat_idx);
-            ndx_codec.write_ndx(writer, ndx)?;
-            // upstream: generator.c:676 write_shortint(sock_f_out, iflags)
-            let iflags = (crate::generator::ItemFlags::ITEM_LOCAL_CHANGE
-                | crate::generator::ItemFlags::ITEM_XNAME_FOLLOWS
-                | crate::generator::ItemFlags::ITEM_IS_NEW) as u16;
-            writer.write_all(&iflags.to_le_bytes())?;
-            // upstream: generator.c:680 write_vstring(sock_f_out, xname, len)
-            protocol::write_vstring(writer, &leader_name)?;
+            Self::write_hardlink_follower_row(&mut *writer, ndx_codec, ndx, &leader_name)?;
             emitted += 1;
             written += cost;
         }
@@ -1436,6 +1383,88 @@ impl ReceiverContext {
                 .set(self.hardlink_follower_echoes.get() + emitted);
         }
         Ok(resume)
+    }
+
+    /// Whether hard-link followers have records: protocols below 29 carry no
+    /// itemize attributes.
+    pub(in crate::receiver) const fn itemizes_hardlink_followers(&self) -> bool {
+        self.config.flags.hard_links && self.protocol.supports_iflags()
+    }
+
+    /// The name of the leader that the entry at `flat_idx` is to be linked to, or
+    /// `None` when the entry has no record: it is no follower, its leader is not
+    /// at the destination, or the link exists already.
+    pub(in crate::receiver) fn hardlink_follower_leader(
+        &self,
+        flat_idx: usize,
+        leaders: &HardlinkLeaders,
+        dest_dir: &std::path::Path,
+        #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
+    ) -> Option<Vec<u8>> {
+        let entry = self.file_list.get(flat_idx)?;
+        if !entry.hlinked()
+            || (entry.hlink_first() && !self.hardlink_first_awaits_link(flat_idx, entry))
+        {
+            return None;
+        }
+        let gnum = entry.hardlink_idx()?;
+        // upstream: hlink.c:260-295 check_prior() - a follower is linked
+        // to a finished member only, and a member the generator skipped
+        // (FLAG_SKIP_HLINK) is not linked at all.
+        let source = self.hardlink_link_source(gnum, entry, leaders)?;
+        if source == flat_idx || self.hardlink_skipped.borrow().contains(flat_idx) {
+            return None;
+        }
+        // A leader whose segment has been reclaimed no longer carries its
+        // group, and cannot be named.
+        let leader = self
+            .file_list
+            .get(source)
+            .filter(|leader| leader.hardlink_idx() == Some(gnum))?;
+        // upstream: generator.c:2165-2187 - a follower --existing skips is
+        // never linked, so it has no record.
+        if self.existing_only_skips_follower(entry, dest_dir) {
+            return None;
+        }
+        // upstream: hlink.c:224-241 maybe_hard_link - an up-to-date follower
+        // (destination already shares the leader's dev/ino) itemizes with
+        // ITEM_LOCAL_CHANGE | ITEM_XNAME_FOLLOWS and an EMPTY xname. Neither
+        // flag is in SIGNIFICANT_ITEM_FLAGS (rsync.h:270-271) and the xname
+        // is empty, so the generator.c:671 emit gate is false and NOTHING is
+        // written to the wire for it. The check needs Unix; elsewhere every
+        // follower is forwarded.
+        #[cfg(unix)]
+        if self.hardlink_follower_up_to_date(
+            flat_idx,
+            dest_dir,
+            sandbox,
+            entry.path(),
+            leader.path(),
+        ) {
+            return None;
+        }
+        Some(leader.name_bytes().to_vec())
+    }
+
+    /// The most a follower's record takes on the wire.
+    pub(in crate::receiver) const fn hardlink_follower_row_len(leader: &[u8]) -> usize {
+        MAX_RECORD_OVERHEAD + leader.len()
+    }
+
+    /// Writes the record of the new hard link `ndx` to `leader`.
+    ///
+    /// upstream: generator.c itemize().
+    pub(in crate::receiver) fn write_hardlink_follower_row<W: std::io::Write + ?Sized>(
+        writer: &mut W,
+        ndx_codec: &mut protocol::codec::NdxCodecEnum,
+        ndx: i32,
+        leader: &[u8],
+    ) -> std::io::Result<()> {
+        use protocol::codec::NdxCodec;
+
+        ndx_codec.write_ndx(writer, ndx)?;
+        writer.write_all(&(FOLLOWER_FLAGS as u16).to_le_bytes())?;
+        protocol::write_vstring(writer, leader)
     }
 
     /// Maps each hard-link group to the flat index of its leader, the member

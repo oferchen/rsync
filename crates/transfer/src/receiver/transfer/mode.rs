@@ -19,8 +19,10 @@ use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::PathBuf;
 
+use protocol::CompatibilityFlags;
 use protocol::codec::{MonotonicNdxWriter, NdxCodecEnum};
 
+use super::echo_pacing::EchoPacing;
 use crate::receiver::list_line::ListLineStyle;
 use crate::receiver::stats::TransferStats;
 use crate::receiver::{PipelineSetup, ReceiverContext};
@@ -108,7 +110,8 @@ impl ReceiverContext {
         ndx_read_codec: &mut NdxCodecEnum,
     ) -> io::Result<(usize, u64)> {
         let mut ndx_write_codec = MonotonicNdxWriter::new(self.protocol.as_u8());
-        self.run_non_transfer_segment(
+        let mut pacing = EchoPacing::default();
+        let moved = self.run_non_transfer_segment(
             mode,
             0..self.file_list.len(),
             0..self.ndx_segments.len(),
@@ -119,7 +122,23 @@ impl ReceiverContext {
             stats,
             &mut ndx_write_codec,
             ndx_read_codec,
-        )
+            &mut pacing,
+        )?;
+        writer.flush()?;
+        // With INC_RECURSE the lists' own NDX_DONE exchange follows. Without it
+        // `exchange_phase_done` reads the echoes behind the NDX_DONE that ends the
+        // rows.
+        if self
+            .compat_flags
+            .is_some_and(|f| f.contains(CompatibilityFlags::INC_RECURSE))
+        {
+            for _ in 0..pacing.rows() {
+                self.read_row_echo(reader, ndx_read_codec)?;
+            }
+        } else {
+            self.dry_run_echoes += pacing.rows();
+        }
+        Ok(moved)
     }
 
     /// Delivers the collected `--list-only` listing in the order upstream's
@@ -178,7 +197,7 @@ impl ReceiverContext {
     /// - `generator.c:3340-3357` - generate_files() runs recv_generator() over
     ///   one sub-list at a time, whatever the mode.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::receiver) fn run_non_transfer_segment<
+    pub(super) fn run_non_transfer_segment<
         R: Read,
         W: Write + crate::writer::MsgInfoSender + ?Sized,
     >(
@@ -193,12 +212,12 @@ impl ReceiverContext {
         stats: &mut TransferStats,
         ndx_write_codec: &mut MonotonicNdxWriter,
         ndx_read_codec: &mut NdxCodecEnum,
+        pacing: &mut EchoPacing,
     ) -> io::Result<(usize, u64)> {
         match mode {
             NonTransferMode::ListOnly => {
                 let rows = self.collect_list_only_entries_in_range(range);
                 self.list_only_rows.extend(rows);
-                writer.flush()?;
                 Ok((0, 0))
             }
             NonTransferMode::OnlyWriteBatch => {
@@ -225,6 +244,7 @@ impl ReceiverContext {
                     setup,
                     ndx_write_codec,
                     ndx_read_codec,
+                    pacing,
                 )?;
                 Ok((0, 0))
             }
@@ -243,7 +263,15 @@ impl ReceiverContext {
                 );
                 stats.directories_created += self.new_dir_count(&plan);
                 let plan = self.order_plan_for_walk(plan, segments);
-                self.run_plan_loop(reader, writer, &plan, ndx_write_codec, ndx_read_codec, None)
+                self.run_plan_loop(
+                    reader,
+                    writer,
+                    &plan,
+                    ndx_write_codec,
+                    ndx_read_codec,
+                    None,
+                    pacing,
+                )
             }
         }
     }

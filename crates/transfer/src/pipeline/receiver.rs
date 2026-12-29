@@ -805,6 +805,21 @@ impl PipelinedReceiver {
         std::mem::take(&mut self.redo_indices)
     }
 
+    /// Takes the files that failed verification so far. Unlike
+    /// [`Self::take_redo_indices`] it leaves the first phase open, so a later
+    /// failure is queued as well.
+    pub fn drain_redo_indices(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.redo_indices)
+    }
+
+    /// The files handed to the disk thread whose outcome has not been
+    /// collected, oldest first: file-list index and destination path.
+    pub fn uncollected_files(&self) -> impl Iterator<Item = (usize, &std::path::Path)> {
+        self.expected_checksums
+            .iter()
+            .map(|pending| (pending.file_index, pending.file_path.as_path()))
+    }
+
     /// Returns the number of files queued for redo.
     pub fn redo_count(&self) -> usize {
         self.redo_indices.len()

@@ -244,7 +244,7 @@ impl ReceiverContext {
         reader: &mut R,
         ndx_read_codec: &mut NdxCodecEnum,
     ) -> io::Result<()> {
-        while self.segment_echoes_owed > 0 {
+        while !self.segment_echoes_owed.is_empty() {
             if let NdxStep::File(ndx) = read_ndx_step(reader, ndx_read_codec, self)? {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,

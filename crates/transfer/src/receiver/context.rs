@@ -5,7 +5,7 @@
 //! the sibling [`super::itemize`] module.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -110,12 +110,15 @@ pub struct ReceiverContext {
     /// 0 on every non-streaming transfer (the live/batch path), which keeps that
     /// finalize byte-identical.
     pub(in crate::receiver) segments_released_mid_walk: usize,
-    /// How many of those mid-walk `NDX_DONE`s the sender has not echoed yet.
+    /// The mid-walk `NDX_DONE`s the sender has not echoed yet, oldest first:
+    /// the bytes that its echo of each will prove read.
     ///
     /// The receiver writes the `NDX_DONE` and moves on; the echo is absorbed by
     /// whichever read meets it, which frees the oldest released segment
     /// locally (`receiver.c:923-932`).
-    pub(in crate::receiver) segment_echoes_owed: usize,
+    pub(in crate::receiver) segment_echoes_owed: VecDeque<usize>,
+    /// Sum of `segment_echoes_owed`.
+    pub(in crate::receiver) unechoed_bytes: usize,
     /// Directory entries of segments released from `file_list` mid-walk, with
     /// their flat indices, oldest first.
     ///
@@ -415,11 +418,10 @@ pub struct ReceiverContext {
     /// as before. Only [`Self::run_pipelined`] opts in; the sync, incremental,
     /// and async receive paths are converted separately.
     pub(in crate::receiver) defer_itemize: bool,
-    /// Set by the streaming INC_RECURSE driver, which itemizes each sub-list's
-    /// hard-link followers itself and drains their echoes before its next read.
-    /// The shared pipeline loop then leaves followers alone instead of
-    /// itemizing the whole list at the end of every sub-list.
-    pub(in crate::receiver) itemize_followers_per_segment: bool,
+    /// Set while the file list is walked one sub-list at a time. The walk then
+    /// releases finished lists and itemizes hard-link followers itself; the
+    /// shared pipeline loop leaves both alone.
+    pub(in crate::receiver) streams_lists: bool,
     /// Buffer of rendered itemize rows keyed by flist index, drained in ascending
     /// key order by [`Self::flush_itemize_rows`]. Populated only while
     /// [`Self::defer_itemize`] is set. A `Vec` per index tolerates the phase-2
@@ -886,7 +888,8 @@ impl ReceiverContext {
             replay_listed_lists: 0,
             replay_stage: super::replay_error::ReplayStage::default(),
             segments_released_mid_walk: 0,
-            segment_echoes_owed: 0,
+            segment_echoes_owed: VecDeque::new(),
+            unechoed_bytes: 0,
             touched_blocks_4k: 0,
             released_dirs: Vec::new(),
             dir_flist: DirFlist::default(),
@@ -922,7 +925,7 @@ impl ReceiverContext {
             orphan_entries: Vec::new(),
             flist_eof: false,
             defer_itemize: false,
-            itemize_followers_per_segment: false,
+            streams_lists: false,
             itemize_rows: RefCell::new(BTreeMap::new()),
             list_only_rows: Vec::new(),
             event_rows: RefCell::new(BTreeMap::new()),

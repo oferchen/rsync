@@ -76,6 +76,12 @@ pub(crate) struct MuxOut {
     /// Framed messages waiting to be written; they leave ahead of buffered
     /// data. upstream: `iobuf.msg`, filled by `send_msg()` (io.c:1167).
     msgs: Vec<u8>,
+    /// Leading bytes of `msgs` that leave with the next data whatever the limit.
+    bound: usize,
+    /// Bytes of messages that may still go out, or `None` without a limit.
+    message_room: Option<usize>,
+    /// Bytes of messages and keepalives written since they were last taken.
+    message_bytes: usize,
     /// Reusable staging area for the oversized `MSG_DATA` frames that do not
     /// fit the circular buffer, and for keepalives.
     scratch: Vec<u8>,
@@ -128,6 +134,9 @@ impl MuxOut {
             buffer,
             buffer_size: DEFAULT_BUFFER_SIZE,
             msgs: Vec::new(),
+            bound: 0,
+            message_room: None,
+            message_bytes: 0,
             scratch: Vec::new(),
             dirty: false,
             last_io_out: LastWrite::Never,
@@ -180,16 +189,64 @@ impl MuxOut {
         Ok(())
     }
 
-    /// Writes the queued messages, after finishing a stalled data frame.
+    pub(crate) const fn limit_messages(&mut self, room: Option<usize>) {
+        self.message_room = room;
+    }
+
+    pub(crate) fn keeps_messages_back(&self) -> bool {
+        self.message_room
+            .is_some_and(|room| self.unbound_message_bytes() > room)
+    }
+
+    /// Bytes of queued messages that [`Self::bind_messages`] has not counted.
+    pub(crate) fn unbound_message_bytes(&self) -> usize {
+        self.msgs.len() - self.bound
+    }
+
+    /// Makes the queued messages leave ahead of the data written from now on,
+    /// also when later messages exceed the limit. They count as written.
+    pub(crate) fn bind_messages(&mut self) {
+        let bytes = self.unbound_message_bytes();
+        if let Some(room) = &mut self.message_room {
+            *room = room.saturating_sub(bytes);
+        }
+        self.message_bytes += bytes;
+        self.bound = self.msgs.len();
+    }
+
+    pub(crate) fn take_message_bytes(&mut self) -> usize {
+        std::mem::take(&mut self.message_bytes)
+    }
+
+    /// Counts `bytes` of messages; `false` when they may not go out yet.
+    const fn admit_message_bytes(&mut self, bytes: usize) -> bool {
+        if let Some(room) = &mut self.message_room {
+            if bytes > *room {
+                return false;
+            }
+            *room -= bytes;
+        }
+        self.message_bytes += bytes;
+        true
+    }
+
+    /// Writes the queued messages, after finishing a stalled data frame. Those
+    /// that are not bound stay queued when the message limit does not admit them.
     /// upstream: perform_io() with `PIO_NEED_MSGROOM` (io.c:807-842).
     fn write_messages<W: Write + ?Sized>(&mut self, sink: &mut W) -> io::Result<()> {
         if self.buffer.is_flushing() {
             self.buffer.finish_flush(sink)?;
             self.mark_written();
         }
-        if !self.msgs.is_empty() {
-            sink.write_all(&self.msgs)?;
-            self.msgs.clear();
+        let ready = if self.admit_message_bytes(self.unbound_message_bytes()) {
+            self.msgs.len()
+        } else {
+            self.bound
+        };
+        if ready > 0 {
+            sink.write_all(&self.msgs[..ready])?;
+            self.msgs.drain(..ready);
+            self.bound = 0;
             self.mark_written();
         }
         Ok(())
@@ -197,6 +254,7 @@ impl MuxOut {
 
     /// Queues one message frame without writing anything, unless the queue
     /// lacks room for it, in which case the queued messages are written first.
+    /// Under a message limit the queue grows instead.
     /// upstream: io.c:1167-1266 `send_msg()`; the sender's
     /// `perform_io(needed, PIO_NEED_MSGROOM)` at io.c:1199-1201.
     fn queue_message<W: Write + ?Sized>(
@@ -501,14 +559,14 @@ impl<W: Write> MultiplexWriter<W> {
         // only when no message is queued. "Empty" data is `out.len ==
         // out_empty_len`, not `len == 0`: the reserved header occupies the
         // first four bytes (io.c:2829-2830).
-        if !out.msgs.is_empty() {
+        if !out.msgs.is_empty() && !out.keeps_messages_back() {
             out.write_messages(&mut self.inner)?;
             self.inner.flush()?;
             out.dirty = false;
             out.last_io_out = LastWrite::At(Instant::now());
             return Ok(false);
         }
-        if out.has_pending() {
+        if !out.buffer.is_empty() {
             out.flush_buffer(&mut self.inner)?;
             self.inner.flush()?;
             out.dirty = false;
@@ -516,6 +574,9 @@ impl<W: Write> MultiplexWriter<W> {
             return Ok(false);
         }
 
+        if !out.admit_message_bytes(MESSAGE_HEADER_LEN) {
+            return Ok(false);
+        }
         // upstream: io.c:1771-1771 - only at a frame boundary, emit an empty
         // MSG_DATA that the peer absorbs as a no-op keepalive.
         out.write_frame(&mut self.inner, MessageCode::Data, 0, std::iter::empty())?;
@@ -1076,6 +1137,39 @@ mod framing_tests {
             writer.inner.sink.len()
         );
         assert!(sent - 1 <= MSG_BUFFER_SIZE / (MESSAGE_HEADER_LEN + line.len()));
+    }
+
+    /// WHY: while this side reads nothing, the peer may be blocked on a full pipe
+    /// and read nothing either. Messages past the limit then have to stay in
+    /// memory, while the requests the peer needs still go out.
+    #[test]
+    fn messages_past_the_limit_wait_and_data_does_not() {
+        let mut writer = MultiplexWriter::new(StallingWriter::new(usize::MAX));
+        writer.out.borrow_mut().limit_messages(Some(20));
+        writer.send_message(MessageCode::Info, b"short").unwrap();
+        writer.flush().unwrap();
+        let line = vec![b'x'; MSG_BUFFER_SIZE];
+        for _ in 0..2 {
+            writer.send_message(MessageCode::Info, &line).unwrap();
+        }
+        assert!(writer.out.borrow().keeps_messages_back());
+        writer.write_all(b"request").unwrap();
+        writer.flush().unwrap();
+        let before = vec![
+            (MessageCode::Info, b"short".to_vec()),
+            (MessageCode::Data, b"request".to_vec()),
+        ];
+        assert_eq!(parse_frames(&writer.inner.sink), before);
+
+        let written = writer.out.borrow_mut().take_message_bytes();
+        assert_eq!(written, MESSAGE_HEADER_LEN + b"short".len());
+        writer.out.borrow_mut().limit_messages(None);
+        writer.flush().unwrap();
+        let written = writer.out.borrow_mut().take_message_bytes();
+        assert_eq!(written, 2 * (MESSAGE_HEADER_LEN + line.len()));
+        let mut all = before;
+        all.extend([(MessageCode::Info, line.clone()), (MessageCode::Info, line)]);
+        assert_eq!(parse_frames(&writer.inner.sink), all);
     }
 
     /// A payload too large for the circular buffer is staged contiguously and

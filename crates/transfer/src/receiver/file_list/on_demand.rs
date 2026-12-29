@@ -87,20 +87,30 @@ impl ReceiverContext {
             if self.flist_eof {
                 return Ok(false);
             }
-            match self.read_next_frame(reader, ndx_codec)? {
-                NdxStep::Segment(_)
-                | NdxStep::FlistEof
-                | NdxStep::DelStats
-                | NdxStep::SegmentEcho => {}
-                NdxStep::Done => {
-                    // The sender signalled completion before NDX_FLIST_EOF;
-                    // treat it as the end of the list.
-                    self.flist_eof = true;
-                    return Ok(false);
-                }
-                NdxStep::File(ndx) => return Err(unexpected_reply(ndx)),
-            }
+            self.read_list_frame(reader, ndx_codec)?;
         }
+    }
+
+    /// Reads one frame while no request is outstanding: a sub-list, the end of
+    /// the list, or the echo of a released list.
+    ///
+    /// A per-file reply is a protocol desync and surfaces as
+    /// [`io::ErrorKind::InvalidData`].
+    ///
+    /// upstream: io.c `wait_for_receiver()`.
+    pub(in crate::receiver) fn read_list_frame<R: Read + ?Sized>(
+        &mut self,
+        reader: &mut R,
+        ndx_codec: &mut NdxCodecEnum,
+    ) -> io::Result<()> {
+        match self.read_next_frame(reader, ndx_codec)? {
+            NdxStep::Segment(_) | NdxStep::FlistEof | NdxStep::DelStats | NdxStep::SegmentEcho => {}
+            // The sender signalled completion before NDX_FLIST_EOF; treat it as
+            // the end of the list.
+            NdxStep::Done => self.flist_eof = true,
+            NdxStep::File(ndx) => return Err(unexpected_reply(ndx)),
+        }
+        Ok(())
     }
 
     /// Drains every remaining INC_RECURSE segment until `flist_eof` in one pass.
@@ -119,14 +129,7 @@ impl ReceiverContext {
         ndx_codec: &mut NdxCodecEnum,
     ) -> io::Result<()> {
         while !self.flist_eof {
-            match self.read_next_frame(reader, ndx_codec)? {
-                NdxStep::Segment(_)
-                | NdxStep::FlistEof
-                | NdxStep::DelStats
-                | NdxStep::SegmentEcho => {}
-                NdxStep::Done => self.flist_eof = true,
-                NdxStep::File(ndx) => return Err(unexpected_reply(ndx)),
-            }
+            self.read_list_frame(reader, ndx_codec)?;
         }
         Ok(())
     }
@@ -982,10 +985,10 @@ mod tests {
         // still owed.
         assert_eq!(ctx.ndx_segments.len(), 3);
         ctx.segments_released_mid_walk = 2;
-        ctx.segment_echoes_owed = 1;
+        ctx.segment_echoes_owed.push_back(0);
 
         assert!(ctx.ensure_flat_idx(2, &mut reader, &mut codec).unwrap());
-        assert_eq!(ctx.segment_echoes_owed, 0, "the echo was absorbed");
+        assert!(ctx.segment_echoes_owed.is_empty(), "the echo was absorbed");
         assert_eq!(ctx.file_list.live_start(), 1, "segment 0 freed locally");
         assert_eq!(ctx.file_list().len(), 2);
         assert_eq!(ctx.sender_ndx_dones.get(), 1);

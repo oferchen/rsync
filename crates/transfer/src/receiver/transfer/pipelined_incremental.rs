@@ -10,17 +10,18 @@ use std::path::PathBuf;
 
 use logging::{PhaseTimer, debug_log, info_log};
 use protocol::CompatibilityFlags;
-use protocol::codec::{MonotonicNdxWriter, NdxCodecEnum, create_ndx_codec};
+use protocol::codec::{MonotonicNdxWriter, create_ndx_codec};
 
 use crate::pipeline::PipelineConfig;
 use crate::pipeline::receiver::DelayedUpdate;
 use crate::receiver::PipelineSetup;
-use crate::receiver::ndx_stream::read_ndx_and_attrs;
+use crate::receiver::ReceiverContext;
 use crate::receiver::stats::TransferStats;
-use crate::receiver::{REDO_CHECKSUM_LENGTH, ReceiverContext};
 
 use super::candidate_feed::CandidateFeed;
+use super::list_walk::ListWalk;
 use super::mode::ReceiverMode;
+use super::request_pass::PassIo;
 
 impl ReceiverContext {
     /// Runs the receiver with incremental directory creation and failed-dir tracking.
@@ -58,7 +59,7 @@ impl ReceiverContext {
             && !self.should_emit_itemize()
             && matches!(self.select_mode(), ReceiverMode::Transfer);
         self.progress_active = progress.is_some();
-        let (file_count, mut setup) = self.setup_transfer(reader, writer)?;
+        let (file_count, setup) = self.setup_transfer(reader, writer)?;
 
         // upstream: main.c:1560-1568 - a client handed an empty list skips
         // do_recv() entirely and reports the io_error the end marker carried.
@@ -349,7 +350,6 @@ impl ReceiverContext {
                     &mut metadata_errors,
                     false,
                     0,
-                    true,
                     &mut progress,
                     &mut ndx_write_codec,
                     &mut ndx_read_codec,
@@ -360,8 +360,6 @@ impl ReceiverContext {
                 // Phase 2: redo pass for files that failed checksum verification.
                 redo_count = redo_indices.len();
                 if !redo_indices.is_empty() {
-                    setup.checksum_length = REDO_CHECKSUM_LENGTH;
-
                     // upstream: generator.c:3163 - the phase-2 redo re-enters the
                     // ordinary recv_generator() for the redo index, so the retry
                     // is a full re-request: ITEM_TRANSFER (generator.c:2874), a
@@ -399,7 +397,6 @@ impl ReceiverContext {
                         &mut metadata_errors,
                         true,
                         0,
-                        true,
                         &mut progress,
                         &mut ndx_write_codec,
                         &mut ndx_read_codec,
@@ -591,22 +588,17 @@ impl ReceiverContext {
     ///
     /// Dispatched from [`run_pipelined_incremental`](Self::run_pipelined_incremental)
     /// only when [`should_stream_incremental`](Self::should_stream_incremental)
-    /// holds. For each segment in turn it creates that segment's directories,
-    /// builds and transfers its candidate files, then - once the segment is
-    /// fully drained - emits a per-segment `NDX_DONE` to free the sender's
-    /// window (upstream R13/R17: `generator.c:2697-2719`). The marker-aware
-    /// reply read absorbs any later segment that interleaves with the transfer
-    /// replies, so the sender may stay ahead by its lookahead window without
-    /// desyncing this driver.
+    /// holds. [`ListWalk`] creates each list's directories, requests its files
+    /// and goes on to the next list without waiting for the answers; a finished
+    /// list is released with a per-list `NDX_DONE`, which frees the sender's
+    /// window. The marker-aware reply read takes in any later list that arrives
+    /// between the answers.
     ///
-    /// The per-entry post-passes (relative parents, symlinks, specials,
-    /// missing-args) run per segment, and a segment released on the wire is
-    /// dropped from the local list too (`release_segment_locally`), so resident
-    /// file-list memory is bounded by the sender's lookahead window rather than
-    /// the tree size. The redo pass, delayed updates and directory touch-up run
-    /// once at the end: a redo pins its segment (R17) and the touch-up reads the
+    /// A list released on the wire is dropped from the local list too
+    /// (`release_segment_locally`), so resident file-list memory is bounded by
+    /// the sender's lookahead window rather than the tree size. Delayed updates
+    /// and the directory touch-up run once at the end; the touch-up reads the
     /// retained directory entries.
-    #[allow(clippy::too_many_lines)]
     fn run_pipelined_incremental_streaming<
         R: Read,
         W: Write + crate::writer::MsgInfoSender + ?Sized,
@@ -616,22 +608,21 @@ impl ReceiverContext {
         writer: &mut W,
         pipeline_config: PipelineConfig,
         mut progress: Option<&mut dyn crate::TransferProgressCallback>,
-        mut setup: PipelineSetup,
+        setup: PipelineSetup,
         file_count: usize,
     ) -> io::Result<TransferStats> {
         let _t = PhaseTimer::new("receiver-transfer-incremental-streaming");
-        self.itemize_followers_per_segment = true;
+        self.streams_lists = true;
 
-        let mut stats = TransferStats {
+        // upstream: receiver.c:720-721 DEBUG_GTE(RECV, 1)
+        debug_log!(Recv, 1, "recv_files({}) starting", file_count);
+
+        let stats = TransferStats {
             files_listed: file_count,
             entries_received: file_count as u64,
             io_error: self.list_io_error_at(0) | self.flist_io_error,
             ..Default::default()
         };
-        // upstream: receiver.c:720-721 DEBUG_GTE(RECV, 1)
-        debug_log!(Recv, 1, "recv_files({}) starting", file_count);
-
-        let mut failed_dirs = crate::receiver::directory::FailedDirectories::new();
         let mut metadata_errors: Vec<(PathBuf, String)> = Vec::new();
 
         // upstream: io.c read_ndx keeps ONE connection-wide read state
@@ -639,275 +630,29 @@ impl ReceiverContext {
         // it: the sub-list markers (NDX_FLIST_OFFSET/NDX_FLIST_EOF, negative) and
         // the per-file transfer echoes (positive) are diff-encoded against the
         // same running base. The receiver therefore reads BOTH through a single
-        // inbound codec: pulling a sub-list segment mid-walk and reading a
-        // transfer echo must not diverge, or the second stream to touch a marker
-        // decodes its diff against a stale base and misframes the wire (an
-        // interleaved NDX_FLIST_OFFSET read as NDX_FLIST_EOF, then the following
-        // bytes as a bogus file index). io.c write_ndx keeps its own single
-        // WRITE state, mirrored by `ndx_write_codec`; the phase-2 redo re-requests
-        // through that same write state, so both codecs are threaded across every
-        // segment and the redo pass.
+        // inbound codec. io.c write_ndx keeps its own single WRITE state, mirrored
+        // by `ndx_write_codec`; both are threaded across every list and the redo.
         let mut ndx_write_codec = MonotonicNdxWriter::new(self.protocol.as_u8());
         let mut ndx_read_codec = create_ndx_codec(self.protocol.as_u8());
 
-        let mut files_transferred = 0usize;
-        let mut transferred_file_size = 0u64;
-        let mut bytes_received = 0u64;
-        let mut literal_data = 0u64;
-        let mut matched_data = 0u64;
-        let mut all_delayed_updates: Vec<DelayedUpdate> = Vec::new();
-        let mut all_redo_indices: Vec<usize> = Vec::new();
-        // Plain-`-v` directory NAME lines, accumulated per segment (each segment's
-        // entries are the only ones resident when it is walked). Mirrors the batch
-        // driver's up-front `verbose_dir_name_lines`, split across segments.
-        let verbose_dir_names = self.config.flags.verbose
-            && self.config.connection.client_mode
-            && !self.should_emit_itemize();
-        let mut all_verbose_dir_lines: Vec<(usize, String)> = Vec::new();
-
-        // Per-segment walk. `segment_idx` addresses `ndx_segments`; `cur_idx`
-        // tracks how many segments have been fully processed, which is what
-        // gates the mid-walk NDX_DONE (upstream frees `first_flist` only once
-        // `cur_flist` has advanced past it).
-        let mut segment_idx = 0usize;
-        let mode = self.select_mode();
-        // Same gate as the batch driver: a dry run (and --only-write-batch,
-        // which implies it) reports directories from its plan pass, so walking
-        // them here too would record every directory row twice.
-        let walk_dirs = !self.config.flags.dry_run;
-        loop {
-            // Make sure segment `segment_idx` exists (pull the next frame while
-            // the table has not reached it and the stream has not ended).
-            while segment_idx >= self.ndx_segments.len() && !self.flist_eof {
-                let probe = self.file_list.len();
-                if !self.ensure_flat_idx(probe, reader, &mut ndx_read_codec)? {
-                    break;
-                }
-                // upstream: generator.c:3376-3379 - the current list is done
-                // and the next is not here yet, so wait_for_receiver() reads;
-                // that read queues a keepalive, unflushed (io.c:997-1000).
-                writer.keepalive_after_read()?;
-            }
-            if segment_idx >= self.ndx_segments.len() {
-                break;
-            }
-            let seg_start = self.ndx_segments[segment_idx].0;
-            let seg_end = self.segment_end(segment_idx);
-
-            // upstream: generator.c:3317-3338 - delete in this sub-list's parent
-            // before walking it, empty sub-lists included (every destination
-            // entry of an empty source directory is extraneous). The io_error
-            // guard inside must see the trailers of the lists up to this one and
-            // every MSG_IO_ERROR read so far, as upstream's global does.
-            stats.io_error |=
-                self.list_io_error_at(segment_idx) | self.flist_io_error | reader.take_io_error();
-            // upstream: flist.c:3418-3428 roots the first list at `.`, and
-            // generator.c:3317-3325 runs recv_generator() on a list's directory -
-            // stat and itemize - before delete_in_dir() changes its mtime.
-            // Later heads were itemized from their parent's segment already.
-            let early_head = if walk_dirs {
-                self.segment_root_head(segment_idx)
-            } else {
-                None
-            };
-            if let Some(flist_idx) = early_head {
-                self.walk_streamed_directory(
-                    flist_idx,
-                    &setup,
-                    &mut *writer,
-                    &mut failed_dirs,
-                    &mut stats,
-                )?;
-            }
-            self.delete_in_segment(
-                segment_idx,
-                &setup.dest_dir,
-                #[cfg(unix)]
-                setup.sandbox.as_ref(),
-                &failed_dirs,
-                writer,
-                &mut stats,
-            )?;
-
-            // upstream: generator.c:3317-3324 - an empty sub-list still itemizes
-            // its directory, so only a segment with no held row is skipped.
-            if seg_start >= seg_end && !self.segment_has_deferred_head(segment_idx) {
-                // An empty segment (e.g. a sub-list of only tombstones): nothing
-                // to create or transfer, but it still counts toward the
-                // per-segment NDX_DONE. Release it if it is not the last.
-                self.release_completed_segment_if_older(
-                    segment_idx,
-                    &all_redo_indices,
-                    &mut ndx_write_codec,
-                    writer,
-                )?;
-                segment_idx += 1;
-                continue;
-            }
-            let range = seg_start..seg_end;
-
-            // Plain-`-v` directory names for this segment, computed BEFORE its
-            // directories are created so each stat is pre-transfer (the same gate
-            // the batch driver applies to the whole list up front). When
-            // interleaving, buffer each under its flist index so it is released
-            // just before its first child in the transfer loop; always accumulate
-            // for the non-interleave end-of-run block below.
-            if verbose_dir_names {
-                let seg_lines =
-                    self.verbose_dir_name_lines_in_range(range.clone(), &setup.dest_dir);
-                if self.interleave_names {
-                    for (idx, name) in &seg_lines {
-                        self.buffer_deferred_name(*idx, format!("{name}\n"));
-                    }
-                }
-                all_verbose_dir_lines.extend(seg_lines);
-            }
-
-            // Directory-creation pass for this segment (a directory must exist
-            // before its children are written). Mirrors the batch dir loop,
-            // restricted to the segment's range. upstream: generator.c:1773 /
-            // :2742 itemize new / existing directory.
-            for flist_idx in range.clone() {
-                if !walk_dirs
-                    || early_head == Some(flist_idx)
-                    || !self.file_list[flist_idx].is_dir()
-                {
-                    continue;
-                }
-                self.walk_streamed_directory(
-                    flist_idx,
-                    &setup,
-                    &mut *writer,
-                    &mut failed_dirs,
-                    &mut stats,
-                )?;
-            }
-
-            // upstream: generator.c:3317-3324 - the directory this sub-list
-            // expands is itemized ahead of the sub-list's own entries.
-            if mode == ReceiverMode::Transfer
-                && let Some((idx, iflags)) = self.release_segment_head_row(segment_idx)
-            {
-                self.no_transfer_itemize
-                    .borrow_mut()
-                    .push((idx, iflags as u16));
-            }
-
-            // The per-entry passes upstream's recv_generator() runs inline
-            // (missing args generator.c:2694-2700, symlinks :2388-2446,
-            // devices and specials :2475-2504), over this segment only so its
-            // entries can be released once the sender frees the list. They run
-            // before the segment's transfer requests, as in the batch driver: a
-            // server receiver's itemize rows for these entries ride the
-            // segment's own request stream (generator.c:665-676), so a row
-            // recorded after it would go out with a later segment, after its
-            // own sub-list was freed.
-            self.run_segment_post_passes(range.clone(), &setup, &failed_dirs, writer)?;
-            // Build and transfer this segment's candidate files. The threaded
-            // codec pair keeps the request-stream NDX diff-state connection-wide
-            // across every segment. A segment that interleaves during these
-            // replies is absorbed by the marker-aware reply read.
-            let files_to_transfer = self.build_files_to_transfer_in_range(
-                range.clone(),
-                writer,
-                &setup.dest_dir,
-                #[cfg(unix)]
-                setup.sandbox.as_deref(),
-                &setup.metadata_opts,
-                Some(&failed_dirs),
-                &mut metadata_errors,
-                &mut stats,
-                setup.acl_cache.as_ref(),
-                setup.acl_id_map.as_deref(),
-            )?;
-            match mode {
-                ReceiverMode::NonTransfer(non_transfer) => {
-                    // upstream: generator.c:2016-2022 / :2294-2399 - the
-                    // per-entry work of a non-transfer mode, run over this
-                    // sub-list only; the echo reads absorb any sub-list the
-                    // sender interleaves ahead of them.
-                    let (seg_transferred, seg_size) = self.run_non_transfer_segment(
-                        non_transfer,
-                        range,
-                        segment_idx..segment_idx + 1,
-                        reader,
-                        writer,
-                        &setup,
-                        &files_to_transfer,
-                        &mut stats,
-                        &mut ndx_write_codec,
-                        &mut ndx_read_codec,
-                    )?;
-                    files_transferred += seg_transferred;
-                    transferred_file_size += seg_size;
-                }
-                ReceiverMode::Transfer => {
-                    // Progress accounting: `files_transferred` is the running total from
-                    // prior segments (the offset so `files_done` keeps climbing across
-                    // segments), and `flist_eof` reports whether the sub-list stream has
-                    // ended (false while more segments may still arrive - upstream's
-                    // `ir-chk` phase).
-                    let files_done_offset = files_transferred;
-                    let flist_complete = self.flist_eof;
-                    let (
-                        seg_transferred,
-                        seg_size,
-                        seg_bytes,
-                        seg_literal,
-                        seg_matched,
-                        seg_redo,
-                        seg_delayed,
-                    ) = self.run_pipeline_loop_decoupled(
-                        reader,
-                        writer,
-                        pipeline_config.clone(),
-                        &setup,
-                        CandidateFeed::Ready(files_to_transfer),
-                        &mut metadata_errors,
-                        false,
-                        files_done_offset,
-                        flist_complete,
-                        &mut progress,
-                        &mut ndx_write_codec,
-                        &mut ndx_read_codec,
-                        false,
-                    )?;
-                    files_transferred += seg_transferred;
-                    transferred_file_size += seg_size;
-                    bytes_received += seg_bytes;
-                    literal_data += seg_literal;
-                    matched_data += seg_matched;
-                    all_redo_indices.extend(seg_redo);
-                    all_delayed_updates.extend(seg_delayed);
-                    self.itemize_segment_hardlink_followers(
-                        range,
-                        &setup,
-                        reader,
-                        writer,
-                        &mut ndx_write_codec,
-                        &mut ndx_read_codec,
-                    )?;
-                }
-            }
-
-            // The segment is now fully drained (no in-progress files). Release
-            // the OLDEST not-yet-released segment strictly older than the one
-            // just finished (upstream frees `first_flist` only while
-            // `cur_flist != first_flist`; the current/last segment is freed by
-            // the finalize handshake). R17: a segment with files awaiting the
-            // phase-2 redo is pinned - not released here - because its flist
-            // must stay resident on the sender for the redo re-request.
-            if !self.config.write.delay_symlinks || self.config.flags.dry_run {
-                self.release_completed_segment_if_older(
-                    segment_idx,
-                    &all_redo_indices,
-                    &mut ndx_write_codec,
-                    writer,
-                )?;
-            }
-
-            segment_idx += 1;
-        }
+        let mut walk = ListWalk::new(self, &setup, pipeline_config, stats);
+        let mut io = PassIo {
+            reader: &mut *reader,
+            writer: &mut *writer,
+            ndx_write: &mut ndx_write_codec,
+            ndx_read: &mut ndx_read_codec,
+            metadata_errors: &mut metadata_errors,
+            progress: &mut progress,
+        };
+        let outcome = walk.run(self, &mut io);
+        let totals = walk.close(self, &mut io, outcome)?;
+        let ListWalk {
+            mut stats,
+            failed_dirs,
+            dir_lines,
+            redo_count,
+            ..
+        } = walk;
 
         // Non-interleave `-v` directory names: emitted as an end-of-run block
         // exactly as the batch driver does (upstream generator.c:2331-2334). On
@@ -915,59 +660,10 @@ impl ReceiverContext {
         // set, so these were already released alongside their children above and
         // trailing ones flush via flush_names_all; this block covers the
         // non-interleave configuration for parity with the batch driver.
-        if verbose_dir_names && !self.interleave_names {
-            for (_idx, name) in &all_verbose_dir_lines {
+        if !self.interleave_names {
+            for (_idx, name) in &dir_lines {
                 info_log!(Name, 1, "{name}");
             }
-        }
-
-        // Phase 2: redo pass for files that failed checksum verification,
-        // deferred until every segment is materialized so a redo index resolves
-        // against the complete list. Mirrors the batch driver's redo block,
-        // threading the same codec pair. upstream: generator.c:2654-2694.
-        let redo_count = all_redo_indices.len();
-        if !all_redo_indices.is_empty() {
-            setup.checksum_length = REDO_CHECKSUM_LENGTH;
-            let redo_files: Vec<(usize, PathBuf, u32)> = all_redo_indices
-                .iter()
-                .filter_map(|&idx| {
-                    self.file_list.get(idx).map(|entry| {
-                        let p = entry.path();
-                        let file_path = if p.as_os_str() == "." {
-                            setup.dest_dir.clone()
-                        } else {
-                            setup.dest_dir.join(p)
-                        };
-                        (idx, file_path, crate::generator::ItemFlags::ITEM_TRANSFER)
-                    })
-                })
-                .collect();
-            // The redo pass runs after the whole walk, so the sub-list stream has
-            // ended (flist complete) and `files_transferred` is the running total
-            // across every segment.
-            let redo_files_done_offset = files_transferred;
-            let (redo_tx, redo_size, redo_bytes, redo_literal, redo_matched, _, redo_delayed) =
-                self.run_pipeline_loop_decoupled(
-                    reader,
-                    writer,
-                    pipeline_config,
-                    &setup,
-                    CandidateFeed::Ready(redo_files),
-                    &mut metadata_errors,
-                    true,
-                    redo_files_done_offset,
-                    true,
-                    &mut progress,
-                    &mut ndx_write_codec,
-                    &mut ndx_read_codec,
-                    false,
-                )?;
-            files_transferred += redo_tx;
-            transferred_file_size += redo_size;
-            bytes_received += redo_bytes;
-            literal_data += redo_literal;
-            matched_data += redo_matched;
-            all_delayed_updates.extend(redo_delayed);
         }
 
         // upstream: receiver.c:755-756 then :594-595 - delay-updates rename then
@@ -976,11 +672,11 @@ impl ReceiverContext {
         self.finalize_delayed_updates_and_hardlinks(
             &setup.dest_dir,
             setup.sandbox.as_deref(),
-            &all_delayed_updates,
+            &totals.delayed,
             writer,
         )?;
         #[cfg(not(unix))]
-        self.finalize_delayed_updates_and_hardlinks(&setup.dest_dir, &all_delayed_updates, writer)?;
+        self.finalize_delayed_updates_and_hardlinks(&setup.dest_dir, &totals.delayed, writer)?;
 
         if self.config.write.delay_symlinks && !self.config.flags.dry_run {
             #[cfg(unix)]
@@ -990,11 +686,11 @@ impl ReceiverContext {
             self.flush_no_transfer_itemize(writer, ndx_write_codec.inner_mut())?;
         }
 
-        stats.files_transferred = files_transferred;
-        stats.transferred_file_size = transferred_file_size;
-        stats.bytes_received = bytes_received;
-        stats.literal_data = literal_data;
-        stats.matched_data = matched_data;
+        stats.files_transferred = totals.files;
+        stats.transferred_file_size = totals.file_size;
+        stats.bytes_received = totals.bytes_received;
+        stats.literal_data = totals.literal_bytes;
+        stats.matched_data = totals.matched_bytes;
         stats.touched_blocks_4k = self.touched_blocks_4k;
         stats.total_source_bytes = self.total_source_size();
         self.apply_received_list_counts(&mut stats);
@@ -1046,67 +742,6 @@ impl ReceiverContext {
             || self.got_xfer_error.get();
 
         Ok(stats)
-    }
-
-    /// Emits one per-segment `NDX_DONE` for the oldest not-yet-released segment
-    /// when `cur_segment_idx` has advanced strictly past it (upstream R13:
-    /// `cur_flist != first_flist`) and the segment has no files awaiting the
-    /// phase-2 redo (R17). Increments `segments_released_mid_walk` so
-    /// `exchange_phase_done` emits the remainder and the total per-segment
-    /// `NDX_DONE` count on the wire is unchanged.
-    ///
-    /// The sender's echo is not awaited here: it is owed
-    /// (`segment_echoes_owed`) and absorbed by whichever later read meets it,
-    /// which then frees the segment locally. Waiting for it cost one round
-    /// trip per segment, which upstream's generator never pays.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `generator.c:3186-3196` - `check_for_finished_files` writes `NDX_DONE`
-    ///   and goes on; `sender.c:591-606` echoes it.
-    /// - `receiver.c:923-932` - `recv_files` frees `first_flist` on the echo.
-    fn release_completed_segment_if_older<W: Write + ?Sized>(
-        &mut self,
-        cur_segment_idx: usize,
-        pending_redo: &[usize],
-        ndx_write_codec: &mut MonotonicNdxWriter,
-        writer: &mut W,
-    ) -> io::Result<()> {
-        use protocol::codec::NdxCodec;
-
-        // Only release a segment strictly older than the current one; the
-        // current/last segment is retired by the finalize handshake.
-        if self.segments_released_mid_walk >= cur_segment_idx {
-            return Ok(());
-        }
-        // R17: upstream check_for_finished_files stops freeing at the first
-        // flist whose files still await the phase-2 redo (generator.c:3202:
-        // `if (first_flist->to_redo) ... break`). The streaming driver defers the redo pass
-        // until after the whole walk, so the oldest un-released segment's flist
-        // must stay resident on the sender until that redo re-requests it by
-        // NDX; freeing it here would strand the re-request. Pin it - and, since
-        // releases are strictly in order, pinning the oldest also holds every
-        // newer segment, exactly upstream's `break`. The pinned NDX_DONEs are
-        // emitted by the finalize handshake, which runs after the redo pass, so
-        // the total on-wire NDX_DONE count is unchanged.
-        let rel = self.segments_released_mid_walk;
-        let seg_lo = self.ndx_segments[rel].0;
-        let seg_hi = self.ndx_segments[rel + 1].0;
-        if pending_redo
-            .iter()
-            .any(|&ndx| ndx >= seg_lo && ndx < seg_hi)
-        {
-            return Ok(());
-        }
-
-        // Flushed at once so the sender can refill its window; a superset of
-        // upstream's maybe_flush_socket(), which flushes only after flist_eof
-        // and relies on perform_io() draining output before any blocking read.
-        ndx_write_codec.write_ndx_done(&mut *writer)?;
-        writer.flush()?;
-        self.segment_echoes_owed += 1;
-        self.segments_released_mid_walk += 1;
-        Ok(())
     }
 
     /// The flist index of the `.` entry heading segment `segment_idx`, when that
@@ -1173,71 +808,6 @@ impl ReceiverContext {
             None if self.skips_implied_dir(file_entry) => {}
             None => {
                 stats.directories_failed += 1;
-            }
-        }
-        Ok(())
-    }
-
-    /// Itemizes this sub-list's new hard-link followers to a pushing client, then
-    /// reads the sender's echo of each before the walk goes on.
-    ///
-    /// The echoes share the ordered stream with everything the walk reads next -
-    /// the per-sub-list `NDX_DONE` echo and the next sub-list's transfer replies -
-    /// so they are consumed here, where they arrive. The read absorbs any
-    /// sub-list the sender queues ahead of an echo (the receiver is the sink).
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `hlink.c:307-504` - `hard_link_check()` / `finish_hard_link()` itemize
-    ///   a follower once its leader is done, while the generator walks the
-    ///   follower's sub-list.
-    /// - `sender.c:643-661` - the sender echoes every non-transfer item.
-    /// - `receiver.c:1304-1317` - `recv_files()` consumes each echo inline.
-    fn itemize_segment_hardlink_followers<R: Read, W: Write + ?Sized>(
-        &mut self,
-        range: std::ops::Range<usize>,
-        setup: &PipelineSetup,
-        reader: &mut R,
-        writer: &mut W,
-        ndx_write_codec: &mut MonotonicNdxWriter,
-        ndx_read_codec: &mut NdxCodecEnum,
-    ) -> io::Result<()> {
-        let mut next = range.start;
-        while next < range.end {
-            // The map is borrowed for the write only: the echo read below
-            // may take in a new sub-list.
-            let leaders = self.hardlink_leaders();
-            #[cfg(unix)]
-            let resume = self.emit_hardlink_follower_itemize(
-                writer,
-                ndx_write_codec.inner_mut(),
-                &leaders,
-                next..range.end,
-                &setup.dest_dir,
-                setup.sandbox.as_deref(),
-            )?;
-            #[cfg(not(unix))]
-            let resume = self.emit_hardlink_follower_itemize(
-                writer,
-                ndx_write_codec.inner_mut(),
-                &leaders,
-                next..range.end,
-                &setup.dest_dir,
-            )?;
-            drop(leaders);
-            next = resume;
-            // No decline can arrive here: the segment's request window is
-            // drained before these rows are written, and a sender declines
-            // only a transfer request (sender.c:747, 816, 846).
-            for _ in 0..self.hardlink_follower_echoes.take() {
-                let Some((ndx, _)) =
-                    read_ndx_and_attrs(reader, ndx_read_codec, self, false, false)?
-                else {
-                    return Err(protocol::protocol_violation(
-                        "expected the echo of a hard-link follower row, got NDX_DONE",
-                    ));
-                };
-                self.trace_recv_files(ndx);
             }
         }
         Ok(())
@@ -1310,6 +880,7 @@ mod itemize_order_tests {
     use crate::receiver::ReceiverContext;
     use crate::receiver::directory::FailedDirectories;
     use crate::receiver::stats::TransferStats;
+    use crate::receiver::transfer::list_walk::Unfinished;
     use crate::role::ServerRole;
 
     fn handshake() -> HandshakeResult {
@@ -1564,7 +1135,7 @@ mod itemize_order_tests {
     /// the segment count, whether emitted mid-walk (streaming) or in the finalize
     /// burst (batch) - so moving the emission never double-emits or drops one.
     ///
-    /// Drives the REAL `release_completed_segment_if_older` (mid-walk) and the
+    /// Drives the REAL `release_finished_lists` (mid-walk) and the
     /// REAL `exchange_phase_done` (finalize), not reimplementations, over a
     /// windowed segment table. For an INC_RECURSE proto-32 receiver the finalize
     /// handshake also writes exactly 2 non-per-segment markers (the phase
@@ -1634,8 +1205,14 @@ mod itemize_order_tests {
             // per-segment-boundary release).
             let mut mid_write = MonotonicNdxWriter::new(PROTO);
             for cur in 1..num_segments {
-                ctx.release_completed_segment_if_older(cur, &[], &mut mid_write, &mut sink)
-                    .expect("mid-walk release must not error");
+                ctx.release_finished_lists(
+                    cur,
+                    Unfinished::default(),
+                    &mut 0,
+                    &mut mid_write,
+                    &mut sink,
+                )
+                .expect("mid-walk release must not error");
             }
             let released = ctx.segments_released_mid_walk;
 
@@ -1730,8 +1307,14 @@ mod itemize_order_tests {
             let mut sink: Vec<u8> = Vec::new();
             let mut mid_write = MonotonicNdxWriter::new(PROTO);
             for cur in 1..SEGMENTS {
-                ctx.release_completed_segment_if_older(cur, &[], &mut mid_write, &mut sink)
-                    .expect("mid-walk release");
+                ctx.release_finished_lists(
+                    cur,
+                    Unfinished::default(),
+                    &mut 0,
+                    &mut mid_write,
+                    &mut sink,
+                )
+                .expect("mid-walk release");
             }
             // The finalize handshake must cope with the released prefix.
             let mut fin_write = create_ndx_codec(PROTO);
@@ -1791,7 +1374,7 @@ mod itemize_order_tests {
 
         // Drives the mid-walk release loop over the segment table with the given
         // redo indices; returns (segments_released_mid_walk, mid-walk NDX_DONEs).
-        let run = |pending_redo: &[usize]| -> (usize, usize) {
+        let run = |pending_redo: Option<usize>| -> (usize, usize) {
             let mut hs = handshake();
             hs.compat_flags = Some(CompatibilityFlags::INC_RECURSE);
             let config = ServerConfig {
@@ -1818,23 +1401,23 @@ mod itemize_order_tests {
             let mut sink: Vec<u8> = Vec::new();
             let mut mid_write = MonotonicNdxWriter::new(PROTO);
             for cur in 1..num_segments {
-                ctx.release_completed_segment_if_older(
-                    cur,
-                    pending_redo,
-                    &mut mid_write,
-                    &mut sink,
-                )
-                .expect("mid-walk release must not error");
+                let unfinished = Unfinished {
+                    first: pending_redo.map(|idx| ctx.flat_to_wire_ndx(idx)),
+                    ..Default::default()
+                };
+                ctx.release_finished_lists(cur, unfinished, &mut 0, &mut mid_write, &mut sink)
+                    .expect("mid-walk release must not error");
             }
             assert_eq!(
-                ctx.segment_echoes_owed, ctx.segments_released_mid_walk,
+                ctx.segment_echoes_owed.len(),
+                ctx.segments_released_mid_walk,
                 "each mid-walk NDX_DONE owes one echo, read later, never here"
             );
             (ctx.segments_released_mid_walk, sink.len() / ndx_done_len)
         };
 
         // Control: no redo -> segments 0,1,2 all release mid-walk.
-        let (released_none, dones_none) = run(&[]);
+        let (released_none, dones_none) = run(None);
         assert_eq!(
             released_none, 3,
             "no redo: cur 1..4 releases segments 0,1,2"
@@ -1847,7 +1430,7 @@ mod itemize_order_tests {
         // A redo file in segment 1's flat range [per, 2*per) pins segment 1,
         // which (by in-order release) also holds segments 2 and 3; only the
         // segment before the pin frees mid-walk.
-        let (released_redo, dones_redo) = run(&[per]);
+        let (released_redo, dones_redo) = run(Some(per));
         assert_eq!(
             released_redo, 1,
             "a redo in segment 1 pins it and every newer segment; only segment 0 frees"

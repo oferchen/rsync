@@ -345,6 +345,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - On Linux, oc-rsync does not use transparent huge pages. On a host where they are always on, a pull of 100,000 files peaks at about 24 MiB instead of 61 to 66 MiB (#8342)
 - File lists use less memory: directory names are shared, finished parts are released, metadata is carried per file, and each distinct ACL is kept once (#7216, #7229, #7756, #7973, #7977, #8063, #9089)
 - An update over a slow link no longer waits once per directory: a push of 10,000 unchanged files in 100 directories with 2 ms delay takes 0.14 s instead of 0.69 s (#9004)
+- A push or pull goes on to the next directory while files of earlier ones are still on their way, as rsync does. Builds after 0.6.4 waited one network round trip for each directory with a new or changed file: 500 directories at 20 ms took 10.6 s, rsync 3.5.2 takes 0.4 s (#9685)
 - `-X` no longer writes attributes again that have not changed: an unchanged `-aX` push of 10,000 files takes 0.133 s instead of 0.206 s (rsync 3.5.2: 0.164 s), and the change time of the files stays (#9131)
 - A receiver no longer spins while the disk is the slower side: user CPU for 100,000 small files falls from about 5 s to about 2 s (#8896)
 - `--checksum` hashes files in parallel, on a local copy and on the sender (#8249, #8312)
@@ -388,6 +389,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - The server's arguments are built as rsync builds them, so spaces, quotes, wildcards and `~/` in option values reach the server intact (#6857, #6880, #6881, #6887, #6926, #6927, #6938, #6979, #7085, #7399, #8037, #8114, #8232)
 - A push with nothing to send to a destination that does not exist exits 0, or 23 for a missing source, not 3 (#9179)
 - A pull or push whose destination cannot be used stops with exit 3 or 11 and rsync's message before any transfer, also with `-n` (#8287, #8344, #8404)
+- A file that fails its check is sent again before the receiver waits for more directories. With more than about 1,000 entries behind it, a push or pull did not end; oc-rsync 0.6.4 exited 2 or 12 for any such file (#9696)
 
 #### Working with other rsync versions
 
