@@ -17,6 +17,7 @@
 //!   symlinks, and other special entries.
 //! - [`partial_resume`] - temp-file guard, relative-parent creation, and
 //!   reference-directory lookups used during partial/resume transfers.
+//! - [`output_cap`] - how much unsent output holds the next request back.
 //! - [`mode_dispatch`] - the shared drive-mode decision and the wire shape of
 //!   each mode that moves no file data, asserted under both `incremental-flist`
 //!   settings.
@@ -49,6 +50,7 @@ mod mode_dispatch;
 mod munge_symlinks;
 #[cfg(unix)]
 mod network_failure_settles_disk_results;
+mod output_cap;
 mod partial_resume;
 mod post_decision_name_emission;
 mod push_metadata_itemize;

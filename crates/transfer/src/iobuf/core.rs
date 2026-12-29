@@ -18,13 +18,17 @@
 //! A read never waits for output alone. What the transport has no room for
 //! stays in a backlog, and the wait for input also waits for room for it, as
 //! perform_io() polls both directions whatever its caller needs.
+//!
+//! The receiving side's writes do not wait either ([`Core::keep_output`]). It is
+//! one thread here and two processes in rsync, whose receiver goes on reading
+//! while the generator waits for room (upstream: main.c do_recv()).
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use bandwidth::BandwidthLimiter;
@@ -73,6 +77,9 @@ pub(crate) struct Core<'a> {
     /// Output the transport had no room for. It leaves ahead of everything
     /// written later.
     backlog: VecDeque<u8>,
+    /// Where the size of the backlog is shown when a write may add to it instead
+    /// of waiting; `None` where writes wait.
+    unsent: Option<Arc<AtomicUsize>>,
     /// Whether a read that needed input may queue a keepalive on `mux`; only
     /// the sending side's reads do (upstream: io.c:1762 returns for a process
     /// that is not yet sender, receiver or generator, and a forked
@@ -108,6 +115,7 @@ impl<'a> Core<'a> {
             closing: false,
             mux: None,
             backlog: VecDeque::new(),
+            unsent: None,
             keepalive_on_read: false,
         }))
     }
@@ -144,6 +152,15 @@ impl<'a> Core<'a> {
         let mut core = core.borrow_mut();
         core.closing = true;
         core.stop_at = None;
+    }
+
+    /// Makes writes and flushes return without waiting for room. What does not
+    /// fit is kept, and `unsent` shows how many bytes that are: who writes on
+    /// demand holds back while they are many.
+    ///
+    /// The reads send it, and [`Core::finish_output`] what is left at the end.
+    pub(crate) fn keep_output(core: &SharedCore<'a>, unsent: Arc<AtomicUsize>) {
+        core.borrow_mut().unsent = Some(unsent);
     }
 
     /// Hands the core the multiplex output buffer to write out before it
@@ -272,6 +289,10 @@ impl<'a> Core<'a> {
     /// `buf` was taken, so the caller's frame stays intact.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.check_stop_time()?;
+        if self.unsent.is_some() {
+            self.write_or_keep(buf)?;
+            return Ok(buf.len());
+        }
         loop {
             self.send_backlog()?;
             if self.backlog.is_empty()
@@ -351,7 +372,14 @@ impl<'a> Core<'a> {
                 break;
             }
         }
+        self.show_unsent();
         Ok(())
+    }
+
+    fn show_unsent(&self) {
+        if let Some(unsent) = &self.unsent {
+            unsent.store(self.backlog.len(), Ordering::Relaxed);
+        }
     }
 
     /// Writes `buf` as far as the transport has room and keeps the rest for
@@ -366,14 +394,16 @@ impl<'a> Core<'a> {
             }
         }
         self.backlog.extend(rest);
+        self.show_unsent();
         Ok(())
     }
 
-    /// Writes out what earlier writes left behind, waiting for room.
+    /// Writes out what earlier writes left behind, waiting for room where
+    /// writes wait.
     fn flush(&mut self) -> io::Result<()> {
         loop {
             self.send_backlog()?;
-            if self.backlog.is_empty() {
+            if self.backlog.is_empty() || self.unsent.is_some() {
                 return self.transport.flush();
             }
             self.wait(false, true)?;
@@ -1049,6 +1079,31 @@ mod tests {
 
         assert_eq!(answered, 1, "the peer closed instead of answering");
         assert_eq!(*taken.borrow(), b"\x03\x00\x00\x07abc");
+    }
+
+    /// WHY: the thread that writes the requests is the one that reads the file
+    /// data. If it waited for room while the peer waits for that data to be read,
+    /// neither would go on, so its writes never wait; and it must see how much is
+    /// kept, or its requests would fill the memory.
+    #[test]
+    fn a_receivers_writes_and_flushes_never_wait() {
+        let (core, mut mux, waits) = full_core_with_output(b"data");
+        let unsent = Arc::new(AtomicUsize::new(0));
+        Core::keep_output(&core, Arc::clone(&unsent));
+
+        mux.flush().unwrap();
+        mux.write_all(&vec![1u8; 100_000]).unwrap();
+        mux.flush().unwrap();
+
+        assert!(waits.borrow().is_empty());
+        assert_eq!(unsent.load(Ordering::Relaxed), 7 + 4 + 100_000);
+        let mut got = [0u8; 4];
+        CoreReader::new(&core).read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"data", "the input is still read");
+
+        Core::finish_output(&core).unwrap();
+        assert_eq!(unsent.load(Ordering::Relaxed), 0);
+        assert_eq!(waits.borrow().len(), 1, "only the end waits for room");
     }
 
     /// WHY: a peer that is blocked writing more than the input buffer holds makes

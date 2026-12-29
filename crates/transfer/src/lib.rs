@@ -1240,6 +1240,10 @@ fn run_server_on_core(
         std::sync::Arc::clone(&bytes_sent_counter),
         sender_bandwidth_limiter(&config),
     );
+    let unsent_output = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    if config.role == ServerRole::Receiver {
+        iobuf::Core::keep_output(&core, Arc::clone(&unsent_output));
+    }
 
     // upstream: log.c:626-635 rwrite() - a server frames each diagnostic for
     // its peer the moment it is produced. Installed before the writer exists
@@ -1420,6 +1424,7 @@ fn run_server_on_core(
                 // upstream: flist.c:3233/3437 - recv_file_list() measures its span
                 // against the raw read counter to accumulate stats.flist_size.
                 ctx.set_raw_read_counter(std::sync::Arc::clone(&bytes_received_counter));
+                ctx.set_unsent_output(unsent_output);
                 ctx.set_fork_point(Arc::clone(&fork_point));
                 // upstream: io.c:1047 - stats.total_written tracking
                 let mut counting_writer = writer::CountingWriter::new(&mut writer);

@@ -16,8 +16,8 @@ use super::list_walk::Unfinished;
 /// macOS and Windows have not been checked.
 ///
 /// rsync 3.5.3 lets 64 KiB wait (io.c `IO_BUFFER_SIZE * 2`), because its
-/// perform_io() goes on reading while it writes. This limit can grow once the
-/// loop here does too.
+/// perform_io() goes on reading while it writes. This side does so only where the
+/// connection can be polled. This limit can grow once it can on Windows too.
 ///
 /// A client writes nothing else here but keepalives, which are counted, so its
 /// writes never wait for the sender. A server also sends messages of any

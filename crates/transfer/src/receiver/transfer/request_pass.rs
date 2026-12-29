@@ -142,16 +142,20 @@ impl InFlightRequests {
     ///
     /// Requests of one list go out as far as the window has slots, whatever
     /// their size. Those of several lists may be unanswered together only as
-    /// long as they all fit into the smallest pipe ([`WINDOW`]): this side does
-    /// not read while it writes, so a write that blocked behind a sender that is
-    /// itself writing would never end.
+    /// long as they all fit into the smallest pipe ([`WINDOW`]): where the
+    /// connection cannot be polled (Windows) this side does not read while it
+    /// writes, so a write that blocked behind a sender that is itself writing
+    /// would never end.
     ///
     /// With no request and nothing `other` unanswered a request always goes out.
+    /// While one is unanswered, none joins it when the `output_is_full`: reading
+    /// that answer lets the sender go on, and the output is sent meanwhile.
     ///
     /// upstream: io.c - the output buffer holds 64 KiB, and perform_io()
     /// goes on reading while it is written.
-    fn admits(&self, load: Load, other: usize) -> bool {
+    fn admits(&self, load: Load, other: usize, output_is_full: bool) -> bool {
         match self.loads.front() {
+            Some(_) if output_is_full => false,
             Some(oldest) if oldest.list == load.list => true,
             None if other == 0 => true,
             _ => self.has_room(load.bytes + other),
@@ -902,10 +906,15 @@ impl<'s> TransferPass<'s> {
             };
             // Messages kept back go out ahead of the request, as they were
             // written ahead of it. With nothing left to read the request goes
-            // along with those that fit: its answer proves them read.
+            // along with those that fit: its answer proves them read. A request
+            // never waits for room as such: its block sums may be larger than any
+            // pipe, and a sender that is blocked on file data makes no room until
+            // that data is read here.
             self.begin_list(ctx, io.writer, load.list);
             while (io.writer.keeps_messages_back() && self.awaits_answer(ctx))
-                || !self.window.admits(load, ctx.unechoed_release_bytes())
+                || !self
+                    .window
+                    .admits(load, ctx.unechoed_release_bytes(), ctx.output_is_full())
             {
                 self.answer(ctx, io)?;
             }
@@ -1351,6 +1360,18 @@ mod tests {
         assert_eq!(answered(&mut requests, 1), (1, 1));
         assert_eq!(answered(&mut requests, 3), (3, 3));
         assert!(requests.is_empty());
+    }
+
+    /// WHY: block sums of large files are kept in memory until the sender has room
+    /// for them. Without this bound a sender that is slow to read would leave the
+    /// sums of the whole window there; with no request to wait for, a refusal
+    /// would never end.
+    #[test]
+    fn no_request_joins_another_while_the_output_is_full() {
+        let load = Load { list: 0, bytes: 20 };
+        assert!(window(&[0]).admits(load, 0, false));
+        assert!(!window(&[0]).admits(load, 0, true));
+        assert!(window(&[]).admits(load, 0, true));
     }
 
     /// WHY: a decline for a file that was not asked for means the two ends no

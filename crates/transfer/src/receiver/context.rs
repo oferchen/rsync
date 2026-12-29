@@ -283,6 +283,8 @@ pub struct ReceiverContext {
     /// bytes - multiplex frame headers included - not decoded entry bytes.
     /// This handle is the same counter that feeds `bytes_received`.
     pub(in crate::receiver) raw_read_counter: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Bytes written for the sender that it has made no room for yet.
+    unsent_output: Arc<std::sync::atomic::AtomicUsize>,
     /// Marked when a pulling client reaches upstream's receiver/generator
     /// fork (main.c:1141); `None` when no caller asked for it.
     fork_point: Option<Arc<crate::ForkPoint>>,
@@ -911,6 +913,7 @@ impl ReceiverContext {
             flist_io_error: 0,
             peer_flist_io_error: 0,
             raw_read_counter: None,
+            unsent_output: Arc::default(),
             fork_point: None,
             flist_size: 0,
             received_files_total: 0,
@@ -1119,6 +1122,22 @@ impl ReceiverContext {
     /// before [`run`](Self::run) for `File list size` to be reported.
     pub fn set_raw_read_counter(&mut self, counter: Arc<std::sync::atomic::AtomicU64>) {
         self.raw_read_counter = Some(counter);
+    }
+
+    /// Attaches the count of written bytes that the sender has made no room for
+    /// yet, which the connection keeps up to date.
+    pub fn set_unsent_output(&mut self, unsent: Arc<std::sync::atomic::AtomicUsize>) {
+        self.unsent_output = unsent;
+    }
+
+    /// Whether so much output waits for room that no further request may join it
+    /// while another one is unanswered.
+    ///
+    /// upstream: io.c io_start_buffering_out() - the output buffer holds 64 KiB,
+    /// and the generator waits in perform_io() when it is full.
+    pub(in crate::receiver) fn output_is_full(&self) -> bool {
+        self.unsent_output.load(std::sync::atomic::Ordering::Relaxed)
+            >= protocol::iobuf::OUT_BUFFER_SIZE
     }
 
     /// Attaches the marker the receiver sets when it reaches the point where
