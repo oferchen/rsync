@@ -174,7 +174,7 @@ impl RuntimeOptions {
                     .ok_or_else(|| missing_argument_value("--module"))?;
                 inline_modules.push((options.modules.len() + inline_modules.len(), value));
             } else {
-                return Err(refused_option(argument, "unknown option", brand));
+                return Err(refused_daemon_option(argument, "unknown option", brand));
             }
         }
 

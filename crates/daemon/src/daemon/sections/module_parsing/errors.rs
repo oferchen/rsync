@@ -22,7 +22,7 @@ fn parse_runtime_bwlimit(value: &str) -> Result<Option<NonZeroU64>, &'static str
 ///
 /// upstream: options.c parse_arguments() - `rsync: <option>: <reason> (in
 /// daemon mode)` and the hint at its `daemon_error:` label.
-fn refused_option(argument: &OsStr, reason: &str, brand: Brand) -> DaemonError {
+fn refused_daemon_option(argument: &OsStr, reason: &str, brand: Brand) -> DaemonError {
     let argument = argument.to_string_lossy();
     let program = brand.daemon_program_name();
     daemon_syntax_error(format!(
@@ -42,7 +42,7 @@ fn read_option_number<T>(
 ) -> Result<T, DaemonError> {
     read(&value.to_string_lossy()).map_err(|reason| {
         let attached = argument.as_encoded_bytes().contains(&b'=');
-        refused_option(if attached { argument } else { value }, reason, brand)
+        refused_daemon_option(if attached { argument } else { value }, reason, brand)
     })
 }
 
