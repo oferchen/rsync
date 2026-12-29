@@ -167,14 +167,15 @@ impl ModuleDefinitionBuilder {
         self.auth_users = Some(users);
     }
 
-    /// Stores the module's `auth digest` floor.
+    /// Stores the module's `auth digest` floor. An empty value is an explicit
+    /// "no floor" that also overrides an inherited global one.
     ///
     /// Infallible by design: upstream accepts any string here (STRING,
     /// daemon-parm.txt:19) and only discovers an unsupported name when a client
     /// connects, refusing that one module rather than the daemon
     /// (authenticate.c:313-323 auth_server()).
     fn set_auth_digest(&mut self, digest: &str) {
-        self.auth_digest = normalize_auth_digest(digest);
+        self.auth_digest = Some(normalize_auth_digest(digest));
     }
 
     /// Stores the `refuse options` list.

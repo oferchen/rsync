@@ -364,13 +364,9 @@ struct PendingModule {
 /// The global values a module section copied when it was created.
 ///
 /// `module_defaults` holds the P_LOCAL defaults the dispatcher keeps in one bag;
-/// the other slots are the P_LOCAL directives the parser tracks separately from
-/// that bag (each carries a `ConfigDirectiveOrigin` for diagnostics).
+/// `use chroot` is tracked separately because it carries a
+/// `ConfigDirectiveOrigin` for diagnostics.
 struct CapturedModuleDefaults {
-    secrets_file: Option<PathBuf>,
-    incoming_chmod: Option<String>,
-    outgoing_chmod: Option<String>,
-    refuse_options: Option<Vec<String>>,
     use_chroot: Option<Option<bool>>,
     module_defaults: GlobalModuleDefaults,
 }
@@ -379,10 +375,6 @@ impl CapturedModuleDefaults {
     /// Snapshots the values a module section created right now would copy.
     fn capture(vars: &GlobalParseState) -> Self {
         Self {
-            secrets_file: vars.global_secrets_file.as_ref().map(|(v, _)| v.clone()),
-            incoming_chmod: vars.global_incoming_chmod.as_ref().map(|(v, _)| v.clone()),
-            outgoing_chmod: vars.global_outgoing_chmod.as_ref().map(|(v, _)| v.clone()),
-            refuse_options: vars.global_refuse_directives.last().map(|(v, _)| v.clone()),
             use_chroot: vars.global_use_chroot.as_ref().map(|(v, _)| *v),
             module_defaults: vars.module_defaults.clone(),
         }

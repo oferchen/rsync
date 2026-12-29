@@ -56,9 +56,6 @@ impl ModuleDefinitionBuilder {
     fn finish(
         self,
         config_path: &Path,
-        default_secrets: Option<&Path>,
-        default_incoming_chmod: Option<&str>,
-        default_outgoing_chmod: Option<&str>,
         default_use_chroot: Option<Option<bool>>,
         defaults: &GlobalModuleDefaults,
     ) -> Result<ModuleDefinition, DaemonError> {
@@ -136,7 +133,9 @@ impl ModuleDefinitionBuilder {
         // upstream: daemon-parm.txt:19 - `auth digest` is P_LOCAL, so a value in
         // the global section is the default for every module that does not set
         // its own, exactly like `auth users` above.
-        let auth_digest = self.auth_digest.or_else(|| defaults.auth_digest.clone());
+        let auth_digest = self
+            .auth_digest
+            .unwrap_or_else(|| defaults.auth_digest.clone().flatten());
         // upstream: authenticate.c:148-150 check_secret() - a module that
         // requires authentication but has no secrets file is not a config
         // error; every login to it fails with "no secrets file". A module's
@@ -147,7 +146,7 @@ impl ModuleDefinitionBuilder {
                 self.secrets_file.flatten()
             } else {
                 self.secrets_file
-                    .unwrap_or_else(|| default_secrets.map(Path::to_path_buf))
+                    .unwrap_or_else(|| defaults.secrets_file.clone().flatten())
             };
 
         // upstream: daemon-parm.txt:25,27,31 - exclude/filter/include are STRING
@@ -212,7 +211,10 @@ impl ModuleDefinitionBuilder {
             auth_users,
             auth_digest,
             secrets_file,
-            refuse_options: self.refuse_options.unwrap_or_default(),
+            refuse_options: self
+                .refuse_options
+                .or_else(|| defaults.refuse_options.clone())
+                .unwrap_or_default(),
             read_only: self.read_only.or(defaults.read_only).unwrap_or(true),
             write_only: self.write_only.or(defaults.write_only).unwrap_or(false),
             // upstream: clientserver.c:1292-1295 - `numeric ids` is a BOOL3
@@ -236,10 +238,10 @@ impl ModuleDefinitionBuilder {
                 .unwrap_or(MaxConnections::Unlimited),
             incoming_chmod: self
                 .incoming_chmod
-                .unwrap_or_else(|| default_incoming_chmod.map(str::to_string)),
+                .unwrap_or_else(|| defaults.incoming_chmod.clone().flatten()),
             outgoing_chmod: self
                 .outgoing_chmod
-                .unwrap_or_else(|| default_outgoing_chmod.map(str::to_string)),
+                .unwrap_or_else(|| defaults.outgoing_chmod.clone().flatten()),
             fake_super: self.fake_super.or(defaults.fake_super).unwrap_or(false),
             parallel_delta_scan: self
                 .parallel_delta_scan

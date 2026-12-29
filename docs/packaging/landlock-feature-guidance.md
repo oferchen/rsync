@@ -188,25 +188,21 @@ When a mandatory access control LSM (SELinux, AppArmor, Smack, Tomoyo) is presen
 
 | Lifecycle phase | Action | Rationale |
 |-----------------|--------|-----------|
-| Startup, before the listener binds | Pre-flight check: every module with `uid = root` requires `CAP_CHOWN`; missing the capability exits with an operator-facing error pointing at `setcap` / `AmbientCapabilities` / `--cap-add` | Failing loud at startup beats producing a `chown failed` mid-transfer once clients are connected. |
+| Startup, before the listener binds | A module with `uid = root` while the daemon lacks `CAP_CHOWN` gets a hint in the log file; the daemon starts | rsync 3.5.2 changes the user per connection and refuses only the module whose user it cannot take on, so one module must not stop the others. |
 | Immediately after `bind()` succeeds | `CAP_NET_BIND_SERVICE` dropped from effective, permitted, bounding sets | A worker compromised after bind cannot rebind 80, 443, or 22 to intercept traffic. |
 | Per-worker, at the same point Landlock engages | Every capability not in the per-module required set is dropped from all three sets | Workers run with the minimum capability surface needed; modules without `uid = root` end up with an empty capability set. |
 
 The full inventory of capabilities the daemon code path can request, together with the gating condition for each one, lives in `docs/design/lsm-cap-required-capabilities.md`. Distros packaging `oc-rsyncd` should consult that inventory when deciding which `AmbientCapabilities` line to ship in their default systemd unit.
 
-### Pre-flight diagnostic
+### Missing capability
 
-When a configured module needs a capability the daemon was not granted, the startup error follows this exact shape:
+When a module has `uid = root` and the daemon does not hold `CAP_CHOWN`, the daemon starts and writes one line per module to its log file:
 
 ```
-oc-rsyncd: error: rsyncd.conf module(s) uploads requires CAP_CHOWN but this capability is not granted.
-Grant via:
-  - systemd: AmbientCapabilities=CAP_CHOWN
-  - setcap:  setcap cap_chown=eip /usr/sbin/oc-rsyncd
-  - docker:  --cap-add=CHOWN
+module 'uploads' has uid = 0, but the daemon does not hold CAP_CHOWN; grant it with systemd (AmbientCapabilities=CAP_CHOWN), setcap (cap_chown=eip) or docker (--cap-add=CHOWN)
 ```
 
-The diagnostic is emitted to the daemon log sink (or stderr when no log file is configured) and the daemon exits with the standard `FEATURE_UNAVAILABLE` exit code. No client connection is accepted, so packagers' pre-flight smoke tests (`systemctl start oc-rsyncd && systemctl is-active`) detect the misconfiguration without traffic in flight.
+The other modules are served. A client that selects a module whose user or group the daemon cannot take on gets `@ERROR: setuid failed`, `@ERROR: setgid failed` or `@ERROR: setgroups failed`, as from rsync 3.5.2, and exits 5.
 
 ### Cross-references
 

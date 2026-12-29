@@ -159,20 +159,7 @@ fn serve_socket_session(
     // only mechanism that can enforce `max connections` across them.
     let (modules, _connection_limiter) = build_module_runtimes_with_lock_file(modules, lock_file)?;
 
-    // Verify required Linux capabilities are present before serving the inetd
-    // session. Mirrors the standalone path so per-module
-    // `uid = root` modules fail loud at startup instead of producing a
-    // confusing per-file `chown failed` mid-transfer. No-op on non-Linux.
-    if let Err(reason) = preflight_required_capabilities(&modules) {
-        return Err(DaemonError::new(
-            FEATURE_UNAVAILABLE_EXIT_CODE,
-            rsync_error!(
-                FEATURE_UNAVAILABLE_EXIT_CODE,
-                format!("oc-rsyncd: error: {reason}")
-            )
-            .with_role(Role::Daemon),
-        ));
-    }
+    log_missing_chown_capability(&modules, log_sink.as_ref());
 
     // upstream: clientserver.c:1823 - `start_daemon(STDIN_FILENO, STDIN_FILENO)`.
     // Under inetd, fd 0 IS the connected socket, so `client_addr()` skips the

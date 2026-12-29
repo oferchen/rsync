@@ -13,9 +13,8 @@
 //
 // - `CAP_NET_BIND_SERVICE`: needed only to bind ports below 1024. Dropped once
 //   the listener is bound (`drop_cap_net_bind_service`).
-// - `CAP_CHOWN`: needed by a module with `uid = 0`. The startup check
-//   (`preflight_required_capabilities`) fails loudly when it is missing
-//   instead of producing per-file `chown` errors later.
+// - `CAP_CHOWN`: needed by a module with `uid = 0`. The daemon logs a hint at
+//   startup when it is missing (`log_missing_chown_capability`).
 // - Everything else is dropped before a non-root worker serves a module
 //   (`drop_worker_capabilities`). A root worker keeps its full set.
 //
@@ -32,63 +31,46 @@ const CAP_FEATURE_AVAILABLE: bool = true;
 #[allow(dead_code)]
 const CAP_FEATURE_AVAILABLE: bool = false;
 
-/// Pre-flight check: verify the daemon holds the capabilities its configuration
-/// requires.
+/// Logs a hint for every module with `uid = 0` when the daemon lacks
+/// `CAP_CHOWN`.
 ///
-/// Called once at daemon startup, before the listener binds. Only `CAP_CHOWN`
-/// is checked: when any loaded module has `uid = 0` the capability must be in
-/// the effective set. Without it `--owner` / `--group` / `--chown` would fail
-/// later as confusing per-file `chown` errors instead of a clean startup error.
+/// The daemon starts either way. A module whose identity cannot be taken on is
+/// refused when a client selects it (`@ERROR: setuid failed`), and the other
+/// modules are served.
 ///
-/// Returns `Ok(())` when the daemon either does not need elevated
-/// capabilities or holds every capability it needs. Returns `Err(reason)` with
-/// a multi-line message that includes operator-facing remediation steps when a
-/// required capability is missing.
+/// upstream: clientserver.c:1127-1133 rsync_module() changes the user per
+/// connection and reports a failure to that client only.
 ///
-/// On non-Linux targets this is a no-op that always returns `Ok(())`.
+/// On non-Linux targets this is a no-op.
 #[cfg(target_os = "linux")]
-fn preflight_required_capabilities(modules: &[ModuleRuntime]) -> Result<(), String> {
+fn log_missing_chown_capability(modules: &[ModuleRuntime], log_sink: Option<&SharedLogSink>) {
     use caps::{CapSet, Capability};
 
-    if !requires_chown_capability(modules) {
-        return Ok(());
+    let Some(log) = log_sink else { return };
+    if caps::has_cap(None, CapSet::Effective, Capability::CAP_CHOWN).unwrap_or(false) {
+        return;
     }
-
-    let has_cap = caps::has_cap(None, CapSet::Effective, Capability::CAP_CHOWN).unwrap_or(false);
-    if has_cap {
-        return Ok(());
-    }
-
-    let names: Vec<&str> = modules
+    for module in modules
         .iter()
         .filter(|module| module_requires_chown(module))
-        .map(|module| module.name.as_str())
-        .collect();
-    let modules_listing = if names.is_empty() {
-        String::from("daemon-level uid=root configuration")
-    } else {
-        format!("module(s) {}", names.join(", "))
-    };
-
-    Err(format!(
-        "rsyncd.conf {modules_listing} requires CAP_CHOWN but this capability is not granted.\n\
-         Grant via:\n\
-           - systemd: AmbientCapabilities=CAP_CHOWN\n\
-           - setcap:  setcap cap_chown=eip /usr/sbin/oc-rsyncd\n\
-           - docker:  --cap-add=CHOWN"
-    ))
+    {
+        let message = rsync_warning!(missing_chown_hint(&module.name)).with_role(Role::Daemon);
+        log_message(log, &message);
+    }
 }
 
 /// Stub for platforms without Linux capabilities.
 #[cfg(not(target_os = "linux"))]
-fn preflight_required_capabilities(_modules: &[ModuleRuntime]) -> Result<(), String> {
-    Ok(())
-}
+fn log_missing_chown_capability(_modules: &[ModuleRuntime], _log_sink: Option<&SharedLogSink>) {}
 
-/// Returns true when at least one configured module requires `CAP_CHOWN`.
+/// The log line for one module, with the ways to grant the capability.
 #[cfg(target_os = "linux")]
-fn requires_chown_capability(modules: &[ModuleRuntime]) -> bool {
-    modules.iter().any(module_requires_chown)
+fn missing_chown_hint(module: &str) -> String {
+    format!(
+        "module '{module}' has uid = 0, but the daemon does not hold CAP_CHOWN; grant it with \
+         systemd (AmbientCapabilities=CAP_CHOWN), setcap (cap_chown=eip) or \
+         docker (--cap-add=CHOWN)"
+    )
 }
 
 /// Returns true when the module is configured with `uid = 0`, so its worker
@@ -318,12 +300,6 @@ mod capabilities_tests {
     // constant adds no signal and clippy strips it as dead code.
 
     #[test]
-    fn preflight_passes_when_no_module_requires_chown() {
-        let modules = vec![module_with("public", Some(1000))];
-        assert!(preflight_required_capabilities(&modules).is_ok());
-    }
-
-    #[test]
     fn module_with_uid_root_requires_chown() {
         let module = module_with("uploads", Some(0));
         assert!(module_requires_chown(&module));
@@ -388,31 +364,18 @@ mod capabilities_tests {
         drop_worker_capabilities(&module, None);
     }
 
-    /// Verifies the operator-facing pre-flight error contains all three
-    /// remediation paths (systemd, setcap, docker) so packagers can grep for
-    /// them in CI smoke tests without screen-scraping a free-form sentence.
-    /// The test confirms the error shape that
-    /// `docs/packaging/landlock-feature-guidance.md` advertises to operators.
+    /// The hint names the module and each way to grant the capability that
+    /// docs/packaging/landlock-feature-guidance.md lists.
     #[test]
-    fn preflight_error_lists_three_remediation_paths_when_chown_required() {
-        let modules = vec![module_with("uploads", Some(0))];
-        // The check only fires when CAP_CHOWN is not held; tests run
-        // unprivileged, so the error path is exercised reliably.
-        let has_chown = caps::has_cap(None, caps::CapSet::Effective, caps::Capability::CAP_CHOWN)
-            .unwrap_or(false);
-        if has_chown {
-            // Granted in the test environment (rare): skip the assertion.
-            return;
+    fn missing_chown_hint_names_the_module_and_each_remedy() {
+        let hint = missing_chown_hint("uploads");
+        for part in [
+            "module 'uploads'",
+            "AmbientCapabilities=CAP_CHOWN",
+            "cap_chown=eip",
+            "--cap-add=CHOWN",
+        ] {
+            assert!(hint.contains(part), "{part:?} in {hint:?}");
         }
-        let err = preflight_required_capabilities(&modules)
-            .expect_err("expect missing CAP_CHOWN to surface a remediation message");
-        assert!(err.contains("CAP_CHOWN"), "error must name the capability");
-        assert!(err.contains("systemd: AmbientCapabilities=CAP_CHOWN"));
-        assert!(err.contains("setcap:"));
-        assert!(err.contains("docker:"));
-        assert!(
-            err.contains("uploads"),
-            "error must name the offending module"
-        );
     }
 }

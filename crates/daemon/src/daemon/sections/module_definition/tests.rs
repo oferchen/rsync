@@ -536,7 +536,7 @@ fn finish_succeeds_with_minimal_config() {
     let mut builder = ModuleDefinitionBuilder::new("testmod".to_owned(), 1);
     builder.set_path(PathBuf::from("/data"));
     let defaults = GlobalModuleDefaults::default();
-    let result = builder.finish(&test_config_path(), None, None, None, None, &defaults);
+    let result = builder.finish(&test_config_path(), None, &defaults);
     assert!(result.is_ok());
     let def = result.unwrap();
     assert_eq!(def.name, "testmod");
@@ -554,7 +554,7 @@ fn finish_keeps_a_missing_path_empty() {
     let builder = ModuleDefinitionBuilder::new("testmod".to_owned(), 1);
     let defaults = GlobalModuleDefaults::default();
     let def = builder
-        .finish(&test_config_path(), None, None, None, None, &defaults)
+        .finish(&test_config_path(), None, &defaults)
         .expect("a module without path loads");
     assert!(def.path.as_os_str().is_empty());
 }
@@ -570,7 +570,7 @@ fn finish_resolves_a_relative_path_with_chroot() {
     // use_chroot defaults to true
     let defaults = GlobalModuleDefaults::default();
     let def = builder
-        .finish(&test_config_path(), None, None, None, None, &defaults)
+        .finish(&test_config_path(), None, &defaults)
         .expect("a relative path is resolved under chroot, not refused");
     let expected = std::env::current_dir()
         .expect("current directory")
@@ -589,7 +589,7 @@ fn finish_resolves_a_relative_path_without_chroot() {
     builder.set_use_chroot(Some(false));
     let defaults = GlobalModuleDefaults::default();
     let def = builder
-        .finish(&test_config_path(), None, None, None, None, &defaults)
+        .finish(&test_config_path(), None, &defaults)
         .expect("a relative path is resolved without chroot too");
     let expected = std::env::current_dir()
         .expect("current directory")
@@ -609,7 +609,7 @@ fn finish_allows_root_path_with_chroot() {
     builder.set_path(PathBuf::from("/"));
     builder.set_use_chroot(Some(true));
     let defaults = GlobalModuleDefaults::default();
-    let result = builder.finish(&test_config_path(), None, None, None, None, &defaults);
+    let result = builder.finish(&test_config_path(), None, &defaults);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().path, PathBuf::from("/"));
 }
@@ -624,7 +624,7 @@ fn finish_allows_root_path_without_chroot() {
     builder.set_path(PathBuf::from("/"));
     builder.set_use_chroot(Some(false));
     let defaults = GlobalModuleDefaults::default();
-    let result = builder.finish(&test_config_path(), None, None, None, None, &defaults);
+    let result = builder.finish(&test_config_path(), None, &defaults);
     assert!(result.is_ok());
     let def = result.unwrap();
     assert_eq!(def.path, PathBuf::from("/"));
@@ -636,16 +636,11 @@ fn finish_applies_default_secrets_for_auth_users() {
     let mut builder = ModuleDefinitionBuilder::new("testmod".to_owned(), 1);
     builder.set_path(PathBuf::from("/data"));
     builder.set_auth_users(vec![AuthUser::new("alice".to_owned())]);
-    let default_secrets = PathBuf::from("/etc/secrets");
-    let defaults = GlobalModuleDefaults::default();
-    let result = builder.finish(
-        &test_config_path(),
-        Some(&default_secrets),
-        None,
-        None,
-        None,
-        &defaults,
-    );
+    let defaults = GlobalModuleDefaults {
+        secrets_file: Some(Some(PathBuf::from("/etc/secrets"))),
+        ..Default::default()
+    };
+    let result = builder.finish(&test_config_path(), None, &defaults);
     assert!(result.is_ok());
     let def = result.unwrap();
     assert_eq!(def.secrets_file, Some(PathBuf::from("/etc/secrets")));
@@ -660,7 +655,7 @@ fn finish_accepts_auth_users_without_secrets() {
     // upstream: authenticate.c:148-150 check_secret() - every login fails with "no secrets
     // file"; the module itself still loads.
     let def = builder
-        .finish(&test_config_path(), None, None, None, None, &defaults)
+        .finish(&test_config_path(), None, &defaults)
         .expect("a module without a secrets file still loads");
     assert!(def.secrets_file.is_none());
     assert_eq!(def.auth_users.len(), 1);
@@ -670,15 +665,12 @@ fn finish_accepts_auth_users_without_secrets() {
 fn finish_applies_default_chmod_values() {
     let mut builder = ModuleDefinitionBuilder::new("testmod".to_owned(), 1);
     builder.set_path(PathBuf::from("/data"));
-    let defaults = GlobalModuleDefaults::default();
-    let result = builder.finish(
-        &test_config_path(),
-        None,
-        Some("Dg+s"),
-        Some("Fo-w"),
-        None,
-        &defaults,
-    );
+    let defaults = GlobalModuleDefaults {
+        incoming_chmod: Some(Some("Dg+s".to_owned())),
+        outgoing_chmod: Some(Some("Fo-w".to_owned())),
+        ..Default::default()
+    };
+    let result = builder.finish(&test_config_path(), None, &defaults);
     assert!(result.is_ok());
     let def = result.unwrap();
     assert_eq!(def.incoming_chmod.as_deref(), Some("Dg+s"));
@@ -691,15 +683,12 @@ fn finish_preserves_explicit_chmod_over_defaults() {
     builder.set_path(PathBuf::from("/data"));
     builder.set_incoming_chmod(Some("a+r".to_owned()));
     builder.set_outgoing_chmod(Some("a+x".to_owned()));
-    let defaults = GlobalModuleDefaults::default();
-    let result = builder.finish(
-        &test_config_path(),
-        None,
-        Some("default-in"),
-        Some("default-out"),
-        None,
-        &defaults,
-    );
+    let defaults = GlobalModuleDefaults {
+        incoming_chmod: Some(Some("default-in".to_owned())),
+        outgoing_chmod: Some(Some("default-out".to_owned())),
+        ..Default::default()
+    };
+    let result = builder.finish(&test_config_path(), None, &defaults);
     assert!(result.is_ok());
     let def = result.unwrap();
     assert_eq!(def.incoming_chmod.as_deref(), Some("a+r"));
@@ -722,14 +711,7 @@ fn finish_transfers_all_set_values() {
         NonZeroU32::new(5).expect("non-zero"),
     ));
 
-    let result = builder.finish(
-        &test_config_path(),
-        None,
-        None,
-        None,
-        None,
-        &GlobalModuleDefaults::default(),
-    );
+    let result = builder.finish(&test_config_path(), None, &GlobalModuleDefaults::default());
     assert!(result.is_ok());
     let def = result.unwrap();
 
@@ -754,14 +736,7 @@ fn finish_uses_default_values_for_unset_fields() {
     let mut builder = ModuleDefinitionBuilder::new("defaults".to_owned(), 1);
     builder.set_path(PathBuf::from("/data"));
 
-    let result = builder.finish(
-        &test_config_path(),
-        None,
-        None,
-        None,
-        None,
-        &GlobalModuleDefaults::default(),
-    );
+    let result = builder.finish(&test_config_path(), None, &GlobalModuleDefaults::default());
     assert!(result.is_ok());
     let def = result.unwrap();
 
@@ -808,14 +783,7 @@ fn finish_preserves_fake_super_when_set() {
     builder.set_path(PathBuf::from("/backup"));
     builder.set_fake_super(true);
 
-    let result = builder.finish(
-        &test_config_path(),
-        None,
-        None,
-        None,
-        None,
-        &GlobalModuleDefaults::default(),
-    );
+    let result = builder.finish(&test_config_path(), None, &GlobalModuleDefaults::default());
     assert!(result.is_ok());
     let def = result.unwrap();
     assert!(def.fake_super);
@@ -827,14 +795,7 @@ fn finish_munge_symlinks_default_none() {
     builder.set_path(PathBuf::from("/data"));
 
     let def = builder
-        .finish(
-            &test_config_path(),
-            None,
-            None,
-            None,
-            None,
-            &GlobalModuleDefaults::default(),
-        )
+        .finish(&test_config_path(), None, &GlobalModuleDefaults::default())
         .unwrap();
     assert!(def.munge_symlinks.is_none());
 }
@@ -846,14 +807,7 @@ fn finish_munge_symlinks_explicit_true() {
     builder.set_munge_symlinks(Some(true));
 
     let def = builder
-        .finish(
-            &test_config_path(),
-            None,
-            None,
-            None,
-            None,
-            &GlobalModuleDefaults::default(),
-        )
+        .finish(&test_config_path(), None, &GlobalModuleDefaults::default())
         .unwrap();
     assert_eq!(def.munge_symlinks, Some(true));
 }
@@ -865,14 +819,7 @@ fn finish_munge_symlinks_explicit_false() {
     builder.set_munge_symlinks(Some(false));
 
     let def = builder
-        .finish(
-            &test_config_path(),
-            None,
-            None,
-            None,
-            None,
-            &GlobalModuleDefaults::default(),
-        )
+        .finish(&test_config_path(), None, &GlobalModuleDefaults::default())
         .unwrap();
     assert_eq!(def.munge_symlinks, Some(false));
 }
@@ -884,14 +831,7 @@ fn finish_transfers_exclude_from() {
     builder.set_exclude_from(PathBuf::from("/etc/excludes.txt"));
 
     let def = builder
-        .finish(
-            &test_config_path(),
-            None,
-            None,
-            None,
-            None,
-            &GlobalModuleDefaults::default(),
-        )
+        .finish(&test_config_path(), None, &GlobalModuleDefaults::default())
         .unwrap();
     assert_eq!(def.exclude_from, Some(PathBuf::from("/etc/excludes.txt")));
 }
@@ -903,14 +843,7 @@ fn finish_transfers_include_from() {
     builder.set_include_from(PathBuf::from("/etc/includes.txt"));
 
     let def = builder
-        .finish(
-            &test_config_path(),
-            None,
-            None,
-            None,
-            None,
-            &GlobalModuleDefaults::default(),
-        )
+        .finish(&test_config_path(), None, &GlobalModuleDefaults::default())
         .unwrap();
     assert_eq!(def.include_from, Some(PathBuf::from("/etc/includes.txt")));
 }
@@ -922,14 +855,7 @@ fn finish_preserves_open_noatime_when_set() {
     builder.set_open_noatime(Some(true));
 
     let def = builder
-        .finish(
-            &test_config_path(),
-            None,
-            None,
-            None,
-            None,
-            &GlobalModuleDefaults::default(),
-        )
+        .finish(&test_config_path(), None, &GlobalModuleDefaults::default())
         .unwrap();
     assert_eq!(def.open_noatime, Some(true));
 }

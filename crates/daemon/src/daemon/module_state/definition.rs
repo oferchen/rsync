@@ -516,13 +516,6 @@ impl ModuleDefinition {
         self.max_connections
     }
 
-    /// Inherits refuse options from the global config if none are set locally.
-    pub(in crate::daemon) fn inherit_refuse_options(&mut self, options: &[String]) {
-        if self.refuse_options.is_empty() {
-            self.refuse_options = options.to_vec();
-        }
-    }
-
     /// Applies the daemon's `--log-file-format` to this module.
     ///
     /// upstream: options.c:890 stores the command-line value in the
@@ -594,20 +587,6 @@ impl ModuleDefinition {
     /// clientserver.c:960).
     pub(crate) fn module_log_file(&self) -> Option<&Path> {
         self.log_file.as_deref()
-    }
-
-    /// Inherits incoming chmod from the global config if none is set locally.
-    pub(in crate::daemon) fn inherit_incoming_chmod(&mut self, chmod: Option<&str>) {
-        if self.incoming_chmod.is_none() {
-            self.incoming_chmod = chmod.map(str::to_string);
-        }
-    }
-
-    /// Inherits outgoing chmod from the global config if none is set locally.
-    pub(in crate::daemon) fn inherit_outgoing_chmod(&mut self, chmod: Option<&str>) {
-        if self.outgoing_chmod.is_none() {
-            self.outgoing_chmod = chmod.map(str::to_string);
-        }
     }
 
     /// Reconfigures the process-wide syslog handle for this module's connection
