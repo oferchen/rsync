@@ -140,6 +140,12 @@ fn for_each_pair(check: impl Fn(&Pair)) {
 
 /// Without root: the sender reads a `--fake-super` tree. Exit code 23 is
 /// right, because the kernel refuses the `user.*` xattr on the new symlink.
+///
+/// The tree is made with `--perms`, so it records the mode 777 that every
+/// symlink has. Without, it records 777 less the umask, which Linux cannot set
+/// on a symlink: rsync 3.5.2 as the receiver with `--perms` then reports `failed
+/// to set permissions` on the new symlink, whatever the sender is. rsync 3.5.3
+/// does not.
 #[test]
 fn an_ordinary_user_does_not_change_the_target_of_a_copied_symlink() {
     for_each_pair(|pair| {
@@ -155,7 +161,7 @@ fn an_ordinary_user_does_not_change_the_target_of_a_copied_symlink() {
             ] {
                 let fixture = Fixture::new();
                 let made = Command::new(&pair.client)
-                    .args(["-rlt", "--fake-super"])
+                    .args(["-rlpt", "--fake-super"])
                     .args([fixture.dir_arg("src"), fixture.dir_arg("tree")])
                     .status()
                     .expect("make the --fake-super tree");
