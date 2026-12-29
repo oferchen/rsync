@@ -473,6 +473,7 @@ impl ReceiverContext {
             // the local copy executor honoured `-E` (local_copy metadata.rs:7).
             .preserve_executability(self.config.flags.preserve_executability)
             .preserve_times(self.config.flags.times)
+            .omit_link_times(self.config.flags.omit_link_times)
             // upstream: rsync.c:759 same_mtime() -> util1.c:1867 same_time()
             // skips re-stamping an mtime already within --modify-window.
             .with_modify_window(self.config.file_selection.modify_window)

@@ -171,6 +171,25 @@ fn defaults_match_expected_configuration() {
     assert_eq!(MetadataOptions::default(), options);
 }
 
+/// `--omit-link-times` leaves every time of a symlink alone, the creation time
+/// included, and does not touch the times of other entries.
+///
+/// upstream: rsync.c:set_file_attrs()
+#[test]
+fn omit_link_times_skips_every_time_of_a_symlink_only() {
+    let options = MetadataOptions::new()
+        .preserve_atimes(true)
+        .preserve_crtimes(true)
+        .omit_link_times(true);
+    assert_eq!(options.skipped_times(true), AttrsFlags::SKIP_ALL_TIMES);
+    assert!(options.skipped_times(false).is_empty());
+
+    let kept = options.omit_link_times(false);
+    assert!(kept.skipped_times(true).is_empty());
+    let without_times = kept.preserve_times(false);
+    assert_eq!(without_times.skipped_times(true), AttrsFlags::SKIP_MTIME);
+}
+
 #[cfg(unix)]
 #[test]
 fn builder_methods_apply_requested_flags() {

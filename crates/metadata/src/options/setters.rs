@@ -80,6 +80,16 @@ impl MetadataOptions {
         self
     }
 
+    /// Requests that no time of a symlink be changed, whatever the other
+    /// options preserve.
+    #[must_use]
+    #[doc(alias = "--omit-link-times")]
+    #[doc(alias = "-J")]
+    pub const fn omit_link_times(mut self, omit: bool) -> Self {
+        self.omit_link_times = omit;
+        self
+    }
+
     /// Requests that UID/GID preservation use numeric identifiers instead of mapping by name.
     #[must_use]
     #[doc(alias = "--numeric-ids")]

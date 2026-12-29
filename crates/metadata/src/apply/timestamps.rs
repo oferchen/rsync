@@ -388,7 +388,8 @@ fn set_entry_times(
     context: &'static str,
     parent_dirfd: super::ParentDirFd<'_>,
 ) -> Result<(), MetadataError> {
-    let is_special = entry.is_device() || entry.is_special();
+    // A symlink entry never lends its times to the file the link points at.
+    let no_follow = entry.is_device() || entry.is_special() || entry.is_symlink();
     // upstream: rsync.c:751-752 - `atime = None` reproduces ATTRS_SKIP_ATIME,
     // leaving the destination's access time untouched (UTIME_OMIT). Special
     // files take the `AT_SYMLINK_NOFOLLOW` leaf (open-free node timestamping).
@@ -396,7 +397,7 @@ fn set_entry_times(
         destination,
         atime,
         Some(mtime),
-        !is_special,
+        !no_follow,
         parent_walk,
         parent_dirfd,
     );

@@ -89,6 +89,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A local copy with `--inplace`, `--append`, `--append-verify` or `--write-devices` replaces a symlink, FIFO or socket at a file's name. It wrote through the symlink, or waited on the FIFO (#9329)
 - A push or pull with `--delete-before`, or with `--delete-after --ignore-existing`, no longer deletes files behind a destination symlink that has the name of a source directory. With `--insecure-links` that reached files outside the destination (#9730, #9796)
 - A local copy no longer changes the mode of a directory outside the destination when a destination directory is replaced by a symlink during the run. A private directory (700) could become readable by others (#9763, #9798)
+- A push or pull with `--xattrs` no longer changes the time of the file a symlink points at. When the extended attributes of a symlink arrived, the receiver followed the symlink and set the time of a file outside the destination, also with `--omit-link-times`; with `--perms` the run then ended with exit 23. Only the symlink itself gets its attributes now, as with rsync 3.5.3 (#9843)
 
 #### Input from the other side
 

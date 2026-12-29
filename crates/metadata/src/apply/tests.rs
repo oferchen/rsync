@@ -4129,3 +4129,118 @@ mod outside_root_parent {
         assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
     }
 }
+
+/// A file with time 900000000 and mode 640, a symlink to it with time
+/// 950000000, and the entry of that symlink with time 1000000000.
+#[cfg(unix)]
+fn link_and_outside_file(
+    dir: &Path,
+) -> (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    protocol::flist::FileEntry,
+) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let outside = dir.join("outside");
+    fs::write(&outside, b"data").expect("write outside");
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o640)).expect("chmod outside");
+    let old = FileTime::from_unix_time(900_000_000, 0);
+    set_file_times(&outside, old, old).expect("time of outside");
+    let link = dir.join("link");
+    symlink(&outside, &link).expect("create link");
+    let time = FileTime::from_unix_time(950_000_000, 0);
+    test_support::file_times::set_symlink_file_times(&link, time, time).expect("time of link");
+    let mut entry = protocol::flist::FileEntry::new_symlink("link".into(), 0o777, outside.clone());
+    entry.set_mtime(1_000_000_000, 0);
+    (link, outside, entry)
+}
+
+#[cfg(unix)]
+fn mtime_itself(path: &Path) -> i64 {
+    fs::symlink_metadata(path).expect("lstat").mtime()
+}
+
+/// The receiver gives every entry whose xattrs arrive late to the function for
+/// files. A symlink must get the attributes itself there: following it changes
+/// a file outside the destination, and fails with `ELOOP` under `--perms`.
+#[cfg(unix)]
+#[test]
+fn a_symlink_entry_changes_the_link_and_not_its_target() {
+    for perms in [false, true] {
+        for omit in [false, true] {
+            let temp = test_support::create_tempdir();
+            let (link, outside, entry) = link_and_outside_file(temp.path());
+            let options = MetadataOptions::new()
+                .preserve_permissions(perms)
+                .omit_link_times(omit);
+            let flags = AttrsFlags::empty();
+            apply_metadata_with_attrs_flags(&link, &entry, &options, None, flags)
+                .expect("apply to the link");
+            let row = format!("perms {perms}, omit {omit}");
+            let expected = if omit { 950_000_000 } else { 1_000_000_000 };
+            assert_eq!(mtime_itself(&link), expected, "{row}");
+            assert_eq!(mtime_itself(&outside), 900_000_000, "{row}");
+            assert_eq!(current_mode(&outside) & 0o7777, 0o640, "{row}");
+        }
+    }
+}
+
+/// The caller can forbid the times of one call, for a link as for a file.
+#[cfg(unix)]
+#[test]
+fn the_skip_flags_of_a_call_hold_for_a_symlink_entry() {
+    let temp = test_support::create_tempdir();
+    let (link, _, entry) = link_and_outside_file(temp.path());
+    let options = MetadataOptions::new();
+    let flags = AttrsFlags::SKIP_ALL_TIMES;
+    apply_metadata_with_attrs_flags(&link, &entry, &options, None, flags)
+        .expect("apply to the link");
+    assert_eq!(mtime_itself(&link), 950_000_000);
+}
+
+/// The step that sets times does not follow a symlink entry either, so that a
+/// caller that reaches it another way cannot change the target.
+#[cfg(unix)]
+#[test]
+fn the_time_step_does_not_follow_a_symlink_entry() {
+    let temp = test_support::create_tempdir();
+    let (link, outside, entry) = link_and_outside_file(temp.path());
+    let options = MetadataOptions::new();
+    timestamps::apply_timestamps_from_entry(&link, &entry, &options, None, false, None)
+        .expect("set the time");
+    assert_eq!(mtime_itself(&link), 1_000_000_000);
+    assert_eq!(mtime_itself(&outside), 900_000_000);
+}
+
+/// Under `--fake-super` Linux keeps a symlink as a regular file. That file
+/// still takes the path of files, which records the link in its `%stat`
+/// xattr, and `--omit-link-times` holds for it as for a real link.
+#[cfg(all(target_os = "linux", feature = "xattr"))]
+#[test]
+fn a_fake_super_placeholder_keeps_the_path_of_a_file() {
+    use crate::fake_super::load_fake_super;
+
+    for omit in [false, true] {
+        let temp = test_support::create_tempdir();
+        let place = temp.path().join("link");
+        fs::write(&place, b"target").expect("write placeholder");
+        let old = FileTime::from_unix_time(900_000_000, 0);
+        set_file_times(&place, old, old).expect("time of the placeholder");
+        let mut entry =
+            protocol::flist::FileEntry::new_symlink("link".into(), 0o777, "target".into());
+        entry.set_mtime(1_000_000_000, 0);
+        let options = MetadataOptions::new()
+            .fake_super(true)
+            .omit_link_times(omit);
+        let flags = AttrsFlags::empty();
+        apply_metadata_with_attrs_flags(&place, &entry, &options, None, flags)
+            .expect("apply to the placeholder");
+        let expected = if omit { 900_000_000 } else { 1_000_000_000 };
+        assert_eq!(mtime_itself(&place), expected, "omit {omit}");
+        let stat = load_fake_super(&place)
+            .expect("read %stat")
+            .expect("the placeholder has a %stat");
+        assert_eq!(stat.mode & 0o170_000, 0o120_000, "omit {omit}");
+    }
+}

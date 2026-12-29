@@ -784,7 +784,7 @@ pub fn apply_symlink_metadata_with_options_and_pre_transfer(
     ownership::set_owner_like(metadata, destination, false, options, None)?;
     // upstream: rsync.c:797-819 - the times land before the chmod
     // (rsync.c:837-853), for symlinks exactly as for every other type.
-    if options.times() {
+    if !options.skipped_times(true).skip_mtime() {
         timestamps::set_timestamp_like(metadata, destination, false, None, Some(options))?;
     }
     permissions::apply_symlink_permissions_like(destination, metadata, options, pre_transfer_meta);
@@ -847,57 +847,73 @@ pub fn apply_symlink_metadata_from_entry_with_pre_transfer(
     options: &MetadataOptions,
     pre_transfer_meta: Option<&fast_io::EntryMetadata>,
 ) -> Result<(), MetadataError> {
-    let cached_meta = fast_io::destination_at::symlink_metadata(destination).ok();
-    // upstream: syscall.c:do_symlink_atfd() - a fake-super link on Linux is a
-    // regular placeholder, so it takes the regular-file attribute path, whose
-    // set_stat_xattr() records the link type. A placeholder just created
-    // passes no cached stat, which marks it as new for dest_mode().
-    #[cfg(target_os = "linux")]
-    if options.fake_super_enabled()
-        && cached_meta
-            .as_ref()
-            .is_some_and(fast_io::EntryMetadata::is_file)
-    {
-        return apply_metadata_with_attrs_flags_and_pre_transfer(
+    let link_meta = fast_io::destination_at::symlink_metadata(destination).ok();
+    if is_link_placeholder(options, link_meta.as_ref()) {
+        // A placeholder just created passes no cached stat, which marks it as
+        // new for dest_mode().
+        return apply_node_metadata(
             destination,
             entry,
             options,
-            cached_meta.filter(|_| !options.destination_is_new()),
+            link_meta.filter(|_| !options.destination_is_new()),
             AttrsFlags::default(),
             pre_transfer_meta.cloned(),
         );
     }
-
-    #[cfg(unix)]
-    ownership::apply_symlink_ownership_from_entry(
+    apply_link_metadata(
         destination,
         entry,
         options,
-        cached_meta.as_ref(),
-    )?;
-    #[cfg(not(unix))]
-    {
-        let _ = entry;
-        let _ = options;
-        let _ = cached_meta.as_ref();
-    }
+        link_meta.as_ref(),
+        AttrsFlags::default(),
+        pre_transfer_meta,
+    )
+}
+
+/// Reports whether `link_meta`, the `lstat` of a symlink entry's destination,
+/// is the regular file that stands for the link under `--fake-super`.
+///
+/// It takes the attribute path of a file, whose `%stat` xattr records the
+/// link type.
+///
+/// upstream: syscall.c:do_symlink_atfd() - `NO_SYMLINK_USER_XATTRS`, Linux only
+fn is_link_placeholder(
+    options: &MetadataOptions,
+    link_meta: Option<&fast_io::EntryMetadata>,
+) -> bool {
+    cfg!(target_os = "linux")
+        && options.fake_super_enabled()
+        && link_meta.is_some_and(fast_io::EntryMetadata::is_file)
+}
+
+/// Applies the metadata of a symlink entry to the link itself.
+///
+/// No step follows the link. `link_meta` is the link's own `lstat`.
+///
+/// upstream: rsync.c:set_file_attrs()
+fn apply_link_metadata(
+    destination: &Path,
+    entry: &protocol::flist::FileEntry,
+    options: &MetadataOptions,
+    link_meta: Option<&fast_io::EntryMetadata>,
+    attrs_flags: AttrsFlags,
+    pre_transfer_meta: Option<&fast_io::EntryMetadata>,
+) -> Result<(), MetadataError> {
+    #[cfg(unix)]
+    ownership::apply_symlink_ownership_from_entry(destination, entry, options, link_meta)?;
 
     // upstream: rsync.c:797-819 - the times land before the chmod
     // (rsync.c:837-853), for symlinks exactly as for every other type.
-    if options.times() {
-        timestamps::apply_symlink_timestamps_from_entry(
-            destination,
-            entry,
-            options,
-            cached_meta.as_ref(),
-        )?;
+    let attrs_flags = attrs_flags | options.skipped_times(true);
+    if !attrs_flags.skip_mtime() {
+        timestamps::apply_symlink_timestamps_from_entry(destination, entry, options, link_meta)?;
     }
 
     permissions::apply_symlink_permissions_from_entry(
         destination,
         entry,
         options,
-        cached_meta.as_ref(),
+        link_meta,
         pre_transfer_meta,
     );
 
@@ -1018,7 +1034,45 @@ pub fn apply_metadata_with_attrs_flags(
 /// `pre_transfer_meta` is the destination's metadata captured before any
 /// temp-file rename. Pass `Some(meta)` when a destination file existed at
 /// transfer start; pass `None` when the destination is brand new.
+///
+/// A symlink entry gets its attributes on the link itself, never on the file
+/// it points at, whichever caller hands it over.
 pub fn apply_metadata_with_attrs_flags_and_pre_transfer(
+    destination: &Path,
+    entry: &protocol::flist::FileEntry,
+    options: &MetadataOptions,
+    cached_meta: Option<fast_io::EntryMetadata>,
+    attrs_flags: AttrsFlags,
+    pre_transfer_meta: Option<fast_io::EntryMetadata>,
+) -> Result<(), MetadataError> {
+    // upstream: receiver.c:recv_files() - set_file_attrs() runs for a symlink
+    // too, and lstat()s it.
+    if entry.is_symlink() {
+        let link_meta = fast_io::destination_at::symlink_metadata(destination).ok();
+        if !is_link_placeholder(options, link_meta.as_ref()) {
+            return apply_link_metadata(
+                destination,
+                entry,
+                options,
+                link_meta.as_ref(),
+                attrs_flags,
+                pre_transfer_meta.as_ref(),
+            );
+        }
+    }
+    apply_node_metadata(
+        destination,
+        entry,
+        options,
+        cached_meta,
+        attrs_flags,
+        pre_transfer_meta,
+    )
+}
+
+/// Applies the metadata of an entry that is not a link on disk: a file, a
+/// directory, a device, a special file or the placeholder of a symlink.
+fn apply_node_metadata(
     destination: &Path,
     entry: &protocol::flist::FileEntry,
     options: &MetadataOptions,
@@ -1098,12 +1152,10 @@ pub fn apply_metadata_with_attrs_flags_and_pre_transfer(
     // follow it.
 
     // upstream: rsync.c:749-750 - set_file_attrs() itself adds
-    // ATTRS_SKIP_MTIME without --times; the atime leg below still runs.
-    let attrs_flags = if options.times() {
-        attrs_flags
-    } else {
-        attrs_flags | AttrsFlags::SKIP_MTIME
-    };
+    // ATTRS_SKIP_MTIME without --times, where the atime leg below still runs,
+    // and every skip flag for a symlink (here a placeholder) under
+    // --omit-link-times.
+    let attrs_flags = attrs_flags | options.skipped_times(entry.is_symlink());
 
     // upstream: rsync.c:759 - `if (!(flags & ATTRS_SKIP_MTIME) && !same_mtime(...))`
     if !attrs_flags.skip_mtime() {

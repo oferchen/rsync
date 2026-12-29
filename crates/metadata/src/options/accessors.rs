@@ -8,7 +8,7 @@ use crate::chmod::ChmodModifiers;
 use crate::modify_window::ModifyWindow;
 use crate::{GroupMapping, UserMapping};
 
-use super::MetadataOptions;
+use super::{AttrsFlags, MetadataOptions};
 
 impl MetadataOptions {
     /// Reports whether ownership should be preserved.
@@ -39,6 +39,24 @@ impl MetadataOptions {
     #[must_use]
     pub const fn times(&self) -> bool {
         self.preserve_times
+    }
+
+    /// The times that are left alone for a symlink, or for any other entry.
+    ///
+    /// The apply functions of a file-list entry and of a symlink ask this one,
+    /// so that `--omit-link-times` cannot hold on one path and not on another.
+    ///
+    /// upstream: rsync.c:set_file_attrs() - `omit_link_times` skips the
+    /// modification, access and creation time of a symlink
+    #[must_use]
+    pub(crate) const fn skipped_times(&self, is_symlink: bool) -> AttrsFlags {
+        if self.omit_link_times && is_symlink {
+            AttrsFlags::SKIP_ALL_TIMES
+        } else if self.preserve_times {
+            AttrsFlags::empty()
+        } else {
+            AttrsFlags::SKIP_MTIME
+        }
     }
 
     /// Reports whether access times should be preserved.
