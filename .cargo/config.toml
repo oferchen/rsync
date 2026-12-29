@@ -28,7 +28,9 @@ rustflags = ["-C", "link-arg=-dead_strip"]
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "link-arg=-dead_strip"]
 
-# Windows static CRT
+# Windows static CRT: the program must start without the Visual C++
+# Redistributable. Cargo ignores this when RUSTFLAGS is set; the workflows add it
+# to theirs with tools/ci/msvc_rustflags.py.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 
@@ -52,6 +54,11 @@ CARGO_LLVM_COV_SHOW_ENV = "0"
 # which is what the `ring` provider used before. Read by the aws-lc-sys build
 # script, so it only applies to builds made from this checkout.
 AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
+# zlib-ng is built with CMake, which chooses its C runtime by itself. The `cmake`
+# crate looks for this spelling with hyphens; aws-lc-sys does not, and it already
+# chooses the right one.
+"CMAKE_TOOLCHAIN_FILE_x86_64-pc-windows-msvc" = { value = "tools/cmake/msvc-runtime.cmake", relative = true }
+"CMAKE_TOOLCHAIN_FILE_aarch64-pc-windows-msvc" = { value = "tools/cmake/msvc-runtime.cmake", relative = true }
 
 [alias]
 xtask = "run --package xtask --"

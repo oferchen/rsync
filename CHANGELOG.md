@@ -519,6 +519,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A Windows sender skips OneDrive placeholders, sockets and other special reparse points with a message, exit 23. They were sent as empty symlinks (#8236)
 - A local copy with `..` in an absolute source path no longer fails, and `-R` prints full paths with `/` (#9460)
 - Read-only files, `--fsync` on directories, `--one-file-system` across volumes, and warnings for metadata that cannot be kept (#7054, #7163, #7164, #7210)
+- The released program starts without the Visual C++ Redistributable. It needed `VCRUNTIME140.dll`, because the build ignored the setting for the static C runtime (#9701)
 - Access lists: an inherited list stays inherited at the destination, and entries that rsync's format cannot hold are reported (#7267, #8214)
 
 ### Internal

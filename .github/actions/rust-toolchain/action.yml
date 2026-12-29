@@ -48,6 +48,15 @@ runs:
       run: |
         "$PIN_PYTHON" tools/ci/rust_toolchains.py resolve "$CHANNEL"
 
+    # Before any cache step, whose key contains RUSTFLAGS.
+    - name: Link the static C runtime, as the release does
+      if: runner.os == 'Windows'
+      shell: bash
+      env:
+        PIN_PYTHON: ${{ steps.py.outputs.python-path }}
+      run: |
+        "$PIN_PYTHON" tools/ci/msvc_rustflags.py >> "$GITHUB_ENV"
+
     # One rustup install under one overall bound: no per-attempt kill and no
     # retry, so a slow download is never restarted from a partial install.
     - name: Install Rust ${{ steps.pin.outputs.toolchain }}
