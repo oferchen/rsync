@@ -2919,11 +2919,19 @@ fn relayed_connection() -> RelayedConnection {
 fn a_relay_ends_with_its_session() {
     let (_acceptor, stream, dial) = waiting_quic_client();
     let (front, mut session) = crate::quic_relay::relay_pair().expect("relay pair");
-    let relay = thread::spawn(move || relay_quic_stream(stream, &front));
+    let (ended, relay_end) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        relay_quic_stream(stream, &front);
+        let _ = ended.send(());
+    });
     session.write_all(b"hello\n").expect("greeting");
     let mut silent_client = dial.join().expect("client thread");
     drop(session);
-    relay.join().expect("the relay ends without the client");
+    // The time only ends a failing run: without the fix nothing ever comes,
+    // because nobody but the client could end the relay.
+    relay_end
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the relay must end without the client");
     // The client still learns that the session finished.
     let read = silent_client.read(&mut [0u8; 1]);
     assert_eq!(read.expect("end of file"), 0);

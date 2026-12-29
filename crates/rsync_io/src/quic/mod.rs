@@ -244,6 +244,9 @@ struct HubState {
     driver_exited: bool,
     /// Why the driver exited, when it failed rather than finished.
     fault: Option<error::TransportFault>,
+    /// The latest `clock_ahead` that the driver has fully worked with.
+    #[cfg(test)]
+    clock_seen: Duration,
 }
 
 /// One endpoint's driver: its wake socket, thread handle, and accept queue.
@@ -296,14 +299,35 @@ impl Hub {
 
     #[cfg(test)]
     fn now(&self) -> Instant {
-        Instant::now() + *self.clock_ahead.lock().expect("clock")
+        Instant::now() + self.clock_ahead()
     }
 
-    /// Moves the driver's clock ahead and makes the driver look at it.
+    #[cfg(test)]
+    fn clock_ahead(&self) -> Duration {
+        *self.clock_ahead.lock().expect("clock")
+    }
+
+    /// Records that the driver has applied every limit at `ahead`.
+    #[cfg(test)]
+    fn clock_was_used(&self, ahead: Duration) {
+        self.lock().clock_seen = ahead;
+        self.cond.notify_all();
+    }
+
+    /// Moves the driver's clock ahead and waits until the driver has applied
+    /// every limit at the new time.
     #[cfg(test)]
     fn advance_clock(&self, by: Duration) {
-        *self.clock_ahead.lock().expect("clock") += by;
+        let ahead = {
+            let mut clock = self.clock_ahead.lock().expect("clock");
+            *clock += by;
+            *clock
+        };
         self.signal();
+        let mut hub = self.lock();
+        while hub.clock_seen < ahead && !hub.driver_exited {
+            hub = self.cond.wait(hub).unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, HubState> {
@@ -2022,23 +2046,17 @@ mod tests {
         greet(&acceptor, &connector, b"x")
     }
 
-    /// Runs `wait` on `client` while its driver's clock moves on, and returns
-    /// the error it ends with. The driver may see the first jumps before it
-    /// sees the wait, so the clock moves until the wait is over.
-    fn error_after_the_stall_limit(
-        mut client: QuicStream,
-        wait: impl FnOnce(&mut QuicStream) -> io::Result<()> + Send + 'static,
-    ) -> io::Error {
-        let hub = Arc::clone(&client.io.hub);
-        let waiting = thread::spawn(move || wait(&mut client));
-        while !waiting.is_finished() {
-            hub.advance_clock(driver::FINISH_STALL_LIMIT);
-            thread::yield_now();
+    /// Moves the clock of `client` in steps of the stall limit until its
+    /// connection is given up. A step in which stream data still goes out is no
+    /// stall, so more than one may pass; a thousand means there is no limit.
+    fn assert_given_up(client: &QuicStream) {
+        for _ in 0..1000 {
+            client.io.hub.advance_clock(driver::FINISH_STALL_LIMIT);
+            if client.io.shared.lock().terminal.is_some() {
+                return;
+            }
         }
-        waiting
-            .join()
-            .expect("waiting thread")
-            .expect_err("the peer did not take the data")
+        panic!("the wait for a peer that does not read has no limit");
     }
 
     /// The peer is alive and does not read, so neither the FIN is acknowledged
@@ -2050,18 +2068,25 @@ mod tests {
         client
             .write_all(&vec![0u8; RECV_HIGH_WATER + 1024 * 1024])
             .expect("write");
-        let error = error_after_the_stall_limit(client, QuicStream::finish);
+        // What `finish` sets before it waits.
+        client.io.shared.lock().send_fin = true;
+        assert_given_up(&client);
+        let error = client.finish().expect_err("the peer did not take the data");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 
     /// The same for a write that blocks after the session behind it is gone.
     #[test]
     fn a_write_gives_up_once_the_stall_is_limited() {
-        let (_server, client) = pair_with_a_silent_reader();
+        let (_server, mut client) = pair_with_a_silent_reader();
+        client
+            .write_all(&vec![0u8; RECV_HIGH_WATER + 1024 * 1024])
+            .expect("write");
         client.limit_stall();
-        let more_than_fits = vec![0u8; RECV_HIGH_WATER + SEND_CAP + 1024 * 1024];
-        let error =
-            error_after_the_stall_limit(client, move |client| client.write_all(&more_than_fits));
+        assert_given_up(&client);
+        let error = client
+            .write(b"x")
+            .expect_err("the peer did not take the data");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 

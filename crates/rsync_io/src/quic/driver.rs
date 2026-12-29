@@ -191,9 +191,14 @@ impl Driver {
 
     fn drive(&mut self) -> io::Result<()> {
         loop {
+            #[cfg(test)]
+            let ahead = self.hub.clock_ahead();
             let now = self.hub.now();
             self.pump(now)?;
-            if self.give_up_stalled(now) {
+            let gave_up = self.give_up_stalled(now);
+            #[cfg(test)]
+            self.hub.clock_was_used(ahead);
+            if gave_up {
                 continue;
             }
             self.release_drained();
@@ -771,8 +776,132 @@ pub(super) fn spawn_io(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{QuicConnector, QuicServerIdentity, QuicServerSetup};
     use super::*;
     use std::net::Ipv4Addr;
+
+    /// A quinn endpoint and its connection, without a socket.
+    struct Side {
+        endpoint: Endpoint,
+        address: SocketAddr,
+        conn: Option<(ConnectionHandle, Connection)>,
+    }
+
+    impl Side {
+        fn new(server: Option<Arc<ServerConfig>>, port: u16) -> Self {
+            let config = Arc::new(EndpointConfig::default());
+            Self {
+                endpoint: Endpoint::new(config, server, false, None),
+                address: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+                conn: None,
+            }
+        }
+
+        fn conn(&mut self) -> &mut Connection {
+            &mut self.conn.as_mut().expect("a connection").1
+        }
+
+        /// Everything this side wants to send now, one datagram per entry.
+        fn datagrams(&mut self, now: Instant) -> Vec<Vec<u8>> {
+            let Some((handle, conn)) = &mut self.conn else {
+                return Vec::new();
+            };
+            while let Some(event) = conn.poll_endpoint_events() {
+                if let Some(event) = self.endpoint.handle_event(*handle, event) {
+                    conn.handle_event(event);
+                }
+            }
+            let mut sent = Vec::new();
+            let mut buf = Vec::new();
+            while let Some(transmit) = conn.poll_transmit(now, 1, &mut buf) {
+                sent.push(buf[..transmit.size].to_vec());
+                buf.clear();
+            }
+            sent
+        }
+
+        fn receive(&mut self, now: Instant, from: SocketAddr, datagram: &[u8]) {
+            let mut buf = Vec::new();
+            let data = BytesMut::from(datagram);
+            match self.endpoint.handle(now, from, None, None, data, &mut buf) {
+                Some(DatagramEvent::NewConnection(incoming)) => {
+                    let accepted = self.endpoint.accept(incoming, now, &mut buf, None);
+                    self.conn = Some(accepted.expect("accept"));
+                }
+                Some(DatagramEvent::ConnectionEvent(_, event)) => self.conn().handle_event(event),
+                _ => {}
+            }
+        }
+    }
+
+    /// Delivers datagrams both ways until neither side has any left.
+    fn exchange(now: Instant, client: &mut Side, server: &mut Side) {
+        loop {
+            let (up, down) = (client.datagrams(now), server.datagrams(now));
+            if up.is_empty() && down.is_empty() {
+                return;
+            }
+            for datagram in up {
+                server.receive(now, client.address, &datagram);
+            }
+            for datagram in down {
+                client.receive(now, server.address, &datagram);
+            }
+        }
+    }
+
+    /// `finish` succeeds only because the driver sees the acknowledged FIN
+    /// before the close. A peer that closes at once sends both in one packet,
+    /// and quinn must report them in that order.
+    #[test]
+    fn an_acknowledged_fin_is_reported_before_the_close_in_the_same_packet() {
+        let setup = QuicServerSetup::server_first(&QuicServerIdentity::Ephemeral, None)
+            .expect("server setup");
+        let connector = QuicConnector::new(setup.certificate()).expect("connector");
+        let mut server = Side::new(Some(Arc::clone(&setup.config)), 4433);
+        let mut client = Side::new(None, 4434);
+        let now = Instant::now();
+        let dialled = client
+            .endpoint
+            .connect(now, connector.config, server.address, "localhost")
+            .expect("connect");
+        client.conn = Some(dialled);
+        exchange(now, &mut client, &mut server);
+
+        // The server opens the stream, as the daemon does, and both sides know it.
+        let id = server.conn().streams().open(Dir::Bi).expect("open");
+        server.conn().send_stream(id).write(b"hi").expect("write");
+        exchange(now, &mut client, &mut server);
+        assert_eq!(client.conn().streams().accept(Dir::Bi), Some(id));
+        while client.conn().poll().is_some() {}
+
+        client.conn().send_stream(id).finish().expect("finish");
+        for datagram in client.datagrams(now) {
+            server.receive(now, client.address, &datagram);
+        }
+        // No acknowledgement has left yet, so it goes with the close.
+        server
+            .conn()
+            .close(now, CloseReason::Finished.code(), Bytes::new());
+        let last = server.datagrams(now);
+        assert_eq!(
+            last.len(),
+            1,
+            "the acknowledgement must travel with the close"
+        );
+        client.receive(now, server.address, &last[0]);
+
+        let first = client.conn().poll();
+        assert!(
+            matches!(first, Some(Event::Stream(StreamEvent::Finished { id: done })) if done == id),
+            "{first:?}"
+        );
+        let second = client.conn().poll();
+        assert!(
+            matches!(second, Some(Event::ConnectionLost { .. })),
+            "{second:?}"
+        );
+    }
 
     /// A slow peer that still takes data is not a stalled one, however long
     /// the whole stream takes.

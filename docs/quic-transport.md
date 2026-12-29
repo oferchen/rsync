@@ -46,9 +46,9 @@ Linux x86_64 release build, `quic` grows the binary from 12,948,296 to
 
 The provider offers the hybrid post-quantum key exchange `X25519MLKEM768`
 first, then `secp384r1`, `X25519` and `secp256r1`. A client's first flight is
-two 1200-byte datagrams instead of one. Builds that used the `ring` provider
-(oc-rsync up to 0.6.4) offer no post-quantum group; a connection with one of
-them settles on a classical group, and transfers work in both directions.
+two 1200-byte datagrams instead of one. No released version up to 0.6.4 has
+QUIC. A development build with the older `ring` provider offers no post-quantum
+group; a connection with it settles on a classical group.
 
 The repository's `.cargo/config.toml` sets `AWS_LC_SYS_NO_JITTER_ENTROPY=1`, so
 AWS-LC takes its randomness from the operating system only, as `ring` did.
