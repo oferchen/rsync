@@ -128,9 +128,10 @@ pub fn fatal_report_lines(
         // sender, before the first file-list byte.
         lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
     } else if let Some(stop) = PerDirMergeStop::of(error) {
-        // upstream: exclude.c:1729-1734 - rsyserr() for a filter file that
-        // cannot be opened.
-        lines.push(format!("{}: [{role}] {stop}\n", brand.client_program_name()).into_bytes());
+        // upstream: exclude.c parse_filter_file() - rsyserr(), or rprintf() for
+        // a name that came out of a file.
+        let line = stop.line(brand.client_program_name(), role.as_str());
+        lines.push(format!("{line}\n").into_bytes());
     } else if let Some(failed) = PeerWriteError::of(error) {
         // upstream: io.c:1031-1037 perform_io() - `rsyserr(FERROR_SOCKET, errno,
         // "write error")` with `msgs2stderr = 1`, so the server's own stderr
@@ -279,7 +280,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let fifo = dir.path().join(".rules");
         fast_io::mkfifo(&fifo, 0o600_u32).expect("mkfifo");
-        let error = filters::read_per_dir_merge_file(&fifo).expect_err("a FIFO");
+        let error = filters::read_per_dir_merge_file(&fifo, filters::RuleSource::Argument)
+            .expect_err("a FIFO");
         assert_eq!(cause_line_exit_code(&error), Some(ExitCode::FileIo));
         let lines = fatal_report_lines(&error, ExitCode::FileIo, Role::Generator, Brand::Upstream);
         assert_eq!(lines.len(), 2);

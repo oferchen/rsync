@@ -9,7 +9,7 @@
 //! Mirrors upstream rsync's dir-merge filter entry (`:` prefix or `dir-merge`
 //! keyword) defined in `exclude.c`.
 
-use crate::FilterRule;
+use crate::{FilterRule, RuleSource};
 
 /// Configuration for a per-directory merge file.
 ///
@@ -86,6 +86,9 @@ pub struct DirMergeConfig {
     /// Whether a file above the transfer named this one, so that it goes with
     /// the rules of that file.
     named_above: bool,
+    /// upstream: exclude.c FILTRULE_FROM_FILE - a merge file named this one, so
+    /// its name may not be shown.
+    named_by_file: bool,
 }
 
 impl DirMergeConfig {
@@ -110,6 +113,7 @@ impl DirMergeConfig {
             parent_scan: None,
             scans_every_source: false,
             named_above: false,
+            named_by_file: false,
         }
     }
 
@@ -160,6 +164,22 @@ impl DirMergeConfig {
     /// Whether [`with_named_above`](Self::with_named_above) is in effect.
     pub(super) const fn is_named_above(&self) -> bool {
         self.named_above
+    }
+
+    /// Marks a merge file that a rule out of another merge file named.
+    #[must_use]
+    pub(super) const fn with_named_by_file(mut self) -> Self {
+        self.named_by_file = true;
+        self
+    }
+
+    /// The provenance of the file's contents.
+    pub(super) const fn contents_source(&self) -> RuleSource<'static> {
+        if self.named_by_file {
+            RuleSource::FileReadEarlier
+        } else {
+            RuleSource::Argument
+        }
     }
 
     /// Marks the directories above the transfer as read for good.

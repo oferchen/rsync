@@ -250,16 +250,6 @@ fn a_pull_of_a_subdirectory_applies_the_rules_above_it() {
             "m/d/",
             HIDDEN,
         ),
-        (
-            "directory",
-            ": /.rules",
-            |m| {
-                fs::remove_file(m.join(".rules")).expect("remove");
-                fs::create_dir(m.join(".rules")).expect("mkdir");
-            },
-            "m/d/",
-            ALL,
-        ),
     ];
     for pair in pairs() {
         for (what, rule, setup, request, want) in cells {
@@ -274,6 +264,27 @@ fn a_pull_of_a_subdirectory_applies_the_rules_above_it() {
             assert_eq!(output.status.code(), Some(0), "{cell}");
             assert_eq!(files(&fixture.path("out")), *want, "{cell}");
         }
+    }
+}
+
+/// A directory in place of the file opens and cannot be read, so nobody knows
+/// what it hides. The daemon stops before it sends the first file.
+///
+/// upstream: exclude.c parse_filter_file() of rsync 3.5.3 exits RERR_FILEIO;
+/// 3.5.2 takes the directory for an empty file and sends everything.
+#[test]
+fn a_directory_in_place_of_a_file_above_the_request_ends_the_run() {
+    for pair in pairs() {
+        if pair.1 != oc_rsync_bin() {
+            continue;
+        }
+        let fixture = Fixture::new("filter = : /.rules");
+        let rules = fixture.path("m/.rules");
+        fs::remove_file(&rules).expect("remove");
+        fs::create_dir(&rules).expect("mkdir");
+        let output = fixture.run(&pair, &[], &["m/d/", "out/"]);
+        assert_eq!(output.status.code(), Some(11), "{pair:?}: {output:?}");
+        assert!(files(&fixture.path("out")).is_empty(), "{pair:?}");
     }
 }
 

@@ -3,7 +3,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::FilterError;
+use crate::{FilterError, MergeFileError};
 
 /// Error produced during per-directory filter chain operations.
 #[derive(Debug)]
@@ -25,6 +25,19 @@ pub enum FilterChainError {
     },
     /// A parsed rule could not be compiled into a glob matcher.
     Filter(FilterError),
+}
+
+impl FilterChainError {
+    /// The error for rules that could not be made out of the merge file `path`.
+    pub(super) fn from_rules(path: PathBuf, error: MergeFileError) -> Self {
+        match error.stop {
+            Some(source) => Self::Io { path, source },
+            None => Self::Parse {
+                path,
+                message: error.message,
+            },
+        }
+    }
 }
 
 impl std::fmt::Display for FilterChainError {

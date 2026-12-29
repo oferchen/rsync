@@ -63,6 +63,7 @@ fn read_rules_recursive_impl(
             path: path.display().to_string(),
             line: None,
             message: format!("maximum merge depth ({max_depth}) exceeded at depth {current_depth}"),
+            stop: None,
         });
     }
 

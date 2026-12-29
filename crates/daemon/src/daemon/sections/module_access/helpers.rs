@@ -358,6 +358,8 @@ impl core::client::filter_args::FilterFileSource for ModuleConfigFiles<'_> {
         _kind: core::client::filter_args::FilterFileKind,
         list: &[core::client::FilterRuleSpec],
     ) -> io::Result<Box<dyn Read>> {
+        use core::client::filter_args::UnreadFile;
+
         if !list.is_empty() {
             let rules = core::client::filter_args::daemon_list_rules(list)
                 .map_err(|message| io::Error::other(message.text().to_owned()))?;
@@ -365,8 +367,13 @@ impl core::client::filter_args::FilterFileSource for ModuleConfigFiles<'_> {
                 return Ok(Box::new(io::empty()));
             }
         }
-        let content = read_filter_file_contents(&self.opened(path)?)?;
-        Ok(Box::new(io::Cursor::new(content.into_bytes())))
+        let file = open_filter_file(&self.opened(path)?)?;
+        match io::read_to_string(file) {
+            Ok(content) => Ok(Box::new(io::Cursor::new(content.into_bytes()))),
+            // Contents that are not UTF-8 refuse the module like a failed open.
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => Err(error),
+            Err(error) => Ok(Box::new(UnreadFile::new(error))),
+        }
     }
 }
 
@@ -499,13 +506,13 @@ fn daemon_filter_set(rules: &[FilterRuleWireFormat]) -> Option<filters::FilterSe
 ///
 /// Windows has no ownership-walk equivalent, so it keeps the plain read - the
 /// same split [`open_log_file`] makes.
-fn read_filter_file_contents(path: &Path) -> io::Result<String> {
+fn open_filter_file(path: &Path) -> io::Result<fs::File> {
     #[cfg(unix)]
     {
-        fast_io::operator_read_to_string(path)
+        fast_io::operator_open_read(path)
     }
     #[cfg(not(unix))]
     {
-        fs::read_to_string(crate::posix_path::resolve_daemon_path(path)?)
+        fs::File::open(crate::posix_path::resolve_daemon_path(path)?)
     }
 }

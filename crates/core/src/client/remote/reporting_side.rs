@@ -100,6 +100,18 @@ impl ReportingSide {
     }
 }
 
+/// Reports a merge file that ended the run in the process `role`.
+///
+/// upstream: exclude.c parse_filter_file() - rsyserr(), or rprintf() for a name
+/// that came out of a file, then exit_cleanup(RERR_FILEIO).
+pub(crate) fn merge_stop_error(stop: &filters::PerDirMergeStop, role: Role) -> ClientError {
+    if stop.is_bare() {
+        cause_line_error(stop.to_string(), ExitCode::FileIo, role)
+    } else {
+        program_line_error(format!("[{role}] {stop}"), ExitCode::FileIo, role)
+    }
+}
+
 /// Maps a failure of the client's own half of a transfer to upstream's report.
 ///
 /// `child_exit` is the remote-shell child's status, `None` on a daemon socket;
@@ -150,15 +162,14 @@ pub(crate) fn local_failure_error(
     if let Some(failed) = FilesFromBaseError::of(error) {
         return program_line_error(format!("[{who}] {failed}"), ExitCode::FileSelect, role);
     }
-    // upstream: exclude.c:1729-1734 parse_filter_file() - rsyserr() then
-    // exit_cleanup(RERR_FILEIO). The receiving side reads per-directory filter
-    // files only in its delete pass, which is the generator's.
+    // The receiving side reads per-directory filter files only in its delete
+    // pass, which is the generator's.
     if let Some(stop) = filters::PerDirMergeStop::of(error) {
         let role = match side {
             ReportingSide::PostFork { .. } => Role::Generator,
             _ => role,
         };
-        return program_line_error(format!("[{role}] {stop}"), ExitCode::FileIo, role);
+        return merge_stop_error(stop, role);
     }
     // upstream: token.c - a compression library failure is
     // rprintf(FERROR, ...) of a fixed line, then exit_cleanup(RERR_STREAMIO).

@@ -419,7 +419,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rules = dir.path().join(".rules");
         fast_io::mkfifo(&rules, 0o600_u32).unwrap();
-        let stop = filters::read_per_dir_merge_file(&rules).unwrap_err();
+        let stop =
+            filters::read_per_dir_merge_file(&rules, filters::RuleSource::Argument).unwrap_err();
         let reader = ExitReader::for_receiver(&stop, true);
         assert_eq!(reader, ExitReader::Generator);
         for protocol in 28..=33 {

@@ -43,7 +43,7 @@ use std::sync::Arc;
 
 use crate::merge::parent_scan::{ParentDir, anchor_at_parent, parent_scan_dirs};
 use crate::merge::parse::{parse_rules_in, parse_rules_no_prefixes, parse_rules_word_split};
-use crate::{CvsSession, FilterAction, FilterRule, FilterSet};
+use crate::{CvsSession, FilterAction, FilterRule, FilterSet, RuleSource};
 
 pub use config::DirMergeConfig;
 pub use error::FilterChainError;
@@ -571,7 +571,8 @@ impl FilterChain {
                 continue;
             }
 
-            let content = match crate::read_per_dir_merge_file(&merge_path) {
+            let source = config.contents_source();
+            let content = match crate::read_per_dir_merge_file(&merge_path, source) {
                 Ok(Some(content)) => content,
                 Ok(None) => continue,
                 Err(e) => {
@@ -725,7 +726,8 @@ impl FilterChain {
                                 descriptor.no_prefixes_include,
                             )
                             .with_word_split(descriptor.word_split)
-                            .with_anchor_root(descriptor.abs_path),
+                            .with_anchor_root(descriptor.abs_path)
+                            .with_named_by_file(),
                     );
                 }
                 pushed_count += self.load_inline_dir_merge(directory, depth, &descriptor)?;
@@ -766,7 +768,8 @@ impl FilterChain {
         ) {
             return Ok(0);
         }
-        let content = match crate::read_per_dir_merge_file(&merge_path) {
+        let source = RuleSource::FileReadEarlier;
+        let content = match crate::read_per_dir_merge_file(&merge_path, source) {
             Ok(Some(content)) => content,
             Ok(None) => return Ok(0),
             Err(e) => {
@@ -802,10 +805,7 @@ impl FilterChain {
                 Err(e) => {
                     self.pop_scopes_at_depth(depth);
                     self.current_depth -= 1;
-                    return Err(FilterChainError::Parse {
-                        path: merge_path,
-                        message: e.message,
-                    });
+                    return Err(FilterChainError::from_rules(merge_path, e));
                 }
             }
         } else {
@@ -819,10 +819,7 @@ impl FilterChain {
                 Err(e) => {
                     self.pop_scopes_at_depth(depth);
                     self.current_depth -= 1;
-                    return Err(FilterChainError::Parse {
-                        path: merge_path,
-                        message: e.message,
-                    });
+                    return Err(FilterChainError::from_rules(merge_path, e));
                 }
             }
         };
@@ -997,7 +994,8 @@ impl FilterChain {
             return Ok(());
         }
         let path = dir.path.join(config.filename());
-        let content = match crate::merge_open::read_parent_merge_file(&path) {
+        let source = config.contents_source();
+        let content = match crate::merge_open::read_parent_merge_file(&path, source) {
             Ok(Some(content)) => content,
             Ok(None) => return Ok(()),
             Err(source) => return Err(FilterChainError::Io { path, source }),
@@ -1051,7 +1049,8 @@ impl FilterChain {
                         .with_no_prefixes(rule.no_prefixes, rule.no_prefixes_include)
                         .with_word_split(rule.word_split)
                         .with_anchor_root(rule.abs_path)
-                        .with_named_above(),
+                        .with_named_above()
+                        .with_named_by_file(),
                 );
             }
         }
@@ -1089,10 +1088,7 @@ impl FilterChain {
         } else {
             parse_rules_in(content, &report_name, config.specifies_side(), &self.cvs)
         };
-        parsed.map_err(|e| FilterChainError::Parse {
-            path: path.to_path_buf(),
-            message: e.message,
-        })
+        parsed.map_err(|error| FilterChainError::from_rules(path.to_path_buf(), error))
     }
 
     /// Loads the per-directory merge scopes for `root`/`relative` onto a chain
@@ -1107,7 +1103,7 @@ impl FilterChain {
     /// judge. `relative` is the directory's path below `root`; an empty path or
     /// `.` loads `root` alone.
     ///
-    /// A merge file that does not exist, cannot be read, or is refused is
+    /// A merge file that does not exist, cannot be opened, or is refused is
     /// skipped, exactly as [`enter_directory`](Self::enter_directory) skips it.
     ///
     /// # Errors
@@ -1136,7 +1132,7 @@ impl FilterChain {
     }
 
     /// Enters `directory` as [`enter_directory`](Self::enter_directory) does,
-    /// skipping a merge file that cannot be read or parsed.
+    /// skipping a merge file that cannot be opened or parsed.
     ///
     /// # Errors
     ///

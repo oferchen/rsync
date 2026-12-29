@@ -20,6 +20,7 @@ use super::super::error::{
     remote_exit_error,
 };
 use super::super::remote;
+use super::super::remote::reporting_side::merge_stop_error;
 use super::super::summary::{ClientEvent, ClientSummary};
 
 /// Validates that `--read-batch` is not combined with remote destinations
@@ -519,10 +520,10 @@ fn unfinished_replay(
 /// upstream: a replay is `do_recv()` over the batch fd, so a protocol
 /// violation in the recorded delta - receiver.c:612-616 `Invalid block index`,
 /// say - ends on the receiver's own diagnostic with
-/// `exit_cleanup(RERR_PROTOCOL)` (exit 2). Every other failure keeps the
-/// generic replay-failure code, except a shutdown signal, which ends the
-/// replay on the bare `RERR_SIGNAL` (20) trailer as rsync.c:927
-/// `exit_cleanup(RERR_SIGNAL)` does.
+/// `exit_cleanup(RERR_PROTOCOL)` (exit 2). A filter file that ends the run
+/// exits RERR_FILEIO (11). Every other failure keeps the generic replay-failure
+/// code, except a shutdown signal, which ends the replay on the bare
+/// `RERR_SIGNAL` (20) trailer as rsync.c:927 `exit_cleanup(RERR_SIGNAL)` does.
 fn map_replay_error(e: std::io::Error) -> ClientError {
     if transfer::shared::is_signal_shutdown(&e) {
         return local_abort_error(&e, crate::exit_code::ExitCode::Signal, Role::Client);
@@ -536,6 +537,10 @@ fn map_replay_error(e: std::io::Error) -> ClientError {
     }
     if let Some(replay) = transfer::ReplayStreamError::from_io(&e) {
         return replay_stream_error(replay);
+    }
+    // The replay reads per-directory filter files only in its delete pass.
+    if let Some(stop) = filters::PerDirMergeStop::of(&e) {
+        return merge_stop_error(stop, Role::Generator);
     }
     let msg = format!("batch replay failed: {e}");
     ClientError::new(1, rsync_error!(1, "{}", msg).with_role(Role::Client))

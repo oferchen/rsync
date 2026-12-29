@@ -7,7 +7,7 @@ use crate::message::{Message, Role};
 use crate::rsync_error;
 use engine::local_copy::upstream_io_error;
 
-use filters::RuleSource;
+use filters::{PerDirMergeStop, RuleSource};
 
 use super::directive::FilterDirective;
 use super::filter_str::{Xflags, add_rule};
@@ -143,11 +143,28 @@ fn filter_file_open_error(
     rsync_error!(FILE_IO_EXIT_CODE, text).with_role(Role::Client)
 }
 
+/// Reports a filter file that opened and could not be read.
+///
+/// upstream: exclude.c parse_filter_file() - `ferror()` ends the run under
+/// `RERR_FILEIO`, for every filter file.
+pub(super) fn filter_file_read_error(stop: &PerDirMergeStop) -> Message {
+    let message = rsync_error!(FILE_IO_EXIT_CODE, stop.to_string());
+    if stop.is_bare() {
+        message
+    } else {
+        message.with_role(Role::Client)
+    }
+}
+
 /// Reads the raw pattern lines from a filter file, or from standard input when
 /// `path` is `-`, each with its line number (see [`read_filter_patterns`]).
 /// `eol_nulls` selects NUL-delimited records (`--from0`). `include` selects
 /// upstream's include/exclude wording if the open fails. `list` is the list
 /// built so far, which the open may consult.
+///
+/// # Errors
+///
+/// The file could not be opened, or not be read to its end.
 pub(crate) fn load_filter_file_patterns(
     path: &Path,
     eol_nulls: bool,
@@ -161,13 +178,20 @@ pub(crate) fn load_filter_file_patterns(
     let reader = files
         .open(path, FilterFileKind::RuleList, list)
         .map_err(|error| filter_file_open_error(path, include, &error, RuleSource::Argument))?;
-    Ok(read_filter_patterns(&mut BufReader::new(reader), eol_nulls))
+    read_filter_patterns(&mut BufReader::new(reader), eol_nulls).map_err(|error| {
+        let stop = PerDirMergeStop::unread(path, &error, RuleSource::Argument);
+        filter_file_read_error(&stop)
+    })
 }
 
 /// Reads a merge file's entire contents as a string. `include` selects
 /// upstream's include/exclude wording if the open fails; `source` says whether
 /// this merge file was named by the operator or by another filter file's
 /// contents, which selects the arm of `filter_file_open_error`.
+///
+/// # Errors
+///
+/// The file could not be opened, or not be read to its end, or is not UTF-8.
 pub(super) fn read_merge_file(
     path: &Path,
     include: bool,
@@ -175,17 +199,19 @@ pub(super) fn read_merge_file(
     files: &dyn FilterFileSource,
     list: &[FilterRuleSpec],
 ) -> Result<String, Message> {
-    // Opened separately from the read so that only a genuine open failure takes
-    // upstream's wording and exit code. A read error ends the file instead.
+    // Opened separately from the read, because upstream words the two failures
+    // differently.
     let mut reader = files
         .open(path, FilterFileKind::MergeFile, list)
         .map_err(|error| filter_file_open_error(path, include, &error, source))?;
     let mut contents = Vec::new();
-    // upstream: exclude.c:1782-1785 - the getc() loop retries only EINTR and
-    // ends the file on any other read error, so a merge file naming a directory
-    // contributes no rules. `read_to_end` likewise retries EINTR and keeps the
-    // bytes read before the error.
-    let _ = reader.read_to_end(&mut contents);
+    // upstream: exclude.c get_filter_char() retries only EINTR, as `read_to_end`
+    // does.
+    reader.read_to_end(&mut contents).map_err(|error| {
+        let contents = source.of_named_file();
+        let stop = PerDirMergeStop::unread(path, &error, contents.as_source());
+        filter_file_read_error(&stop)
+    })?;
     String::from_utf8(contents).map_err(|_| non_utf8_contents(path))
 }
 
@@ -215,11 +241,13 @@ fn non_utf8_contents(path: &Path) -> Message {
 /// comment and empty-record test, so a bad rule is reported at the line an
 /// editor shows.
 ///
-/// A read error ends the records like end of file (exclude.c:1782-1785).
+/// # Errors
+///
+/// A read error, which leaves the rest of the rules unknown.
 pub(super) fn read_filter_patterns<R: BufRead>(
     reader: &mut R,
     eol_nulls: bool,
-) -> Vec<(String, usize)> {
+) -> io::Result<Vec<(String, usize)>> {
     let mut buffer = Vec::new();
     let mut patterns = Vec::new();
     let mut line = 0;
@@ -233,9 +261,8 @@ pub(super) fn read_filter_patterns<R: BufRead>(
     loop {
         buffer.clear();
         // `read_until` retries EINTR itself.
-        match reader.read_until(delimiter, &mut buffer) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+        if reader.read_until(delimiter, &mut buffer)? == 0 {
+            break;
         }
 
         // upstream: exclude.c:1826. `filters::filter_file_line_is_rule` is the
@@ -268,7 +295,7 @@ pub(super) fn read_filter_patterns<R: BufRead>(
         }
     }
 
-    patterns
+    Ok(patterns)
 }
 
 #[cfg(test)]
@@ -286,7 +313,7 @@ mod tests {
     fn read_filter_patterns_parses_simple_lines() {
         let input = b"pattern1\npattern2\npattern3\n";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert_eq!(result, vec!["pattern1", "pattern2", "pattern3"]);
     }
 
@@ -294,7 +321,7 @@ mod tests {
     fn read_filter_patterns_skips_empty_lines() {
         let input = b"pattern1\n\npattern2\n";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert_eq!(result, vec!["pattern1", "pattern2"]);
     }
 
@@ -302,7 +329,7 @@ mod tests {
     fn read_filter_patterns_skips_hash_comments() {
         let input = b"pattern1\n# this is a comment\npattern2\n";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert_eq!(result, vec!["pattern1", "pattern2"]);
     }
 
@@ -310,7 +337,7 @@ mod tests {
     fn read_filter_patterns_skips_semicolon_comments() {
         let input = b"pattern1\n; this is a comment\npattern2\n";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert_eq!(result, vec!["pattern1", "pattern2"]);
     }
 
@@ -318,7 +345,7 @@ mod tests {
     fn read_filter_patterns_handles_crlf_line_endings() {
         let input = b"pattern1\r\npattern2\r\npattern3\r\n";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert_eq!(result, vec!["pattern1", "pattern2", "pattern3"]);
     }
 
@@ -326,7 +353,7 @@ mod tests {
     fn read_filter_patterns_handles_no_trailing_newline() {
         let input = b"pattern1\npattern2";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert_eq!(result, vec!["pattern1", "pattern2"]);
     }
 
@@ -334,7 +361,7 @@ mod tests {
     fn read_filter_patterns_handles_empty_input() {
         let input = b"";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert!(result.is_empty());
     }
 
@@ -342,7 +369,7 @@ mod tests {
     fn read_filter_patterns_handles_only_comments() {
         let input = b"# comment 1\n; comment 2\n";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert!(result.is_empty());
     }
 
@@ -354,7 +381,7 @@ mod tests {
         // `   ` excludes a file literally named `   `.
         let input = b"pattern1\n   \n\t\npattern2\n";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert_eq!(result, vec!["pattern1", "   ", "\t", "pattern2"]);
     }
 
@@ -365,7 +392,7 @@ mod tests {
         // holding only `  #a` excludes a file literally named `  #a`.
         let input = b"  #a\n  ;b\n";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert_eq!(result, vec!["  #a", "  ;b"]);
     }
 
@@ -373,7 +400,7 @@ mod tests {
     fn read_filter_patterns_preserves_leading_whitespace() {
         let input = b"  pattern_with_leading_space\n";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, false));
+        let result = texts(read_filter_patterns(&mut reader, false).expect("read"));
         assert_eq!(result, vec!["  pattern_with_leading_space"]);
     }
 
@@ -600,7 +627,7 @@ mod tests {
         // NUL-separated record rather than one per line.
         let input = b"*.log\nwith space\0*.tmp\0";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, true));
+        let result = texts(read_filter_patterns(&mut reader, true).expect("read"));
         assert_eq!(result, vec!["*.log\nwith space", "*.tmp"]);
     }
 
@@ -610,7 +637,7 @@ mod tests {
         // even without a trailing delimiter.
         let input = b"only\0last";
         let mut reader = Cursor::new(input.to_vec());
-        let result = texts(read_filter_patterns(&mut reader, true));
+        let result = texts(read_filter_patterns(&mut reader, true).expect("read"));
         assert_eq!(result, vec!["only", "last"]);
     }
 
@@ -670,26 +697,71 @@ mod tests {
         }
     }
 
-    /// upstream: exclude.c:1782-1785 - the getc() loop ends the file on a read
-    /// error other than EINTR, keeping the rules read so far. oc used to turn
-    /// the error into an exit-1 refusal upstream never prints.
-    #[test]
-    fn read_filter_patterns_ends_the_records_at_a_read_error() {
-        let mut reader = BufReader::new(FailsAfter(Cursor::new(b"a\nb\n".to_vec())));
-        assert_eq!(
-            texts(read_filter_patterns(&mut reader, false)),
-            vec!["a", "b"]
-        );
+    /// Serves the records `a` and `b`, and then a read error.
+    struct FailingFiles;
+
+    impl FilterFileSource for FailingFiles {
+        fn base_dir(&self) -> std::path::PathBuf {
+            TestFiles.base_dir()
+        }
+
+        fn who(&self) -> Role {
+            TestFiles.who()
+        }
+
+        fn open(
+            &self,
+            _path: &Path,
+            _kind: FilterFileKind,
+            _list: &[FilterRuleSpec],
+        ) -> io::Result<Box<dyn Read>> {
+            Ok(Box::new(FailsAfter(Cursor::new(b"- a\n- b\n".to_vec()))))
+        }
     }
 
-    /// upstream: a merge file naming a directory opens, reads EISDIR, and so
-    /// contributes no rules (3.5.2 `-f '. DIR'` exits 0).
-    #[cfg(unix)]
+    /// The rules after the point of the error are not known, and one of them may
+    /// protect a file from `--delete`. So the rules read so far are no answer.
+    ///
+    /// upstream: exclude.c parse_filter_file() - `ferror()` exits RERR_FILEIO.
     #[test]
-    fn read_merge_file_reads_a_directory_as_empty() {
-        let temp = test_support::create_tempdir();
-        let contents = read_merge_file(temp.path(), false, RuleSource::Argument, &TestFiles, &[])
-            .expect("a directory is not an open failure");
-        assert_eq!(contents, "");
+    fn a_read_error_ends_the_run_also_after_some_rules() {
+        let path = Path::new("rules");
+        let source = RuleSource::Argument;
+        for error in [
+            load_filter_file_patterns(path, false, false, &FailingFiles, &[]).expect_err("list"),
+            load_filter_file_patterns(path, true, true, &FailingFiles, &[]).expect_err("--from0"),
+            read_merge_file(path, false, source, &FailingFiles, &[]).expect_err("merge"),
+        ] {
+            assert_eq!(error.code(), Some(11));
+            assert!(error.role().is_some(), "rsyserr() names the process");
+            assert!(
+                error
+                    .text()
+                    .starts_with("failed to read filter file rules: "),
+                "{}",
+                error.text()
+            );
+        }
+    }
+
+    /// Whoever wrote the outer file chose the name of the inner one. Neither the
+    /// name nor the reason may answer what exists where.
+    ///
+    /// upstream: exclude.c parse_filter_file() - `named_by_file` prints with
+    /// rprintf() and rule_text(), so without a process name.
+    #[test]
+    fn a_read_error_withholds_a_name_that_came_from_a_file() {
+        let source = RuleSource::File {
+            name: "outer.rules",
+            line: 2,
+        };
+        let error = read_merge_file(Path::new("inner"), false, source, &FailingFiles, &[])
+            .expect_err("must fail");
+        assert_eq!(error.code(), Some(11));
+        assert!(error.role().is_none(), "a bare line");
+        assert_eq!(
+            error.text(),
+            "failed to read filter file <rule from a file named at outer.rules line 2>"
+        );
     }
 }

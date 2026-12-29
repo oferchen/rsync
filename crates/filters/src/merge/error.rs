@@ -6,6 +6,8 @@
 use std::io;
 use std::path::Path;
 
+use crate::PerDirMergeStop;
+
 /// Error produced when a merge file cannot be read or contains invalid syntax.
 ///
 /// The error carries the source file path and, when available, the 1-indexed
@@ -20,6 +22,9 @@ pub struct MergeFileError {
     pub line: Option<usize>,
     /// Human-readable description of the error.
     pub message: String,
+    /// Carries the [`PerDirMergeStop`] when a file that a rule stands for could
+    /// not be read, which ends the run.
+    pub(crate) stop: Option<io::Error>,
 }
 
 impl std::fmt::Display for MergeFileError {
@@ -40,6 +45,18 @@ impl MergeFileError {
             path: path.display().to_string(),
             line: None,
             message: error.to_string(),
+            stop: None,
+        }
+    }
+
+    /// Creates an error from the failed read of a file that a rule in the file
+    /// at `path` stands for.
+    pub(crate) fn stopped(path: &Path, stop: PerDirMergeStop) -> Self {
+        Self {
+            path: path.display().to_string(),
+            line: None,
+            message: stop.to_string(),
+            stop: Some(io::Error::other(stop)),
         }
     }
 
@@ -49,6 +66,7 @@ impl MergeFileError {
             path: path.display().to_string(),
             line: Some(line),
             message: message.into(),
+            stop: None,
         }
     }
 }

@@ -1,6 +1,9 @@
 use crate::client::{DirMergeEnforcedKind, DirMergeOptions, FilterRuleSpec};
-use filters::{CvsIgnorePattern, CvsSession, CvsTemplate};
+use crate::message::Message;
+use filters::{CvsIgnorePattern, CvsSession, CvsTemplate, RuleSource};
 use protocol::SUPPORTED_PROTOCOL_BOUNDS;
+
+use super::sources::filter_file_read_error;
 
 /// Appends the full `-C`/`--cvs-exclude` rule set to `destination`: the
 /// per-directory `.cvsignore` dir-merge, then the global CVS ignore list. Each
@@ -10,7 +13,14 @@ use protocol::SUPPORTED_PROTOCOL_BOUNDS;
 /// upstream: exclude.c:1971-1974 send_filter_list() parses `:C` before `-C`
 /// after every other rule, and `-C` goes through rule_template(0), so it is a
 /// plain `C` rule like any other (exclude.c:1595-1597).
-pub(crate) fn append_cvs_exclude_rules(destination: &mut Vec<FilterRuleSpec>, cvs: &CvsSession) {
+///
+/// # Errors
+///
+/// As for [`cvs_default_exclude_rules`].
+pub(crate) fn append_cvs_exclude_rules(
+    destination: &mut Vec<FilterRuleSpec>,
+    cvs: &CvsSession,
+) -> Result<(), Message> {
     let options = DirMergeOptions::default()
         .with_enforced_kind(Some(DirMergeEnforcedKind::Exclude))
         .use_whitespace()
@@ -18,7 +28,9 @@ pub(crate) fn append_cvs_exclude_rules(destination: &mut Vec<FilterRuleSpec>, cv
         .inherit(false)
         .cvs_mode(true);
     let mut cvs_rules = vec![FilterRuleSpec::dir_merge(".cvsignore".to_owned(), options)];
-    cvs_rules.extend(cvs_default_exclude_rules(CvsTemplate::default(), cvs));
+    let template = CvsTemplate::default();
+    let ignore_rules = cvs_default_exclude_rules(template, cvs, RuleSource::Argument)?;
+    cvs_rules.extend(ignore_rules);
 
     // upstream: exclude.c:1964-1989 send_filter_list() - the `-C` built-in
     // excludes and the `:C` per-directory merge stay local on a receiving client
@@ -28,6 +40,7 @@ pub(crate) fn append_cvs_exclude_rules(destination: &mut Vec<FilterRuleSpec>, cv
     // its own get_cvs_excludes(), so transmitting these rules on a pull would be
     // both redundant and non-upstream.
     destination.extend(cvs_rules.into_iter().map(|rule| rule.with_cvs_origin(true)));
+    Ok(())
 }
 
 /// Builds the CVS ignore list a `C` rule with `template` stands for, under
@@ -41,16 +54,26 @@ pub(crate) fn append_cvs_exclude_rules(destination: &mut Vec<FilterRuleSpec>, cv
 /// protocol >= 30 (exclude.c:1498-1500); the rules are assembled at
 /// argument-parse time, before negotiation, so the gate is keyed on the newest
 /// protocol oc supports (SUPPORTED_PROTOCOL_BOUNDS.1, currently 33).
+///
+/// `source` is where the `C` rule stands.
+///
+/// # Errors
+///
+/// `$HOME/.cvsignore` opened and could not be read.
 pub(crate) fn cvs_default_exclude_rules(
     template: CvsTemplate,
     cvs: &CvsSession,
-) -> Vec<FilterRuleSpec> {
+    source: RuleSource<'_>,
+) -> Result<Vec<FilterRuleSpec>, Message> {
     let template = cvs.established(template);
     let builtin_perishable = SUPPORTED_PROTOCOL_BOUNDS.1 >= 30;
-    cvs.ignore_list()
+    let list = cvs
+        .ignore_list(source)
+        .map_err(|stop| filter_file_read_error(&stop))?;
+    Ok(list
         .iter()
         .map(|entry| cvs_rule(template, entry, builtin_perishable))
-        .collect()
+        .collect())
 }
 
 /// The rule for one pattern of the CVS ignore list under `template`.
@@ -86,7 +109,7 @@ mod tests {
         // this path produces must carry the origin marker so build_wire_format_rules
         // can forward it to the wire projection.
         let mut rules = Vec::new();
-        append_cvs_exclude_rules(&mut rules, &filters::CvsSession::default());
+        append_cvs_exclude_rules(&mut rules, &CvsSession::default()).expect("rules");
         assert!(!rules.is_empty());
         assert!(
             rules.iter().all(FilterRuleSpec::is_cvs_origin),
@@ -106,7 +129,7 @@ mod tests {
     #[test]
     fn append_cvs_exclude_rules_dir_merge_is_a_cvs_merge() {
         let mut rules = Vec::new();
-        append_cvs_exclude_rules(&mut rules, &CvsSession::default());
+        append_cvs_exclude_rules(&mut rules, &CvsSession::default()).expect("rules");
         let options = rules[0]
             .dir_merge_options()
             .expect("the first -C rule is the .cvsignore dir-merge");
@@ -126,7 +149,8 @@ mod tests {
         let _cvsignore = platform::env::EnvGuard::remove("CVSIGNORE");
 
         let patterns = |session: &CvsSession| -> Vec<String> {
-            cvs_default_exclude_rules(CvsTemplate::default(), session)
+            cvs_default_exclude_rules(CvsTemplate::default(), session, RuleSource::Argument)
+                .expect("rules")
                 .iter()
                 .map(|rule| rule.pattern().to_owned())
                 .collect()
@@ -139,13 +163,42 @@ mod tests {
         assert!(patterns(&CvsSession::default()).contains(&"changed".to_owned()));
     }
 
+    /// Without the patterns of a `$HOME/.cvsignore` that cannot be read, the run
+    /// would copy, or delete, what they leave out. Every `C` rule of the session
+    /// stands for that list, so each of them is refused, not only the first.
+    ///
+    /// upstream: exclude.c get_cvs_excludes() reads it with parse_filter_file(),
+    /// which exits RERR_FILEIO at a read error; a missing file is passed over.
+    #[cfg(unix)]
+    #[test]
+    fn a_home_cvsignore_that_cannot_be_read_ends_the_run() {
+        let home = test_support::create_tempdir();
+        let file = home.path().join(".cvsignore");
+        std::fs::create_dir(&file).expect("mkdir");
+        let _home = platform::env::EnvGuard::set("HOME", home.path());
+        let _cvsignore = platform::env::EnvGuard::remove("CVSIGNORE");
+
+        let session = CvsSession::default();
+        for _ in 0..2 {
+            let error = append_cvs_exclude_rules(&mut Vec::new(), &session).expect_err("refused");
+            assert_eq!(error.code(), Some(11));
+            let name = format!("failed to read filter file {}: ", file.display());
+            assert!(error.text().starts_with(&name), "{}", error.text());
+        }
+
+        std::fs::remove_dir(&file).expect("rmdir");
+        append_cvs_exclude_rules(&mut Vec::new(), &CvsSession::default()).expect("no file");
+    }
+
     #[test]
     fn cvs_default_exclude_rules_are_not_cvs_origin() {
         // The `--filter` CVS rule path (FilterDirective::CvsDefaults) uses
         // cvs_default_exclude_rules() directly and does NOT forward `-C` in argv,
         // so upstream transmits those rules on the wire; they must not be tagged
         // cvs_origin (which would wrongly keep them local on a pull).
-        let rules = cvs_default_exclude_rules(CvsTemplate::default(), &CvsSession::default());
+        let (template, session) = (CvsTemplate::default(), CvsSession::default());
+        let rules = cvs_default_exclude_rules(template, &session, RuleSource::Argument);
+        let rules = rules.expect("rules");
         assert!(!rules.is_empty());
         assert!(rules.iter().all(|r| !r.is_cvs_origin()));
     }
@@ -162,7 +215,9 @@ mod tests {
             sender_side: true,
             receiver_side: false,
         };
-        let rules = cvs_default_exclude_rules(template, &CvsSession::default());
+        let session = CvsSession::default();
+        let rules = cvs_default_exclude_rules(template, &session, RuleSource::Argument);
+        let rules = rules.expect("rules");
         assert!(!rules.is_empty());
         for rule in &rules {
             assert_eq!(rule.kind(), FilterRuleKind::Include);

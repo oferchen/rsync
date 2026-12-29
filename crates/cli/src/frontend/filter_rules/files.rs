@@ -45,16 +45,30 @@ impl FilterFileSource for ProcessFilterFiles {
             }
             return Ok(Box::new(io::stdin()));
         }
-        // `.`, `..` and `/` name a directory, which upstream opens and then reads
-        // as an empty file (exclude.c:1782-1785): the open still has to succeed.
+        // `.`, `..` and `/` name a directory, which upstream opens and then
+        // fails to read. The walk opens it as a location only, so the error its
+        // first read has is made here.
         if path.file_name().is_none() {
             crate::frontend::operator_file::open_dir(path)?;
-            return Ok(Box::new(io::empty()));
+            return Ok(directory_contents());
         }
         Ok(Box::new(
             crate::frontend::operator_file::open_read_confined(path)?,
         ))
     }
+}
+
+/// What reading an opened directory as a file gives.
+#[cfg(unix)]
+fn directory_contents() -> Box<dyn Read> {
+    let error = io::Error::from_raw_os_error(fast_io::errno::EISDIR);
+    Box::new(core::client::filter_args::UnreadFile::new(error))
+}
+
+/// Windows does not open a directory as a file, so it has no read error.
+#[cfg(not(unix))]
+fn directory_contents() -> Box<dyn Read> {
+    Box::new(io::empty())
 }
 
 #[cfg(test)]
@@ -76,17 +90,20 @@ mod tests {
 
     const CLIENT_FILES: ProcessFilterFiles = ProcessFilterFiles { who: Role::Client };
 
-    /// upstream: `-f '. ..'` opens the directory and reads it as an empty file,
-    /// so 3.5.2 exits 0 where oc refused it with EINVAL (exit 11).
+    /// `-f '. ..'` names a directory like any other. It opens, and the failed
+    /// read ends the run; an empty file would drop the rules the user asked for.
+    ///
+    /// upstream: exclude.c parse_filter_file() - getc() fails with EISDIR.
+    #[cfg(unix)]
     #[test]
-    fn a_merge_name_without_a_final_component_reads_as_empty() {
+    fn a_merge_name_without_a_final_component_opens_and_is_not_read() {
         for name in [".", ".."] {
             let mut reader = CLIENT_FILES
                 .open(Path::new(name), FilterFileKind::MergeFile, &[])
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
-            let mut contents = Vec::new();
-            reader.read_to_end(&mut contents).expect("read");
-            assert!(contents.is_empty(), "{name}");
+            let error = reader.read_to_end(&mut Vec::new()).expect_err(name);
+            let errno = error.raw_os_error();
+            assert_eq!(errno, Some(fast_io::errno::EISDIR), "{name}");
         }
     }
 

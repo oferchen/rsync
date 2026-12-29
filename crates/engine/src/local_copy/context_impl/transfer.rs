@@ -11,8 +11,8 @@ pub(crate) fn take_limiter_bytes_charged() -> u64 {
     LIMITER_BYTES_CHARGED.with(|charged| charged.replace(0))
 }
 
-/// Words a per-directory merge file that ends the run as rsync words a filter
-/// file it cannot open, with exit code 11. Any other error passes unchanged.
+/// Words a merge file that ends the run as rsync words a filter file it cannot
+/// open or read, with exit code 11. Any other error passes unchanged.
 ///
 /// upstream: exclude.c:1729-1734 parse_filter_file().
 fn name_merge_stop(error: LocalCopyError, side: LocalCopySide) -> LocalCopyError {
@@ -23,7 +23,7 @@ fn name_merge_stop(error: LocalCopyError, side: LocalCopySide) -> LocalCopyError
     };
     let line = match error.kind() {
         LocalCopyErrorKind::Io { source, .. } => {
-            filters::PerDirMergeStop::of(source).map(|stop| format!("rsync: [{role}] {stop}"))
+            filters::PerDirMergeStop::of(source).map(|stop| stop.line("rsync", role))
         }
         _ => None,
     };

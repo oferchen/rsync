@@ -65,6 +65,8 @@ Each row says what oc-rsync does, why, and how to see it.
 | A push with `--delete` over a remote shell ends with `failed to open exclude file PATH: Permission denied (13)` and exit 11 when a filter file above the destination (`: /path/.rules`) exists but the server's Landlock sandbox denies it. | Without its rules the run would delete the files they protect. | Test: `a_rule_file_the_servers_own_sandbox_denies_ends_the_run`. |
 | A FIFO at the name of a per-directory filter file (`: FILE`, `-F`, `-C`) ends the run with `failed to open exclude file PATH: it is a FIFO` and exit 11. rsync 3.5.2 waits until something writes to the FIFO, and then reads the rules from it. | Anyone who can create a file in a scanned directory could block every transfer of it. Going on without the rules could delete what they protect. | `mkfifo src/.rules; oc-rsync -r '--filter=: .rules' src/ dst/` exits 11. Only per-directory files are affected: a pipe that the user names, as in `--exclude-from=<(...)`, is read. |
 | A per-directory filter file on which another process holds a lease ends the run with `failed to open exclude file PATH: Resource temporarily unavailable (11)` and exit 11 where `/proc` is not mounted, as in most daemon modules with `use chroot = yes`. rsync 3.5.2 waits for the lease to end and then reads the file. With `/proc` oc-rsync does the same. | The file is opened without waiting, so that a FIFO cannot block the run. To wait for a leased file and not for a FIFO put in its place, oc-rsync opens the file again through `/proc/self/fd`. | Hold a write lease (`fcntl(2)`, `F_SETLEASE`) on `.rules` in a module with `use chroot = yes`, then push to it with `--delete` and `'--filter=: .rules'`. |
+| When a daemon stops at a per-directory filter file, its message names the file relative to the module, as in `failed to read filter file d/.rules: Is a directory (21)`. rsync 3.5.3 names it by its full path on the server. | A client must not learn where the module is. The daemon's log shows the same line. | Push with `--delete '--filter=: .rules'` to a module that has a directory named `d/.rules`. |
+| When `-C` finds a `$HOME/.cvsignore` that cannot be read, the client's message says `[client]`. rsync 3.5.3 says `[sender]` or `[Receiver]`. | oc-rsync reads the file with the other filter options, before it connects. The file name, the reason and the exit code (11) are the same. | `mkdir ~/.cvsignore; oc-rsync -rC src/ dst/`. |
 | When a per-directory filter file ends a push to a daemon that is still copying files, the client gets the error text and exits 11 at protocol 31 and later (exit 10 with the text at protocol 30). rsync 3.5.2 closes the connection with file data unread, so its client reports `Connection reset by peer`, does not show the reason, and exits 10. | oc-rsync finishes the files of the earlier directories before it reads the next directory's filter files, so no file data is waiting when it stops. The reason for the error is then not lost, and the earlier files are complete. | Push 6,000 files of 16 KiB in `a/` with `--delete` to a module that has `filter = : .rules` and a FIFO `z/.rules`. In 20 of 20 runs at each protocol from 31 to 33 the client exits 11 with the text and all 6,000 files are there. For rsync 3.5.2, use a `z/.rules` that contains `. missing`: exit 10 without the text in 20 of 20 runs, with at most 386 of the files copied. |
 | On macOS, a file name is compared in Unicode NFC form when a destination directory is matched against the file list. rsync converts names only under `--iconv`. | APFS and HFS+ can return a name in a different normalization form than the sender used, which would make an existing file look new. | Names that differ only in normalization form are matched as the same file on a macOS destination. |
 
@@ -73,7 +75,14 @@ Each row says what oc-rsync does, why, and how to see it.
 These are fixes that the rsync project has accepted, or has open as a pull
 request, and that are not in rsync 3.5.2.
 
-No fix of this kind is in this release yet.
+- A filter file that opens but cannot be read ends the run with
+  `failed to read filter file PATH: REASON` and exit 11, as in rsync 3.5.3
+  (rsync pull request 1165). This holds for `--exclude-from`,
+  `--include-from`, merge files, per-directory files and `$HOME/.cvsignore`.
+  rsync 3.5.2 takes such a file, for example a directory, for one that ends
+  there, exits 0, and with `--delete` removes files that its rules protect. When
+  the contents of another filter file named the file, the message shows only
+  where it was named.
 
 Pending, not in this release:
 
@@ -82,8 +91,6 @@ Pending, not in this release:
 - When the sender declines the requested member of a hard-link group, another
   member is requested instead of leaving the group untouched (rsync pull
   request 1179).
-- A filter or merge file that cannot be read in full ends the run with an
-  error instead of being accepted silently (rsync pull request 1165).
 
 ## 3. oc-rsync extensions
 

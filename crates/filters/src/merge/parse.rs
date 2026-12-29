@@ -6,13 +6,12 @@
 
 use std::path::Path;
 
-use crate::RuleSource;
 use crate::clear_token::{ClearToken, classify_clear_token};
 use crate::cvs::{CvsSession, CvsTemplate};
 use crate::rule_source::trace_add_rule;
 use crate::{
-    FilterRule, ModifierScope, RuleModifiers, is_c_isspace, parse_rule_modifiers_in,
-    split_c_whitespace,
+    FilterRule, ModifierScope, PerDirMergeStop, RuleModifiers, RuleSource, is_c_isspace,
+    parse_rule_modifiers_in, split_c_whitespace,
 };
 
 use super::error::MergeFileError;
@@ -74,7 +73,10 @@ pub(crate) fn parse_rules_in(
             name: &name,
             line: line_num,
         };
-        for rule in parse_rule_line(line, source_path, line_num)?.into_rules(cvs) {
+        let rules_of_line = parse_rule_line(line, source_path, line_num)?
+            .into_rules(cvs, source)
+            .map_err(|stop| MergeFileError::stopped(source_path, stop))?;
+        for rule in rules_of_line {
             refuse_side_in_sided_file(&rule, template_sided, line, &source, source_path, line_num)?;
             trace_add_rule(
                 rule.action,
@@ -192,7 +194,10 @@ pub(crate) fn parse_rules_word_split(
     let name = source_path.display().to_string();
     let source = RuleSource::FileWordSplit { name: &name };
     for token in split_c_whitespace(content) {
-        for rule in parse_rule_line(token, source_path, 0)?.into_rules(cvs) {
+        let rules_of_token = parse_rule_line(token, source_path, 0)?
+            .into_rules(cvs, source)
+            .map_err(|stop| MergeFileError::stopped(source_path, stop))?;
+        for rule in rules_of_token {
             refuse_side_in_sided_file(&rule, template_sided, token, &source, source_path, 0)?;
             trace_add_rule(
                 rule.action,
@@ -356,18 +361,23 @@ pub(crate) enum ParsedLine {
 }
 
 impl ParsedLine {
-    /// The rules this line contributes, in order.
+    /// The rules this line, which stands at `line`, contributes, in order. An
+    /// error means that the CVS ignore list cannot be read.
     ///
     /// upstream: exclude.c:1201-1206 check_filter() evaluates `cvs_filter_list`
     /// in a `C` rule's place and never matches its own pattern, so expanding
     /// the list here is the same first-match order. The built-in defaults are
     /// marked perishable, as every protocol oc speaks at >= 30 does
     /// (exclude.c:1498-1500).
-    pub(crate) fn into_rules(self, cvs: &CvsSession) -> Vec<FilterRule> {
+    pub(crate) fn into_rules(
+        self,
+        cvs: &CvsSession,
+        line: RuleSource<'_>,
+    ) -> Result<Vec<FilterRule>, PerDirMergeStop> {
         match self {
-            Self::Rule(rule) => vec![rule],
-            Self::SelfExcludingMerge { exclude, merge } => vec![exclude, merge],
-            Self::CvsIgnore(template) => cvs.rules(template, true),
+            Self::Rule(rule) => Ok(vec![rule]),
+            Self::SelfExcludingMerge { exclude, merge } => Ok(vec![exclude, merge]),
+            Self::CvsIgnore(template) => cvs.rules(template, true, line),
         }
     }
 }
