@@ -67,7 +67,7 @@ pub fn force_nonblocking_stdio() -> io::Result<()> {
 
 /// Clear `O_NONBLOCK` on the inherited stderr file descriptor.
 ///
-/// upstream: main.c:1478-1486 `start_server()` sets fd 2 blocking once
+/// For a client only. upstream: main.c `client_run()` sets fd 2 blocking once
 /// `setup_protocol()` is done, because ssh may have made it non-blocking (and
 /// when stderr is a clone of stdout that would lose print output). Idempotent
 /// like [`force_blocking_stdio`]; on non-Unix platforms it returns `Ok(())`.
@@ -110,7 +110,7 @@ mod tests {
         force_blocking_stdio().expect("second call is idempotent");
     }
 
-    /// The server's post-setup call must leave fd 2 blocking even when a
+    /// The client's post-setup call must leave fd 2 blocking even when a
     /// parent (ssh) handed it over non-blocking. Runs in a forked child so
     /// toggling the test process's own stderr flags cannot leak into other tests.
     #[test]

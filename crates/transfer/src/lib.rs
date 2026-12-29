@@ -1104,10 +1104,12 @@ fn run_server_on_core(
     )?;
     let setup_result = setup::setup_protocol(&mut stdout, &mut stdin, &setup_config)?;
 
-    // upstream: main.c:1478-1486 start_server() - fd 2 is set blocking only
-    // after setup_protocol(), once ssh is done twiddling its descriptors. Like
-    // upstream's void set_blocking(), a failure here is not an error.
-    if is_server {
+    // upstream: main.c client_run() - a client sets fd 2 blocking after
+    // setup_protocol(), once ssh is done twiddling its descriptors. A server
+    // leaves it alone: a remote shell may give it one open file for its output
+    // and fd 2, and the output has to stay non-blocking. Like upstream's void
+    // set_blocking(), a failure here is not an error.
+    if config.connection.client_mode {
         let _ = fast_io::force_blocking_stderr();
     }
 
