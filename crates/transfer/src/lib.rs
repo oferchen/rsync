@@ -188,7 +188,8 @@ pub use self::iobuf::PeerWriteError;
 pub use self::reader::RemoteExitError;
 pub use self::receiver::{
     BackupDirRefusal, DestRootMkdirError, DestRootSelectError, ListOnlyEntry, OptionsRejected,
-    ReceiverContext, SelectStep, SumHead, TransferStats, check_backup_dir,
+    ReceiverContext, ReplayStreamError, ReplayStreamFault, SelectStep, SumHead, TransferStats,
+    check_backup_dir,
 };
 pub use self::role::ServerRole;
 pub use self::setup::SafeReadError;

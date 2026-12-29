@@ -24,12 +24,12 @@ pub(crate) use self::interleave::PendingDiagnostics;
 pub(crate) use self::live::{LiveListing, LiveProgress, LocalSessionOutput, ProgressOutputConfig};
 pub(crate) use self::mode::ProgressMode;
 pub use self::mode::{NameOutputLevel, ProgressSetting, StderrMode}; // Changed to pub for test_utils
+#[cfg(test)]
+pub(crate) use self::render::emit_stats;
 pub(crate) use self::render::{
-    DeltaTransmissionState, DeltaTransmissionSummary, FlistBanner, LiveRendered,
+    DeltaTransmissionState, DeltaTransmissionSummary, FlistBanner, LiveRendered, emit_list_only,
     emit_transfer_summary,
 };
-#[cfg(test)]
-pub(crate) use self::render::{emit_list_only, emit_stats};
 
 #[cfg(test)]
 pub(crate) use self::format::format_progress_rate_decimal;

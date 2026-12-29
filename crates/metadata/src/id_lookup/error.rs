@@ -78,6 +78,23 @@ impl From<LookupError> for io::Error {
     }
 }
 
+/// Why the groups of a user who is logging in could not be used.
+///
+/// Neither case means "no groups". The daemon must refuse the login, because
+/// going on to the next `auth users` rule could skip a deny or read-only rule.
+/// The texts are upstream's, for the daemon log.
+///
+/// upstream: rsync 3.5.3 authenticate.c `auth_server()`.
+#[derive(Debug, thiserror::Error)]
+pub enum UserGroupsError {
+    /// The user database spells the account differently from the login name.
+    #[error("username differs from system account name")]
+    NameDiffers,
+    /// The user or group database could not answer.
+    #[error("getgrouplist failed")]
+    Lookup(#[source] io::Error),
+}
+
 /// Applies upstream's asymmetry between the two lookup back ends: a host
 /// database failure is "no id", a converter failure is fatal.
 ///

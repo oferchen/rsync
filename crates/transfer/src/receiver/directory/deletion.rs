@@ -1084,7 +1084,7 @@ impl ReceiverContext {
                 io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
                 let backup = VictimBackupPolicy {
                     enabled: true,
-                    backup_dir: self.config.backup_dir.as_deref().map(Path::new),
+                    backup_dir: self.config.backup_dir.as_deref(),
                     suffix: self.config.effective_backup_suffix(),
                     metadata_opts: &metadata_opts,
                     backup_dir_cache: &self.backup_dir_cache,
@@ -1134,7 +1134,7 @@ impl ReceiverContext {
                 #[cfg(unix)]
                 let result = super::backup::remove_file_victim(
                     self.config.flags.backup,
-                    self.config.backup_dir.as_deref().map(Path::new),
+                    self.config.backup_dir.as_deref(),
                     self.config.effective_backup_suffix(),
                     &path,
                     &entry.rel,
@@ -1146,7 +1146,7 @@ impl ReceiverContext {
                 #[cfg(not(unix))]
                 let result = super::backup::remove_file_victim(
                     self.config.flags.backup,
-                    self.config.backup_dir.as_deref().map(Path::new),
+                    self.config.backup_dir.as_deref(),
                     self.config.effective_backup_suffix(),
                     &path,
                     dest_dir,
@@ -1387,7 +1387,7 @@ impl ReceiverContext {
             server_mode: !self.config.connection.client_mode,
             protocol: self.protocol.as_u8(),
             backup: self.config.flags.backup,
-            backup_dir: self.config.backup_dir.as_deref().map(PathBuf::from),
+            backup_dir: self.config.backup_dir.clone(),
             backup_suffix: self.config.effective_backup_suffix().to_owned(),
             metadata_opts: self.build_metadata_options(),
             backup_dir_cache: Arc::clone(&self.backup_dir_cache),
@@ -1611,8 +1611,7 @@ impl ReceiverContext {
         // upstream: syscall.c:848-850 / :1529-1531 - under dry_run the unlink
         // and rmdir are no-ops, but the victim is still logged and counted.
         let dry_run = self.config.flags.dry_run;
-        let backup_dir_owned: Option<PathBuf> =
-            self.config.backup_dir.as_deref().map(PathBuf::from);
+        let backup_dir_owned: Option<PathBuf> = self.config.backup_dir.clone();
         let backup_suffix: String = self.config.effective_backup_suffix().to_owned();
         // upstream: backup.c:copy_valid_path - the --backup-dir parent tree
         // inherits attrs from the source dir. Workers hold no `self`, so carry
@@ -1714,7 +1713,12 @@ impl ReceiverContext {
                 // upstream: generator.c:delete_in_dir() emits this at
                 // `DEBUG_GTE(DEL, 2)` for every destination directory whose
                 // contents are scanned for deletion.
-                debug_log!(Del, 2, "delete_in_dir({})", dest_path.display());
+                debug_log!(
+                    Del,
+                    2,
+                    "delete_in_dir({})",
+                    fast_io::plain_path(&dest_path).display()
+                );
 
                 #[cfg(unix)]
                 let mut listed: Vec<(std::ffi::OsString, bool, bool)> = read_dir_iter
@@ -1851,7 +1855,13 @@ impl ReceiverContext {
                     );
                     // upstream: delete.c:delete_item() emits this at
                     // `DEBUG_GTE(DEL, 2)` just before removing the entry.
-                    debug_log!(Del, 2, "delete_item({}) mode={:o}", path.display(), mode);
+                    debug_log!(
+                        Del,
+                        2,
+                        "delete_item({}) mode={:o}",
+                        fast_io::plain_path(&path).display(),
+                        mode
+                    );
 
                     plan.victims.push(PlannedVictim {
                         rel: entry_rel,
@@ -2607,7 +2617,7 @@ impl ReceiverContext {
             server_mode: !self.config.connection.client_mode,
             protocol: self.protocol.as_u8(),
             backup: self.config.flags.backup,
-            backup_dir: self.config.backup_dir.as_deref().map(PathBuf::from),
+            backup_dir: self.config.backup_dir.clone(),
             backup_suffix: self.config.effective_backup_suffix().to_owned(),
             metadata_opts: self.build_metadata_options(),
             backup_dir_cache: Arc::clone(&self.backup_dir_cache),

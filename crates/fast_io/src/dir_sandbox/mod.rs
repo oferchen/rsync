@@ -29,7 +29,7 @@
 //!
 //! Every `*at` open issued by [`DirSandbox`] refuses to follow a symlink
 //! at the leaf. On Linux 5.6+ kernels - detected via
-//! [`openat2_supported`] -
+//! [`openat2_supported`](crate::openat2_supported) -
 //! the carrier upgrades to `openat2(2)` with
 //! `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` so the kernel also rejects
 //! any symlink along the path, any `..` traversal that would escape the

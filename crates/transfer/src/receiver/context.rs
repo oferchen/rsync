@@ -95,6 +95,14 @@ pub struct ReceiverContext {
     /// - `flist.c:103` - `first_flist` pointer
     /// - `receiver.c:699` - `flist_free(first_flist)` advances `first_flist`
     pub(in crate::receiver) first_segment_idx: usize,
+    /// Lists a `--read-batch` replay that writes nothing has passed: upstream
+    /// has freed them, so a later row may not name them (`rsync.c:972-981`).
+    pub(in crate::receiver) replay_freed_lists: usize,
+    /// Lists upstream's generator has been handed in such a replay, and so has
+    /// listed under `--list-only` ([`Self::unfinished_listing`]).
+    pub(in crate::receiver) replay_listed_lists: usize,
+    /// How far such a replay has read the recorded stream.
+    pub(in crate::receiver) replay_stage: super::replay_error::ReplayStage,
     /// Count of per-segment `NDX_DONE`s the streaming incremental driver
     /// already emitted mid-walk (RS-3b). The finalize handshake
     /// (`exchange_phase_done`) emits `ndx_segments.len() - segments_released_mid_walk`
@@ -572,6 +580,9 @@ pub struct ReceiverContext {
     /// `%f` joins in front of every logged name (upstream's receiver
     /// `curr_dir + module_dirlen`, log.c `case 'f'`). Empty at the root.
     pub(in crate::receiver) daemon_log_dir: std::path::PathBuf,
+    /// The destination directory in the form that opens files and in the
+    /// user's spelling; `None` until get_local_name() has settled it.
+    pub(in crate::receiver) literal_dest: Option<fast_io::LiteralRoot>,
     /// The lone entry's file-list name when the single-file rename wrote it
     /// under another name. The daemon log and the `skipping non-regular file`
     /// line show the file-list name (upstream's `log_item()` renders
@@ -735,6 +746,17 @@ impl ReceiverContext {
             && !entry.content_dir()
     }
 
+    /// `path`, below the destination, as the user spelled the destination.
+    pub(crate) fn shown<'p>(
+        &self,
+        path: &'p std::path::Path,
+    ) -> std::borrow::Cow<'p, std::path::Path> {
+        match &self.literal_dest {
+            Some(dest) => dest.shown(path),
+            None => fast_io::plain_path(path),
+        }
+    }
+
     /// Renders a flist-relative name the way upstream's `full_fname()` does on
     /// the receiver, whose `curr_dir` is the destination root.
     ///
@@ -832,6 +854,9 @@ impl ReceiverContext {
             segment_list_io_error: vec![0],
             unnamed_files: Vec::new(),
             first_segment_idx: 0,
+            replay_freed_lists: 0,
+            replay_listed_lists: 0,
+            replay_stage: super::replay_error::ReplayStage::default(),
             segments_released_mid_walk: 0,
             segment_echoes_owed: 0,
             touched_blocks_4k: 0,
@@ -895,6 +920,7 @@ impl ReceiverContext {
             daemon_log_rows: RefCell::new(BTreeMap::new()),
             daemon_log_sink: None,
             daemon_log_dir: std::path::PathBuf::new(),
+            literal_dest: None,
             single_file_renamed_from: None,
             sender_file_sum: std::cell::Cell::new([0; crate::progress::MAX_FILE_SUM_LEN]),
             daemon_log_data_read: std::cell::Cell::new(0),

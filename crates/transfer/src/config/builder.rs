@@ -81,7 +81,7 @@ pub struct ServerConfigBuilder {
     qsort: bool,
     has_partial_dir: bool,
     partial_dir: Option<PathBuf>,
-    backup_dir: Option<String>,
+    backup_dir: Option<std::path::PathBuf>,
     backup_suffix: Option<String>,
     daemon_filter_rules: Vec<FilterRuleWireFormat>,
     file_selection: FileSelectionConfig,
@@ -419,7 +419,7 @@ impl ServerConfigBuilder {
     }
 
     /// Sets the backup directory path (`--backup-dir`).
-    pub fn backup_dir(&mut self, dir: Option<String>) -> &mut Self {
+    pub fn backup_dir(&mut self, dir: Option<std::path::PathBuf>) -> &mut Self {
         self.backup_dir = dir;
         self
     }

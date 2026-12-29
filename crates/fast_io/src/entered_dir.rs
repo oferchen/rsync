@@ -7,16 +7,24 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::path::Path;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::path::{Path, PathBuf};
 
 use rustix::fs::Mode;
 
-use crate::owner_walk::{enter_confined_dir, traversal_dir_flags, walk_openat};
+use crate::confinement::PathKind;
+use crate::files_from_walk::check_still_named;
+use crate::owner_walk::{
+    WalkBase, enter_confined_dir, owner_trusted_parent_from, traversal_dir_flags, walk_openat,
+};
 
-/// The descriptor of a directory the session has entered.
+/// A directory the session has entered.
 #[derive(Debug)]
-pub struct EnteredDir(OwnedFd);
+pub struct EnteredDir {
+    dir: OwnedFd,
+    /// The physical path it was entered at, known under `--confine-root`.
+    physical: Option<PathBuf>,
+}
 
 impl EnteredDir {
     /// Enters `path` with ordinary symlink resolution. An empty `path` is the
@@ -39,22 +47,26 @@ impl EnteredDir {
         } else {
             path
         };
-        Self::from_descriptor(
-            if crate::confinement::session_local_confine_root().is_some() {
-                enter_confined_dir(path)?
-            } else {
-                crate::secure_dir::open_trusted_dir(path)?
-            },
-        )
+        if crate::confinement::session_local_confine_root().is_none() {
+            return Self::from_descriptor(crate::secure_dir::open_trusted_dir(path)?);
+        }
+        let (dir, physical) = enter_confined_dir(path)?;
+        Ok(Self {
+            physical,
+            ..Self::from_descriptor(dir)?
+        })
     }
 
     /// Wraps an already-resolved directory. The descriptor may have been
     /// opened by location only, which needs no permission on the directory
     /// itself; the lookup of `.` asks for the search permission `chdir()` and
     /// `fchdir()` ask for.
-    pub(crate) fn from_descriptor(fd: OwnedFd) -> io::Result<Self> {
-        rustix::fs::statat(&fd, ".", rustix::fs::AtFlags::empty())?;
-        Ok(Self(fd))
+    pub(crate) fn from_descriptor(dir: OwnedFd) -> io::Result<Self> {
+        rustix::fs::statat(&dir, ".", rustix::fs::AtFlags::empty())?;
+        Ok(Self {
+            dir,
+            physical: None,
+        })
     }
 
     /// The parent directory and leaf name of `relative`, resolved beneath the
@@ -64,7 +76,48 @@ impl EnteredDir {
     ///
     /// As [`source_parent_beneath`].
     pub fn parent_of(&self, relative: &Path) -> io::Result<(OwnedFd, OsString)> {
-        source_parent_beneath(self.0.as_fd(), relative)
+        source_parent_beneath(self.dir.as_fd(), relative)
+    }
+
+    /// [`Self::parent_of`], except that under `--confine-root` a symlink may
+    /// also lead out of the held directory, as long as it stays inside the
+    /// root. The ownership walk then resolves `relative`, from the held
+    /// directory too.
+    ///
+    /// That walk computes where a `..` leads from the path the directory was
+    /// entered at, so its result counts only while that path still names it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::parent_of`], with `ELOOP` for a symlink that leaves the root
+    /// or has an untrusted owner, and for one that leaves a directory that was
+    /// moved.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/xattrs.c:197-200` `get_xattr_data()` - follows every
+    ///   directory symlink from the directory the sender is in
+    pub fn parent_in_root(&self, relative: &Path) -> io::Result<(OwnedFd, OsString)> {
+        match (self.parent_of(relative), &self.physical) {
+            (Err(error), Some(physical)) if error.raw_os_error() == Some(libc::ELOOP) => {
+                let base = WalkBase {
+                    dir: self.dir.as_fd(),
+                    physical,
+                };
+                let parent = owner_trusted_parent_from(relative, PathKind::Confined, Some(&base))?;
+                check_still_named(physical, &self.dir)?;
+                Ok(parent)
+            }
+            (beneath, _) => beneath,
+        }
+    }
+
+    /// A path that names `relative` beneath the held directory, valid while
+    /// `self` lives; `None` when the platform has no such spelling (see
+    /// [`descriptor_path`]).
+    #[must_use]
+    pub fn path_of(&self, relative: &Path) -> Option<PathBuf> {
+        descriptor_path(self.dir.as_fd(), relative)
     }
 }
 
@@ -112,6 +165,26 @@ pub fn source_parent_beneath(
     Ok((parent, leaf))
 }
 
+/// Spells `relative` beneath `fd` as a path, for calls that accept only a
+/// path. The caller keeps `fd` open while the path is in use, so the number
+/// cannot be reused under it.
+///
+/// On Linux that is the descriptor's `/proc/self/fd/N` magic link joined with
+/// `relative`, which the kernel resolves as it would `relative` from `fd`.
+/// `None` for an absolute `relative`, when `/proc` is not mounted (a chroot
+/// without it), and on a Unix without `/proc/self/fd`.
+#[must_use]
+pub fn descriptor_path(fd: BorrowedFd<'_>, relative: &Path) -> Option<PathBuf> {
+    static PROC_FD_MOUNTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !cfg!(target_os = "linux")
+        || relative.is_absolute()
+        || !*PROC_FD_MOUNTED.get_or_init(|| Path::new("/proc/self/fd").is_dir())
+    {
+        return None;
+    }
+    Some(PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd())).join(relative))
+}
+
 #[cfg(test)]
 mod tests {
     use super::EnteredDir;
@@ -119,7 +192,7 @@ mod tests {
     use std::fs;
     use std::os::fd::AsFd;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     fn unlink(dir: &EnteredDir, name: &str) -> std::io::Result<()> {
         let (parent, leaf) = dir.parent_of(Path::new(name))?;
@@ -190,13 +263,91 @@ mod tests {
         assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
     }
 
-    /// WHY: a child started while an operand is held must not inherit it.
+    /// WHY: `--confine-root` limits a read to the root, not to the operand, and
+    /// a directory that was moved can no longer tell where `..` leads.
     #[test]
-    fn the_descriptor_is_closed_on_exec() {
+    fn a_link_out_of_the_held_directory_is_followed_inside_the_root() {
         let tmp = two_trees();
-        let held = EnteredDir::enter(tmp.path()).expect("enter");
-        let flags = rustix::io::fcntl_getfd(&held.0).expect("F_GETFD");
-        assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
+        let base = tmp.path().canonicalize().expect("physical path");
+        let root = base.join("root");
+        fs::create_dir(&root).expect("mkdir root");
+        fs::rename(base.join("op"), root.join("op")).expect("move op into the root");
+        fs::create_dir_all(root.join("other/sub")).expect("mkdir other");
+        fs::write(root.join("other/sub/f"), "other").expect("write other");
+        install_local_session(LocalInsecureLinks::default(), Some(root.clone()));
+        let op = root.join("op");
+        let links: [(&str, PathBuf); 4] = [
+            ("relative", "../other/sub".into()),
+            ("absolute", root.join("other/sub")),
+            ("leaving", "../../outside/sub".into()),
+            ("leaving-absolute", base.join("outside/sub")),
+        ];
+        for (link, target) in links {
+            symlink(target, op.join(link)).expect("symlink");
+        }
+        let held = EnteredDir::enter(&op).expect("enter op");
+        let read = |name: &str| -> std::io::Result<String> {
+            let (parent, leaf) = held.parent_in_root(&Path::new(name).join("f"))?;
+            let file = crate::openat(parent.as_fd(), &leaf, libc::O_RDONLY, 0)?;
+            std::io::read_to_string(file)
+        };
+        let refused = |name: &str| read(name).expect_err(name).raw_os_error() == Some(libc::ELOOP);
+
+        assert_eq!(read("sub").expect("inside op"), "op");
+        assert_eq!(read("relative").expect("inside the root"), "other");
+        assert_eq!(read("absolute").expect("inside the root"), "other");
+        assert!(refused("leaving") && refused("leaving-absolute"));
+
+        fs::rename(&op, base.join("moved")).expect("move op out of the root");
+        fs::create_dir_all(base.join("other/sub")).expect("mkdir beside the root");
+        fs::write(base.join("other/sub/f"), "outside").expect("write");
+        symlink("other", &op).expect("replace op");
+        assert_eq!(read("sub").expect("still the entered directory"), "op");
+        assert!(refused("relative"), "`..` now leads out of the root");
+    }
+
+    /// WHY: an entry is read where the operand was entered, not where its name
+    /// leads later.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_path_reads_beneath_the_directory_that_was_entered() {
+        let tmp = test_support::create_tempdir();
+        for (dir, text) in [("op", "inside"), ("outside", "outside")] {
+            fs::create_dir(tmp.path().join(dir)).expect("mkdir");
+            fs::write(tmp.path().join(dir).join("f"), text).expect("write f");
+        }
+        let op = tmp.path().join("op");
+        let held = EnteredDir::enter(&op).expect("enter op");
+        fs::rename(&op, tmp.path().join("moved")).expect("move op away");
+        symlink("outside", &op).expect("replace op");
+
+        let read = |dir: &EnteredDir| {
+            fs::read_to_string(dir.path_of(Path::new("f")).expect("/proc is mounted"))
+                .expect("read f")
+        };
+        assert_eq!(read(&held), "inside");
+        assert_eq!(
+            read(&EnteredDir::enter(&op).expect("enter again")),
+            "outside"
+        );
+        assert_eq!(held.path_of(Path::new("/etc")), None, "not beneath it");
+    }
+
+    /// WHY: a program the session starts must not inherit the directory.
+    #[test]
+    fn the_descriptor_is_close_on_exec() {
+        let tmp = test_support::create_tempdir();
+        let plain = EnteredDir::enter(tmp.path()).expect("enter");
+        let confined = crate::ConfinedSourceRoot::new(tmp.path().to_path_buf());
+        fs::create_dir(tmp.path().join("sub")).expect("mkdir sub");
+        for held in [
+            plain,
+            confined.enter_dir(Path::new("")).expect("enter the root"),
+            confined.enter_dir(Path::new("sub")).expect("enter sub"),
+        ] {
+            let flags = rustix::io::fcntl_getfd(&held.dir).expect("F_GETFD");
+            assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
+        }
     }
 
     /// WHY: `chdir()` refuses a directory without search permission, while

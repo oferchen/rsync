@@ -736,7 +736,7 @@ pub struct ServerConfig {
     /// # Upstream Reference
     ///
     /// - `options.c:2983`: `--backup-dir=DIR` server option
-    pub backup_dir: Option<String>,
+    pub backup_dir: Option<std::path::PathBuf>,
     /// Backup file suffix (long-form `--backup-suffix=SUFFIX`).
     ///
     /// Overrides the default `~` suffix for backup files. When `--backup-dir`
@@ -1507,7 +1507,7 @@ mod tests {
                 backup: true,
                 ..Default::default()
             },
-            backup_dir: Some(".backups".to_owned()),
+            backup_dir: Some(".backups".into()),
             ..Default::default()
         };
         assert!(!config.effective_omit_dir_times());
@@ -1529,7 +1529,7 @@ mod tests {
     fn effective_backup_suffix_empty_when_backup_dir_set() {
         // upstream: options.c:2503 - backup_suffix = backup_dir ? "" : BACKUP_SUFFIX
         let config = ServerConfig {
-            backup_dir: Some(".backups".to_owned()),
+            backup_dir: Some(".backups".into()),
             ..Default::default()
         };
         assert_eq!(config.effective_backup_suffix(), "");
@@ -1548,7 +1548,7 @@ mod tests {
     fn effective_backup_suffix_explicit_overrides_backup_dir_default() {
         // When both --backup-dir and --suffix are set, --suffix wins
         let config = ServerConfig {
-            backup_dir: Some(".backups".to_owned()),
+            backup_dir: Some(".backups".into()),
             backup_suffix: Some(".old".to_owned()),
             ..Default::default()
         };

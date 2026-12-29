@@ -682,10 +682,8 @@ fn copy_special_to_backup(
 
     let should_backup = if is_device {
         (::metadata::am_root() || fake_super) && devices_enabled
-    } else if source_type.is_fifo() || source_type.is_socket() {
-        specials_enabled
     } else {
-        false
+        (source_type.is_fifo() || source_type.is_socket()) && specials_enabled
     };
     if !should_backup {
         return Ok(None);

@@ -27,6 +27,7 @@ pub mod oc_daemon;
 pub mod quic_cert;
 pub mod reap;
 pub mod skip;
+pub mod stream_rewrite;
 #[cfg(target_os = "linux")]
 pub mod syscall_trace;
 pub mod tmp_runner;
