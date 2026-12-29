@@ -1542,6 +1542,81 @@ fn one_file_system_make_room_keeps_a_mount_inside_the_obstacle() {
     );
 }
 
+/// A mount point at the very name of a new file cannot be removed, so emptying
+/// it would lose its files and still not deliver the new one. rsync 3.5.2 does
+/// that (delete.c:141-149 looks at the children only); here the refusal comes
+/// before the first deletion, and the other files are copied.
+///
+/// The directory is measured against its parent: one that is ordinary, but
+/// lies below a mount point, makes way as in rsync 3.5.2, although `--force`
+/// alone still has the root's filesystem as its boundary. Without `-x` the
+/// filesystems do not matter.
+#[cfg(unix)]
+#[test]
+fn one_file_system_refuses_a_mount_point_at_the_name_of_a_file() {
+    use std::ffi::OsStr;
+
+    // (level of -x, name of the mounted directory, the files in the way stay)
+    let cells = [
+        (1, "obst", true),
+        (2, "obst", true),
+        (0, "obst", false),
+        (1, "sub", false),
+        (2, "sub", false),
+    ];
+    for (level, mounted, kept) in cells {
+        for delete in [false, true] {
+            let temp = tempdir().expect("tempdir");
+            let source = temp.path().join("source");
+            fs::create_dir_all(source.join("sub")).expect("create source");
+            fs::write(source.join("sub/obst"), b"new").expect("write incoming");
+            fs::write(source.join("z"), b"later").expect("write later file");
+            let dest = temp.path().join("dest");
+            let obstacle = dest.join("source/sub/obst");
+            fs::create_dir_all(&obstacle).expect("create obstacle");
+            fs::write(obstacle.join("in"), b"kept").expect("write old file");
+
+            let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
+            let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+            let below_dest = dest.clone();
+            let result = with_device_id_override(
+                move |path, _inode| {
+                    let inside = path
+                        .strip_prefix(&below_dest)
+                        .is_ok_and(|rel| rel.iter().any(|name| name == OsStr::new(mounted)));
+                    Some(if inside { 2 } else { 1 })
+                },
+                || {
+                    plan.execute_with_options(
+                        LocalCopyExecution::Apply,
+                        LocalCopyOptions::default()
+                            .with_one_file_system_level(level)
+                            .force_replacements(!delete)
+                            .delete(delete),
+                    )
+                },
+            );
+
+            let cell = (level, mounted, delete);
+            if kept {
+                let error = result.expect_err("a mount point cannot make way");
+                assert_eq!(error.exit_code(), 23, "{cell:?}");
+                assert_eq!(fs::read(obstacle.join("in")).expect("kept"), b"kept");
+            } else {
+                if let Err(error) = result {
+                    panic!("{cell:?}: {error}");
+                }
+                assert_eq!(fs::read(&obstacle).expect("delivered"), b"new");
+            }
+            assert_eq!(
+                fs::read(dest.join("source/z")).expect("later file"),
+                b"later",
+                "{cell:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn double_one_file_system_does_not_apply_to_a_dirs_listing() {
     // upstream: flist.c:1716-1718 checks the device only for an entry with

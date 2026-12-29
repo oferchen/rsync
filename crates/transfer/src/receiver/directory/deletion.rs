@@ -882,16 +882,19 @@ pub(in crate::receiver) enum DeleteScope<'a> {
     Dir {
         /// Destination-relative directory (`.` for the transfer root).
         dir: &'a Path,
+        /// Whether `dir` was sent as a top directory.
+        top_dir: bool,
         /// Flat `file_list` range of the directory's sub-list.
         range: std::ops::Range<usize>,
     },
 }
 
-/// Keep-sets keyed by destination directory, and the sorted directories to
-/// scan.
+/// Keep-sets keyed by destination directory, the sorted directories to scan,
+/// and which of those are top directories.
 type ScanSet = (
     std::collections::HashMap<PathBuf, std::collections::HashSet<std::ffi::OsString>>,
     Vec<PathBuf>,
+    std::collections::HashSet<PathBuf>,
 );
 
 /// The directory an entry is listed under: its parent, or `.` for a
@@ -1192,6 +1195,8 @@ impl ReceiverContext {
     ///   `delete_item(delbuf, mode, flags | DEL_RECURSE)` per remembered name
     /// - `delete.c:217-220` - the cap is tested as each item is removed, so a
     ///   delayed run spends its budget in replay order
+    /// - `flist.c:1719` - the replay lists a doomed directory against
+    ///   `filesystem_dev` as the finished walk left it
     pub(in crate::receiver) fn execute_remembered_deletions<
         W: crate::writer::MsgInfoSender + ?Sized,
     >(
@@ -1202,12 +1207,18 @@ impl ReceiverContext {
     ) -> io::Result<(DeleteStats, i32)> {
         let remembered = self.delayed_capped_deletions.take();
         let deletion_chain = self.delete_pass_chain(dest_dir)?;
+        #[cfg(unix)]
+        let last_listed = self
+            .delete_devices
+            .borrow()
+            .as_ref()
+            .map(|devices| engine::delete::MountBoundary::new(devices.current()));
         let mut state = self.capped_delete_state(
             dest_dir,
             #[cfg(unix)]
             sandbox.map(std::sync::Arc::as_ref),
             #[cfg(unix)]
-            self.mount_boundary_dev(dest_dir),
+            None,
             self.config.deletion.max_delete.unwrap_or(u64::MAX),
             u64::from(self.effective_del_stats().total()),
             writer,
@@ -1218,6 +1229,12 @@ impl ReceiverContext {
             candidates,
         } in remembered
         {
+            #[cfg(unix)]
+            {
+                let follow = self.config.flags.keep_dirlinks || dir == dest_dir;
+                state.boundary_dev =
+                    last_listed.map(|boundary| boundary.within(self.dest_device(&dir, follow)));
+            }
             for candidate in candidates {
                 state.delete_item(
                     &candidate.rel,
@@ -1276,7 +1293,7 @@ impl ReceiverContext {
             #[cfg(unix)]
             sandbox,
             #[cfg(unix)]
-            self.mount_boundary_dev(dest_dir),
+            None,
             self.config.deletion.max_delete.unwrap_or(u64::MAX),
             u64::from(self.effective_del_stats().total()),
             writer,
@@ -1289,6 +1306,10 @@ impl ReceiverContext {
             let Ok(kind) = std::fs::symlink_metadata(&target).map(|meta| meta.file_type()) else {
                 continue;
             };
+            #[cfg(unix)]
+            {
+                state.boundary_dev = self.make_room_boundary(dest_dir, name, &target);
+            }
             state.delete_item(
                 name,
                 &target,
@@ -1348,17 +1369,143 @@ impl ReceiverContext {
         Ok(self.delete_chain.get_or_init(|| chain))
     }
 
-    /// The transfer root's device under `--one-file-system`, `None` otherwise.
-    ///
-    /// upstream: generator.c:351-361 - `filesystem_dev` is the device of the
-    /// top directory the delete pass is working under.
+    /// The boundary for what lies inside `path`, the destination of `name`,
+    /// which is removed outside the delete pass. With `-x` no mount inside
+    /// `path` is entered; `path` itself is not judged here. `None` without `-x`,
+    /// before any lookup.
     #[cfg(unix)]
-    fn mount_boundary_dev(&self, dest_dir: &Path) -> Option<u64> {
-        use std::os::unix::fs::MetadataExt;
+    fn make_room_boundary(
+        &self,
+        dest_dir: &Path,
+        name: &Path,
+        path: &Path,
+    ) -> Option<engine::delete::MountBoundary> {
+        let pass = self.make_room_device(dest_dir, name)?;
+        Some(engine::delete::MountBoundary::new(pass).within(self.dest_device(path, false)))
+    }
+
+    /// The device a directory must be on to be removed with `name`, an entry
+    /// removed outside the delete pass: a directory in the way of another file
+    /// type, or a `--delete-missing-args` name. `None` without `-x`.
+    ///
+    /// Upstream has the one `filesystem_dev`, so the answer is the directory
+    /// the delete pass was in last when the generator reaches `name`: the last
+    /// one listed up to it during the walk, the last of the whole list after
+    /// `--delete-before`, and the destination root when no pass has run yet
+    /// (`--delete-after`, or `--force` alone).
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `delete.c:109` - `delete_dir_contents()` lists through
+    ///   `get_dirlist()`, whose `flist.c:1719` test reads `filesystem_dev`
+    /// - `generator.c:1790`, `:2190`, `:2525` - its callers
+    /// - `main.c:783` - `filesystem_dev` starts as the root's device
+    #[cfg(unix)]
+    fn make_room_device(&self, dest_dir: &Path, name: &Path) -> Option<u64> {
         if self.config.flags.one_file_system == 0 {
             return None;
         }
-        std::fs::metadata(dest_dir).ok().map(|m| m.dev())
+        // Under INC_RECURSE each sub-list is swept just before its entries are
+        // generated, so the sweep itself holds the answer.
+        let swept = if crate::receiver::ndx_stream::FlistMarkerSink::inc_recurse(self) {
+            self.delete_devices
+                .borrow()
+                .as_ref()
+                .map(engine::delete::DeleteDevices::current)
+        } else {
+            None
+        };
+        let pass = if !self.delete_pass_is_early() {
+            None
+        } else if swept.is_some() {
+            swept
+        } else {
+            // The whole-list drivers generate some entries ahead of their one
+            // sweep, so the answer comes from the list, not from its progress.
+            let changes = self
+                .delete_device_changes
+                .get_or_init(|| self.whole_list_devices(dest_dir));
+            let last = if self.config.deletion.delete_before {
+                changes.last()
+            } else {
+                let order = self.list_order();
+                let entry = make_entry(name, false);
+                changes
+                    .iter()
+                    .rev()
+                    .find(|(dir, _)| order(&make_entry(dir, true), &entry).is_lt())
+            };
+            last.map(|(_, device)| *device)
+        };
+        pass.or_else(|| self.dest_device(dest_dir, true))
+    }
+
+    /// Whether the directory at `path`, which stands in the way of another file
+    /// type, may be a mount point under `--one-file-system`.
+    ///
+    /// It is compared with its own parent directory, not with
+    /// [`Self::make_room_device`]: that can be the destination root's
+    /// filesystem, and an ordinary directory below a mount point differs from
+    /// it. A directory that cannot be looked up may be one.
+    #[cfg(unix)]
+    fn may_be_mount_point(&self, path: &Path) -> bool {
+        if self.config.flags.one_file_system == 0 {
+            return false;
+        }
+        let own = self.dest_device(path, false);
+        let parent = fast_io::destination_at::directory_of(path)
+            .and_then(|parent| self.dest_device(parent, true));
+        own.is_none() || own != parent
+    }
+
+    /// The content directories of the whole list at which the delete pass
+    /// changes device, in list order, each with its new device. Empty when an
+    /// earlier I/O error keeps the pass from running.
+    ///
+    /// upstream: generator.c:351-361 `delete_in_dir()`.
+    #[cfg(unix)]
+    fn whole_list_devices(&self, dest_dir: &Path) -> Vec<(PathBuf, u64)> {
+        let io_error =
+            self.flist_reader_io_error() | self.flist_io_error | self.delete_io_error.get();
+        if io_error & crate::generator::io_error_flags::IOERR_GENERAL != 0
+            && !self.config.deletion.ignore_errors
+        {
+            return Vec::new();
+        }
+        let mut dirs: Vec<&FileEntry> = self
+            .file_list
+            .iter()
+            .filter(|entry| entry.is_dir() && entry.content_dir())
+            .collect();
+        let order = self.list_order();
+        dirs.sort_by(|a, b| order(a, b));
+        let mut devices = None;
+        let mut changes: Vec<(PathBuf, u64)> = Vec::new();
+        for entry in dirs {
+            let dir = entry.path();
+            let dest_path = if dir.as_os_str() == "." {
+                dest_dir.to_path_buf()
+            } else {
+                dest_dir.join(dir)
+            };
+            let admitted =
+                self.admit_delete_dir(&mut devices, dest_dir, dir, &dest_path, entry.top_dir());
+            if let Some(device) = admitted
+                && changes.last().is_none_or(|(_, last)| *last != device)
+            {
+                changes.push((dir.clone(), device));
+            }
+        }
+        changes
+    }
+
+    /// The comparator the session's protocol sorts the file list with.
+    fn list_order(&self) -> fn(&FileEntry, &FileEntry) -> Ordering {
+        if self.protocol.as_u8() < 29 {
+            protocol::flist::compare_file_entries_pre29
+        } else {
+            compare_file_entries
+        }
     }
 
     /// Builds the serial executor's bookkeeping for one sweep or replay.
@@ -1366,7 +1513,7 @@ impl ReceiverContext {
         &'w self,
         dest_dir: &'w Path,
         #[cfg(unix)] sandbox: Option<&'w fast_io::DirSandbox>,
-        #[cfg(unix)] boundary_dev: Option<u64>,
+        #[cfg(unix)] boundary_dev: Option<engine::delete::MountBoundary>,
         limit: u64,
         deleted: u64,
         writer: &'w mut W,
@@ -1482,22 +1629,6 @@ impl ReceiverContext {
 
         let max_delete = self.config.deletion.max_delete;
 
-        // --one-file-system boundary device. When `-x` is active the transfer
-        // root's device id pins the filesystem the delete pass may touch: a
-        // destination directory whose device differs is a mount point (or a
-        // foreign filesystem) that upstream refuses to delete and that pins its
-        // parent as non-empty. Captured once here from the top-level
-        // destination directory, then compared against each directory entry in
-        // the serial executor below.
-        //
-        // upstream: generator.c:345-356 delete_in_dir() tracks `filesystem_dev`
-        // and flist.c:1569-1581 sets FLAG_MOUNT_DIR on a dest dirlist entry
-        // whose `st_dev` differs from that boundary; delete_in_dir() then skips
-        // it ("cannot delete mount point") and delete.c:89-97
-        // delete_dir_contents() pins the parent directory as non-empty.
-        #[cfg(unix)]
-        let boundary_dev = self.mount_boundary_dev(dest_dir);
-
         let deletion_chain = self.delete_pass_chain(dest_dir)?;
 
         // Whether the deletion chain carries per-directory merge configs
@@ -1508,9 +1639,14 @@ impl ReceiverContext {
         // parents-with-a-visible-child and the flat global chain decides.
         let needs_perdir_merge = deletion_chain.has_per_dir_merge();
 
-        let (dir_children, dirs_to_scan) = match scope {
+        #[cfg_attr(not(unix), allow(unused_variables))]
+        let (dir_children, dirs_to_scan, top_dirs) = match scope {
             DeleteScope::WholeList => self.whole_list_scan_set(),
-            DeleteScope::Dir { dir, range } => self.segment_scan_set(dir, range.clone()),
+            DeleteScope::Dir {
+                dir,
+                top_dir,
+                range,
+            } => self.segment_scan_set(dir, *top_dir, range.clone()),
         };
         logging::debug_log!(
             Del,
@@ -1535,11 +1671,7 @@ impl ReceiverContext {
         // filesystem nested anywhere inside a doomed subtree while pinning its
         // parent. When neither is set the parallel fast path runs unchanged, so
         // the common (no `-x`, no cap) delete pass pays zero extra cost.
-        #[cfg(unix)]
-        let use_serial_executor = max_delete.is_some() || boundary_dev.is_some();
-        #[cfg(not(unix))]
-        let use_serial_executor = max_delete.is_some();
-        if use_serial_executor {
+        if self.delete_pass_uses_serial_executor() {
             // A one-file-system run without `--max-delete` has no cap, so an
             // unreachable u64::MAX sentinel keeps the executor's guard-before-
             // delete logic intact without ever tripping the limit warning.
@@ -1547,7 +1679,9 @@ impl ReceiverContext {
             let (stats, skipped, io_err_bits) = self.delete_extraneous_files_capped(
                 dest_dir,
                 &dir_children,
-                &dirs_to_scan,
+                dirs_to_scan,
+                #[cfg(unix)]
+                &top_dirs,
                 deletion_chain,
                 needs_perdir_merge,
                 #[cfg(unix)]
@@ -1555,8 +1689,6 @@ impl ReceiverContext {
                 writer,
                 limit,
                 budget_used,
-                #[cfg(unix)]
-                boundary_dev,
                 collect_only,
             )?;
             return Ok((stats, skipped, io_err_bits, Vec::new()));
@@ -2182,25 +2314,129 @@ impl ReceiverContext {
         Ok((combined, 0, io_err_bits, remembered))
     }
 
-    /// Devices of the transfer's top directories in the destination, the
-    /// filesystems `--one-file-system` lets the delete pass scan.
+    /// Records a directory this run just created, for a delete pass that runs
+    /// after the directories exist.
     ///
-    /// upstream: generator.c:351-361 delete_in_dir() records each
-    /// FLAG_TOP_DIR directory's device in `dev_tbl` and skips any other
-    /// directory whose device is not in it. `root_dev` is the destination
-    /// root's device, which the transfer root always lives on.
+    /// Upstream creates a directory and sweeps it in one step, and gives one it
+    /// had to create the current device rather than the new directory's own, so
+    /// a new top directory opens no filesystem.
+    /// `--delete-before` sweeps before anything is created and skips it.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `generator.c:1952-1953` - `if (real_ret != 0 && one_file_system)
+    ///   real_sx.st.st_dev = filesystem_dev`
+    /// - `generator.c:425-427` - `do_delete_pass()` passes a missing one over
     #[cfg(unix)]
-    fn top_dir_devices(&self, dest_dir: &Path, root_dev: u64) -> std::collections::HashSet<u64> {
-        use std::os::unix::fs::MetadataExt;
-        let mut devs = std::collections::HashSet::from([root_dev]);
-        for (_, entry) in self.dir_entries_indexed() {
-            if entry.top_dir()
-                && let Ok(meta) = std::fs::symlink_metadata(dest_dir.join(entry.path()))
-            {
-                devs.insert(meta.dev());
-            }
+    pub(in crate::receiver) fn note_created_dir(&self, entry: &FileEntry) {
+        if self.config.flags.one_file_system >= 1
+            && self.config.flags.delete
+            && !self.config.flags.dry_run
+            && entry.path().as_os_str() != "."
+        {
+            self.created_dirs.borrow_mut().insert(entry.path().clone());
         }
-        devs
+    }
+
+    /// The device of the destination directory at `path`, or `None` when it is
+    /// not one or cannot be stat'd. `follow` resolves a symlink at `path` itself.
+    #[cfg(unix)]
+    fn dest_device(&self, path: &Path, follow: bool) -> Option<u64> {
+        self.stat_dest_device(path, follow).ok().flatten()
+    }
+
+    /// The device of the destination directory at `path`, or `None` when it is
+    /// not a directory.
+    ///
+    /// The lookup starts from the directory the run entered, as the removals
+    /// do, so a destination symlink that is swapped during the run cannot give
+    /// the device of another tree. `--insecure-links` holds no directory; there
+    /// the lookup goes by path.
+    ///
+    /// upstream: generator.c:425 `link_stat()` takes a name relative to the
+    /// directory main.c:777 entered.
+    #[cfg(unix)]
+    fn stat_dest_device(&self, path: &Path, follow: bool) -> io::Result<Option<u64>> {
+        let meta = if follow {
+            fast_io::destination_at::metadata(path)
+        } else {
+            fast_io::destination_at::symlink_metadata(path)
+        }?;
+        #[cfg(test)]
+        if let Some((inode, device)) = self.mounted_inode
+            && inode == meta.ino()
+        {
+            return Ok(Some(device));
+        }
+        #[cfg(test)]
+        if let Some(device) = path
+            .ancestors()
+            .find_map(|mount| self.mounted_devices.get(mount))
+        {
+            return Ok(Some(*device));
+        }
+        Ok(meta.is_dir().then(|| meta.dev()))
+    }
+
+    /// Applies the `--one-file-system` rule to the next directory of the delete
+    /// pass. Returns the device its entries are measured against, or `None`
+    /// when the directory must not be listed.
+    ///
+    /// Must be called once per content directory, in file-list order.
+    ///
+    /// upstream: generator.c:351-361 `delete_in_dir()`.
+    #[cfg(unix)]
+    fn enter_delete_dir(
+        &self,
+        dest_dir: &Path,
+        dir_relative: &Path,
+        dest_path: &Path,
+        top_dir: bool,
+    ) -> Option<u64> {
+        self.admit_delete_dir(
+            &mut self.delete_devices.borrow_mut(),
+            dest_dir,
+            dir_relative,
+            dest_path,
+            top_dir,
+        )
+    }
+
+    /// Moves `devices` to the next directory of a delete pass and returns its
+    /// device, or `None` when the rule keeps the pass out of the directory.
+    #[cfg(unix)]
+    fn admit_delete_dir(
+        &self,
+        devices: &mut Option<engine::delete::DeleteDevices>,
+        dest_dir: &Path,
+        dir_relative: &Path,
+        dest_path: &Path,
+        top_dir: bool,
+    ) -> Option<u64> {
+        let devices = devices.get_or_insert_with(|| {
+            engine::delete::DeleteDevices::new(self.dest_device(dest_dir, true).unwrap_or(0))
+        });
+        // upstream: generator.c:1856-1872 - incremental recursion with directory
+        // times to keep makes a directory on an earlier visit, so the visit
+        // that deletes in it finds it on its own filesystem.
+        let made_on_earlier_visit = crate::receiver::ndx_stream::FlistMarkerSink::inc_recurse(self)
+            && self.config.flags.times
+            && !self.config.effective_omit_dir_times();
+        let just_created = !self.config.deletion.delete_after
+            && !made_on_earlier_visit
+            && self.created_dirs.borrow().contains(dir_relative);
+        let device = if just_created {
+            if self.config.deletion.delete_before {
+                return None;
+            }
+            devices.current()
+        } else {
+            // upstream: generator.c:425, :1782 - both stats follow only under
+            // keep_dirlinks; the root was entered with chdir().
+            let follow = self.config.flags.keep_dirlinks || dir_relative.as_os_str() == ".";
+            self.dest_device(dest_path, follow)?
+        };
+        devices.admits(top_dir, device).then(|| devices.current())
     }
 
     /// Scan set of a whole-list sweep: every content directory in `file_list`,
@@ -2235,9 +2471,16 @@ impl ReceiverContext {
         // which children survive a scan, not whether the parent is scanned.
         let mut root_is_content_dir = false;
         let mut content_dirs: HashSet<PathBuf> = HashSet::new();
+        let mut top_dirs: HashSet<PathBuf> = HashSet::new();
 
         for entry in &self.file_list {
             let relative = entry.path();
+            // upstream: flist.c:1480-1485 - only a content directory gets
+            // FLAG_TOP_DIR; a parent implied by --relative carries the same
+            // wire bit but becomes FLAG_IMPLIED_DIR.
+            if entry.is_dir() && entry.content_dir() && entry.top_dir() {
+                top_dirs.insert(relative.clone());
+            }
             if relative.as_os_str() == "." {
                 if entry.is_dir() && entry.content_dir() {
                     root_is_content_dir = true;
@@ -2308,7 +2551,7 @@ impl ReceiverContext {
             .cloned()
             .collect();
         dirs_to_scan.sort_unstable();
-        (dir_children, dirs_to_scan)
+        (dir_children, dirs_to_scan, top_dirs)
     }
 
     /// Scan set of one INC_RECURSE sub-list: the single directory `dir`, keyed
@@ -2320,7 +2563,12 @@ impl ReceiverContext {
     /// probe compares full names (generator.c:347 `flist_find_ignore_dirness`
     /// -> `f_name_cmp`), so a same-named entry of another directory never
     /// protects a victim here.
-    fn segment_scan_set(&self, dir: &Path, range: std::ops::Range<usize>) -> ScanSet {
+    fn segment_scan_set(
+        &self,
+        dir: &Path,
+        top_dir: bool,
+        range: std::ops::Range<usize>,
+    ) -> ScanSet {
         let keep = self.file_list[range]
             .iter()
             .map(FileEntry::path)
@@ -2329,7 +2577,12 @@ impl ReceiverContext {
             .map(normalize_filename_for_compare)
             .collect();
         let dir = dir.to_path_buf();
-        (std::iter::once((dir.clone(), keep)).collect(), vec![dir])
+        let top_dirs = top_dir.then(|| dir.clone()).into_iter().collect();
+        (
+            std::iter::once((dir.clone(), keep)).collect(),
+            vec![dir],
+            top_dirs,
+        )
     }
 
     /// Serial, leaf-granular deletion path used when `--max-delete` is set.
@@ -2354,14 +2607,14 @@ impl ReceiverContext {
             PathBuf,
             std::collections::HashSet<std::ffi::OsString>,
         >,
-        dirs_to_scan: &[PathBuf],
+        mut dirs_to_scan: Vec<PathBuf>,
+        #[cfg(unix)] top_dirs: &std::collections::HashSet<PathBuf>,
         deletion_chain: &filters::FilterChain,
         needs_perdir_merge: bool,
         #[cfg(unix)] sandbox: Option<&std::sync::Arc<fast_io::DirSandbox>>,
         writer: &mut W,
         limit: u64,
         budget_used: u64,
-        #[cfg(unix)] boundary_dev: Option<u64>,
         remember: bool,
     ) -> io::Result<(DeleteStats, u64, i32)> {
         let mut state = self.capped_delete_state(
@@ -2369,16 +2622,30 @@ impl ReceiverContext {
             #[cfg(unix)]
             sandbox.map(std::sync::Arc::as_ref),
             #[cfg(unix)]
-            boundary_dev,
+            None,
             limit,
             budget_used,
             writer,
         );
 
         #[cfg(unix)]
-        let top_devs = boundary_dev.map(|root| self.top_dir_devices(dest_dir, root));
+        let one_file_system = self.config.flags.one_file_system >= 1;
+        #[cfg(not(unix))]
+        let one_file_system = false;
+        // The `-x` rule below is decided by the order the list names the
+        // directories, which a component-wise path sort does not give:
+        // upstream puts `a.b` before `a`.
+        if one_file_system {
+            let list_order = self.list_order();
+            let mut keyed: Vec<(FileEntry, PathBuf)> = dirs_to_scan
+                .into_iter()
+                .map(|dir| (make_entry(&dir, true), dir))
+                .collect();
+            keyed.sort_by(|a, b| list_order(&a.0, &b.0));
+            dirs_to_scan = keyed.into_iter().map(|(_, dir)| dir).collect();
+        }
 
-        for dir_relative in dirs_to_scan {
+        for dir_relative in &dirs_to_scan {
             // upstream: generator.c:330-331 - poke a keepalive at the start of
             // each per-directory scan, matching delete_in_dir()'s cadence
             // exactly on this serial path. A strict no-op unless --timeout is set.
@@ -2400,14 +2667,20 @@ impl ReceiverContext {
                 dest_dir.join(dir_relative)
             };
             // upstream: generator.c:351-361 delete_in_dir() - under `-x` a
-            // directory on a filesystem no top directory lives on is not
-            // scanned at all, so nothing inside a foreign mount is deleted.
+            // directory on a filesystem no earlier top directory lives on is
+            // not scanned at all, so nothing inside a foreign mount is deleted.
             #[cfg(unix)]
-            if top_devs
-                .as_ref()
-                .is_some_and(|devs| outside_filesystems(&dest_path, devs))
-            {
-                continue;
+            if one_file_system {
+                let boundary = self.enter_delete_dir(
+                    dest_dir,
+                    dir_relative,
+                    &dest_path,
+                    top_dirs.contains(dir_relative),
+                );
+                if boundary.is_none() {
+                    continue;
+                }
+                state.boundary_dev = boundary.map(engine::delete::MountBoundary::new);
             }
             let Some(keep) = dir_children.get(dir_relative) else {
                 continue;
@@ -2483,14 +2756,18 @@ impl ReceiverContext {
                 // upstream: generator.c:372-377 delete_in_dir() - a mount point
                 // is passed over before the remember-or-delete choice, so a
                 // delayed run reports it during the walk.
-                if state.is_mount_point(&path, candidate.is_dir, candidate.is_symlink) {
-                    info_log!(
-                        Mount,
-                        1,
-                        "cannot delete mount point: {}",
-                        candidate.rel.display()
-                    );
-                    continue;
+                match state.mount_check(&path, candidate.is_dir, candidate.is_symlink) {
+                    MountCheck::Delete => {}
+                    MountCheck::MountPoint => {
+                        info_log!(
+                            Mount,
+                            1,
+                            "cannot delete mount point: {}",
+                            candidate.rel.display()
+                        );
+                        continue;
+                    }
+                    MountCheck::Unknown => continue,
                 }
                 // upstream: generator.c:386-390 - `delete_during == 2` hands the
                 // candidate to remember_delete(), every other mode to
@@ -2573,6 +2850,10 @@ impl ReceiverContext {
     /// and raises IOERR_GENERAL for the rest of the run, as `get_dirlist()`
     /// does, so later delete passes skip their deletions.
     ///
+    /// Under `--one-file-system` a directory that is itself a mount point is
+    /// left as it is and `Ok(false)` returned: it cannot be removed, so its
+    /// files would be lost for nothing. rsync 3.5.2 empties it first.
+    ///
     /// # Upstream Reference
     ///
     /// - `generator.c:1629` / `generator.c:2481` - `delete_mode || force_delete ? DEL_RECURSE : 0`
@@ -2589,24 +2870,17 @@ impl ReceiverContext {
         #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
         writer: &mut W,
     ) -> io::Result<bool> {
-        // upstream: generator.c:345-356 - the `-x` boundary is the transfer
-        // root's device; a child on another device is a mount point that pins
-        // its parent non-empty.
         #[cfg(unix)]
-        let boundary_dev: Option<u64> = if self.config.flags.one_file_system >= 1 {
-            use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(dest_dir).ok().map(|m| m.dev())
-        } else {
-            None
-        };
-
+        if self.may_be_mount_point(path) {
+            return Ok(false);
+        }
         let deletion_chain = self.delete_pass_chain(dest_dir)?;
         let mut state = CappedDeleteState {
             dest_dir,
             #[cfg(unix)]
             sandbox,
             #[cfg(unix)]
-            boundary_dev,
+            boundary_dev: self.make_room_boundary(dest_dir, relative, path),
             limit: self.config.deletion.max_delete.unwrap_or(u64::MAX),
             deleted: u64::from(self.effective_del_stats().total()),
             skipped: 0,
@@ -2665,6 +2939,16 @@ pub(in crate::receiver) struct RememberedDir {
     candidates: Vec<CappedCandidate>,
 }
 
+/// What the `--one-file-system` check says about an entry to delete.
+enum MountCheck {
+    /// Nothing in the way of its removal.
+    Delete,
+    /// A mount point, which stays.
+    MountPoint,
+    /// It could not be stat'ed, so upstream's listing leaves it out.
+    Unknown,
+}
+
 /// Mutable bookkeeping threaded through the recursive capped deletion walk.
 struct CappedDeleteState<'w, W: ?Sized> {
     /// Deletion root. Anchors the Unix sandbox-anchored scan path and the
@@ -2672,12 +2956,14 @@ struct CappedDeleteState<'w, W: ?Sized> {
     dest_dir: &'w Path,
     #[cfg(unix)]
     sandbox: Option<&'w fast_io::DirSandbox>,
-    /// `--one-file-system` boundary device (the transfer root's `st_dev`).
+    /// `--one-file-system` boundary device: that of the directory the pass is
+    /// in, or the transfer root's outside the pass. A removal measured against
+    /// another directory than its own enters nothing (`MountBoundary::within`).
     /// `Some` only when `-x` is active; a directory entry whose device differs
     /// is a mount point that must be preserved and pins its parent as
     /// non-empty. See [`crosses_mount_boundary`].
     #[cfg(unix)]
-    boundary_dev: Option<u64>,
+    boundary_dev: Option<engine::delete::MountBoundary>,
     limit: u64,
     /// Successful deletions so far - the global cap counter
     /// (upstream `stats.deleted_files`).
@@ -2714,9 +3000,64 @@ struct CappedDeleteState<'w, W: ?Sized> {
 
 impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// Lists the immediate children of `target_path` as
-    /// `(name, is_dir, is_symlink)`, routing through the sandbox helper on
-    /// Unix so the listing is anchored the same way as the parallel worker.
+    /// `(name, is_dir, is_symlink)`. Under `-xx` a mount point is left out, so
+    /// it is neither entered nor removed and does not mark `target_path` as
+    /// non-empty: the `rmdir` of `target_path` meets it.
+    ///
+    /// upstream: flist.c:1719-1727 - `make_file()` drops it before it looks at
+    /// any filter; a single `-x` lists it with `FLAG_MOUNT_DIR`.
     fn scan_dir(
+        &self,
+        relative: &Path,
+        target_path: &Path,
+    ) -> io::Result<Vec<(std::ffi::OsString, bool, bool)>> {
+        let mut entries = self.read_entries(relative, target_path)?;
+        if self.omits_mount_points() {
+            entries.retain(|(name, is_dir, is_symlink)| {
+                // An entry that cannot be looked up stays listed; the check
+                // before its removal reports it.
+                let unlisted =
+                    self.is_unlisted_mount_point(&target_path.join(name), *is_dir, *is_symlink);
+                if unlisted {
+                    info_log!(
+                        Mount,
+                        1,
+                        "[generator] skipping mount-point dir {}",
+                        relative.join(name).display()
+                    );
+                }
+                !unlisted
+            });
+        }
+        Ok(entries)
+    }
+
+    /// Whether [`Self::scan_dir`] leaves out `path`: a directory on another
+    /// filesystem. One that only a closed boundary refuses stays listed
+    /// ([`engine::delete::MountBoundary::lists`]).
+    fn is_unlisted_mount_point(&self, path: &Path, is_dir: bool, is_symlink: bool) -> bool {
+        #[cfg(unix)]
+        {
+            matches!(
+                self.bounded_dir_device(path, is_dir, is_symlink),
+                Ok(Some((boundary, device))) if !boundary.lists(device)
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (path, is_dir, is_symlink);
+            false
+        }
+    }
+
+    /// Whether [`Self::scan_dir`] leaves out the mount points it meets.
+    fn omits_mount_points(&self) -> bool {
+        self.receiver.config.flags.one_file_system >= 2
+    }
+
+    /// Reads the children of `target_path`, routing through the sandbox helper
+    /// on Unix so the listing is anchored the same way as the parallel worker.
+    fn read_entries(
         &self,
         relative: &Path,
         target_path: &Path,
@@ -2795,9 +3136,12 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     ) -> io::Result<bool> {
         let mut children = match self.scan_dir(rel, path) {
             Ok(children) => children,
+            // upstream: delete.c:109-113 - a directory that cannot be listed
+            // counts as empty, so its own rmdir comes next and reports what it
+            // meets.
             Err(error) => {
                 self.report_list_failure(path, error);
-                return Ok(false);
+                return Ok(true);
             }
         };
         sort_reverse_dirlist_by(&mut children, |child| (Path::new(&child.0), child.1));
@@ -2815,15 +3159,20 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
             }
             // upstream: delete.c:144-152 - a mount point is left alone and
             // keeps every directory above it.
-            if self.is_mount_point(&child_path, child_is_dir, child_is_symlink) {
-                debug_log!(
-                    Del,
-                    1,
-                    "mount point, {}, pins parent directory",
-                    child_rel.display()
-                );
-                all_removed = false;
-                continue;
+            match self.mount_check(&child_path, child_is_dir, child_is_symlink) {
+                MountCheck::Delete => {}
+                MountCheck::MountPoint => {
+                    debug_log!(
+                        Del,
+                        1,
+                        "mount point, {}, pins parent directory",
+                        child_rel.display()
+                    );
+                    all_removed = false;
+                    continue;
+                }
+                // The rmdir of this directory finds what is still there.
+                MountCheck::Unknown => continue,
             }
             // upstream: delete.c:158-161 - a subdirectory is emptied first.
             let emptied = !child_is_dir
@@ -2833,50 +3182,17 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                 self.report_non_empty_dir(&child_rel);
                 all_removed = false;
             }
-            if !self.delete_child(
-                &child_rel,
-                &child_path,
-                child_is_dir,
-                child_is_symlink,
-                emptied,
-            )? {
+            // upstream: delete.c:162-163 - `DEL_DIR_IS_EMPTY` skips
+            // delete_item()'s own content check, so the rmdir is tried even on
+            // a subdirectory that kept an entry: ENOTEMPTY names it a second
+            // time (delete.c:259-263), any other error, such as EBUSY for a
+            // mount point, fails the run.
+            if !self.delete_entry(&child_rel, &child_path, child_is_dir, child_is_symlink)? {
                 all_removed = false;
             }
         }
         filter.leave(guard);
         Ok(all_removed)
-    }
-
-    /// Removes one child of a directory being emptied. Returns `true` when the
-    /// child is gone.
-    ///
-    /// Upstream removes the child whatever the recursion into it returned: the
-    /// `DEL_DIR_IS_EMPTY` flag skips `delete_item()`'s own content check, so a
-    /// subdirectory that kept an entry is still counted against the cap, and
-    /// below the cap its `rmdir` fails `ENOTEMPTY` and names it a second time.
-    /// That `rmdir` is not issued here: its outcome is known. Under
-    /// `--dry-run` upstream's `do_rmdir()` reports success without looking, so
-    /// the subdirectory is logged as deleted.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `delete.c:126-127`, `delete.c:162-163` - `delete_item()` with
-    ///   `DEL_DIR_IS_EMPTY` after `delete_dir_contents()`
-    /// - `delete.c:259-263` - the `ENOTEMPTY` report
-    /// - `syscall.c:1598-1600` - `do_rmdir()` under `dry_run`
-    fn delete_child(
-        &mut self,
-        rel: &Path,
-        path: &Path,
-        is_dir: bool,
-        is_symlink: bool,
-        emptied: bool,
-    ) -> io::Result<bool> {
-        if emptied || self.dry_run || self.deleted >= self.limit {
-            return self.delete_emptied(rel, path, is_dir, is_symlink);
-        }
-        self.report_non_empty_dir(rel);
-        Ok(false)
     }
 
     /// Removes one entry, dealing with a directory's contents first. Returns
@@ -2910,12 +3226,17 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                 return Ok(false);
             }
         }
-        self.delete_emptied(rel, path, is_dir, is_symlink)
+        self.delete_entry(rel, path, is_dir, is_symlink)
     }
 
     /// True when the directory at `path` lists at least one entry. A directory
     /// that cannot be read counts as empty: the `rmdir` that follows reports it.
     fn dir_has_entries(&self, rel: &Path, path: &Path) -> bool {
+        if self.omits_mount_points() {
+            return self
+                .scan_dir(rel, path)
+                .is_ok_and(|entries| !entries.is_empty());
+        }
         #[cfg(unix)]
         {
             fast_io::read_dir_via_sandbox_or_fallback(self.sandbox, self.dest_dir, rel, path)
@@ -2928,11 +3249,11 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         }
     }
 
-    /// Removes a non-directory or an emptied directory under the cap.
+    /// Removes one entry under the cap, without looking into a directory.
     ///
     /// upstream: delete.c:217-220 - guard before delete, `skipped_deletes++`
     /// once the limit is reached.
-    fn delete_emptied(
+    fn delete_entry(
         &mut self,
         rel: &Path,
         path: &Path,
@@ -2946,24 +3267,59 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         self.unlink_leaf(rel, path, is_dir && !is_symlink, is_symlink)
     }
 
-    /// True when `path` is a directory on another filesystem than the transfer
-    /// root while `--one-file-system` is active.
+    /// True when `path` is a directory on another filesystem than the
+    /// `--one-file-system` boundary.
     ///
     /// upstream: flist.c:1719-1729 sets `FLAG_MOUNT_DIR` on such a dirlist
     /// entry; the delete pass never removes it.
-    fn is_mount_point(&self, path: &Path, is_dir: bool, is_symlink: bool) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// The `lstat` failed, so nothing is known about the entry and it must stay.
+    fn is_mount_point(&self, path: &Path, is_dir: bool, is_symlink: bool) -> io::Result<bool> {
         #[cfg(unix)]
-        if is_dir
-            && !is_symlink
-            && let Some(boundary) = self.boundary_dev
         {
-            use std::os::unix::fs::MetadataExt;
-            return std::fs::symlink_metadata(path)
-                .is_ok_and(|meta| crosses_mount_boundary(boundary, meta.dev()));
+            Ok(self
+                .bounded_dir_device(path, is_dir, is_symlink)?
+                .is_some_and(|(boundary, device)| crosses_mount_boundary(boundary, device)))
         }
         #[cfg(not(unix))]
-        let _ = (path, is_dir, is_symlink);
-        false
+        {
+            let _ = (path, is_dir, is_symlink);
+            Ok(false)
+        }
+    }
+
+    /// The boundary and the device of `path`, or `None` when there is no
+    /// boundary or `path` is not a directory.
+    #[cfg(unix)]
+    fn bounded_dir_device(
+        &self,
+        path: &Path,
+        is_dir: bool,
+        is_symlink: bool,
+    ) -> io::Result<Option<(engine::delete::MountBoundary, u64)>> {
+        let Some(boundary) = self.boundary_dev.filter(|_| is_dir && !is_symlink) else {
+            return Ok(None);
+        };
+        let device = self.receiver.stat_dest_device(path, false)?;
+        Ok(device.map(|device| (boundary, device)))
+    }
+
+    /// Whether the pass leaves the entry at `path` alone: a mount point, or an
+    /// entry whose `lstat` failed, which is reported here.
+    fn mount_check(&mut self, path: &Path, is_dir: bool, is_symlink: bool) -> MountCheck {
+        match self.is_mount_point(path, is_dir, is_symlink) {
+            Ok(false) => MountCheck::Delete,
+            Ok(true) => MountCheck::MountPoint,
+            Err(error) => {
+                let notices = DeleteNotice::stat_failed(path, error).into_iter().collect();
+                self.io_err_bits |=
+                    self.receiver
+                        .report_delete_notices(&mut *self.writer, self.dest_dir, notices);
+                MountCheck::Unknown
+            }
+        }
     }
 
     /// Names a directory the pass could not empty, relative to the destination
@@ -3095,16 +3451,6 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     }
 }
 
-/// Whether `path` exists on a filesystem outside `devs`.
-///
-/// A missing directory is inside: upstream gives a directory it failed to stat
-/// the current boundary device (generator.c:1915-1916).
-#[cfg(unix)]
-fn outside_filesystems(path: &Path, devs: &std::collections::HashSet<u64>) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::symlink_metadata(path).is_ok_and(|meta| !devs.contains(&meta.dev()))
-}
-
 /// Whether a destination directory sits on a different filesystem than the
 /// transfer root, i.e. is a mount point that `--one-file-system` must protect.
 ///
@@ -3120,8 +3466,8 @@ fn outside_filesystems(path: &Path, devs: &std::collections::HashSet<u64>) -> bo
 ///   `FLAG_MOUNT_DIR` on the dest dirlist entry.
 /// - `generator.c:331` - `delete_in_dir()` skips a `FLAG_MOUNT_DIR` directory.
 #[cfg(unix)]
-fn crosses_mount_boundary(boundary_dev: u64, entry_dev: u64) -> bool {
-    entry_dev != boundary_dev
+fn crosses_mount_boundary(boundary: engine::delete::MountBoundary, entry_dev: u64) -> bool {
+    !boundary.admits(entry_dev)
 }
 
 /// Tests for the server-vs-local routing of a deletion notification, encoding
@@ -3340,17 +3686,17 @@ mod tests {
 
         // Same device as the transfer root: on-filesystem, safe to delete.
         assert!(
-            !crosses_mount_boundary(ROOT_DEV, ROOT_DEV),
+            !crosses_mount_boundary(engine::delete::MountBoundary::new(ROOT_DEV), ROOT_DEV),
             "an entry on the transfer-root device must remain deletable",
         );
 
         // Different device: a mounted filesystem the delete pass must preserve.
         assert!(
-            crosses_mount_boundary(ROOT_DEV, 0x20),
+            crosses_mount_boundary(engine::delete::MountBoundary::new(ROOT_DEV), 0x20),
             "an entry on a foreign device is a mount point and must be preserved",
         );
         assert!(
-            crosses_mount_boundary(ROOT_DEV, 0),
+            crosses_mount_boundary(engine::delete::MountBoundary::new(ROOT_DEV), 0),
             "device 0 still differs from the boundary and must be preserved",
         );
     }

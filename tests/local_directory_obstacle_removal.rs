@@ -463,3 +463,45 @@ fn a_non_directory_destination_is_untouched_by_the_make_way_decision() {
         assert!(sibling_landed(&fx));
     }
 }
+
+/// The number of sources does not change the answer. `other/` holds nothing
+/// that touches `obstacle`. The file used to be skipped, exit 0, without a word.
+///
+/// upstream: `generator.c:2189-2194` - no operand count in the condition.
+#[test]
+fn a_second_source_does_not_silence_the_refusal() {
+    for (flag, status, landed) in [(None, 23, false), (Some("--delete"), 0, true)] {
+        let fx = fixture(Source::Regular, true);
+        let root = fx.root.display();
+        fs::create_dir(fx.root.join("other")).expect("create other");
+        let out = test_support::OcRsyncCliRunner::new()
+            .args(["-rlI"])
+            .args(flag)
+            .arg(format!("{root}/other/"))
+            .arg(format!("{root}/src/"))
+            .arg(format!("{root}/dst/"))
+            .run()
+            .expect("copy did not finish");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let shape = format!("{flag:?}: {stdout} {stderr}");
+
+        assert_eq!(out.status, Some(status), "{shape}");
+        assert_eq!(
+            fs::read_to_string(obstacle(&fx)).is_ok_and(|body| body == PAYLOAD),
+            landed,
+            "{shape}"
+        );
+        assert_eq!(
+            stdout.contains("cannot delete non-empty directory: obstacle"),
+            !landed,
+            "{shape}"
+        );
+        assert_eq!(
+            stderr.contains("could not make way for new regular file: obstacle"),
+            !landed,
+            "{shape}"
+        );
+        assert!(sibling_landed(&fx), "{shape}");
+    }
+}

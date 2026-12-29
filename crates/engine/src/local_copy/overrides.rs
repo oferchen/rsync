@@ -14,7 +14,8 @@ use std::cell::RefCell;
 type HardLinkOverrideFn = dyn Fn(&Path, &Path) -> io::Result<()> + 'static;
 
 #[cfg(test)]
-type DeviceIdOverrideFn = dyn Fn(&Path, &fs::Metadata) -> Option<u64> + 'static;
+/// Takes the path of an entry and its inode number, `None` where it has none.
+type DeviceIdOverrideFn = dyn Fn(&Path, Option<u64>) -> Option<u64> + 'static;
 
 #[cfg(test)]
 type BackupRenameOverrideFn = dyn Fn(&Path, &Path) -> Option<io::Result<()>> + 'static;
@@ -163,7 +164,7 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn with_device_id_override<F, R>(override_fn: F, action: impl FnOnce() -> R) -> R
 where
-    F: Fn(&Path, &fs::Metadata) -> Option<u64> + 'static,
+    F: Fn(&Path, Option<u64>) -> Option<u64> + 'static,
 {
     struct ResetGuard;
 
@@ -293,13 +294,44 @@ pub(super) fn backup_rename(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-pub(super) fn device_identifier(path: &Path, metadata: &fs::Metadata) -> Option<u64> {
+/// The device of a destination entry that was looked up through
+/// `fast_io::destination_at`, so in the directory the run entered.
+#[cfg(unix)]
+pub(super) fn destination_device(path: &Path, metadata: &fast_io::EntryMetadata) -> Option<u64> {
     #[cfg(test)]
-    if let Some(value) = DEVICE_ID_OVERRIDE.with(|cell| {
+    if let Some(value) = device_id_override(path, Some(metadata.ino())) {
+        return Some(value);
+    }
+
+    #[cfg(not(test))]
+    let _ = path;
+
+    Some(metadata.dev())
+}
+
+#[cfg(test)]
+fn device_id_override(path: &Path, inode: Option<u64>) -> Option<u64> {
+    DEVICE_ID_OVERRIDE.with(|cell| {
         cell.borrow()
             .as_ref()
-            .and_then(|override_fn| override_fn(path, metadata))
-    }) {
+            .and_then(|override_fn| override_fn(path, inode))
+    })
+}
+
+#[cfg(all(test, unix))]
+fn inode(metadata: &fs::Metadata) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Some(metadata.ino())
+}
+
+#[cfg(all(test, not(unix)))]
+const fn inode(_metadata: &fs::Metadata) -> Option<u64> {
+    None
+}
+
+pub(super) fn device_identifier(path: &Path, metadata: &fs::Metadata) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(value) = device_id_override(path, inode(metadata)) {
         return Some(value);
     }
 

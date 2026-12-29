@@ -872,6 +872,40 @@ mod tests {
         assert!(!cleaned[1].is_active());
     }
 
+    /// `-R d/ d/a/b/` lists `d/a` twice: implied by the second operand and
+    /// recursed into from the first. Neither names it on the command line, so
+    /// the survivor has content but is no top directory, in either order.
+    ///
+    /// upstream: flist.c:1480-1485 with the merge at flist.c:3628-3632.
+    #[test]
+    fn flist_clean_keeps_an_implied_parent_out_of_the_top_dirs() {
+        // (top, content) of the pair, and of the survivor. (true, false) is an
+        // implied parent.
+        for (first, second, merged) in [
+            ((true, false), (false, true), (false, true)),
+            ((false, true), (true, false), (false, true)),
+            ((true, false), (true, true), (true, true)),
+            ((true, true), (true, false), (true, true)),
+            ((true, false), (true, false), (true, false)),
+            ((true, false), (false, false), (false, false)),
+        ] {
+            let entries = [first, second]
+                .map(|(top, content)| {
+                    let mut dir = make_dir("d/a");
+                    dir.set_top_dir(top);
+                    dir.set_content_dir(content);
+                    dir
+                })
+                .to_vec();
+            let (cleaned, _) = flist_clean(entries, false, false);
+            assert_eq!(
+                (cleaned[0].top_dir(), cleaned[0].content_dir()),
+                merged,
+                "{first:?} then {second:?}"
+            );
+        }
+    }
+
     #[test]
     fn flist_clean_multiple_duplicates() {
         let entries = vec![

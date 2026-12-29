@@ -26,6 +26,9 @@ use super::super::refuse_populated_directory;
 use super::super::{
     emit_cannot_convert_filename, name_is_convertible, transcode_filename_component,
 };
+use super::delete_pass::{listed_name, note_missing_operands, note_operand_read_errors};
+#[cfg(unix)]
+use super::delete_pass::{note_covered_operands, note_delete_pass_dirs};
 use super::destination::{
     created_destination_entry, ensure_destination_directory, enter_destination,
     make_single_entry_parent, query_destination_state,
@@ -97,7 +100,7 @@ fn ordered_operands(sources: &[SourceSpec], relative_paths: bool) -> Vec<&Source
 /// order. A repeat costs the one `link_stat()` upstream also spends on it.
 fn operand_worklist(
     plan: &LocalCopyPlan,
-    listed: &HashSet<&Path>,
+    listed: &HashSet<(&Path, bool)>,
     relative_paths: bool,
 ) -> Vec<SourceSpec> {
     let sources = plan.sources();
@@ -105,10 +108,10 @@ fn operand_worklist(
         .operand_order()
         .iter()
         .map(|&index| &sources[index])
-        .filter(|source| !listed.contains(source.path()));
+        .filter(|source| !listed.contains(&source.key()));
     let ordered = ordered_operands(sources, relative_paths)
         .into_iter()
-        .filter(|source| listed.contains(source.path()));
+        .filter(|source| listed.contains(&source.key()));
     unlisted.chain(ordered).cloned().collect()
 }
 
@@ -599,6 +602,8 @@ pub(crate) fn copy_sources(
     let destination_root = plan.destination_spec().path().to_path_buf();
     let mut context = CopyContext::new(mode, options, handler, destination_root);
     context.set_multi_source(plan.sources().len() > 1);
+    #[cfg(unix)]
+    context.set_operands_out_of_list_order(plan.sources());
 
     // upstream: generator.c:2850-2851 - the generator prints the
     // delta-transmission status once at DEBUG_GTE(FLIST, 1) (first active at
@@ -618,6 +623,7 @@ pub(crate) fn copy_sources(
             {
                 return Err(LocalCopyError::files_from_base_failed(base, error));
             }
+            refuse_parent_dir_operands(context.options(), plan)?;
             let multiple_sources = plan.sources().len() > 1;
             let destination_path = plan.destination_spec().path();
             // upstream: main.c:725 get_local_name() returns NULL under list_only,
@@ -750,9 +756,9 @@ pub(crate) fn copy_sources(
                     dest_dir_pending,
                 );
             }
-            let listed_sources: HashSet<&Path> = operands
+            let listed_sources: HashSet<(&Path, bool)> = operands
                 .iter()
-                .map(|operand| plan.sources()[operand.index].path())
+                .map(|operand| plan.sources()[operand.index].key())
                 .collect();
 
             // upstream: main.c:817-828 - the pre-flight mkdir always prints
@@ -826,6 +832,11 @@ pub(crate) fn copy_sources(
                 }
             }
 
+            note_missing_operands(context, &operands);
+            #[cfg(unix)]
+            note_covered_operands(context, &operands);
+            note_operand_read_errors(context, plan, &operands)?;
+
             // Build the ordered work list. Upstream accumulates every source into
             // ONE file list and sorts it globally (flist.c:3059
             // flist_sort_and_clean) before the generator itemizes it, so the
@@ -863,12 +874,15 @@ pub(crate) fn copy_sources(
                     ),
                 };
 
+            #[cfg(unix)]
+            note_delete_pass_dirs(context, &operands)?;
+
             let mut first_io_error: Option<LocalCopyError> = None;
             for source in &worklist {
                 // upstream: the sender's file list, with every link_stat and
                 // `skipping directory` notice, is complete before the receiver
                 // fails to enter the destination; nothing listed is transferred.
-                if entry_error.is_some() && listed_sources.contains(source.path()) {
+                if entry_error.is_some() && listed_sources.contains(&source.key()) {
                     continue;
                 }
                 context.set_source_anchor(Some(source_confinement_anchor(source)));
@@ -912,16 +926,20 @@ pub(crate) fn copy_sources(
                         }
                     } else if error.is_link_stat_failed() || error.is_change_dir_failed() {
                         // upstream: flist.c send_file_list() - a missing source
-                        // argument prints `link_stat "%s" failed: %s` to stderr,
-                        // sets IOERR_GENERAL (exit 23), and the transfer
-                        // continues with the remaining sources. log.c:476 /
+                        // argument prints `link_stat "%s" failed: %s` to stderr
+                        // as a transfer error (exit 23), and the transfer
+                        // continues with the remaining sources. Only an error
+                        // other than ENOENT sets IOERR_GENERAL and with it stops
+                        // the deletions (flist.c:2951-2955). log.c:476 /
                         // log.c:499 escape the name like any other line. A
                         // `skipping directory` notice of an earlier operand is
                         // still buffered and upstream has written it by now
                         // (flist.c:2975, log.c:499-501), so it goes out first.
                         logging::flush_buffered();
                         logging::escape::eprint_terminal_fmt(format_args!("{error}"));
-                        context.record_io_error();
+                        if !error.is_missing_operand() {
+                            context.record_io_error();
+                        }
                         if first_io_error.is_none() {
                             first_io_error = Some(error);
                         }
@@ -1001,6 +1019,27 @@ pub(crate) fn copy_sources(
             Err(error)
         }
     }
+}
+
+/// Refuses a `--relative` operand whose name would hold a `..`, before anything
+/// is deleted, copied or created: upstream's sender exits while the receiver
+/// still waits for the first file list. A `--files-from` line has lost its `..`
+/// components by now.
+///
+/// upstream: flist.c:2909-2918, and flist.c:2822 for the lines.
+fn refuse_parent_dir_operands(
+    options: &LocalCopyOptions,
+    plan: &LocalCopyPlan,
+) -> Result<(), LocalCopyError> {
+    if !options.relative_paths_enabled() || options.files_from_enabled() {
+        return Ok(());
+    }
+    plan.sources()
+        .iter()
+        .find_map(|source| crate::operand::refused_relative_name(source.path().as_os_str()))
+        .map_or(Ok(()), |name| {
+            Err(LocalCopyError::parent_dir_in_relative_path(name))
+        })
 }
 
 /// Whether the destination itself is entered, so that it is `.` from then on.
@@ -1215,8 +1254,12 @@ fn process_single_source(
     // the distinct file because no earlier flist entry produced it - only a source
     // physically inside an already-walked directory is truly redundant. Guarded on
     // `--relative` (without it operands map to distinct basenames and never
-    // overlap in the destination).
-    if relative_root.is_some() && context.source_root_already_covered(source_path) {
+    // overlap in the destination). A missing operand was in no walk: under
+    // `--delete-missing-args` it still has its own entry to delete.
+    if relative_root.is_some()
+        && context.source_root_already_covered(source_path)
+        && !context.is_missing_operand(&listed_name(context, relative_root.as_deref()))
+    {
         return Ok(());
     }
 
@@ -1912,7 +1955,8 @@ pub(super) fn delete_missing_source_entry(
     // `DEL_RECURSE` only for `delete_mode || force_delete` (generator.c:1629).
     // Without it a populated directory is kept, even under `--dry-run`.
     let recurse = context.force_replacements_enabled() || context.options().delete_extraneous();
-    if file_type.is_dir() && refuse_populated_directory(&target, Some(relative.as_path()), recurse)?
+    if file_type.is_dir()
+        && refuse_populated_directory(context, &target, Some(relative.as_path()), recurse)?
     {
         return Ok(());
     }
@@ -1952,7 +1996,13 @@ mod tests {
     fn worklist(operands: &[&str], listed: &[&str]) -> Vec<PathBuf> {
         let operands: Vec<OsString> = operands.iter().copied().map(OsString::from).collect();
         let plan = LocalCopyPlan::from_operands(&operands).expect("plan builds");
-        let listed: HashSet<&Path> = listed.iter().map(Path::new).collect();
+        let listed: Vec<SourceSpec> = listed
+            .iter()
+            .map(|operand| {
+                SourceSpec::from_operand(&OsString::from(operand), false).expect("operand parses")
+            })
+            .collect();
+        let listed = listed.iter().map(SourceSpec::key).collect();
         operand_worklist(&plan, &listed, false)
             .iter()
             .map(|source| source.path().to_path_buf())
@@ -2016,6 +2066,21 @@ mod tests {
         assert_eq!(
             worklist(&["listed", "missing", "listed", "dst"], &["listed"]),
             ["missing", "listed"].map(PathBuf::from)
+        );
+    }
+
+    /// `l` can be listed when `l/` is not: a dangling symlink is copied as a
+    /// link, and its contents are an error, which upstream reports before it
+    /// transfers anything (flist.c:2948-2957).
+    #[test]
+    fn an_unlisted_contents_operand_runs_ahead_of_the_listed_one() {
+        assert_eq!(
+            worklist(&["l", "z", "l/", "dst"], &["l", "z"]),
+            ["l", "l", "z"].map(PathBuf::from)
+        );
+        assert_eq!(
+            worklist(&["z", "l", "l/", "dst"], &["z", "l/"]),
+            ["l", "z", "l"].map(PathBuf::from)
         );
     }
 }
