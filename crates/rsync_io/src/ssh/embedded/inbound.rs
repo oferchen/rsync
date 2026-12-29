@@ -208,6 +208,9 @@ mod tests {
         let Queue::Waiting(queue) = &sender.queue else {
             panic!("a pull waits");
         };
-        assert!(matches!(queue.try_send(packet()), Err(TrySendError::Full(_))));
+        assert!(matches!(
+            queue.try_send(packet()),
+            Err(TrySendError::Full(_))
+        ));
     }
 }

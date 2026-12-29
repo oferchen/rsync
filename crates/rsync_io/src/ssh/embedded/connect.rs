@@ -94,10 +94,7 @@ pub struct ChannelReader {
 }
 
 impl ChannelReader {
-    fn new(
-        input: InputReceiver,
-        exit_rx: std::sync::mpsc::Receiver<Option<RemoteExit>>,
-    ) -> Self {
+    fn new(input: InputReceiver, exit_rx: std::sync::mpsc::Receiver<Option<RemoteExit>>) -> Self {
         Self {
             input,
             pending: Bytes::new(),
@@ -1690,14 +1687,7 @@ mod remote_exit_tests {
         let mut stderr = Vec::new();
         let exit = tokio::time::timeout(
             SSH_GOODBYE_TIMEOUT,
-            bridge_loop(
-                channel,
-                &handle,
-                channel_id,
-                input,
-                write_rx,
-                &mut stderr,
-            ),
+            bridge_loop(channel, &handle, channel_id, input, write_rx, &mut stderr),
         )
         .await
         .expect("the bridge must finish once the server closes the channel");

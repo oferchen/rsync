@@ -49,11 +49,11 @@ pub use connect::{
     ChannelReader, ChannelWriter, RemoteExit, SSH_GOODBYE_TIMEOUT, connect_and_exec,
 };
 #[cfg(feature = "embedded-ssh")]
-pub use inbound::{PUSH_UNREAD_LIMIT, UnreadInput};
-#[cfg(feature = "embedded-ssh")]
 pub use error::SshError;
 #[cfg(feature = "embedded-ssh")]
 pub use handler::SshClientHandler;
+#[cfg(feature = "embedded-ssh")]
+pub use inbound::{PUSH_UNREAD_LIMIT, UnreadInput};
 #[cfg(feature = "embedded-ssh")]
 pub use resolve::resolve_host;
 #[cfg(feature = "embedded-ssh")]
