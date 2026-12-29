@@ -672,7 +672,7 @@ fn process_approved_module(
     let mut pre_xfer = None;
     let mut name_converter = None;
     #[cfg(unix)]
-    let mut foreign = Vec::from_iter(client_socket_fd(ctx.reader.get_ref()));
+    let mut foreign = client_socket_fds(ctx.reader.get_ref());
     #[cfg(not(unix))]
     let mut foreign = Vec::new();
     if exec_enabled {
