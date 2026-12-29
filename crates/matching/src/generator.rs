@@ -743,9 +743,7 @@ impl DeltaGenerator {
         // (match.c:386-400, :431), so a landing on the short final block's
         // offset leaves that block literal.
         let mut skip_landing: Option<u64> = None;
-        let scan_end = self
-            .source_len
-            .and_then(|len| literal_scan_end(index, len));
+        let scan_end = self.source_len.and_then(|len| literal_scan_end(index, len));
         // Chain entries upstream unlinked for the rest of this file under
         // `--inplace`; see `DeltaSignatureIndex::find_match_inplace`.
         let mut unlinked = vec![

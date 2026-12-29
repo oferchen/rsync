@@ -20,12 +20,14 @@ use std::io::{self, Read, Write};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use bandwidth::BandwidthLimiter;
 use fast_io::transport::Transport;
 use protocol::iobuf::{IN_BUFFER_SIZE, InBuf};
 
 use super::timeout::IoTimeout;
+use crate::shared::TransferDeadline;
 use crate::writer::SharedMuxOut;
 
 /// One connection's transport, input buffer and wire counters.
@@ -51,6 +53,15 @@ pub(crate) struct Core<'a> {
     /// The sender's `--bwlimit` pacing (upstream: io.c:1022 clamps each write
     /// to `bwlimit_writemax`, io.c:1050 sleep_for_bwlimit()).
     limiter: Option<BandwidthLimiter>,
+    /// When the next write may go out, while the last one still owes the
+    /// bandwidth limit time.
+    resume_at: Option<Instant>,
+    /// The `--stop-at` / `--stop-after` time (upstream: io.c perform_io()
+    /// checks `stop_at_utime` in every pass).
+    stop_at: Option<TransferDeadline>,
+    /// The run has failed and only its exit report still goes out: a stop
+    /// request has done its work and must not cut the report off.
+    closing: bool,
     /// The multiplexed output buffer, written out before every wait for input
     /// (upstream: io.c:805-807 arms `iobuf.out` whenever it holds data).
     mux: Option<SharedMuxOut>,
@@ -84,6 +95,9 @@ impl<'a> Core<'a> {
             timeout,
             write_counter: None,
             limiter: None,
+            resume_at: None,
+            stop_at: None,
+            closing: false,
             mux: None,
             keepalive_on_read: false,
         }))
@@ -107,6 +121,20 @@ impl<'a> Core<'a> {
         let mut core = core.borrow_mut();
         core.write_counter = Some(write_counter);
         core.limiter = limiter;
+    }
+
+    /// Ends the transfer once `deadline` is reached, wherever it stands
+    /// (upstream: io.c perform_io(), `stop_at_utime`).
+    pub(crate) fn stop_at(core: &SharedCore<'a>, deadline: Option<TransferDeadline>) {
+        core.borrow_mut().stop_at = deadline;
+    }
+
+    /// Tells the core that the run has failed, so what is still written is its
+    /// exit report. The bandwidth limit goes on applying to it.
+    pub(crate) fn begin_exit(core: &SharedCore<'a>) {
+        let mut core = core.borrow_mut();
+        core.closing = true;
+        core.stop_at = None;
     }
 
     /// Hands the core the multiplex output buffer to write out before it
@@ -192,11 +220,13 @@ impl<'a> Core<'a> {
                     }
                     Some(n) => {
                         self.count_read(n, true)?;
+                        self.check_stop_time()?;
                         return Ok(n);
                     }
                     None => {}
                 }
             } else if self.fill_input(true)?.is_some() {
+                self.check_stop_time()?;
                 continue;
             }
             // upstream io.c perform_io selects before every read; oc reads
@@ -243,9 +273,17 @@ impl<'a> Core<'a> {
     }
 
     /// [`Self::write`] with output accounting: each write is clamped to the
-    /// bandwidth limiter's burst, then counted and paced by what the
+    /// bandwidth limiter's burst, then counted and charged by what the
     /// transport took (upstream: io.c:1022, io.c:1047-1050).
+    ///
+    /// The time a write owes is waited for before the next one, not after it.
+    /// A stop request seen in that wait therefore returns before any byte of
+    /// `buf` was taken, and the caller's frame stays intact.
     fn write_out(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(resume_at) = self.resume_at.take() {
+            self.pause_until(resume_at)?;
+        }
+        self.check_stop_time()?;
         let len = match &self.limiter {
             Some(limiter) => buf.len().min(limiter.write_max_bytes().max(1)),
             None => buf.len(),
@@ -255,9 +293,55 @@ impl<'a> Core<'a> {
             counter.fetch_add(n as u64, Ordering::Relaxed);
         }
         if let Some(limiter) = &mut self.limiter {
-            let _ = limiter.register(n);
+            let now = self.timeout.now();
+            let owed = limiter.charge(n, now);
+            self.resume_at = (!owed.is_zero()).then(|| now + owed);
         }
         Ok(n)
+    }
+
+    /// Waits until `resume_at` for the bandwidth limit, collecting the peer's
+    /// input meanwhile. A signal or the stop time ends the wait.
+    ///
+    /// upstream: io.c sleep_for_bwlimit() sleeps in select() without a
+    /// descriptor; perform_io() then reads input and checks `got_kill_signal`
+    /// and `stop_at_utime` before it writes again. Doing both inside the wait
+    /// changes neither the rate nor the bytes.
+    fn pause_until(&mut self, resume_at: Instant) -> io::Result<()> {
+        let mut listen = self.buffering() && !self.closing;
+        loop {
+            if !self.closing {
+                crate::shared::check_shutdown()?;
+            }
+            self.check_stop_time()?;
+            let now = self.timeout.now();
+            let mut left = resume_at.saturating_duration_since(now);
+            if left.is_zero() {
+                return Ok(());
+            }
+            if let Some(stop_at) = &self.stop_at {
+                left = left.min(stop_at.remaining(now));
+            }
+            let input = listen && !self.in_eof && self.input.has_room();
+            if self.transport.pause(input, left)?.readable {
+                self.fill_input(false)?;
+            } else {
+                // The time has passed, or the wait came back early for a
+                // reason that would end the next one at once, too.
+                listen = false;
+            }
+        }
+    }
+
+    /// Fails once the `--stop-at` time has been reached (upstream: io.c
+    /// perform_io(), "stopping at requested limit").
+    fn check_stop_time(&self) -> io::Result<()> {
+        match &self.stop_at {
+            Some(stop_at) if stop_at.is_reached(self.timeout.now()) => {
+                Err(TransferDeadline::as_io_error())
+            }
+            _ => Ok(()),
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -300,6 +384,9 @@ impl<'a> Core<'a> {
     /// safe_read()/safe_write() are (io.c:316, io.c:393). A wait that ends
     /// with nothing ready checks `--timeout` (upstream: io.c:934, io.c:341).
     ///
+    /// The wait lasts no longer than the stop time leaves, and the transfer
+    /// ends when that time is reached (upstream: io.c perform_io()).
+    ///
     /// A requested shutdown ends the wait before it starts and when it
     /// returns, and an interrupted wait counts as an empty one (upstream:
     /// io.c:898-899 and io.c:1067-1068 read `got_kill_signal`; io.c:922-942
@@ -311,21 +398,23 @@ impl<'a> Core<'a> {
         } else {
             !want_output
         };
-        let ready = match self
-            .transport
-            .wait(poll_input, want_output, self.timeout.wait_bound())
-        {
+        let mut bound = self.timeout.wait_bound();
+        if let Some(stop_at) = &self.stop_at {
+            let left = stop_at.remaining(self.timeout.now());
+            bound = Some(bound.map_or(left, |bound| bound.min(left)));
+        }
+        let ready = match self.transport.wait(poll_input, want_output, bound) {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => Default::default(),
             other => other?,
         };
         crate::shared::check_shutdown()?;
         if !ready.readable && !ready.writable {
-            return self.timeout.check();
+            self.timeout.check()?;
         }
         if ready.readable && self.buffering() {
             self.fill_input(!want_output)?;
         }
-        Ok(())
+        self.check_stop_time()
     }
 
     /// Counts and timestamps buffered-mode input; raw reads are neither
@@ -965,5 +1054,227 @@ mod stream_tests {
     #[test]
     fn an_interrupted_wait_without_a_shutdown_is_an_empty_wait() {
         assert_eq!(write_through(false).unwrap(), 4);
+    }
+}
+
+/// The waits of a paced or stopped connection, on a clock the transport moves.
+#[cfg(test)]
+mod pause_tests {
+    use std::cell::Cell;
+    use std::num::NonZeroU64;
+    use std::time::Duration;
+
+    use fast_io::transport::Readiness;
+
+    use super::*;
+    use crate::shared::{is_signal_shutdown, is_stop_time_reached};
+
+    /// At 8 KiB/s one write takes 1 KiB, an eighth of a second's data.
+    const RATE: u64 = 8 * 1024;
+    const PIECE: usize = 1024;
+    const PIECE_TIME: Duration = Duration::from_millis(125);
+
+    /// What a [`Peer`] was asked to do.
+    #[derive(Default)]
+    struct Log {
+        /// Each pause: whether it watched the input, and for how long.
+        pauses: Vec<(bool, Duration)>,
+        /// The bound of each wait.
+        waits: Vec<Option<Duration>>,
+        written: usize,
+    }
+
+    /// A peer whose time passes only while this side waits for it.
+    struct Peer {
+        clock: Rc<Cell<Duration>>,
+        log: Rc<RefCell<Log>>,
+        /// Input that arrives 10 ms into the first pause.
+        input: Vec<u8>,
+        writable: bool,
+        shutdown_in_pause: bool,
+    }
+
+    impl Peer {
+        fn pass(&self, time: Duration) {
+            self.clock.set(self.clock.get() + time);
+        }
+    }
+
+    impl Transport for Peer {
+        fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+            if self.input.is_empty() {
+                return Ok(None);
+            }
+            let n = self.input.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.input[..n]);
+            self.input.drain(..n);
+            Ok(Some(n))
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+            if !self.writable {
+                return Ok(None);
+            }
+            self.log.borrow_mut().written += buf.len();
+            Ok(Some(buf.len()))
+        }
+
+        fn wait(&mut self, _: bool, _: bool, timeout: Option<Duration>) -> io::Result<Readiness> {
+            self.log.borrow_mut().waits.push(timeout);
+            self.pass(timeout.expect("the stop time bounds the wait"));
+            Ok(Readiness::default())
+        }
+
+        fn pause(&mut self, input: bool, period: Duration) -> io::Result<Readiness> {
+            self.log.borrow_mut().pauses.push((input, period));
+            if self.shutdown_in_pause {
+                fast_io::signal::mark_shutdown();
+            }
+            if input && !self.input.is_empty() {
+                self.pass(Duration::from_millis(10));
+                return Ok(Readiness {
+                    readable: true,
+                    writable: false,
+                });
+            }
+            self.pass(period);
+            Ok(Readiness::default())
+        }
+    }
+
+    struct Fixture {
+        core: SharedCore<'static>,
+        log: Rc<RefCell<Log>>,
+        read: Arc<AtomicU64>,
+        start: Instant,
+    }
+
+    /// A paced core over a [`Peer`] that `adjust` prepares.
+    fn paced(adjust: impl FnOnce(&mut Peer)) -> Fixture {
+        let clock = Rc::new(Cell::new(Duration::ZERO));
+        let log = Rc::new(RefCell::new(Log::default()));
+        let mut peer = Peer {
+            clock: Rc::clone(&clock),
+            log: Rc::clone(&log),
+            input: Vec::new(),
+            writable: true,
+            shutdown_in_pause: false,
+        };
+        adjust(&mut peer);
+        let start = Instant::now();
+        let core = Core::new(
+            Box::new(peer),
+            Vec::new(),
+            IoTimeout::with_clock(None, "sender", Rc::new(move || start + clock.get())),
+        );
+        let read = Arc::new(AtomicU64::new(0));
+        Core::start_buffering(&core, Arc::clone(&read));
+        Core::start_output_accounting(
+            &core,
+            Arc::new(AtomicU64::new(0)),
+            NonZeroU64::new(RATE).map(BandwidthLimiter::new),
+        );
+        Fixture {
+            core,
+            log,
+            read,
+            start,
+        }
+    }
+
+    /// WHY: a paced sender drains 64 KiB in many small writes. If it does not
+    /// read meanwhile, the peer's messages wait until the last one. The input
+    /// is taken inside the pause, and the pause still lasts what the write
+    /// owes, so the rate stays the same.
+    #[test]
+    fn the_pause_of_a_paced_write_collects_the_peers_input() {
+        let f = paced(|peer| peer.input = b"message".to_vec());
+        let mut writer = CoreWriter::new(&f.core);
+
+        assert_eq!(writer.write(&[0; 4 * PIECE]).unwrap(), PIECE);
+        assert!(f.log.borrow().pauses.is_empty(), "nothing to wait for yet");
+        assert_eq!(writer.write(&[0; 4 * PIECE]).unwrap(), PIECE);
+
+        let rest = PIECE_TIME - Duration::from_millis(10);
+        assert_eq!(f.log.borrow().pauses, [(true, PIECE_TIME), (true, rest)]);
+        assert_eq!(f.read.load(Ordering::Relaxed), 7);
+    }
+
+    /// WHY: with a low `--bwlimit` one file can take hours, so `--stop-after`
+    /// has to end the transfer inside it, at that time and with exit code 30.
+    /// No byte of the refused write may have gone out.
+    /// upstream: io.c perform_io(), the check of `stop_at_utime`.
+    #[test]
+    fn the_stop_time_ends_a_pause_between_two_writes_of_a_file() {
+        let f = paced(|_| {});
+        let stop = Duration::from_millis(50);
+        Core::stop_at(&f.core, Some(TransferDeadline::at(f.start + stop)));
+        let mut writer = CoreWriter::new(&f.core);
+
+        writer.write_all(&[0; PIECE]).unwrap();
+        let err = writer.write(&[0; PIECE]).unwrap_err();
+
+        assert!(is_stop_time_reached(&err), "{err:?}");
+        assert_eq!(crate::error::rerr_for_io_error(&err), 30);
+        assert_eq!(f.log.borrow().pauses, [(true, stop)], "no longer than that");
+        assert_eq!(f.log.borrow().written, PIECE);
+    }
+
+    /// WHY: a transfer that never pauses - no `--bwlimit`, or a pull - stops
+    /// at the time as well, whether it writes, reads or waits for a silent
+    /// peer.
+    #[test]
+    fn the_stop_time_ends_writes_reads_and_waits() {
+        let f = paced(|_| {});
+        Core::stop_at(&f.core, Some(TransferDeadline::at(f.start)));
+        let err = CoreWriter::new(&f.core).write(b"data").unwrap_err();
+        assert!(is_stop_time_reached(&err), "write: {err:?}");
+        assert_eq!(f.log.borrow().written, 0);
+
+        for size in [1, IN_BUFFER_SIZE] {
+            let f = paced(|peer| peer.input = b"data".to_vec());
+            Core::stop_at(&f.core, Some(TransferDeadline::at(f.start)));
+            let err = CoreReader::new(&f.core)
+                .read(&mut vec![0; size])
+                .unwrap_err();
+            assert!(is_stop_time_reached(&err), "read of {size}: {err:?}");
+        }
+
+        let f = paced(|peer| peer.writable = false);
+        let stop = Duration::from_millis(50);
+        Core::stop_at(&f.core, Some(TransferDeadline::at(f.start + stop)));
+        let err = CoreWriter::new(&f.core).write(b"data").unwrap_err();
+        assert!(is_stop_time_reached(&err), "wait: {err:?}");
+        assert_eq!(f.log.borrow().waits, [Some(stop)]);
+    }
+
+    /// WHY: 64 KiB of buffered output take a minute at 1 KiB/s. A signal must
+    /// not wait for that, but the report that follows it - the rest of a frame,
+    /// then the exit code - still has to reach the peer.
+    /// upstream: io.c perform_io() checks `got_kill_signal` once per write;
+    /// handle_kill_signal() clears it before exit_cleanup() flushes.
+    #[test]
+    fn a_signal_ends_a_pause_and_the_exit_report_still_goes_out() {
+        struct ClearSignal;
+        impl Drop for ClearSignal {
+            fn drop(&mut self) {
+                fast_io::signal::reset_shutdown_for_testing();
+            }
+        }
+        fast_io::signal::reset_shutdown_for_testing();
+        let _clear = ClearSignal;
+
+        let f = paced(|peer| peer.shutdown_in_pause = true);
+        let mut writer = CoreWriter::new(&f.core);
+        writer.write_all(&[0; PIECE]).unwrap();
+        let err = writer.write(&[0; PIECE]).unwrap_err();
+        assert!(is_signal_shutdown(&err), "{err:?}");
+        assert_eq!(f.log.borrow().written, PIECE);
+
+        Core::begin_exit(&f.core);
+        writer.write_all(&[0; 2 * PIECE]).unwrap();
+        assert_eq!(f.log.borrow().written, 3 * PIECE);
+        let last = f.log.borrow().pauses.last().copied();
+        assert_eq!(last, Some((false, PIECE_TIME)), "still paced");
     }
 }

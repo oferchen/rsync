@@ -1,5 +1,5 @@
 use std::num::NonZeroU64;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::super::MIN_WRITE_MAX;
 use super::BandwidthLimiter;
@@ -812,4 +812,25 @@ fn reset_after_extreme_debt_restores_normal_operation() {
 
     let sleep = limiter.register(1);
     assert_eq!(sleep.requested(), Duration::from_secs(1));
+}
+
+/// A caller that waits on its own gets the pauses rsync makes, and time it
+/// waited too long counts for the next write.
+///
+/// upstream: io.c sleep_for_bwlimit() - no sleep below a tenth of a second, and
+/// `total_written` goes negative after an oversleep.
+#[test]
+fn charge_returns_the_wait_and_credits_an_oversleep() {
+    let mut limiter = BandwidthLimiter::new(nz(1000));
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+
+    assert_eq!(limiter.charge(0, at(0)), Duration::ZERO);
+    assert_eq!(limiter.charge(99, at(0)), Duration::ZERO, "below 100 ms");
+    assert_eq!(limiter.charge(51, at(0)), Duration::from_millis(150));
+    // 150 ms were owed, 200 ms have passed: 50 ms of the next 200 are paid.
+    assert_eq!(limiter.charge(200, at(200)), Duration::from_millis(150));
+    // An idle phase pays for no more than the debt and the write it precedes.
+    assert_eq!(limiter.charge(100, at(60_000)), Duration::ZERO);
+    assert_eq!(limiter.charge(300, at(60_000)), Duration::from_millis(300));
 }

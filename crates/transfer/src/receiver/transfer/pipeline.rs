@@ -465,7 +465,6 @@ impl ReceiverContext {
             BackupConfig, DELAY_UPDATES_PARTIAL_DIR, DiskCommitConfig, PartialMode,
         };
         use crate::pipeline::receiver::{PipelinedReceiver, VerifyReport};
-        use crate::shared::TransferDeadline;
 
         // The recording passes (directories, then symlinks, then specials, then
         // the candidate scan) each record no-transfer itemize rows; the queue
@@ -489,8 +488,6 @@ impl ReceiverContext {
             writer.flush()?;
             return Ok((0, 0, 0, 0, 0, Vec::new(), Vec::new()));
         }
-
-        let deadline = self.config.stop_at.map(TransferDeadline::from_system_time);
 
         // upstream: receiver.c:recv_files - on entering the redo pass after an
         // append transfer, `if (append_mode) sparse_files = -sparse_files;`
@@ -697,11 +694,6 @@ impl ReceiverContext {
                 // its Shutdown message so the in-flight temp file is finalised
                 // per --partial / --partial-dir.
                 crate::shared::check_shutdown()?;
-                if let Some(ref dl) = deadline
-                    && dl.is_reached()
-                {
-                    break;
-                }
 
                 // Collect a batch of files, compute signatures (potentially in
                 // parallel for incremental sync), then send requests sequentially.

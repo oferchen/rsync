@@ -387,6 +387,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - The server's arguments are built as rsync builds them, so spaces, quotes, wildcards and `~/` in option values reach the server intact (#6857, #6880, #6881, #6887, #6926, #6927, #6938, #6979, #7085, #7399, #8037, #8114, #8232)
 - A push with nothing to send to a destination that does not exist exits 0, or 23 for a missing source, not 3 (#9179)
 - A pull or push whose destination cannot be used stops with exit 3 or 11 and rsync's message before any transfer, also with `-n` (#8287, #8344, #8404)
+- `--stop-at` and `--stop-after` end a push or pull at that time with exit code 30, as rsync does. They waited for the end of the current file, which took hours with a large file and a low `--bwlimit`. With `--bwlimit`, Ctrl-C no longer waits until buffered output is written (#9817)
 
 #### Working with other rsync versions
 

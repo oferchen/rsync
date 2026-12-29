@@ -209,6 +209,11 @@ pub(crate) fn local_failure_error(
         let report = program_line_error(line, worse(ExitCode::SocketIo), role);
         return side.finish(report, ExitCode::StreamIo);
     }
+    // upstream: io.c perform_io() - `rprintf(FERROR, "stopping at requested
+    // limit\n")`, then exit_cleanup(RERR_TIMEOUT).
+    if transfer::shared::is_stop_time_reached(error) {
+        return timed_out_error(side, |_| error.to_string());
+    }
     // upstream: io.c:265-272 check_timeout() - no input within --timeout.
     if let Some(seconds) = io_timeout
         && matches!(
@@ -216,7 +221,9 @@ pub(crate) fn local_failure_error(
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
         )
     {
-        return timeout_error(side, seconds);
+        return timed_out_error(side, |role| {
+            format!("[{role}] io timeout after {seconds} seconds -- exiting")
+        });
     }
     // upstream: io.c:357-364 safe_read() - before multiplexed I/O starts a
     // failed read is RERR_STREAMIO, not perform_io()'s RERR_SOCKETIO.
@@ -294,18 +301,20 @@ pub(crate) fn local_failure_error(
     side.finish(report, ExitCode::StreamIo)
 }
 
-/// Reports a peer silent for longer than `--timeout`.
+/// Reports a run that ended with `RERR_TIMEOUT`: a peer silent for longer than
+/// `--timeout`, or the `--stop-at` time. `line` is the cause as the process of
+/// the given role prints it.
+///
+/// Both processes of a pull look at the stop time. The report is the one of
+/// the generator, whose code is the run's.
 ///
 /// upstream: io.c:262-272 check_timeout() returns early for `am_receiver`, so
 /// once forked it is the generator that times out. Its exit_cleanup() then
 /// sends the receiver SIGUSR1 (cleanup.c:221-222), whose handler exits
 /// `RERR_SIGNAL1` with its own trailer (main.c:1878-1882); the generator's
 /// `RERR_TIMEOUT` is the run's exit code.
-fn timeout_error(side: ReportingSide, seconds: u64) -> ClientError {
-    let cause = |role: Role| {
-        let line = format!("[{role}] io timeout after {seconds} seconds -- exiting");
-        cause_line_error(line, ExitCode::Timeout, role)
-    };
+fn timed_out_error(side: ReportingSide, line: impl Fn(Role) -> String) -> ClientError {
+    let cause = |role: Role| cause_line_error(line(role), ExitCode::Timeout, role);
     match side {
         ReportingSide::PostFork { .. } => remote_exit_error(ExitCode::Signal1, Role::Receiver)
             .with_exit_code(ExitCode::Timeout)
@@ -496,6 +505,27 @@ mod tests {
         assert_eq!(report.code(), ExitCode::FileIo);
         assert!(report.to_string().contains("[receiver="), "{report}");
         assert!(report.preceding().is_none());
+    }
+
+    /// The stop time is no expired `--timeout`: its own line is printed, also
+    /// when both options are given, and the run exits 30 on both sides of the
+    /// fork (io.c perform_io()).
+    #[test]
+    fn a_stop_time_prints_its_own_line_and_exits_30() {
+        const LINE: Option<&str> = Some("stopping at requested limit");
+        let stopped = transfer::TransferDeadline::as_io_error();
+        for timeout in [None, Some(5)] {
+            let report = local_failure_error(&stopped, None, ReportingSide::Sender, 0, timeout);
+            assert_eq!(report.code(), ExitCode::Timeout);
+            assert_eq!(report.cause_line(), LINE);
+            assert!(report.to_string().contains("[sender="), "{report}");
+
+            let side = ReportingSide::PostFork { generator_read: 58 };
+            let report = local_failure_error(&stopped, None, side, 1954, timeout);
+            assert_eq!(report.code(), ExitCode::Timeout);
+            let generator = report.preceding().expect("the generator reports first");
+            assert_eq!(generator.cause_line(), LINE);
+        }
     }
 
     /// A refused `--copy-as` spec prints upstream's bare FERROR line, a failed

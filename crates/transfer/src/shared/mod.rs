@@ -15,5 +15,5 @@ pub mod deadline;
 pub mod interrupt;
 
 pub use checksum::ChecksumFactory;
-pub use deadline::TransferDeadline;
+pub use deadline::{TransferDeadline, is_stop_time_reached};
 pub use interrupt::{SignalShutdown, check_shutdown, is_signal_shutdown};
