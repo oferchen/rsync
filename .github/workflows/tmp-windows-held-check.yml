@@ -59,8 +59,11 @@ jobs:
 
   rows:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     env:
+      # The last commit without the check for links that leave the destination.
+      BASE: 8e1254fd7
+      # Where the branch starts.
       MASTER: 163be426d
       PYTHONUTF8: "1"
     steps:
@@ -74,20 +77,26 @@ jobs:
         with:
           channel: stable
 
-      - name: Build the branch and master
+      - name: Build the branch, its base and the commit before the check
         shell: bash
         run: |
           cargo build --locked --release -p bin --bin oc-rsync
           cp target/release/oc-rsync.exe "$RUNNER_TEMP/branch.exe"
           git config --global core.autocrlf false
           git clone -q . "$RUNNER_TEMP/tree"
-          git -C "$RUNNER_TEMP/tree" checkout -q "$(git rev-parse "$MASTER^{commit}")"
-          git -C "$RUNNER_TEMP/tree" log --oneline -1
-          cd "$RUNNER_TEMP/tree"
-          cargo build --locked --release -p bin --bin oc-rsync
-          cp target/release/oc-rsync.exe "$RUNNER_TEMP/master.exe"
-          "$RUNNER_TEMP/branch.exe" --version | head -1
-          "$RUNNER_TEMP/master.exe" --version | head -1
+          for name in base master; do
+            commit=$MASTER
+            if [ "$name" = base ]; then commit=$BASE; fi
+            git -C "$RUNNER_TEMP/tree" checkout -q "$(git rev-parse "$commit^{commit}")"
+            git -C "$RUNNER_TEMP/tree" log --oneline -1
+            (cd "$RUNNER_TEMP/tree" && cargo build --locked --release -p bin --bin oc-rsync)
+            cp "$RUNNER_TEMP/tree/target/release/oc-rsync.exe" "$RUNNER_TEMP/$name.exe"
+          done
+          cp "$RUNNER_TEMP/base.exe" "$RUNNER_TEMP/control.exe"
+          for name in branch base master; do
+            "$RUNNER_TEMP/$name.exe" --version | sed -n 1p
+          done
+          sha256sum "$RUNNER_TEMP"/*.exe
 
       - name: Volumes and updates
         shell: pwsh
@@ -102,3 +111,23 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: python tools/windows_copy_compare.py dedup "master=$env:RUNNER_TEMP\master.exe" "branch=$env:RUNNER_TEMP\branch.exe"
+
+      - name: Mount points made by hand
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python tools/windows_copy_compare.py mounts "base=$env:RUNNER_TEMP\base.exe" "master=$env:RUNNER_TEMP\master.exe" "branch=$env:RUNNER_TEMP\branch.exe" "robocopy=C:\Windows\System32\Robocopy.exe"
+
+      - name: Mount points made by hand, rsync of MSYS2
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed rsync
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          C:\msys64\usr\bin\rsync.exe --version | Select-Object -First 1
+          C:\msys64\usr\bin\uname.exe -a
+          python tools/windows_copy_compare.py mounts "msys=C:\msys64\usr\bin\rsync.exe"
+
+      - name: Speed, held to 3 % of the commit before the check
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python tools/windows_copy_compare.py speed 16 "base=$env:RUNNER_TEMP\base.exe" "control=$env:RUNNER_TEMP\control.exe" "master=$env:RUNNER_TEMP\master.exe" "branch=$env:RUNNER_TEMP\branch.exe"

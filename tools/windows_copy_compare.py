@@ -6,17 +6,25 @@
     python windows_copy_compare.py create
     python windows_copy_compare.py streams
     python windows_copy_compare.py dedup NAME=EXE...
+    python windows_copy_compare.py readonly NAME=EXE...
+    python windows_copy_compare.py mounts NAME=EXE...
 
 `table` copies one file of each kind and prints what the copy is like. `speed`
-runs the builds in turn and prints medians. `volumes` copies to other file
-systems, to a share and over an existing file. `create` creates files relative
-to an open directory with each attribute. Temporary, not for master.
+runs the builds in turn and compares each with the first one; a build with the
+name `control` has to be the first one again, and the last build is held to the
+gate. `volumes` copies to other file systems, to a share and over an existing
+file. `create` creates files relative to an open directory with each attribute.
+`mounts` copies into a destination with a mounted folder, with a mount point
+made by hand and with a junction; the names `robocopy` and `msys` stand for
+those programs. Temporary, not for master.
 """
 
 import ctypes
+import math
 import os
 import shutil
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -370,39 +378,249 @@ def read_only(builds):
             print(f"read-only | -rtp {' '.join(extra)} | {name} | exits {codes}, {content!r}, {attributes(base / 'dst' / 'f')}, {done.stderr.strip()[:260]}", flush=True)
 
 
+def without_administrator(action):
+    """Runs `action` with a token that has no privilege and no use of the group Administrators."""
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    handle = ctypes.POINTER(wintypes.HANDLE)
+
+    class Member(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+    K.GetCurrentProcess.restype = wintypes.HANDLE
+    security.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, handle]
+    security.CreateWellKnownSid.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    security.CreateRestrictedToken.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(Member), wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, ctypes.c_void_p, handle,
+    ]
+    security.ImpersonateLoggedOnUser.argtypes = [wintypes.HANDLE]
+
+    def need(done):
+        if not done:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    own, less = wintypes.HANDLE(), wintypes.HANDLE()
+    need(security.OpenProcessToken(K.GetCurrentProcess(), 0xF01FF, ctypes.byref(own)))
+    sid, size = ctypes.create_string_buffer(68), wintypes.DWORD(68)
+    need(security.CreateWellKnownSid(26, None, sid, ctypes.byref(size)))
+    member = Member(ctypes.addressof(sid), 0)
+    need(security.CreateRestrictedToken(own, 1, 1, ctypes.byref(member), 0, None, 0, None, ctypes.byref(less)))
+    need(security.ImpersonateLoggedOnUser(less))
+    try:
+        if ctypes.WinDLL("shell32").IsUserAnAdmin():
+            raise RuntimeError("the token still counts as an administrator")
+        return action()
+    finally:
+        need(security.RevertToSelf())
+
+
+def mount_by_hand(directory, target):
+    """Writes the reparse data of a mount point to `target` onto the empty `directory`."""
+    directory.mkdir()
+    K.CreateFileW.restype = wintypes.HANDLE
+    K.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p] + [wintypes.DWORD] * 2 + [wintypes.HANDLE]
+    K.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD] + [ctypes.c_void_p, wintypes.DWORD] + [ctypes.c_void_p] * 2
+    K.CloseHandle.argtypes = [wintypes.HANDLE]
+    name = target.encode("utf-16-le")
+    names = struct.pack("<4H", 0, len(name), len(name) + 2, 0) + name + bytes(4)
+    data = struct.pack("<IHH", 0xA0000003, len(names), 0) + names
+    held = K.CreateFileW(str(directory), 0x40000000, 7, None, 3, 0x02200000, None)
+    if held == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    done = K.DeviceIoControl(held, 0x900A4, data, len(data), None, 0, ctypes.byref(wintypes.DWORD()), None)
+    error = ctypes.get_last_error()
+    K.CloseHandle(held)
+    if not done:
+        raise ctypes.WinError(error)
+
+
+def mount(directory, volume):
+    directory.mkdir()
+    if not K.SetVolumeMountPointW(f"{directory}\\", volume):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def mounts(builds):
+    """Whether a copy leaves the destination through `dest\\sub`, and who can make such a `sub`."""
+    root = Path(tempfile.mkdtemp(prefix="mnt", dir=os.environ["RUNNER_TEMP"]))
+    top = make_volume(root, "ntfs")
+    shown = ctypes.create_unicode_buffer(64)
+    if not K.GetVolumeNameForVolumeMountPointW(f"{top}\\", shown, 64):
+        raise ctypes.WinError(ctypes.get_last_error())
+    volume, outside = shown.value, root / "outside"
+    stored = "\\??\\" + volume.removeprefix("\\\\?\\")
+    outside.mkdir()
+    (top / "folder").mkdir()
+    tool("icacls", str(root), "/grant", "*S-1-1-0:(OI)(CI)F")
+    kinds = {
+        "mounted folder": (top, lambda sub: mount(sub, volume)),
+        "mount point by hand": (top, lambda sub: mount_by_hand(sub, stored)),
+        "mount point by hand to a folder": (top / "folder", lambda sub: mount_by_hand(sub, f"{stored}folder")),
+        "junction": (outside, lambda sub: mount_by_hand(sub, f"\\??\\{outside}")),
+    }
+    for kind, (_, make) in kinds.items():
+        sub = root / f"user {kind}"
+        try:
+            without_administrator(lambda: make(sub))
+            result = "made"
+        except OSError as error:
+            result = f"refused, error {error.winerror}"
+        print(f"mounts | {kind} | by a user without administrator rights | {result}", flush=True)
+    source = root / "src"
+    (source / "sub").mkdir(parents=True)
+    (source / "sub" / "new").write_bytes(b"new")
+    number = 0
+    for options in (["-r"], ["-rK"], ["-rK", "--delete", "--exclude=System*"]):
+        for kind, (behind, make) in kinds.items():
+            for name, exe in builds:
+                if name == "robocopy" and options != ["-r"]:
+                    continue
+                number += 1
+                dest = root / f"d{number}"
+                dest.mkdir()
+                behind.mkdir(exist_ok=True)
+                (behind / "new").unlink(missing_ok=True)
+                (behind / "old").write_bytes(b"old")
+                make(dest / "sub")
+                if name == "robocopy":
+                    command = [exe, str(source), str(dest), "/E", "/R:0"]
+                elif name == "msys":
+                    paths = [f"/{path.drive[0].lower()}{path.as_posix()[2:]}/" for path in (source, dest)]
+                    command = [exe, *options, *paths]
+                else:
+                    command = [exe, *options, f"{source}\\", f"{dest}\\"]
+                done = subprocess.run(command, capture_output=True, text=True, errors="replace")
+                left = (behind / "new").exists() or not (behind / "old").exists()
+                there = "+".join(leaf for leaf in ("old", "new") if (behind / leaf).exists()) or "nothing"
+                sub = dest / "sub"
+                still = "gone" if not os.path.lexists(sub) else "a link or mount" if os.lstat(sub).st_reparse_tag else "a directory"
+                said = "" if name == "robocopy" else " ".join(done.stderr.split())[:200]
+                print(
+                    f"mounts | {' '.join(options)} | {kind} | {name} | exit {done.returncode}, "
+                    f"{'LEFT the destination' if left else 'stayed inside'}, behind it: {there}, "
+                    f"sub is {still}, said: {said}",
+                    flush=True,
+                )
+
+
+GATE = 0.03
+REPEATS = 5
+
+
+def timed(exe, args, root, repeats=1):
+    started = time.perf_counter()
+    for _ in range(repeats):
+        subprocess.run([exe, *args], cwd=root, check=True)
+    return (time.perf_counter() - started) / repeats
+
+
+def sized(root, label, count, size):
+    """New files of one size."""
+    block = os.urandom(min(size, 4 << 20))
+    for index in range(count):
+        directory = root / "src" / f"d{index // 100}"
+        directory.mkdir(parents=True, exist_ok=True)
+        with open(directory / f"f{index}", "wb") as file:
+            for _ in range(max(1, size // len(block))):
+                file.write(block)
+
+    def measure(exe):
+        took = timed(exe, ["-rt", "src/", "dest/"], root)
+        shutil.rmtree(root / "dest")
+        return {label: took}
+
+    return measure
+
+
+def deep(root, depth):
+    """1,000 files of 1 to 3 bytes in the deepest of `depth` directories, copied anew and again."""
+    directory = root.joinpath("src", *(f"d{level}" for level in range(depth)))
+    directory.mkdir(parents=True)
+    for index in range(1000):
+        (directory / f"f{index}").write_text(str(index))
+    cases = (
+        ("new files", "unchanged", [], "dest"),
+        ("--link-dest, new destination", "--link-dest, unchanged", ["--link-dest=../dest"], "linked"),
+        ("-K, new files, link inside", "-K, unchanged, link inside", ["-K"], "inside"),
+    )
+
+    def measure(exe):
+        (root / "inside" / "real").mkdir(parents=True)
+        os.symlink("real", root / "inside" / "d0", target_is_directory=True)
+        took = {}
+        for first, again, options, dest in cases:
+            args = ["-rt", *options, "src/", f"{dest}/"]
+            took[f"depth {depth} | {first}"] = timed(exe, args, root)
+            took[f"depth {depth} | {again}"] = timed(exe, args, root, REPEATS)
+        for *_, dest in cases:
+            shutil.rmtree(root / dest)
+        return took
+
+    return measure
+
+
+def interval(ratios):
+    """Bounds that hold the true median with at least 95 %, by the sign test."""
+    count, below, tail = len(ratios), 0, 0
+    while 2 * (tail + math.comb(count, below)) <= 0.05 * 2**count:
+        tail += math.comb(count, below)
+        below += 1
+    if not below:
+        raise SystemExit("speed needs at least 6 rounds")
+    ordered = sorted(ratios)
+    return ordered[below - 1], ordered[-below]
+
+
+def compare(label, builds, taken):
+    """Prints a row per build and returns whether the last build is shown to be within the gate."""
+    base, last = builds[0][0], builds[-1][0]
+    ratios = {name: [mine / first for mine, first in zip(taken[name], taken[base])] for name, _ in builds}
+    bounds = {name: interval(ratios[name]) for name, _ in builds}
+    low, high = bounds["control"]
+    steady = 1 - GATE <= low and high <= 1 + GATE
+    verdict = "no claim, the control spreads more than the gate"
+    if steady:
+        low, high = bounds[last]
+        verdict = "within the gate" if high <= 1 + GATE else "OVER the gate" if low > 1 + GATE else "not decided"
+    for name, _ in builds:
+        low, high = bounds[name]
+        print(
+            f"{label} | {name} | median {statistics.median(taken[name]) * 1000:.1f} ms | "
+            f"ratio to {base} {statistics.median(ratios[name]):.3f} ({low:.3f} to {high:.3f}) | "
+            f"rounds {len(ratios[name])}{f' | {verdict}' if name == last else ''}",
+            flush=True,
+        )
+    return verdict == "within the gate"
+
+
 def speed(rounds, builds):
+    """Every build has each place in the order equally often when `rounds` is a multiple of twice their number."""
+    if "control" not in dict(builds):
+        raise SystemExit("speed needs a build with the name control")
     root = Path(tempfile.mkdtemp(prefix="speed", dir=os.environ["RUNNER_TEMP"]))
-    for label, count, size in (("1 x 1 GiB", 1, 1 << 30), ("200 x 4 MiB", 200, 4 << 20), ("10,000 x 4 KiB", 10_000, 4096)):
-        source = root / "src"
-        source.mkdir()
-        block = os.urandom(min(size, 4 << 20))
-        for index in range(count):
-            directory = source / f"d{index // 100}"
-            directory.mkdir(exist_ok=True)
-            with open(directory / f"f{index}", "wb") as file:
-                for _ in range(max(1, size // len(block))):
-                    file.write(block)
-        times = {name: [] for name, _ in builds}
-        for turn in range(rounds + 1):
-            order = builds if turn % 2 else builds[::-1]
+    workloads = [lambda depth=depth: deep(root, depth) for depth in (1, 5, 10)]
+    workloads += [
+        lambda: sized(root, "10,000 x 4 KiB", 10_000, 4096),
+        lambda: sized(root, "200 x 4 MiB", 200, 4 << 20),
+        lambda: sized(root, "1 x 1 GiB", 1, 1 << 30),
+    ]
+    missed = []
+    for workload in workloads:
+        measure = workload()
+        taken = {}
+        for turn in range(-1, rounds):
+            shift = turn % len(builds)
+            order = builds[shift:] + builds[:shift]
+            if turn // len(builds) % 2:
+                order.reverse()
             for name, exe in order:
-                dest = root / "dst"
-                started = time.perf_counter()
-                subprocess.run([exe, "-rt", f"{source}\\", f"{dest}\\"], check=True)
-                took = time.perf_counter() - started
-                shutil.rmtree(dest)
-                if turn:
-                    times[name].append(took)
-        first = statistics.median(times[builds[0][0]])
-        for name, _ in builds:
-            taken = sorted(times[name])
-            middle = statistics.median(taken)
-            print(
-                f"{label} | {name} | median {middle:.3f} s | {middle / first:.3f} | "
-                f"min {taken[0]:.3f} | max {taken[-1]:.3f} | runs {len(taken)}",
-                flush=True,
-            )
-        shutil.rmtree(source)
+                for label, took in measure(exe).items():
+                    if turn >= 0:
+                        taken.setdefault(label, {}).setdefault(name, []).append(took)
+        missed += [label for label, times in taken.items() if not compare(label, builds, times)]
+        shutil.rmtree(root / "src")
+    if missed:
+        raise SystemExit(f"not shown to be within {GATE:.0%}: {'; '.join(missed)}")
 
 
 def main():
@@ -414,7 +632,7 @@ def main():
     elif mode in ("create", "streams"):
         {"create": create, "streams": streams}[mode]()
     else:
-        {"table": table, "volumes": volumes, "dedup": dedup, "readonly": read_only}[mode](builds)
+        {"table": table, "volumes": volumes, "dedup": dedup, "readonly": read_only, "mounts": mounts}[mode](builds)
 
 
 main()
