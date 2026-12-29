@@ -190,7 +190,7 @@ fn connect_program_status_is_not_the_client_exit() {
     assert_eq!(fs::read_to_string(fx.path("mod/f")).unwrap(), "x\n");
 }
 
-/// A non-zero remote shell status wins outright over the client's own partial
+/// A non-zero remote shell status other than 24 wins over the client's own partial
 /// transfer: upstream lifts `io_error` to code 23 only when the status is 0
 /// (cleanup.c:226-234). rsync 3.5.2 exits 20 in each of these cells.
 #[test]
@@ -214,4 +214,73 @@ fn plain_remote_shell_status_outranks_a_local_partial_transfer() {
     fx.block_file_on("src");
     let out = fx.pull_over_plain_rsh(&fx.remote_shell(Some(20)));
     assert_eq!(out.status.code(), Some(20), "{}", stderr(&out));
+}
+
+const VANISHED_LINE: &str =
+    "rsync warning: some files vanished before they could be transferred (code 24) at ";
+const PARTIAL_LINE: &str =
+    "rsync error: some files/attrs were not transferred (see previous errors) (code 23) at ";
+
+/// A remote side that ends with 24 says that a source file vanished, which a
+/// script may accept. When a file could not be written in the same run, the
+/// client must exit 23, or that file is missed.
+///
+/// On a push the server prints that error itself and exits 23. A shell that
+/// turns this into 24 leaves the client nothing to know better by, so the 24
+/// stands, as with rsync 3.5.3.
+///
+/// upstream: cleanup.c merge_exit_status(), check_vanished_status()
+#[test]
+fn a_remote_24_does_not_hide_a_partial_transfer() {
+    let push = Fixture::new();
+    push.block_file_on("mod");
+    let out = push.push_over_rsh(&push.remote_shell(Some(24)));
+    assert_eq!(out.status.code(), Some(24), "push: {}", stderr(&out));
+
+    let pull = Fixture::new();
+    pull.block_file_on("src");
+    let plain = Fixture::new();
+    plain.block_file_on("src");
+    for (route, out) in [
+        ("pull", pull.pull_over_rsh(&pull.remote_shell(Some(24)))),
+        (
+            "plain pull",
+            plain.pull_over_plain_rsh(&plain.remote_shell(Some(24))),
+        ),
+    ] {
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(23), "{route}: {err}");
+        assert!(err.contains(PARTIAL_LINE), "{route}: {err}");
+    }
+}
+
+/// Without a failed file the 24 stands, and its last line is a warning.
+///
+/// upstream: log.c log_exit()
+#[test]
+fn a_remote_24_alone_is_a_warning() {
+    let fx = Fixture::new();
+    let rsh = fx.remote_shell(Some(24));
+    for (route, out) in [
+        ("push", fx.push_over_rsh(&rsh)),
+        ("pull", fx.pull_over_rsh(&rsh)),
+        ("plain pull", fx.pull_over_plain_rsh(&rsh)),
+    ] {
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(24), "{route}: {err}");
+        assert!(err.contains(VANISHED_LINE), "{route}: {err}");
+        assert!(!err.contains("rsync error:"), "{route}: {err}");
+    }
+}
+
+/// A shell that failed (255) or found no command (127) keeps its code beside a
+/// partial transfer: only 24 gives way.
+#[test]
+fn a_failed_remote_shell_keeps_its_code_beside_a_partial_transfer() {
+    for code in [127, 255] {
+        let fx = Fixture::new();
+        fx.block_file_on("src");
+        let out = fx.pull_over_plain_rsh(&fx.remote_shell(Some(code)));
+        assert_eq!(out.status.code(), Some(code), "{}", stderr(&out));
+    }
 }

@@ -13,7 +13,7 @@ use transfer::{
 use crate::branding::Brand;
 
 use super::ExitCode;
-use crate::message::{ProcessPhase, Role};
+use crate::message::{Message, ProcessPhase, Role};
 
 /// The process a server's fatal report names: upstream's `who_am_i()` at the
 /// moment `error` ended the transfer.
@@ -83,6 +83,18 @@ pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
     } else {
         None
     }
+}
+
+/// The line that closes a run which exits with `code`.
+///
+/// `RERR_VANISHED` is `rsync warning: ...`, every other code `rsync error: ...`.
+///
+/// upstream: log.c log_exit()
+#[track_caller]
+pub fn exit_trailer(code: ExitCode) -> Message {
+    Message::from_exit_code(code.as_i32())
+        .unwrap_or_else(|| Message::error(code.as_i32(), code.description()))
+        .with_source(crate::tracked_message_source!())
 }
 
 /// The lines a server reports when `error` ends its transfer with `code`.
@@ -157,9 +169,7 @@ pub fn fatal_report_lines(
     } else if cause_line_exit_code(error).is_some() && !bare {
         lines.push(format!("{error}\n").into_bytes());
     }
-    let trailer = crate::rsync_error!(code.as_i32(), "{}", code.description())
-        .with_role(role)
-        .with_brand(brand);
+    let trailer = exit_trailer(code).with_role(role).with_brand(brand);
     if let Ok(line) = trailer.to_line_bytes() {
         lines.push(line);
     }
@@ -208,6 +218,31 @@ pub fn generator_eof_report_lines(total_read: u64, brand: Brand) -> Vec<Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A vanished file is a warning, so a log or a mail filter that looks for
+    /// `rsync error:` must not match it. The other codes keep that word, also
+    /// one without a name of its own.
+    ///
+    /// upstream: log.c log_exit()
+    #[test]
+    fn only_a_vanished_file_closes_the_report_with_a_warning() {
+        let error = io::Error::other("ended by the peer");
+        for (code, start) in [
+            (24, "rsync warning: some files vanished before "),
+            (23, "rsync error: some files/attrs were not transferred "),
+            (42, "rsync error: unexplained error (code 42) at "),
+        ] {
+            let lines = fatal_report_lines(
+                &error,
+                ExitCode::from_raw(code),
+                Role::Sender,
+                Brand::Upstream,
+            );
+            let last = String::from_utf8_lossy(lines.last().expect("a trailer"));
+            assert!(last.starts_with(start), "{last}");
+            assert!(last.contains("[sender="), "{last}");
+        }
+    }
 
     fn forked() -> ForkPoint {
         let point = ForkPoint::default();

@@ -56,6 +56,44 @@ pub fn io_error_exit_code(io_error: i32, got_xfer_error: bool) -> Option<i32> {
     }
 }
 
+/// Combines the exit codes of two processes of one run: the larger one, except
+/// that `RERR_VANISHED` (24) never hides `RERR_PARTIAL` (23).
+///
+/// 24 stands for the harmless case only, so a script may accept it; a file that
+/// was not written must not disappear behind it.
+///
+/// upstream: cleanup.c merge_exit_status()
+#[must_use]
+pub const fn merge_exit_status(a: ExitCode, b: ExitCode) -> ExitCode {
+    match (a, b) {
+        (ExitCode::Vanished, ExitCode::PartialTransfer)
+        | (ExitCode::PartialTransfer, ExitCode::Vanished) => ExitCode::PartialTransfer,
+        _ if b.as_i32() > a.as_i32() => b,
+        _ => a,
+    }
+}
+
+/// Settles the code of a run that finished, from the code the remote side ended
+/// with and the one this side owes ([`io_error_exit_code`]).
+///
+/// The remote code wins when it is not zero. The one exception is 24 beside a
+/// partial transfer of our own, which gives 23. Returns `None` when the remote
+/// side ended well and this side's own code decides.
+///
+/// upstream: main.c client_run(), then cleanup.c _exit_cleanup(), which reads
+/// `io_error` only for a zero code and ends in check_vanished_status()
+#[must_use]
+pub fn finished_run_exit(remote: ExitCode, own: Option<i32>) -> Option<ExitCode> {
+    let own_is_partial = own == Some(ExitCode::PartialTransfer.as_i32());
+    match remote {
+        ExitCode::Ok => None,
+        ExitCode::Vanished if own_is_partial => {
+            Some(merge_exit_status(remote, ExitCode::PartialTransfer))
+        }
+        _ => Some(remote),
+    }
+}
+
 /// Runs the abort-path cleanup and decides whether the caller terminates.
 ///
 /// Mirrors the tail of upstream `_exit_cleanup` reached on `RERR_SIGNAL`: the
@@ -89,8 +127,8 @@ pub fn abort(latch: &ExitCodeLatch, code: i32) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{abort, io_error_exit_code, record_exit};
-    use crate::exit_code::ExitCodeLatch;
+    use super::{abort, finished_run_exit, io_error_exit_code, merge_exit_status, record_exit};
+    use crate::exit_code::{ExitCode, ExitCodeLatch};
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
@@ -157,6 +195,63 @@ mod tests {
         // --max-delete and fails `could not make way` over a remote shell.
         assert_eq!(io_error_exit_code(IOERR_VANISHED, true), Some(PARTIAL));
         assert_eq!(io_error_exit_code(IOERR_DEL_LIMIT, true), Some(PARTIAL));
+    }
+
+    /// A script that accepts 24 must still see a file that was not written, so
+    /// 23 beats 24 whichever side it comes from. Every other pair keeps the
+    /// larger code.
+    ///
+    /// upstream: cleanup.c merge_exit_status()
+    #[test]
+    fn a_vanished_file_never_hides_a_partial_transfer() {
+        for (a, b, merged) in [
+            (24, 23, 23),
+            (24, 24, 24),
+            (24, 0, 24),
+            (24, 12, 24),
+            (24, 25, 25),
+            (23, 12, 23),
+            (23, 25, 25),
+            (12, 127, 127),
+            (12, 255, 255),
+            (0, 0, 0),
+        ] {
+            for (first, second) in [(a, b), (b, a)] {
+                assert_eq!(
+                    merge_exit_status(ExitCode::from_raw(first), ExitCode::from_raw(second)),
+                    ExitCode::from_raw(merged),
+                    "{first} and {second}"
+                );
+            }
+        }
+    }
+
+    /// The remote side's code ends a finished run: a signal (16), a shell that
+    /// fails (127, 255) and `--max-delete` on this side (25) do not change it.
+    /// Only 24 gives way, and only to a partial transfer on this side.
+    ///
+    /// upstream: cleanup.c _exit_cleanup(), check_vanished_status()
+    #[test]
+    fn only_a_remote_24_gives_way_to_an_own_partial_transfer() {
+        for (remote, own, expected) in [
+            (24, Some(23), Some(23)),
+            (24, Some(24), Some(24)),
+            (24, Some(25), Some(24)),
+            (24, None, Some(24)),
+            (23, Some(24), Some(23)),
+            (23, None, Some(23)),
+            (16, Some(23), Some(16)),
+            (127, Some(23), Some(127)),
+            (255, Some(23), Some(255)),
+            (0, Some(23), None),
+            (0, None, None),
+        ] {
+            assert_eq!(
+                finished_run_exit(ExitCode::from_raw(remote), own),
+                expected.map(ExitCode::from_raw),
+                "remote {remote}, own {own:?}"
+            );
+        }
     }
 
     /// 433 constraint pin. On abort the funnel disconnects the pipeline rope by

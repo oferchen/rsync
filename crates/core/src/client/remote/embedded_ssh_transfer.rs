@@ -52,7 +52,7 @@ use super::ssh_transfer::{
     convert_server_stats_to_summary, local_client_role, map_remote_exit, transfer_failure_error,
 };
 use super::version_exchange::version_exchange_failure;
-use crate::exit_code::ExitCode;
+use crate::exit_code::{ExitCode, finished_run_exit};
 use crate::server::{ServerConfig, ServerRole, TransferProgressCallback, TransferProgressEvent};
 
 /// Executes a transfer over the embedded SSH transport.
@@ -500,9 +500,9 @@ fn run_transfer_over_embedded_ssh(
 /// Combines the local transfer result, the goodbye phase and the remote exit
 /// report into the run's final outcome.
 ///
-/// upstream: main.c:1576-1584 `client_run()` returns the worse of its own
-/// result and the child's, and cleanup.c:165-171 exits with it, so a remote
-/// rsync that fails also fails a run whose local half succeeded. With no exit
+/// upstream: main.c client_run() returns the child's status and cleanup.c
+/// _exit_cleanup() exits with it, so a remote rsync that fails also fails a run
+/// whose local half succeeded ([`finished_run_exit`]). With no exit
 /// report (`remote_exit == None`) the run is judged by the local result alone,
 /// as before the report was read.
 fn resolve_embedded_outcome(
@@ -514,10 +514,13 @@ fn resolve_embedded_outcome(
 ) -> Result<ClientSummary, ClientError> {
     match transfer {
         Ok(summary) => match goodbye {
-            Ok(()) => match remote_exit {
-                Some(code) if !code.is_success() => Err(remote_exit_error(code, side.exit_role())),
-                _ => Ok(summary),
-            },
+            Ok(()) => {
+                let own = summary.io_error_exit_code();
+                match remote_exit.and_then(|remote| finished_run_exit(remote, own)) {
+                    Some(code) => Err(remote_exit_error(code, side.exit_role())),
+                    None => Ok(summary),
+                }
+            }
             Err(e) => Err(invalid_argument_error(
                 &format!("embedded SSH goodbye phase failed: {e}"),
                 ExitCode::Timeout.as_i32(),
@@ -1777,6 +1780,30 @@ mod outcome_tests {
     fn remote_partial_transfer_fails_a_clean_local_run() {
         let err = resolve(ok_summary(), Some(RemoteExit::Status(23))).unwrap_err();
         assert_eq!(err.exit_code(), 23);
+    }
+
+    /// The remote side lost a source file (24) and this side could not write
+    /// another (23): 24 would hide the file that is missing. A shell that
+    /// failed keeps its own code.
+    ///
+    /// upstream: cleanup.c check_vanished_status()
+    #[test]
+    fn a_remote_24_does_not_hide_a_local_partial_transfer() {
+        let resolve_partial = |remote: u32| {
+            let mut summary = ClientSummary::default();
+            summary.set_io_error_exit_code(23);
+            resolve(Ok(summary), Some(RemoteExit::Status(remote)))
+                .unwrap_err()
+                .exit_code()
+        };
+        assert_eq!(resolve_partial(24), 23);
+        assert_eq!(resolve_partial(255), 255);
+        let vanished = resolve(ok_summary(), Some(RemoteExit::Status(24))).unwrap_err();
+        assert_eq!(vanished.exit_code(), 24);
+        assert!(
+            vanished.to_string().starts_with("rsync warning: "),
+            "{vanished}"
+        );
     }
 
     /// A remote shell that cannot find rsync exits 127 (RERR_CMD_NOTFOUND).

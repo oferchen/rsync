@@ -15,7 +15,7 @@ use super::super::error::{
     ClientError, connection_unexpectedly_closed_error, invalid_argument_error_typed_with_role,
     program_line_error, remote_exit_error,
 };
-use crate::exit_code::ExitCode;
+use crate::exit_code::{ExitCode, merge_exit_status};
 use crate::message::Role;
 use crate::server::{VersionExchangeError, VersionExchangeStep};
 
@@ -34,9 +34,7 @@ pub(crate) fn version_exchange_failure(
     } else {
         ExitCode::StreamIo
     };
-    let exit = child_exit
-        .filter(|child| child.as_i32() > base.as_i32())
-        .unwrap_or(base);
+    let exit = child_exit.map_or(base, |child| merge_exit_status(base, child));
     if error.kind() == io::ErrorKind::UnexpectedEof {
         // upstream: io.c:305-309 whine_about_eof(); nothing is counted before
         // buffered input starts (main.c:1500-1503).
