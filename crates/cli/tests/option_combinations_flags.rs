@@ -176,8 +176,7 @@ fn test_partial_mode_and_directory_by_option_order() {
         (&["-P", "--write-devices"], false, None),
         (&["--partial", "--no-inplace"], true, None),
     ] {
-        let argv = ["oc-rsync"]
-            .into_iter()
+        let argv = std::iter::once("oc-rsync")
             .chain(options.iter().copied())
             .chain(["src", "dest"]);
         let args = parse_args(argv).unwrap();
