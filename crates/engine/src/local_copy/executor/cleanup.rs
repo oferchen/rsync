@@ -847,6 +847,23 @@ struct Victim<'a> {
     owner_write_grant: Option<u32>,
 }
 
+/// `lstat`s an entry of a directory that was listed.
+///
+/// On Windows it is found the way the listing found it, also behind a link that
+/// leaves the destination. rsync lists such an entry too and has its removal
+/// refused, `delete_file: unlink(%s) failed`; [`RealDeleteFs`] makes that check.
+/// [`fast_io::destination_at::symlink_metadata`] would refuse the lookup there.
+fn listed_metadata(path: &Path) -> io::Result<fast_io::EntryMetadata> {
+    #[cfg(windows)]
+    {
+        fs::symlink_metadata(path).map(fast_io::EntryMetadata::Std)
+    }
+    #[cfg(not(windows))]
+    {
+        fast_io::destination_at::symlink_metadata(path)
+    }
+}
+
 /// `lstat`s a top-level entry in the directory the run entered and removes it
 /// through the capped walk; an entry that vanished first is left alone.
 ///
@@ -864,7 +881,7 @@ fn remove_top_entry_capped(
     boundary_dev: Option<MountBoundary>,
     listed_as: Option<DeleteEntryKind>,
 ) -> Result<(), LocalCopyError> {
-    let metadata = match fast_io::destination_at::symlink_metadata(path) {
+    let metadata = match listed_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) => {
             report_unstatable_entry(context, path, &error);
