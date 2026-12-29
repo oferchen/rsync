@@ -38,6 +38,16 @@ pub(crate) fn push_hard_link_letters(flags: &mut String, level: u8) {
     flags.extend(std::iter::repeat_n('H', usize::from(level.min(2))));
 }
 
+/// The word with the short options, or `None` when it holds no letter.
+///
+/// A lone `-` is no option: a daemon takes it for the first path and the `.`
+/// behind it for the next one, so a push went to the root of the module.
+///
+/// upstream: options.c:2971-2972 - `if (x > 1) ADD_SERVER_ARG(argstr);`
+pub(crate) fn short_option_word(flags: String) -> Option<String> {
+    (flags.len() > 1).then_some(flags)
+}
+
 /// Builds the compact server flag string from client configuration.
 ///
 /// Constructs a single-character flag string (e.g., `-logDtpr`) encoding the
