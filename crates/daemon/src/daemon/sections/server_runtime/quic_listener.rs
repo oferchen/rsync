@@ -13,7 +13,9 @@
 // through the accept loop's admission and a forked per-session child. See
 // docs/design/quic-transport-policy.md.
 
-use rsync_io::quic::{QuicAcceptor, QuicServerIdentity, QuicServerSetup, QuicStream};
+use rsync_io::quic::{
+    FINISH_STALL_LIMIT, QuicAcceptor, QuicServerIdentity, QuicServerSetup, QuicStream,
+};
 
 use crate::quic_relay::{QuicRelay, RelayFront, relay_pair};
 
@@ -395,7 +397,8 @@ fn hand_off_quic_stream(
     let (front, session) = relay_pair()?;
     channel.send(&record, session.fds())?;
     drop(session);
-    thread::Builder::new().spawn(move || relay_quic_stream(stream, &front))?;
+    thread::Builder::new()
+        .spawn(move || relay_quic_stream(stream, &front, FINISH_STALL_LIMIT))?;
     Ok(())
 }
 
@@ -412,15 +415,15 @@ const RELAY_CHUNK: usize = 256 * 1024;
 /// The session holds the `max connections` slot. Without it, a client that
 /// keeps its side open must not hold anything here: the rest of the output has
 /// a limit on how long the client may take nothing of it, as the kernel has
-/// one for the socket of a dead process.
-fn relay_quic_stream(stream: QuicStream, session: &RelayFront) {
+/// one for the socket of a dead process. A daemon that stops waits for this.
+fn relay_quic_stream(stream: QuicStream, session: &RelayFront, stall_limit: Duration) {
     let client = stream.try_clone();
     let output = stream.try_clone();
     thread::scope(|scope| {
         scope.spawn(move || relay_to_session(client, session));
         let output = scope.spawn(move || relay_to_client(output, session));
         session.wait_until_closed();
-        stream.limit_stall();
+        stream.limit_stall(stall_limit);
         let _ = output.join();
         stream.abort();
     });

@@ -49,7 +49,7 @@ const BURST_MAX: usize = 256;
 ///
 /// upstream: io.c:noop_io_until_death() bounds the last wait for the peer with
 /// set_io_timeout(60), so that nothing hangs around forever.
-pub(super) const FINISH_STALL_LIMIT: Duration = Duration::from_secs(60);
+pub const FINISH_STALL_LIMIT: Duration = Duration::from_secs(60);
 
 /// How long a handshake may take: a dial without `--contimeout`, and every
 /// connection that a client begins with the daemon. The idle timeout is much
@@ -65,20 +65,26 @@ struct Stall {
     /// STREAM frames sent when `since` was taken.
     frames: u64,
     since: Instant,
+    limit: Duration,
 }
 
 impl Stall {
     /// Restarts the wait if stream data has gone out since the last look.
-    fn observe(previous: Option<Self>, frames: u64, now: Instant) -> Self {
-        match previous {
-            Some(stall) if stall.frames == frames => stall,
-            _ => Self { frames, since: now },
+    fn observe(previous: Option<Self>, frames: u64, limit: Duration, now: Instant) -> Self {
+        let since = match previous {
+            Some(stall) if stall.frames == frames => stall.since,
+            _ => now,
+        };
+        Self {
+            frames,
+            since,
+            limit,
         }
     }
 
     /// When the wait is over.
     fn deadline(self) -> Instant {
-        self.since + FINISH_STALL_LIMIT
+        self.since + self.limit
     }
 }
 
@@ -151,17 +157,18 @@ impl ConnDriver {
     }
 
     /// Gives the connection up if its stream is about to end and made no
-    /// progress for [`FINISH_STALL_LIMIT`]. Returns whether it did.
+    /// progress for the limit, [`FINISH_STALL_LIMIT`] unless
+    /// [`super::QuicStream::limit_stall`] set another. Returns whether it did.
     fn give_up_if_stalled(&mut self, now: Instant) -> bool {
         let mut st = self.shared.lock();
-        let ending = st.send_fin || st.ending;
-        let waiting = ending && !st.send_finished && !st.send_stopped && st.terminal.is_none();
-        if !waiting {
+        let waiting = !st.send_finished && !st.send_stopped && st.terminal.is_none();
+        let finish_limit = st.send_fin.then_some(FINISH_STALL_LIMIT);
+        let Some(limit) = st.stall_limit.or(finish_limit).filter(|_| waiting) else {
             self.stall = None;
             return false;
-        }
+        };
         let frames = self.conn.stats().frame_tx.stream;
-        let stall = Stall::observe(self.stall, frames, now);
+        let stall = Stall::observe(self.stall, frames, limit, now);
         self.stall = Some(stall);
         if now < stall.deadline() {
             return false;
@@ -955,13 +962,13 @@ mod tests {
     #[test]
     fn a_stall_counts_from_the_last_stream_frame() {
         let start = Instant::now();
-        let first = Stall::observe(None, 5, start);
+        let first = Stall::observe(None, 5, FINISH_STALL_LIMIT, start);
         assert_eq!(first.deadline(), start + FINISH_STALL_LIMIT);
 
         let later = start + FINISH_STALL_LIMIT / 2;
-        let silent = Stall::observe(Some(first), 5, later);
+        let silent = Stall::observe(Some(first), 5, FINISH_STALL_LIMIT, later);
         assert_eq!(silent.deadline(), first.deadline());
-        let moving = Stall::observe(Some(first), 6, later);
+        let moving = Stall::observe(Some(first), 6, FINISH_STALL_LIMIT, later);
         assert_eq!(moving.deadline(), later + FINISH_STALL_LIMIT);
     }
 

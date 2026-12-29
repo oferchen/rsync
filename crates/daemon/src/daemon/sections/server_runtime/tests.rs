@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(all(unix, feature = "quic"))]
+use rsync_io::quic::QuicTransportTuning;
+
 /// Strips the upstream `%Y/%m/%d %H:%M:%S [pid] ` log-file prefix
 /// (upstream: log.c:179 logit()) so body assertions see the rendered text.
 fn log_body(contents: &str) -> &str {
@@ -2859,14 +2862,21 @@ struct RelayedConnection {
 /// A QUIC client that waits for the line `hello`, and the server's stream.
 #[cfg(all(unix, feature = "quic"))]
 fn waiting_quic_client() -> (QuicAcceptor, QuicStream, thread::JoinHandle<QuicStream>) {
-    use rsync_io::quic::{QuicConnector, QuicServerIdentity};
+    waiting_quic_client_with(QuicTransportTuning::default())
+}
+
+#[cfg(all(unix, feature = "quic"))]
+fn waiting_quic_client_with(
+    tuning: QuicTransportTuning,
+) -> (QuicAcceptor, QuicStream, thread::JoinHandle<QuicStream>) {
+    use rsync_io::quic::{QuicConnector, QuicServerIdentity, QuicTrust};
 
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("udp bind");
     let acceptor = QuicAcceptor::from_socket_server_first(socket, &QuicServerIdentity::Ephemeral)
         .expect("quic acceptor");
     let addr = acceptor.local_addr().expect("quic addr");
-    let connector =
-        QuicConnector::pinned(acceptor.certificate().clone().into_owned()).expect("connector");
+    let trust = QuicTrust::Pinned(acceptor.certificate().clone().into_owned());
+    let connector = QuicConnector::with_trust_tuned(trust, tuning).expect("connector");
     let dial = thread::spawn(move || {
         let mut client = connector
             .connect_server_first(addr, "localhost")
@@ -2919,7 +2929,7 @@ fn a_relay_ends_with_its_session() {
     let (front, mut session) = crate::quic_relay::relay_pair().expect("relay pair");
     let (ended, relay_end) = std::sync::mpsc::channel();
     thread::spawn(move || {
-        relay_quic_stream(stream, &front);
+        relay_quic_stream(stream, &front, FINISH_STALL_LIMIT);
         let _ = ended.send(());
     });
     session.write_all(b"hello\n").expect("greeting");
@@ -2933,6 +2943,44 @@ fn a_relay_ends_with_its_session() {
     // The client still learns that the session finished.
     let read = silent_client.read(&mut [0u8; 1]);
     assert_eq!(read.expect("end of file"), 0);
+}
+
+/// A daemon that stops waits for its relays, so a client that is there but
+/// takes no data must not hold them for longer than the limit. The limit is
+/// zero here, so the test waits for no time to pass.
+#[cfg(all(unix, feature = "quic"))]
+#[test]
+fn a_stopped_listener_gives_up_a_client_that_takes_no_data() {
+    let tuning = QuicTransportTuning {
+        window: Some(64 * 1024),
+        ..QuicTransportTuning::default()
+    };
+    let (acceptor, stream, dial) = waiting_quic_client_with(tuning);
+    let (front, mut session) = crate::quic_relay::relay_pair().expect("relay pair");
+    let (ended, relay_end) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        relay_quic_stream(stream, &front, Duration::ZERO);
+        let _ = ended.send(());
+    });
+    session.write_all(b"hello\n").expect("greeting");
+    let mut client = dial.join().expect("client thread");
+    // More than a client takes that does not read: 4 MiB and its window. The
+    // rest fits into the send buffer, so the session itself never waits.
+    session
+        .write_all(&vec![0u8; 5 * 1024 * 1024])
+        .expect("output");
+    acceptor.stop_accepting();
+    drop(session);
+    // The time only ends a failing run: without the limit nothing ever comes.
+    relay_end
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the relay must give up the client");
+    acceptor
+        .accept()
+        .expect_err("the listener ends with its last connection");
+    // The client must not take the part that it got for the whole.
+    let error = io::copy(&mut client, &mut io::sink()).expect_err("a cut connection");
+    assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
 }
 
 /// A connection that nobody will serve must end. Its client would wait for a

@@ -81,6 +81,7 @@ pub use admission::{
 };
 pub use cipher::QuicCipher;
 use cipher::client_provider;
+pub use driver::FINISH_STALL_LIMIT;
 use driver::{HANDSHAKE_LIMIT, Role, bind_endpoint, spawn_io};
 use tuning::build_transport_config;
 pub use tuning::{CongestionAlgorithm, QuicTransportTuning};
@@ -184,9 +185,9 @@ struct State {
     send_finished: bool,
     /// Peer stopped reading our stream; further writes fail.
     send_stopped: bool,
-    /// The stream ends soon, so a peer that takes no data is given up; see
-    /// [`QuicStream::limit_stall`].
-    ending: bool,
+    /// The stream ends soon, so a peer that takes no data for this long is
+    /// given up; see [`QuicStream::limit_stall`].
+    stall_limit: Option<Duration>,
     /// Facade requested a graceful connection close.
     close_requested: bool,
     /// Last facade handle dropped; close the connection.
@@ -1279,12 +1280,12 @@ impl QuicStream {
     }
 
     /// Limits how long the peer may take no data from now on, as
-    /// [`QuicStream::finish`] does.
+    /// [`QuicStream::finish`] does with [`FINISH_STALL_LIMIT`].
     ///
     /// For a relay whose source has ended: a blocked write must not keep it
     /// for as long as the peer likes.
-    pub fn limit_stall(&self) {
-        self.io.shared.lock().ending = true;
+    pub fn limit_stall(&self, limit: Duration) {
+        self.io.shared.lock().stall_limit = Some(limit);
         self.io.signal();
     }
 
@@ -2165,7 +2166,7 @@ mod tests {
     /// stall, so more than one may pass; a thousand means there is no limit.
     fn assert_given_up(client: &QuicStream) {
         for _ in 0..1000 {
-            client.io.hub.advance_clock(driver::FINISH_STALL_LIMIT);
+            client.io.hub.advance_clock(FINISH_STALL_LIMIT);
             if client.io.shared.lock().terminal.is_some() {
                 return;
             }
@@ -2196,7 +2197,7 @@ mod tests {
         client
             .write_all(&vec![0u8; RECV_HIGH_WATER + 1024 * 1024])
             .expect("write");
-        client.limit_stall();
+        client.limit_stall(FINISH_STALL_LIMIT);
         assert_given_up(&client);
         let error = client
             .write(b"x")

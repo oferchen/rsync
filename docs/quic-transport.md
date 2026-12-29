@@ -444,7 +444,8 @@ daemon can start on the same port at once, but it then receives the packets of
 the old transfers too. These stop and end with exit 10 after 15 minutes, or 30
 after `--timeout`. Over TCP they would go on. On other systems a killed daemon
 takes its QUIC transfers with it. A normal stop waits for running transfers, as
-over TCP. systemd ends all processes of a service that it stops or restarts.
+over TCP, and then up to 60 seconds for a client that takes no data. systemd
+ends all processes of a service that it stops or restarts.
 
 Where the table says 10, a pull that has begun to receive files ends with 12,
 as over TCP and as in rsync: its receiving side is two processes, and the
