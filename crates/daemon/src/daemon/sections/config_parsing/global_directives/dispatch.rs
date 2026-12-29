@@ -649,6 +649,11 @@ fn apply_global_directive(
                 state.module_defaults.strict_modes = Some(parsed);
             }
         }
+        "usepam" => {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
+                state.module_defaults.use_pam = Some(parsed);
+            }
+        }
         "forwardlookup" => {
             // forward lookup is both P_LOCAL and has a global handler above
             // for reverse_lookup. This arm handles the module-default case.

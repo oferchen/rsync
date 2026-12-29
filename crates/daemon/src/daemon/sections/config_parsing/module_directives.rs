@@ -290,6 +290,11 @@ fn apply_module_directive(
                 builder.set_strict_modes(parsed);
             }
         }
+        "usepam" => {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
+                builder.set_use_pam(parsed);
+            }
+        }
         "opennoatime" => {
             if let Some(parsed) = apply_bool3_directive(value) {
                 builder.set_open_noatime(parsed);

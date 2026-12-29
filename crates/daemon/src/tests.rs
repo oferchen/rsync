@@ -251,6 +251,7 @@ include!("tests/chunks/daemon_pre_xfer_exec_rejects_on_nonzero_exit.rs");
 include!("tests/chunks/run_daemon_requests_authentication_for_protected_module.rs");
 include!("tests/chunks/run_daemon_auth_failure_rejects_wrong_credentials.rs");
 include!("tests/chunks/run_daemon_deny_rule_refuses_before_checking_the_password.rs");
+include!("tests/chunks/run_daemon_use_pam_module_is_refused.rs");
 include!("tests/chunks/run_daemon_logs_refusals_before_the_module_log_is_opened.rs");
 include!("tests/chunks/run_daemon_refuses_every_connection_on_an_unresolvable_daemon_id.rs");
 include!("tests/chunks/module_setup_refusals_log_upstream_lines.rs");

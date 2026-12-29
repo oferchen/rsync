@@ -603,6 +603,15 @@ fn handle_authentication(
     module: &ModuleDefinition,
     protocol_version: Option<ProtocolVersion>,
 ) -> io::Result<Option<(Option<String>, UserAccessLevel)>> {
+    // upstream: rsync 3.5.3 authenticate.c `auth_server()` - checked before
+    // `auth users`, so a module that lets anyone in is refused too.
+    if module.use_pam {
+        if let Some(log) = ctx.log_sink {
+            log_module_needs_pam(log, &module.name);
+        }
+        return refuse_login(ctx, module);
+    }
+
     if !module.requires_authentication() {
         // `@RSYNCD: OK` is deferred to the caller: upstream emits it only after
         // chroot + privilege drop succeed (clientserver.c:1152), so those
@@ -662,19 +671,7 @@ fn handle_authentication(
                     &denial.log_suffix(),
                 );
             }
-            let error = AtError::AuthFailed {
-                module: sanitize_module_identifier(&module.name).into_owned(),
-            };
-            send_error(
-                ctx.reader.get_mut(),
-                ctx.limiter,
-                &error,
-                SessionExit::Aborted,
-                ctx.session_exit_code,
-            )?;
-            // FSM: -> Closing on auth failure (session ends).
-            ctx.conn_state = ctx.conn_state.close();
-            Ok(None)
+            refuse_login(ctx, module)
         }
         AuthenticationStatus::Granted {
             username,
@@ -689,6 +686,28 @@ fn handle_authentication(
             Ok(Some((Some(username), access_level)))
         }
     }
+}
+
+/// Tells the client that its login failed and closes the connection.
+///
+/// upstream: clientserver.c:812 `rsync_module()`.
+fn refuse_login(
+    ctx: &mut ModuleRequestContext<'_>,
+    module: &ModuleDefinition,
+) -> io::Result<Option<(Option<String>, UserAccessLevel)>> {
+    let error = AtError::AuthFailed {
+        module: sanitize_module_identifier(&module.name).into_owned(),
+    };
+    send_error(
+        ctx.reader.get_mut(),
+        ctx.limiter,
+        &error,
+        SessionExit::Aborted,
+        ctx.session_exit_code,
+    )?;
+    // FSM: -> Closing on auth failure (session ends).
+    ctx.conn_state = ctx.conn_state.close();
+    Ok(None)
 }
 
 /// Handles an unknown module request.

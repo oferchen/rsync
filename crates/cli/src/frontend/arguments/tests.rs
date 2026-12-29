@@ -3421,6 +3421,26 @@ mod partial_progress_tests {
         assert!(parsed.partial);
     }
 
+    /// upstream: options.c:787-788, :1765-1773 - `-P` sets `do_progress`, and
+    /// only `--no-progress` clears it again.
+    #[test]
+    fn p_short_option_and_progress_order() {
+        use crate::frontend::progress::ProgressSetting;
+        for (options, on) in [
+            (["-P", "--no-progress"], false),
+            (["--no-progress", "-P"], true),
+            (["-P", "--no-partial"], true),
+        ] {
+            let parsed =
+                parse_test_args(options.into_iter().chain(["src/", "dst/"])).expect("parse");
+            assert_eq!(
+                matches!(parsed.progress, ProgressSetting::PerFile),
+                on,
+                "{options:?}"
+            );
+        }
+    }
+
     #[test]
     fn p_short_option_multiple() {
         let parsed = parse_test_args(["-PP", "src/", "dst/"]).expect("parse");

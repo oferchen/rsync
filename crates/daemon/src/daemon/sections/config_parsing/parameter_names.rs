@@ -64,6 +64,7 @@ const PARAMETER_NAMES: &[&str] = &[
     "reverselookup",
     "strictmodes",
     "transferlogging",
+    "usepam",
     "writeonly",
     "mungesymlinks",
     "numericids",

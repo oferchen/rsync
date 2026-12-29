@@ -308,6 +308,7 @@ impl ModuleDefinitionBuilder {
                 .or(defaults.forward_lookup)
                 .unwrap_or(true),
             strict_modes: self.strict_modes.or(defaults.strict_modes).unwrap_or(true),
+            use_pam: self.use_pam.or(defaults.use_pam).unwrap_or(false),
             exclude_from: self
                 .exclude_from
                 .unwrap_or_else(|| defaults.exclude_from.clone().flatten()),

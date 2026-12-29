@@ -11,8 +11,7 @@ pub(crate) fn add_transfer_behavior_options(command: ClapCommand) -> ClapCommand
                     .long("partial-dir")
                     .value_name("DIR")
                     .help("Store partially transferred files in DIR.")
-                    .value_parser(OsStringValueParser::new())
-                    .overrides_with("no-partial"),
+                    .value_parser(OsStringValueParser::new()),
             )
             .arg(
                 Arg::new("temp-dir")
@@ -353,9 +352,7 @@ pub(crate) fn add_transfer_behavior_options(command: ClapCommand) -> ClapCommand
                 Arg::new("partial-progress")
                     .short('P')
                     .help("Equivalent to --partial --progress.")
-                    .action(ArgAction::Count)
-                    .overrides_with("no-partial")
-                    .overrides_with("no-progress"),
+                    .action(ArgAction::Count),
             )
             .arg(
                 Arg::new("delete")
