@@ -7,7 +7,7 @@ use core::client::{
     HumanReadableMode,
 };
 
-use crate::frontend::escape::{EscapeStyle, escape_path};
+use crate::frontend::escape::{EscapeStyle, escape_name, escape_path};
 
 /// Writes `<prefix><escaped path><suffix>\n` to a byte sink.
 ///
@@ -18,12 +18,12 @@ use crate::frontend::escape::{EscapeStyle, escape_path};
 fn writeln_wrapped<W: Write + ?Sized>(
     stdout: &mut W,
     prefix: &str,
-    path: &Path,
+    name: &Path,
     escape: EscapeStyle,
     suffix: &str,
 ) -> io::Result<()> {
     stdout.write_all(prefix.as_bytes())?;
-    stdout.write_all(&escape_path(path, escape))?;
+    stdout.write_all(&escape_name(name, escape))?;
     stdout.write_all(suffix.as_bytes())?;
     stdout.write_all(b"\n")
 }
@@ -546,7 +546,7 @@ pub(crate) fn emit_list_only<W: Write + ?Sized>(
             } else {
                 String::new()
             };
-            let mut rendered = escape_path(event.relative_path(), escape);
+            let mut rendered = escape_name(event.relative_path(), escape);
             // upstream: generator.c:1383 list_file_entry() - the ` -> <target>`
             // arrow is emitted only when `preserve_links && S_ISLNK(f->mode)`.
             // Without `--links`/`-l` the symlink is still listed (with its
@@ -567,7 +567,7 @@ pub(crate) fn emit_list_only<W: Write + ?Sized>(
             )?;
             rendered
         } else {
-            let rendered = escape_path(event.relative_path(), escape);
+            let rendered = escape_name(event.relative_path(), escape);
             write!(
                 stdout,
                 "?????????? {:>width$} {} ",
@@ -582,28 +582,6 @@ pub(crate) fn emit_list_only<W: Write + ?Sized>(
     }
 
     Ok(())
-}
-
-/// Rewrites Windows native backslash separators to POSIX forward slashes.
-///
-/// upstream: flist.c f_name() emits forward-slash separators regardless of
-/// host OS. The escaped relative path carries native backslashes only on
-/// Windows; other platforms already use forward slashes, so the binding is
-/// returned unchanged.
-#[cfg(windows)]
-fn normalize_progress_separators(mut name: Vec<u8>) -> Vec<u8> {
-    for byte in &mut name {
-        if *byte == b'\\' {
-            *byte = b'/';
-        }
-    }
-    name
-}
-
-/// Non-Windows paths already use forward-slash separators; returned as-is.
-#[cfg(not(windows))]
-fn normalize_progress_separators(name: Vec<u8>) -> Vec<u8> {
-    name
 }
 
 /// Renders progress lines for the provided transfer events.
@@ -650,7 +628,7 @@ pub(crate) fn emit_progress<W: Write + ?Sized>(
         xfr_index += 1;
         let remaining = total.saturating_sub(checked);
 
-        let name = normalize_progress_separators(escape_path(&event.sender_name(), escape));
+        let name = escape_name(&event.sender_name(), escape);
         stdout.write_all(&name)?;
         stdout.write_all(b"\n")?;
 
@@ -1064,16 +1042,7 @@ fn verbose_listing_name(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
     if is_dir && path.as_os_str() == "." {
         return b"./".to_vec();
     }
-    let mut rendered = escape_path(&path, escape);
-    // upstream: flist.c f_name() emits POSIX forward-slash separators
-    // regardless of host OS. Normalize Windows native backslashes at the
-    // rendering boundary; storage retains the platform-native form.
-    #[cfg(windows)]
-    for byte in &mut rendered {
-        if *byte == b'\\' {
-            *byte = b'/';
-        }
-    }
+    let mut rendered = escape_name(&path, escape);
     if is_dir {
         rendered.push(b'/');
     }
@@ -1125,19 +1094,7 @@ pub(crate) fn emit_verbose<W: Write + ?Sized>(
         // engine cleanup pass.
         if matches!(kind, ClientEventKind::EntryDeleted) {
             if info_gte(InfoFlag::Del, 1) {
-                let mut name = escape_path(event.relative_path(), escape);
-                // upstream: flist.c f_name() emits POSIX forward-slash
-                // separators regardless of host OS. The stored relative path
-                // keeps the platform-native separator, so normalize Windows
-                // backslashes at the rendering boundary - mirroring
-                // `verbose_listing_name` - so `deleting %n` matches upstream
-                // and the other verbose rows on every platform.
-                #[cfg(windows)]
-                for byte in &mut name {
-                    if *byte == b'\\' {
-                        *byte = b'/';
-                    }
-                }
+                let mut name = escape_name(event.relative_path(), escape);
                 if event.is_directory() {
                     name.push(b'/');
                 }
@@ -1303,7 +1260,7 @@ pub(crate) fn emit_verbose<W: Write + ?Sized>(
             }
             ClientEventKind::SkippedUnsafeSymlink => {
                 let mut rendered = b"ignoring unsafe symlink \"".to_vec();
-                rendered.extend_from_slice(&escape_path(event.relative_path(), escape));
+                rendered.extend_from_slice(&escape_name(event.relative_path(), escape));
                 rendered.push(b'"');
                 // upstream: generator.c:1995-1997 - both names are quoted:
                 // `ignoring unsafe symlink "%s" -> "%s"`.
@@ -1444,7 +1401,7 @@ pub(crate) fn emit_verbose<W: Write + ?Sized>(
             // upstream: hlink.c:250-251 - a freshly-linked alias prints
             // `"%s => %s"` with the group leader's relative path.
             rendered.extend_from_slice(b" => ");
-            rendered.extend_from_slice(&escape_path(leader, escape));
+            rendered.extend_from_slice(&escape_name(leader, escape));
         }
 
         // upstream: log.c:log_formatted() emits the default `%n%L` per-file

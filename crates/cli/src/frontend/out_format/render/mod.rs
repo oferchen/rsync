@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use core::client::{ClientEntryKind, ClientEntryMetadata, ClientEvent, ClientEventKind};
 use logging::{InfoFlag, info_gte};
 
-use crate::frontend::escape::escape_path;
+use crate::frontend::escape::escape_name;
 
 use super::tokens::{OutFormat, OutFormatContext, OutFormatToken};
 
@@ -210,7 +210,7 @@ pub(crate) fn emit_out_format<W: Write + ?Sized>(
         // of `-i`/`-ii`.
         if matches!(event.kind(), ClientEventKind::SkippedNewerDestination) {
             if info_gte(InfoFlag::Skip, 1) {
-                writer.write_all(&escape_path(event.relative_path(), context.escape))?;
+                writer.write_all(&escape_name(event.relative_path(), context.escape))?;
                 writer.write_all(b" is newer\n")?;
             }
             continue;
@@ -225,7 +225,7 @@ pub(crate) fn emit_out_format<W: Write + ?Sized>(
             _ => None,
         } {
             if info_gte(InfoFlag::Skip, 1) {
-                writer.write_all(&escape_path(event.relative_path(), context.escape))?;
+                writer.write_all(&escape_name(event.relative_path(), context.escape))?;
                 writer.write_all(suffix)?;
             }
             continue;
