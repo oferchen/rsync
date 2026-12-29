@@ -2176,7 +2176,7 @@ fn render_decimal_units_large_value() {
 fn render_binary_units_large_value() {
     let format =
         PlaceholderFormat::new(None, PlaceholderAlignment::Right, HumanizeMode::BinaryUnits);
-    assert_eq!(format_numeric_value(2048, &format), "2.00K");
+    assert_eq!(format_numeric_value(2048, &format), "2.00Ki");
 }
 
 #[test]

@@ -69,7 +69,7 @@ fn out_format_respects_width_alignment_and_humanization_controls() {
         .expect("parse binary placeholder")
         .render(event, &OutFormatContext::default(), &mut output)
         .expect("render binary placeholder");
-    assert_eq!(String::from_utf8(output).expect("utf8"), "1.50K\n");
+    assert_eq!(String::from_utf8(output).expect("utf8"), "1.50Ki\n");
 }
 
 #[test]

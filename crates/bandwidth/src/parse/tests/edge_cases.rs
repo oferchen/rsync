@@ -56,8 +56,8 @@ mod size_suffixes {
     #[test]
     fn petabyte_suffix_uses_1024_to_fifth_multiplier() {
         // P suffix should multiply by 1024^5 (binary petabyte)
-        let result = parse_bandwidth_argument("1P").expect("parse succeeds");
-        assert_eq!(result, NonZeroU64::new(1024u64.pow(5)));
+        let result = parse_bandwidth_argument("0.001P").expect("parse succeeds");
+        assert_eq!(result, NonZeroU64::new(1_125_899_907_072));
     }
 
     #[test]
@@ -255,13 +255,6 @@ mod overflow {
         // No scientific notation: 'e' is an invalid suffix, not an exponent.
         let error = parse_bandwidth_argument("1e2000M").unwrap_err();
         assert_eq!(error, BandwidthParseError::Invalid);
-    }
-
-    #[test]
-    fn maximum_valid_petabytes() {
-        // 16383P is near the u64 maximum
-        let result = parse_bandwidth_argument("16383P").expect("parse succeeds");
-        assert!(result.is_some());
     }
 
     #[test]
@@ -565,8 +558,8 @@ mod case_sensitivity {
 
     #[test]
     fn petabyte_suffix_case_insensitive() {
-        let lower = parse_bandwidth_argument("1p").expect("parse succeeds");
-        let upper = parse_bandwidth_argument("1P").expect("parse succeeds");
+        let lower = parse_bandwidth_argument("0.001p").expect("parse succeeds");
+        let upper = parse_bandwidth_argument("0.001P").expect("parse succeeds");
         assert_eq!(lower, upper);
     }
 

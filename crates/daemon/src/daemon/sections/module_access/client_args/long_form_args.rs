@@ -735,13 +735,6 @@ fn parse_transfer_checksum_choice(spec: &str) -> Result<::protocol::ChecksumAlgo
 /// here would re-open the very hole this arm closes: the option would be
 /// dropped, silently, on a peer-supplied argument.
 fn parse_transfer_size_limit(opt_name: &str, value: &str) -> Result<u64, String> {
-    // upstream: options.c:1196-1199 - the digit scan leaves the cursor on the
-    // terminator, so the suffix switch takes `def_suf` and `strtod("")` gives
-    // 0. An empty value is exactly `=0`, not "no limit"; the shared parser
-    // rejects the empty string, so the rule is applied per option (the same
-    // placement the CLI uses, since `--max-alloc` must keep rejecting it).
-    let text = if value.is_empty() { "0" } else { value };
-
     // upstream: options.c:1193 + :1221-1223 - with max_value = -1 (what :1815
     // and :1821 pass) the ceiling is `(ssize_t)(SIZE_MAX / 2)`, and the range
     // check runs against the `double` returned by strtod with a STRICT
@@ -755,7 +748,7 @@ fn parse_transfer_size_limit(opt_name: &str, value: &str) -> Result<u64, String>
     // so the comparison is kept in `f64` deliberately.
     const SIZE_MAX_AS_DOUBLE: f64 = (i64::MAX as u64 + 1) as f64;
 
-    match ::core::bandwidth::parse_size_arg(text, b'b') {
+    match ::core::bandwidth::parse_size_arg(value, b'b') {
         Ok(parsed) if parsed.bytes as f64 >= SIZE_MAX_AS_DOUBLE => {
             Err(size_arg_error(opt_name, value, "too large"))
         }
@@ -779,13 +772,8 @@ fn parse_transfer_size_limit(opt_name: &str, value: &str) -> Result<u64, String>
 /// exactly the same ones; only the front-end parse is restated here, since this
 /// parser reads raw wire strings rather than an `OsStr` argv.
 fn parse_max_alloc_limit(value: &str) -> Result<usize, String> {
-    // upstream: options.c:1196-1199 - the digit scan leaves the cursor on the
-    // terminator and `strtod("")` gives 0, so an empty value is exactly `=0`
-    // and resolves to the same ceiling rather than being a parse error.
-    let text = if value.is_empty() { "0" } else { value };
-
     // upstream: options.c:2109 passes def_suf 'B'.
-    let bytes = match ::core::bandwidth::parse_size_arg(text, b'B') {
+    let bytes = match ::core::bandwidth::parse_size_arg(value, b'B') {
         Ok(parsed) => u64::try_from(parsed.bytes).unwrap_or(u64::MAX),
         Err(::core::bandwidth::SizeArgError::Invalid) => {
             return Err(size_arg_error("max-alloc", value, "invalid"));

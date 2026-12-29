@@ -34,6 +34,27 @@ where
     }
 }
 
+/// Refuses an operand count that the options do not allow: the usage text on
+/// standard error, then the syntax trailer.
+///
+/// upstream: options.c parse_arguments() - `usage(FERROR)`, then
+/// `exit_cleanup(RERR_SYNTAX)`.
+pub(crate) fn refuse_operand_count<Err>(
+    program_name: ProgramName,
+    stderr: &mut MessageSink<Err>,
+) -> i32
+where
+    Err: Write,
+{
+    let _ = stderr
+        .writer_mut()
+        .write_all(render_help(program_name).as_bytes());
+    let message = rsync_exit_code!(1)
+        .expect("exit code 1 must have a canonical diagnostic")
+        .with_role(Role::Client);
+    fail_with_message(message, stderr)
+}
+
 /// Renders the help text shown when no operands are provided.
 pub(crate) fn render_missing_operands_stdout(program_name: ProgramName) -> String {
     render_help(program_name)

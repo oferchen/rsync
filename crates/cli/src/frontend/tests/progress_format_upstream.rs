@@ -458,7 +458,7 @@ fn format_human_bytes_under_threshold() {
 fn format_human_bytes_kilo_range() {
     assert_eq!(format_human_bytes(1_000, BASE_1000), "1.00K");
     assert_eq!(format_human_bytes(1_500, BASE_1000), "1.50K");
-    assert_eq!(format_human_bytes(999_999, BASE_1000), "1000K");
+    assert_eq!(format_human_bytes(999_999, BASE_1000), "1.00M");
 }
 
 #[test]

@@ -126,29 +126,34 @@ fn compress_choice_auto_auto_returns_unsupported() {
     assert_eq!(code, 4);
 }
 
-/// upstream: options.c:2674-2677 - with `--files-from`, more than two operands
-/// (or a lone operand) is a syntax error (RERR_SYNTAX = 1).
+/// The list names the files, so there is one source and at most one
+/// destination. Without any operand the names of the list were taken for the
+/// operands themselves.
+///
+/// upstream: rsync 3.5.3 options.c parse_arguments() - `argc > 2` prints the
+/// usage and exits with RERR_SYNTAX; main.c start_client() does so for none.
 #[test]
-fn files_from_extra_operands_return_syntax_error() {
+fn files_from_with_a_wrong_operand_count_returns_syntax_error() {
     let temp = test_support::create_tempdir();
     let list = temp.path().join("list");
     std::fs::write(&list, b"file\n").expect("write list");
     let mut list_arg = OsString::from("--files-from=");
     list_arg.push(list.as_os_str());
 
-    // Three operands with --files-from.
-    let (three, _o, _e) = run_with_args([
-        OsString::from(RSYNC),
-        list_arg.clone(),
-        OsString::from("a"),
-        OsString::from("b"),
-        OsString::from("c"),
-    ]);
-    assert_eq!(three, 1, "three operands with --files-from should exit 1");
-
-    // A lone operand (missing destination) with --files-from.
-    let (one, _o, _e) = run_with_args([OsString::from(RSYNC), list_arg, OsString::from("a")]);
-    assert_eq!(one, 1, "lone operand with --files-from should exit 1");
+    let cells: [&[&str]; 2] = [&["a", "b", "c"], &[]];
+    for operands in cells {
+        let mut args = vec![OsString::from(RSYNC), list_arg.clone()];
+        args.extend(operands.iter().map(OsString::from));
+        let (code, stdout, stderr) = run_with_args(args);
+        let stderr = String::from_utf8_lossy(&stderr);
+        assert_eq!(code, 1, "{operands:?}: {stderr}");
+        assert!(stdout.is_empty(), "{operands:?}: usage goes to stderr");
+        assert!(stderr.contains("Usage:"), "{operands:?}: {stderr}");
+        assert!(
+            stderr.contains("rsync error: syntax or usage error (code 1)"),
+            "{operands:?}: {stderr}"
+        );
+    }
 }
 
 /// upstream: checksum.c:156 `unknown checksum name` -> RERR_UNSUPPORTED (4).

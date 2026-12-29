@@ -7,11 +7,13 @@ use std::num::NonZeroU8;
 use compress::algorithm::CompressionAlgorithm;
 use compress::zlib::CompressionLevel;
 use core::{
-    bandwidth::BandwidthParseError,
+    bandwidth::{BandwidthParseError, MAX_BANDWIDTH_BYTES},
     client::{BandwidthLimit, CompressionSetting},
     message::{Message, Role},
     rsync_error,
 };
+
+use crate::frontend::progress::format_human_bytes;
 
 /// A resolved `--compress-level` value after clamping into the codec's range.
 pub(crate) enum CompressLevelArg {
@@ -170,12 +172,10 @@ fn unknown_compress_name(name: &str) -> Message {
 /// Returns `Ok(None)` when the value disables the limit. Invalid, too-small,
 /// and too-large values are rejected with a `--bwlimit` error.
 ///
-/// upstream: options.c:1863 parse_size_arg(bwlimit_arg, 'K', "bwlimit", 512, -1, True)
+/// upstream: rsync 3.5.3 options.c parse_arguments(), `OPT_BWLIMIT` -
+/// `parse_size_arg(bwlimit_arg, 'K', "bwlimit", 512, bytes_max, True)`, whose
+/// refusal names the maximum as `do_big_num(limit, 3, NULL)`.
 pub(crate) fn parse_bandwidth_limit(argument: &OsStr) -> Result<Option<BandwidthLimit>, Message> {
-    // upstream: an empty value resolves to 0, and `unlimited_0` makes 0 mean
-    // "no limit" for this option (options.c:1827). Measured: `--bwlimit=`
-    // behaves exactly like `--bwlimit=0` on rsync 3.5.0.
-    let argument = super::empty_size_means_zero(argument);
     let text = argument.to_string_lossy();
     match BandwidthLimit::parse(&text) {
         Ok(Some(limit)) => Ok(Some(limit)),
@@ -190,7 +190,9 @@ pub(crate) fn parse_bandwidth_limit(argument: &OsStr) -> Result<Option<Bandwidth
         )
         .with_role(Role::Client)),
         Err(BandwidthParseError::TooLarge) => {
-            Err(rsync_error!(1, "--bwlimit={} is too large", text).with_role(Role::Client))
+            let max = format_human_bytes(MAX_BANDWIDTH_BYTES, 1024.0);
+            let text = format!("--bwlimit={text} is too large (max: {max})");
+            Err(rsync_error!(1, text).with_role(Role::Client))
         }
     }
 }

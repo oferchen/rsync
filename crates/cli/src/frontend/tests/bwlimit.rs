@@ -24,6 +24,31 @@ fn bwlimit_rejects_small_fractional_values() {
     assert!(rendered.contains("--bwlimit=0.4 is too small (min: 512 or 0 for unlimited)",));
 }
 
+/// The refusal names the maximum, so the user can pick a value that works.
+///
+/// Measured with rsync 3.5.3.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn bwlimit_above_the_maximum_names_it() {
+    for value in ["9999999999999999999G", "2T", "0-1"] {
+        let error = parse_bandwidth_limit(OsStr::new(value)).expect_err("above the maximum");
+        let expected = format!("--bwlimit={value} is too large (max: 2.00Ti)");
+        assert_eq!(error.text(), expected);
+    }
+}
+
+/// An empty value meant "no limit", so an unset variable in a script lifted
+/// the limit it was meant to set.
+///
+/// upstream: rsync 3.5.3 options.c parse_size_arg() - a size needs a digit.
+#[test]
+fn bwlimit_without_a_digit_is_invalid() {
+    for value in ["", "K"] {
+        let error = parse_bandwidth_limit(OsStr::new(value)).expect_err("no digit");
+        assert_eq!(error.text(), format!("--bwlimit={value} is invalid"));
+    }
+}
+
 #[test]
 fn bwlimit_accepts_decimal_suffixes() {
     let limit = parse_bandwidth_limit(OsStr::new("1.5M"))

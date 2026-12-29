@@ -243,10 +243,10 @@ fn render_num(value: u64, humanize: LogFmtHumanize) -> String {
         LogFmtHumanize::None => value.to_string(),
         LogFmtHumanize::Separator => group_thousands(value),
         LogFmtHumanize::DecimalUnits => {
-            humanize_units(value, 1000).unwrap_or_else(|| group_thousands(value))
+            logging::unit_num(value, 1000).unwrap_or_else(|| group_thousands(value))
         }
         LogFmtHumanize::BinaryUnits => {
-            humanize_units(value, 1024).unwrap_or_else(|| group_thousands(value))
+            logging::unit_num(value, 1024).unwrap_or_else(|| group_thousands(value))
         }
     }
 }
@@ -280,28 +280,6 @@ fn group_thousands(value: u64) -> String {
         let _ = write!(rendered, "{group:03}");
     }
     rendered
-}
-
-/// Renders a value with K/M/G/T/P unit suffixes, or `None` below `base`.
-///
-/// upstream: `lib/compat.c:184-214` divides by the multiplier until the
-/// magnitude fits, formatting with two fractional digits.
-fn humanize_units(value: u64, base: u64) -> Option<String> {
-    if value < base {
-        return None;
-    }
-    let base_f = base as f64;
-    let mut magnitude = value as f64 / base_f;
-    const UNITS: [char; 5] = ['K', 'M', 'G', 'T', 'P'];
-    let mut units = 'P';
-    for (index, candidate) in UNITS.iter().enumerate() {
-        units = *candidate;
-        if magnitude < base_f || index == UNITS.len() - 1 {
-            break;
-        }
-        magnitude /= base_f;
-    }
-    Some(format!("{magnitude:.2}{units}"))
 }
 
 /// Expands a log format string using the provided context.
@@ -883,8 +861,19 @@ mod log_format_tests {
     fn triple_apostrophe_uses_binary_units() {
         let mut ctx = sample_context();
         ctx.file_length = 1_048_576;
-        // upstream: do_big_num(n, 3, NULL) -> base-1024 K/M/G suffixes.
-        assert_eq!(expand_log_format("%'''l", &ctx), "1.00M");
+        // upstream: do_big_num(n, 3, NULL) -> base-1024 Ki/Mi/Gi suffixes.
+        assert_eq!(expand_log_format("%'''l", &ctx), "1.00Mi");
+    }
+
+    /// A log line and a `-h` listing print one size alike: three digits after
+    /// rounding, as rsync 3.5.3 lib/compat.c `do_big_num()` does for both.
+    #[test]
+    fn humanized_units_keep_three_digits_after_rounding() {
+        let mut ctx = sample_context();
+        ctx.file_length = 9_999;
+        assert_eq!(expand_log_format("%''l", &ctx), "10.0K");
+        ctx.file_length = 999_999;
+        assert_eq!(expand_log_format("%''l", &ctx), "1.00M");
     }
 
     #[test]
@@ -925,12 +914,6 @@ mod log_format_tests {
         assert_eq!(group_thousands(999), "999");
         assert_eq!(group_thousands(1000), "1,000");
         assert_eq!(group_thousands(1_000_000), "1,000,000");
-    }
-
-    #[test]
-    fn humanize_units_below_base_is_none() {
-        assert_eq!(humanize_units(999, 1000), None);
-        assert_eq!(humanize_units(1023, 1024), None);
     }
 
     #[test]
