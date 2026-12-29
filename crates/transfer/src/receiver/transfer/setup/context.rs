@@ -121,8 +121,8 @@ impl ReceiverContext {
             })?;
         }
 
-        if self.should_read_filter_list() {
-            let wire_rules = read_filter_list(reader, self.protocol).map_err(|e| {
+        let wire_rules = if self.should_read_filter_list() {
+            read_filter_list(reader, self.protocol).map_err(|e| {
                 io::Error::new(
                     e.kind(),
                     format!(
@@ -131,12 +131,16 @@ impl ReceiverContext {
                         crate::role_trailer::receiver()
                     ),
                 )
-            })?;
-
+            })?
+        } else {
+            Vec::new()
+        };
+        if !self.config.connection.client_mode {
+            // The module's rules and those of the server's argv count without
+            // a received list, too: `--force` empties a directory in a file's
+            // way by them (delete.c delete_dir_contents()).
             self.apply_received_filter_rules(wire_rules)?;
-        } else if self.config.connection.client_mode
-            && !self.config.connection.filter_rules.is_empty()
-        {
+        } else if !self.config.connection.filter_rules.is_empty() {
             self.populate_client_filter_chains()?;
         }
 

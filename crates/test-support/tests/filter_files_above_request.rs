@@ -399,17 +399,20 @@ fn a_delete_in_a_subdirectory_keeps_what_the_rules_above_it_protect() {
     assert_eq!(files(&fixture.path("m/d")), protected, "{output:?}");
 }
 
-/// A directory in a file's way is emptied by the same rules.
+/// A directory in a file's way is emptied by the same rules, and by the
+/// module's plain ones. `--force` does so without a filter list from the client.
 #[test]
-fn making_way_for_a_file_keeps_what_the_rules_above_protect() {
-    for option in ["--force", "--delete"] {
-        for pair in pairs() {
-            let fixture = Fixture::new("filter = : /.rules");
-            write(&fixture.path("src/e"), "new\n");
-            let output = fixture.run(&pair, &[option], &["src/", "m/d/"]);
-            let cell = format!("{option} {pair:?}: {output:?}");
-            assert_eq!(output.status.code(), Some(23), "{cell}");
-            assert!(fixture.path("m/d/e/secret").exists(), "{cell}");
+fn making_way_for_a_file_keeps_what_the_module_protects() {
+    for rule in [": /.rules", "- secret"] {
+        for option in ["--force", "--delete"] {
+            for pair in pairs() {
+                let fixture = Fixture::new(&format!("filter = {rule}"));
+                write(&fixture.path("src/e"), "new\n");
+                let output = fixture.run(&pair, &[option], &["src/", "m/d/"]);
+                let cell = format!("{rule} {option} {pair:?}: {output:?}");
+                assert_eq!(output.status.code(), Some(23), "{cell}");
+                assert!(fixture.path("m/d/e/secret").exists(), "{cell}");
+            }
         }
     }
 }
