@@ -1,15 +1,14 @@
-//! Passing a file descriptor plus a small metadata record between two
-//! processes over a connected `AF_UNIX` socket pair.
+//! Passing a connection's descriptors plus a small metadata record between
+//! two processes over a connected `AF_UNIX` socket pair.
 //!
 //! The daemon parent forks a helper that owns a listening transport it must
 //! not run sessions on itself; the helper hands each accepted connection back
-//! to the parent as a descriptor, together with the facts the parent needs to
+//! to the parent as descriptors, together with the facts the parent needs to
 //! admit it (peer address and the like). This module is the kernel half of
 //! that hand-off: one
 //! [`FdChannel::send`](crate::fd_pass::FdChannel::send) delivers one record
-//! and exactly one descriptor, and one
-//! [`FdChannel::recv`](crate::fd_pass::FdChannel::recv) yields them back as
-//! an owned pair.
+//! and exactly [`RELAY_FDS`](crate::fd_pass::RELAY_FDS) descriptors, and one
+//! [`FdChannel::recv`](crate::fd_pass::FdChannel::recv) yields them back.
 //!
 //! The consumer is the daemon's QUIC front process: it accepts QUIC streams
 //! and relays each one to the single-threaded daemon parent, which forks the
@@ -39,6 +38,10 @@ use nix::sys::socket::{
 /// the kernel had to truncate to fit is refused on receive, so a record is
 /// always seen whole or not at all.
 pub const MAX_RECORD: usize = 4096;
+
+/// Descriptors that make up one relayed connection: its byte stream, and the
+/// channel that says how the stream ended.
+pub const RELAY_FDS: usize = 2;
 
 /// The record-preserving socket type for this target.
 #[cfg(not(target_vendor = "apple"))]
@@ -72,12 +75,12 @@ pub fn fd_channel_pair() -> io::Result<(FdChannel, FdChannel)> {
 }
 
 impl FdChannel {
-    /// Sends `record` together with `fd` as one message.
+    /// Sends `record` together with `fds` as one message.
     ///
-    /// The receiver gets its own descriptor for the same open file; the
-    /// caller's `fd` stays open and should be closed once the caller no
-    /// longer needs it.
-    pub fn send(&self, record: &[u8], fd: BorrowedFd<'_>) -> io::Result<()> {
+    /// The receiver gets its own descriptors for the same open files; the
+    /// caller's stay open and should be closed once the caller no longer
+    /// needs them.
+    pub fn send(&self, record: &[u8], fds: [BorrowedFd<'_>; RELAY_FDS]) -> io::Result<()> {
         if record.is_empty() || record.len() > MAX_RECORD {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -87,7 +90,7 @@ impl FdChannel {
                 ),
             ));
         }
-        let fds = [fd.as_raw_fd()];
+        let fds = fds.map(|fd| fd.as_raw_fd());
         let iov = [IoSlice::new(record)];
         let cmsgs = [ControlMessage::ScmRights(&fds)];
         loop {
@@ -113,13 +116,13 @@ impl FdChannel {
     }
 
     /// Receives one message into `buf`, returning the record length and the
-    /// descriptor that travelled with it.
+    /// descriptors that travelled with it, in the order they were sent.
     ///
     /// Returns `Ok(None)` once the peer has closed its end. A message that
-    /// carries no descriptor, more than one, or a record larger than `buf` is
-    /// an error; any descriptors it did carry are closed rather than leaked.
-    pub fn recv(&self, buf: &mut [u8]) -> io::Result<Option<(usize, OwnedFd)>> {
-        let mut cmsg_buffer = cmsg_space!([RawFd; 1]);
+    /// carries another number of descriptors, or a record larger than `buf`,
+    /// is an error; any descriptors it did carry are closed rather than leaked.
+    pub fn recv(&self, buf: &mut [u8]) -> io::Result<Option<(usize, [OwnedFd; RELAY_FDS])>> {
+        let mut cmsg_buffer = cmsg_space!([RawFd; RELAY_FDS]);
         let (bytes, flags, fds) = loop {
             let mut iov = [IoSliceMut::new(buf)];
             match recvmsg::<()>(
@@ -159,16 +162,14 @@ impl FdChannel {
         for fd in &fds {
             set_cloexec(fd)?;
         }
-        let mut fds = fds.into_iter();
-        match (fds.next(), fds.next()) {
-            (Some(fd), None) => Ok(Some((bytes, fd))),
-            (None, _) => Err(io::Error::new(
+        match <[OwnedFd; RELAY_FDS]>::try_from(fds) {
+            Ok(fds) => Ok(Some((bytes, fds))),
+            Err(fds) => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "fd-passing record arrived without a descriptor",
-            )),
-            (Some(_), Some(_)) => Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "fd-passing record carried more than one descriptor",
+                format!(
+                    "fd-passing record carried {} descriptors, not {RELAY_FDS}",
+                    fds.len()
+                ),
             )),
         }
     }
@@ -357,26 +358,34 @@ mod tests {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
 
-    /// The descriptor that arrives is a working handle to the SAME open
-    /// socket that was sent - bytes written through it reach the sender's
-    /// peer - and the record arrives byte-exact alongside it.
+    /// The descriptors that arrive are working handles to the SAME open
+    /// sockets that were sent, in the same order - bytes written through each
+    /// reach the sender's peer - and the record arrives byte-exact alongside.
     #[test]
     fn descriptor_and_record_round_trip() {
         let (tx, rx) = fd_channel_pair().expect("channel pair");
         let (mut near, far) = UnixStream::pair().expect("stream pair");
 
-        tx.send(b"peer=192.0.2.7:4242", far.as_fd()).expect("send");
-        drop(far);
+        let (mut second_near, second_far) = UnixStream::pair().expect("second pair");
+
+        tx.send(b"peer=192.0.2.7:4242", [far.as_fd(), second_far.as_fd()])
+            .expect("send");
+        drop((far, second_far));
 
         let mut buf = [0u8; MAX_RECORD];
-        let (len, fd) = rx.recv(&mut buf).expect("recv").expect("not EOF");
+        let (len, fds) = rx.recv(&mut buf).expect("recv").expect("not EOF");
         assert_eq!(&buf[..len], b"peer=192.0.2.7:4242");
 
-        let mut received = UnixStream::from(fd);
-        received.write_all(b"hello").expect("write via received fd");
+        let [first, second] = fds.map(UnixStream::from);
+        (&first).write_all(b"hello").expect("write via first fd");
+        (&second).write_all(b"again").expect("write via second fd");
         let mut got = [0u8; 5];
-        near.read_exact(&mut got).expect("read at the far peer");
+        near.read_exact(&mut got).expect("read at the first peer");
         assert_eq!(&got, b"hello");
+        second_near
+            .read_exact(&mut got)
+            .expect("read at the second peer");
+        assert_eq!(&got, b"again");
     }
 
     /// Records never merge: two sends arrive as two receives, each with its
@@ -384,10 +393,12 @@ mod tests {
     #[test]
     fn records_keep_their_boundaries() {
         let (tx, rx) = fd_channel_pair().expect("channel pair");
-        let (one, _one_peer) = UnixStream::pair().expect("pair one");
-        let (two, _two_peer) = UnixStream::pair().expect("pair two");
-        tx.send(b"first", one.as_fd()).expect("send one");
-        tx.send(b"second-record", two.as_fd()).expect("send two");
+        let (one, one_peer) = UnixStream::pair().expect("pair one");
+        let (two, two_peer) = UnixStream::pair().expect("pair two");
+        tx.send(b"first", [one.as_fd(), one_peer.as_fd()])
+            .expect("send one");
+        tx.send(b"second-record", [two.as_fd(), two_peer.as_fd()])
+            .expect("send two");
 
         let mut buf = [0u8; MAX_RECORD];
         let (len, _) = rx.recv(&mut buf).expect("recv").expect("first");
@@ -401,8 +412,8 @@ mod tests {
     #[test]
     fn peer_close_reads_as_end_of_channel() {
         let (tx, rx) = fd_channel_pair().expect("channel pair");
-        let (fd, _peer) = UnixStream::pair().expect("pair");
-        tx.send(b"last", fd.as_fd()).expect("send");
+        let (fd, peer) = UnixStream::pair().expect("pair");
+        tx.send(b"last", [fd.as_fd(), peer.as_fd()]).expect("send");
         drop(tx);
         let mut buf = [0u8; MAX_RECORD];
         // A record sent before the close is still delivered, then the end.
@@ -416,8 +427,9 @@ mod tests {
     #[test]
     fn oversized_record_is_refused_not_truncated() {
         let (tx, rx) = fd_channel_pair().expect("channel pair");
-        let (fd, _peer) = UnixStream::pair().expect("pair");
-        tx.send(&[7u8; 64], fd.as_fd()).expect("send");
+        let (fd, peer) = UnixStream::pair().expect("pair");
+        tx.send(&[7u8; 64], [fd.as_fd(), peer.as_fd()])
+            .expect("send");
         let mut small = [0u8; 16];
         let error = rx.recv(&mut small).expect_err("truncation must be refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -427,9 +439,11 @@ mod tests {
     #[test]
     fn send_rejects_empty_and_oversized_records() {
         let (tx, _rx) = fd_channel_pair().expect("channel pair");
-        let (fd, _peer) = UnixStream::pair().expect("pair");
+        let (fd, peer) = UnixStream::pair().expect("pair");
         for record in [Vec::new(), vec![0u8; MAX_RECORD + 1]] {
-            let error = tx.send(&record, fd.as_fd()).expect_err("must reject");
+            let error = tx
+                .send(&record, [fd.as_fd(), peer.as_fd()])
+                .expect_err("must reject");
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         }
     }
@@ -441,12 +455,12 @@ mod tests {
         use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 
         let (tx, rx) = fd_channel_pair().expect("channel pair");
-        let (fd, _peer) = UnixStream::pair().expect("pair");
-        tx.send(b"x", fd.as_fd()).expect("send");
+        let (fd, peer) = UnixStream::pair().expect("pair");
+        tx.send(b"x", [fd.as_fd(), peer.as_fd()]).expect("send");
         let mut buf = [0u8; 8];
-        let (_, received) = rx.recv(&mut buf).expect("recv").expect("record");
+        let (_, [first, second]) = rx.recv(&mut buf).expect("recv").expect("record");
 
-        for owned in [tx.as_fd(), rx.as_fd(), received.as_fd()] {
+        for owned in [tx.as_fd(), rx.as_fd(), first.as_fd(), second.as_fd()] {
             let flags = fcntl(owned, FcntlArg::F_GETFD).expect("F_GETFD");
             assert!(
                 FdFlag::from_bits_truncate(flags).contains(FdFlag::FD_CLOEXEC),
@@ -517,7 +531,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 
-    /// The record and the descriptor travel together: the far side decodes
+    /// The record and the descriptors travel together: the far side decodes
     /// the metadata and talks through the received socket.
     #[test]
     fn relay_record_travels_with_its_descriptor() {
@@ -525,14 +539,16 @@ mod tests {
         let (mut near, far) = UnixStream::pair().expect("stream pair");
         let sent = record("[2001:db8::9]:5000", "[2001:db8::1]:873", None);
 
-        tx.send(&sent.encode().expect("encode"), far.as_fd())
+        let (end, _end_peer) = UnixStream::pair().expect("end pair");
+
+        tx.send(&sent.encode().expect("encode"), [far.as_fd(), end.as_fd()])
             .expect("send");
         drop(far);
 
         let mut buf = [0u8; MAX_RECORD];
-        let (len, fd) = rx.recv(&mut buf).expect("recv").expect("not EOF");
+        let (len, [stream, _end]) = rx.recv(&mut buf).expect("recv").expect("not EOF");
         assert_eq!(RelayRecord::decode(&buf[..len]).expect("decode"), sent);
-        let mut received = UnixStream::from(fd);
+        let mut received = UnixStream::from(stream);
         received.write_all(b"ok").expect("write");
         let mut got = [0u8; 2];
         near.read_exact(&mut got).expect("read");

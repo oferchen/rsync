@@ -12,9 +12,10 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
-#[cfg(all(unix, feature = "quic"))]
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
+
+#[cfg(all(unix, feature = "quic"))]
+use crate::quic_relay::QuicRelay;
 
 /// Joined stdin/stdout pair for daemon stdio mode.
 ///
@@ -81,13 +82,13 @@ pub enum DaemonStream {
     /// feature `quic`, default off).
     ///
     /// The front process terminates QUIC and hands the daemon one end of a
-    /// Unix socketpair per connection, so the session sees a plain byte
-    /// stream: the peer's FIN arrives as EOF and a reset as a closed socket.
+    /// local connection, so the session sees a plain byte stream: the peer's
+    /// FIN arrives as EOF and a cut connection as a reset.
     /// It carries no `TcpStream` (so [`DaemonStream::tcp_stream`] is `None`,
     /// like `Stdio`) and is not a stdio pipe. Upstream has no QUIC transport -
     /// this is oc-original.
     #[cfg(all(unix, feature = "quic"))]
-    QuicRelay(UnixStream),
+    QuicRelay(QuicRelay),
 }
 
 impl DaemonStream {
@@ -104,8 +105,8 @@ impl DaemonStream {
     /// Wraps a QUIC connection relayed by the QUIC front process (oc
     /// extension, feature `quic`).
     #[cfg(all(unix, feature = "quic"))]
-    pub fn quic_relay(stream: UnixStream) -> Self {
-        Self::QuicRelay(stream)
+    pub fn quic_relay(relay: QuicRelay) -> Self {
+        Self::QuicRelay(relay)
     }
 
     /// Configures the read timeout on the underlying TCP socket.
@@ -150,15 +151,16 @@ impl DaemonStream {
     /// Shuts down the read, write, or both halves of the connection.
     ///
     /// No-op for stdio streams (stdin/stdout are closed when the process
-    /// exits).
+    /// exits). A QUIC relay has only its write half to shut down.
     pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
         match self {
             Self::Plain(s) => s.shutdown(how),
             Self::Stdio(_) => Ok(()),
-            // The front process maps a write-side shutdown of the relay to a
-            // QUIC FIN.
             #[cfg(all(unix, feature = "quic"))]
-            Self::QuicRelay(s) => s.shutdown(how),
+            Self::QuicRelay(s) => match how {
+                Shutdown::Read => Ok(()),
+                Shutdown::Write | Shutdown::Both => s.finish_output(),
+            },
         }
     }
 
@@ -188,12 +190,12 @@ impl DaemonStream {
         matches!(self, Self::Stdio(_))
     }
 
-    /// Returns the relay socket, if this is a QUIC connection.
+    /// Returns the relay, if this is a QUIC connection.
     ///
     /// The transfer stage splits it into independent read/write handles with
-    /// `UnixStream::try_clone`.
+    /// [`QuicRelay::try_clone`].
     #[cfg(all(unix, feature = "quic"))]
-    pub fn quic_relay_stream(&self) -> Option<&UnixStream> {
+    pub fn quic_relay_stream(&self) -> Option<&QuicRelay> {
         match self {
             Self::QuicRelay(s) => Some(s),
             _ => None,

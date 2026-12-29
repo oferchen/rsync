@@ -310,6 +310,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - The embedded `ssh://` transport reads `ssh_config`: `Match`, `Include`, `ProxyCommand`, `ProxyJump`, host key and login settings, and token expansion (#7829, #7849, #7863, #7865, #7880, #7896, #7909, #7913, #7915, #7922)
 - QUIC transport, in the default build (feature `quic`): `quic://`, `--quic`, a daemon listener, mutual TLS, `--quic-cipher`, and `--bwlimit`. `--quic-ca` is required and is the only trust anchor; without it the client refuses with exit 5 (#7103, #7104, #7108, #7109, #7113, #7135, #7136, #7141, #7143, #7151, #7859, #7866, #7898, #7903, #7906, #8069, #8195, #8229)
 - The QUIC daemon has `quic address` for its own listen addresses and `quic retry = auto|always|never` against floods of forged connections. It limits waiting connections to `max connections` (128 if unlimited), and does not start when key and certificate do not match (#8229)
+- QUIC tells a finished stream from a cut one. A connection that was closed in the middle of a stream could read as end of file, and the daemon's session never learned that a client was cut off. Both ends now report it as they report a reset TCP connection, exit 10 (#8664)
 - Daemon settings `auth digest`, `insecure links` and `proxy protocol hosts` (#7350, #7484, #7648)
 - The daemon honours `open noatime` in a module and accepts `--log-file-format` (#6850, #8047)
 - The daemon finds out whether it may use chroot, and splits a module path at `/./` (#6862)

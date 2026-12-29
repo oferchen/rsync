@@ -192,7 +192,7 @@ fn setup_transfer_streams(
     }
 
     // QUIC transport (oc extension): the QUIC front process relays the
-    // connection over a Unix socketpair, so the session splits it exactly like
+    // connection over a local socket, so the session splits it exactly like
     // a TCP socket. The relay has the same single-socket write-write deadlock
     // (#503) as TCP - the front process stops reading QUIC while the socket is
     // full - so it takes the same drain thread. The goodbye drain and

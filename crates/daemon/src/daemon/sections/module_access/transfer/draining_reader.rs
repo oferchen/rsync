@@ -108,7 +108,7 @@ impl DrainSource for TcpStream {
 }
 
 #[cfg(all(unix, feature = "quic"))]
-impl DrainSource for std::os::unix::net::UnixStream {
+impl DrainSource for crate::quic_relay::QuicRelay {
     fn set_drain_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         self.set_read_timeout(timeout)
     }

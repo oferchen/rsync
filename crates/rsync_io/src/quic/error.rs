@@ -20,7 +20,8 @@
 //! | idle / handshake timeout (`TimedOut`)                    | `TimedOut`                   | `Timeout`   (30)  |
 //! | peer reset (`Reset`) / stream reset (`ReadError::Reset`) | `ConnectionReset`            | `SocketIo`  (10)  |
 //! | CIDs exhausted (`CidsExhausted`)                         | `NotConnected`               | `SocketIo`  (10)  |
-//! | peer app-close, non-zero code (`ApplicationClosed`)      | `ConnectionAborted`          | `SocketIo`  (10)  |
+//! | peer app-close, non-zero code (`ApplicationClosed`)      | `ConnectionReset`            | `SocketIo`  (10)  |
+//! | peer closed before the end of its stream                 | `ConnectionReset`            | `SocketIo`  (10)  |
 //! | version mismatch (`VersionMismatch`)                     | `ProtocolViolation`          | `Protocol`  (2)   |
 //! | peer transport/TLS error, incl. cert-trust (`TransportError`) | `ProtocolViolation`     | `Protocol`  (2)   |
 //! | peer QUIC abort frame (`ConnectionClosed`)               | `ProtocolViolation`          | `Protocol`  (2)   |
@@ -45,6 +46,43 @@
 use std::io;
 
 use quinn_proto::{ConnectError, ConnectionError, VarInt};
+
+/// Why this endpoint closes a connection: the error code and text of its
+/// CONNECTION_CLOSE frame.
+///
+/// A peer must be able to tell a finished session from a cut one, because
+/// CONNECTION_CLOSE also ends every open stream (RFC 9000 section 10.2). So
+/// code 0 means that this side finished its stream and the peer acknowledged
+/// all of it. Every other code, known or not, is a failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CloseReason {
+    /// The stream is finished and acknowledged.
+    Finished,
+    /// This side gives up before the end of its stream.
+    Aborted,
+    /// The listener ended before it served this connection.
+    NotServed,
+}
+
+impl CloseReason {
+    /// The application error code of the frame.
+    pub(super) const fn code(self) -> VarInt {
+        VarInt::from_u32(match self {
+            Self::Finished => 0,
+            Self::Aborted => 1,
+            Self::NotServed => 2,
+        })
+    }
+
+    /// The reason phrase of the frame, for the peer's diagnostics.
+    pub(super) const fn text(self) -> &'static [u8] {
+        match self {
+            Self::Finished => b"",
+            Self::Aborted => b"aborted",
+            Self::NotServed => b"not served",
+        }
+    }
+}
 
 /// A classified QUIC transport failure recorded by the driver.
 ///
@@ -89,6 +127,38 @@ impl TransportFault {
             io::Error::new(self.kind, self.message.clone())
         }
     }
+
+    /// The error a read or write on an established stream returns.
+    ///
+    /// A cut connection reads as on TCP: the operating system's error number,
+    /// so that the user sees `Connection reset by peer`. What QUIC knows about
+    /// it goes to `--debug=CONNECT`.
+    pub(super) fn to_stream_error(&self) -> io::Error {
+        if self.kind == io::ErrorKind::ConnectionReset {
+            logging::debug_log!(Connect, 1, "quic: {}", self.message);
+            return fast_io::connection_reset();
+        }
+        self.to_io_error()
+    }
+}
+
+/// The fault of a connection that this side gave up.
+pub(super) fn aborted_here() -> TransportFault {
+    TransportFault::new(
+        io::ErrorKind::ConnectionAborted,
+        false,
+        "connection aborted".to_owned(),
+    )
+}
+
+/// The fault of a connection that the peer closed with code 0 although its
+/// stream had not ended.
+pub(super) fn closed_early() -> TransportFault {
+    TransportFault::new(
+        io::ErrorKind::ConnectionReset,
+        false,
+        "closed by peer before the end of the stream".to_owned(),
+    )
 }
 
 /// Classifies a lost-connection reason.
@@ -102,17 +172,17 @@ pub fn connection_fault(reason: &ConnectionError) -> TransportFault {
     match reason {
         // Idle or handshake timeout: parity with a TCP read/connect stall.
         ConnectionError::TimedOut => TransportFault::new(io::ErrorKind::TimedOut, false, message),
-        // Peer vanished/restarted: a connection reset.
-        ConnectionError::Reset => {
+        // The peer vanished and came back, or its application gave up with a
+        // non-zero code (code 0 is filtered upstream of here): either way the
+        // connection is cut, as by a TCP reset.
+        ConnectionError::Reset | ConnectionError::ApplicationClosed(_) => {
             TransportFault::new(io::ErrorKind::ConnectionReset, false, message)
         }
         // Ran out of connection-ID space: the connection could not be kept.
         ConnectionError::CidsExhausted => {
             TransportFault::new(io::ErrorKind::NotConnected, false, message)
         }
-        // Peer's application closed with a non-zero code (code 0 is clean and
-        // filtered upstream of here): the peer aborted the connection.
-        ConnectionError::ApplicationClosed(_) | ConnectionError::LocallyClosed => {
+        ConnectionError::LocallyClosed => {
             TransportFault::new(io::ErrorKind::ConnectionAborted, false, message)
         }
         // Version negotiation, a QUIC-spec/TLS transport error (including a

@@ -398,7 +398,31 @@ acknowledgements. The 64 MiB default fills a single stream up to roughly
 5 Gbit/s at a 100 ms round trip. Raise it with `--quic-window` on faster or
 longer links, and confirm a value by measuring on the real path.
 
-## 10. Limitations
+## 10. How a connection ends
+
+A session uses one bidirectional stream, which the daemon opens. It carries
+the bytes of a TCP daemon session and nothing else. This is what the ALPN name
+`rsync` stands for.
+
+- The FIN is the only end of a stream. A stream that ends in another way was
+  cut, and both ends report that like a cut TCP connection.
+- An end that has finished its stream, and has the acknowledgement for all of
+  it, closes the connection with code 0. Every other code is a failure:
+
+| Code | Meaning |
+|---|---|
+| 0 | finished |
+| 1 | given up before the end of the stream |
+| 2 | the listener ended before it served the connection |
+| other | a failure; the reader needs no table |
+
+| Event | Exit code | As over TCP |
+|---|---|---|
+| The peer finished its stream too early, for example because its process died | 12 | end of file, `connection unexpectedly closed` |
+| The connection or the stream was cut | 10 | `Connection reset by peer` |
+| No packet from the peer for 30 seconds | 30 | TCP has no such limit without `--timeout` |
+
+## 11. Limitations
 
 - oc-rsync to oc-rsync only, and daemon targets only.
 - No Windows daemon listener (the client works).

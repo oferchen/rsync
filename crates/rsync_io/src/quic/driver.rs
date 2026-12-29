@@ -16,10 +16,11 @@ use bytes::{Bytes, BytesMut};
 use quinn_proto::{
     Connection, ConnectionError, ConnectionHandle, DatagramEvent, Dir, EcnCodepoint, Endpoint,
     EndpointConfig, Event, FinishError, ReadError, ReadableError, ServerConfig, StreamEvent,
-    StreamId, Transmit, VarInt, WriteError,
+    StreamId, Transmit, WriteError,
 };
 
 use super::admission::{Admission, RetryPolicy};
+use super::error::CloseReason;
 use super::udp::{self, UdpIo, Waker};
 use super::{DATAGRAM_BUF, Hub, MAX_SLEEP, RECV_HIGH_WATER, Shared, Terminal, error};
 
@@ -245,7 +246,6 @@ impl Driver {
                         Err(WriteError::Stopped(_) | WriteError::ClosedStream) => {
                             st.send.clear();
                             st.send_stopped = true;
-                            st.send_finished = true;
                             c.shared.cond.notify_all();
                             break;
                         }
@@ -257,7 +257,7 @@ impl Driver {
                     match c.conn.send_stream(id).finish() {
                         Ok(()) => {}
                         Err(FinishError::Stopped(_) | FinishError::ClosedStream) => {
-                            st.send_finished = true;
+                            st.send_stopped = true;
                             c.shared.cond.notify_all();
                         }
                     }
@@ -267,7 +267,14 @@ impl Driver {
             if (st.close_requested || st.shutdown || orphaned) && !c.close_sent {
                 c.close_sent = true;
                 progress = true;
-                c.conn.close(now, VarInt::from_u32(0), Bytes::new());
+                let reason = if orphaned {
+                    CloseReason::NotServed
+                } else if st.send_finished {
+                    CloseReason::Finished
+                } else {
+                    CloseReason::Aborted
+                };
+                c.conn.close(now, reason.code(), Bytes::from_static(reason.text()));
             }
         }
         progress
@@ -289,14 +296,13 @@ impl Driver {
                     Event::Stream(StreamEvent::Readable { .. } | StreamEvent::Opened { .. }) => {
                         c.readable = true;
                     }
-                    Event::Stream(
-                        StreamEvent::Finished { id } | StreamEvent::Stopped { id, .. },
-                    ) => {
-                        if c.stream == Some(id) {
-                            let mut st = c.shared.lock();
-                            st.send_finished = true;
-                            c.shared.cond.notify_all();
-                        }
+                    Event::Stream(StreamEvent::Finished { id }) if c.stream == Some(id) => {
+                        c.shared.lock().send_finished = true;
+                        c.shared.cond.notify_all();
+                    }
+                    Event::Stream(StreamEvent::Stopped { id, .. }) if c.stream == Some(id) => {
+                        c.shared.lock().send_stopped = true;
+                        c.shared.cond.notify_all();
                     }
                     Event::ConnectionLost { reason } => {
                         let mut st = c.shared.lock();

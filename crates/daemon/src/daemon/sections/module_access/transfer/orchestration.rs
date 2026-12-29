@@ -92,16 +92,21 @@ fn run_post_xfer_finalizer(
     run_post_xfer_exec(command, &xfer_ctx, exit_status, ctx.log_sink);
 }
 
-/// The descriptor of the client's connection, unless that is the process's
+/// The descriptors of the client's connection, unless that is the process's
 /// standard input and output.
 #[cfg(unix)]
-fn client_socket_fd(stream: &DaemonStream) -> Option<i32> {
+fn client_socket_fds(stream: &DaemonStream) -> Vec<i32> {
     use std::os::fd::AsRawFd;
 
-    let socket = stream.tcp_stream().map(AsRawFd::as_raw_fd);
     #[cfg(feature = "quic")]
-    let socket = socket.or_else(|| stream.quic_relay_stream().map(AsRawFd::as_raw_fd));
-    socket
+    if let Some(relay) = stream.quic_relay_stream() {
+        return relay.raw_fds().to_vec();
+    }
+    stream
+        .tcp_stream()
+        .map(AsRawFd::as_raw_fd)
+        .into_iter()
+        .collect()
 }
 
 /// Forks the process that runs the rest of the session, while this one waits
@@ -145,8 +150,8 @@ fn fork_transfer_process(
     // ends, not when the hook does. Under inetd or a remote shell the
     // connection is also this process's standard input and output. Its standard
     // error stays, for the hook: a remote shell shows it to the user.
-    let socket = client_socket_fd(ctx.reader.get_ref());
-    platform::session_fork::close_inherited_listeners(socket.as_slice());
+    let connection = client_socket_fds(ctx.reader.get_ref());
+    platform::session_fork::close_inherited_listeners(&connection);
     let null = OpenOptions::new().read(true).write(true).open("/dev/null");
     let replaced =
         null.and_then(|null| platform::session_fork::replace_stdin_and_stdout(&null, &null));

@@ -17,6 +17,12 @@ fn pattern(seed: u8) -> Vec<u8> {
         .collect()
 }
 
+/// Waits for the peer's FIN. A server that closes before it has the FIN makes
+/// the client's `finish` fail.
+fn wait_for_fin(stream: &mut rsync_io::quic::QuicStream) {
+    assert_eq!(stream.read(&mut [0u8; 1]).expect("read to FIN"), 0);
+}
+
 /// Both directions of one bidirectional stream carry a few KiB byte-exactly,
 /// and the stream ends in clean EOF.
 ///
@@ -43,6 +49,7 @@ fn round_trip_and_eof() {
         assert_eq!(request, expected_request, "client payload corrupted");
         stream.write_all(&reply).expect("write reply");
         stream.finish().expect("finish reply");
+        wait_for_fin(&mut stream);
     });
 
     let connector = QuicConnector::new(&cert).expect("build connector");
@@ -89,6 +96,7 @@ fn server_first_round_trip() {
         stream.read_exact(&mut reply).expect("read reply");
         assert_eq!(reply, server_expected, "client reply corrupted");
         stream.finish().expect("finish");
+        wait_for_fin(&mut stream);
     });
 
     let connector = QuicConnector::new(&cert).expect("build connector");
@@ -133,6 +141,7 @@ fn round_trip_via_roots_trust() {
         assert_eq!(request, expected_request, "client payload corrupted");
         stream.write_all(&reply).expect("write reply");
         stream.finish().expect("finish reply");
+        wait_for_fin(&mut stream);
     });
 
     let connector = QuicConnector::with_trust(QuicTrust::Roots(roots)).expect("build connector");
@@ -398,6 +407,7 @@ fn cc_round_trip() {
         assert_eq!(got, expected_request, "request corrupted");
         stream.write_all(&server_reply).expect("write reply");
         stream.finish().expect("finish reply");
+        wait_for_fin(&mut stream);
     });
 
     let connector = QuicConnector::new(&cert).expect("build connector");

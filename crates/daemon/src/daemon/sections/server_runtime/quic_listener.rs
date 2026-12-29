@@ -8,13 +8,14 @@
 // survivor, and only a total bind failure is fatal.
 //
 // Sessions never run here. The bound sockets move into a forked QUIC front
-// process that terminates QUIC and relays each stream over a Unix socket to
+// process that terminates QUIC and relays each stream over a local socket to
 // the daemon parent, which serves it exactly like an accepted TCP connection:
 // through the accept loop's admission and a forked per-session child. See
 // docs/design/quic-transport-policy.md.
 
 use rsync_io::quic::{QuicAcceptor, QuicServerIdentity, QuicServerSetup, QuicStream};
-use std::os::unix::net::UnixStream;
+
+use crate::quic_relay::{QuicRelay, RelayFront, relay_pair};
 
 /// Maps the daemon's resolved [`QuicIdentity`] onto the transport-layer
 /// [`QuicServerIdentity`] the acceptor consumes.
@@ -139,9 +140,8 @@ fn bind_quic_sockets_per_family(
 /// The daemon parent's handle on its QUIC front process.
 ///
 /// The front process owns the UDP sockets and terminates QUIC. Each accepted
-/// stream arrives on `channel` as one end of a Unix socket pair, relayed to
-/// the QUIC stream by the front process; the parent serves it like an accepted
-/// TCP connection.
+/// stream arrives on `channel` as a [`QuicRelay`], relayed to the QUIC stream
+/// by the front process; the parent serves it like an accepted TCP connection.
 struct QuicFront {
     pid: i32,
     /// Taken on drop, so the channel closes before the front process is
@@ -359,7 +359,7 @@ fn accept_and_hand_off(
     }
 }
 
-/// Sends the parent one end of a fresh socket pair plus the connection's
+/// Sends the parent the session's end of a new local connection plus the
 /// addresses, and relays the QUIC stream through the other end.
 ///
 /// The address is the QUIC connection's real remote address, so the parent's
@@ -369,45 +369,47 @@ fn hand_off_quic_stream(
     record: &platform::fd_pass::RelayRecord,
     channel: &platform::fd_pass::FdChannel,
 ) -> io::Result<()> {
-    use std::os::fd::AsFd;
-
-    let (ours, theirs) = UnixStream::pair()?;
-    channel.send(&record.encode()?, theirs.as_fd())?;
-    drop(theirs);
-    thread::spawn(move || relay_quic_stream(stream, ours));
+    let (front, session) = relay_pair()?;
+    channel.send(&record.encode()?, session.fds())?;
+    drop(session);
+    thread::spawn(move || relay_quic_stream(stream, &front));
     Ok(())
 }
 
 /// Bytes moved per read in each relay direction.
 const RELAY_CHUNK: usize = 256 * 1024;
 
-/// Copies bytes both ways between a QUIC stream and the session's Unix socket
-/// until both directions end.
+/// Copies bytes both ways between a QUIC stream and the session until both
+/// directions end.
 ///
-/// A peer FIN becomes `shutdown(SHUT_WR)` on the socket, and the session's EOF
-/// becomes a QUIC FIN. When the QUIC side resets or is lost, the session reads
-/// EOF, and the socket closes completely once its writes fail too.
-fn relay_quic_stream(stream: QuicStream, socket: UnixStream) {
-    use std::net::Shutdown;
-
-    let Ok(socket_reader) = socket.try_clone() else {
-        return;
-    };
-    let quic_reader = stream.try_clone();
-    // Only the write half is shut, whatever ended the copy: the session still
-    // reads the peer's EOF, and shutting the read half too would discard the
-    // session's final bytes before the outbound copy has sent them. A reset
-    // stream closes the relay once the outbound copy fails as well.
-    let inbound = thread::spawn(move || {
-        let mut socket = socket;
-        let _ = copy_chunks(quic_reader, &mut socket);
-        let _ = socket.shutdown(Shutdown::Write);
+/// Each side learns how the other one ended. The client's FIN is the session's
+/// end of file and the session's end of file is the client's FIN; a cut
+/// connection stays a cut connection.
+fn relay_quic_stream(mut stream: QuicStream, session: &RelayFront) {
+    let client = stream.try_clone();
+    thread::scope(|scope| {
+        scope.spawn(move || relay_to_session(client, session));
+        relay_to_client(&mut stream, session);
     });
-    let mut quic_writer = stream;
-    if copy_chunks(socket_reader, &mut quic_writer).is_ok() {
-        let _ = quic_writer.finish();
+}
+
+/// Relays the client's bytes until its FIN or the loss of the connection.
+fn relay_to_session(client: QuicStream, session: &RelayFront) {
+    let finished = copy_chunks(client, &mut session.stream()).is_ok();
+    session.end_input(finished);
+}
+
+/// Relays the session's bytes, then its end.
+///
+/// The operating system reports a session that ended with unread input as a
+/// reset, as it does to the peer of such a TCP connection. The client then
+/// sees a reset too.
+fn relay_to_client(client: &mut QuicStream, session: &RelayFront) {
+    let delivered = copy_chunks(session.stream(), client).and_then(|()| client.finish());
+    if delivered.is_err() {
+        client.abort();
+        session.refuse_output();
     }
-    let _ = inbound.join();
 }
 
 /// Copies `reader` to `writer` until EOF, through one bounded buffer.
@@ -436,8 +438,8 @@ impl QuicFront {
             return RelayEvent::Closed;
         };
         match channel.recv(&mut record) {
-            Ok(Some((len, fd))) => match platform::fd_pass::RelayRecord::decode(&record[..len]) {
-                Ok(relayed) => RelayEvent::Connection(UnixStream::from(fd), relayed.peer),
+            Ok(Some((len, fds))) => match platform::fd_pass::RelayRecord::decode(&record[..len]) {
+                Ok(relayed) => RelayEvent::Connection(QuicRelay::from_fds(fds), relayed.peer),
                 Err(_) => {
                     log_quic_front_error(
                         log_sink,
@@ -476,7 +478,7 @@ impl Drop for QuicFront {
 /// What one receive from the QUIC front channel produced.
 enum RelayEvent {
     /// A relayed QUIC connection and its client's address.
-    Connection(UnixStream, SocketAddr),
+    Connection(QuicRelay, SocketAddr),
     /// The front process is gone; stop polling its channel.
     Closed,
 }
