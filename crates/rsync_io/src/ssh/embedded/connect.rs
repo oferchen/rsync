@@ -2069,7 +2069,8 @@ mod remote_exit_tests {
 
     /// WHY: on a pull the queue has a bound, and a receiver that writes its requests
     /// may not read for a while. Its requests must leave all the same, or the server
-    /// has nothing to answer.
+    /// has nothing to answer. The bridge may take no more than fits meanwhile: that
+    /// is what keeps whole files out of the memory when the disk is slow.
     #[test]
     fn a_pull_sends_while_its_input_queue_is_full() {
         let script = Script {

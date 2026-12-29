@@ -145,12 +145,18 @@ impl InputSender {
         self.0.room.notified().await;
     }
 
-    /// Hands on one packet, without waiting.
+    /// Hands on one packet, without waiting. Under [`UnreadInput::Wait`] only when
+    /// it [`Self::has_room`]: that is all that bounds the file data of a pull.
     pub(super) fn put(&self, data: Bytes) -> Result<(), Refused> {
         let mut state = self.0.lock();
         if state.no_reader {
             return Err(Refused::NoReader);
         }
+        debug_assert!(
+            matches!(self.0.policy, UnreadInput::KeepUpTo(_))
+                || state.input.len() < DEFAULT_CHANNEL_CAPACITY,
+            "a packet without room"
+        );
         let unread = state.unread.saturating_add(cost(&data));
         if let UnreadInput::KeepUpTo(limit) = self.0.policy
             && unread > limit

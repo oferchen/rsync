@@ -210,6 +210,15 @@ fn run_embedded_pull(
     )
 }
 
+/// What becomes of input that this side has not read yet: messages and requests on
+/// a push, file data on a pull.
+const fn unread_input(role: ServerRole) -> UnreadInput {
+    match role {
+        ServerRole::Generator => UnreadInput::KeepUpTo(PUSH_UNREAD_LIMIT),
+        ServerRole::Receiver => UnreadInput::Wait,
+    }
+}
+
 /// `--timeout` in seconds, `None` without one.
 fn io_timeout_secs(config: &ClientConfig) -> Option<u32> {
     let secs = config.timeout().as_seconds()?.get();
@@ -383,15 +392,11 @@ fn run_transfer_over_embedded_ssh(
         Some(data)
     };
 
-    let unread_input = match server_config.role {
-        ServerRole::Generator => UnreadInput::KeepUpTo(PUSH_UNREAD_LIMIT),
-        ServerRole::Receiver => UnreadInput::Wait,
-    };
     let (reader, mut writer) = rsync_io::ssh::embedded::connect_and_exec(
         &ssh_config,
         &remote_command,
         stdin_data.as_deref(),
-        unread_input,
+        unread_input(server_config.role),
     )
     // upstream: ssh prints its own diagnostic and exits 255, and the client
     // then fails as over any remote shell that died before the protocol
@@ -1817,6 +1822,17 @@ mod outcome_tests {
             0,
             None,
         )
+    }
+
+    /// WHY: with a disk slower than the network, a pull that keeps what it has not
+    /// read would hold whole files in memory, up to the limit of a push.
+    #[test]
+    fn only_a_push_keeps_unread_input() {
+        assert!(matches!(unread_input(ServerRole::Receiver), UnreadInput::Wait));
+        assert!(matches!(
+            unread_input(ServerRole::Generator),
+            UnreadInput::KeepUpTo(PUSH_UNREAD_LIMIT)
+        ));
     }
 
     /// upstream: main.c:1576-1584 - a remote rsync exiting 23 fails the run
