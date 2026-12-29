@@ -422,7 +422,25 @@ new versions reach each other.
 |---|---|---|
 | The peer finished its stream too early, for example because its process died | 12 | end of file, `connection unexpectedly closed` |
 | The connection or the stream was cut | 10 | `Connection reset by peer` |
-| No packet from the peer for 30 seconds | 30 | TCP has no such limit without `--timeout` |
+| No packet from the peer for 15 minutes | 10 | `Connection timed out`, as when TCP gives up unacknowledged data |
+| `--timeout=N`, or the daemon's `timeout`: nothing moved for N seconds | 30 | `io timeout after N seconds` |
+| `--contimeout=N`: no connection after N seconds | 35 | `timeout waiting for daemon connection` |
+
+**Silence.** rsync can be silent for a long time, for example while one side
+reads a large file. Both ends send a small packet every 20 seconds, so the
+connection stays up and a NAT keeps it. Only a peer or network that does not
+answer for 15 minutes ends it. `--timeout` counts the data of rsync, not these
+packets: a daemon that hangs is noticed although its host answers. A handshake
+may take 30 seconds without `--contimeout`.
+
+A client or daemon host that vanishes without a close, for example after
+`kill -9`, is noticed only by these limits. The kernel would close a TCP
+connection at once. Set `timeout` in `oc-rsyncd.conf` if such sessions must not
+hold a `max connections` slot for 15 minutes.
+
+Where the table says 10, a pull that has begun to receive files ends with 12,
+as over TCP and as in rsync: its receiving side is two processes, and the
+second one only sees that the first has ended.
 
 An end that has finished waits for the last acknowledgement. It gives up a peer
 that is there but takes no data for 60 seconds, the limit that rsync uses for
@@ -443,8 +461,8 @@ The daemon offers a client only what a session uses:
 - No multipath congestion control. This is a known, noted gap.
 - No per-module client CA. `quic client ca file` is global, and the TCP
   listener serves the same modules without a certificate.
-- An unreachable QUIC daemon exits 5, where TCP exits 10. `--contimeout`,
-  `RSYNC_PROXY` and `RSYNC_CONNECT_PROG` do not apply to a QUIC connection.
+- An unreachable QUIC daemon exits 5, where TCP exits 10. `RSYNC_PROXY` and
+  `RSYNC_CONNECT_PROG` do not apply to a QUIC connection.
 - No permission check on `quic key file` or `--quic-key`. Protect the key files
   yourself.
 - No certificate fingerprint pinning flag. Pin by passing the certificate as

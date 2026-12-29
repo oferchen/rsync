@@ -213,7 +213,7 @@ pub mod readiness;
 pub mod readonly_inplace;
 /// The errno a confinement refusal is reported with.
 pub mod refusal_errno;
-pub use connection_reset::connection_reset;
+pub use connection_reset::{connection_reset, connection_timed_out};
 /// Same-filesystem (device) detection for reflink / copy-on-write gating.
 pub mod same_fs;
 pub use same_fs::InodeId;

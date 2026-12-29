@@ -252,7 +252,7 @@ pub(crate) fn local_failure_error(
     // upstream: io.c:994-1016 perform_io() - a failed read of the peer's
     // stream is rsyserr(FERROR_SOCKET, errno, "read error") and
     // exit_cleanup(RERR_SOCKETIO).
-    if error.raw_os_error().is_some()
+    if logging::upstream_errno(error).is_some()
         && matches!(
             error.kind(),
             io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
@@ -406,6 +406,23 @@ mod tests {
             receiver.program_line(),
             Some("connection unexpectedly closed (1954 bytes received so far) [receiver]")
         );
+    }
+
+    /// A connection that the system gives up is a read error (10) with the
+    /// system's text, also when `--timeout` is set. Only an expired
+    /// `--timeout` is 30.
+    #[test]
+    fn a_lost_peer_is_a_read_error_and_not_a_timeout() {
+        let lost = fast_io::connection_timed_out();
+        for io_timeout in [None, Some(9)] {
+            let report = local_failure_error(&lost, None, ReportingSide::Sender, 7, io_timeout);
+            assert_eq!(report.code(), ExitCode::SocketIo);
+            let line = report.program_line().expect("a line");
+            assert!(line.starts_with("[sender] read error: "), "{line}");
+        }
+        let expired = io::Error::from(io::ErrorKind::TimedOut);
+        let report = local_failure_error(&expired, None, ReportingSide::Sender, 7, Some(9));
+        assert_eq!(report.code(), ExitCode::Timeout);
     }
 
     /// Before the fork the lone `Receiver` reads the stream; a reset there is

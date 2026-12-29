@@ -17,7 +17,8 @@
 //!
 //! | QUIC failure                                             | `io::ErrorKind` / tag        | `core::ExitCode`  |
 //! |----------------------------------------------------------|------------------------------|-------------------|
-//! | idle / handshake timeout (`TimedOut`)                    | `TimedOut`                   | `Timeout`   (30)  |
+//! | handshake timeout (`TimedOut`)                           | `TimedOut`                   | `Timeout`   (30)  |
+//! | peer unreachable on an established stream (`TimedOut`)   | `ConnectionAborted`          | `SocketIo`  (10)  |
 //! | peer reset (`Reset`) / stream reset (`ReadError::Reset`) | `ConnectionReset`            | `SocketIo`  (10)  |
 //! | CIDs exhausted (`CidsExhausted`)                         | `NotConnected`               | `SocketIo`  (10)  |
 //! | peer app-close, non-zero code (`ApplicationClosed`)      | `ConnectionReset`            | `SocketIo`  (10)  |
@@ -130,15 +131,17 @@ impl TransportFault {
 
     /// The error a read or write on an established stream returns.
     ///
-    /// A cut connection reads as on TCP: the operating system's error number,
-    /// so that the user sees `Connection reset by peer`. What QUIC knows about
-    /// it goes to `--debug=CONNECT`.
+    /// A lost connection reads as on TCP: the operating system's error number,
+    /// so that the user sees `Connection reset by peer` or `Connection timed
+    /// out`. What QUIC knows about it goes to `--debug=CONNECT`.
     pub(super) fn to_stream_error(&self) -> io::Error {
-        if self.kind == io::ErrorKind::ConnectionReset {
-            logging::debug_log!(Connect, 1, "quic: {}", self.message);
-            return fast_io::connection_reset();
-        }
-        self.to_io_error()
+        let error = match self.kind {
+            io::ErrorKind::ConnectionReset => fast_io::connection_reset(),
+            io::ErrorKind::TimedOut => fast_io::connection_timed_out(),
+            _ => return self.to_io_error(),
+        };
+        logging::debug_log!(Connect, 1, "quic: {}", self.message);
+        error
     }
 }
 

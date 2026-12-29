@@ -81,7 +81,7 @@ pub use admission::{
 };
 pub use cipher::QuicCipher;
 use cipher::client_provider;
-use driver::{Role, bind_endpoint, spawn_io};
+use driver::{HANDSHAKE_LIMIT, Role, bind_endpoint, spawn_io};
 use tuning::build_transport_config;
 pub use tuning::{CongestionAlgorithm, QuicTransportTuning};
 
@@ -198,6 +198,10 @@ struct State {
     /// The client's address was validated by a stateless Retry before the
     /// server accepted the connection.
     retry_validated: bool,
+    /// The `--timeout` in force; see [`QuicStream::set_io_timeout`].
+    io_timeout: Option<Duration>,
+    /// When a read or write last moved data. Kept only for `io_timeout`.
+    last_io: Option<Instant>,
     /// How the connection ended, if it has.
     terminal: Option<Terminal>,
     /// The connection has drained, or the driver thread exited.
@@ -268,6 +272,10 @@ struct Hub {
     /// How far the tests have moved the driver's clock ahead.
     #[cfg(test)]
     clock_ahead: Mutex<Duration>,
+    /// Makes the facade move the clock instead of waiting, and refuse a wait
+    /// without a limit, so that a test of `io_timeout` never waits.
+    #[cfg(test)]
+    facade_skips_time: std::sync::atomic::AtomicBool,
     /// Transmits the driver sent as multi-datagram GSO trains.
     #[cfg(test)]
     gso_trains: AtomicUsize,
@@ -286,6 +294,8 @@ impl Hub {
             send_errors: Mutex::new(udp::SendErrors::default()),
             #[cfg(test)]
             clock_ahead: Mutex::new(Duration::ZERO),
+            #[cfg(test)]
+            facade_skips_time: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             gso_trains: AtomicUsize::new(0),
         }
@@ -377,6 +387,55 @@ impl Io {
     /// Marks facade work pending and wakes the driver if it is asleep.
     fn signal(&self) {
         self.hub.signal();
+    }
+
+    /// Records that data has moved, if somebody asks for it.
+    fn mark_io(&self, st: &mut State) {
+        if st.io_timeout.is_some() {
+            st.last_io = Some(self.hub.now());
+        }
+    }
+
+    /// Waits until the driver has news for a read or write that cannot go on,
+    /// but only until nothing has moved in either direction for `io_timeout`.
+    /// `since` is when this call began to wait.
+    ///
+    /// upstream: io.c:check_timeout() compares MAX(last_io_out, last_io_in).
+    fn wait_for_peer<'a>(
+        &self,
+        st: MutexGuard<'a, State>,
+        since: &mut Option<Instant>,
+    ) -> io::Result<MutexGuard<'a, State>> {
+        let now = self.hub.now();
+        let since = *since.get_or_insert(now);
+        let idle_since = st.last_io.map_or(since, |at| at.max(since));
+        let deadline = st
+            .io_timeout
+            .and_then(|limit| Some((limit, idle_since.checked_add(limit)?)));
+        let Some((limit, deadline)) = deadline else {
+            #[cfg(test)]
+            assert!(
+                !self.hub.facade_skips_time.load(Ordering::Relaxed),
+                "this wait has no limit"
+            );
+            return Ok(self.shared.wait(st));
+        };
+        if now >= deadline {
+            let text = format!("io timeout after {} seconds -- exiting", limit.as_secs());
+            return Err(io::Error::new(io::ErrorKind::TimedOut, text));
+        }
+        let left = deadline - now;
+        #[cfg(test)]
+        if self.hub.facade_skips_time.load(Ordering::Relaxed) {
+            *self.hub.clock_ahead.lock().expect("clock") += left;
+            return Ok(st);
+        }
+        let (st, _) = self
+            .shared
+            .cond
+            .wait_timeout(st, left)
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok(st)
     }
 
     /// Ends the connection for this side now, without waiting.
@@ -869,6 +928,7 @@ impl std::fmt::Debug for QuicTrust {
 /// with (an exact pin or a root store - see [`QuicTrust`]).
 pub struct QuicConnector {
     config: ClientConfig,
+    handshake_limit: Duration,
 }
 
 impl QuicConnector {
@@ -972,7 +1032,19 @@ impl QuicConnector {
         ));
         // The daemon opens the stream; see `connect_server_first`.
         config.transport_config(build_transport_config(tuning, 1)?);
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            handshake_limit: HANDSHAKE_LIMIT,
+        })
+    }
+
+    /// Limits how long [`QuicConnector::connect`] and
+    /// [`QuicConnector::connect_server_first`] may take, `--contimeout`. The
+    /// default is 30 seconds.
+    #[must_use]
+    pub fn with_handshake_limit(mut self, limit: Duration) -> Self {
+        self.handshake_limit = limit;
+        self
     }
 
     /// Connects to `addr`, validating the peer as `server_name`, and opens the
@@ -1014,6 +1086,11 @@ impl QuicConnector {
         server_name: &str,
         opens_stream: bool,
     ) -> io::Result<QuicStream> {
+        wait_stream(&self.dial(addr, server_name, opens_stream)?)
+    }
+
+    /// Starts the handshake.
+    fn dial(&self, addr: SocketAddr, server_name: &str, opens_stream: bool) -> io::Result<Arc<Io>> {
         let bind_ip: IpAddr = match addr {
             SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
@@ -1030,9 +1107,9 @@ impl QuicConnector {
             Role::Client,
             opens_stream,
             RetryPolicy::Never,
-            Some((handle, conn, Arc::clone(&shared))),
+            Some((handle, conn, Arc::clone(&shared), self.handshake_limit)),
         )?;
-        wait_stream(&Arc::new(Io { shared, hub }))
+        Ok(Arc::new(Io { shared, hub }))
     }
 }
 
@@ -1103,6 +1180,23 @@ impl QuicStream {
         Self {
             io: Arc::clone(&self.io),
         }
+    }
+
+    /// Limits how long a read or write may wait while nothing moves in either
+    /// direction, `--timeout`. `None` waits forever.
+    ///
+    /// The error has the kind `TimedOut`. Keep-alive packets of QUIC do not
+    /// count: they show that the peer's host is there, not that its rsync goes
+    /// on. A wait that has begun follows the new limit.
+    pub fn set_io_timeout(&self, limit: Option<Duration>) {
+        self.io.shared.lock().io_timeout = limit;
+        self.io.shared.cond.notify_all();
+    }
+
+    /// The limit set by [`QuicStream::set_io_timeout`].
+    #[must_use]
+    pub fn io_timeout(&self) -> Option<Duration> {
+        self.io.shared.lock().io_timeout
     }
 
     /// Returns the remote peer's address for this connection.
@@ -1233,6 +1327,7 @@ impl Read for QuicStream {
         }
         let shared = &self.io.shared;
         let mut st = shared.lock();
+        let mut since = None;
         loop {
             if !st.recv.is_empty() {
                 let mut copied = 0;
@@ -1254,6 +1349,7 @@ impl Read for QuicStream {
                     st.recv_paused = false;
                     self.io.signal();
                 }
+                self.io.mark_io(&mut st);
                 return Ok(copied);
             }
             if st.recv_fin {
@@ -1268,7 +1364,7 @@ impl Read for QuicStream {
             if st.drained {
                 return Err(error::driver_gone("driver exited mid-stream"));
             }
-            st = shared.wait(st);
+            st = self.io.wait_for_peer(st, &mut since)?;
         }
     }
 }
@@ -1281,6 +1377,7 @@ impl Write for QuicStream {
         self.io.trace_udp_events();
         let shared = &self.io.shared;
         let mut st = shared.lock();
+        let mut since = None;
         loop {
             if let Some(terminal) = &st.terminal {
                 return Err(match terminal {
@@ -1304,13 +1401,14 @@ impl Write for QuicStream {
             if space > 0 {
                 let take = space.min(buf.len());
                 st.send.extend(buf[..take].iter().copied());
+                self.io.mark_io(&mut st);
                 self.io.signal();
                 return Ok(take);
             }
             if st.drained {
                 return Err(error::driver_gone("driver exited mid-stream"));
             }
-            st = shared.wait(st);
+            st = self.io.wait_for_peer(st, &mut since)?;
         }
     }
 
@@ -2072,7 +2170,7 @@ mod tests {
         client.io.shared.lock().send_fin = true;
         assert_given_up(&client);
         let error = client.finish().expect_err("the peer did not take the data");
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
     }
 
     /// The same for a write that blocks after the session behind it is gone.
@@ -2087,7 +2185,7 @@ mod tests {
         let error = client
             .write(b"x")
             .expect_err("the peer did not take the data");
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
     }
 
     /// A client that trusts `acceptor` and offers `names` in this order.
@@ -2105,6 +2203,7 @@ mod tests {
         let crypto = QuicClientConfig::try_from(crypto).expect("QUIC client crypto");
         QuicConnector {
             config: ClientConfig::new(Arc::new(crypto)),
+            handshake_limit: HANDSHAKE_LIMIT,
         }
     }
 
@@ -2151,6 +2250,102 @@ mod tests {
         let acceptor = QuicAcceptor::from_setup(socket, &setup).expect("bind acceptor");
         let connector = QuicConnector::new(acceptor.certificate()).expect("connector");
         greet(&acceptor, &connector, b"hello");
+    }
+
+    /// rsync can say nothing for longer than any idle timeout, for example
+    /// while it reads a large file. The connection must be there afterwards.
+    /// The clock of both ends moves by almost an hour in steps shorter than
+    /// the keep-alive interval.
+    #[test]
+    fn a_silent_connection_stays_up() {
+        let (mut server, mut client) = greeted_pair(b"x");
+        let step = tuning::KEEP_ALIVE_INTERVAL * 3 / 4;
+        assert!(step * 200 > tuning::IDLE_LIMIT * 3);
+        for _ in 0..200 {
+            client.io.hub.advance_clock(step);
+            server.io.hub.advance_clock(step);
+        }
+        for stream in [&client, &server] {
+            let terminal = stream.io.shared.lock().terminal.clone();
+            assert!(terminal.is_none(), "{terminal:?}");
+        }
+        server.write_all(b"done").expect("write");
+        let mut got = [0u8; 4];
+        client.read_exact(&mut got).expect("read");
+        assert_eq!(&got, b"done");
+    }
+
+    /// The idle timeout is far too long for a peer that never answers.
+    #[test]
+    fn a_dial_without_an_answer_ends_at_the_handshake_limit() {
+        let silent = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let addr = silent.local_addr().expect("local addr");
+        let limit = Duration::from_secs(7);
+        let certificate = QuicServerIdentity::Ephemeral
+            .materialize()
+            .expect("identity")
+            .0;
+        let io = QuicConnector::new(&certificate)
+            .expect("connector")
+            .with_handshake_limit(limit)
+            .dial(addr, "localhost", false)
+            .expect("dial");
+        io.hub.advance_clock(limit);
+        assert!(
+            io.shared.lock().terminal.is_some(),
+            "the handshake has no limit"
+        );
+        let error = wait_stream(&io).expect_err("nobody answered");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// `--timeout` over QUIC: a read and a write that wait end after the limit
+    /// and say so by their kind, which gives exit code 30.
+    #[test]
+    fn io_timeout_ends_a_waiting_read_and_write() {
+        let limit = Duration::from_secs(5);
+        let waiting = || State {
+            io_timeout: Some(limit),
+            send: vec![0u8; SEND_CAP].into(),
+            ..State::default()
+        };
+        let mut stream = stream_in_state(waiting());
+        stream
+            .io
+            .hub
+            .facade_skips_time
+            .store(true, Ordering::Relaxed);
+        let error = stream.read(&mut [0u8; 1]).expect_err("nothing arrives");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(stream.io.hub.clock_ahead() <= limit);
+
+        let error = stream.write(b"x").expect_err("nothing leaves");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// upstream: io.c:check_timeout() takes the later of the last input and
+    /// the last output. A reader must not give up while a writer goes on.
+    #[test]
+    fn io_timeout_counts_from_the_last_move_in_either_direction() {
+        let limit = Duration::from_secs(5);
+        let mut stream = stream_in_state(State {
+            io_timeout: Some(limit),
+            ..State::default()
+        });
+        let hub = Arc::clone(&stream.io.hub);
+        hub.facade_skips_time.store(true, Ordering::Relaxed);
+        stream.io.shared.lock().last_io = Some(hub.now() + limit * 3);
+        let error = stream.read(&mut [0u8; 1]).expect_err("nothing arrives");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            hub.clock_ahead() > limit * 3,
+            "the reader gave up although the writer had moved data later"
+        );
+
+        // A read or write that moves data is what sets that time.
+        let before = hub.now();
+        stream.write_all(b"x").expect("write");
+        assert!(stream.io.shared.lock().last_io >= Some(before));
     }
 
     /// Whatever a client may open is memory that it can fill before it has

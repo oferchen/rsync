@@ -51,6 +51,11 @@ const BURST_MAX: usize = 256;
 /// set_io_timeout(60), so that nothing hangs around forever.
 pub(super) const FINISH_STALL_LIMIT: Duration = Duration::from_secs(60);
 
+/// How long a handshake may take: a dial without `--contimeout`, and every
+/// connection that a client begins with the daemon. The idle timeout is much
+/// longer and must not hold a half-open connection.
+pub(super) const HANDSHAKE_LIMIT: Duration = Duration::from_secs(30);
+
 /// Watches the end of a stream whose peer has not acknowledged all of it.
 ///
 /// A peer that is gone is the idle timeout's business. This covers a peer that
@@ -100,10 +105,18 @@ struct ConnDriver {
     lost: Option<Terminal>,
     /// Set while the facade waits for the end of its stream.
     stall: Option<Stall>,
+    /// When a connection without a stream is given up; `None` for a limit
+    /// beyond the range of the clock.
+    handshake_by: Option<Instant>,
 }
 
 impl ConnDriver {
-    fn new(handle: ConnectionHandle, conn: Connection, shared: Arc<Shared>) -> Self {
+    fn new(
+        handle: ConnectionHandle,
+        conn: Connection,
+        shared: Arc<Shared>,
+        handshake_by: Option<Instant>,
+    ) -> Self {
         Self {
             handle,
             conn,
@@ -114,7 +127,27 @@ impl ConnDriver {
             close_sent: false,
             lost: None,
             stall: None,
+            handshake_by,
         }
+    }
+
+    /// When the handshake is overdue, as long as it is not complete.
+    fn handshake_deadline(&self) -> Option<Instant> {
+        self.handshake_by
+            .filter(|_| self.stream.is_none() && !self.close_sent)
+    }
+
+    /// Gives up a handshake that takes too long. Returns whether it did.
+    fn give_up_overdue_handshake(&mut self, now: Instant, hub: &Hub) -> bool {
+        if self.handshake_deadline().is_none_or(|by| now < by) {
+            return false;
+        }
+        let mut st = self.shared.lock();
+        st.terminal
+            .get_or_insert_with(|| lost_terminal(&ConnectionError::TimedOut, hub));
+        st.close_requested = true;
+        self.shared.cond.notify_all();
+        true
     }
 
     /// Gives the connection up if its stream is about to end and made no
@@ -151,6 +184,18 @@ impl ConnDriver {
         st.drained = true;
         self.shared.cond.notify_all();
     }
+}
+
+/// How the loss of a connection for `reason` ends its facade. A timeout after
+/// refused sends names the send error, the likeliest cause of the silence.
+fn lost_terminal(reason: &ConnectionError, hub: &Hub) -> Terminal {
+    let mut terminal = Terminal::from_loss(reason);
+    if let (ConnectionError::TimedOut, Terminal::Error(fault)) = (reason, &mut terminal)
+        && let Some(note) = hub.send_errors().stall_note()
+    {
+        fault.append(&note);
+    }
+    terminal
 }
 
 /// The I/O thread: owns the UDP socket and the quinn-proto state machines.
@@ -195,7 +240,7 @@ impl Driver {
             let ahead = self.hub.clock_ahead();
             let now = self.hub.now();
             self.pump(now)?;
-            let gave_up = self.give_up_stalled(now);
+            let gave_up = self.give_up_overdue(now);
             #[cfg(test)]
             self.hub.clock_was_used(ahead);
             if gave_up {
@@ -272,16 +317,22 @@ impl Driver {
     fn next_deadline(&mut self) -> Option<Instant> {
         self.conns
             .iter_mut()
-            .flat_map(|c| [c.conn.poll_timeout(), c.stall.map(Stall::deadline)])
+            .flat_map(|c| {
+                [
+                    c.conn.poll_timeout(),
+                    c.stall.map(Stall::deadline),
+                    c.handshake_deadline(),
+                ]
+            })
             .flatten()
             .min()
     }
 
-    /// Gives up every connection whose end is overdue.
-    fn give_up_stalled(&mut self, now: Instant) -> bool {
+    /// Gives up every connection whose begin or end is overdue.
+    fn give_up_overdue(&mut self, now: Instant) -> bool {
         let mut any = false;
         for c in &mut self.conns {
-            any |= c.give_up_if_stalled(now);
+            any |= c.give_up_overdue_handshake(now, &self.hub) || c.give_up_if_stalled(now);
         }
         any
     }
@@ -389,16 +440,7 @@ impl Driver {
                         c.shared.cond.notify_all();
                     }
                     Event::ConnectionLost { reason } => {
-                        let mut terminal = Terminal::from_loss(&reason);
-                        // An idle timeout after refused sends names the
-                        // send errno, the likeliest cause of the silence.
-                        if let (ConnectionError::TimedOut, Terminal::Error(fault)) =
-                            (&reason, &mut terminal)
-                            && let Some(note) = self.hub.send_errors().stall_note()
-                        {
-                            fault.append(&note);
-                        }
-                        c.lost = Some(terminal);
+                        c.lost = Some(lost_terminal(&reason, &self.hub));
                     }
                     _ => {}
                 }
@@ -636,7 +678,9 @@ impl Driver {
             Ok((handle, conn)) => {
                 let shared = Arc::new(Shared::new());
                 shared.lock().retry_validated = retry_validated;
-                self.conns.push(ConnDriver::new(handle, conn, shared));
+                let handshake_by = now.checked_add(HANDSHAKE_LIMIT);
+                self.conns
+                    .push(ConnDriver::new(handle, conn, shared, handshake_by));
             }
             Err(err) => {
                 if let Some(t) = err.response {
@@ -740,15 +784,16 @@ thread_local! {
 
 /// Spawns the driver thread and builds the shared endpoint handle.
 ///
-/// `conn` is the connection a client endpoint dialled, paired with the facade
-/// state its stream will use; a server endpoint passes `None` and accepts its
-/// connections as they arrive, sending Retry as `retry` directs.
+/// `conn` is the connection a client endpoint dialled, the facade state its
+/// stream will use, and how long the handshake may take; a server endpoint
+/// passes `None` and accepts its connections as they arrive, sending Retry as
+/// `retry` directs.
 pub(super) fn spawn_io(
     (endpoint, udp, waker): (Endpoint, UdpIo, Waker),
     role: Role,
     opens_stream: bool,
     retry: RetryPolicy,
-    conn: Option<(ConnectionHandle, Connection, Arc<Shared>)>,
+    conn: Option<(ConnectionHandle, Connection, Arc<Shared>, Duration)>,
 ) -> io::Result<Arc<Hub>> {
     let gso_segments = udp.gso_segments();
     let hub = Arc::new(Hub::new(waker, role, gso_segments));
@@ -756,7 +801,9 @@ pub(super) fn spawn_io(
         udp,
         endpoint,
         conns: conn
-            .map(|(handle, c, shared)| ConnDriver::new(handle, c, shared))
+            .map(|(handle, c, shared, limit)| {
+                ConnDriver::new(handle, c, shared, hub.now().checked_add(limit))
+            })
             .into_iter()
             .collect(),
         hub: Arc::clone(&hub),
