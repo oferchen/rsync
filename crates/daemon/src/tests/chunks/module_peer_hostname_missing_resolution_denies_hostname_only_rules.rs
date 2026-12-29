@@ -4,7 +4,7 @@ fn module_peer_hostname_missing_resolution_denies_hostname_only_rules() {
     let module = module_with_host_patterns(&["trusted.example.com"], &[]);
     let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let mut cache = None;
-    let resolved = module_peer_hostname(&module, &mut cache, peer, true);
+    let resolved = module_peer_hostname(&module, &mut cache, SocketAddr::new(peer, 0), true);
     if let Some(host) = resolved {
         assert_ne!(host, "trusted.example.com");
     }

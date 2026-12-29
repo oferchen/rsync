@@ -22,7 +22,7 @@ fn module_peer_hostname_forward_lookup_off_still_confirms_the_ptr() {
         &[IpAddr::V4(Ipv4Addr::new(198, 51, 100, 2))],
     );
     let mut cache = None;
-    let resolved = module_peer_hostname(&module, &mut cache, peer, true);
+    let resolved = module_peer_hostname(&module, &mut cache, SocketAddr::new(peer, 0), true);
     assert_eq!(
         resolved, None,
         "an unconfirmed PTR name must be discarded even with forward lookup = no"

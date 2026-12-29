@@ -161,6 +161,32 @@ fn run_session(allow: &str) -> Option<String> {
     Some(reply)
 }
 
+/// An IPv4 client of an inetd that listens on a dual-stack IPv6 socket is an
+/// IPv4 client: its peer address reads `::ffff:127.0.0.1`, and rsync rewrites it
+/// before the access check (clientname.c `client_sockaddr()`).
+#[test]
+fn an_ipv4_client_of_a_dual_stack_socket_matches_its_ipv4_address() {
+    let Ok(listener) = TcpListener::bind("[::]:0") else {
+        println!("skipped: IPv6 is unavailable on this host");
+        return;
+    };
+    let port = listener.local_addr().expect("local addr").port();
+    let client_side = TcpStream::connect(("127.0.0.1", port)).expect("connect over IPv4");
+    let (daemon_side, peer) = listener.accept().expect("accept");
+    assert_eq!(peer.ip().to_string(), "::ffff:127.0.0.1");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let conf = write_config(tmp.path(), "127.0.0.1");
+    let child = spawn_inetd_daemon(&conf, daemon_side);
+    let reply = request_module(client_side);
+    drop(child);
+
+    assert!(
+        reply.contains("@RSYNCD: OK"),
+        "`hosts allow = 127.0.0.1` must admit an IPv4 client; daemon replied: {reply:?}"
+    );
+}
+
 /// THE headline case: a rule naming the REAL peer must admit it. A build that
 /// fabricates `127.0.0.1` denies here, because the true peer never matched.
 #[test]

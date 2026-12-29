@@ -46,7 +46,7 @@ fn module_hostname_allow_fails_closed_under_chroot() {
     set_test_hostname_override(peer, None);
 
     let mut cache = None;
-    let resolved = module_peer_hostname(&module, &mut cache, peer, true);
+    let resolved = module_peer_hostname(&module, &mut cache, SocketAddr::new(peer, 0), true);
     assert!(
         resolved.is_none(),
         "simulated post-chroot DNS failure must produce None hostname"
@@ -69,7 +69,7 @@ fn module_hostname_allow_fails_closed_under_chroot() {
     // the module-default `forward lookup = yes` confirmation passes.
     set_test_forward_override("test-host.example", &[peer]);
     let mut cache = None;
-    let resolved = module_peer_hostname(&module, &mut cache, peer, true);
+    let resolved = module_peer_hostname(&module, &mut cache, SocketAddr::new(peer, 0), true);
     assert_eq!(
         resolved,
         Some("test-host.example"),

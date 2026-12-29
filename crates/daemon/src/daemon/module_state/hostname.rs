@@ -1,7 +1,7 @@
 use std::net::{IpAddr, SocketAddr};
 
 #[cfg(not(test))]
-use dns_lookup::{AddrInfoHints, SockType, getaddrinfo};
+use dns_lookup::{AddrFamily, AddrInfoHints, SockType, getaddrinfo};
 use dns_lookup::{LookupError, LookupErrorKind, lookup_addr};
 
 use super::ModuleDefinition;
@@ -116,7 +116,7 @@ impl<'a> PeerHost<'a> {
 pub(crate) fn module_peer_hostname<'a>(
     module: &ModuleDefinition,
     cache: &'a mut Option<Result<String, NameLookupFailure>>,
-    peer_ip: IpAddr,
+    peer: SocketAddr,
     allow_lookup: bool,
 ) -> Option<&'a str> {
     if !allow_lookup || !module.requires_hostname_lookup() {
@@ -124,30 +124,34 @@ pub(crate) fn module_peer_hostname<'a>(
     }
 
     cache
-        .get_or_insert_with(|| resolve_peer_hostname(peer_ip))
+        .get_or_insert_with(|| resolve_peer_hostname(peer))
         .as_deref()
         .ok()
 }
 
-/// Performs a reverse DNS lookup for the given IP address.
+/// Performs a reverse DNS lookup for the peer. Its port is not used.
 ///
 /// The name keeps the case the resolver returned, so `%h` and
 /// `RSYNC_HOST_NAME` show it as upstream does (clientname.c `client_name`
 /// never folds it). `hosts allow`/`hosts deny` stay case-insensitive because
 /// the matcher folds the host, as upstream's `iwildmatch` does (access.c:61).
 ///
-/// The PTR-derived name is forward-confirmed before being returned: the name's
-/// A/AAAA records must include `peer_ip`. A name that does not forward-resolve
-/// back to the peer - a spoofed or stale PTR record - yields `None`, so
-/// hostname allow-rules fail closed and a forged PTR cannot satisfy a
+/// The PTR-derived name is forward-confirmed before being returned: one of the
+/// name's records of the peer's own address family must be the peer, with the
+/// same IPv6 scope id. Only that family is asked for, because a resolver may
+/// answer a question for any family with IPv6 addresses alone. A name that does
+/// not forward-resolve back to the peer - a spoofed or stale PTR record - yields
+/// `None`, so hostname allow-rules fail closed and a forged PTR cannot satisfy a
 /// `hosts allow = <name>` rule.
 ///
 /// upstream: clientname.c:149-155 `client_name()` calls `check_name()`
 /// (clientname.c:417) unconditionally, which replaces an unconfirmed name with
-/// the "UNKNOWN" placeholder. No daemon parameter disables it.
+/// the "UNKNOWN" placeholder. No daemon parameter disables it. The comparison is
+/// `compare_addrinfo_sockaddr()`.
 pub(in crate::daemon) fn resolve_peer_hostname(
-    peer_ip: IpAddr,
+    peer: SocketAddr,
 ) -> Result<String, NameLookupFailure> {
+    let peer_ip = peer.ip();
     if peer_ip == IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED) {
         return Err(NameLookupFailure::Unaddressed);
     }
@@ -155,20 +159,52 @@ pub(in crate::daemon) fn resolve_peer_hostname(
         addr: peer_ip,
         reason,
     })?;
-    let addrs = resolve_forward_key(&name).map_err(|reason| NameLookupFailure::Forward {
-        name: name.clone(),
-        reason,
-    })?;
+    let family = AskedFamily::of(peer);
+    let addrs =
+        resolve_forward_key(&name, family).map_err(|reason| NameLookupFailure::Forward {
+            name: name.clone(),
+            reason,
+        })?;
     if addrs.is_empty() {
         return Err(NameLookupFailure::NoAddress { name });
     }
-    if !addrs.iter().any(|addr| addr.ip() == peer_ip) {
+    if !addrs
+        .iter()
+        .any(|addr| addr.ip() == peer_ip && scope_id(addr) == scope_id(&peer))
+    {
         return Err(NameLookupFailure::NotKnown {
             addr: peer_ip,
             name,
         });
     }
     Ok(name)
+}
+
+/// The IPv6 scope id of `addr`, 0 for IPv4.
+const fn scope_id(addr: &SocketAddr) -> u32 {
+    match addr {
+        SocketAddr::V4(_) => 0,
+        SocketAddr::V6(v6) => v6.scope_id(),
+    }
+}
+
+/// The address family a forward lookup asks for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AskedFamily {
+    /// IPv4 and IPv6, `PF_UNSPEC`.
+    Any,
+    V4,
+    V6,
+}
+
+impl AskedFamily {
+    /// The family of `addr`.
+    const fn of(addr: SocketAddr) -> Self {
+        match addr {
+            SocketAddr::V4(_) => Self::V4,
+            SocketAddr::V6(_) => Self::V6,
+        }
+    }
 }
 
 /// Why `client_name()` fell back to `UNKNOWN`.
@@ -282,15 +318,13 @@ fn gai_reason(error: &LookupError) -> String {
 #[cfg(test)]
 const TEST_LOOKUP_FAILURE: &str = "Name or service not known";
 
-/// Forward-resolves `name` to its A/AAAA records, each with the IPv6 scope id
-/// the resolver attached (0 for none).
+/// Forward-resolves `name`, a hostname token of `hosts allow`/`hosts deny`
+/// (`HostPattern::forward_resolve_matches`), to its A/AAAA records of any
+/// family, each with the IPv6 scope id the resolver attached (0 for none).
 ///
-/// This is the single forward-DNS seam shared by two callers: reverse-name
-/// forward-confirmation (`forward_confirms`) and the forward resolution of
-/// config-specified `hosts allow`/`hosts deny` hostname tokens
-/// (`HostPattern::forward_resolve_matches`). The name goes to the resolver as
-/// given, root dot included, as upstream passes it (clientname.c:426,
-/// access.c:77).
+/// The name goes to the resolver as given, root dot included, as upstream passes
+/// it (access.c:77). The confirmation of a peer's own name asks for one family
+/// instead, see [`resolve_peer_hostname`].
 ///
 /// `None` means the LOOKUP FAILED; `Some(addrs)` means it succeeded, possibly
 /// with an empty or non-matching set. Upstream draws exactly this line and the
@@ -299,24 +333,40 @@ const TEST_LOOKUP_FAILURE: &str = "Name or service not known";
 /// peer falls out of the loop and returns 0 (access.c:110-151). Collapsing both
 /// into "no records" - as an empty `Vec` did - makes an unresolvable `hosts
 /// deny` token fail OPEN.
-///
-/// Tests inject deterministic results via `TEST_FORWARD_OVERRIDES`: a name with
-/// an entry resolved successfully to those addresses (an empty slice models a
-/// successful lookup with no records); a name with no entry models a failed
-/// lookup.
 pub(in crate::daemon) fn forward_resolve(name: &str) -> Option<Vec<SocketAddr>> {
-    resolve_forward_key(name).ok()
+    resolve_forward_key(name, AskedFamily::Any).ok()
 }
 
-/// Test-build forward resolver: consults the injected override table and
-/// reports a FAILED lookup for unknown names, keeping access-control tests
-/// hermetic and free of real DNS traffic. Names compare without regard to
-/// case, as a resolver's do; a root dot is part of the name.
+/// Test-build forward resolver: consults the injected tables, keeping
+/// access-control tests hermetic and free of real DNS traffic. Names compare
+/// without regard to case, as a resolver's do; a root dot is part of the name.
+///
+/// A question for one family gets the records of that family only, and fails
+/// when the name has none, unless it was declared to have no records at all. A
+/// question for any family gets them all, or what
+/// [`set_test_any_family_answer`] declared. An unknown name is a failed lookup.
 #[cfg(test)]
-fn resolve_forward_key(key: &str) -> Result<Vec<SocketAddr>, String> {
-    TEST_FORWARD_OVERRIDES
-        .with(|map| map.borrow().get(&key.to_ascii_lowercase()).cloned())
-        .ok_or_else(|| TEST_LOOKUP_FAILURE.to_owned())
+fn resolve_forward_key(key: &str, family: AskedFamily) -> Result<Vec<SocketAddr>, String> {
+    let key = key.to_ascii_lowercase();
+    if family == AskedFamily::Any
+        && let Some(answer) = TEST_ANY_FAMILY_ANSWERS.with(|map| map.borrow().get(&key).cloned())
+    {
+        return Ok(answer);
+    }
+    let records = TEST_FORWARD_OVERRIDES
+        .with(|map| map.borrow().get(&key).cloned())
+        .ok_or_else(|| TEST_LOOKUP_FAILURE.to_owned())?;
+    if family == AskedFamily::Any || records.is_empty() {
+        return Ok(records);
+    }
+    let answer: Vec<SocketAddr> = records
+        .into_iter()
+        .filter(|&record| AskedFamily::of(record) == family)
+        .collect();
+    if answer.is_empty() {
+        return Err(TEST_LOOKUP_FAILURE.to_owned());
+    }
+    Ok(answer)
 }
 
 /// Production forward resolver: queries the system resolver, reporting
@@ -324,11 +374,18 @@ fn resolve_forward_key(key: &str) -> Result<Vec<SocketAddr>, String> {
 /// upstream's per-list rule or log the failure.
 ///
 /// upstream: access.c:76-82 `getaddrinfo(tok, NULL, &hints, &res0)` with
-/// `PF_UNSPEC` and `SOCK_STREAM`; the full socket address is kept because
-/// access.c:124-126 compares the IPv6 `sin6_scope_id`.
+/// `PF_UNSPEC` and `SOCK_STREAM`, and clientname.c `check_name()` with the
+/// peer's family; the full socket address is kept because both compare the IPv6
+/// `sin6_scope_id`. `check_name()` also sets `AI_CANONNAME`, whose answer it
+/// never reads.
 #[cfg(not(test))]
-fn resolve_forward_key(key: &str) -> Result<Vec<SocketAddr>, String> {
+fn resolve_forward_key(key: &str, family: AskedFamily) -> Result<Vec<SocketAddr>, String> {
     let hints = AddrInfoHints {
+        address: match family {
+            AskedFamily::Any => 0,
+            AskedFamily::V4 => AddrFamily::Inet.into(),
+            AskedFamily::V6 => AddrFamily::Inet6.into(),
+        },
         socktype: SockType::Stream.into(),
         ..AddrInfoHints::default()
     };
@@ -373,6 +430,8 @@ thread_local! {
         RefCell::new(HashMap::new());
     pub(in crate::daemon) static TEST_FORWARD_OVERRIDES: RefCell<HashMap<String, Vec<SocketAddr>>> =
         RefCell::new(HashMap::new());
+    static TEST_ANY_FAMILY_ANSWERS: RefCell<HashMap<String, Vec<SocketAddr>>> =
+        RefCell::new(HashMap::new());
     pub(in crate::daemon) static TEST_NETGROUP_MEMBERS: RefCell<HashMap<String, Vec<String>>> =
         RefCell::new(HashMap::new());
 }
@@ -409,6 +468,16 @@ pub(crate) fn set_test_forward_records(name: &str, records: &[SocketAddr]) {
     });
 }
 
+/// Sets what the forward resolution of `name` answers when it is asked for any
+/// family, for a resolver that then leaves out some of the records.
+#[cfg(test)]
+pub(crate) fn set_test_any_family_answer(name: &str, records: &[SocketAddr]) {
+    TEST_ANY_FAMILY_ANSWERS.with(|map| {
+        map.borrow_mut()
+            .insert(name.to_ascii_lowercase(), records.to_vec());
+    });
+}
+
 /// Declares that `hosts` are members of `netgroup` for the duration of a test.
 ///
 /// The daemon's `@netgroup` matching consults this table via
@@ -431,5 +500,6 @@ pub(crate) fn set_test_netgroup_members(netgroup: &str, hosts: &[&str]) {
 pub(crate) fn clear_test_hostname_overrides() {
     TEST_HOSTNAME_OVERRIDES.with(|map| map.borrow_mut().clear());
     TEST_FORWARD_OVERRIDES.with(|map| map.borrow_mut().clear());
+    TEST_ANY_FAMILY_ANSWERS.with(|map| map.borrow_mut().clear());
     TEST_NETGROUP_MEMBERS.with(|map| map.borrow_mut().clear());
 }

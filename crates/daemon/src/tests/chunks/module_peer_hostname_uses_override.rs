@@ -8,7 +8,7 @@ fn module_peer_hostname_uses_override() {
     // back to the peer; a legitimate host does.
     set_test_forward_override("trusted.example.com", &[peer]);
     let mut cache = None;
-    let resolved = module_peer_hostname(&module, &mut cache, peer, true);
+    let resolved = module_peer_hostname(&module, &mut cache, SocketAddr::new(peer, 0), true);
     // upstream client_name() never folds the PTR name, so `%h` and
     // RSYNC_HOST_NAME keep its case; `hosts allow` still matches because the
     // matcher folds the host like upstream iwildmatch (access.c:61).

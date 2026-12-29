@@ -1,5 +1,5 @@
 use std::io;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
@@ -418,7 +418,7 @@ fn a_reverse_name_keeps_its_root_dot() {
 
     set_test_forward_override("dotted.example", &[peer]);
     assert_eq!(
-        resolve_peer_hostname(peer)
+        resolve_peer_hostname(SocketAddr::new(peer, 0))
             .unwrap_err()
             .log_line()
             .as_deref(),
@@ -428,7 +428,7 @@ fn a_reverse_name_keeps_its_root_dot() {
 
     set_test_forward_override("dotted.example.", &[peer]);
     assert_eq!(
-        resolve_peer_hostname(peer).as_deref(),
+        resolve_peer_hostname(SocketAddr::new(peer, 0)).as_deref(),
         Ok("dotted.example.")
     );
 }
@@ -457,7 +457,7 @@ fn module_peer_hostname_returns_none_when_lookup_disabled() {
     };
     let mut cache = None;
     let addr = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let result = module_peer_hostname(&def, &mut cache, addr, false);
+    let result = module_peer_hostname(&def, &mut cache, SocketAddr::new(addr, 0), false);
     assert!(result.is_none());
 }
 
@@ -469,7 +469,7 @@ fn module_peer_hostname_returns_none_when_no_hostname_patterns() {
     };
     let mut cache = None;
     let addr = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let result = module_peer_hostname(&def, &mut cache, addr, true);
+    let result = module_peer_hostname(&def, &mut cache, SocketAddr::new(addr, 0), true);
     assert!(result.is_none());
 }
 
@@ -481,7 +481,7 @@ fn module_peer_hostname_uses_cache() {
     };
     let mut cache = Some(Ok("cached.example.com".to_owned()));
     let addr = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let result = module_peer_hostname(&def, &mut cache, addr, true);
+    let result = module_peer_hostname(&def, &mut cache, SocketAddr::new(addr, 0), true);
     assert_eq!(result, Some("cached.example.com"));
 }
 
@@ -493,7 +493,11 @@ fn peer_name_lookup_failures_log_upstream_lines() {
     clear_test_hostname_overrides();
     let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7));
     let other = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1));
-    let line = |ip| resolve_peer_hostname(ip).unwrap_err().log_line();
+    let line = |ip| {
+        resolve_peer_hostname(SocketAddr::new(ip, 0))
+            .unwrap_err()
+            .log_line()
+    };
 
     set_test_hostname_override(peer, None);
     assert_eq!(
@@ -520,7 +524,74 @@ fn peer_name_lookup_failures_log_upstream_lines() {
     );
 
     set_test_forward_override("ptr.example", &[other, peer]);
-    assert_eq!(resolve_peer_hostname(peer).as_deref(), Ok("ptr.example"));
+    assert_eq!(
+        resolve_peer_hostname(SocketAddr::new(peer, 0)).as_deref(),
+        Ok("ptr.example")
+    );
+}
+
+// WHY: rsync 3.5.3 asks for the name's addresses of the peer's family
+// (clientname.c check_name()). A resolver that knows the name from multicast DNS
+// can answer a question for any family with the IPv6 address alone. The peer was
+// called spoofed then, and `hosts allow = NAME` refused the host it names.
+#[test]
+fn a_peer_name_is_confirmed_in_the_family_of_the_peer() {
+    clear_test_hostname_overrides();
+    let v4: SocketAddr = "192.0.2.7:0".parse().expect("address");
+    let v6: SocketAddr = "[2001:db8::7]:0".parse().expect("address");
+    set_test_forward_records("both.example", &[v4, v6]);
+    for (peer, other) in [(v4, v6), (v6, v4)] {
+        set_test_hostname_override(peer.ip(), Some("both.example"));
+        set_test_any_family_answer("both.example", &[other]);
+        assert_eq!(
+            resolve_peer_hostname(peer).as_deref(),
+            Ok("both.example"),
+            "{peer}"
+        );
+    }
+
+    // The control: no address of the peer's family confirms nothing.
+    set_test_forward_records("both.example", &[v6]);
+    assert_eq!(
+        resolve_peer_hostname(v4).unwrap_err().log_line().as_deref(),
+        Some("forward name lookup for both.example failed: Name or service not known")
+    );
+}
+
+// WHY: a token of `hosts allow` is looked up in any family (access.c
+// match_hostname()), so a host is matched by whichever address it uses. The
+// answer for one family is not enough for it.
+#[test]
+fn a_config_token_is_resolved_in_any_family() {
+    clear_test_hostname_overrides();
+    let v4: SocketAddr = "192.0.2.7:0".parse().expect("address");
+    let v6: SocketAddr = "[2001:db8::7]:0".parse().expect("address");
+    set_test_any_family_answer("lan.example", &[v4, v6]);
+
+    for peer in [v4, v6] {
+        assert!(
+            module_naming_lan_host(false).permits_peer(
+                &crate::daemon::peer_address::PeerAddress::from_socket(peer),
+                PeerHost::new(None, false)
+            ),
+            "{peer}"
+        );
+    }
+}
+
+// WHY: fe80::1 on another interface is another host. rsync 3.5.3 compares the
+// scope id too (clientname.c compare_addrinfo_sockaddr()), and here a record
+// without one does not match either, unlike for a token of the configuration.
+#[test]
+fn a_peer_name_is_confirmed_on_the_interface_of_the_peer() {
+    clear_test_hostname_overrides();
+    let peer = link_local_record(2);
+    set_test_hostname_override(peer.ip(), Some("lan.example"));
+
+    for (scope, confirmed) in [(2, true), (3, false), (0, false)] {
+        set_test_forward_records("lan.example", &[link_local_record(scope)]);
+        assert_eq!(resolve_peer_hostname(peer).is_ok(), confirmed, "{scope}");
+    }
 }
 
 // WHY: client_name() parses the peer string with AI_NUMERICHOST before any
@@ -546,7 +617,7 @@ fn unaddressed_peer_is_unknown_without_a_lookup_or_log_line() {
     set_test_hostname_override(unaddressed, Some("resolved.example"));
     set_test_forward_override("resolved.example", &[unaddressed]);
 
-    let failure = resolve_peer_hostname(unaddressed).unwrap_err();
+    let failure = resolve_peer_hostname(SocketAddr::new(unaddressed, 0)).unwrap_err();
     assert_eq!(failure, NameLookupFailure::Unaddressed);
     assert_eq!(failure.log_line(), None);
 }
@@ -679,7 +750,7 @@ fn per_module_reverse_lookup_gates_resolution_when_global_disabled() {
     let mut cache = None;
     let effective = global_reverse_lookup || enabled.reverse_lookup;
     assert_eq!(
-        module_peer_hostname(&enabled, &mut cache, addr, effective),
+        module_peer_hostname(&enabled, &mut cache, SocketAddr::new(addr, 0), effective),
         Some("host.example.com"),
     );
 
@@ -692,7 +763,7 @@ fn per_module_reverse_lookup_gates_resolution_when_global_disabled() {
     let mut cache = None;
     let effective = global_reverse_lookup || disabled.reverse_lookup;
     assert_eq!(
-        module_peer_hostname(&disabled, &mut cache, addr, effective),
+        module_peer_hostname(&disabled, &mut cache, SocketAddr::new(addr, 0), effective),
         None
     );
 
