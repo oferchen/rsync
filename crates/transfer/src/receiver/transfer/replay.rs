@@ -644,7 +644,9 @@ impl ReceiverContext {
             // pre-image is backed up by copy first (generator.c:2763-2768);
             // otherwise a temp file is staged and renamed over it.
             let inplace = self.config.write.inplace;
-            if inplace {
+            // A resend has its backup from the first row; the file now holds
+            // what failed the check (generator.c check_for_finished_files()).
+            if inplace && !redoing {
                 self.backup_existing_dest_by_copy(
                     dest_dir,
                     &file_path,

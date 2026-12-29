@@ -37,6 +37,8 @@ const COLLISION: (usize, usize) = (171, 258);
 
 /// Returns `(basis, source)`: the source's first block differs from the
 /// basis's but collides on the rolling sum and the 2-byte seeded MD5 prefix.
+/// The source is longer, so the result of the failed first pass is neither of
+/// the two, and a backup made from it is not taken for the original.
 fn fixture() -> (Vec<u8>, Vec<u8>) {
     let block: Vec<u8> = (0..700u32).map(|i| (i * 89 % 241 + 5) as u8).collect();
     let mut window = block.clone();
@@ -48,7 +50,7 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
     let tail: Vec<u8> = (0..1400u32).map(|i| (i * 7 % 253) as u8).collect();
     (
         [block.as_slice(), tail.as_slice()].concat(),
-        [window.as_slice(), tail.as_slice()].concat(),
+        [window.as_slice(), tail.as_slice(), b"added at the end"].concat(),
     )
 }
 
@@ -136,6 +138,18 @@ fn redo_commit_backs_up_the_original() {
 #[test]
 fn partial_keep_backs_up_the_original_before_the_redo() {
     pull_leaves_backup_of_original(&["--partial"]);
+}
+
+/// `--inplace`, which `--append-verify` implies: the first pass copies the
+/// original to its backup and then overwrites it. A second backup before the
+/// redo would replace that copy with the contents that failed verification.
+///
+/// upstream: generator.c check_for_finished_files() - `make_backups =
+/// -make_backups; /* avoid dup backup w/inplace */`
+#[test]
+fn inplace_redo_keeps_the_backup_of_the_first_pass() {
+    pull_leaves_backup_of_original(&["--inplace"]);
+    pull_leaves_backup_of_original(&["--append-verify"]);
 }
 
 /// `--partial-dir`: the partial goes aside, the original stays in place until

@@ -188,6 +188,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A local copy with a delete option copies all files when a filter file at the destination cannot be opened. It stops deleting, names the file and exits 23; before, it could leave out the whole directory. rsync deletes there without the rules (#9759, #9793)
 - With `--backup-dir` and a suffix, a name that is both a directory and a suffixed backup is refused, as in rsync 3.5.3: exit 11 for a file that would be replaced, 23 for a deletion. The older backup was lost, exit 0 (#9787, #9794)
 - A local copy with `--inplace --backup` keeps the old file, exit 23, when closing its backup fails, as some filesystems report a full disk only there (#9789, #9794)
+- With `--inplace --backup` or `--append-verify --backup`, a push, pull or replayed batch keeps the backup of a file that fails its check and is sent again. A second backup replaced the old contents with the wrong ones, exit 0 (#9846)
 - Every `--delete` option stops deleting once a destination directory cannot be listed, unless `--ignore-errors` is given (#8950, #9669)
 - **Still open:** a push or pull with `--delete` can delete files that a filter file at the destination, or a negated rule, protects (#9395, #9479, #9695, #9698). When a remote-shell server's own sandbox denies it a filter file, the run now ends with exit 11 and deletes nothing (#9478, #9784)
 - Deletions are held back after a source read error or an incomplete file list (#7082, #7828, #8332)

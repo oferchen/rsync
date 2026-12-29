@@ -920,6 +920,15 @@ fn batched_update_lines(replay: &Replay) -> Vec<String> {
         .collect()
 }
 
+/// Every `failed verification` line on stderr.
+fn failed_verification_lines(replay: &Replay) -> Vec<String> {
+    String::from_utf8_lossy(&replay.output.stderr)
+        .lines()
+        .filter(|line| line.contains("failed verification"))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Asserts that oc's replay ends like upstream's: exit code, destination
 /// tree and the lines `select` picks; and that upstream printed `expected`,
 /// so the cell cannot pass on two silent runs.
@@ -961,20 +970,46 @@ fn replay_applies_the_recorded_resend_after_a_failed_verification() {
         return;
     };
     let (oc, upstream) = harness.replay_into_changed_seed(&|_| {}, &["-i"]);
-    let warnings = |replay: &Replay| -> Vec<String> {
-        String::from_utf8_lossy(&replay.output.stderr)
-            .lines()
-            .filter(|line| line.contains("failed verification"))
-            .map(str::to_string)
-            .collect()
-    };
     assert_replays_agree(
         &oc,
         &upstream,
-        &warnings,
+        &failed_verification_lines,
         "WARNING: f2 failed verification -- update discarded (may try again).",
     );
     assert_eq!(oc.output.status.code(), Some(0), "{}", oc.label);
+}
+
+/// In place, the first row overwrites the file and the resend finds what
+/// failed the check, so the backup is made once, before the first row. The
+/// seed's `f2` has an end the first row cuts off, so a backup of that result
+/// is not taken for the original.
+///
+/// upstream: generator.c check_for_finished_files() - `make_backups =
+/// -make_backups; /* avoid dup backup w/inplace */`
+#[test]
+fn replayed_resend_in_place_keeps_the_first_backup() {
+    let mut record = REDO_RECORD_FLAGS.to_vec();
+    record.push("--inplace");
+    let Some(harness) = redo_harness(&record) else {
+        return;
+    };
+    let old = [redo_basis().as_slice(), b"old end\n"].concat();
+    let (oc, upstream) = harness.replay_into_changed_seed(
+        &|dest| rewrite_backdated(dest, "f2", &old),
+        &["-i", "--inplace", "--backup"],
+    );
+    assert_replays_agree(
+        &oc,
+        &upstream,
+        &failed_verification_lines,
+        "WARNING: f2 failed verification -- update retained (may try again).",
+    );
+    let backup = &upstream.tree["f2~"];
+    assert!(
+        backup.ends_with(&format!("bytes={old:?}")),
+        "{}: the backup must have the old contents, got {backup}",
+        upstream.label
+    );
 }
 
 /// A resend row for a file the replaying generator did not want is skipped
