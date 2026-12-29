@@ -30,7 +30,7 @@ use super::{apply_source_acls_if_requested, sync_acls_if_requested};
 
 use super::executor::non_empty_path;
 use super::{
-    BackupCopyError, BackupCopyStep, BackupDirCache, BackupFailure, CopyComparison, DeleteTiming,
+    BackupCopyError, BackupCopyStep, BackupDirCache, CopyComparison, DeleteTiming,
     DestinationWriteGuard, HardLinkTracker, LiteralLatch, LocalCopyAction, LocalCopyArgumentError,
     LocalCopyError, LocalCopyErrorKind, LocalCopyExecution, LocalCopyFileKind, LocalCopyMetadata,
     LocalCopyOptions, LocalCopyProgress, LocalCopyRecord, LocalCopyRecordHandler, LocalCopyReport,
@@ -403,8 +403,8 @@ pub(crate) struct CopyContext<'a> {
     /// wins and the duplicate is neither transferred nor itemized. A later
     /// source's same-destination non-directory entry is skipped silently.
     claimed_destinations: HashSet<PathBuf>,
-    /// `--backup-dir` chain validated by this session's previous backup.
-    /// upstream: backup.c:88-99 copy_valid_path() static `backup_dir_buf`.
+    /// Whether this session has made its `--backup-dir`.
+    /// upstream: rsync 3.5.3 backup.c backup_name() static `initialized`.
     backup_dir_cache: BackupDirCache,
     /// Cache of parent directories whose existence has been verified, mapping
     /// each verified parent to its filesystem device id once resolved.

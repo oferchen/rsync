@@ -133,9 +133,8 @@ use ::metadata::MetadataOptions;
 
 use crate::fuzzy::{FuzzyMatcher, trace_fuzzy_basis_selected};
 use crate::local_copy::{
-    BackupFailure, CopyContext, CopyMethodKind, CreatedEntryKind, DeltaBasis, InplaceBackup,
-    LocalCopyAction, LocalCopyChangeSet, LocalCopyError, LocalCopyExecution, LocalCopyMetadata,
-    LocalCopyRecord,
+    CopyContext, CopyMethodKind, CreatedEntryKind, DeltaBasis, InplaceBackup, LocalCopyAction,
+    LocalCopyChangeSet, LocalCopyError, LocalCopyExecution, LocalCopyMetadata, LocalCopyRecord,
 };
 
 use super::super::super::append::{AppendMode, determine_append_mode};
@@ -378,21 +377,21 @@ pub(in crate::local_copy) fn execute_transfer_once(
         } else {
             // upstream: rsync.c:898 - `make_backup(fname, False)` tries a
             // hard link into the backup area before renaming.
-            match context.backup_existing_entry(
+            if let Err(error) = context.backup_existing_entry(
                 destination,
                 relative,
                 existing.file_type(),
                 false,
                 "receiver",
             ) {
-                Ok(()) => {}
+                if context.delay_updates_enabled() {
+                    context.settle_delayed_backup(error)?;
+                    return Ok(TransferOutcome::Complete);
+                }
                 // upstream: rsync.c:899-900 - `if (!ok)
-                // exit_cleanup(RERR_FILEIO)`. A backup directory that
-                // make_path() cannot create fails get_backup_name() without a
-                // message (backup.c:206-208), so the run ends on the exit line
-                // alone.
-                Err(BackupFailure::Root(_)) => return Err(LocalCopyError::backup_dir_failed()),
-                Err(BackupFailure::Other(error)) => return Err(error),
+                // exit_cleanup(RERR_FILEIO)`; the walk's
+                // `report_commit_failure()` turns the tagged error into it.
+                return Err(error);
             }
             // When a rename moved the basis file, delta transfer must read
             // matched blocks from the backup location. The delta signature is

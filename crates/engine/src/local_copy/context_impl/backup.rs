@@ -78,6 +78,14 @@ impl CopyContext<'_> {
     /// (backup.c:432-433) under `INFO_GTE(BACKUP, 1)` once the backup has been
     /// placed successfully. The wording matches upstream byte-for-byte:
     /// `backed up <fname> to <buf>`.
+    ///
+    /// `Ok` lets the caller remove or replace `destination`, so it means that
+    /// the backup exists, that upstream makes none for this entry, or that
+    /// `destination` itself is gone. "Not found" about the backup side is an
+    /// error: another program can remove the backup directory at any time.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `make_backup_inner()` returns 3 only when
+    /// `x_lstat(fname)` fails; every later failure returns 0.
     pub(super) fn backup_existing_entry(
         &mut self,
         destination: &Path,
@@ -85,7 +93,7 @@ impl CopyContext<'_> {
         file_type: impl Into<fast_io::EntryFileType>,
         prefer_rename: bool,
         role: &'static str,
-    ) -> Result<(), BackupFailure> {
+    ) -> Result<(), LocalCopyError> {
         if !self.options.backup_enabled() || self.mode.is_dry_run() {
             return Ok(());
         }
@@ -108,6 +116,7 @@ impl CopyContext<'_> {
             self.options.backup_directory(),
             self.options.backup_suffix(),
         );
+        let failed = |error| LocalCopyError::backup(destination, &backup_path, error);
 
         if let Some(parent) = backup_path.parent()
             && !parent.as_os_str().is_empty()
@@ -121,7 +130,8 @@ impl CopyContext<'_> {
                 parent,
                 &self.metadata_options(),
                 &self.backup_dir_cache,
-            )?;
+            )
+            .map_err(failed)?;
         }
 
         // upstream: backup.c:289-310 - honour --safe-links BEFORE the
@@ -141,11 +151,11 @@ impl CopyContext<'_> {
         } else {
             match create_backup_hard_link(destination, &backup_path) {
                 Ok(()) => Some(BackupStrategy::HardLink),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) if is_vanished(&error, destination) => return Ok(()),
                 // upstream: backup.c:318-327 - a stale backup entry is
                 // removed and the hard link retried once.
                 Err(error) if is_stale_backup_conflict(&error) => {
-                    remove_stale_backup_entry(&backup_path)?;
+                    remove_stale_backup_entry(&backup_path).map_err(failed)?;
                     match create_backup_hard_link(destination, &backup_path) {
                         Ok(()) => Some(BackupStrategy::HardLink),
                         Err(_) => None,
@@ -170,7 +180,7 @@ impl CopyContext<'_> {
         } else {
             match backup_rename(destination, &backup_path) {
                 Ok(()) => BackupStrategy::Rename,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) if is_vanished(&error, destination) => return Ok(()),
                 // upstream: backup.c:318-327 - link_or_rename failing with EEXIST or
                 // EISDIR is recoverable: lstat the target and call delete_item with
                 // DEL_RECURSE, then retry. EISDIR fires when the backup-dir already
@@ -184,10 +194,8 @@ impl CopyContext<'_> {
                 // so a genuine permission error falls through to the retry-and-fail
                 // path unchanged.
                 Err(error) if is_stale_backup_conflict(&error) => {
-                    remove_stale_backup_entry(&backup_path)?;
-                    fs::rename(destination, &backup_path).map_err(|rename_error| {
-                        LocalCopyError::io("create backup", backup_path.clone(), rename_error)
-                    })?;
+                    remove_stale_backup_entry(&backup_path).map_err(failed)?;
+                    fs::rename(destination, &backup_path).map_err(failed)?;
                     BackupStrategy::Rename
                 }
                 Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
@@ -205,7 +213,11 @@ impl CopyContext<'_> {
                         self.options.devices_enabled(),
                         self.options.specials_enabled(),
                         self.options.fake_super_enabled(),
-                    )? {
+                    )
+                    .map_err(|error| match error.into_kind() {
+                        LocalCopyErrorKind::Io { source, .. } => failed(source),
+                        kind => kind.into(),
+                    })? {
                         Some(strategy) => strategy,
                         // upstream: backup.c:386-397 - a non-regular file that is
                         // neither backed up as a device/special (gates off) nor a
@@ -214,9 +226,7 @@ impl CopyContext<'_> {
                         None => return Ok(()),
                     }
                 }
-                Err(error) => {
-                    return Err(LocalCopyError::io("create backup", backup_path, error).into());
-                }
+                Err(error) => return Err(failed(error)),
             }
         };
 
@@ -331,6 +341,128 @@ impl CopyContext<'_> {
         Ok(())
     }
 
+    /// Backs up an entry the generator is about to replace with a new symlink,
+    /// device or special. `false` means that the backup failed: that is
+    /// reported, and the caller keeps the entry and goes on.
+    ///
+    /// upstream: rsync 3.5.3 generator.c `atomic_create()` - `if
+    /// (!make_backup(fname, skip_atomic)) return 0`.
+    pub(super) fn backup_before_create(
+        &mut self,
+        destination: &Path,
+        relative: Option<&Path>,
+        file_type: impl Into<fast_io::EntryFileType>,
+    ) -> Result<bool, LocalCopyError> {
+        self.generator_backup(destination, relative, file_type, false)
+            .map(|failure| failure.is_none())
+    }
+
+    /// Backs up an entry the generator is about to delete. A failed backup is
+    /// reported and its error returned: the entry must then stay.
+    ///
+    /// upstream: rsync 3.5.3 delete.c `delete_item_with_stat()` - `ok =
+    /// make_backup(fbuf, True)`, and on failure `delete_file: make_backup(%s)
+    /// failed` with `DR_FAILURE`.
+    pub(super) fn backup_before_delete(
+        &mut self,
+        destination: &Path,
+        relative: Option<&Path>,
+        file_type: impl Into<fast_io::EntryFileType>,
+    ) -> Result<Option<io::Error>, LocalCopyError> {
+        let failure = self.generator_backup(destination, relative, file_type, true)?;
+        if let Some(error) = &failure {
+            let name = relative
+                .or_else(|| destination.file_name().map(Path::new))
+                .unwrap_or(destination);
+            logging::escape::eprint_terminal_fmt(format_args!(
+                "rsync: [generator] delete_file: make_backup({}) failed: {}",
+                name.display().to_string().replace('\\', "/"),
+                crate::local_copy::upstream_io_error(error),
+            ));
+        }
+        Ok(failure)
+    }
+
+    /// [`Self::backup_existing_entry`] for the generator, which reports a
+    /// failed backup and goes on where the receiver ends the run.
+    fn generator_backup(
+        &mut self,
+        destination: &Path,
+        relative: Option<&Path>,
+        file_type: impl Into<fast_io::EntryFileType>,
+        prefer_rename: bool,
+    ) -> Result<Option<io::Error>, LocalCopyError> {
+        let Err(error) = self.backup_existing_entry(
+            destination,
+            relative,
+            file_type,
+            prefer_rename,
+            "generator",
+        ) else {
+            return Ok(None);
+        };
+        let failure = error.into_commit_failure()?;
+        self.report_generator_backup_failure(&failure);
+        Ok(Some(failure))
+    }
+
+    /// Prints why the generator could not make a backup and records it, so the
+    /// run finishes `RERR_PARTIAL` (23).
+    fn report_generator_backup_failure(&mut self, error: &io::Error) {
+        use crate::commit_failure::{CommitOp, commit_op_destination, commit_op_failure};
+
+        let what = match commit_op_failure(error) {
+            Some((CommitOp::BackupDir, root)) => {
+                format!(
+                    "backup mkdir {} failed",
+                    crate::local_copy::full_fname(root)
+                )
+            }
+            Some((_, existing)) => {
+                let backup = commit_op_destination(error).unwrap_or(existing);
+                format!(
+                    "keep_backup failed: {} -> \"{}\"",
+                    crate::local_copy::full_fname(existing),
+                    backup
+                        .strip_prefix(self.destination_root())
+                        .unwrap_or(backup)
+                        .display()
+                )
+            }
+            None => "keep_backup failed".to_owned(),
+        };
+        crate::local_copy::report_generator_failure(self, &what, error);
+    }
+
+    /// Settles a failed backup of a `--delay-updates` file: it is reported and
+    /// the file keeps its old contents, but the run goes on.
+    ///
+    /// upstream: rsync 3.5.3 receiver.c `handle_delayed_updates()` - `if
+    /// (make_backups > 0 && !make_backup(fname, False)) continue`.
+    pub(super) fn settle_delayed_backup(
+        &mut self,
+        error: LocalCopyError,
+    ) -> Result<(), LocalCopyError> {
+        use crate::commit_failure::{commit_op_destination, commit_op_failure};
+
+        let failure = error.into_commit_failure()?;
+        let line = commit_op_failure(&failure).and_then(|(op, operand)| {
+            let backup = commit_op_destination(&failure);
+            op.failure_line(
+                &crate::local_copy::full_fname(operand),
+                backup.map(|path| path.strip_prefix(self.destination_root()).unwrap_or(path)),
+                &crate::local_copy::upstream_io_error(&failure),
+                None,
+            )
+        });
+        let Some(line) = line else {
+            return Err(LocalCopyError::backup_dir_failed());
+        };
+        logging::escape::eprint_terminal_line(&line);
+        self.record_create_error();
+        Ok(())
+    }
+
     /// Backs up an existing regular destination file by COPYING it aside,
     /// leaving the destination inode in place for an `--inplace` rewrite.
     ///
@@ -365,13 +497,25 @@ impl CopyContext<'_> {
             // upstream: backup.c:copy_valid_path() - create any new backup
             // subdirectories, mirroring the source dir attrs onto each and
             // clearing non-directory obstructions.
-            create_backup_parents(
+            let made = create_backup_parents(
                 self.destination_root(),
                 self.options.backup_directory(),
                 parent,
                 &self.metadata_options(),
                 &self.backup_dir_cache,
-            )?;
+            );
+            // upstream: rsync 3.5.3 generator.c `recv_generator()`, label
+            // `backup_failed` - only this file is left alone.
+            if let Err(error) = made {
+                let error = crate::commit_failure::attach_commit_op_between(
+                    crate::commit_failure::CommitOp::Backup,
+                    destination,
+                    Some(&backup_path),
+                    error,
+                );
+                self.report_generator_backup_failure(&error);
+                return Ok(InplaceBackup::Refused);
+            }
         }
 
         // upstream: generator.c:2383-2396 (delta) and util1.c:347-376 (the
@@ -491,7 +635,12 @@ impl CopyContext<'_> {
         // generator.c:2149's DEL_FOR_FILE removal) always calls
         // `make_backup(fbuf, True)`, so the hard-link tier is skipped here
         // exactly as it is for a genuine delete-pass removal.
-        self.backup_existing_entry(destination, relative, file_type, true, "generator")?;
+        if let Some(error) = self.backup_before_delete(destination, relative, file_type)? {
+            // The entry stays, so nothing can be created at its name.
+            return Err(
+                LocalCopyError::io("remove existing destination", destination, error).reported(),
+            );
+        }
 
         if file_type.is_dir() {
             self.record_make_room_contents(destination, relative)?;
@@ -546,6 +695,18 @@ impl CopyContext<'_> {
     }
 }
 
+/// Whether a hard-link or rename into the backup area failed because the entry
+/// to back up is gone. `ENOENT` can also name the backup side, so the entry is
+/// looked at again.
+///
+/// upstream: rsync 3.5.3 delete.c `delete_item_with_stat()` - "ENOENT can name
+/// the backup path rather than the original."
+fn is_vanished(error: &io::Error, existing: &Path) -> bool {
+    error.kind() == io::ErrorKind::NotFound
+        && fast_io::destination_at::entry_metadata(existing)
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
 /// Returns `true` when a hard-link or rename attempt into the backup area
 /// failed because a stale entry already occupies `backup_path`.
 ///
@@ -571,33 +732,15 @@ fn is_stale_backup_conflict(error: &io::Error) -> bool {
 /// upstream: `backup.c:318-327` - `make_backup()` lstats the stale backup
 /// target and calls `delete_item(...DEL_FOR_BACKUP | DEL_RECURSE)` before
 /// retrying `link_or_rename()`.
-fn remove_stale_backup_entry(backup_path: &Path) -> Result<(), LocalCopyError> {
-    match fs::symlink_metadata(backup_path) {
-        Ok(meta) if meta.is_dir() => fs::remove_dir_all(backup_path).map_err(|remove_error| {
-            LocalCopyError::io(
-                "remove existing backup directory",
-                backup_path,
-                remove_error,
-            )
-        }),
-        Ok(_) => {
-            if let Err(remove_error) = fs::remove_file(backup_path)
-                && remove_error.kind() != io::ErrorKind::NotFound
-            {
-                return Err(LocalCopyError::io(
-                    "remove existing backup",
-                    backup_path,
-                    remove_error,
-                ));
-            }
-            Ok(())
-        }
-        Err(meta_error) if meta_error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(meta_error) => Err(LocalCopyError::io(
-            "stat existing backup",
-            backup_path,
-            meta_error,
-        )),
+fn remove_stale_backup_entry(backup_path: &Path) -> io::Result<()> {
+    let removed = match fs::symlink_metadata(backup_path) {
+        Ok(meta) if meta.is_dir() => return fs::remove_dir_all(backup_path),
+        Ok(_) => fs::remove_file(backup_path),
+        Err(error) => Err(error),
+    };
+    match removed {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
     }
 }
 

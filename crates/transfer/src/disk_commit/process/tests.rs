@@ -787,6 +787,37 @@ fn make_backup_backup_dir_clears_nondir_obstruction() {
     );
 }
 
+/// Another program can remove a backup directory between two files. The next
+/// replaced file still gets its backup: the directory is looked at for every
+/// backup and made again.
+///
+/// upstream: rsync 3.5.3 backup.c `copy_valid_path()`.
+#[test]
+fn make_backup_makes_a_removed_backup_subdir_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest_dir = dir.path().join("dst");
+    fs::create_dir_all(dest_dir.join("d")).unwrap();
+    let backup_dir = dir.path().join("bak");
+    let config = BackupConfig {
+        dir_cache: Default::default(),
+        dest_dir: dest_dir.clone(),
+        backup_dir: Some(backup_dir.clone()),
+        suffix: std::ffi::OsString::new(),
+    };
+    let disk_config = DiskCommitConfig::default();
+    let back_up = |name: &str| {
+        let file_path = dest_dir.join("d").join(name);
+        fs::write(&file_path, name).unwrap();
+        make_backup(&file_path, &config, disk_config.backup_env())
+    };
+
+    back_up("a").expect("the first backup makes bak/d");
+    fs::rename(backup_dir.join("d"), dir.path().join("moved")).unwrap();
+    back_up("x").expect("the second backup makes bak/d again");
+
+    assert_eq!(fs::read(backup_dir.join("d/x")).unwrap(), b"x");
+}
+
 /// Verifies `make_backup_copy` (the `--inplace --backup` path) DUPLICATES the
 /// original to the backup and LEAVES the original in place, unlike `make_backup`
 /// which renames it away. Preserving the original is the whole point: under

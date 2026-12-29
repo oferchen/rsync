@@ -478,7 +478,15 @@ pub(crate) fn clear_device_obstacle(
         OsStr::to_os_string,
     );
     if context.options().should_backup_before_delete(&name) {
-        context.backup_existing_entry(destination, relative, file_type, true, "generator")?;
+        // upstream: delete.c delete_item() - a failed make_backup() is
+        // DR_FAILURE: the node stays.
+        if context
+            .backup_before_delete(destination, relative, file_type)?
+            .is_some()
+        {
+            report_make_way_failure(context, destination, relative, MakeWayFor::File);
+            return Ok(false);
+        }
     }
 
     // upstream: delete.c:230-236 - whichever arm ran, the node is gone by the
@@ -584,13 +592,14 @@ fn clear_contents(
             // upstream: delete.c:230 - `make_backup(fbuf, True)`; the item is
             // unlinked outright right after whichever strategy placed the
             // backup, so the hard-link tier is skipped.
-            context.backup_existing_entry(
-                &path,
-                child_relative.as_deref(),
-                file_type,
-                true,
-                "generator",
-            )?;
+            if context
+                .backup_before_delete(&path, child_relative.as_deref(), file_type)?
+                .is_some()
+            {
+                // The child stays, so the caller's rmdir finds the directory
+                // populated and refuses the replacement.
+                continue;
+            }
         }
 
         match fs::remove_file(&path) {

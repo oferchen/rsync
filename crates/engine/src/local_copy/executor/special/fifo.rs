@@ -356,13 +356,10 @@ pub(crate) fn copy_fifo(
         // upstream: generator.c:2521 atomic_create() - `make_backup(fname,
         // skip_atomic)` with `skip_atomic` false here, so the hard-link tier
         // runs before the rename.
-        context.backup_existing_entry(
-            destination,
-            relative,
-            existing.file_type(),
-            false,
-            "generator",
-        )?;
+        if !context.backup_before_create(destination, relative, existing.file_type())? {
+            context.register_progress();
+            return Ok(());
+        }
         if let Err(error) = remove_replaced_entry(destination) {
             report_mknod_failure(context, destination, &error);
             context.register_progress();

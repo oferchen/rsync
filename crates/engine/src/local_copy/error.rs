@@ -6,7 +6,8 @@ use std::time::{Duration, SystemTime};
 use thiserror::Error;
 
 use crate::commit_failure::{
-    CommitDisposition, CommitOp, attach_commit_op, commit_op_destination, commit_op_failure,
+    CommitDisposition, CommitOp, attach_commit_op, attach_commit_op_between, commit_op_destination,
+    commit_op_failure,
 };
 
 use super::LocalCopyReport;
@@ -172,6 +173,34 @@ impl LocalCopyError {
             path,
             attach_commit_op(CommitOp::Write, path, source),
         )
+    }
+
+    /// Constructs a failed backup of `existing` to the name `backup`.
+    ///
+    /// The error is tagged as the backup stage, so an `ENOENT` from the backup
+    /// side is never taken for a source that vanished, and a replaced file's
+    /// failed backup ends the copy with `RERR_FILEIO`.
+    ///
+    /// upstream: rsync 3.5.3 rsync.c `finish_transfer()` - `if (!ok)
+    /// exit_cleanup(RERR_FILEIO)`.
+    #[must_use]
+    pub(crate) fn backup(existing: &Path, backup: &Path, source: io::Error) -> Self {
+        Self::io(
+            "create backup",
+            backup,
+            attach_commit_op_between(CommitOp::Backup, existing, Some(backup), source),
+        )
+    }
+
+    /// The tagged error of a failed receiver stage, or `self` unchanged when
+    /// no stage claimed it.
+    pub(crate) fn into_commit_failure(self) -> Result<io::Error, Self> {
+        match self.kind {
+            LocalCopyErrorKind::Io { source, .. } if commit_op_failure(&source).is_some() => {
+                Ok(source)
+            }
+            kind => Err(Self::new(kind)),
+        }
     }
 
     /// Constructs an error for a source argument whose initial `link_stat`

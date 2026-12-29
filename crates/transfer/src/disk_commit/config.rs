@@ -69,7 +69,7 @@ pub struct BackupConfig {
     pub backup_dir: Option<PathBuf>,
     /// Backup file suffix (default `~`).
     pub suffix: OsString,
-    /// `--backup-dir` chain validated by the session's previous backup.
+    /// Whether the session has made its `--backup-dir`.
     pub dir_cache: Arc<engine::BackupDirCache>,
 }
 

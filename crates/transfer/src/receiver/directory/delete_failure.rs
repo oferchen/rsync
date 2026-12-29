@@ -126,9 +126,14 @@ impl DeleteNotice {
 
 /// Classifies `failure` the way `delete_item()` does.
 ///
-/// upstream: delete.c:260-269.
+/// A backup's `ENOENT` can name the backup side, and then the victim is still
+/// there: it is a failure. `remove_file_victim` reports a victim that vanished
+/// during its backup as [`DeleteStep::Unlink`].
+///
+/// upstream: delete.c:260-269; rsync 3.5.3 delete.c `delete_item_with_stat()`
+/// - "ENOENT can name the backup path rather than the original."
 pub(in crate::receiver) fn classify(failure: &DeleteFailure) -> DeleteVerdict {
-    if failure.error.kind() == io::ErrorKind::NotFound {
+    if failure.error.kind() == io::ErrorKind::NotFound && failure.step != DeleteStep::MakeBackup {
         DeleteVerdict::Vanished
     } else if failure.step == DeleteStep::Rmdir && super::obstacle::is_not_empty(&failure.error) {
         DeleteVerdict::NotEmpty
@@ -262,15 +267,26 @@ mod tests {
         DeleteFailure::new(step, io::Error::from_raw_os_error(errno))
     }
 
+    /// A backup directory that is gone must not count as a deleted file: the
+    /// file is still there, and the run has to say so with exit 23.
+    ///
+    /// upstream: rsync 3.5.3 delete.c `delete_item_with_stat()`.
+    #[test]
+    fn a_missing_backup_side_is_a_failure() {
+        assert_eq!(
+            classify(&DeleteFailure::new(
+                DeleteStep::MakeBackup,
+                io::Error::from(io::ErrorKind::NotFound)
+            )),
+            DeleteVerdict::Failed
+        );
+    }
+
     /// upstream: delete.c:268-269 - a victim that vanished before the
-    /// removal is a success, whatever the step.
+    /// removal is a success.
     #[test]
     fn a_vanished_victim_is_not_a_failure() {
-        for step in [
-            DeleteStep::Rmdir,
-            DeleteStep::MakeBackup,
-            DeleteStep::Unlink,
-        ] {
+        for step in [DeleteStep::Rmdir, DeleteStep::Unlink] {
             assert_eq!(
                 classify(&DeleteFailure::new(
                     step,

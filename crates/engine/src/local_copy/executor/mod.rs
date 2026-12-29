@@ -42,8 +42,8 @@ pub use file::{
     trace_make_backup_symlink,
 };
 pub(crate) use file::{
-    BackupFailure, CopyComparison, LiteralLatch, PartialPromotion, SparseWriteState,
-    copy_entry_to_backup, copy_file, create_backup_parents, should_skip_copy, skip_matched_sparse,
+    CopyComparison, LiteralLatch, PartialPromotion, SparseWriteState, copy_entry_to_backup,
+    copy_file, create_backup_parents, should_skip_copy, skip_matched_sparse,
     system_time_within_window, write_sparse_chunk,
 };
 #[cfg(test)]

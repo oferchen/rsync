@@ -2970,7 +2970,7 @@ struct CappedDeleteState<'w, W: ?Sized> {
     /// Metadata policy applied to `--backup-dir` parent directories created for
     /// a victim (upstream `copy_valid_path` -> `set_file_attrs`).
     metadata_opts: MetadataOptions,
-    /// `--backup-dir` chain validated by the session's previous backup.
+    /// Whether the session has made its `--backup-dir`.
     backup_dir_cache: Arc<engine::BackupDirCache>,
     /// `--dry-run`: report and count each victim without removing it.
     dry_run: bool,
