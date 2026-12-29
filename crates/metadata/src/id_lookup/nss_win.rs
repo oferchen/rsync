@@ -49,15 +49,17 @@ pub fn groups_for_user(username: &str) -> Result<Vec<String>, UserGroupsError> {
 mod tests {
     use super::*;
 
-    /// `Administrator` exists on every Windows install. Windows also resolves
-    /// `ADMINISTRATOR`, which must not count as the same login name.
+    /// The built-in account has the fixed id 500 but any name, as on CI where
+    /// it is not called Administrator. Windows also resolves the name in upper
+    /// case, which must not count as the same login name.
     #[test]
     fn a_differently_spelled_account_name_is_refused() {
-        let sid = name_resolution::account_sid("Administrator").expect("built-in account");
-        let (_, _, name) = name_resolution::sid_account(&sid).expect("account name");
+        let name = name_resolution::rid_to_account_name(500).expect("built-in account");
+        let upper = name.to_uppercase();
+        assert_ne!(name, upper);
         assert!(groups_for_user(&name).is_ok());
         assert!(matches!(
-            groups_for_user(&name.to_uppercase()),
+            groups_for_user(&upper),
             Err(UserGroupsError::NameDiffers)
         ));
     }
