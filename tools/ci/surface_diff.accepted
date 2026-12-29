@@ -61,3 +61,8 @@ daemon-directives:oc_only:quickeyfile
 daemon-directives:oc_only:quicport
 daemon-directives:oc_only:quicretry
 
+# daemon-directives: `use pam` is new in rsync 3.5.3 (daemon-parm.txt), and this
+# gate still compares with 3.5.2. oc reads it to refuse a module that asks for a
+# PAM check, as a 3.5.3 daemon built without PAM does. Remove this row when the
+# upstream version of the gate moves to 3.5.3.
+daemon-directives:oc_only:usepam
