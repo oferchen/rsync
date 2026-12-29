@@ -438,6 +438,14 @@ impl CopyContext<'_> {
                     crate::local_copy::full_fname(root)
                 )
             }
+            Some((CommitOp::BackupMkdir, dir)) => {
+                format!(
+                    "backup mkdir {} failed",
+                    dir.strip_prefix(self.destination_root())
+                        .unwrap_or(dir)
+                        .display()
+                )
+            }
             Some((_, existing)) => {
                 let backup = commit_op_destination(error).unwrap_or(existing);
                 format!(
@@ -466,19 +474,14 @@ impl CopyContext<'_> {
         use crate::commit_failure::{commit_op_destination, commit_op_failure};
 
         let failure = error.into_commit_failure()?;
-        let line = commit_op_failure(&failure).and_then(|(op, operand)| {
+        if let Some((op, operand)) = commit_op_failure(&failure) {
             let backup = commit_op_destination(&failure);
-            op.failure_line(
+            logging::escape::eprint_terminal_line(&op.skipped_backup_line(
                 &crate::local_copy::full_fname(operand),
                 backup.map(|path| path.strip_prefix(self.destination_root()).unwrap_or(path)),
                 &crate::local_copy::upstream_io_error(&failure),
-                None,
-            )
-        });
-        let Some(line) = line else {
-            return Err(LocalCopyError::backup_dir_failed());
-        };
-        logging::escape::eprint_terminal_line(&line);
+            ));
+        }
         self.record_create_error();
         Ok(())
     }

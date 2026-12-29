@@ -282,6 +282,13 @@ struct Pulled {
     later_file: bool,
 }
 
+/// Gives the directory `path` the time `stamp`.
+fn stamp_directory(path: &Path, stamp: std::time::SystemTime) {
+    fs::File::open(path)
+        .and_then(|dir| dir.set_modified(stamp))
+        .expect("backdate a directory");
+}
+
 /// Pulls `op/`, whose `sub/f` differs from the destination's in its xattr
 /// alone, and swaps `swapped`, which is `op` or `op/sub`, for a symlink to its
 /// counterpart in `target` before that value is requested: `outside`, or
@@ -324,6 +331,15 @@ fn pull_with_dir_swapped(
     let first = if other_operand { "first" } else { "op" };
     fs::create_dir_all(root.join("mod").join(first)).expect("mkdir first");
     fs::write(root.join("mod").join(first).join("a"), vec![0u8; 32 << 20]).expect("write a");
+    // A directory whose time differs is itemized too, and the sender enters its
+    // operand once more for that row. The times must not depend on the second
+    // in which each directory was made.
+    for dir in ["op", "op/sub", "first", "first/tail"].map(|dir| Path::new("mod").join(dir)) {
+        stamp_directory(&root.join(dir), stamp);
+    }
+    for dir in ["dst", "dst/sub", "dst/tail"] {
+        stamp_directory(&root.join(dir), stamp);
+    }
     let conf = root.join("rsyncd.conf");
     fs::write(
         &conf,
