@@ -307,8 +307,8 @@ struct EnteredDestination {
 pub(crate) enum Placement {
     /// No destination was entered.
     NotEntered,
-    /// The destination, and the part of the path below it (`.` for itself).
-    Below(PathBuf, PathBuf),
+    /// The part of the path below the destination (`.` for itself).
+    Below(PathBuf),
     /// Not below the destination, in any spelling.
     Outside,
 }
@@ -365,9 +365,7 @@ pub(crate) fn place_in_destination(path: &Path) -> Placement {
             remainder_beneath(&entered.full, &full)
                 .or_else(|| remainder_by_identity(&entered.full, &full))
         })
-        .map_or(Placement::Outside, |relative| {
-            Placement::Below(entered.literal.clone(), relative)
-        })
+        .map_or(Placement::Outside, Placement::Below)
 }
 
 /// The part of `path` below `root` when the names of `path` down to the depth

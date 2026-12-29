@@ -81,7 +81,7 @@ impl Leaf {
         if units.is_empty()
             || units
                 .iter()
-                .any(|unit| [b'\\', b'/', b':'].map(u16::from).contains(unit))
+                .any(|unit| b"\\/:".map(u16::from).contains(unit))
         {
             return Err(os_error(ERROR_INVALID_NAME));
         }
@@ -238,7 +238,7 @@ pub(crate) fn open_stream(
     replace: bool,
 ) -> io::Result<File> {
     let units: Vec<u16> = name.encode_wide().collect();
-    let separators = [b'\\', b'/', b':', 0].map(u16::from);
+    let separators = b"\\/:\0".map(u16::from);
     if units.is_empty() || units.iter().any(|unit| separators.contains(unit)) {
         return Err(os_error(ERROR_INVALID_NAME));
     }

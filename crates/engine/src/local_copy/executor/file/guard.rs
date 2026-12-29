@@ -998,7 +998,7 @@ impl DestinationWriteGuard {
                             } else {
                                 entry_fs::remove_file(&file).is_ok()
                             };
-                        if consumed && let Some(dir) = remove_dir {
+                        if consumed && let Some(dir) = &remove_dir {
                             let _ = entry_fs::remove_dir(dir);
                         }
                     }
@@ -1009,7 +1009,7 @@ impl DestinationWriteGuard {
                     // so the emptied relative partial dir is removed.
                     Some(PartialKind::OneInplace { remove_dir, .. }) => {
                         CleanupManager::global().unregister_partial(&temp_path);
-                        if let Some(dir) = remove_dir {
+                        if let Some(dir) = &remove_dir {
                             let _ = entry_fs::remove_dir(dir);
                         }
                     }

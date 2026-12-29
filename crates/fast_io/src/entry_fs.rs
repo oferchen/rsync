@@ -166,10 +166,11 @@ mod held {
     }
 
     /// Creates a file that must not exist as a clone of the open `source`, whose
-    /// blocks it shares until one of the two is written. `false` when that is
-    /// not possible here, which takes one ReFS volume for both and a source that
-    /// is not encrypted; no file is left then. The new file is hidden or a system
-    /// file when the source is.
+    /// blocks it shares until one of the two is written.
+    ///
+    /// `false` when that is not possible here, which takes one ReFS volume for
+    /// both and a source that is not encrypted; no file is left then. The new
+    /// file is hidden or a system file when the source is.
     ///
     /// # Errors
     ///
@@ -226,9 +227,11 @@ mod held {
     }
 
     /// Creates `link`, a symbolic link with the text `target`, to a directory
-    /// when `directory` is set. Without the right to create symbolic links a
-    /// directory gets a junction instead. An administrator has that right only
-    /// while it is switched on in the thread, which is the caller's to do.
+    /// when `directory` is set.
+    ///
+    /// Without the right to create symbolic links a directory gets a junction
+    /// instead. An administrator has that right only while it is switched on in
+    /// the thread, which is the caller's to do.
     ///
     /// # Errors
     ///
@@ -305,10 +308,11 @@ mod held {
     }
 
     /// [`commit`] across volumes: removes what has the name `path`, copies the
-    /// data of `temp` there and removes `temp`. A copy that fails leaves no
-    /// file. It is created like `temp` ([`create_new_like`]); the other attributes
-    /// are the caller's to set. `false` when `temp` is encrypted and the copy is
-    /// not.
+    /// data of `temp` there and removes `temp`.
+    ///
+    /// A copy that fails leaves no file. It is created like `temp`
+    /// ([`create_new_like`]); the other attributes are the caller's to set.
+    /// `false` when `temp` is encrypted and the copy is not.
     ///
     /// upstream: `rsync-3.5.2/util1.c:636-663` `robust_rename()` - `copy_file()`
     /// clears the name first, and the result of the last unlink is not used.

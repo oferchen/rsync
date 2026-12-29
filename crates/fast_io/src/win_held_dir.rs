@@ -188,7 +188,7 @@ pub(crate) fn entry(path: &Path, outside: Outside) -> io::Result<Option<(Arc<Fil
 /// `--insecure-links` is given; a name that cannot be used.
 fn below_destination(path: &Path, outside: Outside) -> io::Result<Option<PathBuf>> {
     match crate::confinement::place_in_destination(&as_windows_reads(path)?) {
-        Placement::Below(_, relative) => Ok(Some(relative)),
+        Placement::Below(relative) => Ok(Some(relative)),
         // upstream: syscall.c:126-127 secure_relpath_active()
         Placement::Outside
             if outside == Outside::Refused && !crate::confinement::session_optout_allowed() =>
