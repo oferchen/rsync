@@ -656,7 +656,6 @@ mod privilege_tests {
             Box::new(ReplyCapture(Arc::clone(&captured))),
         );
         let mut reader = BufReader::new(DaemonStream::stdio(pair));
-        let mut limiter: Option<BandwidthLimiter> = None;
         let mut session_exit_code: Option<SessionExit> = None;
         let sink = test_log_sink();
         let runtime = ModuleRuntime::new(module, None);
@@ -664,7 +663,7 @@ mod privilege_tests {
         let module_log = OnceCell::new();
         let mut ctx = ModuleRequestContext {
             reader: &mut reader,
-            limiter: &mut limiter,
+            daemon_limit: None,
             peer: &peer,
             session_peer_host: None,
             module_peer_host: None,

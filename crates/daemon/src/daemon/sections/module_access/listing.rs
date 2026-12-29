@@ -19,7 +19,6 @@
 /// (clientserver.c:198-227).
 fn respond_with_module_list(
     stream: &mut DaemonStream,
-    limiter: &mut Option<BandwidthLimiter>,
     modules: &[ModuleRuntime],
     messages: &LegacyMessageCache,
 ) -> io::Result<()> {
@@ -37,10 +36,10 @@ fn respond_with_module_list(
         // upstream: clientserver.c:1439 - io_printf(fd, "%-15s\t%s\n", lp_name(i), lp_comment(i));
         let comment = module.comment.as_deref().unwrap_or("");
         let line = format_daemon_module_listing(&module.name, comment);
-        write_limited(stream, limiter, line.as_bytes())?;
+        stream.write_all(line.as_bytes())?;
     }
 
-    messages.write_exit(stream, limiter)?;
+    messages.write_exit(stream)?;
     // upstream: the client may close the connection immediately after reading
     // @RSYNCD: EXIT, so a BrokenPipe on flush is expected and harmless.
     match stream.flush() {

@@ -251,7 +251,6 @@ fn abort_hook_start(
     }
     send_error(
         ctx.reader.get_mut(),
-        ctx.limiter,
         &AtError::message(text.to_string()),
         SessionExit::Aborted,
         ctx.session_exit_code,
@@ -353,7 +352,6 @@ fn module_settings_usable(
     }
     send_error(
         ctx.reader.get_mut(),
-        ctx.limiter,
         &error,
         SessionExit::Aborted,
         ctx.session_exit_code,
@@ -554,7 +552,6 @@ fn process_approved_module(
             }
             return send_error(
                 ctx.reader.get_mut(),
-                ctx.limiter,
                 &AtError::message("fork failed".to_string()),
                 SessionExit::Aborted,
                 ctx.session_exit_code,
@@ -608,7 +605,6 @@ fn process_approved_module(
                 let error = AtError::message("early exec failed".to_string());
                 send_error(
                     ctx.reader.get_mut(),
-                    ctx.limiter,
                     &error,
                     SessionExit::Aborted,
                     ctx.session_exit_code,
@@ -645,7 +641,6 @@ fn process_approved_module(
                 let error = AtError::message("early exec preparation failed".to_string());
                 send_error(
                     ctx.reader.get_mut(),
-                    ctx.limiter,
                     &error,
                     SessionExit::Aborted,
                     ctx.session_exit_code,
@@ -764,7 +759,6 @@ fn process_approved_module(
     {
         send_error(
             ctx.reader.get_mut(),
-            ctx.limiter,
             &error,
             exit,
             ctx.session_exit_code,
@@ -798,7 +792,7 @@ fn process_approved_module(
     // upstream: clientserver.c:1192 - emit `@RSYNCD: OK` now that chroot and the
     // privilege drop have succeeded; the client then switches to multiplexed
     // input and sends its argv, which we read next.
-    send_daemon_ok(ctx.reader.get_mut(), ctx.limiter, ctx.messages)?;
+    send_daemon_ok(ctx.reader.get_mut(), ctx.messages)?;
 
     let Some(ClientArguments {
         words: client_args,
@@ -1113,7 +1107,6 @@ fn process_approved_module(
                 let error = AtError::message("name-converter exec preparation failed");
                 send_error(
                     ctx.reader.get_mut(),
-                    ctx.limiter,
                     &error,
                     SessionExit::Aborted,
                     ctx.session_exit_code,

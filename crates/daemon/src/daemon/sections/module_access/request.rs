@@ -15,12 +15,15 @@ fn transition_error(err: InvalidTransition) -> io::Error {
 
 /// Context for module request handling, passed to helper functions.
 ///
-/// Bundles the connection state (reader, bandwidth limiter, peer address)
+/// Bundles the connection state (reader, bandwidth limit, peer address)
 /// with the module request metadata so helper functions receive a single
 /// context parameter instead of many individual arguments.
 struct ModuleRequestContext<'a> {
     reader: &'a mut BufReader<DaemonStream>,
-    limiter: &'a mut Option<BandwidthLimiter>,
+    /// The daemon's own `--bwlimit`, which caps the client's for the transfer.
+    /// The texts before it are written directly.
+    /// upstream: io.c write_buf(), options.c `daemon_bwlimit`.
+    daemon_limit: Option<NonZeroU64>,
     peer: &'a PeerAddress,
     session_peer_host: Option<&'a str>,
     module_peer_host: Option<&'a str>,
@@ -176,14 +179,13 @@ fn linger_before_close(phase: RefusalPhase) {
 /// (clientserver.c:1120).
 fn send_error(
     stream: &mut DaemonStream,
-    limiter: &mut Option<BandwidthLimiter>,
     error: &AtError,
     exit: SessionExit,
     session_exit: &mut Option<SessionExit>,
 ) -> io::Result<()> {
     *session_exit = Some(exit);
-    write_limited(stream, limiter, error.line().as_bytes())?;
-    write_limited(stream, limiter, b"\n")?;
+    stream.write_all(error.line().as_bytes())?;
+    stream.write_all(b"\n")?;
     stream.flush()?;
     linger_before_close(RefusalPhase::PreHandshake);
     Ok(())
@@ -209,7 +211,6 @@ fn send_error(
 /// run over a remote shell reports on its own stderr instead.
 fn send_multiplexed_error_and_exit(
     stream: &mut DaemonStream,
-    limiter: &mut Option<BandwidthLimiter>,
     payload: &str,
     exit_code: i32,
     session_exit: &mut Option<SessionExit>,
@@ -227,7 +228,7 @@ fn send_multiplexed_error_and_exit(
     // upstream: io.c:1269 send_msg_int() - little-endian 4-byte exit code.
     MessageFrame::new(MessageCode::ErrorExit, exit_code.to_le_bytes().to_vec())?
         .encode_into_writer(&mut buffer)?;
-    write_limited(stream, limiter, &buffer)?;
+    stream.write_all(&buffer)?;
     stream.flush()?;
     linger_before_close(RefusalPhase::PostHandshake);
     Ok(())
@@ -248,7 +249,6 @@ fn deny_module(
     module: &ModuleDefinition,
     peer: &PeerAddress,
     host: &str,
-    limiter: &mut Option<BandwidthLimiter>,
     session_exit: &mut Option<SessionExit>,
 ) -> io::Result<()> {
     let module_display = sanitize_module_identifier(&module.name);
@@ -262,19 +262,15 @@ fn deny_module(
             addr: peer.to_string(),
         }
     };
-    send_error(stream, limiter, &error, SessionExit::Aborted, session_exit)
+    send_error(stream, &error, SessionExit::Aborted, session_exit)
 }
 
 /// Sends the "@RSYNCD: OK" acknowledgment to the client.
 ///
 /// This confirms that the module request was accepted and the client
 /// may proceed with sending its arguments.
-fn send_daemon_ok(
-    stream: &mut DaemonStream,
-    limiter: &mut Option<BandwidthLimiter>,
-    messages: &LegacyMessageCache,
-) -> io::Result<()> {
-    messages.write_ok(stream, limiter)?;
+fn send_daemon_ok(stream: &mut DaemonStream, messages: &LegacyMessageCache) -> io::Result<()> {
+    messages.write_ok(stream)?;
     stream.flush()
 }
 
@@ -293,7 +289,6 @@ fn handle_max_connections_exceeded(
     }
     send_error(
         ctx.reader.get_mut(),
-        ctx.limiter,
         &AtError::MaxConnections {
             limit: i64::from(limit),
         },
@@ -317,7 +312,6 @@ fn handle_lock_error(
     }
     send_error(
         ctx.reader.get_mut(),
-        ctx.limiter,
         &AtError::ModuleLockError,
         SessionExit::Aborted,
         ctx.session_exit_code,
@@ -499,11 +493,11 @@ fn finalize_post_ok_protocol_for_error(
             // it in, so the client's `do_negotiated_strings` stays clear
             // and skips the bidirectional vstring exchange we have no
             // peer for on the abort path.
-            write_limited(stream, ctx.limiter, &[compat_flags.bits() as u8])?;
+            stream.write_all(&[compat_flags.bits() as u8])?;
         } else {
             let mut buf = Vec::with_capacity(2);
             protocol::write_varint(&mut buf, compat_flags.bits() as i32)?;
-            write_limited(stream, ctx.limiter, &buf)?;
+            stream.write_all(&buf)?;
         }
     }
     // upstream: compat.c:848-850 - server writes a 4-byte little-endian
@@ -513,7 +507,7 @@ fn finalize_post_ok_protocol_for_error(
     // upstream would have written.
     let mut seed_buf = Vec::with_capacity(4);
     protocol::write_int(&mut seed_buf, 0)?;
-    write_limited(stream, ctx.limiter, &seed_buf)?;
+    stream.write_all(&seed_buf)?;
     stream.flush()
 }
 
@@ -629,7 +623,6 @@ fn handle_authentication(
 
     match perform_module_authentication(
         ctx.reader,
-        ctx.limiter,
         module,
         ctx.peer.text(),
         ctx.messages,
@@ -645,7 +638,6 @@ fn handle_authentication(
             };
             send_error(
                 ctx.reader.get_mut(),
-                ctx.limiter,
                 &error,
                 SessionExit::Refused(UNSUPPORTED_AUTH_DIGEST_EXIT_CODE),
                 ctx.session_exit_code,
@@ -700,7 +692,6 @@ fn refuse_login(
     };
     send_error(
         ctx.reader.get_mut(),
-        ctx.limiter,
         &error,
         SessionExit::Aborted,
         ctx.session_exit_code,
@@ -715,7 +706,6 @@ fn refuse_login(
 /// Sends an error message and logs the event.
 fn handle_unknown_module(
     stream: &mut DaemonStream,
-    limiter: &mut Option<BandwidthLimiter>,
     request: &str,
     peer: &PeerAddress,
     session_peer_host: Option<&str>,
@@ -736,7 +726,7 @@ fn handle_unknown_module(
 
     // upstream: clientserver.c:1661-1666 - an unknown module is answered and
     // start_daemon() returns -1.
-    send_error(stream, limiter, &error, SessionExit::Aborted, session_exit)
+    send_error(stream, &error, SessionExit::Aborted, session_exit)
 }
 
 /// Handles a denied module access.
@@ -755,7 +745,6 @@ fn handle_module_denied(
         module,
         ctx.peer,
         &host,
-        ctx.limiter,
         ctx.session_exit_code,
     )
 }
@@ -764,16 +753,15 @@ fn handle_module_denied(
 ///
 /// This is the main entry point for processing a module request. It performs:
 /// 1. Module lookup and access permission verification
-/// 2. Bandwidth limit application from module configuration
-/// 3. Connection acquisition with max-connections enforcement
-/// 4. Authentication (if the module requires it)
-/// 5. Protocol setup and transfer execution
+/// 2. Connection acquisition with max-connections enforcement
+/// 3. Authentication (if the module requires it)
+/// 4. Protocol setup and transfer execution
 ///
 /// Returns an I/O error if the connection fails, otherwise `Ok(())`.
 #[allow(clippy::too_many_arguments)]
 fn respond_with_module_request(
     reader: &mut BufReader<DaemonStream>,
-    limiter: &mut Option<BandwidthLimiter>,
+    daemon_limit: Option<NonZeroU64>,
     modules: &[ModuleRuntime],
     request: &str,
     peer: &PeerAddress,
@@ -791,7 +779,6 @@ fn respond_with_module_request(
     let Some(module) = modules.iter().find(|module| module.name == request) else {
         return handle_unknown_module(
             reader.get_mut(),
-            limiter,
             request,
             peer,
             session_peer_host,
@@ -854,7 +841,7 @@ fn respond_with_module_request(
     let module_log = OnceCell::new();
     let mut ctx = ModuleRequestContext {
         reader,
-        limiter,
+        daemon_limit,
         peer,
         session_peer_host,
         module_peer_host,

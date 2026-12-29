@@ -209,7 +209,6 @@ include!("tests/chunks/daemon_error_payloads_match_upstream_wording.rs");
 include!("tests/chunks/daemon_max_connections_wire_bytes_match_upstream.rs");
 include!("tests/chunks/daemon_per_module_cap_wire_bytes_match_global_path.rs");
 include!("tests/chunks/run_daemon_denies_module_when_host_not_allowed.rs");
-include!("tests/chunks/run_daemon_enforces_bwlimit_during_module_list.rs");
 include!("tests/chunks/run_daemon_enforces_module_connection_limit.rs");
 include!("tests/chunks/run_daemon_per_module_cap_overrides_global_max_connections.rs");
 include!("tests/chunks/run_daemon_lists_host_denied_module.rs");

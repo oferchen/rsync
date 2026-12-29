@@ -480,6 +480,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `daemon-seccomp` builds: the filter allows `getgroups`, `mknodat` and `readlink`, so group changes, special files and `--link-dest` symlinks work (#7547, #7589, #8201, #8917)
 - inetd mode uses the socket on standard input for both directions and writes nothing else to it (#8011, #8272)
 - A failed `accept` no longer ends the daemon with the `macos-kqueue` feature, and Windows no longer lets a second process use the daemon's port (#8300, #8340)
+- A daemon's `--bwlimit` applies to transfers only, as in rsync. It also slowed down the greeting, the `motd file`, the module list and the login lines (#9818)
 
 #### Attributes and ACLs
 
