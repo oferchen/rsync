@@ -814,7 +814,7 @@ fn copy_directory_recursive_inner(
             &mut ensure_directory,
             root_device,
         )
-        .or_else(|error| error.report_commit_failure(context.destination_root()));
+        .map_err(|error| error.report_commit_failure(context.destination_root()));
         match result {
             Ok(entry_kept) => {
                 if entry_kept {

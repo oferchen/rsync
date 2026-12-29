@@ -163,7 +163,7 @@ fn pull(fx: &Fixture) -> (Option<i32>, String) {
 fn backup_failures(stderr: &str) -> usize {
     stderr
         .lines()
-        .filter(|line| line.contains("keep_backup failed"))
+        .filter(|line| line.contains("backup mkdir bak/sub failed"))
         .count()
 }
 

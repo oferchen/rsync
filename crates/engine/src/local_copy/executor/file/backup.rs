@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use crate::commit_failure::{CommitOp, attach_commit_op};
+use crate::commit_failure::{CommitOp, attach_backup_mkdir, attach_commit_op};
 use crate::local_copy::LocalCopyError;
 use crate::local_copy::context::BackupStrategy;
 #[cfg(not(unix))]
@@ -231,9 +231,7 @@ pub fn compute_backup_path(
 /// attribute copy is performed (upstream only runs `copy_valid_path` when
 /// `backup_dir` is set - backup.c:487).
 ///
-/// A failure to make the `--backup-dir` itself is tagged
-/// [`CommitOp::BackupDir`]: upstream's `finish_transfer()` ends the run on it
-/// without a message of its own.
+/// A directory that cannot be made is tagged by [`attach_backup_mkdir`].
 pub(crate) fn create_backup_parents(
     destination_root: &Path,
     backup_dir: Option<&Path>,
@@ -264,7 +262,6 @@ pub(crate) fn create_backup_parents(
     // The root is the one element `get_backup_name()` makes itself, so its
     // failure is told apart from a failure below it.
     let backup_root = backup_dir_root(destination_root, backup_dir);
-    let mut root_failed = false;
     create_backup_dir_parents(
         destination_root,
         backup_dir,
@@ -273,18 +270,10 @@ pub(crate) fn create_backup_parents(
         metadata_options,
         cache,
         |path| {
-            let created = create_backup_dir_confined(path);
-            root_failed |= created.is_err() && path == backup_root.as_path();
-            created
+            create_backup_dir_confined(path)
+                .map_err(|error| attach_backup_mkdir(&backup_root, path, error))
         },
     )
-    .map_err(|error| {
-        if root_failed {
-            attach_commit_op(CommitOp::BackupDir, &backup_root, error)
-        } else {
-            error
-        }
-    })
 }
 
 /// The directory a `--backup-dir` value names: itself when absolute, else

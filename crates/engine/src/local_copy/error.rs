@@ -509,10 +509,8 @@ impl LocalCopyError {
     ///
     /// A failed temp create, open or rename into place prints the same
     /// `FERROR_XFER` line a network receiver does and comes back as a reported
-    /// error, so the run goes on to exit 23. A failed staging-dir create prints
-    /// its plain `FERROR` line and the file is dropped with no error at all
-    /// (`T::default()`). Any other error, or one already printed, is returned
-    /// unchanged.
+    /// error, so the run goes on to exit 23. So does a failed staging-dir
+    /// create. Any other error, or one already printed, is returned unchanged.
     ///
     /// `destination_root` is the receiver's working directory, which upstream's
     /// rename, copy and partial-dir lines name their file relative to.
@@ -520,20 +518,18 @@ impl LocalCopyError {
     /// # Upstream Reference
     ///
     /// - `receiver.c:486-489`, `receiver.c:1386-1407`, `rsync.c:999-1008`.
-    /// - `receiver.c:1479-1485` - the staging-dir arm.
-    pub(crate) fn report_commit_failure<T: Default>(
-        self,
-        destination_root: &Path,
-    ) -> Result<T, Self> {
+    /// - rsync 3.5.3 receiver.c `recv_files()` - the staging-dir arm.
+    #[must_use]
+    pub(crate) fn report_commit_failure(self, destination_root: &Path) -> Self {
         let LocalCopyErrorKind::Io { source, .. } = &self.kind else {
-            return Err(self);
+            return self;
         };
         let disposition = CommitDisposition::of(source);
         if self.reported || disposition == CommitDisposition::Propagate {
-            return Err(self);
+            return self;
         }
         let Some((op, operand)) = commit_op_failure(source) else {
-            return Err(self);
+            return self;
         };
         let target = commit_op_destination(source)
             .map(|target| target.strip_prefix(destination_root).unwrap_or(target));
@@ -544,19 +540,16 @@ impl LocalCopyError {
             crate::commit_failure::commit_op_offset(source),
         ) else {
             // upstream: backup.c:498-500 - nothing is printed before the exit.
-            return Err(Self::backup_dir_failed());
+            return Self::backup_dir_failed();
         };
         // upstream: rsync.c:956-959, receiver.c:572-575, receiver.c:690-692,
         // receiver.c:714-716 and receiver.c:1454-1458 print their line, then
         // exit_cleanup(RERR_FILEIO) from the receiver.
         if let CommitDisposition::Abort(_) = disposition {
-            return Err(Self::file_io(LocalCopySide::Receiver, line));
+            return Self::file_io(LocalCopySide::Receiver, line);
         }
         logging::escape::eprint_terminal_line(&line);
-        match disposition {
-            CommitDisposition::Discard => Ok(T::default()),
-            _ => Err(self.reported()),
-        }
+        self.reported()
     }
 
     /// Reports whether this is a failed initial `link_stat` of a source
@@ -1275,8 +1268,7 @@ mod tests {
             Path::new("/dst/a"),
             io::Error::from_raw_os_error(28),
         )
-        .report_commit_failure::<()>(Path::new("/dst"))
-        .expect_err("a failed write ends the copy");
+        .report_commit_failure(Path::new("/dst"));
 
         assert_eq!(error.exit_code(), FILE_IO_EXIT_CODE);
         match error.kind() {
@@ -1300,8 +1292,7 @@ mod tests {
         let disk_full = || io::Error::from_raw_os_error(logging::ERROR_DISK_FULL as i32);
         let error =
             LocalCopyError::destination_write("copy file", Path::new("/dst/a"), disk_full())
-                .report_commit_failure::<()>(Path::new("/dst"))
-                .expect_err("a failed write ends the copy");
+                .report_commit_failure(Path::new("/dst"));
 
         assert_eq!(error.exit_code(), FILE_IO_EXIT_CODE);
         match error.kind() {
@@ -1346,16 +1337,13 @@ mod tests {
             CommitOp::Open,
             CommitOp::Rename,
             CommitOp::Copy,
+            CommitOp::PartialDir,
         ] {
-            let error = tagged(op)
-                .report_commit_failure::<()>(root)
-                .expect_err("a skipped file is a transfer error");
+            let error = tagged(op).report_commit_failure(root);
             assert!(error.is_reported(), "{op:?} skips the file");
         }
         for op in [CommitOp::Backup, CommitOp::Close] {
-            let error = tagged(op)
-                .report_commit_failure::<()>(root)
-                .expect_err("an abort stays an error");
+            let error = tagged(op).report_commit_failure(root);
             assert!(!error.is_reported(), "{op:?} aborts the run");
         }
         let untagged = LocalCopyError::io(
@@ -1363,17 +1351,6 @@ mod tests {
             path,
             io::Error::from(ErrorKind::PermissionDenied),
         );
-        assert!(
-            !untagged
-                .report_commit_failure::<()>(root)
-                .expect_err("untagged stays an error")
-                .is_reported()
-        );
-        // upstream: receiver.c:1479-1485 - the file is dropped, the run is not
-        // failed.
-        assert!(matches!(
-            tagged(CommitOp::PartialDir).report_commit_failure::<bool>(root),
-            Ok(false)
-        ));
+        assert!(!untagged.report_commit_failure(root).is_reported());
     }
 }

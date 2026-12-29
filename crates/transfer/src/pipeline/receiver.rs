@@ -339,7 +339,8 @@ impl PipelinedReceiver {
         let target = match op {
             crate::temp_guard::CommitOp::Rename
             | crate::temp_guard::CommitOp::Copy
-            | crate::temp_guard::CommitOp::PartialDir => {
+            | crate::temp_guard::CommitOp::PartialDir
+            | crate::temp_guard::CommitOp::BackupMkdir => {
                 let target = crate::temp_guard::commit_op_destination(error).unwrap_or(dest);
                 Some(
                     self.dest_dir
@@ -500,13 +501,6 @@ impl PipelinedReceiver {
                 }
                 self.queue_commit_failure(code, &path, &error);
                 Some(error)
-            }
-            CommitDisposition::Discard => {
-                // Plain FERROR: the peer prints the line without setting
-                // got_xfer_error, so the file is dropped and the exit code is
-                // left alone (receiver.c:1479-1485).
-                self.queue_commit_failure(MessageCode::Error, &path, &error);
-                None
             }
             CommitDisposition::Propagate => Some(error),
         }
