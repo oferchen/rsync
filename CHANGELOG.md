@@ -81,7 +81,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A relative `--partial-dir` that leads out of the destination (`../out`, or a symlink) is never used as a basis, and a file there is no longer overwritten or removed. With `--delay-updates`, moving a file there fails with exit 23; `--insecure-links` keeps the move. A daemon refuses such a partial file with exit 2 (#7483, #7704, #8758, #9103, #9106)
 - `--temp-dir`, `--backup-dir`, `--log-file`, `--password-file`, `--files-from`, `--early-input`, filter and batch files, and the daemon's config, motd, secrets and lock files are refused when a symlink owned by another user is on the path. Symlinks of root or of the running user are followed (#7398, #7404, #7422, #7424, #7425, #7426, #7439, #7441, #7442, #7443, #7493, #7494, #7496, #7740, #9091, #9108)
 - `--delay-updates` staging and `--backup` copies, also with `--inplace` and across filesystems, are confined to the destination, and so are the final rename and the time set on a kept partial file (#7535, #7538, #7659, #7808, #7812, #8137, #8233, #9099, #9108)
-- `--remove-source-files` removes beneath the source directory that was entered (CVE-2026-53800, #7564). See "Data loss" for a case that is still open
+- `--remove-source-files` removes beneath the source directory that was entered (CVE-2026-53800, #7564, #9709). A server with `--confine-root` can still delete through a symlink to another directory of the same root (#9586)
 - **Still open:** some steps can still follow a directory that is swapped during the run, or a symlink below `--partial-dir`, `-K` or `-H` (#9074, #9082, #9199, #9240, #9242, #9430, #9481, #9492, #9495, #9520, #9521, #9538, #9539, #9586, #9589, #9600, #9611, #9612, #9621, #9623, #9627, #9640, #9645, #9705, #9708). Do not copy into or from a tree that an untrusted user can change during the run
 - A push or pull whose destination lies below a symlink of another user is refused with exit 3 before anything is created (#8201, #8899)
 - A push over a remote shell or to a daemon resolves `--files-from` names through the same ownership check: a name behind another user's symlink is refused with exit 23. It was sent (#8233, #9326)
@@ -140,7 +140,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 
 #### Push, pull and local copy
 
-- `--remove-source-files` and `--remove-sent-files` no longer delete files of another directory when the source directory is replaced, or a symlink to it is re-pointed, during the run. **Still open:** with `-R`, files behind a directory symlink can be deleted (#7581, #9243, #9251, #9370, #9709)
+- `--remove-source-files` and `--remove-sent-files` no longer delete files of another directory when the source directory is replaced, or a symlink to it is re-pointed, during the run. (#7581, #9243, #9251, #9370)
 - With both options a source file is removed only if it is still the file that was copied, by device and inode number; otherwise it stays, with exit 23. rsync 3.5.2 compares size and time only. On FUSE size and time still decide, and some network filesystems may keep every source file (#9243)
 - An empty `--files-from` list copies nothing, as in rsync 3.5.2. The whole source directory was copied, and with `--remove-source-files` files that nobody listed were deleted (#9175)
 - An interrupted copy keeps the partial file with `-P --no-progress`, `--partial-dir=.` and `--partial-dir=DIR --no-partial`. It was deleted. `--inplace` or `--append` together with one of the last two is now refused with exit 1, as in rsync 3.5.2. `RSYNC_PARTIAL_DIR` no longer makes `--inplace` and `--append` fail (#9755, #9780)
@@ -159,6 +159,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A push or pull goes on after a symlink that may not be created behind a destination symlink, exit 23. A push ended there and left out later files (#9625)
 - A push, pull or `--read-batch` with `-r --ignore-existing` no longer leaves out a source directory without a message when something else has its name in the destination. New files below it are copied through a symlink that stays inside the destination, or reported with exit 23 (#9768, #9796). A local copy still leaves them out (#9577)
 - A pull with several `quic://` sources refuses a source on another host or port or of another user, exit 1, as for `rsync://`. It read all of them from the first host, exit 0, and `--remove-source-files` deleted files there that nobody had named. `::module/path` is accepted after a `quic://` source, and the case of the scheme does not matter (#9740)
+- `--remove-source-files` with `--relative`, or with `--files-from` and `-L`, `-k` or `--copy-unsafe-links`, keeps a file that was copied through a symlink out of the directory the symlink is in, exit 23. It was deleted, exit 0 (#9709)
 
 #### Local copy only
 
@@ -177,6 +178,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - With several sources, a file whose name is a directory at the destination is no longer skipped without a message: an empty directory is replaced, others are reported with exit 23. With `-R`, `--files-from`, `-L`, `-k` or `--copy-unsafe-links` it is still skipped (#9201)
 - An existing file is no longer replaced by a directory when the copy would put more than one entry there; exit 3 (#8410)
 - `--relative` works below a parent directory whose owner may not read, write or search it. Nothing below it was copied, exit 23, and with `--perms` and a read-only parent in the source only the first of several sources arrived (#9752, #9761, #9798)
+- With `--files-from`, `--delay-updates` and `--remove-source-files`, every copied file is removed from the source again when the lines have different `/./` directories. When such a directory cannot be entered any more, its files stay, with a message and exit 23 (#9710)
 
 #### Deletion
 

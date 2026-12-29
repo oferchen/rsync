@@ -29,6 +29,7 @@ use crate::delete::{
 };
 use crate::local_copy::{
     CopyContext, LocalCopyAction, LocalCopyError, LocalCopyErrorKind, LocalCopyRecord,
+    RemovalParentError, StartDir,
 };
 
 /// Normalizes a filename for cross-platform comparison.
@@ -2193,12 +2194,14 @@ pub(crate) fn remove_source_entry_if_requested(
     record_path: Option<&Path>,
     file_type: fs::FileType,
 ) -> Result<(), LocalCopyError> {
+    let start = context.start_dir();
     remove_opened_source_if_requested(
         context,
         source,
         destination,
         recorded,
         None,
+        &start,
         record_path,
         file_type,
     )
@@ -2206,6 +2209,7 @@ pub(crate) fn remove_source_entry_if_requested(
 
 /// As [`remove_source_entry_if_requested`], for an entry whose data was read
 /// from the file `opened`; with `None` the listed file is the one compared.
+/// `start` is where the names of the entry's operand start.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn remove_opened_source_if_requested(
     context: &mut CopyContext,
@@ -2213,6 +2217,7 @@ pub(crate) fn remove_opened_source_if_requested(
     destination: &Path,
     recorded: &fs::Metadata,
     opened: Option<fast_io::InodeId>,
+    start: &StartDir,
     record_path: Option<&Path>,
     file_type: fs::FileType,
 ) -> Result<(), LocalCopyError> {
@@ -2227,15 +2232,30 @@ pub(crate) fn remove_opened_source_if_requested(
         return Ok(());
     }
 
-    let target = match RemovalTarget::resolve(context, source) {
+    let target = match RemovalTarget::resolve(context, source, start) {
         Ok(target) => target,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // upstream: sender.c:427-428, flist.c:710-718 - a start directory that
+        // cannot be entered is reported whatever the error, ENOENT too, and the
+        // file is left alone.
+        Err(RemovalParentError::ChangeDir(dir, error)) => {
+            let dir = crate::local_copy::change_dir_diagnostic_name(&dir);
+            logging::escape::eprint_terminal_fmt(format_args!(
+                "rsync: [sender] change_dir \"{}\" failed: {}",
+                dir.display(),
+                crate::local_copy::upstream_io_error(&error),
+            ));
+            context.record_sender_remove_error();
+            return Ok(());
+        }
+        Err(RemovalParentError::Resolve(error)) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(());
+        }
         // upstream: sender.c:436-440,473-474 - a parent that cannot be resolved
         // is reported and nothing is removed.
-        Err(error) => {
+        Err(RemovalParentError::Resolve(error)) => {
             logging::escape::eprint_terminal_fmt(format_args!(
                 "rsync: [sender] sender failed to secure-open-parent {}: {}",
-                record_path.unwrap_or(source).display(),
+                context.listed_name(source, start, record_path).display(),
                 crate::local_copy::upstream_io_error(&error),
             ));
             context.record_sender_remove_error();
@@ -2361,8 +2381,12 @@ struct RemovalTarget {
 
 #[cfg(unix)]
 impl RemovalTarget {
-    fn resolve(context: &CopyContext, source: &Path) -> io::Result<Self> {
-        let (parent, leaf) = context.source_removal_parent(source)?;
+    fn resolve(
+        context: &mut CopyContext,
+        source: &Path,
+        start: &StartDir,
+    ) -> Result<Self, RemovalParentError> {
+        let (parent, leaf) = context.source_removal_parent(source, start)?;
         Ok(Self { parent, leaf })
     }
 
@@ -2404,7 +2428,11 @@ struct RemovalTarget(PathBuf);
 #[cfg(not(unix))]
 impl RemovalTarget {
     #[allow(clippy::unnecessary_wraps)]
-    fn resolve(_context: &CopyContext, source: &Path) -> io::Result<Self> {
+    fn resolve(
+        _context: &mut CopyContext,
+        source: &Path,
+        _start: &StartDir,
+    ) -> Result<Self, RemovalParentError> {
         Ok(Self(source.to_path_buf()))
     }
 

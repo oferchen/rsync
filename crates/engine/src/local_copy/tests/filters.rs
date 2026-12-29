@@ -331,6 +331,7 @@ fn deferred_updates_flush_commits_pending_files() {
         },
         final_path,
         crate::local_copy::SourceAttrs::default(),
+        crate::local_copy::StartDir::default(),
         #[cfg(all(unix, feature = "xattr"))]
         context.xattrs_enabled(),
         #[cfg(all(any(unix, windows), feature = "acl"))]

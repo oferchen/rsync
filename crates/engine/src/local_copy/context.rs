@@ -223,6 +223,18 @@ pub(crate) struct CopyContext<'a> {
     /// `filesfrom_owner_walk_active()` does not hold.
     #[cfg(unix)]
     files_from_base: Option<fast_io::FilesFromBase>,
+    /// Where the current operand's names start.
+    start_dir: StartDir,
+    /// `start_dir`, entered before the operand is listed
+    /// (`flist.c:3006-3014`), or the error doing so, which fails
+    /// every removal of the operand. `None` while `files_from_base` is it.
+    #[cfg(unix)]
+    held_start: Option<io::Result<HeldStart>>,
+    /// The start directory last entered for a removal at the end of the run.
+    #[cfg(unix)]
+    late_start: Option<HeldStart>,
+    /// The start directories that late removals refer to.
+    late_start_dirs: HashSet<Arc<Path>>,
     /// Number of leading path components in `relative` that represent the
     /// transfer root name (e.g. the source directory name when copying
     /// without a trailing slash).  These components inflate the depth
@@ -625,6 +637,70 @@ pub(crate) struct MetadataPathContext<'a> {
     pub(crate) destination_previously_existed: bool,
 }
 
+/// The directory an operand's names start at, by path: the part before `/./`,
+/// else the working directory. `None` for an absolute name, and when the held
+/// operand directory is where a removal starts.
+#[derive(Clone, Debug, Default)]
+// REASON: only Unix names a source entry from a directory.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) struct StartDir(Option<Arc<Path>>);
+
+/// Why the parent directory of a source file to remove was not found.
+#[derive(Debug)]
+pub(crate) enum RemovalParentError {
+    /// The start directory cannot be entered.
+    // REASON: only Unix enters one.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    ChangeDir(Arc<Path>, io::Error),
+    /// The name below it does not lead to a directory.
+    Resolve(io::Error),
+}
+
+impl From<io::Error> for RemovalParentError {
+    fn from(error: io::Error) -> Self {
+        Self::Resolve(error)
+    }
+}
+
+/// A start directory held open.
+#[cfg(unix)]
+struct HeldStart {
+    path: Arc<Path>,
+    dir: StartHandle,
+}
+
+#[cfg(unix)]
+enum StartHandle {
+    Listed(fast_io::FilesFromBase),
+    Entered(fast_io::EnteredDir),
+}
+
+#[cfg(unix)]
+impl HeldStart {
+    /// Enters `path`; `listed` when `--files-from` names resolve through the
+    /// ownership walk.
+    fn enter(path: &Arc<Path>, listed: bool) -> io::Result<Self> {
+        let dir = if listed {
+            StartHandle::Listed(fast_io::FilesFromBase::open(path)?)
+        } else {
+            StartHandle::Entered(fast_io::EnteredDir::enter(path)?)
+        };
+        Ok(Self {
+            path: Arc::clone(path),
+            dir,
+        })
+    }
+
+    fn parent_of(&self, source: &Path) -> io::Result<(std::os::fd::OwnedFd, OsString)> {
+        match &self.dir {
+            StartHandle::Listed(base) => base.parent_of(source),
+            StartHandle::Entered(dir) => {
+                dir.parent_of(source.strip_prefix(&self.path).unwrap_or(source))
+            }
+        }
+    }
+}
+
 /// Parameters for the metadata-and-finalize step after writing a file.
 ///
 /// Bundles the source metadata, option flags, and platform-specific handles
@@ -646,6 +722,10 @@ pub(crate) struct FinalizeMetadataParams<'a> {
     /// The sender half's ACL and xattrs, carried by a delayed update; `None`
     /// takes the entry being copied now.
     source_attrs: Option<SourceAttrs>,
+
+    /// Where the names of a delayed update's operand start; `None` takes the
+    /// operand being copied now.
+    start_dir: Option<StartDir>,
 
     #[cfg(unix)]
     fd: Option<std::os::fd::BorrowedFd<'a>>,
@@ -673,6 +753,7 @@ impl<'a> FinalizeMetadataParams<'a> {
             path_context,
             pre_transfer_meta: None,
             source_attrs: None,
+            start_dir: None,
             #[cfg(unix)]
             fd: None,
             #[cfg(all(unix, feature = "xattr"))]
@@ -918,6 +999,7 @@ pub(crate) struct DeferredUpdate {
     path_context: OwnedPathContext,
     destination: PathBuf,
     source_attrs: SourceAttrs,
+    start_dir: StartDir,
     #[cfg(all(unix, feature = "xattr"))]
     preserve_xattrs: bool,
     #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -934,6 +1016,7 @@ impl DeferredUpdate {
         path_context: OwnedPathContext,
         destination: PathBuf,
         source_attrs: SourceAttrs,
+        start_dir: StartDir,
         #[cfg(all(unix, feature = "xattr"))] preserve_xattrs: bool,
         #[cfg(all(any(unix, windows), feature = "acl"))] preserve_acls: bool,
     ) -> Self {
@@ -945,6 +1028,7 @@ impl DeferredUpdate {
             path_context,
             destination,
             source_attrs,
+            start_dir,
             #[cfg(all(unix, feature = "xattr"))]
             preserve_xattrs,
             #[cfg(all(any(unix, windows), feature = "acl"))]
