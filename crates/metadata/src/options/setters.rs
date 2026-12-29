@@ -143,6 +143,37 @@ impl MetadataOptions {
         self
     }
 
+    /// Records which of the chmod modifiers are a daemon module's `incoming
+    /// chmod`. They also hold for a backup, which `--chmod` does not change.
+    ///
+    /// upstream: rsync 3.5.3 rsync.c `set_file_attrs()` - `daemon_chmod_modes`
+    #[must_use]
+    pub fn with_incoming_chmod(mut self, modifiers: Option<ChmodModifiers>) -> Self {
+        self.incoming_chmod = modifiers;
+        self
+    }
+
+    /// Turns the options of a transfer into those that finish a copied backup.
+    ///
+    /// The backup is created private, so on Unix it gets the mode of the old file
+    /// without `--perms` too. `--chmod` is for the files that are sent and does not
+    /// change it; a daemon's `incoming chmod` does, see [`Self::with_incoming_chmod`].
+    ///
+    /// upstream: rsync 3.5.3 rsync.c `set_file_attrs()` sets `file->mode`, which
+    /// backup.c `make_backup_inner()` read from the old file.
+    #[must_use]
+    pub fn for_backup(self) -> Self {
+        #[cfg(unix)]
+        {
+            let incoming_chmod = self.incoming_chmod.clone();
+            self.preserve_permissions(true).with_chmod(incoming_chmod)
+        }
+        #[cfg(not(unix))]
+        {
+            self
+        }
+    }
+
     /// Applies a custom user mapping derived from `--usermap`.
     #[must_use]
     pub fn with_user_mapping(mut self, mapping: Option<UserMapping>) -> Self {

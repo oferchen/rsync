@@ -384,9 +384,11 @@ pub fn confined_rename(
 /// three-arm contract through [`ConfinedFallback`](crate::ConfinedFallback).
 ///
 /// The source is opened `O_NOFOLLOW`. The destination is unlinked, then
-/// created `O_EXCL` with the source's permission bits, and synced when `fsync`
-/// is set. The source unlink runs last and its failure is ignored, as upstream
-/// ignores it.
+/// created `O_EXCL` with the source's permission bits that `create_mask` lets
+/// through, and synced when `fsync` is set. A caller that sets the owner and the
+/// mode afterwards passes `0o700`, so that nobody else can open the copy before.
+/// The source unlink runs last and its failure is ignored, as upstream ignores
+/// it.
 ///
 /// # Upstream Reference
 ///
@@ -412,6 +414,7 @@ pub fn confined_copy_then_unlink(
     old_path: &Path,
     new_path: &Path,
     fsync: bool,
+    create_mask: u32,
 ) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -440,7 +443,7 @@ pub fn confined_copy_then_unlink(
             | libc::O_EXCL
             | libc::O_NOFOLLOW
             | libc::O_CLOEXEC,
-        metadata.permissions().mode() & 0o777,
+        metadata.permissions().mode() & create_mask,
     )?;
     crate::copy_file_range::copy_file_contents(&source, &dest, metadata.len())?;
     if fsync {

@@ -1337,6 +1337,40 @@ mod tests {
         );
     }
 
+    /// WHY: the receiver merges the client's `--chmod` with the module's `incoming
+    /// chmod`. Only the second may change the mode of a backup.
+    #[test]
+    fn a_backup_gets_the_modules_chmod_and_not_the_clients() {
+        use crate::receiver::ReceiverContext;
+        use protocol::ProtocolVersion;
+
+        let version = ProtocolVersion::try_from(32u8).unwrap();
+        let handshake = crate::handshake::HandshakeResult {
+            protocol: version,
+            buffered: Vec::new(),
+            compat_exchanged: false,
+            client_args: None,
+            io_timeout: None,
+            negotiated_algorithms: None,
+            compat_flags: None,
+            checksum_seed: 0,
+        };
+        let incoming = metadata::ChmodModifiers::parse("g-r").unwrap();
+        let config = crate::config::ServerConfig {
+            role: crate::role::ServerRole::Receiver,
+            protocol: version,
+            chmod: Some(metadata::ChmodModifiers::parse("a+rw").unwrap()),
+            daemon_incoming_chmod: Some(incoming.clone()),
+            ..Default::default()
+        };
+        let ctx = ReceiverContext::new_for_test(&handshake, config);
+
+        let transfer = ctx.build_metadata_options();
+        assert_ne!(transfer.chmod(), Some(&incoming));
+        let backup = transfer.for_backup();
+        assert_eq!(backup.chmod(), Some(&incoming));
+    }
+
     /// Level 0 must suppress the mechanism trace entirely.
     #[test]
     fn debug_backup_level_zero_suppresses_trace() {

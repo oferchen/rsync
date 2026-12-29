@@ -51,6 +51,7 @@ fn backdate(path: &Path) {
 /// How the entries reach the receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Transport {
+    Local,
     Pull,
     Push,
     DaemonPush,
@@ -111,6 +112,7 @@ impl Fixture {
         };
         let mut daemon = None;
         let runner = match transport {
+            Transport::Local => base().arg(&from).arg(&to),
             Transport::Pull => remote().arg(format!("h:{from}")).arg(&to),
             Transport::Push => remote().arg(&from).arg(format!("h:{to}")),
             Transport::DaemonPush => {
@@ -302,5 +304,39 @@ fn a_private_directory_stays_private_in_a_backup_dir_beside_the_destination() {
             0o700,
             "{transport:?}: the backup of a private directory must stay private"
         );
+    }
+}
+
+/// `--backup-dir=bak` may be a symlink of the user that leads out of the
+/// destination. The backup was created there, but its attributes were refused: a
+/// local copy exited 23, a push and a pull gave the backup the time of the run.
+/// upstream: rsync 3.5.3 generator.c `recv_generator()` - `operator_path_resolve`
+/// is up around `copy_file()` and `set_file_attrs()` of an in-place backup.
+#[test]
+fn a_copied_backup_keeps_mode_and_time_behind_a_symlinked_backup_dir() {
+    for transport in [Transport::Local, Transport::Pull, Transport::Push] {
+        for flags in [&["-rt"][..], &["-a"], &["-a", "--no-p"]] {
+            let fx = Fixture::new();
+            fs::create_dir(fx.path("disk/out")).expect("create the backup area");
+            symlink("../out", fx.real("bak")).expect("link the backup area");
+            fs::write(fx.path("src/f"), b"new data\n").expect("write src/f");
+            fs::write(fx.real("f"), b"old\n").expect("write the old file");
+            fs::set_permissions(fx.real("f"), fs::Permissions::from_mode(0o640))
+                .expect("chmod the old file");
+            backdate(&fx.real("f"));
+            let old = fs::metadata(fx.real("f")).expect("stat the old file");
+
+            let options = [flags, &["--inplace", "-b", "--backup-dir=bak"]].concat();
+            fx.transfer(transport, "disk/backup", &options);
+
+            let backup = fx.path("disk/out/f");
+            let found = fs::metadata(&backup).expect("stat backup");
+            assert_eq!(fs::read(&backup).expect("read backup"), b"old\n");
+            assert_eq!(
+                (found.mode() & 0o7777, found.mtime()),
+                (0o640, old.mtime()),
+                "{transport:?} {flags:?}: mode and time of the backup"
+            );
+        }
     }
 }

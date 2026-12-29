@@ -8,7 +8,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use crate::commit_failure::{CommitOp, attach_backup_mkdir, attach_commit_op};
@@ -43,10 +43,12 @@ use crate::local_copy::create_symlink;
 /// confinement root - every plain local client - is unaffected: there is
 /// nothing to be outside of.
 ///
-/// Permissions are taken from the source and applied through the open
-/// descriptor, matching `fs::copy` (and upstream's
-/// `copy_file(..., back_file->mode)`) without ever re-resolving the path the
-/// walk has already vetted.
+/// On Unix the backup is created with the owner's bits of the old mode only and
+/// keeps them: it still belongs to the user that runs the copy, so with the
+/// whole mode a setuid file of an ordinary user would be a setuid file of root
+/// until its owner is set. The caller sets the owner and then the mode, with
+/// `metadata::apply_backup_metadata()`.
+/// upstream: rsync 3.5.3 util1.c `open_copy_destination()` - `INITACCESSPERMS`.
 ///
 /// The source is read beneath the pinned destination, as upstream's
 /// `copy_file()` opens it by a name relative to the destination it entered
@@ -76,7 +78,6 @@ pub fn copy_pre_image_to_backup(
     let mut reader =
         fast_io::destination_at::open_read(source).map_err(failed(BackupCopyStep::Source))?;
     let source_meta = reader.metadata().map_err(failed(BackupCopyStep::Source))?;
-    let permissions = source_meta.permissions();
 
     remove_previous_backup(backup_path).map_err(failed(BackupCopyStep::Unlink))?;
 
@@ -84,10 +85,11 @@ pub fn copy_pre_image_to_backup(
     let mut writer = {
         use std::os::unix::fs::PermissionsExt as _;
 
-        // Mask to the permission bits: `mode()` carries the file-type bits too,
-        // and only the low 12 are meaningful as an `O_CREAT` mode.
-        fast_io::operator_open_create_new_confined(backup_path, permissions.mode() & 0o7777)
-            .map_err(failed(BackupCopyStep::Create))?
+        fast_io::operator_open_create_new_confined(
+            backup_path,
+            source_meta.permissions().mode() & 0o700,
+        )
+        .map_err(failed(BackupCopyStep::Create))?
     };
     // Non-Unix has no ownership walk to run; degrade to a plain create, as the
     // other operator-path helpers do.
@@ -99,8 +101,9 @@ pub fn copy_pre_image_to_backup(
         .map_err(failed(BackupCopyStep::Create))?;
 
     io::copy(&mut reader, &mut writer).map_err(failed(BackupCopyStep::Copy))?;
+    #[cfg(not(unix))]
     writer
-        .set_permissions(permissions)
+        .set_permissions(source_meta.permissions())
         .map_err(failed(BackupCopyStep::Copy))?;
     crate::local_copy::overrides::close_backup(writer).map_err(failed(BackupCopyStep::Close))?;
     Ok(source_meta)
@@ -115,7 +118,7 @@ pub enum BackupCopyStep {
     Unlink,
     /// Creating the new backup (upstream's `open %s`).
     Create,
-    /// Copying the bytes or applying the mode.
+    /// Copying the bytes, and off Unix the read-only bit.
     Copy,
     /// Closing the finished backup (upstream's `close failed on %s`).
     Close,
@@ -597,17 +600,6 @@ fn apply_backup_dir_attrs(
         // leg on for this one apply while every other leg keeps the caller's
         // options.
         let attrs_options = metadata_options.clone().preserve_permissions(true);
-        // `..` leads out of the destination, and the walk below its root refuses
-        // it: the backup of a private directory would stay readable. Such a
-        // directory gets the walk that confines the whole path.
-        let climbs_out = backup_root
-            .strip_prefix(destination_root)
-            .is_ok_and(|tail| tail.components().any(|c| c == Component::ParentDir));
-        let attrs_options = if climbs_out {
-            attrs_options.with_destination_root(None)
-        } else {
-            attrs_options
-        };
         let _ = ::metadata::apply_backup_metadata(created, &meta, &attrs_options);
     }
 }
@@ -773,44 +765,34 @@ mod tests {
     use std::ffi::OsStr;
     use std::path::Path;
 
-    /// `copy_pre_image_to_backup` replaced a `std::fs::copy`, which carries the
-    /// permission bits as well as the bytes. Dropping that second half would
-    /// silently re-mode every `--inplace` backup.
-    ///
-    /// The backup is pre-created with a DIFFERENT mode on purpose: that is the
-    /// only shape that discriminates. `O_CREAT` applies its mode argument to a
-    /// NEW file only, so against a fresh path the open alone already produces
-    /// the right bits and the test would pass whether or not the permissions
-    /// are carried. The receiver path (`disk_commit`) has no metadata apply
-    /// after the copy, so on a re-run over an existing backup this is the only
-    /// thing setting its mode.
+    /// WHY: until its owner is set, the backup belongs to the user that runs the
+    /// copy. With the mode of the old file, a setuid file of an ordinary user is
+    /// a setuid file of root for that time, and a file only its group may read
+    /// can be read by another group. The backup of an earlier run does not lend
+    /// its mode either.
+    #[cfg(unix)]
     #[test]
-    fn copy_pre_image_to_backup_carries_content_and_permissions() {
+    fn copy_pre_image_to_backup_leaves_the_backup_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+
         let dir = tempfile::tempdir().expect("tempdir");
         let source = dir.path().join("dest");
         let backup = dir.path().join("dest~");
         fs::write(&source, b"PRE-IMAGE").expect("write source");
         fs::write(&backup, b"stale").expect("write pre-existing backup");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&backup, fs::Permissions::from_mode(0o666)).expect("chmod backup");
 
-            fs::set_permissions(&source, fs::Permissions::from_mode(0o640)).expect("chmod source");
-            fs::set_permissions(&backup, fs::Permissions::from_mode(0o600)).expect("chmod backup");
-        }
+        for (old, private) in [(0o4750, 0o700), (0o640, 0o600), (0o444, 0o400)] {
+            fs::set_permissions(&source, fs::Permissions::from_mode(old)).expect("chmod source");
 
-        copy_pre_image_to_backup(&source, &backup).expect("copy the pre-image aside");
+            copy_pre_image_to_backup(&source, &backup).expect("copy the pre-image aside");
 
-        assert_eq!(fs::read(&backup).expect("read backup"), b"PRE-IMAGE");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-
+            assert_eq!(fs::read(&backup).expect("read backup"), b"PRE-IMAGE");
             let mode = fs::metadata(&backup)
                 .expect("stat backup")
                 .permissions()
                 .mode();
-            assert_eq!(mode & 0o777, 0o640, "backup must inherit the source mode");
+            assert_eq!(mode & 0o7777, private, "a file of mode {old:o}");
         }
     }
 

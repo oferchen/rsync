@@ -635,7 +635,7 @@ fn partial_dir_rename(old_path: &Path, new_path: &Path) -> io::Result<()> {
 /// `operator_path_resolve`.
 #[cfg(unix)]
 fn partial_dir_copy_then_unlink(old_path: &Path, new_path: &Path, fsync: bool) -> io::Result<()> {
-    fast_io::confined_copy_then_unlink(None, old_path, new_path, fsync)
+    fast_io::confined_copy_then_unlink(None, old_path, new_path, fsync, 0o777)
 }
 
 /// Non-Unix arm of [`partial_dir_copy_then_unlink`]: a plain path copy,

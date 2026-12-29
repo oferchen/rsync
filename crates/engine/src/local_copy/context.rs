@@ -48,9 +48,7 @@ use super::{ScanRoot, SourceSpec};
 use crate::block_touch::BlockTouchTracker;
 use crate::delta::{DeltaSignatureIndex, UpstreamHashTable};
 use crate::signature::SignatureBlock;
-use ::metadata::{
-    MetadataOptions, apply_file_metadata_with_options, apply_symlink_metadata_with_options,
-};
+use ::metadata::{MetadataOptions, apply_file_metadata_with_options};
 use checksums::strong::Xxh3_128;
 // Used only by the `#[cfg(unix)]` hardlink-candidate mtime compare in
 // context_impl/state.rs; on other platforms the name would be unused.

@@ -23,6 +23,9 @@ use std::sync::{Arc, OnceLock};
 #[derive(Debug)]
 pub struct DestinationRoot {
     path: PathBuf,
+    /// No path lies beneath this root, see [`Self::with_nothing_beneath`].
+    #[cfg(unix)]
+    nothing_beneath: bool,
     /// The daemon module that `path` lies beneath, when a daemon serves it.
     #[cfg(unix)]
     module_root: Option<PathBuf>,
@@ -46,6 +49,8 @@ impl DestinationRoot {
         Self {
             path,
             #[cfg(unix)]
+            nothing_beneath: false,
+            #[cfg(unix)]
             module_root: None,
             #[cfg(unix)]
             anchor: OnceLock::new(),
@@ -54,6 +59,31 @@ impl DestinationRoot {
             #[cfg(unix)]
             followed: fast_io::HeldDir::new(),
         }
+    }
+
+    /// The root for an entry of the backup area: its path is resolved as a whole
+    /// by the ownership walk, like any path outside the destination.
+    #[cfg(unix)]
+    pub(crate) fn with_nothing_beneath() -> Self {
+        Self {
+            nothing_beneath: true,
+            ..Self::new(PathBuf::new())
+        }
+    }
+
+    /// The part of `path` below the root, or `None` for a path outside it.
+    #[cfg(unix)]
+    pub(crate) fn tail_of<'p>(&self, path: &'p Path) -> Option<&'p Path> {
+        if self.nothing_beneath {
+            return None;
+        }
+        path.strip_prefix(&self.path).ok()
+    }
+
+    /// Whether `path` is the root itself.
+    #[cfg(unix)]
+    pub(crate) fn is_entry(&self, path: &Path) -> bool {
+        self.tail_of(path) == Some(Path::new(""))
     }
 
     /// Records `path`, a destination beneath the daemon module `module_root`.
@@ -195,6 +225,10 @@ impl DestinationRoot {
 /// pinned descriptor is a cache, not identity.
 impl PartialEq for DestinationRoot {
     fn eq(&self, other: &Self) -> bool {
+        #[cfg(unix)]
+        if self.nothing_beneath != other.nothing_beneath {
+            return false;
+        }
         self.path == other.path
     }
 }

@@ -1012,8 +1012,7 @@ pub(super) fn is_cross_device(e: &io::Error) -> bool {
 /// cannot move the pre-image across the mount (`do_rename_at` fails with
 /// `EXDEV`), rsync falls back to `copy_file()` (`backup.c:944`), leaving the
 /// original for the temp->destination rename to replace. oc copies through
-/// [`backup_copy_then_unlink`], which carries the mode bits as upstream's
-/// `copy_file(..., file->mode)` does.
+/// [`backup_copy_then_unlink`]; [`apply_copied_backup_metadata`] sets the mode.
 /// Restores the pre-image's ownership, timestamps and mode onto a backup that
 /// was COPIED rather than moved.
 ///
@@ -1043,7 +1042,7 @@ fn apply_copied_backup_metadata(
     env: BackupEnv<'_>,
 ) {
     let options = env.metadata_opts.cloned().unwrap_or_default();
-    let _ = metadata::apply_backup_metadata(backup_path, source_meta, &options);
+    let _ = metadata::apply_backup_metadata(backup_path, source_meta, &options.for_backup());
 }
 
 fn backup_rename_or_copy(old_path: &Path, new_path: &Path, env: BackupEnv<'_>) -> io::Result<bool> {
@@ -1054,9 +1053,8 @@ fn backup_rename_or_copy(old_path: &Path, new_path: &Path, env: BackupEnv<'_>) -
             // the pre-image with copy_file(); oc unlinks the source afterwards so
             // the backup ends up on the other filesystem.
             //
-            // Stat BEFORE the copy: `remove_file` below destroys the pre-image,
-            // and the copy carries only content and permission bits, so the
-            // owner and timestamps have to be read while the inode still exists.
+            // Stat BEFORE the copy, which removes the pre-image and carries
+            // only its contents.
             let source_meta = fs::symlink_metadata(old_path)?;
             backup_copy_then_unlink(env, old_path, new_path)?;
             // upstream: backup.c:963 set_file_attrs() on the copy branch.
@@ -1073,9 +1071,12 @@ fn backup_rename_or_copy(old_path: &Path, new_path: &Path, env: BackupEnv<'_>) -
 /// upstream: `backup.c:943-959` - the copy tier runs `copy_file()` with
 /// `operator_path_resolve` in effect, so a backup-dir parent flipped to a
 /// symlink cannot redirect the write.
+///
+/// The backup is private until it has its owner.
+/// upstream: rsync 3.5.3 util1.c `open_copy_destination()` - `INITACCESSPERMS`.
 #[cfg(unix)]
 fn backup_copy_then_unlink(env: BackupEnv<'_>, old_path: &Path, new_path: &Path) -> io::Result<()> {
-    fast_io::confined_copy_then_unlink(None, old_path, new_path, env.fsync)
+    fast_io::confined_copy_then_unlink(None, old_path, new_path, env.fsync, 0o700)
 }
 
 /// Non-Unix arm of [`backup_copy_then_unlink`]: a plain path copy, synced
@@ -1647,7 +1648,7 @@ pub(crate) fn make_backup_copy(
 /// syscall and report a false escape.
 #[cfg(all(test, unix))]
 mod backup_copy_tier_confinement {
-    use super::{BackupEnv, ForceExdev, backup_rename_or_copy};
+    use super::{BackupEnv, ForceExdev, backup_copy_then_unlink, backup_rename_or_copy};
     use fast_io::confinement::{
         Activation, DaemonState, LocalInsecureLinks, Role, install_session,
     };
@@ -1727,6 +1728,40 @@ mod backup_copy_tier_confinement {
             b"pre-image"
         );
         assert!(!original.exists(), "the copy tier unlinks the pre-image");
+    }
+
+    /// WHY: until its owner is set, the backup belongs to the user that runs the
+    /// copy. With the mode of the old file, a setuid file of an ordinary user is
+    /// a setuid file of root for that time, and a file only its group may read
+    /// can be read by another group. The mode is set last, without `--perms` too.
+    #[test]
+    fn cross_device_backup_is_private_until_its_mode_is_set() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = test_support::create_tempdir();
+        let original = temp.path().join("file.bin");
+        let backup = temp.path().join("file.bin~");
+        let mode = || fs::metadata(&backup).expect("backup").permissions().mode() & 0o7777;
+        let without_perms = metadata::MetadataOptions::new().preserve_permissions(false);
+        let env = BackupEnv {
+            sandbox: None,
+            dest_dir: None,
+            metadata_opts: Some(&without_perms),
+            fsync: false,
+        };
+        let write_original = || {
+            fs::write(&original, b"pre-image").expect("pre-image");
+            fs::set_permissions(&original, fs::Permissions::from_mode(0o4750)).expect("chmod");
+        };
+
+        write_original();
+        backup_copy_then_unlink(env, &original, &backup).expect("copy");
+        assert_eq!(mode(), 0o700, "before the attributes are set");
+
+        write_original();
+        let _force = ForceExdev::new();
+        backup_rename_or_copy(&original, &backup, env).expect("backup");
+        assert_eq!(mode(), 0o4750, "after the attributes are set");
     }
 }
 

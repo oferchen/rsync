@@ -254,25 +254,16 @@ impl CopyContext<'_> {
             BackupStrategy::Copy | BackupStrategy::Symlink | BackupStrategy::Device
         ) && let Ok(source_meta) = fs::symlink_metadata(destination)
         {
-            let metadata_options = self.metadata_options();
+            let metadata_options = self.metadata_options().for_backup();
             // upstream: rsync.c:set_file_attrs() skips chmod for symlinks and
             // applies ownership/times with AT_SYMLINK_NOFOLLOW.
             // upstream: backup.c:963 ignores set_file_attrs()' result - a
             // refused step is its own FERROR_XFER line and the backup stands.
-            if strategy == BackupStrategy::Symlink {
-                let applied = apply_symlink_metadata_with_options(
-                    &backup_path,
-                    &source_meta,
-                    &metadata_options,
-                );
-                self.settle_set_file_attrs(role, applied)?;
-            } else {
-                let applied = ::metadata::apply_backup_metadata(
-                    &backup_path,
-                    &source_meta,
-                    &metadata_options,
-                );
-                self.settle_set_file_attrs(role, applied)?;
+            let applied =
+                ::metadata::apply_backup_metadata(&backup_path, &source_meta, &metadata_options);
+            self.settle_set_file_attrs(role, applied)?;
+            #[cfg(all(any(unix, windows), feature = "acl"))]
+            if strategy != BackupStrategy::Symlink {
                 // upstream: backup.c:880-885 - the copy tier reads the
                 // PRE-IMAGE's access ACL off the source leaf (`get_acl_fdat`)
                 // and caches it against the backup's file_struct
@@ -283,17 +274,17 @@ impl CopyContext<'_> {
                 // they move or share the inode, so the ACL travels with it for
                 // free. Only the tiers that create a FRESH node need the
                 // explicit carry, and `io::copy` in `copy_pre_image_to_backup`
-                // moves bytes and mode bits alone.
+                // moves the bytes alone.
                 //
                 // Upstream's own `!S_ISLNK(file->mode)` guard at backup.c:881
                 // excludes the SYMLINK tier (a symlink holds no ACL, and
                 // rsync.c:828 re-checks the same predicate), which is why this
-                // sits in the non-symlink arm alongside COPY and DEVICE.
+                // is for the COPY and DEVICE tiers only.
                 //
                 // `destination` is still the pre-image at this point: the copy
                 // tier duplicates it and leaves the original for the caller's
                 // rename to replace, so the ACL read below finds it.
-                #[cfg(all(any(unix, windows), feature = "acl"))]
+                //
                 // The backup copies the receiver's own file, so both halves
                 // read it as the receiver does.
                 sync_acls_if_requested(
@@ -590,12 +581,12 @@ impl CopyContext<'_> {
         };
 
         // upstream: generator.c:2926 set_file_attrs(backupptr, back_file, ...) -
-        // the backup carries the source node's mode/owner/times. fs::copy
-        // preserves only permissions, so reapply full metadata like the
+        // the backup carries the source node's mode/owner/times. The copy
+        // carries only the contents, so apply full metadata like the
         // cross-device COPY fallback in backup_existing_entry. The metadata is
         // the copied pre-image's own, read from its descriptor.
         {
-            let metadata_options = self.metadata_options();
+            let metadata_options = self.metadata_options().for_backup();
             let applied =
                 ::metadata::apply_backup_metadata(&backup_path, &source_meta, &metadata_options);
             self.settle_set_file_attrs("generator", applied)?;

@@ -137,13 +137,10 @@ pub(crate) fn confined_parent(
         return Ok(None);
     };
     if let Some(root) = root {
-        if let Ok(tail) = parent.strip_prefix(root.path()) {
+        if let Some(tail) = root.tail_of(parent) {
             return root.held_dir_beneath(tail).map(Some);
         }
-        if destination
-            .strip_prefix(root.path())
-            .is_ok_and(|tail| tail.as_os_str().is_empty())
-        {
+        if root.is_entry(destination) {
             return root.open_dir(parent).map(|fd| Some(Arc::new(fd)));
         }
         let kind = fast_io::confinement::PathKind::Confined;
@@ -179,9 +176,7 @@ pub(crate) fn at_confined_parent(
     // the parent path below.
     // upstream: main.c:810 change_dir(dest_path); rsync.c set_file_attrs(".")
     if let Some(root) = root
-        && destination
-            .strip_prefix(root.path())
-            .is_ok_and(|tail| tail.as_os_str().is_empty())
+        && root.is_entry(destination)
     {
         match root.anchor() {
             Ok(anchor) => return at(anchor, std::ffi::OsStr::new(".")),
@@ -598,15 +593,21 @@ pub fn apply_file_metadata_with_fd_if_changed(
     Ok(())
 }
 
-/// Applies `metadata` to `backup`, a file, directory or node that was made in the
-/// backup area.
+/// Applies `metadata` to `backup`, an entry that was made in the backup area.
+///
+/// The whole path is resolved by the ownership walk that also created the entry,
+/// not beneath the destination: a `--backup-dir` may lead through a symlink of the
+/// user or contain `..`. A confinement root still judges where the walk ends.
 ///
 /// The entry is opened first and changed through its handle. By its name, one that
 /// somebody swaps for a symlink meanwhile would give that symlink our owner; every
 /// later walk would then trust it and put the backups where it leads. A name that
-/// is a symlink by now is refused.
+/// is a symlink by now is refused. The backup of a symlink is changed by its name,
+/// without following it.
 ///
-/// upstream: rsync.c set_file_attrs() - `op_pin`, `op_refuse`
+/// upstream: rsync 3.5.3 backup.c `make_backup()` and generator.c
+/// `recv_generator()` raise `operator_path_resolve` around the creation and
+/// rsync.c `set_file_attrs()` - `op_pin`, `op_refuse`
 ///
 /// # Errors
 ///
@@ -640,6 +641,13 @@ pub fn apply_backup_metadata(
                 Err(error) => return Err(inspect(error)),
             }
         }
+    }
+    #[cfg(unix)]
+    let walked = std::sync::Arc::new(crate::DestinationRoot::with_nothing_beneath());
+    #[cfg(unix)]
+    let options = &options.clone().with_destination_root(Some(walked));
+    if metadata.file_type().is_symlink() {
+        return apply_symlink_metadata_with_options(backup, metadata, options);
     }
     apply_file_metadata_with_options(backup, metadata, options)
 }
