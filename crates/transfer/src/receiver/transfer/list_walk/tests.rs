@@ -49,7 +49,7 @@ struct Sender {
     /// blocked on the answer to the last.
     reads_little: bool,
     removed: Vec<i32>,
-    texts: usize,
+    warnings: usize,
     waits: usize,
     /// The most bytes that ever waited to be read.
     most_unread: usize,
@@ -71,7 +71,7 @@ impl Sender {
             damaged: plan.damaged.iter().map(|&n| plan.wire_ndx(n)).collect(),
             reads_little: plan.reads_little,
             removed: Vec::new(),
-            texts: 0,
+            warnings: 0,
             waits: 0,
             most_unread: 0,
         }
@@ -118,7 +118,8 @@ impl Sender {
                 );
                 self.removed.push(ndx);
             }
-            _ => self.texts += 1,
+            MessageCode::Warning => self.warnings += 1,
+            _ => {}
         }
     }
 
@@ -367,10 +368,17 @@ fn a_damaged_file_is_requested_again_before_the_next_list_is_awaited() {
     }
 }
 
-/// WHY: a sender that is blocked on a big file reads nothing. The warnings and
-/// `MSG_SUCCESS`es written between two answers share the pipe with the requests,
-/// so together they must fit into the smallest one. None may arrive after the
-/// release of its list.
+/// WHY: a sender that is blocked on a big file reads nothing. The `MSG_SUCCESS`es
+/// written between two answers share the pipe with the requests, so together they
+/// must fit into the smallest one. None may arrive after the release of its list.
+///
+/// With `-v` each damaged file has a warning of 290 bytes as well. Those kept back
+/// leave at once when no request is unanswered, so they are not held to the limit.
+/// rsync does not limit them either: outside the sender `send_msg()` only makes its
+/// buffer larger.
+///
+/// upstream: receiver.c recv_files() - a first failure is reported only with
+/// `INFO_GTE(NAME, 1) || stdout_format_has_i`
 #[test]
 fn messages_between_the_answers_fit_into_the_smallest_pipe() {
     let plan = Plan {
@@ -381,14 +389,23 @@ fn messages_between_the_answers_fit_into_the_smallest_pipe() {
         remove_source_files: true,
         ..Plan::default()
     };
-    let walked = walk(&plan);
-    let mut sender = walked.sender.borrow_mut();
-    assert_eq!(walked.redo_count, 200);
-    assert_eq!(sender.texts, 200, "one warning for each damaged file");
-    sender.removed.sort_unstable();
-    let all: Vec<i32> = (0..plan.files()).map(|n| plan.wire_ndx(n)).collect();
-    assert_eq!(sender.removed, all, "each source is removed once");
-    assert!(sender.most_unread <= 4096, "{}", sender.most_unread);
+    for verbose in [0, 1] {
+        logging::init(logging::VerbosityConfig::from_verbose_level(verbose));
+        let walked = walk(&plan);
+        let mut sender = walked.sender.borrow_mut();
+        assert_eq!(walked.redo_count, 200);
+        assert_eq!(
+            sender.warnings,
+            200 * usize::from(verbose),
+            "one warning for each damaged file with -v, none without"
+        );
+        sender.removed.sort_unstable();
+        let all: Vec<i32> = (0..plan.files()).map(|n| plan.wire_ndx(n)).collect();
+        assert_eq!(sender.removed, all, "each source is removed once");
+        if verbose == 0 {
+            assert!(sender.most_unread <= 4096, "{}", sender.most_unread);
+        }
+    }
 }
 
 /// WHY: the sender frees a list at its `NDX_DONE` and ends the run at a
@@ -467,21 +484,30 @@ fn lists_of_several_files_are_released_behind_their_messages() {
 /// that the sender has read those. They must not hold back the releases that a
 /// sender with a full lookahead waits for. Nor may they fill the pipe while it
 /// writes its next lists and reads nothing: this side only reads when it waits.
+///
+/// A sender that reads little answers one release each time it is waited for, so
+/// only the other one shows how many round trips the walk itself needs.
 #[test]
 fn messages_without_a_request_do_not_hold_back_the_releases() {
-    let plan = Plan {
-        lists: 1_500,
-        unchanged: true,
-        reads_little: true,
-        remove_source_files: true,
-        ..Plan::default()
-    };
-    let walked = walk(&plan);
-    let sender = walked.sender.borrow();
-    assert_eq!(walked.files, 0);
-    assert_eq!(sender.removed.len(), plan.files());
-    assert!(sender.most_unread <= 4096, "{}", sender.most_unread);
-    assert!(sender.waits <= 20, "{} round trips", sender.waits);
+    for reads_little in [true, false] {
+        let plan = Plan {
+            lists: 1_500,
+            unchanged: true,
+            reads_little,
+            remove_source_files: true,
+            ..Plan::default()
+        };
+        let walked = walk(&plan);
+        let sender = walked.sender.borrow();
+        assert_eq!(walked.files, 0);
+        assert_eq!(sender.removed.len(), plan.files());
+        assert!(sender.most_unread <= 4096, "{}", sender.most_unread);
+        assert!(
+            reads_little || sender.waits <= 20,
+            "{} round trips",
+            sender.waits
+        );
+    }
 }
 
 /// WHY: the --delete scan removes what the sender did not list, and so a temp
