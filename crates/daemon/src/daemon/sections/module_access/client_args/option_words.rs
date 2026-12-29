@@ -40,6 +40,25 @@ fn split_at_operands(client_args: &[String]) -> (&[String], &[String]) {
     client_args.split_at(end)
 }
 
+/// The place of the `.` in front of the operands, or the end of the words.
+///
+/// It is not always the first `.`: rsync 3.5.2 sends `--temp-dir . . m/d/` for
+/// `-T .`, and the first one is a value there.
+///
+/// upstream: options.c:1757 - the `poptGetNextOpt()` loop takes the values, and
+/// options.c:2629 takes what is left as the operands.
+fn operand_marker(client_args: &[String]) -> usize {
+    let mut place = 0;
+    while let Some(word) = client_args.get(place).filter(|word| *word != ".") {
+        let value_follows = match word.strip_prefix("--") {
+            Some(name) => VALUE_OPTIONS.contains(&name),
+            None => word.strip_prefix('-').is_some_and(bundle_takes_next_arg),
+        };
+        place += if value_follows { 2 } else { 1 };
+    }
+    place.min(client_args.len())
+}
+
 /// The word that holds the option letters, or an empty string.
 ///
 /// `-B700` and `-@5` also begin with one dash. They hold a value, no letters,

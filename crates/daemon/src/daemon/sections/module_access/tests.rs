@@ -5189,11 +5189,46 @@ mod module_access_tests {
         assert_eq!(paths, vec!["uploads/x/".to_owned()]);
     }
 
+    fn receiver_dest(
+        module_path: &std::path::Path,
+        client_args: &[String],
+        module_name: &str,
+        relative_paths: bool,
+    ) -> std::path::PathBuf {
+        let paths = expand_request_paths(client_args, module_name, module_path, None);
+        resolve_receiver_dest(module_path, paths.operands(), relative_paths)
+    }
+
+    fn sender_sources(
+        module_path: &std::path::Path,
+        client_args: &[String],
+        module_name: &str,
+        relative_paths: bool,
+        rules: Option<&filters::FilterSet>,
+    ) -> Vec<std::path::PathBuf> {
+        let paths = expand_request_paths(client_args, module_name, module_path, rules);
+        resolve_sender_sources(module_path, paths.operands(), relative_paths)
+    }
+
+    /// [`sender_sources`], sorted: matches come in the order of the directory.
+    fn matched_sources(
+        module_path: &std::path::Path,
+        client_args: &[String],
+        module_name: &str,
+        relative_paths: bool,
+        rules: Option<&filters::FilterSet>,
+    ) -> Vec<std::path::PathBuf> {
+        let mut sources =
+            sender_sources(module_path, client_args, module_name, relative_paths, rules);
+        sources.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+        sources
+    }
+
     #[test]
     fn resolve_receiver_dest_joins_subpath_with_module_root() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/realdir/".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest, std::path::Path::new("/srv/upload/realdir/"));
     }
 
@@ -5218,7 +5253,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_preserves_a_trailing_slash() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/realdir/".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(
             dest.as_os_str(),
             std::ffi::OsStr::new("/srv/upload/realdir/")
@@ -5236,7 +5271,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_does_not_invent_a_trailing_slash() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/realdir".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(
             dest.as_os_str(),
             std::ffi::OsStr::new("/srv/upload/realdir")
@@ -5248,7 +5283,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_keeps_the_slash_through_a_dotdot_collapse() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/x/../y/".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest.as_os_str(), std::ffi::OsStr::new("/srv/upload/y/"));
     }
 
@@ -5260,7 +5295,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_keeps_a_backslash_as_a_filename_byte() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/a\\b".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         // The whole `a\b` is ONE component. Splitting would give `/srv/upload/a/b`.
         assert_eq!(dest.as_os_str(), "/srv/upload/a\\b");
     }
@@ -5270,7 +5305,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_keeps_a_trailing_backslash() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/sub\\".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         // Treating the trailing `\` as a separator silently stripped it,
         // yielding `/srv/upload/sub` for a peer that asked for `sub\`.
         assert_eq!(dest.as_os_str(), "/srv/upload/sub\\");
@@ -5283,7 +5318,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_still_splits_and_collapses_on_slash() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/x/../y/z".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest, std::path::Path::new("/srv/upload/y/z"));
     }
 
@@ -5297,7 +5332,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_backslash_does_not_form_a_dotdot_component() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/..\\..\\etc".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest.as_os_str(), "/srv/upload/..\\..\\etc");
         assert!(dest.starts_with(module_path));
     }
@@ -5306,7 +5341,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_falls_back_to_module_root_for_bare_module() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest, std::path::Path::new("/srv/upload"));
     }
 
@@ -5314,22 +5349,21 @@ mod module_access_tests {
     fn resolve_receiver_dest_falls_back_to_module_root_when_no_positional() {
         let module_path = std::path::Path::new("/srv/upload");
         let args: Vec<String> = vec![];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest, std::path::Path::new("/srv/upload"));
     }
 
     #[test]
-    fn resolve_receiver_dest_uses_last_positional_for_multi_arg_push() {
-        // The receiver's destination is the LAST positional - everything
-        // earlier is a source path the sender is reading from.
+    fn resolve_receiver_dest_uses_the_first_path() {
+        // upstream: main.c:1361-1362 takes argv[0]. A push names no sources, so
+        // several paths are several destinations.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![
             ".".to_owned(),
-            "upload/srcA/".to_owned(),
-            "upload/srcB/".to_owned(),
             "upload/destdir/".to_owned(),
+            "upload/other/".to_owned(),
         ];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest, std::path::Path::new("/srv/upload/destdir/"));
     }
 
@@ -5337,7 +5371,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_rejoins_absolute_path_under_module_root() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "/etc/passwd".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         // Absolute path is forced under the module root - no escape.
         assert_eq!(dest, std::path::Path::new("/srv/upload/etc/passwd"));
     }
@@ -5350,7 +5384,7 @@ mod module_access_tests {
         // accept.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/../../etc/passwd".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest, std::path::Path::new("/srv/upload/etc/passwd"));
     }
 
@@ -5360,7 +5394,7 @@ mod module_access_tests {
         // ordinary in-tree path that never leaves the module.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/a/../b".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest, std::path::Path::new("/srv/upload/b"));
     }
 
@@ -5370,7 +5404,7 @@ mod module_access_tests {
         // (util1.c:1424) yields the module root itself.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/a/../..".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(dest, module_path);
     }
 
@@ -5726,7 +5760,7 @@ mod module_access_tests {
         // instead of `./...`.
         let module_path = std::path::Path::new("/srv/upload");
         let args: Vec<String> = vec![];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         assert_eq!(sources, vec![std::path::PathBuf::from("/srv/upload/")]);
     }
 
@@ -5738,7 +5772,7 @@ mod module_access_tests {
         // engine-side `DOTDIR_NAME` signal (see the bare-module test).
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         assert_eq!(sources, vec![std::path::PathBuf::from("/srv/upload/")]);
     }
 
@@ -5759,7 +5793,7 @@ mod module_access_tests {
     fn resolve_sender_sources_keeps_the_dot_pivot_under_relative() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/sub/./file.txt".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", true);
+        let sources = sender_sources(module_path, &args, "upload", true, None);
         // Compared as raw bytes, NOT as `Path`: `Path::eq` walks `components()`,
         // which silently skips a `.`, so `sub/./file.txt` and `sub/file.txt`
         // compare EQUAL and the assertion could not fail. The kept dot is the
@@ -5779,7 +5813,7 @@ mod module_access_tests {
     fn resolve_sender_sources_drops_the_dot_pivot_without_relative() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/sub/./file.txt".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         // Raw bytes for the same reason as the `--relative` cell above.
         let rendered: Vec<&std::ffi::OsStr> = sources.iter().map(|p| p.as_os_str()).collect();
         assert_eq!(
@@ -5796,7 +5830,7 @@ mod module_access_tests {
     fn resolve_sender_sources_still_collapses_dotdot_under_relative() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/../../etc/passwd".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", true);
+        let sources = sender_sources(module_path, &args, "upload", true, None);
         assert_eq!(
             sources,
             vec![std::path::PathBuf::from("/srv/upload/etc/passwd")]
@@ -5810,7 +5844,7 @@ mod module_access_tests {
     fn resolve_sender_sources_module_root_unchanged_under_relative() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", true);
+        let sources = sender_sources(module_path, &args, "upload", true, None);
         // Raw bytes: `components()` also drops a TRAILING separator, and that
         // slash is the DOTDIR marker the engine reads (flist.c:2917-2922).
         let rendered: Vec<&std::ffi::OsStr> = sources.iter().map(|p| p.as_os_str()).collect();
@@ -5825,7 +5859,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_keeps_the_dot_component_under_relative() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/dest/.".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", true);
+        let dest = receiver_dest(module_path, &args, "upload", true);
         // Raw bytes: as a `Path`, `dest/.` and `dest` compare equal.
         assert_eq!(dest.as_os_str(), std::ffi::OsStr::new("/srv/upload/dest/."));
     }
@@ -5837,7 +5871,7 @@ mod module_access_tests {
         // and the per-positional dir/fn split emits the basename.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/d1/d2/f2".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         assert_eq!(
             sources,
             vec![std::path::PathBuf::from("/srv/upload/d1/d2/f2")]
@@ -5851,7 +5885,7 @@ mod module_access_tests {
         // emits "." with FLAG_TOP_DIR for the sub-directory's contents.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/d1/d2/".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         let lossy: Vec<String> = sources
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -5878,7 +5912,7 @@ mod module_access_tests {
     fn resolve_sender_sources_keeps_the_dotdir_marker_on_a_trailing_dot() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/d1/d2/.".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         let lossy: Vec<String> = sources
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -5893,7 +5927,7 @@ mod module_access_tests {
     fn resolve_sender_sources_keeps_the_dotdir_marker_through_a_dotdot_collapse() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/d1/d2/..".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         let lossy: Vec<String> = sources
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -5909,7 +5943,7 @@ mod module_access_tests {
     fn resolve_sender_sources_does_not_invent_a_dotdir_marker() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/d1/d2".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         let lossy: Vec<String> = sources
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -5926,7 +5960,7 @@ mod module_access_tests {
         let module_path = std::path::Path::new("/srv/upload");
         for tail in ["upload/.", "upload/./", "upload/./."] {
             let args = vec![".".to_owned(), tail.to_owned()];
-            let sources = resolve_sender_sources(module_path, &args, "upload", false);
+            let sources = sender_sources(module_path, &args, "upload", false, None);
             let lossy: Vec<String> = sources
                 .iter()
                 .map(|p| p.to_string_lossy().into_owned())
@@ -5949,7 +5983,7 @@ mod module_access_tests {
     fn resolve_receiver_dest_keeps_the_slash_through_a_trailing_dot_dir() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/realdir/.".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         assert_eq!(
             dest.as_os_str(),
             std::ffi::OsStr::new("/srv/upload/realdir/")
@@ -5963,7 +5997,7 @@ mod module_access_tests {
         // is inside `/srv/upload`, so a chroot-less daemon leaks nothing.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/../etc/passwd".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         assert_eq!(
             sources,
             vec![std::path::PathBuf::from("/srv/upload/etc/passwd")]
@@ -5976,7 +6010,7 @@ mod module_access_tests {
         // nothing to pop and is discarded - upstream util1.c:1402-1410.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/d1/../../secret".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         assert_eq!(
             sources,
             vec![std::path::PathBuf::from("/srv/upload/secret")]
@@ -5997,7 +6031,7 @@ mod module_access_tests {
             "upload/./../.././x",
         ] {
             let args = vec![".".to_owned(), tail.to_owned()];
-            for src in resolve_sender_sources(module_path, &args, "upload", false) {
+            for src in sender_sources(module_path, &args, "upload", false, None) {
                 assert!(
                     src.starts_with(module_path),
                     "{tail} resolved to {src:?}, which escapes {module_path:?}"
@@ -6010,7 +6044,7 @@ mod module_access_tests {
     fn resolve_sender_sources_strips_leading_slash_before_join() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload//d1/d2/f2".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         assert_eq!(
             sources,
             vec![std::path::PathBuf::from("/srv/upload/d1/d2/f2")]
@@ -6036,8 +6070,141 @@ mod module_access_tests {
         std::fs::write(module_path.join("foo").join("one"), b"one\n").expect("foo/one");
 
         let args = vec![".".to_owned(), "mod/f*".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
         assert_eq!(sources, vec![module_path.join("foo")]);
+    }
+
+    // WHY: the slash at the end asks for the contents of the directories. A
+    // file is no match there, and `./` marks where names begin with -R. The
+    // values are those of rsync 3.5.2.
+    #[test]
+    fn resolve_sender_sources_glob_keeps_the_spelling_of_the_pattern() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let module_path = tmp.path();
+        for name in ["a", "b"] {
+            std::fs::create_dir(module_path.join(name)).expect("mkdir");
+            std::fs::write(module_path.join(name).join("x"), "").expect("file");
+        }
+        std::fs::write(module_path.join("plain"), "").expect("file");
+        for (request, relative, sources) in [
+            ("m/*/", false, &["a/", "b/"][..]),
+            ("m/*/x", false, &["a/x", "b/x"]),
+            ("m/*", false, &["a", "b", "plain"]),
+            ("m/a/./*", true, &["a/./x"]),
+            ("m/./*/x", true, &["./a/x", "./b/x"]),
+        ] {
+            let args = vec![".".to_owned(), request.to_owned()];
+            let found = matched_sources(module_path, &args, "m", relative, None);
+            let found: Vec<_> = found.iter().map(|path| path.as_os_str()).collect();
+            let expected = sources.iter();
+            let expected = expected.map(|path| format!("{}/{path}", module_path.display()).into());
+            assert_eq!(
+                found,
+                expected.collect::<Vec<std::ffi::OsString>>(),
+                "{request}"
+            );
+        }
+    }
+
+    // WHY: a wildcard must not name or send what the module hides. The rules
+    // see the name without `./`.
+    #[test]
+    fn resolve_sender_sources_glob_leaves_out_hidden_names() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let module_path = tmp.path();
+        for name in ["a", "b"] {
+            std::fs::create_dir(module_path.join(name)).expect("mkdir");
+            for file in ["x", "y"] {
+                std::fs::write(module_path.join(name).join(file), "").expect("file");
+            }
+        }
+        let hidden = ["b", "a/x"].map(|name| filters::FilterRule::exclude(name).anchor_to_root());
+        let rules = filters::FilterSet::from_rules(hidden).expect("rules");
+        for (request, sources) in [
+            ("m/*", &["a"][..]),
+            ("m/*/*", &["a/y"]),
+            ("m/a/./*", &["a/./y"]),
+            // Nothing matches, so the pattern itself is the source.
+            ("m/b/*", &["b/*"]),
+        ] {
+            let args = vec![".".to_owned(), request.to_owned()];
+            let found = matched_sources(module_path, &args, "m", true, Some(&rules));
+            let found: Vec<_> = found.iter().map(|path| path.as_os_str()).collect();
+            let expected = sources.iter();
+            let expected = expected.map(|path| format!("{}/{path}", module_path.display()).into());
+            assert_eq!(
+                found,
+                expected.collect::<Vec<std::ffi::OsString>>(),
+                "{request}"
+            );
+        }
+    }
+
+    // WHY: the pattern was taken for a name, so a push to `d*` created a
+    // directory `d*` next to the one it means.
+    #[test]
+    fn resolve_receiver_dest_expands_a_wildcard() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let module_path = tmp.path();
+        std::fs::create_dir_all(module_path.join("d1/sub")).expect("mkdir");
+        let rules = filters::FilterSet::from_rules([filters::FilterRule::exclude("/d1")]);
+        let rules = rules.expect("rules");
+        for (request, rules, relative, dest) in [
+            ("m/d*", None, false, "d1"),
+            ("m/d*/", None, false, "d1/"),
+            ("m/./d*", None, false, "d1"),
+            ("m/./d*", None, true, "./d1"),
+            ("m/d*/s*", None, false, "d1/sub"),
+            ("m/no*", None, false, "no*"),
+            ("m/d*", Some(&rules), false, "d*"),
+        ] {
+            let args = vec![".".to_owned(), request.to_owned()];
+            let paths = expand_request_paths(&args, "m", module_path, rules);
+            let found = resolve_receiver_dest(module_path, paths.operands(), relative);
+            let expected = format!("{}/{dest}", module_path.display());
+            assert_eq!(found.as_os_str(), expected.as_str(), "{request}");
+        }
+    }
+
+    // WHY: rsync 3.5.2 sends `--temp-dir . . m/d/` for `-T .`. A push that took
+    // the word behind the first `.` wrote to the root of the module.
+    #[test]
+    fn a_dot_that_is_a_value_is_no_path() {
+        let root = std::path::Path::new("/srv/m");
+        for sent in [
+            "--server -r --temp-dir . . m/d/",
+            "--server -r --link-dest . --copy-dest . . m/d/",
+            "--server -r -T . . m/d/",
+            "--server -rT . . m/d/",
+            "--server -r --temp-dir . --delete . m/d/",
+            "--server -r --temp-dir=. . m/d/",
+            "--server -re.iLsfxCIvu --partial . m/d/",
+        ] {
+            let args: Vec<String> = sent.split(' ').map(str::to_owned).collect();
+            let dest = receiver_dest(root, &args, "m", false);
+            assert_eq!(dest.as_os_str(), "/srv/m/d/", "{sent}");
+            let sources = sender_sources(root, &args, "m", false, None);
+            assert_eq!(sources, [std::path::PathBuf::from("/srv/m/d/")], "{sent}");
+        }
+        // No operand is left.
+        for sent in ["--server --temp-dir .", "--server --temp-dir", "--server"] {
+            let args: Vec<String> = sent.split(' ').map(str::to_owned).collect();
+            assert_eq!(receiver_dest(root, &args, "m", false), root, "{sent}");
+        }
+    }
+
+    // WHY: a name is only bytes; one that is not valid UTF-8 was left out.
+    #[cfg(unix)]
+    #[test]
+    fn resolve_sender_sources_glob_finds_a_name_that_is_not_utf_8() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let name = tmp.path().join(std::ffi::OsStr::from_bytes(b"\xe9"));
+        std::fs::write(&name, "").expect("file");
+        let args = vec![".".to_owned(), "m/*".to_owned()];
+        let sources = matched_sources(tmp.path(), &args, "m", false, None);
+        assert_eq!(sources, [name]);
     }
 
     #[test]
@@ -6050,7 +6217,7 @@ mod module_access_tests {
         std::fs::create_dir(module_path.join("bar")).expect("bar dir");
 
         let args = vec![".".to_owned(), "mod/z*".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
         assert_eq!(sources, vec![module_path.join("z*")]);
     }
 
@@ -6064,7 +6231,7 @@ mod module_access_tests {
 
         // `?` matches exactly one character; `?b` must match only `ab`.
         let args = vec![".".to_owned(), "mod/?b".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
         assert_eq!(sources, vec![module_path.join("ab")]);
     }
 
@@ -6078,7 +6245,7 @@ mod module_access_tests {
 
         // `[ab]` matches `a` or `b` but not `c`.
         let args = vec![".".to_owned(), "mod/[ab]".to_owned()];
-        let mut sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let mut sources = matched_sources(module_path, &args, "mod", false, None);
         sources.sort();
         assert_eq!(sources, vec![module_path.join("a"), module_path.join("b")]);
     }
@@ -6095,7 +6262,7 @@ mod module_access_tests {
         std::fs::write(module_path.join("visible"), b"visible").expect("visible");
 
         let args = vec![".".to_owned(), "mod/*".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
         assert_eq!(
             sources,
             vec![module_path.join(".hidden"), module_path.join("visible")]
@@ -6118,7 +6285,7 @@ mod module_access_tests {
         std::fs::write(module_path.join("ab.txt"), b"ab").expect("ab.txt");
 
         let args = vec![".".to_owned(), "mod/a\\*".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
         assert_eq!(sources, vec![module_path.join("a*")]);
     }
 
@@ -6139,7 +6306,7 @@ mod module_access_tests {
         std::fs::write(module_path.join("ab.txt"), b"ab").expect("ab.txt");
 
         let args = vec![".".to_owned(), "mod/a\\b*".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
         assert_eq!(sources, vec![module_path.join("ab.txt")]);
     }
 
@@ -6165,7 +6332,7 @@ mod module_access_tests {
         std::fs::write(module_path.join("ax"), b"ax").expect("ax");
 
         let args = vec![".".to_owned(), "mod/[\\]]*".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
         assert_eq!(sources, vec![module_path.join("]x")]);
     }
 
@@ -6178,7 +6345,7 @@ mod module_access_tests {
         let module_path = tmp.path();
 
         let args = vec![".".to_owned(), "mod/missing/file".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
         assert_eq!(sources, vec![module_path.join("missing/file")]);
     }
 
@@ -6196,7 +6363,7 @@ mod module_access_tests {
         std::fs::write(module_path.join("d1").join("other"), b"o").expect("other");
 
         let args = vec![".".to_owned(), "mod/d1/f*".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
         assert_eq!(sources, vec![module_path.join("d1").join("f1")]);
     }
 
@@ -6229,7 +6396,7 @@ mod module_access_tests {
         std::fs::write(module_path.join("a").join("x"), b"x").expect("a/x");
 
         let args = vec![".".to_owned(), "mod/a\\*".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = matched_sources(module_path, &args, "mod", false, None);
 
         let literal = std::path::PathBuf::from(format!("{}/a\\*", module_path.display()));
         assert_eq!(
@@ -6274,7 +6441,7 @@ mod module_access_tests {
         // correctly without per-host separator translation.
         let module_path = std::path::Path::new(r"C:\srv\upload");
         let args = vec![".".to_owned(), "upload/d1/d2/f2".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         assert_eq!(
             sources,
             vec![std::path::PathBuf::from(r"C:\srv\upload/d1/d2/f2")]
@@ -6291,7 +6458,7 @@ mod module_access_tests {
         // `rsync://h/mod/d1/d2/` round-trips with the slash intact.
         let module_path = std::path::Path::new(r"C:\srv\upload");
         let args = vec![".".to_owned(), "upload/d1/d2/".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         let lossy: Vec<String> = sources
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -6310,7 +6477,7 @@ mod module_access_tests {
         // to the no-trailing-slash form rather than producing `C:\srv\upload\\d1`.
         let module_path = std::path::Path::new(r"C:\srv\upload\");
         let args = vec![".".to_owned(), "upload/d1/d2/f2".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         // The exact emitted bytes are `C:\srv\upload\` + `d1/d2/f2` because
         // the resolver detects the trailing `\` as an existing separator and
         // suppresses its own `/` insertion. The result is still a valid
@@ -6329,7 +6496,7 @@ mod module_access_tests {
         // the result is compared against module-relative wire names.
         let module_path = std::path::Path::new(r"C:\srv\upload");
         let args = vec![".".to_owned(), "upload/../etc/passwd".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "upload", false);
+        let sources = sender_sources(module_path, &args, "upload", false, None);
         assert_eq!(
             sources,
             vec![std::path::PathBuf::from(r"C:\srv\upload/etc/passwd")]
@@ -6343,9 +6510,9 @@ mod module_access_tests {
     fn a_backslash_does_not_carry_an_operand_out_of_the_module() {
         let module_path = std::path::Path::new(r"C:\srv\mod.");
         let args = vec![".".to_owned(), r"mod/a\..\..\x".to_owned()];
-        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        let sources = sender_sources(module_path, &args, "mod", false, None);
         assert_eq!(sources, [std::path::PathBuf::from(r"C:\srv\mod./x")]);
-        let dest = resolve_receiver_dest(module_path, &args, "mod", false);
+        let dest = receiver_dest(module_path, &args, "mod", false);
         assert_eq!(dest, std::path::Path::new(r"C:\srv\mod./x"));
     }
 
@@ -6366,7 +6533,7 @@ mod module_access_tests {
         let outside = outside.to_str().expect("UTF-8 path");
         let expand = |tail: &str| {
             let args = vec![".".to_owned(), format!("mod/{tail}/*")];
-            resolve_sender_sources(&module, &args, "mod", false)
+            sender_sources(&module, &args, "mod", false, None)
         };
         assert_eq!(expand("."), [module.join("f")], "the expansion works");
         for tail in [
@@ -6394,9 +6561,9 @@ mod module_access_tests {
             let args = vec![".".to_owned(), format!("mod/{tail}")];
             let stored = tail.replace(':', "\u{f03a}");
             let wanted = std::path::PathBuf::from(format!(r"C:\srv\mod/{stored}"));
-            let sources = resolve_sender_sources(module, &args, "mod", false);
+            let sources = sender_sources(module, &args, "mod", false, None);
             assert_eq!(sources, std::slice::from_ref(&wanted));
-            assert_eq!(resolve_receiver_dest(module, &args, "mod", false), wanted);
+            assert_eq!(receiver_dest(module, &args, "mod", false), wanted);
         }
     }
 
@@ -6632,7 +6799,7 @@ mod module_access_tests {
         // the same way they do on Linux.
         let module_path = std::path::Path::new(r"C:\srv\upload");
         let args = vec![".".to_owned(), "upload/realdir/".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         // Path::join uses the host separator on Windows, so a trailing
         // slash on the positional collapses into a backslash-terminated
         // PathBuf. The assertion compares via Path equality so the
@@ -6651,7 +6818,7 @@ mod module_access_tests {
         // containment guarantee on Windows hosts.
         let module_path = std::path::Path::new(r"C:\srv\upload");
         let args = vec![".".to_owned(), "/etc/passwd".to_owned()];
-        let dest = resolve_receiver_dest(module_path, &args, "upload", false);
+        let dest = receiver_dest(module_path, &args, "upload", false);
         // After stripping the leading `/`, the resolver hands the bare
         // string `etc/passwd` to Path::join, which prepends the host
         // separator (`\` on Windows) but does not rewrite the embedded

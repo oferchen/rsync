@@ -66,7 +66,6 @@ fn apply_privilege_restrictions_with_upstream_errors(
     ctx: &mut ModuleRequestContext<'_>,
     module: &ModuleRuntime,
     auth_user: Option<&str>,
-    client_args: &[String],
 ) -> io::Result<Option<PrivilegeOutcome>> {
     // upstream: clientserver.c:870-871 - `uid = MY_UID(); am_root = (uid ==
     // ROOT_UID)`. A root daemon drops to `nobody:nobody` by default even when
@@ -98,7 +97,6 @@ fn apply_privilege_restrictions_with_upstream_errors(
                 &module.path,
                 log_sink,
                 auth_user,
-                client_args,
                 false,
             )?
             else {
@@ -232,7 +230,6 @@ fn apply_privilege_restrictions_with_upstream_errors(
                     module,
                     &host_owned,
                     auth_user,
-                    client_args,
                     MODULE_ABORT_EXIT_CODE,
                 );
                 return Ok(None);
@@ -289,15 +286,8 @@ fn apply_privilege_restrictions_with_upstream_errors(
         // (clientserver.c:1099 before :1138/:1163): the dropped identity may
         // not be able to search the root's ancestors, so the transfer is then
         // served from the working directory as `.`.
-        let Some(root_fd) = enter_unchrooted_module_root(
-            ctx,
-            module,
-            module_root,
-            log_sink,
-            auth_user,
-            client_args,
-            true,
-        )?
+        let Some(root_fd) =
+            enter_unchrooted_module_root(ctx, module, module_root, log_sink, auth_user, true)?
         else {
             return Ok(None);
         };
@@ -319,14 +309,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
             ctx.session_exit_code,
         )?;
         let host_owned = ctx.host_display().to_owned();
-        run_post_xfer_finalizer(
-            ctx,
-            module,
-            &host_owned,
-            auth_user,
-            client_args,
-            MODULE_ABORT_EXIT_CODE,
-        );
+        run_post_xfer_finalizer(ctx, module, &host_owned, auth_user, MODULE_ABORT_EXIT_CODE);
         return Ok(None);
     }
 
@@ -368,7 +351,6 @@ fn enter_unchrooted_module_root(
     module_root: &Path,
     log_sink: &SharedLogSink,
     auth_user: Option<&str>,
-    client_args: &[String],
     chdir: bool,
 ) -> io::Result<Option<std::sync::Arc<std::os::fd::OwnedFd>>> {
     // An unchrooted module is entered through the ownership walk, the arm
@@ -408,14 +390,7 @@ fn enter_unchrooted_module_root(
                 ctx.session_exit_code,
             )?;
             let host_owned = ctx.host_display().to_owned();
-            run_post_xfer_finalizer(
-                ctx,
-                module,
-                &host_owned,
-                auth_user,
-                client_args,
-                MODULE_ABORT_EXIT_CODE,
-            );
+            run_post_xfer_finalizer(ctx, module, &host_owned, auth_user, MODULE_ABORT_EXIT_CODE);
             return Ok(None);
         }
     };

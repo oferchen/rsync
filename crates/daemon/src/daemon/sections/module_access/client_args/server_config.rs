@@ -210,6 +210,7 @@ fn build_server_config(
     module: &ModuleRuntime,
     served_root: &core::server::ServedRoot,
     protocol_version: Option<ProtocolVersion>,
+    paths: &[OsString],
 ) -> io::Result<Option<ServerConfig>> {
     let role = determine_server_role(client_args);
     let chmod_sender = role == ServerRole::Generator;
@@ -252,10 +253,10 @@ fn build_server_config(
     // the transfer converts the operand once it has read them.
     let module_path = fast_io::plain_path(&module.path);
     let positional_args: Vec<OsString> = if role == ServerRole::Receiver {
-        let dest = resolve_receiver_dest(&module_path, client_args, &module.name, relative_paths);
+        let dest = resolve_receiver_dest(&module_path, paths, relative_paths);
         vec![OsString::from(dest.as_os_str())]
     } else {
-        resolve_sender_sources(&module_path, client_args, &module.name, relative_paths)
+        resolve_sender_sources(&module_path, paths, relative_paths)
             .into_iter()
             .map(|p| OsString::from(p.as_os_str()))
             .collect()

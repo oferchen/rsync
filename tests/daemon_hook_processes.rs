@@ -8,12 +8,14 @@
 
 #![cfg(target_os = "linux")]
 
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, File, Permissions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread::sleep;
@@ -427,12 +429,13 @@ fn the_hooks_learn_the_same_request_from_both_programs() {
     }
 }
 
-/// Pulls `m/d/f` and returns the hook's report, the client's exit code, the
+/// Pulls `request` and returns the hook's report, the client's exit code, the
 /// files it received and the files that are left in the module.
 fn old_protocol_pull(
     client: &Path,
     daemon: &Path,
     options: &[&str],
+    request: &str,
 ) -> (String, Option<i32>, Vec<PathBuf>, Vec<PathBuf>) {
     let lab = Lab::new();
     for dir in ["mod/d", "mod/other", "out"] {
@@ -452,7 +455,7 @@ fn old_protocol_pull(
         .client(client)
         .arg("-r")
         .args(options)
-        .arg(format!("rsync://127.0.0.1:{}/m/d/f", server.port()))
+        .arg(format!("rsync://127.0.0.1:{}/{request}", server.port()))
         .arg("out/")
         .output()
         .expect("client");
@@ -518,7 +521,8 @@ fn a_client_with_secluded_arguments_gets_only_what_it_names() {
                         client.display(),
                         daemon.display()
                     );
-                    let (hook, code, copied, kept) = old_protocol_pull(client, &daemon, &options);
+                    let (hook, code, copied, kept) =
+                        old_protocol_pull(client, &daemon, &options, "m/d/f");
                     assert_eq!(code, Some(0), "{cell}");
                     assert_eq!(copied, [PathBuf::from("f")], "{cell}");
                     assert_eq!(kept, left, "{cell}");
@@ -531,6 +535,383 @@ fn a_client_with_secluded_arguments_gets_only_what_it_names() {
                     client.display()
                 );
             }
+        }
+    }
+}
+
+// WHY: the hooks see the words of both lists of a client with -s, and a daemon
+// expands the wildcards of each. The transfer takes the second list only.
+#[test]
+fn a_wildcard_of_a_client_with_secluded_arguments_is_expanded_in_both_lists() {
+    // Our own client does not repeat the paths.
+    let Some(client) = require_upstream_rsync(UpstreamVersion::V3_5_2) else {
+        return;
+    };
+    let options = ["--protocol=29", "-s"];
+    let pull = |program: &Path| old_protocol_pull(client.binary(), program, &options, "m/d*/f");
+    let seen = with_each(pull);
+    for (hook, code, copied, _) in &seen {
+        assert_eq!(*code, Some(0), "{hook}");
+        assert_eq!(copied, &[PathBuf::from("f")], "{hook}");
+        let paths = hook.lines().filter(|line| line.ends_with("=d/f")).count();
+        assert_eq!(paths, 2, "{hook}");
+    }
+    assert!(seen.windows(2).all(|pair| pair[0] == pair[1]), "{seen:#?}");
+}
+
+/// Runs `pull` with every program.
+fn with_each<T>(pull: impl Fn(&Path) -> T) -> Vec<T> {
+    programs().iter().map(|program| pull(program)).collect()
+}
+
+/// Pulls `request` from a module with the line `rules` and returns what the
+/// hook saw, the client's exit code, the files it received and the daemon's
+/// messages.
+fn wildcard_pull(
+    program: &Path,
+    rules: &str,
+    option: &str,
+    request: &str,
+) -> (Vec<u8>, Option<i32>, Vec<PathBuf>, Vec<String>) {
+    let list = "env -0 | grep -az ^RSYNC_ARG | cut -zd= -f2- | LC_ALL=C sort -z | tr '\\0' '\\n'";
+    let lab = Lab::new();
+    fs::create_dir(lab.path("out")).expect("mkdir");
+    for name in ["mod/a", "mod/b"] {
+        fs::create_dir_all(lab.path(name).join("d")).expect("mkdir");
+        fs::write(lab.path(name).join("d/y"), "data").expect("file");
+        fs::write(lab.path(name).join("x"), "data").expect("file");
+    }
+    for name in [&b"plain"[..], b"a/p\\q", b"a/\xe9"] {
+        let path = lab.path("mod").join(OsStr::from_bytes(name));
+        fs::write(path, "data").expect("file");
+    }
+    let hook = lab.reporting("pre", list);
+    let lines = format!("use chroot = no\n{rules}pre-xfer exec = {hook}\n");
+    let server = lab.serve(program, &lines, &[], devnull());
+    let output = lab
+        .client(&oc_rsync_bin())
+        .arg(option)
+        .arg(format!("rsync://127.0.0.1:{}/{request}", server.port()))
+        .arg("out/")
+        .output()
+        .expect("client");
+    server.finish().expect("session");
+    let seen = fs::read(lab.path("pre")).expect("pre-xfer exec");
+    let messages = String::from_utf8_lossy(&output.stderr);
+    let messages = messages.lines().filter(|line| line.contains("[sender]"));
+    let messages = messages.map(str::to_owned).collect();
+    let files = files_below(&lab.path("out"));
+    (seen, output.status.code(), files, messages)
+}
+
+// WHY: a hook decides by the paths it sees. They must be the paths of rsync
+// 3.5.2, and the daemon must send neither more nor less than that.
+#[test]
+fn a_wildcard_gives_the_hook_and_the_client_the_same_paths() {
+    for option in ["-r", "-rR"] {
+        for request in [
+            "m/*",
+            "m/*/",
+            "m/*/.",
+            "m/*/d/",
+            "m/*/x",
+            "m/./*/x",
+            "m/a/*",
+            "m/a/./*",
+            "m/a/./d/*",
+        ] {
+            let pulls = with_each(|program| wildcard_pull(program, "", option, request));
+            for (hook, code, files, _) in &pulls {
+                assert_eq!(*code, Some(0), "{option} {request}: {pulls:?}");
+                assert!(!files.is_empty(), "{option} {request}: {pulls:?}");
+                if request == "m/a/*" {
+                    let name = b"\na/\xe9\n";
+                    let found = hook.windows(name.len()).any(|part| part == name);
+                    assert!(found, "{pulls:?}");
+                }
+            }
+            assert!(
+                pulls.windows(2).all(|pair| pair[0] == pair[1]),
+                "{option} {request}: {pulls:?}"
+            );
+        }
+    }
+}
+
+// WHY: a wildcard must not find what the module hides: neither its name nor
+// what is below it may reach the client, in any spelling of the request.
+#[test]
+fn a_wildcard_does_not_match_a_hidden_name() {
+    let rules = "exclude = /plain /b /a/x\n";
+    // `x` is a file, so only the rule for the directory `d` applies.
+    let directories = "exclude = x/ d/\n";
+    for (rules, request, code, files) in [
+        (rules, "m/*", 0, &[&b"a/d/y"[..], b"a/p\\q", b"a/\xe9"][..]),
+        (rules, "m/*/*", 0, &[b"d/y", b"p\\q", b"\xe9"]),
+        (rules, "m/a/./*", 0, &[b"d/y", b"p\\q", b"\xe9"]),
+        (directories, "m/a/*", 0, &[b"p\\q", b"x", b"\xe9"]),
+        // Only hidden names match, so the pattern itself is the source.
+        (rules, "m/pl*", 23, &[]),
+        (rules, "m/b/*", 23, &[]),
+        (rules, "m/./b/*", 23, &[]),
+        (rules, "m/a/./x*", 23, &[]),
+        (directories, "m/a/d*", 23, &[]),
+    ] {
+        let files: Vec<_> = files.iter().map(|name| OsStr::from_bytes(name)).collect();
+        let pulls = with_each(|program| wildcard_pull(program, rules, "-r", request));
+        for (hook, seen_code, seen_files, messages) in &pulls {
+            assert_eq!(*seen_code, Some(code), "{request}: {pulls:?}");
+            assert_eq!(*seen_files, files, "{request}: {pulls:?}");
+            assert_eq!(messages.is_empty(), code == 0, "{request}: {pulls:?}");
+            if code != 0 {
+                let pattern = format!("\n{}\n", &request[2..]);
+                let pattern = pattern.as_bytes();
+                let kept = hook.windows(pattern.len()).any(|part| part == pattern);
+                assert!(kept, "{request}: {pulls:?}");
+            }
+        }
+        assert!(
+            pulls
+                .windows(2)
+                .all(|pair| (&pair[0].0, &pair[0].3) == (&pair[1].0, &pair[1].3)),
+            "{request}: {pulls:?}"
+        );
+    }
+}
+
+/// What a push of the files `f` and `g` did.
+#[derive(Debug, PartialEq)]
+struct Pushed {
+    /// The paths that the pre-xfer hook saw, in their order.
+    hook: Vec<String>,
+    code: Option<i32>,
+    /// The files in the module afterwards.
+    files: Vec<PathBuf>,
+    messages: String,
+}
+
+/// Pushes to `request` in a module with the directories `d1`, `e1` and `e2`,
+/// the file `f1` and the symlink `l1` to a directory outside. The hook runs
+/// `action` in the module after it has seen its arguments.
+fn wildcard_push(program: &Path, rules: &str, action: &str, request: &str) -> Pushed {
+    let lab = Lab::new();
+    fs::write(lab.path("src/g"), "data").expect("source");
+    for name in ["mod/d1", "mod/e1", "mod/e2", "outside/sub"] {
+        fs::create_dir_all(lab.path(name)).expect("mkdir");
+    }
+    fs::write(lab.path("mod/f1"), "old").expect("file");
+    symlink(lab.path("outside"), lab.path("mod/l1")).expect("symlink");
+    let list = "env -0 | grep -z ^RSYNC_ARG | sort -zV | cut -zd= -f2- | tr '\\0' '\\n'";
+    let module = lab.path("mod");
+    let hook = lab.reporting("pre", &format!("{list}; cd {}; {action}", module.display()));
+    let lines = format!("use chroot = no\n{rules}pre-xfer exec = {hook}\n");
+    let server = lab.serve(program, &lines, &[], devnull());
+    let output = lab
+        .client(&oc_rsync_bin())
+        .args(["-r", "src/"])
+        .arg(format!("rsync://127.0.0.1:{}/{request}", server.port()))
+        .output()
+        .expect("client");
+    server.finish().expect("session");
+    let seen = lab.report("pre").expect("pre-xfer exec");
+    let outside = files_below(&lab.path("outside"));
+    assert!(outside.is_empty(), "{}: {outside:?}", program.display());
+    let kept = fs::read_to_string(lab.path("mod/f1")).expect("f1");
+    assert_eq!(kept, "old", "{}: {request}", program.display());
+    Pushed {
+        hook: seen
+            .lines()
+            .skip_while(|line| *line != ".")
+            .skip(1)
+            .map(str::to_owned)
+            .collect(),
+        code: output.status.code(),
+        files: files_below(&module),
+        messages: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// The files of the module of [`wildcard_push`], with `f` and `g` in `dir`.
+fn module_with(dir: Option<&str>) -> Vec<PathBuf> {
+    let mut files = vec![PathBuf::from("f1")];
+    files.extend(
+        dir.iter()
+            .flat_map(|dir| ["f", "g"].map(|name| Path::new(dir).join(name))),
+    );
+    files.sort();
+    files
+}
+
+// WHY: the pattern was taken for a name: the files landed in a new directory
+// `d*`, with exit code 0, while the hook saw `d1`.
+#[test]
+fn a_push_writes_to_the_directory_that_a_wildcard_finds() {
+    let hidden = "exclude = /d1\n";
+    for (rules, request, hook, dir) in [
+        ("", "m/d*", "d1", "d1"),
+        ("", "m/d*/", "d1/", "d1"),
+        ("", "m/./d*", "./d1", "d1"),
+        ("", "m/no*", "no*", "no*"),
+        (hidden, "m/d*", "d*", "d*"),
+    ] {
+        for pushed in with_each(|program| wildcard_push(program, rules, "true", request)) {
+            assert_eq!(pushed.code, Some(0), "{request}: {pushed:?}");
+            assert_eq!(pushed.hook, [hook], "{request}");
+            assert_eq!(pushed.files, module_with(Some(dir)), "{request}");
+        }
+    }
+    // Two matches: the first one that the hook sees is the destination.
+    for pushed in with_each(|program| wildcard_push(program, "", "true", "m/e*")) {
+        assert_eq!(pushed.code, Some(0), "{pushed:?}");
+        assert_eq!(pushed.hook.len(), 2, "{pushed:?}");
+        assert_eq!(
+            pushed.files,
+            module_with(Some(&pushed.hook[0])),
+            "{pushed:?}"
+        );
+    }
+}
+
+// WHY: a wildcard must not be a way around the checks of the destination.
+#[test]
+fn a_wildcard_is_refused_like_the_name_it_finds() {
+    for (request, name) in [("m/l*", "m/l1"), ("m/l*/sub", "m/l1/sub"), ("m/f*", "m/f1")] {
+        for [found, named] in with_each(|program| {
+            [request, name].map(|path| wildcard_push(program, "", "true", path))
+        }) {
+            assert_ne!(found.code, Some(0), "{request}: {found:?}");
+            assert_eq!(found.files, module_with(None), "{request}: {found:?}");
+            assert_eq!(found, named, "{request}");
+        }
+    }
+    for pushed in with_each(|program| wildcard_push(program, "", "true", "m/l*")) {
+        assert_eq!(pushed.code, Some(3), "{pushed:?}");
+    }
+}
+
+// WHY: a wildcard finds names behind a symlink that leaves the module, and the
+// client never spelled that symlink. Whatever is found there must not be sent,
+// also beside a path that may be.
+#[test]
+fn a_wildcard_sends_no_file_from_outside_the_module() {
+    for (option, requests, files) in [
+        ("-rL", &["l*"][..], &["l0/in"][..]),
+        ("-r", &["l*/"], &["in"]),
+        ("-r", &["l*/*"], &["in"]),
+        ("-r", &["l1/sub/*"], &[]),
+        ("-rL", &["s*"], &[]),
+        ("-r", &["l0/i*", "l*/secret"], &["in"]),
+    ] {
+        let files: Vec<_> = files.iter().map(PathBuf::from).collect();
+        let hooks = with_each(|program| {
+            let lab = Lab::new();
+            for name in ["mod/l0", "outside/sub", "out"] {
+                fs::create_dir_all(lab.path(name)).expect("mkdir");
+            }
+            for name in ["mod/l0/in", "outside/secret", "outside/sub/deep"] {
+                fs::write(lab.path(name), "data").expect("file");
+            }
+            symlink(lab.path("outside"), lab.path("mod/l1")).expect("symlink");
+            symlink(lab.path("outside/secret"), lab.path("mod/s1")).expect("symlink");
+            let list = "env | grep ^RSYNC_ARG | cut -d= -f2- | LC_ALL=C sort";
+            let hook = lab.reporting("pre", list);
+            let lines = format!("use chroot = no\npre-xfer exec = {hook}\n");
+            let server = lab.serve(program, &lines, &[], devnull());
+            let port = server.port();
+            let output = lab
+                .client(&oc_rsync_bin())
+                .arg(option)
+                .args(
+                    requests
+                        .iter()
+                        .map(|path| format!("rsync://127.0.0.1:{port}/m/{path}")),
+                )
+                .arg("out/")
+                .output()
+                .expect("client");
+            server.finish().expect("session");
+            let label = format!("{} {option} {requests:?}: {output:?}", program.display());
+            assert_eq!(output.status.code(), Some(23), "{label}");
+            assert_eq!(files_below(&lab.path("out")), files, "{label}");
+            lab.report("pre").expect("pre-xfer exec")
+        });
+        assert!(
+            hooks.windows(2).all(|pair| pair[0] == pair[1]),
+            "{option} {requests:?}: {hooks:?}"
+        );
+    }
+}
+
+// WHY: a hook allows the paths that it sees. A match that appears after that,
+// here through the hook itself, must not be sent or written to.
+#[test]
+fn a_session_keeps_the_paths_that_the_hook_saw() {
+    for pushed in with_each(|program| wildcard_push(program, "", "mkdir q1", "m/q*")) {
+        assert_eq!(pushed.hook, ["q*"], "{pushed:?}");
+        assert_eq!(pushed.files, module_with(Some("q*")), "{pushed:?}");
+    }
+    for (code, files) in with_each(|program| {
+        let lab = Lab::new();
+        fs::create_dir(lab.path("out")).expect("mkdir");
+        let hook = format!("echo data > {}", lab.path("mod/q1").display());
+        let lines = format!("use chroot = no\npre-xfer exec = {hook}\n");
+        let server = lab.serve(program, &lines, &[], devnull());
+        let output = lab
+            .client(&oc_rsync_bin())
+            .arg("-r")
+            .arg(format!("rsync://127.0.0.1:{}/m/q*", server.port()))
+            .arg("out/")
+            .output()
+            .expect("client");
+        server.finish().expect("session");
+        assert!(lab.path("mod/q1").exists(), "{}", program.display());
+        (output.status.code(), files_below(&lab.path("out")))
+    }) {
+        assert_eq!((code, files), (Some(23), Vec::new()));
+    }
+}
+
+// WHY: the daemon cut spaces off the ends of a path, so a push to `x ` wrote
+// into its neighbour `x`, with exit code 0.
+#[test]
+fn a_name_with_a_space_at_its_end_is_not_its_neighbour() {
+    for (request, dir) in [
+        ("m/x", "x"),
+        ("m/x ", "x "),
+        ("m/x?", "x "),
+        ("m/ x", " x"),
+        ("m/?x", " x"),
+    ] {
+        for [pull, push] in with_each(|program| {
+            [false, true].map(|push| {
+                let lab = Lab::new();
+                for name in ["x", "x ", " x"] {
+                    let path = lab.path("mod").join(name);
+                    fs::create_dir(&path).expect("mkdir");
+                    fs::write(path.join("old"), "data").expect("file");
+                }
+                fs::create_dir(lab.path("out")).expect("mkdir");
+                let server = lab.serve(program, "use chroot = no\n", &[], devnull());
+                let url = format!("rsync://127.0.0.1:{}/{request}", server.port());
+                let mut client = lab.client(&oc_rsync_bin());
+                client.arg("-r");
+                if push {
+                    client.args(["src/", &url]);
+                } else {
+                    client.args([&url, "out/"]);
+                }
+                expect_success(program, &client.output().expect("client"));
+                server.finish().expect("session");
+                files_below(&lab.path(if push { "mod" } else { "out" }))
+            })
+        }) {
+            assert_eq!(pull, [Path::new(dir).join("old")], "{request}");
+            let mut files: Vec<_> = ["x", "x ", " x"]
+                .map(|name| Path::new(name).join("old"))
+                .into();
+            files.push(Path::new(dir).join("f"));
+            files.sort();
+            assert_eq!(push, files, "{request}");
         }
     }
 }

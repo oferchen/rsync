@@ -136,6 +136,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - Symlink munging follows rsync 3.5.2: it refuses to run while `/rsyncd-munged` is a directory, and a daemon whose chroot is not available munges symlinks as a module without a chroot must (#7080, #7518, #8747)
 - One operator switch turns off both kernel sandboxes, Landlock and seccomp, and with `-K` the server's sandbox allows only reading behind a symlink that leaves the destination, unless `--insecure-links` is given (#7546, #7547, #9637)
 - On Windows a privilege drop that does nothing gives a warning (#7165)
+- A wildcard in a request no longer finds names that the module hides with `exclude` or `filter`. `host::m/hid/*` sent the files of a hidden directory, and `host::m/*` told the client the names of hidden files (part of #9475)
 
 ### Data loss and wrong data
 
@@ -216,6 +217,8 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A daemon obeys the options in every word a client sends, the last one winning. It read the letters of the first word only: a push with `-M-n --delete` changed files, and `-a` from the rsync of macOS (openrsync) copied nothing (#9711)
 - A client that uses `-s` at protocol 28 or 29 gets only the paths it names. The daemon sent the whole module, and with `--remove-source-files` emptied it (#9732)
 - A module with `charset` no longer swaps the contents of files when the client gives no `--iconv`. oc-rsync 0.6.4 is affected on a push into a module whose charset is not UTF-8: copy such files again with `--checksum` (#9174)
+- A push to a daemon with a wildcard in the destination writes to the first directory that matches, as rsync does. `src/ host::m/d*` made a new directory named `d*`, exit 0. Spaces at the start and the end of a requested path are kept; a push to `m/x ` wrote into `m/x` (#9672)
+- `host::m/*/` copies the contents of the matching directories and no files, as in rsync. It copied the directories themselves, and a file could overwrite one of the same name. A `/./` before the wildcard is obeyed, and a name that is not valid UTF-8 is found (#9476)
 
 #### Attributes and ACLs
 

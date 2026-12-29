@@ -59,7 +59,7 @@ struct XferExecContext<'a> {
     /// upstream: clientserver.c:608-616 `start_pre_exec()` - the child sets
     /// `RSYNC_ARG<n>` for each argument `write_pre_exec_args()` (:649) sent. See
     /// [`HookRequest`].
-    client_args: &'a [String],
+    client_args: &'a [OsString],
 }
 
 /// Builds the command that runs a daemon hook string through a shell.
@@ -392,7 +392,7 @@ fn spawn_post_xfer(
 mod xfer_exec_tests {
     use super::*;
 
-    const TEST_ARGS: [String; 0] = [];
+    const TEST_ARGS: [OsString; 0] = [];
 
     fn test_context() -> XferExecContext<'static> {
         XferExecContext {
@@ -763,14 +763,15 @@ mod xfer_exec_tests {
 
     #[test]
     fn build_xfer_command_sets_rsync_arg_env_vars() {
-        let args = vec![
-            "rsync".to_string(),
-            "--server".to_string(),
-            "--sender".to_string(),
-            "-vlogDtpr".to_string(),
-            ".".to_string(),
-            "testmod/".to_string(),
+        let args = [
+            "rsync",
+            "--server",
+            "--sender",
+            "-vlogDtpr",
+            ".",
+            "testmod/",
         ];
+        let args = args.map(OsString::from);
         let ctx = XferExecContext {
             module_name: "testmod",
             module_path: Path::new("/srv/testmod"),
@@ -800,7 +801,7 @@ mod xfer_exec_tests {
 
     #[test]
     fn build_xfer_command_no_rsync_arg_vars_with_empty_args() {
-        let args: Vec<String> = vec![];
+        let args: Vec<OsString> = vec![];
         let ctx = XferExecContext {
             module_name: "testmod",
             module_path: Path::new("/srv/testmod"),
@@ -878,7 +879,7 @@ mod xfer_exec_tests {
     #[cfg(unix)]
     #[test]
     fn run_pre_xfer_exec_rsync_arg_env_vars_available() {
-        let args = vec!["rsync".to_string(), "--server".to_string()];
+        let args = vec![OsString::from("rsync"), OsString::from("--server")];
         let ctx = XferExecContext {
             module_name: "testmod",
             module_path: Path::new("/srv/testmod"),
@@ -903,11 +904,7 @@ mod xfer_exec_tests {
     /// must not, while both share the module/connection identity base.
     #[test]
     fn pre_xfer_env_has_argv_request_and_post_xfer_env_does_not() {
-        let args = vec![
-            "rsync".to_string(),
-            "--server".to_string(),
-            "--sender".to_string(),
-        ];
+        let args = ["rsync", "--server", "--sender"].map(OsString::from);
         let ctx = XferExecContext {
             module_name: "testmod",
             module_path: Path::new("/srv/testmod"),

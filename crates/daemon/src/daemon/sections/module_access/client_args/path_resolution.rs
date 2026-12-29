@@ -118,28 +118,33 @@ fn extract_module_relative_paths(client_args: &[String], module_name: &str) -> V
 /// This is the single owner of that decision: both resolvers below take
 /// `relative_paths` from their one caller and pass it straight through, so
 /// there is no second place where a `.` component could be dropped.
-fn collapse_module_relative(tail: &str, relative_paths: bool) -> String {
+fn collapse_module_relative(tail: &std::ffi::OsStr, relative_paths: bool) -> OsString {
     // Outside Windows only `/` separates, as in upstream's `sanitize_path`,
     // which tests `== '/'` at every separator check. There `\` is a legal byte
     // of a name: reading it as a separator would relocate a file named `a\b`.
     //
     // On Windows a `\` separates too once the path is opened. Here it is folded
-    // only when the tail has a `..`, which must not climb: a wildcard is not
-    // expanded yet, and `\` escapes in it. `join_module_relative` folds the rest.
+    // only when the tail has a `..`, which must not climb.
+    // `join_module_relative` folds the rest.
     //
     // upstream: `util1.c:1360` `drop_dot_dirs = !relative_paths || !(flags &
     // SP_KEEP_DOT_DIRS)`. The daemon's `options.c:2885` call always passes
     // `SP_KEEP_DOT_DIRS`, so the surviving condition is `!relative_paths`.
     let tail = climbing_separators(tail);
+    let tail = filters::path_pattern_bytes(std::path::Path::new(&*tail));
     let collapsed = if relative_paths {
-        filters::sanitize_path::sanitize_path_keep_dot_dirs(&tail)
+        filters::sanitize_path::sanitize_path_keep_dot_dirs_bytes(&tail)
     } else {
-        filters::sanitize_path::sanitize_path(&tail)
+        filters::sanitize_path::sanitize_path_bytes_default(&tail, 0)
     };
-    if collapsed == "." {
-        String::new()
+    if collapsed == b"." {
+        OsString::new()
     } else {
-        protocol::flist::stored_name(&collapsed).into_owned()
+        let collapsed = filters::pattern_path(&collapsed);
+        match collapsed.to_str() {
+            Some(name) => protocol::flist::stored_name(name).into_owned().into(),
+            None => collapsed.into_owned().into(),
+        }
     }
 }
 
@@ -149,12 +154,14 @@ fn collapse_module_relative(tail: &str, relative_paths: bool) -> String {
 /// On Windows a `..` behind a `\` climbs once the path is opened, but
 /// `sanitize_path()` folds only what `/` separates. The name is split as text:
 /// `Path` reads no `/` in a name that begins with `\\?\`.
-fn climbing_separators(name: &str) -> std::borrow::Cow<'_, str> {
-    if name.split(['/', '\\']).any(|part| part == "..") {
-        as_opened(name)
-    } else {
-        std::borrow::Cow::Borrowed(name)
+fn climbing_separators(name: &std::ffi::OsStr) -> std::borrow::Cow<'_, std::ffi::OsStr> {
+    if cfg!(windows) {
+        let text = name.to_string_lossy();
+        if text.split(['/', '\\']).any(|part| part == "..") {
+            return std::borrow::Cow::Owned(as_opened(&text).into_owned().into());
+        }
     }
+    std::borrow::Cow::Borrowed(name)
 }
 
 /// Returns `name` with only `/` as separator, as this platform opens it.
@@ -188,8 +195,8 @@ fn as_opened(name: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(parts.join("/"))
 }
 
-/// Resolves the receiver's on-disk destination directory from the client's
-/// positional path args.
+/// Resolves the receiver's on-disk destination directory from the paths of the
+/// request, see [`expand_request_paths`].
 ///
 /// Mirrors the post-`change_dir(module_chdir)` behaviour upstream relies on:
 /// after upstream's `glob_expand_module()` strips the module name, the
@@ -197,36 +204,26 @@ fn as_opened(name: &str) -> std::borrow::Cow<'_, str> {
 /// as relative to the module root on disk. Because oc-rsync does not chdir
 /// per connection, we resolve that join explicitly.
 ///
-/// Returns the module path itself when no positional was supplied or when
-/// the stripped tail is empty (push directly into the module root).
+/// Returns the module path itself when no path was supplied or when the first
+/// one is empty (push directly into the module root).
 ///
 /// `..` segments in the tail are COLLAPSED, never refused, mirroring
 /// upstream's `sanitize_path()` contract - see [`collapse_module_relative`]
 /// for the anchor table and why the collapse is closed under the module root.
 fn resolve_receiver_dest(
     module_path: &std::path::Path,
-    client_args: &[String],
-    module_name: &str,
+    paths: &[OsString],
     relative_paths: bool,
 ) -> std::path::PathBuf {
-    let positionals = extract_module_relative_paths(client_args, module_name);
     // upstream: main.c:1361-1362 - `do_server_recv()` calls
-    // `get_local_name(flist, argv[0])` on the FIRST remaining positional (after
-    // the `.` placeholder has been consumed at lines 1209-1212). For a receiver that
-    // translates to the last wire positional - the destination.
-    let Some(last) = positionals.last() else {
+    // `get_local_name(flist, argv[0])` on the FIRST path. A wildcard that
+    // matches several names writes to the one the directory lists first.
+    let Some(first) = paths.first() else {
         return module_path.to_path_buf();
     };
-    let tail = last.trim();
-    if tail.is_empty() || tail == "." {
-        return module_path.to_path_buf();
-    }
-    // A leading separator is stripped first for the same reason upstream's
-    // `sanitize_path` consumes one before walking (`util1.c:1369` `p++`): an
-    // absolute client path is interpreted against the module root, not the
-    // host root. Collapsing then folds away every `.` and `..`, so the joined
+    // Collapsing folds away every `.` and `..` and a leading `/`, so the joined
     // destination is under `module_path` by construction on any host.
-    let collapsed = collapse_module_relative(tail.trim_start_matches('/'), relative_paths);
+    let collapsed = collapse_module_relative(first, relative_paths);
     if collapsed.is_empty() {
         return module_path.to_path_buf();
     }
@@ -294,55 +291,33 @@ fn resolve_receiver_dest(
 /// - `flist.c:2938-2949 send_file_list()` - `dir/fn` split per positional
 fn resolve_sender_sources(
     module_path: &std::path::Path,
-    client_args: &[String],
-    module_name: &str,
+    paths: &[OsString],
     relative_paths: bool,
 ) -> Vec<std::path::PathBuf> {
-    let positionals = extract_module_relative_paths(client_args, module_name);
-    if positionals.is_empty() {
+    if paths.iter().all(|path| path == ".") {
         return vec![module_root_dotdir(module_path)];
     }
-    let mut sources = Vec::with_capacity(positionals.len());
-    let mut all_empty = true;
-    for raw in &positionals {
-        let tail = raw.trim();
-        if tail.is_empty() || tail == "." {
-            sources.push(module_root_dotdir(module_path));
-            continue;
-        }
-        all_empty = false;
-        // Collapse `.` and `..` exactly as upstream's `sanitize_path` does at
-        // depth 0 - see [`collapse_module_relative`]. The result is LEXICALLY
-        // beneath the module root, so there is no traversing spelling left to
-        // refuse; where it RESOLVES is decided by the sender's confined open
-        // and its anchored directory scan, not here.
-        let collapsed = collapse_module_relative(tail.trim_start_matches('/'), relative_paths);
-        let trimmed = collapsed.as_str();
-        if trimmed.is_empty() {
-            sources.push(module_root_dotdir(module_path));
-            continue;
-        }
-        // `trimmed` already carries the trailing slash whenever upstream's
-        // sanitize would leave one, so the sender can detect a dotdir-style
-        // source (upstream flist.c:2912-2922 appends `.` and sets DOTDIR_NAME
-        // for any `fbuf[len-1] == '/'`). That covers the shapes the RAW tail
-        // does not end with: `sym-to-dir/.` and `sym-to-dir/x/..` both sanitize
-        // to `sym-to-dir/`, and without the marker flist.c:3030's
-        // `copy_dirlinks || name_type != NORMAL_NAME` follow decision fails
-        // over, so a symlinked directory ships as a symlink instead of its
-        // contents. Upstream rsync joins module-relative paths with a literal
-        // `/` regardless of host OS (util1.c pathjoin()), so build the result
-        // the same way instead of going through PathBuf::join, which on Windows
-        // inserts `\` and on macOS leaves a trailing `/` that doubles when we
-        // re-append.
-        // upstream flist.c tests `fbuf[len-1] == '/'` only - a trailing `\` is
-        // part of the NAME on Unix, not a dotdir marker.
-        push_expanded_source(module_path, trimmed, &mut sources);
-    }
-    if all_empty {
-        return vec![module_root_dotdir(module_path)];
-    }
-    sources
+    // Collapse `.` and `..` exactly as upstream's `sanitize_path` does at depth
+    // 0 - see [`collapse_module_relative`]. The result is LEXICALLY beneath the
+    // module root, so there is no traversing spelling left to refuse; where it
+    // RESOLVES is decided by the sender's confined open and its anchored
+    // directory scan, not here.
+    //
+    // It carries a trailing slash whenever upstream's sanitize would leave one,
+    // so the sender can detect a dotdir-style source (upstream
+    // flist.c:2912-2922 appends `.` and sets DOTDIR_NAME for any `fbuf[len-1]
+    // == '/'`). That covers `sym-to-dir/.` and `sym-to-dir/x/..`, which both
+    // sanitize to `sym-to-dir/`; without the marker flist.c:3030's
+    // `copy_dirlinks || name_type != NORMAL_NAME` follow decision fails over,
+    // so a symlinked directory ships as a symlink instead of its contents.
+    // upstream flist.c tests `fbuf[len-1] == '/'` only - a trailing `\` is
+    // part of the NAME on Unix, not a dotdir marker.
+    let collapsed = paths
+        .iter()
+        .map(|path| collapse_module_relative(path, relative_paths));
+    collapsed
+        .map(|path| join_module_relative(module_path, path))
+        .collect()
 }
 
 /// Returns the module root path with a trailing `/` appended (idempotent).
@@ -436,57 +411,94 @@ fn tail_has_glob_metachar(tail: &str) -> bool {
     tail.bytes().any(|b| matches!(b, b'*' | b'?' | b'['))
 }
 
-/// Expands one module-relative positional into `out`, glob-expanding it when
-/// it carries a metacharacter and otherwise passing `joined` straight through.
-///
-/// upstream: util1.c:1017 `glob_expand_module()` runs each module-relative
-/// positional through `glob_expand()` (util1.c:968), whose `glob_match()`
-/// (util1.c:869) walks the arg one `/`-separated segment at a time and matches
-/// each segment against the directory's entries with `wildmatch()`. Without
-/// this expansion, a request like `rsync rsync://host/mod/f*` walks a literal
-/// path `<module>/f*` that does not exist, the sender returns 0 entries, and
-/// the server sits in `recv_filter_list -> read_int(0)` waiting for the
-/// receiver's phase-transition NDX while the receiver is still waiting for the
-/// file list - a wire-level deadlock that surfaced as the upstream `daemon`
-/// testsuite timing out on subtest 4 (test-from/f*) and subtest 5 (the same
-/// with -U).
-///
-/// Upstream behaviour, mirrored here:
-///   * Only positionals containing a glob metacharacter are expanded
-///     (util1.c:890). Plain paths fall straight through.
-///   * A pattern that matches nothing is preserved verbatim, matching
-///     `glob_expand()`'s `glob.argc == save_argc` branch at util1.c:1000
-///     (the literal arg surfaces downstream as a normal `link_stat`
-///     failure instead of a silent drop).
-///   * Expansion is rooted at the module path so the resulting absolute
-///     paths land inside the module's tree, the same containment
-///     guarantee that the chroot / Landlock allowlist enforces. The
-///     `..` collapse in the caller runs before this, so a pattern
-///     reaching the globber is already confined to the module root.
-fn push_expanded_source(
-    module_path: &std::path::Path,
-    tail: &str,
-    out: &mut Vec<std::path::PathBuf>,
-) {
-    let joined = join_module_relative(module_path, tail);
-    if !tail_has_glob_metachar(tail) {
-        out.push(joined);
-        return;
-    }
-    let matches = expand_relative_glob(module_path, tail);
-    if matches.is_empty() {
-        out.push(joined);
-    } else {
-        out.extend(matches);
+/// The words behind the first `.` of a request, with the module's name removed
+/// and wildcards expanded.
+#[derive(Debug, Default)]
+struct RequestPaths {
+    words: Vec<OsString>,
+    /// Where the operands begin. The words before them belong to the options:
+    /// they follow a `.` that is the value of an option.
+    first_operand: usize,
+}
+
+impl RequestPaths {
+    /// The paths that the transfer reads or writes.
+    fn operands(&self) -> &[OsString] {
+        &self.words[self.first_operand..]
     }
 }
 
+/// Returns the paths of a request below the module, with their wildcards
+/// expanded. A session does this ONCE: the hooks, the sources of a pull and the
+/// destination of a push all take their paths from this list, so they cannot
+/// differ when the module changes in between.
+///
+/// The `.` parts stay, because `--relative` is not known to upstream here;
+/// [`collapse_module_relative`] drops them later.
+///
+/// upstream: io.c:1630-1633 `read_args()` runs each path through
+/// `glob_expand_module()` (util1.c:1017) for both directions, and options.c:2882
+/// cleans the results again once the options are parsed. It starts at the first
+/// `.` (io.c:1642-1643), also where that is the value of an option.
+fn expand_request_paths(
+    client_args: &[String],
+    module_name: &str,
+    module_root: &std::path::Path,
+    rules: Option<&filters::FilterSet>,
+) -> RequestPaths {
+    let tails = extract_module_relative_paths(client_args, module_name);
+    let expand = |tails: &[String]| -> Vec<OsString> {
+        tails
+            .iter()
+            .flat_map(|tail| expand_request_path(module_root, rules, tail))
+            .collect()
+    };
+    let first_dot = split_at_operands(client_args).0.len();
+    let of_options = operand_marker(client_args) - first_dot;
+    let (of_options, operands) = tails.split_at(of_options.min(tails.len()));
+    let mut words = expand(of_options);
+    let first_operand = words.len();
+    words.extend(expand(operands));
+    RequestPaths {
+        words,
+        first_operand,
+    }
+}
+
+/// Cleans a path below the module and expands it if it carries a glob
+/// metacharacter. A pattern that matches nothing is kept, so it surfaces as a
+/// normal `link_stat` failure instead of a silent drop.
+///
+/// The `..` collapse runs before the expansion, so a pattern is already
+/// confined to the module root.
+///
+/// upstream: util1.c:968-1014 `glob_expand()`
+fn expand_request_path(
+    module_root: &std::path::Path,
+    rules: Option<&filters::FilterSet>,
+    tail: &str,
+) -> Vec<OsString> {
+    let tail = climbing_separators(tail.as_ref());
+    let path = filters::sanitize_path::sanitize_path_keep_dot_dirs(&tail.to_string_lossy());
+    if tail_has_glob_metachar(&path) {
+        let pattern = protocol::flist::stored_name(&path);
+        let matches = expand_relative_glob(module_root, rules, &pattern);
+        if !matches.is_empty() {
+            return matches;
+        }
+    }
+    vec![path.into()]
+}
+
 /// Expands a module-relative wire tail that may carry glob metacharacters in
-/// any segment, rooted at `base`. Returns the matching absolute paths.
+/// any segment. Returns the matches as paths below `base`, spelled as the
+/// client spelled the pattern: a leading or inner `./` and a trailing `/`
+/// stay, because the sender reads them. A file is no match where the pattern
+/// goes on after it, and neither is a name that the module's `rules` hide.
 ///
-/// ⚠ Segments are split on `/` and ONLY on `/`, on every platform.
+/// The matches come in the order of the directory, as in upstream.
 ///
-/// upstream: util1.c:885 - `glob_match()` finds each segment boundary with
+/// Splits on `/` ONLY, because upstream does: `util1.c:885` is
 /// `strchr(arg, '/')`; there is no `\` arm, and `wildmatch()` itself is
 /// byte-oriented with a single explicit `'/'` check (lib/wildmatch.c:101-102).
 /// A `\` in the pattern is wildmatch's ESCAPE character (lib/wildmatch.c:86
@@ -499,53 +511,104 @@ fn push_expanded_source(
 /// served every entry of the directory `a`, where upstream matches the single
 /// segment `a\*` and serves only the file literally named `a*`. Upstream has
 /// no platform-conditional separator handling here, so neither does this.
-fn expand_relative_glob(base: &std::path::Path, tail: &str) -> Vec<std::path::PathBuf> {
-    let mut current = vec![base.to_path_buf()];
-    for segment in tail.split('/') {
-        // upstream: util1.c:885 - consecutive slashes leave an empty span,
-        // and a `.` segment addresses the directory already reached.
-        if segment.is_empty() || segment == "." {
-            continue;
+fn expand_relative_glob(
+    base: &std::path::Path,
+    rules: Option<&filters::FilterSet>,
+    tail: &str,
+) -> Vec<OsString> {
+    let mut glob = ModuleGlob {
+        base,
+        rules,
+        matches: Vec::new(),
+    };
+    glob.search(OsString::new(), tail);
+    glob.matches
+}
+
+/// One wildcard expansion below a module's root.
+struct ModuleGlob<'a> {
+    base: &'a std::path::Path,
+    /// The module's own rules. A name they hide is no match.
+    rules: Option<&'a filters::FilterSet>,
+    matches: Vec<OsString>,
+}
+
+impl ModuleGlob<'_> {
+    /// Matches the segments of `pattern` below `found`.
+    ///
+    /// upstream: util1.c:869-915 `glob_match()`
+    fn search(&mut self, mut found: OsString, mut pattern: &str) {
+        while let Some(rest) = pattern.strip_prefix("./") {
+            found.push("./");
+            pattern = rest;
         }
+        let (segment, rest) = match pattern.split_once('/') {
+            Some((segment, rest)) => (segment, Some(rest)),
+            None => (pattern, None),
+        };
         if segment == ".." {
-            // The caller's `collapse_module_relative` has already folded these
-            // away; a survivor would climb out of the module, so refuse the
-            // expansion and let the caller keep the literal arg.
-            return Vec::new();
+            // The callers have already folded these away; a survivor would
+            // climb out of the module, so the caller keeps the literal arg.
+            return;
         }
-        let mut next = Vec::new();
-        if tail_has_glob_metachar(segment) {
-            for dir in &current {
-                let entries = match fast_io::literal_path(dir).and_then(std::fs::read_dir) {
-                    Ok(it) => it,
-                    Err(_) => continue,
-                };
-                for entry in entries.flatten() {
-                    let name = entry.file_name();
-                    if let Some(name_str) = name.to_str() {
-                        // upstream: util1.c:896-900 - the readdir() loop skips
-                        // only `.` and `..`; other dotfiles are matched like
-                        // any name (this is wildmatch, not POSIX glob(3), so
-                        // there is no leading-dot special case). read_dir()
-                        // never yields `.`/`..`, so no explicit skip is needed.
-                        if glob_match_segment(segment, name_str) {
-                            next.push(join_module_relative(dir, name_str));
-                        }
-                    }
-                }
-            }
-            next.sort();
-        } else {
-            for dir in &current {
-                next.push(join_module_relative(dir, segment));
+        if !tail_has_glob_metachar(segment) {
+            found.push(segment);
+            // An empty segment comes from a doubled or a trailing slash.
+            let check = rest.is_some() && !segment.is_empty();
+            self.reach(found, check, rest);
+            return;
+        }
+        let Ok(entries) = self.opened(&found).and_then(fs::read_dir) else {
+            return;
+        };
+        // upstream: util1.c:896-900 - the readdir() loop skips only `.` and
+        // `..`, which read_dir() never yields; other dotfiles are matched like
+        // any name (this is wildmatch, not POSIX glob(3)).
+        for name in entries.flatten().map(|entry| entry.file_name()) {
+            if glob_match_segment(segment, &name) {
+                let mut found = found.clone();
+                found.push(name);
+                self.reach(found, true, rest);
             }
         }
-        if next.is_empty() {
-            return Vec::new();
-        }
-        current = next;
     }
-    current
+
+    /// Records `found`, or goes on with the `rest` of the pattern below it.
+    ///
+    /// upstream: util1.c:917-963 `call_glob_match()`
+    fn reach(&mut self, mut found: OsString, check: bool, rest: Option<&str>) {
+        if check {
+            let Ok(metadata) = self.opened(&found).and_then(fs::metadata) else {
+                return;
+            };
+            if rest.is_some() && !metadata.is_dir() || self.hides(&found, metadata.is_dir()) {
+                return;
+            }
+        }
+        if let Some(rest) = rest {
+            found.push("/");
+            self.search(found, rest);
+        } else {
+            self.matches.push(found);
+        }
+    }
+
+    /// The path that opens `found`.
+    fn opened(&self, found: &OsString) -> std::io::Result<std::path::PathBuf> {
+        let path = join_module_relative(self.base, found);
+        fast_io::literal_path(&path).map(std::borrow::Cow::into_owned)
+    }
+
+    /// Whether the module's rules hide `found`. They see its name without the
+    /// `./` parts, which upstream leaves out of `filt_buf` (util1.c:874-879).
+    fn hides(&self, found: &OsString, is_dir: bool) -> bool {
+        let parts = std::path::Path::new(found).components();
+        let name: std::path::PathBuf = parts
+            .filter(|part| *part != std::path::Component::CurDir)
+            .collect();
+        self.rules
+            .is_some_and(|rules| !rules.allows_name(&name, is_dir))
+    }
 }
 
 /// Single-segment glob matcher, delegated to the same `wildmatch()` port the
@@ -563,8 +626,8 @@ fn expand_relative_glob(base: &std::path::Path, tail: &str) -> Vec<std::path::Pa
 /// [`expand_relative_glob`] only decides where the segment boundaries are, and
 /// it draws them on `/` alone so a `\` always arrives here as the escape byte
 /// upstream's `wildmatch()` expects rather than as a separator.
-fn glob_match_segment(pattern: &str, name: &str) -> bool {
-    filters::wildmatch(pattern.as_bytes(), name.as_bytes())
+fn glob_match_segment(pattern: &str, name: &std::ffi::OsStr) -> bool {
+    filters::wildmatch(pattern.as_bytes(), name.as_encoded_bytes())
 }
 
 /// Clamps a client-supplied alt-basis path (`--link-dest` / `--copy-dest` /
