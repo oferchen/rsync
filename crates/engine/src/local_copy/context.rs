@@ -176,19 +176,20 @@ pub(crate) struct CopyContext<'a> {
     /// rules, keeping inherited rules in `lp->head` an arbitrary number of indices
     /// deep.
     delete_dir_merge: DirectoryFilterHandles,
-    /// Persistent depth-keyed stack of held destination delete-filter guards.
+    /// Held destination delete-filter guards, each with the name of its
+    /// directory relative to the destination; the root's is empty.
     ///
     /// Mirrors upstream `change_local_filter_dir`'s static `filt_array` +
-    /// `cur_depth`: as the delete pass visits destination directories in
-    /// depth-first order, ancestor guards stay alive so a parent directory's
-    /// `.rsync-filter` rules inherit into subdirectories at delete time. The
-    /// `usize` is the directory's destination-relative depth; entries are
-    /// pushed at increasing depth and popped (deepest first) when the pass
-    /// revisits an equal-or-shallower depth. During a `--delete-during`/`Before`
-    /// pass the destination merge files are not present yet (they arrive with
-    /// the transfer), so the loaded frames are empty and nothing is protected -
-    /// matching upstream, which is why the manual recommends `--delete-after`.
-    delete_filter_chain: RefCell<Vec<(usize, DirectoryFilterGuard)>>,
+    /// `cur_depth`: a frame stays while the delete pass is below its directory,
+    /// so a parent directory's `.rsync-filter` rules inherit into subdirectories
+    /// at delete time. During a `--delete-during`/`Before` pass the destination
+    /// merge files are not present yet (they arrive with the transfer), so the
+    /// loaded frames are empty and nothing is protected - matching upstream,
+    /// which is why the manual recommends `--delete-after`.
+    delete_filter_chain: RefCell<Vec<(PathBuf, DirectoryFilterGuard)>>,
+    /// Whether the list holds the destination root for a `--relative` operand
+    /// with a leading `./` (upstream: flist.c:2891-2892 `implied_dot_dir`).
+    root_listed: bool,
     observer: Option<&'a mut dyn LocalCopyRecordHandler>,
     deferred_ops: DeferredOperationQueue,
     timeout: Option<Duration>,
@@ -251,6 +252,10 @@ pub(crate) struct CopyContext<'a> {
     /// generator sees file-list errors as each list arrives.
     // upstream: flist.c:2747, flist.c:3081 - MSG_IO_ERROR after each file list
     walk_io_error: bool,
+    /// Set when a filter file at the destination exists but could not be read.
+    /// No delete pass runs after that, not even with `--ignore-errors`: which
+    /// files its rules protect is unknown.
+    delete_rules_unknown: bool,
     /// Set by a general I/O error raised while sending an entry the walk had
     /// already listed (a source that cannot be opened or read). It gates only
     /// the `--delete-after` pass: upstream's sender reports it once the whole
