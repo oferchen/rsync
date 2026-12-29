@@ -81,7 +81,8 @@ impl<'a> CopyContext<'a> {
             checksum_cache: None,
             destination_metadata_cache: HashMap::new(),
             walk_io_error: false,
-            delete_rules_unknown: false,
+            delete_rules_unknown: Cell::new(false),
+            unread_source_filter: RefCell::new(None),
             transfer_io_error: false,
             io_error_delete_warning_emitted: false,
             source_read_error: false,
@@ -950,7 +951,14 @@ impl<'a> CopyContext<'a> {
     /// Records a filter file of the delete pass that could not be read. It
     /// stops every later delete pass; the copy goes on.
     pub(super) fn record_unknown_delete_rules(&mut self) {
-        self.delete_rules_unknown = true;
+        self.delete_rules_unknown.set(true);
+    }
+
+    /// Notes a filter file of a source that a scan passed over. It stops every
+    /// later delete pass, the first of which reports the file.
+    pub(super) fn note_unread_source_filter(&self, error: LocalCopyError) {
+        self.delete_rules_unknown.set(true);
+        self.unread_source_filter.borrow_mut().get_or_insert(error);
     }
 
     /// Records a general I/O error raised while sending an already-listed
@@ -1209,13 +1217,24 @@ impl<'a> CopyContext<'a> {
     /// Reports whether a delete pass decided during the walk may proceed: no
     /// walk-time general I/O error, or `--ignore-errors`, and every filter file
     /// so far was read.
-    pub(super) const fn deletions_allowed(&self) -> bool {
-        !self.delete_rules_unknown && (!self.walk_io_error || self.options.ignore_errors_enabled())
+    pub(super) fn deletions_allowed(&self) -> bool {
+        !self.delete_rules_unknown.get() && self.delete_pass_moves_on()
+    }
+
+    /// Reports whether the delete pass goes on from directory to directory: no
+    /// walk-time general I/O error, or `--ignore-errors`. A filter file that
+    /// could not be read stops the deletions but not this, so the filesystem to
+    /// make room on stays the one rsync uses.
+    ///
+    /// upstream: generator.c `delete_in_dir()` returns on `io_error` before it
+    /// moves `filesystem_dev`; `parse_filter_file()` sets no `io_error`.
+    pub(super) fn delete_pass_moves_on(&self) -> bool {
+        !self.walk_io_error || self.options.ignore_errors_enabled()
     }
 
     /// Reports whether the `--delete-after` pass may proceed: no general I/O
     /// error from either the walk or the send, or `--ignore-errors`.
-    const fn after_pass_deletions_allowed(&self) -> bool {
+    fn after_pass_deletions_allowed(&self) -> bool {
         self.deletions_allowed()
             && (!self.transfer_io_error || self.options.ignore_errors_enabled())
     }
@@ -1253,6 +1272,9 @@ impl<'a> CopyContext<'a> {
     pub(super) fn delete_blocked_unless(&mut self, allowed: bool) -> bool {
         if allowed {
             return false;
+        }
+        if let Some(error) = self.unread_source_filter.take() {
+            super::executor::report_unread_source_filter(self, &error);
         }
         if !self.io_error_delete_warning_emitted {
             self.io_error_delete_warning_emitted = true;

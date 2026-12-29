@@ -1,6 +1,6 @@
 //! Execution context and helper types for local filesystem copies.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
@@ -33,15 +33,15 @@ use super::{
     BackupCopyStep, BackupDirCache, CopyComparison, DeleteTiming, DestinationWriteGuard,
     HardLinkTracker, LiteralLatch, LocalCopyAction, LocalCopyArgumentError, LocalCopyError,
     LocalCopyErrorKind, LocalCopyExecution, LocalCopyFileKind, LocalCopyMetadata, LocalCopyOptions,
-    LocalCopyProgress, LocalCopyRecord, LocalCopyRecordHandler, LocalCopyReport, LocalCopySummary,
-    MergeFileOrigin, MergeFileRegistry, NestedDirMerge, ReferenceDirectory, SparseWriteState,
-    compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup, create_backup_parents,
-    delete_extraneous_entries, dir_merge_file_present, filter_program_local_error,
-    load_dir_merge_rules_recursive, map_metadata_error, record_directory_subtree,
-    refuse_backup_over_directory, remove_opened_source_if_requested, resolve_dir_merge_path,
-    should_skip_copy, skip_matched_sparse, symlink_target_is_safe, trace_make_backup_copy,
-    trace_make_backup_device, trace_make_backup_hlink, trace_make_backup_rename,
-    trace_make_backup_symlink, write_sparse_chunk,
+    LocalCopyProgress, LocalCopyRecord, LocalCopyRecordHandler, LocalCopyReport, LocalCopySide,
+    LocalCopySummary, MergeFileOrigin, MergeFileRegistry, NestedDirMerge, ReferenceDirectory,
+    SparseWriteState, compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup,
+    create_backup_parents, delete_extraneous_entries, dir_merge_file_present,
+    filter_program_local_error, load_dir_merge_rules_recursive, map_metadata_error,
+    record_directory_subtree, refuse_backup_over_directory, remove_opened_source_if_requested,
+    resolve_dir_merge_path, should_skip_copy, skip_matched_sparse, symlink_target_is_safe,
+    trace_make_backup_copy, trace_make_backup_device, trace_make_backup_hlink,
+    trace_make_backup_rename, trace_make_backup_symlink, write_sparse_chunk,
 };
 use super::{ScanRoot, SourceSpec};
 use crate::block_touch::BlockTouchTracker;
@@ -252,10 +252,13 @@ pub(crate) struct CopyContext<'a> {
     /// generator sees file-list errors as each list arrives.
     // upstream: flist.c:2747, flist.c:3081 - MSG_IO_ERROR after each file list
     walk_io_error: bool,
-    /// Set when a filter file at the destination exists but could not be read.
-    /// No delete pass runs after that, not even with `--ignore-errors`: which
-    /// files its rules protect is unknown.
-    delete_rules_unknown: bool,
+    /// Set when a filter file exists but could not be read. No delete pass runs
+    /// after that, not even with `--ignore-errors`: which files its rules
+    /// protect is unknown.
+    delete_rules_unknown: Cell<bool>,
+    /// The first such file of a source, until a delete pass reports it. A run
+    /// that deletes nothing goes on without a word, as rsync does.
+    unread_source_filter: RefCell<Option<LocalCopyError>>,
     /// Set by a general I/O error raised while sending an entry the walk had
     /// already listed (a source that cannot be opened or read). It gates only
     /// the `--delete-after` pass: upstream's sender reports it once the whole
