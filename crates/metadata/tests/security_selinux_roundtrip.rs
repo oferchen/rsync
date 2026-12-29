@@ -156,7 +156,7 @@ fn security_selinux_xattr_preserved_via_wire_path() {
         None,
         None,
         None,
-        protocol::AmRoot::Unprivileged,
+        protocol::AmRoot::Privileged,
     )
     .expect("apply wire xattrs");
 
