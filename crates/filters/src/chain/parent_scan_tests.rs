@@ -110,6 +110,20 @@ fn a_lower_file_clears_the_rules_for_its_directory() {
     chain.leave_directory(outer);
 }
 
+/// A `!` above the source drops what the files above it hold, like one inside
+/// the transfer.
+///
+/// upstream: exclude.c:1542-1551 - the files share one list.
+#[test]
+fn a_file_above_the_source_clears_the_rules_above_it() {
+    let (_temp, module) = tree();
+    fs::write(module.join("d/.rules"), "!\n- deep\n").expect("rules");
+    let mut chain = chain(&module, true);
+    chain.enter_directory(&module.join("d/e")).expect("enter");
+    assert!(!hides(&chain, "d/e/secret"));
+    assert!(hides(&chain, "d/e/deep"));
+}
+
 /// A merge file that a file above one source names must not be read below the
 /// next one: `g/.more` would show the `secret` that the module hides there.
 /// Sources that share the directory above them share the named file.
