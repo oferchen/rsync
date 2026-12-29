@@ -532,10 +532,8 @@ impl ReceiverContext {
             !flags.links
         } else if entry.is_device() {
             flags.drop_devices || !flags.devices || !self.may_create_devices()
-        } else if entry.is_special() {
-            flags.drop_devices || !flags.specials
         } else {
-            false
+            entry.is_special() && (flags.drop_devices || !flags.specials)
         }
     }
 

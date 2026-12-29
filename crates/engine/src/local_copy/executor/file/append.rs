@@ -81,11 +81,8 @@ pub(crate) fn determine_append_mode(
     // prefix in `sum_update` on both sides (match.c:373-391 runs the CHUNK_SIZE
     // loop only when `append_mode == 2`), so the two whole-file sums cover just
     // the appended tail and always agree.
-    let verify_failed = if append_verify {
-        !verify_append_prefix(reader, source, destination, existing_len)?
-    } else {
-        false
-    };
+    let verify_failed =
+        append_verify && !verify_append_prefix(reader, source, destination, existing_len)?;
     reader
         .seek(SeekFrom::Start(0))
         .map_err(|error| LocalCopyError::io("copy file", source, error))?;
