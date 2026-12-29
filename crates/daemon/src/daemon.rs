@@ -52,7 +52,7 @@ use core::{
         ReferenceDirectoryKind, ServerConfig, ServerResult, ServerRole, ServerStats,
         ServerTransferHooks, SharedDaemonLog,
         config::parse_block_size_arg,
-        run_server_with_handshake_adopting,
+        run_server_over_transport,
         writer::{MessageRoute, frame_code},
     },
 };

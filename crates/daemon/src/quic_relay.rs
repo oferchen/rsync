@@ -164,6 +164,14 @@ impl QuicRelay {
     }
 }
 
+impl AsFd for QuicRelay {
+    /// The byte stream, for a caller that polls it. It must still read through
+    /// this type, which tells a cut stream from a finished one.
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.stream.as_fd()
+    }
+}
+
 impl Read for QuicRelay {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let read = self.stream.read(buf)?;
@@ -187,6 +195,31 @@ impl Write for QuicRelay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The transfer polls the connection. It must learn there, too, that half an
+    /// upload is not all of it.
+    #[test]
+    fn a_polled_cut_stream_ends_with_a_reset() {
+        use fast_io::transport::{FdTransport, Transport};
+
+        for finished in [true, false] {
+            let (front, session) = relay_pair().expect("relay pair");
+            let mut transport = FdTransport::socket(session).expect("transport");
+            assert_eq!(
+                transport.try_read(&mut [0u8; 1]).expect("no data yet"),
+                None
+            );
+            front.end_input(finished);
+            assert!(transport.wait(true, false, None).expect("wait").readable);
+            let end = transport.try_read(&mut [0u8; 1]);
+            if finished {
+                assert_eq!(end.expect("end of file"), Some(0));
+            } else {
+                let error = end.expect_err("a cut stream is an error");
+                assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+            }
+        }
+    }
 
     /// A session that took a cut stream for a finished one could treat half of
     /// an upload as all of it. Bytes that arrived before the cut still count.

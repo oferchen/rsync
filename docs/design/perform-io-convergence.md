@@ -1,7 +1,8 @@
 # perform_io convergence: retire the daemon DrainingReader (IO-1)
 
-Status: design note gating IO-2 (#153) and IO-3 (#154). No code changes in this
-stage. This is the design pass #6946 calls for.
+Status: done on Unix; `DrainingReader` is gone. What was built and what is left
+is listed in [`iobuf-perform-io-poll-loop.md`](./iobuf-perform-io-poll-loop.md).
+The text below describes the code before that.
 
 ## 1. Problem
 

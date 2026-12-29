@@ -131,6 +131,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A name converter that answers with nothing or with text gives an unknown name, not id 0 (CVE-2026-53798, #8108)
 - A leading comma in `auth users` and `gid` means what rsync says it does (CVE-2026-70463, #7345), and the secrets file's mode is checked only with `strict modes` (#7468)
 - The handshake has a fixed time limit, a silent transfer ends at `timeout`, and a malformed client can no longer stop the listener (CVE-2026-70464, #7579, #7590, #7688, #7689)
+- A daemon that receives files keeps no more of the client's data in memory than fits into one small buffer. When its disk was slower than the network it kept the difference, up to the size of the files, so a client that may write to a module could use up the server's memory. This does not cover Windows (#9822)
 - Client arguments and the lines before login have fixed size limits and are not logged as sent; newlines in option values are escaped (CVE-2026-70456, #7633, #7882, #7884, #7889, #8186)
 - Login challenges, the peer address of a remote-shell daemon, the check of a peer's host name and the login rules follow rsync 3.5.1 (#8190)
 - A module `temp dir` stays inside the module, and a `--files-from` list on the daemon too (#8078, #8103)
@@ -415,6 +416,8 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - Capabilities, version and login digests are announced as rsync announces them (#6847, #6984, #6986, #7005)
 - Unexpected indexes, block matches without a basis and a closed connection end with rsync's message and exit code 2, 10 or 12 (#7641, #7642, #8016, #8075, #8237, #8283, #8302, #8921, #9067, #9089, #9165)
 - When the receiving side of a daemon transfer at protocol 29 or 30 (any transfer with rsync 3.0.x) stops with a fatal error, such as a full disk, both sides end: a push exits 12 and a pull 11, as with rsync 3.5.3. Both were 23 in oc-rsync 0.6.4, and builds since then waited for ever (#9626)
+- A push over a remote shell, and a push to or pull from a daemon, no longer stop for ever when many files are asked for at once while the sender is busy sending data, for example 100 files of 4 MiB with `-B700`. **Still open:** a pull over a remote shell, and Windows (#8605, #8753)
+- The receiving side of a daemon ends after `--timeout` or the module's `timeout` when the client is silent; it waited for ever. The message names the process as rsync does, for example `[sender] io timeout after 10 seconds -- exiting`, not `[rsyncd]`. A dry-run push to a daemon that stops answering exits 30, not 0 (#8545, #9822)
 
 #### Local copy
 

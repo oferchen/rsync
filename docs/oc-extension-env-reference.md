@@ -156,7 +156,9 @@ An explicit `--zero-copy` / `--no-zero-copy` on the server's own command line
 for an SSH server) wins over the variable. Zero-copy is a local decision on
 each node: a client never forwards its own `--zero-copy` to the peer, and
 the variable changes only the syscall path, never the wire bytes. A daemon
-reads it once at startup. Linux only for `SEND_ZC`.
+reads it once at startup. A daemon session that sends this way cannot read from
+its client while it waits to write; a session that receives is not affected.
+Linux only for `SEND_ZC`.
 
 ### OC_RSYNC_MMAP_TO_SQPOLL_THRESHOLD_BYTES
 

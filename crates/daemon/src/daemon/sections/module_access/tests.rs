@@ -1316,6 +1316,64 @@ mod module_access_tests {
         }
     }
 
+    /// The transport of a session over TCP and the client's end of the socket.
+    #[cfg(unix)]
+    fn tcp_session(
+        role: ServerRole,
+        policy: fast_io::ZeroCopyPolicy,
+    ) -> (Box<dyn fast_io::transport::Transport>, std::net::TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let client = std::net::TcpStream::connect(addr).expect("connect");
+        let (accepted, _) = listener.accept().expect("accept");
+        let stream = DaemonStream::plain(accepted);
+        let transport = session_transport(&stream, role, policy).expect("transport");
+        (transport, client)
+    }
+
+    /// WHY: a daemon that waits to write must take the client's data at the same
+    /// time, or both can wait for each other. Only a sender that writes with
+    /// SEND_ZC blocks instead: its client reads all the time.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_polls_both_directions_unless_it_sends_with_zero_copy() {
+        use fast_io::ZeroCopyPolicy::{Auto, Enabled};
+
+        for (role, policy, polls) in [
+            (ServerRole::Receiver, Auto, true),
+            (ServerRole::Generator, Auto, true),
+            (ServerRole::Receiver, Enabled, true),
+            (ServerRole::Generator, Enabled, false),
+        ] {
+            let (mut session, mut client) = tcp_session(role, policy);
+            client.write_all(b"data").expect("client writes");
+            // Loopback data may take a moment to arrive.
+            assert!(session.wait(true, false, None).expect("wait").readable);
+            let ready = session.wait(true, true, None).expect("wait");
+            assert!(ready.writable, "{role:?} {policy:?}");
+            assert_eq!(ready.readable, polls, "{role:?} {policy:?}");
+        }
+    }
+
+    /// WHY: a client that sends faster than the module's disk takes it must wait.
+    /// A daemon that reads ahead without a limit keeps the difference in memory,
+    /// so any client allowed to write could use it up.
+    #[cfg(unix)]
+    #[test]
+    fn a_client_waits_while_its_session_does_not_read() {
+        let (session, mut client) =
+            tcp_session(ServerRole::Receiver, fast_io::ZeroCopyPolicy::Auto);
+        client.set_nonblocking(true).expect("non-blocking client");
+        let chunk = vec![0u8; 1 << 20];
+        let full = loop {
+            if let Err(error) = client.write(&chunk) {
+                break error;
+            }
+        };
+        assert_eq!(full.kind(), std::io::ErrorKind::WouldBlock);
+        drop(session);
+    }
+
     // Byte-identical wire-transcript gate: the SEND_ZC writer substitutes the
     // socket write of the same framed buffer, so the bytes the peer receives
     // must be identical WITH (`Enabled`) and WITHOUT (`Auto`) `--zero-copy`.

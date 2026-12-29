@@ -1290,49 +1290,30 @@ fn process_approved_module(
     // Landlock + SEC-1 `*at` remain the primary defenses.
     engage_seccomp_sandbox(ctx, module)?;
 
-    // #503: arm the background delta-drain thread only for a real transfer. An
-    // empty client-arg list means the peer requested the module then dropped the
-    // socket without sending a transfer request, so no bidirectional delta data
-    // flows and there is nothing to deadlock. Reading the socket directly on that
-    // degenerate path returns EOF promptly on every platform (see
-    // `setup_transfer_streams`); arming the drain there would spawn a thread that
-    // hangs on a half-closed socket clone on Windows.
-    let arm_drain = should_arm_delta_drain(&folded_args);
     // The daemon-sender's socket write side opts into io_uring SEND_ZC when
     // `fast_io::send_zc_policy_permits` accepts this policy. It is the
     // daemon's own startup policy (`--zero-copy` / `OC_RSYNC_ZERO_COPY`,
     // stamped onto the module), never the client's. `Disabled` and the
     // default `Auto` never dispatch SEND_ZC; only `Enabled` does.
     let zero_copy_policy = config.write.zero_copy_policy;
-    // upstream: io.c:235-274 `check_timeout()`. The reconciled `io_timeout` is
-    // armed on the socket as `SO_RCVTIMEO`/`SO_SNDTIMEO`, but that option lives
-    // on the shared socket and the drain thread's own 50 ms poll cadence
-    // overwrites it on a `try_clone`d fd - so the session timeout needs a
-    // userspace clock of its own. See `io_progress.rs`.
-    //
-    // upstream: io.c:263-264 `if (am_receiver) return;`. A receiver can spend a
-    // long time hashing without touching the socket; upstream leaves the timing
-    // decision to the generator process sharing that socket. oc fuses both roles
-    // into one thread, so honouring the gate means a daemon RECEIVING a push has
-    // no transfer-phase deadline - the same exposure upstream accepts for its
-    // receiver, and the conservative reading while the roles are fused.
-    let transfer_deadline = TransferDeadline::for_session(role, io_timeout);
-    let mut streams =
-        match setup_transfer_streams(ctx, arm_drain, zero_copy_policy, transfer_deadline)? {
-            Some(s) => s,
-            None => {
-                let host_owned = ctx.host_display().to_owned();
-                run_post_xfer_finalizer(
-                    ctx,
-                    module,
-                    &host_owned,
-                    auth_user.as_deref(),
-                    &folded_args,
-                    MODULE_ABORT_EXIT_CODE,
-                );
-                return Ok(());
-            }
-        };
+    let TransferStreams {
+        transport,
+        supports_tcp_shutdown,
+    } = match setup_transfer_streams(ctx, role, zero_copy_policy)? {
+        Some(s) => s,
+        None => {
+            let host_owned = ctx.host_display().to_owned();
+            run_post_xfer_finalizer(
+                ctx,
+                module,
+                &host_owned,
+                auth_user.as_deref(),
+                &folded_args,
+                MODULE_ABORT_EXIT_CODE,
+            );
+            return Ok(());
+        }
+    };
 
     // upstream: clientserver.c:1248-1259 - the per-request line, emitted once
     // the argv is parsed, the refusals have been applied and the pre-xfer hook
@@ -1348,13 +1329,11 @@ fn process_approved_module(
 
     let handshake =
         build_handshake_result(ctx.reader, negotiated_protocol, folded_args, io_timeout);
-    let supports_tcp_shutdown = streams.supports_tcp_shutdown;
     let outcome = execute_transfer(
         ctx,
         config,
         handshake,
-        &mut *streams.read,
-        &mut *streams.write,
+        transport,
         role,
         module,
         auth_user.as_deref(),
@@ -1364,19 +1343,6 @@ fn process_approved_module(
     if exit_status != 0 {
         *ctx.session_exit_code = Some(SessionExit::Transferred(ExitCode::from_raw(exit_status)));
     }
-
-    // #503: stop and join the background delta-drain thread before the TCP
-    // goodbye drain below reads the socket via a different clone. The engine's
-    // own goodbye handshake completed inside `execute_transfer` (it read
-    // through the `DrainingReader`), so stopping here only halts draining of
-    // any post-goodbye trailing bytes, which the drain-until-EOF loop below
-    // discards anyway. Joining before that loop prevents two readers competing
-    // for the same socket. `Drop` on `streams` is a backstop for early-return
-    // paths above that never reach this point.
-    let drain_holds_unread = streams.drain_handle.take().is_some_and(|drain| {
-        drain.stop();
-        drain.holds_unread()
-    });
 
     // Graceful TCP shutdown: drain peer's goodbye, then linger + close.
     //
@@ -1468,15 +1434,6 @@ fn process_approved_module(
             std::thread::sleep,
             || start.elapsed(),
         );
-        // Bytes the drain thread read but the transfer never consumed are
-        // unread data too, so a zero linger gives the close the reset the
-        // kernel gives a socket closed with data still queued.
-        if !reads_on
-            && drain_holds_unread
-            && let Some(tcp) = stream.tcp_stream()
-        {
-            let _ = socket2::SockRef::from(tcp).set_linger(Some(Duration::ZERO));
-        }
     }
 
     if supports_tcp_shutdown && failed_receiver.is_none() {
@@ -1530,14 +1487,6 @@ fn process_approved_module(
         // hang. See `graceful_close.rs` for the abortive-close rationale.
         drain_until_peer_eof(stream, GOODBYE_DRAIN_TIMEOUT);
     }
-
-    // Drop transfer-engine stream clones after the drain completes.
-    // These cloned TcpStream handles share the same kernel socket as the
-    // DaemonStream; keeping them alive during the drain preserves the fd
-    // refcount that was present during the transfer. Dropping now lets
-    // the kernel queue FIN + close once the SO_LINGER window completes
-    // delivery of any in-flight TX bytes.
-    drop(streams);
 
     // upstream: clientserver.c:1015-1028 - the post-xfer parent runs the hook
     // once the transfer child has exited, whatever its outcome.

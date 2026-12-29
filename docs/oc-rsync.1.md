@@ -940,7 +940,10 @@ NEON) are used where available, with automatic scalar fallbacks.
 :   Set the daemon-wide zero-copy policy for every module (oc-only). With
     **--zero-copy** a daemon-sender sends module data through io_uring
     **SEND_ZC** where the kernel supports it; **--no-zero-copy** disables
-    I/O-level zero-copy. Without either flag the daemon reads
+    I/O-level zero-copy. Such a session cannot read from its client while it
+    waits to write; every other session on Unix can, as in rsync. A daemon that
+    receives files is not affected by the flag. Without either flag the daemon
+    reads
     **OC_RSYNC_ZERO_COPY** (*on*, *off* or *auto*); an explicit flag wins over
     the variable. The default is off. A client's own **--zero-copy** never
     changes the daemon's policy.

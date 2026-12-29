@@ -1,8 +1,21 @@
 # perform_io's poll loop on IoBuf: what exists, what is missing, and the order to finish it
 
-Status: design. Measured on master `a2478e57c`. Upstream citations are to
-rsync 3.5.2 (`io.c`, `main.c`, `rsync.h`). No product code changes with this
-note.
+Status: partly built. The text below describes master `a2478e57c`, before that.
+Upstream citations are to rsync 3.5.2 (`io.c`, `main.c`, `rsync.h`).
+
+Built, by the steps of section 9:
+
+- Steps 1 and 5. The part of the output that does not fit is kept by `Core`
+  itself and not by `MuxOut`, so frame boundaries have not changed. The cap is
+  checked where a request is admitted (`InFlightRequests::admits`).
+- Step 2 for the daemon's and the client's daemon connection, with the QUIC relay
+  of the daemon, a connect program and `host::module` over a remote shell.
+- Step 6.
+
+Not built: a client over a remote shell (`ssh_transfer/drive.rs`, embedded SSH),
+a daemon started over a remote shell, QUIC on the client, Windows, and a daemon
+sender with `--zero-copy`. They still use `BlockingStreams`, so case D1 remains
+for a pull over a remote shell.
 
 ## 1. Summary
 

@@ -1,76 +1,16 @@
 // Transfer stream setup, handshake result construction, and the
 // run-server transfer-execution dispatch with per-transfer logging.
-/// Transfer stream pair: separate read and write handles for the transfer engine.
-///
-/// For TCP connections, both sides are cloned `TcpStream` handles pointing at
-/// the same socket. For stdio connections (remote-shell daemon mode), the reader
-/// wraps stdin and the writer wraps stdout.
+/// The session's connection as the transfer uses it.
 struct TransferStreams {
-    read: Box<dyn Read + Send>,
-    write: Box<dyn Write + Send>,
+    transport: Box<dyn fast_io::transport::Transport>,
     /// Whether the write side supports TCP shutdown (false for stdio/pipes).
     supports_tcp_shutdown: bool,
-    /// Stop handle for the daemon-TCP background drain thread (#503).
-    ///
-    /// Present only for the socket path, where `read` wraps a
-    /// [`DrainingReader`] whose background thread continuously drains the
-    /// peer's send buffer during the delta phase to prevent the full-duplex
-    /// write-write deadlock. `None` for stdio/pipe transports, which read the
-    /// socket directly and cannot wedge. The caller stops this handle after
-    /// the transfer engine returns and before the goodbye drain reads the
-    /// socket via another clone.
-    drain_handle: Option<DrainHandle>,
 }
 
-/// Decides whether the #503 background delta-drain thread should be armed.
-///
-/// The drain thread is anti-deadlock machinery for the bidirectional delta
-/// phase (design doc Approach C). That phase only occurs when the client
-/// actually requested a transfer, which it does by sending a non-empty argument
-/// list after `@RSYNCD: OK`. When the post-`OK` argument read returns an empty
-/// list the peer dropped the socket without requesting a transfer, so no delta
-/// data flows and there is nothing to deadlock. Such a connection must NOT arm
-/// the drain: its background thread would block reading a half-closed socket
-/// clone, which on Windows never unblocks and hangs the daemon worker.
-///
-/// #6297: the drain is additionally gated to Unix. On Windows the drain thread
-/// parks in a blocking `recv()` on the cloned socket that `SO_RCVTIMEO` does not
-/// interrupt, so `stop_and_join()` never returns and every daemon connection
-/// wedges at teardown (all four daemon-negotiation tests time out on the Windows
-/// feature-flag jobs, on every branch commit, but pass on master). The #503
-/// deadlock is a Unix-specific full-socket-buffer wedge, so on non-Unix the
-/// daemon uses the raw read clone - byte-identical to master, which passes these
-/// tests - and never spawns the drain thread.
-#[cfg(unix)]
-fn should_arm_delta_drain(client_args: &[String]) -> bool {
-    !client_args.is_empty()
-}
-
-#[cfg(not(unix))]
-fn should_arm_delta_drain(_client_args: &[String]) -> bool {
-    false
-}
-
-/// Sets up the transfer streams for the transfer engine.
-///
-/// For TCP connections, configures TCP_NODELAY and clones the stream to get
-/// independent read/write handles. For stdio connections (remote-shell daemon
-/// mode), opens fresh stdin/stdout handles since the original pair is consumed
-/// by the BufReader.
-///
-/// `arm_drain` gates the #503 background delta-drain thread: it is spawned only
-/// when a real transfer will run (the client sent a non-empty argument list).
-/// A connection whose post-`OK` argument read hit EOF - the peer dropped the
-/// socket without ever requesting a transfer - carries no bidirectional delta
-/// data, so it cannot hit the write-write deadlock the drain thread guards
-/// against. Arming the drain for such a connection would spawn a thread that
-/// blocks reading a half-closed socket clone; on Windows that thread's `recv`
-/// on a `try_clone`d socket handle does not observe the peer's close and never
-/// unblocks, wedging `stop_and_join()` and hanging the daemon worker. Reading
-/// the socket directly on this degenerate path is byte-identical to the
-/// pre-#503 behaviour and returns EOF promptly on every platform.
-///
 /// Wraps a plaintext TCP write clone into the daemon-sender's byte sink.
+///
+/// The writer blocks, so on Unix only a sender that may use SEND_ZC takes it; see
+/// [`session_transport`].
 ///
 /// When `zero_copy_policy` permits SEND_ZC on Unix - which
 /// [`fast_io::send_zc_policy_permits`] answers - the socket fd is handed to
@@ -145,168 +85,88 @@ impl Write for ZeroCopyTcpWriter {
     }
 }
 
-/// `zero_copy_policy` opts the daemon-sender's socket write side into the
-/// io_uring `IORING_OP_SEND_ZC` transport when the write side is a plaintext
-/// TCP socket and the daemon was started with zero-copy on. The zero-copy writer
-/// substitutes the socket write of the same framed buffer, so the wire bytes
-/// are identical; only the syscall path changes. `Auto` and `Disabled` - and
-/// every stdio transport, and any kernel or build without SEND_ZC - keep the
-/// current `TcpStream` writer unchanged.
-///
-/// Returns the transfer streams on success, or sends an error and returns `None`.
-/// `deadline` is the session's transfer-phase idle timeout (`io_progress.rs`),
-/// present only when upstream's `check_timeout()` would check at all. When it is
-/// present both halves of the socket stamp its clock - the drain reader on every
-/// successful read, [`writer_marking_progress`] on every successful write - so
-/// idleness is measured as upstream's `MAX(last_io_out, last_io_in)` rather than
-/// from reads alone.
+/// Sets up the connection for the transfer engine, or sends an error and returns
+/// `None`.
 fn setup_transfer_streams(
     ctx: &mut ModuleRequestContext<'_>,
-    arm_drain: bool,
+    role: ServerRole,
     zero_copy_policy: fast_io::ZeroCopyPolicy,
-    deadline: Option<TransferDeadline>,
 ) -> io::Result<Option<TransferStreams>> {
     let stream = ctx.reader.get_mut();
     stream.set_nodelay(true)?;
+    match session_transport(stream, role, zero_copy_policy) {
+        Ok(transport) => Ok(Some(TransferStreams {
+            transport,
+            supports_tcp_shutdown: !stream.is_stdio(),
+        })),
+        Err(err) => {
+            let error = AtError::message(format!("failed to clone stream: {err}"));
+            send_error(stream, &error, SessionExit::Aborted, ctx.session_exit_code)?;
+            Ok(None)
+        }
+    }
+}
+
+/// The transport over another handle of the session's socket.
+///
+/// Both directions of a socket are polled together: the session takes the
+/// client's data while it waits to write, and no more of it than fits into one
+/// fixed buffer. What a slow disk cannot take yet stays with the client.
+///
+/// The handles of a socket share its blocking mode, so a writer that must block
+/// cannot be paired with polled reads. A sender that may use `SEND_ZC` therefore
+/// blocks in both directions; the client reads all the time, so its writes end.
+/// A stdio session (a daemon started over a remote shell) blocks as well: std
+/// may hold bytes of its standard input that a poll does not see.
+///
+/// upstream: io.c `perform_io()`, main.c start_server() `set_nonblocking()`
+#[cfg(unix)]
+fn session_transport(
+    stream: &DaemonStream,
+    role: ServerRole,
+    zero_copy_policy: fast_io::ZeroCopyPolicy,
+) -> io::Result<Box<dyn fast_io::transport::Transport>> {
+    use fast_io::transport::{BlockingStreams, FdTransport};
 
     if stream.is_stdio() {
-        // For stdio mode, the DaemonStream wraps a StdioPair (stdin + stdout).
-        // The BufReader has consumed it, but the transfer engine needs separate
-        // read/write handles. We open fresh stdin/stdout handles here - the
-        // buffered data from the BufReader is captured in HandshakeResult.buffered
-        // and chained ahead of stdin by run_server_with_handshake.
-        // upstream: start_daemon(STDIN_FILENO, STDOUT_FILENO) uses the same
-        // fds for both handshake and transfer.
-        let stdin = io::stdin();
-        let stdout = io::stdout();
-        return Ok(Some(TransferStreams {
-            read: Box::new(stdin),
-            write: Box::new(stdout),
-            supports_tcp_shutdown: false,
-            // Stdio/pipe transports have independent read/write pipe buffers
-            // and a peer in a separate process, so they cannot hit the
-            // single-socket write-write deadlock (#503). Read the pipe
-            // directly - no drain thread.
-            drain_handle: None,
-        }));
+        return Ok(Box::new(BlockingStreams::new(io::stdin(), io::stdout())));
     }
-
-    // QUIC transport (oc extension): the QUIC front process relays the
-    // connection over a local socket, so the session splits it exactly like
-    // a TCP socket. The relay has the same single-socket write-write deadlock
-    // (#503) as TCP - the front process stops reading QUIC while the socket is
-    // full - so it takes the same drain thread. The goodbye drain and
-    // half-close work on the relay too; only SO_LINGER, which needs a
-    // `TcpStream`, is skipped.
-    #[cfg(all(unix, feature = "quic"))]
+    // The QUIC front process relays the connection over a Unix socketpair.
+    #[cfg(feature = "quic")]
     if let Some(relay) = stream.quic_relay_stream() {
-        let (read_stream, write_stream) = match (relay.try_clone(), relay.try_clone()) {
-            (Ok(read), Ok(write)) => (read, write),
-            (Err(err), _) | (_, Err(err)) => {
-                return Err(io::Error::other(format!(
-                    "failed to clone relay stream: {err}"
-                )));
-            }
-        };
-        if !arm_drain {
-            return Ok(Some(TransferStreams {
-                read: Box::new(read_stream),
-                write: Box::new(write_stream),
-                supports_tcp_shutdown: true,
-                drain_handle: None,
-            }));
-        }
-        let writer = writer_marking_progress(Box::new(write_stream), deadline.as_ref());
-        let (draining_reader, drain_handle) = DrainingReader::new(read_stream, deadline);
-        return Ok(Some(TransferStreams {
-            read: Box::new(draining_reader),
-            write: writer,
-            supports_tcp_shutdown: true,
-            drain_handle: Some(drain_handle),
-        }));
+        return Ok(Box::new(FdTransport::socket(relay.try_clone()?)?));
     }
-
     let tcp = stream
         .tcp_stream()
         .expect("non-stdio stream has tcp_stream");
-
-    let read_stream = match tcp.try_clone() {
-        Ok(s) => s,
-        Err(err) => {
-            let error = AtError::message(format!("failed to clone stream: {err}"));
-            send_error(
-                ctx.reader.get_mut(),
-                &error,
-                SessionExit::Aborted,
-                ctx.session_exit_code,
-            )?;
-            return Ok(None);
-        }
-    };
-
-    let write_stream = match tcp.try_clone() {
-        Ok(s) => s,
-        Err(err) => {
-            return Err(io::Error::other(format!(
-                "failed to clone write stream: {err}"
-            )));
-        }
-    };
-
-    // #503: wrap the read-clone fd in a `DrainingReader` so a background thread
-    // continuously drains the peer's send buffer during the delta phase. This
-    // is the daemon-TCP-only anti-deadlock mechanism (design doc Approach C):
-    // it keeps the peer's writes flowing so neither direction wedges on a full
-    // socket buffer. The wrapper is a transparent byte pipe, so every wire byte
-    // and the multiplex framing are unchanged. The `DrainHandle` is stopped by
-    // the orchestrator before the goodbye drain reads the socket via another
-    // clone (`ctx.reader`'s `DaemonStream`, a separate fd).
-    //
-    // `DrainingReader::new` arms only a bounded read timeout on this clone (NOT
-    // non-blocking mode): an idle socket returns `TimedOut` and the drain loop
-    // polls the stop flag instead of parking in a blocking `read()`, so
-    // `DrainHandle::stop()` joins the thread promptly on every platform. It must
-    // NOT use non-blocking mode: `read_stream`/`write_stream` share one open
-    // file description, so a non-blocking flag would leak onto the write clone
-    // and truncate the sender's writes (code 23). A read timeout leaks only
-    // `SO_RCVTIMEO`, harmless to the write-only clone; the drain thread clears it
-    // on exit so the goodbye clone reads a normal blocking socket.
-    //
-    // Armed only for a real transfer (`arm_drain`, i.e. the client sent a
-    // non-empty argument list). An empty-args connection - the peer requested a
-    // module then dropped the socket without sending a transfer request - has no
-    // delta phase to deadlock, so it reads the socket directly and returns EOF
-    // promptly (see the fn-level doc for the Windows wedge this avoids).
-    // No drain thread means no tick that could observe an idle socket, so the
-    // deadline has no consumer on this path and the writer is left unwrapped
-    // rather than stamping a clock nobody reads. Both branches that land here
-    // are outside upstream's timeout concern: an empty-args connection never
-    // enters the transfer phase at all, and the non-Unix daemon has never armed
-    // the drain (see `should_arm_delta_drain`).
-    if !arm_drain {
-        return Ok(Some(TransferStreams {
-            read: Box::new(read_stream),
-            // Plaintext TCP write side: opt into SEND_ZC when the client sent
-            // `--zero-copy`. `supports_tcp_shutdown` is true on every path that
-            // reaches here, so the plaintext gate is already satisfied.
-            write: daemon_socket_writer(write_stream, zero_copy_policy),
-            supports_tcp_shutdown: true,
-            drain_handle: None,
-        }));
+    if role == ServerRole::Generator && fast_io::send_zc_policy_permits(zero_copy_policy) {
+        return Ok(Box::new(BlockingStreams::new(
+            tcp.try_clone()?,
+            daemon_socket_writer(tcp.try_clone()?, zero_copy_policy),
+        )));
     }
+    Ok(Box::new(FdTransport::socket(tcp.try_clone()?)?))
+}
 
-    let writer = writer_marking_progress(
-        daemon_socket_writer(write_stream, zero_copy_policy),
-        deadline.as_ref(),
-    );
-    let (draining_reader, drain_handle) = DrainingReader::new(read_stream, deadline);
+/// On Windows every connection blocks.
+#[cfg(not(unix))]
+fn session_transport(
+    stream: &DaemonStream,
+    _role: ServerRole,
+    zero_copy_policy: fast_io::ZeroCopyPolicy,
+) -> io::Result<Box<dyn fast_io::transport::Transport>> {
+    use fast_io::transport::BlockingStreams;
 
-    Ok(Some(TransferStreams {
-        read: Box::new(draining_reader),
-        write: writer,
-        supports_tcp_shutdown: true,
-        drain_handle: Some(drain_handle),
-    }))
+    if stream.is_stdio() {
+        return Ok(Box::new(BlockingStreams::new(io::stdin(), io::stdout())));
+    }
+    let tcp = stream
+        .tcp_stream()
+        .expect("non-stdio stream has tcp_stream");
+    Ok(Box::new(BlockingStreams::new(
+        tcp.try_clone()?,
+        daemon_socket_writer(tcp.try_clone()?, zero_copy_policy),
+    )))
 }
 
 /// Builds the handshake result for the transfer.
@@ -347,8 +207,7 @@ struct FatalReportState {
     module_root: Option<core::server::ServedRoot>,
 }
 
-/// Runs the daemon server body via the threaded
-/// [`run_server_with_handshake_adopting`].
+/// Runs the daemon server body over `transport`.
 ///
 /// `daemon_log` carries the per-file FLOG sink for a module with
 /// `transfer logging = yes`; `report` receives the fork marker and whether
@@ -356,8 +215,7 @@ struct FatalReportState {
 fn run_daemon_transfer(
     config: ServerConfig,
     handshake: HandshakeResult,
-    read_stream: &mut dyn Read,
-    write_stream: &mut dyn Write,
+    transport: Box<dyn fast_io::transport::Transport>,
     daemon_log: Option<DaemonLog>,
     log_sink: Option<&SharedLogSink>,
     report: &FatalReportState,
@@ -378,11 +236,10 @@ fn run_daemon_transfer(
         }
         lines
     };
-    run_server_with_handshake_adopting(
+    run_server_over_transport(
         config,
         handshake,
-        read_stream,
-        write_stream,
+        transport,
         ServerTransferHooks {
             daemon_log,
             fork_point: Some(Arc::clone(&report.fork_point)),
@@ -552,8 +409,7 @@ fn execute_transfer(
     ctx: &ModuleRequestContext<'_>,
     config: ServerConfig,
     handshake: HandshakeResult,
-    read_stream: &mut dyn Read,
-    write_stream: &mut dyn Write,
+    transport: Box<dyn fast_io::transport::Transport>,
     role: ServerRole,
     module: &ModuleRuntime,
     auth_user: Option<&str>,
@@ -608,11 +464,6 @@ fn execute_transfer(
         }
     });
 
-    // Use standard buffered I/O for daemon socket communication.
-    // io_uring SEND blocks in submit_and_wait() during bidirectional protocol
-    // exchanges (NDX_DONE, stats, goodbye) when TCP backpressure occurs,
-    // causing 10-second hangs. Standard I/O handles partial writes correctly,
-    // matching upstream rsync's socket I/O model.
     let report = FatalReportState {
         module_root: config.connection.served_root.clone(),
         ..FatalReportState::default()
@@ -621,8 +472,7 @@ fn execute_transfer(
     let result = run_daemon_transfer(
         config,
         handshake,
-        read_stream,
-        write_stream,
+        transport,
         daemon_log,
         ctx.log_sink,
         &report,
@@ -710,44 +560,5 @@ fn execute_transfer(
                 reads_on: core::server::receiver_reads_on(&err, &report.fork_point, protocol),
             })
         }
-    }
-}
-
-#[cfg(test)]
-mod delta_drain_gate_tests {
-    //! Gating tests for the #503 delta-drain thread (`should_arm_delta_drain`).
-
-    use super::should_arm_delta_drain;
-
-    #[test]
-    fn empty_client_args_do_not_arm_the_drain() {
-        // Regression (#503, Windows CI): a peer that requested a module then
-        // dropped the socket sends an empty argument list. That connection has
-        // no delta phase, so it must read the socket directly rather than spawn
-        // a drain thread that hangs on a half-closed socket clone on Windows.
-        assert!(
-            !should_arm_delta_drain(&[]),
-            "empty client args means no transfer requested: the drain must stay off"
-        );
-    }
-
-    #[test]
-    fn non_empty_client_args_arm_the_drain() {
-        // A real transfer request (non-empty argv) can enter the bidirectional
-        // delta phase, so on Unix the anti-deadlock drain thread must be armed.
-        // On non-Unix (Windows) the drain is gated off entirely - its background
-        // thread cannot be reliably stopped - so even a real transfer uses the
-        // raw read clone (the master path).
-        let args = vec!["--server".to_owned(), "--sender".to_owned()];
-        #[cfg(unix)]
-        assert!(
-            should_arm_delta_drain(&args),
-            "a real transfer request must arm the anti-deadlock drain on Unix"
-        );
-        #[cfg(not(unix))]
-        assert!(
-            !should_arm_delta_drain(&args),
-            "the drain is gated off on non-Unix even for a real transfer"
-        );
     }
 }
