@@ -573,6 +573,9 @@ pub struct ReceiverContext {
     /// `%f` joins in front of every logged name (upstream's receiver
     /// `curr_dir + module_dirlen`, log.c `case 'f'`). Empty at the root.
     pub(in crate::receiver) daemon_log_dir: std::path::PathBuf,
+    /// The destination directory in the form that opens files and in the
+    /// user's spelling; `None` until get_local_name() has settled it.
+    pub(in crate::receiver) literal_dest: Option<fast_io::LiteralRoot>,
     /// The lone entry's file-list name when the single-file rename wrote it
     /// under another name. The daemon log and the `skipping non-regular file`
     /// line show the file-list name (upstream's `log_item()` renders
@@ -736,6 +739,17 @@ impl ReceiverContext {
             && !entry.content_dir()
     }
 
+    /// `path`, below the destination, as the user spelled the destination.
+    pub(crate) fn shown<'p>(
+        &self,
+        path: &'p std::path::Path,
+    ) -> std::borrow::Cow<'p, std::path::Path> {
+        match &self.literal_dest {
+            Some(dest) => dest.shown(path),
+            None => fast_io::plain_path(path),
+        }
+    }
+
     /// Renders a flist-relative name the way upstream's `full_fname()` does on
     /// the receiver, whose `curr_dir` is the destination root.
     ///
@@ -897,6 +911,7 @@ impl ReceiverContext {
             daemon_log_rows: RefCell::new(BTreeMap::new()),
             daemon_log_sink: None,
             daemon_log_dir: std::path::PathBuf::new(),
+            literal_dest: None,
             single_file_renamed_from: None,
             sender_file_sum: std::cell::Cell::new([0; crate::progress::MAX_FILE_SUM_LEN]),
             daemon_log_data_read: std::cell::Cell::new(0),

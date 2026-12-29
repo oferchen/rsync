@@ -162,7 +162,8 @@ pub fn cleanup_stale_temp_files_sandboxed(
         );
         match unlink_result {
             Ok(()) => {
-                debug_log!(Exit, 2, "removed stale temp file: {}", path.display());
+                let shown = fast_io::plain_path(&path);
+                debug_log!(Exit, 2, "removed stale temp file: {}", shown.display());
                 removed += 1;
             }
             Err(_) => continue,

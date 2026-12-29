@@ -422,7 +422,7 @@ fn try_fuzzy_match(
     // to open it.
     trace_fuzzy_basis_selected(
         &relative_path.display().to_string(),
-        &fuzzy_match.path.display().to_string(),
+        &fast_io::plain_path(&fuzzy_match.path).display().to_string(),
     );
     let (file, size, path) = try_open_file(&fuzzy_match.path)?;
 

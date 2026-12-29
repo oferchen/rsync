@@ -196,7 +196,8 @@ fn same_class_content(
         dest.is_dir().then_some(true)
     } else if entry.is_symlink() {
         dest.is_symlink().then(|| {
-            fs::read_link(dest_path).ok().as_deref() == entry.link_target().map(PathBuf::as_path)
+            fast_io::read_link_target(dest_path).ok().as_deref()
+                == entry.link_target().map(PathBuf::as_path)
         })
     } else {
         special_content_matches(entry, meta)

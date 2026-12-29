@@ -79,9 +79,10 @@ fn run_post_xfer_finalizer(
         return;
     };
 
+    let module_path = fast_io::plain_path(&module.path);
     let xfer_ctx = XferExecContext {
         module_name: &module.name,
-        module_path: &module.path,
+        module_path: &module_path,
         host_addr: ctx.peer.text(),
         host_name,
         user_name,
@@ -813,6 +814,7 @@ fn process_approved_module(
     // borrow is released before the FSM transition mutates ctx.conn_state.
     let host_name_owned = ctx.host_display().to_owned();
 
+    let module_path = fast_io::plain_path(&module.path);
     let hook_request = if pre_xfer.is_some() || name_converter.is_some() {
         HookRequest::new(
             &early,
@@ -826,7 +828,7 @@ fn process_approved_module(
     };
     let xfer_ctx = XferExecContext {
         module_name: &module.name,
-        module_path: &module.path,
+        module_path: &module_path,
         host_addr: ctx.peer.text(),
         host_name: &host_name_owned,
         user_name: auth_user.as_deref(),

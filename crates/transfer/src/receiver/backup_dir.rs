@@ -50,12 +50,9 @@ pub fn check_backup_dir(backup_dir: &Path, dest_dir: &Path) -> Result<(), Backup
     // main.c:1039-1040, so a regular file is reported as one rather than as
     // `ENOTDIR`.
     let normalized: PathBuf = backup_dir.components().collect();
-    let target = if normalized.has_root() {
-        normalized
-    } else {
-        dest_dir.join(normalized)
-    };
-    match std::fs::metadata(&target) {
+    // `join` keeps a rooted value as it is.
+    let target = dest_dir.join(normalized);
+    match fast_io::literal_path(&target).and_then(std::fs::metadata) {
         Ok(meta) if meta.is_dir() => Ok(()),
         Ok(_) => Err(BackupDirRefusal::NotDirectory(shown)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
