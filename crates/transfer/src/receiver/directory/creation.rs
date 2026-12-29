@@ -2580,7 +2580,7 @@ mod touch_up_dirs_tests {
         fs::set_permissions(&existing, fs::Permissions::from_mode(0o577)).unwrap();
         let stat = fast_io::EntryMetadata::from(fs::metadata(&existing).unwrap());
         let entry = FileEntry::new_directory("d".into(), 0o755);
-        let user = MetadataOptions::new()
+        let user = metadata::MetadataOptions::new()
             .preserve_permissions(false)
             .super_mode(Some(false));
         let perms = user.clone().preserve_permissions(true);
