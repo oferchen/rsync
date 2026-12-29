@@ -402,7 +402,9 @@ longer links, and confirm a value by measuring on the real path.
 
 A session uses one bidirectional stream, which the daemon opens. It carries
 the bytes of a TCP daemon session and nothing else. This is what the ALPN name
-`rsync` stands for.
+`rsync` stands for. A later version may add names for other layouts. Both ends
+ignore names that they do not know and keep `rsync` in their lists, so old and
+new versions reach each other.
 
 - The FIN is the only end of a stream. A stream that ends in another way was
   cut, and both ends report that like a cut TCP connection.

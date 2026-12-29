@@ -2065,6 +2065,69 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 
+    /// A client that trusts `acceptor` and offers `names` in this order.
+    fn connector_offering(acceptor: &QuicAcceptor, names: &[&[u8]]) -> QuicConnector {
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(acceptor.certificate().clone())
+            .expect("add certificate");
+        let mut crypto = rustls::ClientConfig::builder_with_provider(crypto_provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("TLS 1.3")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        crypto.alpn_protocols = names.iter().map(|name| name.to_vec()).collect();
+        let crypto = QuicClientConfig::try_from(crypto).expect("QUIC client crypto");
+        QuicConnector {
+            config: ClientConfig::new(Arc::new(crypto)),
+        }
+    }
+
+    /// A later client may offer a new protocol name first and `rsync` second.
+    /// This daemon must ignore the name it does not know and serve `rsync`
+    /// (RFC 7301 section 3.2), or no later version could add one.
+    #[test]
+    fn a_daemon_ignores_protocol_names_it_does_not_know() {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let acceptor =
+            QuicAcceptor::from_socket_server_first(socket, &QuicServerIdentity::Ephemeral)
+                .expect("bind acceptor");
+        let later = connector_offering(&acceptor, &[b"later", ALPN_RSYNC]);
+        greet(&acceptor, &later, b"hello");
+
+        let addr = acceptor.local_addr().expect("local addr");
+        connector_offering(&acceptor, &[b"later"])
+            .connect_server_first(addr, "localhost")
+            .expect_err("without a common name there is no connection");
+    }
+
+    /// The other half: a later daemon may prefer a new name, and this client
+    /// must reach it by `rsync`.
+    #[test]
+    fn a_client_reaches_a_daemon_that_prefers_another_name() {
+        let (certificate, chain, key) = QuicServerIdentity::Ephemeral
+            .materialize()
+            .expect("identity");
+        let mut crypto = rustls::ServerConfig::builder_with_provider(crypto_provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("TLS 1.3")
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .expect("server certificate");
+        crypto.alpn_protocols = vec![b"later".to_vec(), ALPN_RSYNC.to_vec()];
+        let crypto = QuicServerConfig::try_from(crypto).expect("QUIC server crypto");
+        let setup = QuicServerSetup {
+            certificate,
+            config: Arc::new(ServerConfig::with_crypto(Arc::new(crypto))),
+            opens_stream: true,
+            retry: RetryPolicy::default(),
+        };
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let acceptor = QuicAcceptor::from_setup(socket, &setup).expect("bind acceptor");
+        let connector = QuicConnector::new(acceptor.certificate()).expect("connector");
+        greet(&acceptor, &connector, b"hello");
+    }
+
     /// Whatever a client may open is memory that it can fill before it has
     /// logged in. quinn exposes the settings only through `Debug`.
     #[test]
