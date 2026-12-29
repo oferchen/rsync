@@ -467,6 +467,36 @@ impl DirPlan {
     }
 }
 
+/// The plans of the directories that take part in the sweep: neither passed over
+/// (`Ok(None)`) nor below one that was. `planned` is in ascending path order, so
+/// a directory's descendants follow it directly. What went wrong below a
+/// passed-over name goes with it: nothing there is swept.
+///
+/// Behind a symlink such a descendant is a directory of another name, whose own
+/// rules protect its files. This is a deliberate difference from rsync 3.5.2
+/// (docs/differences-from-rsync-3.5.2.md).
+fn plans_beside_passed_over(
+    planned: Vec<(PathBuf, io::Result<Option<DirPlan>>)>,
+) -> Vec<io::Result<DirPlan>> {
+    let mut passed_over: Option<PathBuf> = None;
+    let mut plans = Vec::with_capacity(planned.len());
+    for (dir, plan) in planned {
+        if is_below(&dir, passed_over.as_deref()) {
+            continue;
+        }
+        match plan.transpose() {
+            Some(plan) => plans.push(plan),
+            None => passed_over = Some(dir),
+        }
+    }
+    plans
+}
+
+/// Whether `dir` lies below the directory last passed over.
+fn is_below(dir: &Path, passed_over: Option<&Path>) -> bool {
+    passed_over.is_some_and(|parent| dir.starts_with(parent))
+}
+
 /// Records every descendant of a doomed directory as its own [`DeletedEntry`]
 /// so the parallel delete pass itemizes each removed child, not just the
 /// directory. Read-only: the caller performs the actual (wholesale) removal.
@@ -497,6 +527,7 @@ fn record_doomed_dir_descendants(
     dest_dir: &Path,
     rel: &Path,
     path: &Path,
+    links: DirLinks,
     capture_mode: bool,
     filter: &mut DeletionFilter<'_>,
     notices: &mut Vec<DeleteNotice>,
@@ -508,6 +539,7 @@ fn record_doomed_dir_descendants(
         dest_dir,
         rel,
         path,
+        links,
     ) {
         Ok(children) => children,
         Err(error) => match DeleteNotice::list_failed(path, error) {
@@ -535,6 +567,7 @@ fn record_doomed_dir_descendants(
                 dest_dir,
                 &child_rel,
                 &child_path,
+                links,
                 capture_mode,
                 filter,
                 notices,
@@ -778,17 +811,28 @@ fn remove_doomed_dir(
     ))
 }
 
-/// Lists the immediate children of a directory as `(name, is_dir, is_symlink)`,
-/// routing through the sandbox-anchored listing on Unix (SEC-1.q2 audit row #5)
-/// and falling back to `std::fs::read_dir` otherwise. `dest_dir`/`rel` are the
-/// sandbox base and the base-relative path of `path`; `rel == "."` lists the
-/// base itself.
+/// One listed child: its name, whether it is a directory, whether it is a
+/// symlink.
+type ListedChild = (std::ffi::OsString, bool, bool);
+
+/// Whether the delete pass takes a symlink for the directory it points to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DirLinks {
+    /// A symlink is not a directory.
+    Refuse,
+    /// `--keep-dirlinks`: a symlink to a directory is that directory.
+    Follow,
+}
+
+/// Lists the immediate children of a directory. `rel` is `path` relative to
+/// the sandbox base `dest_dir`; `.` is the base itself.
 fn read_dir_children(
     #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
     dest_dir: &Path,
     rel: &Path,
     path: &Path,
-) -> io::Result<Vec<(std::ffi::OsString, bool, bool)>> {
+    links: DirLinks,
+) -> io::Result<Vec<ListedChild>> {
     let mut out = Vec::new();
     #[cfg(unix)]
     {
@@ -797,7 +841,12 @@ fn read_dir_children(
         } else {
             rel
         };
-        let iter = fast_io::read_dir_via_sandbox_or_fallback(sandbox, dest_dir, scan_rel, path)?;
+        let links = match links {
+            DirLinks::Refuse => fast_io::SymlinkedDir::Refuse,
+            DirLinks::Follow => fast_io::SymlinkedDir::Follow,
+        };
+        let iter =
+            fast_io::read_dir_via_sandbox_or_fallback(sandbox, dest_dir, scan_rel, path, links)?;
         for view in iter.flatten() {
             let kind = view.file_type();
             out.push((
@@ -809,7 +858,13 @@ fn read_dir_children(
     }
     #[cfg(not(unix))]
     {
-        let _ = (dest_dir, rel);
+        let _ = dest_dir;
+        if links == DirLinks::Refuse
+            && rel.as_os_str() != "."
+            && !std::fs::symlink_metadata(path)?.is_dir()
+        {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
         for entry in std::fs::read_dir(path)?.flatten() {
             let ft = entry.file_type().ok();
             out.push((
@@ -820,6 +875,43 @@ fn read_dir_children(
         }
     }
     Ok(out)
+}
+
+/// The listing of a file-list directory the delete pass is to sweep, or `None`
+/// when the destination holds no directory of that name: it is passed over
+/// without a message. The listing's own open decides, so nothing can take the
+/// directory's place in between.
+///
+/// upstream: generator.c:425-427 `do_delete_pass()` - a name `link_stat()`
+/// cannot reach, or that is not a directory, is skipped.
+fn unless_no_directory(
+    rel: &Path,
+    listing: io::Result<Vec<ListedChild>>,
+) -> io::Result<Option<Vec<ListedChild>>> {
+    match listing {
+        Ok(children) => Ok(Some(children)),
+        Err(error) if rel.as_os_str() != "." && is_no_directory(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The path of `name` in `dir`, relative to the destination root `.`.
+fn child_path(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    if dir.as_os_str() == "." {
+        PathBuf::from(name)
+    } else {
+        dir.join(name)
+    }
+}
+
+/// Whether a failed listing means that no directory is there: the name is
+/// gone, holds something else, or lies behind a symlink that leaves the
+/// destination.
+fn is_no_directory(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    ) || fast_io::is_symlink_refusal(error)
 }
 
 /// A scanned-directory key ordered by upstream `f_name_cmp` so the parent
@@ -1079,6 +1171,7 @@ impl ReceiverContext {
                     dest_dir,
                     &entry.rel,
                     &path,
+                    self.dir_links(),
                     false,
                     &mut filter,
                     &mut notices,
@@ -1524,6 +1617,7 @@ impl ReceiverContext {
             sandbox,
             #[cfg(unix)]
             boundary_dev,
+            links: self.dir_links(),
             limit,
             deleted,
             skipped: 0,
@@ -1541,6 +1635,18 @@ impl ReceiverContext {
             dry_run: self.config.flags.dry_run,
             receiver: self,
             writer,
+        }
+    }
+
+    /// Whether this run's delete pass takes a symlink for the directory it
+    /// points to.
+    ///
+    /// upstream: generator.c:425 - `link_stat(fbuf, &st, keep_dirlinks)`.
+    const fn dir_links(&self) -> DirLinks {
+        if self.config.flags.keep_dirlinks {
+            DirLinks::Follow
+        } else {
+            DirLinks::Refuse
         }
     }
 
@@ -1764,6 +1870,7 @@ impl ReceiverContext {
         let threshold = self
             .parallel_thresholds
             .for_op(crate::parallel_io::ParallelOp::Deletion);
+        let links = self.dir_links();
         let plan_dest_dir = dest_dir_owned.clone();
         #[cfg(unix)]
         let plan_sandbox = sandbox_for_workers.clone();
@@ -1776,237 +1883,192 @@ impl ReceiverContext {
         let relist_doomed = backup_enabled && backup_dir_owned.is_some();
         let apply_flat_chain = Arc::clone(&flat_chain);
         let apply_merge_chain = Arc::clone(&merge_chain);
-        let mut plans: Vec<io::Result<DirPlan>> =
-            crate::parallel_io::map_blocking(dirs_to_scan, threshold, move |dir_relative| {
-                let dest_dir_owned = &plan_dest_dir;
-                let dest_path = if dir_relative.as_os_str() == "." {
-                    dest_dir_owned.clone()
-                } else {
-                    dest_dir_owned.join(&dir_relative)
-                };
-                let mut plan = DirPlan::default();
+        let plan_dir = move |dir_relative: &Path| -> io::Result<Option<DirPlan>> {
+            let dest_dir_owned = &plan_dest_dir;
+            let dest_path = if dir_relative.as_os_str() == "." {
+                dest_dir_owned.clone()
+            } else {
+                dest_dir_owned.join(dir_relative)
+            };
+            let mut plan = DirPlan::default();
 
-                let Some(keep) = dir_children.get(&dir_relative) else {
-                    return Ok(plan);
-                };
+            let Some(keep) = dir_children.get(dir_relative) else {
+                return Ok(Some(plan));
+            };
 
+            #[cfg(unix)]
+            let sandbox_ref = plan_sandbox.as_deref();
+            let listing = read_dir_children(
                 #[cfg(unix)]
-                let sandbox_ref = plan_sandbox.as_deref();
-                #[cfg(unix)]
-                let read_dir_iter = {
-                    // SEC-1.q2 audit row #5: anchor the directory listing
-                    // on the sandbox dirfd when the scan target is the
-                    // root or a single-component subdir; the helper falls
-                    // back to `std::fs::read_dir` for multi-component
-                    // descents and the sandbox-off case.
-                    let scan_rel: &Path = if dir_relative.as_os_str() == "." {
-                        Path::new("")
-                    } else {
-                        dir_relative.as_path()
-                    };
-                    match fast_io::read_dir_via_sandbox_or_fallback(
-                        sandbox_ref,
-                        dest_dir_owned,
-                        scan_rel,
-                        &dest_path,
-                    ) {
-                        Ok(iter) => iter,
-                        Err(error) => {
-                            plan.unlisted = DeleteNotice::list_failed(&dest_path, error);
-                            return Ok(plan);
-                        }
-                    }
+                sandbox_ref,
+                dest_dir_owned,
+                dir_relative,
+                &dest_path,
+                links,
+            );
+            let mut listed = match unless_no_directory(dir_relative, listing) {
+                Ok(Some(listed)) => listed,
+                Ok(None) => return Ok(None),
+                Err(error) => {
+                    plan.unlisted = DeleteNotice::list_failed(&dest_path, error);
+                    return Ok(Some(plan));
+                }
+            };
+
+            // upstream parity: reload this destination directory's
+            // per-directory merge rules (and its inheriting ancestors')
+            // so dir-merge self-exclusion and merge-driven excludes are
+            // active while deciding deletions. Only entered when the
+            // deletion chain has per-dir merge configs; otherwise the
+            // flat global chain is consulted directly.
+            // `reload_for_directory` takes `&mut self`, so each worker
+            // reloads onto its own clone of the merge chain.
+            let mut local_chain = if needs_perdir_merge {
+                let mut chain = (*merge_chain).clone();
+                chain.reload_for_directory(dest_dir_owned, dir_relative)?;
+                Some(chain)
+            } else {
+                None
+            };
+
+            // upstream: generator.c:delete_in_dir() emits this at
+            // `DEBUG_GTE(DEL, 2)` for every destination directory whose
+            // contents are scanned for deletion.
+            debug_log!(
+                Del,
+                2,
+                "delete_in_dir({})",
+                fast_io::plain_path(&dest_path).display()
+            );
+
+            // upstream: generator.c:364-368 - the dirlist is sorted and
+            // walked from the end. The visit order is observable: a
+            // removal can change what a later one finds, as when a
+            // victim is backed up into a --backup-dir that is itself
+            // further down the list.
+            sort_reverse_dirlist_by(&mut listed, |entry| (Path::new(&entry.0), entry.1));
+
+            for (name, is_dir, is_symlink) in listed {
+                let normalized = normalize_filename_for_compare(&name);
+                if keep.contains(&normalized) {
+                    continue;
+                }
+
+                // upstream: generator.c:delete_in_dir() - is_excluded()
+                // check before deletion. allows_deletion() evaluates
+                // protect/risk rules from the global filter chain.
+                //
+                // Strip the implicit "." directory prefix when scanning
+                // the deletion root so a glob like `?` does not see the
+                // dot as a single-character directory component. Without
+                // this, descendant matchers (e.g. `?/**`) would match
+                // top-level deletion candidates as if they sat under a
+                // single-char parent, suppressing legitimate deletes.
+                let rel_for_filter = child_path(dir_relative, &name);
+                let allows = match &local_chain {
+                    Some(chain) => chain.allows_deletion(&rel_for_filter, is_dir),
+                    None => flat_chain.allows_deletion(&rel_for_filter, is_dir),
                 };
-                #[cfg(not(unix))]
-                let read_dir_iter = match std::fs::read_dir(&dest_path) {
-                    Ok(iter) => iter,
-                    Err(error) => {
-                        plan.unlisted = DeleteNotice::list_failed(&dest_path, error);
-                        return Ok(plan);
+                if !allows {
+                    // upstream: generator.c:delete_in_dir() - an excluded
+                    // entry never enters get_dirlist()'s candidate set, so
+                    // it is silently protected from deletion. We surface
+                    // that protection at `DEBUG_GTE(DEL, 3)` so the
+                    // per-candidate decision is observable, mirroring the
+                    // `--debug=DEL` diagnostic granularity of upstream.
+                    debug_log!(
+                        Del,
+                        3,
+                        "not deleting {} (protected by filter rule)",
+                        rel_for_filter.display()
+                    );
+                    continue;
+                }
+
+                // Check max_delete limit before each deletion.
+                if let Some(limit) = max_delete {
+                    let current = deletions_performed.load(Ordering::Relaxed);
+                    if current >= limit {
+                        break;
                     }
+                    deletions_performed.fetch_add(1, Ordering::Relaxed);
+                }
+
+                let path = dest_path.join(&name);
+                // Deletion-root-relative path of this entry, rooted at
+                // the receiver's sandbox base (`dest_dir_owned`). Top-
+                // level entries are bare names ("delete.txt"), not
+                // "./delete.txt" (upstream log_delete, delete.c:180).
+                let entry_rel: PathBuf = child_path(dir_relative, &name);
+
+                // upstream: delete.c:80-109 delete_dir_contents() logs
+                // (via delete_item()->log_delete()) every descendant of
+                // a doomed directory, children first, before the
+                // directory's own line. The parallel fast path removes
+                // the subtree wholesale below, so enumerate the
+                // descendants here (read-only) and record each as its
+                // own deletion; order_deletions_upstream re-derives the
+                // children-before-directory emission order. Only a real
+                // directory is walked - a symlink (even to a directory)
+                // is a leaf. Empty for files, so the common path is
+                // unchanged.
+                let mut subtree: Vec<DeletedEntry> = Vec::new();
+                let mut filter = match local_chain.as_mut() {
+                    Some(chain) => DeletionFilter::PerDir(chain),
+                    None => DeletionFilter::Flat(&flat_chain),
                 };
-
-                // upstream parity: reload this destination directory's
-                // per-directory merge rules (and its inheriting ancestors')
-                // so dir-merge self-exclusion and merge-driven excludes are
-                // active while deciding deletions. Only entered when the
-                // deletion chain has per-dir merge configs; otherwise the
-                // flat global chain is consulted directly.
-                // `reload_for_directory` takes `&mut self`, so each worker
-                // reloads onto its own clone of the merge chain.
-                let mut local_chain = if needs_perdir_merge {
-                    let mut chain = (*merge_chain).clone();
-                    chain.reload_for_directory(dest_dir_owned, &dir_relative)?;
-                    Some(chain)
-                } else {
-                    None
-                };
-
-                // upstream: generator.c:delete_in_dir() emits this at
-                // `DEBUG_GTE(DEL, 2)` for every destination directory whose
-                // contents are scanned for deletion.
-                debug_log!(
-                    Del,
-                    2,
-                    "delete_in_dir({})",
-                    fast_io::plain_path(&dest_path).display()
-                );
-
-                #[cfg(unix)]
-                let mut listed: Vec<(std::ffi::OsString, bool, bool)> = read_dir_iter
-                    .filter_map(Result::ok)
-                    .map(|view| {
-                        let kind = view.file_type();
-                        (
-                            view.file_name().to_os_string(),
-                            kind.is_some_and(fast_io::EntryKind::is_dir),
-                            kind.is_some_and(fast_io::EntryKind::is_symlink),
-                        )
-                    })
-                    .collect();
-                #[cfg(not(unix))]
-                let mut listed: Vec<(std::ffi::OsString, bool, bool)> = read_dir_iter
-                    .filter_map(Result::ok)
-                    .map(|entry| {
-                        let file_type = entry.file_type().ok();
-                        (
-                            entry.file_name(),
-                            file_type.as_ref().is_some_and(std::fs::FileType::is_dir),
-                            file_type
-                                .as_ref()
-                                .is_some_and(std::fs::FileType::is_symlink),
-                        )
-                    })
-                    .collect();
-                // upstream: generator.c:364-368 - the dirlist is sorted and
-                // walked from the end. The visit order is observable: a
-                // removal can change what a later one finds, as when a
-                // victim is backed up into a --backup-dir that is itself
-                // further down the list.
-                sort_reverse_dirlist_by(&mut listed, |entry| (Path::new(&entry.0), entry.1));
-
-                for (name, is_dir, is_symlink) in listed {
-                    let normalized = normalize_filename_for_compare(&name);
-                    if keep.contains(&normalized) {
-                        continue;
-                    }
-
-                    // upstream: generator.c:delete_in_dir() - is_excluded()
-                    // check before deletion. allows_deletion() evaluates
-                    // protect/risk rules from the global filter chain.
-                    //
-                    // Strip the implicit "." directory prefix when scanning
-                    // the deletion root so a glob like `?` does not see the
-                    // dot as a single-character directory component. Without
-                    // this, descendant matchers (e.g. `?/**`) would match
-                    // top-level deletion candidates as if they sat under a
-                    // single-char parent, suppressing legitimate deletes.
-                    let rel_for_filter = if dir_relative.as_os_str() == "." {
-                        PathBuf::from(&name)
-                    } else {
-                        dir_relative.join(&name)
-                    };
-                    let allows = match &local_chain {
-                        Some(chain) => chain.allows_deletion(&rel_for_filter, is_dir),
-                        None => flat_chain.allows_deletion(&rel_for_filter, is_dir),
-                    };
-                    if !allows {
-                        // upstream: generator.c:delete_in_dir() - an excluded
-                        // entry never enters get_dirlist()'s candidate set, so
-                        // it is silently protected from deletion. We surface
-                        // that protection at `DEBUG_GTE(DEL, 3)` so the
-                        // per-candidate decision is observable, mirroring the
-                        // `--debug=DEL` diagnostic granularity of upstream.
-                        debug_log!(
-                            Del,
-                            3,
-                            "not deleting {} (protected by filter rule)",
-                            rel_for_filter.display()
-                        );
-                        continue;
-                    }
-
-                    // Check max_delete limit before each deletion.
-                    if let Some(limit) = max_delete {
-                        let current = deletions_performed.load(Ordering::Relaxed);
-                        if current >= limit {
-                            break;
-                        }
-                        deletions_performed.fetch_add(1, Ordering::Relaxed);
-                    }
-
-                    let path = dest_path.join(&name);
-                    // Deletion-root-relative path of this entry, rooted at
-                    // the receiver's sandbox base (`dest_dir_owned`). Top-
-                    // level entries are bare names ("delete.txt"), not
-                    // "./delete.txt" (upstream log_delete, delete.c:180).
-                    let entry_rel: PathBuf = if dir_relative.as_os_str() == "." {
-                        PathBuf::from(&name)
-                    } else {
-                        dir_relative.join(&name)
-                    };
-
-                    // upstream: delete.c:80-109 delete_dir_contents() logs
-                    // (via delete_item()->log_delete()) every descendant of
-                    // a doomed directory, children first, before the
-                    // directory's own line. The parallel fast path removes
-                    // the subtree wholesale below, so enumerate the
-                    // descendants here (read-only) and record each as its
-                    // own deletion; order_deletions_upstream re-derives the
-                    // children-before-directory emission order. Only a real
-                    // directory is walked - a symlink (even to a directory)
-                    // is a leaf. Empty for files, so the common path is
-                    // unchanged.
-                    let mut subtree: Vec<DeletedEntry> = Vec::new();
-                    let mut filter = match local_chain.as_mut() {
-                        Some(chain) => DeletionFilter::PerDir(chain),
-                        None => DeletionFilter::Flat(&flat_chain),
-                    };
-                    let emptied = !is_dir
-                        || is_symlink
-                        || record_doomed_dir_descendants(
-                            #[cfg(unix)]
-                            sandbox_ref,
-                            dest_dir_owned,
-                            &entry_rel,
-                            &path,
-                            capture_mode,
-                            &mut filter,
-                            &mut plan.notices,
-                            &mut subtree,
-                        )?;
-                    let mode = victim_mode(
-                        capture_mode,
+                let emptied = !is_dir
+                    || is_symlink
+                    || record_doomed_dir_descendants(
                         #[cfg(unix)]
                         sandbox_ref,
                         dest_dir_owned,
                         &entry_rel,
                         &path,
-                        is_dir,
-                        is_symlink,
-                    );
-                    // upstream: delete.c:delete_item() emits this at
-                    // `DEBUG_GTE(DEL, 2)` just before removing the entry.
-                    debug_log!(
-                        Del,
-                        2,
-                        "delete_item({}) mode={:o}",
-                        fast_io::plain_path(&path).display(),
-                        mode
-                    );
+                        links,
+                        capture_mode,
+                        &mut filter,
+                        &mut plan.notices,
+                        &mut subtree,
+                    )?;
+                let mode = victim_mode(
+                    capture_mode,
+                    #[cfg(unix)]
+                    sandbox_ref,
+                    dest_dir_owned,
+                    &entry_rel,
+                    &path,
+                    is_dir,
+                    is_symlink,
+                );
+                // upstream: delete.c:delete_item() emits this at
+                // `DEBUG_GTE(DEL, 2)` just before removing the entry.
+                debug_log!(
+                    Del,
+                    2,
+                    "delete_item({}) mode={:o}",
+                    fast_io::plain_path(&path).display(),
+                    mode
+                );
 
-                    plan.victims.push(PlannedVictim {
-                        rel: entry_rel,
-                        path,
-                        is_dir,
-                        is_symlink,
-                        mode,
-                        emptied,
-                        subtree,
-                    });
-                }
-                Ok(plan)
-            });
+                plan.victims.push(PlannedVictim {
+                    rel: entry_rel,
+                    path,
+                    is_dir,
+                    is_symlink,
+                    mode,
+                    emptied,
+                    subtree,
+                });
+            }
+            Ok(Some(plan))
+        };
+        let planned = crate::parallel_io::map_blocking(dirs_to_scan, threshold, move |dir| {
+            let plan = plan_dir(&dir);
+            (dir, plan)
+        });
+
+        let mut plans = plans_beside_passed_over(planned);
 
         // upstream: generator.c:339-346 - the directory whose listing failed
         // still loses its other victims; only the directories after it are
@@ -2126,6 +2188,7 @@ impl ReceiverContext {
                                     &dest_dir_owned,
                                     &entry_rel,
                                     &path,
+                                    links,
                                     capture_mode,
                                     &mut filter,
                                     &mut notices,
@@ -2645,7 +2708,13 @@ impl ReceiverContext {
             dirs_to_scan = keyed.into_iter().map(|(_, dir)| dir).collect();
         }
 
+        // See plans_beside_passed_over(): in either order of `dirs_to_scan` a
+        // directory's descendants follow it directly.
+        let mut passed_over: Option<&Path> = None;
         for dir_relative in &dirs_to_scan {
+            if is_below(dir_relative, passed_over) {
+                continue;
+            }
             // upstream: generator.c:330-331 - poke a keepalive at the start of
             // each per-directory scan, matching delete_in_dir()'s cadence
             // exactly on this serial path. A strict no-op unless --timeout is set.
@@ -2686,6 +2755,21 @@ impl ReceiverContext {
                 continue;
             };
 
+            // upstream: generator.c:425-430 - a name that is no directory is passed
+            // over before delete_in_dir() would load its rules.
+            let listing = state.scan_dir(dir_relative, &dest_path);
+            let entries = match unless_no_directory(dir_relative, listing) {
+                Ok(Some(entries)) => entries,
+                Ok(None) => {
+                    passed_over = Some(dir_relative);
+                    continue;
+                }
+                Err(error) => {
+                    state.report_list_failure(&dest_path, error);
+                    continue;
+                }
+            };
+
             // Reload this destination directory's per-directory merge rules so
             // dir-merge self-exclusion and merge-driven excludes stay active,
             // mirroring the parallel worker.
@@ -2698,19 +2782,6 @@ impl ReceiverContext {
                 None
             };
 
-            let scan_rel: &Path = if dir_relative.as_os_str() == "." {
-                Path::new("")
-            } else {
-                dir_relative.as_path()
-            };
-            let entries = match state.scan_dir(scan_rel, &dest_path) {
-                Ok(entries) => entries,
-                Err(error) => {
-                    state.report_list_failure(&dest_path, error);
-                    continue;
-                }
-            };
-
             // Collect the extraneous candidates that survive the keep-set and
             // filter rules, then visit them in upstream reverse-sorted order.
             let mut candidates: Vec<CappedCandidate> = Vec::new();
@@ -2719,11 +2790,7 @@ impl ReceiverContext {
                 if keep.contains(&normalized) {
                     continue;
                 }
-                let rel_for_filter = if dir_relative.as_os_str() == "." {
-                    PathBuf::from(&name)
-                } else {
-                    dir_relative.join(&name)
-                };
+                let rel_for_filter = child_path(dir_relative, &name);
                 let allows = match &local_chain {
                     Some(chain) => chain.allows_deletion(&rel_for_filter, is_dir),
                     None => deletion_chain.allows_deletion(&rel_for_filter, is_dir),
@@ -2881,6 +2948,7 @@ impl ReceiverContext {
             sandbox,
             #[cfg(unix)]
             boundary_dev: self.make_room_boundary(dest_dir, relative, path),
+            links: self.dir_links(),
             limit: self.config.deletion.max_delete.unwrap_or(u64::MAX),
             deleted: u64::from(self.effective_del_stats().total()),
             skipped: 0,
@@ -2964,6 +3032,8 @@ struct CappedDeleteState<'w, W: ?Sized> {
     /// non-empty. See [`crosses_mount_boundary`].
     #[cfg(unix)]
     boundary_dev: Option<engine::delete::MountBoundary>,
+    /// Whether a symlink counts as the directory it points to.
+    links: DirLinks,
     limit: u64,
     /// Successful deletions so far - the global cap counter
     /// (upstream `stats.deleted_files`).
@@ -3006,12 +3076,15 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     ///
     /// upstream: flist.c:1719-1727 - `make_file()` drops it before it looks at
     /// any filter; a single `-x` lists it with `FLAG_MOUNT_DIR`.
-    fn scan_dir(
-        &self,
-        relative: &Path,
-        target_path: &Path,
-    ) -> io::Result<Vec<(std::ffi::OsString, bool, bool)>> {
-        let mut entries = self.read_entries(relative, target_path)?;
+    fn scan_dir(&self, relative: &Path, target_path: &Path) -> io::Result<Vec<ListedChild>> {
+        let mut entries = read_dir_children(
+            #[cfg(unix)]
+            self.sandbox,
+            self.dest_dir,
+            relative,
+            target_path,
+            self.links,
+        )?;
         if self.omits_mount_points() {
             entries.retain(|(name, is_dir, is_symlink)| {
                 // An entry that cannot be looked up stays listed; the check
@@ -3023,7 +3096,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                         Mount,
                         1,
                         "[generator] skipping mount-point dir {}",
-                        relative.join(name).display()
+                        child_path(relative, name).display()
                     );
                 }
                 !unlisted
@@ -3053,56 +3126,6 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// Whether [`Self::scan_dir`] leaves out the mount points it meets.
     fn omits_mount_points(&self) -> bool {
         self.receiver.config.flags.one_file_system >= 2
-    }
-
-    /// Reads the children of `target_path`, routing through the sandbox helper
-    /// on Unix so the listing is anchored the same way as the parallel worker.
-    fn read_entries(
-        &self,
-        relative: &Path,
-        target_path: &Path,
-    ) -> io::Result<Vec<(std::ffi::OsString, bool, bool)>> {
-        #[cfg(unix)]
-        {
-            let mut out = Vec::new();
-            let iter = fast_io::read_dir_via_sandbox_or_fallback(
-                self.sandbox,
-                self.dest_dir,
-                relative,
-                target_path,
-            )?;
-            for entry in iter {
-                let view = match entry {
-                    Ok(view) => view,
-                    Err(_) => continue,
-                };
-                let kind = view.file_type();
-                out.push((
-                    view.file_name().to_os_string(),
-                    kind.is_some_and(fast_io::EntryKind::is_dir),
-                    kind.is_some_and(fast_io::EntryKind::is_symlink),
-                ));
-            }
-            Ok(out)
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = relative;
-            let mut out = Vec::new();
-            for entry in std::fs::read_dir(target_path)? {
-                let entry = match entry {
-                    Ok(e) => e,
-                    Err(_) => continue,
-                };
-                let ft = entry.file_type().ok();
-                out.push((
-                    entry.file_name(),
-                    ft.as_ref().is_some_and(std::fs::FileType::is_dir),
-                    ft.as_ref().is_some_and(std::fs::FileType::is_symlink),
-                ));
-            }
-            Ok(out)
-        }
     }
 
     /// Reports a directory listing that failed; a vanished directory is
@@ -3232,21 +3255,8 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// True when the directory at `path` lists at least one entry. A directory
     /// that cannot be read counts as empty: the `rmdir` that follows reports it.
     fn dir_has_entries(&self, rel: &Path, path: &Path) -> bool {
-        if self.omits_mount_points() {
-            return self
-                .scan_dir(rel, path)
-                .is_ok_and(|entries| !entries.is_empty());
-        }
-        #[cfg(unix)]
-        {
-            fast_io::read_dir_via_sandbox_or_fallback(self.sandbox, self.dest_dir, rel, path)
-                .is_ok_and(|mut entries| entries.next().is_some())
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = rel;
-            std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
-        }
+        self.scan_dir(rel, path)
+            .is_ok_and(|children| !children.is_empty())
     }
 
     /// Removes one entry under the cap, without looking into a directory.
@@ -3666,6 +3676,37 @@ mod emit_notification_tests {
 mod tests {
     use super::*;
 
+    /// WHY: only the directories below a passed-over name are spared. `a.b` and
+    /// `ab` share its first letters but are directories of their own, and a
+    /// comparison as text would put `a.b` between `a` and `a/x`. A failure below
+    /// a passed-over name must not end the run, and one beside it must.
+    #[test]
+    fn only_plans_below_a_passed_over_name_are_dropped() {
+        let left = |passed_over: &[&str]| {
+            let mut dirs: Vec<PathBuf> = ["ab", "a/x/y", "a.b", "a", "a/x", "a.b/x", "."]
+                .iter()
+                .map(PathBuf::from)
+                .collect();
+            dirs.sort_unstable();
+            let planned = dirs
+                .into_iter()
+                .map(|dir| {
+                    let failed = io::Error::other(dir.to_str().expect("a UTF-8 name"));
+                    let skip = passed_over.iter().any(|name| dir == Path::new(name));
+                    (dir, if skip { Ok(None) } else { Err(failed) })
+                })
+                .collect();
+            plans_beside_passed_over(planned)
+                .into_iter()
+                .map(|plan| plan.err().expect("every plan failed").to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(left(&[]), [".", "a", "a/x", "a/x/y", "a.b", "a.b/x", "ab"]);
+        assert_eq!(left(&["a"]), [".", "a.b", "a.b/x", "ab"]);
+        assert_eq!(left(&["a/x"]), [".", "a", "a.b", "a.b/x", "ab"]);
+        assert_eq!(left(&["a", "a.b"]), [".", "ab"]);
+    }
+
     /// Mount-point data-loss protection: under `--one-file-system` the delete
     /// pass must never remove a destination directory that lives on a different
     /// filesystem than the transfer root. Deleting such an entry would recurse
@@ -3842,6 +3883,7 @@ mod tests {
             base,
             Path::new("stale_dir"),
             &stale,
+            DirLinks::Refuse,
             false,
             &mut DeletionFilter::Flat(&filters::FilterChain::empty()),
             &mut Vec::new(),

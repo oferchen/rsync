@@ -18,6 +18,7 @@ use protocol::xattr::XattrList;
 
 use super::FailedDirectories;
 use super::obstacle::MakeWayFor;
+use engine::existence_gate::ExistenceSkip;
 
 /// Why the parallel directory-metadata phase could not finish one directory.
 enum DirApplyFailure {
@@ -476,7 +477,7 @@ impl ReceiverContext {
             // skipped directory goes into the skip set (not `failed_dir_paths`)
             // so the itemize and metadata passes skip it without treating the
             // benign skip as a mkdir failure.
-            if self.skip_non_regular_by_existence_gate(
+            if let Some(skip) = self.skip_non_regular_by_existence_gate(
                 &mut *writer,
                 &self.file_list[*idx],
                 dest_dir,
@@ -484,11 +485,7 @@ impl ReceiverContext {
             ) {
                 // upstream: generator.c:1793-1800 - a directory `--existing` finds
                 // missing becomes `skip_dir`, so everything below it is skipped.
-                if self.config.file_selection.existing_only
-                    && dir_path
-                        .symlink_metadata()
-                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-                {
+                if skip == ExistenceSkip::NotCreatingNew {
                     failed_dirs.mark_missing(relative_path);
                 }
                 dir_was_new.push(false);
@@ -1090,7 +1087,8 @@ impl ReceiverContext {
     ///
     /// Returns `Ok(None)` when the directory is not created: a failure marks it
     /// failed, an `--existing` skip marks it missing (see
-    /// `FailedDirectories::is_missing_or_below`), which is not an error.
+    /// `FailedDirectories::is_missing_or_below`) and an `--ignore-existing` skip
+    /// marks it kept (see `FailedDirectories::is_kept`), which are no errors.
     /// Returns `Ok(Some((true, iflags)))` when a new directory was created.
     /// Returns `Ok(Some((false, iflags)))` when an existing directory had
     /// metadata applied. In both cases `iflags` are the raw itemize flags the
@@ -1161,12 +1159,17 @@ impl ReceiverContext {
         }
 
         // upstream: generator.c:1794-1843 - the existence gate reads the lstat
-        // taken before the symlink obstacle is removed below. Marking the
-        // directory missing drives the descendant skip through the
-        // failed-ancestor check above, as upstream's `skip_dir` does. The skip
-        // is not a failure: generator.c:1755-1761 never sets io_error.
-        if self.skip_non_regular_by_existence_gate(&mut *writer, entry, dest_dir, &dir_path) {
-            failed_dirs.mark_missing(entry.path());
+        // taken before the symlink obstacle is removed below. Only `--existing`
+        // makes the directory `skip_dir`, which the missing-ancestor check above
+        // stands for; `--ignore-existing` skips this one name. Neither skip is a
+        // failure: generator.c:1755-1761 never sets io_error.
+        if let Some(skip) =
+            self.skip_non_regular_by_existence_gate(&mut *writer, entry, dest_dir, &dir_path)
+        {
+            match skip {
+                ExistenceSkip::NotCreatingNew => failed_dirs.mark_missing(entry.path()),
+                ExistenceSkip::Exists => failed_dirs.mark_kept(entry.path()),
+            }
             return Ok(None);
         }
 
@@ -1578,6 +1581,7 @@ impl ReceiverContext {
             // if anything, is not the directory this entry describes.
             if failed_dirs.failed_ancestor(relative_path).is_some()
                 || failed_dirs.is_missing_or_below(relative_path)
+                || failed_dirs.is_kept(relative_path)
             {
                 continue;
             }

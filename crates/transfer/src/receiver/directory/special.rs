@@ -162,12 +162,15 @@ impl ReceiverContext {
             }
             // upstream: generator.c:1794-1843 - the existence gate precedes
             // both the device/special branch and the non-regular skip.
-            if self.skip_non_regular_by_existence_gate(
-                &mut *writer,
-                entry,
-                dest_dir,
-                &dest_dir.join(entry.path()),
-            ) {
+            if self
+                .skip_non_regular_by_existence_gate(
+                    &mut *writer,
+                    entry,
+                    dest_dir,
+                    &dest_dir.join(entry.path()),
+                )
+                .is_some()
+            {
                 continue;
             }
             if skipped {
@@ -485,12 +488,14 @@ impl ReceiverContext {
             }
             if !self.skips_as_non_regular(entry)
                 || self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)?
-                || self.skip_non_regular_by_existence_gate(
-                    &mut *writer,
-                    entry,
-                    dest_dir,
-                    &dest_dir.join(entry.path()),
-                )
+                || self
+                    .skip_non_regular_by_existence_gate(
+                        &mut *writer,
+                        entry,
+                        dest_dir,
+                        &dest_dir.join(entry.path()),
+                    )
+                    .is_some()
             {
                 continue;
             }

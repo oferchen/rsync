@@ -171,3 +171,64 @@ fn touch_up_dirs_retouches_a_nested_directory_inside_the_tree() {
     }
     fs::set_permissions(dest.join("a/b"), fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// WHY: `--ignore-existing` leaves a symlink that has the name of a directory in
+/// place and goes on with the entries below it. The symlink is resolved again
+/// for each of them: once it leaves the destination, nothing is requested.
+#[test]
+fn a_kept_symlink_that_moves_outside_is_refused_for_the_files_below() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("dest");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(dest.join("in")).unwrap();
+    fs::create_dir(&outside).unwrap();
+    symlink("in", dest.join("sub")).unwrap();
+    let sandbox = fast_io::DirSandbox::open_root(&dest).unwrap();
+
+    let mut ctx = receiver(vec![
+        FileEntry::new_directory("sub".into(), 0o755),
+        FileEntry::new_file("sub/g".into(), 4, 0o100644),
+    ]);
+    ctx.config.file_selection.ignore_existing = true;
+    let mut writer = crate::writer::ServerWriter::new_plain(Vec::new());
+    let mut failed = crate::receiver::directory::FailedDirectories::new();
+    let kept = ctx
+        .create_directory_incremental(
+            &dest,
+            &ctx.file_list[0],
+            &mut writer,
+            &metadata::MetadataOptions::default(),
+            &mut failed,
+            None,
+            None,
+            Some(&sandbox),
+        )
+        .unwrap();
+    assert!(kept.is_none() && failed.is_kept("sub"));
+
+    let mut requested = || {
+        ctx.build_files_to_transfer(
+            &mut writer,
+            &dest,
+            Some(&sandbox),
+            &metadata::MetadataOptions::default(),
+            Some(&failed),
+            &mut Vec::new(),
+            &mut crate::receiver::stats::TransferStats::default(),
+            None,
+            None,
+        )
+        .unwrap()
+        .len()
+    };
+    assert_eq!(
+        requested(),
+        1,
+        "a symlink inside the destination is followed"
+    );
+
+    fs::remove_file(dest.join("sub")).unwrap();
+    symlink(&outside, dest.join("sub")).unwrap();
+    assert_eq!(requested(), 0, "a symlink that leaves it is refused");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}

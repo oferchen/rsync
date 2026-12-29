@@ -185,9 +185,10 @@ impl ReceiverContext {
                         let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, file_entry);
                         self.record_no_transfer_itemize(flist_idx, iflags.raw());
                     }
-                    // upstream: generator.c:1792-1798 - an --existing skip
-                    // is not an error.
-                    None if failed_dirs.is_missing_or_below(file_entry.path()) => {}
+                    // upstream: generator.c:1792-1841 - an --existing or
+                    // --ignore-existing skip is not an error.
+                    None if failed_dirs.is_missing_or_below(file_entry.path())
+                        || failed_dirs.is_kept(file_entry.path()) => {}
                     // upstream: generator.c:1848 - an implied parent left alone
                     // under --no-implied-dirs is not an error either.
                     None if self.skips_implied_dir(file_entry) => {}
@@ -1163,9 +1164,10 @@ impl ReceiverContext {
                 let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, file_entry);
                 self.record_no_transfer_itemize(flist_idx, iflags.raw());
             }
-            // upstream: generator.c:1792-1798 - an --existing skip
-            // is not an error.
-            None if failed_dirs.is_missing_or_below(file_entry.path()) => {}
+            // upstream: generator.c:1792-1841 - an --existing or
+            // --ignore-existing skip is not an error.
+            None if failed_dirs.is_missing_or_below(file_entry.path())
+                || failed_dirs.is_kept(file_entry.path()) => {}
             // upstream: generator.c:1848 - an implied parent left alone
             // under --no-implied-dirs is not an error either.
             None if self.skips_implied_dir(file_entry) => {}

@@ -366,10 +366,18 @@ fn delete_ordinary_subdir_succeeds_with_no_io_error() {
 }
 
 /// A destination subdirectory replaced by a symlink that leaves the
-/// destination is still listed by the `--delete` scan, as rsync 3.5.2 lists
-/// it, but nothing below it is removed: each removal goes through the
-/// confined unlink, which refuses and reports the transfer error that lifts
-/// the exit code to 23.
+/// destination is no directory to sweep: it is passed over without an error.
+///
+/// upstream: generator.c:425-427 `do_delete_pass()`.
+#[cfg(unix)]
+#[test]
+fn delete_pass_passes_over_an_escaping_dir_symlink() {
+    assert_escaping_dir_symlink_keeps_the_outside_tree(false);
+}
+
+/// Under `--keep-dirlinks` the symlink is listed, as rsync 3.5.2 lists it, but
+/// nothing below it is removed: each removal goes through the confined unlink,
+/// which refuses and reports the transfer error that lifts the exit code to 23.
 ///
 /// upstream: flist.c:2373 - `get_dirlist()` opens with a plain `opendir()`;
 /// syscall.c:866-924 - `do_unlink_at()` resolves the parent with
@@ -377,6 +385,11 @@ fn delete_ordinary_subdir_succeeds_with_no_io_error() {
 #[cfg(unix)]
 #[test]
 fn delete_below_an_escaping_dir_symlink_removes_nothing() {
+    assert_escaping_dir_symlink_keeps_the_outside_tree(true);
+}
+
+#[cfg(unix)]
+fn assert_escaping_dir_symlink_keeps_the_outside_tree(keep_dirlinks: bool) {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
     use std::sync::Arc;
@@ -404,6 +417,7 @@ fn delete_below_an_escaping_dir_symlink_removes_nothing() {
     let handshake = test_handshake();
     let mut config = test_config();
     config.flags.delete = true;
+    config.flags.keep_dirlinks = keep_dirlinks;
     config.args = vec![OsString::from(
         std::str::from_utf8(dest.as_os_str().as_bytes()).unwrap(),
     )];
@@ -429,9 +443,10 @@ fn delete_below_an_escaping_dir_symlink_removes_nothing() {
         .expect("a refused removal is reported, not fatal");
 
     assert_eq!(stats.total(), 0, "nothing below the link may be removed");
-    assert!(
+    assert_eq!(
         ctx.got_xfer_error.get(),
-        "the refused removal must lift the exit code to 23"
+        keep_dirlinks,
+        "only a refused removal lifts the exit code to 23"
     );
 
     assert!(

@@ -300,6 +300,7 @@ impl ReceiverContext {
                 dest_dir,
                 relative_path,
                 existing,
+                fast_io::SymlinkedDir::Refuse,
             )?;
             #[cfg(not(unix))]
             let mut listing = std::fs::read_dir(existing)?;
