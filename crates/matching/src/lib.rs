@@ -35,7 +35,9 @@ pub use fuzzy::{
     FUZZY_LEVEL_1, FUZZY_LEVEL_2, FuzzyMatch, FuzzyMatcher, trace_fuzzy_basis_selected,
     trace_fuzzy_distance, trace_fuzzy_size_mtime_match,
 };
-pub use generator::{DeltaGenerator, ScanCounters, generate_delta};
+pub use generator::{
+    DeltaGenerator, ScanCounters, early_literal_flush, generate_delta, literal_scan_end,
+};
 pub use index::{
     DeltaSignatureIndex, HASH_KEY_BITS, HashtableRole, InplaceAlignment, ProbeCounters,
     UpstreamHashTable, trace_hashtable_created, trace_hashtable_destroyed, trace_hashtable_growing,

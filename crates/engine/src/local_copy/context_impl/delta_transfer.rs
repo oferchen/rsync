@@ -59,6 +59,21 @@ pub(super) struct SparseCopy<'state> {
     state: &'state mut SparseWriteState,
 }
 
+/// Where a delta pass puts one literal run: the output file and the per-file
+/// state a write to it updates.
+pub(super) struct LiteralOutput<'a> {
+    writer: &'a mut fs::File,
+    destination: &'a Path,
+    sparse: SparseCopy<'a>,
+    /// Where an in-place writer has to seek to first; `None` when it already
+    /// stands at the run's offset.
+    seek_to: Option<u64>,
+    /// The run's offset in the output.
+    offset: u64,
+    sums: &'a mut WholeFileSums,
+    touched: &'a mut BlockTouchTracker,
+}
+
 /// The two whole-file sums that decide whether a delta pass verified.
 ///
 /// upstream: the sender sums every byte of the file it sends (match.c:450-522
@@ -355,6 +370,7 @@ impl CopyContext<'_> {
         // read but not yet emitted, so it lags the reader. Count what the reader
         // consumed instead.
         let expected_remaining = total_size.saturating_sub(initial_bytes);
+        let scan_end = matching::literal_scan_end(index, expected_remaining);
         let mut source_bytes_read = 0u64;
         // Inplace mode seeks to this position before each literal write.
         let mut output_position = 0u64;
@@ -552,30 +568,24 @@ impl CopyContext<'_> {
                 );
                 last_match = scan_offset + index.block(block_index).len() as u64;
                 if !pending_literals.is_empty() {
-                    let flushed_len = pending_literals.len();
-                    if writes_in_place && !sparse {
-                        seek_inplace_writer(writer, output_position, destination)?;
-                    }
-                    sums.received(&pending_literals);
-                    let flushed = self.flush_literal_chunk(
-                        writer,
-                        pending_literals.as_slice(),
-                        sparse,
-                        &mut sparse_state,
-                        destination,
-                        total_bytes,
+                    let sent = self.flush_literal_run(
+                        &pending_literals,
+                        LiteralOutput {
+                            writer: &mut *writer,
+                            destination,
+                            sparse: SparseCopy {
+                                enabled: sparse,
+                                state: &mut sparse_state,
+                            },
+                            seek_to: (writes_in_place && !sparse).then_some(output_position),
+                            offset: total_bytes,
+                            sums: &mut sums,
+                            touched: &mut touched,
+                        },
                     )?;
-                    let literal_written = if sparse {
-                        flushed_len as u64
-                    } else {
-                        flushed as u64
-                    };
-                    literal_bytes = literal_bytes.saturating_add(literal_written);
-                    if !sparse {
-                        touched.record(total_bytes, flushed_len as u64);
-                    }
-                    total_bytes = total_bytes.saturating_add(flushed_len as u64);
-                    output_position = output_position.saturating_add(flushed_len as u64);
+                    literal_bytes = literal_bytes.saturating_add(sent);
+                    total_bytes = total_bytes.saturating_add(sent);
+                    output_position = output_position.saturating_add(sent);
                     let progressed = initial_bytes.saturating_add(total_bytes);
                     self.notify_progress(relative, Some(total_size), progressed, start.elapsed());
                     pending_literals.clear();
@@ -754,6 +764,42 @@ impl CopyContext<'_> {
                 }
             }
 
+            // The run so far goes out before the window moves on, so an
+            // unmatched part of any length is copied in pieces: it never sits
+            // in memory as a whole, and `--bwlimit` pauses between the pieces.
+            // upstream: match.c hash_search(), once per offset.
+            let ready = matching::early_literal_flush(
+                pending_literals.len(),
+                block_len,
+                total_bytes.saturating_add(pending_literals.len() as u64),
+                scan_end,
+            );
+            if ready > 0 {
+                let sent = self.flush_literal_run(
+                    &pending_literals[..ready],
+                    LiteralOutput {
+                        writer: &mut *writer,
+                        destination,
+                        sparse: SparseCopy {
+                            enabled: sparse,
+                            state: &mut sparse_state,
+                        },
+                        seek_to: (writes_in_place && !sparse).then_some(output_position),
+                        offset: total_bytes,
+                        sums: &mut sums,
+                        touched: &mut touched,
+                    },
+                )?;
+                literal_bytes = literal_bytes.saturating_add(sent);
+                total_bytes = total_bytes.saturating_add(sent);
+                output_position = output_position.saturating_add(sent);
+                // upstream: match.c matched() - `last_match = offset`.
+                last_match = total_bytes;
+                pending_literals.drain(..ready);
+                let progressed = initial_bytes.saturating_add(total_bytes);
+                self.notify_progress(relative, Some(total_size), progressed, start.elapsed());
+            }
+
             if let Some(front) = window.pop_front() {
                 pending_literals.push(front);
                 outgoing = Some(front);
@@ -880,30 +926,24 @@ impl CopyContext<'_> {
                 let _ = last_match;
             }
             if !pending_literals.is_empty() {
-                let flushed_len = pending_literals.len();
-                if writes_in_place && !sparse {
-                    seek_inplace_writer(writer, output_position, destination)?;
-                }
-                sums.received(&pending_literals);
-                let flushed = self.flush_literal_chunk(
-                    writer,
-                    pending_literals.as_slice(),
-                    sparse,
-                    &mut sparse_state,
-                    destination,
-                    total_bytes,
+                let sent = self.flush_literal_run(
+                    &pending_literals,
+                    LiteralOutput {
+                        writer: &mut *writer,
+                        destination,
+                        sparse: SparseCopy {
+                            enabled: sparse,
+                            state: &mut sparse_state,
+                        },
+                        seek_to: (writes_in_place && !sparse).then_some(output_position),
+                        offset: total_bytes,
+                        sums: &mut sums,
+                        touched: &mut touched,
+                    },
                 )?;
-                let literal_written = if sparse {
-                    flushed_len as u64
-                } else {
-                    flushed as u64
-                };
-                literal_bytes = literal_bytes.saturating_add(literal_written);
-                if !sparse {
-                    touched.record(total_bytes, flushed_len as u64);
-                }
-                total_bytes = total_bytes.saturating_add(flushed_len as u64);
-                output_position = output_position.saturating_add(flushed_len as u64);
+                literal_bytes = literal_bytes.saturating_add(sent);
+                total_bytes = total_bytes.saturating_add(sent);
+                output_position = output_position.saturating_add(sent);
                 pending_literals.clear();
             }
 
@@ -1004,30 +1044,24 @@ impl CopyContext<'_> {
         }
 
         if !pending_literals.is_empty() {
-            let flushed_len = pending_literals.len();
-            if writes_in_place && !sparse {
-                seek_inplace_writer(writer, output_position, destination)?;
-            }
-            sums.received(&pending_literals);
-            let flushed = self.flush_literal_chunk(
-                writer,
-                pending_literals.as_slice(),
-                sparse,
-                &mut sparse_state,
-                destination,
-                total_bytes,
+            let sent = self.flush_literal_run(
+                &pending_literals,
+                LiteralOutput {
+                    writer: &mut *writer,
+                    destination,
+                    sparse: SparseCopy {
+                        enabled: sparse,
+                        state: &mut sparse_state,
+                    },
+                    seek_to: (writes_in_place && !sparse).then_some(output_position),
+                    offset: total_bytes,
+                    sums: &mut sums,
+                    touched: &mut touched,
+                },
             )?;
-            if !sparse {
-                touched.record(total_bytes, flushed_len as u64);
-            }
-            total_bytes = total_bytes.saturating_add(flushed_len as u64);
-            let literal_written = if sparse {
-                flushed_len as u64
-            } else {
-                flushed as u64
-            };
-            literal_bytes = literal_bytes.saturating_add(literal_written);
-            output_position = output_position.saturating_add(flushed_len as u64);
+            literal_bytes = literal_bytes.saturating_add(sent);
+            total_bytes = total_bytes.saturating_add(sent);
+            output_position = output_position.saturating_add(sent);
             let progressed = initial_bytes.saturating_add(total_bytes);
             self.notify_progress(relative, Some(total_size), progressed, start.elapsed());
         }
@@ -1115,52 +1149,56 @@ impl CopyContext<'_> {
             .with_verification_failed(!sums.agree()))
     }
 
-    /// Writes a literal (unmatched) chunk to `writer`, applying sparse
+    /// Writes one literal (unmatched) run to the output, applying sparse
     /// zero-run detection, compression, and bandwidth-limiter accounting.
     ///
-    /// Captures the chunk as a batch delta literal token when batch mode is
-    /// active. Returns the number of bytes physically written, which is
-    /// less than `chunk.len()` when sparse writing elides a zero run.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn flush_literal_chunk(
+    /// Captures the run as a batch delta literal token when batch mode is
+    /// active. Returns the run's length.
+    fn flush_literal_run(
         &mut self,
-        writer: &mut fs::File,
-        chunk: &[u8],
-        sparse: bool,
-        state: &mut SparseWriteState,
-        destination: &Path,
-        output_offset: u64,
-    ) -> Result<usize, LocalCopyError> {
-        if chunk.is_empty() {
-            return Ok(0);
-        }
+        run: &[u8],
+        out: LiteralOutput<'_>,
+    ) -> Result<u64, LocalCopyError> {
+        let LiteralOutput {
+            writer,
+            destination,
+            sparse,
+            seek_to,
+            offset,
+            sums,
+            touched,
+        } = out;
         self.enforce_timeout()?;
         self.note_literal();
+        if let Some(position) = seek_to {
+            seek_inplace_writer(writer, position, destination)?;
+        }
+        sums.received(run);
 
         // upstream: receiver.c:595-598 - a local transfer runs a real receiver
         // over a socketpair, so it reports every literal run it applies. This
         // fused loop writes the same run at the same output offset, so it is the
         // one place the local path can say it honestly.
-        matching::trace_deltasum::trace_data_recv(chunk.len(), output_offset);
+        matching::trace_deltasum::trace_data_recv(run.len(), offset);
 
         // Capture LITERAL operation to the batch delta buffer if active.
         // upstream: token.c:simple_send_token() - literals are written as
         // write_int(length) + raw bytes, chunked to CHUNK_SIZE (32KB); under
         // -z the batch tee records send_deflated_token()'s framing instead.
-        let wire_bytes = self.write_batch_literal_token(chunk, destination)?;
+        let wire_bytes = self.write_batch_literal_token(run, destination)?;
 
-        let written = if sparse {
-            write_sparse_chunk(writer, state, chunk, destination)?
+        if sparse.enabled {
+            let _ = write_sparse_chunk(writer, sparse.state, run, destination)?;
         } else {
-            writer.write_all(chunk).map_err(|error| {
+            writer.write_all(run).map_err(|error| {
                 LocalCopyError::destination_write("copy file", destination, error)
             })?;
-            chunk.len()
-        };
+            touched.record(offset, run.len() as u64);
+        }
 
-        self.register_limiter_bytes(wire_bytes);
+        self.register_limiter_bytes(wire_bytes)?;
 
-        Ok(written)
+        Ok(run.len() as u64)
     }
 
     /// Records a block-match token to the batch delta stream, if active.

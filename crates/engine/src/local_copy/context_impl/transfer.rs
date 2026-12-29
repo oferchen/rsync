@@ -85,18 +85,35 @@ impl CopyContext<'_> {
         Ok(())
     }
 
-    fn register_limiter_bytes(&mut self, bytes: u64) {
-        if bytes == 0 {
-            return;
-        }
-
-        if let Some(limiter) = self.limiter.as_mut() {
+    /// Charges `bytes` of the token stream to the bandwidth limiter, which
+    /// pauses the copy when it is ahead of the rate.
+    ///
+    /// The bytes are charged in the pieces rsync writes, so no pause lasts
+    /// longer than one piece, and a signal, `--stop-at` or `--timeout` is seen
+    /// between two pauses. A pause is not an idle peer: it restarts the
+    /// `--timeout` clock.
+    ///
+    /// upstream: io.c perform_io() clamps each write to `bwlimit_writemax`,
+    /// calls sleep_for_bwlimit() and checks `got_kill_signal` and
+    /// `stop_at_utime` once per write.
+    fn register_limiter_bytes(&mut self, bytes: u64) -> Result<(), LocalCopyError> {
+        let mut left = usize::try_from(bytes).unwrap_or(usize::MAX);
+        while left > 0
+            && let Some(limiter) = self.limiter.as_mut()
+        {
+            let piece = limiter.recommended_read_size(left);
+            let sleep = limiter.register(piece);
             #[cfg(test)]
-            LIMITER_BYTES_CHARGED.with(|charged| charged.set(charged.get() + bytes));
-            let bounded = bytes.min(usize::MAX as u64) as usize;
-            let sleep = limiter.register(bounded);
-            self.summary.record_bandwidth_sleep(sleep.requested());
+            LIMITER_BYTES_CHARGED.with(|charged| charged.set(charged.get() + piece as u64));
+            left -= piece;
+            if !sleep.is_noop() {
+                self.summary.record_bandwidth_sleep(sleep.requested());
+                self.register_progress();
+                self.check_shutdown()?;
+                self.enforce_timeout()?;
+            }
         }
+        Ok(())
     }
 
     /// Whether the filter rules name merge files to read in every directory.
@@ -955,7 +972,7 @@ impl CopyContext<'_> {
             self.register_progress();
             let wire_bytes =
                 self.record_whole_file_chunk(&mut batch_run, &buffer[..read], source)?;
-            self.register_limiter_bytes(wire_bytes);
+            self.register_limiter_bytes(wire_bytes)?;
 
             total_bytes = total_bytes.saturating_add(read as u64);
             bytes_since_timeout_check = bytes_since_timeout_check.saturating_add(read as u64);
@@ -970,7 +987,7 @@ impl CopyContext<'_> {
         // `read == 0` breaks out of the loop above; arriving here with fewer
         // bytes than the transfer was sized for means the source shrank.
         let tail = self.flush_whole_file_run(&mut batch_run, source)?;
-        self.register_limiter_bytes(tail);
+        self.register_limiter_bytes(tail)?;
         self.note_short_source_read(source, total_bytes, expected_remaining);
 
         let outcome = FileCopyOutcome::new(literal_bytes, MATCHED_NONE, None);
@@ -1058,7 +1075,7 @@ impl CopyContext<'_> {
             self.register_progress();
             let wire_bytes =
                 self.record_whole_file_chunk(&mut batch_run, &buffer[..read], source)?;
-            self.register_limiter_bytes(wire_bytes);
+            self.register_limiter_bytes(wire_bytes)?;
 
             total_bytes = total_bytes.saturating_add(read as u64);
             bytes_since_timeout_check = bytes_since_timeout_check.saturating_add(read as u64);
@@ -1082,7 +1099,7 @@ impl CopyContext<'_> {
         // `read == 0` breaks out of the loop above; arriving here with fewer
         // bytes than the transfer was sized for means the source shrank.
         let tail = self.flush_whole_file_run(&mut batch_run, source)?;
-        self.register_limiter_bytes(tail);
+        self.register_limiter_bytes(tail)?;
         self.note_short_source_read(source, total_bytes, expected_remaining);
 
         let outcome = FileCopyOutcome::new(literal_bytes, MATCHED_NONE, None);

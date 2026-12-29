@@ -1175,8 +1175,7 @@ impl CopyContext<'_> {
         if let Some(tally) = self.wire_tally.as_mut() {
             tally.compressed_tokens(bytes);
         }
-        self.register_limiter_bytes(bytes);
-        Ok(())
+        self.register_limiter_bytes(bytes)
     }
 
     /// The current file's compressed size, for a copy that compresses; read

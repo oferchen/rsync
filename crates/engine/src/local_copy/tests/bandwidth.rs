@@ -406,3 +406,135 @@ fn delta_bandwidth_paces_wire_tokens_not_source_size() {
         "summary tracked {summary_secs:.3}s while recordings totalled {total_sleep_secs:.3}s"
     );
 }
+
+/// Records how far each progress report got.
+struct ProgressSteps(Vec<u64>);
+
+impl LocalCopyRecordHandler for ProgressSteps {
+    fn handle(&mut self, _record: LocalCopyRecord) {}
+
+    fn handle_progress(&mut self, progress: LocalCopyProgress<'_>) {
+        self.0.push(progress.bytes_transferred());
+    }
+}
+
+/// Bytes whose blocks match nothing in a basis filled with `0xCC`.
+fn unmatched_bytes(len: usize) -> Vec<u8> {
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect()
+}
+
+/// A changed part of any length is copied in pieces while the file is scanned.
+///
+/// Held back until the next match, a large new file sat in memory as a whole
+/// and `--bwlimit` could only pause once, after writing all of it. The pieces
+/// are the ones rsync sends, so the copy's result must not depend on how the
+/// output is written: dense, sparse, in place, or with a backup as the basis.
+///
+/// upstream: match.c `hash_search()` sends the run once it is longer than a
+/// block and `CHUNK_SIZE`.
+#[test]
+fn an_unmatched_run_is_copied_in_pieces_not_held_until_the_next_match() {
+    const LEN: usize = 1024 * 1024;
+    const CHUNK: u64 = 32 * 1024;
+    // The basis is short, so its blocks have the smallest length.
+    const BLOCK: u64 = 700;
+
+    let mut new = unmatched_bytes(LEN);
+    // Zero runs that cross the pieces, for the sparse writer.
+    new[100_000..300_000].fill(0);
+    let old = vec![0xCC_u8; 20 * 1024];
+
+    for (name, options) in [
+        ("dense", LocalCopyOptions::default()),
+        ("sparse", LocalCopyOptions::default().sparse(true)),
+        ("in place", LocalCopyOptions::default().inplace(true)),
+        (
+            "in place, sparse",
+            LocalCopyOptions::default().inplace(true).sparse(true),
+        ),
+        (
+            "in place, backup",
+            LocalCopyOptions::default().inplace(true).backup(true),
+        ),
+    ] {
+        let temp = tempdir().expect("tempdir");
+        let source = temp.path().join("source.bin");
+        let destination = temp.path().join("dest.bin");
+        fs::write(&source, &new).expect("write source");
+        fs::write(&destination, &old).expect("write destination");
+
+        let operands = [source, destination.clone()].map(PathBuf::into_os_string);
+        let mut steps = ProgressSteps(vec![0]);
+        LocalCopyPlan::from_operands(&operands)
+            .expect("plan")
+            .execute_with_options_and_handler(
+                LocalCopyExecution::Apply,
+                options.whole_file(false),
+                Some(&mut steps),
+            )
+            .expect("copy succeeds");
+
+        assert!(
+            fs::read(&destination).expect("read destination") == new,
+            "{name}: the copy differs from its source"
+        );
+        let longest = steps
+            .0
+            .windows(2)
+            .map(|pair| pair[1].saturating_sub(pair[0]))
+            .max()
+            .expect("progress was reported");
+        // The last run may hold what the end of the file kept back: a block, a
+        // chunk not yet full, the last chunk's worth of offsets and a window.
+        assert!(
+            longest <= 2 * CHUNK + 2 * BLOCK,
+            "{name}: {longest} bytes were held back at once"
+        );
+    }
+}
+
+/// `--bwlimit` pauses often and briefly in a delta copy, as rsync does.
+///
+/// One literal run is worth half a second at this rate. Charged as a whole it
+/// makes one long pause in which the copy sees no signal and no stop time.
+///
+/// upstream: io.c perform_io() writes at most `bwlimit_writemax`, an eighth of
+/// a second's data, before each sleep_for_bwlimit().
+#[test]
+fn a_literal_run_is_charged_in_pieces_so_no_pause_is_long() {
+    let mut recorder = bandwidth::recorded_sleep_session();
+    recorder.clear();
+
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source.bin");
+    let destination = temp.path().join("dest.bin");
+    fs::write(&source, unmatched_bytes(64 * 1024)).expect("write source");
+    fs::write(&destination, vec![0xCC_u8; 20 * 1024]).expect("write destination");
+
+    let operands = [source, destination].map(PathBuf::into_os_string);
+    LocalCopyPlan::from_operands(&operands)
+        .expect("plan")
+        .execute_with_options(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default()
+                .whole_file(false)
+                .bandwidth_limit(NonZeroU64::new(64 * 1024)),
+        )
+        .expect("copy succeeds");
+
+    let longest = recorder.take().into_iter().max().expect("the copy pauses");
+    // An eighth of a second for the piece, and less than the tenth of a second
+    // that may be owed without a pause.
+    assert!(
+        longest < Duration::from_millis(225),
+        "one pause lasted {longest:?}"
+    );
+}

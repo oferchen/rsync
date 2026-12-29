@@ -421,6 +421,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `--fake-super` with `--backup` keeps the type of a replaced FIFO, socket or device in a backup on another filesystem (#9436)
 - `--no-zero-copy` and `--no-whole-file` are honoured by the copy, and io_uring reports short writes (#7482, #7537, #7749)
 - A missing directory without a default ACL no longer gives a warning about the umask (#8903)
+- `--no-whole-file` copies a changed part in pieces, as rsync does. It held the part in memory until the next match, so memory use grew with it, and `--bwlimit` wrote it at full speed and then paused once for all of it; Ctrl-C had to wait for that pause (#9816)
 
 #### Deletion
 
