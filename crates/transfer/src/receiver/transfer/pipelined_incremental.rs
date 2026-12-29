@@ -691,14 +691,21 @@ impl ReceiverContext {
             if segment_idx >= self.ndx_segments.len() {
                 break;
             }
+            // upstream: generator.c generate_files() - with -H the generator reads
+            // ahead before it deletes in this sub-list's parent, so the io_error
+            // folded below covers the lists of that window too.
+            while self.lacks_hard_link_lookahead() {
+                self.read_list_frame(reader, &mut ndx_read_codec)?;
+                writer.keepalive_after_read()?;
+            }
             let seg_start = self.ndx_segments[segment_idx].0;
             let seg_end = self.segment_end(segment_idx);
 
             // upstream: generator.c:3317-3338 - delete in this sub-list's parent
             // before walking it, empty sub-lists included (every destination
             // entry of an empty source directory is extraneous). The io_error
-            // guard inside must see the trailers of the lists up to this one and
-            // every MSG_IO_ERROR read so far, as upstream's global does.
+            // guard inside must see the trailers of the lists up to this one (with
+            // -H of every list read) and every MSG_IO_ERROR read so far.
             stats.io_error |=
                 self.list_io_error_at(segment_idx) | self.flist_io_error | reader.take_io_error();
             // upstream: flist.c:3418-3428 roots the first list at `.`, and

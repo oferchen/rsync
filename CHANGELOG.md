@@ -200,6 +200,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `--delete-missing-args` keeps a directory that is not empty, unless `--delete` or `--force` is given (#8162, #8706)
 - A push or pull with `--delete-before` passes over a file, FIFO or symlink that has the name of a source directory, as rsync does. It exited 23 and stopped deleting. An extra tree deeper than 1,024 levels is now kept, with one line and exit 23, as in rsync (#9452, #9796)
 - A filter file that opens but cannot be read, such as a directory or a file with a disk error, ends the run with `failed to read filter file PATH: REASON` and exit 11, as in rsync 3.5.3. It was ignored, exit 0, and with `--delete` files that its rules protect were removed. This covers `--exclude-from`, `--include-from`, merge files, per-directory files and `$HOME/.cvsignore` (#9775)
+- A push or pull with `-H --delete` keeps extra files when a source directory within the next 500 entries cannot be read, as rsync does. The oc-rsync receiver deleted them before it knew of the error; both exit 23. `-H --delete` now waits for those entries, which takes longer on a link with a long delay; it does not wait with `--ignore-errors` (#9337)
 
 #### Batch files
 
