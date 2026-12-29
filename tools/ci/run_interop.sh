@@ -396,7 +396,7 @@ ensure_upstream_build() {
   recipe=$(upstream_build_recipe)
 
   if [[ -x "$binary" && "$(cat "$stamp" 2>/dev/null)" == "$recipe" ]]; then
-    if "$binary" --version | head -n1 | grep -q "rsync\s\+version\s\+${version}\b"; then
+    if "$binary" --version | sed -n 1p | grep -q "rsync\s\+version\s\+${version}\b"; then
       return
     fi
   fi
@@ -755,7 +755,7 @@ start_upstream_daemon() {
   # `port =` line (2.6.3 loadparm.c has no such parameter) and fall back
   # to 873, so the port goes on the command line instead.
   local -a daemon_args=(--log-file "$log_file")
-  if ! "$binary" --help 2>&1 | grep -q -- '--log-file='; then
+  if ! grep -q -- '--log-file=' <<< "$("$binary" --help 2>&1)"; then
     daemon_args=(${port:+--port "$port"})
     if ! grep -q '^log file = ' "$config"; then
       printf 'log file = %s\n' "$log_file" | cat - "$config" >"${config}.tmp"
@@ -2023,7 +2023,7 @@ is_known_failure() {
 # banner. The install path is not authoritative: a directory named 3.4.4 may
 # hold any binary, and /usr/bin/rsync on macOS is openrsync.
 upstream_release_version() {
-  "$1" --version 2>/dev/null | head -n1 \
+  "$1" --version 2>/dev/null | sed -n 1p \
     | sed -n 's/^rsync[[:space:]]\{1,\}version[[:space:]]\{1,\}\([0-9][0-9.]*\).*/\1/p'
 }
 

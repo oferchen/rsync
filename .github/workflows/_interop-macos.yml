@@ -83,7 +83,7 @@ jobs:
           set -euo pipefail
           brew update --quiet || true
           brew install rsync
-          rsync --version | head -3
+          rsync --version | sed -n '1,3p'
 
       # Build through `rustup run` to bypass the cargo proxy shim,
       # which on macOS GitHub runners can resolve to rustup-init and

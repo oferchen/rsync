@@ -298,9 +298,9 @@ jobs:
             # never on the path: if the install above found no freshly built
             # binary, `rsync` on PATH is silently the distro build instead.
             local UP_BANNER
-            UP_BANNER="$(rsync --version 2>&1 | head -1)"
+            UP_BANNER="$(rsync --version 2>&1 | sed -n 1p)"
             echo "=== SSH interop vs upstream rsync ${VER} ==="
-            echo "oc-rsync: $($OC_RSYNC --version 2>&1 | head -1)"
+            echo "oc-rsync: $($OC_RSYNC --version 2>&1 | sed -n 1p)"
             echo "upstream rsync: $UP_BANNER"
             echo "upstream rsync path: $(which rsync)"
             case "$UP_BANNER" in

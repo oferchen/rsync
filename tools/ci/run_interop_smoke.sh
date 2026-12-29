@@ -65,8 +65,8 @@ case "$os" in
 esac
 
 echo "host_os=${host_os}"
-echo "oc-rsync:       $(${OC_RSYNC} --version 2>&1 | head -1)"
-echo "upstream rsync: $(${UPSTREAM_RSYNC} --version 2>&1 | head -1)"
+echo "oc-rsync:       $(${OC_RSYNC} --version 2>&1 | sed -n 1p)"
+echo "upstream rsync: $(${UPSTREAM_RSYNC} --version 2>&1 | sed -n 1p)"
 
 workdir="$(mktemp -d 2>/dev/null || mktemp -d -t ocrsync-smoke)"
 oc_pid=""
