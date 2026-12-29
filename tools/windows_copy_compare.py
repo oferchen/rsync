@@ -170,8 +170,9 @@ def table(builds):
                         print(f"{label} | {name} | {result}", flush=True)
 
 
-def make_volume(root, system):
-    disk, script, mount = root / f"{system}.vhdx", root / f"{system}.txt", root / system
+def make_volume(root, system, name=None):
+    name = name or system
+    disk, script, mount = root / f"{name}.vhdx", root / f"{name}.txt", root / name
     mount.mkdir()
     script.write_text(
         f'create vdisk file="{disk}" maximum=4096 type=expandable\nattach vdisk\n'
@@ -416,11 +417,8 @@ def without_administrator(action):
 
 def mount_by_hand(directory, target):
     """Writes the reparse data of a mount point to `target` onto the empty `directory`."""
-    directory.mkdir()
-    K.CreateFileW.restype = wintypes.HANDLE
-    K.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p] + [wintypes.DWORD] * 2 + [wintypes.HANDLE]
+    directory.mkdir(exist_ok=True)
     K.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD] + [ctypes.c_void_p, wintypes.DWORD] + [ctypes.c_void_p] * 2
-    K.CloseHandle.argtypes = [wintypes.HANDLE]
     name = target.encode("utf-16-le")
     names = struct.pack("<4H", 0, len(name), len(name) + 2, 0) + name + bytes(4)
     data = struct.pack("<IHH", 0xA0000003, len(names), 0) + names
@@ -434,14 +432,125 @@ def mount_by_hand(directory, target):
         raise ctypes.WinError(error)
 
 
+def owner(directory):
+    """The owner of `directory` itself, not of what it leads to."""
+    security = ctypes.WinDLL("advapi32")
+    pointer = ctypes.POINTER(ctypes.c_void_p)
+    security.GetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD] + [pointer] * 5
+    security.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    held = K.CreateFileW(str(directory), 0x20000, 7, None, 3, 0x02200000, None)
+    if held == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    sid, whole, text = ctypes.c_void_p(), ctypes.c_void_p(), wintypes.LPWSTR()
+    code = security.GetSecurityInfo(held, 1, 1, ctypes.byref(sid), None, None, None, ctypes.byref(whole))
+    K.CloseHandle(held)
+    if code or not security.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+        raise RuntimeError(f"no owner of {directory}, error {code}")
+    return text.value
+
+
+def registered(volume):
+    """The paths under which the mount manager lists `volume`."""
+    K.GetVolumePathNamesForVolumeNameW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+    names, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD()
+    if not K.GetVolumePathNamesForVolumeNameW(volume, names, 32768, ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return [name for name in names[: size.value].split("\0") if name]
+
+
+def final_path(directory):
+    """The path of `directory` itself as its handle gives it, or the error."""
+    K.GetFinalPathNameByHandleW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
+    held = K.CreateFileW(str(directory), 0x80, 7, None, 3, 0x02200000, None)
+    if held == wintypes.HANDLE(-1).value:
+        return f"not opened, error {ctypes.get_last_error()}"
+    path = ctypes.create_unicode_buffer(32768)
+    found = K.GetFinalPathNameByHandleW(held, path, 32768, 0)
+    error = ctypes.get_last_error()
+    K.CloseHandle(held)
+    return path.value.removeprefix("\\\\?\\") if found else f"no path, error {error}"
+
+
+def show_registered(when, volume, made):
+    """Whether each entry of `made` is listed, by its path and by the path of its handle."""
+    listed = [name.rstrip("\\").lower() for name in registered(volume)]
+    for label, sub in made.items():
+        by_handle = final_path(sub)
+        tag = os.lstat(sub).st_reparse_tag if os.path.lexists(sub) else 0
+        print(
+            f"registered | {when} | {label} | reparse tag {tag:#x} | listed {str(sub).lower() in listed}, "
+            f"by the path of its handle {by_handle.lower() in listed} ({by_handle})",
+            flush=True,
+        )
+    print(f"registered | {when} | whole list | {listed}", flush=True)
+
+
+def reattach(root, name):
+    """Takes a volume of `make_volume` away and brings it back."""
+    script = root / f"{name}-again.txt"
+    script.write_text(f'select vdisk file="{root / name}.vhdx"\ndetach vdisk\nattach vdisk\n')
+    tool("diskpart", "/s", str(script))
+    limit = time.monotonic() + 120
+    while not (root / name / "marker").exists():
+        if time.monotonic() > limit:
+            raise RuntimeError(f"{name} did not come back within 120 s")
+        time.sleep(0.2)
+
+
+def makers(root, kinds, volume):
+    """Who can make each kind of `sub`, and which of them the mount manager knows.
+
+    The entries are on a volume of their own, because the mount manager can read
+    the reparse points of a volume again when that volume arrives.
+    """
+    host = make_volume(root, "ntfs", "host")
+    (host / "marker").touch()
+    (root / "ntfs" / "marker").touch()
+    shared = host / "shared"
+    shared.mkdir()
+    tool("icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)F")
+    made = {}
+    for kind, (_, make) in kinds.items():
+        for place in ("new directory", "directory of the administrator"):
+            sub = shared / f"{place} {kind}"
+            if place != "new directory":
+                sub.mkdir()
+                tool("icacls", str(sub), "/setowner", "*S-1-5-32-544")
+            try:
+                without_administrator(lambda: make(sub))
+                result = "made"
+            except OSError as error:
+                result = f"refused, error {error.winerror}"
+            made[f"{kind}, {place}, user"] = sub
+            print(f"mounts | {kind} | by a user without administrator rights, {place} | {result}, owner {owner(sub)}", flush=True)
+    show_registered("at once, before a real one", volume, made)
+    real = shared / "real"
+    mount(real, volume)
+    (shared / "parent").mkdir()
+    mount(shared / "parent" / "real", volume)
+    (shared / "parent").rename(shared / "renamed")
+    made |= {"real mounted folder": real, "real mounted folder, parent renamed": shared / "renamed" / "real"}
+    show_registered("at once", volume, made)
+    started = time.perf_counter()
+    for _ in range(200):
+        registered(volume)
+    print(f"registered | cost of one list | {(time.perf_counter() - started) / 200 * 1e6:.0f} us", flush=True)
+    for name in ("host", "ntfs"):
+        reattach(root, name)
+        show_registered(f"after {name} was away", volume, made)
+
+
 def mount(directory, volume):
-    directory.mkdir()
+    directory.mkdir(exist_ok=True)
     if not K.SetVolumeMountPointW(f"{directory}\\", volume):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
 def mounts(builds):
     """Whether a copy leaves the destination through `dest\\sub`, and who can make such a `sub`."""
+    K.CreateFileW.restype = wintypes.HANDLE
+    K.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p] + [wintypes.DWORD] * 2 + [wintypes.HANDLE]
+    K.CloseHandle.argtypes = [wintypes.HANDLE]
     root = Path(tempfile.mkdtemp(prefix="mnt", dir=os.environ["RUNNER_TEMP"]))
     top = make_volume(root, "ntfs")
     shown = ctypes.create_unicode_buffer(64)
@@ -451,21 +560,13 @@ def mounts(builds):
     stored = "\\??\\" + volume.removeprefix("\\\\?\\")
     outside.mkdir()
     (top / "folder").mkdir()
-    tool("icacls", str(root), "/grant", "*S-1-1-0:(OI)(CI)F")
     kinds = {
         "mounted folder": (top, lambda sub: mount(sub, volume)),
         "mount point by hand": (top, lambda sub: mount_by_hand(sub, stored)),
         "mount point by hand to a folder": (top / "folder", lambda sub: mount_by_hand(sub, f"{stored}folder")),
         "junction": (outside, lambda sub: mount_by_hand(sub, f"\\??\\{outside}")),
     }
-    for kind, (_, make) in kinds.items():
-        sub = root / f"user {kind}"
-        try:
-            without_administrator(lambda: make(sub))
-            result = "made"
-        except OSError as error:
-            result = f"refused, error {error.winerror}"
-        print(f"mounts | {kind} | by a user without administrator rights | {result}", flush=True)
+    makers(root, kinds, volume)
     source = root / "src"
     (source / "sub").mkdir(parents=True)
     (source / "sub" / "new").write_bytes(b"new")
