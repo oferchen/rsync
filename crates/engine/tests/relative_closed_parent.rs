@@ -135,16 +135,21 @@ fn a_read_only_parent_stays_open_for_the_next_source() {
 }
 
 /// WHY: a dry run changes nothing, and what a symlink in the place of the parent
-/// leads to is not part of the destination. Mode 300 has the owner's write bit, so
-/// nothing would give it back.
+/// leads to is not part of the destination. The real run would give `dst/a` the
+/// mode of `src/a`. Mode 500 lets every system look into the directory, which the
+/// dry run needs.
 #[test]
 fn nothing_else_is_opened() {
     let trees = Trees::new();
     fs::create_dir(trees.path("dst/a")).expect("dst/a");
-    trees.chmod("dst/a", 0o300);
+    trees.chmod("dst/a", 0o500);
     let options = LocalCopyOptions::default();
-    trees.copy(&["a/sub"], LocalCopyExecution::DryRun, options.clone());
-    assert_eq!(mode(&trees.path("dst/a")), 0o300);
+    trees.copy(
+        &["a/sub"],
+        LocalCopyExecution::DryRun,
+        options.clone().permissions(true),
+    );
+    assert_eq!(mode(&trees.path("dst/a")), 0o500);
 
     fs::remove_dir(trees.path("dst/a")).expect("remove");
     fs::create_dir(trees.path("outside")).expect("outside");
