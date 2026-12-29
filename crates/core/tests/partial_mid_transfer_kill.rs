@@ -67,6 +67,39 @@ fn partial_flag_retains_file_on_mid_transfer_kill() {
     );
 }
 
+/// `--no-progress` takes only the progress half of `-P` back, and a partial
+/// directory keeps the file whatever `--no-partial` says; `.` keeps it at the
+/// final path.
+///
+/// upstream: options.c:787-791, :1765-1773, :2658-2667.
+#[cfg(unix)]
+#[test]
+fn every_spelling_of_partial_mode_retains_the_file() {
+    for (options, kept) in [
+        (["-P", "--no-progress"], "large.bin"),
+        (["--no-partial", "--partial-dir=."], "large.bin"),
+        (["--partial-dir=p", "--no-partial"], "p/large.bin"),
+    ] {
+        let fixture = StalledTransfer::start();
+        let source = fixture.add_file("large.bin", TEST_FILE_SIZE);
+        let url = format!("{}/large.bin", fixture.module_url());
+        fixture.interrupt(
+            &test_support::oc_rsync_bin(),
+            &[options[0], options[1], &url],
+            platform::signal::SIGTERM,
+        );
+
+        let partial = fs::read(fixture.dest_path().join(kept))
+            .unwrap_or_else(|error| panic!("{options:?} must keep {kept}: {error}"));
+        assert!(!partial.is_empty(), "{options:?} kept an empty file");
+        assert_eq!(
+            &partial[..],
+            &source[..partial.len()],
+            "{options:?} must keep a prefix of the source"
+        );
+    }
+}
+
 /// Without `--partial` nothing may survive - neither the destination file nor
 /// the `.name.XXXXXX` temp the receiver was writing.
 ///

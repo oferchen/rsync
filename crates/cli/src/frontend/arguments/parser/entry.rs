@@ -64,6 +64,15 @@ fn last_index(matches: &clap::ArgMatches, id: &str) -> Option<usize> {
     matches.indices_of(id).and_then(Iterator::max)
 }
 
+/// The place of the last of the flags `ids` on the command line. A flag that is
+/// not given has a default value with an index of its own, which does not count.
+fn last_given(matches: &clap::ArgMatches, ids: &[&str]) -> Option<usize> {
+    ids.iter()
+        .filter(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine))
+        .filter_map(|id| last_index(matches, id))
+        .max()
+}
+
 /// Applies upstream's two alt-dest rules in command-line order: the three
 /// options may not be mixed, and together they name at most
 /// [`MAX_BASIS_DIRS`] directories.
@@ -1076,8 +1085,10 @@ fn parsed_args_from_matches(
         .or_else(env_max_alloc_default);
     let stats = matches.get_flag("stats");
     let eight_bit_output = matches.get_flag("8-bit-output");
-    let partial_flag = matches.get_flag("partial") || matches.get_count("partial-progress") > 0;
-    let no_partial = matches.get_flag("no-partial");
+    // upstream: options.c:789-790, :1765-1773 - `--partial`, `-P` and
+    // `--no-partial` assign the one `keep_partial`, so the last one wins.
+    let keep_partial = last_given(&matches, &["partial", "partial-progress"])
+        > last_given(&matches, &["no-partial"]);
     let preallocate = matches.get_flag("preallocate");
     let fsync = if matches.get_flag("fsync") {
         Some(true)
@@ -1205,35 +1216,56 @@ fn parsed_args_from_matches(
         }
         opts
     };
+    let inplace = tri_state_flag_positive_first(&matches, "inplace", "no-inplace");
+    // upstream: options.c:1871-1876 - OPT_APPEND increments append_mode only on
+    // the server (`am_server`); a non-server invocation caps it at 1. A second
+    // `--append` on the server wire is the encoding of `--append-verify`
+    // (append_mode == 2). `--append-verify` sets it directly (options.c:733).
+    let append_count = matches.get_count("append");
+    let append_verify_flag =
+        matches.get_flag("append-verify") || (server_mode && append_count >= 2);
+    let append = if append_verify_flag || append_count >= 1 {
+        Some(true)
+    } else if matches.get_flag("no-append") {
+        Some(false)
+    } else {
+        None
+    };
     let partial_dir_cli = matches
         .remove_one::<OsString>("partial-dir")
         .map(PathBuf::from);
-    let partial_dir_given = if no_partial {
-        None
-    } else if let Some(dir) = partial_dir_cli {
-        Some(dir)
-    } else if partial_flag {
+    // upstream: options.c:2606-2625 - `--append` and `--write-devices` set
+    // `inplace`, before the partial directory is looked at.
+    let writes_in_place =
+        inplace == Some(true) || append == Some(true) || write_devices == Some(true);
+    let partial_dir_given = if partial_dir_cli.is_some() || writes_in_place {
+        partial_dir_cli
+    } else if keep_partial && !server_mode {
         // upstream: options.c:2654-2657 - RSYNC_PARTIAL_DIR is consulted only
         // when keep_partial is set (--partial/-P) and no explicit --partial-dir
-        // was given. Upstream's own guard here is only `*arg` (non-empty); a
-        // literal "." is rejected by the shared normalisation below, which runs
-        // over the CLI value and the environment value alike.
+        // was given, and never by a server. Upstream's own guard here is only
+        // `*arg` (non-empty); a literal "." is rejected by the shared
+        // normalisation below, which runs over the CLI value and the
+        // environment value alike.
         env::var_os("RSYNC_PARTIAL_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
     } else {
         None
     };
-    // upstream: options.c:2658-2662 - the end-of-parse normalisation runs over
-    // whichever value survived above, collapsing `..` and mapping the
-    // "no partial directory" spellings to NULL.
-    let partial_dir = partial_dir_given
-        .as_deref()
-        .and_then(crate::frontend::partial_dir::normalize_partial_dir);
-    let partial = if no_partial {
-        false
+    // upstream: options.c:2658-2667 - any partial directory turns on
+    // `keep_partial`, whatever `--no-partial` said, and does so after a "no
+    // partial directory" spelling has become NULL: `.` means `--partial`. An
+    // in-place run clears it (:2645), so it is not sent to the server (:3133).
+    let partial = !writes_in_place && (keep_partial || partial_dir_given.is_some());
+    // upstream: options.c:2630-2638 - an in-place run refuses the directory as
+    // it was given, so `.` is refused there too.
+    let partial_dir = if writes_in_place {
+        partial_dir_given
     } else {
-        partial_flag || partial_dir.is_some()
+        partial_dir_given
+            .as_deref()
+            .and_then(crate::frontend::partial_dir::normalize_partial_dir)
     };
     let temp_dir = matches
         .remove_one::<OsString>("temp-dir")
@@ -1264,30 +1296,18 @@ fn parsed_args_from_matches(
     // (transfer_behavior_options.rs), so `get_flag` yields the effective
     // last-wins spelling, matching upstream's popt `remove_source_files = 2`.
     let remove_sent_files = matches.get_flag("remove-sent-files");
-    let inplace = tri_state_flag_positive_first(&matches, "inplace", "no-inplace");
-    // upstream: options.c:1871-1876 - OPT_APPEND increments append_mode only on
-    // the server (`am_server`); a non-server invocation caps it at 1. A second
-    // `--append` on the server wire is the encoding of `--append-verify`
-    // (append_mode == 2). `--append-verify` sets it directly (options.c:733).
-    let append_count = matches.get_count("append");
-    let append_verify_flag =
-        matches.get_flag("append-verify") || (server_mode && append_count >= 2);
-    let append = if append_verify_flag || append_count >= 1 {
-        Some(true)
-    } else if matches.get_flag("no-append") {
-        Some(false)
-    } else {
-        None
-    };
     let whole_file = tri_state_flag_positive_first(&matches, "whole-file", "no-whole-file");
-    let progress_setting =
-        if matches.get_flag("progress") || matches.get_count("partial-progress") > 0 {
-            ProgressSetting::PerFile
-        } else if matches.get_flag("no-progress") {
-            ProgressSetting::Disabled
-        } else {
-            ProgressSetting::Unspecified
-        };
+    // upstream: options.c:787-788, :1765-1773 - `--progress`, `-P` and
+    // `--no-progress` assign the one `do_progress`, so the last one wins.
+    let no_progress = last_given(&matches, &["no-progress"]);
+    let progress_setting = if last_given(&matches, &["progress", "partial-progress"]) > no_progress
+    {
+        ProgressSetting::PerFile
+    } else if no_progress.is_some() {
+        ProgressSetting::Disabled
+    } else {
+        ProgressSetting::Unspecified
+    };
     let itemize_changes_flag = matches.get_count("itemize-changes") > 0;
     // upstream: options.c:1721 increments itemize_changes per `-i`, and
     // options.c:2507 sets `stdout_format_has_i = itemize_changes`; the

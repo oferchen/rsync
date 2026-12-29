@@ -151,21 +151,42 @@ fn test_no_partial_disables_partial() {
     assert!(!args.partial, "--no-partial should override --partial");
 }
 
+/// The last of `--partial`, `-P` and `--no-partial` decides, `--no-progress`
+/// has no say, and any partial directory turns partial mode on.
+///
+/// upstream: options.c:787-791, :1765-1773, :2630-2667. The kept files of
+/// rsync 3.5.2 after an interrupt follow this table.
 #[test]
-fn test_no_partial_overrides_partial_dir() {
-    let args = parse_args([
-        "oc-rsync",
-        "--partial-dir=/tmp",
-        "--no-partial",
-        "src",
-        "dest",
-    ])
-    .unwrap();
-    assert!(!args.partial, "--no-partial should override --partial-dir");
-    assert_eq!(
-        args.partial_dir, None,
-        "--no-partial should clear partial_dir"
-    );
+fn test_partial_mode_and_directory_by_option_order() {
+    for (options, partial, directory) in [
+        (&["-P", "--no-progress"][..], true, None),
+        (&["--no-progress", "-P"], true, None),
+        (&["-P", "--no-partial"], false, None),
+        (&["--no-partial", "-P"], true, None),
+        (&["--no-partial", "--partial"], true, None),
+        (&["-P", "--partial", "--no-partial"], false, None),
+        (&["--partial-dir=."], true, None),
+        (&["--partial-dir="], true, None),
+        (&["--partial-dir=x/.."], true, None),
+        (&["--partial-dir=.", "--no-partial"], true, None),
+        (&["--partial-dir=p", "--no-partial"], true, Some("p")),
+        (&["--no-partial", "--partial-dir=p"], true, Some("p")),
+        (&["--inplace", "--partial"], false, None),
+        (&["--partial", "--append"], false, None),
+        (&["-P", "--write-devices"], false, None),
+        (&["--partial", "--no-inplace"], true, None),
+    ] {
+        let argv = std::iter::once("oc-rsync")
+            .chain(options.iter().copied())
+            .chain(["src", "dest"]);
+        let args = parse_args(argv).unwrap();
+        assert_eq!(args.partial, partial, "partial mode of {options:?}");
+        assert_eq!(
+            args.partial_dir,
+            directory.map(Into::into),
+            "partial directory of {options:?}"
+        );
+    }
 }
 
 #[test]

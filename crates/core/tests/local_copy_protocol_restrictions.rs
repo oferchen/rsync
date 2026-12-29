@@ -57,3 +57,34 @@ fn fuzzy_below_protocol_29_is_refused_with_rerr_protocol() {
 fn acls_below_protocol_30_are_allowed_locally() {
     assert!(run_at(29, |b| b.acls(true)).is_none());
 }
+
+/// `--append` trusts the data that is already there from protocol 30 on. Below
+/// that it checks it, and a file whose beginning differs is copied again.
+///
+/// upstream: compat.c:665-667. rsync 3.5.2 leaves these four results.
+#[test]
+fn append_checks_the_old_data_below_protocol_30() {
+    for (protocol, expected) in [
+        (28_u8, "AAAAAAAAnew-long"),
+        (29, "AAAAAAAAnew-long"),
+        (30, "BBBBBBBBnew-long"),
+        (33, "BBBBBBBBnew-long"),
+    ] {
+        let dir = test_support::create_tempdir();
+        let (source, destination) = (dir.path().join("s"), dir.path().join("d"));
+        fs::write(&source, "AAAAAAAAnew-long").expect("source");
+        fs::write(&destination, "BBBBBBBB").expect("destination");
+        let config = ClientConfig::builder()
+            .transfer_args([source.as_os_str(), destination.as_os_str()])
+            .append(true)
+            .inplace(true)
+            .protocol_version(Some(ProtocolVersion::try_from(protocol).expect("protocol")))
+            .build();
+        run_client(config).unwrap_or_else(|error| panic!("protocol {protocol}: {error}"));
+        assert_eq!(
+            fs::read_to_string(&destination).expect("destination"),
+            expected,
+            "protocol {protocol}"
+        );
+    }
+}
