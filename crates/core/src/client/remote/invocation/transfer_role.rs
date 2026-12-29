@@ -15,7 +15,7 @@ use std::ffi::OsString;
 use super::super::super::error::{
     ClientError, cause_line_error, cause_lines_error, invalid_argument_error,
 };
-use super::super::hostspec::{check_for_hostspec, operand_bytes};
+use super::super::hostspec::{mixes_transports, operand_bytes, source_hostspec};
 use super::{RemoteOperands, TransferSpec};
 use crate::exit_code::ExitCode;
 use crate::message::Role;
@@ -40,15 +40,18 @@ pub use engine::operand::operand_is_remote;
 /// (`Unexpected local arg`), to name the same host or none, and to use the
 /// same hostspec format and port. `dummy_port` is carried from one source to
 /// the next, so a source without an explicit port inherits the previous one.
+///
+/// `quic://` follows the rule of `rsync://`. The two cannot be mixed, because
+/// one connection serves all sources.
 fn validate_remote_sources(sources: &[OsString], option_port: i32) -> Result<(), ClientError> {
     let mut rsync_port = option_port;
-    let first = operand_bytes(&sources[0]);
-    let Some(first) = check_for_hostspec(first, Some(&mut rsync_port)) else {
+    let first_source = operand_bytes(&sources[0]);
+    let Some(first) = source_hostspec(first_source, &mut rsync_port) else {
         return Err(unexpected_local_arg(&sources[0]));
     };
     let mut dummy_port = rsync_port;
     for source in &sources[1..] {
-        let Some(spec) = check_for_hostspec(operand_bytes(source), Some(&mut dummy_port)) else {
+        let Some(spec) = source_hostspec(operand_bytes(source), &mut dummy_port) else {
             return Err(unexpected_local_arg(source));
         };
         if !spec.host.is_empty() && spec.host != first.host {
@@ -57,8 +60,9 @@ fn validate_remote_sources(sources: &[OsString], option_port: i32) -> Result<(),
                 Role::PreForkReceiver,
             ));
         }
-        if rsync_port != dummy_port {
-            let message = if rsync_port == 0 || dummy_port == 0 {
+        let mixed = mixes_transports(first_source, operand_bytes(source));
+        if mixed || rsync_port != dummy_port {
+            let message = if mixed || rsync_port == 0 || dummy_port == 0 {
                 "All source args must use the same hostspec format."
             } else {
                 "All source args must use the same port number."

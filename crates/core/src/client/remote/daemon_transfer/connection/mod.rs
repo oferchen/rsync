@@ -75,7 +75,7 @@ impl DaemonTransferRequest {
     #[cfg(feature = "quic")]
     pub(crate) fn parse_quic_url(url: &OsStr, default_port: u16) -> Result<Self, ClientError> {
         let lossy = url.to_string_lossy();
-        if !(lossy.starts_with("quic://") || lossy.starts_with("QUIC://")) {
+        if !super::super::is_quic_url(&lossy) {
             return Err(invalid_argument_error(
                 &format!("not a quic:// URL: {lossy}"),
                 1,

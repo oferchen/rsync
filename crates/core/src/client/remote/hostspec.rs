@@ -15,6 +15,9 @@ use std::net::Ipv6Addr;
 /// `URL_PREFIX` from `rsync.h`, matched case-insensitively.
 const URL_PREFIX: &[u8] = b"rsync://";
 
+/// oc's URL for a daemon behind QUIC (no upstream counterpart).
+const QUIC_PREFIX: &[u8] = b"quic://";
+
 /// A source operand split at its hostspec: the `[USER@]HOST` part (IPv6
 /// brackets elided) and the byte offset where the path starts.
 #[derive(Debug, PartialEq, Eq)]
@@ -109,6 +112,43 @@ fn atoi(digits: &[u8]) -> i32 {
     })
 }
 
+/// Splits a `PREFIX[USER@]HOST[:PORT]/PATH` URL. `port` is set as by
+/// [`check_for_hostspec`].
+fn url_hostspec(s: &[u8], prefix: &[u8], port: &mut i32) -> Option<Hostspec> {
+    if !has_prefix(s, prefix) {
+        return None;
+    }
+    let spec = parse_hostspec(&s[prefix.len()..], Some(port))?;
+    if *port == 0 {
+        *port = -1;
+    }
+    Some(Hostspec {
+        path_start: prefix.len() + spec.path_start,
+        ..spec
+    })
+}
+
+/// [`check_for_hostspec`] that also splits a `quic://` URL, which has the
+/// grammar of `rsync://`.
+pub(crate) fn source_hostspec(s: &[u8], port: &mut i32) -> Option<Hostspec> {
+    url_hostspec(s, QUIC_PREFIX, port).or_else(|| check_for_hostspec(s, Some(port)))
+}
+
+/// Whether `s` is a `quic://` URL.
+pub(crate) fn has_quic_prefix(s: &[u8]) -> bool {
+    has_prefix(s, QUIC_PREFIX)
+}
+
+/// Whether the URLs of two sources need different transports: QUIC for one and
+/// TCP for the other. A later source without a URL uses that of the first.
+pub(crate) fn mixes_transports(first: &[u8], later: &[u8]) -> bool {
+    if has_quic_prefix(first) {
+        has_prefix(later, URL_PREFIX)
+    } else {
+        has_quic_prefix(later)
+    }
+}
+
 /// upstream: options.c:3886 `check_for_hostspec()`.
 ///
 /// Recognises `HOST:PATH`, `HOST::PATH` and `rsync://HOST[:PORT]/PATH`. With
@@ -117,16 +157,9 @@ fn atoi(digits: &[u8]) -> i32 {
 /// single-colon spelling sets it to 0. Returns `None` for a local path.
 pub(crate) fn check_for_hostspec(s: &[u8], mut port: Option<&mut i32>) -> Option<Hostspec> {
     if let Some(port) = port.as_deref_mut()
-        && has_url_prefix(s)
-        && let Some(spec) = parse_hostspec(&s[URL_PREFIX.len()..], Some(port))
+        && let Some(spec) = url_hostspec(s, URL_PREFIX, port)
     {
-        if *port == 0 {
-            *port = -1;
-        }
-        return Some(Hostspec {
-            path_start: URL_PREFIX.len() + spec.path_start,
-            ..spec
-        });
+        return Some(spec);
     }
 
     let spec = parse_hostspec(s, None)?;
@@ -160,13 +193,14 @@ pub(crate) fn check_for_hostspec(s: &[u8], mut port: Option<&mut i32>) -> Option
 pub(crate) fn is_daemon_operand(operand: &OsStr) -> bool {
     let bytes = operand_bytes(operand);
     let mut port = 0;
-    has_url_prefix(bytes) || (check_for_hostspec(bytes, Some(&mut port)).is_some() && port != 0)
+    has_prefix(bytes, URL_PREFIX)
+        || (check_for_hostspec(bytes, Some(&mut port)).is_some() && port != 0)
 }
 
-/// Whether `s` starts with `URL_PREFIX`, ignoring case (options.c:3890).
-fn has_url_prefix(s: &[u8]) -> bool {
-    s.get(..URL_PREFIX.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(URL_PREFIX))
+/// Whether `s` starts with `prefix`, ignoring case (options.c:3890).
+fn has_prefix(s: &[u8], prefix: &[u8]) -> bool {
+    s.get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
 /// Byte offsets of a `HOST::PATH` operand: the end of its `[USER@]HOST` text
@@ -252,7 +286,7 @@ pub(crate) fn operand_bytes(operand: &OsStr) -> &[u8] {
 pub(crate) fn source_path(operand: &OsStr) -> Option<OsString> {
     let bytes = operand_bytes(operand);
     let mut port = 0;
-    let spec = quic_url_hostspec(bytes).or_else(|| check_for_hostspec(bytes, Some(&mut port)))?;
+    let spec = source_hostspec(bytes, &mut port)?;
     let tail = &bytes[spec.path_start..];
     #[cfg(unix)]
     {
@@ -263,21 +297,6 @@ pub(crate) fn source_path(operand: &OsStr) -> Option<OsString> {
     {
         Some(OsString::from(String::from_utf8_lossy(tail).into_owned()))
     }
-}
-
-/// oc's `quic://HOST[:PORT]/PATH` spelling (no upstream counterpart), split
-/// with the same authority grammar as `rsync://`.
-fn quic_url_hostspec(s: &[u8]) -> Option<Hostspec> {
-    const QUIC_PREFIX: &[u8] = b"quic://";
-    if s.len() < QUIC_PREFIX.len() || !s[..QUIC_PREFIX.len()].eq_ignore_ascii_case(QUIC_PREFIX) {
-        return None;
-    }
-    let mut port = 0;
-    let spec = parse_hostspec(&s[QUIC_PREFIX.len()..], Some(&mut port))?;
-    Some(Hostspec {
-        path_start: QUIC_PREFIX.len() + spec.path_start,
-        ..spec
-    })
 }
 
 #[cfg(test)]

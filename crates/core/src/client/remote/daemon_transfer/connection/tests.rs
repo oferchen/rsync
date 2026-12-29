@@ -820,6 +820,19 @@ mod quic_url_tests {
     }
 
     #[test]
+    fn parse_quic_url_ignores_the_case_of_the_scheme() {
+        // WHY: rsync:// ignores it too (options.c:3890), and another part of
+        // the client that disagreed would take `Quic` for a remote-shell host.
+        for url in ["QUIC://host:4321/mod/p", "Quic://host:4321/mod/p"] {
+            let request = DaemonTransferRequest::parse_quic_url(std::ffi::OsStr::new(url), 873)
+                .expect("parse");
+            assert_eq!(request.address.port(), 4321, "{url}");
+            assert_eq!(request.address.transport(), Transport::Quic, "{url}");
+            assert_eq!(request.path, "p", "{url}");
+        }
+    }
+
+    #[test]
     fn parse_quic_url_requires_module() {
         // WHY: a module is mandatory, and the diagnostic names the quic scheme.
         let err = DaemonTransferRequest::parse_quic_url(std::ffi::OsStr::new("quic://host/"), 873)

@@ -96,7 +96,7 @@ pub(crate) fn is_ssh_url(operand: &str) -> bool {
 ///
 /// oc-specific: upstream rsync has no `quic://` operand scheme.
 pub(crate) fn is_quic_url(operand: &str) -> bool {
-    operand.starts_with("quic://") || operand.starts_with("QUIC://")
+    hostspec::has_quic_prefix(operand.as_bytes())
 }
 
 /// Maps the negotiated [`AddressMode`] onto the SSH `-4`/`-6` hint shared by
@@ -141,13 +141,14 @@ mod tests {
 
     /// The `quic://` detector is the single source of truth for the QUIC daemon
     /// scheme (compiled into every build), so it must recognise `quic://` in
-    /// either case and reject every other operand shape - `host:path`, daemon
+    /// any case and reject every other operand shape - `host:path`, daemon
     /// modules, `rsync://`, `ssh://`, and plain local paths.
     #[test]
     fn is_quic_url_matches_only_quic_scheme() {
         assert!(is_quic_url("quic://host/module"));
         assert!(is_quic_url("quic://user@host:8730/module"));
         assert!(is_quic_url("QUIC://host/module"));
+        assert!(is_quic_url("Quic://host/module"));
 
         assert!(!is_quic_url("host:path"));
         assert!(!is_quic_url("host::module"));

@@ -52,29 +52,13 @@ use super::hostspec::{is_daemon_operand, source_path};
 /// `URL_PREFIX` from `rsync.h`.
 const URL_PREFIX: &str = "rsync://";
 use super::invocation::{RemoteRole, TransferSpec, determine_transfer_role_with_port};
+use super::is_quic_url;
 use super::operand_split::split_transfer_operands;
 use super::ssh_transfer::finished_remote_shell_exit;
 use crate::message::Role;
 
 use connection::{DaemonTransferRequest, perform_daemon_handshake};
 use orchestration::{run_pull_transfer, run_push_transfer, send_daemon_arguments};
-
-/// Returns whether an operand carries a daemon URL scheme.
-///
-/// Recognises `rsync://` in its all-lowercase or all-uppercase spelling only;
-/// upstream `check_for_hostspec()` (options.c:3890) compares the prefix with
-/// `strncasecmp()`, so it also accepts mixed case such as `Rsync://`.
-/// `quic://` is recognised only when the `quic` feature is compiled in.
-///
-/// Deviation from upstream: `quic://` is an oc-only transport.
-fn is_daemon_url(operand: &str) -> bool {
-    let rsync = operand.starts_with("rsync://") || operand.starts_with("RSYNC://");
-    #[cfg(feature = "quic")]
-    let quic = operand.starts_with("quic://") || operand.starts_with("QUIC://");
-    #[cfg(not(feature = "quic"))]
-    let quic = false;
-    rsync || quic
-}
 
 /// Parses the transfer's daemon operand, in either the `rsync://` URL or the
 /// `host::module` spelling.
@@ -91,7 +75,10 @@ fn parse_daemon_operand(
     let daemon_operand = config
         .transfer_args()
         .iter()
-        .find(|arg| is_daemon_url(&arg.to_string_lossy()) || is_daemon_operand(arg))
+        .find(|arg| {
+            is_daemon_operand(arg)
+                || (cfg!(feature = "quic") && is_quic_url(&arg.to_string_lossy()))
+        })
         .ok_or_else(|| invalid_argument_error("no daemon URL or host::module operand found", 1))?;
 
     let daemon_operand_str = daemon_operand.to_string_lossy();
@@ -104,10 +91,9 @@ fn parse_daemon_operand(
         return DaemonTransferRequest::parse_rsync_url(daemon_operand, default_port);
     }
     // A `quic://` operand is dispatched to the QUIC parser under the feature;
-    // without it `is_daemon_url` never matches `quic://`, so this branch only
-    // sees `host::module` targets.
+    // without it only `host::module` targets come this far.
     #[cfg(feature = "quic")]
-    if daemon_operand_str.starts_with("quic://") || daemon_operand_str.starts_with("QUIC://") {
+    if is_quic_url(&daemon_operand_str) {
         return DaemonTransferRequest::parse_quic_url(daemon_operand, default_port);
     }
     DaemonTransferRequest::parse_double_colon(daemon_operand, default_port)
@@ -568,7 +554,9 @@ mod tests {
 
     use super::super::implied_source::implied_source_args_for_pull;
     use super::super::invocation::determine_transfer_role_with_port;
-    use super::{DaemonTransferRequest, implied_source_args, later_source_paths};
+    use super::{
+        DaemonTransferRequest, implied_source_args, later_source_paths, parse_daemon_operand,
+    };
     use crate::client::config::ClientConfig;
     use crate::client::module_list::DaemonAddress;
 
@@ -600,6 +588,21 @@ mod tests {
             ..Default::default()
         };
         ImpliedIncludes::from_args(opts, recorded).expect("compile implied includes")
+    }
+
+    /// upstream: options.c:3890 compares the prefix with `strncasecmp()`.
+    #[test]
+    fn a_daemon_url_is_found_in_any_case_of_its_scheme() {
+        for scheme in ["rsync", "RSYNC", "Rsync"] {
+            let url = format!("{scheme}://h:9/m/x");
+            for operands in [[url.as_str(), "local"], ["local", url.as_str()]] {
+                let config = ClientConfig::builder().transfer_args(operands).build();
+                let request = parse_daemon_operand(&config, false).expect("a daemon operand");
+                assert_eq!(request.address.port(), 9, "{operands:?}");
+                assert_eq!(request.module, "m", "{operands:?}");
+                assert_eq!(request.path, "x", "{operands:?}");
+            }
+        }
     }
 
     #[test]

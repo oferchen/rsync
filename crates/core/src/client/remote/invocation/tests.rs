@@ -5395,6 +5395,54 @@ mod multi_source_pull {
         );
     }
 
+    /// `quic://` has no counterpart in rsync 3.5.2 and follows `rsync://`.
+    #[test]
+    fn a_quic_url_follows_the_rule_of_an_rsync_url() {
+        // No host is a single letter: on Windows `h::m/x` is a path on drive H.
+        let machine = "All source args must come from the same machine.";
+        let port = "All source args must use the same port number.";
+        let format = "All source args must use the same hostspec format.";
+        for scheme in ["rsync", "quic", "QUIC", "Quic"] {
+            let url = |rest: &str| format!("{scheme}://{rest}");
+            for (first, later) in [
+                (url("host/m/x"), url("host/m/y")),
+                (url("host:9/m/x"), url("host:9/m/y")),
+                (url("host:9/m/x"), url("host/m/y")),
+                (url("bob@host/m/x"), url("bob@host/m/y")),
+                (url("[::1]:9/m/x"), url("[::1]:9/m/y")),
+                (url("host:9/m/x"), url("/m/y")),
+                (url("host:9/m/x"), "::m/y".to_owned()),
+                (url("host:9/m/x"), "host::m/y".to_owned()),
+            ] {
+                accepted(&[&first, &later], None);
+            }
+            for (first, later, message) in [
+                (url("host/m/x"), url("other/m/y"), machine),
+                (url("host:9/m/x"), url("other:10/m/y"), machine),
+                (url("bob@host/m/x"), url("eve@host/m/y"), machine),
+                (url("host/m/x"), url("bob@host/m/y"), machine),
+                (url("host:9/m/x"), url("host:10/m/y"), port),
+                (url("host/m/x"), "host:/m/y".to_owned(), format),
+            ] {
+                refused(&[&first, &later], None, message);
+            }
+            refused(
+                &[&url("host/m/x"), &url("host/m/y"), &url("other/m/z")],
+                None,
+                machine,
+            );
+        }
+        for sources in [
+            ["quic://host/m/x", "rsync://host/m/y"],
+            ["rsync://host/m/x", "quic://host/m/y"],
+            ["host::m/x", "quic://host/m/y"],
+            ["quic://host:9/m/x", "rsync://host:10/m/y"],
+        ] {
+            refused(&sources, None, format);
+        }
+        refused(&["quic://host/m/x", "rsync://other/m/y"], None, machine);
+    }
+
     #[test]
     fn a_shell_source_after_a_daemon_source_is_refused() {
         refused(

@@ -158,6 +158,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A source file that cannot be opened is skipped and the rest is copied, exit 23, on a push, a pull and with a daemon. The transfer could end with exit 11 or 12 before the later files (from protocol 30 on; older protocols are still affected) (#8398, #9251)
 - A push or pull goes on after a symlink that may not be created behind a destination symlink, exit 23. A push ended there and left out later files (#9625)
 - A push, pull or `--read-batch` with `-r --ignore-existing` no longer leaves out a source directory without a message when something else has its name in the destination. New files below it are copied through a symlink that stays inside the destination, or reported with exit 23 (#9768, #9796). A local copy still leaves them out (#9577)
+- A pull with several `quic://` sources refuses a source on another host or port or of another user, exit 1, as for `rsync://`. It read all of them from the first host, exit 0, and `--remove-source-files` deleted files there that nobody had named. `::module/path` is accepted after a `quic://` source, and the case of the scheme does not matter (#9740)
 
 #### Local copy only
 
