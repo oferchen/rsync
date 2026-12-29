@@ -15,11 +15,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:824-830 generate_and_send_sums()` - the append head, no sums.
-//! - `sender.c:362-366 receive_sums()` - `flength` from the head.
-//! - `match.c:441-469 match_sums()` - `--append-verify` sums `[0, flength)`,
+//! - `generator.c:2904-2915 generate_and_send_sums()` - the append head, no sums.
+//! - `sender.c:367-371 receive_sums()` - `flength` from the head.
+//! - `match.c:460-488 match_sums()` - `--append-verify` sums `[0, flength)`,
 //!   then the literal data starts at `flength`.
-//! - `main.c:381-386` - the stats block at the end of the batch.
+//! - `main.c:403-408` - the stats block at the end of the batch.
 
 #![cfg(unix)]
 
@@ -36,14 +36,14 @@ const SOURCE_LEN: usize = 300_000;
 const PREFIX_LEN: usize = 100_000;
 
 /// The head 3.5.2 writes for a 100,000-byte prefix: count 143, blength 700,
-/// s2length 2, remainder 600 (generator.c:740-777 sum_sizes_sqroot()), as the
-/// four little-endian `int32`s of io.c:2302-2313 write_sum_head().
+/// s2length 2, remainder 600 (generator.c:794-831 sum_sizes_sqroot()), as the
+/// four little-endian `int32`s of io.c:2430-2441 write_sum_head().
 const APPEND_HEAD: [u8; 16] = [
     0x8f, 0, 0, 0, 0xbc, 0x02, 0, 0, 0x02, 0, 0, 0, 0x58, 0x02, 0, 0,
 ];
 
 /// Bytes at the end of the batch that carry run statistics rather than the
-/// transfer: main.c:381-386 writes total_read, total_written, total_size,
+/// transfer: main.c:403-408 writes total_read, total_written, total_size,
 /// flist_buildtime and flist_xfertime as `write_varlong30(.., 3)`, three bytes
 /// each at this fixture's magnitudes, and one byte follows them.
 const STATS_TAIL_LEN: usize = 16;
@@ -158,7 +158,7 @@ fn append_batch_records_the_prefix_head_and_only_the_tail() {
         );
         assert!(
             contains(&batch, sum.as_ref()) && !contains(&batch, other.as_ref()),
-            "--{mode}: wrong file sum (match.c:450-466 sums the prefix only for \
+            "--{mode}: wrong file sum (match.c:469-485 sums the prefix only for \
              --append-verify)"
         );
     }
@@ -178,7 +178,7 @@ fn stat_value(stats: &str, label: &str) -> u64 {
 }
 
 /// `--stats` counts what an append moves: the tail as literal data one way and
-/// a head with no block sums the other (generator.c:824-830).
+/// a head with no block sums the other (generator.c:2904-2915).
 /// The count is the same with and without a batch.
 #[test]
 fn append_stats_count_only_the_tail() {

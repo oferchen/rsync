@@ -31,8 +31,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:811` - `recv_files()` main loop
-    /// - `generator.c:2646-2650` - phase 1 vs phase 2 checksum length
+    /// - `receiver.c:858` - `recv_files()` main loop
+    /// - `generator.c:3136-3140` - phase 1 vs phase 2 checksum length
     pub fn run_pipelined<R: Read, W: Write + crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
         reader: &mut crate::reader::ServerReader<R>,
@@ -43,12 +43,12 @@ impl ReceiverContext {
         let _t = PhaseTimer::new("receiver-transfer-pipelined");
         // Buffer itemize rows and flush them once in flist-index order before
         // finalization, so a directory row immediately precedes its children
-        // (upstream's single flist-index-order walk, generator.c:2889-2904)
+        // (upstream's single flist-index-order walk, generator.c:3340-3355)
         // rather than oc's two-phase "all dirs, then all files" emission.
         self.defer_itemize = true;
         // Interleave plain `-v` (name-only, no `-i`) client-mode file names
         // with --progress in flist order, matching upstream log_before_transfer
-        // (receiver.c:1263-1267). `-i`/`-vi` itemize output is unaffected (it
+        // (receiver.c:1409-1413). `-i`/`-vi` itemize output is unaffected (it
         // flows through the deferred itemize_rows path). Every non-transfer mode
         // is excluded via the shared `select_mode`, so a mode added there cannot
         // silently acquire the interleaving.
@@ -59,11 +59,11 @@ impl ReceiverContext {
         self.progress_active = progress.is_some();
         let (file_count, mut setup) = self.setup_transfer(reader, writer)?;
 
-        // upstream: main.c:1442-1450 - a client handed an empty list skips
+        // upstream: main.c:1560-1568 - a client handed an empty list skips
         // do_recv() entirely and reports the io_error the end marker carried.
         // Checked before the sub-list fetch below because upstream's own
         // `if (inc_recurse && file_total == 1) recv_additional_file_list()`
-        // (main.c:1436-1437) cannot fire with a file_total of 0 either.
+        // (main.c:1558-1559) cannot fire with a file_total of 0 either.
         if self.is_empty_client_flist(file_count) {
             return self.finish_empty_client_flist(reader, writer);
         }
@@ -82,14 +82,14 @@ impl ReceiverContext {
         // reader, so this is a pure in-memory bound scan that leaves `file_list`
         // untouched and reads not one wire byte, byte-identical to the
         // `ensure_all_segments_loaded` drain it replaces.
-        // upstream: generator.c:2856-2927 fetches sub-lists on demand.
+        // upstream: generator.c:3307-3378 fetches sub-lists on demand.
         let mut flist_ndx_codec = create_ndx_codec(self.protocol.as_u8());
         let mut flat_idx = 0usize;
         while self.ensure_flat_idx(flat_idx, reader, &mut flist_ndx_codec)? {
             flat_idx += 1;
         }
 
-        // upstream: flist.c:2950-2963 - classify the received file list into the
+        // upstream: flist.c:3032-3045 - classify the received file list into the
         // per-type tallies so the pulling client reconstructs the `--stats`
         // "Number of files" breakdown (`reg: R, dir: D, link: L, ...`). Without
         // this the client counted every entry as a regular file.
@@ -105,16 +105,16 @@ impl ReceiverContext {
             ..Default::default()
         };
 
-        // upstream: generator.c:2322-2323 - --delete-before runs do_delete_pass()
+        // upstream: generator.c:2762-2763 - --delete-before runs do_delete_pass()
         // before generate_files() walks the list, so the walk stats and itemizes
         // each directory with the mtime the pass left behind.
         if self.delete_pass_is_early() && self.config.deletion.delete_before {
-            // upstream: generator.c:336-337 - do_delete_pass()'s first
+            // upstream: generator.c:362-363 - do_delete_pass()'s first
             // delete_in_dir() pokes a flushing keepalive ahead of its io_error
             // test, before anything is written, so a --timeout push leads with
-            // an empty MSG_DATA (io.c:1665-1666). do_delete_pass() returns
+            // an empty MSG_DATA (io.c:1771-1771). do_delete_pass() returns
             // early under --list-only, and when a dry run left the
-            // destination absent (`dry_run > 1`, generator.c:406).
+            // destination absent (`dry_run > 1`, generator.c:432).
             if !self.config.flags.list_only
                 && self.dest_root != crate::receiver::dest_root::DestRoot::DryRunAbsent
             {
@@ -133,7 +133,7 @@ impl ReceiverContext {
         // Decide the plain-`-v` directory NAME lines from the PRE-transfer
         // state, before create_directories applies metadata or child mkdirs
         // bump a parent's mtime. Upstream names a directory only when
-        // set_file_attrs() changed it (generator.c:1895-1897); a directory
+        // set_file_attrs() changed it (generator.c:2331-2334); a directory
         // absent pre-transfer is treated as newly created and named.
         let verbose_dir_lines = if self.config.flags.verbose
             && self.config.connection.client_mode
@@ -144,7 +144,7 @@ impl ReceiverContext {
             Vec::new()
         };
 
-        // upstream: generator.c:1685-1695 - `skip_dir` outlives the directory
+        // upstream: generator.c:2026-2036 - `skip_dir` outlives the directory
         // pass: the files below a directory that could not be made are skipped.
         let mut failed_dirs = crate::receiver::directory::FailedDirectories::new();
         let mut metadata_errors = self.create_directories(
@@ -157,7 +157,7 @@ impl ReceiverContext {
             #[cfg(unix)]
             setup.sandbox.as_deref(),
         )?;
-        // upstream: generator.c:1755-1762 - make_path() fills in a parent that
+        // upstream: generator.c:2096-2110 - make_path() fills in a parent that
         // is still absent after its own file-list entry would have created it.
         // Must follow create_directories: running it first would pre-empt the
         // classified, confined mkdir there and make a real run report an
@@ -187,7 +187,7 @@ impl ReceiverContext {
         #[cfg(not(unix))]
         self.create_specials(&setup.dest_dir, writer)?;
 
-        // upstream: generator.c:1786-1792 - missing_args == 2 && file->mode == 0
+        // upstream: generator.c:2157-2163 - missing_args == 2 && file->mode == 0
         // deletes the destination path and skips any creation for the sentinel.
         self.process_missing_args_sentinels(
             &setup.dest_dir,
@@ -196,10 +196,10 @@ impl ReceiverContext {
             writer,
         )?;
 
-        // upstream: receiver.c:685-686 DEBUG_GTE(RECV, 1)
+        // upstream: receiver.c:720-721 DEBUG_GTE(RECV, 1)
         debug_log!(Recv, 1, "recv_files({}) starting", file_count);
 
-        // upstream: generator.c:2839-2840 - --delete-during sweeps before the
+        // upstream: generator.c:3290-3291 - --delete-during sweeps before the
         // per-file loop (--delete-before already ran above). --delete-after /
         // --delete-delay defer the sweep until after the transfer (see the late
         // call below) so the destination `.rsync-filter` merge files transferred
@@ -216,7 +216,7 @@ impl ReceiverContext {
         }
 
         // Both assigned by every arm of the mode match below.
-        // upstream: receiver.c:976 total_transferred_size, summed with files_transferred.
+        // upstream: receiver.c:1050 total_transferred_size, summed with files_transferred.
         let mut files_transferred: usize;
         let mut transferred_file_size: u64;
         let mut bytes_received: u64 = 0;
@@ -267,7 +267,7 @@ impl ReceiverContext {
                 )?;
             }
             ReceiverMode::Transfer => {
-                // upstream: generator.c:2889-2904 - generate_files() decides
+                // upstream: generator.c:3340-3355 - generate_files() decides
                 // each file in flist order as the receiver consumes earlier
                 // ones. The pipeline decides the list a chunk at a time as its
                 // window drains, so the candidate state is one chunk, not the
@@ -283,7 +283,7 @@ impl ReceiverContext {
                 let delayed;
                 // upstream: io.c::write_ndx / read_ndx keep a single
                 // connection-wide prev_positive/prev_negative. The phase-2 redo
-                // re-requests files (generator.c:2667-2705) through that SAME
+                // re-requests files (generator.c:3157-3197) through that SAME
                 // state, so one codec pair is threaded through both the phase-1
                 // and the redo pass. Fresh per-pass codecs would reset the diff
                 // base and desync the daemon-sender's NDX decode on the redo.
@@ -312,7 +312,7 @@ impl ReceiverContext {
                 )?;
                 all_delayed_updates.extend(delayed);
                 // upstream: generate_files() checks every entry before its NDX_DONE
-                // (generator.c:2904-2919): those after the last record are checked here.
+                // (generator.c:3355-3370): those after the last record are checked here.
                 self.keepalive_checks_before(self.file_list.len(), writer)?;
                 self.finish_request_phase(&mut *reader, writer, &mut ndx_read_codec)?;
 
@@ -321,11 +321,11 @@ impl ReceiverContext {
                 if !redo_indices.is_empty() {
                     setup.checksum_length = REDO_CHECKSUM_LENGTH;
 
-                    // upstream: generator.c:2716 - the phase-2 redo re-enters the
+                    // upstream: generator.c:3163 - the phase-2 redo re-enters the
                     // ordinary recv_generator() for the redo index, so the retry
                     // is a full re-request: a re-stat of the destination, the
-                    // request itemized against it (generator.c:2378-2384), and a
-                    // fresh block signature built from it (generator.c:2405).
+                    // request itemized against it (generator.c:2874-2880), and a
+                    // fresh block signature built from it (generator.c:2906).
                     let mut redo_files: Vec<(usize, PathBuf, u32)> =
                         Vec::with_capacity(redo_indices.len());
                     for &idx in &redo_indices {
@@ -398,7 +398,7 @@ impl ReceiverContext {
             }
         }
 
-        // upstream: receiver.c:874-875 - handle_delayed_updates()
+        // upstream: receiver.c:948-949 - handle_delayed_updates()
         // renames each delay-updates leader to its final path in phase 2, and
         // only then are followers hard-linked to it. See
         // finalize_delayed_updates_and_hardlinks for the ordering rationale.
@@ -429,7 +429,7 @@ impl ReceiverContext {
         self.publish_list_only_entries(&mut stats, writer)?;
 
         // upstream: generate_files() checks every entry before its NDX_DONE
-        // (generator.c:2904-2919): those after the last record are checked here.
+        // (generator.c:3355-3370): those after the last record are checked here.
         self.keepalive_checks_before(self.file_list.len(), writer)?;
         self.finalize_transfer(
             reader,
@@ -448,16 +448,16 @@ impl ReceiverContext {
             },
         )?;
 
-        // upstream: io.c:1747-1752 - io_error |= val on MSG_IO_ERROR from the sender.
-        // The sender emits MSG_IO_ERROR (sender.c:812-813) for source files that
+        // upstream: io.c:1852-1857 - io_error |= val on MSG_IO_ERROR from the sender.
+        // The sender emits MSG_IO_ERROR (sender.c:910-911) for source files that
         // vanished or could not be opened during its send loop. Fold those bits
         // into the exit-code io_error so the receiver reports 24/23; MSG_NO_SEND
         // alone only skips the file and carries no exit-code bits.
         stats.io_error |= reader.take_io_error();
 
-        // upstream: log.c:417-418 - every MSG_ERROR_XFER read off the wire sets
+        // upstream: log.c:606-607 - every MSG_ERROR_XFER read off the wire sets
         // got_xfer_error, the only report an ENOENT source argument produces
-        // (flist.c:2940-2943 withholds IOERR_GENERAL for it).
+        // (flist.c:3033-3036 withholds IOERR_GENERAL for it).
         stats.got_xfer_error = reader.xfer_error_count() > 0
             || logging::xfer_error_reported()
             || self.got_xfer_error.get();
@@ -476,7 +476,7 @@ impl ReceiverContext {
         }
         stats.metadata_errors = metadata_errors;
         stats.redo_count = redo_count;
-        // upstream: main.c:829-831 - count the pre-flight-created destination
+        // upstream: main.c:883-885 - count the pre-flight-created destination
         // root (FLAG_DIR_CREATED -> ITEM_IS_NEW) as a created dir; oc mkdir's it
         // out-of-band so the dir loop treats it as existing. See the incremental
         // path for the full rationale.
@@ -486,10 +486,10 @@ impl ReceiverContext {
         // Fold the per-type created tally (dirs, symlinks, specials, and new
         // regular files) accumulated across the creation and transfer passes
         // into the returned stats so the client reconstructs the "Number of
-        // created files" breakdown. upstream: receiver.c:925-938.
+        // created files" breakdown. upstream: receiver.c:999-1012.
         stats.created_stats = self.created_stats.get();
         // Rejoin the make-room deletions with the sweep's tally; upstream counts
-        // both into the same `stats.deleted_*` globals (delete.c:241-256).
+        // both into the same `stats.deleted_*` globals (delete.c:350-365).
         stats.delete_stats = self.effective_del_stats();
 
         Ok(stats)

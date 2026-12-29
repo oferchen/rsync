@@ -23,7 +23,7 @@
 //!   receiver keeps the matching destination file during the `--delete` pass).
 //!
 //! The side of a rule selects WHEN it is consulted: `send_rules()`
-//! (`exclude.c:1904-1913`) elides receiver-side rules from the sender's
+//! (`exclude.c:1924-1933`) elides receiver-side rules from the sender's
 //! evaluation and sender-side rules from the receiver's, and `rule_matches()`
 //! skips rules whose `elide` matches the current side (`exclude.c:1010`). Net
 //! effect: `H`/`S` shape the sender file list; `P`/`R` shape the receiver
@@ -276,7 +276,7 @@ fn show_re_includes_hidden_source_file() {
 /// ```
 ///
 /// upstream: send_rules() elides sender-side rules from the receiver and
-/// receiver-side rules from the sender (exclude.c:1904-1913).
+/// receiver-side rules from the sender (exclude.c:1924-1933).
 #[test]
 fn side_modifiers_do_not_cross_over() {
     // Leg 1: hide is sender-side only -> no delete protection.

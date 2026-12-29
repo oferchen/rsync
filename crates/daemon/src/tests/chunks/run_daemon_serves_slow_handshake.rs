@@ -3,7 +3,7 @@
 /// accept-time timeout, so a peer that paused longer than that between the
 /// greeting and its request had the connection reset (soak run: 14/3000 pulls
 /// under a CPU-starved 64-way burst). The only bound upstream puts on this
-/// phase is the 60-second handshake deadline (clientserver.c:90, io.c:151-179).
+/// phase is the 60-second handshake deadline (clientserver.c:94, io.c:157-185).
 ///
 /// The pause is modelled on the deadline's test clock rather than slept
 /// through: the daemon observes 11 seconds as already spent, past the former

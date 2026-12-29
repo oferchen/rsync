@@ -2,7 +2,7 @@
 //! not be written through a destination symlink that leaves the destination.
 //!
 //! rsync 3.5.2 opens the parent directory with `secure_relative_dirfd()` before
-//! it creates the file (`syscall.c:1007-1053` `do_symlink_at()`). It reports the
+//! it creates the file (`syscall.c:1408-1454` `do_symlink_at()`). It reports the
 //! refusal, goes on and exits 23.
 #![cfg(target_os = "linux")]
 

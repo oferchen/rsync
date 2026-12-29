@@ -11,15 +11,15 @@
 use std::time::{Duration, Instant};
 
 /// Number of samples retained in the sliding window. Matches upstream
-/// `PROGRESS_HISTORY_SECS` (progress.c:37).
+/// `PROGRESS_HISTORY_SECS` (progress.c:40).
 const HISTORY_SLOTS: usize = 5;
 
 /// Minimum interval between samples being rotated into the window. Matches
-/// upstream's `msdiff < 1000` early return in `show_progress` (progress.c:220).
+/// upstream's `msdiff < 1000` early return in `show_progress` (progress.c:286).
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(1_000);
 
 /// Upper bound on the rendered ETA. Matches upstream's `9999 * 3600`-second
-/// guard in `rprint_progress` (progress.c:118).
+/// guard in `rprint_progress` (progress.c:117).
 const MAX_REMAINING_SECS: u64 = 9_999 * 3_600;
 
 #[derive(Copy, Clone, Debug)]
@@ -50,7 +50,7 @@ impl RemainingTimeEstimator {
 
     /// Records a `(timestamp, bytes_transferred)` sample. The first observation
     /// primes every slot so the first tick reports a rate against itself
-    /// (matches upstream's loop at `progress.c:216-217`); subsequent samples
+    /// (matches upstream's loop at `progress.c:282-283`); subsequent samples
     /// are throttled to one rotation per [`SAMPLE_INTERVAL`].
     pub(crate) fn observe(&mut self, now: Instant, ofs: u64) {
         let sample = Sample { at: now, ofs };
@@ -76,14 +76,14 @@ impl RemainingTimeEstimator {
     /// Computes the remaining seconds required to copy `total - ofs` bytes at
     /// the rate measured between the oldest retained sample and `now`.
     ///
-    /// Mirrors upstream's `rate ? ... : 0.0` ternary in `progress.c:106`: when
+    /// Mirrors upstream's `rate ? ... : 0.0` ternary in `progress.c:115`: when
     /// the window is primed but no bytes were transferred over it (a stalled
     /// transfer), upstream sets `remain = 0.0`, which renders as `0:00:00`
     /// rather than the `??:??:??` placeholder. Returning `Some(0.0)` here keeps
     /// the rendered output byte-identical to upstream during a stall instead
     /// of extrapolating an ETA from stale samples.
     ///
-    /// upstream: progress.c:103-106 rprint_progress
+    /// upstream: progress.c:107-115 rprint_progress
     pub(crate) fn remaining_seconds(&self, now: Instant, ofs: u64, total: u64) -> Option<f64> {
         let oldest = self.samples[self.oldest]?;
         let bytes_left = total.checked_sub(ofs)?;
@@ -93,7 +93,7 @@ impl RemainingTimeEstimator {
         let bytes_delta = ofs.checked_sub(oldest.ofs)?;
         if bytes_delta == 0 {
             // Stalled window: upstream's `rate ? ... : 0.0` collapses to 0.0,
-            // which renders as `0:00:00`. See `progress.c:105`.
+            // which renders as `0:00:00`. See `progress.c:115`.
             return Some(0.0);
         }
         let elapsed = now.saturating_duration_since(oldest.at).as_secs_f64();
@@ -111,9 +111,9 @@ impl RemainingTimeEstimator {
     /// `(current_ofs - oldest_ofs) / elapsed_seconds`. Returns `None` if the
     /// estimator is unprimed. Returns `Some(0.0)` when stalled (no bytes
     /// transferred over the window), matching upstream's `rate` variable in
-    /// `rprint_progress` (progress.c:102-104).
+    /// `rprint_progress` (progress.c:107-115).
     ///
-    /// upstream: progress.c:103-105 rprint_progress - rate computation from
+    /// upstream: progress.c:107-109 rprint_progress - rate computation from
     /// oldest retained sample to current position.
     pub(crate) fn window_rate(&self, now: Instant, ofs: u64) -> Option<f64> {
         let oldest = self.samples[self.oldest]?;
@@ -126,11 +126,11 @@ impl RemainingTimeEstimator {
     }
 
     /// Renders the remaining time as `H:MM:SS` (matching upstream's
-    /// `%4u:%02u:%02u`, progress.c:121-122), or the `??:??:??` placeholder
+    /// `%4u:%02u:%02u`, progress.c:120-121), or the `??:??:??` placeholder
     /// when the value exceeds upstream's `9999*3600`-second clamp. A stalled
     /// window (zero throughput over the retained samples) renders as
     /// `0:00:00`, mirroring upstream's `remain = rate ? ... : 0.0` collapse
-    /// in `progress.c:105`.
+    /// in `progress.c:115`.
     pub(crate) fn render(&self, now: Instant, ofs: u64, total: u64) -> String {
         match self.remaining_seconds(now, ofs, total) {
             Some(secs) if secs.is_finite() && secs >= 0.0 => {
@@ -313,7 +313,7 @@ mod tests {
     /// ticks, but `ofs` never advances. Upstream collapses to
     /// `remain = 0.0` -> `0:00:00`; we must do the same instead of
     /// extrapolating from older samples or emitting `??:??:??`.
-    /// upstream: progress.c:103-116 rprint_progress
+    /// upstream: progress.c:107-124 rprint_progress
     #[test]
     fn stall_mid_transfer_renders_as_upstream() {
         let mut est = RemainingTimeEstimator::new();
@@ -396,11 +396,11 @@ mod tests {
     }
 
     /// Upstream renders the time overflow as `"  ??:??:??"` (10 chars, two
-    /// leading spaces inside the buffer; see `progress.c:119`). Our `render()`
+    /// leading spaces inside the buffer; see `progress.c:118`). Our `render()`
     /// returns the 8-character `"??:??:??"` and relies on the caller's
     /// 10-wide right-aligned field to pad the leading spaces. Verify the
     /// final on-the-wire form is byte-equivalent.
-    /// upstream: progress.c:109-110 rprint_progress
+    /// upstream: progress.c:117-118 rprint_progress
     #[test]
     fn overflow_sentinel_matches_upstream_after_padding() {
         let mut est = RemainingTimeEstimator::new();
@@ -417,7 +417,7 @@ mod tests {
     /// Boundary case at the upstream clamp threshold (`9999 * 3600` seconds).
     /// Exactly at the limit must still render numerically; one second past
     /// must collapse to the sentinel.
-    /// upstream: progress.c:109 rprint_progress
+    /// upstream: progress.c:117 rprint_progress
     #[test]
     fn overflow_boundary_exact_vs_off_by_one() {
         // Construct synthetic samples so the computed `remain` lands precisely
@@ -439,7 +439,7 @@ mod tests {
         );
     }
 
-    /// upstream: progress.c:103-105 - window rate is computed from the oldest
+    /// upstream: progress.c:107-109 - window rate is computed from the oldest
     /// retained sample to the current position.
     #[test]
     fn window_rate_unprimed_returns_none() {

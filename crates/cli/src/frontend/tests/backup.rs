@@ -78,7 +78,7 @@ fn backup_dir_flag_places_backups_in_relative_directory() {
     assert!(stdout.is_empty());
     assert!(stderr.is_empty());
 
-    // upstream: options.c:2502-2503 - --backup-dir without --suffix defaults the
+    // upstream: options.c:2918-2919 - --backup-dir without --suffix defaults the
     // suffix to "" (empty). This test pins the empty-suffix layout explicitly via
     // `--suffix ''` so the assertion exercises the upstream rule directly without
     // depending on the implicit default. See also
@@ -115,7 +115,7 @@ fn backup_suffix_flag_overrides_default_suffix() {
     test_support::file_times::set_file_mtime(dest_root.join("file.txt"), one_hour_ago)
         .expect("backdate dest");
 
-    // upstream: options.c:811,2447-2449 - `--suffix` sets the suffix string but does
+    // upstream: options.c:860,2918-2920 - `--suffix` sets the suffix string but does
     // NOT enable backups on its own; `--backup` must be given explicitly.
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
@@ -158,8 +158,8 @@ fn seed_backup_self_fixture(root: &std::path::Path) -> (std::path::PathBuf, std:
 /// A `--backup-dir` that names the destination itself would back every file
 /// up onto itself, so the old content is lost. rsync 3.5.2 refuses it before
 /// any transfer, exit 1 (RERR_SYNTAX), and the destination stays untouched.
-// upstream: options.c:2514-2527 strips "./" and "." to an empty dir, then
-// options.c:2536-2540 refuses the empty default suffix.
+// upstream: options.c:2930-2943 strips "./" and "." to an empty dir, then
+// options.c:2952-2956 refuses the empty default suffix.
 #[test]
 fn backup_dir_naming_the_destination_is_refused_before_any_transfer() {
     for spelling in [".", "./", "././", "./.", ""] {
@@ -192,7 +192,7 @@ fn backup_dir_naming_the_destination_is_refused_before_any_transfer() {
 
 /// With an explicit suffix the same spellings are accepted: rsync 3.5.2 drops
 /// the backup dir and backs up beside the file, like `-b --suffix=~`.
-// upstream: options.c:2525-2527,2534-2535
+// upstream: options.c:2941-2943,2950-2951
 #[test]
 fn backup_dir_naming_the_destination_with_a_suffix_backs_up_beside_the_file() {
     for spelling in [".", ""] {
@@ -229,7 +229,7 @@ fn backup_dir_naming_the_destination_with_a_suffix_backs_up_beside_the_file() {
 /// A server receiver applies the same rule: rsync 3.5.2 refuses a
 /// destination-named `--backup-dir` with exit 1 before any transfer. Without
 /// the refusal the receiver renames each file onto itself and loses it.
-// upstream: options.c:2514-2540, refused unless `am_server && am_sender`
+// upstream: options.c:2952-2957, refused unless the server is the sender
 #[test]
 fn server_receiver_refuses_a_backup_dir_naming_the_destination() {
     for spelling in [".", "./", "././", ""] {
@@ -262,7 +262,7 @@ fn server_receiver_refuses_a_backup_dir_naming_the_destination() {
 
 /// A server sender never backs anything up, and upstream exempts it from the
 /// check (`!am_server || !am_sender`), so it must not print the refusal.
-// upstream: options.c:2536
+// upstream: options.c:2952
 #[test]
 fn server_sender_does_not_refuse_a_backup_dir_naming_the_destination() {
     let tmp = test_support::create_tempdir();

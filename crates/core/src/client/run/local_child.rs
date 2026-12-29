@@ -10,7 +10,7 @@ use crate::niceness::PriorityOptions;
 /// Reports whether a local copy runs as upstream's sender parent plus a
 /// `--server` child, instead of the in-process engine.
 ///
-/// Upstream always forks for a local copy (main.c:666-667 `local_child()`),
+/// Upstream always forks for a local copy (main.c:688-689 `local_child()`),
 /// and its `-vvv` role traces come from that split. The in-process engine
 /// has no sender, generator and receiver to emit them, so the split runs
 /// only when one of those traces is requested; every other local copy keeps
@@ -45,7 +45,7 @@ pub fn local_copy_options_use_server_child(
     (role_trace_requested() || remote_nice) && !list_only && !batch
 }
 
-/// The per-role debug traces that `-vvv` enables (options.c:248) and that
+/// The per-role debug traces that `-vvv` enables (options.c:273) and that
 /// only the sender, generator and receiver roles emit, plus the oc-only
 /// PIPELINE internals of those same roles.
 fn role_trace_requested() -> bool {

@@ -451,7 +451,7 @@ fn perishable_order_in_deletion() {
     assert!(!set.allows(Path::new("scratch.tmp"), false));
 
     // Deletion: the top-level scan honours perishable rules (upstream
-    // exclude.c:1193-1194 / delete.c:208), so the perishable exclude matches first
+    // exclude.c:1193-1194 / delete.c:297), so the perishable exclude matches first
     // and protects the entry.
     assert!(!set.allows_deletion(Path::new("scratch.tmp"), false));
 }

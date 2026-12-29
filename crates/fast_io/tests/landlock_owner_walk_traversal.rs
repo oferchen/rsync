@@ -27,8 +27,8 @@
 //! `O_PATH` names a location and requires no right, which is the minimum
 //! privilege traversal actually needs.
 //!
-//! upstream: `rsync-3.5.2/syscall.c:695` opens intermediates with
-//! `directory_traverse_flags()` (`syscall.c:83-92`), which is
+//! upstream: `syscall.c:807` opens intermediates with
+//! `directory_traverse_flags()` (`syscall.c:102-111`), which is
 //! `O_PATH|O_DIRECTORY` on Linux - the same flags this walk uses.
 
 #![cfg(all(target_os = "linux", feature = "landlock"))]

@@ -5,7 +5,7 @@ use std::io::{self, Read};
 
 /// A failed read of the peer's stream before multiplexed I/O starts.
 ///
-/// upstream: io.c:351-358 safe_read() - every read before io_start_*() goes
+/// upstream: io.c:357-364 safe_read() - every read before io_start_*() goes
 /// through it, and a failed `read()` is `rsyserr(FERROR, errno, "safe_read
 /// failed to read %d bytes", len)` and `exit_cleanup(RERR_STREAMIO)`. `len` is
 /// what the caller asked for, not what remained.
@@ -54,8 +54,8 @@ impl std::error::Error for SafeReadError {
 /// Marks the failed reads of `inner` as [`SafeReadError`]s.
 ///
 /// An end of stream stays as it is: upstream's safe_read() returns the short
-/// count and the caller whines about EOF (io.c:2158-2161). So does a timeout,
-/// which upstream's poll loop hands to check_timeout() (io.c:329-335).
+/// count and the caller whines about EOF (io.c:2293-2296). So does a timeout,
+/// which upstream's poll loop hands to check_timeout() (io.c:335-341).
 pub(super) struct SafeRead<'a> {
     inner: &'a mut dyn Read,
 }

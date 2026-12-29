@@ -2,10 +2,10 @@
 //!
 //! Upstream folds the non-ASCII labels of a host name to their IDNA A-label
 //! (Punycode) form at three places: the daemon socket connect
-//! (socket.c:346-353 `open_socket_out()`), the host handed to the remote shell
-//! for a daemon-over-rsh connection (main.c:527-536 `do_cmd()`), and every
-//! `hosts allow`/`hosts deny` token before it is matched (access.c:48-54
-//! `match_hostname()`). All three call the one helper, util1.c:951-1022
+//! (socket.c:347-354 `open_socket_out()`), the host handed to the remote shell
+//! for a daemon-over-rsh connection (main.c:549-558 `do_cmd()`), and every
+//! `hosts allow`/`hosts deny` token before it is matched (access.c:52-58
+//! `match_hostname()`). All three call the one helper, util1.c:1084-1155
 //! `idn_to_ascii()`, and so do oc's sites through [`host_to_ascii`](crate::idn::host_to_ascii).
 //!
 //! Upstream links libidn2 for this and compiles it out under `--disable-idn`
@@ -16,7 +16,7 @@
 //! # Divergence from libidn2
 //!
 //! Upstream calls libidn2 with `IDN2_NFC_INPUT | IDN2_NONTRANSITIONAL`
-//! (util1.c:989-993): UTS #46 non-transitional mapping, NFC, then the IDNA2008
+//! (util1.c:1122-1126): UTS #46 non-transitional mapping, NFC, then the IDNA2008
 //! label rules. The `idna` crate runs UTS #46 non-transitional processing with
 //! NFC and the bidi, joiner and hyphen checks, which this module enables to
 //! match. It differs from libidn2 in three ways:
@@ -38,7 +38,7 @@ use std::borrow::Cow;
 /// Returns `name` with each non-ASCII label folded to its IDNA A-label, or
 /// `name` unchanged when it needs no conversion or cannot be converted.
 ///
-/// Mirrors upstream util1.c:951-1022 `idn_to_ascii()`:
+/// Mirrors upstream util1.c:1084-1155 `idn_to_ascii()`:
 ///
 /// - Labels are split on the ASCII `.` only. An all-ASCII label is copied
 ///   verbatim, so an address, a mask, an `xn--` name, mixed case and any
@@ -68,24 +68,24 @@ pub fn host_to_ascii(name: &str) -> Cow<'_, str> {
 /// Whether this build converts IDN hosts, reported as the `IDN` capability by
 /// `--version`.
 ///
-/// upstream: usage.c:159-162 prints `no IDN` when built without `SUPPORT_IDN`.
+/// upstream: usage.c:174-177 prints `no IDN` when built without `SUPPORT_IDN`.
 pub const SUPPORTED: bool = cfg!(feature = "idn");
 
 /// Size of the fixed buffer every upstream call site hands to
-/// `idn_to_ascii()` (`char idn_host[1024]`, socket.c:347; main.c:528;
-/// access.c:37). A result that does not fit keeps the name as typed.
+/// `idn_to_ascii()` (`char idn_host[1024]`, socket.c:348; main.c:550;
+/// access.c:41). A result that does not fit keeps the name as typed.
 #[cfg(feature = "idn")]
 const HOST_BUF_LEN: usize = 1024;
 
 /// Size of upstream's per-label scratch buffer (`char label[256]`,
-/// util1.c:973). A longer non-ASCII label keeps the name as typed.
+/// util1.c:1106). A longer non-ASCII label keeps the name as typed.
 #[cfg(feature = "idn")]
 const LABEL_BUF_LEN: usize = 256;
 
 /// Converts every non-ASCII label of `name`, returning `None` when nothing was
 /// converted or any label refuses conversion.
 ///
-/// upstream: util1.c:966-1021 - the `+ 2` reserves room for the following `.`
+/// upstream: util1.c:1099-1154 - the `+ 2` reserves room for the following `.`
 /// or the terminating NUL.
 #[cfg(feature = "idn")]
 fn labels_to_ascii(name: &str) -> Option<String> {
@@ -115,7 +115,7 @@ fn labels_to_ascii(name: &str) -> Option<String> {
 }
 
 /// Runs UTS #46 ToASCII on one label with the options closest to upstream's
-/// `IDN2_NFC_INPUT | IDN2_NONTRANSITIONAL` (util1.c:993).
+/// `IDN2_NFC_INPUT | IDN2_NONTRANSITIONAL` (util1.c:1126).
 ///
 /// - `AsciiDenyList::EMPTY`: libidn2 applies the STD3 ASCII rules only under
 ///   `IDN2_USE_STD3_ASCII_RULES`, which upstream does not pass. Any ASCII the
@@ -139,7 +139,7 @@ fn label_to_ascii(label: &str) -> Option<Cow<'_, str>> {
 
 /// Returns whether `label` holds nothing but the `[-a-z0-9]` of an A-label.
 ///
-/// upstream: util1.c:936-948 `is_a_label()`.
+/// upstream: util1.c:1069-1081 `is_a_label()`.
 #[cfg(feature = "idn")]
 fn is_a_label(label: &str) -> bool {
     !label.is_empty()
@@ -153,7 +153,7 @@ mod tests {
     use super::*;
 
     /// An ASCII host must reach the resolver byte for byte, case included:
-    /// upstream copies an ASCII label verbatim (util1.c:983-987), and the UTS
+    /// upstream copies an ASCII label verbatim (util1.c:1116-1120), and the UTS
     /// cell `idn` asserts `XN--IKU-EQAB.Example` survives unchanged.
     #[test]
     fn ascii_host_is_borrowed_unchanged() {
@@ -253,7 +253,7 @@ mod tests {
             assert!(matches!(host_to_ascii(host), Cow::Borrowed(h) if h == host));
         }
 
-        /// upstream: util1.c:994 - a non-ASCII label of 256 bytes or more does
+        /// upstream: util1.c:1127 - a non-ASCII label of 256 bytes or more does
         /// not fit the label buffer and keeps the name. Code points the
         /// mapping drops (U+200B) let a label that long still convert to a
         /// short A-label, so the size check is the only thing refusing it.
@@ -265,7 +265,7 @@ mod tests {
             assert!(matches!(host_to_ascii(&oversized), Cow::Borrowed(_)));
         }
 
-        /// upstream: socket.c:347 - a result that does not fit the 1024-byte
+        /// upstream: socket.c:348 - a result that does not fit the 1024-byte
         /// buffer keeps the name, while one that fits is converted.
         #[test]
         fn result_must_fit_the_upstream_buffer() {

@@ -175,7 +175,7 @@ proptest! {
     }
 
     /// Blank inputs (empty or newline-only) produce no rules. upstream:
-    /// exclude.c:1805-1806 parse_filter_file skips only truly empty lines.
+    /// exclude.c:1825-1826 parse_filter_file skips only truly empty lines.
     #[test]
     fn parse_rules_blank_lines_produce_no_rules(input in "\n*") {
         let result = parse_rules(&input, Path::new("<fuzz>"));
@@ -194,7 +194,7 @@ proptest! {
     /// Comment-only inputs produce no rules.
     ///
     /// `rest` excludes BOTH record terminators. `.` already excludes `\n`, but
-    /// a `\r` ends a record too (upstream exclude.c:1774), so leaving it in
+    /// a `\r` ends a record too (upstream exclude.c:1788), so leaving it in
     /// generates a second record - a rule, not a comment - and the property
     /// under test would no longer be the one named.
     #[test]

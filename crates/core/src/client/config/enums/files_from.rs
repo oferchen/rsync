@@ -7,8 +7,8 @@
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:2616-2670` - files_from parsing and filesfrom_host/fd setup
-/// - `options.c:3143-3155` - server_options() forwarding to remote server
+/// - `options.c:3136-3190` - files_from parsing and filesfrom_host/fd setup
+/// - `options.c:3711-3723` - server_options() forwarding to remote server
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub enum FilesFromSource {
     /// No `--files-from` specified.
@@ -25,13 +25,13 @@ pub enum FilesFromSource {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2627` - `check_for_hostspec()` detects `:path` prefix
+    /// - `options.c:3147` - `check_for_hostspec()` detects `:path` prefix
     RemoteFile(String),
     /// A `localhost:path` hostspec whose stripped path is openable locally.
     ///
     /// Upstream rsync keeps a single files-from fd: it either opens the file
     /// locally or reads it from the wire fd, never both
-    /// (`options.c:2616-2670`). This variant defers that choice to
+    /// (`options.c:3136-3190`). This variant defers that choice to
     /// [`FilesFromSource::resolve_for`], which collapses it into a plain local
     /// open in whichever transfer direction applies:
     ///
@@ -40,8 +40,8 @@ pub enum FilesFromSource {
     /// - PULL: the local receiver stages `local_path`'s bytes and the remote
     ///   sender reads `--files-from=-`; `wire_arg` is not forwarded.
     ///
-    /// Matches upstream `options.c:3379 check_for_hostspec()` +
-    /// `options.c:2623-2639` single-host semantics.
+    /// Matches upstream `options.c:3886 check_for_hostspec()` +
+    /// `options.c:3143-3159` single-host semantics.
     HybridLocalRemote {
         /// Local filesystem path to open in the applicable direction.
         local_path: std::path::PathBuf,
@@ -57,7 +57,7 @@ pub enum FilesFromSource {
 /// A list can be readable only once (standard input, a pipe), so the names are
 /// handed on instead of the place they came from.
 ///
-/// upstream: `flist.c:2798-2803` - the sender enters `argv[0]`, then takes the
+/// upstream: `flist.c:2875-2880` - the sender enters `argv[0]`, then takes the
 /// names from the descriptor opened while the options were parsed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ListedNames {
@@ -71,8 +71,8 @@ pub struct ListedNames {
 ///
 /// Upstream rsync uses a single files-from file descriptor: a remote
 /// `--files-from` is EITHER opened locally OR read from the live wire fd
-/// (`filesfrom_fd = f_in`), never both (`options.c:2616-2670`,
-/// `main.c:1378-1384`). [`FilesFromSource::resolve_for`] collapses the
+/// (`filesfrom_fd = f_in`), never both (`options.c:3136-3190`,
+/// `main.c:1500-1506`). [`FilesFromSource::resolve_for`] collapses the
 /// hybrid local/remote variant into one of those two single-fd modes based
 /// on transfer direction, so callers never stage local bytes AND forward a
 /// wire arg for the same source.
@@ -134,9 +134,9 @@ impl FilesFromSource {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2616-2670` - single `filesfrom_fd` (local open or wire fd)
-    /// - `main.c:1384` - `filesfrom_fd = f_in` for remote files-from
-    /// - `options.c:3143` - `server_options()` forwards the arg only when
+    /// - `options.c:3136-3190` - single `filesfrom_fd` (local open or wire fd)
+    /// - `main.c:1506` - `filesfrom_fd = f_in` for remote files-from
+    /// - `options.c:3711` - `server_options()` forwards the arg only when
     ///   `!am_sender || filesfrom_host`
     #[must_use]
     pub fn resolve_for(&self, is_push: bool, from0: bool) -> FilesFromPlan {
@@ -180,7 +180,7 @@ impl FilesFromSource {
                 if is_push {
                     // Remote receiver opens the file and forwards its bytes
                     // back; the local sender reads them as `--files-from=-`.
-                    // upstream: main.c:1225-1233 start_filesfrom_forwarding().
+                    // upstream: main.c:1339-1347 start_filesfrom_forwarding().
                     FilesFromPlan {
                         sender_files_from_path: Some("-".to_owned()),
                         sender_from0: true,

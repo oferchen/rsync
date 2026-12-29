@@ -1,15 +1,15 @@
 //! The `-e` capability string advertises `i` only for a recursive transfer.
 //!
-//! upstream: `compat.c:163-180 set_allow_inc_recurse()` runs
+//! upstream: `compat.c:167-184 set_allow_inc_recurse()` runs
 //! `if (!recurse || use_qsort) allow_inc_recurse = 0;` from `server_options()`
-//! (options.c:2901), immediately before `maybe_add_e_option()` decides whether
-//! to append `i` (options.c:3220-3221). `allow_inc_recurse` initialises to 1
-//! (options.c:119), so without that gate every non-recursive push advertises a
+//! (options.c:3455), immediately before `maybe_add_e_option()` decides whether
+//! to append `i` (options.c:3788-3789). `allow_inc_recurse` initialises to 1
+//! (options.c:129), so without that gate every non-recursive push advertises a
 //! capability upstream withholds.
 //!
-//! `recurse` is a level, not a flag: `-r` sets 2 (options.c:630), `-a` sets 1
-//! (options.c:1664-1665), `--files-from` clears only level 1 (options.c:2314-2315)
-//! and `--old-dirs` re-forces 1 afterwards (options.c:2323-2325). The gate is a
+//! `recurse` is a level, not a flag: `-r` sets 2 (options.c:661), `-a` sets 1
+//! (options.c:1923-1924), `--files-from` clears only level 1 (options.c:2765-2766)
+//! and `--old-dirs` re-forces 1 afterwards (options.c:2774-2776). The gate is a
 //! plain non-zero test, so `-r --files-from` still advertises `i` while
 //! `-a --files-from` does not.
 //!
@@ -98,7 +98,7 @@ fn qsort_push_omits_inc_recurse_capability() {
     let flags = server_flag_string(&["-r", "--qsort"]);
     assert!(
         !capabilities(&flags).contains('i'),
-        "--qsort must not advertise 'i' (upstream compat.c:173 use_qsort): {flags}"
+        "--qsort must not advertise 'i' (upstream compat.c:177 use_qsort): {flags}"
     );
 }
 
@@ -118,7 +118,7 @@ fn recursive_push_still_advertises_inc_recurse_capability() {
 fn files_from_keeps_inc_recurse_only_for_explicit_recursion() {
     // rsync 3.4.4: `-r --files-from` -> `-rRe.iLsfxCIvu`, but
     // `-a --files-from` -> `-logDtpRe.LsfxCIvu` and a bare `--files-from` ->
-    // `-Re.LsfxCIvu`, because only `recurse == 1` is cleared at options.c:2315.
+    // `-Re.LsfxCIvu`, because only `recurse == 1` is cleared at options.c:2766.
     let explicit = server_flag_string(&["-r", "--files-from=list.txt"]);
     assert!(
         capabilities(&explicit).contains('i'),

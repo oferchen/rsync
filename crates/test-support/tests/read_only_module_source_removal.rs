@@ -5,14 +5,14 @@
 //! rsync 3.5.2 refuses the option outright when the module is read-only for
 //! this client, before it lists or opens a file:
 //!
-//! - main.c:966-971 `do_server_sender()` - `ERROR: --remove-%s-files cannot be
+//! - main.c:1023-1028 `do_server_sender()` - `ERROR: --remove-%s-files cannot be
 //!   used with a read-only module`, `RERR_SYNTAX`. `%s` is `source` or, for the
 //!   deprecated `--remove-sent-files`, `sent`.
 //! - `read_only` is the module's `read only` setting (true unless the module
-//!   says otherwise, clientserver.c:809) as adjusted by the authenticated
-//!   user's `:ro` / `:rw` suffix (authenticate.c:434-436).
+//!   says otherwise, clientserver.c:845) as adjusted by the authenticated
+//!   user's `:ro` / `:rw` suffix (authenticate.c:530-532).
 //! - `refuse options = delete` refuses both spellings on a sender too
-//!   (options.c:2424-2431), with the `--delete` refusal line.
+//!   (options.c:2840-2847), with the `--delete` refusal line.
 //!
 //! Every cell runs against rsync 3.5.2 on both ends, oc-rsync on both ends, and
 //! each mix of the two, over `rsync://` and over a daemon reached through a

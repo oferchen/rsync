@@ -1,7 +1,7 @@
-//! Nextest port of upstream `testsuite/clean-fname-underflow_test.py`.
+//! Nextest port of upstream `rsync-3.5.2/testsuite/clean-fname-underflow_test.py`.
 //!
 //! Upstream test source:
-//! `testsuite/clean-fname-underflow_test.py`.
+//! `rsync-3.5.2/testsuite/clean-fname-underflow_test.py`.
 //!
 //! # Background
 //!
@@ -31,9 +31,9 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/clean-fname-underflow_test.py` - the upstream script this file
+//! - `rsync-3.5.2/testsuite/clean-fname-underflow_test.py` - the upstream script this file
 //!   ports.
-//! - `util1.c:1134` - `clean_fname()` in-place `.`/`..` collapsing.
+//! - `util1.c:1256` - `clean_fname()` in-place `.`/`..` collapsing.
 
 #![cfg(unix)]
 

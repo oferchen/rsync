@@ -1,12 +1,12 @@
 //! `--only-write-batch` over a remote shell itemizes every entry and records
 //! it in the batch, as rsync 3.5.2 does.
 //!
-//! upstream: main.c:1950 `if (write_batch < 0) dry_run = 1` only turns the
+//! upstream: main.c:2163 `if (write_batch < 0) dry_run = 1` only turns the
 //! filesystem calls into no-ops. The generator still runs `itemize()` for each
-//! entry, and generator.c:625-630 writes `write_ndx(sock_f_out, ndx)` plus the
+//! entry, and generator.c:671-676 writes `write_ndx(sock_f_out, ndx)` plus the
 //! `iflags` shortint for every one whose flags are significant - a directory
 //! whose time changes, a new symlink - gated on `!read_batch` alone. A file
-//! is requested from `notify_others` (generator.c:2410-2431), which calls
+//! is requested from `notify_others` (generator.c:2836-2884), which calls
 //! `itemize()` with the real stat, so the request carries the size, time and
 //! is-new bits and not a bare `ITEM_TRANSFER`. The sender echoes each record,
 //! prints it, and the echo is what the batch holds.

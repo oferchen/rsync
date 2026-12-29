@@ -47,10 +47,10 @@ fuzz_target!(|data: &[u8]| {
         // re-decode to a fixed point at the same protocol version. Literal
         // equality with the first decode is too strict because upstream
         // normalizes some received forms (e.g. "P foo" is stored as exclude
-        // + receiver-side and re-sent as "-r foo", exclude.c:1536-1572), so
+        // + receiver-side and re-sent as "-r foo", exclude.c:1855-1891), so
         // require idempotence after one normalization round instead. A write
         // error is not a finding: the decoder may accept rules the sender
-        // would refuse to emit at this version (upstream: exclude.c:1623-1627
+        // would refuse to emit at this version (upstream: exclude.c:1942-1946
         // exits RERR_PROTOCOL for rules too modern for the negotiated wire).
         let mut wire = Vec::new();
         if write_filter_list(&mut wire, &rules, protocol).is_err() {

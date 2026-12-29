@@ -1,5 +1,5 @@
 // Destination-root resolution, mirroring upstream `get_local_name()`
-// (main.c:775-868). The receiver decides what the destination operand names
+// (main.c:807-922). The receiver decides what the destination operand names
 // from the first file list's entry count, not from how many operands were
 // typed: more than one entry needs a directory, a single entry is written under
 // the destination's own name from inside its parent.

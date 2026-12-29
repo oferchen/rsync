@@ -7,9 +7,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:1393-1399` - under `--fake-super` the generator's
+//! - `generator.c:1709-1713` - under `--fake-super` the generator's
 //!   `link_stat()` goes through `x_lstat()`.
-//! - `xattrs.c:1253-1258` - a record that does not parse is fatal, exit 11.
+//! - `xattrs.c:1300-1305` - a record that does not parse is fatal, exit 11.
 
 #![cfg(target_os = "linux")]
 

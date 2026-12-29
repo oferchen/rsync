@@ -3,8 +3,8 @@
 //!
 //! The sender scans the tree first and opens file content later, so a parent
 //! directory replaced in between redirects a by-path open outside the tree.
-//! upstream: `rsync-3.5.2/flist.c:2978-2980` holds each explicit source root
-//! by dev/ino, and `sender.c:694-704` opens content beneath that held root, so
+//! upstream: `flist.c:3065-3067` holds each explicit source root
+//! by dev/ino, and `sender.c:771-781` opens content beneath that held root, so
 //! the escaping component is refused and the file fails with exit 23.
 //!
 //! The swap is made deterministic by holding the file list back: the remote
@@ -154,9 +154,9 @@ fn rsh_sender_refuses_a_swapped_directory_without_either() {
 /// `from/sym-to-dir/..` stats as `other` but cleans to `from`, so the held
 /// root and the scanned directory disagree. rsync 3.5.1 refuses the scan with
 /// ELOOP and exits 23 with nothing transferred (3.5.0 sent `other`).
-/// upstream: `rsync-3.5.2/flist.c:303-306` records the root, `flist.c:2277-2278`
-/// opens the cleaned operand through it, `flist.c:325-329` refuses the changed
-/// identity and `flist.c:2374` reports the per-item `opendir` failure.
+/// upstream: `flist.c:309-312` records the root, `flist.c:2350-2351`
+/// opens the cleaned operand through it, `flist.c:334-338` refuses the changed
+/// identity and `flist.c:2462` reports the per-item `opendir` failure.
 #[test]
 fn rsh_sender_refuses_a_parent_dir_operand_through_a_symlinked_component() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);

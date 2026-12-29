@@ -23,37 +23,37 @@ pub(crate) struct LastWinsPair {
 /// (`tri_state_flag_*`, `leveled_flag_pair`, `device_class_flag`) read the
 /// survivor.
 pub(crate) const LAST_WINS_PAIRS: &[LastWinsPair] = &[
-    // upstream: options.c:704-706 (`-H` counts, :1716-1717; `--no-H` resets to 0)
+    // upstream: options.c:736-738 (`-H` counts, :1948-1949; `--no-H` resets to 0)
     LastWinsPair {
         positive: "hard-links",
         negative: "no-hard-links",
     },
-    // upstream: options.c:682-683 (POPT_ARG_VAL on preserve_devices)
+    // upstream: options.c:714-715 (POPT_ARG_VAL on preserve_devices)
     LastWinsPair {
         positive: "devices",
         negative: "no-devices",
     },
-    // upstream: options.c:685-686 (POPT_ARG_VAL on write_devices)
+    // upstream: options.c:717-718 (POPT_ARG_VAL on write_devices)
     LastWinsPair {
         positive: "write-devices",
         negative: "no-write-devices",
     },
-    // upstream: options.c:687-688 (POPT_ARG_VAL on preserve_specials)
+    // upstream: options.c:719-720 (POPT_ARG_VAL on preserve_specials)
     LastWinsPair {
         positive: "specials",
         negative: "no-specials",
     },
-    // upstream: options.c:727-729 (POPT_ARG_VAL on sparse_files)
+    // upstream: options.c:767-769 (POPT_ARG_VAL on sparse_files)
     LastWinsPair {
         positive: "sparse",
         negative: "no-sparse",
     },
-    // upstream: options.c:845-846, :885-886 (POPT_ARG_VAL on default_af_hint)
+    // upstream: options.c:894-895, :934-935 (POPT_ARG_VAL on default_af_hint)
     LastWinsPair {
         positive: "ipv4",
         negative: "ipv6",
     },
-    // upstream: options.c:843-844, :1831-1834 (OPT_NO_ICONV clears iconv_opt)
+    // upstream: options.c:892-893, :2070-2073 (OPT_NO_ICONV clears iconv_opt)
     LastWinsPair {
         positive: "iconv",
         negative: "no-iconv",
@@ -71,7 +71,7 @@ pub(crate) fn apply_last_wins_pairs(command: clap::Command) -> clap::Command {
 
 /// Collects every `--stop-after`/`--time-limit` and `--stop-at` value in argv order.
 ///
-/// upstream: options.c:837-839, :2035-2058 - all three spellings assign
+/// upstream: options.c:886-888, :2320-2350 - all three spellings assign
 /// `stop_at_utime` after validating their own value, so the occurrences are
 /// kept in order and resolved by `resolve_stop_options`.
 pub(crate) fn stop_options_in_order(matches: &mut clap::ArgMatches) -> Vec<StopOption> {
@@ -113,7 +113,7 @@ pub(crate) fn tri_state_flag_positive_first(
 /// one given wins: `--no-super` after `--fake-super` turns fake-super off, and
 /// `--fake-super` after `--super` drops the explicit `--super`.
 ///
-/// upstream: options.c:671-673 - `POPT_ARG_VAL` into `am_root` (2, 0, -1).
+/// upstream: options.c:703-705 - `POPT_ARG_VAL` into `am_root` (2, 0, -1).
 pub(crate) fn am_root_flags(matches: &clap::ArgMatches) -> (Option<bool>, Option<bool>) {
     let index = |id: &str| matches.get_flag(id).then(|| matches.index_of(id)).flatten();
     let super_index = index("super").or_else(|| index("no-super"));
@@ -208,7 +208,7 @@ fn tri_state_flag_indexed(
 
 /// Resolves an archive-implied flag pair honoring `-a`'s command-line position.
 ///
-/// upstream: options.c:1686 `case 'a'` expands `-a` in place during the argv
+/// upstream: options.c:1918 `case 'a'` expands `-a` in place during the argv
 /// scan, assigning `preserve_* = 1` for every `-rlptgoD` dimension. Because that
 /// scan is left-to-right and last-wins, a later individual `--no-X` overrides the
 /// archive default and a later `-a` re-enables the dimension (`-a --no-perms`
@@ -234,8 +234,8 @@ pub(crate) fn archive_aware_flag(
 /// Resolves `--devices`/`--no-devices` or `--specials`/`--no-specials` together
 /// with `-D`/`--no-D` and `-a`, in command-line order.
 ///
-/// upstream: options.c:682-683, :687-688 are POPT_ARG_VAL pairs, and
-/// options.c:1700-1709 set both `preserve_devices` and `preserve_specials` for
+/// upstream: options.c:714-715, :719-720 are POPT_ARG_VAL pairs, and
+/// options.c:1932-1941 set both `preserve_devices` and `preserve_specials` for
 /// `-a` and `-D` and clear both for `--no-D`, each at its own position. The
 /// last of them wins, so `-D --no-devices` keeps specials only and
 /// `--no-devices -D` keeps both. When `-a` comes last the explicit setting is
@@ -271,8 +271,8 @@ fn last_occurrence(matches: &clap::ArgMatches, id: &str) -> Option<usize> {
 /// the negative so clap's left-to-right resolution already reflects the winner:
 /// a later `--no-foo` clears the count, and a later `-ff` clears the negation.
 /// This mirrors upstream rsync's popt processing where `--foo` does `level++`
-/// and `--no-foo` resets `level = 0` (e.g. options.c:1698 `++preserve_atimes`,
-/// options.c:1990 `preserve_xattrs++`). The level is capped at 2 because that is
+/// and `--no-foo` resets `level = 0` (e.g. options.c:1957 `++preserve_atimes`,
+/// options.c:2311 `preserve_xattrs++`). The level is capped at 2 because that is
 /// the highest doubled letter upstream `server_options()` emits.
 ///
 /// Returns `None` when neither flag is present, so callers can distinguish

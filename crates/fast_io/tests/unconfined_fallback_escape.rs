@@ -23,8 +23,8 @@
 //! paired with a companion proving the fixture is capable of ordinary,
 //! non-escaping behaviour, so no assertion here can pass vacuously.
 //!
-//! upstream: `rsync-3.5.2/syscall.c:2128-2133` `do_rename_at()` and
-//! `:2896-2961` `ds_descend()` - upstream confines each endpoint per
+//! upstream: `syscall.c:2462-2467` `do_rename_at()` and
+//! `:3511-3576` `ds_descend()` - upstream confines each endpoint per
 //! component rather than handing a full path to the kernel.
 
 #![cfg(unix)]

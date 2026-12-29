@@ -18,7 +18,7 @@ use std::io;
 /// Uses `getpwuid_r` for thread-safe lookup. When a name converter is
 /// installed via [`super::set_name_converter`], delegates to it instead.
 pub fn lookup_user_name(uid: u32) -> LookupResult<Vec<u8>> {
-    // upstream: uidlist.c:114-121 - the converter replaces getpwuid outright.
+    // upstream: uidlist.c:126-133 - the converter replaces getpwuid outright.
     if let Some(outcome) = with_name_converter(|nc| nc.uid_to_name(uid)) {
         return outcome
             .into_lookup()
@@ -34,13 +34,13 @@ pub fn lookup_user_name(uid: u32) -> LookupResult<Vec<u8>> {
 /// Uses `getpwnam_r` for thread-safe lookup. When a name converter is
 /// installed via [`super::set_name_converter`], delegates to it instead.
 pub fn lookup_user_by_name(name: &[u8]) -> LookupResult<u32> {
-    // upstream: uidlist.c:146 `user_to_uid()` - an empty name is "no id",
+    // upstream: uidlist.c:158 `user_to_uid()` - an empty name is "no id",
     // decided before the converter or the host database is consulted.
     if name.is_empty() {
         return Ok(None);
     }
 
-    // upstream: uidlist.c:154-158 - the converter replaces getpwnam outright.
+    // upstream: uidlist.c:166-170 - the converter replaces getpwnam outright.
     if let Ok(name_str) = std::str::from_utf8(name)
         && let Some(outcome) = with_name_converter(|nc| nc.name_to_uid(name_str))
     {
@@ -56,7 +56,7 @@ pub fn lookup_user_by_name(name: &[u8]) -> LookupResult<u32> {
 /// Uses `getgrgid_r` for thread-safe lookup. When a name converter is
 /// installed via [`super::set_name_converter`], delegates to it instead.
 pub fn lookup_group_name(gid: u32) -> LookupResult<Vec<u8>> {
-    // upstream: uidlist.c:131-134 - the converter replaces getgrgid outright.
+    // upstream: uidlist.c:143-146 - the converter replaces getgrgid outright.
     if let Some(outcome) = with_name_converter(|nc| nc.gid_to_name(gid)) {
         return outcome
             .into_lookup()
@@ -72,13 +72,13 @@ pub fn lookup_group_name(gid: u32) -> LookupResult<Vec<u8>> {
 /// Uses `getgrnam_r` for thread-safe lookup. When a name converter is
 /// installed via [`super::set_name_converter`], delegates to it instead.
 pub fn lookup_group_by_name(name: &[u8]) -> LookupResult<u32> {
-    // upstream: uidlist.c:172 `group_to_gid()` - an empty name is "no id",
+    // upstream: uidlist.c:184 `group_to_gid()` - an empty name is "no id",
     // decided before the converter or the host database is consulted.
     if name.is_empty() {
         return Ok(None);
     }
 
-    // upstream: uidlist.c:180-189 - the converter replaces getgrnam outright.
+    // upstream: uidlist.c:192-201 - the converter replaces getgrnam outright.
     if let Ok(name_str) = std::str::from_utf8(name)
         && let Some(outcome) = with_name_converter(|nc| nc.name_to_gid(name_str))
     {
@@ -96,9 +96,9 @@ pub fn lookup_group_by_name(name: &[u8]) -> LookupResult<u32> {
 /// module `gid = *` directive, which installs the full group set with
 /// `setgroups`.
 ///
-/// upstream: uidlist.c:578 `getallgroups()` - `getpwuid()` then
+/// upstream: uidlist.c:645 `getallgroups()` - `getpwuid()` then
 /// `getgrouplist(pw->pw_name, pw->pw_gid, ...)`; consumed by
-/// clientserver.c:712 `want_all_groups()` (called at clientserver.c:849) for `gid = *`.
+/// clientserver.c:750 `want_all_groups()` (called at clientserver.c:889) for `gid = *`.
 pub fn supplementary_gids_for_uid(uid: u32) -> Result<Vec<u32>, io::Error> {
     user_db::user_groups(uid)
 }

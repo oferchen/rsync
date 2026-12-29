@@ -1,7 +1,7 @@
 //! An INC_RECURSE sender names each owner inline once, from its id list.
 //!
-//! upstream: flist.c:791-804 - `user_name = add_uid(uid)` /
-//! `group_name = add_gid(gid)`; uidlist.c:340-371 returns the name only on the
+//! upstream: flist.c:808-821 - `user_name = add_uid(uid)` /
+//! `group_name = add_gid(gid)`; uidlist.c:373-404 returns the name only on the
 //! id's first sighting, and only then does `XMIT_USER_NAME_FOLLOWS` /
 //! `XMIT_GROUP_NAME_FOLLOWS` carry it. Without inc_recurse no name goes
 //! inline: it travels in the trailing id list (send_id_lists).
@@ -106,6 +106,6 @@ fn inc_recurse_sender_names_each_owner_inline_once() {
         ),
         expected,
         "under INC_RECURSE the sender names each owner inline on its first \
-         sighting only (flist.c:787-800, uidlist.c:340-371)"
+         sighting only (flist.c:808-821, uidlist.c:373-404)"
     );
 }

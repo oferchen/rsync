@@ -4,7 +4,7 @@
 //! outright when `xfer_dirs` is off:
 //!
 //! ```c
-//! /* rsync-3.5.2/flist.c:2974-2977 */
+//! /* flist.c:3061-3064 */
 //! if (S_ISDIR(st.st_mode) && !xfer_dirs) {
 //!         rprintf(FINFO, "skipping directory %s\n", fbuf);
 //!         continue;
@@ -12,12 +12,12 @@
 //! ```
 //!
 //! `xfer_dirs` resolves to `-d`, or `-r`, or `--list-only` when neither was
-//! given (`options.c:2323-2329`); `--files-from` forces it on
-//! (`options.c:2316-2317`). The `continue` is total: no directory entry, no
+//! given (`options.c:2774-2780`); `--files-from` forces it on
+//! (`options.c:2767-2768`). The `continue` is total: no directory entry, no
 //! children, and - under `--relative` - none of the operand's implied parents.
 //!
 //! The DOTDIR spellings are NOT exempt. `dir/` and `dir/.` are rewritten to
-//! `dir/.` with `name_type = DOTDIR_NAME` (`flist.c:2826-2844`), but they still
+//! `dir/.` with `name_type = DOTDIR_NAME` (`flist.c:2914-2932`), but they still
 //! `link_stat` as a directory, so they hit this same skip. The marker decides
 //! "contents of" only once directories are being transferred at all.
 //!
@@ -148,7 +148,7 @@ fn a_dotdir_operand_without_xfer_dirs_transfers_nothing() {
         let (entries, stdout) = pull(operand, &["-lptgoD"]);
         assert!(
             entries.is_empty(),
-            "`{operand}` without -r/-d must deliver nothing (upstream flist.c:2974 \
+            "`{operand}` without -r/-d must deliver nothing (upstream flist.c:3061 \
              `continue`s the argument); got {entries:?}"
         );
         assert!(
@@ -180,7 +180,7 @@ fn a_relative_directory_operand_emits_no_implied_parents() {
     let (entries, _) = pull("sub/", &["-lptgoD", "-R"]);
     assert!(
         entries.is_empty(),
-        "the flist.c:2963 `continue` runs BEFORE send_implied_dirs (flist.c:2978), \
+        "the flist.c:3061 `continue` runs BEFORE send_implied_dirs (flist.c:3076), \
          so a skipped operand contributes no ancestor chain either; got {entries:?}"
     );
 }
@@ -217,7 +217,7 @@ fn recursion_still_delivers_the_whole_subtree() {
     );
 }
 
-/// `--list-only` is upstream's third `xfer_dirs` source (`options.c:2384`), so
+/// `--list-only` is upstream's third `xfer_dirs` source (`options.c:2780`), so
 /// the same operand with no `-r`/`-d` still lists.
 #[test]
 fn list_only_keeps_xfer_dirs_on() {
@@ -238,7 +238,7 @@ fn list_only_keeps_xfer_dirs_on() {
     let stdout = output.stdout_str();
     assert!(
         stdout.contains("top.txt"),
-        "--list-only sets xfer_dirs (options.c:2329), so the listing must still \
+        "--list-only sets xfer_dirs (options.c:2780), so the listing must still \
          happen; got stdout {stdout:?}"
     );
     assert!(
@@ -268,14 +268,14 @@ fn a_pushed_dotdir_operand_is_skipped_and_named_too() {
     assert!(delivered(&fx.dest).is_empty(), "a push must skip it too");
     assert!(
         output.stdout_contains("skipping directory .\n"),
-        "upstream log.c:402-410 puts FINFO on stdout, not stderr; got stdout {:?}",
+        "upstream log.c:590-599 puts FINFO on stdout, not stderr; got stdout {:?}",
         output.stdout_str()
     );
 }
 
 /// `--quiet` silences it. Upstream applies that on `rwrite()`'s FINFO arm
-/// (`log.c:344-346`), which sits BEFORE the `am_server` frame send at
-/// `log.c:357` and is met again when the peer's frame is delivered through
+/// (`log.c:613-615`), which sits BEFORE the `am_server` frame send at
+/// `log.c:626` and is met again when the peer's frame is delivered through
 /// `read_a_msg()`. Both ends therefore drop the line.
 #[test]
 fn quiet_suppresses_the_skip_line() {
@@ -297,7 +297,7 @@ fn the_local_executor_names_a_skipped_dotdir_operand() {
         assert!(entries.is_empty(), "got {entries:?}");
         assert!(
             stdout.contains("skipping directory .\n"),
-            "`{operand}` must name the skip `.` (upstream flist.c:2976 with the \
+            "`{operand}` must name the skip `.` (upstream flist.c:3063 with the \
              `fn` half of the dir/fn split); got stdout {stdout:?}"
         );
     }

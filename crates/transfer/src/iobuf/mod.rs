@@ -1,11 +1,11 @@
 //! One owner for both directions of a transfer connection.
 //!
 //! Upstream keeps a single file-scope `iobuf` that holds the input and output
-//! buffers, both descriptors and the multiplex state (upstream: io.c:101-110),
+//! buffers, both descriptors and the multiplex state (upstream: io.c:104-113),
 //! and every read and every flush goes through `perform_io()` on that one
-//! object (io.c:647). Nothing in upstream can write without the reader's state
+//! object (io.c:1118). Nothing in upstream can write without the reader's state
 //! in reach, which is what lets `perform_io()` read peer input while it waits
-//! to write and drain the peer's messages when a write fails (io.c:961-967).
+//! to write and drain the peer's messages when a write fails (io.c:1031-1037).
 //!
 //! [`IoBuf`] is that owner. A role receives one `&mut IoBuf` instead of a
 //! reader and a writer threaded side by side, so the decisions that need both
@@ -28,7 +28,7 @@ pub(crate) use self::timeout::IoTimeout;
 /// it is whatever errno it carries: `EPIPE` once the peer is gone, or
 /// `ECONNRESET` when the peer closed with input unread.
 ///
-/// upstream: io.c:961-967 perform_io() - `rsyserr(FERROR_SOCKET, errno,
+/// upstream: io.c:1031-1037 perform_io() - `rsyserr(FERROR_SOCKET, errno,
 /// "write error")`, then `exit_cleanup(RERR_SOCKETIO)`.
 #[derive(Debug)]
 pub struct PeerWriteError(io::Error);
@@ -120,9 +120,9 @@ impl<I: BufferedInputHint, W: Write> IoBuf<I, W> {
     /// Whether the next read is served from bytes already received, so a
     /// pending flush need not happen first.
     ///
-    /// upstream: io.c:661 - `perform_io(needed, PIO_NEED_INPUT)` returns at
+    /// upstream: io.c:700 - `perform_io(needed, PIO_NEED_INPUT)` returns at
     /// once when `iobuf.in.len >= needed`, without touching the output; only a
-    /// read that must wait drives the output flush (io.c:742-779).
+    /// read that must wait drives the output flush (io.c:781-818).
     pub(crate) fn input_buffered(&self) -> bool {
         self.input.has_buffered_input()
     }
@@ -137,7 +137,7 @@ impl<I: BufferedInputHint, W: Write> IoBuf<I, W> {
 impl<R: Read, W: Write> IoBuf<ServerReader<R>, W> {
     /// Starts demultiplexing the input.
     ///
-    /// upstream: io.c:2706 io_start_multiplex_in() switches the one `iobuf`.
+    /// upstream: io.c:2834 io_start_multiplex_in() switches the one `iobuf`.
     pub(crate) fn activate_input_multiplex(&mut self) -> io::Result<()> {
         self.input.activate_multiplex_in_place()
     }

@@ -203,7 +203,7 @@ mod comment_handling {
     }
 
     /// Test: A `#` comment is only recognised at the very start of the line.
-    /// upstream: exclude.c:1805-1806 parse_filter_file - leading whitespace is not
+    /// upstream: exclude.c:1825-1826 parse_filter_file - leading whitespace is not
     /// stripped, so `  # ...` is not a comment; it reaches parse_rule_tok and
     /// errors with "Unknown filter rule".
     #[test]
@@ -289,7 +289,7 @@ mod blank_line_handling {
     }
 
     /// Test: A whitespace-only line is not blank and is not skipped.
-    /// upstream: exclude.c:1805-1806 - only truly-empty lines are skipped; a line of
+    /// upstream: exclude.c:1825-1826 - only truly-empty lines are skipped; a line of
     /// spaces reaches parse_rule_tok and errors ("Unknown filter rule").
     #[test]
     fn whitespace_only_line_is_rejected() {
@@ -335,7 +335,7 @@ mod blank_line_handling {
     }
 
     /// Test: File with only (truly empty) blank lines produces no rules.
-    /// upstream: exclude.c:1805-1806 - empty lines are skipped; whitespace-only lines
+    /// upstream: exclude.c:1825-1826 - empty lines are skipped; whitespace-only lines
     /// would instead error, so this fixture uses only newlines.
     #[test]
     fn only_blank_lines() {
@@ -602,7 +602,7 @@ mod line_ending_handling {
 
     /// Test: Old Mac line endings (CR only) - three separate rules.
     ///
-    /// upstream: exclude.c:1774 - `ch == '\n' || ch == '\r'` ends the record,
+    /// upstream: exclude.c:1788 - `ch == '\n' || ch == '\r'` ends the record,
     /// so a CR-only file is three rules, not one. This test previously asserted
     /// the opposite ("consistent with most Unix tools"), which is not the rule
     /// rsync implements: the single record it produced carried the `\r` and the

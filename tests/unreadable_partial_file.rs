@@ -12,10 +12,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/generator.c:2213-2219`, `:2355-2368` - the lookup and the
+//! - `generator.c:2648-2654`, `:2789-2803` - the lookup and the
 //!   `failed to open %s, continuing` line.
-//! - `rsync-3.5.2/receiver.c:1110-1123` - the daemon's refusal and the
-//!   no-basis fallback; `:1307-1316` - only a used partial is removed.
+//! - `receiver.c:1251-1264` - the daemon's refusal and the
+//!   no-basis fallback; `:1467-1476` - only a used partial is removed.
 
 #![cfg(unix)]
 

@@ -2,18 +2,18 @@
 //! rsync 3.5.2's `skipping non-regular file "NAME"` line.
 //!
 //! ```c
-//! /* generator.c:2150-2155 recv_generator() */
+//! /* generator.c:2553-2558 recv_generator() */
 //! if (ftype != FT_REG) {
 //!     if (INFO_GTE(NONREG, 1)) { ... rprintf(FINFO, "skipping non-regular file \"%s\"\n", fname); }
 //!     goto cleanup;
 //! }
 //! ```
 //!
-//! A symlink reaches that line without `--links` (generator.c:1985), a FIFO
-//! without `--specials` (generator.c:2072-2074). NONREG is the only word of
-//! `info_verbosity[0]` (options.c:257), so the line prints at default
+//! A symlink reaches that line without `--links` (generator.c:2388), a FIFO
+//! without `--specials` (generator.c:2475-2477). NONREG is the only word of
+//! `info_verbosity[0]` (options.c:281), so the line prints at default
 //! verbosity, and `--info=nonreg0` or a daemon `max verbosity` below 0
-//! (options.c:547-573) drops it. On a push the generator runs on the server and
+//! (options.c:575-601) drops it. On a push the generator runs on the server and
 //! the line reaches the client as `MSG_INFO`.
 //!
 //! Three gaps hid it from an oc peer: the receiver skipped these entries in
@@ -47,7 +47,7 @@ const CASES: &[(&[&str], &[&str])] = &[
     (&["-rl", "--specials"], &[]),
     (&["-r", "--info=nonreg0"], &[]),
     (&["-r", "-q"], &[]),
-    // upstream: generator.c:1675-1681 - a listing returns before the skip.
+    // upstream: generator.c:2016-2022 - a listing returns before the skip.
     (&["-r", "--list-only"], &[]),
 ];
 
@@ -191,7 +191,7 @@ fn a_daemon_push_prints_the_notice_unless_max_verbosity_is_negative() {
         };
         assert_eq!(found, expected, "oc daemon push {flags:?}");
     }
-    // upstream: options.c:547-573 - a negative cap leaves NONREG at 0.
+    // upstream: options.c:575-601 - a negative cap leaves NONREG at 0.
     let Some(found) = daemon_push(&fixture, &oc, &oc, -1, &["-r"], "dcap") else {
         println!("SKIP: no loopback port available");
         return;

@@ -1,7 +1,7 @@
 //! A network receiver must keep names that are not valid UTF-8 byte-exact.
 //!
-//! Upstream never decodes a file name: `flist.c:3306` compares raw bytes in
-//! `flist_sort_and_clean()` and `receiver.c:322 get_tmpname()` copies raw
+//! Upstream never decodes a file name: `flist.c:3398` compares raw bytes in
+//! `flist_sort_and_clean()` and `receiver.c:343 get_tmpname()` copies raw
 //! bytes into the temp path. oc lost such names two ways: the receiver's
 //! duplicate pass compared lossy names, so distinct non-UTF-8 names looked
 //! equal and all but one were dropped with exit code 0; and the temp name was

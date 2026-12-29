@@ -3,8 +3,8 @@
 /// hook wrote.
 ///
 /// `early_input` is sent as upstream's pre-module-name `#early_input=<len>`
-/// line plus the raw bytes (clientserver.c:320-322, decoded at
-/// clientserver.c:1541-1548).
+/// line plus the raw bytes (clientserver.c:351-353, decoded at
+/// clientserver.c:1638-1645).
 #[cfg(unix)]
 fn early_exec_hook_capture(early_input: Option<&[u8]>) -> String {
     let _lock = ENV_LOCK.lock().expect("env lock");
@@ -81,7 +81,7 @@ fn early_exec_hook_capture(early_input: Option<&[u8]>) -> String {
     drop(stream);
     let _ = finish_daemon(handle);
 
-    // upstream: clientserver.c:1009 `finish_pre_exec()` waits for the hook
+    // upstream: clientserver.c:1045 `finish_pre_exec()` waits for the hook
     // before the session answers OK, so it has finished once the daemon has.
     let text = fs::read_to_string(&marker).expect("early exec hook wrote its marker");
     assert!(!text.is_empty(), "early exec hook wrote an empty marker");
@@ -92,11 +92,11 @@ fn early_exec_hook_capture(early_input: Option<&[u8]>) -> String {
 /// stdin, and the hook must see `RSYNC_REQUEST=(NONE)`.
 ///
 /// Early exec is the only hook that gets those bytes: upstream writes them
-/// under `exec_type == 1` (clientserver.c:630-631) and frees `early_input`
-/// (clientserver.c:1035-1038) before the pre-xfer and name-converter args are
+/// under `exec_type == 1` (clientserver.c:668-669) and frees `early_input`
+/// (clientserver.c:1075-1078) before the pre-xfer and name-converter args are
 /// written at all. It also passes a NULL request, which
-/// `write_pre_exec_args` renders as `(NONE)` (clientserver.c:614-615, called
-/// at clientserver.c:1004).
+/// `write_pre_exec_args` renders as `(NONE)` (clientserver.c:652-653, called
+/// at clientserver.c:1044).
 #[cfg(unix)]
 #[test]
 fn daemon_early_exec_receives_early_input_on_stdin() {

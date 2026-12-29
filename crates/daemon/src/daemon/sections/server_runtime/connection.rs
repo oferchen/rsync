@@ -17,7 +17,7 @@ struct AcceptLoopState<'a> {
     /// Concurrent connection cap consulted by the accept loop before
     /// dispatching a worker. `None` disables the check.
     ///
-    /// upstream: clientserver.c:795-805 enforces the per-module `max
+    /// upstream: clientserver.c:831-841 enforces the per-module `max
     /// connections` directive via `claim_connection()`. Deviation from
     /// upstream: this daemon-wide cap has no upstream counterpart; it applies
     /// the same refusal across every module.
@@ -39,7 +39,7 @@ struct AcceptLoopState<'a> {
     proxy_policy: ProxyProtocolPolicy,
     /// Daemon-wide `timeout`, bounding each connection's pre-module handshake.
     ///
-    /// upstream: clientserver.c:1451 arms the handshake deadline from
+    /// upstream: clientserver.c:1535 arms the handshake deadline from
     /// `daemon_handshake_timeout(-1)`, the GLOBAL value.
     daemon_timeout: Option<NonZeroU64>,
     /// The `daemon gid` / `daemon uid` value that did not resolve; every
@@ -52,7 +52,7 @@ struct AcceptLoopState<'a> {
     /// because no connection can be accepted, and therefore no child forked,
     /// before the loop starts.
     ///
-    /// upstream: `socket.c:761-768` `start_accept_loop()`.
+    /// upstream: `socket.c:762-769` `start_accept_loop()`.
     #[cfg(unix)]
     listener_fds: Vec<std::os::fd::RawFd>,
 }
@@ -63,7 +63,7 @@ struct AcceptLoopState<'a> {
 /// step does can end the daemon: reaping a worker only reports one finished
 /// session, and reload/status failures are logged in place. That mirrors
 /// upstream's accept loop, whose body has no error exit at all
-/// (socket.c:732-786).
+/// (socket.c:733-787).
 fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
     reap_finished_workers(&mut state.workers, state.log_sink);
 
@@ -77,7 +77,7 @@ fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
     }
 
     // Deviation from upstream: SIGUSR1 stops accepting new connections and
-    // lets active transfers drain; upstream's main.c:1688 sigusr1_handler()
+    // lets active transfers drain; upstream's main.c:1878 sigusr1_handler()
     // exits immediately with RERR_SIGNAL1.
     if state.signal_flags.graceful_exit.load(Ordering::Relaxed) {
         if let Some(log) = state.log_sink {
@@ -116,7 +116,7 @@ fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
     }
 
     // Deviation from upstream: SIGUSR2 logs a daemon progress summary;
-    // upstream's main.c:1699 sigusr2_handler() only makes a receiver child
+    // upstream's main.c:1889 sigusr2_handler() only makes a receiver child
     // wrap up.
     if state
         .signal_flags
@@ -153,7 +153,7 @@ fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
 /// stream (matching upstream's wording byte for byte). The accept loop
 /// keeps running.
 ///
-/// upstream: clientserver.c:795-805 - `claim_connection()` enforces the
+/// upstream: clientserver.c:831-841 - `claim_connection()` enforces the
 /// per-module `lp_max_connections()` cap and emits
 /// `@ERROR: max connections (%d) reached -- try again later\n` to the
 /// client via `io_printf(f_out, ...)`.
@@ -232,7 +232,7 @@ pub(crate) fn log_max_connections_rejection(
 /// `fork` does that, and upstream treats it the same way, by continuing the
 /// accept loop rather than ending the daemon.
 ///
-/// upstream: `socket.c:761-785` `start_accept_loop()` forks per connection;
+/// upstream: `socket.c:762-786` `start_accept_loop()` forks per connection;
 /// oc does the same on Unix and keeps a thread backing on Windows, which has
 /// no `fork`. See [`SessionBacking`].
 fn spawn_connection_worker(
@@ -259,7 +259,7 @@ fn spawn_connection_worker(
 
     #[cfg(windows)]
     if let Some(spawn) = state.session_spawn.as_ref() {
-        // upstream: socket.c:761-777 - one child per connection; the parent
+        // upstream: socket.c:762-778 - one child per connection; the parent
         // keeps only the child and closes its copy of the socket.
         let backing = match spawn.start(&stream) {
             Ok(child) => SessionBacking::Process(child),
@@ -305,7 +305,7 @@ fn spawn_connection_worker(
 /// confined to that child, which is the whole point - both are process-wide,
 /// so a thread-backed session leaks them into every later connection.
 ///
-/// upstream: `socket.c:761-773` `start_accept_loop()`.
+/// upstream: `socket.c:762-774` `start_accept_loop()`.
 #[cfg(unix)]
 fn fork_session_backing(
     context: ConnectionContext,
@@ -322,7 +322,7 @@ fn fork_session_backing(
             // inherited: it serves exactly one already-accepted connection, and
             // a listener held open here keeps the port bound for this child's
             // whole lifetime.
-            // upstream: `socket.c:761-768`.
+            // upstream: `socket.c:762-769`.
             platform::session_fork::close_inherited_listeners(&state.listener_fds);
             let code = serve_forked_session(&context, stream, raw_peer_addr, peer_addr);
             // `_exit`, never a return: the child shares the parent's buffered
@@ -333,7 +333,7 @@ fn fork_session_backing(
         Ok(platform::session_fork::ForkSide::Parent { child_pid }) => {
             // The parent must not hold the accepted socket: while it stays
             // open the peer cannot observe the child's close.
-            // upstream: `socket.c:784` `close(fd)` in the parent arm.
+            // upstream: `socket.c:785` `close(fd)` in the parent arm.
             drop(stream);
             Some(SessionBacking { child_pid })
         }
@@ -349,7 +349,7 @@ fn fork_session_backing(
 /// multithreaded process can inherit locks held by threads it does not have.
 /// A count the platform cannot read passes.
 ///
-/// upstream: socket.c:760 forks straight from `start_accept_loop()`, and the
+/// upstream: socket.c:761 forks straight from `start_accept_loop()`, and the
 /// daemon process never starts a thread.
 #[cfg(unix)]
 fn debug_assert_single_threaded() {
@@ -374,7 +374,7 @@ fn serve_forked_session(
     peer_addr: SocketAddr,
 ) -> i32 {
     match context.serve_session(stream, raw_peer_addr) {
-        // upstream: cleanup.c:265 - the child exits with its session's code.
+        // upstream: cleanup.c:285 - the child exits with its session's code.
         Ok(code) => code.map_or(0, ExitCode::as_i32),
         Err(error) => {
             report_session_failure(Some(peer_addr), &error, context.log_sink.as_ref());
@@ -384,7 +384,7 @@ fn serve_forked_session(
 }
 
 /// How long the accept loop pauses after a session child could not be
-/// created. upstream: `socket.c:776-779` - "This might have happened because
+/// created. upstream: `socket.c:777-780` - "This might have happened because
 /// we're overloaded. Sleep briefly before trying to accept again."
 const CHILD_FAILURE_PAUSE: Duration = Duration::from_secs(2);
 
@@ -393,7 +393,7 @@ const CHILD_FAILURE_PAUSE: Duration = Duration::from_secs(2);
 /// session process on Windows): reports it, closes the socket and pauses
 /// before the accept loop accepts again. The daemon itself carries on.
 ///
-/// upstream: `socket.c:773-779` `rsyserr(FERROR, errno, "could not create
+/// upstream: `socket.c:774-780` `rsyserr(FERROR, errno, "could not create
 /// child server process")`, `close(fd)`, `sleep(2)`.
 fn refuse_unforkable_connection(
     error: &io::Error,
@@ -415,7 +415,7 @@ fn refuse_unforkable_connection(
 /// Applies socket options to a stream the async accept path accepted.
 ///
 /// The async listener is bound by tokio, so the options cannot reach it
-/// before bind(2) as socket.c:606-610 does for the sync listener; they are
+/// before bind(2) as socket.c:607-611 does for the sync listener; they are
 /// applied to each accepted connection instead. Skipped for stdio streams,
 /// which have no socket.
 #[cfg_attr(not(feature = "async-daemon"), allow(dead_code))]
@@ -461,7 +461,7 @@ fn handle_accepted_connection(
     state: &mut AcceptLoopState<'_>,
 ) -> bool {
     apply_accepted_stream_tcp_notsent_lowat(&tcp_stream);
-    // upstream: clientserver.c:1539 - the daemon enables SO_KEEPALIVE on the
+    // upstream: clientserver.c:1626 - the daemon enables SO_KEEPALIVE on the
     // accepted client socket; the configured socket options went to the
     // listener before bind(2).
     enable_accepted_stream_keepalive(&tcp_stream, state.log_sink);

@@ -41,9 +41,9 @@ pub struct WriteConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `compat.c:789-790`: `if (compat_flags & CF_INPLACE_PARTIAL_DIR) inplace_partial = 1;`
-    /// - `receiver.c:1153-1155`: `one_inplace = inplace_partial && partial_dir && ...`
-    /// - `sender.c:629`: `updating_basis_file = (inplace_partial && fnamecmp_type == FNAMECMP_PARTIAL_DIR) || ...`
+    /// - `compat.c:814-815`: `if (compat_flags & CF_INPLACE_PARTIAL_DIR) inplace_partial = 1;`
+    /// - `receiver.c:1294-1296`: `one_inplace = inplace_partial && partial_dir && ...`
+    /// - `sender.c:688`: `updating_basis_file = (inplace_partial && fnamecmp_type == FNAMECMP_PARTIAL_DIR) || ...`
     pub inplace_partial: bool,
     /// Write data to device files instead of creating with mknod (`--write-devices`).
     pub write_devices: bool,
@@ -56,7 +56,7 @@ pub struct WriteConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:791`: `--delay-updates` option; `options.c:3067-3068` forwards it
+    /// - `options.c:839`: `--delay-updates` option; `options.c:3627-3628` forwards it
     /// - `receiver.c`: deferred rename sweep at end of transfer
     pub delay_updates: bool,
     /// Defers symlink creation until after regular files and `--delay-updates`
@@ -86,8 +86,8 @@ pub struct WriteConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `syscall.c:1603-1613` - `do_open()` ORs `O_NOATIME` into flags.
-    /// - `syscall.c:2811-2830` - `do_open_nofollow()` (added in 3.4.2).
+    /// - `syscall.c:1968-1978` - `do_open()` ORs `O_NOATIME` into flags.
+    /// - `syscall.c:3217-3236` - `do_open_nofollow()` (added in 3.4.2).
     pub open_noatime: bool,
 }
 
@@ -122,32 +122,32 @@ pub struct DeletionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:127`: `#define EARLY_DELETE_DONE_MSG() (!(delete_during == 2 || delete_after))`
+    /// - `generator.c:3410`: `#define EARLY_DELETE_DONE_MSG() (!(delete_during == 2 || delete_after))`
     pub late_delete: bool,
     /// Whether the user explicitly asked for `--delete-before`.
     ///
     /// Plain `--delete` leaves this false: upstream resolves a bare
-    /// `delete_mode` to `delete_during` at protocol >= 30 (compat.c:683-688)
+    /// `delete_mode` to `delete_during` at protocol >= 30 (compat.c:699-704)
     /// only after `set_allow_inc_recurse()` has run, so it never counts as a
     /// before-delete there.
     ///
-    /// upstream: options.c:738 `--delete-before` sets `delete_before`;
-    /// compat.c:174-176 disallows inc-recursion for a receiver with it.
+    /// upstream: options.c:778 `--delete-before` sets `delete_before`;
+    /// compat.c:179-181 disallows inc-recursion for a receiver with it.
     pub delete_before: bool,
     /// Whether the delete *pass* (the extraneous-entry decision) is deferred
     /// until after the per-file transfer completes.
     ///
     /// True ONLY for `--delete-after` (`delete_after` in upstream), which runs
-    /// `do_delete_pass()` at the very end (generator.c:2901-2902) once every
+    /// `do_delete_pass()` at the very end (generator.c:3451-3452) once every
     /// file - including each destination `.rsync-filter` merge file - has landed,
     /// so per-directory merge protect rules apply at delete time.
     ///
     /// NOT set for `--delete-delay` (`delete_during == 2`): upstream makes the
     /// delete *decision* during the walk (delete_in_dir via remember_delete,
-    /// generator.c:351-352, 1924-1927) - before that directory's `.rsync-filter` has been
+    /// generator.c:412-413, 2362-2365) - before that directory's `.rsync-filter` has been
     /// received - so its victim set matches `--delete-during` / `--delete-before`,
     /// but it defers the physical unlink to `do_delayed_deletions()` after the
-    /// whole transfer (generator.c:2899-2900). The receiver therefore *collects* the
+    /// whole transfer (generator.c:3449-3450). The receiver therefore *collects* the
     /// delay victims at the early site and *executes* them at the late site (a
     /// mid-transfer abort leaves them in place), rather than deferring the
     /// decision the way `--delete-after` does. This is distinct from
@@ -170,7 +170,7 @@ pub struct DeletionConfig {
     /// no per-item output: no deletion or name info level and no forwarded
     /// `--log-format` (see `InfoFlags::reports_deletions`).
     ///
-    /// upstream: `log.c:997-1006` + `clientserver.c:1226-1230`.
+    /// upstream: `log.c:1192-1201` + `clientserver.c:1262-1266`.
     pub suppress_msg_deleted: bool,
 }
 
@@ -192,16 +192,16 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2520` - `set_io_timeout(io_timeout)` at the end of
+    /// - `options.c:2991` - `set_io_timeout(io_timeout)` at the end of
     ///   `parse_arguments()`, which the server runs over the received argv.
-    /// - `io.c:1284` - `set_io_timeout()` derives `allowed_lull` from it.
+    /// - `io.c:1380` - `set_io_timeout()` derives `allowed_lull` from it.
     pub io_timeout: Option<u32>,
     /// The diagnostic route this server process was asked for (upstream
     /// `msgs2stderr` with `saw_stderr_opt`): `None` keeps the default, which
     /// [`crate::writer::MessageRoute::resolve`] picks from the protocol. A daemon
     /// not run over a remote shell sets [`crate::writer::MessageRoute::Frames`].
     ///
-    /// upstream: options.c:103, options.c:2095-2096, clientserver.c:1181-1182.
+    /// upstream: options.c:108, options.c:2387-2388, clientserver.c:1217-1218.
     pub msgs2stderr: Option<crate::writer::MessageRoute>,
     /// Name of the daemon module this server process is serving, when any.
     ///
@@ -213,8 +213,8 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `clientserver.c:821` - `module_id = i` in `rsync_module()`.
-    /// - `util1.c:1548` - `if (module_id >= 0)` in `full_fname()`.
+    /// - `clientserver.c:861` - `module_id = i` in `rsync_module()`.
+    /// - `util1.c:1670` - `if (module_id >= 0)` in `full_fname()`.
     pub daemon_module: Option<String>,
     /// Absolute on-disk root of the daemon module this server process serves.
     ///
@@ -228,9 +228,9 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `clientserver.c:916` - `module_chdir = normalize_path(module_dir, ..)`
-    /// - `clientserver.c:1059` - `change_dir(module_chdir, CD_NORMAL)`
-    /// - `util1.c:1543` - `p1 = curr_dir + module_dirlen`
+    /// - `clientserver.c:956` - `module_chdir = normalize_path(module_dir, ..)`
+    /// - `clientserver.c:1099` - `change_dir(module_chdir, CD_NORMAL)`
+    /// - `util1.c:1665` - `p1 = curr_dir + module_dirlen`
     pub daemon_module_root: Option<PathBuf>,
     /// The module root this session serves, upstream's `module_dir`, recorded
     /// once at session setup. `None` outside a daemon server process.
@@ -244,10 +244,10 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `util1.c:1242-1249` - `sanitize_path()` roots a leading `/` at
+    /// - `util1.c:1364-1371` - `sanitize_path()` roots a leading `/` at
     ///   `module_dir`
-    /// - `util1.c:1540-1547` - `full_fname()` strips `module_dirlen`
-    /// - `main.c:1266-1279`, `options.c:2423-2431` - the filter check strips
+    /// - `util1.c:1662-1669` - `full_fname()` strips `module_dirlen`
+    /// - `main.c:1380-1393`, `options.c:2894-2902` - the filter check strips
     ///   `module_dirlen`
     pub served_root: Option<ServedRoot>,
     /// The served module's `insecure links` setting, carried per connection.
@@ -265,13 +265,13 @@ pub struct ConnectionConfig {
     /// the confinement of a *concurrent* connection to a module that never
     /// opted out - measured at 47 of 80 concurrent rounds before this field
     /// existed. `false` outside a daemon server process, which is the safe
-    /// default and upstream's own (`options.c:134` `int insecure_links = 0;`).
+    /// default and upstream's own (`options.c:144` `int insecure_links = 0;`).
     ///
     /// # Upstream Reference
     ///
-    /// - `syscall.c:139-143` - `symlink_optout_allowed()`; the `am_daemon` arm
+    /// - `syscall.c:158-162` - `symlink_optout_allowed()`; the `am_daemon` arm
     ///   is `module_id >= 0 && lp_insecure_links(module_id)`.
-    /// - `syscall.c:133-138` - why a forwarded `--insecure-links` is inert here.
+    /// - `syscall.c:152-157` - why a forwarded `--insecure-links` is inert here.
     pub daemon_insecure_links: bool,
     /// Whether the client asked for a dry run on this side only (`-M-n`).
     ///
@@ -285,16 +285,16 @@ pub struct ConnectionConfig {
     /// at once. A daemon deliberately ignores `--confine-root`: its module
     /// directory is already the boundary, and the option arrives in a
     /// peer-supplied argv, where honouring it could only *widen* the module
-    /// (options.c:2391-2395). Mirrored by
+    /// (options.c:2862-2866). Mirrored by
     /// [`GeneratorContext::source_open`](crate::generator::GeneratorContext),
     /// which reads [`daemon_module_root`](Self::daemon_module_root) for a
     /// daemon and this field otherwise.
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:64-65` - `confine_root` / `confine_rootlen`
-    /// - `options.c:2391-2408` - daemon-ignores / absolute / normalize rules
-    /// - `syscall.c:163` - `confinement_root()`
+    /// - `options.c:68-69` - `confine_root` / `confine_rootlen`
+    /// - `options.c:2862-2879` - daemon-ignores / absolute / normalize rules
+    /// - `syscall.c:183` - `confinement_root()`
     pub confine_root: Option<PathBuf>,
     /// Filter rules to send to remote daemon (client_mode only).
     pub filter_rules: Vec<FilterRuleWireFormat>,
@@ -315,7 +315,7 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2232-2237` - `need_unsorted_flist` is set only while
+    /// - `options.c:2516-2521` - `need_unsorted_flist` is set only while
     ///   `protect_args != 2`, that is, in the first pass
     pub unsorted_flist: Option<bool>,
     /// Whether the session runs under `--protect-args` / `--secluded-args`
@@ -332,8 +332,8 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `compat.c:547`: compression vstrings skipped when compress_choice is set
-    /// - `options.c:2999`: `--compress-choice=ALGO` sent as long-form arg
+    /// - `compat.c:553`: compression vstrings skipped when compress_choice is set
+    /// - `options.c:3553`: `--compress-choice=ALGO` sent as long-form arg
     pub compress_choice: Option<protocol::CompressionAlgorithm>,
     /// Worker thread count for zstd's `ZSTD_c_nbWorkers` (`--compress-threads=N`).
     ///
@@ -343,7 +343,7 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:93`: `do_compression_threads` global
+    /// - `options.c:98`: `do_compression_threads` global
     /// - `token.c:752`: `ZSTD_CCtx_setParameter(.., ZSTD_c_nbWorkers, ..)`
     pub compression_threads: Option<std::num::NonZeroU8>,
     /// Whole-stream compression store triggered by a daemon module's
@@ -378,7 +378,7 @@ pub struct ConnectionConfig {
     /// # Upstream Reference
     ///
     /// - `io.c:forward_filesfrom_data()` - forwards local file to socket
-    /// - `main.c:1429` - `start_filesfrom_forwarding(filesfrom_fd)`
+    /// - `main.c:1551` - `start_filesfrom_forwarding(filesfrom_fd)`
     pub files_from_data: Option<Vec<u8>>,
     /// The client's `--copy-as=USER[:GROUP]` spec. It is never forwarded:
     /// the client takes the identity itself, the receiver before its filter
@@ -386,7 +386,7 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1393`, `main.c:1428` - `become_copy_as_user()` in `client_run()`
+    /// - `main.c:1511`, `main.c:1546` - `become_copy_as_user()` in `client_run()`
     pub copy_as: Option<std::ffi::OsString>,
     /// Remote source arguments the client requested on a pull, recorded as
     /// implied includes to validate the received file list (CVE-2022-29154).
@@ -400,9 +400,9 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1581,1605` - `add_implied_include()` per requested source arg
+    /// - `main.c:1775,1799` - `add_implied_include()` per requested source arg
     /// - `exclude.c:476` `add_implied_include()`
-    /// - `flist.c:1368` `recv_file_entry()` - the receiver-side name check
+    /// - `flist.c:1391` `recv_file_entry()` - the receiver-side name check
     pub implied_source_args: Vec<Vec<u8>>,
     /// Whether the leading daemon module name must be stripped from each
     /// [`implied_source_args`] entry before it is compiled into an implied
@@ -410,9 +410,9 @@ pub struct ConnectionConfig {
     ///
     /// This mirrors the `skip_daemon_module` argument upstream passes to
     /// `add_implied_include()`: it is set only when the recorded arg is a raw
-    /// daemon `module/path` operand (`main.c:1605` passes `daemon_connection`).
+    /// daemon `module/path` operand (`main.c:1799` passes `daemon_connection`).
     /// Forwarded `--files-from` entries are already module-relative and must
-    /// never be stripped (`io.c:512,549` pass `0`), so this stays `false` for
+    /// never be stripped (`io.c:531,568` pass `0`), so this stays `false` for
     /// them even on a daemon connection.
     ///
     /// It is recorded as a stable flag rather than being re-derived at
@@ -423,8 +423,8 @@ pub struct ConnectionConfig {
     /// # Upstream Reference
     ///
     /// - `exclude.c:494-499` `add_implied_include()` - the module-name strip
-    /// - `main.c:1605` - daemon operand recorded with `skip_daemon_module=1`
-    /// - `io.c:512,549` - files-from entries recorded with `skip_daemon_module=0`
+    /// - `main.c:1799` - daemon operand recorded with `skip_daemon_module=1`
+    /// - `io.c:531,568` - files-from entries recorded with `skip_daemon_module=0`
     ///
     /// [`implied_source_args`]: Self::implied_source_args
     /// [`files_from_data`]: Self::files_from_data
@@ -435,7 +435,7 @@ pub struct ConnectionConfig {
     /// `Some` only when the local process is the sender (`am_sender`) and a
     /// non-zero limit is in effect: a client push, an SSH `--server --sender`,
     /// or a daemon-sender on a pull. The receiver leaves this `None`, mirroring
-    /// upstream `main.c:1096` where the receiver sets `bwlimit_writemax = 0`.
+    /// upstream `main.c:1176` where the receiver sets `bwlimit_writemax = 0`.
     /// A `None` value (or a zero rate) is a no-op passthrough on the wire.
     ///
     /// The live [`bandwidth::BandwidthLimiter`] is constructed from these
@@ -443,10 +443,10 @@ pub struct ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:952-953,980` - clamp each write to `bwlimit_writemax`, then
+    /// - `io.c:1022-1023,1050` - clamp each write to `bwlimit_writemax`, then
     ///   `sleep_for_bwlimit(n)`.
-    /// - `options.c:2546-2548` - `bwlimit_writemax = bwlimit * 128`, min 512.
-    /// - `main.c:1096` - the receiver disables its own bwlimit.
+    /// - `options.c:3026-3028` - `bwlimit_writemax = bwlimit * 128`, min 512.
+    /// - `main.c:1176` - the receiver disables its own bwlimit.
     pub bwlimit: Option<BandwidthLimitComponents>,
 }
 
@@ -464,11 +464,11 @@ impl ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `clientserver.c:1093` - `use_secure_symlinks = am_daemon &&
+    /// - `clientserver.c:1133` - `use_secure_symlinks = am_daemon &&
     ///   (!am_chrooted || module_dirlen)`
-    /// - `syscall.c:163` - `confinement_root()` yields `module_dir` only when
+    /// - `syscall.c:183` - `confinement_root()` yields `module_dir` only when
     ///   `am_daemon`
-    /// - `receiver.c:165` - `if (!am_daemon || ...)` takes the plain-open arm
+    /// - `receiver.c:186` - `if (!am_daemon || ...)` takes the plain-open arm
     #[must_use]
     pub fn served_module_root(&self) -> Option<&Path> {
         if self.is_daemon_connection {
@@ -483,7 +483,7 @@ impl ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3054-3057` - "both sides will use the unsorted index number"
+    /// - `flist.c:3146-3149` - "both sides will use the unsorted index number"
     #[must_use]
     pub fn needs_unsorted_flist(&self) -> bool {
         self.unsorted_flist.unwrap_or(self.iconv.is_some())
@@ -500,10 +500,10 @@ impl ConnectionConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `compat.c:820-827` - `if (protect_args && files_from)` gates
+    /// - `compat.c:836-843` - `if (protect_args && files_from)` gates
     ///   `filesfrom_convert`
-    /// - `io.c:502` - `forward_filesfrom_data()` converts only under it
-    /// - `flist.c:2766` - `send_file_list()` adds `RL_CONVERT` only under it
+    /// - `io.c:521` - `forward_filesfrom_data()` converts only under it
+    /// - `flist.c:2843` - `send_file_list()` adds `RL_CONVERT` only under it
     #[must_use]
     pub fn files_from_converter(&self) -> Option<&FilenameConverter> {
         self.iconv.as_ref().filter(|_| self.protect_args)
@@ -539,7 +539,7 @@ pub struct FileSelectionConfig {
     /// The list is this process's own standard input: a pushing client was given
     /// `--files-from=-`. It is read like a local file, not from the peer.
     ///
-    /// upstream: `options.c:2678-2679` - `filesfrom_fd = 0`.
+    /// upstream: `options.c:3143-3144` - `filesfrom_fd = 0`.
     pub files_from_stdin: bool,
     /// The names of the list, when this process has read it already. They are
     /// used instead of [`Self::files_from_path`].
@@ -558,7 +558,7 @@ pub struct FileSelectionConfig {
     /// # Upstream Reference
     ///
     /// - `flist.c:send_file_list()` - `missing_args == 1`
-    /// - `options.c:743` - `--ignore-missing-args`
+    /// - `options.c:784` - `--ignore-missing-args`
     pub ignore_missing_args: bool,
     /// Delete destination entries whose source has vanished (`--delete-missing-args`).
     ///
@@ -572,7 +572,7 @@ pub struct FileSelectionConfig {
     /// # Upstream Reference
     ///
     /// - `flist.c:send_file_list()` - `missing_args == 2`
-    /// - `options.c:742` - `--delete-missing-args`
+    /// - `options.c:783` - `--delete-missing-args`
     pub delete_missing_args: bool,
 }
 
@@ -585,10 +585,10 @@ pub struct ServerConfig {
     pub protocol: ProtocolVersion,
     /// `--protocol=N` from the server argv, stored verbatim.
     ///
-    /// upstream: options.c:863 binds `--protocol` straight into
+    /// upstream: options.c:912 binds `--protocol` straight into
     /// `protocol_version` as a `POPT_ARG_INT`, so the server advertises any
     /// value it is handed and only `setup_protocol()` range-checks the
-    /// negotiated result (compat.c:631-640). `None` advertises the newest
+    /// negotiated result (compat.c:637-646). `None` advertises the newest
     /// supported version.
     pub protocol_arg: Option<i32>,
     /// Raw compact flag string provided by the client.
@@ -618,9 +618,9 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:151`: `int checksum_seed = 0;` (signed storage)
-    /// - `options.c:861`: `POPT_ARG_INT` parse, so the full `i32` range is legal
-    /// - `compat.c:824`: `checksum_seed = time(NULL) ^ (getpid() << 6);` (default)
+    /// - `options.c:170`: `int checksum_seed = 0;` (signed storage)
+    /// - `options.c:913`: `POPT_ARG_INT` parse, so the full `i32` range is legal
+    /// - `compat.c:849`: `checksum_seed = time(NULL) ^ (getpid() << 6);` (default)
     pub checksum_seed: Option<i32>,
     /// Optional checksum algorithm override from `--checksum-choice`.
     ///
@@ -631,9 +631,9 @@ pub struct ServerConfig {
     /// Whole-file checksum named by `--checksum-choice` (its second
     /// component, or its only one), or `None` to negotiate.
     ///
-    /// upstream: checksum.c:196-205 keeps `file_sum_nni` apart from the
+    /// upstream: checksum.c:214-223 keeps `file_sum_nni` apart from the
     /// transfer sum. A sender computing `--checksum` sums refuses `none`
-    /// (checksum.c:548-551).
+    /// (checksum.c:636-639).
     pub file_checksum_choice: Option<protocol::ChecksumAlgorithm>,
     /// Fixed delta block length from `-B` / `--block-size`, when the operator
     /// set one.
@@ -644,12 +644,12 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:1810` - `OPT_BLOCK_SIZE` stores the parsed size in the
+    /// - `options.c:2085` - `OPT_BLOCK_SIZE` stores the parsed size in the
     ///   `block_size` global.
-    /// - `options.c:2963-2965` - the client re-emits it to the server as a
+    /// - `options.c:3517-3519` - the client re-emits it to the server as a
     ///   standalone `-B%u` token, so a server receiver parses it back into the
     ///   same global.
-    /// - `generator.c:720-721` - `if (block_size) blength = block_size;` is the
+    /// - `generator.c:811-812` - `if (block_size) blength = block_size;` is the
     ///   single point where it displaces the heuristic.
     pub block_size: Option<NonZeroU32>,
     /// Disables sender path safety checks when true (`--trust-sender`).
@@ -664,9 +664,9 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1077`: `clean_fname(thisname, CFN_REFUSE_DOT_DOT_DIRS)`
-    /// - `options.c:823`: `--trust-sender` option definition
-    /// - `options.c:2676`: trust_sender logic for args and filter
+    /// - `flist.c:1098`: `clean_fname(thisname, CFN_REFUSE_DOT_DOT_DIRS)`
+    /// - `options.c:875`: `--trust-sender` option definition
+    /// - `options.c:3219`: trust_sender logic for args and filter
     pub trust_sender: bool,
     /// Optional wall-clock deadline for the transfer (`--stop-at` / `--stop-after`).
     ///
@@ -680,8 +680,8 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:155` - `stop_at_utime` global
-    /// - `io.c:943-945 perform_io()` - the deadline check
+    /// - `options.c:175` - `stop_at_utime` global
+    /// - `io.c:1013-1015 perform_io()` - the deadline check
     pub stop_at: Option<SystemTime>,
     /// Use unstable sort (qsort) instead of stable merge sort for file lists.
     ///
@@ -694,8 +694,8 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2178`: `if (use_qsort) qsort(...); else fsort_tmp(...);`
-    /// - `options.c:849`: `--qsort` flag definition
+    /// - `flist.c:2255`: `if (use_qsort) qsort(...); else fsort_tmp(...);`
+    /// - `options.c:901`: `--qsort` flag definition
     pub qsort: bool,
     /// Whether `--no-inc-recursive` turned incremental recursion off.
     ///
@@ -703,8 +703,8 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:634-637`: `--inc-recursive` / `--no-inc-recursive` set it.
-    /// - `compat.c:171-172`: `set_allow_inc_recurse()` only ever clears it.
+    /// - `options.c:664-667`: `--inc-recursive` / `--no-inc-recursive` set it.
+    /// - `compat.c:175-176`: `set_allow_inc_recurse()` only ever clears it.
     pub no_inc_recurse: bool,
     /// Whether `--partial-dir` is configured.
     ///
@@ -713,8 +713,8 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2572-2573`: `if (delay_updates && !partial_dir) partial_dir = tmp_partialdir;`
-    /// - `receiver.c:1153-1155`: `one_inplace = inplace_partial && partial_dir && ...`
+    /// - `options.c:3052-3053`: `if (delay_updates && !partial_dir) partial_dir = tmp_partialdir;`
+    /// - `receiver.c:1294-1296`: `one_inplace = inplace_partial && partial_dir && ...`
     pub has_partial_dir: bool,
     /// Directory path for storing partial files on interrupt (`--partial-dir=DIR`).
     ///
@@ -735,7 +735,7 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2983`: `--backup-dir=DIR` server option
+    /// - `options.c:3537`: `--backup-dir=DIR` server option
     pub backup_dir: Option<std::path::PathBuf>,
     /// Backup file suffix (long-form `--backup-suffix=SUFFIX`).
     ///
@@ -744,7 +744,7 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2989`: forwarded to the server as `--suffix=SUFFIX`
+    /// - `options.c:3543`: forwarded to the server as `--suffix=SUFFIX`
     pub backup_suffix: Option<String>,
     /// Daemon-side filter rules from module configuration.
     ///
@@ -768,8 +768,8 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:1620-1656` - `parse_arguments()` adds them to `filter_list`
-    ///   before `recv_filter_list()` (`exclude.c:1971`) appends the stream.
+    /// - `options.c:1879-1915` - `parse_arguments()` adds them to `filter_list`
+    ///   before `recv_filter_list()` (`exclude.c:1991`) appends the stream.
     pub argv_filter_rules: Vec<FilterRuleWireFormat>,
     /// File selection and filtering configuration.
     pub file_selection: FileSelectionConfig,
@@ -780,8 +780,8 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2190-2192`: `do_stats` raises `info_levels[INFO_STATS]` to 2+
-    /// - `generator.c:2869,2914`: `INFO_GTE(STATS, 2)` gates `write_del_stats()`
+    /// - `options.c:2510-2512`: `do_stats` raises `info_levels[INFO_STATS]` to 2+
+    /// - `generator.c:3413,3464`: `INFO_GTE(STATS, 2)` gates `write_del_stats()`
     pub do_stats: bool,
     /// Temporary directory for receiving files before final placement.
     ///
@@ -794,8 +794,8 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:3107`: `--temp-dir` server option
-    /// - `receiver.c:328`: `get_tmpname()` uses `tmpdir` when set
+    /// - `options.c:3675`: `--temp-dir` server option
+    /// - `receiver.c:349`: `get_tmpname()` uses `tmpdir` when set
     /// - `loadparm.c`: `temp dir` daemon module parameter
     pub temp_dir: Option<std::path::PathBuf>,
     /// When true, store privileged metadata (uid/gid, devices, special files) in
@@ -819,7 +819,7 @@ pub struct ServerConfig {
     ///
     /// - `options.c` `set_fake_super()` - `--fake-super` sets `am_root = -1`
     ///   on the process where the option was given
-    /// - `clientserver.c:1198-1201` - daemon `fake super = yes` demotes
+    /// - `clientserver.c:1238-1241` - daemon `fake super = yes` demotes
     ///   `am_root` and forces `--fake-super` semantics on the receiver
     /// - `loadparm.c` - `fake super` module parameter
     /// - `rsync.c:set_file_attrs()` - fake-super stores ownership in xattrs
@@ -829,9 +829,9 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:671-673` - `--super` sets `am_root = 2`, `--no-super`
+    /// - `options.c:703-705` - `--super` sets `am_root = 2`, `--no-super`
     ///   sets `am_root = 0`, and the last of them and `--fake-super` wins
-    /// - `main.c:1877` - `am_root` starts as `our_uid == ROOT_UID`
+    /// - `main.c:2090` - `am_root` starts as `our_uid == ROOT_UID`
     pub super_mode: Option<bool>,
     /// Daemon module `incoming chmod` modifiers applied to received files.
     ///
@@ -876,8 +876,8 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:1875` - `parse_chmod(arg, &chmod_modes)` parses `--chmod`
-    /// - `flist.c:1222` - `recv_file_entry()` calls `tweak_mode(mode,
+    /// - `options.c:2185` - `parse_chmod(arg, &chmod_modes)` parses `--chmod`
+    /// - `flist.c:1245` - `recv_file_entry()` calls `tweak_mode(mode,
     ///   chmod_modes)` on the receiver as it reads each incoming entry
     /// - `chmod.c:292 tweak_mode()` - applies the AND/OR mode clauses
     pub chmod: Option<ChmodModifiers>,
@@ -890,7 +890,7 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:3094` - `args[ac++] = safe_arg("--usermap", usermap)`
+    /// - `options.c:3657` - `args[ac++] = safe_arg("--usermap", usermap)`
     /// - `uidlist.c:parse_name_map()` - parses the spec into the recv-side map
     /// - `uidlist.c:recv_id_list()` - applies the map per file-list entry
     pub user_mapping: Option<UserMapping>,
@@ -903,7 +903,7 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:3097` - `args[ac++] = safe_arg("--groupmap", groupmap)`
+    /// - `options.c:3660` - `args[ac++] = safe_arg("--groupmap", groupmap)`
     /// - `uidlist.c:parse_name_map()` - parses the spec into the recv-side map
     /// - `uidlist.c:recv_id_list()` - applies the map per file-list entry
     pub group_mapping: Option<GroupMapping>,
@@ -918,10 +918,10 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `clientserver.c:1070-1071` - daemon sets `munge_symlinks` from
+    /// - `clientserver.c:1110-1111` - daemon sets `munge_symlinks` from
     ///   `lp_munge_symlinks()`.
-    /// - `flist.c:499-502` - sender strips the prefix.
-    /// - `flist.c:1521-1524` - receiver prepends the prefix.
+    /// - `flist.c:521-524` - sender strips the prefix.
+    /// - `flist.c:1544-1547` - receiver prepends the prefix.
     pub munge_symlinks: bool,
     /// When true, a received symlink target is sanitized so it cannot climb
     /// above the module root (applied only when munging is off).
@@ -933,9 +933,9 @@ pub struct ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `clientserver.c:1071-1072` - `if (module_dirlen) sanitize_paths = 1`.
-    /// - `flist.c:1086-1087` - a received name is sanitized, so an empty one is `.`.
-    /// - `flist.c:1557-1558` - `if (sanitize_paths && !munge_symlinks && *bp)
+    /// - `clientserver.c:1107-1108` - `if (module_dirlen) sanitize_paths = 1`.
+    /// - `flist.c:1103-1104` - a received name is sanitized, so an empty one is `.`.
+    /// - `flist.c:1576-1577` - `if (sanitize_paths && !munge_symlinks && *bp)
     ///   sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`.
     pub sanitize_paths: bool,
 }
@@ -947,11 +947,11 @@ pub struct ServerConfig {
 /// argv parser and the daemon's long-form parser - so the bound check exists
 /// once rather than once per decoder.
 ///
-/// upstream: options.c:1837-1846 `OPT_BLOCK_SIZE` runs the same check on the
+/// upstream: options.c:2076-2085 `OPT_BLOCK_SIZE` runs the same check on the
 /// server as on the client: `parse_size_arg(arg, 'b', "block-size", 0,
 /// max_blength, False)` with `max_blength = protocol_version < 30 ?
 /// OLD_MAX_BLOCK_SIZE : MAX_BLOCK_SIZE`. A `0` means "unset" and falls back to
-/// the square-root heuristic (`generator.c:720` tests `if (block_size)`), so it
+/// the square-root heuristic (`generator.c:811` tests `if (block_size)`), so it
 /// maps to `None` rather than to an error.
 ///
 /// # Errors
@@ -1028,7 +1028,7 @@ impl ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2627-2628` - `--delay-updates` without `--partial-dir`
+    /// - `options.c:3052-3053` - `--delay-updates` without `--partial-dir`
     ///   sets `partial_dir = tmp_partialdir`
     #[must_use]
     pub fn partial_dir_in_effect(&self) -> Option<PathBuf> {
@@ -1044,8 +1044,8 @@ impl ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `clientserver.c:933-952` builds `daemon_filter_list` first;
-    ///   `options.c:1620-1656` and then `exclude.c:1971` fill `filter_list`
+    /// - `clientserver.c:973-992` builds `daemon_filter_list` first;
+    ///   `options.c:1879-1915` and then `exclude.c:1991` fill `filter_list`
     ///   in argv order, then stream order.
     #[must_use]
     pub fn server_filter_rules(
@@ -1071,10 +1071,10 @@ impl ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2493-2494`: `if (make_backups && !backup_dir)
+    /// - `options.c:2964-2965`: `if (make_backups && !backup_dir)
     ///   omit_dir_times = -1;`
-    /// - `rsync.c:719`: `omit_dir_times && S_ISDIR(...)` adds `ATTRS_SKIP_MTIME`.
-    /// - `generator.c:2744`: `need_retouch_dir_times = preserve_mtimes &&
+    /// - `rsync.c:745`: `omit_dir_times && S_ISDIR(...)` adds `ATTRS_SKIP_MTIME`.
+    /// - `generator.c:3279`: `need_retouch_dir_times = preserve_mtimes &&
     ///   !omit_dir_times`.
     #[must_use]
     pub fn effective_omit_dir_times(&self) -> bool {
@@ -1094,8 +1094,8 @@ impl ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `compat.c:172-177` - the option and receiver clauses mirrored here.
-    /// - `compat.c:780-785` - a peer-set `CF_INC_RECURSE` this predicate
+    /// - `compat.c:177-182` - the option and receiver clauses mirrored here.
+    /// - `compat.c:805-810` - a peer-set `CF_INC_RECURSE` this predicate
     ///   rejects aborts with `RERR_SYNTAX`.
     #[must_use]
     pub fn allows_inc_recurse(&self) -> bool {
@@ -1117,7 +1117,7 @@ impl ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2448`: `backup_suffix = backup_dir ? "" : BACKUP_SUFFIX`
+    /// - `options.c:2919`: `backup_suffix = backup_dir ? "" : BACKUP_SUFFIX`
     pub fn effective_backup_suffix(&self) -> &str {
         match self.backup_suffix.as_deref() {
             Some(s) => s,
@@ -1141,20 +1141,20 @@ impl ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2551-2561` - `if (append_mode) { ...; inplace = 1; }`.
-    /// - `options.c:2564-2569` - `if (write_devices) { ...; inplace = 1; }`, the
+    /// - `options.c:3031-3041` - `if (append_mode) { ...; inplace = 1; }`.
+    /// - `options.c:3044-3049` - `if (write_devices) { ...; inplace = 1; }`, the
     ///   adjacent block carrying the same implication for `--write-devices`.
     ///   Both are evaluated here through `implies_inplace` so the two options
     ///   cannot drift apart the way they did when only `--append` was handled.
-    /// - `receiver.c:1212` - `if (inplace || one_inplace)` selects the live
+    /// - `receiver.c:1356` - `if (inplace || one_inplace)` selects the live
     ///   destination as the write target instead of a temp file.
-    /// - `receiver.c:668-670` - `inplace_sizing` truncates the destination to the
+    /// - `receiver.c:700-703` - `inplace_sizing` truncates the destination to the
     ///   received length.
-    /// - `receiver.c:1302` - `|| inplace` retains a failed-verification partial
+    /// - `receiver.c:1462` - `|| inplace` retains a failed-verification partial
     ///   instead of discarding it.
-    /// - `receiver.c:1352-1358` - `keptstr` reads "retained" off the same flag.
-    /// - `sender.c:629` - `updating_basis_file` gates `match.c:235`.
-    /// - `compat.c:699` - protocol < 29 refuses a basis dir with `inplace`.
+    /// - `receiver.c:1514-1520` - `keptstr` reads "retained" off the same flag.
+    /// - `sender.c:688` - `updating_basis_file` gates `match.c:262`.
+    /// - `compat.c:716` - protocol < 29 refuses a basis dir with `inplace`.
     pub(crate) fn apply_append_implies_inplace(&mut self) {
         self.write.inplace = engine::write_strategy::implies_inplace(
             self.write.inplace,
@@ -1168,10 +1168,10 @@ impl ServerConfig {
     /// Upstream's `am_root` for this process: `--fake-super` (-1), `--super`
     /// (2), `--no-super` (0), the last one given winning, else the euid.
     ///
-    /// upstream: options.c:671-673 sets it from the options, main.c:1877
+    /// upstream: options.c:703-705 sets it from the options, main.c:2090
     /// from the euid when none was given. Callers test its sign as upstream
-    /// does - delete.c:155 withholds the owner-write grant when it is
-    /// non-zero, xattrs.c:876-884 and :1002 choose what a receiver stores.
+    /// does - delete.c:229 withholds the owner-write grant when it is
+    /// non-zero, xattrs.c:879-887 and :1006 choose what a receiver stores.
     #[must_use]
     pub fn am_root(&self) -> protocol::AmRoot {
         protocol::AmRoot::resolve(self.super_mode, self.fake_super, metadata::am_root())
@@ -1181,7 +1181,7 @@ impl ServerConfig {
     /// switched to its `--copy-as` user, so [`Self::am_root`] and every
     /// `--fake-super` test see only the new euid.
     ///
-    /// upstream: main.c:315 - `become_copy_as_user()` overwrites `am_root`
+    /// upstream: main.c:337 - `become_copy_as_user()` overwrites `am_root`
     /// with `our_uid == ROOT_UID`, and `--fake-super` is `am_root == -1`.
     pub(crate) fn adopt_copy_as_identity(&mut self) {
         self.super_mode = None;
@@ -1209,9 +1209,9 @@ impl ServerConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `compat.c:664-666` - `if (protocol_version < 30) { if (append_mode == 1) append_mode = 2; }`
-    /// - `receiver.c:167` (rsync 2.6.9) - `if (append_mode)` folds the prefix into the sum,
-    ///   versus `receiver.c:529` (rsync 3.5.1) `if (append_mode == 2 && mapbuf)`.
+    /// - `compat.c:672-682` - `if (protocol_version < 30) { if (append_mode == 1) append_mode = 2; }`
+    /// - `receiver.c:188` (rsync 2.6.9) - `if (append_mode)` folds the prefix into the sum,
+    ///   versus `receiver.c:556` (rsync 3.5.3) `if (append_mode == 2 && mapbuf)`.
     pub(crate) fn promote_append_mode_for_protocol(&mut self, protocol: ProtocolVersion) {
         if protocol.as_u8() < 30 && self.flags.append && !self.flags.append_verify {
             self.flags.append_verify = true;
@@ -1221,7 +1221,7 @@ impl ServerConfig {
     /// Builds a [`ServerConfig`] from the compact flag string and positional arguments.
     ///
     /// An empty flag string is valid: upstream's `server_options()` omits the
-    /// compact string when no short option is set (options.c:2906), and the
+    /// compact string when no short option is set (options.c:3460), and the
     /// server's popt parse has no slot that requires one.
     pub fn from_flag_string_and_args(
         role: ServerRole,
@@ -1253,7 +1253,7 @@ mod tests {
     use super::*;
     use std::ffi::OsString;
 
-    /// options.c:671-673 and main.c:1877: `--fake-super` (-1) or `--super`
+    /// options.c:703-705 and main.c:2090: `--fake-super` (-1) or `--super`
     /// (2) make am_root non-zero, `--no-super` makes it 0, and without
     /// either the euid decides.
     #[test]
@@ -1269,7 +1269,7 @@ mod tests {
         assert_eq!(config.am_root(), AmRoot::FakeSuper);
     }
 
-    /// options.c:2627-2628: `--delay-updates` without `--partial-dir` makes
+    /// options.c:3052-3053: `--delay-updates` without `--partial-dir` makes
     /// `.~tmp~` the partial dir, so a sender's partial-dir basis names a file
     /// there; an explicit `--partial-dir` wins, and without either there is
     /// none.
@@ -1287,7 +1287,7 @@ mod tests {
         config.write.delay_updates = false;
         assert_eq!(config.partial_dir_in_effect(), Some(PathBuf::from("pd")));
     }
-    /// main.c:315: after `--copy-as` switched user, am_root is the new euid's
+    /// main.c:337: after `--copy-as` switched user, am_root is the new euid's
     /// verdict alone. A root `--fake-super --copy-as=nobody` pull must store
     /// no `user.rsync.%stat`, as 3.5.2 stores none.
     #[test]
@@ -1308,8 +1308,8 @@ mod tests {
         }
     }
 
-    /// options.c:634-637 - a forwarded `--no-inc-recursive` keeps a recursive
-    /// sender from offering incremental recursion (compat.c:171-172).
+    /// options.c:664-667 - a forwarded `--no-inc-recursive` keeps a recursive
+    /// sender from offering incremental recursion (compat.c:175-176).
     #[test]
     fn no_inc_recurse_refuses_incremental_recursion() {
         let mut config =
@@ -1336,7 +1336,7 @@ mod tests {
 
     #[test]
     fn from_flag_string_and_args_accepts_empty_without_args() {
-        // upstream: options.c:2971 omits the flag string when no short option
+        // upstream: options.c:3460 omits the flag string when no short option
         // is set, and the server's popt parse has no slot that requires one.
         let config =
             ServerConfig::from_flag_string_and_args(ServerRole::Receiver, String::new(), vec![])
@@ -1488,7 +1488,7 @@ mod tests {
 
     #[test]
     fn effective_omit_dir_times_implied_by_plain_backup() {
-        // upstream: options.c:2548-2549 - make_backups && !backup_dir => -1.
+        // upstream: options.c:2964-2965 - make_backups && !backup_dir => -1.
         let config = ServerConfig {
             flags: ParsedServerFlags {
                 backup: true,
@@ -1501,7 +1501,7 @@ mod tests {
 
     #[test]
     fn effective_omit_dir_times_not_implied_with_backup_dir() {
-        // upstream: options.c:2548 - the implication is gated on `!backup_dir`.
+        // upstream: options.c:2964 - the implication is gated on `!backup_dir`.
         let config = ServerConfig {
             flags: ParsedServerFlags {
                 backup: true,
@@ -1527,7 +1527,7 @@ mod tests {
 
     #[test]
     fn effective_backup_suffix_empty_when_backup_dir_set() {
-        // upstream: options.c:2503 - backup_suffix = backup_dir ? "" : BACKUP_SUFFIX
+        // upstream: options.c:2919 - backup_suffix = backup_dir ? "" : BACKUP_SUFFIX
         let config = ServerConfig {
             backup_dir: Some(".backups".into()),
             ..Default::default()
@@ -1572,12 +1572,12 @@ mod tests {
         config
     }
 
-    // upstream: options.c:2616 - every peer's parse_arguments() sets `inplace`
+    // upstream: options.c:3041 - every peer's parse_arguments() sets `inplace`
     // for any append_mode. The server-side halves (the `--server` argv parser
     // and the daemon's client_args parser) build this config themselves, so the
     // promotion has to land here or their sender would compute
-    // `updating_basis_file` (sender.c:629) off a false `inplace` and their
-    // receiver would skip the closing ftruncate (receiver.c:668).
+    // `updating_basis_file` (sender.c:688) off a false `inplace` and their
+    // receiver would skip the closing ftruncate (receiver.c:700).
     #[test]
     fn append_implies_inplace() {
         let mut config = append_config(true, false);
@@ -1603,7 +1603,7 @@ mod tests {
 
     #[test]
     fn promote_append_legacy_protocol_forces_verify() {
-        // upstream compat.c:665-667 - rsync 2.6.9 (proto 29) folds the existing
+        // upstream compat.c:672-682 - rsync 2.6.9 (proto 29) folds the existing
         // prefix into the whole-file checksum for plain --append. Without this
         // promotion oc sends a tail-only checksum, the legacy receiver fails
         // verification, and the phase-2 redo desyncs the stream (garbage
@@ -1650,7 +1650,7 @@ mod tests {
         assert!(config.flags.append_verify);
     }
 
-    /// upstream: options.c:1837-1846 - `max_blength = protocol_version < 30 ?
+    /// upstream: options.c:2076-2085 - `max_blength = protocol_version < 30 ?
     /// OLD_MAX_BLOCK_SIZE : MAX_BLOCK_SIZE`, so the ceiling is protocol-dependent
     /// and a value legal at protocol 29 is rejected at 30+.
     #[test]
@@ -1668,7 +1668,7 @@ mod tests {
         );
     }
 
-    /// upstream: generator.c:757 tests `if (block_size)`, so a forwarded `0` is
+    /// upstream: generator.c:811 tests `if (block_size)`, so a forwarded `0` is
     /// "unset" and must select the square-root heuristic rather than error.
     #[test]
     fn block_size_zero_means_heuristic_not_error() {

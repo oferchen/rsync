@@ -15,7 +15,7 @@ impl ClientConfigBuilder {
     ///
     /// On Windows `-X` maps onto NTFS Alternate Data Streams. Level 2 doubles
     /// the compact `X` letter forwarded to the remote peer (upstream
-    /// options.c:2874-2880).
+    /// options.c:3428-3434).
     #[must_use]
     #[doc(alias = "--xattrs")]
     #[doc(alias = "-X")]
@@ -118,8 +118,8 @@ impl ClientConfigBuilder {
         /// after last-wins resolution against `--fake-super`.
         ///
         /// Mirrors upstream's `am_root` values 2 and 0 set by the option
-        /// table (`options.c:671-672`); `None` keeps the euid default. An
-        /// explicit `--super` is forwarded on a push (`options.c:3093`).
+        /// table (`options.c:703-704`); `None` keeps the euid default. An
+        /// explicit `--super` is forwarded on a push (`options.c:3588`).
         #[doc(alias = "--super")]
         #[doc(alias = "--no-super")]
         super_mode: Option<bool>,
@@ -138,7 +138,7 @@ impl ClientConfigBuilder {
     /// The source file's access time (atime) is preserved on the destination.
     /// This corresponds to the `-U` / `--atimes` flag in upstream rsync; level 2
     /// doubles the compact `U` letter forwarded to the remote peer (upstream
-    /// options.c:2857-2861).
+    /// options.c:3411-3415).
     #[must_use]
     #[doc(alias = "--atimes")]
     #[doc(alias = "-U")]
@@ -188,9 +188,9 @@ impl ClientConfigBuilder {
         self
     }
 
-    /// Sets the `-H` count. upstream: options.c:1716-1717 counts each `-H`;
+    /// Sets the `-H` count. upstream: options.c:1948-1949 counts each `-H`;
     /// a count above 1 doubles the `H` letter sent to a remote peer
-    /// (options.c:2909-2913).
+    /// (options.c:3398-3402).
     #[must_use]
     pub const fn hard_links_level(mut self, level: u8) -> Self {
         self.preserve_hard_links = level;
@@ -217,7 +217,7 @@ impl ClientConfigBuilder {
     ///
     /// Never reaches the wire and is never forwarded to a peer: it withholds
     /// creation only, leaving the file list's rdev framing alone.
-    /// upstream: options.c:689-690, generator.c:2067-2074.
+    /// upstream: options.c:721-722, generator.c:2470-2477.
     #[must_use]
     #[doc(alias = "--drop-D")]
     pub const fn drop_devices(mut self, enabled: bool) -> Self {

@@ -1,8 +1,8 @@
 //! A source operand whose last component is `..` is a DOTDIR operand.
 //!
 //! Upstream never stats such an operand as typed. It APPENDS `/.` to it and
-//! records `DOTDIR_NAME` (`flist.c:2835-2842`), which makes the non-relative
-//! split at `flist.c:2850-2861` cut `src/../.` at its LAST `/`: `dir` becomes
+//! records `DOTDIR_NAME` (`flist.c:2923-2930`), which makes the non-relative
+//! split at `flist.c:2938-2949` cut `src/../.` at its LAST `/`: `dir` becomes
 //! `src/..`, `fn` becomes `.`, and the parent directory's CONTENTS are
 //! transferred - exactly what a trailing `/` does.
 //!
@@ -16,17 +16,17 @@
 //! # Scope: NOT under `--relative`
 //!
 //! The rule sits in the arm `--relative` short-circuits past
-//! (`flist.c:2832-2834`); a `..` in the ACTIVE part of a `--relative` operand is
-//! rejected instead, at `flist.c:2909-2918`. `parent_dir_rule_is_scoped_to_non_relative`
+//! (`flist.c:2909-2911`); a `..` in the ACTIVE part of a `--relative` operand is
+//! rejected instead, at `flist.c:2986-2995`. `parent_dir_rule_is_scoped_to_non_relative`
 //! pins that boundary.
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/flist.c:2846-2853` - the `/.` append and `DOTDIR_NAME`.
-//! - `rsync-3.5.2/flist.c:2832-2834` - the `--relative` short-circuit above it.
-//! - `rsync-3.5.2/flist.c:2861-2872` - the non-relative last-`/` split.
-//! - `rsync-3.5.2/flist.c:2909-2918` - the `--relative` `..` rejection.
-//! - `rsync-3.5.2/flist.c:117-120` - `NORMAL_NAME` / `DOTDIR_NAME`.
+//! - `flist.c:2923-2930` - the `/.` append and `DOTDIR_NAME`.
+//! - `flist.c:2909-2911` - the `--relative` short-circuit above it.
+//! - `flist.c:2938-2949` - the non-relative last-`/` split.
+//! - `flist.c:2986-2995` - the `--relative` `..` rejection.
+//! - `flist.c:121-124` - `NORMAL_NAME` / `DOTDIR_NAME`.
 
 #![cfg(unix)]
 
@@ -138,7 +138,7 @@ fn parent_dir_operand_transfers_the_parents_contents() {
             "other/dir_target/c.txt = CCC".to_owned(),
             "sibling.txt = SSS".to_owned(),
         ],
-        "`<dir>/..` is DOTDIR_NAME (flist.c:2835-2842), so the parent's contents \
+        "`<dir>/..` is DOTDIR_NAME (flist.c:2923-2930), so the parent's contents \
          land directly in the destination - upstream rsync 3.5.0 exits 0 with \
          exactly this tree",
     );
@@ -161,7 +161,7 @@ fn parent_dir_operand_matches_the_trailing_slash_and_dot_spellings() {
         assert_eq!(
             rows, first,
             "`from{suffix}` and `from{first_suffix}` are both DOTDIR operands \
-             (flist.c:2824-2844) and must deliver the same tree",
+             (flist.c:2912-2932) and must deliver the same tree",
         );
     }
 }
@@ -174,11 +174,11 @@ fn parent_dir_operand_matches_the_trailing_slash_and_dot_spellings() {
 /// exit 23, nothing transferred. Measured against stock 3.5.1 (3.5.0 copied
 /// `other`'s contents and exited 0).
 ///
-/// upstream: `rsync-3.5.2/flist.c:2980` records the root (`remember_sender_source_arg()`),
-/// `flist.c:246-260` keys it on the lexically cleaned path, `flist.c:2266-2267` opens
-/// the scan through the held root, `flist.c:326-329` refuses the changed identity
+/// upstream: `flist.c:3067` records the root (`remember_sender_source_arg()`),
+/// `flist.c:253-267` keys it on the lexically cleaned path, `flist.c:2350-2351` opens
+/// the scan through the held root, `flist.c:335-338` refuses the changed identity
 /// with `ELOOP`, and
-/// `flist.c:2374` reports it as a per-item `opendir` failure.
+/// `flist.c:2462` reports it as a per-item `opendir` failure.
 #[test]
 fn parent_dir_operand_through_a_symlinked_component_is_refused_with_eloop() {
     let (_temp, base, to) = fixture();
@@ -209,7 +209,7 @@ fn parent_dir_operand_through_a_symlinked_component_is_refused_with_eloop() {
     );
 }
 /// NEGATIVE CONTROL. An ordinary directory operand is `NORMAL_NAME`
-/// (`flist.c:2845-2846`): it lands under its own name. Nothing in this cell
+/// (`flist.c:2933-2934`): it lands under its own name. Nothing in this cell
 /// touches the trailing-`..` rule, so it must stay green whether that rule is
 /// present or reverted.
 #[test]
@@ -248,7 +248,7 @@ fn a_dotdot_that_is_not_the_last_component_is_a_normal_name() {
             "other/dir_target/c.txt = CCC".to_owned(),
         ],
         "upstream's guard is `fbuf[len-1] == '.' && fbuf[len-2] == '.' && \
-         (len == 2 || fbuf[len-3] == '/')` (flist.c:2835-2836) - an interior \
+         (len == 2 || fbuf[len-3] == '/')` (flist.c:2923-2924) - an interior \
          `..` never reaches the append",
     );
 }
@@ -265,13 +265,13 @@ fn a_basename_ending_in_two_dots_is_not_a_parent_dir_component() {
     assert_eq!(
         got,
         vec!["weird.. = WW".to_owned()],
-        "`weird..` has `fbuf[len-3] == 'd'`, so flist.c:2835-2836 does not fire",
+        "`weird..` has `fbuf[len-3] == 'd'`, so flist.c:2923-2924 does not fire",
     );
 }
 
 /// The rule is scoped to NON-relative operands, because upstream's marker chain
-/// is: `flist.c:2832-2834` forces `NORMAL_NAME` under `--relative` before the
-/// `..` arm is reached, and `flist.c:2909-2918` rejects the operand outright
+/// is: `flist.c:2909-2911` forces `NORMAL_NAME` under `--relative` before the
+/// `..` arm is reached, and `flist.c:2986-2995` rejects the operand outright
 /// with `found ".." dir in relative path: %s` / `exit_cleanup(RERR_SYNTAX)`.
 #[test]
 fn parent_dir_rule_is_scoped_to_non_relative() {

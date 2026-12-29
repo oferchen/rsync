@@ -34,11 +34,11 @@ pub(crate) enum AppendMode {
 /// Upstream appends first and only then compares whole-file checksums: the
 /// sender sums the source's first `flength` bytes and the receiver sums the
 /// destination's, both followed by the identical appended tail
-/// (match.c:405-428, receiver.c:524-545), so the comparison reduces exactly to
+/// (match.c:460-483, receiver.c:551-572), so the comparison reduces exactly to
 /// "do the two prefixes agree". A disagreement is reported through
 /// `verify_failed` rather than acted on here, because upstream keeps the
-/// appended bytes on disk (receiver.c:1352-1357, reached because `--append` implies
-/// `--inplace` - options.c:2551-2562) and redoes the file in phase 2 against
+/// appended bytes on disk (receiver.c:1514-1519, reached because `--append` implies
+/// `--inplace` - options.c:3031-3042) and redoes the file in phase 2 against
 /// that retained partial.
 /// upstream: receiver.c:recv_files() - append mode size comparison
 pub(crate) fn determine_append_mode(
@@ -78,7 +78,7 @@ pub(crate) fn determine_append_mode(
     }
 
     // Plain `--append` (append_mode == 1) never re-checksums: upstream skips the
-    // prefix in `sum_update` on both sides (match.c:373-391 runs the CHUNK_SIZE
+    // prefix in `sum_update` on both sides (match.c:469-487 runs the CHUNK_SIZE
     // loop only when `append_mode == 2`), so the two whole-file sums cover just
     // the appended tail and always agree.
     let verify_failed =
@@ -242,7 +242,7 @@ mod tests {
         assert!(matches!(result, AppendMode::Skip));
     }
 
-    /// upstream: generator.c:2303 tests `st_size >= F_LENGTH(file)` with no
+    /// upstream: generator.c:2743 tests `st_size >= F_LENGTH(file)` with no
     /// empty-file exception, so an empty source over an empty destination whose
     /// mtime differs is skipped and the destination mtime stays stale.
     #[test]
@@ -384,9 +384,9 @@ mod tests {
 
         // Degrading to a plain whole-file copy here is exactly the bug this
         // encodes against: upstream appends the tail regardless, keeps the
-        // result (--append implies --inplace, options.c:2551-2562), and only
+        // result (--append implies --inplace, options.c:3031-3042), and only
         // then reports the failed whole-file re-checksum so the generator can
-        // redo the file against the retained partial (generator.c:2646-2690).
+        // redo the file against the retained partial (generator.c:3136-3182).
         // Cancelling the append would leave nothing to re-delta and would make
         // the transfer look like a clean single-pass copy.
         match result {

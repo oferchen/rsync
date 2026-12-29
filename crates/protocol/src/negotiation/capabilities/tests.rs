@@ -78,7 +78,7 @@ fn test_compression_algorithm_roundtrip() {
 
 #[test]
 fn test_xxh_is_not_a_valid_name() {
-    // upstream: checksum.c:49-65 valid_checksums_items - only "xxh64" and
+    // upstream: checksum.c:55-83 valid_checksums_items - only "xxh64" and
     // "xxhash" name CSUM_XXH64; a bare "xxh" is unrecognised.
     assert!(ChecksumAlgorithm::parse("xxh").is_err());
 }
@@ -205,7 +205,7 @@ fn test_vstring_length_limit() {
 
 #[test]
 fn test_vstring_max_nstr_strlen_limit_rejects_oversized() {
-    // MAX_NSTR_STRLEN is 256 (upstream compat.c:100).
+    // MAX_NSTR_STRLEN is 256 (upstream compat.c:104).
     // A string of 257 bytes must be rejected.
     let mut buffer = Vec::new();
     let oversized = "x".repeat(257);
@@ -225,7 +225,7 @@ fn test_vstring_max_nstr_strlen_limit_rejects_oversized() {
 #[test]
 fn test_vstring_max_nstr_strlen_limit_accepts_boundary() {
     // The largest accepted vstring is MAX_NSTR_STRLEN - 1 == 255 bytes:
-    // upstream io.c:2226 rejects `len >= bufsize` (bufsize == 256), reserving
+    // upstream io.c:2354 rejects `len >= bufsize` (bufsize == 256), reserving
     // one byte for the NUL terminator.
     let boundary = "x".repeat(255);
     let mut buffer = Vec::new();
@@ -252,7 +252,7 @@ fn test_vstring_at_bufsize_is_rejected() {
 }
 
 /// Confirms `--debug=nstr` emits the exact wording used by upstream rsync
-/// 3.5.1 (compat.c:374-379, 522-527, 856) for the client-side bidirectional
+/// 3.5.1 (compat.c:379-384, 528-533, 881) for the client-side bidirectional
 /// negotiation exchange.
 #[test]
 fn test_negotiate_nstr_messages_match_upstream_wording_client() {
@@ -312,7 +312,7 @@ fn test_negotiate_nstr_messages_match_upstream_wording_client() {
 }
 
 /// Confirms `--debug=nstr` level 1 emits upstream's per-side "negotiated"
-/// summary (checksum.c:224-229, compat.c:214-220) using exact wording,
+/// summary (checksum.c:242-247, compat.c:219-225) using exact wording,
 /// including the `(level <N>)` clause that upstream always renders for the
 /// compress summary.
 #[test]
@@ -352,7 +352,7 @@ fn test_negotiate_nstr_summary_matches_upstream_wording_client() {
             .any(|m| m == "Client negotiated checksum: md5"),
         "missing upstream level-1 checksum summary: {messages:?}"
     );
-    // upstream: compat.c:217-220 - "(level %d)" renders the resolved
+    // upstream: compat.c:221-224 - "(level %d)" renders the resolved
     // do_compression_level. parse_compress_choice(1) calls
     // init_compression_level() (token.c:55) first, which substitutes the zlib
     // def_level (6) for CLVL_NOT_SPECIFIED, so the raw INT_MIN sentinel is
@@ -367,7 +367,7 @@ fn test_negotiate_nstr_summary_matches_upstream_wording_client() {
 
 /// At protocol 30+ without the negotiated 'v' capability
 /// (`do_negotiation == false`), upstream still calls `parse_checksum_choice(1)`
-/// / `parse_compress_choice(1)` (compat.c:830-831). Both emit the per-side
+/// / `parse_compress_choice(1)` (compat.c:855-856). Both emit the per-side
 /// summary with NO " negotiated" qualifier (valid_*.negotiated_nni stays NULL
 /// because no vstring exchange ran), and the compress level is resolved via
 /// `init_compression_level` (token.c:55). The client must therefore show the
@@ -455,7 +455,7 @@ fn test_no_negotiation_client_emits_resolved_fallback_summaries() {
 
 /// Confirms an explicit `--compress-level=N` renders `(level N)` in the
 /// compress summary instead of the `CLVL_NOT_SPECIFIED` sentinel. Regression
-/// for the previously hardcoded level argument. upstream: compat.c:217-220 -
+/// for the previously hardcoded level argument. upstream: compat.c:221-224 -
 /// `do_compression_level` is printed verbatim, so a user-supplied 9 must
 /// render as `(level 9)`.
 #[test]
@@ -513,7 +513,7 @@ fn test_negotiate_nstr_compress_summary_renders_explicit_level() {
 
 /// Confirms `--checksum-choice` suppresses the `" negotiated"` qualifier
 /// in the per-side summary, mirroring upstream's
-/// `valid_checksums.negotiated_nni == NULL` branch (checksum.c:227).
+/// `valid_checksums.negotiated_nni == NULL` branch (checksum.c:245).
 #[test]
 fn test_negotiate_nstr_summary_omits_negotiated_when_forced() {
     let _env = default_env();
@@ -527,7 +527,7 @@ fn test_negotiate_nstr_summary_omits_negotiated_when_forced() {
 
     let protocol = ProtocolVersion::try_from(32).unwrap();
     // With --checksum-choice forced, no checksum vstring is exchanged
-    // (upstream compat.c:545 skips send, compat.c:551 skips recv). The peer
+    // (upstream compat.c:550 skips send, compat.c:556 skips recv). The peer
     // sends only the compression vstring.
     let client_response = b"\x04zlib";
     let mut stdin = &client_response[..];
@@ -562,9 +562,9 @@ fn test_negotiate_nstr_summary_omits_negotiated_when_forced() {
         })
         .collect();
 
-    // upstream: checksum.c:227 - the " negotiated" qualifier renders only
+    // upstream: checksum.c:245 - the " negotiated" qualifier renders only
     // when valid_checksums.negotiated_nni is set. --checksum-choice
-    // skips the checksum exchange (compat.c:544-545), so the
+    // skips the checksum exchange (compat.c:550-551), so the
     // qualifier must render blank here.
     assert!(
         messages.iter().any(|m| m == "Client checksum: md5"),
@@ -580,7 +580,7 @@ fn test_negotiate_nstr_summary_omits_negotiated_when_forced() {
 
 /// Confirms an explicit `--checksum-choice=xxh128` override forces the
 /// negotiated checksum to xxh128 regardless of automatic list selection.
-/// upstream: checksum.c:196-204 - when `checksum_choice` is set,
+/// upstream: checksum.c:214-222 - when `checksum_choice` is set,
 /// `parse_checksum_choice` resolves the algorithm directly from the name
 /// instead of `valid_checksums.negotiated_nni`.
 #[test]
@@ -589,7 +589,7 @@ fn test_checksum_override_forces_chosen_algorithm() {
 
     let protocol = ProtocolVersion::try_from(32).unwrap();
     // A forced checksum skips the checksum vstring exchange entirely
-    // (upstream compat.c:545/550). With compression also off, nothing is read
+    // (upstream compat.c:550/556). With compression also off, nothing is read
     // from the peer, so `stdin` is empty and `stdout` must carry no checksum
     // vstring.
     let mut stdin = &b""[..];
@@ -628,7 +628,7 @@ fn test_client_checksum_list_omits_none_matches_upstream() {
     let _env = default_env();
 
     // WHY: upstream get_default_nno_list drops the num == 0 ("none") entry on
-    // the client (compat.c:485-486, `!am_server`). The advertised list is
+    // the client (compat.c:491-492, `!am_server`). The advertised list is
     // framed as a vstring on the wire; an extra " none" token changes the
     // length prefix and payload bytes, diverging from upstream and risking an
     // interop desync at protocol >= 30. Assert the exact client checksum list.
@@ -662,7 +662,7 @@ fn test_server_checksum_list_includes_none_matches_upstream() {
     let _env = default_env();
 
     // WHY: the server (am_server == 1) keeps the "none" entry
-    // (compat.c:485-486), so its advertised checksum list ends with " none".
+    // (compat.c:491-492), so its advertised checksum list ends with " none".
     // This is the complement of the client case and pins the exact server
     // wire bytes so both directions stay byte-identical to upstream.
     let protocol = ProtocolVersion::try_from(32).unwrap();
@@ -742,7 +742,7 @@ fn test_negotiate_do_negotiation_false_uses_defaults_no_io() {
     .unwrap();
 
     // Should use MD5 (protocol 30+ default) and Zlib when send_compression=true
-    // upstream: compat.c:196-197 defaults to CPRES_ZLIB when -z active without negotiation
+    // upstream: compat.c:200-201 defaults to CPRES_ZLIB when -z active without negotiation
     assert_eq!(result.checksum, ChecksumAlgorithm::MD5);
     assert_eq!(result.compression, CompressionAlgorithm::Zlib);
     // No I/O should have occurred
@@ -1037,7 +1037,7 @@ fn test_choose_checksum_fallback_to_later_match() {
 
 #[test]
 fn test_choose_checksum_empty_list() {
-    // upstream: compat.c:382-407 - empty list is a negotiation failure (hard error)
+    // upstream: compat.c:386-411 - empty list is a negotiation failure (hard error)
     let result = choose_checksum_algorithm("", true);
     assert!(result.is_err(), "empty list should be a negotiation error");
 }
@@ -1100,7 +1100,7 @@ fn test_lz4_is_advertised_in_preference_order() {
 
 #[test]
 fn test_choose_compression_empty_list() {
-    // upstream: compat.c:382 `if (len > 0 && parse_negotiate_str(...))` - an
+    // upstream: compat.c:386 `if (len > 0 && parse_negotiate_str(...))` - an
     // empty list never negotiates and falls into the RERR_UNSUPPORTED abort.
     let result = choose_compression_algorithm("", true);
     assert!(result.is_err(), "empty list should be a negotiation error");
@@ -1111,7 +1111,7 @@ fn test_daemon_client_handles_empty_capabilities() {
     let _env = default_env();
 
     // Edge case: server sends empty capability lists.
-    // Upstream recv_negotiate_str (compat.c:382-407) treats an empty list
+    // Upstream recv_negotiate_str (compat.c:386-411) treats an empty list
     // as a hard error - no fallback to defaults.
     let protocol = ProtocolVersion::try_from(31).unwrap();
     let server_lists = b"\x00\x00"; // Two empty vstrings
@@ -1164,7 +1164,7 @@ fn test_daemon_client_handles_single_algorithm() {
 fn test_client_rejects_none_only_compression_from_server() {
     let _env = default_env();
 
-    // upstream: compat.c:486-487 get_default_nno_list - the client skips the
+    // upstream: compat.c:491-492 get_default_nno_list - the client skips the
     // zero-numbered "none" entry, so its saw[] cannot accept a server list
     // holding only "none"; recv_negotiate_str aborts with RERR_UNSUPPORTED.
     let protocol = ProtocolVersion::try_from(31).unwrap();
@@ -1184,7 +1184,7 @@ fn test_client_rejects_none_only_compression_from_server() {
 
     let err = result.unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::Unsupported);
-    // upstream: compat.c:382-406 - the client prints the offered lists. The
+    // upstream: compat.c:386-410 - the client prints the offered lists. The
     // headline and the received `Server list:` are deterministic; the rebuilt
     // `Client list:` order depends on which optional codecs are compiled in, so
     // assert its presence rather than a feature-dependent tail.
@@ -1789,7 +1789,7 @@ fn phase2_11_vstring_2byte_length_255() {
 /// Tests value 256 (crosses into second high byte).
 ///
 /// The write side must still emit the 2-byte header `0x81 0x00`, but the read
-/// side rejects it: upstream io.c:2226 refuses `len >= bufsize` (256).
+/// side rejects it: upstream io.c:2354 refuses `len >= bufsize` (256).
 #[test]
 fn phase2_11_vstring_2byte_length_256() {
     let test_str = "f".repeat(256);
@@ -1899,7 +1899,7 @@ fn phase2_11_vstring_2byte_multiple_in_sequence() {
 //
 // The vstring format has limits:
 // - Maximum encodable length: 0x7FFF (32767 bytes)
-// - Wire/sanity limit in read_vstring: 256 bytes (MAX_NSTR_STRLEN, upstream compat.c:100)
+// - Wire/sanity limit in read_vstring: 256 bytes (MAX_NSTR_STRLEN, upstream compat.c:104)
 //
 // These tests verify boundary conditions and error handling.
 
@@ -1953,8 +1953,8 @@ fn phase2_12_vstring_sanity_limit_exceeded() {
 
 /// Tests exactly at the upstream reject boundary (len == MAX_NSTR_STRLEN = 256).
 ///
-/// upstream: io.c:2226 `if (len >= bufsize)` with `bufsize == MAX_NSTR_STRLEN`
-/// (256, compat.c:100) - upstream reserves one byte for the NUL terminator, so a
+/// upstream: io.c:2354 `if (len >= bufsize)` with `bufsize == MAX_NSTR_STRLEN`
+/// (256, compat.c:104) - upstream reserves one byte for the NUL terminator, so a
 /// 256-byte payload is refused with `RERR_UNSUPPORTED`. oc-rsync must reject it
 /// too; accepting it would desync negotiation against a real rsync peer.
 #[test]
@@ -2005,12 +2005,12 @@ fn phase2_12_vstring_above_sanity_limit() {
 
 /// Tests the largest accepted vstring (MAX_NSTR_STRLEN - 1 = 255 bytes).
 ///
-/// upstream: io.c:2226 `if (len >= bufsize)` with `bufsize == 256` accepts up to
+/// upstream: io.c:2354 `if (len >= bufsize)` with `bufsize == 256` accepts up to
 /// 255 data bytes (one byte reserved for the NUL terminator). This is the
 /// boundary a real rsync peer will round-trip, so oc-rsync must accept it.
 #[test]
 fn phase2_12_vstring_upstream_max_accepted() {
-    // upstream: compat.c:100 #define MAX_NSTR_STRLEN 256 -> max data len 255.
+    // upstream: compat.c:104 #define MAX_NSTR_STRLEN 256 -> max data len 255.
     let test_str = "p".repeat(255);
     let mut buffer = Vec::new();
     write_vstring(&mut buffer, &test_str).unwrap();
@@ -2314,7 +2314,7 @@ fn phase4_compression_zstd_not_available() {
 
 #[test]
 fn phase5_negotiate_only_unsupported_checksums() {
-    // upstream: compat.c:382-407 - no common algorithm is a hard error
+    // upstream: compat.c:386-411 - no common algorithm is a hard error
     let list = "blake3 sha256 sha512 xxh256";
     let result = choose_checksum_algorithm(list, true);
     assert!(
@@ -2325,7 +2325,7 @@ fn phase5_negotiate_only_unsupported_checksums() {
 
 #[test]
 fn phase5_negotiate_only_unsupported_compressions() {
-    // upstream: compat.c:382-407 - no common compression is a hard error
+    // upstream: compat.c:386-411 - no common compression is a hard error
     let list = "bzip2 lzma xz brotli";
     let err = choose_compression_algorithm(list, true).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::Unsupported);
@@ -2333,7 +2333,7 @@ fn phase5_negotiate_only_unsupported_compressions() {
 
 #[test]
 fn phase5_negotiate_whitespace_only_list() {
-    // upstream: compat.c:382-407 - whitespace-only list has no valid algorithms
+    // upstream: compat.c:386-411 - whitespace-only list has no valid algorithms
     let list = "   \t   \n   ";
     let checksum = choose_checksum_algorithm(list, true);
     assert!(
@@ -2359,7 +2359,7 @@ fn phase5_negotiate_mixed_supported_unsupported() {
 #[test]
 fn phase5_negotiate_order_preference() {
     // The peer's ordering never changes the result: each side keeps the
-    // mutual name it ranks best itself (compat.c:333-366).
+    // mutual name it ranks best itself (compat.c:338-371).
     for list in ["xxh128 md5 sha1", "md5 xxh128 sha1", "sha1 md5 xxh128"] {
         for is_server in [true, false] {
             assert_eq!(
@@ -2526,8 +2526,8 @@ fn phase8_negotiation_result_all_combinations() {
 // 2. Client sends unknown capability strings
 // 3. Features must degrade gracefully
 //
-// Upstream skips names it does not know (compat.c:351) but fails hard with
-// RERR_UNSUPPORTED when no mutual name remains (compat.c:381-406).
+// Upstream skips names it does not know (compat.c:355) but fails hard with
+// RERR_UNSUPPORTED when no mutual name remains (compat.c:386-411).
 
 /// Tests fallback when server offers only algorithms client doesn't prefer.
 /// Client wants xxh128, but server only offers md5/md4/sha1.
@@ -2569,7 +2569,7 @@ fn capability_fallback_server_offers_unavailable_compression() {
 /// Tests that a peer list with only unavailable compressions is a hard error.
 #[test]
 fn capability_fallback_server_only_unavailable_compression() {
-    // upstream: compat.c:382-407 recv_negotiate_str - no mutual compression
+    // upstream: compat.c:386-411 recv_negotiate_str - no mutual compression
     // aborts with RERR_UNSUPPORTED; there is no silent "none" fallback.
     let remote_list = "brotli lzma xz";
     let err = choose_compression_algorithm(remote_list, true).unwrap_err();
@@ -2588,7 +2588,7 @@ fn capability_fallback_server_only_none_compression() {
 /// Tests handling of completely unknown checksum algorithm names.
 #[test]
 fn capability_fallback_unknown_checksum_strings() {
-    // upstream: compat.c:382-407 - all unknown algorithm names is a hard error
+    // upstream: compat.c:386-411 - all unknown algorithm names is a hard error
     let remote_list = "blake2b blake3 argon2 scrypt";
     let result = choose_checksum_algorithm(remote_list, true);
     assert!(
@@ -2600,7 +2600,7 @@ fn capability_fallback_unknown_checksum_strings() {
 /// Tests handling of completely unknown compression algorithm names.
 #[test]
 fn capability_fallback_unknown_compression_strings() {
-    // upstream: compat.c:382-407 - all unknown algorithm names is a hard error
+    // upstream: compat.c:386-411 - all unknown algorithm names is a hard error
     let remote_list = "snappy lzo lzf brotli";
     let err = choose_compression_algorithm(remote_list, true).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::Unsupported);
@@ -2628,7 +2628,7 @@ fn capability_fallback_mixed_unknown_known_compression() {
 /// Tests handling of malformed algorithm names (typos, punctuation).
 #[test]
 fn capability_fallback_malformed_algorithm_names() {
-    // upstream: compat.c:382-407 - malformed names with no valid match is a hard error
+    // upstream: compat.c:386-411 - malformed names with no valid match is a hard error
     let remote_list = "md-5 md_5 md55 mdv md5!";
     let result = choose_checksum_algorithm(remote_list, true);
     assert!(
@@ -2638,7 +2638,7 @@ fn capability_fallback_malformed_algorithm_names() {
 }
 
 /// Tests that name matching is case-insensitive, like upstream's
-/// `get_nni_by_name()` (compat.c:230-236 `strncasecmp`). A peer whose
+/// `get_nni_by_name()` (compat.c:235-241 `strncasecmp`). A peer whose
 /// `RSYNC_CHECKSUM_LIST` carries upper-case names advertises them verbatim
 /// (parse_nni_str keeps a non-alias token's original bytes), and upstream
 /// still negotiates them.
@@ -2666,7 +2666,7 @@ fn capability_fallback_empty_between_spaces() {
 /// Tests handling of numeric-only strings.
 #[test]
 fn capability_fallback_numeric_strings() {
-    // upstream: compat.c:382-407 - no valid algorithms is a hard error
+    // upstream: compat.c:386-411 - no valid algorithms is a hard error
     let remote_list = "123 456 789";
     let result = choose_checksum_algorithm(remote_list, true);
     assert!(
@@ -2678,7 +2678,7 @@ fn capability_fallback_numeric_strings() {
 /// Tests handling of special characters in algorithm names.
 #[test]
 fn capability_fallback_special_chars() {
-    // upstream: compat.c:382-407 - no valid algorithms is a hard error
+    // upstream: compat.c:386-411 - no valid algorithms is a hard error
     let remote_list = "md5@ sha1# xxh* md5-v2";
     let result = choose_checksum_algorithm(remote_list, true);
     assert!(
@@ -2746,7 +2746,7 @@ fn capability_fallback_graceful_checksum_degradation() {
 /// Tests compression negotiation with modern and legacy peers.
 ///
 /// Preference order follows upstream `valid_compressions_items[]`
-/// (compat.c:101-112): zstd > lz4 > zlibx > zlib > none, with each codec
+/// (compat.c:106-117): zstd > lz4 > zlibx > zlib > none, with each codec
 /// present only when its feature is compiled in. Both zstd and lz4 wire
 /// formats are validated byte-for-byte against upstream 3.4.4.
 #[test]
@@ -2838,7 +2838,7 @@ fn capability_fallback_no_varint_flist_flags() {
     )
     .unwrap();
 
-    // Should use MD5 (protocol 30+ default) and Zlib (upstream: compat.c:196-197
+    // Should use MD5 (protocol 30+ default) and Zlib (upstream: compat.c:200-201
     // defaults to CPRES_ZLIB when -z is active but no vstring negotiation)
     assert_eq!(result.checksum, ChecksumAlgorithm::MD5);
     assert_eq!(result.compression, CompressionAlgorithm::Zlib);
@@ -2850,7 +2850,7 @@ fn capability_fallback_no_varint_flist_flags() {
 #[test]
 fn capability_fallback_disagreeing_preference_order() {
     // The remote prefers md4 over md5; the server keeps its own ranking
-    // and picks md5 (compat.c:333-366).
+    // and picks md5 (compat.c:338-371).
     let remote_list = "md4 md5 sha1";
     let result = choose_checksum_algorithm(remote_list, true).unwrap();
     assert_eq!(result, ChecksumAlgorithm::MD5);
@@ -2974,7 +2974,7 @@ fn capability_fallback_compression_parse_unknown() {
 }
 
 /// Tests alias handling in a peer list: "xxhash" resolves to xxh64
-/// (upstream checksum.c:55-56, both names share CSUM_XXH64 and the alias
+/// (upstream checksum.c:61-62, both names share CSUM_XXH64 and the alias
 /// resolves through `main_nni`), while a bare "xxh" is not in
 /// `valid_checksums_items[]` and is skipped as unknown.
 #[test]
@@ -2992,7 +2992,7 @@ fn capability_fallback_xxh_alias_in_list() {
 /// e.g. sha256 as a transfer checksum (proposed upstream PR #1007). A newer
 /// peer advertising such a name must not break negotiation: upstream
 /// `parse_negotiate_str()` skips names `get_nni_by_name()` does not recognise
-/// (compat.c:350) and falls through to the best mutual algorithm.
+/// (compat.c:355) and falls through to the best mutual algorithm.
 #[test]
 fn forward_compat_unknown_sha256_in_peer_list_is_skipped() {
     for is_server in [true, false] {
@@ -3007,16 +3007,16 @@ fn forward_compat_unknown_sha256_in_peer_list_is_skipped() {
 
 /// A peer list holding ONLY unknown names fails negotiation with upstream's
 /// hard error - `recv_negotiate_str` prints "Failed to negotiate a checksum
-/// choice." and exits with RERR_UNSUPPORTED (compat.c:387,406; errcode.h:28
+/// choice." and exits with RERR_UNSUPPORTED (compat.c:392,411; errcode.h:28
 /// `RERR_UNSUPPORTED 4`). There is no silent md5/md4 fallback on the
 /// negotiated path; that fallback only exists for peers that cannot negotiate
-/// at all (compat.c:550-558).
+/// at all (compat.c:556-564).
 #[test]
 fn forward_compat_only_unknown_names_hard_error() {
     for is_server in [true, false] {
         let err = choose_checksum_algorithm("sha256 sha512 blake3", is_server).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Unsupported, "server={is_server}");
-        // upstream: compat.c:385 - the offered lists print only on the client;
+        // upstream: compat.c:389 - the offered lists print only on the client;
         // the server (`am_server && do_negotiated_strings`) aborts on the
         // headline alone.
         let expected = if is_server {
@@ -3059,11 +3059,11 @@ fn forward_compat_full_negotiation_with_future_peer() {
 }
 
 /// Tests that algorithm names must be whole-token matches. Case variants DO
-/// match (upstream compat.c:234 `strncasecmp`), but prefixes/suffixes do not:
+/// match (upstream compat.c:238 `strncasecmp`), but prefixes/suffixes do not:
 /// `get_nni_by_name()` requires `nni->name[len] == '\0'`.
 #[test]
 fn capability_fallback_exact_match_required() {
-    // These should NOT match any algorithm - upstream compat.c:382-407
+    // These should NOT match any algorithm - upstream compat.c:386-411
     // rejects lists with no common algorithm as a hard error.
     let invalid_names = [
         "md5-hmac",   // suffix
@@ -3098,7 +3098,7 @@ fn capability_fallback_very_long_list() {
 
 /// Tests that whitespace-only lists produce an error (no algorithms to match).
 ///
-/// Upstream `recv_negotiate_str` (compat.c:382-407) treats empty/no-match as
+/// Upstream `recv_negotiate_str` (compat.c:386-411) treats empty/no-match as
 /// a hard error. Whitespace-only strings contain zero algorithm names after
 /// `split_whitespace()`, so they must fail.
 #[test]
@@ -3180,7 +3180,7 @@ fn capability_fallback_empty_vstring() {
         true,
     );
 
-    // upstream: compat.c:382-407 - empty remote checksum list is a hard error
+    // upstream: compat.c:386-411 - empty remote checksum list is a hard error
     assert!(result.is_err());
 }
 
@@ -3247,13 +3247,13 @@ fn supported_compressions_includes_validated_algorithms() {
 
 #[test]
 fn supported_compressions_order_matches_upstream() {
-    // upstream: compat.c:102-113 - preference order is
+    // upstream: compat.c:106-117 - preference order is
     // zstd > lz4 > zlibx > zlib > none, each present only when compiled in.
     let list = supported_compressions();
     let zlibx_pos = list.iter().position(|&s| s == "zlibx").unwrap();
     let zlib_pos = list.iter().position(|&s| s == "zlib").unwrap();
     let none_pos = list.iter().position(|&s| s == "none").unwrap();
-    // upstream: compat.c:103-108 - zstd, then lz4, precede zlibx when available.
+    // upstream: compat.c:107-112 - zstd, then lz4, precede zlibx when available.
     #[cfg(feature = "lz4")]
     let lz4_pos = {
         let lz4_pos = list.iter().position(|&s| s == "lz4").unwrap();
@@ -3290,7 +3290,7 @@ fn negotiate_picks_best_validated_algorithm() {
 fn test_choose_checksum_server_picks_its_own_best_preference() {
     // The server keeps the mutual name its own list ranks best, not the
     // client's first acceptable one: 3.5.1 dropped 3.4.x's `|| am_server`
-    // early break (compat.c:333-366 `parse_negotiate_str`).
+    // early break (compat.c:338-371 `parse_negotiate_str`).
     // Client sends: md5 xxh128 xxh3
     // Server prefers: xxh128 xxh3 xxh64 md5 md4 sha1 none
     let result = choose_checksum_algorithm("md5 xxh128 xxh3", true).unwrap();
@@ -3300,7 +3300,7 @@ fn test_choose_checksum_server_picks_its_own_best_preference() {
 #[test]
 fn test_choose_checksum_client_picks_best_local_preference() {
     // Client iterates its own local list, picks first item also in server's list.
-    // upstream: compat.c:351-356 - client finds lowest local position among matches.
+    // upstream: compat.c:355-360 - client finds lowest local position among matches.
     // Server sends: md5 xxh128 xxh3
     // Client supports: xxh128 xxh3 xxh64 md5 md4 sha1 none
     // Client iterates local list: xxh128 is first local item in server's list → picks xxh128
@@ -3320,7 +3320,7 @@ fn test_choose_checksum_server_client_converge_when_same_order() {
 
 #[test]
 fn test_choose_compression_server_picks_its_own_best_preference() {
-    // upstream: compat.c:334-367 - the server ranks by its own list
+    // upstream: compat.c:338-371 - the server ranks by its own list
     // (zstd lz4 zlibx zlib none), so zlibx beats the client's leading zlib.
     let result = choose_compression_algorithm("zlib zlibx none", true).unwrap();
     assert_eq!(result, CompressionAlgorithm::ZlibX);
@@ -3342,7 +3342,7 @@ fn test_choose_compression_client_picks_best_local_preference() {
 fn compression_override_used_on_legacy_protocol() {
     let _env = default_env();
 
-    // upstream: compat.c:187-193 - compression_override is honoured even on
+    // upstream: compat.c:191-197 - compression_override is honoured even on
     // legacy protocols where no vstring exchange occurs.
     let protocol = ProtocolVersion::try_from(29).unwrap();
     let mut stdin = &b""[..];
@@ -3435,7 +3435,7 @@ fn compression_override_none_falls_through_to_normal_negotiation() {
 }
 
 /// Tests for the `RSYNC_CHECKSUM_LIST` / `RSYNC_COMPRESS_LIST` env overrides
-/// (upstream compat.c:410-537).
+/// (upstream compat.c:414-542).
 ///
 /// The environment is process-global, so every test here serialises on
 /// [`ENV_LOCK`] via [`env_lock`] and mutates through [`EnvGuard`], which
@@ -3575,7 +3575,7 @@ mod env_list_overrides {
     }
 
     // (d') A value whose names are all unknown collapses to the INVALID
-    // sentinel (upstream compat.c:328-329), which then fails negotiation.
+    // sentinel (upstream compat.c:332-333), which then fails negotiation.
     #[test]
     fn all_unknown_names_yield_invalid_sentinel() {
         let _lock = env_lock();
@@ -3588,7 +3588,7 @@ mod env_list_overrides {
         // An INVALID list cannot match any remote offer, so selection errors -
         // upstream exits with RERR_UNSUPPORTED here. With no surviving own
         // candidate, upstream rebuilds the `Client list:` as " INVALID"
-        // (compat.c:401-402).
+        // (compat.c:406-407).
         let err =
             choose_checksum_algorithm_in("xxh128 md5 md4", false, &over.candidates).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Unsupported);
@@ -3603,7 +3603,7 @@ mod env_list_overrides {
     // Disjoint RSYNC_CHECKSUM_LIST on each side: the client offers only md5
     // while the server offers only md4, so there is no mutual choice. Upstream's
     // recv_negotiate_str prints the full three-line block on the client and
-    // aborts with RERR_UNSUPPORTED (compat.c:381-406). This is the observable
+    // aborts with RERR_UNSUPPORTED (compat.c:386-411). This is the observable
     // remainder of the exit-4 negotiation failure.
     #[test]
     fn disjoint_checksum_lists_emit_full_failure_block() {
@@ -3625,7 +3625,7 @@ mod env_list_overrides {
              Client list: md5"
         );
 
-        // upstream: compat.c:385 - the server side of the same mismatch keeps
+        // upstream: compat.c:389 - the server side of the same mismatch keeps
         // the offered lists to itself (am_server && do_negotiated_strings) and
         // aborts on the headline alone.
         let server_err = choose_checksum_algorithm_in("md4", true, &over.candidates).unwrap_err();
@@ -3672,7 +3672,7 @@ mod env_list_overrides {
     // (d'') Forward compatibility: an env list naming a checksum this build
     // does not know (e.g. sha256, proposed upstream PR #1007) drops the
     // unknown name and negotiates the surviving mutual choice - upstream
-    // parse_nni_str() drops names get_nni_by_name() rejects (compat.c:295-306),
+    // parse_nni_str() drops names get_nni_by_name() rejects (compat.c:300-311),
     // so `RSYNC_CHECKSUM_LIST="sha256 md5"` behaves exactly like "md5".
     #[test]
     fn env_list_with_unknown_sha256_negotiates_survivor() {
@@ -3759,7 +3759,7 @@ mod env_list_overrides {
         assert_eq!(server.candidates, vec!["xxh3", "xxh128"]);
     }
 
-    // -- validate_choice_vs_env under write_batch (upstream compat.c:414-416) --
+    // -- validate_choice_vs_env under write_batch (upstream compat.c:418-420) --
     //
     // A server told about the batch (`--only-write-batch=X` on a push) checks a
     // forced choice against the old-style list getenv_nstr() substitutes for the
@@ -3788,7 +3788,7 @@ mod env_list_overrides {
     }
 
     // The pinned list replaces the env value outright, so an env list naming
-    // the forced choice does not rescue it. upstream: compat.c:414-416.
+    // the forced choice does not rescue it. upstream: compat.c:418-420.
     #[test]
     fn write_batch_server_ignores_the_env_checksum_list() {
         let _lock = env_lock();
@@ -3811,13 +3811,13 @@ mod env_list_overrides {
         }
     }
 
-    // -- validate_choice_vs_env (upstream compat.c:427-456) --
+    // -- validate_choice_vs_env (upstream compat.c:431-460) --
     //
     // The server refuses a client-forced --checksum-choice/--compress-choice
     // whose algorithm is absent from RSYNC_CHECKSUM_LIST/RSYNC_COMPRESS_LIST.
 
     // (a) Unset env - any forced choice is accepted. Regression guard that the
-    // default path performs no validation. upstream: compat.c:433-434 returns
+    // default path performs no validation. upstream: compat.c:437-438 returns
     // early when list_str is NULL.
     #[test]
     fn validate_checksum_choice_accepts_when_env_unset() {
@@ -3828,7 +3828,7 @@ mod env_list_overrides {
             .expect("unset env accepts any choice");
     }
 
-    // Whitespace-only env is treated as unset (upstream compat.c:436-437).
+    // Whitespace-only env is treated as unset (upstream compat.c:440-441).
     #[test]
     fn validate_checksum_choice_accepts_when_env_blank() {
         let _lock = env_lock();
@@ -3848,7 +3848,7 @@ mod env_list_overrides {
     // (c) Env list set and the forced choice is NOT a member - refused with the
     // byte-exact upstream message and ErrorKind::Unsupported. The core exit-code
     // mapper turns Unsupported into RERR_UNSUPPORTED (exit 4), matching upstream
-    // exit_cleanup(RERR_UNSUPPORTED) at compat.c:450. WHY exact text: it is
+    // exit_cleanup(RERR_UNSUPPORTED) at compat.c:455. WHY exact text: it is
     // observable stderr forwarded to the client, so a drop-in must match it.
     #[test]
     fn validate_checksum_choice_refuses_when_not_in_list() {
@@ -3894,7 +3894,7 @@ mod env_list_overrides {
         env_list::validate_compress_choice("zlibx", false).expect("zlibx is in the list");
     }
 
-    // (e) MD4 special case. upstream compat.c:444-445 marks the archaic/busted/
+    // (e) MD4 special case. upstream compat.c:448-449 marks the archaic/busted/
     // old MD4 slots as seen when "md4" is in the list; oc-rsync collapses the
     // whole MD4 family into a single "md4", so a forced md4 choice is accepted
     // iff "md4" is present and refused otherwise.
@@ -3918,7 +3918,7 @@ mod env_list_overrides {
     }
 
     // The '&' split applies during validation too: the server checks against the
-    // portion after '&' (upstream getenv_nstr, compat.c:418-422). Here the
+    // portion after '&' (upstream getenv_nstr, compat.c:422-426). Here the
     // client half ("md5") would accept md5, but the server half ("xxh3") refuses.
     #[test]
     fn validate_uses_server_half_of_ampersand_scope() {
@@ -4003,7 +4003,7 @@ mod env_list_overrides {
 
     // -- fallback-default validation on the non-negotiated path --
     //
-    // upstream compat.c:545-569: even when the peer cannot negotiate strings,
+    // upstream compat.c:550-574: even when the peer cannot negotiate strings,
     // negotiate_the_strings populates the env-restricted saw list and validates
     // the prefilled "md5"/"md4"/"zlib" default against it, aborting with
     // RERR_UNSUPPORTED when the operator's env excludes the default.
@@ -4040,7 +4040,7 @@ mod env_list_overrides {
         let _cs = EnvGuard::set(CHECKSUM_ENV, OsStr::new("xxh3 xxh128"));
         let err = env_list::validate_default_checksum("md5", true).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-        // upstream: compat.c:382-406 - the non-negotiated path prints the lists
+        // upstream: compat.c:386-410 - the non-negotiated path prints the lists
         // on both sides; on the server tmpbuf ("md5") is the `Client list:` and
         // the env-restricted saw is the `Server list:`.
         assert_eq!(
@@ -4162,7 +4162,7 @@ mod env_list_overrides {
 
     // (i) A compress-list restriction that excludes zlib does NOT abort when
     // compression is off (send_compression = false): upstream gates the compress
-    // recv on do_compression (compat.c:547), so no validation runs.
+    // recv on do_compression (compat.c:553), so no validation runs.
     #[test]
     fn nonego_ignores_compress_env_when_compression_off() {
         let _lock = env_lock();

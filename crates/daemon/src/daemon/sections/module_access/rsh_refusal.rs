@@ -1,9 +1,9 @@
 // Refusals a daemon run over a remote shell makes after `@RSYNCD: OK`.
 //
 // Such a daemon has a stderr the user sees, so upstream leaves `msgs2stderr`
-// at the client's choice, 2 by default (options.c:103), and `rwrite()` writes
-// an error there instead of framing it (log.c:437). A listening daemon clears
-// `msgs2stderr` (clientserver.c:1181-1182) and frames everything; see
+// at the client's choice, 2 by default (options.c:108), and `rwrite()` writes
+// an error there instead of framing it (log.c:626). A listening daemon clears
+// `msgs2stderr` (clientserver.c:1217-1218) and frames everything; see
 // `send_multiplexed_error_and_exit`.
 
 /// The point upstream's module session has reached when it refuses a request.
@@ -16,13 +16,13 @@ enum RefusalPoint {
     /// The cause is flushed by itself; nothing reads from the client yet, so
     /// `noop_io_until_death()` returns at once.
     ///
-    /// upstream: clientserver.c:1263-1276, options.c:925-936 option_error().
+    /// upstream: clientserver.c:1299-1312, options.c:974-985 option_error().
     Arguments,
     /// `do_server_sender()` or `do_server_recv()` rejected the module's access
     /// mode. Nothing is flushed before the exit, but a framing sender drains
     /// its queue while it waits for the client in `noop_io_until_death()`.
     ///
-    /// upstream: main.c:962-971, main.c:1201-1205.
+    /// upstream: main.c:1019-1028, main.c:1311-1315.
     Transfer,
 }
 
@@ -48,12 +48,12 @@ impl RemoteShellRefusal {
     /// Splits the cause and `trailer` (one newline-terminated line) between
     /// stderr and the client.
     ///
-    /// upstream: log.c:437 rwrite() picks stderr or a frame per line.
-    /// cleanup.c:243-257 then queues `MSG_ERROR_EXIT` from protocol 31 on. A
+    /// upstream: log.c:626 rwrite() picks stderr or a frame per line.
+    /// cleanup.c:263-277 then queues `MSG_ERROR_EXIT` from protocol 31 on. A
     /// receiver flushes that queue; a sender only loses it in
     /// `noop_io_until_death()`, which returns without any I/O while
-    /// `msgs2stderr` is set (io.c:1073-1075) or before input buffering has
-    /// started (io.c:1070). So a refused push ends the client with the
+    /// `msgs2stderr` is set (io.c:1152-1154) or before input buffering has
+    /// started (io.c:1149). So a refused push ends the client with the
     /// daemon's exit code, and a refused pull ends it on end-of-file.
     fn new(
         refusal: PostOkRefusal<'_>,
@@ -88,7 +88,7 @@ impl RemoteShellRefusal {
             }
         }
         if exit_is_flushed && announces_exit {
-            // upstream: io.c:1190 send_msg_int() - little-endian 4-byte code.
+            // upstream: io.c:1269 send_msg_int() - little-endian 4-byte code.
             MessageFrame::new(
                 MessageCode::ErrorExit,
                 refusal.exit_code.to_le_bytes().to_vec(),
@@ -134,7 +134,7 @@ fn refuse_post_handshake(
     let route = MessageRoute::resolve(daemon_message_route(true, parsed_args), protocol);
     let output = RemoteShellRefusal::new(refusal, &trailer, role, route, protocol)?;
 
-    // upstream: log.c:392-407 - rwrite() logs a daemon's line before routing
+    // upstream: log.c:588-598 - rwrite() logs a daemon's line before routing
     // it. A refusal at the argument stage has had its cause logged already.
     if let Some(log) = ctx.log_sink {
         if refusal.point == RefusalPoint::Transfer {

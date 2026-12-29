@@ -24,17 +24,17 @@ use protocol::stats::{CreatedStats, DeleteStats};
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:730-746` - `send_file_entry()` bumps `stats.num_dirs` /
+/// - `flist.c:751-767` - `send_file_entry()` bumps `stats.num_dirs` /
 ///   `num_symlinks` / `num_devices` / `num_specials` per entry.
-/// - `flist.c:998-999` - `stats.total_size += F_LENGTH(file)` guarded by
+/// - `flist.c:1019-1020` - `stats.total_size += F_LENGTH(file)` guarded by
 ///   `S_ISREG(mode) || S_ISLNK(mode)`.
-/// - `main.c:391-415` - `output_itemized_counts()` derives `reg` as the total
+/// - `main.c:413-437` - `output_itemized_counts()` derives `reg` as the total
 ///   minus the four typed categories.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct FlistSendStats {
     /// Entries sent across every list (upstream `stats.num_files`, which
     /// `send_file_list()` and each `send_extra_file_list()` sub-list grow by
-    /// the list's `used`, flist.c:3076 and flist.c:2709). Counted at send time
+    /// the list's `used`, flist.c:3179 and flist.c:2797). Counted at send time
     /// because the lazy producer has not read the later sub-lists when the
     /// initial list goes out.
     pub(crate) num_files: u64,
@@ -58,8 +58,8 @@ impl FlistSendStats {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:730-746` - per-type tally.
-    /// - `flist.c:998-999` - `total_size` for regular files and symlinks only.
+    /// - `flist.c:751-767` - per-type tally.
+    /// - `flist.c:1019-1020` - `total_size` for regular files and symlinks only.
     pub(crate) fn record(&mut self, entry: &FileEntry) {
         self.num_files += 1;
         if entry.is_dir() {
@@ -97,7 +97,7 @@ pub(crate) struct TransferLoopResult {
     pub(crate) files_transferred: usize,
     /// Summed length of every transferred file (upstream: `total_transferred_size`).
     ///
-    /// Mirrors `sender.c:635` `stats.total_transferred_size += F_LENGTH(file)`,
+    /// Mirrors `sender.c:694` `stats.total_transferred_size += F_LENGTH(file)`,
     /// accumulated at the same point as `files_transferred`.
     pub(crate) transferred_file_size: u64,
     /// Total bytes sent during transfer.
@@ -108,7 +108,7 @@ pub(crate) struct TransferLoopResult {
     pub(crate) literal_data: u64,
     /// Per-type tally of entries the receiver reported as created via
     /// `ITEM_IS_NEW` iflags on the wire (upstream: `stats.created_*` in
-    /// `sender.c:587-600`). Reconstructed locally, never sent over the wire.
+    /// `sender.c:646-659`). Reconstructed locally, never sent over the wire.
     pub(crate) created_stats: CreatedStats,
     /// NDX read codec state carried over for the goodbye handshake.
     pub(crate) ndx_read_codec: NdxCodecEnum,
@@ -124,8 +124,8 @@ pub(crate) struct TransferLoopResult {
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:329-389` - `handle_stats()` sends/receives these statistics
-/// - `io.c:977` - `total_written` accumulated during `send_files()`
+/// - `main.c:351-411` - `handle_stats()` sends/receives these statistics
+/// - `io.c:1047` - `total_written` accumulated during `send_files()`
 #[derive(Debug, Clone, Default)]
 pub struct GeneratorStats {
     /// Number of files in the sent file list.
@@ -136,7 +136,7 @@ pub struct GeneratorStats {
     /// pushing client can reconstruct the `--stats` "Number of files"
     /// breakdown (`reg: R, dir: D, link: L, dev: V, special: S`), where `reg`
     /// is the remainder. Mirrors upstream `send_file_entry()`
-    /// (flist.c:730-746); the receiver-side equivalent lives on `TransferStats`.
+    /// (flist.c:751-767); the receiver-side equivalent lives on `TransferStats`.
     pub num_dirs: u64,
     /// Symbolic links in the sent file list (upstream `stats.num_symlinks`).
     pub num_symlinks: u64,
@@ -149,7 +149,7 @@ pub struct GeneratorStats {
     pub files_transferred: usize,
     /// Summed length of every transferred file (upstream: `total_transferred_size`).
     ///
-    /// On a push the local sender computes this itself (`sender.c:643`); upstream
+    /// On a push the local sender computes this itself (`sender.c:694`); upstream
     /// never sends it over the wire in `handle_stats()`, so the pushing client
     /// reports it straight from this locally accumulated total.
     pub transferred_file_size: u64,
@@ -163,7 +163,7 @@ pub struct GeneratorStats {
     pub literal_data: u64,
     /// Distinct 4 KiB logical blocks the remote receiver wrote, from its
     /// `MSG_BLOCK_STATS`; 0 when none arrived (upstream:
-    /// `stats.touched_blocks_4k`, io.c:1721-1732).
+    /// `stats.touched_blocks_4k`, io.c:1833-1844).
     pub touched_blocks_4k: u64,
     /// Sum of all source file sizes in the flist (upstream: `stats.total_size`).
     pub total_size: u64,
@@ -187,7 +187,7 @@ pub struct GeneratorStats {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:587-600` - `stats.created_*++` under `iflags & ITEM_IS_NEW`.
+    /// - `sender.c:646-659` - `stats.created_*++` under `iflags & ITEM_IS_NEW`.
     pub created_stats: CreatedStats,
     /// Accumulated I/O error flags from file list building and transfer.
     ///
@@ -198,20 +198,20 @@ pub struct GeneratorStats {
     ///
     /// # Upstream Reference
     ///
-    /// - `cleanup.c:215-216`: `_exit_cleanup()` maps `io_error` to `RERR_VANISHED` (24).
+    /// - `cleanup.c:234-235`: `_exit_cleanup()` maps `io_error` to `RERR_VANISHED` (24).
     pub io_error: i32,
     /// Upstream's `got_xfer_error`: a per-file transfer error was reported by
     /// this sender or by the peer via `MSG_ERROR_XFER`.
     ///
     /// Unlike `io_error` this carries no wire meaning; it only forces a zero
     /// exit code up to `RERR_PARTIAL` (23). A missing source argument is the
-    /// case that needs it, because `flist.c:2940-2944` deliberately withholds
+    /// case that needs it, because `flist.c:3033-3037` deliberately withholds
     /// `IOERR_GENERAL` for `ENOENT`.
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:337-338`: `case FERROR_XFER: got_xfer_error = 1;`
-    /// - `cleanup.c:217-218`: `io_error & IOERR_GENERAL || got_xfer_error` -> 23
+    /// - `log.c:606-607`: `case FERROR_XFER: got_xfer_error = 1;`
+    /// - `cleanup.c:236-237`: `io_error & IOERR_GENERAL || got_xfer_error` -> 23
     pub got_xfer_error: bool,
 }
 
@@ -229,7 +229,7 @@ pub struct GeneratorStats {
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:921-952` - `read_final_goodbye()` with early close tolerance
+/// - `main.c:978-1009` - `read_final_goodbye()` with early close tolerance
 pub(crate) fn is_early_close_error(e: &std::io::Error) -> bool {
     matches!(
         e.kind(),
@@ -248,7 +248,7 @@ mod tests {
 
     /// `FlistSendStats::record` classifies each sent entry into the per-type
     /// tally and adds `F_LENGTH` to `total_size` for regular files and symlinks
-    /// only, mirroring upstream `send_file_entry()` (flist.c:734-750, 998-999).
+    /// only, mirroring upstream `send_file_entry()` (flist.c:751-767, 1019-1020).
     /// A directory and a FIFO must not inflate `total_size`, and a symlink's
     /// target length must be counted (the sender flist stores the target length
     /// as the entry size).
@@ -276,7 +276,7 @@ mod tests {
     }
 
     /// The sender must NOT count a `--delete-missing-args` mode-0 placeholder
-    /// as a special. upstream: flist.c:749 tests `IS_SPECIAL(mode)`, which is
+    /// as a special. upstream: flist.c:766 tests `IS_SPECIAL(mode)`, which is
     /// false for mode 0, so the entry falls into the `reg` remainder. Measured
     /// against rsync 3.5.1: a push or local copy of an existing `a` plus a
     /// missing `nope` reports `Number of files: 2 (reg: 2)`; only the receiver

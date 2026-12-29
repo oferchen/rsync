@@ -1,7 +1,7 @@
 //! `hosts allow = UNKNOWN` / `UNDETERMINED` must match, as upstream documents.
 //!
 //! ```c
-//! /* clientname.c:91-94 - the sentinel is a documented affordance, not an
+//! /* clientname.c:93-96 - the sentinel is a documented affordance, not an
 //!    internal placeholder. */
 //! /* If anything goes wrong, including the name->addr->name check, then
 //!  * we just use "UNKNOWN", so you can use that value in hosts allow
@@ -9,8 +9,8 @@
 //! ```
 //!
 //! Upstream hands `allow_access()` the same never-empty host string its log
-//! lines print (clientserver.c:769-773), and `match_hostname` refuses only a
-//! NULL or empty name (access.c:40-41) - so a sentinel is matched like any
+//! lines print (clientserver.c:809-813), and `match_hostname` refuses only a
+//! NULL or empty name (access.c:44-45) - so a sentinel is matched like any
 //! other name. oc modelled the host as `Option<&str>` and passed `None`, making
 //! both sentinels unmatchable: `hosts allow = UNDETERMINED` refused every peer.
 //!
@@ -20,7 +20,7 @@
 //! 2. `HostnamePattern::matches` compared case-SENSITIVELY against a pattern
 //!    lowercased at parse time. That held only because every host until now
 //!    arrived pre-lowercased from DNS. Upstream's matcher is `iwildmatch`, the
-//!    case-insensitive form (access.c:57), against a list lowercased by
+//!    case-insensitive form (access.c:61), against a list lowercased by
 //!    `strlower` (access.c:326) - so `unknown` matches `UNKNOWN` upstream.
 //!
 //! Fixing only (1) left every row below still failing, which is why the table

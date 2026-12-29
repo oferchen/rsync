@@ -31,7 +31,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1869-1872` - itemize a new directory, or an existing one
+    /// - `generator.c:2305-2308` - itemize a new directory, or an existing one
     ///   whose metadata changed
     pub fn run_pipelined_incremental<R: Read, W: Write + crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
@@ -43,13 +43,13 @@ impl ReceiverContext {
         let _t = PhaseTimer::new("receiver-transfer-incremental");
         // Buffer itemize rows and flush them once in flist-index order before
         // finalization, so a directory row immediately precedes its children
-        // (upstream's single flist-index-order walk, generator.c:2889-2904)
+        // (upstream's single flist-index-order walk, generator.c:3340-3355)
         // rather than oc's two-phase "all dirs, then all files" emission.
         // Mirrors run_pipelined; the async incremental path is out of scope.
         self.defer_itemize = true;
         // Interleave plain `-v` (name-only, no `-i`) client-mode file names with
         // --progress in flist order, matching upstream log_before_transfer
-        // (receiver.c:1263-1267). Set identically to run_pipelined: the flags
+        // (receiver.c:1409-1413). Set identically to run_pipelined: the flags
         // are read by the shared run_pipeline_loop_decoupled, so leaving them
         // unset here left the default feature set (this driver) rendering names
         // as an end-of-run block while the shipped binary interleaved them.
@@ -60,11 +60,11 @@ impl ReceiverContext {
         self.progress_active = progress.is_some();
         let (file_count, mut setup) = self.setup_transfer(reader, writer)?;
 
-        // upstream: main.c:1442-1450 - a client handed an empty list skips
+        // upstream: main.c:1560-1568 - a client handed an empty list skips
         // do_recv() entirely and reports the io_error the end marker carried.
         // Checked before the sub-list fetch below because upstream's own
         // `if (inc_recurse && file_total == 1) recv_additional_file_list()`
-        // (main.c:1436-1437) cannot fire with a file_total of 0 either.
+        // (main.c:1558-1559) cannot fire with a file_total of 0 either.
         if self.is_empty_client_flist(file_count) {
             return self.finish_empty_client_flist(reader, writer);
         }
@@ -106,7 +106,7 @@ impl ReceiverContext {
         // reader, so this is a pure in-memory bound scan that leaves `file_list`
         // untouched and reads not one wire byte, byte-identical to the
         // `ensure_all_segments_loaded` drain it replaces.
-        // upstream: generator.c:2856-2927 fetches sub-lists on demand.
+        // upstream: generator.c:3307-3378 fetches sub-lists on demand.
         let mut flist_ndx_codec = create_ndx_codec(self.protocol.as_u8());
         let mut flat_idx = 0usize;
         while self.ensure_flat_idx(flat_idx, reader, &mut flist_ndx_codec)? {
@@ -119,7 +119,7 @@ impl ReceiverContext {
             io_error: self.flist_reader_io_error() | self.flist_io_error,
             ..Default::default()
         };
-        // upstream: receiver.c:685-686 DEBUG_GTE(RECV, 1)
+        // upstream: receiver.c:720-721 DEBUG_GTE(RECV, 1)
         debug_log!(Recv, 1, "recv_files({}) starting", file_count);
 
         let mut failed_dirs = crate::receiver::directory::FailedDirectories::new();
@@ -128,7 +128,7 @@ impl ReceiverContext {
         // Decide the plain-`-v` directory NAME lines from the PRE-transfer
         // state, before the walk below applies metadata or a child mkdir bumps a
         // parent's mtime. Upstream names a directory only when set_file_attrs()
-        // changed it (generator.c:1895-1897); a directory absent pre-transfer is
+        // changed it (generator.c:2331-2334); a directory absent pre-transfer is
         // treated as newly created and named. The walk itself no longer names
         // them, so an unchanged re-sync is silent here exactly as in
         // run_pipelined - it previously named every directory unconditionally.
@@ -164,7 +164,7 @@ impl ReceiverContext {
                     Some((is_new, iflags_raw)) => {
                         if is_new {
                             stats.directories_created += 1;
-                            // upstream: receiver.c:925-930 - a new directory
+                            // upstream: receiver.c:999-1004 - a new directory
                             // (ITEM_IS_NEW) bumps stats.created_dirs. Counts the
                             // pre-flight-mkdir'd transfer root too, so the
                             // "Number of created files" dir sub-count matches.
@@ -172,7 +172,7 @@ impl ReceiverContext {
                             #[cfg(unix)]
                             self.note_created_dir(file_entry);
                         }
-                        // upstream: generator.c:1906-1909 - itemize each dir with
+                        // upstream: generator.c:2305-2308 - itemize each dir with
                         // the flags computed against its pre-apply stat. A new dir
                         // carries ITEM_LOCAL_CHANGE|ITEM_IS_NEW; an existing dir
                         // carries the attribute-diff flags (so a differing root
@@ -185,11 +185,11 @@ impl ReceiverContext {
                         let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, file_entry);
                         self.record_no_transfer_itemize(flist_idx, iflags.raw());
                     }
-                    // upstream: generator.c:1792-1841 - an --existing or
+                    // upstream: generator.c:2163-2218 - an --existing or
                     // --ignore-existing skip is not an error.
                     None if failed_dirs.is_missing_or_below(file_entry.path())
                         || failed_dirs.is_kept(file_entry.path()) => {}
-                    // upstream: generator.c:1848 - an implied parent left alone
+                    // upstream: generator.c:2238 - an implied parent left alone
                     // under --no-implied-dirs is not an error either.
                     None if self.skips_implied_dir(file_entry) => {}
                     None => {
@@ -199,7 +199,7 @@ impl ReceiverContext {
             }
         }
 
-        // upstream: generator.c:1755-1762 - make_path() fills in a parent that
+        // upstream: generator.c:2096-2110 - make_path() fills in a parent that
         // is still absent after its own file-list entry would have created it.
         // Must follow the directory walk above: running it first would pre-empt
         // the classified, confined mkdir in `create_directory_incremental` and
@@ -231,7 +231,7 @@ impl ReceiverContext {
         #[cfg(not(unix))]
         self.create_specials(&setup.dest_dir, writer)?;
 
-        // upstream: generator.c:1786-1792 - missing_args == 2 && file->mode == 0
+        // upstream: generator.c:2157-2163 - missing_args == 2 && file->mode == 0
         // deletes the destination path and skips any creation for the sentinel.
         self.process_missing_args_sentinels(
             &setup.dest_dir,
@@ -242,7 +242,7 @@ impl ReceiverContext {
 
         // Mirror `run_pipelined`: when `--delete` is in effect, sweep the
         // destination for extraneous entries and capture per-type counters.
-        // upstream: generator.c:2839-2840 - --delete-before / --delete-during
+        // upstream: generator.c:3290-3291 - --delete-before / --delete-during
         // sweep before the per-file loop. --delete-after / --delete-delay defer
         // the sweep until after the transfer (see the late call below) so the
         // destination `.rsync-filter` merge files transferred by this run are
@@ -272,7 +272,7 @@ impl ReceiverContext {
         )?;
 
         // Both assigned by every arm of the mode match below.
-        // upstream: receiver.c:976 total_transferred_size, summed with files_transferred.
+        // upstream: receiver.c:1050 total_transferred_size, summed with files_transferred.
         let mut files_transferred: usize;
         let mut transferred_file_size: u64;
         let mut bytes_received: u64 = 0;
@@ -311,7 +311,7 @@ impl ReceiverContext {
                 )?;
             }
             ReceiverMode::Transfer => {
-                // upstream: generator.c:2866-2873 - each directory row goes out
+                // upstream: generator.c:3317-3324 - each directory row goes out
                 // ahead of its own sub-list, on that sub-list's gap NDX.
                 for segment_idx in 0..self.ndx_segments.len() {
                     if let Some((idx, iflags)) = self.release_segment_head_row(segment_idx) {
@@ -328,7 +328,7 @@ impl ReceiverContext {
                 let delayed;
                 // upstream: io.c::write_ndx / read_ndx keep a single
                 // connection-wide prev_positive/prev_negative. The phase-2 redo
-                // re-requests files (generator.c:2667-2705) through that SAME
+                // re-requests files (generator.c:3157-3197) through that SAME
                 // state, so one codec pair is threaded through both the phase-1
                 // and the redo pass. Fresh per-pass codecs would reset the diff
                 // base and desync the daemon-sender's NDX decode on the redo.
@@ -362,11 +362,11 @@ impl ReceiverContext {
                 if !redo_indices.is_empty() {
                     setup.checksum_length = REDO_CHECKSUM_LENGTH;
 
-                    // upstream: generator.c:2716 - the phase-2 redo re-enters the
+                    // upstream: generator.c:3163 - the phase-2 redo re-enters the
                     // ordinary recv_generator() for the redo index, so the retry
-                    // is a full re-request: ITEM_TRANSFER (generator.c:2378), a
+                    // is a full re-request: ITEM_TRANSFER (generator.c:2874), a
                     // re-stat of the destination, and a fresh block signature
-                    // built from it (generator.c:2405).
+                    // built from it (generator.c:2906).
                     let redo_files: Vec<(usize, PathBuf, u32)> = redo_indices
                         .iter()
                         .filter_map(|&idx| {
@@ -430,7 +430,7 @@ impl ReceiverContext {
             }
         }
 
-        // upstream: receiver.c:874-875 - handle_delayed_updates()
+        // upstream: receiver.c:948-949 - handle_delayed_updates()
         // renames each delay-updates leader to its final path in phase 2, and
         // only then are followers hard-linked to it. See
         // finalize_delayed_updates_and_hardlinks for the ordering rationale.
@@ -459,7 +459,7 @@ impl ReceiverContext {
         stats.matched_data = matched_data;
         stats.touched_blocks_4k = self.touched_blocks_4k;
         stats.total_source_bytes = self.total_source_size();
-        // upstream: flist.c:3247-3260 - the per-type tallies were bumped as
+        // upstream: flist.c:3339-3352 - the per-type tallies were bumped as
         // each entry (sub-lists included) was read, so they stay exact even
         // after completed segments are reclaimed.
         self.apply_received_list_counts(&mut stats);
@@ -469,9 +469,9 @@ impl ReceiverContext {
             !metadata_errors.is_empty() || stats.directories_failed > 0 || stats.files_skipped > 0;
         stats.metadata_errors = metadata_errors;
         stats.redo_count = redo_count;
-        // upstream: main.c:829-831 - the pre-flight mkdir of the destination
+        // upstream: main.c:883-885 - the pre-flight mkdir of the destination
         // root sets FLAG_DIR_CREATED on flist[0], so the generator itemizes it
-        // with ITEM_IS_NEW and receiver.c:925-930 counts created_dirs for it.
+        // with ITEM_IS_NEW and receiver.c:999-1004 counts created_dirs for it.
         // oc creates the root out-of-band (ensure_dest_root_exists), so the root
         // entry is seen as "existing" in the dir loop above and not counted
         // there; count it here so the created-dir total includes the synthesized
@@ -482,7 +482,7 @@ impl ReceiverContext {
         // Fold the per-type created tally accumulated across the directory,
         // symlink, special, and file-transfer passes into the returned stats so
         // the client reconstructs the "Number of created files" breakdown.
-        // upstream: receiver.c:925-938 - stats.created_* accumulated locally.
+        // upstream: receiver.c:999-1012 - stats.created_* accumulated locally.
         stats.created_stats = self.created_stats.get();
 
         // Flush any trailing buffered `-v` directory names (those with no
@@ -494,7 +494,7 @@ impl ReceiverContext {
         self.publish_list_only_entries(&mut stats, writer)?;
 
         // upstream: generate_files() checks every entry before its NDX_DONE
-        // (generator.c:2904-2919): those after the last record are checked here.
+        // (generator.c:3355-3370): those after the last record are checked here.
         self.keepalive_checks_before(self.file_list.len(), writer)?;
         self.finalize_transfer(
             reader,
@@ -516,19 +516,19 @@ impl ReceiverContext {
             stats.io_error |= crate::generator::io_error_flags::IOERR_GENERAL;
         }
         // Rejoin the make-room deletions with the sweep's tally; upstream counts
-        // both into the same `stats.deleted_*` globals (delete.c:241-256).
+        // both into the same `stats.deleted_*` globals (delete.c:350-365).
         stats.delete_stats = self.effective_del_stats();
 
-        // upstream: io.c:1747-1752 - io_error |= val on MSG_IO_ERROR from the sender.
-        // The sender emits MSG_IO_ERROR (sender.c:812-813) for source files that
+        // upstream: io.c:1852-1857 - io_error |= val on MSG_IO_ERROR from the sender.
+        // The sender emits MSG_IO_ERROR (sender.c:910-911) for source files that
         // vanished or could not be opened during its send loop. Fold those bits
         // into the exit-code io_error so the receiver reports 24/23; MSG_NO_SEND
         // alone only skips the file and carries no exit-code bits.
         stats.io_error |= reader.take_io_error();
 
-        // upstream: log.c:417-418 - every MSG_ERROR_XFER read off the wire sets
+        // upstream: log.c:606-607 - every MSG_ERROR_XFER read off the wire sets
         // got_xfer_error, the only report an ENOENT source argument produces
-        // (flist.c:2940-2943 withholds IOERR_GENERAL for it).
+        // (flist.c:3033-3036 withholds IOERR_GENERAL for it).
         stats.got_xfer_error = reader.xfer_error_count() > 0
             || logging::xfer_error_reported()
             || self.got_xfer_error.get();
@@ -551,13 +551,13 @@ impl ReceiverContext {
     /// directory as it is walked (`delete_in_segment`), the way upstream's
     /// `delete_in_dir()` runs per sub-list. The only modes that need the whole
     /// list, `--delete-before` and `--delete-after`, never reach an INC_RECURSE
-    /// receiver (compat.c:172-177, compat.c:780-785).
+    /// receiver (compat.c:177-182, compat.c:805-810).
     ///
     /// The drive mode is deliberately not a condition. Upstream's
     /// generate_files() walks one sub-list at a time and releases each finished
     /// one through check_for_finished_files() whatever the mode
-    /// (generator.c:2803-2842); `--list-only` only changes what
-    /// recv_generator() does per entry (generator.c:1638-1644) and `!do_xfers`
+    /// (generator.c:3340-3379); `--list-only` only changes what
+    /// recv_generator() does per entry (generator.c:2016-2022) and `!do_xfers`
     /// only the request shape. A non-transfer mode left on the eager drain
     /// deadlocks past `MAX_FILECNT_LOOKAHEAD` exactly as a transfer did.
     fn should_stream_incremental(&self) -> bool {
@@ -574,13 +574,13 @@ impl ReceiverContext {
     /// and ends at `file_list.len()`; an older one ends where its successor
     /// starts. Nothing is read from the wire: upstream's generator walks
     /// `cur_flist` on its own `used` count and only waits for the next list
-    /// after finishing it (`wait_for_receiver()` at generator.c:2836-2841,
+    /// after finishing it (`wait_for_receiver()` at generator.c:3373-3378,
     /// under `!cur_flist->next && !flist_eof`). Waiting for the next list
     /// *before* walking the current one deadlocks as soon as the sub-lists the
     /// sender has queued reach `MAX_FILECNT_LOOKAHEAD` - for example one
     /// directory of more than 10,000 entries - because the sender only frees
-    /// its window on an NDX_DONE this walk has not yet sent (io.c:853-860,
-    /// sender.c:529-538).
+    /// its window on an NDX_DONE this walk has not yet sent (io.c:902-909,
+    /// sender.c:586-595).
     pub(in crate::receiver) fn segment_end(&self, segment_idx: usize) -> usize {
         self.ndx_segments
             .get(segment_idx + 1)
@@ -594,7 +594,7 @@ impl ReceiverContext {
     /// holds. For each segment in turn it creates that segment's directories,
     /// builds and transfers its candidate files, then - once the segment is
     /// fully drained - emits a per-segment `NDX_DONE` to free the sender's
-    /// window (upstream R13/R17: `generator.c:2261-2281`). The marker-aware
+    /// window (upstream R13/R17: `generator.c:2697-2719`). The marker-aware
     /// reply read absorbs any later segment that interleaves with the transfer
     /// replies, so the sender may stay ahead by its lookahead window without
     /// desyncing this driver.
@@ -628,7 +628,7 @@ impl ReceiverContext {
             io_error: self.list_io_error_at(0) | self.flist_io_error,
             ..Default::default()
         };
-        // upstream: receiver.c:685-686 DEBUG_GTE(RECV, 1)
+        // upstream: receiver.c:720-721 DEBUG_GTE(RECV, 1)
         debug_log!(Recv, 1, "recv_files({}) starting", file_count);
 
         let mut failed_dirs = crate::receiver::directory::FailedDirectories::new();
@@ -683,9 +683,9 @@ impl ReceiverContext {
                 if !self.ensure_flat_idx(probe, reader, &mut ndx_read_codec)? {
                     break;
                 }
-                // upstream: generator.c:2925-2928 - the current list is done
+                // upstream: generator.c:3376-3379 - the current list is done
                 // and the next is not here yet, so wait_for_receiver() reads;
-                // that read queues a keepalive, unflushed (io.c:933-936).
+                // that read queues a keepalive, unflushed (io.c:997-1000).
                 writer.keepalive_after_read()?;
             }
             if segment_idx >= self.ndx_segments.len() {
@@ -694,15 +694,15 @@ impl ReceiverContext {
             let seg_start = self.ndx_segments[segment_idx].0;
             let seg_end = self.segment_end(segment_idx);
 
-            // upstream: generator.c:2866-2887 - delete in this sub-list's parent
+            // upstream: generator.c:3317-3338 - delete in this sub-list's parent
             // before walking it, empty sub-lists included (every destination
             // entry of an empty source directory is extraneous). The io_error
             // guard inside must see the trailers of the lists up to this one and
             // every MSG_IO_ERROR read so far, as upstream's global does.
             stats.io_error |=
                 self.list_io_error_at(segment_idx) | self.flist_io_error | reader.take_io_error();
-            // upstream: flist.c:3326-3336 roots the first list at `.`, and
-            // generator.c:2780-2788 runs recv_generator() on a list's directory -
+            // upstream: flist.c:3418-3428 roots the first list at `.`, and
+            // generator.c:3317-3325 runs recv_generator() on a list's directory -
             // stat and itemize - before delete_in_dir() changes its mtime.
             // Later heads were itemized from their parent's segment already.
             let early_head = if walk_dirs {
@@ -729,7 +729,7 @@ impl ReceiverContext {
                 &mut stats,
             )?;
 
-            // upstream: generator.c:2866-2873 - an empty sub-list still itemizes
+            // upstream: generator.c:3317-3324 - an empty sub-list still itemizes
             // its directory, so only a segment with no held row is skipped.
             if seg_start >= seg_end && !self.segment_has_deferred_head(segment_idx) {
                 // An empty segment (e.g. a sub-list of only tombstones): nothing
@@ -765,8 +765,8 @@ impl ReceiverContext {
 
             // Directory-creation pass for this segment (a directory must exist
             // before its children are written). Mirrors the batch dir loop,
-            // restricted to the segment's range. upstream: generator.c:1469 /
-            // :2260 itemize new / existing directory.
+            // restricted to the segment's range. upstream: generator.c:1773 /
+            // :2742 itemize new / existing directory.
             for flist_idx in range.clone() {
                 if !walk_dirs
                     || early_head == Some(flist_idx)
@@ -783,7 +783,7 @@ impl ReceiverContext {
                 )?;
             }
 
-            // upstream: generator.c:2866-2873 - the directory this sub-list
+            // upstream: generator.c:3317-3324 - the directory this sub-list
             // expands is itemized ahead of the sub-list's own entries.
             if mode == ReceiverMode::Transfer
                 && let Some((idx, iflags)) = self.release_segment_head_row(segment_idx)
@@ -794,12 +794,12 @@ impl ReceiverContext {
             }
 
             // The per-entry passes upstream's recv_generator() runs inline
-            // (missing args generator.c:2216-2222, symlinks :1948-2002,
-            // devices and specials :2031-2060), over this segment only so its
+            // (missing args generator.c:2694-2700, symlinks :2388-2446,
+            // devices and specials :2475-2504), over this segment only so its
             // entries can be released once the sender frees the list. They run
             // before the segment's transfer requests, as in the batch driver: a
             // server receiver's itemize rows for these entries ride the
-            // segment's own request stream (generator.c:582-593), so a row
+            // segment's own request stream (generator.c:665-676), so a row
             // recorded after it would go out with a later segment, after its
             // own sub-list was freed.
             self.run_segment_post_passes(range.clone(), &setup, &failed_dirs, writer)?;
@@ -822,7 +822,7 @@ impl ReceiverContext {
             )?;
             match mode {
                 ReceiverMode::NonTransfer(non_transfer) => {
-                    // upstream: generator.c:1675-1681 / :1858-1959 - the
+                    // upstream: generator.c:2016-2022 / :2294-2399 - the
                     // per-entry work of a non-transfer mode, run over this
                     // sub-list only; the echo reads absorb any sub-list the
                     // sender interleaves ahead of them.
@@ -910,7 +910,7 @@ impl ReceiverContext {
         }
 
         // Non-interleave `-v` directory names: emitted as an end-of-run block
-        // exactly as the batch driver does (upstream generator.c:1932-1934). On
+        // exactly as the batch driver does (upstream generator.c:2331-2334). On
         // the streaming path (Transfer mode, client pull) interleave_names is
         // set, so these were already released alongside their children above and
         // trailing ones flush via flush_names_all; this block covers the
@@ -924,7 +924,7 @@ impl ReceiverContext {
         // Phase 2: redo pass for files that failed checksum verification,
         // deferred until every segment is materialized so a redo index resolves
         // against the complete list. Mirrors the batch driver's redo block,
-        // threading the same codec pair. upstream: generator.c:2219-2258.
+        // threading the same codec pair. upstream: generator.c:2654-2694.
         let redo_count = all_redo_indices.len();
         if !all_redo_indices.is_empty() {
             setup.checksum_length = REDO_CHECKSUM_LENGTH;
@@ -970,7 +970,7 @@ impl ReceiverContext {
             all_delayed_updates.extend(redo_delayed);
         }
 
-        // upstream: receiver.c:710-711 then :551-552 - delay-updates rename then
+        // upstream: receiver.c:755-756 then :594-595 - delay-updates rename then
         // follower hard-link, after every transfer.
         #[cfg(unix)]
         self.finalize_delayed_updates_and_hardlinks(
@@ -1014,10 +1014,10 @@ impl ReceiverContext {
         self.flush_itemize_rows(writer)?;
         self.publish_list_only_entries(&mut stats, writer)?;
 
-        // upstream: generator.c:2991-3001 - the delayed deletions, then one
+        // upstream: generator.c:3449-3459 - the delayed deletions, then one
         // --max-delete report for every per-directory delete of the walk.
         // upstream: generate_files() checks every entry before its NDX_DONE
-        // (generator.c:2904-2919): those after the last record are checked here.
+        // (generator.c:3355-3370): those after the last record are checked here.
         self.keepalive_checks_before(self.file_list.len(), writer)?;
         self.finalize_transfer(
             reader,
@@ -1062,9 +1062,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2738-2748` - `check_for_finished_files` writes `NDX_DONE`
-    ///   and goes on; `sender.c:534-549` echoes it.
-    /// - `receiver.c:858-864` - `recv_files` frees `first_flist` on the echo.
+    /// - `generator.c:3186-3196` - `check_for_finished_files` writes `NDX_DONE`
+    ///   and goes on; `sender.c:591-606` echoes it.
+    /// - `receiver.c:923-932` - `recv_files` frees `first_flist` on the echo.
     fn release_completed_segment_if_older<W: Write + ?Sized>(
         &mut self,
         cur_segment_idx: usize,
@@ -1080,7 +1080,7 @@ impl ReceiverContext {
             return Ok(());
         }
         // R17: upstream check_for_finished_files stops freeing at the first
-        // flist whose files still await the phase-2 redo (generator.c:2712:
+        // flist whose files still await the phase-2 redo (generator.c:3202:
         // `if (first_flist->to_redo) ... break`). The streaming driver defers the redo pass
         // until after the whole walk, so the oldest un-released segment's flist
         // must stay resident on the sender until that redo re-requests it by
@@ -1112,7 +1112,7 @@ impl ReceiverContext {
     /// The flist index of the `.` entry heading segment `segment_idx`, when that
     /// segment is the first list and it is rooted at `.`.
     ///
-    /// upstream: flist.c:3326-3336 - only a first list whose lowest sorted entry
+    /// upstream: flist.c:3418-3428 - only a first list whose lowest sorted entry
     /// is `.` gets a parent, and that parent is `.` itself.
     pub(in crate::receiver) fn segment_root_head(&self, segment_idx: usize) -> Option<usize> {
         if segment_idx != 0 || self.segment_parent_dir_ndx.first().copied().flatten() != Some(0) {
@@ -1129,7 +1129,7 @@ impl ReceiverContext {
 
     /// Creates and itemizes the directory at `flist_idx` of a streamed segment.
     ///
-    /// upstream: generator.c:1469 / :2260 itemize new / existing directory.
+    /// upstream: generator.c:1773 / :2742 itemize new / existing directory.
     pub(in crate::receiver) fn walk_streamed_directory<
         W: Write + crate::writer::MsgInfoSender + ?Sized,
     >(
@@ -1164,11 +1164,11 @@ impl ReceiverContext {
                 let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, file_entry);
                 self.record_no_transfer_itemize(flist_idx, iflags.raw());
             }
-            // upstream: generator.c:1792-1841 - an --existing or
+            // upstream: generator.c:2163-2218 - an --existing or
             // --ignore-existing skip is not an error.
             None if failed_dirs.is_missing_or_below(file_entry.path())
                 || failed_dirs.is_kept(file_entry.path()) => {}
-            // upstream: generator.c:1848 - an implied parent left alone
+            // upstream: generator.c:2238 - an implied parent left alone
             // under --no-implied-dirs is not an error either.
             None if self.skips_implied_dir(file_entry) => {}
             None => {
@@ -1188,11 +1188,11 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `hlink.c:300-490` - `hard_link_check()` / `finish_hard_link()` itemize
+    /// - `hlink.c:307-504` - `hard_link_check()` / `finish_hard_link()` itemize
     ///   a follower once its leader is done, while the generator walks the
     ///   follower's sub-list.
-    /// - `sender.c:584-602` - the sender echoes every non-transfer item.
-    /// - `receiver.c:1163-1176` - `recv_files()` consumes each echo inline.
+    /// - `sender.c:643-661` - the sender echoes every non-transfer item.
+    /// - `receiver.c:1304-1317` - `recv_files()` consumes each echo inline.
     fn itemize_segment_hardlink_followers<R: Read, W: Write + ?Sized>(
         &mut self,
         range: std::ops::Range<usize>,
@@ -1228,7 +1228,7 @@ impl ReceiverContext {
             next = resume;
             // No decline can arrive here: the segment's request window is
             // drained before these rows are written, and a sender declines
-            // only a transfer request (sender.c:678, 733, 761).
+            // only a transfer request (sender.c:747, 816, 846).
             for _ in 0..self.hardlink_follower_echoes.take() {
                 let Some((ndx, _)) =
                     read_ndx_and_attrs(reader, ndx_read_codec, self, false, false)?
@@ -1351,8 +1351,8 @@ mod itemize_order_tests {
     /// its children), not batch every directory ahead of every file.
     ///
     /// Upstream itemizes in a single flist-index-order walk: `generate_files`
-    /// (generator.c:2803-2818) calls `recv_generator` per `cur_flist->sorted[i]`
-    /// in index order, and `recv_generator` (generator.c:1884-1887) itemizes
+    /// (generator.c:3340-3355) calls `recv_generator` per `cur_flist->sorted[i]`
+    /// in index order, and `recv_generator` (generator.c:2320-2323) itemizes
     /// each directory at its own flist position. For the flist `a/ a/f1 b/ b/f2`
     /// upstream prints `.d a/`, `>f a/f1`, `.d b/`, `>f b/f2`.
     ///
@@ -1466,10 +1466,10 @@ mod itemize_order_tests {
     /// row and the created-directory tally are still produced.
     ///
     /// WHY all three assertions: upstream suppresses only the syscall, never the
-    /// reporting. `syscall.c:2185 do_mkdir()` is `if (dry_run) return 0;`
-    /// and `rsync.c:524-525 set_file_attrs()` returns early, while
-    /// `generator.c:1869-1872 itemize()` and the receiver's `created_dirs`
-    /// counter (`receiver.c:748-753`) run unconditionally. Asserting only the
+    /// reporting. `syscall.c:2590 do_mkdir()` is `if (dry_run) return 0;`
+    /// and `rsync.c:532-533 set_file_attrs()` returns early, while
+    /// `generator.c:2305-2308 itemize()` and the receiver's `created_dirs`
+    /// counter (`receiver.c:795-800`) run unconditionally. Asserting only the
     /// absent directory would let a future early-return silence output upstream
     /// prints, trading one fidelity bug for another; asserting only the row
     /// would let the mkdir come back.
@@ -1607,7 +1607,7 @@ mod itemize_order_tests {
             let mut ctx = ReceiverContext::new_for_test(&hs, config);
 
             // `num_segments` segments of `per` entries each; the +1 NDX gap
-            // between segments mirrors upstream flist.c:3522.
+            // between segments mirrors upstream flist.c:3614.
             let per = 3usize;
             ctx.file_list = (0..num_segments * per)
                 .map(|i| FileEntry::new_file(format!("f{i}").into(), 1, 0o100644))
@@ -1675,7 +1675,7 @@ mod itemize_order_tests {
     /// A segment the sender is told to free is dropped from the local
     /// list too, so resident file-list memory tracks the lookahead window, not
     /// the tree size - while its directories survive for the end-of-walk
-    /// touch-up (upstream keeps them in `dir_flist`, generator.c:2744-2755).
+    /// touch-up (upstream keeps them in `dir_flist`, generator.c:3192-3201).
     /// Under `--hard-links` nothing is dropped: follower resolution still walks
     /// earlier entries after the walk. Deleting the local release keeps every
     /// entry resident and reddens the first arm; releasing under `-H` reddens
@@ -1768,7 +1768,7 @@ mod itemize_order_tests {
     /// Redo pin: a segment whose flat range holds a file awaiting the
     /// phase-2 redo must NOT emit its per-segment `NDX_DONE` mid-walk. Upstream
     /// `check_for_finished_files` stops freeing at the first flist with a
-    /// `to_redo` file (generator.c:2695), keeping it - and, because releases are
+    /// `to_redo` file (generator.c:3187), keeping it - and, because releases are
     /// strictly in order, every newer flist - resident on the sender for the
     /// deferred redo re-request. The control run (no redo) frees all three older
     /// segments; the redo run frees only the one before the pin. The pin is what

@@ -30,7 +30,7 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
     use crate::server::ServerStats;
     use engine::local_copy::LocalCopySummary;
 
-    // upstream: generator.c:1679 - in list-only mode the receiver captures every
+    // upstream: generator.c:2020 - in list-only mode the receiver captures every
     // flist entry's metadata instead of requesting file data; convert those into
     // metadata-bearing events so the client can render the listing. The daemon
     // transport does the same in `daemon_transfer/orchestration/stats.rs`;
@@ -85,7 +85,7 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
                 transfer_stats.flist_buildtime_ms,
                 transfer_stats.flist_xfertime_ms,
             );
-            // upstream: main.c:446-448 prints stats.touched_blocks_4k at protocol 33+.
+            // upstream: main.c:468-470 prints stats.touched_blocks_4k at protocol 33+.
             let s = s.with_touched_blocks_4k(transfer_stats.touched_blocks_4k);
             (s, transfer_stats.io_error, transfer_stats.got_xfer_error)
         }
@@ -115,7 +115,7 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
                 generator_stats.flist_buildtime_ms,
                 generator_stats.flist_xfertime_ms,
             );
-            // upstream: main.c:446-448 prints stats.touched_blocks_4k at protocol 33+.
+            // upstream: main.c:468-470 prints stats.touched_blocks_4k at protocol 33+.
             let s = s.with_touched_blocks_4k(generator_stats.touched_blocks_4k);
             (s, generator_stats.io_error, generator_stats.got_xfer_error)
         }
@@ -126,7 +126,7 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
         summary = summary.with_events(list_only_events);
     }
 
-    // The io_error->RERR_* rule (cleanup.c:210-218, incl. the `|| got_xfer_error`
+    // The io_error->RERR_* rule (cleanup.c:229-237, incl. the `|| got_xfer_error`
     // lift to RERR_PARTIAL) has one owner in the exit funnel; both the daemon
     // and SSH stat converters route through it so the rule cannot drift.
     if let Some(exit_code) = crate::exit_code::io_error_exit_code(io_error, got_xfer_error) {
@@ -138,7 +138,7 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
 
 /// Maps an SSH child process exit status to an rsync exit code.
 ///
-/// Mirrors upstream rsync's `wait_process_with_flush()` in `main.c:198`:
+/// Mirrors upstream rsync's `wait_process_with_flush()` in `main.c:220`:
 /// - Normal exit: `WEXITSTATUS(status)` is propagated raw. Known RERR_*
 ///   codes keep their named variant; any other status (for example a remote
 ///   rsync exit 42 or an SSH connection failure exit 255) round-trips
@@ -148,9 +148,9 @@ pub(in crate::client::remote) fn convert_server_stats_to_summary(
 /// - `waitpid()` failure / did not exit normally: `RERR_WAITCHILD` (21).
 ///
 /// The resulting raw i32 flows unchanged into the worst-wins comparison
-/// (cleanup.c:150-152) and ultimately to `process::exit`.
+/// (cleanup.c:169-170) and ultimately to `process::exit`.
 ///
-/// upstream: main.c:198 `wait_process_with_flush()`; cleanup.c:150-152.
+/// upstream: main.c:220 `wait_process_with_flush()`; cleanup.c:169-170.
 pub(in crate::client::remote) fn map_child_exit_status(
     status: std::process::ExitStatus,
 ) -> ExitCode {
@@ -177,8 +177,8 @@ pub(in crate::client::remote) fn map_child_exit_status(
 /// partial-transfer result (`io_error`, `got_xfer_error`) is only consulted when
 /// the status is zero. A `waitpid()` failure is `RERR_WAITCHILD`.
 ///
-/// upstream: main.c:1408-1416 (push) and :1452-1461 (pull) `client_run()`,
-/// main.c:198-226 `wait_process_with_flush()`, cleanup.c:208-216.
+/// upstream: main.c:1526-1534 (push) and :1570-1583 (pull) `client_run()`,
+/// main.c:220-248 `wait_process_with_flush()`, cleanup.c:226-234.
 pub(in crate::client::remote) fn finished_remote_shell_exit(
     wait: std::io::Result<std::process::ExitStatus>,
 ) -> Option<ExitCode> {
@@ -195,7 +195,7 @@ pub(in crate::client::remote) fn finished_remote_shell_exit(
 /// `RERR_CRASHED`. A remote shell that dies from a signal before the handshake
 /// therefore leaves the client's `RERR_STREAMIO` (12) standing.
 ///
-/// upstream: cleanup.c:146-152 `_exit_cleanup()`.
+/// upstream: cleanup.c:165-170 `_exit_cleanup()`.
 pub(in crate::client::remote) fn map_cleanup_child_exit_status(
     status: std::process::ExitStatus,
 ) -> ExitCode {
@@ -211,7 +211,7 @@ pub(in crate::client::remote) fn map_cleanup_child_exit_status(
 
 /// Polls the remote-shell child the way an aborting client does.
 ///
-/// upstream: cleanup.c:146-153 `_exit_cleanup()` folds in the child's status
+/// upstream: cleanup.c:165-171 `_exit_cleanup()` folds in the child's status
 /// only when `wait_process(..., WNOHANG)` finds it already gone. A child still
 /// running, or one `waitpid()` cannot report, leaves the local code standing
 /// and is not waited for.
@@ -262,19 +262,19 @@ enum RemoteEnd {
 
 /// Applies upstream's child-status mapping to a [`RemoteEnd`].
 ///
-/// upstream: main.c:198-226 `wait_process_with_flush()`.
+/// upstream: main.c:220-248 `wait_process_with_flush()`.
 fn map_remote_end(end: RemoteEnd) -> ExitCode {
     match end {
-        // upstream: main.c:226 - WEXITSTATUS is returned raw, never collapsed.
+        // upstream: main.c:248 - WEXITSTATUS is returned raw, never collapsed.
         RemoteEnd::Exited(0) => ExitCode::Ok,
         RemoteEnd::Exited(code) => ExitCode::from_raw(code),
-        // upstream: main.c:215-224 - a child that did not exit normally maps to
+        // upstream: main.c:237-246 - a child that did not exit normally maps to
         // RERR_CRASHED (core dump) or RERR_TERMINATED (killed by signal).
         #[cfg(any(unix, feature = "embedded-ssh"))]
         RemoteEnd::Signaled { core_dumped: true } => ExitCode::Crashed,
         #[cfg(any(unix, feature = "embedded-ssh"))]
         RemoteEnd::Signaled { core_dumped: false } => ExitCode::Terminated,
-        // upstream: main.c:212-214/224 - a failed waitpid() maps to RERR_WAITCHILD.
+        // upstream: main.c:234-236/246 - a failed waitpid() maps to RERR_WAITCHILD.
         RemoteEnd::Unknown => ExitCode::WaitChild,
     }
 }
@@ -288,9 +288,9 @@ mod windows_exit_status_tests {
 
     // #202: On Windows the `#[cfg(unix)]` signal branch of `map_child_exit_status`
     // is compiled out, so every non-success child status is classified purely by
-    // its exit code. These pins assert the upstream `main.c:226` contract that
+    // its exit code. These pins assert the upstream `main.c:248` contract that
     // `WEXITSTATUS` is propagated raw into the worst-wins comparison
-    // (cleanup.c:150-152), driving the mapper directly (no live SSH needed).
+    // (cleanup.c:169-170), driving the mapper directly (no live SSH needed).
 
     #[test]
     fn windows_exit_zero_maps_to_ok() {
@@ -372,7 +372,7 @@ mod list_only_conversion_tests {
     /// pins. The daemon transport reaches the same result through
     /// `daemon_transfer/orchestration/stats.rs`.
     ///
-    /// upstream: generator.c:1355 `list_file_entry()`.
+    /// upstream: generator.c:1633 `list_file_entry()`.
     #[test]
     fn receiver_list_only_entries_become_client_events() {
         let summary =
@@ -403,7 +403,7 @@ mod list_only_conversion_tests {
     /// converter's `|| got_xfer_error` arm is dropped or diverges from the daemon
     /// leg's, this turns RED - the two legs can no longer disagree silently.
     ///
-    /// upstream: cleanup.c:218-219.
+    /// upstream: cleanup.c:236-237.
     #[test]
     fn got_xfer_error_lifts_a_clean_run_to_partial() {
         let stats = ServerStats::Receiver(TransferStats {

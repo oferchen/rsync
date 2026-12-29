@@ -31,7 +31,7 @@ impl FilterSetInner {
     /// Evaluates the xattr chain first-match-wins and returns the matching
     /// rule's include/exclude verdict; with no match the name is included by
     /// default. Mirrors upstream `exclude.c:name_is_excluded(name,
-    /// NAME_IS_XATTR, ALL_FILTERS)` consulted from `xattrs.c:263`.
+    /// NAME_IS_XATTR, ALL_FILTERS)` consulted from `xattrs.c:266`.
     pub(crate) fn xattr_name_allowed(&self, name: &str, side: XattrSide) -> bool {
         for rule in &self.xattr {
             // Side elision precedes the pattern test, as upstream's
@@ -72,7 +72,7 @@ impl FilterSetInner {
     /// - `Transfer` checks sender-side include/exclude rules.
     /// - `Deletion` checks receiver-side rules. Perishable rules are honoured
     ///   here because the top-level delete scan runs with `ignore_perishable`
-    ///   unset (upstream delete.c:208); they are only skipped inside a
+    ///   unset (upstream delete.c:297); they are only skipped inside a
     ///   directory being wholly removed, which the receiver deletes en masse
     ///   without re-filtering.
     ///
@@ -90,7 +90,7 @@ impl FilterSetInner {
     ///
     /// This is upstream's `check_filter()` loop applied to a single name that
     /// no traversal will ever revisit - the shape the daemon uses to vet the
-    /// client's destination argument (main.c:713-750 `get_local_name()`).
+    /// client's destination argument (main.c:755-795 `get_local_name()`).
     /// Upstream's loop consults neither side modifiers nor perishability, so
     /// neither is consulted here.
     ///
@@ -333,7 +333,7 @@ impl FilterSetInner {
         };
         // upstream: exclude.c:1193 check_filter() only skips perishable rules
         // when `ignore_perishable` is set, which happens exclusively inside a
-        // directory being wholly deleted (delete.c:208). The receiver's
+        // directory being wholly deleted (delete.c:297). The receiver's
         // top-level delete scan runs with `ignore_perishable == 0`, so a
         // perishable rule still matches (and therefore protects) a candidate.
         let include_perishable = true;
@@ -581,7 +581,7 @@ where
 ///
 /// Transfer checks use sender-side rules; Deletion checks use receiver-side
 /// rules. Both honour perishable rules: the top-level delete scan runs with
-/// upstream's `ignore_perishable` unset (delete.c:208), so a perishable rule
+/// upstream's `ignore_perishable` unset (delete.c:297), so a perishable rule
 /// still protects a matching destination entry from `--delete`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DecisionContext {

@@ -1,7 +1,7 @@
 //! How far a dry run's rows may run ahead of the sender's answers.
 //!
 //! Upstream's generator writes its rows and the `NDX_DONE` after them without
-//! waiting (generator.c:2917-2919); a second process, the receiver, reads the
+//! waiting (generator.c:3368-3370); a second process, the receiver, reads the
 //! sender's echoes as they come. A sender may rely on that: openrsync, the
 //! stock rsync of macOS, answers a row only once it has read the next one or
 //! that `NDX_DONE`. This side is one process, so it leaves a few echoes unread

@@ -39,7 +39,7 @@ struct SweptDir {
 }
 
 /// Upstream `MAXPATHLEN` (`rsync.h`): a deleted name is only sent as a
-/// `MSG_DELETED` frame when `len < MAXPATHLEN` (`log.c:866`); longer names fall
+/// `MSG_DELETED` frame when `len < MAXPATHLEN` (`log.c:1194`); longer names fall
 /// back to the local render path.
 const MAXPATHLEN: usize = 4096;
 
@@ -53,10 +53,10 @@ const MAXPATHLEN: usize = 4096;
 ///
 /// # Upstream Reference
 ///
-/// - `log.c:845-875` - `log_delete()`: `am_server && protocol_version >= 29 &&
+/// - `log.c:1172-1205` - `log_delete()`: `am_server && protocol_version >= 29 &&
 ///   len < MAXPATHLEN` emits `send_msg(MSG_DELETED, fname, len, ...)`, otherwise
 ///   `log_formatted(FCLIENT, "deleting %n" | stdout_format, ...)`.
-/// - `log.c:867-868` - a directory bumps `len` to include its trailing NUL.
+/// - `log.c:1198-1199` - a directory bumps `len` to include its trailing NUL.
 fn emit_delete_notification<W: crate::writer::MsgInfoSender + ?Sized>(
     writer: &mut W,
     rel: &Path,
@@ -68,8 +68,8 @@ fn emit_delete_notification<W: crate::writer::MsgInfoSender + ?Sized>(
     if server_mode && protocol >= 29 {
         let name = path_wire_bytes(rel);
         if name.len() < MAXPATHLEN {
-            // upstream: log.c:952-953 - a directory carries a trailing NUL so
-            // the reader (io.c:1642) can distinguish it from a regular file.
+            // upstream: log.c:1147-1148 - a directory carries a trailing NUL so
+            // the reader (io.c:1751) can distinguish it from a regular file.
             let mut payload = name;
             if is_dir {
                 payload.push(0);
@@ -78,11 +78,11 @@ fn emit_delete_notification<W: crate::writer::MsgInfoSender + ?Sized>(
             return;
         }
     }
-    // upstream: log.c:953-959 - a local/client receiver renders exactly ONE
+    // upstream: log.c:1148-1154 - a local/client receiver renders exactly ONE
     // FCLIENT line via log_formatted(): the itemized "%i %n" form when
     // --itemize-changes is active (stdout_format_has_o_or_i), otherwise the
     // plain "deleting %n". The two forms are mutually exclusive, never both.
-    // `%n` (log.c:633-641) appends a trailing slash for a directory, so both
+    // `%n` (log.c:945-953) appends a trailing slash for a directory, so both
     // forms carry the same slash.
     if emit_itemize {
         let line = if is_dir {
@@ -152,7 +152,7 @@ impl MsgDeletedBudget {
 /// The line upstream prints when growing the `MSG_DELETED` queue would exceed
 /// `--max-alloc`.
 ///
-/// upstream: io.c:1127 `send_msg()` grows `iobuf.msg` through
+/// upstream: io.c:1206 `send_msg()` grows `iobuf.msg` through
 /// `realloc_xbuf()` (ifuncs.h:30), whose `my_alloc()` refusal (util2.c:78)
 /// names that site and `who_am_i()`: the delete pass runs in the generator.
 fn max_alloc_refusal(limit: usize) -> String {
@@ -162,7 +162,7 @@ fn max_alloc_refusal(limit: usize) -> String {
     )
 }
 /// Returns the on-the-wire bytes of a deletion-root-relative name, matching the
-/// raw `fname` upstream passes to `send_msg(MSG_DELETED, ...)` (`log.c:954`).
+/// raw `fname` upstream passes to `send_msg(MSG_DELETED, ...)` (`log.c:1149`).
 pub(in crate::receiver) fn path_wire_bytes(rel: &Path) -> Vec<u8> {
     #[cfg(unix)]
     {
@@ -212,7 +212,7 @@ enum Removal {
 impl Removal {
     /// Maps a removal result onto upstream's `delete_item()` outcome, or
     /// `None` for a victim that was already gone: upstream counts `ENOENT` as
-    /// success but neither logs nor counts the entry (delete.c:241, :268-269).
+    /// success but neither logs nor counts the entry (delete.c:350, :377-378).
     fn of(result: Result<(), DeleteFailure>) -> Option<Self> {
         let Err(failure) = result else {
             return Some(Self::Removed);
@@ -231,7 +231,7 @@ impl Removal {
 
 /// Adds one removed entry to the per-type deletion counters.
 ///
-/// upstream: delete.c:243-255 - `stats.deleted_*` per removed type.
+/// upstream: delete.c:352-364 - `stats.deleted_*` per removed type.
 fn count_deletion(stats: &mut DeleteStats, is_dir: bool, is_symlink: bool) {
     if is_dir {
         stats.dirs += 1;
@@ -326,9 +326,9 @@ fn victim_mode(
 /// # Upstream Reference
 ///
 /// - `generator.c:delete_in_dir()` - sorted dirlist, reverse iteration
-/// - `delete.c:80-109 delete_dir_contents()` - recurse into a doomed dir,
+/// - `delete.c:183-246 delete_dir_contents()` - recurse into a doomed dir,
 ///   logging each descendant before the enclosing directory
-/// - `generator.c:2328` generate_files loop - one delete_in_dir() per
+/// - `generator.c:3339` generate_files loop - one delete_in_dir() per
 ///   directory, in ascending file-list order
 /// - `flist.c:fsort()` / `f_name_cmp()` - the ascending comparator
 fn order_deletions_upstream(entries: Vec<DeletedEntry>) -> Vec<DeletedEntry> {
@@ -395,7 +395,7 @@ fn sort_reverse_dirlist(idxs: &mut [usize], nodes: &[DeletedEntry]) {
 /// Each item's comparison entry is built once, not twice per comparison, so a
 /// large directory costs one allocation per entry rather than per comparison.
 ///
-/// upstream: generator.c:364-368.
+/// upstream: generator.c:390-394.
 fn sort_reverse_dirlist_by<T>(items: &mut Vec<T>, key: impl Fn(&T) -> (&Path, bool)) {
     let mut keyed: Vec<(FileEntry, T)> = items
         .drain(..)
@@ -458,7 +458,7 @@ impl DirPlan {
     /// Whether some listing in this directory failed, which raises
     /// IOERR_GENERAL and so ends deletion for every later directory.
     ///
-    /// upstream: flist.c:2384 `io_error |= IOERR_GENERAL`.
+    /// upstream: flist.c:2461 `io_error |= IOERR_GENERAL`.
     fn list_failed(&self) -> bool {
         self.unlisted
             .iter()
@@ -505,14 +505,14 @@ fn is_below(dir: &Path, passed_over: Option<&Path>) -> bool {
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:80-109 delete_dir_contents()` - recurses into a doomed
+/// - `delete.c:183-246 delete_dir_contents()` - recurses into a doomed
 ///   directory; a subdirectory is expanded before it is itself deleted.
-/// - `delete.c:178-181 delete_item()` -> `log.c:845 log_delete()` - one
+/// - `delete.c:350-353 delete_item()` -> `log.c:1172 log_delete()` - one
 ///   `deleting` line per removed entry.
-/// - `delete.c:108-110` - get_dirlist() leaves out a child the filters
+/// - `delete.c:168-170` - get_dirlist() leaves out a child the filters
 ///   protect, which keeps its directory. `allows` is that check; such a child
 ///   is not recorded, and every directory it keeps is reported in `notices`.
-/// - `flist.c:2376-2385` - a subdirectory that cannot be listed is reported
+/// - `flist.c:2453-2462` - a subdirectory that cannot be listed is reported
 ///   and kept; one that vanished is treated as empty.
 ///
 /// Returns whether the subtree holds nothing the filters keep and could be
@@ -574,7 +574,7 @@ fn record_doomed_dir_descendants(
                 out,
             )?
         {
-            // upstream: delete.c:178-180 - named in the walk's own order,
+            // upstream: delete.c:260-262 - named in the walk's own order,
             // after the victims below it and before the ones after it.
             out.push(DeletedEntry {
                 rel: child_rel,
@@ -610,7 +610,7 @@ fn record_doomed_dir_descendants(
 
 /// The deletion filter a doomed subtree is judged by.
 ///
-/// upstream: delete.c:105 - delete_dir_contents() calls push_local_filters()
+/// upstream: delete.c:165 - delete_dir_contents() calls push_local_filters()
 /// for each directory it empties, so that directory's own per-directory merge
 /// files take part in judging its children. `PerDir` loads them on the way
 /// down; `Flat` is a chain with no per-directory merge configs.
@@ -690,7 +690,7 @@ fn remove_single_dir(
 /// part way: a victim missing by then was removed by that first attempt, so
 /// it is recorded as removed instead of dropped.
 ///
-/// upstream: delete.c:141-180 delete_dir_contents() deletes each listed child
+/// upstream: delete.c:201-262 delete_dir_contents() deletes each listed child
 /// through delete_item() and leaves (and names) a directory when anything in
 /// it stayed.
 fn remove_recorded_victims(
@@ -764,7 +764,7 @@ fn remove_recorded_victims(
 /// that fails, the victims are walked one by one so each failure is reported
 /// on the entry that caused it.
 ///
-/// upstream: delete.c:198-209 - delete_item() empties the directory through
+/// upstream: delete.c:282-298 - delete_item() empties the directory through
 /// delete_dir_contents() and removes it only when that left it empty.
 fn remove_doomed_dir(
     #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
@@ -882,7 +882,7 @@ fn read_dir_children(
 /// without a message. The listing's own open decides, so nothing can take the
 /// directory's place in between.
 ///
-/// upstream: generator.c:425-427 `do_delete_pass()` - a name `link_stat()`
+/// upstream: generator.c:451-453 `do_delete_pass()` - a name `link_stat()`
 /// cannot reach, or that is not a directory, is skipped.
 fn unless_no_directory(
     rel: &Path,
@@ -962,13 +962,13 @@ pub(in crate::receiver) enum DeleteScope<'a> {
     /// Every content directory of the whole `file_list`, each checked against
     /// its children anywhere in the list.
     ///
-    /// upstream: generator.c:399-432 `do_delete_pass()`.
+    /// upstream: generator.c:425-458 `do_delete_pass()`.
     WholeList,
     /// One destination directory, checked against the names of
     /// `file_list[range]` - the directory's complete INC_RECURSE sub-list.
     ///
-    /// upstream: generator.c:2866-2884 runs `delete_in_dir()` for the sub-list's
-    /// parent as the sub-list becomes `cur_flist`, and generator.c:347
+    /// upstream: generator.c:3317-3335 runs `delete_in_dir()` for the sub-list's
+    /// parent as the sub-list becomes `cur_flist`, and generator.c:408
     /// `flist_find_ignore_dirness(cur_flist, fp)` scopes the keep-set probe to
     /// that one list.
     Dir {
@@ -1002,7 +1002,7 @@ impl ReceiverContext {
     /// Reports a victim that was not removed: a kept directory is named, a
     /// failed removal gets `delete_item()`'s line.
     ///
-    /// upstream: delete.c:178-180 and :260-267.
+    /// upstream: delete.c:260-262 and :369-376.
     fn report_removal<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -1034,7 +1034,7 @@ impl ReceiverContext {
         #[cfg(unix)] sandbox: Option<&std::sync::Arc<fast_io::DirSandbox>>,
         writer: &mut W,
     ) -> io::Result<(DeleteStats, i32)> {
-        // upstream: delete.c:217 - one global `stats.deleted_files`, so the
+        // upstream: delete.c:307 - one global `stats.deleted_files`, so the
         // entries already cleared to make room count against the cap.
         let budget_used = u64::from(self.make_room_delete_stats.get().total());
         let (stats, skipped, io_bits, _) = self.run_delete_scan(
@@ -1052,7 +1052,7 @@ impl ReceiverContext {
 
     /// Adds deletions the cap refused to the run-wide `skipped_deletes`.
     ///
-    /// upstream: delete.c:217-218 - `skipped_deletes++`.
+    /// upstream: delete.c:307-308 - `skipped_deletes++`.
     pub(in crate::receiver) fn add_skipped_deletes(&self, skipped: u64) {
         self.skipped_deletes
             .set(self.skipped_deletes.get() + skipped);
@@ -1061,10 +1061,10 @@ impl ReceiverContext {
     /// Reports the deletions `--max-delete` refused, once, after the last
     /// deletion of the run, and returns the `io_error` bits that report sets.
     ///
-    /// upstream: generator.c:2996-3001 - one `FWARNING` for the run's total
+    /// upstream: generator.c:3454-3459 - one `FWARNING` for the run's total
     /// `skipped_deletes`, then `io_error |= IOERR_DEL_LIMIT` so the run exits
     /// `RERR_DEL_LIMIT` (25). `rwrite()` prints it on a client and frames it as
-    /// `MSG_WARNING` on a server (log.c:357-366), so a push reports it too.
+    /// `MSG_WARNING` on a server (log.c:626-635), so a push reports it too.
     pub(in crate::receiver) fn finish_delete_limit<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -1089,11 +1089,11 @@ impl ReceiverContext {
     /// unlinking or emitting anything, returning the entries in upstream's
     /// deterministic emission order for a later [`execute_delayed_deletions`].
     ///
-    /// upstream: generator.c:192 `remember_delete()` records each doomed entry
+    /// upstream: generator.c:221 `remember_delete()` records each doomed entry
     /// into the delete-delay buffer from inside `delete_in_dir()` while the
     /// destination `.rsync-filter` merge files are in their DURING-time state;
     /// only the physical unlink is postponed to `do_delayed_deletions()`
-    /// (generator.c:2419). Deciding here - not at flush time - keeps the victim
+    /// (generator.c:3443). Deciding here - not at flush time - keeps the victim
     /// set identical to `--delete-during` even though the unlink runs late.
     ///
     /// [`execute_delayed_deletions`]: Self::execute_delayed_deletions
@@ -1121,7 +1121,7 @@ impl ReceiverContext {
     /// `--delete-delay` victim set: unlinks each entry and emits its
     /// `deleting`/`*deleting` line, in the order the collector fixed.
     ///
-    /// upstream: generator.c:2462 `do_delayed_deletions()` runs after the whole
+    /// upstream: generator.c:2922 `do_delayed_deletions()` runs after the whole
     /// transfer completes and calls `delete_item()` (which logs and unlinks) for
     /// each remembered victim. Counting happens here, at unlink time, matching
     /// upstream's `stats.deleted_*` increments inside `delete_item`.
@@ -1152,7 +1152,7 @@ impl ReceiverContext {
         let metadata_opts = self.build_metadata_options();
         for entry in victims {
             let path = dest_dir.join(&entry.rel);
-            // upstream: syscall.c:848-850 do_unlink() and syscall.c:1598-1600
+            // upstream: syscall.c:1240-1242 do_unlink() and syscall.c:1951-1953
             // do_rmdir() return 0 under dry_run, so delete_item() logs and
             // counts the victim without removing it.
             let removal = if matches!(entry.removal, Removal::NotEmpty) {
@@ -1224,7 +1224,7 @@ impl ReceiverContext {
                 let result = std::fs::remove_dir_all(&path);
                 Removal::of(result.map_err(|error| DeleteFailure::new(DeleteStep::Rmdir, error)))
             } else {
-                // upstream: delete.c:228-237 - back up the victim (when
+                // upstream: delete.c:323-346 - back up the victim (when
                 // --backup) before unlinking; a preserved victim is already
                 // gone, so the direct unlink is skipped.
                 #[cfg(unix)]
@@ -1284,11 +1284,11 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:300-313` - `do_delayed_deletions()` calls
+    /// - `generator.c:317-339` - `do_delayed_deletions()` calls
     ///   `delete_item(delbuf, mode, flags | DEL_RECURSE)` per remembered name
-    /// - `delete.c:217-220` - the cap is tested as each item is removed, so a
+    /// - `delete.c:307-311` - the cap is tested as each item is removed, so a
     ///   delayed run spends its budget in replay order
-    /// - `flist.c:1719` - the replay lists a doomed directory against
+    /// - `flist.c:1778` - the replay lists a doomed directory against
     ///   `filesystem_dev` as the finished walk left it
     pub(in crate::receiver) fn execute_remembered_deletions<
         W: crate::writer::MsgInfoSender + ?Sized,
@@ -1365,9 +1365,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1786-1792` - `if (statret == 0) delete_item(fname,
+    /// - `generator.c:2157-2163` - `if (statret == 0) delete_item(fname,
     ///   sx.st.st_mode, del_opts)` for a `--delete-missing-args` entry
-    /// - `generator.c:1666` - `del_opts = delete_mode || force_delete ?
+    /// - `generator.c:1995` - `del_opts = delete_mode || force_delete ?
     ///   DEL_RECURSE : 0`
     pub(in crate::receiver) fn delete_named_entries<
         'n,
@@ -1393,8 +1393,8 @@ impl ReceiverContext {
         );
         for name in names {
             let target = dest_dir.join(name);
-            // upstream: generator.c:1782 gen_entry_stat() is an lstat here, so
-            // a symlink is removed rather than followed, and generator.c:1789
+            // upstream: generator.c:2153 gen_entry_stat() is an lstat here, so
+            // a symlink is removed rather than followed, and generator.c:2160
             // `statret == 0` leaves a missing destination alone.
             let Ok(kind) = std::fs::symlink_metadata(&target).map(|meta| meta.file_type()) else {
                 continue;
@@ -1489,10 +1489,10 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `delete.c:109` - `delete_dir_contents()` lists through
-    ///   `get_dirlist()`, whose `flist.c:1719` test reads `filesystem_dev`
-    /// - `generator.c:1790`, `:2190`, `:2525` - its callers
-    /// - `main.c:783` - `filesystem_dev` starts as the root's device
+    /// - `delete.c:169` - `delete_dir_contents()` lists through
+    ///   `get_dirlist()`, whose `flist.c:1778` test reads `filesystem_dev`
+    /// - `generator.c:2161`, `:2610`, `:2964` - its callers
+    /// - `main.c:832` - `filesystem_dev` starts as the root's device
     #[cfg(unix)]
     fn make_room_device(&self, dest_dir: &Path, name: &Path) -> Option<u64> {
         if self.config.flags.one_file_system == 0 {
@@ -1555,7 +1555,7 @@ impl ReceiverContext {
     /// changes device, in list order, each with its new device. Empty when an
     /// earlier I/O error keeps the pass from running.
     ///
-    /// upstream: generator.c:351-361 `delete_in_dir()`.
+    /// upstream: generator.c:377-387 `delete_in_dir()`.
     #[cfg(unix)]
     fn whole_list_devices(&self, dest_dir: &Path) -> Vec<(PathBuf, u64)> {
         let io_error =
@@ -1641,7 +1641,7 @@ impl ReceiverContext {
     /// Whether this run's delete pass takes a symlink for the directory it
     /// points to.
     ///
-    /// upstream: generator.c:425 - `link_stat(fbuf, &st, keep_dirlinks)`.
+    /// upstream: generator.c:451 - `link_stat(fbuf, &st, keep_dirlinks)`.
     const fn dir_links(&self) -> DirLinks {
         if self.config.flags.keep_dirlinks {
             DirLinks::Follow
@@ -1696,7 +1696,7 @@ impl ReceiverContext {
     /// [`DeleteScope`]). `budget_used` is the number of deletions the run has
     /// already made, so a `--max-delete` cap spans every scan of the run the
     /// way upstream's single `stats.deleted_files` counter does
-    /// (`delete.c:217`).
+    /// (`delete.c:307`).
     ///
     /// Returns `(stats, skipped, io_error_bits, remembered)`. `remembered` is
     /// empty unless `collect_only` is set: an immediate pass writes its own
@@ -1709,7 +1709,7 @@ impl ReceiverContext {
     ///
     /// - `generator.c:delete_in_dir()` - scans one directory, removes unlisted entries
     /// - `generator.c:do_delete_pass()` - full tree walk deletion sweep
-    /// - `main.c:1385` - `deletion_count >= max_delete` check
+    /// - `main.c:1507` - `deletion_count >= max_delete` check
     /// - `exclude.c:check_filter()` - is_excluded() before deletion
     pub(in crate::receiver) fn run_delete_scan<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
@@ -1723,7 +1723,7 @@ impl ReceiverContext {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicU64, Ordering};
 
-        // upstream: generator.c:330-331 - delete_in_dir() pokes a keepalive
+        // upstream: generator.c:356-357 - delete_in_dir() pokes a keepalive
         // (`if (allowed_lull) maybe_send_keepalive(...)`) as it begins scanning a
         // directory, so a remote sender does not time out while the generator is
         // busy sweeping the destination tree without writing to the socket. oc
@@ -1767,7 +1767,7 @@ impl ReceiverContext {
         // removes a doomed subdirectory wholesale (`recursive_unlinkat`) and
         // counts it as a single deletion, silently exceeding the cap for
         // directory subtrees. Route capped runs through a serial,
-        // leaf-granular executor that mirrors upstream delete.c:156/181
+        // leaf-granular executor that mirrors upstream delete.c:307/353
         // (guard-before-delete, increment-on-success).
         // Route to the serial, leaf-granular executor when either `--max-delete`
         // is set (cap enforcement) or `--one-file-system` is active (mount-point
@@ -1801,7 +1801,7 @@ impl ReceiverContext {
         }
 
         // Atomic counter for max_delete enforcement across parallel workers.
-        // upstream: main.c:1389 - deletion_count >= max_delete
+        // upstream: main.c:1507 - deletion_count >= max_delete
         let deletions_performed = Arc::new(AtomicU64::new(0));
 
         // Share directory children map and filter chains across workers.
@@ -1811,7 +1811,7 @@ impl ReceiverContext {
         // is the deletion-pass chain that knows about per-directory merge
         // configs (`.rsync-filter`, dir-merge `.filt`/`.filt2`).
         //
-        // upstream: generator.c:343 delete_in_dir() ->
+        // upstream: generator.c:369 delete_in_dir() ->
         // change_local_filter_dir() -> exclude.c:push_local_filters() reloads
         // each destination directory's per-directory merge file(s) (including
         // nested merges) before is_excluded() tests a deletion candidate, so a
@@ -1842,11 +1842,11 @@ impl ReceiverContext {
         #[cfg(unix)]
         let sandbox_for_workers = sandbox.cloned();
 
-        // upstream: delete.c:165-174 - each file victim is backed up (when
+        // upstream: delete.c:323-346 - each file victim is backed up (when
         // --backup) before it is unlinked. The workers hold no `self`, so carry
         // the backup settings as owned values the `move` closure can consult.
         let backup_enabled = self.config.flags.backup;
-        // upstream: syscall.c:848-850 / :1529-1531 - under dry_run the unlink
+        // upstream: syscall.c:1240-1242 / :1951-1953 - under dry_run the unlink
         // and rmdir are no-ops, but the victim is still logged and counted.
         let dry_run = self.config.flags.dry_run;
         let backup_dir_owned: Option<PathBuf> = self.config.backup_dir.clone();
@@ -1864,7 +1864,7 @@ impl ReceiverContext {
         // second removes them. Between the two, the first directory (in walk
         // order) that could not be listed ends the pass: upstream raises
         // IOERR_GENERAL there, and every later delete_in_dir() then refuses
-        // to delete (generator.c:339-346), so no later directory may lose an
+        // to delete (generator.c:365-372), so no later directory may lose an
         // entry. The writer is not Send, so every notice and row is emitted
         // from here, after the phase that produced it.
         let threshold = self
@@ -1941,7 +1941,7 @@ impl ReceiverContext {
                 fast_io::plain_path(&dest_path).display()
             );
 
-            // upstream: generator.c:364-368 - the dirlist is sorted and
+            // upstream: generator.c:390-394 - the dirlist is sorted and
             // walked from the end. The visit order is observable: a
             // removal can change what a later one finds, as when a
             // victim is backed up into a --backup-dir that is itself
@@ -1998,10 +1998,10 @@ impl ReceiverContext {
                 // Deletion-root-relative path of this entry, rooted at
                 // the receiver's sandbox base (`dest_dir_owned`). Top-
                 // level entries are bare names ("delete.txt"), not
-                // "./delete.txt" (upstream log_delete, delete.c:180).
+                // "./delete.txt" (upstream log_delete, delete.c:352).
                 let entry_rel: PathBuf = child_path(dir_relative, &name);
 
-                // upstream: delete.c:80-109 delete_dir_contents() logs
+                // upstream: delete.c:183-246 delete_dir_contents() logs
                 // (via delete_item()->log_delete()) every descendant of
                 // a doomed directory, children first, before the
                 // directory's own line. The parallel fast path removes
@@ -2070,12 +2070,12 @@ impl ReceiverContext {
 
         let mut plans = plans_beside_passed_over(planned);
 
-        // upstream: generator.c:339-346 - the directory whose listing failed
+        // upstream: generator.c:365-372 - the directory whose listing failed
         // still loses its other victims; only the directories after it are
         // spared, and only without --ignore-errors. A --delete-delay pass
         // lists the directory here too, but only remembers its victims
-        // (generator.c:387-388); their contents are listed when
-        // do_delayed_deletions() replays them, ungated (generator.c:300-313),
+        // (generator.c:413-414); their contents are listed when
+        // do_delayed_deletions() replays them, ungated (generator.c:317-339),
         // so a listing failure below a victim stops nothing.
         let mut io_err_bits: i32 = 0;
         let blocked_from = if self.config.deletion.ignore_errors {
@@ -2150,7 +2150,7 @@ impl ReceiverContext {
                         if emptied {
                             count_deletion(&mut stats, is_dir, is_symlink);
                         }
-                        // upstream: delete.c:178-180 - the directory a kept
+                        // upstream: delete.c:260-262 - the directory a kept
                         // child pins is named after its victims, not removed.
                         deleted_paths.push(DeletedEntry {
                             rel: entry_rel,
@@ -2230,7 +2230,7 @@ impl ReceiverContext {
                                 am_root,
                             )
                         } else {
-                            // upstream: delete.c:228-237 - back up the
+                            // upstream: delete.c:323-346 - back up the
                             // file victim (when --backup) before unlinking
                             // it. SEC-1.q2 audit row #7: the fallback
                             // unlink still routes through the sandbox dirfd.
@@ -2290,7 +2290,7 @@ impl ReceiverContext {
                 }
             });
 
-        // upstream: generator.c:330-331 - the parallel scan above ran the
+        // upstream: generator.c:356-357 - the parallel scan above ran the
         // per-directory delete_in_dir work with no writer access, so poke the
         // keepalive here at the far edge of that silent window before the serial
         // emission loop. A strict no-op unless --timeout is set.
@@ -2324,7 +2324,7 @@ impl ReceiverContext {
         // the `deleting`/`*deleting` lines appear only when the deferred
         // `--delete-delay` executor actually removes each victim, matching
         // upstream where log_delete() fires from delete_item() inside
-        // do_delayed_deletions() (generator.c:2419), not at remember_delete()
+        // do_delayed_deletions() (generator.c:3443), not at remember_delete()
         // time. The ordered victim list is returned for that later execution.
         if !collect_only {
             let emit_itemize = self.should_emit_itemize();
@@ -2334,7 +2334,7 @@ impl ReceiverContext {
             let mut msg_budget = MsgDeletedBudget::new();
             for entry in &all_deleted {
                 match &entry.removal {
-                    // upstream: log.c:930 log_delete() - a server generator
+                    // upstream: log.c:1125 log_delete() - a server generator
                     // forwards the raw name as MSG_DELETED; a local/client
                     // receiver renders "deleting %n" directly (%n appends a
                     // trailing slash for dirs).
@@ -2387,9 +2387,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1952-1953` - `if (real_ret != 0 && one_file_system)
+    /// - `generator.c:2353-2354` - `if (real_ret != 0 && one_file_system)
     ///   real_sx.st.st_dev = filesystem_dev`
-    /// - `generator.c:425-427` - `do_delete_pass()` passes a missing one over
+    /// - `generator.c:451-453` - `do_delete_pass()` passes a missing one over
     #[cfg(unix)]
     pub(in crate::receiver) fn note_created_dir(&self, entry: &FileEntry) {
         if self.config.flags.one_file_system >= 1
@@ -2416,8 +2416,8 @@ impl ReceiverContext {
     /// the device of another tree. `--insecure-links` holds no directory; there
     /// the lookup goes by path.
     ///
-    /// upstream: generator.c:425 `link_stat()` takes a name relative to the
-    /// directory main.c:777 entered.
+    /// upstream: generator.c:451 `link_stat()` takes a name relative to the
+    /// directory main.c:809 entered.
     #[cfg(unix)]
     fn stat_dest_device(&self, path: &Path, follow: bool) -> io::Result<Option<u64>> {
         let meta = if follow {
@@ -2447,7 +2447,7 @@ impl ReceiverContext {
     ///
     /// Must be called once per content directory, in file-list order.
     ///
-    /// upstream: generator.c:351-361 `delete_in_dir()`.
+    /// upstream: generator.c:377-387 `delete_in_dir()`.
     #[cfg(unix)]
     fn enter_delete_dir(
         &self,
@@ -2479,7 +2479,7 @@ impl ReceiverContext {
         let devices = devices.get_or_insert_with(|| {
             engine::delete::DeleteDevices::new(self.dest_device(dest_dir, true).unwrap_or(0))
         });
-        // upstream: generator.c:1856-1872 - incremental recursion with directory
+        // upstream: generator.c:2253-2271 - incremental recursion with directory
         // times to keep makes a directory on an earlier visit, so the visit
         // that deletes in it finds it on its own filesystem.
         let made_on_earlier_visit = crate::receiver::ndx_stream::FlistMarkerSink::inc_recurse(self)
@@ -2494,7 +2494,7 @@ impl ReceiverContext {
             }
             devices.current()
         } else {
-            // upstream: generator.c:425, :1782 - both stats follow only under
+            // upstream: generator.c:451, :2153 - both stats follow only under
             // keep_dirlinks; the root was entered with chdir().
             let follow = self.config.flags.keep_dirlinks || dir_relative.as_os_str() == ".";
             self.dest_device(dest_path, follow)?
@@ -2521,10 +2521,10 @@ impl ReceiverContext {
         // change_local_filter_dir() instead and is never scanned for deletion.
         // The transfer root "." is a content dir for a recursive transfer but
         // not for --files-from, where the root is sent as an implied dir
-        // (flist.c:2659 send_file_name(".", ... & ~FLAG_CONTENT_DIR), decoded as
+        // (flist.c:2747 send_file_name(".", ... & ~FLAG_CONTENT_DIR), decoded as
         // content_dir() == false). Likewise every implied parent dir created
         // under --files-from / --relative clears FLAG_CONTENT_DIR
-        // (flist.c:2174). Only content dirs are scan targets; scanning an
+        // (flist.c:2251). Only content dirs are scan targets; scanning an
         // implied dir would delete a stale destination file inside it that
         // upstream preserves (DATA-LOSS).
         //
@@ -2538,7 +2538,7 @@ impl ReceiverContext {
 
         for entry in &self.file_list {
             let relative = entry.path();
-            // upstream: flist.c:1480-1485 - only a content directory gets
+            // upstream: flist.c:1499-1504 - only a content directory gets
             // FLAG_TOP_DIR; a parent implied by --relative carries the same
             // wire bit but becomes FLAG_IMPLIED_DIR.
             if entry.is_dir() && entry.content_dir() && entry.top_dir() {
@@ -2607,7 +2607,7 @@ impl ReceiverContext {
         // one would delete a stale destination file inside the implied dir that
         // upstream preserves (DATA-LOSS). Filtering by `content_dirs` keeps the
         // scan targets exactly the directories whose received entry carries
-        // FLAG_CONTENT_DIR, matching the generator.c:376/1534/2317 gate.
+        // FLAG_CONTENT_DIR, matching the generator.c:443/2364/2317 gate.
         let mut dirs_to_scan: Vec<PathBuf> = dir_children
             .keys()
             .filter(|dir| content_dirs.contains(*dir))
@@ -2621,9 +2621,9 @@ impl ReceiverContext {
     /// to the names `file_list[range]` lists under it.
     ///
     /// The caller has already applied upstream's `FLAG_CONTENT_DIR` gate to
-    /// `dir` (generator.c:2792), so it is scanned unconditionally. Only
+    /// `dir` (generator.c:3329), so it is scanned unconditionally. Only
     /// entries whose parent is `dir` join the keep-set because upstream's
-    /// probe compares full names (generator.c:347 `flist_find_ignore_dirness`
+    /// probe compares full names (generator.c:408 `flist_find_ignore_dirness`
     /// -> `f_name_cmp`), so a same-named entry of another directory never
     /// protects a victim here.
     fn segment_scan_set(
@@ -2658,7 +2658,7 @@ impl ReceiverContext {
     /// in upstream reverse-sorted order and checks the cap before each
     /// individual removal, counting only successful deletions, mirroring
     /// upstream `delete.c:delete_item`/`delete_dir_contents`
-    /// (`delete.c:156` guard, `delete.c:181` increment). Directory processing
+    /// (`delete.c:307` guard, `delete.c:353` increment). Directory processing
     /// order is the same ascending `dirs_to_scan` order used elsewhere; the
     /// per-entry unlink and scan still route through the SEC-1.q2 sandbox
     /// helpers so the security posture is unchanged.
@@ -2715,11 +2715,11 @@ impl ReceiverContext {
             if is_below(dir_relative, passed_over) {
                 continue;
             }
-            // upstream: generator.c:330-331 - poke a keepalive at the start of
+            // upstream: generator.c:356-357 - poke a keepalive at the start of
             // each per-directory scan, matching delete_in_dir()'s cadence
             // exactly on this serial path. A strict no-op unless --timeout is set.
             state.writer.maybe_send_keepalive_once_written()?;
-            // upstream: generator.c:339-346 - a listing that failed earlier in
+            // upstream: generator.c:365-372 - a listing that failed earlier in
             // this pass stops deletion in every later directory.
             if state
                 .receiver
@@ -2735,7 +2735,7 @@ impl ReceiverContext {
             } else {
                 dest_dir.join(dir_relative)
             };
-            // upstream: generator.c:351-361 delete_in_dir() - under `-x` a
+            // upstream: generator.c:377-387 delete_in_dir() - under `-x` a
             // directory on a filesystem no earlier top directory lives on is
             // not scanned at all, so nothing inside a foreign mount is deleted.
             #[cfg(unix)]
@@ -2755,7 +2755,7 @@ impl ReceiverContext {
                 continue;
             };
 
-            // upstream: generator.c:425-430 - a name that is no directory is passed
+            // upstream: generator.c:451-456 - a name that is no directory is passed
             // over before delete_in_dir() would load its rules.
             let listing = state.scan_dir(dir_relative, &dest_path);
             let entries = match unless_no_directory(dir_relative, listing) {
@@ -2820,7 +2820,7 @@ impl ReceiverContext {
             let mut remembered = Vec::new();
             for candidate in candidates {
                 let path = dest_path.join(&candidate.name);
-                // upstream: generator.c:372-377 delete_in_dir() - a mount point
+                // upstream: generator.c:398-403 delete_in_dir() - a mount point
                 // is passed over before the remember-or-delete choice, so a
                 // delayed run reports it during the walk.
                 match state.mount_check(&path, candidate.is_dir, candidate.is_symlink) {
@@ -2836,7 +2836,7 @@ impl ReceiverContext {
                     }
                     MountCheck::Unknown => continue,
                 }
-                // upstream: generator.c:386-390 - `delete_during == 2` hands the
+                // upstream: generator.c:412-416 - `delete_during == 2` hands the
                 // candidate to remember_delete(), every other mode to
                 // delete_item().
                 if remember {
@@ -2884,7 +2884,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `delete.c:241-256` - the single `stats.deleted_*` bump both paths reach
+    /// - `delete.c:350-365` - the single `stats.deleted_*` bump both paths reach
     pub(in crate::receiver) fn effective_del_stats(&self) -> DeleteStats {
         let mut stats = self.pending_del_stats;
         stats.merge(&self.make_room_delete_stats.get());
@@ -2905,11 +2905,11 @@ impl ReceiverContext {
     /// The children are removed through the delete pass's own per-entry
     /// decision, because upstream reaches them through the same
     /// `delete_dir_contents()`: it strips `DEL_MAKE_ROOM` before recursing
-    /// (`delete.c:126-127`), so each child is itemized (`deleting NAME`),
+    /// (`delete.c:186-187`), so each child is itemized (`deleting NAME`),
     /// counted into the delete stats, backed up under `--backup`, and capped by
     /// `--max-delete` exactly like a delete-pass victim - while the directory
     /// node itself stays silent and uncounted because the caller's `rmdir` keeps
-    /// `DEL_MAKE_ROOM` set (`delete.c:241`).
+    /// `DEL_MAKE_ROOM` set (`delete.c:350`).
     ///
     /// The `--max-delete` counter continues upstream's global
     /// `stats.deleted_files`, and each child the cap refuses joins the run-wide
@@ -2923,9 +2923,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1629` / `generator.c:2481` - `delete_mode || force_delete ? DEL_RECURSE : 0`
-    /// - `delete.c:205-211` - `delete_item()` calls `delete_dir_contents()` first
-    /// - `delete.c:126-127` - `DEL_MAKE_ROOM` stripped for the recursion
+    /// - `generator.c:1995` / `generator.c:2963` - `delete_mode || force_delete ? DEL_RECURSE : 0`
+    /// - `delete.c:294-301` - `delete_item()` calls `delete_dir_contents()` first
+    /// - `delete.c:186-187` - `DEL_MAKE_ROOM` stripped for the recursion
     #[cfg(any(unix, windows))]
     pub(in crate::receiver) fn clear_obstacle_dir_contents<
         W: crate::writer::MsgInfoSender + ?Sized,
@@ -2969,7 +2969,7 @@ impl ReceiverContext {
         };
         let emptied =
             state.remove_dir_contents(relative, path, &mut DeletionFilter::Flat(deletion_chain))?;
-        // upstream: delete.c:217-218 - a capped child bumps the same
+        // upstream: delete.c:307-308 - a capped child bumps the same
         // `skipped_deletes` the delete sweeps do.
         self.add_skipped_deletes(state.skipped);
         let removed = state.combined;
@@ -2998,8 +2998,8 @@ struct CappedCandidate {
 /// `chain` is the directory's per-directory merge state at scan time, so the
 /// replay recurses into a doomed subdirectory under the rules that selected it.
 ///
-/// upstream: generator.c:197-218 `remember_delete()` records each candidate's
-/// mode and name; generator.c:300-313 `do_delayed_deletions()` replays them.
+/// upstream: generator.c:224-245 `remember_delete()` records each candidate's
+/// mode and name; generator.c:317-339 `do_delayed_deletions()` replays them.
 #[derive(Debug)]
 pub(in crate::receiver) struct RememberedDir {
     dir: PathBuf,
@@ -3074,7 +3074,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// it is neither entered nor removed and does not mark `target_path` as
     /// non-empty: the `rmdir` of `target_path` meets it.
     ///
-    /// upstream: flist.c:1719-1727 - `make_file()` drops it before it looks at
+    /// upstream: flist.c:1778-1786 - `make_file()` drops it before it looks at
     /// any filter; a single `-x` lists it with `FLAG_MOUNT_DIR`.
     fn scan_dir(&self, relative: &Path, target_path: &Path) -> io::Result<Vec<ListedChild>> {
         let mut entries = read_dir_children(
@@ -3131,7 +3131,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// Reports a directory listing that failed; a vanished directory is
     /// treated as empty.
     ///
-    /// upstream: flist.c:2376-2385 `send_directory()`.
+    /// upstream: flist.c:2453-2462 `send_directory()`.
     fn report_list_failure(&mut self, path: &Path, error: io::Error) {
         let notices = DeleteNotice::list_failed(path, error).into_iter().collect();
         self.io_err_bits |=
@@ -3150,7 +3150,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     ///
     /// # Upstream Reference
     ///
-    /// - `delete.c:91-181` - `delete_dir_contents()`
+    /// - `delete.c:151-263` - `delete_dir_contents()`
     fn remove_dir_contents(
         &mut self,
         rel: &Path,
@@ -3159,7 +3159,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     ) -> io::Result<bool> {
         let mut children = match self.scan_dir(rel, path) {
             Ok(children) => children,
-            // upstream: delete.c:109-113 - a directory that cannot be listed
+            // upstream: delete.c:169-173 - a directory that cannot be listed
             // counts as empty, so its own rmdir comes next and reports what it
             // meets.
             Err(error) => {
@@ -3174,13 +3174,13 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         for (child_name, child_is_dir, child_is_symlink) in children {
             let child_rel = rel.join(&child_name);
             let child_path = path.join(&child_name);
-            // upstream: delete.c:108-110 - get_dirlist() leaves out a child the
+            // upstream: delete.c:168-170 - get_dirlist() leaves out a child the
             // filters protect, which keeps the directory.
             if !filter.allows(&child_rel, child_is_dir) {
                 all_removed = false;
                 continue;
             }
-            // upstream: delete.c:144-152 - a mount point is left alone and
+            // upstream: delete.c:206-214 - a mount point is left alone and
             // keeps every directory above it.
             match self.mount_check(&child_path, child_is_dir, child_is_symlink) {
                 MountCheck::Delete => {}
@@ -3197,7 +3197,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                 // The rmdir of this directory finds what is still there.
                 MountCheck::Unknown => continue,
             }
-            // upstream: delete.c:158-161 - a subdirectory is emptied first.
+            // upstream: delete.c:232-240 - a subdirectory is emptied first.
             let emptied = !child_is_dir
                 || child_is_symlink
                 || self.remove_dir_contents(&child_rel, &child_path, filter)?;
@@ -3205,10 +3205,10 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                 self.report_non_empty_dir(&child_rel);
                 all_removed = false;
             }
-            // upstream: delete.c:162-163 - `DEL_DIR_IS_EMPTY` skips
+            // upstream: delete.c:241-244 - `DEL_DIR_IS_EMPTY` skips
             // delete_item()'s own content check, so the rmdir is tried even on
             // a subdirectory that kept an entry: ENOTEMPTY names it a second
-            // time (delete.c:259-263), any other error, such as EBUSY for a
+            // time (delete.c:368-372), any other error, such as EBUSY for a
             // mount point, fails the run.
             if !self.delete_entry(&child_rel, &child_path, child_is_dir, child_is_symlink)? {
                 all_removed = false;
@@ -3226,8 +3226,8 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// without it one that lists anything is kept. Either way a directory left
     /// non-empty is named, and is neither removed nor counted against the cap.
     ///
-    /// upstream: delete.c:193-215 - `delete_item()` without
-    /// `DEL_DIR_IS_EMPTY`; delete.c:113-118 - `delete_dir_contents()` only
+    /// upstream: delete.c:276-305 - `delete_item()` without
+    /// `DEL_DIR_IS_EMPTY`; delete.c:173-178 - `delete_dir_contents()` only
     /// reports emptiness when `DEL_RECURSE` is not set.
     fn delete_item(
         &mut self,
@@ -3261,7 +3261,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
 
     /// Removes one entry under the cap, without looking into a directory.
     ///
-    /// upstream: delete.c:217-220 - guard before delete, `skipped_deletes++`
+    /// upstream: delete.c:307-311 - guard before delete, `skipped_deletes++`
     /// once the limit is reached.
     fn delete_entry(
         &mut self,
@@ -3280,7 +3280,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// True when `path` is a directory on another filesystem than the
     /// `--one-file-system` boundary.
     ///
-    /// upstream: flist.c:1719-1729 sets `FLAG_MOUNT_DIR` on such a dirlist
+    /// upstream: flist.c:1778-1788 sets `FLAG_MOUNT_DIR` on such a dirlist
     /// entry; the delete pass never removes it.
     ///
     /// # Errors
@@ -3335,7 +3335,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// Names a directory the pass could not empty, relative to the destination
     /// as upstream's generator knows it.
     ///
-    /// upstream: delete.c:176-179 and delete.c:260-262 - an unconditional
+    /// upstream: delete.c:258-261 and delete.c:369-371 - an unconditional
     /// `rprintf(FINFO, ..)`, not counted and not an I/O error. rwrite() ignores
     /// the write result.
     fn report_non_empty_dir(&mut self, rel: &Path) {
@@ -3367,11 +3367,11 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         let result = self.raw_unlink(rel, path, is_dir);
         match result {
             Ok(()) => {
-                // upstream: log.c:1012-1016 log_delete() - written as each entry
+                // upstream: log.c:1207-1211 log_delete() - written as each entry
                 // goes, so a run that ends early has logged what it deleted.
                 // The contents of a directory cleared to make room are logged
-                // too, as delete.c:126 strips DEL_MAKE_ROOM before it recurses.
-                // The directory itself (delete.c:242) is removed by the caller
+                // too, as delete.c:186 strips DEL_MAKE_ROOM before it recurses.
+                // The directory itself (delete.c:351) is removed by the caller
                 // and never gets here.
                 if let Some(mode) = mode {
                     self.receiver.record_daemon_log_deletions([&DeletedEntry {
@@ -3405,7 +3405,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                 }
                 Ok(true)
             }
-            // upstream: delete.c:260-269 - ENOENT counts as removed; any other
+            // upstream: delete.c:369-378 - ENOENT counts as removed; any other
             // failure is reported and the pass moves on.
             Err(failure) => Ok(self
                 .receiver
@@ -3418,9 +3418,9 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// one leaf, anchored through the sandbox helper on Unix.
     ///
     /// A file victim is first backed up when `--backup` is set (upstream
-    /// delete.c:228-237); directories are never backed up here.
+    /// delete.c:323-346); directories are never backed up here.
     fn raw_unlink(&self, rel: &Path, path: &Path, is_dir: bool) -> Result<(), DeleteFailure> {
-        // upstream: syscall.c:848-850 do_unlink() and syscall.c:1598-1600
+        // upstream: syscall.c:1240-1242 do_unlink() and syscall.c:1951-1953
         // do_rmdir() return 0 without touching the filesystem under dry_run.
         if self.dry_run {
             return Ok(());
@@ -3472,16 +3472,16 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:1569` - `one_file_system && st.st_dev != filesystem_dev` sets
+/// - `flist.c:1592` - `one_file_system && st.st_dev != filesystem_dev` sets
 ///   `FLAG_MOUNT_DIR` on the dest dirlist entry.
-/// - `generator.c:331` - `delete_in_dir()` skips a `FLAG_MOUNT_DIR` directory.
+/// - `generator.c:398` - `delete_in_dir()` skips a `FLAG_MOUNT_DIR` directory.
 #[cfg(unix)]
 fn crosses_mount_boundary(boundary: engine::delete::MountBoundary, entry_dev: u64) -> bool {
     !boundary.admits(entry_dev)
 }
 
 /// Tests for the server-vs-local routing of a deletion notification, encoding
-/// the upstream `log.c:951-959` gate: a server generator at protocol >= 29
+/// the upstream `log.c:1146-1154` gate: a server generator at protocol >= 29
 /// forwards the raw name (dir bytes + trailing NUL) as MSG_DELETED and prints
 /// nothing locally; every other side renders `deleting %n` directly.
 #[cfg(test)]
@@ -3624,7 +3624,7 @@ mod emit_notification_tests {
 
     /// A client receiver under `-i` renders the itemized `*deleting` row ONLY;
     /// it must NOT also emit the plain `deleting %n` Del line. Upstream
-    /// `log.c:868-874` picks one FCLIENT format
+    /// `log.c:1199-1203` picks one FCLIENT format
     /// (`stdout_format_has_o_or_i ? stdout_format : "deleting %n"`) and calls
     /// `log_formatted()` once, never both. Regression for the remote-pull
     /// double-log where each deletion printed as both `*deleting NAME` and
@@ -3664,7 +3664,7 @@ mod emit_notification_tests {
         let _ = drain_events();
 
         let mut w = RecordingWriter::default();
-        // upstream: log.c:951 - the MSG_DELETED path requires protocol >= 29.
+        // upstream: log.c:1146 - the MSG_DELETED path requires protocol >= 29.
         emit_delete_notification(&mut w, Path::new("foo"), false, true, 28, false);
 
         assert!(w.deleted.is_empty(), "proto 28 must not send MSG_DELETED");
@@ -3719,8 +3719,8 @@ mod tests {
     /// the boundary device is an ordinary deletion candidate; an entry on any
     /// other device is a mount point that must be preserved.
     ///
-    /// upstream: flist.c:1719 (`st.st_dev != filesystem_dev` -> FLAG_MOUNT_DIR),
-    /// generator.c:331 (delete_in_dir skips it).
+    /// upstream: flist.c:1778 (`st.st_dev != filesystem_dev` -> FLAG_MOUNT_DIR),
+    /// generator.c:398 (delete_in_dir skips it).
     #[test]
     fn mount_boundary_predicate_preserves_foreign_device_entries() {
         const ROOT_DEV: u64 = 0x10;
@@ -3819,8 +3819,8 @@ mod tests {
     ///   deleting stale_dir/inner.txt
     ///   deleting stale_dir/
     ///   deleting stale.txt
-    /// upstream: delete.c:80-109 delete_dir_contents() logs each child before
-    /// the enclosing directory (delete.c:178-181 delete_item->log_delete).
+    /// upstream: delete.c:183-246 delete_dir_contents() logs each child before
+    /// the enclosing directory (delete.c:350-353 delete_item->log_delete).
     #[test]
     fn order_deletions_recurses_children_before_directory() {
         let entries = vec![
@@ -3837,7 +3837,7 @@ mod tests {
 
     /// Nested doomed subdirectories recurse depth-first: the deepest entries
     /// drain first, each directory after its own contents. upstream:
-    /// delete.c:98-101 recurses `delete_dir_contents()` into a child dir
+    /// delete.c:215-230 recurses `delete_dir_contents()` into a child dir
     /// before `delete_item()` removes and logs it.
     #[test]
     fn order_deletions_recurses_nested_subdirs_depth_first() {

@@ -34,7 +34,7 @@ use crate::xattr::{
 /// Converts a peer-supplied wire length to a `usize`, rejecting the values
 /// that must never reach an allocation.
 ///
-/// upstream: `read_varint_size()` (io.c:2132-2141) aborts with
+/// upstream: `read_varint_size()` (io.c:2260-2269) aborts with
 /// `exit_cleanup(RERR_PROTOCOL)` on a negative length or one past the field
 /// maximum. A bare `as usize` cast instead widens a negative varint into a
 /// ~2^64 length, which sizes a `vec![0u8; len]` and aborts the process on
@@ -42,7 +42,7 @@ use crate::xattr::{
 /// raised `--max-alloc` is still honoured, matching the sibling decoders.
 ///
 /// Deviation from upstream: `name_len` is bounded by the same `--max-alloc`
-/// ceiling rather than by `MAX_WIRE_XATTR_NAMELEN` (4096, `xattrs.c:835`).
+/// ceiling rather than by `MAX_WIRE_XATTR_NAMELEN` (4096, `xattrs.c:838`).
 fn checked_wire_len(raw: i32, what: &str) -> io::Result<usize> {
     let max = effective_max_alloc();
     if raw < 0 || raw as usize > max {
@@ -236,10 +236,10 @@ impl XattrCache {
     ///
     /// # Upstream Reference
     ///
-    /// See `xattrs.c:receive_xattr()` lines 803-923.
+    /// See `xattrs.c:receive_xattr()` lines 806-926.
     ///
     /// Deviation from upstream: the `--filter` xattr rules (`saw_xattr_filter`,
-    /// `xattrs.c:868-873`) are not applied here, and a name missing its
+    /// `xattrs.c:871-876`) are not applied here, and a name missing its
     /// trailing NUL is an `InvalidData` error rather than upstream's
     /// `RERR_FILEIO` exit.
     pub fn receive_xattr<R: Read + ?Sized>(
@@ -248,7 +248,7 @@ impl XattrCache {
         am_root: AmRoot,
         preserve_xattrs: u32,
     ) -> io::Result<u32> {
-        // upstream: xattrs.c:812-819 reads ndx and rejects a negative or
+        // upstream: xattrs.c:815-822 reads ndx and rejects a negative or
         // out-of-range value with RERR_STREAMIO.
         let ndx = read_varint(reader)?;
 
@@ -268,33 +268,33 @@ impl XattrCache {
             return Ok((ndx - 1) as u32);
         }
 
-        // upstream: xattrs.c:826 - a literal list's count is bounded to
+        // upstream: xattrs.c:829 - a literal list's count is bounded to
         // [0, MAX_WIRE_XATTR_COUNT] before any entry is read.
         let count =
             read_varint_bounded(reader, 0, MAX_WIRE_XATTR_COUNT as i32, "xattr count")? as usize;
 
         let mut list = XattrList::new();
-        // upstream: xattrs.c:807-811, 884 - need_sort starts set on non-Linux
+        // upstream: xattrs.c:810-814, 887 - need_sort starts set on non-Linux
         // and is set on Linux whenever name translation mutates a name: the
         // fake-super disguise prefixes it, and non-Linux receivers strip the
         // user. prefix, so wire ordering can diverge from local ordering
         // after translation.
         let mut need_sort = false;
 
-        // upstream: xattrs.c:813 `size_t total_xattr_bytes = 0` - the running
+        // upstream: xattrs.c:816 `size_t total_xattr_bytes = 0` - the running
         // per-file aggregate checked against MAX_XATTR_LIST_BYTES below.
         let mut total_xattr_bytes: usize = 0;
 
         for num in 1..=count {
-            // upstream: xattrs.c:835-836 read name_len/datum_len with
-            // read_varint_size (io.c:2125-2134), which aborts with exit_cleanup(RERR_PROTOCOL) on a
+            // upstream: xattrs.c:838-839 read name_len/datum_len with
+            // read_varint_size (io.c:2260-2269), which aborts with exit_cleanup(RERR_PROTOCOL) on a
             // negative or over-max value. A bare `as usize` here would widen a
             // negative varint into a ~2^64 length, so both are range-checked
             // before they can size an allocation.
             let name_len = checked_wire_len(read_varint(reader)?, "xattr name_len")?;
             let datum_len = checked_wire_len(read_varint(reader)?, "xattr datum_len")?;
 
-            // upstream: xattrs.c:839-842 - a single value above the hard
+            // upstream: xattrs.c:842-845 - a single value above the hard
             // per-value ceiling is a protocol error, not a truncation:
             //
             //     rprintf(FERROR, "xattr datum_len exceeds per-value limit [%s]\n", ...);
@@ -311,7 +311,7 @@ impl XattrCache {
                 ));
             }
 
-            // upstream: xattrs.c:843-851 - the summed name+value bytes of one
+            // upstream: xattrs.c:846-854 - the summed name+value bytes of one
             // file's list are bounded, so a peer cannot drive an unbounded
             // aggregate out of individually-legal entries.
             total_xattr_bytes = total_xattr_bytes
@@ -323,13 +323,13 @@ impl XattrCache {
                         "xattr list byte total overflowed",
                     )
                 })?;
-            // upstream: xattrs.c:848-851 prints this literal and exits
+            // upstream: xattrs.c:851-854 prints this literal and exits
             // RERR_PROTOCOL.
             if total_xattr_bytes > MAX_XATTR_LIST_BYTES {
                 return Err(protocol_violation("xattr list exceeds per-file limit"));
             }
 
-            // upstream: xattrs.c:837 dget_len = datum_len > MAX_FULL_DATUM ?
+            // upstream: xattrs.c:840 dget_len = datum_len > MAX_FULL_DATUM ?
             // 1 + xattr_sum_len : datum_len (oc stores no leading state byte).
             let dget_len = if datum_len > MAX_FULL_DATUM {
                 MAX_XATTR_DIGEST_LEN
@@ -340,7 +340,7 @@ impl XattrCache {
             let mut name = vec![0u8; name_len];
             reader.read_exact(&mut name)?;
 
-            // upstream: xattrs.c:857-860 name_len < 1 || name[name_len-1] != '\0'
+            // upstream: xattrs.c:860-863 name_len < 1 || name[name_len-1] != '\0'
             if name.is_empty() || name[name_len - 1] != 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -358,7 +358,7 @@ impl XattrCache {
                 buf
             };
 
-            // upstream: xattrs.c:874-901 - translate wire name to local name
+            // upstream: xattrs.c:877-904 - translate wire name to local name
             let local_name = match wire_to_local(&name, am_root) {
                 Some(n) => n,
                 None => {
@@ -367,14 +367,14 @@ impl XattrCache {
                 }
             };
 
-            // upstream: xattrs.c:902-907 - skip rsync.%FOO internal attrs
+            // upstream: xattrs.c:905-910 - skip rsync.%FOO internal attrs
             // unless preserve_xattrs >= 2 (double -X)
             if preserve_xattrs < 2 && is_rsync_internal_attr(&local_name) {
                 continue;
             }
 
             // Track whether name translation changed a name, requiring re-sort.
-            // upstream: xattrs.c:884 - need_sort = 1 on name prefix changes
+            // upstream: xattrs.c:887 - need_sort = 1 on name prefix changes
             if !need_sort && local_name != name {
                 need_sort = true;
             }
@@ -390,12 +390,12 @@ impl XattrCache {
             }
         }
 
-        // upstream: xattrs.c:917-918 - sort by name when translations changed order
+        // upstream: xattrs.c:920-921 - sort by name when translations changed order
         if need_sort && list.len() > 1 {
             list.sort_by_name();
         }
 
-        // upstream: xattrs.c:920 ndx = rsync_xal_store(&temp_xattr)
+        // upstream: xattrs.c:923 ndx = rsync_xal_store(&temp_xattr)
         let stored_ndx = self.store(list);
         Ok(stored_ndx)
     }
@@ -408,7 +408,7 @@ impl XattrCache {
 ///
 /// # Upstream Reference
 ///
-/// See `xattrs.c:902-907` - `preserve_xattrs < 2 && name[RPRE_LEN] == '%'`
+/// See `xattrs.c:905-910` - `preserve_xattrs < 2 && name[RPRE_LEN] == '%'`
 fn is_rsync_internal_attr(name: &[u8]) -> bool {
     let name_str = match std::str::from_utf8(name) {
         Ok(s) => s,
@@ -770,7 +770,7 @@ mod tests {
                 1,
             )
             .expect_err("a list past the per-file cap must be refused");
-        // upstream: xattrs.c:848-851 prints this literal and exits
+        // upstream: xattrs.c:851-854 prints this literal and exits
         // RERR_PROTOCOL.
         assert_eq!(err.to_string(), "xattr list exceeds per-file limit");
         assert!(
@@ -993,7 +993,7 @@ mod tests {
         // The internal-attribute slot (user.rsync.%stat) must be
         // filtered when preserve_xattrs == 1. Linux-only because
         // non-Linux receivers drop every non-user-prefixed wire name
-        // for non-root callers (upstream xattrs.c:897-900), so the slot
+        // for non-root callers (upstream xattrs.c:900-903), so the slot
         // would never survive translation to reach the level check.
         let mut cache = XattrCache::new();
         let mut buf = Vec::new();
@@ -1026,7 +1026,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn receive_rsync_internal_kept_at_level_2() {
         // The internal-attribute slot is kept when preserve_xattrs == 2
-        // (double `-X`), matching upstream xattrs.c:903. Linux-only for
+        // (double `-X`), matching upstream xattrs.c:906. Linux-only for
         // the same reason as the level-1 test above.
         let mut cache = XattrCache::new();
         let mut buf = Vec::new();
@@ -1053,7 +1053,7 @@ mod tests {
 
     #[test]
     fn receive_entries_preserve_wire_order() {
-        // upstream: xattrs.c:917 - the receiver only re-sorts when name
+        // upstream: xattrs.c:920 - the receiver only re-sorts when name
         // translation (iconv-style) changes the order. With names preserved
         // verbatim from the wire, the sender-sorted order is preserved as-is.
         let mut cache = XattrCache::new();
@@ -1084,7 +1084,7 @@ mod tests {
 
     #[test]
     fn receive_entries_preserve_order_after_skips() {
-        // upstream: xattrs.c:918 qsort() - the 3.4.2 fix uses temp_xattr.count, not
+        // upstream: xattrs.c:921 qsort() - the 3.4.2 fix uses temp_xattr.count, not
         // the wire count. Verifies that entries skipped via `continue` (here,
         // the rsync.%stat internal attr at preserve_xattrs == 1) do not leave
         // a leak or misalignment in the cached XattrList. Input is in the
@@ -1286,7 +1286,7 @@ mod tests {
         buf
     }
 
-    /// upstream: xattrs.c:839-842 reports an oversized per-value datum length
+    /// upstream: xattrs.c:842-845 reports an oversized per-value datum length
     /// as `xattr datum_len exceeds per-value limit [%s]`, carrying neither the
     /// offending length nor the ceiling. The upstream `xattr-wire-cap` cell greps
     /// the receiver's output for that literal, so refusing the header is
@@ -1302,7 +1302,7 @@ mod tests {
 
         assert_eq!(err.to_string(), "xattr datum_len exceeds per-value limit");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        // upstream: xattrs.c:841 exit_cleanup(RERR_PROTOCOL) - exit 2, not the
+        // upstream: xattrs.c:844 exit_cleanup(RERR_PROTOCOL) - exit 2, not the
         // RERR_STREAMIO (12) an untagged InvalidData maps to.
         assert!(
             err.get_ref().is_some_and(
@@ -1323,9 +1323,9 @@ mod tests {
         buf
     }
 
-    /// upstream: xattrs.c:826 reads the count with
+    /// upstream: xattrs.c:829 reads the count with
     /// `read_varint_bounded(f, 0, MAX_WIRE_XATTR_COUNT, "xattr count")`
-    /// (rsync.h:176 = 65536), which prints
+    /// (rsync.h:179 = 65536), which prints
     /// `wire value xattr count out of range: %ld not in [%ld,%ld] [%s]` and
     /// exits RERR_PROTOCOL. Without the bound a peer declares billions of
     /// entries and the receiver loops reading them; a negative count is the
@@ -1356,7 +1356,7 @@ mod tests {
         }
     }
 
-    /// upstream: xattrs.c:835-836 reads name_len and datum_len with
+    /// upstream: xattrs.c:838-839 reads name_len and datum_len with
     /// read_varint_size(), which exits RERR_PROTOCOL on a negative length.
     #[test]
     fn a_negative_wire_length_is_a_protocol_violation() {
@@ -1379,7 +1379,7 @@ mod tests {
     /// upstream (the bound is inclusive), so the receiver must decode it.
     #[test]
     fn a_count_at_upstreams_wire_bound_is_accepted() {
-        assert_eq!(MAX_WIRE_XATTR_COUNT, 65536, "rsync.h:176");
+        assert_eq!(MAX_WIRE_XATTR_COUNT, 65536, "rsync.h:179");
         let mut buf = literal_frame_with_count(MAX_WIRE_XATTR_COUNT as i32);
         for i in 0..MAX_WIRE_XATTR_COUNT {
             let name = format!("user.{i:05}");
@@ -1399,7 +1399,7 @@ mod tests {
     /// entry is accepted. Without this, the pin would also pass if the fixture
     /// were simply malformed, or if a coarser bound (`checked_wire_len`, which
     /// clamps to `effective_max_alloc` and is far larger) were the one
-    /// deciding. Upstream's test is `>`, not `>=` - xattrs.c:839.
+    /// deciding. Upstream's test is `>`, not `>=` - xattrs.c:842.
     #[test]
     fn a_datum_len_at_the_ceiling_is_accepted() {
         let buf = header_declaring_datum_len(b"user.wirecap", MAX_XATTR_VALUE_BYTES);

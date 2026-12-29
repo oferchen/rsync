@@ -63,7 +63,7 @@ pub(super) fn note_missing_operands(context: &mut CopyContext, operands: &[Liste
 /// `--relative` one. They are not walked again (`source_root_already_covered`),
 /// but they open their filesystem to the delete pass of `-x` like any other.
 ///
-/// upstream: flist.c:3005-3007 marks each operand FLAG_TOP_DIR.
+/// upstream: flist.c:3092-3094 marks each operand FLAG_TOP_DIR.
 #[cfg(unix)]
 pub(super) fn note_covered_operands(context: &mut CopyContext, operands: &[ListedOperand]) {
     if !context.sender_options().relative_paths_enabled()
@@ -108,8 +108,8 @@ pub(super) fn note_covered_operands(context: &mut CopyContext, operands: &[Liste
 /// one rule for when a read error is known, with one source or several, replaces
 /// them and counts the entries (#9301).
 ///
-/// upstream: flist.c:2682-2700, flist.c:2951-2955, flist.c:3010-3018 and
-/// generator.c:2858-2864.
+/// upstream: flist.c:2759-2777, flist.c:3033-3037, flist.c:3097-3105 and
+/// generator.c:3309-3315.
 pub(super) fn note_operand_read_errors(
     context: &mut CopyContext,
     plan: &LocalCopyPlan,
@@ -179,7 +179,7 @@ fn walks_in_list_order(context: &CopyContext, plan: &LocalCopyPlan) -> bool {
 ///
 /// A merge file that cannot be parsed, or that names one that cannot be opened,
 /// is no read error but ends the run: upstream's sender exits on it
-/// (exclude.c:136 and :1719) and never sets `io_error`.
+/// (exclude.c:136 and :1737) and never sets `io_error`.
 fn find_read_errors(
     context: &CopyContext,
     source: &Path,
@@ -226,7 +226,7 @@ fn find_read_errors(
         let child = listed_child(relative, &entry);
         match listed_subdirectory(context, &path, &child) {
             Ok(Some(metadata)) if context.recursive_enabled() => {
-                // upstream: flist.c:1719-1733 lists a mount point without
+                // upstream: flist.c:1778-1792 lists a mount point without
                 // contents.
                 if device.is_some() && device_identifier(&path, &metadata) != device {
                     continue;
@@ -255,8 +255,8 @@ fn find_read_errors(
 /// With `-M` only one half may have `-x`. The source is read by the sender, so
 /// its option counts here; the receiver's decides what may be deleted.
 ///
-/// upstream: pipe.c:146-153 gives `-M` to the receiver only; flist.c:3000 and
-/// flist.c:1719 are the sender's.
+/// upstream: pipe.c:146-153 gives `-M` to the receiver only; flist.c:3087 and
+/// flist.c:1778 are the sender's.
 fn sender_boundary(context: &CopyContext, source: &Path) -> Option<u64> {
     if !context.sender_options().one_file_system_enabled() {
         return None;
@@ -284,7 +284,7 @@ fn listed_subdirectory(
     path: &Path,
     relative: &Path,
 ) -> Result<Option<Metadata>, ListingError> {
-    // upstream: flist.c:1656-1701 - a vanished entry is no general error, and
+    // upstream: flist.c:1710-1760 - a vanished entry is no general error, and
     // one the filters exclude as a file or a directory is none at all.
     let read = match fs::symlink_metadata(path) {
         Ok(metadata) => listed_metadata(context, path, relative, &metadata).ok(),
@@ -305,7 +305,7 @@ fn listed_subdirectory(
     if !is_dir && convertible || !context.allows(relative, is_dir) {
         return Ok(None);
     }
-    // upstream: flist.c:2000-2023.
+    // upstream: flist.c:2069-2092.
     if convertible {
         Ok(Some(metadata))
     } else {
@@ -322,7 +322,7 @@ fn listed_subdirectory(
 ///
 /// A merge file that cannot be parsed, or that names one that cannot be opened,
 /// ends the run here, before the first deletion: upstream's sender exits on it
-/// (exclude.c:136 and :1719) while the receiver still waits for the list.
+/// (exclude.c:136 and :1737) while the receiver still waits for the list.
 #[cfg(unix)]
 pub(super) fn note_delete_pass_dirs(
     context: &mut CopyContext,
@@ -375,7 +375,7 @@ pub(super) fn note_delete_pass_dirs(
 /// Whether an operand that lists nothing failed for another reason than being
 /// absent.
 ///
-/// upstream: flist.c:686-694 and flist.c:2948-2956 set IOERR_GENERAL.
+/// upstream: flist.c:703-711 and flist.c:3030-3038 set IOERR_GENERAL.
 fn operand_read_error(
     context: &CopyContext,
     plan: &LocalCopyPlan,
@@ -437,7 +437,7 @@ fn list_below(
                 continue;
             }
         };
-        // upstream: flist.c:1719-1733 lists a mount point without contents.
+        // upstream: flist.c:1778-1792 lists a mount point without contents.
         if !context.recursive_enabled()
             || source_device.is_some() && device_identifier(&path, &metadata) != source_device
         {
@@ -462,7 +462,7 @@ fn list_below(
 
 /// What the walk lists `path` as, following a symlink where the options do.
 ///
-/// upstream: flist.c:480-507 `readlink_stat()`.
+/// upstream: flist.c:499-526 `readlink_stat()`.
 fn listed_metadata(
     context: &CopyContext,
     path: &Path,
@@ -555,8 +555,8 @@ mod tests {
     /// A directory that is gone when it is listed stops neither the run nor the
     /// delete pass.
     ///
-    /// upstream: flist.c:2377-2381 reports it as vanished, which is not the
-    /// general error generator.c:339 tests.
+    /// upstream: flist.c:2454-2458 reports it as vanished, which is not the
+    /// general error generator.c:365 tests.
     #[test]
     fn a_vanished_directory_is_no_read_error() {
         let temp = tempfile::tempdir().expect("tempdir");

@@ -2,9 +2,9 @@
 //
 // A symlink without `--links`, a FIFO or socket without `--specials` and a
 // device without `--devices` are in upstream's file list. The generator only
-// prints `skipping non-regular file` for them (generator.c:2150-2156), and
+// prints `skipping non-regular file` for them (generator.c:2553-2559), and
 // delete_in_dir() matches the destination's names against that list whatever
-// the type (generator.c:378-381). So the name protects what the destination
+// the type (generator.c:404-407). So the name protects what the destination
 // holds under it. Dropping the name from the keep list deletes user data that
 // nothing in the run replaces.
 
@@ -207,7 +207,7 @@ fn delete_keeps_the_name_of_a_followed_link_that_is_skipped() {
 
 /// The other side of the rule: an entry upstream does not list protects
 /// nothing. make_file() returns NULL for a link whose target is missing when
-/// it has to be followed (flist.c:1674-1701), so with `--ignore-errors` the
+/// it has to be followed (flist.c:1733-1760), so with `--ignore-errors` the
 /// sweep removes the destination's entry of that name.
 #[cfg(unix)]
 #[test]
@@ -229,7 +229,7 @@ fn delete_removes_the_name_of_an_unlisted_broken_link() {
 }
 
 /// A `--fake-super` placeholder is listed as the special file its `%stat`
-/// records (xattrs.c:1372 x_lstat()), so without `--specials` it is skipped and
+/// records (xattrs.c:1438 x_lstat()), so without `--specials` it is skipped and
 /// its name protects the destination's entry.
 #[cfg(all(unix, feature = "xattr"))]
 #[test]

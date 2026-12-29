@@ -1,9 +1,9 @@
 //! Where a local copy refuses `--checksum` with a `none` file checksum.
 //!
-//! upstream: flist.c:1819-1820 - the sender's `make_file()` calls
+//! upstream: flist.c:1884-1885 - the sender's `make_file()` calls
 //! `file_checksum()` for every regular file under `--checksum`, and
-//! checksum.c:548-551 refuses `none` there. The file must open first: an
-//! unreadable one gets a zero sum (checksum.c:426-430). So a source with no
+//! checksum.c:636-639 refuses `none` there. The file must open first: an
+//! unreadable one gets a zero sum (checksum.c:520-524). So a source with no
 //! readable regular file is copied, and any other source is refused before
 //! anything is copied.
 
@@ -16,7 +16,7 @@ use std::path::Path;
 ///
 /// The walk descends as upstream's sender does: a whole tree under
 /// `recursive`; one level for a trailing-slash directory under `dirs`
-/// (`send_directory()` without recursion, flist.c:2434); otherwise only the
+/// (`send_directory()` without recursion, flist.c:2522); otherwise only the
 /// operand itself. Symlinks are not followed and filters are not applied.
 pub(super) fn reaches_summed_file(sources: &[OsString], recursive: bool, dirs: bool) -> bool {
     sources.iter().any(|source| {

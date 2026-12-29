@@ -111,7 +111,7 @@ pub(crate) const FEATURE_UNAVAILABLE_EXIT_CODE: i32 = 1;
 ///
 /// upstream: errcode.h:25 - `#define RERR_SYNTAX 1`. The daemon's read-only
 /// push and write-only pull rejections call `exit_cleanup(RERR_SYNTAX)`
-/// (main.c:964 in `do_server_sender()`, main.c:1203 in `do_server_recv()`).
+/// (main.c:1021 in `do_server_sender()`, main.c:1313 in `do_server_recv()`).
 pub(crate) const RERR_SYNTAX_EXIT_CODE: i32 = 1;
 /// Exit code for a refused option or a failed `pre-xfer exec` script,
 /// mirroring upstream `RERR_UNSUPPORTED`.
@@ -119,9 +119,9 @@ pub(crate) const RERR_SYNTAX_EXIT_CODE: i32 = 1;
 /// upstream: errcode.h:28 - `#define RERR_UNSUPPORTED 4`
 ///
 /// A refused option and a failed `pre-xfer exec` script share one exit path:
-/// upstream: clientserver.c:1263 - `if (!ret || err_msg) {` opens the single
+/// upstream: clientserver.c:1299 - `if (!ret || err_msg) {` opens the single
 /// post-`@RSYNCD: OK` fatal branch, and
-/// upstream: clientserver.c:1276 - `exit_cleanup(RERR_UNSUPPORTED);` ends it.
+/// upstream: clientserver.c:1312 - `exit_cleanup(RERR_UNSUPPORTED);` ends it.
 /// That is the code the peer observes for both.
 pub(crate) const RERR_UNSUPPORTED_EXIT_CODE: i32 = 4;
 /// Exit code for a generic module-session abort (chroot/setuid/setgid syscall
@@ -129,7 +129,7 @@ pub(crate) const RERR_UNSUPPORTED_EXIT_CODE: i32 = 4;
 /// errors that occur after the module child has been forked).
 ///
 /// upstream: clientserver.c:rsync_module() - these paths `return -1` after
-/// the `post-xfer exec` fork point (clientserver.c:966-991); the
+/// the `post-xfer exec` fork point (clientserver.c:1006-1031); the
 /// forked child's `_exit(-1)` truncates to the low 8 bits, so the waiting
 /// parent's `WEXITSTATUS()` observes 255.
 pub(crate) const MODULE_ABORT_EXIT_CODE: i32 = 255;
@@ -167,37 +167,37 @@ pub(crate) const HANDSHAKE_ERROR_PAYLOAD: &str =
     "@ERROR: daemon functionality is unavailable in this build";
 /// Error payload sent when a host is denied access to a module.
 ///
-/// upstream: clientserver.c:784 - `@ERROR: access denied to %s from %s (%s)\n`
+/// upstream: clientserver.c:820 - `@ERROR: access denied to %s from %s (%s)\n`
 /// where args are (name, host, addr).
 pub(crate) const ACCESS_DENIED_PAYLOAD: &str =
     "@ERROR: access denied to {module} from {host} ({addr})";
 /// Error payload sent when authentication fails on a protected module.
 ///
-/// upstream: clientserver.c:816 - `@ERROR: auth failed on module %s\n`
+/// upstream: clientserver.c:852 - `@ERROR: auth failed on module %s\n`
 pub(crate) const AUTH_FAILED_PAYLOAD: &str = "@ERROR: auth failed on module {module}";
 /// Error payload sent when no digest the client offered is supported here.
 ///
 /// `{digests}` is replaced with this build's own daemon-auth list, exactly as
 /// upstream re-renders `get_default_nno_list()` into the message.
 ///
-/// upstream: compat.c:893-895 `negotiate_daemon_auth()` - `@ERROR: your client
+/// upstream: compat.c:909-911 `negotiate_daemon_auth()` - `@ERROR: your client
 /// does not support one of our daemon-auth checksums: %s\n`, followed by
 /// `exit_cleanup(RERR_UNSUPPORTED)`.
 pub(crate) const UNSUPPORTED_AUTH_DIGEST_PAYLOAD: &str =
     "@ERROR: your client does not support one of our daemon-auth checksums: {digests}";
 /// Exit code used when the client and daemon share no auth digest.
 ///
-/// upstream: compat.c:895 - `exit_cleanup(RERR_UNSUPPORTED)`. The refusal happens
+/// upstream: compat.c:911 - `exit_cleanup(RERR_UNSUPPORTED)`. The refusal happens
 /// in the per-connection child, so the listening parent is unaffected; only the
 /// single-session modes (stdio, inetd) surface it as the process exit status.
 pub(crate) const UNSUPPORTED_AUTH_DIGEST_EXIT_CODE: ExitCode = ExitCode::Unsupported;
 /// Error payload returned when a requested module does not exist.
 ///
-/// upstream: clientserver.c:781 - `@ERROR: Unknown module '%s'\n`
+/// upstream: clientserver.c:817 - `@ERROR: Unknown module '%s'\n`
 pub(crate) const UNKNOWN_MODULE_PAYLOAD: &str = "@ERROR: Unknown module '{module}'";
 /// Error payload returned when the client's first line is not a version banner.
 ///
-/// upstream: clientserver.c:213-217 - `if (sscanf(buf, "@RSYNCD: %d.%d", ...) < 1)`
+/// upstream: clientserver.c:236-240 - `if (sscanf(buf, "@RSYNCD: %d.%d", ...) < 1)`
 /// the server writes `@ERROR: protocol startup error\n` and drops the connection.
 pub(crate) const PROTOCOL_STARTUP_ERROR_PAYLOAD: &str = "@ERROR: protocol startup error";
 /// Error payload returned when a `#`-prefixed request is not a recognized command.
@@ -207,75 +207,75 @@ pub(crate) const PROTOCOL_STARTUP_ERROR_PAYLOAD: &str = "@ERROR: protocol startu
 /// understand. Upstream rejects it with a message distinct from the
 /// unknown-module response, keeping the raw line (leading `#` included).
 ///
-/// upstream: clientserver.c:1573 - `@ERROR: Unknown command '%s'\n`
+/// upstream: clientserver.c:1660 - `@ERROR: Unknown command '%s'\n`
 pub(crate) const UNKNOWN_COMMAND_PAYLOAD: &str = "@ERROR: Unknown command '{command}'";
 /// Error payload returned when a module reaches its connection cap.
 ///
-/// upstream: clientserver.c:803 - `@ERROR: max connections (%d) reached -- try again later\n`
+/// upstream: clientserver.c:839 - `@ERROR: max connections (%d) reached -- try again later\n`
 pub(crate) const MODULE_MAX_CONNECTIONS_PAYLOAD: &str =
     "@ERROR: max connections ({limit}) reached -- try again later";
 /// Error payload returned when opening the module connection lock file fails.
 ///
-/// upstream: clientserver.c:799 - `@ERROR: failed to open lock file\n`
+/// upstream: clientserver.c:835 - `@ERROR: failed to open lock file\n`
 pub(crate) const MODULE_LOCK_ERROR_PAYLOAD: &str = "@ERROR: failed to open lock file";
 /// Error payload returned when chroot fails during module setup.
 ///
-/// upstream: clientserver.c:1056 - `@ERROR: chroot failed\n`
+/// upstream: clientserver.c:1090 - `@ERROR: chroot failed\n`
 pub(crate) const CHROOT_FAILED_PAYLOAD: &str = "@ERROR: chroot failed";
 /// Error payload returned when chdir fails during module setup.
 ///
-/// upstream: clientserver.c:698 - `@ERROR: chdir failed\n`
+/// upstream: clientserver.c:732 - `@ERROR: chdir failed\n`
 pub(crate) const CHDIR_FAILED_PAYLOAD: &str = "@ERROR: chdir failed";
 /// Error payload returned when setuid fails after chroot.
 ///
-/// upstream: clientserver.c:1133 - `@ERROR: setuid failed\n`
+/// upstream: clientserver.c:1169 - `@ERROR: setuid failed\n`
 pub(crate) const SETUID_FAILED_PAYLOAD: &str = "@ERROR: setuid failed";
 /// Error payload returned when setgid fails after chroot.
 ///
-/// upstream: clientserver.c:1104 - `@ERROR: setgid failed\n`
+/// upstream: clientserver.c:1140 - `@ERROR: setgid failed\n`
 pub(crate) const SETGID_FAILED_PAYLOAD: &str = "@ERROR: setgid failed";
 /// Error payload returned when setgroups fails after chroot.
 ///
-/// upstream: clientserver.c:1111 - `@ERROR: setgroups failed\n`
+/// upstream: clientserver.c:1147 - `@ERROR: setgroups failed\n`
 pub(crate) const SETGROUPS_FAILED_PAYLOAD: &str = "@ERROR: setgroups failed";
 /// Error payload template returned when a module's uid NAME cannot be resolved
 /// at connection time. `{uid}` is replaced with the offending name. This is a
 /// distinct wire string from `SETUID_FAILED_PAYLOAD`, which reports a later
 /// `setuid(2)` SYSCALL failure.
 ///
-/// upstream: clientserver.c:841 - `io_printf(f_out, "@ERROR: invalid uid %s\n", p)`
+/// upstream: clientserver.c:877 - `io_printf(f_out, "@ERROR: invalid uid %s\n", p)`
 pub(crate) const INVALID_UID_PAYLOAD: &str = "@ERROR: invalid uid {uid}";
 /// Error payload template returned when a module's gid NAME cannot be resolved
 /// at connection time. `{gid}` is replaced with the offending name. Distinct
 /// from `SETGID_FAILED_PAYLOAD`, which reports a later `setgid(2)` SYSCALL
 /// failure.
 ///
-/// upstream: clientserver.c:707 - `io_printf(f_out, "@ERROR: invalid gid %s\n", gname)`
+/// upstream: clientserver.c:741 - `io_printf(f_out, "@ERROR: invalid gid %s\n", gname)`
 pub(crate) const INVALID_GID_PAYLOAD: &str = "@ERROR: invalid gid {gid}";
 /// Error payload returned when a module is read-only and the client pushes.
 ///
-/// upstream: main.c:1202 `do_server_recv()` - `rprintf(FERROR, "ERROR:
+/// upstream: main.c:1312 `do_server_recv()` - `rprintf(FERROR, "ERROR:
 /// module is read only\n")`. This fires after `setup_protocol()` and
 /// `io_start_multiplex_out()`, so the text is a plain `FERROR` message (no
 /// `@ERROR:` greeting prefix) delivered inside a `MSG_ERROR_XFER` frame.
 pub(crate) const MODULE_READ_ONLY_PAYLOAD: &str = "ERROR: module is read only";
 /// Error payload returned when a module is write-only and the client pulls.
 ///
-/// upstream: main.c:963 `do_server_sender()` - `rprintf(FERROR, "ERROR:
+/// upstream: main.c:1020 `do_server_sender()` - `rprintf(FERROR, "ERROR:
 /// module is write only\n")`, delivered post-multiplex like the read-only
 /// rejection above.
 pub(crate) const MODULE_WRITE_ONLY_PAYLOAD: &str = "ERROR: module is write only";
 /// Error payload returned when a client pulls from a read-only module with
 /// `--remove-source-files`.
 ///
-/// upstream: main.c:966-971 `do_server_sender()` - `rprintf(FERROR, "ERROR:
+/// upstream: main.c:1023-1028 `do_server_sender()` - `rprintf(FERROR, "ERROR:
 /// --remove-%s-files cannot be used with a read-only module\n", ...)`,
 /// delivered post-multiplex like the two rejections above.
 pub(crate) const REMOVE_SOURCE_READ_ONLY_PAYLOAD: &str =
     "ERROR: --remove-source-files cannot be used with a read-only module";
 /// The same refusal for the deprecated `--remove-sent-files` spelling, which
 /// upstream names in the message (`remove_source_files == 1 ? "source" :
-/// "sent"`, main.c:969).
+/// "sent"`, main.c:1026).
 pub(crate) const REMOVE_SENT_READ_ONLY_PAYLOAD: &str =
     "ERROR: --remove-sent-files cannot be used with a read-only module";
 mod module_state;
@@ -297,7 +297,7 @@ pub(crate) use self::module_state::{
 };
 use self::module_state::{build_module_runtimes, build_module_runtimes_with_lock_file};
 
-// upstream: log.c:142 logit() - every daemon log-file line is stamped
+// upstream: log.c:200 logit() - every daemon log-file line is stamped
 // with `%Y/%m/%d %H:%M:%S [pid] `, provided by the LogFileWriter wrapper.
 type SharedLogSink = Arc<Mutex<MessageSink<logging_sink::logfile::LogFileWriter<std::fs::File>>>>;
 
@@ -331,10 +331,10 @@ include!("daemon/sections/session_process.rs");
 /// On Unix the accept loop forks a child per connection, so call it from a
 /// single-threaded process: a child forked from a multithreaded one can
 /// inherit locks held by threads it does not have. Debug builds check this.
-/// upstream: socket.c:760 forks straight from `start_accept_loop()`, and the
+/// upstream: socket.c:761 forks straight from `start_accept_loop()`, and the
 /// daemon process never starts a thread.
 ///
-/// upstream: clientserver.c:1810-1824 - `daemon_main()` checks
+/// upstream: clientserver.c:1892-1910 - `daemon_main()` checks
 /// `is_inetd_socket(STDIN_FILENO)` before binding TCP. When stdin is a
 /// connected stream socket with an `AF_INET`/`AF_INET6` peer (inetd, xinetd,
 /// systemd socket activation), the daemon serves one session over the
@@ -350,10 +350,10 @@ pub fn run_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
     let external_signal_flags = config.take_signal_flags();
     let pre_bound_listener = config.take_pre_bound_listener();
     let pre_bound_quic_sockets = config.take_pre_bound_quic_sockets();
-    // upstream: clientserver.c:1812-1821 - an inetd daemon points stdout and
+    // upstream: clientserver.c:1896-1907 - an inetd daemon points stdout and
     // stderr at /dev/null before it reads rsyncd.conf, so neither config
     // diagnostics nor anything later lands on the descriptors inetd left. Its
-    // options were parsed before that (main.c:1911), so their errors still
+    // options were parsed before that (main.c:2128), so their errors still
     // reach stderr.
     let inetd = is_stdin_socket();
     if inetd {
@@ -369,7 +369,7 @@ pub fn run_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
     apply_verbosity(options.verbosity());
     options.apply_niceness();
 
-    // upstream: clientserver.c:1812 - `if (is_inetd_socket(STDIN_FILENO))`
+    // upstream: clientserver.c:1896 - `if (is_inetd_socket(STDIN_FILENO))`
     // serves a single session over stdio (inetd mode) instead of binding a
     // TCP listener.
     if inetd {
@@ -391,7 +391,7 @@ pub fn run_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
 /// emitted from the protocol and transfer crates respect the operator's
 /// requested verbosity.
 ///
-/// upstream: options.c:2224 `set_output_verbosity(verbose, DEFAULT_PRIORITY)`
+/// upstream: options.c:2508 `set_output_verbosity(verbose, DEFAULT_PRIORITY)`
 /// runs once after option parsing. Without this seeding the daemon's
 /// `INFO_GTE`/`DEBUG_GTE` checks short-circuit at level 0 regardless of how
 /// many `-v` flags were stacked on the daemon command line.
@@ -410,7 +410,7 @@ pub(crate) fn apply_verbosity(level: u8) {
 /// the module table, and serves a single connection on the provided
 /// stdin/stdout streams. No TCP binding or signal handler registration occurs.
 ///
-/// upstream: main.c:1975-1979 - under `am_server`, `if (am_daemon) return
+/// upstream: main.c:2188-2192 - under `am_server`, `if (am_daemon) return
 /// start_daemon(STDIN_FILENO, STDOUT_FILENO);`
 ///
 /// # Errors
@@ -421,11 +421,11 @@ pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
     #[cfg(unix)]
     SESSION_PROCESS.store(true, Ordering::Relaxed);
     let brand = config.brand();
-    // upstream: clientserver.c:1409-1417 `load_config()` - when invoked as
+    // upstream: clientserver.c:1496-1500 `load_config()` - when invoked as
     // `--server --daemon` (rsh-spawned, am_daemon < 0) by a non-root user
     // without an explicit `--config`, upstream picks `RSYNCD_USERCONF`
     // (`./rsyncd.conf`, relative to CWD) instead of `/etc/rsyncd.conf`. The test harness
-    // (`testsuite/daemon_test.py`) drops a `rsyncd.conf` symlink in the
+    // (`rsync-3.5.2/testsuite/daemon_test.py`) drops a `rsyncd.conf` symlink in the
     // scratch dir and invokes `rsync -e lsh.sh --rsync-path=oc-rsync host::`
     // - lsh.sh stays in CWD via `--no-cd`, so the CWD lookup is what makes
     // the per-test config visible. Without this branch, the daemon parses
@@ -535,7 +535,7 @@ pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
 
 /// Resolves the peer of a daemon started behind a remote shell.
 ///
-/// upstream: clientname.c:63-81 `client_addr()` with `am_daemon < 0` - a
+/// upstream: clientname.c:62-83 `client_addr()` with `am_daemon < 0` - a
 /// remote-shell daemon takes the peer from the environment, seeded with
 /// `0.0.0.0`. The seed is the security-relevant part: a fabricated `127.0.0.1`
 /// matched `hosts allow = 127.0.0.1`, the canonical "local only" rule, and
@@ -544,8 +544,8 @@ pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
 /// A set-but-invalid variable falls through to `client_sockaddr()` on fd 0.
 /// A socket stdin yields its peer. Behind sshd, stdin is a pipe, so
 /// `getpeername` fails: upstream logs `rsyserr(FLOG, errno, "getpeername on
-/// fd%d failed", fd)` and exits `RERR_SOCKETIO` (clientname.c:323-327), whose
-/// trailer `log_exit()` writes to the log file and to stderr (log.c:1025-1051).
+/// fd%d failed", fd)` and exits `RERR_SOCKETIO` (clientname.c:79-82), whose
+/// trailer `log_exit()` writes to the log file and to stderr (log.c:1220-1246).
 fn remote_shell_session_peer(log: Option<&SharedLogSink>) -> Result<PeerAddress, DaemonError> {
     match peer_address::remote_shell_peer_addr() {
         peer_address::RemoteShellPeer::Addr(peer) => Ok(peer),
@@ -589,7 +589,7 @@ fn remote_shell_session_peer(log: Option<&SharedLogSink>) -> Result<PeerAddress,
 /// async accept path. To avoid a silent security regression, this function
 /// fails closed: if any module sets `uid`, `gid`, or `use chroot = true`
 /// (`use chroot` defaults to unset, which upstream resolves to a chroot whenever
-/// `chroot("/")` succeeds, clientserver.c:883-895), or a global daemon
+/// `chroot("/")` succeeds, clientserver.c:923-935), or a global daemon
 /// `uid`/`gid`/`chroot` is configured, it returns a `DaemonError` instructing
 /// the operator to use the synchronous daemon. Non-privileged modules
 /// (`use chroot = false`, no `uid`/`gid`) - the benchmark case - run fine.
@@ -607,7 +607,7 @@ fn remote_shell_session_peer(log: Option<&SharedLogSink>) -> Result<PeerAddress,
 /// `SIGINT` and terminates, and it never reloads on a signal; each forked
 /// session re-reads `rsyncd.conf` instead.
 ///
-/// upstream: main.c:1924 `SIGACTMASK(SIGHUP, sig_int)`; clientserver.c:1443
+/// upstream: main.c:2137 `SIGACTMASK(SIGHUP, sig_int)`; clientserver.c:1527
 /// `start_daemon()` calls `load_config(0)` per connection.
 ///
 /// # Errors
@@ -697,7 +697,7 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
 
     // The async accept path carries the same trust gate as the sync one: a
     // PROXY header is read only from a listed trusted proxy, and an enabled
-    // feature with no list warns once at startup (clientserver.c:1771-1777).
+    // feature with no list warns once at startup (clientserver.c:1922-1928).
     let proxy_policy = ProxyProtocolPolicy::new(proxy_protocol, proxy_protocol_hosts);
     warn_if_proxy_protocol_trusts_nobody(&proxy_policy, log_sink.as_ref());
 
@@ -844,7 +844,7 @@ pub(crate) fn async_max_inflight(max_connections: Option<usize>) -> usize {
 /// Writes the upstream-compatible max-connections refusal to an accepted
 /// async socket, then lets it drop.
 ///
-/// upstream: clientserver.c:803 - `@ERROR: max connections (%d) reached --
+/// upstream: clientserver.c:839 - `@ERROR: max connections (%d) reached --
 /// try again later\n`. Mirrors the sync accept loop's `refuse_if_at_capacity`
 /// wording so clients see an identical reply regardless of accept engine.
 #[cfg(feature = "async-daemon")]

@@ -11,8 +11,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/syscall.c:3103-3177` `ds_descend()` - the rule for one name.
-//! - `rsync-3.5.2/syscall.c:3178-3189` `ds_walk_path()` - a link's target.
+//! - `syscall.c:3506-3580` `ds_descend()` - the rule for one name.
+//! - `syscall.c:3581-3607` `ds_walk_path()` - a link's target.
 
 use std::borrow::Cow;
 use std::ffi::OsString;
@@ -22,7 +22,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::confinement::Placement;
 use crate::reparse_point::{LinkTarget, link_target};
 
-/// upstream: `rsync-3.5.2/syscall.c:3004` `SECURE_OPEN_MAXSYMLINKS`.
+/// upstream: `syscall.c:3407` `SECURE_OPEN_MAXSYMLINKS`.
 const MAX_LINKS: usize = 40;
 
 /// The refusal: `WSAELOOP`, which Cygwin reports as `ELOOP`.
@@ -50,7 +50,7 @@ pub(crate) enum Outside {
 ///
 /// The refusal of a link or of a path outside, or the error of a lookup.
 pub(crate) fn resolve(path: &Path, outside: Outside) -> io::Result<Cow<'_, Path>> {
-    // upstream: syscall.c:126-127 secure_relpath_active()
+    // upstream: syscall.c:145-146 secure_relpath_active()
     if crate::confinement::session_optout_allowed() {
         return Ok(Cow::Borrowed(path));
     }

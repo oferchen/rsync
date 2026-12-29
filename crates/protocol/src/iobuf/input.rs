@@ -4,15 +4,15 @@ use super::round_up_1024;
 
 /// Upstream's raw input buffer size.
 ///
-/// upstream: `io.c:1594` `alloc_xbuf(&iobuf.in, ROUND_UP_1024(IO_BUFFER_SIZE))`
-/// with `IO_BUFFER_SIZE = 32*1024` (`rsync.h:160`). Never reallocated
-/// (io.c:663 "We never resize the circular input buffer."); a request larger
+/// upstream: `io.c:1695` `alloc_xbuf(&iobuf.in, ROUND_UP_1024(IO_BUFFER_SIZE))`
+/// with `IO_BUFFER_SIZE = 32*1024` (`rsync.h:163`). Never reallocated
+/// (io.c:702 "We never resize the circular input buffer."); a request larger
 /// than the buffer is a fatal protocol error, never a growth.
 pub const IN_BUFFER_SIZE: usize = 32 * 1024;
 
 /// Circular input buffer sitting *beneath* the multiplex demultiplexer.
 ///
-/// Mirrors upstream's `iobuf.in` (`xbuf`, io.c:101-110): `pos` is the offset of
+/// Mirrors upstream's `iobuf.in` (`xbuf`, io.c:104-113): `pos` is the offset of
 /// the next unread byte, `len` the number of readable bytes, and the region
 /// wraps around a fixed `size`. The allocation happens once and never grows, so
 /// steady-state memory is bounded no matter what a peer sends.
@@ -20,7 +20,7 @@ pub const IN_BUFFER_SIZE: usize = 32 * 1024;
 /// Nothing above this type knows the wire exists: the decoders read from the
 /// demultiplexer, the demultiplexer reads from here, and only this type touches
 /// the descriptor - which is the layering upstream enforces with
-/// `assert(fd != iobuf.in_fd)` in `safe_read()` (io.c:314).
+/// `assert(fd != iobuf.in_fd)` in `safe_read()` (io.c:320).
 pub struct InBuf {
     buf: Vec<u8>,
     pos: usize,
@@ -42,7 +42,7 @@ impl InBuf {
     }
 
     /// Returns the fixed circular size. This never changes for the lifetime of
-    /// the buffer (io.c:663).
+    /// the buffer (io.c:702).
     #[must_use]
     pub fn capacity(&self) -> usize {
         self.buf.len()
@@ -72,7 +72,7 @@ impl InBuf {
 
     /// Marks `n` readable bytes as consumed, wrapping `pos`.
     ///
-    /// upstream: io.c:655-659 - an emptied buffer rewinds to offset 0 so the
+    /// upstream: io.c:694-698 - an emptied buffer rewinds to offset 0 so the
     /// next fill gets the whole span contiguously.
     pub fn consume(&mut self, n: usize) {
         debug_assert!(n <= self.len, "consuming more than is buffered");
@@ -88,7 +88,7 @@ impl InBuf {
 
     /// Whether the buffer has room for more input.
     ///
-    /// upstream: io.c:752 - perform_io polls the input descriptor only while
+    /// upstream: io.c:791 - perform_io polls the input descriptor only while
     /// `iobuf.in.size - iobuf.in.len` is non-zero.
     #[must_use]
     pub fn has_room(&self) -> bool {
@@ -125,7 +125,7 @@ impl InBuf {
     /// Returns the number of bytes buffered, `0` on EOF. The buffer is never
     /// resized to make room; when it is full this is a no-op returning `0`,
     /// which is the point at which upstream's `perform_io` would instead be
-    /// draining output (io.c:746-755 only polls for read when there is free
+    /// draining output (io.c:785-794 only polls for read when there is free
     /// space).
     pub fn fill<R: Read + ?Sized>(&mut self, reader: &mut R) -> io::Result<usize> {
         Ok(self

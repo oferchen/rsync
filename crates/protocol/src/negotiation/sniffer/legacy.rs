@@ -16,7 +16,7 @@ use super::NegotiationPrologueSniffer;
 ///
 /// The line (including its `\n`) is written to `line`; bytes buffered past the
 /// newline stay in the sniffer. Counterpart of the greeting read in upstream
-/// `clientserver.c:203 exchange_protocols()`.
+/// `clientserver.c:230 exchange_protocols()`.
 ///
 /// # Errors
 ///

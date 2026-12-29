@@ -1,4 +1,4 @@
-//! Upstream-compat port of `testsuite/daemon-gzip-download_test.py`.
+//! Upstream-compat port of `testsuite/tests/daemon/daemon-gzip.py`.
 //!
 //! Pairs an upstream rsync client (3.5.2 by default) against an oc-rsync
 //! daemon over a real TCP socket. The transfer pulls a ~1 MB fixture with
@@ -17,11 +17,11 @@
 //!
 //! # Upstream references
 //!
-//! - `testsuite/daemon-gzip-download_test.py`
+//! - `testsuite/tests/daemon/daemon-gzip.py`
 //!   - upstream script this port replaces.
-//! - `main.c:1011` `do_server_sender()` - `io_flush(FULL_FLUSH)` before
+//! - `main.c:1068` `do_server_sender()` - `io_flush(FULL_FLUSH)` before
 //!   return.
-//! - `options.c:2131-2132` - `-zz` -> `compress_choice = "zlibx"` mapping.
+//! - `options.c:2453-2454` - `-zz` -> `compress_choice = "zlibx"` mapping.
 //!
 //! # Gating
 //!

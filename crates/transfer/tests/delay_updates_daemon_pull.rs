@@ -3,12 +3,12 @@
 //!
 //! # Background
 //!
-//! `--delay-updates` is a plain receiver-side option (upstream `options.c:792`,
+//! `--delay-updates` is a plain receiver-side option (upstream `options.c:839`,
 //! no `am_sender` gate). Upstream forwards `--delay-updates` to the remote only
-//! on a push (`options.c:3062-3068`, `partial_dir && am_sender`); on a pull the
+//! on a push (`options.c:3622-3628`, `partial_dir && am_sender`); on a pull the
 //! local client IS the receiver and the flag never travels over the wire, so
-//! whichever side plays the receiver must apply it itself (`receiver.c:1318-1331`
-//! stages under the partial dir, `receiver.c:701` renames in the phase-2 sweep).
+//! whichever side plays the receiver must apply it itself (`receiver.c:1478-1491`
+//! stages under the partial dir, `receiver.c:746` renames in the phase-2 sweep).
 //!
 //! On a daemon pull the client-receiver's `ServerConfig` is assembled by
 //! `crates/core/src/client/remote/daemon_transfer/orchestration/server_config.rs::build_server_config_for_receiver`.
@@ -56,10 +56,10 @@
 //!
 //! # Upstream References
 //!
-//! - `options.c:791` - `--delay-updates` is a plain option, not transport-gated.
-//! - `options.c:3062-3068` - the flag is forwarded to the remote only on a push
+//! - `options.c:839` - `--delay-updates` is a plain option, not transport-gated.
+//! - `options.c:3622-3628` - the flag is forwarded to the remote only on a push
 //!   (`partial_dir && am_sender`); a pull applies it on the local receiver.
-//! - `receiver.c:1318-1331,874-875,701` - stage under the partial dir, rename in
+//! - `receiver.c:1478-1491,948-949,746` - stage under the partial dir, rename in
 //!   phase 2 via `handle_delayed_updates()`.
 
 #![cfg(unix)]

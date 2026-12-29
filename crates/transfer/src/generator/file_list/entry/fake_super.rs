@@ -24,7 +24,7 @@ use protocol::flist::FileEntry;
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:1260 from_wire_mode()` - the xattr's mode replaces st_mode
+/// - `xattrs.c:1307 from_wire_mode()` - the xattr's mode replaces st_mode
 /// - `flist.c:make_file()` - downstream branches pick the wire encoding
 ///   from the (now overridden) mode
 #[cfg(unix)]
@@ -63,7 +63,7 @@ pub(super) fn build_entry_from_fake_super(
 ///
 /// Returns the open or read error. A real symlink at `path` fails with
 /// `ELOOP`.
-/// upstream: syscall.c:1068-1087 do_readlink() - `am_root < 0` reads the link
+/// upstream: syscall.c:1468-1487 do_readlink() - `am_root < 0` reads the link
 /// from the file through do_open_nofollow().
 #[cfg(unix)]
 pub(super) fn read_placeholder_target(path: &Path) -> io::Result<PathBuf> {
@@ -192,7 +192,7 @@ mod fake_super_tests {
 
     #[test]
     fn build_from_fake_super_symlink_keeps_the_xattr_permission_bits() {
-        // upstream: xattrs.c:1260 `from_wire_mode()` - the stashed mode
+        // upstream: xattrs.c:1307 `from_wire_mode()` - the stashed mode
         // replaces st_mode wholesale, permission bits included. The symlink arm
         // has the same `perm_bits` in hand as every sibling arm and must not
         // substitute a constant for it.
@@ -237,7 +237,7 @@ mod fake_super_tests {
     }
     #[test]
     fn read_placeholder_target_refuses_a_real_symlink() {
-        // upstream: syscall.c:1073 do_open_nofollow() - the sender never
+        // upstream: syscall.c:1473 do_open_nofollow() - the sender never
         // follows a real symlink into the file it points at.
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("secret"), b"secret").expect("write target");

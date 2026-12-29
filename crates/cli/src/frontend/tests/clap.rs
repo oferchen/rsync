@@ -1,8 +1,8 @@
 use super::common::*;
 use super::*;
 
-/// upstream: options.c:2087-2090 formats popt's refusal and option_error()
-/// (options.c:933) prints it as one `rsync: ...` line; main.c:1917 then exits
+/// upstream: options.c:2379-2382 formats popt's refusal and option_error()
+/// (options.c:982) prints it as one `rsync: ...` line; main.c:2130 then exits
 /// with RERR_SYNTAX and log_exit()'s trailer.
 #[test]
 fn option_error_is_reported_in_rsyncs_one_line_form() {

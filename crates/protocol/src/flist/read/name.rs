@@ -6,9 +6,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:recv_file_entry()` lines 843-883 for name reading
-//! - `util1.c:1134`: `clean_fname()` with `CFN_REFUSE_DOT_DOT_DIRS`
-//! - `flist.c:1076-1080`: pathname safety check
+//! - `flist.c:recv_file_entry()` lines 1089-1129 for name reading
+//! - `util1.c:1256`: `clean_fname()` with `CFN_REFUSE_DOT_DOT_DIRS`
+//! - `flist.c:1097-1101`: pathname safety check
 
 use std::io::{self, Read};
 
@@ -46,7 +46,7 @@ impl FileListReader {
             0
         };
 
-        // upstream: flist.c:1043-1046 - XMIT_LONG_NAME uses read_varint30()
+        // upstream: flist.c:1060-1063 - XMIT_LONG_NAME uses read_varint30()
         // which dispatches to read_int (4-byte LE) for protocol < 30,
         // read_varint for protocol >= 30
         let suffix_len = if flags.long_name() {
@@ -68,7 +68,7 @@ impl FileListReader {
             ));
         }
 
-        // upstream: flist.c:1048 `l2 >= MAXPATHLEN - l1` overflow exit. Phrased
+        // upstream: flist.c:1065 `l2 >= MAXPATHLEN - l1` overflow exit. Phrased
         // as upstream phrases it rather than as a sum: `same_len` came from one
         // wire byte, so `MAXPATHLEN - same_len` cannot underflow and the sum of
         // a byte and a varint cannot wrap - the separate checked_add arm this
@@ -107,7 +107,7 @@ impl FileListReader {
     ///
     /// # Upstream Reference
     ///
-    /// `flist.c:1065-1072` `recv_file_entry()` runs the freshly-read filename
+    /// `flist.c:1086-1093` `recv_file_entry()` runs the freshly-read filename
     /// through `iconvbufs(ic_recv, ..., ICB_INIT)` (strict). On failure upstream
     /// sets `io_error |= IOERR_GENERAL`, prints `[%s] cannot convert filename:
     /// %s (%s)` via `FERROR_UTF8`, and sets `outbuf.len = 0` so the name becomes
@@ -126,7 +126,7 @@ impl FileListReader {
         match converter.remote_to_local(&name) {
             Ok(converted) => Ok(converted.into_owned()),
             Err(_) => {
-                // upstream: flist.c:1071-1074 - the FERROR_UTF8 message, which
+                // upstream: flist.c:1088-1091 - the FERROR_UTF8 message, which
                 // a server sends to its client, then `outbuf.len = 0` empties
                 // the name.
                 logging::emit_line(
@@ -136,11 +136,11 @@ impl FileListReader {
                         &name,
                     ),
                 );
-                // upstream: flist.c:1070 sets `io_error |= IOERR_GENERAL` with
+                // upstream: flist.c:1087 sets `io_error |= IOERR_GENERAL` with
                 // no `ignore_errors` check, so this is a LOCAL error and is
                 // never suppressed by --ignore-errors. This is the FILENAME
                 // conversion arm (the `cannot convert filename` rprintf at
-                // :843), not the symlink-data arm at :1316 which sets the same
+                // :1089), not the symlink-data arm at :1564 which sets the same
                 // flag - the anchor alone cannot tell them apart.
                 self.local_io_error |= crate::io_error::IOERR_GENERAL;
                 Ok(Vec::new())
@@ -151,7 +151,7 @@ impl FileListReader {
     /// Cleans and validates a filename received from the sender.
     ///
     /// Mirrors upstream `clean_fname(thisname, CFN_REFUSE_DOT_DOT_DIRS)` followed
-    /// by the leading-slash check at flist.c:1076-1080. Performs in-place on a byte
+    /// by the leading-slash check at flist.c:1097-1101. Performs in-place on a byte
     /// buffer to avoid allocations on the common (clean) path.
     ///
     /// Normalization:
@@ -169,8 +169,8 @@ impl FileListReader {
     ///
     /// # Upstream Reference
     ///
-    /// - `util1.c:1134`: `clean_fname()` with `CFN_REFUSE_DOT_DOT_DIRS`
-    /// - `flist.c:1076-1080`: pathname safety check after `clean_fname`
+    /// - `util1.c:1256`: `clean_fname()` with `CFN_REFUSE_DOT_DOT_DIRS`
+    /// - `flist.c:1097-1101`: pathname safety check after `clean_fname`
     pub(super) fn clean_and_validate_name(&self, name: Vec<u8>) -> io::Result<Vec<u8>> {
         if name.is_empty() {
             return Ok(name);
@@ -179,7 +179,7 @@ impl FileListReader {
         // Fast path: most names from a well-behaved sender need no cleaning.
         if !needs_cleaning(&name) {
             if !self.relative_paths && name[0] == b'/' {
-                // upstream: flist.c:1083 exit_cleanup(RERR_UNSUPPORTED); the
+                // upstream: flist.c:1100 exit_cleanup(RERR_UNSUPPORTED); the
                 // `Unsupported` kind maps to exit 4, not StreamIo(12).
                 return Err(unsafe_pathname(&name));
             }
@@ -194,9 +194,9 @@ impl FileListReader {
         let mut out = Vec::with_capacity(name.len());
         let anchored = name[0] == b'/';
 
-        // upstream: flist.c:1081 - reject absolute paths when not --relative
+        // upstream: flist.c:1098 - reject absolute paths when not --relative
         if anchored && !self.relative_paths {
-            // upstream: flist.c:1083 exit_cleanup(RERR_UNSUPPORTED) -> exit 4.
+            // upstream: flist.c:1100 exit_cleanup(RERR_UNSUPPORTED) -> exit 4.
             return Err(unsafe_pathname(&name));
         }
 
@@ -225,11 +225,11 @@ impl FileListReader {
                     continue;
                 }
                 // `..` component: always reject
-                // upstream: util1.c:1173-1178 CFN_REFUSE_DOT_DOT_DIRS
+                // upstream: util1.c:1295-1300 CFN_REFUSE_DOT_DOT_DIRS
                 if next == Some(b'.') {
                     let after = name.get(i + 2).copied();
                     if after == Some(b'/') || after.is_none() {
-                        // upstream: flist.c:1083 exit_cleanup(RERR_UNSUPPORTED) -> exit 4.
+                        // upstream: flist.c:1100 exit_cleanup(RERR_UNSUPPORTED) -> exit 4.
                         return Err(unsafe_pathname(&name));
                     }
                 }
@@ -248,7 +248,7 @@ impl FileListReader {
             }
         }
 
-        // upstream: util1.c:1204-1205 - empty result becomes "."
+        // upstream: util1.c:1326-1327 - empty result becomes "."
         if out.is_empty() {
             out.push(b'.');
         }
@@ -264,7 +264,7 @@ impl FileListReader {
     }
 }
 
-/// upstream: flist.c:1082-1083 - the refusal, then
+/// upstream: flist.c:1099-1100 - the refusal, then
 /// `exit_cleanup(RERR_UNSUPPORTED)`; the `Unsupported` kind maps to exit 4.
 fn unsafe_pathname(name: &[u8]) -> io::Error {
     io::Error::new(

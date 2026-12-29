@@ -2,13 +2,13 @@
 //! line for that site and the `error in file IO` exit, not a generic cause.
 //!
 //! ```c
-//! /* receiver.c:658-660 */
+//! /* receiver.c:690-692 */
 //! report_write_error:
 //!         rsyserr(FERROR_XFER, errno, "write failed on %s", full_fname(fname));
 //!         exit_cleanup(RERR_FILEIO);
 //! ```
 //!
-//! `log_exit()` then prints only the code's description (cleanup.c:248). Each
+//! `log_exit()` then prints only the code's description (cleanup.c:269). Each
 //! cell sends one file to `/dev/full` under `--write-devices`, whose writes fail
 //! with ENOSPC, through each path whose receiver is oc: an rsh pull, an rsh
 //! push from an oc client and from a 3.5.2 client, and a daemon pull. A
@@ -28,7 +28,7 @@ use std::process::{Command, Output};
 use test_support::oc_daemon::OcDaemon;
 use test_support::upstream_compat::{UpstreamVersion, require_upstream_rsync};
 
-/// upstream: receiver.c:659 through full_fname() and rsyserr()'s errno suffix.
+/// upstream: receiver.c:691 through full_fname() and rsyserr()'s errno suffix.
 const WRITE_FAILED: &str = "write failed on \"/dev/full\": No space left on device (28)";
 /// upstream: errcode.h RERR_FILEIO via log.c rerr_name().
 const FILEIO_TRAILER: &str = "error in file IO (code 11)";
@@ -166,7 +166,7 @@ fn upstream_client_push_to_an_oc_server_reports_the_write_site() {
     };
     let output = Fixture::new().push(upstream.binary(), &test_support::oc_rsync_bin());
     // The trailer is not asserted: at protocol 31+ the 3.5.2 sender echoes the
-    // server's MSG_ERROR_EXIT (io.c:1904-1925) and the oc server leaves on the
+    // server's MSG_ERROR_EXIT (io.c:2043-2064) and the oc server leaves on the
     // echo without its own log_exit() line, which 3.5.2's server prints. That
     // gap predates this fix and is tracked separately.
     assert_site_line(&output, "3.5.2 client push to oc");

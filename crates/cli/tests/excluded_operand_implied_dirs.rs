@@ -2,11 +2,11 @@
 //! name, and not the parent directories it would imply under `--relative` or
 //! `--files-from`.
 //!
-//! upstream: `send_file_list()` skips an excluded operand at flist.c:2969-2972
+//! upstream: `send_file_list()` skips an excluded operand at flist.c:3051-3054
 //! (`if (name_type != DOTDIR_NAME && st.st_mode != 0 && is_excluded(...))
-//! continue;`), before `send_implied_dirs()` at flist.c:2982-2997. A sender
+//! continue;`), before `send_implied_dirs()` at flist.c:3069-3084. A sender
 //! that lists those parents anyway makes the receiver reject the list:
-//! `ERROR: rejecting excluded file-list name` (flist.c:1366-1370), exit 4.
+//! `ERROR: rejecting excluded file-list name` (flist.c:1389-1393), exit 4.
 //!
 //! Every cell asserts the rsync 3.5.2 result measured on glibc. When the 3.5.2
 //! oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required under

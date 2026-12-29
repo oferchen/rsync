@@ -1,6 +1,6 @@
 //! The generator's parent-directory check on a list without INC_RECURSE.
 //!
-//! upstream: generator.c:1730-1752 recv_generator() - without INC_RECURSE every
+//! upstream: generator.c:2071-2093 recv_generator() - without INC_RECURSE every
 //! entry's parent directory must itself be in the file list, or the list is
 //! bad: "ABORTING due to invalid path from sender: %s/%s" and
 //! `exit_cleanup(RERR_PROTOCOL)`. The top-level "." needs no parent (the
@@ -8,7 +8,7 @@
 //! entry (mode 0) may name a parent the list lacks: that is reported with
 //! "WARNING: parent dir is absent in the file list: %s" and allowed, and a
 //! parent that is itself a missing-arg entry counts as present. Under
-//! INC_RECURSE the read-time check in `receive.rs` (flist.c:3227-3245) applies
+//! INC_RECURSE the read-time check in `receive.rs` (flist.c:3319-3337) applies
 //! instead.
 //!
 //! Deviation, on purpose: upstream runs the check as recv_generator() reaches
@@ -19,18 +19,18 @@
 //!
 //! The one case the list cannot decide is an entry below a listed directory
 //! the destination still lacks: upstream skips it when that directory's mkdir
-//! fails or `--existing` skips it (`skip_dir`, generator.c:1685-1695, set at
-//! :1798 and :1922), and aborts otherwise. Such an entry is deferred to the
+//! fails or `--existing` skips it (`skip_dir`, generator.c:2026-2036, set at
+//! :2175 and :2321), and aborts otherwise. Such an entry is deferred to the
 //! directory pass, which decides it at its place in the list as upstream's
 //! walk does ([`ReceiverContext::check_deferred_orphan`]).
 //!
 //! It skips what upstream's walk returns early for before the check:
-//! `--list-only` (generator.c:1675-1681), a dry run into a destination it did
-//! not create (generator.c:1716, `dry_run > 1`), an entry below a directory a
-//! dry run found missing (generator.c:1883, `dry_missing_dir`), an entry the
+//! `--list-only` (generator.c:2016-2022), a dry run into a destination it did
+//! not create (generator.c:2057, `dry_run > 1`), an entry below a directory a
+//! dry run found missing (generator.c:2282, `dry_missing_dir`), an entry the
 //! daemon's filter
-//! refuses (generator.c:1698-1712) and an entry below a listed directory that
-//! filter refused (generator.c:1684-1695, `skip_dir`).
+//! refuses (generator.c:2039-2053) and an entry below a listed directory that
+//! filter refused (generator.c:2025-2036, `skip_dir`).
 
 use std::cmp::Ordering;
 use std::io;
@@ -89,7 +89,7 @@ impl ReceiverContext {
             view.sort_by(|a, b| sort_order(a, b, pre29));
             view
         });
-        // upstream: flist.c:3319, flist.c:3662-3674 - a `--relative` list is
+        // upstream: flist.c:3411, flist.c:3754-3766 - a `--relative` list is
         // sorted with its leading slashes in place and searched after they are
         // stripped. A list that mixes absolute and relative operands is then
         // out of order for the search, so a miss there is settled by a scan.
@@ -110,11 +110,11 @@ impl ReceiverContext {
         // The previous entry's interned dirname, its stripped form and what
         // the lookup found. Entries of one directory share the dirname `Arc`,
         // so the common case costs one pointer compare (upstream compares the
-        // `parent_dirname` pointer first, generator.c:1731).
+        // `parent_dirname` pointer first, generator.c:2072).
         let mut parent: Option<(&Arc<Path>, &Path, Option<&FileEntry>)> = None;
-        // upstream: generator.c:1716 and :1883 - under --dry-run a directory
+        // upstream: generator.c:2057 and :2282 - under --dry-run a directory
         // missing from the destination becomes `dry_missing_dir`, and entries
-        // below it skip the check until the walk leaves it (:1730).
+        // below it skip the check until the walk leaves it (:2071).
         let dry_run = self.config.flags.dry_run;
         let implied_dirs_missing = self.config.flags.relative
             && self.config.flags.no_implied_dirs
@@ -133,7 +133,7 @@ impl ReceiverContext {
             }
             let dirname = entry.dirname();
             let (dn, found) = match parent {
-                // upstream: generator.c:1731 - `parent_dirname != dn` compares the
+                // upstream: generator.c:2072 - `parent_dirname != dn` compares the
                 // pointer before strcmp().
                 Some((cached, dn, found)) if Arc::ptr_eq(cached, dirname) => {
                     if found.is_some_and(FileEntry::is_dir) {
@@ -188,8 +188,8 @@ impl ReceiverContext {
     /// Decides an entry [`abort_on_entry_without_parent`] deferred, once the
     /// directory pass has reached it.
     ///
-    /// upstream: generator.c:1685-1695 - an entry below `skip_dir` (a directory
-    /// whose mkdir failed, :1922, or that `--existing` skipped, :1798) returns
+    /// upstream: generator.c:2026-2036 - an entry below `skip_dir` (a directory
+    /// whose mkdir failed, :2321, or that `--existing` skipped, :2175) returns
     /// before the parent check; any other entry still meets it.
     ///
     /// # Errors
@@ -215,15 +215,15 @@ impl ReceiverContext {
 
     /// Whether a listed directory above `dn` is not yet a directory at the
     /// destination, so its mkdir (or `--existing`) still decides the subtree.
-    /// An existing directory is never `skip_dir` (generator.c:1793-1800,
-    /// :1897-1924 act only on a missing or non-directory destination).
+    /// An existing directory is never `skip_dir` (generator.c:2164-2177,
+    /// :2296-2323 act only on a missing or non-directory destination).
     fn listed_ancestor_needs_making<'a>(
         &self,
         dn: &Path,
         dest_dir: &Path,
         find: &impl Fn(&Path) -> Option<&'a FileEntry>,
     ) -> bool {
-        // upstream: generator.c:1782 gen_entry_stat() follows a symlink to a
+        // upstream: generator.c:2153 gen_entry_stat() follows a symlink to a
         // directory only under --keep-dirlinks.
         let follow = self.config.flags.keep_dirlinks;
         dn.ancestors()
@@ -243,7 +243,7 @@ impl ReceiverContext {
     }
 }
 
-/// upstream: generator.c:1750-1752 - the cause line, raised by the generator.
+/// upstream: generator.c:2091-2093 - the cause line, raised by the generator.
 fn invalid_path(dn: &Path, entry: &FileEntry) -> io::Error {
     let basename = Path::new(entry.path().file_name().unwrap_or_default());
     protocol::generator_protocol_violation(format!(
@@ -254,8 +254,8 @@ fn invalid_path(dn: &Path, entry: &FileEntry) -> io::Error {
 }
 
 /// Whether upstream's walk returns before the parent check: the daemon's
-/// filter refuses the entry (generator.c:1698-1712), or a listed directory
-/// above it was refused, so `skip_dir` covers it (generator.c:1684-1695).
+/// filter refuses the entry (generator.c:2039-2053), or a listed directory
+/// above it was refused, so `skip_dir` covers it (generator.c:2025-2036).
 fn daemon_skips<'a>(
     filters: &mut DaemonFilterGate,
     entry: &FileEntry,
@@ -277,7 +277,7 @@ fn daemon_skips<'a>(
     Ok(false)
 }
 
-/// upstream: generator.c:1403 `is_below()` - deeper than `dir`, and when
+/// upstream: generator.c:1681 `is_below()` - deeper than `dir`, and when
 /// implied directories are missing (`-R --no-implied-dirs` below protocol 30)
 /// also under its name.
 fn is_below(entry: &FileEntry, dir: &FileEntry, implied_dirs_missing: bool) -> bool {
@@ -311,7 +311,7 @@ fn find_unsorted<'a>(list: &'a [FileEntry], name: &Path) -> Option<&'a FileEntry
     directory
 }
 
-/// The order the receiver sorts its list in (flist.c:3814 `f_name_cmp`).
+/// The order the receiver sorts its list in (flist.c:3906 `f_name_cmp`).
 fn sort_order(a: &FileEntry, b: &FileEntry, pre29: bool) -> Ordering {
     if pre29 {
         compare_file_entries_pre29(a, b)

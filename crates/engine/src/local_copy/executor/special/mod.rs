@@ -44,8 +44,8 @@ struct DestinationStat {
 /// were there, and the creation then fails through the same walk. The caller
 /// passes it to [`creation_refused`] at the point where it would create.
 ///
-/// upstream: generator.c:1782-1783 recv_generator() - `statret =
-/// gen_entry_stat(...)`, a `do_lstat_at()` (syscall.c:2471)
+/// upstream: generator.c:2153-2154 recv_generator() - `statret =
+/// gen_entry_stat(...)`, a `do_lstat_at()` (syscall.c:2807)
 fn destination_stat(context: &CopyContext, destination: &Path) -> DestinationStat {
     let looked_up = if context.entry_parent_pending(destination) {
         None
@@ -72,7 +72,7 @@ fn destination_stat(context: &CopyContext, destination: &Path) -> DestinationSta
 /// placeholder's `%stat` so that it answers with the type, mode and rdev it
 /// stands for.
 ///
-/// upstream: generator.c:1782 gen_entry_stat() -> xattrs.c:1372 x_lstat()
+/// upstream: generator.c:2153 gen_entry_stat() -> xattrs.c:1438 x_lstat()
 fn special_destination_stat(
     context: &CopyContext,
     destination: &Path,
@@ -94,9 +94,9 @@ fn special_destination_stat(
 /// backed up, removed or created. A later name of a hard-link group reports
 /// the failed `link` first.
 ///
-/// upstream: generator.c:2507-2582 atomic_create() - every step resolves the
+/// upstream: generator.c:2946-3016 atomic_create() - every step resolves the
 /// parent through the same walk as the stat, so the step that creates fails;
-/// hlink.c:486-487 `link %s => %s failed`
+/// hlink.c:500-501 `link %s => %s failed`
 fn creation_refused(
     context: &mut CopyContext,
     destination: &Path,
@@ -141,7 +141,7 @@ fn special_snapshot(
 /// socket or device node and records the skip, returning `true` when the entry
 /// is skipped.
 ///
-/// upstream: generator.c:1794-1843 recv_generator() - both gates read the
+/// upstream: generator.c:2165-2220 recv_generator() - both gates read the
 /// destination `lstat` taken before any obstacle removal, so an
 /// `--ignore-existing` skip leaves a destination of any type standing and an
 /// `--existing` skip never follows a removal. `--existing` asks for `ENOENT`
@@ -189,7 +189,7 @@ fn skip_by_existence_gate(
 /// `EROFS`) surface again when the caller creates the node, so nothing is
 /// silently swallowed.
 ///
-/// upstream: generator.c:1306-1329 try_dests_non() - a failed `do_link_at()`
+/// upstream: generator.c:1584-1607 try_dests_non() - a failed `do_link_at()`
 /// sets `cannot_hardlink = 1; match_level = 2;` and returns `-3`, which makes
 /// the caller create the entry, landing where a build without
 /// `CAN_HARDLINK_SYMLINK` / `CAN_HARDLINK_SPECIAL` already lands.
@@ -225,10 +225,10 @@ fn try_hard_link_basis(
 /// Returns `false` when the destination refused the link, so the caller creates
 /// the node from the source instead (see [`try_hard_link_basis`]).
 ///
-/// upstream: generator.c:1295-1339 try_dests_non() match_level 3 - the basis is
+/// upstream: generator.c:1573-1617 try_dests_non() match_level 3 - the basis is
 /// hard-linked via `do_link_at()` and itemized with
 /// `ITEM_LOCAL_CHANGE|ITEM_XNAME_FOLLOWS|ITEM_MATCHED` and an empty xname, which
-/// log.c:701-744 renders as `h` in position 0 with every attribute slot
+/// log.c:1013-1056 renders as `h` in position 0 with every attribute slot
 /// collapsed to a space because nothing changed relative to the basis.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link_special_from_link_dest(
@@ -259,7 +259,7 @@ pub(super) fn link_special_from_link_dest(
         let metadata_snapshot = special_snapshot(metadata, source_stat, None);
         let total_bytes = Some(metadata_snapshot.len());
         // The hard-linked node shares the basis inode, so it matches the source
-        // exactly: no `with_creation`, empty change-set, so log.c:773-782
+        // exactly: no `with_creation`, empty change-set, so log.c:1053-1062
         // collapses the attribute slots to spaces (`hD`/`hS` + blank).
         context.record(LocalCopyRecord::new(
             path.to_path_buf(),

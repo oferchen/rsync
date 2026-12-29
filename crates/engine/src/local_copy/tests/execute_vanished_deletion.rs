@@ -1,8 +1,8 @@
 // A source that vanishes between the walk and its send.
 //
-// upstream: sender.c:722-724 reports `file has vanished` and sets
-// IOERR_VANISHED, a bit generator.c:304 `delete_in_dir()` does not test - only
-// IOERR_GENERAL suppresses deletion - and cleanup.c:213-216 turns it into exit
+// upstream: sender.c:805-807 reports `file has vanished` and sets
+// IOERR_VANISHED, a bit generator.c:365 `delete_in_dir()` does not test - only
+// IOERR_GENERAL suppresses deletion - and cleanup.c:232-235 turns it into exit
 // 24. The vanish is reported once, by the frame that tried to send the file.
 
 /// Deletes `target` when the first `DataCopied` record arrives, so the planned

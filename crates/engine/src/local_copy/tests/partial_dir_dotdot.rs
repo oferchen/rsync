@@ -1,10 +1,10 @@
 // A relative --partial-dir with a `..` component, local copy.
 //
 // rsync 3.5.2 opens a relative partial-dir basis through
-// secure_relative_open() (receiver.c:1082-1086), which refuses a `..`
-// component (syscall.c:3377-3381), and receiver.c:1109-1123 then drops it as
+// secure_relative_open() (receiver.c:1214-1225), which refuses a `..`
+// component (syscall.c:3786-3790), and receiver.c:1250-1264 then drops it as
 // the basis. Its renames into such a dir go through do_rename_at(), which
-// fails EINVAL for the same reason (syscall.c:2090-2091) after
+// fails EINVAL for the same reason (syscall.c:2424-2425) after
 // handle_partial_dir(PDIR_CREATE) has made the dir.
 
 /// Lays out `<root>/{src/f, dst/, out/f}` with `out/f` an unrelated file.

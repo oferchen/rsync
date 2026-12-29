@@ -1,12 +1,12 @@
 //! `--contimeout` is a daemon connection timeout.
 //!
-//! upstream: main.c:1627-1631 start_client() - `if (connect_timeout &&
+//! upstream: main.c:1817-1821 start_client() - `if (connect_timeout &&
 //! !daemon_connection)` rejects the option with RERR_SYNTAX, so it is refused
 //! for a local copy and for a plain remote-shell transfer. A daemon reached
 //! through `--rsh` still counts as a daemon connection (`daemon_connection ==
-//! 1`), so it keeps the option, and main.c:1655-1670 then bounds spawning the
+//! 1`), so it keeps the option, and main.c:1849-1864 then bounds spawning the
 //! helper, its connect and the daemon greeting with it, exiting
-//! RERR_CONTIMEOUT (35) once the deadline passes (io.c:169-173).
+//! RERR_CONTIMEOUT (35) once the deadline passes (io.c:175-179).
 //!
 //! These cells drive the real binary because the rejection and the deadline
 //! live on two different entry points (option validation and the
@@ -47,7 +47,7 @@ fn local_copy_rejects_contimeout() {
 
 #[test]
 fn remote_shell_transfer_rejects_contimeout() {
-    // upstream: testsuite/contimeout-rsh_test.py - the guard runs before any
+    // upstream: rsync-3.5.2/testsuite/contimeout-rsh_test.py - the guard runs before any
     // remote shell is spawned, so no ssh is needed to observe it.
     let tmp = test_support::create_tempdir();
     let output = run(&[
@@ -113,7 +113,7 @@ fn daemon_over_rsh_keeps_contimeout() {
 #[cfg(unix)]
 #[test]
 fn daemon_over_rsh_times_out_a_helper_that_never_answers() {
-    // upstream: testsuite/contimeout-rsh_test.py - the helper sleeps instead of
+    // upstream: rsync-3.5.2/testsuite/contimeout-rsh_test.py - the helper sleeps instead of
     // connecting, so only --contimeout can end the run. Its `sleep` child keeps
     // the pipe open after the shell itself is killed, so a deadline that merely
     // killed the spawned process would still hang here.

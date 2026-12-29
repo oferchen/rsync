@@ -1,11 +1,11 @@
 //! `--max-alloc=0` means "the largest limit this build supports".
 //!
-//! upstream: rsync 3.5.1 `options.c:2108-2122` - `parse_size_arg(..,
+//! upstream: rsync 3.5.3 `options.c:2400-2406` - `parse_size_arg(..,
 //! unlimited_0 = True)` accepts 0, and `if (!max_alloc) max_alloc =
 //! SIZE_ARG_MAX;` resolves it to SIZE_MAX/2: bounded, not unlimited.
 //! `server_options()` then forwards `max_alloc_arg` - the operator's spelling,
 //! not the resolved number - whenever the limit differs from the default
-//! (options.c:3039-3040). That is what makes 0 portable: a 64-bit client and a
+//! (options.c:3599-3600). That is what makes 0 portable: a 64-bit client and a
 //! 32-bit peer each resolve it against their own SIZE_MAX, where any number
 //! big enough to matter on the client is "too large" for the smaller peer.
 //!
@@ -34,7 +34,7 @@ fn make_source(root: &Path) -> std::path::PathBuf {
 
 #[test]
 fn client_accepts_max_alloc_zero() {
-    // upstream: testsuite/max-alloc-zero_test.py - "0 is accepted, and a
+    // upstream: testsuite/tests/protocol/max-alloc-zero.py - "0 is accepted, and a
     // transfer using it works". 3.5.0 refused it; 3.5.1 restored it with a
     // bounded meaning.
     let tmp = test_support::create_tempdir();
@@ -61,7 +61,7 @@ fn client_accepts_max_alloc_zero() {
 
 #[test]
 fn client_rejects_a_value_at_the_ceiling() {
-    // upstream: testsuite/max-alloc-zero_test.py part 3 - accepting 0 must not
+    // upstream: testsuite/tests/protocol/max-alloc-zero.py part 3 - accepting 0 must not
     // bring back an unbounded value: 8192P reaches SIZE_MAX/2 on a 64-bit
     // build, and on a 32-bit one the P multiplier alone already exceeds it.
     let tmp = test_support::create_tempdir();
@@ -153,7 +153,7 @@ fn forwarded_argv(max_alloc: &str) -> String {
 #[cfg(unix)]
 #[test]
 fn zero_is_forwarded_to_the_peer_unresolved() {
-    // upstream: testsuite/max-alloc-zero_test.py part 2 - the peer must be
+    // upstream: testsuite/tests/protocol/max-alloc-zero.py part 2 - the peer must be
     // sent the literal "0". A resolved number would be refused as "too large"
     // by a peer with a smaller SIZE_MAX.
     let logged = forwarded_argv("0");
@@ -178,7 +178,7 @@ fn a_value_is_forwarded_in_the_operator_spelling() {
 #[cfg(unix)]
 #[test]
 fn the_default_value_is_not_forwarded() {
-    // upstream: options.c:3104 - `max_alloc != DEFAULT_MAX_ALLOC` gates the
+    // upstream: options.c:3599 - `max_alloc != DEFAULT_MAX_ALLOC` gates the
     // forward, so spelling out the 1 GiB default sends nothing.
     let logged = forwarded_argv("1G");
     assert!(

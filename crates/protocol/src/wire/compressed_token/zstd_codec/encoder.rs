@@ -249,7 +249,7 @@ impl ZstdTokenEncoder {
     }
 
     /// Noop for zstd - no dictionary synchronization needed.
-    /// upstream: token.c:1134-1137 (see_token for CPRES_ZSTD is empty)
+    /// upstream: token.c:1133-1136 (see_token for CPRES_ZSTD is empty)
     pub(in crate::wire::compressed_token) fn see_token(&mut self, _data: &[u8]) -> io::Result<()> {
         Ok(())
     }

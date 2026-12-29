@@ -1,18 +1,18 @@
 //! `--backup-dir` values that leave the destination or cannot be created.
 //!
-//! upstream: options.c:2514-2530 strips leading `./` pairs and appends one
+//! upstream: options.c:2930-2946 strips leading `./` pairs and appends one
 //! slash, so `.//` is `/` and `..` is `../`. The first file that needs backing
-//! up runs backup.c:195-210 get_backup_name(), whose make_path() creates the
+//! up runs backup.c:487-502 get_backup_name(), whose make_path() creates the
 //! directory:
 //!
 //! - `..`, `../` and `../..`: `mkdirat(dfd, "..")` reports EEXIST, which
-//!   make_path() accepts for a directory (util1.c:244-246). The backup is made
+//!   make_path() accepts for a directory (util1.c:245-247). The backup is made
 //!   above the destination and the run exits 0.
-//! - `/`: syscall.c:779 owner_walk_parent() is left with an empty leaf, so
+//! - `/`: syscall.c:948 owner_walk_parent() is left with an empty leaf, so
 //!   `mkdirat()` fails, get_backup_name() returns NULL without a message and
-//!   rsync.c:898-900 finish_transfer() calls `exit_cleanup(RERR_FILEIO)` (11).
+//!   rsync.c:957-959 finish_transfer() calls `exit_cleanup(RERR_FILEIO)` (11).
 //! - a missing directory followed by `..`, or a directory below one that is
-//!   not writable: make_path() fails the same silent way (util1.c:280-281).
+//!   not writable: make_path() fails the same silent way (util1.c:281-282).
 //!
 //! Each cell runs as a local copy, a push and a pull, the remote side reached
 //! through a shell shim with the same binary as `--rsync-path`. The receiver
@@ -206,7 +206,7 @@ fn check_leg(cell: &Cell, who: &str, client: &Path, leg: Leg) {
         }
         Outcome::FileIo => {
             assert_eq!(code, Some(11), "{case}: {stderr}");
-            // upstream: backup.c:206-208 - get_backup_name() fails without
+            // upstream: backup.c:498-500 - get_backup_name() fails without
             // a message, so log_exit()'s line is all the receiver prints;
             // its source location is the binary's own. On a pull 3.5.2's
             // sender adds its own exit line, so every line must be an exit

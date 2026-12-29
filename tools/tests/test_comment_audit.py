@@ -69,7 +69,7 @@ class ProtectionTests(unittest.TestCase):
 
     def test_quoted_c_under_an_upstream_attribution_is_protected(self) -> None:
         lines = lines_of("""
-        // upstream: clientname.c:55-84 - the env-var fallback chain.
+        // upstream: clientname.c:54-86 - the env-var fallback chain.
         // if ((p = strchr(ipaddr_buf, ' ')) != NULL) *p = '\\0';
         // if (valid_ipaddr(ipaddr_buf, True)) return ipaddr_buf;
         fn peer_address() {}

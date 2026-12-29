@@ -21,17 +21,17 @@
 //! - **SIGTERM**: Graceful shutdown on first signal, abort on second
 //! - **SIGHUP**: Same as SIGTERM
 //! - **SIGPIPE**: Ignored, so a broken pipe surfaces as an `EPIPE` write error
-//!   (upstream `main.c:1930-1932`)
+//!   (upstream `main.c:2143-2145`)
 //!
-//! Deviation from upstream: upstream `sig_int()` (rsync.c:843-875) exits on the first
+//! Deviation from upstream: upstream `sig_int()` (rsync.c:896-928) exits on the first
 //! signal unless it is a server or receiver deferring through `got_kill_signal`.
 //! oc uses a graceful-then-abort two-stage scheme instead.
 //!
 //! # Upstream Reference
 //!
 //! Upstream counterparts in rsync 3.5.2:
-//! - `main.c:1919-1928` - Signal handler installation
-//! - `rsync.c:843-875` `sig_int()` - Interrupt handling
+//! - `main.c:2136-2145` - Signal handler installation
+//! - `rsync.c:896-928` `sig_int()` - Interrupt handling
 //! - `cleanup.c` `_exit_cleanup()` - Cleanup and temp file removal
 //! - `errcode.h` - Exit code definitions
 //!

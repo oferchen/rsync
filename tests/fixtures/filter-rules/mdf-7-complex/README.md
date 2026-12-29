@@ -91,7 +91,7 @@ depth 4.
 One-shot `.` (merge) directive that pulls a sibling rule file
 (`.build-excludes`) into the parent chain at parse time. Confirms that
 the merged rules apply alongside direct rules below the merge
-directive. Upstream reference: `exclude.c:1186-1188`
+directive. Upstream reference: `exclude.c:1337-1339`
 (`FILTRULE_MERGE_FILE`).
 
 ### `source/n-modifier/`
@@ -100,8 +100,8 @@ inherit into child directories.
 Stresses
 [`filter-rules-status.md` section 3.3](../../../../docs/user/filter-rules-status.md)
 - the `n` modifier ignored on directory leave.
-Upstream reference: `exclude.c:1261-1265`, `push_local_filters`
-`exclude.c:802-803`.
+Upstream reference: `exclude.c:1415-1419`, `push_local_filters`
+`exclude.c:901-902`.
 
 ### `source/e-modifier/`
 Dir-merge `:e` (exclude self). The `.rsync-filter` file itself MUST be
@@ -109,15 +109,15 @@ excluded from the transfer.
 Stresses
 [`filter-rules-status.md` section 3.2](../../../../docs/user/filter-rules-status.md)
 - `e` not wired through the merge-file parser.
-Upstream reference: `exclude.c:1256-1260`.
+Upstream reference: `exclude.c:1410-1414`.
 
 ### `source/w-modifier/`
 Dir-merge `:w` (whitespace word-split). The merged file is tokenised
 on whitespace rather than newlines. Includes a file name with embedded
 spaces to confirm word-split applies to the rule source, not to file
 names being matched.
-Upstream reference: `exclude.c:1279-1283`, `parse_filter_file`
-`exclude.c:1480-1494`.
+Upstream reference: `exclude.c:1433-1437`, `parse_filter_file`
+`exclude.c:1773-1785`.
 
 ### `source/cvs/`
 Dir-merge `:C` (CVS bundle). The modifier expands into upstream's
@@ -126,7 +126,7 @@ core, `*.o`, `*~`, etc).
 Stresses
 [`filter-rules-status.md` section 3.1](../../../../docs/user/filter-rules-status.md)
 - the `C` bit silently dropped by the merge-file parser.
-Upstream reference: `exclude.c:1248-1255`.
+Upstream reference: `exclude.c:1402-1409`.
 
 ### `source/anchored/`
 Anchored patterns (leading `/`) inside a merged `.rsync-filter`.
@@ -145,7 +145,7 @@ directory, so a sibling subtree (`sibling/file.txt`) is unaffected.
 Stresses
 [`filter-rules-status.md` section 3.9](../../../../docs/user/filter-rules-status.md)
 - per-directory rule scope unverified.
-Upstream reference: `pop_filter_list` `exclude.c:802-803`.
+Upstream reference: `pop_filter_list` `exclude.c:901-902`.
 
 ### `source/deep-nesting/`
 Depth-4 dir-merge: every level (`l1/`, `l2/`, `l3/`) carries its own

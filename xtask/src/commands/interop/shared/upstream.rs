@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 /// Supported upstream rsync versions for interop testing, oldest first. The
 /// last entry is the reference release (the workspace's `upstream_version`),
 /// which commands use when no version is named.
-pub const UPSTREAM_VERSIONS: &[&str] = &["3.0.9", "3.1.3", "3.4.4", "3.5.0", "3.5.1", "3.5.2"];
+pub const UPSTREAM_VERSIONS: &[&str] = &[
+    "3.0.9", "3.1.3", "3.4.4", "3.5.0", "3.5.1", "3.5.2", "3.5.3",
+];
 
 /// Root under which `tools/ci/run_interop.sh` installs the pinned upstream
 /// builds, one `<version>/bin/rsync` per entry. This is the single place any

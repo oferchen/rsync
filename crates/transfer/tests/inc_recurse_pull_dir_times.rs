@@ -1,10 +1,10 @@
 //! An incremental-recursion pull restores every directory's mtime, including
 //! directories whose sub-list the receiver released mid-walk.
 //!
-//! upstream: generator.c:3017 `touch_up_dirs(dir_flist, -1)` walks the
+//! upstream: generator.c:3475 `touch_up_dirs(dir_flist, -1)` walks the
 //! directory list, which flist_free() never touches, so every directory is
 //! re-stamped after its files landed. oc frees a finished segment's entries as
-//! soon as the per-segment NDX_DONE goes out (generator.c:2700-2711), so the
+//! soon as the per-segment NDX_DONE goes out (generator.c:3192-3201), so the
 //! final pass sees a released directory only through what the release kept.
 #![cfg(unix)]
 

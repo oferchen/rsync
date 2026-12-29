@@ -7,9 +7,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `uidlist.c:110-195` - `uid_to_user()`, `gid_to_group()`, `user_to_uid()`,
+//! - `uidlist.c:122-236` - `uid_to_user()`, `gid_to_group()`, `user_to_uid()`,
 //!   `group_to_gid()` call `getpwuid`, `getgrgid`, `getpwnam`, `getgrnam`.
-//! - `uidlist.c:578-622` - `getallgroups()`: `getpwuid()`, then
+//! - `uidlist.c:601-651` - `getallgroups()`: `getpwuid()`, then
 //!   `getgrouplist(pw->pw_name, pw->pw_gid, ...)`.
 //! - rsync 3.5.3 splits off `getallgroups_for_user()`, which takes the account
 //!   name, because two accounts can share a uid.
@@ -95,7 +95,7 @@ pub fn passwd_entry_by_name(name: &[u8]) -> io::Result<Option<PasswdEntry>> {
 /// Returns the calling process's supplementary group IDs.
 ///
 /// Whether the effective gid is included is platform-defined, as for
-/// `getgroups(2)`. upstream: uidlist.c:202-206 `is_in_group()`.
+/// `getgroups(2)`. upstream: uidlist.c:243-247 `is_in_group()`.
 ///
 /// # Errors
 ///

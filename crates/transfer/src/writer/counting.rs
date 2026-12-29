@@ -1,13 +1,13 @@
 //! Byte-counting writer wrapper for transfer statistics.
 //!
-//! Mirrors upstream rsync's `stats.total_written` tracking in `io.c:977`.
+//! Mirrors upstream rsync's `stats.total_written` tracking in `io.c:1047`.
 
 use std::io::{self, IoSlice, Write};
 
 /// A writer wrapper that counts the total bytes written.
 ///
 /// Used to track bytes sent during transfers for statistics.
-/// Mirrors upstream rsync's `stats.total_written` tracking in `io.c:977`.
+/// Mirrors upstream rsync's `stats.total_written` tracking in `io.c:1047`.
 pub struct CountingWriter<W> {
     inner: W,
     bytes_written: u64,

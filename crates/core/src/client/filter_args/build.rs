@@ -7,7 +7,7 @@ use super::sources::append_filter_rules_from_files;
 use crate::client::{FilterRuleKind, FilterRuleSpec};
 use crate::message::Message;
 
-/// `--include`/`--exclude`: XFLG_OLD_PREFIXES alone (options.c:1625-1633).
+/// `--include`/`--exclude`: XFLG_OLD_PREFIXES alone (options.c:1884-1892).
 const OLD_PREFIXES: Xflags = Xflags {
     old_prefixes: true,
     abs_if_slash: false,
@@ -31,21 +31,21 @@ pub struct FilterInputs {
     /// The filter options in argv order.
     pub order: Vec<FilterOrderToken>,
     /// `--from0`/`-0`: makes `--exclude-from`/`--include-from` files
-    /// NUL-delimited (upstream exclude.c:1774 parse_filter_file() eol_nulls).
+    /// NUL-delimited (upstream exclude.c:1788 parse_filter_file() eol_nulls).
     pub from0: bool,
 }
 
 /// Builds the rules a run's filter options add, in argv order.
 ///
 /// The client and an rsh server share this: upstream parses both argvs in the
-/// same `parse_arguments()` (options.c:1620-1656, :1718-1727), relative to the
+/// same `parse_arguments()` (options.c:1879-1915, :1986-1995), relative to the
 /// process's cwd. Rules are appended in command-line order so the filter engine's
 /// first-match-wins evaluation matches upstream rsync, where each
 /// `--include`/`--exclude`/`--filter`/`--include-from`/`--exclude-from`/`-F` is
 /// fed to the rule list at its argv position (exclude.c:parse_filter_str
 /// appends in encounter order). `-C` is the exception: it only sets
 /// `cvs_exclude`, and send_filter_list() appends its rules after all of them
-/// (exclude.c:1951-1954).
+/// (exclude.c:1971-1974).
 ///
 /// # Errors
 ///
@@ -71,7 +71,7 @@ pub fn build_filter_rules(
 
     for token in inputs.order {
         let result = match token {
-            // upstream: options.c:1652-1660 - `--include`/`--exclude` parse
+            // upstream: options.c:1884-1892 - `--include`/`--exclude` parse
             // with XFLG_OLD_PREFIXES, so `- pat`/`+ pat` flip the kind and `!`
             // clears the list.
             FilterOrderToken::Include(pattern) => parse_filter_str(
@@ -104,7 +104,7 @@ pub fn build_filter_rules(
                 files,
                 Xflags::default(),
             ),
-            // upstream: options.c:1647-1650 - rule_template(0), no xflags.
+            // upstream: options.c:1879-1882 - rule_template(0), no xflags.
             FilterOrderToken::Filter(rule) => parse_filter_str(
                 &mut filter_rules,
                 &rule,

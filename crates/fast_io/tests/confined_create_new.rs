@@ -9,7 +9,7 @@
 //! happens to be chosen: `O_TMPFILE` is Linux-only, so a behavioural test alone
 //! would exercise this on macOS and skip it on Linux.
 //!
-//! upstream: `rsync-3.5.2/syscall.c:3103` `ds_descend()`.
+//! upstream: `syscall.c:3506` `ds_descend()`.
 
 #![cfg(unix)]
 
@@ -33,7 +33,7 @@ fn confined_create_new_creates_a_nested_destination() {
 }
 
 /// A relative, in-tree symlinked parent is FOLLOWED, not refused - upstream's
-/// walk descends it (`syscall.c:3102`). Pinning this is what stops a future
+/// walk descends it (`syscall.c:3576`). Pinning this is what stops a future
 /// "refuse every symlink" simplification from breaking `-K`.
 #[test]
 fn confined_create_new_follows_a_relative_in_tree_parent_symlink() {

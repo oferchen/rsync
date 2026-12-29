@@ -35,7 +35,7 @@ pub struct ParsedSize {
 }
 
 /// Checked integer exponentiation used to build the suffix multiplier.
-/// upstream: options.c:1229 parse_size_arg() - `while (reps--)` multiplies `size` by `mult`
+/// upstream: options.c:1316 parse_size_arg() - `while (reps--)` multiplies `size` by `mult`
 pub fn pow_u128(base: u32, exponent: u32) -> Result<u128, SizeArgError> {
     let mut result = 1u128;
     let mut factor = u128::from(base);

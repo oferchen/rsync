@@ -1,9 +1,9 @@
 //! Counting a command's file opens and descriptor stats with `strace`.
 //!
 //! For tests that pin how many times a file is opened, such as the sender's
-//! one open per source file (upstream `sender.c:664-808`), or how many times
+//! one open per source file (upstream `sender.c:733-897`), or how many times
 //! an open descriptor is stat'd, such as the sender's one `do_fstat` per
-//! source (`sender.c:738`). The trace follows every thread and child of the
+//! source (`sender.c:790`). The trace follows every thread and child of the
 //! command (`-f`), so the command under trace must be the only process making
 //! the calls being counted - a daemon on the other end of the transfer runs
 //! untraced.

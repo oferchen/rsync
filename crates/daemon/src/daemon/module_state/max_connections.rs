@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 /// A module's `max connections` setting.
 ///
 /// upstream: the directive is a P_INTEGER read with `atoi()`
-/// (loadparm.c:549-551), and connection.c:26-49 `claim_connection()` gives the
+/// (loadparm.c:567-569), and connection.c:26-49 `claim_connection()` gives the
 /// resulting integer three distinct meanings: zero is unlimited and takes no
 /// lock, a positive value is a slot count, and a negative value can never
 /// satisfy `for (i = 0; i < max_connections; i++)` so every attempt is
@@ -57,7 +57,7 @@ impl MaxConnections {
     /// Returns the number echoed in the refusal diagnostic, preserving the
     /// minus sign of a disabling value.
     ///
-    /// upstream: clientserver.c:801-804 formats the configured integer with
+    /// upstream: clientserver.c:837-840 formats the configured integer with
     /// `%d` into `@ERROR: max connections (%d) reached -- try again later`.
     pub(crate) const fn display_value(self) -> i32 {
         match self {

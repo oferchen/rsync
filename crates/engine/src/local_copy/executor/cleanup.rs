@@ -56,9 +56,9 @@ fn normalize_filename_for_compare(name: &OsStr) -> OsString {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:1715` - `one_file_system && st.st_dev != filesystem_dev` sets
+/// - `flist.c:1778` - `one_file_system && st.st_dev != filesystem_dev` sets
 ///   `FLAG_MOUNT_DIR` on the dest dirlist entry.
-/// - `generator.c:337` - `delete_in_dir()` skips a `FLAG_MOUNT_DIR` directory.
+/// - `generator.c:398` - `delete_in_dir()` skips a `FLAG_MOUNT_DIR` directory.
 #[cfg(unix)]
 fn crosses_mount_boundary(boundary: MountBoundary, entry_dev: u64) -> bool {
     !boundary.admits(entry_dev)
@@ -126,7 +126,7 @@ fn is_delete_mount_point(
 /// Reports an entry of the delete pass whose `lstat` failed. The entry is left
 /// alone, and the error stops later deletions. One that is gone needs no report.
 ///
-/// upstream: flist.c:1696-1699 `make_file()` - `io_error |= IOERR_GENERAL` and
+/// upstream: flist.c:1755-1758 `make_file()` - `io_error |= IOERR_GENERAL` and
 /// `readlink_stat(%s) failed`; the entry never enters the dirlist.
 fn report_unstatable_entry(context: &mut CopyContext, path: &Path, error: &io::Error) {
     if error.kind() == io::ErrorKind::NotFound {
@@ -142,7 +142,7 @@ fn report_unstatable_entry(context: &mut CopyContext, path: &Path, error: &io::E
 
 /// Whether the delete pass's listing leaves out the mount points it meets.
 ///
-/// upstream: flist.c:1719-1727 - under `-xx`, `make_file()` drops a directory on
+/// upstream: flist.c:1778-1786 - under `-xx`, `make_file()` drops a directory on
 /// another filesystem before it looks at any filter; a single `-x` lists it with
 /// `FLAG_MOUNT_DIR`.
 pub(super) fn listing_omits_mount_points(context: &CopyContext) -> bool {
@@ -188,7 +188,7 @@ pub(super) fn is_unlisted_mount_point(
 /// ordinary directory below a mount point differs from it. A directory that
 /// cannot be looked up may be one, so nothing in it is deleted.
 ///
-/// rsync 3.5.2 has no such check: delete.c:141-149 looks at the children only,
+/// rsync 3.5.2 has no such check: delete.c:201-211 looks at the children only,
 /// so it empties the mounted directory and then fails to remove it.
 #[cfg(unix)]
 pub(super) fn may_be_mount_point(context: &CopyContext, path: &Path) -> bool {
@@ -210,7 +210,7 @@ pub(super) fn may_be_mount_point(_context: &CopyContext, _path: &Path) -> bool {
     false
 }
 
-/// upstream: flist.c:1722-1725 - `[%s] skipping mount-point dir %s`; the
+/// upstream: flist.c:1781-1784 - `[%s] skipping mount-point dir %s`; the
 /// generator lists what it deletes.
 pub(super) fn note_unlisted_mount_point(name: &Path) {
     info_log!(
@@ -238,7 +238,7 @@ pub(crate) fn delete_extraneous_entries<S: AsRef<OsStr>>(
     relative: Option<&Path>,
     source_entries: &[S],
 ) -> Result<(), LocalCopyError> {
-    // upstream: generator.c:339-346 delete_in_dir() holds the one I/O-error
+    // upstream: generator.c:365-372 delete_in_dir() holds the one I/O-error
     // gate and tests it for every directory, so a listing failure in one sweep
     // stops each later one. The --delete-after pass also counts send-time
     // errors (do_delete_pass() runs once io_error holds MSG_IO_ERROR).
@@ -295,7 +295,7 @@ where
     //    mid-traversal once the limit is reached. The emitter removes an
     //    extraneous directory wholesale and counts it as a single deletion,
     //    silently exceeding the cap for directory subtrees. The leaf executor
-    //    matches upstream delete.c:217/244 (guard-before-delete,
+    //    matches upstream delete.c:307/353 (guard-before-delete,
     //    increment-on-success).
     // 2. `--one-file-system`: a mount point nested inside an otherwise-doomed
     //    subtree must be preserved, but `remove_dir_all` recurses across the
@@ -305,7 +305,7 @@ where
     //    `--max-delete` the cap is absent, so `cap_reached` is always false and
     //    the pass never reports a limit hit.
     // 3. `--backup`: every extraneous file must be backed up before removal
-    //    (upstream delete.c:228-234 `make_backup` inside `delete_item`, invoked
+    //    (upstream delete.c:323-343 `make_backup` inside `delete_item`, invoked
     //    for each entry `delete_dir_contents` recurses over). The emitter peels
     //    a directory wholesale with `remove_dir_all`, which never backs up the
     //    contents - a silent data-loss gap. The leaf executor recurses
@@ -351,7 +351,7 @@ where
     // run at all: it would recurse across a mount boundary nested inside a
     // doomed subtree and destroy the mounted filesystem. Under --backup it would
     // peel a directory's contents without backing them up (upstream
-    // delete.c:228-234 backs up every entry `delete_dir_contents` recurses
+    // delete.c:323-343 backs up every entry `delete_dir_contents` recurses
     // over). Route the already-built plan through the leaf executor, which
     // preserves a mount, pins its parent, and backs up each file before removal.
     // The immediate `--delete*` modes reach the leaf executor via the dispatch
@@ -360,7 +360,7 @@ where
     // rescanned.
     // A filter that keeps something inside an extraneous directory routes the
     // same way: each child meets the filters on its own and a protected one
-    // keeps the directory (delete.c:91-183 delete_dir_contents, through the
+    // keeps the directory (delete.c:151-265 delete_dir_contents, through the
     // is_excluded() check in get_dirlist()), where the emitter's
     // `remove_dir_all` would take it too.
     if context.one_file_system_enabled()
@@ -379,9 +379,9 @@ where
 /// Splits `plan` so each chunk ends with an extraneous directory, keeping
 /// emission order.
 ///
-/// upstream: generator.c:366-392 delete_in_dir() finishes delete_item() on one
+/// upstream: generator.c:392-418 delete_in_dir() finishes delete_item() on one
 /// extraneous entry, subtree included, before it looks at the next, and
-/// delete.c:174 frees each listing once its directory is done. Running the
+/// delete.c:256 frees each listing once its directory is done. Running the
 /// side effects, emitter and row commit per chunk holds one doomed subtree at
 /// a time instead of the whole sweep; plain files stay batched so they share
 /// one held directory.
@@ -468,7 +468,7 @@ where
     // The emitter never aborts on a per-entry errno; a swallowed
     // unlink/rmdir error surfaces as exit code 23 in the outcome. Fold
     // it into the copy context so the run finishes RERR_PARTIAL while the
-    // pass keeps deleting the rest of the tree (upstream delete.c:141-273
+    // pass keeps deleting the rest of the tree (upstream delete.c:201-384
     // FERROR_XFER + `io_error |= IOERR_GENERAL`).
     if outcome.exit_code == EMITTER_PARTIAL_EXIT_CODE || !failures.is_empty() {
         context.record_delete_io_error();
@@ -494,8 +494,8 @@ where
 /// non-empty becomes a `cannot delete non-empty directory` row in place.
 /// Returns the removals that failed otherwise.
 ///
-/// upstream: delete.c:141-183 delete_dir_contents() deletes every listed
-/// child through delete_item() and leaves the directory; delete.c:260-263
+/// upstream: delete.c:201-265 delete_dir_contents() deletes every listed
+/// child through delete_item() and leaves the directory; delete.c:369-372
 /// reports an rmdir that met ENOTEMPTY as a non-empty directory.
 fn remove_pinned_victims<F: DeleteFs>(
     fs: &F,
@@ -545,10 +545,10 @@ fn remove_pinned_victims<F: DeleteFs>(
 /// DURING state - the destination's per-dir merge files have not been copied
 /// yet) and defers the concrete plan for execution after the transfer.
 ///
-/// upstream: generator.c:386 `delete_during == 2` calls `remember_delete(fp, ...)`
+/// upstream: generator.c:412 `delete_during == 2` calls `remember_delete(fp, ...)`
 /// from inside `delete_in_dir` - the decision (including
 /// `change_local_filter_dir`) happens during the walk, only the unlink is
-/// postponed to `do_delayed_deletions()` (generator.c:2900). Deciding at flush
+/// postponed to `do_delayed_deletions()` (generator.c:3450). Deciding at flush
 /// time instead would wrongly consult the by-then-present merge files.
 pub(crate) fn decide_and_defer_delayed_deletions<S: AsRef<OsStr>>(
     context: &mut CopyContext,
@@ -569,7 +569,7 @@ pub(crate) fn decide_and_defer_delayed_deletions<S: AsRef<OsStr>>(
 /// Lists `destination` and decides what a `--delete-delay` run removes from it
 /// later. `None` when nothing in it may be deleted.
 ///
-/// upstream: generator.c:386-388 - `delete_in_dir()` with `delete_during == 2`.
+/// upstream: generator.c:412-414 - `delete_in_dir()` with `delete_during == 2`.
 pub(crate) fn decide_deletion<S: AsRef<OsStr>>(
     context: &mut CopyContext,
     destination: &Path,
@@ -615,9 +615,9 @@ pub(crate) fn execute_decided_deletion(
 /// (see `remove_entry_capped`), counting only successful deletions - exactly
 /// mirroring upstream `delete.c:delete_item`/`delete_dir_contents` where
 /// `stats.deleted_files` is compared against `max_delete` before every entry
-/// and incremented only on a successful removal (`delete.c:217` guard,
-/// `delete.c:244` increment), and a mount point pins its parent
-/// (`delete.c:144-152`). With no `--max-delete` the cap is absent, so
+/// and incremented only on a successful removal (`delete.c:307` guard,
+/// `delete.c:353` increment), and a mount point pins its parent
+/// (`delete.c:206-214`). With no `--max-delete` the cap is absent, so
 /// `cap_reached` is always false and the pass never reports a limit hit.
 ///
 /// The global running count is `context.summary().items_deleted()`, which the
@@ -646,7 +646,7 @@ fn remove_plan_capped(
 ) -> Result<(), LocalCopyError> {
     // --one-file-system boundary device threaded through the recursion so a
     // mount point nested inside a doomed subtree is preserved and pins its
-    // parent, matching upstream delete.c:144-152. `build_plan_for_directory`
+    // parent, matching upstream delete.c:206-214. `build_plan_for_directory`
     // already excluded direct-child mounts, so this guards the deeper levels.
     let boundary_dev = context.removal_boundary(destination);
 
@@ -672,18 +672,18 @@ fn remove_plan_capped(
         )?;
     }
 
-    // upstream: delete.c:217-219 - a capped entry only bumps `skipped_deletes`;
-    // the transfer continues and generator.c:2904-2907 reports the total once.
+    // upstream: delete.c:307-309 - a capped entry only bumps `skipped_deletes`;
+    // the transfer continues and generator.c:3454-3457 reports the total once.
     context.record_skipped_deletes(skipped);
     Ok(())
 }
 
 /// Orders two directory children the way upstream `get_dirlist` sorts them
 /// for a delete pass: protocol-29 `f_name_cmp` places non-directories before
-/// directories (t_ITEM before t_PATH, upstream: flist.c:3814), then by name.
+/// directories (t_ITEM before t_PATH, upstream: flist.c:3906), then by name.
 /// Callers `reverse()` the sorted slice to reproduce upstream's reverse
-/// dirlist iteration (`for (i = dirlist->used; i--; )`, delete.c:141 /
-/// generator.c:333), so directories are visited first, then files - the
+/// dirlist iteration (`for (i = dirlist->used; i--; )`, delete.c:201 /
+/// generator.c:394), so directories are visited first, then files - the
 /// order that decides which entries survive a `--max-delete` cap and the
 /// order deletion log lines are emitted.
 fn cmp_child_delete_order(a: (&OsStr, bool), b: (&OsStr, bool)) -> std::cmp::Ordering {
@@ -694,15 +694,15 @@ fn cmp_child_delete_order(a: (&OsStr, bool), b: (&OsStr, bool)) -> std::cmp::Ord
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
     /// A top-level extraneous entry: `delete_in_dir()` calls `delete_item()`
-    /// without `DEL_DIR_IS_EMPTY` (generator.c:381-390), so a directory the cap
+    /// without `DEL_DIR_IS_EMPTY` (generator.c:407-416), so a directory the cap
     /// left populated is not counted in `skipped`.
     TopLevel,
     /// A child met while `delete_dir_contents()` empties a directory; it reaches
-    /// `delete_item(..., DEL_DIR_IS_EMPTY)` (delete.c:162), so a cap-saturated
+    /// `delete_item(..., DEL_DIR_IS_EMPTY)` (delete.c:241), so a cap-saturated
     /// non-empty directory is counted.
     Nested,
     /// A `--delete-missing-args` entry: `delete_item()` runs before
-    /// `DEL_NO_UID_WRITE` is computed (generator.c:1786-1791, :1813-1815).
+    /// `DEL_NO_UID_WRITE` is computed (generator.c:2157-2162, :2190-2192).
     MissingArg,
 }
 
@@ -711,9 +711,9 @@ enum Reach {
 /// process owns it and `am_root` is zero, else `None`. `am_root` is the
 /// non-zero test, so `--super` and `--fake-super` withhold the grant too.
 ///
-/// upstream: generator.c:383 / delete.c:155 - `!(fp->mode & S_IWUSR) &&
+/// upstream: generator.c:409 / delete.c:229 - `!(fp->mode & S_IWUSR) &&
 /// !am_root && fp->flags & FLAG_OWNED_BY_US` on the mode `get_dirlist()` read
-/// with `lstat`; flist.c:1903 sets `FLAG_OWNED_BY_US` when `st_uid ==
+/// with `lstat`; flist.c:1972 sets `FLAG_OWNED_BY_US` when `st_uid ==
 /// our_uid`, and the chmod is given `fp->mode | S_IWUSR`.
 pub(crate) fn owner_write_grant(metadata: &fs::Metadata, am_root: bool) -> Option<u32> {
     #[cfg(unix)]
@@ -739,9 +739,9 @@ fn owner_write_mode(mode: u32, uid: u32, am_root: bool) -> Option<u32> {
 /// checked: a refused chmod resurfaces as the removal's own error.
 /// `relative` is `path` below the transfer root.
 ///
-/// upstream: delete.c:61-69 `del_chmod()` (through the held directory when
-/// there is one), reached from delete.c:155-156 and delete.c:202-203;
-/// syscall.c:3971 returns early under `dry_run`.
+/// upstream: delete.c:62-69 `del_chmod()` (through the held directory when
+/// there is one), reached from delete.c:229-230 and delete.c:291-292;
+/// syscall.c:4483 returns early under `dry_run`.
 pub(crate) fn grant_owner_write_before_delete(
     context: &CopyContext,
     held: &HeldDir,
@@ -764,7 +764,7 @@ pub(crate) fn grant_owner_write_before_delete(
 /// directory's rmdir; a real one fails with ENOTEMPTY, but a dry run's
 /// "succeeds", so the directory is reported deleted.
 ///
-/// upstream: delete.c:111-113 (`!dirlist->used` -> DR_SUCCESS), delete.c:226
+/// upstream: delete.c:171-173 (`!dirlist->used` -> DR_SUCCESS), delete.c:321
 /// rmdir, syscall.c `do_rmdir()` returning 0 under `dry_run`.
 fn failed_listing_keeps_dir(context: &CopyContext) -> bool {
     !context.mode().is_dry_run()
@@ -793,7 +793,7 @@ const STAT_BATCH: usize = 4096;
 /// and callbacks stay sequential and in order.
 ///
 /// upstream: get_dirlist() -> send_directory() -> make_file() lstats every
-/// name; flist.c:1696-1699 drops one whose `readlink_stat` fails after
+/// name; flist.c:1755-1758 drops one whose `readlink_stat` fails after
 /// `readlink_stat(...) failed` with `io_error |= IOERR_GENERAL`.
 fn stat_children(
     context: &mut CopyContext,
@@ -872,7 +872,7 @@ fn listed_metadata(path: &Path) -> io::Result<fast_io::EntryMetadata> {
 /// `listed_as` is the kind the listing gave the entry, `None` for one that was
 /// not listed. The mount check belongs to the listing and only looks at
 /// directories, so one that was listed as something else is not entered. Its
-/// `unlink` fails and is reported, as upstream's does: delete.c:236 goes by the
+/// `unlink` fails and is reported, as upstream's does: delete.c:345 goes by the
 /// listed mode.
 fn remove_top_entry_capped(
     context: &mut CopyContext,
@@ -931,7 +931,7 @@ fn remove_top_entry_capped(
 /// depth-first (`delete_dir_contents`, reverse-sorted iteration), then the
 /// now-empty directory is itself subject to the same guard before its own
 /// removal. `skipped` accumulates the count reported to the user, matching
-/// upstream's `skipped_deletes` (`delete.c:218`).
+/// upstream's `skipped_deletes` (`delete.c:308`).
 ///
 /// `reach` says how upstream arrives at the entry; see [`Reach`].
 ///
@@ -953,7 +953,7 @@ fn remove_entry_capped(
         owner_write_grant,
     } = victim;
 
-    // upstream: generator.c:372 / delete.c:144-152 - a mount point is never
+    // upstream: generator.c:398 / delete.c:206-214 - a mount point is never
     // deleted and pins its enclosing directory as non-empty. Under
     // --one-file-system a directory on another device than the delete pass is
     // on is that mount point: preserve it and return `false` so the caller
@@ -962,7 +962,7 @@ fn remove_entry_capped(
     // top-level victim was checked when its directory was listed: upstream's
     // delete_item() does not look again, and a --delete-delay replay runs under
     // another boundary than the listing did. A missing argument was never
-    // listed, and generator.c:1786-1790 does not check it either. Under -xx the
+    // listed, and generator.c:2157-2161 does not check it either. Under -xx the
     // listing left the mount point out, so none arrives here.
     let mount_point = match reach {
         Reach::Nested => is_delete_mount_point(boundary_dev, held, path, file_type),
@@ -978,7 +978,7 @@ fn remove_entry_capped(
         }
     };
     if mount_point {
-        // upstream: delete.c:144-149 - inside delete_dir_contents() the mount
+        // upstream: delete.c:206-211 - inside delete_dir_contents() the mount
         // point is only a DEBUG_GTE(DEL, 1) note.
         debug_log!(
             Del,
@@ -989,9 +989,9 @@ fn remove_entry_capped(
         return Ok(false);
     }
 
-    // upstream: generator.c:383-384 sets DEL_NO_UID_WRITE for a top-level
-    // entry and delete.c:155-156 chmods each child, both before the
-    // delete.c:217 cap check; generator.c:1790 deletes a missing argument
+    // upstream: generator.c:409-410 sets DEL_NO_UID_WRITE for a top-level
+    // entry and delete.c:229-230 chmods each child, both before the
+    // delete.c:307 cap check; generator.c:2161 deletes a missing argument
     // without it.
     if reach != Reach::MissingArg {
         grant_owner_write_before_delete(context, held, path, entry_relative, owner_write_grant);
@@ -1005,9 +1005,9 @@ fn remove_entry_capped(
         };
         if !all_children_removed {
             // Contents survived because the cap was reached, so the directory
-            // cannot be removed. upstream: delete.c:179 prints this once per
+            // cannot be removed. upstream: delete.c:261 prints this once per
             // non-empty directory without flagging an I/O error. upstream
-            // delete.c:179 prints the transfer-relative name (`f_name`), not the
+            // delete.c:261 prints the transfer-relative name (`f_name`), not the
             // absolute destination path.
             info_log!(
                 Nonreg,
@@ -1015,13 +1015,13 @@ fn remove_entry_capped(
                 "cannot delete non-empty directory: {}",
                 entry_relative.display().to_string().replace('\\', "/")
             );
-            // upstream: delete.c:205-213 - a top-level directory that kept
+            // upstream: delete.c:294-303 - a top-level directory that kept
             // something goes to check_ret: no rmdir, and no count against the
             // cap.
             if reach != Reach::Nested {
                 return Ok(false);
             }
-            // upstream: delete.c:158-163 - a nested one still reaches
+            // upstream: delete.c:232-244 - a nested one still reaches
             // delete_item() with DEL_DIR_IS_EMPTY. That counts it once the cap
             // is spent and otherwise tries the rmdir, which names it again on
             // ENOTEMPTY and fails the run on any other error, such as EBUSY for
@@ -1053,8 +1053,8 @@ fn remove_entry_capped(
 /// The directory being emptied, held open so each child goes with one
 /// `unlinkat` against it instead of a fresh walk of its whole path.
 ///
-/// upstream: delete.c:49-77 `del_held_dfd()` / `del_unlink()`; the directory
-/// is held by `delete_dir_contents()` at delete.c:130-140.
+/// upstream: delete.c:50-77 `del_held_dfd()` / `del_unlink()`; the directory
+/// is held by `delete_dir_contents()` at delete.c:190-200.
 #[derive(Default)]
 pub(crate) struct HeldDir {
     #[cfg(unix)]
@@ -1093,7 +1093,7 @@ impl HeldDir {
     /// descriptor, or by path when nothing is held; `relative` is `path`
     /// below the transfer root, which picks `do_chmod_at()`'s arm.
     ///
-    /// upstream: delete.c:61-69 `del_chmod()`.
+    /// upstream: delete.c:62-69 `del_chmod()`.
     #[cfg(unix)]
     fn chmod(&self, path: &Path, relative: &Path, mode: u32) -> io::Result<()> {
         use std::os::fd::AsFd;
@@ -1110,7 +1110,7 @@ impl HeldDir {
     ///
     /// A non-directory that fails through the held descriptor is retried by
     /// full path (upstream delete.c:71-77 `del_unlink`); a directory is not
-    /// (delete.c:226).
+    /// (delete.c:321).
     fn remove(&self, path: &Path, file_type: impl Into<fast_io::EntryFileType>) -> io::Result<()> {
         let file_type = file_type.into();
         let fs = RealDeleteFs::default();
@@ -1167,7 +1167,7 @@ fn subtree_keeps_an_entry(context: &CopyContext, path: &Path, relative: &Path) -
     let Ok(entries) = fs::read_dir(path) else {
         return false;
     };
-    // upstream: delete.c:105 - the directory's own merge files judge its
+    // upstream: delete.c:165 - the directory's own merge files judge its
     // children (push_local_filters).
     let Ok(_merge_rules) = context.enter_destination_for_deletion(path, Some(relative)) else {
         return true;
@@ -1182,7 +1182,7 @@ fn subtree_keeps_an_entry(context: &CopyContext, path: &Path, relative: &Path) -
 
 /// Reports a removal the capped delete pass could not make and records it
 /// for the exit code; the pass keeps deleting siblings and the transfer goes
-/// on (upstream: delete.c:264-267, `DR_FAILURE` never aborts the pass).
+/// on (upstream: delete.c:373-376, `DR_FAILURE` never aborts the pass).
 /// Returns `false`, the entry's "not removed" result.
 fn step_over_delete_failure(
     context: &mut CopyContext,
@@ -1213,9 +1213,9 @@ fn destination_path(destination: &Path, relative: Option<&Path>, name: &Path) ->
 /// `--ignore-errors` is given. Returns `false` for a directory that vanished,
 /// which upstream passes over silently.
 ///
-/// upstream: flist.c:2376-2385 send_directory() - `io_error |=
+/// upstream: flist.c:2453-2462 send_directory() - `io_error |=
 /// IOERR_GENERAL; rsyserr(FERROR_XFER, errno, "opendir %s failed", ...)`
-/// unless errno is ENOENT; generator.c:339-346 delete_in_dir() then skips.
+/// unless errno is ENOENT; generator.c:365-372 delete_in_dir() then skips.
 fn report_unlistable_dir(context: &mut CopyContext, path: &Path, error: &io::Error) -> bool {
     if error.kind() == io::ErrorKind::NotFound {
         return false;
@@ -1232,7 +1232,7 @@ fn report_unlistable_dir(context: &mut CopyContext, path: &Path, error: &io::Err
 /// Reports a filter file at the destination that exists but could not be read.
 /// No directory is swept after that. Any other error is returned.
 ///
-/// upstream: exclude.c:1703-1723 goes on without the rules. Here the files that
+/// upstream: exclude.c:1721-1741 goes on without the rules. Here the files that
 /// they may protect stay, and the run exits 23.
 fn report_unreadable_filter_file(
     context: &mut CopyContext,
@@ -1257,7 +1257,7 @@ fn report_unreadable_filter_file(
 
 /// Prints upstream's notice for a directory that keeps some of its contents.
 ///
-/// upstream: delete.c:178-180 / delete.c:260-262 - FINFO with the
+/// upstream: delete.c:260-262 / delete.c:369-371 - FINFO with the
 /// transfer-relative name, shown at the default verbosity; NONREG is oc's info
 /// category present at verbose level 0.
 fn report_non_empty_dir(name: &Path) {
@@ -1271,7 +1271,7 @@ fn report_non_empty_dir(name: &Path) {
 
 /// Prints upstream's diagnostic for an entry the delete pass could not remove.
 ///
-/// upstream: delete.c:264-266 - `rsyserr(FERROR_XFER, errno, "delete_file:
+/// upstream: delete.c:373-375 - `rsyserr(FERROR_XFER, errno, "delete_file:
 /// %s(%s) failed", what, fbuf)`, from the generator, with the
 /// transfer-relative name.
 fn report_delete_failure(is_dir: bool, name: &Path, error: &io::Error) {
@@ -1287,8 +1287,8 @@ fn report_delete_failure(is_dir: bool, name: &Path, error: &io::Error) {
 /// upstream's reverse-sorted delete order, returning `Some(false)` when any
 /// child survived and `None` when `path` vanished before it could be read.
 ///
-/// upstream: delete.c:91-181 `delete_dir_contents()` - each child reaches
-/// `delete_item(..., DEL_DIR_IS_EMPTY)` and so the `delete.c:217` cap.
+/// upstream: delete.c:151-263 `delete_dir_contents()` - each child reaches
+/// `delete_item(..., DEL_DIR_IS_EMPTY)` and so the `delete.c:307` cap.
 fn remove_children_capped(
     context: &mut CopyContext,
     path: &Path,
@@ -1300,7 +1300,7 @@ fn remove_children_capped(
     // order before considering the directory itself.
     let read_dir = match fs::read_dir(path) {
         Ok(read_dir) => read_dir,
-        // upstream: delete.c:109-113 - a directory that cannot be listed counts
+        // upstream: delete.c:169-173 - a directory that cannot be listed counts
         // as empty, so its own rmdir comes next and reports what it meets.
         Err(error) => {
             let reported = report_unlistable_dir(context, path, &error);
@@ -1322,7 +1322,7 @@ fn remove_children_capped(
             children.push(child);
         }
     })?;
-    // upstream: delete.c:105 - push_local_filters() loads this directory's
+    // upstream: delete.c:165 - push_local_filters() loads this directory's
     // own merge files before its children are judged; the guard pops them.
     let _merge_rules = match context.enter_destination_for_deletion(path, Some(entry_relative)) {
         Ok(rules) => rules,
@@ -1340,7 +1340,7 @@ fn remove_children_capped(
         )
     });
     children.reverse();
-    // upstream: delete.c:114-140 - an empty listing returns before the
+    // upstream: delete.c:174-200 - an empty listing returns before the
     // directory is held; a dry run removes nothing, so it holds nothing.
     let held = if children.is_empty() || context.mode().is_dry_run() {
         HeldDir::default()
@@ -1352,7 +1352,7 @@ fn remove_children_capped(
     for child in children {
         let child_path = path.join(&child.name);
         let child_relative = entry_relative.join(&child.name);
-        // upstream: delete.c:108-110 - get_dirlist() leaves out a child the
+        // upstream: delete.c:168-170 - get_dirlist() leaves out a child the
         // filters protect, and counts it so the directory stays non-empty.
         if !context.allows_deletion(&child_relative, child.file_type.is_dir()) {
             all_children_removed = false;
@@ -1377,14 +1377,14 @@ fn remove_children_capped(
 /// standing.
 ///
 /// The children are ordinary capped deletions - `delete_dir_contents()` strips
-/// `DEL_MAKE_ROOM` before it recurses (`delete.c:126`) - so they are logged,
+/// `DEL_MAKE_ROOM` before it recurses (`delete.c:186`) - so they are logged,
 /// counted against the run-wide limit, and every one the cap refuses joins the
 /// run's `skipped_deletes`. The obstacle node itself stays exempt.
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:126` - `flags & ~(DEL_RECURSE|DEL_MAKE_ROOM|DEL_NO_UID_WRITE)`
-/// - `delete.c:217-218` - the cap, with `skipped_deletes++`
+/// - `delete.c:186` - `flags & ~(DEL_RECURSE|DEL_MAKE_ROOM|DEL_NO_UID_WRITE)`
+/// - `delete.c:307-308` - the cap, with `skipped_deletes++`
 pub(crate) fn clear_make_room_contents_capped(
     context: &mut CopyContext,
     destination: &Path,
@@ -1406,8 +1406,8 @@ pub(crate) fn clear_make_room_contents_capped(
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:193-266` - `delete_item()`
-/// - `generator.c:1786-1792` - the `--delete-missing-args` caller
+/// - `delete.c:276-375` - `delete_item()`
+/// - `generator.c:2157-2163` - the `--delete-missing-args` caller
 pub(crate) fn delete_named_entry(
     context: &mut CopyContext,
     path: &Path,
@@ -1429,7 +1429,7 @@ pub(crate) fn delete_named_entry(
 }
 
 /// Returns `true` when the running deletion count has reached the configured
-/// `--max-delete` limit. upstream: delete.c:217 `stats.deleted_files >= max_delete`.
+/// `--max-delete` limit. upstream: delete.c:307 `stats.deleted_files >= max_delete`.
 fn cap_reached(context: &CopyContext) -> bool {
     context
         .options()
@@ -1456,7 +1456,7 @@ fn delete_leaf(
 ) -> Result<bool, LocalCopyError> {
     let is_dir = file_type.is_dir();
 
-    // upstream: delete.c:228 - back up an extraneous file before deletion only
+    // upstream: delete.c:323 - back up an extraneous file before deletion only
     // when `backup_dir || !is_backup_file(fbuf)`.
     if !context.mode().is_dry_run()
         && !is_dir
@@ -1476,7 +1476,7 @@ fn delete_leaf(
                 &error,
             ));
         }
-        // upstream: delete.c:230 - the delete pass calls `make_backup(fbuf,
+        // upstream: delete.c:325 - the delete pass calls `make_backup(fbuf,
         // True)`, skipping the hard-link tier since the item is unlinked
         // outright right after regardless of which strategy placed it.
         if context
@@ -1490,7 +1490,7 @@ fn delete_leaf(
     // A directory can survive its own delete when in-place suffix backups
     // (`--backup` without `--backup-dir`) renamed its contents to `name~`,
     // leaving it non-empty. Upstream `delete_dir_contents` reports this as the
-    // benign `DR_NOT_EMPTY` (delete.c:179): print the notice, keep the
+    // benign `DR_NOT_EMPTY` (delete.c:261): print the notice, keep the
     // directory, do not flag an I/O error or count a deletion. The rmdir must
     // therefore run before the deletion is recorded so the `*deleting` event is
     // only emitted for a directory that is actually removed.
@@ -1500,7 +1500,7 @@ fn delete_leaf(
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) if is_dir_not_empty(&error) => {
-                    // upstream delete.c:179 prints the transfer-relative name
+                    // upstream delete.c:261 prints the transfer-relative name
                     // (`f_name`), not the absolute destination path.
                     info_log!(
                         Nonreg,
@@ -1508,7 +1508,7 @@ fn delete_leaf(
                         "cannot delete non-empty directory: {}",
                         entry_relative.display().to_string().replace('\\', "/")
                     );
-                    // upstream: delete.c:259-263 - DR_NOT_EMPTY keeps the parent.
+                    // upstream: delete.c:368-372 - DR_NOT_EMPTY keeps the parent.
                     return Ok(false);
                 }
                 Err(error) => {
@@ -1573,7 +1573,7 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
     relative: Option<&Path>,
     source_entries: &[S],
 ) -> Result<Option<DeletePlan>, LocalCopyError> {
-    // upstream: generator.c:349 delete_in_dir() - the delete pass calls
+    // upstream: generator.c:375 delete_in_dir() - the delete pass calls
     // `change_local_filter_dir(fbuf, F_DEPTH(file))` with the destination
     // directory so the receiver applies any per-dir merge rules found in the
     // directory being scanned, INHERITING an ancestor directory's rules into
@@ -1597,8 +1597,8 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
         .iter()
         .map(|s| normalize_filename_for_compare(s.as_ref()))
         .collect();
-    // upstream: flist.c:2750 send_file_list() folds EVERY source operand into
-    // one flist, so delete_in_dir() (generator.c:1924-1927) can never remove an
+    // upstream: flist.c:2827 send_file_list() folds EVERY source operand into
+    // one flist, so delete_in_dir() (generator.c:2362-2365) can never remove an
     // entry a sibling operand supplies. oc walks each source live; the sources
     // orchestrator pre-computes the sibling contributions per destination
     // directory, and every plan builder folds them into the keep set here -
@@ -1662,7 +1662,7 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
             Some(base) => base.join(&name_path),
             None => name_path.clone(),
         };
-        // upstream: generator.c:381 - a missing argument is in the file list,
+        // upstream: generator.c:407 - a missing argument is in the file list,
         // so the pass leaves its name to the visit of the argument.
         if context.is_missing_operand(&entry_relative) {
             continue;
@@ -1675,19 +1675,19 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
             )
         })?;
 
-        // upstream: generator.c:372-377 delete_in_dir() skips a dest directory
+        // upstream: generator.c:398-403 delete_in_dir() skips a dest directory
         // flagged FLAG_MOUNT_DIR ("cannot delete mount point"). Under
         // --one-file-system a destination directory on a different device than
         // the scanned one is that mount point: exclude it from the plan so it
         // is neither unlinked nor `remove_dir_all`'d. Its parent is the
         // source-present scanned directory, which is never a deletion candidate,
-        // so the parent is left in place (delete.c:144-152 parent pinning).
+        // so the parent is left in place (delete.c:206-214 parent pinning).
         let path = destination.join(&name_path);
         let mount_point =
             match is_delete_mount_point(boundary_dev, &HeldDir::default(), &path, file_type) {
                 Ok(mount_point) => mount_point,
                 Err(error) => {
-                    // upstream: flist.c:1664-1671 - a filter that keeps the name
+                    // upstream: flist.c:1723-1730 - a filter that keeps the name
                     // is asked before the error is reported.
                     if context.allows_deletion(&entry_relative, false)
                         && context.allows_deletion(&entry_relative, true)
@@ -1812,11 +1812,11 @@ fn classify_kind(file_type: impl Into<fast_io::EntryFileType>) -> DeleteEntryKin
 ///
 /// Directories recurse into their contents so per-entry counters match
 /// upstream's `delete_in_dir` walk (one count per leaf, mirroring
-/// `target/interop/upstream-src/rsync-3.5.2/generator.c:320-395`).
+/// `target/interop/upstream-src/rsync-3.5.3/generator.c:346-421`).
 ///
 /// Every directory the walk lists is kept once, as a shared [`Listing`]; the
 /// rows name entries by position in it and the emitter drains the same plan,
-/// so no name is copied (upstream: delete.c:91-183 delete_dir_contents keeps
+/// so no name is copied (upstream: delete.c:151-265 delete_dir_contents keeps
 /// one dirlist per directory and deletes from it).
 fn apply_delete_side_effects(
     context: &mut CopyContext,
@@ -1854,7 +1854,7 @@ fn apply_delete_side_effects(
             }
         };
         let file_type = metadata.file_type();
-        // upstream: generator.c:383-384 - a top-level entry we own but cannot
+        // upstream: generator.c:409-410 - a top-level entry we own but cannot
         // write gets u+w (DEL_NO_UID_WRITE) before delete_item() empties,
         // backs up or removes it.
         grant_owner_write_before_delete(
@@ -1885,7 +1885,7 @@ fn apply_delete_side_effects(
             }
         }
 
-        // upstream: delete.c:228 - back up an extraneous file before deletion
+        // upstream: delete.c:323 - back up an extraneous file before deletion
         // only when `backup_dir || !is_backup_file(fbuf)`. A name that already
         // ends in the backup suffix is unlinked directly (no re-backup to
         // `<name><suffix><suffix>`); the emitter below performs that unlink.
@@ -1894,7 +1894,7 @@ fn apply_delete_side_effects(
                 .options()
                 .should_backup_before_delete(entry.name.as_os_str())
         {
-            // upstream: delete.c:230 - prefer_rename=True; the item is
+            // upstream: delete.c:325 - prefer_rename=True; the item is
             // unlinked outright right after, so skip the hard-link tier.
             if context
                 .backup_before_delete(&path, Some(entry_relative.as_path()), file_type)?
@@ -2009,7 +2009,7 @@ enum DeletionRow {
         entry: EntryRef,
         kind: DeleteEntryKind,
     },
-    /// `cannot delete non-empty directory: <name>` (upstream: delete.c:178-180).
+    /// `cannot delete non-empty directory: <name>` (upstream: delete.c:260-262).
     NotEmpty(EntryRef),
 }
 
@@ -2062,7 +2062,7 @@ fn commit_deletion_rows(
 ///
 /// Returns `false` when a directory in the subtree could not be listed. Such
 /// a directory and its ancestors keep their unlisted contents, so they are
-/// reported as non-empty instead of deleted (upstream: delete.c:178-180).
+/// reported as non-empty instead of deleted (upstream: delete.c:260-262).
 pub(crate) fn record_directory_subtree(
     context: &mut CopyContext,
     path_buf: &mut PathBuf,
@@ -2081,7 +2081,7 @@ pub(crate) fn record_directory_subtree(
 ///
 /// Each listed directory becomes one [`Listing`] the rows point into, so the
 /// emitter removes the subtree from this one listing instead of listing it
-/// again (upstream: delete.c:91-183 delete_dir_contents lists a directory once
+/// again (upstream: delete.c:151-265 delete_dir_contents lists a directory once
 /// and deletes from that list).
 fn collect_directory_subtree(
     context: &mut CopyContext,
@@ -2102,7 +2102,7 @@ fn collect_directory_subtree(
     // `get_dirlist`'s sorted order), so the emitted `*deleting` lines match
     // upstream byte-for-byte.
     //
-    // upstream: delete.c:155-156 - a child we own but cannot write gets u+w
+    // upstream: delete.c:229-230 - a child we own but cannot write gets u+w
     // before it is entered or removed, through the directory
     // delete_dir_contents() holds. The grant adds no read or search
     // permission, so making it while listing leaves the same tree as making it
@@ -2161,7 +2161,7 @@ fn collect_directory_subtree(
 /// Removes the source entry after a successful copy when `--remove-source-files`
 /// is active, applying upstream's `successful_send` safety guards first.
 ///
-/// Mirrors upstream `successful_send()` (sender.c:404). Before unlinking the
+/// Mirrors upstream `successful_send()` (sender.c:410). Before unlinking the
 /// source the guards run in order:
 ///
 /// 1. **Re-stat** the source (`do_lstat`). A vanished source (`ENOENT`) is the
@@ -2183,8 +2183,8 @@ fn collect_directory_subtree(
 ///
 /// # Upstream Reference
 ///
-/// - `sender.c:396` `successful_send()`
-/// - `log.c:338` / `main.c:1710` `got_xfer_error` -> `RERR_PARTIAL`
+/// - `sender.c:410` `successful_send()`
+/// - `log.c:607` / `main.c:1904` `got_xfer_error` -> `RERR_PARTIAL`
 pub(crate) fn remove_source_entry_if_requested(
     context: &mut CopyContext,
     source: &Path,
@@ -2220,7 +2220,7 @@ pub(crate) fn remove_opened_source_if_requested(
         return Ok(());
     }
 
-    // Unlike upstream: receiver.c:1344 sends MSG_SUCCESS for a file whose final
+    // Unlike upstream: receiver.c:1504 sends MSG_SUCCESS for a file whose final
     // ftruncate failed, and the sender removes the only good copy. The failure
     // was reported when it happened.
     if context.is_undelivered(destination) {
@@ -2230,7 +2230,7 @@ pub(crate) fn remove_opened_source_if_requested(
     let target = match RemovalTarget::resolve(context, source) {
         Ok(target) => target,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        // upstream: sender.c:430-434,467-468 - a parent that cannot be resolved
+        // upstream: sender.c:436-440,473-474 - a parent that cannot be resolved
         // is reported and nothing is removed.
         Err(error) => {
             logging::escape::eprint_terminal_fmt(format_args!(
@@ -2243,14 +2243,14 @@ pub(crate) fn remove_opened_source_if_requested(
         }
     };
 
-    // upstream: sender.c:435-437 - re-stat the source before removing it,
+    // upstream: sender.c:441-443 - re-stat the source before removing it,
     // through the link under --copy-links.
     let follow = context.sender_options().copy_links_enabled();
     let current = match target.stat(follow) {
         Ok(metadata) => metadata,
-        // upstream: sender.c:466-467 - ENOENT is the benign "already removed" case.
+        // upstream: sender.c:472-473 - ENOENT is the benign "already removed" case.
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        // upstream: sender.c:438-439,179-180 - any other re-lstat failure is an
+        // upstream: sender.c:444-445,190-191 - any other re-lstat failure is an
         // FERROR_XFER: leave the source in place and finish RERR_PARTIAL (23).
         Err(error) => {
             logging::escape::eprint_terminal_fmt(format_args!(
@@ -2263,14 +2263,14 @@ pub(crate) fn remove_opened_source_if_requested(
         }
     };
 
-    // upstream: sender.c:156 - directories are never removed. Prefer the
+    // upstream: sender.c:159 - directories are never removed. Prefer the
     // freshly-stat'd type; fall back to the copy-time type only if it is a dir.
     let _ = file_type;
     if current.file_type().is_dir() {
         return Ok(());
     }
 
-    // upstream: sender.c:442-449 - refuse removal when the source is the very
+    // upstream: sender.c:448-455 - refuse removal when the source is the very
     // inode just written to the destination (local_server num_dev_ino_buf).
     #[cfg(unix)]
     {
@@ -2288,7 +2288,7 @@ pub(crate) fn remove_opened_source_if_requested(
     #[cfg(not(unix))]
     let _ = destination;
 
-    // upstream: sender.c:451-460 - refuse to remove a source that changed size
+    // upstream: sender.c:457-466 - refuse to remove a source that changed size
     // or modification time since it was copied.
     if source_identity_changed(recorded, &current) {
         logging::escape::eprint_terminal_fmt(format_args!(
@@ -2317,7 +2317,7 @@ pub(crate) fn remove_opened_source_if_requested(
         return Ok(());
     }
 
-    // upstream: sender.c:462 - do_unlink(fname) once every guard passed.
+    // upstream: sender.c:468 - do_unlink(fname) once every guard passed.
     match target.unlink() {
         Ok(()) => {
             info_log!(Remove, 1, "removing source {}", source.display());
@@ -2335,9 +2335,9 @@ pub(crate) fn remove_opened_source_if_requested(
             context.register_progress();
             Ok(())
         }
-        // upstream: sender.c:465-466 - ENOENT after the guards is still benign.
+        // upstream: sender.c:471-472 - ENOENT after the guards is still benign.
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        // upstream: sender.c:463,179-180 - a failed unlink is an FERROR_XFER:
+        // upstream: sender.c:469,190-191 - a failed unlink is an FERROR_XFER:
         // record the soft error so the run finishes RERR_PARTIAL (23).
         Err(error) => {
             logging::escape::eprint_terminal_fmt(format_args!(
@@ -2428,7 +2428,7 @@ impl RemovalTarget {
 /// only when the recorded timestamp carried nanoseconds (upstream gates the
 /// nsec compare on `NSEC_BUMP`, i.e. a transmitted `FLAG_MOD_NSEC`).
 ///
-/// upstream: sender.c:451-460
+/// upstream: sender.c:457-466
 #[cfg(unix)]
 fn source_identity_changed(recorded: &fs::Metadata, current: &fast_io::EntryMetadata) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -2441,7 +2441,7 @@ fn source_identity_changed(recorded: &fs::Metadata, current: &fast_io::EntryMeta
 /// inode - i.e. the source *is* the file just written to the destination, so
 /// removing it would delete the destination.
 ///
-/// upstream: sender.c:443-448 `(int64)st.st_dev == IVAL64(num_dev_ino_buf, 4)`
+/// upstream: sender.c:449-454 `(int64)st.st_dev == IVAL64(num_dev_ino_buf, 4)`
 #[cfg(unix)]
 fn is_destination_inode(source: &fast_io::EntryMetadata, destination: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -2452,7 +2452,7 @@ fn is_destination_inode(source: &fast_io::EntryMetadata, destination: &fs::Metad
 /// modification time. `recorded` and `current` are both the untouched source at
 /// different instants, so an equality compare never spuriously fires.
 ///
-/// upstream: sender.c:451-460
+/// upstream: sender.c:457-466
 #[cfg(not(unix))]
 fn source_identity_changed(recorded: &fs::Metadata, current: &fast_io::EntryMetadata) -> bool {
     if recorded.len() != current.len() {
@@ -2486,7 +2486,7 @@ mod sender_remove_guard_tests {
     #[test]
     fn grown_source_is_not_removed() {
         // Data safety: the file grew after it was copied; removing it now would
-        // destroy bytes we never sent (sender.c:443 st_size compare).
+        // destroy bytes we never sent (sender.c:457 st_size compare).
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("f");
         fs::write(&path, b"data").expect("write");
@@ -2499,7 +2499,7 @@ mod sender_remove_guard_tests {
     #[test]
     fn retouched_source_is_not_removed() {
         // Data safety: same size but a newer mtime means the file was rewritten
-        // in place; upstream refuses the remove (sender.c:451 st_mtime compare).
+        // in place; upstream refuses the remove (sender.c:457 st_mtime compare).
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("f");
         fs::write(&path, b"data").expect("write");
@@ -2542,7 +2542,7 @@ mod sender_remove_guard_tests {
     fn hardlinked_source_and_destination_share_inode() {
         // Data safety: when the destination is a hard link to the source they
         // share dev/ino, so upstream refuses the sender remove that would
-        // otherwise delete the destination (sender.c:434-441).
+        // otherwise delete the destination (sender.c:448-455).
         let dir = tempfile::tempdir().expect("tempdir");
         let source = dir.path().join("src");
         let destination = dir.path().join("dst");
@@ -2585,8 +2585,8 @@ mod mount_boundary_tests {
     /// an ordinary deletion candidate; an entry on any other device is a mount
     /// point that must be preserved.
     ///
-    /// upstream: flist.c:1719 (`st.st_dev != filesystem_dev` -> FLAG_MOUNT_DIR),
-    /// generator.c:337 (delete_in_dir skips it).
+    /// upstream: flist.c:1778 (`st.st_dev != filesystem_dev` -> FLAG_MOUNT_DIR),
+    /// generator.c:398 (delete_in_dir skips it).
     #[test]
     fn mount_boundary_predicate_distinguishes_devices() {
         const ROOT_DEV: u64 = 0x10;
@@ -2716,7 +2716,7 @@ mod mount_boundary_tests {
                     "a same-device directory must remain deletable",
                 );
                 // A non-directory on a foreign device is not a mount point:
-                // upstream restricts FLAG_MOUNT_DIR to S_ISDIR (flist.c:1729).
+                // upstream restricts FLAG_MOUNT_DIR to S_ISDIR (flist.c:1788).
                 assert!(
                     !is_delete_mount_point(
                         Some(MountBoundary::new(ROOT_DEV)),
@@ -2776,7 +2776,7 @@ mod pinned_victim_tests {
     /// The wholesale removal of a kept directory stops at whichever child it
     /// cannot open first, so a sibling that sorts after it in readdir order
     /// survived while its `deleting` row printed. Each victim must go on its
-    /// own (upstream: delete.c:141-183 delete_dir_contents()).
+    /// own (upstream: delete.c:201-265 delete_dir_contents()).
     #[test]
     fn a_kept_directory_loses_each_recorded_victim() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -2828,7 +2828,7 @@ mod pinned_victim_tests {
     }
 
     /// A subdirectory that still holds an entry is named non-empty in its own
-    /// place in the walk (upstream: delete.c:260-263).
+    /// place in the walk (upstream: delete.c:369-372).
     #[test]
     fn a_subdirectory_left_non_empty_becomes_a_not_empty_row() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -2862,7 +2862,7 @@ mod held_dir_tests {
     }
 
     /// The point of holding the directory: a child goes through it without
-    /// walking the path again (upstream: delete.c:130-140 + del_unlink).
+    /// walking the path again (upstream: delete.c:190-200 + del_unlink).
     #[test]
     fn children_go_through_the_held_directory() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -2898,7 +2898,7 @@ mod held_dir_tests {
         assert!(!child.exists());
     }
 
-    /// A directory gets no fallback: upstream delete.c:226 picks the held rmdir
+    /// A directory gets no fallback: upstream delete.c:321 picks the held rmdir
     /// or the path one, never both.
     #[test]
     fn a_directory_the_held_directory_misses_is_not_retried_by_path() {
@@ -2934,7 +2934,7 @@ mod nested_plan_tests {
     use crate::delete::{DeleteEvent, RecordingDeleteFs};
     use crate::local_copy::{LocalCopyExecution, LocalCopyOptions};
 
-    /// upstream generator.c:366-392 finishes one extraneous entry before the
+    /// upstream generator.c:392-418 finishes one extraneous entry before the
     /// next, so a chunk closes after each directory while a run of files
     /// stays together.
     #[test]
@@ -2968,7 +2968,7 @@ mod nested_plan_tests {
         );
     }
 
-    /// upstream delete.c:91-183 `delete_dir_contents` lists a doomed directory
+    /// upstream delete.c:151-265 `delete_dir_contents` lists a doomed directory
     /// once and deletes from that listing. The side-effect pass already lists
     /// it, so the emitter must drain that listing entry by entry; a single
     /// `remove_dir_all` event would mean the directory is listed a second time.
@@ -2992,7 +2992,7 @@ mod nested_plan_tests {
             kind,
         };
         // Reverse listing order, recursing into a directory before its older
-        // siblings (delete.c:140-162).
+        // siblings (delete.c:200-241).
         assert_eq!(
             recorder.events(),
             vec![
@@ -3004,7 +3004,7 @@ mod nested_plan_tests {
             ],
         );
     }
-    /// upstream generator.c:383-384 and delete.c:155-156 chmod an owned
+    /// upstream generator.c:409-410 and delete.c:229-230 chmod an owned
     /// directory u+w (DEL_NO_UID_WRITE) before emptying it, so a doomed tree
     /// whose directories lack the owner write bit is still removed.
     #[cfg(unix)]
@@ -3048,7 +3048,7 @@ mod nested_plan_tests {
     }
 
     /// The `--max-delete` walk grants owner write the same way
-    /// (generator.c:383-384, delete.c:155-156): rsync 3.5.2 removes the whole
+    /// (generator.c:409-410, delete.c:229-230): rsync 3.5.2 removes the whole
     /// read-only tree under a cap it does not reach.
     #[cfg(unix)]
     #[test]
@@ -3073,7 +3073,7 @@ mod nested_plan_tests {
         assert!(!dst.join("doomed").exists(), "doomed tree left behind");
     }
 
-    /// A dry run never chmods (syscall.c:3971 returns before the call).
+    /// A dry run never chmods (syscall.c:4483 returns before the call).
     #[cfg(unix)]
     #[test]
     fn a_capped_dry_run_leaves_owner_write_off() {
@@ -3106,7 +3106,7 @@ mod nested_plan_tests {
     }
 
     /// Whether the delete pass may chmod: upstream sets `DEL_NO_UID_WRITE` only
-    /// when `!am_root` (generator.c:383, delete.c:155).
+    /// when `!am_root` (generator.c:409, delete.c:229).
     #[cfg(unix)]
     fn grants_owner_write() -> bool {
         !rustix::process::geteuid().is_root()
@@ -3149,7 +3149,7 @@ mod nested_plan_tests {
 
     /// The u+w grant lands on the inode, so a hard link kept outside the
     /// destination shows it: rsync 3.5.2 leaves the kept name 0644 after
-    /// deleting a 0444 link (delete.c:155-156 chmods each listed child), on
+    /// deleting a 0444 link (delete.c:229-230 chmods each listed child), on
     /// the uncapped and the capped walk alike.
     #[cfg(unix)]
     #[test]
@@ -3251,7 +3251,7 @@ mod nested_plan_tests {
     }
 
     // CVE-2026-29518: a symlink swapped in after the listing must not carry the
-    // u+w grant out of the destination. upstream: delete.c:61-69 del_chmod ->
+    // u+w grant out of the destination. upstream: delete.c:62-69 del_chmod ->
     // do_chmod_atfd -> do_fchmodat_nofollow, which refuses a symlink leaf.
     #[cfg(unix)]
     #[test]
@@ -3279,7 +3279,7 @@ mod nested_plan_tests {
     // With nothing held, a name below a subdirectory of the destination goes
     // through do_chmod_at's confined arm: secure_relative_dirfd() on the
     // parent, then do_fchmodat_nofollow() on the leaf, which refuses a symlink
-    // (syscall.c:2026-2042). The swapped-in link is not followed.
+    // (syscall.c:2336-2352). The swapped-in link is not followed.
     #[cfg(unix)]
     #[test]
     fn the_grant_by_path_below_a_subdirectory_never_follows_a_swapped_symlink() {
@@ -3299,7 +3299,7 @@ mod nested_plan_tests {
     }
 
     // A name directly in the destination root has no slash, so do_chmod_at
-    // hands it to do_chmod() (syscall.c:2023-2025): lchmod first, and chmod -
+    // hands it to do_chmod() (syscall.c:2333-2335): lchmod first, and chmod -
     // which follows - only where lchmod reports ENOTSUP, as Linux does for a
     // symlink. Elsewhere lchmod changes the link itself and the target keeps
     // its mode.
@@ -3328,7 +3328,7 @@ mod nested_plan_tests {
         assert_eq!(granted, expected);
     }
 
-    // The chmod is given the listed mode with S_IWUSR added (delete.c:155-156
+    // The chmod is given the listed mode with S_IWUSR added (delete.c:229-230
     // `fp->mode | S_IWUSR`); a mode change made after the listing is not read
     // back, on either route.
     #[cfg(unix)]
@@ -3358,7 +3358,7 @@ mod nested_plan_tests {
     }
 
     // DEL_NO_UID_WRITE needs a mode without S_IWUSR and am_root == 0
-    // (generator.c:383, delete.c:155); --super and --fake-super make am_root
+    // (generator.c:409, delete.c:229); --super and --fake-super make am_root
     // non-zero, so they withhold the grant like root does.
     #[cfg(unix)]
     #[test]

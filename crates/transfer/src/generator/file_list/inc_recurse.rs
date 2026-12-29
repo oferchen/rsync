@@ -12,14 +12,14 @@
 //! 2. For each sub-list (received in depth-first order): dirs in that sub-list
 //!
 //! Our `parent_dir_ndx` values in `PendingSegment` must match these indices
-//! exactly, or the receiver's dirname validation at `flist.c:3170-3177` will
+//! exactly, or the receiver's dirname validation at `flist.c:3273-3280` will
 //! reject entries with "ABORTING due to invalid path from sender".
 //!
 //! # Upstream Reference
 //!
 //! - `flist.c:add_dirs_to_tree()` - organizes dirs into traversal tree
 //! - `flist.c:send_extra_file_list()` - sends one segment per directory
-//! - `flist.c:recv_file_list()` line 2643 - appends dirs to `dir_flist`
+//! - `flist.c:recv_file_list()` line 3283 - appends dirs to `dir_flist`
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,7 +42,7 @@ impl GeneratorContext {
     /// An entry whose parent directory is missing from the list cannot be
     /// segmented; it is reported as a transfer error rather than emitted
     /// silently, because the resulting initial-list row carries a non-empty
-    /// dirname and a conformant receiver aborts on it (`flist.c:3491-3506`).
+    /// dirname and a conformant receiver aborts on it (`flist.c:3594-3609`).
     pub(in crate::generator) fn partition_file_list_for_inc_recurse(&mut self) {
         if !self.inc_recurse() || self.file_list.is_empty() {
             return;
@@ -69,7 +69,7 @@ impl GeneratorContext {
 
         let plan = protocol::flist::SubListPlan::new(self.file_list.as_slice());
         for &orphan in &plan.orphans {
-            // upstream: flist.c:3239 - the receiver's wording for the same
+            // upstream: flist.c:3331 - the receiver's wording for the same
             // condition. Reported here, on the side that can name the offending
             // source, and as FERROR_XFER so the run cannot exit 0 with a file
             // list the peer will reject.
@@ -151,7 +151,7 @@ impl GeneratorContext {
             });
         }
         self.incremental.pending_segments = pending;
-        // upstream: flist.c:828-835 - hard-link leaders and gnums follow the
+        // upstream: flist.c:845-852 - hard-link leaders and gnums follow the
         // send order this reorder just fixed, gaps included. The lazy producer
         // never reaches here: `--hard-links` makes it ineligible.
         #[cfg(any(unix, windows))]
@@ -159,7 +159,7 @@ impl GeneratorContext {
             self.assign_hardlink_indices();
         }
         // The initial list itemizes the transfer root `.` via its own gap NDX
-        // (`ndx_start - 1`) when the first entry is `.`. upstream flist.c:2823
+        // (`ndx_start - 1`) when the first entry is `.`. upstream flist.c:2900
         // keeps `flist->parent_ndx` (pointing at dir_flist[0] == `.`) unless the
         // first sorted entry's basename differs from ".", in which case the root
         // has no directory row. `.` is always the first initial entry (flat 0)
@@ -198,14 +198,14 @@ impl GeneratorContext {
         parent_flat_idx: usize,
     ) -> std::io::Result<PendingSegment> {
         let flist_start = self.file_list.len();
-        // upstream: flist.c:2233 interpret_stat_error - a directory that
+        // upstream: flist.c:2306 interpret_stat_error - a directory that
         // vanished between the initial listing and its lazy scan is reported
         // as vanished (IOERR_VANISHED, exit 24), not as a general opendir
         // error, and yields an empty sub-list rather than aborting. Stat
         // before opendir so an ENOENT is attributed here, mirroring the
         // generator's own vanish idiom at protocol_io.rs record_open_failure.
         match std::fs::symlink_metadata(dir_path) {
-            // upstream: flist.c:2584-2592 send1extra() - under -x each
+            // upstream: flist.c:2661-2669 send1extra() - under -x each
             // expanded directory sets the device its children are compared
             // against (scan_link_stat follows a dirlink under -k).
             Ok(_) if self.config.flags.one_file_system > 0 => {
@@ -342,10 +342,10 @@ impl GeneratorContext {
             let Some(lp) = self.lazy_producer.as_ref() else {
                 return Ok(None);
             };
-            // upstream: flist.c:3101-3105 - a root with no directory to
+            // upstream: flist.c:3193-3197 - a root with no directory to
             // expand writes NDX_FLIST_EOF straight from send_file_list() and
             // leaves the root's filter scope pushed; only the walk popping
-            // past the root after a sub-list resets it (flist.c:2723).
+            // past the root after a sub-list resets it (flist.c:2811).
             let Some((handle, dir_ndx, path)) = lp.tree.peek() else {
                 return Ok(None);
             };
@@ -398,7 +398,7 @@ impl GeneratorContext {
         // Children are linked; now the depth-first cursor may descend into them.
         lp.tree.advance_cursor();
         if lp.tree.traversal_finished() {
-            // upstream: flist.c:2734 - the walk popping past the root resets
+            // upstream: flist.c:2811 - the walk popping past the root resets
             // the local filter state with change_local_filter_dir(NULL, 0, 0).
             self.leave_lazy_filter_scopes(0);
         }
@@ -414,7 +414,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2571` `send1extra()` - `change_local_filter_dir(fbuf, dlen, send_dir_depth)`
+    /// - `flist.c:2659` `send1extra()` - `change_local_filter_dir(fbuf, dlen, send_dir_depth)`
     /// - `exclude.c:974` `change_local_filter_dir()` - pop `>= dir_depth`, push one
     fn enter_lazy_filter_scope(&mut self, depth: usize, dir_path: &Path) -> std::io::Result<()> {
         self.leave_lazy_filter_scopes(depth);

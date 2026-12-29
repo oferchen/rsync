@@ -1,7 +1,7 @@
 //! A regular file copied locally onto a symlink, FIFO or socket replaces the
 //! entry. It never writes through it.
 //!
-//! upstream: `generator.c:2189-2194` clears every destination entry that is not
+//! upstream: `generator.c:2595-2623` clears every destination entry that is not
 //! a regular file (or a device under `--write-devices`) and then treats the
 //! file as new. A write strategy that opens the final name instead overwrites
 //! the file a symlink points at, outside the destination, and blocks on a FIFO.
@@ -160,7 +160,7 @@ fn a_plain_copy_reports_a_created_file() {
 
 /// `--backup` saves the entry itself, not what a symlink points at.
 ///
-/// upstream: `delete.c:227-238` - `make_backup(fbuf, True)`.
+/// upstream: `delete.c:322-347` - `make_backup(fbuf, True)`.
 #[test]
 fn backup_keeps_the_entry() {
     for obstacle in OBSTACLES {
@@ -176,7 +176,7 @@ fn backup_keeps_the_entry() {
 /// The removal comes after every test that skips the file, and a dry run
 /// removes nothing.
 ///
-/// upstream: `generator.c:1821`, `:2159-2174`, `syscall.c:876`.
+/// upstream: `generator.c:2198`, `:2562-2577`, `syscall.c:1260`.
 #[test]
 fn a_skipped_file_leaves_the_entry() {
     for obstacle in OBSTACLES {
@@ -194,7 +194,7 @@ fn a_skipped_file_leaves_the_entry() {
 /// `--update` compares times only between entries of the same type, so a newer
 /// symlink does not protect itself.
 ///
-/// upstream: `generator.c:2176` - `stype == ftype`.
+/// upstream: `generator.c:2579` - `stype == ftype`.
 #[test]
 fn update_does_not_keep_the_entry() {
     let fixture = Fixture::new(Obstacle::Symlink);
@@ -211,7 +211,7 @@ fn update_does_not_keep_the_entry() {
 /// `--existing` skips names that are absent. A symlink, FIFO or socket at the
 /// name is an existing entry, so it is replaced.
 ///
-/// upstream: `generator.c:1794` - the skip needs `statret == -1`.
+/// upstream: `generator.c:2165` - the skip needs `statret == -1`.
 #[test]
 fn existing_still_replaces_the_entry() {
     for obstacle in OBSTACLES {

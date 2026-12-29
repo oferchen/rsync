@@ -23,9 +23,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:2010-2024` `send_file_name()` - strict `ic_send` name conversion,
+//! - `flist.c:2083-2097` `send_file_name()` - strict `ic_send` name conversion,
 //!   `io_error |= IOERR_GENERAL`, and `return NULL` on failure.
-//! - `cleanup.c:217-218` - `IOERR_GENERAL` in `io_error` maps the exit code to
+//! - `cleanup.c:236-237` - `IOERR_GENERAL` in `io_error` maps the exit code to
 //!   `RERR_PARTIAL`.
 #![cfg(feature = "iconv")]
 

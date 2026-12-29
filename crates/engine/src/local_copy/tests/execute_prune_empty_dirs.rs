@@ -975,7 +975,7 @@ fn prune_empty_dirs_cascading_after_filter_removes_all_files() {
 /// its preservation flag is off (here a symlink without `-l`) must still be
 /// kept, matching upstream `flist.c` prune_empty_dirs: the entry stays in the
 /// flist and reprieves its parent, and the generator only skips transferring
-/// it later (generator.c:2109-2116). Regression guard against over-pruning the
+/// it later (generator.c:2553-2560). Regression guard against over-pruning the
 /// parent directory of a skipped non-regular file.
 #[cfg(unix)]
 #[test]
@@ -1054,7 +1054,7 @@ fn assert_secret_untouched(ctx: &test_helpers::CopyTestContext, case: &str) {
     );
 }
 
-/// upstream: flist.c:1735-1739 - `make_file()` drops an excluded directory with
+/// upstream: flist.c:1794-1798 - `make_file()` drops an excluded directory with
 /// `-m` too, so nothing below it is read, written, deleted or removed.
 #[test]
 fn prune_empty_dirs_leaves_an_excluded_directory_alone() {
@@ -1081,7 +1081,7 @@ fn prune_empty_dirs_leaves_an_excluded_directory_alone() {
 /// `--delete` then removes the destination's own copy depends on the
 /// destination having the merge file too.
 ///
-/// upstream: generator.c:349 `delete_in_dir()` reads the merge files of the
+/// upstream: generator.c:375 `delete_in_dir()` reads the merge files of the
 /// destination directory. rsync 3.5.2 run with `-r -m --delete` and `- secret`
 /// deletes `secret` when only the source has the file and keeps it when both
 /// sides do.

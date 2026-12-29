@@ -221,7 +221,7 @@ pub fn read_dir_via_sandbox_or_fallback(
         let entries = read_dir_entry_views(dir_handle, parent, None)?;
         return Ok(ReadDirOutcome::At(entries.into_iter()));
     }
-    // upstream: rsync-3.5.2/syscall.c:3926-3939 held_dfd_for()
+    // upstream: syscall.c:4416-4433 held_dfd_for()
     let listed = super::nested::at_dest_leaf(
         sandbox,
         dest_dir,
@@ -236,7 +236,7 @@ pub fn read_dir_via_sandbox_or_fallback(
     match (listed, links) {
         (Ok(entries), _) => Ok(ReadDirOutcome::At(entries.into_iter())),
         (Err(error), SymlinkedDir::Refuse) => Err(error),
-        // upstream: flist.c:2373 - get_dirlist() lists through a plain
+        // upstream: flist.c:2416 - get_dirlist() lists through a plain
         // opendir(), which follows symlinks.
         (Err(_), SymlinkedDir::Follow) => std::fs::read_dir(target_path).map(ReadDirOutcome::Std),
     }

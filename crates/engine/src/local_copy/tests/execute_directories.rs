@@ -273,8 +273,8 @@ fn execute_with_delete_before_removes_conflicting_entries() {
     assert_eq!(fs::read(&target).expect("read copied file"), b"fresh");
     assert!(target.is_file());
     assert_eq!(summary.files_copied(), 1);
-    // upstream: generator.c:2189-2192 clears the conflicting (empty) directory with
-    // DEL_FOR_FILE, which delete.c:191 delete_item() removes silently and
+    // upstream: generator.c:2595-2612 clears the conflicting (empty) directory with
+    // DEL_FOR_FILE, which delete.c:401 delete_item() removes silently and
     // without a stats.deleted_files bump. The directory has no contents to
     // recurse over, so no deletions are counted for the make-room replacement.
     assert_eq!(summary.items_deleted(), 0);
@@ -463,7 +463,7 @@ fn execute_dry_run_without_implied_dirs_still_enters_the_parent() {
     assert!(!destination.exists());
 }
 
-// upstream: main.c:714 get_local_name() - --implied-dirs (archive default) does
+// upstream: main.c:743 get_local_name() - --implied-dirs (archive default) does
 // NOT auto-create the destination arg's own missing leading prefix; only
 // --mkpath does. A single-file transfer to `.../missing/dest.txt` where
 // `missing/` is absent must fail with ENOENT and create nothing, exactly like
@@ -523,7 +523,7 @@ fn execute_with_mkpath_creates_missing_parents_without_implied_dirs() {
 
 #[test]
 fn execute_with_dry_run_silently_keeps_directory_on_conflict() {
-    // upstream: flist.c:3617-3636 keeps the directory and drops the regular
+    // upstream: flist.c:3709-3728 keeps the directory and drops the regular
     // file entry when both share a name. Dry-run reports the same outcome:
     // no error, destination directory preserved.
     let temp = create_tempdir();
@@ -551,7 +551,7 @@ fn execute_with_dry_run_silently_keeps_directory_on_conflict() {
 /// existing file take a multi-entry file list. rsync 3.5.2 (`-r --force
 /// source-dir dest`): `ERROR: destination must be a directory when copying
 /// more than 1 file`, exit 3, the file untouched.
-/// upstream: main.c:785-790 get_local_name().
+/// upstream: main.c:834-839 get_local_name().
 #[test]
 fn execute_directory_refuses_an_existing_file_even_with_force() {
     let temp = create_tempdir();
@@ -1070,7 +1070,7 @@ fn execute_directory_fails_on_permission_denied_when_creating() {
     // Restore permissions for cleanup
     fs::set_permissions(&dest_root, PermissionsExt::from_mode(0o755)).expect("restore perms");
 
-    // upstream: generator.c:1910-1924 - the failed mkdir is reported where it
+    // upstream: generator.c:2309-2323 - the failed mkdir is reported where it
     // happens, its contents are skipped, and the run ends RERR_PARTIAL rather
     // than aborting with the mkdir's own errno.
     let error = result.expect_err("a failed mkdir must still fail the run");
@@ -1140,7 +1140,7 @@ fn execute_directory_nested_already_exists_merges_content() {
 /// A directory and its child are two entries, which an existing file cannot
 /// hold. rsync 3.5.2 (`-r source dest`): `ERROR: destination must be a
 /// directory when copying more than 1 file`, exit 3, the file untouched.
-/// upstream: main.c:785-790 get_local_name().
+/// upstream: main.c:834-839 get_local_name().
 #[test]
 fn execute_directory_refuses_an_existing_destination_file() {
     let temp = create_tempdir();
@@ -1566,7 +1566,7 @@ fn execute_multiple_source_directories_to_destination() {
 /// Regression: upstream `testsuite/merge.test` runs
 /// `rsync -avv from1/ from2/ from3/ to/` where `from1/dir-and-not-dir/` is a
 /// directory and `from3/dir-and-not-dir` is a regular file of the same name.
-/// Upstream `flist.c:3617-3636 flist_sort_and_clean()` deduplicates the
+/// Upstream `flist.c:3709-3728 flist_sort_and_clean()` deduplicates the
 /// colliding entries by keeping the directory and dropping the regular file,
 /// so the regular file never reaches the generator.
 ///
@@ -1624,7 +1624,7 @@ fn execute_multi_source_merge_dir_wins_over_colliding_file() {
 }
 
 /// The directory wins whichever operand names it: here the FILE comes first.
-/// upstream `flist.c:3618-3622` keeps the directory "because it might have
+/// upstream `flist.c:3710-3714` keeps the directory "because it might have
 /// contents in the list", so keeping the first operand's file would drop the
 /// later operand's whole subtree from the destination.
 #[test]
@@ -1670,7 +1670,7 @@ fn execute_multi_source_merge_dir_wins_over_an_earlier_file() {
 /// so the rule has to hold there too: the file that loses to a directory is
 /// never transferred. Copying it first and replacing it afterwards ends with
 /// the right tree but reports a transfer rsync 3.5.2 never makes
-/// (`flist.c:3618-3622`).
+/// (`flist.c:3710-3714`).
 #[test]
 fn execute_multi_source_merge_nested_dir_wins_without_copying_the_file() {
     for file_first in [true, false] {
@@ -2173,7 +2173,7 @@ fn execute_mkpath_with_directory_source_creates_parents() {
     );
 }
 
-// upstream: main.c:817 get_local_name() - without --mkpath the destination
+// upstream: main.c:871 get_local_name() - without --mkpath the destination
 // root is created with a single do_mkdir(dest_path); when a leading directory is
 // absent that mkdir fails with ENOENT (mkdir_error -> RERR_FILEIO). A recursive
 // directory source into a dest with 2+ missing ancestor levels must therefore
@@ -2215,7 +2215,7 @@ fn execute_directory_source_deep_missing_dest_errors_without_mkpath() {
     assert!(!dest_root.exists());
 }
 
-// upstream: main.c:817 - a single missing final component is created by the lone
+// upstream: main.c:871 - a single missing final component is created by the lone
 // do_mkdir(dest_path) even without --mkpath (rsync always makes the immediate
 // destination directory). Only a missing PARENT is fatal.
 #[test]

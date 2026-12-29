@@ -112,7 +112,7 @@ struct InfoFlagsResult {
 
 /// Applies upstream's `--progress` ⇒ `--info=name` implication.
 ///
-/// upstream: options.c:2566-2570 - when the `--progress`/`-P` flag set
+/// upstream: options.c:2982-2986 - when the `--progress`/`-P` flag set
 /// `do_progress` (and the run is not a server), an unset NAME level is bumped to
 /// 1 via `parse_output_words("name", DEFAULT_PRIORITY)`. That `DEFAULT_PRIORITY`
 /// assignment cannot override a USER_PRIORITY one, so an explicit `--info=name0`
@@ -141,7 +141,7 @@ fn imply_name_from_progress(
 
 /// Raises the thread-local info levels that upstream's `--progress` implies.
 ///
-/// upstream: options.c:2566-2570 - under `do_progress` (and not a server) an
+/// upstream: options.c:2982-2986 - under `do_progress` (and not a server) an
 /// unset NAME is raised to 1 and `FLIST2,PROGRESS` are applied, all at
 /// DEFAULT_PRIORITY, so an explicit `--info` value for the same category keeps
 /// its USER_PRIORITY level. The output gates (the file-list banner, `created
@@ -235,7 +235,7 @@ where
             // upstream: options.c set_output_verbosity / parse_output_words
             settings.apply_to_thread_local();
 
-            // upstream: options.c:3194-3196 make_output_option() - forward the
+            // upstream: options.c:3694-3696 make_output_option() - forward the
             // explicitly-set info categories to the peer. Normalize to
             // `name{level}` tokens; the remote builders apply the role `where`
             // filter.
@@ -370,7 +370,7 @@ where
         None => None,
     };
 
-    // upstream: options.c:1837-1847 - `--block-size=0` yields no override and
+    // upstream: options.c:2076-2086 - `--block-size=0` yields no override and
     // falls back to the default, so a `None` here covers both "unset" and
     // "explicit 0".
     let block_size_override = match inputs.block_size.as_ref() {
@@ -418,7 +418,7 @@ struct CompressionResult {
     /// Raw `--compress-choice` name (trimmed, lowercased) preserved for the
     /// `--debug=NSTR` summary. `CompressionAlgorithm` folds `zlibx` onto
     /// `Zlib`, so this retains the exact token upstream prints
-    /// (`compat.c:206-219`).
+    /// (`compat.c:211-224`).
     compress_choice_name: Option<String>,
     compress_request: CompressRequest,
     compression_threads: Option<NonZeroU8>,
@@ -462,13 +462,13 @@ where
                 compress_level_setting = Some(CompressLevelArg::Disable);
                 compress_disabled_by_choice = true;
             }
-            // upstream: options.c:2169-2172 - `--compress-choice=auto` is nulled
+            // upstream: options.c:2455-2458 - `--compress-choice=auto` is nulled
             // out, so it behaves as if `--compress-choice` had not been given:
             // no forced codec, no disable, normal negotiation.
             Ok(CompressChoice::Auto) => {}
             Ok(CompressChoice::Codec(algorithm)) => {
                 compression_algorithm = Some(algorithm);
-                // upstream: compat.c:217-220 prints the user's verbatim
+                // upstream: compat.c:221-224 prints the user's verbatim
                 // compress_choice; retain the trimmed/lowercased token so
                 // `zlibx` survives (it folds onto `Zlib` in the enum).
                 compress_choice_name = Some(choice.to_string_lossy().trim().to_ascii_lowercase());
@@ -478,9 +478,9 @@ where
         }
     }
 
-    // upstream: compat.c:840 parse_compress_choice(1) calls
+    // upstream: compat.c:856 parse_compress_choice(1) calls
     // init_compression_level() (token.c:55) AFTER negotiate_the_strings()
-    // (compat.c:820). When --compress-choice fixed the codec its range is known
+    // (compat.c:845). When --compress-choice fixed the codec its range is known
     // now, so clamp against it (level 0 disables zlib/zlibx). Otherwise the
     // negotiated codec - and whether level 0 means "off" - is unknown until
     // negotiation, so pass `None`: the raw level is carried forward and the
@@ -505,10 +505,10 @@ where
         }
     }
 
-    // upstream: options.c:157, :781 - `--skip-compress` is a plain string
+    // upstream: options.c:176, :827 - `--skip-compress` is a plain string
     // option. No value is refused (token.c:144 `add_nocompress_suffixes()` has
     // no error path), and it is only forwarded to the remote sender
-    // (options.c:3100-3101).
+    // (options.c:3595-3596).
     let skip_compress_spec = skip_compress.cloned();
 
     let raw_level = match compress_level {
@@ -525,7 +525,7 @@ where
     let Some(compress_request) =
         CompressRequest::resolve(compress_count > 0, request_choice.as_deref(), raw_level)
     else {
-        // upstream: compat.c:190 - the codec lookup's own refusal text.
+        // upstream: compat.c:194 - the codec lookup's own refusal text.
         let message = rsync_error!(
             4,
             "unknown compress name: {}",
@@ -742,8 +742,8 @@ mod compression_defer_tests {
     /// `-z --compress-level=0` with no `--compress-choice` must NOT disable
     /// compression at parse time. Upstream defers the off_level decision to the
     /// negotiated codec: `init_compression_level()` (token.c:55-105) runs from
-    /// `parse_compress_choice(1)` (compat.c:831) only after
-    /// `negotiate_the_strings()` (compat.c:820). Even though the preliminary
+    /// `parse_compress_choice(1)` (compat.c:856) only after
+    /// `negotiate_the_strings()` (compat.c:845). Even though the preliminary
     /// arg-layer estimate collapses level 0 against zlib (`compress_flag =
     /// false`), the authoritative parse keeps compression on, leaves the codec
     /// unresolved, and carries the raw level (0) forward for post-negotiation

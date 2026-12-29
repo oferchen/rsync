@@ -1,6 +1,6 @@
 //! Regression: a client handed an empty file list must not enter its receive loop.
 //!
-//! upstream `main.c:1401-1413` `client_run()`:
+//! upstream `main.c:1519-1531` `client_run()`:
 //!
 //! ```c
 //! flist = recv_file_list(f_in, -1);
@@ -17,7 +17,7 @@
 //!
 //! With no entries the client skips `do_recv()` entirely: it never writes an
 //! ndx, never reads the sender's stats trailer (`handle_stats(-1)` short-circuits
-//! on `f < 0 && !am_sender`, `main.c:362-363`), and never joins the goodbye
+//! on `f < 0 && !am_sender`, `main.c:388-389`), and never joins the goodbye
 //! handshake. It prints the summary and exits on the `io_error` the sender packed
 //! into the file-list end marker - 23 (`RERR_PARTIAL`) when a source path failed
 //! to list, 0 when the list is legitimately empty.
@@ -25,7 +25,7 @@
 //! Our client used to keep reading, so the peer's FIN surfaced as
 //! `transfer failed: failed to fill whole buffer` with no summary at all, and the
 //! clean-empty-list case exited 23 where upstream exits 0. That asymmetry also
-//! masked the server-side twin of this bug (`main.c:981-987`): an oc-to-oc test
+//! masked the server-side twin of this bug (`main.c:1038-1044`): an oc-to-oc test
 //! could not tell a sender that wrongly entered `send_files()` from a healthy
 //! one, because our client blocked either way.
 //!
@@ -110,7 +110,7 @@ struct ClientRun {
 
 impl ClientRun {
     /// The `sent N bytes  received N bytes  R bytes/sec` line upstream prints
-    /// from `output_summary()` (`main.c:463-468`).
+    /// from `output_summary()` (`main.c:485-490`).
     fn has_summary(&self) -> bool {
         self.output.contains("sent ") && self.output.contains("bytes/sec")
     }
@@ -158,18 +158,18 @@ fn assert_empty_list_run(run: &ClientRun, dest: &Path, expected_code: i32, label
     assert!(
         !run.output.contains("failed to fill whole buffer"),
         "{label}: client kept reading after an empty file list instead of \
-         skipping do_recv() (upstream main.c:1405-1414)"
+         skipping do_recv() (upstream main.c:1523-1532)"
     );
     assert!(
         run.has_summary(),
         "{label}: upstream's empty-list arm still runs output_summary() \
-         (main.c:1409); got:\n{}",
+         (main.c:1531); got:\n{}",
         run.output
     );
     assert!(
         !dest.exists(),
         "{label}: upstream never reaches get_local_name() on an empty list, so \
-         the pre-flight mkdir at main.c:791-805 must not run"
+         the pre-flight mkdir at main.c:840-854 must not run"
     );
     assert_eq!(
         run.code, expected_code,
@@ -196,8 +196,8 @@ fn module_with_locked_dir(locked: bool) -> (TempDir, PathBuf) {
 
 /// A source path the sender cannot stat for a reason other than `ENOENT` yields
 /// an empty file list whose end marker carries `IOERR_GENERAL`
-/// (`flist.c:2678-2685` -> `flist.c:2759-2768`). Upstream prints the summary and
-/// exits 23 (`cleanup.c:217-218`) without ever creating the destination root.
+/// (`flist.c:2755-2762` -> `flist.c:2836-2845`). Upstream prints the summary and
+/// exits 23 (`cleanup.c:236-237`) without ever creating the destination root.
 ///
 /// The fault is POSIX DAC (`chmod 000`), which root bypasses.
 #[test]

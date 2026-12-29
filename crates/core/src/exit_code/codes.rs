@@ -134,7 +134,7 @@ pub enum ExitCode {
     /// This variant preserves that raw code so it survives round-trips to
     /// `process::exit` and worst-wins comparisons unchanged.
     ///
-    /// upstream: main.c:226 `wait_process_with_flush()` returns
+    /// upstream: main.c:248 `wait_process_with_flush()` returns
     /// `WEXITSTATUS(status)` raw for a normally-exited child.
     Other(i32),
 }
@@ -176,7 +176,7 @@ impl ExitCode {
 
     /// Returns a human-readable description of this exit code.
     ///
-    /// These descriptions match upstream rsync's `log.c:88-113` `rerr_names`
+    /// These descriptions match upstream rsync's `log.c:103-128` `rerr_names`
     /// strings, except `Ok`, which upstream never names.
     #[must_use]
     pub const fn description(self) -> &'static str {
@@ -207,7 +207,7 @@ impl ExitCode {
             Self::CommandKilled => "remote shell killed",
             Self::CommandRun => "remote command could not be run",
             Self::CommandNotFound => "remote command not found",
-            // upstream: log.c:1039-1040 log_exit() - an unrecognized code renders as
+            // upstream: log.c:1234-1235 log_exit() - an unrecognized code renders as
             // "unexplained error" (rerr_name() returned NULL).
             Self::Other(_) => "unexplained error",
         }
@@ -295,8 +295,8 @@ impl ExitCode {
     /// using [`from_i32`](Self::from_i32) so a genuinely invalid code still
     /// falls back to a defined RERR_* value rather than leaking out raw.
     ///
-    /// upstream: main.c:226 `wait_process_with_flush()` returns
-    /// `WEXITSTATUS(status)` raw; cleanup.c:150-152 propagates the worst raw code.
+    /// upstream: main.c:248 `wait_process_with_flush()` returns
+    /// `WEXITSTATUS(status)` raw; cleanup.c:169-170 propagates the worst raw code.
     #[must_use]
     pub const fn from_raw(value: i32) -> Self {
         match Self::from_i32(value) {
@@ -337,7 +337,7 @@ impl ExitCode {
     /// The mapping itself lives in [`transfer::error::rerr_for_io_error`], one
     /// crate below this one, because the server half needs the identical answer
     /// when it writes the `MSG_ERROR_EXIT` payload that tells the peer which
-    /// `RERR_*` it is exiting with (upstream: cleanup.c:251).
+    /// `RERR_*` it is exiting with (upstream: cleanup.c:271).
     #[must_use]
     pub fn from_io_error(error: &std::io::Error) -> Self {
         Self::from_i32(transfer::error::rerr_for_io_error(error)).unwrap_or(Self::FileIo)

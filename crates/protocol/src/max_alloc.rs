@@ -11,9 +11,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `options.c:209-210` - `#define DEFAULT_MAX_ALLOC (1024L * 1024 * 1024)` and
+//! - `options.c:233-234` - `#define DEFAULT_MAX_ALLOC (1024L * 1024 * 1024)` and
 //!   `size_t max_alloc = DEFAULT_MAX_ALLOC;`.
-//! - `options.c:2067-2086` - `max_alloc` is rewritten from `--max-alloc` /
+//! - `options.c:2395-2406` - `max_alloc` is rewritten from `--max-alloc` /
 //!   `RSYNC_MAX_ALLOC` during option processing.
 //! - `util2.c:73-81` - `my_alloc()` aborts with `RERR_MALLOC` once a request
 //!   reaches `max_alloc`.
@@ -25,17 +25,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Default `--max-alloc` ceiling in bytes (1 GiB).
 ///
-/// upstream: `options.c:210` `#define DEFAULT_MAX_ALLOC (1024L * 1024 * 1024)`.
+/// upstream: `options.c:233` `#define DEFAULT_MAX_ALLOC (1024L * 1024 * 1024)`.
 pub const DEFAULT_MAX_ALLOC: usize = 1024 * 1024 * 1024;
 
 /// The negotiated `--max-alloc` ceiling, mirroring upstream's `max_alloc`
-/// global (`options.c:210`). Defaults to [`DEFAULT_MAX_ALLOC`] until
+/// global (`options.c:234`). Defaults to [`DEFAULT_MAX_ALLOC`] until
 /// [`set_max_alloc`] runs during option processing.
 static MAX_ALLOC: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_ALLOC);
 
 /// Smallest `--max-alloc` upstream's `parse_size_arg` accepts.
 ///
-/// upstream: `options.c:2109` passes `min_value = 1024*1024` to
+/// upstream: `options.c:2401` passes `min_value = 1024*1024` to
 /// `parse_size_arg(max_alloc_arg, 'B', "max-alloc", 1024*1024, -1, True)`.
 pub const MIN_MAX_ALLOC: u64 = 1024 * 1024;
 
@@ -45,7 +45,7 @@ pub const MIN_MAX_ALLOC: u64 = 1024 * 1024;
 /// the size as a signed `ssize_t`. It is also what `--max-alloc=0` means: the
 /// largest limit this build supports, never an unbounded one.
 ///
-/// upstream: `options.c:1182` `#define SIZE_ARG_MAX ((ssize_t)(SIZE_MAX / 2))`.
+/// upstream: `options.c:1234` `#define SIZE_ARG_MAX ((ssize_t)(SIZE_MAX / 2))`.
 pub const SIZE_ARG_MAX: u64 = (usize::MAX / 2) as u64;
 
 /// Applies upstream's `--max-alloc` value rules to an already-parsed byte
@@ -55,7 +55,7 @@ pub const SIZE_ARG_MAX: u64 = (usize::MAX / 2) as u64;
 /// `--max-alloc`: the client's own CLI, and the `--server` / daemon argv
 /// parsers that read what a peer forwarded. Upstream runs the identical block
 /// in `parse_arguments()` regardless of which end is executing it
-/// (`options.c:2067-2086`), so the rules must not be restated per caller -
+/// (`options.c:2395-2406`), so the rules must not be restated per caller -
 /// a caller that took a forwarded `0` literally instead of resolving it would
 /// hand a peer the ability to disable the `my_alloc()` ceiling.
 ///
@@ -67,7 +67,7 @@ pub const SIZE_ARG_MAX: u64 = (usize::MAX / 2) as u64;
 /// Returns upstream's diagnostic text when the value is non-zero and below
 /// [`MIN_MAX_ALLOC`], or not below [`SIZE_ARG_MAX`].
 pub fn validate_max_alloc(limit: u64, display: &str) -> Result<u64, String> {
-    // upstream: options.c:2110-2122 - `unlimited_0` lets parse_size_arg return
+    // upstream: options.c:2402-2406 - `unlimited_0` lets parse_size_arg return
     // 0, and 0 then resolves to SIZE_ARG_MAX: the same ceiling an explicit
     // value is held below, so the guard stays bounded. A peer-forwarded 0 is
     // resolved the same way, against this side's own SIZE_MAX.
@@ -75,8 +75,8 @@ pub fn validate_max_alloc(limit: u64, display: &str) -> Result<u64, String> {
         return Ok(SIZE_ARG_MAX);
     }
 
-    // upstream: options.c:1268-1271 - a value below the 1 MiB minimum is "too
-    // small"; do_big_num renders the constant as "1.00Mi" (lib/compat.c:212-213
+    // upstream: options.c:1351-1355 - a value below the 1 MiB minimum is "too
+    // small"; do_big_num renders the constant as "1.00Mi" (lib/compat.c:226-228
     // appends "i" to a 1024-based unit), and `unlimited_0` adds the "or 0 for
     // unlimited" clause.
     if limit < MIN_MAX_ALLOC {
@@ -85,7 +85,7 @@ pub fn validate_max_alloc(limit: u64, display: &str) -> Result<u64, String> {
         ));
     }
 
-    // upstream: options.c:1240-1244 - with no explicit maximum, a value is
+    // upstream: options.c:1339-1362 - with no explicit maximum, a value is
     // "too large" once it reaches SIZE_ARG_MAX, compared as a double.
     if limit as f64 >= SIZE_ARG_MAX as f64 {
         return Err(format!("--max-alloc={display} is too large"));
@@ -102,8 +102,8 @@ pub fn validate_max_alloc(limit: u64, display: &str) -> Result<u64, String> {
 /// come from a library caller; it is ignored, leaving the previous ceiling in
 /// place rather than lifting it.
 ///
-/// upstream: `options.c:2112` assigns `max_alloc = size` after parsing
-/// (`options.c:2086` for the `0` spelling).
+/// upstream: `options.c:2406` assigns `max_alloc = size` after parsing
+/// (`options.c:2406` for the `0` spelling).
 pub fn set_max_alloc(bytes: usize) {
     if bytes == 0 {
         return;
@@ -153,7 +153,7 @@ mod tests {
 
     /// The ceiling defaults to the upstream `DEFAULT_MAX_ALLOC` so that, absent
     /// an explicit `--max-alloc`, decoders enforce the same 1 GiB bound upstream
-    /// applies by default. upstream: options.c:211.
+    /// applies by default. upstream: options.c:234.
     #[test]
     fn defaults_to_upstream_default() {
         assert_eq!(effective_max_alloc(), DEFAULT_MAX_ALLOC);
@@ -171,7 +171,7 @@ mod tests {
 
     /// A zero size is ignored so a library caller cannot lift the ceiling; the
     /// prior ceiling stays in force. Upstream never stores 0: `--max-alloc=0`
-    /// resolves to SIZE_ARG_MAX first (options.c:2086).
+    /// resolves to SIZE_ARG_MAX first (options.c:2406).
     #[test]
     fn zero_is_ignored() {
         let restore = effective_max_alloc();

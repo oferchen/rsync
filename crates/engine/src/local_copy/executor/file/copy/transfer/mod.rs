@@ -33,7 +33,7 @@ pub(super) use write_strategy::missing_parent_failure;
 /// Mirrors upstream's `recv_ok` for the two outcomes the local executor can
 /// produce: `recv_ok == 1` (committed) and `recv_ok == 0` (the whole-file
 /// re-checksum failed, so the update is kept and the file is queued for the
-/// phase-2 redo). upstream: receiver.c:1342-1381.
+/// phase-2 redo). upstream: receiver.c:1502-1543.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::local_copy) enum TransferOutcome {
     /// The pass committed; nothing further is owed for this file.
@@ -41,7 +41,7 @@ pub(in crate::local_copy) enum TransferOutcome {
     /// An `--append-verify` pass appended its tail but the whole-file
     /// re-checksum disagreed. The appended bytes stay on disk and the caller
     /// must rerun the file as an ordinary delta transfer.
-    /// upstream: receiver.c:1375 `send_msg_int(MSG_REDO, ndx)`.
+    /// upstream: receiver.c:1537 `send_msg_int(MSG_REDO, ndx)`.
     VerificationFailed,
     /// The source ended before the length this pass was sized from - it
     /// shrank mid-read - so the staged result carries a stale tail and was
@@ -50,17 +50,17 @@ pub(in crate::local_copy) enum TransferOutcome {
     ///
     /// upstream reaches the same redo through the checksum: a source read
     /// error makes the sender deliberately corrupt the whole-file checksum
-    /// (match.c:454-463), the receiver fails verification, unlinks the temp
+    /// (match.c:509-522), the receiver fails verification, unlinks the temp
     /// file and queues the file for the phase-2 resend
-    /// (receiver.c:1335,1342-1379 `send_msg_int(MSG_REDO, ndx)`), and the
-    /// resend re-opens and re-fstats the shrunken file (sender.c:730-762).
+    /// (receiver.c:1495,1502-1541 `send_msg_int(MSG_REDO, ndx)`), and the
+    /// resend re-opens and re-fstats the shrunken file (sender.c:790-859).
     SourceChanged,
     /// A block the truncated strong sum matched was not the basis block, so
     /// the staged result was discarded instead of committed. The caller must
     /// rerun the file once with full-width sums.
     ///
-    /// upstream: receiver.c:534 fails `recv_ok`, receiver.c:1335 unlinks the
-    /// temp file and receiver.c:1372-1375 queues the phase-2 resend.
+    /// upstream: receiver.c:561 fails `recv_ok`, receiver.c:1495 unlinks the
+    /// temp file and receiver.c:1534-1537 queues the phase-2 resend.
     ChecksumMismatch,
 }
 
@@ -100,7 +100,7 @@ pub(super) struct TransferFlags {
     /// Whether the destination's extended attributes differed from the
     /// source's before the copy touched them.
     ///
-    /// Drives the itemize `x` column. upstream: `generator.c:608-613` sets
+    /// Drives the itemize `x` column. upstream: `generator.c:654-659` sets
     /// `ITEM_REPORT_XATTR` from `xattr_diff()`, never from `preserve_xattrs`
     /// alone, so this is captured once in `copy_file` while the destination is
     /// still untouched and carried down to every record site.
@@ -109,7 +109,7 @@ pub(super) struct TransferFlags {
     #[cfg(all(any(unix, windows), feature = "acl"))]
     pub preserve_acls: bool,
     /// Whether this pass is the phase-2 resend, which matches with full-width
-    /// strong sums (upstream: generator.c:2694, receiver.c:955
+    /// strong sums (upstream: generator.c:3140, receiver.c:1029
     /// `csum_length = SUM_LENGTH`).
     pub redoing: bool,
 }

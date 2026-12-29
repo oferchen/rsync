@@ -87,11 +87,11 @@ impl LocalCopyOptions {
     /// metadata preservation.
     ///
     /// A plain `--backup` without `--backup-dir` implies omit-dir-times so a
-    /// directory's mtime is never applied - upstream `options.c:2548-2549`
+    /// directory's mtime is never applied - upstream `options.c:2964-2965`
     /// (`if (make_backups && !backup_dir) omit_dir_times = -1;`) feeding
-    /// `rsync.c:719-721` (`ATTRS_SKIP_MTIME` for directories). The implication is
+    /// `rsync.c:745-747` (`ATTRS_SKIP_MTIME` for directories). The implication is
     /// receiver/local-side only; it is never advertised as the sender `-O`
-    /// letter, which stays gated on the explicit flag (`options.c:2822`,
+    /// letter, which stays gated on the explicit flag (`options.c:3376`,
     /// `omit_dir_times > 0`).
     #[must_use]
     pub const fn omit_dir_times_enabled(&self) -> bool {
@@ -137,9 +137,9 @@ impl LocalCopyOptions {
     /// result is forced to `false` so callers route privileged operations
     /// (chown, mknod, mkfifo) through the fake-super xattr placeholder
     /// path, mirroring upstream's `am_root < 0` sentinel.
-    /// upstream: options.c:95 - am_root tri-state: 0 normal, 1 root, 2 --super,
+    /// upstream: options.c:100 - am_root tri-state: 0 normal, 1 root, 2 --super,
     ///                          -1 --fake-super (negative is "fake")
-    /// upstream: clientserver.c:1202-1205 - daemon `fake super = yes` forces am_root=-1
+    /// upstream: clientserver.c:1238-1241 - daemon `fake super = yes` forces am_root=-1
     /// upstream: syscall.c do_mknod() - am_root<0 sentinel substitutes 0600 placeholder
     #[must_use]
     pub fn am_root(&self) -> bool {
@@ -159,7 +159,7 @@ impl LocalCopyOptions {
     /// The `--super`/`--no-super` setting and `--fake-super` flag that still
     /// govern `am_root`.
     ///
-    /// upstream: main.c:315 `am_root = (our_uid == ROOT_UID);` - after the
+    /// upstream: main.c:337 `am_root = (our_uid == ROOT_UID);` - after the
     /// `--copy-as` switch, `become_copy_as_user()` re-derives `am_root` from
     /// the new uid, discarding `--super`, `--no-super` and `--fake-super`.
     pub(crate) fn am_root_options(&self) -> (Option<bool>, bool) {
@@ -178,7 +178,7 @@ impl LocalCopyOptions {
 /// `am_root = -1` sentinel that demotes privileged paths to the
 /// fake-super xattr placeholder branch). Otherwise the explicit `--super`
 /// flag wins, falling back to the effective UID check.
-/// upstream: options.c:95 - am_root tri-state, -1 is "fake-super"
+/// upstream: options.c:100 - am_root tri-state, -1 is "fake-super"
 /// upstream: syscall.c do_mknod() - am_root<0 sentinel substitutes 0600 placeholder
 #[must_use]
 pub(super) fn effective_am_root(super_mode: Option<bool>, fake_super: bool) -> bool {
@@ -199,8 +199,8 @@ pub(super) fn effective_am_root(super_mode: Option<bool>, fake_super: bool) -> b
 /// privilege drop. It is `false` on Windows, matching upstream's `am_root = 0`
 /// on platforms without POSIX uid semantics.
 ///
-/// upstream: `main.c:1875` `our_uid = MY_UID()` - the libc `geteuid()`
-/// (`rsync.h:1457`), re-sampled by `become_copy_as_user()` after the
+/// upstream: `main.c:2088` `our_uid = MY_UID()` - the libc `geteuid()`
+/// (`rsync.h:1520`), re-sampled by `become_copy_as_user()` after the
 /// `--copy-as` drop. A raw `geteuid` syscall answers neither: `fakeroot`
 /// interposes the libc symbol and not the syscall, so it reports the real
 /// unprivileged uid in exactly the runs where upstream believes it is root.

@@ -248,7 +248,7 @@ mod permission_denied {
     /// 0o644 IS readable, so the pre-fix probe passed and the run limped to a
     /// divergent exit 23.
     ///
-    /// upstream: main.c:776-781 get_local_name() ->
+    /// upstream: main.c:808-813 get_local_name() ->
     /// `change_dir(dest_path, CD_NORMAL)` -> exit_cleanup(RERR_FILESELECT).
     #[test]
     fn untraversable_destination_root_fails_file_selection() {
@@ -311,7 +311,7 @@ mod permission_denied {
     /// permission alone. Platforms without `O_PATH` open it `O_RDONLY`, exactly
     /// as upstream does, and refuse - see the companion below.
     ///
-    /// upstream: syscall.c:83-92 `directory_traverse_flags()`.
+    /// upstream: syscall.c:102-111 `directory_traverse_flags()`.
     #[cfg(target_os = "linux")]
     #[test]
     fn unreadable_but_searchable_destination_root_still_transfers() {
@@ -354,8 +354,8 @@ mod permission_denied {
     /// exit 3 - measured identical against upstream 3.5.1 on macOS
     /// (`change_dir#1 ... Permission denied (13)`, code 3).
     ///
-    /// upstream: syscall.c:83-92 `directory_traverse_flags()` (no `O_PATH`
-    /// branch), main.c:778-781 `change_dir#1` -> RERR_FILESELECT.
+    /// upstream: syscall.c:102-111 `directory_traverse_flags()` (no `O_PATH`
+    /// branch), main.c:810-813 `change_dir#1` -> RERR_FILESELECT.
     #[cfg(not(target_os = "linux"))]
     #[test]
     fn unreadable_destination_root_fails_selection_without_o_path() {

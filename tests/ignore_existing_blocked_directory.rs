@@ -3,7 +3,7 @@
 //! they reach a directory through a symlink that stays inside the destination,
 //! and are reported, exit 23, below anything else.
 //!
-//! upstream: generator.c:1821-1841 `recv_generator()` - `--ignore-existing`
+//! upstream: generator.c:2198-2218 `recv_generator()` - `--ignore-existing`
 //! goes to `cleanup` without the `skip_dir` that `--existing` sets.
 //!
 //! Every expectation was measured with rsync 3.5.2 on the same fixture, except
@@ -236,7 +236,7 @@ fn the_entry_that_keeps_its_name_keeps_its_attributes() {
     }
 }
 
-/// upstream: generator.c:2159-2173 - the size bounds are tested before the
+/// upstream: generator.c:2562-2576 - the size bounds are tested before the
 /// failed stat is reported.
 #[test]
 fn a_file_outside_the_size_bounds_is_not_reported() {
@@ -256,7 +256,7 @@ fn a_file_outside_the_size_bounds_is_not_reported() {
 /// WHY: a replay made the directories first and then swept with
 /// `--delete-before`, which removed the ones it had just made behind the link.
 ///
-/// upstream: generator.c:2322-2323 - the pass ends before the first mkdir.
+/// upstream: generator.c:3290-3291 - the pass ends before the first mkdir.
 #[test]
 fn a_new_directory_behind_a_link_survives_delete_before() {
     for route in ROUTES {
@@ -276,7 +276,7 @@ fn a_new_directory_behind_a_link_survives_delete_before() {
 /// WHY: a name that cannot be written must not take the other names of the
 /// file with it. The expected result is oc-rsync's own.
 ///
-/// upstream: generator.c:2255-2259 - a member that is not the last of its
+/// upstream: generator.c:2690-2695 - a member that is not the last of its
 /// group waits for a later one before the errno is looked at.
 #[test]
 fn the_other_names_of_a_hard_linked_file_are_copied() {

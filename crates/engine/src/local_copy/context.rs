@@ -122,7 +122,7 @@ pub(crate) type BatchSourceAcl = (protocol::acl::RsyncAcl, Option<protocol::acl:
 /// What the sender half of a local copy read once for one entry: its ACL and
 /// xattrs, and the checksum a batch records for it.
 ///
-/// upstream: flist.c:2054-2091 send_file_name() reads both as it lists the
+/// upstream: flist.c:2123-2164 send_file_name() reads both as it lists the
 /// entry; the receiver half applies what the list carried and never reads
 /// the source again.
 #[derive(Default)]
@@ -170,7 +170,7 @@ pub(crate) struct CopyContext<'a> {
     /// list: the receiver's delete pass loads per-dir merge files from the
     /// DESTINATION tree and never perturbs the sender `filter_list`.
     ///
-    /// upstream: generator.c:349 `delete_in_dir()` calls `change_local_filter_dir()`
+    /// upstream: generator.c:375 `delete_in_dir()` calls `change_local_filter_dir()`
     /// (exclude.c:974), which pops filters at depth > current, and
     /// `push_local_filters()` (exclude.c:858) loads this destination directory's
     /// rules, keeping inherited rules in `lp->head` an arbitrary number of indices
@@ -188,7 +188,7 @@ pub(crate) struct CopyContext<'a> {
     /// which is why the manual recommends `--delete-after`.
     delete_filter_chain: RefCell<Vec<(PathBuf, DirectoryFilterGuard)>>,
     /// Whether the list holds the destination root for a `--relative` operand
-    /// with a leading `./` (upstream: flist.c:2891-2892 `implied_dot_dir`).
+    /// with a leading `./` (upstream: flist.c:2968-2969 `implied_dot_dir`).
     root_listed: bool,
     observer: Option<&'a mut dyn LocalCopyRecordHandler>,
     deferred_ops: DeferredOperationQueue,
@@ -207,16 +207,16 @@ pub(crate) struct CopyContext<'a> {
     /// `None` before the first operand and for any operand whose anchor cannot
     /// be determined, in which case the open degrades to the `O_NOFOLLOW` leaf
     /// rule alone. Set per operand because each source argument has its own
-    /// transfer root. upstream: `rsync-3.5.2/sender.c:700-714` opens file content
+    /// transfer root. upstream: `sender.c:769-783` opens file content
     /// through the confined held-ancestor-dirfd stack anchored at the transfer
     /// root, so a parent component flipped to a symlink is refused.
     source_anchor: Option<PathBuf>,
     /// Every anchor walked so far, held by the directory identity it had
     /// when its operand was reached.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:2978-2980` remembers each source root
-    /// by dev/ino, and `flist.c:328-329` refuses a root that changed since
-    /// (reached from the sender's open at `sender.c:695`).
+    /// upstream: `flist.c:3065-3067` remembers each source root
+    /// by dev/ino, and `flist.c:337-338` refuses a root that changed since
+    /// (reached from the sender's open at `sender.c:772`).
     source_roots: fast_io::SourceRoots,
     /// The held `--files-from` base the current operand's entries resolve
     /// beneath through the ownership walk; `None` whenever
@@ -250,7 +250,7 @@ pub(crate) struct CopyContext<'a> {
     /// Set by a general I/O error found while walking the source (the
     /// file-list phase). It gates every delete pass, because upstream's
     /// generator sees file-list errors as each list arrives.
-    // upstream: flist.c:2747, flist.c:3081 - MSG_IO_ERROR after each file list
+    // upstream: flist.c:2824, flist.c:3173 - MSG_IO_ERROR after each file list
     walk_io_error: bool,
     /// Set when a filter file exists but could not be read. No delete pass runs
     /// after that, not even with `--ignore-errors`: which files its rules
@@ -263,19 +263,19 @@ pub(crate) struct CopyContext<'a> {
     /// already listed (a source that cannot be opened or read). It gates only
     /// the `--delete-after` pass: upstream's sender reports it once the whole
     /// send loop has finished, after every walk-time deletion was decided.
-    // upstream: sender.c:819-820 - send_msg_int(MSG_IO_ERROR, io_error)
+    // upstream: sender.c:909-910 - send_msg_int(MSG_IO_ERROR, io_error)
     transfer_io_error: bool,
     /// Guards the one-shot "IO error encountered -- skipping file deletion"
     /// notice. Upstream prints it exactly once (guarded by a static
     /// `already_warned`) the first time the delete pass is skipped because a
     /// general I/O error occurred without `--ignore-errors`.
-    // upstream: generator.c:322 static int already_warned
+    // upstream: generator.c:348 static int already_warned
     io_error_delete_warning_emitted: bool,
     /// Set when a source file ended before the length this transfer was sized
     /// from - it shrank after the file list recorded it. Drives the final
     /// `RERR_PARTIAL` (exit 23) exit code without aborting the remaining
     /// file-list entries.
-    // upstream: sender.c:797-805 - `unmap_file()` returns the status
+    // upstream: sender.c:886-894 - `unmap_file()` returns the status
     // `map_ptr()` recorded, and the sender sets `io_error |= IOERR_GENERAL`
     // plus one `read errors mapping %s` line before continuing.
     source_read_error: bool,
@@ -284,7 +284,7 @@ pub(crate) struct CopyContext<'a> {
     /// transfer executor snapshots this counter around a copy pass to decide
     /// whether THIS pass read a source that shrank and must be redone.
     // upstream: the per-file equivalent is `mbuf->status` handed back by
-    // `unmap_file()` (fileio.c:427) - per-map, not global.
+    // `unmap_file()` (fileio.c:551) - per-map, not global.
     source_read_events: u64,
     /// Whether the file being copied has received literal data yet, armed with
     /// the `--partial` promotion that data earns.
@@ -295,7 +295,7 @@ pub(crate) struct CopyContext<'a> {
     /// or a `--copy-links` referent that could not be stat'ed. Drives the final
     /// `RERR_PARTIAL` (exit 23) exit code, mirroring upstream's
     /// `io_error |= IOERR_GENERAL` at both sites.
-    // upstream: flist.c:2021-2023 send_file_name(), flist.c:1696-1699 make_file()
+    // upstream: flist.c:2090-2092 send_file_name(), flist.c:1755-1758 make_file()
     flist_io_error: bool,
     /// Set when a file entry could not be materialised because the operation is
     /// unsupported on this platform without privilege (currently a Windows file
@@ -310,29 +310,29 @@ pub(crate) struct CopyContext<'a> {
     /// but this flag drives the final `RERR_PARTIAL` (exit 23) exit code,
     /// mirroring upstream `successful_send()` where every such `FERROR_XFER`
     /// sets `got_xfer_error` without aborting the transfer.
-    // upstream: sender.c:404 successful_send(); log.c:418 got_xfer_error
+    // upstream: sender.c:410 successful_send(); log.c:607 got_xfer_error
     sender_remove_error: bool,
     /// Set when a directory obstacle could not be removed to make way for an
     /// incoming regular file, symlink, or special. That one entry is skipped
     /// and the run continues, but this flag drives the final `RERR_PARTIAL`
     /// (exit 23) exit code, mirroring upstream's `could not make way for %s
     /// %s` at `FERROR_XFER`.
-    // upstream: delete.c:283-285; log.c:417-418 got_xfer_error
+    // upstream: delete.c:394-396; log.c:606-607 got_xfer_error
     make_way_error: bool,
     /// Set when the sender could not re-read an abbreviated xattr value the
     /// generator asked for. The value goes out empty, the run continues, and
     /// this flag drives the final `RERR_PARTIAL` (exit 23).
-    // upstream: xattrs.c:690-691 rprintf(FERROR_XFER, ...); log.c:337-338
+    // upstream: xattrs.c:693-694 rprintf(FERROR_XFER, ...); log.c:606-607
     xattr_reread_error: bool,
     /// Children of directory obstacles that `--max-delete` refused to delete,
     /// reported in the run's `Deletions stopped due to --max-delete limit`
     /// warning.
-    // upstream: delete.c:35 skipped_deletes; generator.c:2996-2999
+    // upstream: delete.c:36 skipped_deletes; generator.c:3454-3457
     skipped_deletes: u64,
     /// Set when `atomic_create()` could not make a FIFO, socket, device node,
     /// symlink, or hard link. The entry is skipped and the run continues, but
     /// this flag drives the final `RERR_PARTIAL` (exit 23) exit code.
-    // upstream: generator.c:2533-2565, hlink.c:500; log.c:417-418 got_xfer_error
+    // upstream: generator.c:2972-2999, hlink.c:500; log.c:606-607 got_xfer_error
     create_error: bool,
     /// Destinations that do not hold the contents of their source although the
     /// copy ran to its end, so `--remove-source-files` must keep the source.
@@ -341,8 +341,8 @@ pub(crate) struct CopyContext<'a> {
     /// error during the recursive peel (an `EACCES` and friends the walker
     /// logged and stepped over). The pass keeps deleting the rest of the
     /// tree, but this flag drives the final `RERR_PARTIAL` (exit 23) exit
-    /// code, mirroring upstream `delete.c:264-267` where each such
-    /// `rsyserr(FERROR_XFER, ...)` sets `got_xfer_error` (log.c:337-338)
+    /// code, mirroring upstream `delete.c:373-376` where each such
+    /// `rsyserr(FERROR_XFER, ...)` sets `got_xfer_error` (log.c:606-607)
     /// without aborting the pass.
     delete_io_error: bool,
     /// `true` when the active plan carries more than one source operand.
@@ -356,8 +356,8 @@ pub(crate) struct CopyContext<'a> {
     /// absolute destination directory: the entry names every OTHER source
     /// operand contributes to that directory. This is the local-copy stand-in
     /// for upstream's merged flist, which makes every source's entries visible
-    /// to every `delete_in_dir()` call (flist.c:2739 send_file_list accumulates
-    /// all operands into ONE list; generator.c:1924-1927 sweeps against it).
+    /// to every `delete_in_dir()` call (flist.c:2827 send_file_list accumulates
+    /// all operands into ONE list; generator.c:2362-2365 sweeps against it).
     /// Populated by the sources orchestrator before any operand is walked, so
     /// a sweep can never unlink an entry a sibling source supplies - in either
     /// operand order.
@@ -371,7 +371,7 @@ pub(crate) struct CopyContext<'a> {
     /// (during) sweep has already run. In a multi-source transfer two operands
     /// can map to the SAME destination directory (e.g. `srcA/ srcB/ dest/`
     /// both walk `dest/`); upstream sweeps each merged-flist directory exactly
-    /// once (generator.c:1924-1927), so the second visit must not re-sweep -
+    /// once (generator.c:2362-2365), so the second visit must not re-sweep -
     /// under `--dry-run` a re-sweep would even report the same deletion twice.
     swept_directories: HashSet<PathBuf>,
     /// The missing operands under `--delete-missing-args`. See
@@ -405,7 +405,7 @@ pub(crate) struct CopyContext<'a> {
     #[cfg(unix)]
     operands_out_of_list_order: bool,
     /// Absolute destination paths already produced by an earlier source
-    /// operand in this multi-source run. upstream: flist.c:3618-3636
+    /// operand in this multi-source run. upstream: flist.c:3710-3728
     /// flist_sort_and_clean() drops a later duplicate name from the merged
     /// list ("Otherwise keep the first one"), so the FIRST operand's copy
     /// wins and the duplicate is neither transferred nor itemized. A later
@@ -425,7 +425,7 @@ pub(crate) struct CopyContext<'a> {
     verified_parents: HashMap<PathBuf, Option<u64>>,
     /// The outermost directory a dry run found missing, or held by a
     /// non-directory: everything below it is missing too and is not looked up.
-    /// upstream: generator.c:1651 `dry_missing_dir`.
+    /// upstream: generator.c:1971 `dry_missing_dir`.
     dry_missing_dir: Option<PathBuf>,
     /// Parent directories whose failed creation was already reported.
     refused_parents: HashSet<PathBuf>,
@@ -437,7 +437,7 @@ pub(crate) struct CopyContext<'a> {
     resolved_root: Option<PathBuf>,
     /// Relative paths of implied parent directories already surfaced as flist
     /// entries during this transfer (`--relative`). Upstream's
-    /// `send_implied_dirs()` (flist.c:2444) relies on `lastpath` plus
+    /// `send_implied_dirs()` (flist.c:2532) relies on `lastpath` plus
     /// `flist_sort_and_clean()` deduplication so each implied ancestor appears
     /// once even when several source args share a prefix; this set reproduces
     /// that single-emission guarantee for the local-copy itemize/stats/verbose
@@ -453,7 +453,7 @@ pub(crate) struct CopyContext<'a> {
     /// `-R down/3/deep extra/./down/3/deep/extra.added.value`), and upstream keeps
     /// the distinct file because no earlier flist entry produced it. Upstream
     /// reaches the same collapse by building one shared flist across all source
-    /// args and then deduplicating in `flist_sort_and_clean()` (flist.c:3561); the
+    /// args and then deduplicating in `flist_sort_and_clean()` (flist.c:3664); the
     /// streaming local-copy executor never materialises that shared list, so this
     /// ordered set of covering source roots reproduces the dedup. Kept as a `Vec`
     /// because the covering test is an ancestor (path-prefix) match, not an exact
@@ -492,7 +492,7 @@ pub(crate) struct CopyContext<'a> {
     /// patches the slot. Emitting the head before the body is composed is what
     /// let `--write-batch` advertise `count=0` ahead of block-match tokens.
     ///
-    /// upstream: `io.c:write_sum_head()`; `receiver.c:586-588` rejects a block
+    /// upstream: `io.c:write_sum_head()`; `receiver.c:613-615` rejects a block
     /// index that the advertised count cannot cover.
     batch_delta_sum_head: protocol::wire::SumHead,
     /// Byte offset of the reserved sum_head inside `batch_delta_buf`.
@@ -505,16 +505,16 @@ pub(crate) struct CopyContext<'a> {
     /// `ITEM_TRANSFER` bit; `record_batch_is_new()` patches in `ITEM_IS_NEW`
     /// once `copy_file()` knows whether the destination pre-existed.
     ///
-    /// upstream: `sender.c:477 write_ndx_and_attrs()` re-emits the exact
-    /// iflags word the generator computed in `generator.c:517 itemize()`,
-    /// and `sender.c:587,625` count `stats.created_files` only when
+    /// upstream: `sender.c:483 write_ndx_and_attrs()` re-emits the exact
+    /// iflags word the generator computed in `generator.c:595 itemize()`,
+    /// and `sender.c:646,684` count `stats.created_files` only when
     /// `ITEM_IS_NEW` is set in that word.
     batch_delta_iflags_offset: Option<usize>,
     /// `(entry, offset)` of the iflags word of the delta entry
     /// `finalize_batch_file_delta()` completed last, until the file's record
     /// ORs its `ITEM_REPORT_*` bits into it.
     ///
-    /// upstream: `generator.c:554-585 itemize()` computes the report bits from
+    /// upstream: `generator.c:595-631 itemize()` computes the report bits from
     /// the destination stat; oc knows them only once the record is built,
     /// which every executor does after finalizing the delta entry.
     batch_report_slot: Option<(usize, usize)>,
@@ -522,13 +522,13 @@ pub(crate) struct CopyContext<'a> {
     /// run is recorded so `finalize_batch_file_delta()` need not read the
     /// source again. `None` for a delta, whose tokens do not cover every byte.
     ///
-    /// upstream: match.c:439-488 sums the file in the pass that sends it.
+    /// upstream: match.c:458-507 sums the file in the pass that sends it.
     batch_whole_file_sum: Option<FileSum>,
     /// Owner uids, then group gids, in first-seen send order, for the id lists
     /// that follow a non-INC_RECURSE batch file list.
     ///
-    /// upstream: `flist.c:791-801 send_file_entry()` calls `add_uid()`/
-    /// `add_gid()` per entry; `uidlist.c:388-406 send_one_list()` replays that
+    /// upstream: `flist.c:808-818 send_file_entry()` calls `add_uid()`/
+    /// `add_gid()` per entry; `uidlist.c:421-439 send_one_list()` replays that
     /// order with each id's name.
     batch_owner_ids: [Vec<u32>; 2],
     /// The directory whose listing the walk is reading, as its file-list
@@ -537,7 +537,7 @@ pub(crate) struct CopyContext<'a> {
     /// Directories (file-list names) whose listing raised a sender-side
     /// `io_error`, in the order they failed.
     ///
-    /// upstream: `flist.c:2647-2701 send_extra_file_list()` - the error rides
+    /// upstream: `flist.c:2724-2778 send_extra_file_list()` - the error rides
     /// the end marker of the list being built when it happened, so under
     /// INC_RECURSE the replaying generator skips deletions from that list on
     /// (generator.c delete_in_dir) rather than from the first one.
@@ -552,7 +552,7 @@ pub(crate) struct CopyContext<'a> {
     /// `(st_dev, st_ino)` to the traversal index of the entry that first
     /// carried that inode, for `--write-batch -H`.
     ///
-    /// upstream: `flist.c:828-854 send_file_entry()` consults `idev_find()`
+    /// upstream: `flist.c:845-871 send_file_entry()` consults `idev_find()`
     /// for every non-directory with `st_nlink > 1`; a miss makes the entry the
     /// group leader (`XMIT_HLINK_FIRST`) and records its index, a hit makes it
     /// a follower carrying the leader's index.
@@ -560,7 +560,7 @@ pub(crate) struct CopyContext<'a> {
     /// Hardlink group number per flist entry in traversal order, `None` for
     /// entries outside any cluster.
     ///
-    /// upstream: `flist.c:1564-1570 recv_file_entry()` stores the same value in
+    /// upstream: `flist.c:1583-1589 recv_file_entry()` stores the same value in
     /// `F_HL_GNUM`; `hlink.c:match_gnums()` then transfers only the
     /// sorted-first member of each group, so the batch must carry delta data
     /// for that member alone.
@@ -640,7 +640,7 @@ pub(crate) struct FinalizeMetadataParams<'a> {
     /// `Some(meta)` when the destination existed at transfer start;
     /// `None` for a brand-new destination. Used by
     /// [`::metadata::apply_dest_mode_pre_transfer`] to reproduce the
-    /// upstream `receiver.c:1208` + `rsync.c:504` `set_file_attrs()` chmod-on-rename loop.
+    /// upstream `receiver.c:1350` + `rsync.c:509` `set_file_attrs()` chmod-on-rename loop.
     pre_transfer_meta: Option<&'a fast_io::EntryMetadata>,
 
     /// The sender half's ACL and xattrs, carried by a delayed update; `None`
@@ -719,7 +719,7 @@ pub(crate) struct FileCopyOutcome {
 /// though most of the resulting file may not be literal either. upstream:
 /// match_sums() only reaches `matched()` (match.c:128) via `hash_search()`,
 /// which is skipped when `s->count == 0` - the whole-file case - and append
-/// mode zeroes `s->count` outright (match.c:431).
+/// mode zeroes `s->count` outright (match.c:486).
 pub(crate) const MATCHED_NONE: u64 = 0;
 
 impl FileCopyOutcome {
@@ -737,7 +737,7 @@ impl FileCopyOutcome {
 
     /// Marks a delta pass whose output failed upstream's whole-file check.
     ///
-    /// upstream: receiver.c:534 - `recv_ok` is 0 when the receiver's sum of
+    /// upstream: receiver.c:561 - `recv_ok` is 0 when the receiver's sum of
     /// the reconstructed file differs from the sender's.
     pub(crate) const fn with_verification_failed(mut self, failed: bool) -> Self {
         self.verification_failed = failed;
@@ -751,7 +751,7 @@ impl FileCopyOutcome {
 
     /// Attaches the number of distinct 4 KiB logical blocks the copy wrote.
     ///
-    /// upstream: fileio.c:218-243 track_block_touches() - counted per write,
+    /// upstream: fileio.c:236-261 track_block_touches() - counted per write,
     /// never for seeked sparse holes or in-place matched blocks.
     pub(crate) const fn with_touched_blocks(mut self, touched_blocks: u64) -> Self {
         self.touched_blocks = touched_blocks;
@@ -777,7 +777,7 @@ impl FileCopyOutcome {
     /// Returns the number of bytes supplied by block matches against the basis.
     ///
     /// Reported by the copy paths that actually emit matches, never inferred
-    /// from the file size. upstream: match.c:144 - `stats.matched_data` grows
+    /// from the file size. upstream: match.c:151 - `stats.matched_data` grows
     /// only inside `matched()`, so a whole-file copy and an append both leave
     /// it at zero even though most of their bytes were not literal.
     pub(crate) const fn matched_bytes(self) -> u64 {
@@ -858,14 +858,14 @@ pub(crate) struct DeferredOperationQueue {
     /// directory is kept temporarily writable during the transfer so the
     /// deferred deletions/updates can still write into it.
     ///
-    /// upstream: generator.c:2609 `touch_up_dirs()`; generator.c:2828
-    /// `need_retouch_dir_times`; generator.c:2594 `fix_dir_perms`.
+    /// upstream: generator.c:3055 `touch_up_dirs()`; generator.c:3279
+    /// `need_retouch_dir_times`; generator.c:3084 `fix_dir_perms`.
     pub(crate) finalized_dirs: Vec<FinalizedDir>,
 }
 
 /// A directory recorded during traversal for the final `touch_up_dirs` pass.
 ///
-/// upstream: generator.c:2609-2655 `touch_up_dirs()` restores the real mode
+/// upstream: generator.c:3055-3101 `touch_up_dirs()` restores the real mode
 /// (`fix_dir_perms`) and re-sets tweaked mtimes after the delayed-update and
 /// deletion phases complete.
 pub(crate) struct FinalizedDir {
@@ -888,8 +888,8 @@ pub(crate) struct FinalizedDir {
 ///   filter chain THEN (the destination merge files are present by then).
 /// - `--delete-delay` sets `decided` to the plan computed during the walk, when
 ///   the destination merge files were still absent; the flush executes that plan
-///   verbatim without re-scanning or re-filtering. upstream: generator.c:199
-///   `remember_delete` vs the `do_delete_pass` rescan (generator.c:364).
+///   verbatim without re-scanning or re-filtering. upstream: generator.c:226
+///   `remember_delete` vs the `do_delete_pass` rescan (generator.c:425).
 pub(crate) struct DeferredDeletion {
     pub(crate) destination: PathBuf,
     pub(crate) relative: Option<PathBuf>,
@@ -1549,7 +1549,7 @@ mod tests {
     /// The batch file checksum of a whole-file run comes from the read that
     /// recorded its tokens: finalizing does not open the source again, so it
     /// succeeds for a source that no longer exists, and the sum is the
-    /// protocol's seeded MD4 of the recorded bytes (checksum.c:622-628).
+    /// protocol's seeded MD4 of the recorded bytes (checksum.c:710-716).
     #[test]
     fn whole_file_batch_sum_comes_from_the_recording_read() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1659,7 +1659,7 @@ mod tests {
     /// whichever of them are active, and a run without `-z` builds none.
     /// upstream: token.c:370 `send_deflated_token()` is the sender's only
     /// encoder; the batch is a tee of its output and `total_written` counts
-    /// the same bytes. A batch forces zlib (compat.c:414), so a zstd run
+    /// the same bytes. A batch forces zlib (compat.c:418), so a zstd run
     /// writing a batch builds one zlib stream and no zstd one.
     #[test]
     fn a_run_compresses_through_one_token_stream() {
@@ -1692,7 +1692,7 @@ mod tests {
     }
 
     /// `--compress-threads=N` reaches the zstd stream of a local copy as its
-    /// `ZSTD_c_nbWorkers` count. upstream: options.c:93
+    /// `ZSTD_c_nbWorkers` count. upstream: options.c:98
     /// `do_compression_threads`, token.c:752 `ZSTD_c_nbWorkers`.
     #[cfg(feature = "zstd")]
     #[test]
@@ -1716,7 +1716,7 @@ mod tests {
     /// the deflated data in its token framing - which is also the count
     /// `--stats` reports. It is not charged the length of a separate zlib
     /// stream over the same data, which the local copy used to build only
-    /// for the limiter. upstream: io.c:977-980 charges `sleep_for_bwlimit(n)`
+    /// for the limiter. upstream: io.c:1047-1050 charges `sleep_for_bwlimit(n)`
     /// with the `n` bytes just written, the output of token.c:370
     /// `send_deflated_token()`.
     #[test]
@@ -1810,7 +1810,7 @@ mod tests {
             .clone()
     }
 
-    /// generator.c:2424-2429 / sender.c:477-488: a fuzzy basis sets
+    /// generator.c:2877-2882 / sender.c:483-494: a fuzzy basis sets
     /// ITEM_BASIS_TYPE_FOLLOWS and ITEM_XNAME_FOLLOWS, then the type byte and
     /// the vstring name sit between the iflags word and the sum_head.
     #[test]
@@ -1856,7 +1856,7 @@ mod tests {
 
     /// A refused chown, utimes or chmod costs only that entry: it is reported
     /// and the copy goes on to finish `RERR_PARTIAL` (23), as rsync 3.5.2's
-    /// `set_file_attrs()` does (rsync.c:685-688, 784-785, 814-817). Before,
+    /// `set_file_attrs()` does (rsync.c:697-700, 812-813, 845-848). Before,
     /// the first refusal stopped the whole local copy with one abort line.
     /// A failure outside those arms still stops the copy. Each step is refused
     /// for real: it targets a path that does not exist.

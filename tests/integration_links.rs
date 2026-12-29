@@ -864,7 +864,7 @@ fn hardlinks_modify_through_any_link() {
 /// `"%s => %s"` arrow.
 ///
 /// The alt-dest path does NOT go through maybe_hard_link(). try_dests_reg()
-/// calls hard_link_one(file, fname, cmpbuf, 1) (hlink.c:475-492), which prints
+/// calls hard_link_one(file, fname, cmpbuf, 1) (hlink.c:489-506), which prints
 /// nothing on success and only rsyserr()s the `"link %s => %s failed"` message
 /// on failure; the caller then itemizes with an EMPTY xname. Sharing
 /// `hlink.c:236` between the two is what produced a spurious arrow here naming
@@ -906,7 +906,7 @@ fn link_dest_basis_link_is_not_announced_with_an_arrow() {
     let arrows = stdout.lines().filter(|line| line.contains(" => ")).count();
     assert_eq!(
         arrows, 0,
-        "hard_link_one() prints nothing on success (hlink.c:475-492)\n\
+        "hard_link_one() prints nothing on success (hlink.c:489-506)\n\
          --- full output ---\n{stdout}"
     );
     for name in ["a-leader.txt", "z-alias.txt"] {

@@ -1,11 +1,11 @@
 //! A pulling client sends an itemize record for every entry with significant
 //! flags, as rsync 3.5.2's generator does whichever side it runs on.
 //!
-//! upstream: generator.c:554 `itemize()` writes `write_ndx(sock_f_out, ndx)`
+//! upstream: generator.c:595 `itemize()` writes `write_ndx(sock_f_out, ndx)`
 //! and the `iflags` shortint for every entry whose flags are significant
-//! (generator.c:625-630): a directory whose time changes, a new symlink, a
+//! (generator.c:671-676): a directory whose time changes, a new symlink, a
 //! file whose mode alone differs. Nothing there asks which role the process
-//! has. The sender logs each record and echoes it (sender.c:589-591), and the
+//! has. The sender logs each record and echoes it (sender.c:637-639), and the
 //! echoes are part of the stream `--write-batch` records on a pull.
 //!
 //! An oc client receiver sent the transfer requests only. Its own output was
@@ -329,7 +329,7 @@ fn compare_from(server: Option<UpstreamVersion>, flags: &[&str], client_output: 
                 .any(|(_, iflags, _)| iflags & ITEM_TRANSFER == 0),
             "3.5.2 {flags:?} must send records that request no transfer"
         );
-        // upstream: generator.c:2135-2136 - a new FIFO carries
+        // upstream: generator.c:2538-2539 - a new FIFO carries
         // ITEM_LOCAL_CHANGE | ITEM_IS_NEW | ITEM_REPORT_CHANGE.
         assert!(
             expected.iter().any(|(_, iflags, _)| *iflags == 0x6002),
@@ -392,7 +392,7 @@ fn a_pull_without_incremental_recursion_sends_a_record_for_every_itemized_entry(
     compare_with_upstream(&["-ai", "--no-inc-recursive"]);
 }
 
-/// `-ii` adds a record for an entry that is up to date (generator.c:625,
+/// `-ii` adds a record for an entry that is up to date (generator.c:671,
 /// `stdout_format_has_i > 1`).
 #[test]
 fn a_pull_with_double_itemize_sends_a_record_for_unchanged_entries_too() {
@@ -420,7 +420,7 @@ fn a_hard_link_pull_sends_a_record_for_a_linked_follower() {
 }
 
 /// The records do not depend on the client asking for `-i`
-/// (generator.c:2809-2810 sets `itemizing` at protocol 29 and above).
+/// (generator.c:3257-3258 sets `itemizing` at protocol 29 and above).
 #[test]
 fn a_pull_without_itemized_output_sends_the_same_records() {
     compare_with_upstream(&["-a"]);

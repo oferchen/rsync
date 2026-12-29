@@ -6,8 +6,8 @@
 //! patched in `ITEM_IS_NEW` (0x2000), regardless of whether the destination
 //! existed before the transfer. Because upstream's sender re-emits this
 //! exact iflags word to whichever peer is reading the batch
-//! (`sender.c:469 write_ndx_and_attrs()`), and only increments
-//! `stats.created_files` when `ITEM_IS_NEW` is set (`sender.c:588,626`), an
+//! (`sender.c:483 write_ndx_and_attrs()`), and only increments
+//! `stats.created_files` when `ITEM_IS_NEW` is set (`sender.c:647,685`), an
 //! upstream `--read-batch` replay of an oc-produced batch itemized a brand
 //! new file as unchanged (`>f.........`) and counted zero created files
 //! instead of `>f+++++++++` / one created file.
@@ -22,11 +22,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:583-584 itemize()` - `iflags |= ITEM_IS_NEW` when
+//! - `generator.c:666-667 itemize()` - `iflags |= ITEM_IS_NEW` when
 //!   `statret < 0` (destination absent).
-//! - `sender.c:469 write_ndx_and_attrs()` - re-emits the iflags word to the
+//! - `sender.c:483 write_ndx_and_attrs()` - re-emits the iflags word to the
 //!   peer, which is what a batch file tees.
-//! - `sender.c:588,626` - `stats.created_files++` gated on
+//! - `sender.c:647,685` - `stats.created_files++` gated on
 //!   `iflags & ITEM_IS_NEW`.
 
 use std::fs;
@@ -39,9 +39,9 @@ use protocol::CompatibilityFlags;
 use protocol::codec::{NdxCodec, NdxCodecEnum};
 use tempfile::tempdir;
 
-/// `rsync.h:259` - `#define ITEM_TRANSFER (1<<15)`.
+/// `rsync.h:264` - `#define ITEM_TRANSFER (1<<15)`.
 const ITEM_TRANSFER: u16 = 0x8000;
-/// `rsync.h:257` - `#define ITEM_IS_NEW (1<<13)`.
+/// `rsync.h:262` - `#define ITEM_IS_NEW (1<<13)`.
 const ITEM_IS_NEW: u16 = 0x2000;
 
 /// Builds a `--write-batch` writer with the header written eagerly, mirroring
@@ -151,8 +151,8 @@ fn write_batch_marks_new_file_item_is_new() {
         iflags & ITEM_IS_NEW,
         ITEM_IS_NEW,
         "a file created at a destination that did not previously exist must carry \
-         ITEM_IS_NEW (0x2000) in the recorded iflags word (upstream generator.c:620-621 \
-         itemize() / sender.c:469 write_ndx_and_attrs()); without it a replaying \
+         ITEM_IS_NEW (0x2000) in the recorded iflags word (upstream generator.c:666-667 \
+         itemize() / sender.c:483 write_ndx_and_attrs()); without it a replaying \
          upstream --read-batch itemizes the file as unchanged (`>f.........`) and \
          counts zero created files; got {iflags:#06x}"
     );

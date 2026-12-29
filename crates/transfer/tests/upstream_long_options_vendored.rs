@@ -2,7 +2,7 @@
 //! the source's own.
 //!
 //! `crates/transfer/src/server_argv/upstream_long_options.txt` holds
-//! options.c:610-876 verbatim, and the `server_argv` unit test
+//! options.c:640-925 verbatim, and the `server_argv` unit test
 //! `table_is_derived_from_upstream_options_c` derives the server's
 //! long-option table from it. This cell compares the copy with the options.c
 //! the interop job fetches and builds under

@@ -16,12 +16,12 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/syscall.c:773` `owner_walk_parent()` - open the parent of an
+//! - `syscall.c:980` `owner_walk_parent()` - open the parent of an
 //!   operator path via the ownership walk, hand back the final component.
-//! - `rsync-3.5.2/syscall.c:424` `ona_open()` - the per-component walk itself.
-//! - `rsync-3.5.2/syscall.c:560` - the ownership test:
+//! - `syscall.c:494` `ona_open()` - the per-component walk itself.
+//! - `syscall.c:665` - the ownership test:
 //!   `if (lst.st_uid != 0 && lst.st_uid != trusted_uid)` refuse with `ELOOP`.
-//! - `rsync-3.5.2/syscall.c:758-765` - "An operator path may legitimately point
+//! - `syscall.c:925-932` - "An operator path may legitimately point
 //!   outside the tree, so the trust signal is authority (ownership), not
 //!   location."
 
@@ -40,7 +40,7 @@ use crate::dir_sandbox::at_syscalls;
 /// Every syscall this resolver makes goes through `fast_io`'s own libc-backed
 /// `*at` primitives rather than `rustix`, whose `linux_raw` backend issues the
 /// syscall instruction directly and bypasses libc entirely. Upstream's walk is
-/// plain C - `syscall.c:602` calls `openat(2)` from libc - so anything that
+/// plain C - `syscall.c:780` calls `openat(2)` from libc - so anything that
 /// interposes on the libc symbol (an operator's `LD_PRELOAD` shim, `fakeroot`,
 /// an audit or sandbox preload) sees upstream's resolution and, before this,
 /// did NOT see oc's. That is the same class of divergence as reading the euid
@@ -81,13 +81,13 @@ pub(crate) fn walk_openat(
 
 /// Symlink-follow budget for one walk, spent across every component.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:507` `int loops = 40;` - "SYMLOOP_MAX-ish;
+/// upstream: `syscall.c:582` `int loops = 40;` - "SYMLOOP_MAX-ish;
 /// breaks symlink cycles. Counts symlink expansions only, NOT path depth."
 const MAX_SYMLINK_HOPS: u32 = 40;
 
 /// Effective uid, the second trusted owner alongside root.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:438` `const uid_t trusted_uid = geteuid();`
+/// upstream: `syscall.c:509` `const uid_t trusted_uid = geteuid();`
 fn trusted_uid() -> u32 {
     nix::unistd::geteuid().as_raw()
 }
@@ -102,9 +102,9 @@ fn trusted_uid() -> u32 {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:560` - `st_uid != 0 && st_uid != trusted_uid`
+/// - `syscall.c:665` - `st_uid != 0 && st_uid != trusted_uid`
 ///   refuses the symlink; otherwise the walk follows it.
-/// - `rsync-3.5.2/util1.c:1313` `change_dir()` - resolves the operator-named
+/// - `util1.c:1435` `change_dir()` - resolves the operator-named
 ///   destination with `open_no_attacker_symlinks()` on exactly this rule.
 #[must_use]
 pub fn symlink_owner_is_trusted(uid: u32) -> bool {
@@ -163,7 +163,7 @@ fn prepend_components(pending: &mut Vec<OsString>, path: &Path) {
 /// The absolute path the walk has actually resolved so far.
 ///
 /// Ownership alone cannot bound a peer-driven path: a trusted-owned symlink is
-/// FOLLOWED by design (`syscall.c:499`), so it can redirect the resolved target
+/// FOLLOWED by design (`syscall.c:665`), so it can redirect the resolved target
 /// out of the tree. Tracking where the walk has really arrived is what lets the
 /// leaf be judged against the confinement root.
 ///
@@ -176,9 +176,9 @@ fn prepend_components(pending: &mut Vec<OsString>, path: &Path) {
 ///
 /// Only a [`Confined`](crate::confinement::PathKind::Confined) walk in a
 /// session with a root is JUDGED; an [`Ancillary`](crate::confinement::PathKind::Ancillary)
-/// open has nothing to be outside of (`syscall.c:266`, `syscall.c:290`).
+/// open has nothing to be outside of (`syscall.c:310`, `syscall.c:334`).
 ///
-/// upstream: `rsync-3.5.2/syscall.c:448-472` - the `abspath` seed and
+/// upstream: `syscall.c:519-543` - the `abspath` seed and
 /// `is_anchored`, advanced by `abspath_step()`.
 struct AbsPathTracker {
     /// The resolved absolute path, or `None` while the walk is unanchored.
@@ -188,7 +188,7 @@ struct AbsPathTracker {
     /// Whether the walk is still inside an fd-pin prefix it was handed, where
     /// the confinement judgement is suspended.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:474-475` `pin_transit`.
+    /// upstream: `syscall.c:545-546` `pin_transit`.
     pin_transit: bool,
 }
 
@@ -235,7 +235,7 @@ impl AbsPathTracker {
     /// Advance by one resolved component, normalising `.` and `..` exactly as
     /// `openat` does so the check sees the REAL resolved target.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:324` `abspath_step()`.
+    /// upstream: `syscall.c:368` `abspath_step()`.
     fn step(&mut self, name: &OsStr) {
         let Some(abspath) = self.abspath.as_mut() else {
             return;
@@ -254,7 +254,7 @@ impl AbsPathTracker {
     /// A followed absolute symlink target restarts resolution at `/`; the
     /// fd-pin exemption survives only while the rebuilt path is still a pin.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:641-650`.
+    /// upstream: `syscall.c:746-755`.
     fn restart_at_root(&mut self, rebuilt: &Path) {
         self.abspath = Some(PathBuf::from("/"));
         self.pin_transit = self.pin_transit && fd_pin_tail(rebuilt).is_some();
@@ -273,7 +273,7 @@ impl AbsPathTracker {
     /// backup landing in an ANCESTOR of the root - which the parent-only test
     /// reads as "still descending" - is still refused.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:422-424` - `ona_open()`'s `out_abs`
+    /// upstream: `syscall.c:547-549` - `ona_open()`'s `out_abs`
     /// out-parameter, which is what `owner_walk_parent()` builds `leafabs`
     /// from.
     fn resolved(&self) -> Option<&Path> {
@@ -287,8 +287,8 @@ impl AbsPathTracker {
     /// cross-device and fall back to copy+remove, which would launder the
     /// refusal.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:537` (a created leaf), `:598` (leaf),
-    /// `:622` (interior), `:650` (a walk that resolved entirely to a directory),
+    /// upstream: `syscall.c:634` (a created leaf), `:776` (leaf),
+    /// `:801` (interior), `:832` (a walk that resolved entirely to a directory),
     /// each skipped while `pin_transit` holds.
     fn refuse_if_outside(&self, arrival: crate::confinement::Arrival) -> io::Result<()> {
         if !self.judged || self.pin_transit {
@@ -315,7 +315,7 @@ impl AbsPathTracker {
 /// `/dev/stdin`, `/dev/stdout` and `/dev/stderr` map to the tails `/0`, `/1`
 /// and `/2`; any other `/dev/` path is not a pin.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:176-219` `fd_pin_tail()`.
+/// upstream: `syscall.c:196-263` `fd_pin_tail()`.
 fn fd_pin_tail(path: &Path) -> Option<&[u8]> {
     use std::os::unix::ffi::OsStrExt as _;
 
@@ -348,7 +348,7 @@ fn fd_pin_tail(path: &Path) -> Option<&[u8]> {
 /// Whether a readlink target names an anonymous kernel object rather than a
 /// path: what `/proc/self/fd/N` reads as for a pipe, socket or anon inode.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:583-585`.
+/// upstream: `syscall.c:688-690`.
 fn is_kernel_object_target(target: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt as _;
 
@@ -363,7 +363,7 @@ fn is_kernel_object_target(target: &Path) -> bool {
 /// neither root nor the euid, so the ownership test would refuse the very
 /// pins a namespaced run hands rsync.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:550-556` `namespace_pin`.
+/// upstream: `syscall.c:655-661` `namespace_pin`.
 fn is_namespace_pin(abspath: Option<&Path>, name: &OsStr) -> bool {
     match abspath {
         Some(abs) if abs == Path::new("/proc") => name == OsStr::new("self"),
@@ -379,8 +379,8 @@ fn is_namespace_pin(abspath: Option<&Path>, name: &OsStr) -> bool {
 /// # Why `O_PATH`
 ///
 /// Upstream 3.5.1 opens intermediates with `directory_traverse_flags()`, which
-/// is `O_PATH|O_DIRECTORY` where `O_PATH` exists (`syscall.c:83-92`, used at
-/// `syscall.c:427` and `:626`), so the Linux arm matches upstream.
+/// is `O_PATH|O_DIRECTORY` where `O_PATH` exists (`syscall.c:102-111`, used at
+/// `syscall.c:498` and `:807`), so the Linux arm matches upstream.
 ///
 /// `O_PATH` also matters for Landlock. Upstream confines a daemon with
 /// **chroot**, which relocates `/`; oc confines with **Landlock**, which does
@@ -417,7 +417,7 @@ pub(crate) fn traversal_dir_flags() -> OFlags {
 /// Deviation from upstream: a platform that does define `O_PATH` (e.g.
 /// FreeBSD 14) gets `O_PATH|O_DIRECTORY` from upstream but `O_RDONLY` here.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:83-92` `directory_traverse_flags()`.
+/// upstream: `syscall.c:102-111` `directory_traverse_flags()`.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn traversal_dir_flags() -> OFlags {
     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC
@@ -430,7 +430,7 @@ pub(crate) fn traversal_dir_flags() -> OFlags {
 /// needs search permission, not read: on Linux it is `O_PATH`, so a mode 0111
 /// parent or a 0333 destination can still be walked and written beneath.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:83-92` `directory_traverse_flags()`.
+/// upstream: `syscall.c:102-111` `directory_traverse_flags()`.
 pub(crate) fn traversal_dir_raw_flags() -> libc::c_int {
     traversal_dir_flags().bits() as libc::c_int
 }
@@ -446,7 +446,7 @@ const fn traversal_is_by_location() -> bool {
 /// Open the walk's starting directory: `/` for an absolute path, `.` otherwise.
 ///
 /// `flags` comes from [`traversal_dir_flags`]; upstream opens the same two
-/// directories with the same meaning at `syscall.c:433-435`.
+/// directories with the same meaning at `syscall.c:558-564`.
 fn open_start_dir(absolute: bool, flags: OFlags) -> io::Result<OwnedFd> {
     // `openat` with `CWD`, never the legacy `open`: on x86_64 rustix issues
     // the raw `SYS_open` for the no-dirfd form, and the daemon's seccomp
@@ -463,7 +463,7 @@ fn open_start_dir(absolute: bool, flags: OFlags) -> io::Result<OwnedFd> {
 /// The actionable diagnostic upstream prints when the walk refuses a symlink
 /// owned by an untrusted user.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:560-565` - `rprintf(FERROR, ...)` in
+/// upstream: `syscall.c:665-670` - `rprintf(FERROR, ...)` in
 /// `ona_open()`, ahead of the `ELOOP`.
 pub const UNTRUSTED_SYMLINK_REFUSAL: &str = "refusing to follow a symlink owned by an untrusted \
      user; use --insecure-links locally or \"insecure links = yes\" in a daemon module ONLY if \
@@ -489,7 +489,7 @@ fn report_untrusted_symlink() {
 /// object is refused outright: an anonymous object cannot be shown to live
 /// beneath the root.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:586-611`.
+/// upstream: `syscall.c:691-716`.
 fn open_kernel_object(
     dirfd: BorrowedFd<'_>,
     name: &OsStr,
@@ -522,7 +522,7 @@ fn open_kernel_object(
 /// race backstop, closing the window between the `statat` and this `openat`,
 /// not the leaf policy.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:671`.
+/// upstream: `syscall.c:780`.
 fn open_final(
     dirfd: BorrowedFd<'_>,
     name: &OsStr,
@@ -548,7 +548,7 @@ fn open_final(
 ///
 /// The leaf is not a special case, and that is the point. Upstream applies the
 /// ownership test to `is_last` exactly as it does to a parent - see the
-/// contract at `syscall.c:349-351`: "refusing to traverse any symlink (parent
+/// contract at `syscall.c:477-479`: "refusing to traverse any symlink (parent
 /// or leaf) not owned by uid 0 or our euid. A trusted-owned symlink (e.g.
 /// root's `/var/log -> /data/log`) is still followed; an untrusted one fails
 /// `ELOOP`." Refusing every leaf symlink instead would break the operator's own
@@ -557,13 +557,13 @@ fn open_final(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:424` `ona_open()` - this walk. The loop at `:367`,
-///   the `O_CREAT` leaf arm at `:381-396`, the ownership test at `:406`, the
-///   splice at `:421-455`, the `is_last` open at `:460-469`, and the
-///   `S_ISDIR`/`ENOTDIR` guard on interior components at `:479`.
-/// - `rsync-3.5.2/syscall.c:743` `open_no_attacker_symlinks()` - `ona_open` on
+/// - `syscall.c:494` `ona_open()` - this walk. The loop at `:588`,
+///   the `O_CREAT` leaf arm at `:612-639`, the ownership test at `:665`, the
+///   splice at `:719-762`, the `is_last` open at `:767-780`, and the
+///   `S_ISDIR`/`ENOTDIR` guard on interior components at `:790`.
+/// - `syscall.c:860` `open_no_attacker_symlinks()` - `ona_open` on
 ///   the full path, which is `operator_open_with`.
-/// - `rsync-3.5.2/syscall.c:773` `owner_walk_parent()` - the same `ona_open` on
+/// - `syscall.c:980` `owner_walk_parent()` - the same `ona_open` on
 ///   the *parent directory*, which is [`owner_trusted_parent`]. One walk, two
 ///   entry points; the difference is only what path each hands it.
 ///
@@ -592,7 +592,7 @@ fn owner_walk_open(
 /// with that directory's PHYSICAL path (`getcwd()`). oc does not `chdir`; the
 /// base is held open instead and its physical path carried alongside.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:460` - the `getcwd()` seed.
+/// upstream: `syscall.c:531` - the `getcwd()` seed.
 pub(crate) struct WalkBase<'a> {
     /// The held base directory.
     pub(crate) dir: BorrowedFd<'a>,
@@ -609,7 +609,7 @@ pub(crate) struct WalkBase<'a> {
 ///
 /// A relative `path` starts at `base` when one is given, else at the cwd.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:424` `ona_open()` with its `out_abs` /
+/// upstream: `syscall.c:494` `ona_open()` with its `out_abs` /
 /// `out_cap` pair.
 pub(crate) fn owner_walk_open_tracked(
     path: &Path,
@@ -620,7 +620,7 @@ pub(crate) fn owner_walk_open_tracked(
     resolved: &mut Option<PathBuf>,
 ) -> io::Result<OwnedFd> {
     let base = base.filter(|_| !path.is_absolute());
-    // upstream: syscall.c:434-436 - "Opted out (local --insecure-links, or a
+    // upstream: syscall.c:505-507 - "Opted out (local --insecure-links, or a
     // daemon module with `insecure links = yes`): restore the legacy
     // symlink-following open." The test sits at the top of ona_open(), so it
     // covers open_no_attacker_symlinks() and owner_walk_parent() alike; the
@@ -658,7 +658,7 @@ pub(crate) fn owner_walk_open_tracked(
 
         let stat = match at_syscalls::fstatat_nofollow(dirfd.as_fd(), name.as_os_str()) {
             Ok(stat) => stat,
-            // upstream: syscall.c:527-542 - the leaf may legitimately not exist
+            // upstream: syscall.c:612-639 - the leaf may legitimately not exist
             // yet under O_CREAT (the `--log-file=/tmp/dir/rsync.log` shape).
             // Open it with O_NOFOLLOW so a leaf raced into a symlink between
             // this failed stat and the open is still refused.
@@ -667,7 +667,7 @@ pub(crate) fn owner_walk_open_tracked(
                     && error.raw_os_error() == Some(libc::ENOENT)
                     && flags.contains(OFlags::CREATE) =>
             {
-                // upstream: syscall.c:533-537 - the confinement is checked on
+                // upstream: syscall.c:630-634 - the confinement is checked on
                 // this arm too. A create is exactly where a redirected leaf
                 // does its damage, so skipping it here would leave the
                 // `--partial-dir`/`--temp-dir` shapes unconfined.
@@ -697,7 +697,7 @@ pub(crate) fn owner_walk_open_tracked(
         };
 
         if stat.is_symlink() {
-            // upstream: syscall.c:560 - an other-uid symlink is the attacker's
+            // upstream: syscall.c:665 - an other-uid symlink is the attacker's
             // and is refused; uid 0 or our own euid is the operator's own
             // layout and is followed. This arm is reached for the leaf too.
             if !symlink_owner_is_trusted(judged_symlink_owner(name.as_os_str(), stat.uid()))
@@ -712,7 +712,7 @@ pub(crate) fn owner_walk_open_tracked(
             hops -= 1;
 
             let target = at_syscalls::readlinkat(dirfd.as_fd(), name.as_os_str())?;
-            // upstream: rsync-3.5.2/syscall.c:580-612 - standing in an fd
+            // upstream: syscall.c:685-717 - standing in an fd
             // directory, a link to a pipe, socket or anon inode names a kernel
             // object, not a path to splice. Process substitution hands rsync
             // exactly these (`--log-file=>(...)` is `/dev/fd/63`).
@@ -724,7 +724,7 @@ pub(crate) fn owner_walk_open_tracked(
                 return open_kernel_object(dirfd.as_fd(), &name, is_last, flags, mode);
             }
             if target.is_absolute() {
-                // upstream: syscall.c:645 "followed an absolute target: restart from /".
+                // upstream: syscall.c:750 "followed an absolute target: restart from /".
                 dirfd = open_start_dir(true, traverse)?;
                 prepend_components(&mut pending, &target);
                 let rebuilt: PathBuf = std::iter::once(OsStr::new("/"))
@@ -738,7 +738,7 @@ pub(crate) fn owner_walk_open_tracked(
         }
 
         if is_last {
-            // upstream: rsync-3.5.2/syscall.c:663-667 - `abspath_step()` then
+            // upstream: syscall.c:772-776 - `abspath_step()` then
             // `abspath_outside_confinement(abspath, 1)`: the completed target,
             // so an ancestor of the root is outside here.
             tracker.step(&name);
@@ -746,14 +746,14 @@ pub(crate) fn owner_walk_open_tracked(
             *resolved = tracker.resolved().map(Path::to_path_buf);
             return open_final(dirfd.as_fd(), name.as_os_str(), flags, mode);
         }
-        // upstream: rsync-3.5.2/syscall.c:686-691 - an interior component is
+        // upstream: syscall.c:795-801 - an interior component is
         // judged too, with `final` clear: an absolute walk passes through the
         // root's own ancestors on the way down, but a path that has DIVERGED
         // is refused before the walk descends any further.
         tracker.step(&name);
         tracker.refuse_if_outside(crate::confinement::Arrival::Descending)?;
 
-        // upstream: syscall.c:681 - an interior component that is not a
+        // upstream: syscall.c:790 - an interior component that is not a
         // directory is ENOTDIR, not a silent stop.
         if !stat.is_dir() {
             return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
@@ -771,7 +771,7 @@ pub(crate) fn owner_walk_open_tracked(
     // reopen is the same open the caller would have got before, and it is
     // subject to the sandbox exactly as that one was.
     //
-    // upstream: rsync-3.5.2/syscall.c:718-719 - a directory open that ends here
+    // upstream: syscall.c:831-832 - a directory open that ends here
     // has arrived, so an ancestor of the root is outside.
     if flags.contains(OFlags::DIRECTORY) {
         tracker.refuse_if_outside(crate::confinement::Arrival::Final)?;
@@ -795,7 +795,7 @@ pub(crate) fn owner_walk_open_tracked(
 /// targets the name itself, so replacing a symlink sitting at that name is the
 /// correct outcome, not something to refuse.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:773` `owner_walk_parent()` - the same walk
+/// upstream: `syscall.c:980` `owner_walk_parent()` - the same walk
 /// as `owner_walk_open`, handed the parent directory instead of the path.
 ///
 /// # Errors
@@ -827,9 +827,9 @@ pub fn owner_trusted_parent(path: &Path) -> io::Result<(OwnedFd, OsString)> {
 /// disabled, so it reports no resolved path and that second check cannot fire
 /// for it.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:773` `owner_walk_parent()`, and
-/// `rsync-3.5.2/syscall.c:766` `int operator_path_resolve = 0;` - the flag this
-/// parameter replaces. The leaf judgement is `rsync-3.5.2/syscall.c:796-804` -
+/// upstream: `syscall.c:980` `owner_walk_parent()`, and
+/// `syscall.c:933` `int operator_path_resolve = 0;` - the flag this
+/// parameter replaces. The leaf judgement is `syscall.c:965-973` -
 /// the `snprintf(leafabs, "%s/%s", pabs, *bname)` and the
 /// `abspath_outside_confinement(leafabs)` that follows it, both gated on that
 /// same flag.
@@ -858,7 +858,7 @@ pub(crate) fn owner_trusted_parent_from(
     };
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     let mut parent_abs = None;
-    // upstream: rsync-3.5.2/syscall.c:783,723 - the parent is opened with
+    // upstream: syscall.c:952,961 - the parent is opened with
     // `directory_traverse_flags()`: it is `*at()` authority only.
     let dirfd = owner_walk_open_tracked(
         parent,
@@ -892,7 +892,7 @@ pub(crate) fn owner_trusted_parent_from(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/util1.c:1596` `handle_partial_dir()` - sets
+/// - `util1.c:1718` `handle_partial_dir()` - sets
 ///   `operator_path_resolve = 1` around its `do_lstat_at()`/`do_mkdir_at(dir,
 ///   0700)` pair precisely so the partial dir is created through the ownership
 ///   walk rather than by a plain path-based `mkdir`.
@@ -914,9 +914,9 @@ pub fn operator_mkdir(path: &Path, mode: u32) -> io::Result<()> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Exists {
     /// Any entry, as `copy_valid_path()` and `handle_partial_dir()` take it
-    /// (backup.c:128, util1.c:1596).
+    /// (backup.c:412, util1.c:1718).
     AnyEntry,
-    /// Only a directory, as `make_path()` takes it (util1.c:244-246): an
+    /// Only a directory, as `make_path()` takes it (util1.c:245-247): an
     /// existing file keeps the `EEXIST`.
     DirectoryOnly,
 }
@@ -940,10 +940,10 @@ fn operator_mkdir_kind(
     kind: crate::confinement::PathKind,
     exists: Exists,
 ) -> io::Result<()> {
-    // upstream: syscall.c:779 owner_walk_parent() takes the text after the
+    // upstream: syscall.c:948 owner_walk_parent() takes the text after the
     // last slash as the leaf, so a path ending in `..` reaches
     // `mkdirat(dfd, "..")`. That reports EEXIST, which both callers accept for
-    // a directory (util1.c:244-246, backup.c:128-132). `Path::file_name()` has
+    // a directory (util1.c:245-247, backup.c:412-416). `Path::file_name()` has
     // no leaf to hand over for such a path, so the directory is resolved by
     // the same walk instead, which also judges where the `..` really lands.
     if ends_in_parent_dir(path) {
@@ -1002,9 +1002,9 @@ pub fn operator_create_dir_all(path: &Path, mode: u32) -> io::Result<()> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/util1.c:241-246` `make_path()` - `do_mkdir_at()`, then an
+/// - `util1.c:242-247` `make_path()` - `do_mkdir_at()`, then an
 ///   `EEXIST` whose `do_stat()` is not a directory is an error, and `errno`
-///   is left as `EEXIST` for `main.c:818-821`'s `mkdir %s failed`.
+///   is left as `EEXIST` for `main.c:872-875`'s `mkdir %s failed`.
 ///
 /// # Errors
 ///
@@ -1034,17 +1034,17 @@ pub fn operator_make_path(path: &Path, mode: u32) -> io::Result<()> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/backup.c:437-449` `make_backup()` - `operator_path_resolve =
+/// - `backup.c:980-994` `make_backup()` - `operator_path_resolve =
 ///   1` around the WHOLE backup, `copy_valid_path()`'s directory creation
 ///   included.
-/// - `rsync-3.5.2/backup.c:128` `copy_valid_path()` - `do_mkdir_at(backup_dir_buf,
-///   ACCESSPERMS)` per new element, and `backup.c:206` `make_path()` for the
-///   backup root, which is `do_mkdir_at()` again (`util1.c:241`).
-/// - `rsync-3.5.2/util1.c:210` `make_path()` - the per-component
+/// - `backup.c:412` `copy_valid_path()` - `do_mkdir_at(backup_dir_buf,
+///   ACCESSPERMS)` per new element, and `backup.c:498` `make_path()` for the
+///   backup root, which is `do_mkdir_at()` again (`util1.c:242`).
+/// - `util1.c:211` `make_path()` - the per-component
 ///   `do_mkdir_at()` loop this mirrors.
-/// - `rsync-3.5.2/syscall.c:2292-2304` `do_mkdir_at()` under
+/// - `syscall.c:2626-2638` `do_mkdir_at()` under
 ///   `operator_path_resolve` - `owner_walk_parent()`, then `mkdirat`.
-/// - `rsync-3.5.2/syscall.c:796-804` - the resolved-leaf confinement judgement
+/// - `syscall.c:965-973` - the resolved-leaf confinement judgement
 ///   inside `owner_walk_parent()`.
 ///
 /// # Errors
@@ -1075,7 +1075,7 @@ fn operator_create_dir_all_kind(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let parent = path.parent().ok_or(error)?;
             operator_create_dir_all_kind(parent, mode, kind, exists)?;
-            // upstream: util1.c:280-281 make_path() - once it has made an
+            // upstream: util1.c:281-282 make_path() - once it has made an
             // ancestor, every later `do_mkdir_at()` failure is an error, the
             // EEXIST of a trailing `..` included.
             if ends_in_parent_dir(path) {
@@ -1097,9 +1097,9 @@ fn operator_create_dir_all_kind(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:2101` `do_rename_at()` under `operator_path_resolve`
+/// - `syscall.c:2435` `do_rename_at()` under `operator_path_resolve`
 ///   - `owner_walk_parent` on each side, then `renameat`.
-/// - `rsync-3.5.2/backup.c:200-219` `make_backup()` - the caller that sets the
+/// - `backup.c:492-511` `make_backup()` - the caller that sets the
 ///   operator-path mode around the backup rename.
 ///
 /// # Errors
@@ -1129,9 +1129,9 @@ pub fn operator_rename(old_path: &Path, new_path: &Path, replace: bool) -> io::R
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/backup.c:443-449` `make_backup()` - `operator_path_resolve =
+/// - `backup.c:986-994` `make_backup()` - `operator_path_resolve =
 ///   1` around the whole backup.
-/// - `rsync-3.5.2/syscall.c:2101` `do_rename_at()` under
+/// - `syscall.c:2435` `do_rename_at()` under
 ///   `operator_path_resolve`.
 ///
 /// # Errors
@@ -1163,7 +1163,7 @@ pub fn operator_rename_confined(old_path: &Path, new_path: &Path, replace: bool)
 /// seeds the confinement tracker exactly as `getcwd()` does upstream. An
 /// absolute endpoint (an absolute `--backup-dir`) walks from `/` as before.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:2097-2118` `do_rename_at()` under
+/// upstream: `syscall.c:2431-2452` `do_rename_at()` under
 /// `operator_path_resolve`.
 ///
 /// # Errors
@@ -1195,7 +1195,7 @@ pub fn operator_rename_confined_at(
 /// [`operator_link_confined`] with relative endpoints walked from a held base
 /// directory; see [`operator_rename_confined_at`] for the base contract.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:1169-1189` `do_link_at()` under
+/// upstream: `syscall.c:1572-1605` `do_link_at()` under
 /// `operator_path_resolve`.
 ///
 /// # Errors
@@ -1231,11 +1231,11 @@ pub fn operator_link_confined_at(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/backup.c:443-449` `make_backup()` - `operator_path_resolve =
+/// - `backup.c:986-994` `make_backup()` - `operator_path_resolve =
 ///   1` around the WHOLE backup, so it covers `link_or_rename()`'s link tier
 ///   and not only the rename it falls back to.
-/// - `rsync-3.5.2/backup.c:226-247` `link_or_rename()` - `do_link_at` first.
-/// - `rsync-3.5.2/syscall.c:1169` `do_link_at()` under `operator_path_resolve`.
+/// - `backup.c:757-778` `link_or_rename()` - `do_link_at` first.
+/// - `syscall.c:1572` `do_link_at()` under `operator_path_resolve`.
 ///
 /// # Errors
 ///
@@ -1267,10 +1267,10 @@ pub fn operator_link_confined(old_path: &Path, new_path: &Path) -> io::Result<()
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/backup.c:377` `make_backup_inner()` - `do_symlink_at(sl, buf)`
+/// - `backup.c:920` `make_backup_inner()` - `do_symlink_at(sl, buf)`
 ///   for the copy-tier symlink branch, inside `make_backup()`'s
-///   `operator_path_resolve = 1` window (`backup.c:437-449`).
-/// - `rsync-3.5.2/syscall.c:988-999` `do_symlink_at()` under
+///   `operator_path_resolve = 1` window (`backup.c:980-994`).
+/// - `syscall.c:1389-1400` `do_symlink_at()` under
 ///   `operator_path_resolve` - `owner_walk_parent()`, then the shared
 ///   `symlinkat` leaf create.
 ///
@@ -1302,11 +1302,11 @@ pub fn operator_symlink_confined(target: &Path, path: &Path) -> io::Result<()> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/backup.c:65-80` `validate_backup_dir()` - `do_lstat_at()`,
+/// - `backup.c:319-348` `validate_backup_dir()` - `do_lstat_at()`,
 ///   then `delete_item(..., DEL_FOR_BACKUP | DEL_RECURSE)` for a non-directory.
-/// - `rsync-3.5.2/syscall.c:881-892` `do_unlink_at()` under
+/// - `syscall.c:1265-1276` `do_unlink_at()` under
 ///   `operator_path_resolve` - `owner_walk_parent()`, then `unlinkat`.
-/// - `rsync-3.5.2/backup.c:437-449` `make_backup()` - the window both sit in.
+/// - `backup.c:980-994` `make_backup()` - the window both sit in.
 ///
 /// # Errors
 ///
@@ -1346,11 +1346,11 @@ pub fn operator_remove_file_confined(path: &Path) -> io::Result<()> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/backup.c:358-365` `make_backup_inner()` - the DEVICE branch
+/// - `backup.c:901-908` `make_backup_inner()` - the DEVICE branch
 ///   calls `do_mknod_at(buf, file->mode, sx.st.st_rdev)`.
-/// - `rsync-3.5.2/backup.c:437-449` `make_backup()` - `operator_path_resolve =
+/// - `backup.c:980-994` `make_backup()` - `operator_path_resolve =
 ///   1` around the WHOLE backup, so the DEVICE branch runs inside it.
-/// - `rsync-3.5.2/syscall.c:1478-1513` `do_mknod_at()` - the
+/// - `syscall.c:1907-1945` `do_mknod_at()` - the
 ///   `operator_path_resolve` arm this mirrors, including the opt-out
 ///   short-circuit (1271-1272), the `dfd < 0` bail (1274-1275), the fake-super
 ///   placeholder (1276-1284) and the FIFO/socket retry (1288-1300).
@@ -1389,13 +1389,13 @@ pub fn operator_mknod_confined(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:408-410` - the contract in upstream's own words:
+/// - `syscall.c:477-479` - the contract in upstream's own words:
 ///   "refusing to traverse any symlink (parent or leaf) not owned by uid 0 or
 ///   our euid. A trusted-owned symlink (e.g. root's `/var/log -> /data/log`) is
 ///   still followed; an untrusted one fails `ELOOP`."
-/// - `rsync-3.5.2/syscall.c:743` `open_no_attacker_symlinks()` - the public
+/// - `syscall.c:860` `open_no_attacker_symlinks()` - the public
 ///   entry point this mirrors, used for the opens that are not confined beneath
-///   a root (`--log-file`, `--*-from`, lock/motd - `syscall.c:282`).
+///   a root (`--log-file`, `--*-from`, lock/motd - `syscall.c:326`).
 ///
 /// # Errors
 ///
@@ -1439,8 +1439,8 @@ fn operator_open_kind(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:752-755` `open_no_attacker_symlinks_dirfd()`
-/// - `rsync-3.5.2/util1.c:1351-1360` `change_dir()` - the `am_daemon &&
+/// - `syscall.c:919-922` `open_no_attacker_symlinks_dirfd()`
+/// - `util1.c:1473-1482` `change_dir()` - the `am_daemon &&
 ///   !am_chrooted` arm, which opens the module root this way and `fchdir`s to
 ///   the result.
 ///
@@ -1502,9 +1502,9 @@ pub fn enter_confined_dir(path: &Path) -> io::Result<(OwnedFd, Option<PathBuf>)>
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/util1.c:1363-1393` `change_dir()` - the absolute arm, which
+/// - `util1.c:1485-1515` `change_dir()` - the absolute arm, which
 ///   strips trailing slashes before `open_no_attacker_symlinks_dirfd()`.
-/// - `rsync-3.5.2/util1.c:1450-1466` - the relative arm, which walks
+/// - `util1.c:1572-1588` - the relative arm, which walks
 ///   `curr_dir`.
 ///
 /// # Errors
@@ -1545,10 +1545,10 @@ pub fn operator_open_read(path: &Path) -> io::Result<std::fs::File> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/exclude.c:1668-1684` `parse_filter_file()` - the comment this
+/// - `exclude.c:1683-1699` `parse_filter_file()` - the comment this
 ///   paraphrases, and the `if (!daemon_config_filter_file)
 ///   operator_path_resolve = 1;` that scopes it.
-/// - `rsync-3.5.2/syscall.c:232-291` `abspath_outside_confinement()`.
+/// - `syscall.c:289-335` `abspath_outside_confinement()`.
 ///
 /// # Errors
 ///
@@ -1582,9 +1582,9 @@ pub fn operator_open_read_confined(path: &Path) -> io::Result<std::fs::File> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:444-447` - a daemon seeds `abspath` with
+/// - `syscall.c:515-518` - a daemon seeds `abspath` with
 ///   `module_dir`.
-/// - `rsync-3.5.2/exclude.c:1677-1690` - a peer-named merge file is opened
+/// - `exclude.c:1692-1708` - a peer-named merge file is opened
 ///   with `operator_path_resolve` set.
 ///
 /// # Errors
@@ -1647,7 +1647,7 @@ pub fn operator_open_append(path: &Path, mode: u32) -> io::Result<std::fs::File>
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/connection.c:35` `claim_connection()` -
+/// - `connection.c:35` `claim_connection()` -
 ///   `open_no_attacker_symlinks(fname, O_RDWR|O_CREAT, 0600)`.
 ///
 /// # Errors
@@ -1678,10 +1678,10 @@ pub fn operator_open_rw_create(path: &Path, mode: u32) -> io::Result<std::fs::Fi
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/batch.c:263` - the batch file itself:
+/// - `batch.c:264` - the batch file itself:
 ///   `open_no_attacker_symlinks(batch_name, O_WRONLY|O_CREAT|O_TRUNC|O_BINARY,
 ///   S_IRUSR|S_IWUSR)` - owner-only, because the batch holds the file data.
-/// - `rsync-3.5.2/batch.c:254` - the `.sh` companion, the same call with
+/// - `batch.c:255` - the `.sh` companion, the same call with
 ///   `S_IRUSR|S_IWUSR|S_IXUSR` so the generated script is executable.
 ///
 /// # Errors
@@ -1714,12 +1714,12 @@ pub fn operator_open_write_create(path: &Path, mode: u32) -> io::Result<std::fs:
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/backup.c:443-449` `make_backup()` - `operator_path_resolve =
+/// - `backup.c:986-994` `make_backup()` - `operator_path_resolve =
 ///   1` around the whole backup, naming `--backup-dir` as an operator path.
-/// - `rsync-3.5.2/generator.c:2323-2343` and `:2327-2349` - the in-place backup
+/// - `generator.c:2763-2768` and `:2805-2811` - the in-place backup
 ///   bypasses `make_backup()`, so the generator raises the same flag around its
 ///   own `copy_file()` / `do_open_at()`.
-/// - `rsync-3.5.2/syscall.c:232-291` `abspath_outside_confinement()`.
+/// - `syscall.c:289-335` `abspath_outside_confinement()`.
 ///
 /// # Errors
 ///
@@ -1745,9 +1745,9 @@ pub fn operator_open_write_create_confined(path: &Path, mode: u32) -> io::Result
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/generator.c:2383-2396` - `robust_unlink(backupptr)`, then
+/// - `generator.c:2809-2817` - `robust_unlink(backupptr)`, then
 ///   `do_open_at(backupptr, O_WRONLY | O_CREAT | O_TRUNC | O_EXCL, 0600)`.
-/// - `rsync-3.5.2/util1.c:358-386` `unlink_and_reopen()` - the same pair for
+/// - `util1.c:363-474` `unlink_and_reopen()` - the same pair for
 ///   the whole-file backup made by `copy_file()`.
 ///
 /// # Errors
@@ -1776,7 +1776,7 @@ pub fn operator_open_create_new_confined(path: &Path, mode: u32) -> io::Result<s
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/receiver.c:439-447` `open_tmpfile()` - for any non-chrooted
+/// - `receiver.c:460-468` `open_tmpfile()` - for any non-chrooted
 ///   receiver, `secure_mkstemp(fnametmp, mode, tmpdir != NULL)`. The third
 ///   argument is the resolver selector, and upstream's own comment states the
 ///   rule: "An operator-supplied --temp-dir (tmpdir) gets the ownership-walk
@@ -1814,12 +1814,12 @@ pub fn operator_open_create_new(path: &Path, mode: u32) -> io::Result<std::fs::F
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/receiver.c:1221-1223` - `secure_recv_open(fnametmp,
+/// - `receiver.c:1365-1367` - `secure_recv_open(fnametmp,
 ///   O_WRONLY|O_CREAT, 0600, one_inplace)`, the primary arm.
-/// - `rsync-3.5.2/receiver.c:1229-1231` - the same call without `O_CREAT`, the
+/// - `receiver.c:1373-1375` - the same call without `O_CREAT`, the
 ///   `protected_regular` retry. Upstream threads `one_inplace` through both, so
 ///   a retry cannot silently drop to the plain resolver.
-/// - `rsync-3.5.2/receiver.c:201-209` `secure_recv_open()` routes both through
+/// - `receiver.c:222-230` `secure_recv_open()` routes both through
 ///   `secure_basis_open()`, which never follows the leaf.
 ///
 /// `O_TRUNC` never appears at either upstream site: a staged partial IS the
@@ -1873,9 +1873,9 @@ pub fn operator_open_basis_read(path: &Path) -> io::Result<std::fs::File> {
 /// under the confinement root, as upstream sets `operator_path_resolve` around
 /// these opens.
 ///
-/// upstream: `rsync-3.5.2/receiver.c:131-150` `secure_basis_open()` -
+/// upstream: `receiver.c:141-171` `secure_basis_open()` -
 /// `owner_walk_parent()` then `do_open_atfd()`, which adds `O_NOFOLLOW`
-/// (`rsync-3.5.2/syscall.c:4084`). 3.5.0 used `open_no_attacker_symlinks()`
+/// (`syscall.c:4662`). 3.5.0 used `open_no_attacker_symlinks()`
 /// on the whole path, which follows a trusted-owned leaf.
 fn operator_open_leaf_nofollow(
     path: &Path,
@@ -1907,10 +1907,10 @@ fn operator_open_leaf_nofollow(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/params.c:586` - the daemon config file.
-/// - `rsync-3.5.2/authenticate.c:152` / `:245` - `secrets file` and
+/// - `params.c:603` - the daemon config file.
+/// - `authenticate.c:212` / `:307` - `secrets file` and
 ///   `--password-file`.
-/// - `rsync-3.5.2/clientserver.c:192` - `motd`.
+/// - `clientserver.c:204` - `motd`.
 ///
 ///   Each opens with `open_no_attacker_symlinks()` and reads from the returned
 ///   descriptor; none of them resolves the path independently first.
@@ -1940,7 +1940,7 @@ pub fn operator_read_to_string(path: &Path) -> io::Result<String> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/exclude.c:1680-1684` - `parse_filter_file()` sets
+/// - `exclude.c:1695-1699` - `parse_filter_file()` sets
 ///   `operator_path_resolve = 1` around `open_no_attacker_symlinks()`,
 ///   exempting only the daemon's own config-supplied filter parameters.
 ///
@@ -1992,7 +1992,7 @@ fn not_forbidden_by_mode(answer: rustix::io::Result<()>) -> bool {
 ///
 /// A directory and a socket have no text.
 ///
-/// upstream: exclude.c:1683 and :1765 parse_filter_file() - a directory opens,
+/// upstream: exclude.c:1698 and :1783 parse_filter_file() - a directory opens,
 /// and its first getc() fails; a socket does not open.
 ///
 /// # Errors
@@ -2096,10 +2096,10 @@ fn open_leased_file_confined(path: &Path, refused: io::Error) -> io::Result<std:
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/generator.c:999` `basis_link_stat()` - `owner_walk_parent()`
+/// - `generator.c:1094` `basis_link_stat()` - `owner_walk_parent()`
 ///   for the parent components, then `link_stat_at()` on the leaf through the
 ///   returned descriptor.
-/// - `rsync-3.5.2/generator.c:1121` / `:1110` / `:1227` / `:1254` - the call
+/// - `generator.c:1312` / `:1432` / `:1541` / `:1569` - the call
 ///   sites, each treating a failure as "no candidate in this basis dir".
 ///
 /// # Errors
@@ -2125,7 +2125,7 @@ pub fn operator_symlink_metadata(path: &Path) -> io::Result<std::fs::Metadata> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/generator.c:1041-1055` `basis_link_stat()` arm 2 - it sets
+/// - `generator.c:1144-1158` `basis_link_stat()` arm 2 - it sets
 ///   `operator_path_resolve = 1` around `owner_walk_parent()` and then
 ///   `do_lstat_atfd()`s the leaf through the returned descriptor, so the walk
 ///   applies the module-root boundary that the unflagged arm 1 does not.
@@ -2194,7 +2194,7 @@ impl OperatorBasisEntry {
     /// Open the leaf read-only beneath the walked parent, refusing a symlink
     /// with `ELOOP`.
     ///
-    /// upstream: `rsync-3.5.2/util1.c:414-428` `copy_file()` -
+    /// upstream: `util1.c:500-514` `copy_file()` -
     /// `openat(dfd, leaf, O_RDONLY | O_NOFOLLOW)` on the walked parent.
     ///
     /// # Errors
@@ -2215,7 +2215,7 @@ impl OperatorBasisEntry {
 /// `lstat` an alternate-basis candidate the way [`operator_symlink_metadata`]
 /// does and keep the walked parent for a later [`OperatorBasisEntry::open_read`].
 ///
-/// upstream: `rsync-3.5.2/generator.c:999` `basis_link_stat()` -
+/// upstream: `generator.c:1094` `basis_link_stat()` -
 /// `owner_walk_parent()` then `link_stat_at()` on the leaf.
 ///
 /// # Errors
@@ -2254,7 +2254,7 @@ mod tests {
         }
     }
 
-    /// upstream: `syscall.c:550-559` - only the exact entry links of an fd pin,
+    /// upstream: `syscall.c:655-664` - only the exact entry links of an fd pin,
     /// reached by an anchored walk, skip the ownership test.
     #[test]
     fn only_the_fd_pin_entry_links_of_an_anchored_walk_are_exempt() {
@@ -2327,7 +2327,7 @@ mod tests {
     /// `is_file()` filter drops it - even though the same link would be followed
     /// were it a parent component. That asymmetry is deliberate: upstream reaches
     /// the leaf through `link_stat_at(.., 0)` after walking only the parent
-    /// (`generator.c:979-990`), which is what stops a symlinked `--link-dest`
+    /// (`generator.c:1111-1130`), which is what stops a symlinked `--link-dest`
     /// entry from being hard-linked or read.
     #[test]
     fn operator_symlink_metadata_does_not_follow_a_leaf_symlink() {
@@ -2389,7 +2389,7 @@ mod tests {
     /// to the ancillary walk would pass every "does it work" test and close
     /// nothing.
     ///
-    /// upstream: `rsync-3.5.2/generator.c:1041-1055` `basis_link_stat()` arm 2 -
+    /// upstream: `generator.c:1144-1158` `basis_link_stat()` arm 2 -
     /// the `operator_path_resolve = 1` that the ancillary arm 1 leaves clear.
     #[test]
     fn the_confined_stat_refuses_a_parent_that_leaves_the_module() {
@@ -2486,12 +2486,12 @@ mod tests {
     ///
     /// This is the `/var/log -> /data/log` layout, and upstream tests it as
     /// `operator-path-log-file` (the "SAME-UID abs leaf safe" cell). The leaf
-    /// takes the same ownership rule as every parent - `syscall.c:349-351`:
+    /// takes the same ownership rule as every parent - `syscall.c:477-479`:
     /// "refusing to traverse any symlink (parent or leaf) not owned by uid 0 or
     /// our euid. A trusted-owned symlink [...] is still followed".
     ///
     /// ⚠ This test previously asserted the OPPOSITE - that a self-owned leaf
-    /// symlink is refused - reading `syscall.c:602`'s `flags | O_NOFOLLOW` as
+    /// symlink is refused - reading `syscall.c:780`'s `flags | O_NOFOLLOW` as
     /// the leaf policy. That line sits inside the `/* Non-symlink. */ if
     /// (is_last)` arm and is only reached once the walk has established the
     /// component is not a symlink; it is a race backstop, not a policy. The old
@@ -2628,7 +2628,7 @@ mod tests {
             "the leaf must still be opened with the caller's flags"
         );
 
-        // syscall.c:612 - an interior component that is not a directory.
+        // syscall.c:790 - an interior component that is not a directory.
         assert_eq!(
             operator_read_to_string(&plain.join("below"))
                 .expect_err("an interior regular file is not traversable")
@@ -2637,7 +2637,7 @@ mod tests {
             "the interior-non-directory check must still fire"
         );
 
-        // syscall.c:499 and the hop budget. Every link here is self-owned, so
+        // syscall.c:665 and the hop budget. Every link here is self-owned, so
         // the owner test passes them and only the budget can refuse.
         let mut chain = dir.join("hop0");
         std::os::unix::fs::symlink(&plain, &chain).expect("symlink base");
@@ -2654,7 +2654,7 @@ mod tests {
             "the symlink hop budget must still fire"
         );
 
-        // syscall.c:577 - following an ABSOLUTE target restarts the walk at
+        // syscall.c:750 - following an ABSOLUTE target restarts the walk at
         // `/`. This is the arm the per-arm mutation identified as the
         // discriminating one, so it is pinned explicitly rather than left to
         // the general case.
@@ -2671,7 +2671,7 @@ mod tests {
             "PLAIN"
         );
 
-        // syscall.c:466-481 - a missing leaf under O_CREAT is still created.
+        // syscall.c:612-639 - a missing leaf under O_CREAT is still created.
         let created = dir.join("created");
         operator_open_write_create(&created, 0o600)
             .expect("O_CREAT leaf")
@@ -2687,8 +2687,8 @@ mod tests {
     /// step through components no ruleset grants; `O_PATH` needs no access
     /// right, `O_RDONLY|O_DIRECTORY` needs `READ_DIR`.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:83-92` `directory_traverse_flags()`,
-    /// used for the walk at `syscall.c:626`.
+    /// upstream: `syscall.c:102-111` `directory_traverse_flags()`,
+    /// used for the walk at `syscall.c:807`.
     #[cfg(target_os = "linux")]
     #[test]
     fn an_intermediate_dirfd_is_opened_by_location_on_linux() {
@@ -2719,7 +2719,7 @@ mod tests {
     /// The mirror half: off Linux the walk uses upstream's non-`O_PATH`
     /// fallback flags and there is no anchor to reopen.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:83-92` `directory_traverse_flags()`.
+    /// upstream: `syscall.c:102-111` `directory_traverse_flags()`.
     #[cfg(not(target_os = "linux"))]
     #[test]
     fn an_intermediate_dirfd_keeps_upstreams_flags_off_linux() {
@@ -2739,7 +2739,7 @@ mod tests {
     /// than from a sandbox that happened to stop the walk earlier. An `EACCES`
     /// here would mean the refusal is still accidental.
     ///
-    /// upstream: `syscall.c:666-668` - `abspath_outside_confinement()` fails
+    /// upstream: `syscall.c:775-777` - `abspath_outside_confinement()` fails
     /// the open with `ELOOP`.
     #[test]
     fn a_leaf_outside_the_root_is_refused_with_eloop_not_eacces() {
@@ -2808,7 +2808,7 @@ mod tests {
     /// upstream: a 3.5.2 daemon refuses `-M--filter='. ..'` with "Too many
     /// levels of symbolic links (40)": the walk climbs above the module and
     /// `abspath_outside_confinement()` fails it with `ELOOP`
-    /// (syscall.c:686-691). The transfer-path front door said `EINVAL`.
+    /// (syscall.c:795-801). The transfer-path front door said `EINVAL`.
     #[test]
     fn at_a_dot_dot_climbing_above_the_root_is_refused_with_eloop() {
         let (_temp, root, _inside, _outside) = confined_fixture();
@@ -2886,7 +2886,7 @@ mod tests {
     /// directory above the root, which names the whole tree the root was meant
     /// to fence off, so upstream 3.5.1 refuses it as the completed target.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:287-290` `abspath_outside_confinement()`
+    /// upstream: `syscall.c:331-334` `abspath_outside_confinement()`
     /// - `return enforce && final ? 1 : 0;` for an ancestor of the root.
     #[test]
     fn an_ancestor_of_the_confinement_root_is_refused_as_the_final_target() {
@@ -2915,7 +2915,7 @@ mod tests {
     /// non-self uid"). A runtime-skipped test would report a pass having
     /// checked nothing; this checks the rule on every run.
     ///
-    /// upstream: `syscall.c:560` `if (lst.st_uid != 0 && lst.st_uid != trusted_uid)`.
+    /// upstream: `syscall.c:665` `if (lst.st_uid != 0 && lst.st_uid != trusted_uid)`.
     #[test]
     fn refuses_an_owner_that_is_neither_root_nor_the_euid() {
         assert!(symlink_owner_is_trusted(0), "uid 0 is the operator");
@@ -2938,7 +2938,7 @@ mod tests {
 
     /// The alt-basis opener refuses a PARENT symlink owned by another uid and
     /// follows the same symlink when it is the operator's own. This is the
-    /// interior swap a `--copy-dest` copy must not follow (util1.c:414-428
+    /// interior swap a `--copy-dest` copy must not follow (util1.c:500-514
     /// `copy_file()`: `owner_walk_parent()` then `openat(O_NOFOLLOW)`).
     /// Planting a link owned by another uid needs root, so the walk is told
     /// which owner to see for the planted component instead.
@@ -3032,7 +3032,7 @@ mod tests {
     /// Every cell is a triple. The ESCAPE names an operator path that resolves
     /// OUT of the root through a euid-owned (therefore trusted, therefore
     /// FOLLOWED) directory symlink, so only the root check can stop it; it must
-    /// be refused with `ELOOP` - the confinement decision (`syscall.c:597`), not
+    /// be refused with `ELOOP` - the confinement decision (`syscall.c:775`), not
     /// an incidental `EACCES`/`ENOTDIR`. The CONTAINED check proves the escape
     /// produced no out-of-root side effect (or, for the read/stat cells, that the
     /// out-of-root victim really was disclosable, so the refusal is meaningful
@@ -3311,7 +3311,7 @@ mod pseudo_path_tests {
 
     /// The recognised pin spellings, and the look-alikes that are not pins.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:176-219` `fd_pin_tail()`.
+    /// upstream: `syscall.c:196-263` `fd_pin_tail()`.
     #[test]
     fn fd_pin_tail_recognises_exactly_the_pin_namespaces() {
         let cases: [(&str, Option<&[u8]>); 12] = [
@@ -3342,7 +3342,7 @@ mod pseudo_path_tests {
     /// read end of a pipe, and the walk reads from the pipe instead of
     /// splicing `pipe:[ino]` in as a path component (which reads ENOENT).
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:580-612`.
+    /// upstream: `syscall.c:685-717`.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_dev_fd_pipe_is_opened_as_the_pipe() {
@@ -3404,7 +3404,7 @@ mod pseudo_path_tests {
 mod untrusted_symlink_diagnostic_tests {
     use super::{UNTRUSTED_SYMLINK_REFUSAL, operator_open_read};
 
-    /// upstream: `rsync-3.5.2/syscall.c:560-565`. Planting a symlink owned by
+    /// upstream: `syscall.c:665-670`. Planting a symlink owned by
     /// another uid needs root; as any other user the cell reports the skip.
     #[test]
     fn an_untrusted_symlink_refusal_reports_the_diagnostic() {
@@ -3441,7 +3441,7 @@ mod partial_leaf_nofollow_tests {
     use super::{operator_open_basis_read, operator_open_recv};
     use std::os::unix::fs::symlink;
 
-    /// upstream: `rsync-3.5.2/receiver.c:131-150` - the leaf is opened with
+    /// upstream: `receiver.c:141-171` - the leaf is opened with
     /// `do_open_atfd()`, i.e. `O_NOFOLLOW`. rsync 3.5.0 followed a
     /// trusted-owned leaf here, so this cell separates the two releases.
     #[test]

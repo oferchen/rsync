@@ -1,7 +1,7 @@
 /// WHY: with `munge symlinks = no`, a daemon module outside a chroot still
 /// sanitizes pushed symlink targets, because its path survives the
-/// (absent) chroot and so sets `sanitize_paths` (clientserver.c:1071-1072,
-/// flist.c:1557-1558). The decision is made by the daemon and carried to the
+/// (absent) chroot and so sets `sanitize_paths` (clientserver.c:1107-1108,
+/// flist.c:1576-1577). The decision is made by the daemon and carried to the
 /// receiver in its server config; this cell fails if that hand-off is lost and
 /// the receiver stores the targets verbatim. Measured against rsync 3.5.2 in
 /// the same configuration: `/etc/passwd` -> `etc/passwd`, `../escape` ->

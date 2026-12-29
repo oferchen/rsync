@@ -34,7 +34,7 @@ impl BatchWriter {
     /// Create a new batch writer, creating the `.sh` companion (write modes)
     /// and then the batch file.
     ///
-    /// upstream: batch.c:247-273 open_batch_files() - both files exist from
+    /// upstream: batch.c:247-274 open_batch_files() - both files exist from
     /// the start of the run, so a run that fails after setup still leaves its
     /// replay script. The `.sh` open failure is a [`BatchError::ScriptFileUnusable`]
     /// (`RERR_FILESELECT`), the batch file's a [`BatchError::BatchFileUnusable`]
@@ -46,14 +46,14 @@ impl BatchWriter {
             None
         };
         let batch_path = config.batch_file_path();
-        // upstream: batch.c:263 creates the batch file through
+        // upstream: batch.c:264 creates the batch file through
         // `open_no_attacker_symlinks()` at `S_IRUSR|S_IWUSR`. Owner-only is
         // load-bearing: the batch stream carries the transferred file contents,
         // so a `File::create` default (0666 & ~umask) publishes them.
         let file =
             crate::operator_file::create_write(batch_path, crate::operator_file::BATCH_FILE_MODE)
                 .map_err(|e| {
-                // upstream: batch.c:269-272 - full_fname(batch_name).
+                // upstream: batch.c:270-273 - full_fname(batch_name).
                 BatchError::BatchFileUnusable(format!(
                     "Batch file {} open error: {}",
                     logging::full_fname(batch_path),
@@ -79,9 +79,9 @@ impl BatchWriter {
     }
 
     /// Write the batch header and the `.sh` replay script, in upstream's
-    /// order: the stream flags (`main.c:1944 write_stream_flags()`), the
-    /// script (`compat.c:838-839 write_batch_shell_file()`), then the
-    /// protocol fields (`io.c:2747-2763 start_write_batch()`).
+    /// order: the stream flags (`main.c:2161 write_stream_flags()`), the
+    /// script (`compat.c:863-864 write_batch_shell_file()`), then the
+    /// protocol fields (`io.c:2882-2898 start_write_batch()`).
     ///
     /// The script depends on the negotiated protocol (its `--filter` vs
     /// `--exclude-from` choice), and a script refusal stops before the
@@ -124,7 +124,7 @@ impl BatchWriter {
     ///
     /// upstream: batch.c:226-229 - a filter rule containing a newline is
     /// refused (`RERR_SYNTAX`) after the script so far is written;
-    /// batch.c:343-346 - a write failure is `rsyserr(FERROR, errno, "Batch
+    /// batch.c:344-347 - a write failure is `rsyserr(FERROR, errno, "Batch
     /// file %s.sh write error", ...)` and `exit_cleanup(RERR_FILEIO)`.
     fn write_script(&mut self) -> BatchResult<()> {
         let Some(mut file) = self.script_file.take() else {
@@ -190,7 +190,7 @@ impl BatchWriter {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:378-388`: stats written with `write_varlong30(batch_fd, ...)`
+    /// - `main.c:400-410`: stats written with `write_varlong30(batch_fd, ...)`
     pub fn write_stats(&mut self, stats: &BatchStats) -> BatchResult<()> {
         if !self.header_written {
             return Err(BatchError::Io(io::Error::other(

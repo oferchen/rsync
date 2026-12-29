@@ -26,7 +26,7 @@ fn transfer_request_reports_filter_file_errors() {
         OsString::from("dst"),
     ]);
 
-    // upstream: exclude.c:1712-1719 - RERR_FILEIO (11), not the generic 1 this
+    // upstream: exclude.c:1730-1737 - RERR_FILEIO (11), not the generic 1 this
     // asserted before, and upstream's own wording.
     assert_eq!(code, 11);
     assert!(stdout.is_empty());
@@ -62,7 +62,7 @@ fn transfer_request_reports_a_missing_merge_file_by_its_cleaned_name() {
     assert_contains_client_trailer(&rendered);
 }
 
-/// upstream: exclude.c:1714-1719 - a missing operator-named merge file is
+/// upstream: exclude.c:1732-1737 - a missing operator-named merge file is
 /// rsyserr()'s `rsync: [client] ...` line and then log_exit()'s trailer, two
 /// lines where oc printed a single `rsync error: ... (code 11)` line.
 #[test]

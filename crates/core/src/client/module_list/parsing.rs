@@ -54,10 +54,10 @@ pub(crate) fn parse_bracketed_host(
 
 // The daemon host and username are taken from the URL VERBATIM.
 //
-// upstream: options.c:3379 `check_for_hostspec()` parses `rsync://HOST:PORT/PATH`
+// upstream: options.c:3886 `check_for_hostspec()` parses `rsync://HOST:PORT/PATH`
 // and never decodes anything - rsync 3.5.1 contains no percent-decoder at all,
 // so `%` is an ordinary hostname byte. That is load-bearing rather than an
-// omission: `socket.c:204-217 shell_unsafe_connect_host()` refuses a host
+// omission: `socket.c:205-218 shell_unsafe_connect_host()` refuses a host
 // beginning with `%` precisely because a nested fish would expand `%self`, and
 // it can only refuse what reaches it. An IPv6 zone id (`fe80::1%eth0`) relies on
 // the same literal treatment.
@@ -97,7 +97,7 @@ pub(crate) fn parse_host_port(
         // An empty authority stays empty. Upstream substitutes no default:
         // `rsync:///mod/` reaches getaddrinfo with an empty node and fails
         // there, and under RSYNC_CONNECT_PROG it reaches
-        // shell_unsafe_connect_host (socket.c:204-217), which refuses it -
+        // shell_unsafe_connect_host (socket.c:205-218), which refuses it -
         // an empty argument survives a direct exec but vanishes when a
         // nested shell re-splits, shifting every later argument left.
         let address = DaemonAddress::new(String::new(), default_port);

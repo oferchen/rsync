@@ -101,8 +101,8 @@
 //! The required `nextest` cell does not fetch the upstream tarball, so a gate
 //! that reads `target/interop/upstream-src/` there would skip - and a gate that
 //! skips in the one place it must run is not a gate. `tools/ci/
-//! upstream-3.5.2-lines.tsv` carries one line count per upstream file. rsync
-//! 3.5.2 is a released tarball and is immutable, so the manifest cannot drift
+//! upstream-3.5.3-lines.tsv` carries one line count per upstream file. rsync
+//! 3.5.3 is a released tarball and is immutable, so the manifest cannot drift
 //! from it; `tests::manifest_matches_the_pinned_source` re-derives it wherever
 //! the source is present.
 //!
@@ -131,13 +131,13 @@ use std::path::Path;
 
 /// Committed line counts for every citable source file in the pinned upstream
 /// release: `.c`, `.h`, `.py` and `.sh`.
-pub const MANIFEST_PATH: &str = "tools/ci/upstream-3.5.2-lines.tsv";
+pub const MANIFEST_PATH: &str = "tools/ci/upstream-3.5.3-lines.tsv";
 
 /// The pinned upstream source, present only where the interop tarball was fetched.
-pub const PINNED_SOURCE_DIR: &str = "target/interop/upstream-src/rsync-3.5.2";
+pub const PINNED_SOURCE_DIR: &str = "target/interop/upstream-src/rsync-3.5.3";
 
 /// The pinned release, as the `rsync-<VER>/` component of a cited path spells it.
-pub const PINNED_VERSION: &str = "3.5.2";
+pub const PINNED_VERSION: &str = "3.5.3";
 
 /// Committed line counts for every citable file in the pinned OpenSSH release.
 pub const OPENSSH_MANIFEST_PATH: &str = "tools/ci/openssh-10.0p1-lines.tsv";
@@ -192,9 +192,9 @@ const CITED_EXTENSIONS: [&str; 4] = ["c", "h", "py", "sh"];
 
 /// Header written above the generated counts, explaining why the file exists.
 const MANIFEST_HEADER: &str = "\
-# Line counts for every .c/.h/.py/.sh in rsync 3.5.2, the pinned upstream source.
+# Line counts for every .c/.h/.py/.sh in rsync 3.5.3, the pinned upstream source.
 # Lets the citation gate run where the source tree is absent (the required
-# nextest cell does not fetch it). rsync 3.5.2 is a released tarball and is
+# nextest cell does not fetch it). rsync 3.5.3 is a released tarball and is
 # immutable, so this cannot drift; it is regenerated only when the pin moves.
 # The key set is also the gate's answer to \"does this upstream file exist\", so
 # a name missing here is a citation defect, not a manifest gap.
@@ -928,6 +928,12 @@ pub fn write_manifest(workspace: &Path) -> TaskResult<()> {
     if !root.is_dir() {
         return Err(validation_error(format!(
             "pinned source missing at {PINNED_SOURCE_DIR}; run tools/ci/run_interop.sh to fetch it"
+        )));
+    }
+    if root.join("config.h").is_file() {
+        return Err(validation_error(format!(
+            "{PINNED_SOURCE_DIR} is configured, so it holds generated headers the release does \
+             not ship; extract the tarball afresh and regenerate from that"
         )));
     }
     let rows = derive_manifest(&root)?;
@@ -1793,10 +1799,17 @@ mod tests {
             return;
         }
         let manifest = load_manifest(&workspace).expect("manifest loads");
+        // The interop build configures this tree in place, which adds generated
+        // headers the tarball does not ship, so only the manifest's own rows
+        // are compared. A row missing from it fails every citation of the file.
         let derived = derive_manifest(&root).expect("pinned source walks");
-        assert_eq!(
-            manifest, derived,
-            "{MANIFEST_PATH} is stale or hand-edited; regenerate it from {PINNED_SOURCE_DIR}"
-        );
+        for (file, lines) in &manifest {
+            assert_eq!(
+                derived.get(file),
+                Some(lines),
+                "{file}: {MANIFEST_PATH} is stale or hand-edited; regenerate it from a freshly \
+                 extracted {PINNED_SOURCE_DIR}"
+            );
+        }
     }
 }

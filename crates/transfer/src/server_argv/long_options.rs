@@ -1,13 +1,13 @@
 //! The long options of 3.5.2's popt table, as a server's parse reads them.
 //!
-//! upstream: options.c:610-876 `long_options[]`. The server parses its argv
-//! with this same table (options.c:1515), so a long option a client forwards
-//! with `-M` / `--remote-option` (options.c:3251-3258, appended after every
+//! upstream: options.c:640-925 `long_options[]`. The server parses its argv
+//! with this same table (options.c:1746), so a long option a client forwards
+//! with `-M` / `--remote-option` (options.c:3751-3758, appended after every
 //! other server argument) is accepted wherever the client would accept it.
 //!
 //! Left out, so the server still refuses them as unknown: `--help` and
 //! `--version`, the daemon-mode switches (`--config`, `--daemon`, `--dparam`,
-//! `--detach`, `--no-detach`, options.c:868-873), and the server-side
+//! `--detach`, `--no-detach`, options.c:917-922), and the server-side
 //! features oc does not implement (`--read-batch`, `--write-batch`,
 //! `--copy-as`).
 
@@ -46,7 +46,7 @@ pub fn long_option(name: &str) -> Option<LongOption> {
         .map(|&(_, kind)| kind)
 }
 
-/// The named entries of options.c:610-876, in table order.
+/// The named entries of options.c:640-925, in table order.
 pub(super) const LONG_OPTIONS: [(&str, LongOption); 249] = [
     ("verbose", LongOption::Letter('v')),
     ("no-verbose", LongOption::Clears('v')),

@@ -5,9 +5,9 @@
 // `@RSYNCD:` greeting. This allows load balancers and proxies (e.g.,
 // HAProxy) to convey the original client address.
 //
-// upstream: clientserver.c:1452-1455 `start_daemon()` - `if (lp_proxy_protocol())`
+// upstream: clientserver.c:1536-1539 `start_daemon()` - `if (lp_proxy_protocol())`
 // then `proxy_peer_allowed(f_in)` and `read_proxy_protocol_header(f_in)`
-// (clientname.c:160).
+// (clientname.c:162).
 //
 // References:
 // - PROXY protocol v1: <https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt>
@@ -126,7 +126,7 @@ fn parse_v2_address(fam: u8, payload: &[u8]) -> io::Result<Option<SocketAddr>> {
         }
         _ => {
             // Unknown family (e.g., AF_UNIX) - treat as transparent pass-through.
-            // upstream: clientname.c:224-229 accepts the connection and keeps
+            // upstream: clientname.c:226-231 accepts the connection and keeps
             // the socket's own peer address.
             Ok(None)
         }
@@ -213,7 +213,7 @@ fn parse_v1_header<R: Read>(prefix: &[u8; 12], reader: &mut R) -> io::Result<Opt
 /// Returns the original client address when a proxied header is present,
 /// or `None` for health-check / LOCAL connections.
 ///
-/// upstream: clientserver.c:1452-1455 - `read_proxy_protocol_header()` is called
+/// upstream: clientserver.c:1536-1539 - `read_proxy_protocol_header()` is called
 /// before any rsync protocol data when `proxy protocol = true` in the config.
 ///
 /// ⚠ The stream is passed through **unbuffered, deliberately**. The PROXY
@@ -221,7 +221,7 @@ fn parse_v1_header<R: Read>(prefix: &[u8; 12], reader: &mut R) -> io::Result<Opt
 /// `@RSYNCD:` greeting, and a proxy normally forwards both in one segment, so
 /// any read that consumes past the header destroys the greeting. That is why
 /// [`parse_v1_header`] reads a byte at a time - it mirrors upstream's
-/// `read_buf(fd, p, 1)` loop (clientname.c:245-247), whose entire purpose is
+/// `read_buf(fd, p, 1)` loop (clientname.c:247-249), whose entire purpose is
 /// to stop exactly at the newline. Wrapping this call in a `BufReader` defeats
 /// that: the reader pulls up to its capacity on the first `read_exact`, and
 /// the surplus is discarded when it drops. Measured symptom: the daemon read
@@ -239,7 +239,7 @@ mod proxy_protocol_tests {
     /// A proxy forwards the header and the client's first data in the same
     /// segment, so `PROXY ...\r\n@RSYNCD: 30.0\nmod\n` arrives as one read.
     /// Upstream cannot lose the tail because it reads the v1 line one byte at
-    /// a time (clientname.c:245-247); oc must not either.
+    /// a time (clientname.c:247-249); oc must not either.
     ///
     /// This goes through `parse_proxy_header` - the wrapper - over a real
     /// socket ON PURPOSE. The generic `parse_proxy_header_from` is already

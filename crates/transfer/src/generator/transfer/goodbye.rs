@@ -8,7 +8,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `main.c:921-952` - `read_final_goodbye()` with del_stats handling
+//! - `main.c:978-1009` - `read_final_goodbye()` with del_stats handling
 
 use std::io::{self, Read, Write};
 
@@ -27,7 +27,7 @@ use crate::receiver::ndx_stream::{FlistMarkerSink, NdxFrame, StreamRole, read_ma
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::generator) enum GoodbyeArrival {
     /// The receiver's goodbye `NDX_DONE` arrived and is waiting for the
-    /// sender's reply (upstream: `main.c:932-935` - the sender echoes it back).
+    /// sender's reply (upstream: `main.c:989-992` - the sender echoes it back).
     Done,
     /// This protocol version exchanges no goodbye, or the peer closed the
     /// connection before sending one. Nothing is owed to the peer.
@@ -37,7 +37,7 @@ pub(in crate::generator) enum GoodbyeArrival {
 /// The sender's view of the goodbye NDX stream.
 ///
 /// Borrows the generator so `NDX_DEL_STATS` lands in its counters, and reports
-/// [`StreamRole::Sender`] so upstream's `am_sender` term (`rsync.c:343`) is what
+/// [`StreamRole::Sender`] so upstream's `am_sender` term (`rsync.c:349`) is what
 /// rejects any file-list marker. `inc_recurse` is reported truthfully rather
 /// than forced off, so the rejection is attributable to the role and not to a
 /// capability the transfer actually negotiated.
@@ -56,18 +56,18 @@ impl FlistMarkerSink for GoodbyeNdxSink<'_> {
     }
 
     fn last_file_ndx(&self) -> i32 {
-        // upstream: rsync.c:346-349 - the last index of the newest flist, or -1
+        // upstream: rsync.c:351-354 - the last index of the newest flist, or -1
         // when nothing has been sent.
         self.0.file_list().len() as i32 - 1
     }
 
     fn first_file_ndx(&self) -> i32 {
-        // upstream: rsync.c:972-975 - the oldest list's gap slot.
+        // upstream: rsync.c:1059-1062 - the oldest list's gap slot.
         self.0.incremental.ndx_map.first_ndx_start() - 1
     }
 
     fn ndx_is_active(&self, ndx: i32) -> bool {
-        // upstream: sender.c:567-572 - `send_files()` tests F_IS_ACTIVE on the
+        // upstream: sender.c:616-621 - `send_files()` tests F_IS_ACTIVE on the
         // entry the peer named. An out-of-range index is a different fault and
         // is owned by `last_file_ndx`, so it is not reported as cleared here.
         usize::try_from(ndx)
@@ -77,7 +77,7 @@ impl FlistMarkerSink for GoodbyeNdxSink<'_> {
     }
 
     fn ndx_is_regular_file(&self, ndx: i32) -> bool {
-        // upstream: rsync.c:436-444 - unreachable through the goodbye read
+        // upstream: rsync.c:441-449 - unreachable through the goodbye read
         // (`read_marker_aware_ndx` decodes no attribute tail, so ITEM_TRANSFER
         // is never seen here), but answered faithfully from the sender's own
         // list, mirroring `ndx_is_active` above. Out of range defers to the
@@ -91,10 +91,10 @@ impl FlistMarkerSink for GoodbyeNdxSink<'_> {
     fn begin_frame(&mut self) {}
 
     fn on_del_stats(&mut self, stats: &DeleteStats) -> io::Result<()> {
-        // upstream: main.c:238-247 read_del_stats() adds to the global
+        // upstream: main.c:260-269 read_del_stats() adds to the global
         // counters, with no debug line of its own.
         self.0.accumulate_delete_stats(stats);
-        // upstream: rsync.c:339-341 - a server sender owes the peer an echo.
+        // upstream: rsync.c:344-346 - a server sender owes the peer an echo.
         if !self.0.config.connection.client_mode {
             self.0.del_stats_echo = Some(*stats);
         }
@@ -124,19 +124,19 @@ impl GeneratorContext {
     /// - **Early** (delete_during or delete_before): sent when `do_stats && delete_mode`.
     /// - **Late** (delete_delay or delete_after): sent when `do_stats`.
     ///
-    /// Deviation from upstream: 3.4.4+ (3.5.1 `generator.c:2952-2957`, `generator.c:3003-3008`)
+    /// Deviation from upstream: 3.4.4+ (3.5.3 `generator.c:3410-3416`, `generator.c:3461-3466`)
     /// drops the `INFO_GTE(STATS, 2)` term and sends them whenever
     /// `delete_mode || force_delete || read_batch`.
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:921-952` - `read_final_goodbye()`
-    /// - `main.c:914` - protocol < 29 uses `read_int(f_in)`
-    /// - `main.c:929-930` - protocol >= 29 uses `read_ndx_and_attrs()`
-    /// - `rsync.c:337-342` - NDX_DEL_STATS handling in `read_ndx_and_attrs()`
-    /// - `main.c:229-242` - `write_del_stats()` format
-    /// - `generator.c:2866-2871` - early del_stats path
-    /// - `generator.c:2911-2916` - late del_stats path
+    /// - `main.c:978-1009` - `read_final_goodbye()`
+    /// - `main.c:971` - protocol < 29 uses `read_int(f_in)`
+    /// - `main.c:986-987` - protocol >= 29 uses `read_ndx_and_attrs()`
+    /// - `rsync.c:343-348` - NDX_DEL_STATS handling in `read_ndx_and_attrs()`
+    /// - `main.c:251-264` - `write_del_stats()` format
+    /// - `generator.c:3408-3415` - early del_stats path
+    /// - `generator.c:3461-3466` - late del_stats path
     #[cfg(test)]
     pub(in crate::generator) fn handle_goodbye<R: Read, W: Write>(
         &mut self,
@@ -161,7 +161,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:929-932` - `read_final_goodbye()` reads the receiver's NDX first
+    /// - `main.c:986-989` - `read_final_goodbye()` reads the receiver's NDX first
     pub(in crate::generator) fn read_receiver_goodbye<R: Read>(
         &mut self,
         reader: &mut R,
@@ -172,12 +172,12 @@ impl GeneratorContext {
         }
 
         // Read first NDX_DONE from receiver, skipping any NDX_DEL_STATS.
-        // upstream: main.c:942 - read_ndx_and_attrs() handles NDX_DEL_STATS
+        // upstream: main.c:999 - read_ndx_and_attrs() handles NDX_DEL_STATS
         // internally and, like every sender read, treats EOF as fatal
         // (io.c:whine_about_eof(), RERR_STREAMIO).
         let ndx = self.read_ndx_skipping_del_stats(reader, ndx_read_codec)?;
         if ndx != NDX_DONE {
-            // upstream: main.c:1128 exit_cleanup(RERR_PROTOCOL) (exit 2). Tag the
+            // upstream: main.c:1220 exit_cleanup(RERR_PROTOCOL) (exit 2). Tag the
             // error so the core exit-code mapper yields 2, not RERR_STREAMIO(12).
             return Err(protocol::protocol_violation(format!(
                 "Invalid packet at end of run ({ndx}) [sender]"
@@ -195,7 +195,7 @@ impl GeneratorContext {
     ///
     /// Nothing is flushed here: the final read writes the buffered output
     /// out before it waits, as upstream's `read_ndx_and_attrs()` does inside
-    /// `perform_io()` (io.c:766-768).
+    /// `perform_io()` (io.c:805-807).
     pub(in crate::generator) fn answer_goodbye<R: Read, W: Write>(
         &mut self,
         reader: &mut R,
@@ -207,9 +207,9 @@ impl GeneratorContext {
         //
         // The del_stats gate follows upstream 3.4.3 (INFO_GTE(STATS, 2), i.e. --stats)
         // and splits it into early vs late paths depending on deletion timing:
-        // - Early (generator.c:2866-2871): !(delete_during==2 || delete_after) =>
+        // - Early (generator.c:3408-3415): !(delete_during==2 || delete_after) =>
         //   send del_stats only when (do_stats && (delete_mode || force_delete))
-        // - Late (generator.c:2911-2916): (delete_during==2 || delete_after) =>
+        // - Late (generator.c:3461-3466): (delete_during==2 || delete_after) =>
         //   send del_stats when do_stats
         // 3.4.4+ (incl. 3.5.1) sends them whenever delete_mode || force_delete || read_batch.
         if self.protocol.supports_extended_goodbye() {
@@ -243,12 +243,12 @@ impl GeneratorContext {
                 return Err(e);
             }
 
-            // upstream: main.c:941 - the final read_ndx_and_attrs(); EOF here
+            // upstream: main.c:998 - the final read_ndx_and_attrs(); EOF here
             // is fatal like any other sender read.
             match self.read_ndx_skipping_del_stats(reader, ndx_read_codec) {
                 Ok(final_ndx) => {
                     if final_ndx != NDX_DONE {
-                        // upstream: main.c:1128 exit_cleanup(RERR_PROTOCOL)
+                        // upstream: main.c:1220 exit_cleanup(RERR_PROTOCOL)
                         // (exit 2); tagged so the mapper yields 2 not streamio.
                         return Err(protocol::protocol_violation(format!(
                             "Invalid packet at end of run ({final_ndx}) [sender]"
@@ -275,17 +275,17 @@ impl GeneratorContext {
     /// - **Late** (`late_delete`): `do_stats`
     ///   (3.4.3 `generator.c:2432` - `INFO_GTE(STATS, 2)`)
     ///
-    /// Deviation from upstream: 3.5.1 `generator.c:2954` and `generator.c:3005` gate
+    /// Deviation from upstream: 3.5.1 `generator.c:3412` and `generator.c:3463` gate
     /// both paths on `delete_mode || force_delete || read_batch` with no `--stats` term.
     pub(in crate::generator) fn should_send_del_stats(&self) -> bool {
         if !self.config.do_stats {
             return false;
         }
         if self.config.deletion.late_delete {
-            // upstream 3.4.3: generator.c:2475 - INFO_GTE(STATS, 2) (already checked above)
+            // upstream 3.4.3: generator.c:2928 - INFO_GTE(STATS, 2) (already checked above)
             true
         } else {
-            // upstream 3.4.3: generator.c:2430 -
+            // upstream 3.4.3: generator.c:2883 -
             // INFO_GTE(STATS, 2) && (delete_mode || force_delete)
             self.config.flags.delete
         }
@@ -296,7 +296,7 @@ impl GeneratorContext {
     /// Delegates to the shared marker-aware reader
     /// ([`crate::receiver::ndx_stream::read_marker_aware_ndx`]) so the branch
     /// order lives in one place. The asymmetry with the receiver is upstream's:
-    /// `rsync.c:343` rejects every negative NDX other than NDX_DONE and
+    /// `rsync.c:349` rejects every negative NDX other than NDX_DONE and
     /// NDX_DEL_STATS when `am_sender` is set, so a file-list marker arriving
     /// here is a protocol violation rather than a segment to consume - hence
     /// [`GoodbyeNdxSink`] declares [`StreamRole::Sender`] while still reporting
@@ -305,9 +305,9 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:336-342` - NDX_DEL_STATS drain in `read_ndx_and_attrs()`
-    /// - `rsync.c:343-352` - the `am_sender` rejection
-    /// - `main.c:238-247` - `read_del_stats()` accumulates into global counters
+    /// - `rsync.c:342-348` - NDX_DEL_STATS drain in `read_ndx_and_attrs()`
+    /// - `rsync.c:349-358` - the `am_sender` rejection
+    /// - `main.c:264-273` - `read_del_stats()` accumulates into global counters
     fn read_ndx_skipping_del_stats<R: Read>(
         &mut self,
         reader: &mut R,
@@ -321,7 +321,7 @@ impl GeneratorContext {
     }
 
     /// Accumulates deletion statistics from an NDX_DEL_STATS message.
-    /// (upstream: main.c:238-247 - `read_del_stats()` adds to global counters)
+    /// (upstream: main.c:264-273 - `read_del_stats()` adds to global counters)
     pub(super) fn accumulate_delete_stats(&mut self, stats: &DeleteStats) {
         self.delete_stats.merge(stats);
     }

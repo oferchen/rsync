@@ -4,8 +4,8 @@
 //! filter list:
 //!
 //! ```c
-//! /* exclude.c:1947-1948, send_filter_list()  */
-//! /* exclude.c:1976-1977, recv_filter_list()  */
+//! /* exclude.c:1967-1968, send_filter_list()  */
+//! /* exclude.c:1996-1997, recv_filter_list()  */
 //! int receiver_wants_list = prune_empty_dirs
 //!     || (delete_mode && (!delete_excluded || protocol_version >= 29));
 //! ```

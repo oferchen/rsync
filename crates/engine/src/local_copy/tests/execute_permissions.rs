@@ -552,7 +552,7 @@ fn mode_0000_preserve_in_existing_file_update() {
 /// setgid bit on `mkdir()` in the same way. If the filesystem does not
 /// support directory setgid inheritance (e.g., some tmpfs configurations),
 /// the test is skipped gracefully.
-// upstream: rsync.c:541-543 - `inherit = !preserve_perms && FLAG_DIR_CREATED`
+// upstream: rsync.c:548-550 - `inherit = !preserve_perms && FLAG_DIR_CREATED`
 // preserves the on-disk S_ISGID when no --perms is specified.
 #[cfg(target_os = "linux")]
 #[test]
@@ -693,11 +693,11 @@ fn dir_no_setgid_when_parent_lacks_it() {
 /// owner bits), while the pre-fix behaviour left the mkdir default
 /// (`0o777 & ~umask`, owner-writable). The file inside proves the transfer
 /// ordering: the strict 0o500 lands only after the contents are written, the
-/// during-transfer raise (generator.c:1904-1912) makes 0o700 of it, and
+/// during-transfer raise (generator.c:2341-2350) makes 0o700 of it, and
 /// touch_up_dirs restores 0o500 last because the owner-write bit is absent
-/// (generator.c:2594 fix_dir_perms).
-// upstream: generator.c:1893 - file->mode = dest_mode(...) runs for
-// directories even when !preserve_perms; rsync.c:481-485 masks the fresh arm.
+/// (generator.c:3084 fix_dir_perms).
+// upstream: generator.c:2292 - file->mode = dest_mode(...) runs for
+// directories even when !preserve_perms; rsync.c:486-490 masks the fresh arm.
 #[cfg(unix)]
 #[test]
 fn fresh_directory_without_perms_lands_dest_mode_not_umask_default() {
@@ -757,9 +757,9 @@ fn fresh_directory_without_perms_lands_dest_mode_not_umask_default() {
 /// for the transfer and restored afterwards - without `--perms`.
 ///
 /// `dest_mode()`'s exists arm keeps the directory's own 0o555
-/// (rsync.c:470-480); the raise (generator.c:1904-1912) is what lets the file
+/// (rsync.c:475-485); the raise (generator.c:2341-2350) is what lets the file
 /// land, and fix_dir_perms restores 0o555 because owner-write is absent
-/// (generator.c:2594). Measured against rsync 3.5.1: rc 0, file transferred,
+/// (generator.c:3084). Measured against rsync 3.5.1: rc 0, file transferred,
 /// directory back at 0o555; the pre-fix behaviour failed the write with
 /// EACCES (exit 23) and transferred nothing.
 #[cfg(unix)]
@@ -856,7 +856,7 @@ fn preexisting_readonly_dest_root_without_perms_transfers_and_is_restored() {
 
 /// Upstream's raise residue: an owner-writable-but-not-executable directory
 /// keeps the transient owner-rwx bits on disk, because fix_dir_perms restores
-/// only when `!(file->mode & S_IWUSR)` (generator.c:2594) and 0o644 has the
+/// only when `!(file->mode & S_IWUSR)` (generator.c:3084) and 0o644 has the
 /// owner-write bit. Source dir 0o644 under `-rp` lands 0o744 on a fresh
 /// destination (umask 022 / 077 / 002 alike).
 ///
@@ -865,8 +865,8 @@ fn preexisting_readonly_dest_root_without_perms_transfers_and_is_restored() {
 /// the sender resolves it through a traversal-only descriptor and a directory
 /// without owner-x cannot be entered. The directory entry was already sent, so
 /// the residue still lands.
-// upstream: generator.c:1941-1949 raise + generator.c:2638 restore condition;
-// rsync-3.5.2/syscall.c:3289 the `.` reopen of the traversal fd.
+// upstream: generator.c:2341-2350 raise + generator.c:3084 restore condition;
+// syscall.c:3698 the `.` reopen of the traversal fd.
 #[cfg(unix)]
 #[test]
 fn owner_writable_nonexec_dir_keeps_the_raise_residue_under_perms() {

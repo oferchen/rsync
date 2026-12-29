@@ -37,7 +37,7 @@ pub(crate) enum EntryAction {
     /// twice (`-xx`).
     SkipMountPoint,
     /// Directory on a different filesystem under a single `-x`: created
-    /// without its contents (upstream FLAG_MOUNT_DIR, flist.c:1727-1728).
+    /// without its contents (upstream FLAG_MOUNT_DIR, flist.c:1786-1787).
     CopyMountPoint,
     /// Recurse into the directory.
     CopyDirectory,
@@ -95,8 +95,8 @@ pub(crate) struct DirectoryPlan<'a> {
 /// branch, under the same gates as a real node. `--list-only` keeps the file
 /// path, which already reports the recorded type.
 ///
-/// upstream: flist.c make_file() -> xattrs.c:1372 x_lstat(),
-/// generator.c:2031-2034
+/// upstream: flist.c make_file() -> xattrs.c:1438 x_lstat(),
+/// generator.c:2475-2478
 #[cfg(all(unix, feature = "xattr"))]
 fn placeholder_action(
     context: &CopyContext,
@@ -127,12 +127,12 @@ fn placeholder_action(
 /// deletion tracking.
 ///
 /// An excluded directory is never descended into, `--prune-empty-dirs`
-/// included: upstream `flist.c:1735-1739` `make_file()` drops every excluded
+/// included: upstream `flist.c:1794-1798` `make_file()` drops every excluded
 /// name before the receiving side prunes the finished list.
 ///
 /// A non-regular entry that is only skipped keeps its name: upstream lists it,
-/// prints the notice when the generator reaches it (generator.c:2150-2156), and
-/// delete_in_dir() matches by name whatever the type (generator.c:378-381).
+/// prints the notice when the generator reaches it (generator.c:2553-2559), and
+/// delete_in_dir() matches by name whatever the type (generator.c:404-407).
 fn decide_entry_action(
     context: &CopyContext,
     relative_path: &Path,
@@ -169,14 +169,14 @@ fn decide_entry_action(
     // (i.e., --copy-links did NOT resolve it to the referent).  When
     // --copy-links is active and the target is a FIFO or device, we must
     // fall through to the FIFO / device branches below.
-    // upstream: generator.c:1679 list_file_entry() lists every flist entry, so
+    // upstream: generator.c:2020 list_file_entry() lists every flist entry, so
     // `--list-only` records symlinks, FIFOs, and devices (dry-run only reports
     // them) even without `--links`/`--specials`/`--devices`; a real transfer
     // without those flags still skips the non-regular entry.
     let list_only = context.list_only_enabled();
 
     if entry_type.is_symlink() && effective_type.is_symlink() {
-        // upstream: flist.c:485-509 readlink_stat() - `--copy-unsafe-links`
+        // upstream: flist.c:504-528 readlink_stat() - `--copy-unsafe-links`
         // dereferences an unsafe link before `-l` is consulted, so keep the
         // link in play here; a safe one is demoted after that check.
         if context.links_enabled() || list_only || context.copy_unsafe_links_enabled() {
@@ -209,7 +209,7 @@ fn decide_entry_action(
 
 /// Drops a `--copy-links` entry whose referent cannot be stat'ed.
 ///
-/// upstream: flist.c:1662-1701 make_file() - a failed `readlink_stat()` is
+/// upstream: flist.c:1721-1760 make_file() - a failed `readlink_stat()` is
 /// silent for an excluded name; otherwise ENOENT reports `symlink has no
 /// referent` and any other errno (ELOOP for a symlink cycle) reports
 /// `readlink_stat(...) failed`. Either way `io_error |= IOERR_GENERAL`, the
@@ -242,7 +242,7 @@ fn drop_unfollowable_symlink(
 /// Reports a scanned entry whose own `lstat` failed, which drops it from the
 /// listing.
 ///
-/// upstream: flist.c:1662-1701 make_file() - a name the filters exclude is
+/// upstream: flist.c:1721-1760 make_file() - a name the filters exclude is
 /// dropped silently; `ENOENT` warns `file has vanished` (IOERR_VANISHED, exit
 /// 24); any other errno reports `readlink_stat(...) failed` with
 /// `io_error |= IOERR_GENERAL`. The walk continues either way.
@@ -349,7 +349,7 @@ pub(crate) fn plan_directory_entries<'a>(
             PathBuf::from(Path::new(&file_name))
         };
 
-        // upstream: flist.c:2004-2027 send_file_name() - a name that cannot be
+        // upstream: flist.c:2073-2096 send_file_name() - a name that cannot be
         // strictly transcoded under --iconv is dropped from the flist with a
         // diagnostic and io_error |= IOERR_GENERAL. Detecting it during planning
         // sets io_error before this directory's delete pass runs, so deletions
@@ -436,7 +436,7 @@ pub(crate) fn plan_directory_entries<'a>(
                                 }
                             }
                             Err(_) => {
-                                // upstream: flist.c:1680-1685 - dangling symlink
+                                // upstream: flist.c:1739-1744 - dangling symlink
                                 // whose target was to be dereferenced by
                                 // --copy-unsafe-links; log and skip. It never
                                 // enters the file list, so its name protects
@@ -465,7 +465,7 @@ pub(crate) fn plan_directory_entries<'a>(
             }
         }
 
-        // upstream: generator.c:2150-2156 - a link readlink_stat() left as a
+        // upstream: generator.c:2553-2559 - a link readlink_stat() left as a
         // symlink is skipped as non-regular when `-l` is off.
         if matches!(action, EntryAction::CopySymlink)
             && !context.links_enabled()
@@ -474,11 +474,11 @@ pub(crate) fn plan_directory_entries<'a>(
             action = EntryAction::SkipNonRegular;
         }
 
-        // upstream: flist.c:1716-1731 make_file() - only a recursed content
-        // dir (FLAG_CONTENT_DIR set, so `-r`, flist.c:2762) on another device
+        // upstream: flist.c:1775-1790 make_file() - only a recursed content
+        // dir (FLAG_CONTENT_DIR set, so `-r`, flist.c:2839) on another device
         // is a mount point: `-xx` drops it, `-x` sends it without contents.
         // Without `-r` it is an ordinary directory, but its contents are not
-        // listed either, so `-m` prunes it all the same (flist.c:3677-3741).
+        // listed either, so `-m` prunes it all the same (flist.c:3769-3833).
         let recursive = context.recursive_enabled();
         if matches!(action, EntryAction::CopyDirectory)
             && (recursive || context.prune_empty_dirs_enabled())
@@ -497,7 +497,7 @@ pub(crate) fn plan_directory_entries<'a>(
             };
         }
 
-        // upstream: flist.c:2054-2091 send_file_name() reads the entry's ACL
+        // upstream: flist.c:2123-2164 send_file_name() reads the entry's ACL
         // and xattrs as it lists it. A failed read drops the entry here, before
         // this directory's delete pass, as an unconvertible name does above.
         let Some(attrs) = read_planned_attrs(
@@ -514,14 +514,14 @@ pub(crate) fn plan_directory_entries<'a>(
         };
 
         if deletion_enabled && keep_name {
-            // upstream: generator.c:381 delete_in_dir() keeps any destination
+            // upstream: generator.c:407 delete_in_dir() keeps any destination
             // entry found in the source file list via
             // flist_find_ignore_dirness(), regardless of file type or delete
             // timing. --delete-before shares that keep decision with
             // --delete-during/-after (all drive delete_in_dir), so an in-source
             // regular file must stay in the keep-set. Restricting
             // --delete-before to directories deleted then re-transferred every
-            // in-source file. upstream: flist.c:2004-2027 + flist.c:1062-1076 -
+            // in-source file. upstream: flist.c:2073-2096 + flist.c:1079-1093 -
             // the receiver hits the filesystem with the iconv-converted name;
             // align the keep-list so deletion does not wipe freshly-written
             // entries when --iconv is configured.
@@ -580,9 +580,9 @@ fn read_planned_attrs(
 /// upstream: `hlink.c:match_gnums()` sorts a cohort by group number then by
 /// name-sorted index and links the members into a list "from last to first",
 /// tagging the highest-index (last name-sorted) member `FLAG_HLINK_LAST`.
-/// `generator.c:2214-2215` then defers every non-last member whose destination
+/// `generator.c:2690-2693` then defers every non-last member whose destination
 /// is absent (`statret != 0 && F_HLINK_NOT_LAST`) and only transfers the last
-/// member; `finish_hard_link()` (`hlink.c:496-565`) walks the `F_HL_PREV` chain
+/// member; `finish_hard_link()` (`hlink.c:510-599`) walks the `F_HL_PREV` chain
 /// (last -> ... -> first) creating the aliases, so the itemize stream emits the
 /// holder first (`>f`) followed by the remaining members in descending name
 /// order, each pointing at the holder (`hf ... => <holder>`).
@@ -599,7 +599,7 @@ fn read_planned_attrs(
 ///
 /// The reorder is skipped entirely when a `--link-dest`/`--copy-dest`/
 /// `--compare-dest` basis is configured. Upstream's LAST-member deferral lives
-/// at `generator.c:1944`, *after* the alt-dest handling (`generator.c:1073-1198`
+/// at `generator.c:2384`, *after* the alt-dest handling (`generator.c:1388-1511`
 /// try_dests_reg); a cohort member satisfied from a basis is placed in name
 /// order and never reaches the deferral, so the FIRST name-sorted member stays
 /// the holder (e.g. `hf f1` / `hf f2 => f1`). Reordering those would swap the
@@ -625,10 +625,10 @@ pub(crate) fn reorder_hardlink_group_holders(
     // preserving the name-sorted index order the planner already produced.
     //
     // The LAST-member data-holder rule only applies to regular files: upstream
-    // defers the last name-sorted member at generator.c:2214 gated on
+    // defers the last name-sorted member at generator.c:2690 gated on
     // `F_HLINK_NOT_LAST`, while non-regular cohorts (devices/FIFOs/sockets) are
     // created FIRST-member-concrete via the `F_HLINK_NOT_FIRST` path
-    // (generator.c:1943). Under `--fake-super` a special file is stored as a
+    // (generator.c:2383). Under `--fake-super` a special file is stored as a
     // regular on-disk placeholder, so its `fs::Metadata` reports a regular
     // file; resolve the effective type from the `%stat`-encoded mode
     // (upstream x_lstat -> get_stat_xattr) so a fake-super device cohort keeps
@@ -729,7 +729,7 @@ pub(crate) fn apply_pre_transfer_deletions(
         && matches!(plan.delete_timing, Some(DeleteTiming::Before))
         // A multi-source transfer can walk the same destination directory once
         // per contributing operand; upstream's --delete-before pass sweeps each
-        // merged-flist directory exactly once (generator.c:364-396
+        // merged-flist directory exactly once (generator.c:425-457
         // do_delete_pass), and the first visit already folds the sibling
         // operands' entries into the keep set (cross_source_keep in
         // build_plan_for_directory), so revisits skip the sweep.
@@ -881,10 +881,10 @@ mod tests {
 
     /// Regular-file hard-link cohorts must reorder so the *last* name-sorted
     /// member is the data-holder, mirroring upstream's `F_HLINK_NOT_LAST`
-    /// deferral (generator.c:2214). This is the unchanged control for the
+    /// deferral (generator.c:2690). This is the unchanged control for the
     /// fake-super fix below.
     ///
-    /// upstream: hlink.c:match_gnums / generator.c:2255-2257
+    /// upstream: hlink.c:match_gnums / generator.c:2690-2693
     #[cfg(unix)]
     #[test]
     fn reorder_regular_hardlink_group_uses_last_member_holder() {
@@ -918,7 +918,7 @@ mod tests {
     /// as the concrete node (like a real device), NOT reorder to last-concrete.
     ///
     /// upstream: hlink.c non-regular cohorts are FIRST-member-concrete
-    /// (generator.c:1943 `F_HLINK_NOT_FIRST`); x_lstat layers get_stat_xattr.
+    /// (generator.c:2383 `F_HLINK_NOT_FIRST`); x_lstat layers get_stat_xattr.
     #[cfg(all(unix, feature = "xattr"))]
     #[test]
     fn reorder_fake_super_device_hardlink_group_keeps_first_member_holder() {

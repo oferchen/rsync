@@ -4,8 +4,8 @@
 //! `FNAMECMP_PARTIAL_DIR` although the receiver's own lookup refused the entry
 //! under `--partial-dir`. rsync 3.5.2's receiver opens a relative partial
 //! basis with `secure_relative_open()` whatever the symlink opt-out
-//! (receiver.c:1082-1086) and, when that open fails, receives the file with no
-//! basis and no in-place target (receiver.c:1109-1123). oc rebuilt the path
+//! (receiver.c:1214-1225) and, when that open fails, receives the file with no
+//! basis and no in-place target (receiver.c:1250-1264). oc rebuilt the path
 //! without the check and wrote the new content over the file outside the
 //! destination.
 //!
@@ -199,7 +199,7 @@ fn partial_dir_symlinked_out_of_the_destination_is_not_the_basis() {
 }
 
 /// A single-file destination operand resolves from the file's directory, as
-/// upstream's `change_dir()` into the parent makes it (main.c:865).
+/// upstream's `change_dir()` into the parent makes it (main.c:919).
 #[test]
 fn symlinked_partial_dir_is_not_the_basis_for_a_single_file_destination() {
     for options in [&[][..], &["--insecure-links"]] {
@@ -211,7 +211,7 @@ fn symlinked_partial_dir_is_not_the_basis_for_a_single_file_destination() {
 }
 
 /// A partial entry that is itself a symlink is refused, and, never having been
-/// the basis, stays in the partial dir (receiver.c:1307).
+/// the basis, stays in the partial dir (receiver.c:1467).
 #[test]
 fn symlinked_partial_entry_is_not_the_basis_and_is_kept() {
     for options in [&[][..], &["--insecure-links"]] {

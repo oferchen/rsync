@@ -331,7 +331,7 @@ fn directory_content_dir_flag_round_trip() {
 /// with `XMIT_NO_CONTENT_DIR`, which cancels that. The bytes are those rsync
 /// 3.5.2 records with `-rtR --write-batch`.
 ///
-/// upstream: flist.c:735-743 send_file_entry()
+/// upstream: flist.c:752-760 send_file_entry()
 #[test]
 fn implied_parents_carry_the_top_dir_bit_only_from_protocol_30() {
     #[rustfmt::skip]

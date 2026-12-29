@@ -4,18 +4,18 @@ use super::*;
 /// Verifies that `rsync src/ dst/` without `-r`, `-d`, `-a`, or `--files-from`
 /// skips the directory and writes nothing, matching upstream rsync 3.4.4.
 ///
-/// Upstream's `recurse` defaults to 0 (options.c:117) and `xfer_dirs` falls
-/// back to `0` when neither `-r` nor `-d` is supplied (options.c:2328-2329).
-/// In `flist.c:2963-2964`, a directory operand with `!xfer_dirs` triggers
+/// Upstream's `recurse` defaults to 0 (options.c:122) and `xfer_dirs` falls
+/// back to `0` when neither `-r` nor `-d` is supplied (options.c:2779-2780).
+/// In `flist.c:3061-3062`, a directory operand with `!xfer_dirs` triggers
 /// `rprintf(FINFO, "skipping directory %s\n", fbuf)` and is omitted from the
 /// flist, so the destination tree remains empty.
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:117` - `int recurse = 0;` default
-/// - `options.c:2328-2329` - `xfer_dirs = 0` when recurse is off and the user
+/// - `options.c:122` - `int recurse = 0;` default
+/// - `options.c:2779-2780` - `xfer_dirs = 0` when recurse is off and the user
 ///   did not request `-d`
-/// - `flist.c:2963` - `S_ISDIR(st.st_mode) && !xfer_dirs` skips the directory
+/// - `flist.c:3061` - `S_ISDIR(st.st_mode) && !xfer_dirs` skips the directory
 #[test]
 fn trailing_slash_source_without_recursion_skips_directory() {
     let tmp = test_support::create_tempdir();
@@ -52,7 +52,7 @@ fn trailing_slash_source_without_recursion_skips_directory() {
 /// the source directory entirely.
 ///
 /// Same upstream semantics as the trailing-slash variant: the directory operand
-/// hits the `!xfer_dirs` guard in `flist.c:2963` and is omitted from the flist.
+/// hits the `!xfer_dirs` guard in `flist.c:3061` and is omitted from the flist.
 #[test]
 fn non_trailing_slash_source_without_recursion_skips_directory() {
     let tmp = test_support::create_tempdir();
@@ -110,9 +110,9 @@ fn skip_notice_count(stdout: &str) -> usize {
 /// silence it.
 ///
 /// upstream's condition is `!xfer_dirs` and nothing else - there is no
-/// `INFO_GTE` and no verbosity test at either call site (flist.c:1709 in
-/// `send_file_name`, flist.c:2964 in `send_file_list`). The only suppressor is
-/// `quiet` inside `rwrite()` (log.c:344-345). Routing it through the NAME
+/// `INFO_GTE` and no verbosity test at either call site (flist.c:1772 in
+/// `send_file_name`, flist.c:3062 in `send_file_list`). The only suppressor is
+/// `quiet` inside `rwrite()` (log.c:613-614). Routing it through the NAME
 /// output level, as the per-file listing is, hides it from every operator who
 /// did not pass `-v` - and from one who explicitly disabled NAME, which is what
 /// makes `--info=name0` the discriminating cell rather than a variation on the
@@ -142,7 +142,7 @@ fn quiet_suppresses_the_notice_and_verbose_does_not_duplicate_it() {
     assert_eq!(
         skip_notice_count(&skip_notice_stdout(&["-q"])),
         0,
-        "upstream's rwrite() returns early for FINFO under --quiet (log.c:424-425)"
+        "upstream's rwrite() returns early for FINFO under --quiet (log.c:613-614)"
     );
     assert_eq!(
         skip_notice_count(&skip_notice_stdout(&["-v"])),

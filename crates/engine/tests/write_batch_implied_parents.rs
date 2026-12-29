@@ -6,10 +6,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:2455-2513` `send_implied_dirs()` - one entry per parent.
-//! - `flist.c:2940-2942` `send_file_list()` - `.` for a leading `./`.
-//! - `flist.c:733-743` `send_file_entry()` - the flags of such an entry.
-//! - `generator.c:1735-1758` `recv_generator()` - refuses a missing parent.
+//! - `flist.c:2532-2590` `send_implied_dirs()` - one entry per parent.
+//! - `flist.c:3017-3019` `send_file_list()` - `.` for a leading `./`.
+//! - `flist.c:750-760` `send_file_entry()` - the flags of such an entry.
+//! - `generator.c:2076-2107` `recv_generator()` - refuses a missing parent.
 
 use std::ffi::OsString;
 use std::fs;

@@ -44,7 +44,7 @@ fuzz_target!(|data: &[u8]| {
         // authenticated or refused, so the parser and the presence gate must
         // never disagree about it - including for an advertised-but-empty list,
         // which upstream keeps distinct from an absent one
-        // (clientserver.c:199-203). Both read the same
+        // (clientserver.c:255-259). Both read the same
         // `strchr(buf + 9, ' ')` rule, and this pins them together on arbitrary
         // input rather than on the handful of shapes the unit tests name.
         if let Ok(text) = std::str::from_utf8(data) {

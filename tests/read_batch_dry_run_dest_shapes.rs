@@ -1,8 +1,8 @@
 //! A replay of a one-file batch under `--dry-run` or `--list-only` writes
 //! nothing, whatever the destination operand names.
 //!
-//! rsync 3.5.2 picks the destination in get_local_name() (main.c:753-870) and
-//! only then lets the receiver drain the recorded data (receiver.c:997-1002),
+//! rsync 3.5.2 picks the destination in get_local_name() (main.c:782-924) and
+//! only then lets the receiver drain the recorded data (receiver.c:1071-1076),
 //! so a directory, a file, a missing name and a symlink all end there.
 #![cfg(unix)]
 

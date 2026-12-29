@@ -38,7 +38,7 @@ fn build_batch_ndx_codec(options: &LocalCopyOptions) -> Option<protocol::codec::
 ///
 /// Every per-entry field this writer emits must match what the reader expects.
 /// Unlike upstream - whose batch file is a byte tee of one real stream
-/// (`io.c:2170-2171`, armed at `io.c:2760-2762`), so a writer/reader
+/// (`io.c:2305-2306`, armed at `io.c:2895-2897`), so a writer/reader
 /// disagreement is unspellable - the local `--write-batch` path re-encodes the
 /// flist with a second encoder. The preserve flags therefore come from the
 /// stream flags this same writer already recorded in the header, because the
@@ -96,12 +96,12 @@ fn build_batch_flist_writer(options: &LocalCopyOptions) -> Option<protocol::flis
             // every entry regardless of inc_recurse. Keep XMIT_*_NAME_FOLLOWS
             // always enabled for the batch flist writer.
             .with_name_follows(true)
-            // upstream: acls.c:827 send_ida_entries() - a named ACL entry
+            // upstream: acls.c:829 send_ida_entries() - a named ACL entry
             // carries its name inline only under inc_recurse; otherwise the
             // id lists name it (write_batch_id_lists).
             .with_acl_send_names(inc_recurse && !numeric_ids);
 
-        // upstream: flist.c:1340 - under always_checksum every regular-file
+        // upstream: flist.c:1359 - under always_checksum every regular-file
         // entry carries a trailing digest. The reader re-derives the length
         // from the protocol version (batch/src/reader/flist.rs
         // default_flist_csum_len), so the two must agree or the reader
@@ -118,10 +118,10 @@ fn build_batch_flist_writer(options: &LocalCopyOptions) -> Option<protocol::flis
 
 /// Builds the run's one `-z` token stream.
 ///
-/// The codec is zlib whenever a batch is written: `compat.c:414
+/// The codec is zlib whenever a batch is written: `compat.c:419
 /// getenv_nstr()` forces the compression list to "zlib" under `write_batch`
 /// ("When writing a batch file, we always negotiate an old-style choice"),
-/// which is also what `compat.c:194-195 parse_compress_choice()` assumes on
+/// which is also what `compat.c:199-200 parse_compress_choice()` assumes on
 /// `--read-batch`. The tokens are framed for the batch header's protocol, else
 /// for the wire model's.
 fn build_token_stream(options: &LocalCopyOptions) -> Option<TokenStream> {

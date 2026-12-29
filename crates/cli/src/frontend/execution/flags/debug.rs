@@ -49,7 +49,7 @@ pub(crate) struct DebugFlagSettings {
 
 impl DebugFlagSettings {
     /// Every flag slot as `(name, level)` in upstream `debug_words[]` order
-    /// (options.c:305-331), the seven oc extensions last, set or not.
+    /// (options.c:330-356), the seven oc extensions last, set or not.
     fn entries(&self) -> [(&'static str, Option<u8>); 31] {
         [
             ("acl", self.acl),
@@ -111,7 +111,7 @@ impl DebugFlagSettings {
     }
 
     /// Sets all debug flags to the given level.
-    /// upstream: options.c:460,470-471 - "all" with numeric suffix sets every flag.
+    /// upstream: options.c:487,498-499 - "all" with numeric suffix sets every flag.
     fn set_all(&mut self, level: u8) {
         self.acl = Some(level);
         self.backup = Some(level);
@@ -154,17 +154,17 @@ impl DebugFlagSettings {
     /// Applies a single `--debug` token.
     ///
     /// Returns [`TokenFlow::Stop`] for a `help` token: upstream prints the
-    /// word table and calls `exit_cleanup(0)` right there (options.c:465-468),
+    /// word table and calls `exit_cleanup(0)` right there (options.c:493-496),
     /// so every later token in the list is never examined.
     ///
     /// When `am_server` is `true`, an unrecognised token is silently accepted
     /// instead of producing an error, mirroring upstream rsync's
-    /// `parse_output_words()` (options.c:484) where the
+    /// `parse_output_words()` (options.c:512) where the
     /// `if (len && !words[j].name && !am_server)` guard skips the
     /// `RERR_SYNTAX` exit. This preserves cross-version compatibility when a
     /// newer client forwards debug tokens this server build does not know.
     ///
-    /// upstream: options.c:444-491 parse_output_words
+    /// upstream: options.c:471-518 parse_output_words
     pub(super) fn apply_with_mode(
         &mut self,
         token: &str,
@@ -215,7 +215,7 @@ impl DebugFlagSettings {
             "landlock" => self.landlock = Some(level),
             "pipeline" => self.pipeline = Some(level),
             // oc-only umbrella over both kernel sandbox layers. Tokens apply
-            // left to right (upstream: options.c:444-491), so a later
+            // left to right (upstream: options.c:471-518), so a later
             // `seccomp0` still overrides an earlier `sandbox2`.
             "sandbox" => {
                 self.seccomp = Some(level);
@@ -241,10 +241,10 @@ impl DebugFlagSettings {
 
 /// Builds the unknown-item diagnostic for `--debug=`.
 ///
-/// upstream: options.c:485-489 -
+/// upstream: options.c:512-516 -
 /// `rprintf(FERROR, "Unknown %s item: \"%.*s\"\n", words[j].help, len, str);`
 /// followed by `exit_cleanup(RERR_SYNTAX)`. `words[j]` is the table's NULL
-/// sentinel, whose `help` field is the literal `"--debug"` (options.c:330), and
+/// sentinel, whose `help` field is the literal `"--debug"` (options.c:355), and
 /// `len` is the token length with the level suffix already stripped. The text
 /// goes to `FERROR` (stderr) and the exit code is `RERR_SYNTAX` = 1
 /// (errcode.h:25).
@@ -261,7 +261,7 @@ pub(crate) fn parse_debug_flags(values: &[OsString]) -> Result<DebugFlagSettings
 /// tokens.
 ///
 /// Upstream rsync's `parse_output_words()` checks `!am_server` before raising
-/// `Unknown --debug item` (`options.c:484`). The server side accepts whatever
+/// `Unknown --debug item` (`options.c:512`). The server side accepts whatever
 /// the (possibly newer) client forwards so the connection survives across
 /// version skew. The client-side parser still rejects unknown tokens via
 /// [`parse_debug_flags`] so typos surface at the source.
@@ -295,14 +295,14 @@ fn parse_debug_flags_inner(
 
 /// Body of `--debug=help`, reproduced byte-for-byte from upstream.
 ///
-/// upstream: options.c:494-530 output_item_help(). Reproduced
+/// upstream: options.c:521-558 output_item_help(). Reproduced
 /// byte-for-byte from upstream's runtime output so `--debug=help` matches
-/// `rsync --debug=help`. Layout matches `"%-10s %s\n"` from options.c:497.
+/// `rsync --debug=help`. Layout matches `"%-10s %s\n"` from options.c:526.
 /// ALL/NONE descriptions inline the sentinel's `--debug` help
-/// (options.c:508-514). The per-verbosity summary lines are rendered by
+/// (options.c:537-543). The per-verbosity summary lines are rendered by
 /// upstream's `make_output_option` over `debug_verbosity[]`
-/// (options.c:244-251) and emit names in `debug_words[]` order
-/// (options.c:305-331). Levels 0-1 are empty in `debug_verbosity[]`, so the
+/// (options.c:269-276) and emit names in `debug_words[]` order
+/// (options.c:330-356). Levels 0-1 are empty in `debug_verbosity[]`, so the
 /// summary block lists levels 2-5 only. Rows 3 and 4 end with the oc-only
 /// SECCOMP/LANDLOCK levels the live table adds there; a test pins every row
 /// to that table.

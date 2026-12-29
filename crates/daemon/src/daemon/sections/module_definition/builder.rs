@@ -8,10 +8,10 @@
 /// A string parameter held as `Option<Option<T>>` is `None` while the module
 /// never set it and `Some(None)` once an empty value was given. upstream stores
 /// that empty value as `""`, which `FN_LOCAL_STRING` returns in preference to
-/// the global one (loadparm.c:347-348), so an empty module value overrides the
+/// the global one (loadparm.c:350-351), so an empty module value overrides the
 /// inherited default instead of falling back to it.
 ///
-/// upstream: loadparm.c:498 do_parameter() - per-module parameter storage.
+/// upstream: loadparm.c:516 do_parameter() - per-module parameter storage.
 struct ModuleDefinitionBuilder {
     name: String,
     path: Option<PathBuf>,

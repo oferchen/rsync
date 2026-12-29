@@ -1,7 +1,7 @@
 //! Oracle cells for a local copy's `Total bytes sent/received`.
 //!
 //! Upstream prints a local copy's totals from the socketpair between its two
-//! forked halves (main.c:334-335 handle_stats), and oc-rsync replays that
+//! forked halves (main.c:356-357 handle_stats), and oc-rsync replays that
 //! stream through a wire model. Each cell builds a single-directory fixture
 //! below one 64 KiB buffer, where 3.5.2's totals are stable from run to run,
 //! and asserts the totals exactly.
@@ -274,7 +274,7 @@ fn dry_run_totals_match_upstream() {
 /// `--delete` without per-item output: the delete statistics ride in the
 /// phase tail, and no deleted name is sent, because the server half sends
 /// `MSG_DELETED` only under `INFO_GTE(DEL, 1) || stdout_format`
-/// (log.c:997-1006).
+/// (log.c:1192-1201).
 ///
 /// Recorded from rsync 3.5.2 (the release tarball build, protocol 33) on this
 /// fixture, five runs, all identical:
@@ -300,7 +300,7 @@ fn delete_after_totals_match_upstream() {
 }
 
 /// `-v` makes the receiver announce the destination root it creates, one
-/// `MSG_INFO` frame (main.c:828-829): the whole-file totals plus the notice.
+/// `MSG_INFO` frame (main.c:882-883): the whole-file totals plus the notice.
 #[test]
 fn created_directory_notice_is_counted_as_received() {
     let ((sent, received), dst) =
@@ -335,7 +335,7 @@ fn file_list_follows_readdir_order_like_upstream() {
 }
 
 /// Without incremental recursion the file list is one flat list and its
-/// NDX_DONE rides in the generator's last request (generator.c:2832).
+/// NDX_DONE rides in the generator's last request (generator.c:3369).
 ///
 /// Recorded from rsync 3.5.1 (the release tarball build, protocol 33), ten runs, all
 /// identical: `rsync -rt --no-i-r --stats src/ dst` printed sent 46,
@@ -348,7 +348,7 @@ fn flat_list_up_to_date_totals_match_upstream() {
 }
 
 /// A flat list with deletions: the delete statistics ride in the phase tail
-/// as with incremental lists, again with no `MSG_DELETED` (log.c:997-1006).
+/// as with incremental lists, again with no `MSG_DELETED` (log.c:1192-1201).
 ///
 /// Recorded from rsync 3.5.2, ten runs, all identical:
 /// `rsync -rt --no-i-r --delete --stats src/ dst` printed sent 46,
@@ -363,7 +363,7 @@ fn flat_list_delete_totals_match_upstream() {
 }
 
 /// A flat-list transfer: the generator itemizes `.` in a frame of its own
-/// before the request (generator.c:2832 flushes per file).
+/// before the request (generator.c:3369 flushes per file).
 ///
 /// Recorded from rsync 3.5.1, ten runs: `rsync -rt --no-i-r --stats src/ dst`
 /// always printed received 38; sent was 5092 (seven runs) or 5096 (three),
@@ -410,7 +410,7 @@ fn set_fixture_xattrs(src: &Path) -> std::io::Result<()> {
 /// abbreviated to its checksum (xattrs.c:send_xattr()), and each new file
 /// carries ITEM_REPORT_XATTR, after whose iflags the generator names the
 /// long value it lacks and the sender returns it whole
-/// (generator.c:598-605, sender.c:482-484, xattrs.c:651-703).
+/// (generator.c:681-688, sender.c:496-498, xattrs.c:654-706).
 ///
 /// Recorded from rsync 3.5.1 (the release tarball build, protocol 33),
 /// ten runs, all identical: `rsync -rtX --stats src/ dst` printed

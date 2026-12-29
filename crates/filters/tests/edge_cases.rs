@@ -532,7 +532,7 @@ fn xattr_only_rules_apply_to_names_not_paths() {
 
 /// Verifies a side-flagged xattr rule participates only on its own side.
 ///
-/// upstream: exclude.c:1903-1912 send_rules() stamps `elide` from the rule's
+/// upstream: exclude.c:1923-1932 send_rules() stamps `elide` from the rule's
 /// side flags and `am_sender`; exclude.c:1010 rule_matches() then returns 0 for
 /// any rule whose `elide` equals `cur_elide_value`, two lines before the
 /// NAME_IS_XATTR test at :1013. So the side is decided BEFORE the pattern is
@@ -561,7 +561,7 @@ fn side_flagged_xattr_rules_participate_only_on_their_own_side() {
 /// the side test above could not be distinguished from a broken matcher that
 /// simply never matches anything.
 ///
-/// upstream: exclude.c:1903-1912 - a rule with neither side flag never has
+/// upstream: exclude.c:1923-1932 - a rule with neither side flag never has
 /// `elide` assigned, so it stays 0, which never equals `cur_elide_value`
 /// (`LOCAL_RULE` = 1 / `REMOTE_RULE` = 2, exclude.c:178-179).
 #[test]

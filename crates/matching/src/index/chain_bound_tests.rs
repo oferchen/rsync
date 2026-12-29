@@ -302,8 +302,8 @@ fn literal_bytes_of(basis: &[u8], source: &[u8]) -> u64 {
 
 /// CLASS TEST over chain length for the `want_i` hint at the start of a file.
 ///
-/// upstream: match.c:178-180 starts `want_i` at 0, but `check_want_i`
-/// (:336-349) is reached only after the capped walk confirmed a match. A
+/// upstream: match.c:197-199 starts `want_i` at 0, but `check_want_i`
+/// (:355-368) is reached only after the capped walk confirmed a match. A
 /// source that is exactly basis block 0 therefore matches only while block 0
 /// sits below the bound; past it, upstream sends the window as literal data
 /// even though the hint names the right block.
@@ -328,7 +328,7 @@ fn want_i_hint_at_the_file_start_does_not_bypass_the_bound() {
 
 /// CLASS TEST over chain length for the hint after a match.
 ///
-/// upstream: match.c:349 sets `want_i = i + 1` after matching block `i`, and
+/// upstream: match.c:368 sets `want_i = i + 1` after matching block `i`, and
 /// the next offset runs the same capped walk. A unique leading block followed
 /// by the first crafted block matches the second block only while that block
 /// sits below the bound.
@@ -355,7 +355,7 @@ fn want_i_hint_after_a_match_does_not_bypass_the_bound() {
     }
 }
 
-/// upstream: match.c:339-344 `check_want_i` takes the hint only when its strong
+/// upstream: match.c:358-363 `check_want_i` takes the hint only when its strong
 /// sum equals the window's. A hinted block that shares the weak sum but not
 /// the content must lose to the chain's strong match, or the copy rebuilds
 /// the wrong bytes.
@@ -370,7 +370,7 @@ fn want_i_hint_with_a_weak_only_collision_is_not_taken() {
     assert_eq!(literal_bytes_of(&basis, &source), 0);
 }
 
-/// upstream: match.c:341 `sum == s->sums[want_i].sum1` - `check_want_i`
+/// upstream: match.c:360 `sum == s->sums[want_i].sum1` - `check_want_i`
 /// compares the weak sum as well as the first `s2length` bytes of the strong
 /// sum. In the first pass `s2length` is short (2 bytes for a small file), so
 /// a strong prefix alone does not prove equal content: a hinted block with

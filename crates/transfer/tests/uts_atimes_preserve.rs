@@ -1,12 +1,12 @@
-//! Nextest port of upstream `testsuite/atimes_test.py` (local-copy leg).
+//! Nextest port of upstream `testsuite/tests/metadata/atimes.py` (local-copy leg).
 //!
 //! Upstream test source:
-//! `testsuite/atimes_test.py`.
+//! `testsuite/tests/metadata/atimes.py`.
 //!
 //! # Background
 //!
 //! `-U` / `--atimes` tells rsync to preserve each file's access time in
-//! addition to its modification time. Upstream's atimes_test.py backdates
+//! addition to its modification time. Upstream's atimes.py backdates
 //! `$fromdir/foo`'s atime to a fixed timestamp, runs `rsync -rtUgvvv`, and
 //! `checkit()` confirms the destination tree matches with atimes compared.
 //!
@@ -26,7 +26,7 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/atimes_test.py` - the upstream script this file ports.
+//! - `testsuite/tests/metadata/atimes.py` - the upstream script this file ports.
 //! - `rsync.c` / `generator.c` - `--atimes` restores `st_atime` alongside
 //!   `st_mtime` when the receiver commits the file.
 

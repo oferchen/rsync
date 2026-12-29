@@ -11,8 +11,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:1948` - `if (preserve_links && ftype == FT_SYMLINK)`
-//! - `generator.c:2002` - `atomic_create(file, fname, sl, ...)`
+//! - `generator.c:2388` - `if (preserve_links && ftype == FT_SYMLINK)`
+//! - `generator.c:2446` - `atomic_create(file, fname, sl, ...)`
 
 use std::io::{self, Write};
 

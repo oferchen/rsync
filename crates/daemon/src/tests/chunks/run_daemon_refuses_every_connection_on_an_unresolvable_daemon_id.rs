@@ -4,7 +4,7 @@
 /// no `connect from` line, no module selected, no module log opened. The gid
 /// is checked first, so with both unresolved only the gid line is logged.
 ///
-/// upstream: clientserver.c:1506-1532 `start_daemon()` resolves both per
+/// upstream: clientserver.c:1593-1619 `start_daemon()` resolves both per
 /// connection, after the listener is up, and returns -1 on `Invalid daemon
 /// gid: %s` / `Invalid daemon uid: %s` before `connect from` and
 /// `exchange_protocols()`.

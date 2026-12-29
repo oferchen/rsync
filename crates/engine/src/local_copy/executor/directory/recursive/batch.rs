@@ -3,7 +3,7 @@
 //! When `--write-batch` is active, each transferred entry is serialized into
 //! the protocol's file-list wire format for later replay.
 //!
-//! upstream: no dedicated writer - `io.c:2754` `start_write_batch()` tees the
+//! upstream: no dedicated writer - `io.c:2882` `start_write_batch()` tees the
 //! flist wire bytes into the batch file.
 
 use std::fs;
@@ -35,7 +35,7 @@ pub(crate) enum EntryOrigin {
 /// `FileEntry` type, which can then be encoded using the protocol wire format
 /// for upstream-compatible batch files.
 ///
-/// A directory's flags follow `origin`, as upstream `flist.c:733-743
+/// A directory's flags follow `origin`, as upstream `flist.c:750-760
 /// send_file_entry()` sets them at protocol 30 and above.
 fn build_protocol_file_entry(
     source_path: &Path,
@@ -75,7 +75,7 @@ fn build_protocol_file_entry(
         // upstream: flist.c:send_file_entry() - symlink target is read and
         // included in the flist entry so batch replay can recreate symlinks.
         let link_target = fs::read_link(source_path).unwrap_or_default();
-        // upstream: flist.c:1891 - symlinks carry stat.st_size (the target byte
+        // upstream: flist.c:1956 - symlinks carry stat.st_size (the target byte
         // length), matching the directory case above; only devices/specials are
         // zeroed.
         let mut symlink_entry =
@@ -87,7 +87,7 @@ fn build_protocol_file_entry(
         // nodes carry their own S_IFMT type (and, for devices, the rdev),
         // never a regular-file entry, and devices/specials are size-zeroed.
         // Encoding them as a regular file makes an upstream --read-batch peer
-        // expect file data (exit 23, receiver.c:738 no_batched_update) and
+        // expect file data (exit 23, receiver.c:785 no_batched_update) and
         // mis-count the node as regular. `-a`/`-D` selects them for transfer,
         // so the batch flist has to preserve the type.
         #[cfg(unix)]
@@ -166,7 +166,7 @@ fn build_protocol_file_entry(
     // entries so --delete knows which directories are transfer roots. An
     // implied parent goes out as XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR and any
     // other directory without contents as XMIT_NO_CONTENT_DIR, which keeps
-    // --delete away from what it holds (flist.c:735-741, generator.c:417).
+    // --delete away from what it holds (flist.c:752-758, generator.c:443).
     if file_type.is_dir() {
         entry.set_top_dir(matches!(
             origin,
@@ -187,9 +187,9 @@ fn build_protocol_file_entry(
 /// Protocols 28 and 29 have no index; the cluster is named by the trailing
 /// `(dev, ino)` pair instead.
 ///
-/// upstream: `flist.c:828-854` computes `first_hlink_ndx` and the two xflags,
-/// `flist.c:893-897` writes the follower's index and abbreviates the entry, and
-/// `flist.c:966-978` writes the pre-30 `(dev, ino)` pair.
+/// upstream: `flist.c:845-871` computes `first_hlink_ndx` and the two xflags,
+/// `flist.c:914-918` writes the follower's index and abbreviates the entry, and
+/// `flist.c:987-999` writes the pre-30 `(dev, ino)` pair.
 fn apply_hardlink_fields(
     entry: &mut protocol::flist::FileEntry,
     metadata: &fs::Metadata,
@@ -201,7 +201,7 @@ fn apply_hardlink_fields(
     };
 
     if protocol_version >= 30 {
-        // upstream: flist.c:831-834 - a new group records its own index and is
+        // upstream: flist.c:848-851 - a new group records its own index and is
         // flagged XMIT_HLINK_FIRST; the sentinel is how the writer spells that.
         entry.set_hardlink_idx(if is_leader {
             u32::MAX
@@ -258,7 +258,7 @@ pub(crate) fn capture_batch_file_entry(
     if !batch {
         // The wire model attaches owner names only where the writer emits
         // them, so the entry it keeps is built without any. Its xattrs ride
-        // in the file list (flist.c:2058-2068 send_file_name()).
+        // in the file list (flist.c:2131-2141 send_file_name()).
         let mut entry =
             build_protocol_file_entry(source_path, relative_path, metadata, origin, true);
         let report = capture_batch_xattrs(context, source_path, destination, &mut entry, false);
@@ -277,14 +277,14 @@ pub(crate) fn capture_batch_file_entry(
 
     let mut entry =
         build_protocol_file_entry(source_path, relative_path, metadata, origin, numeric_ids);
-    // upstream: flist.c:742-743 - below protocol 30 an implied parent is sent
+    // upstream: flist.c:759-760 - below protocol 30 an implied parent is sent
     // without a flag.
     if origin == EntryOrigin::ImpliedParent && protocol_version < 30 {
         entry.set_top_dir(false);
     }
     apply_hardlink_fields(&mut entry, metadata, hlink_group, protocol_version);
-    // upstream: flist.c:986-994 send_file_entry() writes the sum make_file()
-    // took; a file that did not open keeps the zero sum (checksum.c:427-430).
+    // upstream: flist.c:1003-1011 send_file_entry() writes the sum make_file()
+    // took; a file that did not open keeps the zero sum (checksum.c:521-524).
     if let Some(checksum) = context.entry_attrs().checksum {
         entry.set_checksum(checksum.as_bytes().to_vec());
     }
@@ -344,12 +344,12 @@ pub(crate) fn capture_batch_file_entry(
 /// lacks is marked to be sent in full after the iflags, so the replaying
 /// receiver can apply it.
 ///
-/// upstream: `flist.c:2062-2072 send_file_name()` - `get_xattr()` reads the
-/// list; `generator.c:571-582 itemize()` sets ITEM_REPORT_XATTR
+/// upstream: `flist.c:2131-2141 send_file_name()` - `get_xattr()` reads the
+/// list; `generator.c:654-665 itemize()` sets ITEM_REPORT_XATTR
 /// when `xattr_diff()` finds a difference, marking each long value the
-/// destination lacks XSTATE_TODO; `sender.c:482-484` then writes those values
-/// after the iflags (`xattrs.c:651-703 send_xattr_request()`), which the batch
-/// records (`io.c:2747 start_write_batch()`).
+/// destination lacks XSTATE_TODO; `sender.c:496-498` then writes those values
+/// after the iflags (`xattrs.c:654-706 send_xattr_request()`), which the batch
+/// records (`io.c:2882 start_write_batch()`).
 ///
 /// `batch` selects whose `-X` applies: the batch header's for an entry the
 /// batch writer records, the options' for one only the wire model counts.
@@ -387,19 +387,19 @@ fn capture_batch_xattrs(
         role: ::metadata::XattrRole::Generator,
         follow_symlinks: !entry.is_symlink(),
         am_root: context.options().am_root_level(),
-        // The local-copy options carry `-X` as a bool. upstream: xattrs.c:274.
+        // The local-copy options carry `-X` as a bool. upstream: xattrs.c:277.
         preserve_xattrs: 1,
         filter: receiver_filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
         checksum_seed: 0,
     };
-    // upstream: generator.c:618 - an absent destination compares against an
+    // upstream: generator.c:664 - an absent destination compares against an
     // empty list (xattr_diff(file, NULL, 1)).
     let dest = ::metadata::read_xattrs_for_wire(destination, &dest_opts).unwrap_or_default();
     let report = protocol::xattr::xattr_diff(&list, &dest, 0).then(|| {
         let mut request = list.clone();
         let mut todo = Vec::new();
         for (index, value) in request.entries_mut().iter_mut().enumerate() {
-            // upstream: xattrs.c:612-618 - only a long value is ever requested,
+            // upstream: xattrs.c:615-621 - only a long value is ever requested,
             // and only when the destination does not hold the same one.
             let held = dest
                 .entries()
@@ -410,12 +410,12 @@ fn capture_batch_xattrs(
                 todo.push(index);
             }
         }
-        // upstream: generator.c:635-642 - the generator names the values it
-        // wants; sender.c:482-484 - the sender answers with them.
+        // upstream: generator.c:681-688 - the generator names the values it
+        // wants; sender.c:496-498 - the sender answers with them.
         let mut generator = Vec::new();
         protocol::xattr::send_xattr_request(&mut generator, &todo)
             .expect("writing to a Vec cannot fail");
-        // upstream: xattrs.c:686-697 - the sender re-reads each requested
+        // upstream: xattrs.c:689-700 - the sender re-reads each requested
         // value from the entry rather than answering from its list.
         let mut sender = Vec::new();
         let mut failed = false;
@@ -447,7 +447,7 @@ fn capture_batch_xattrs(
 /// `get_xattr_data(fname, -1, ...)` does; a failure prints upstream's lines
 /// and answers with nothing.
 ///
-/// upstream: xattrs.c:686-697 `send_xattr_request()`.
+/// upstream: xattrs.c:689-700 `send_xattr_request()`.
 #[cfg(all(unix, feature = "xattr"))]
 fn answer_xattr_request<'e>(
     source: &Path,
@@ -461,7 +461,7 @@ fn answer_xattr_request<'e>(
     if let ::metadata::StagedRead::Value(value) = read {
         return Some(value.into());
     }
-    // upstream: util1.c:1528-1559 full_fname() - the sender's working
+    // upstream: util1.c:1650-1681 full_fname() - the sender's working
     // directory joined with the name, in double quotes.
     let full = format!(
         "\"{}\"",
@@ -521,7 +521,7 @@ impl XattrReport {
 /// The access ACL and, for a directory, the default ACL the sender half read
 /// when it listed the entry.
 ///
-/// upstream: `flist.c:2081-2085 send_file_name()` sends the ACL `get_acl()`
+/// upstream: `flist.c:2150-2158 send_file_name()` sends the ACL `get_acl()`
 /// read right after the entry.
 #[cfg(all(target_os = "linux", feature = "acl"))]
 fn batch_source_acl(
@@ -556,8 +556,8 @@ fn batch_source_acl(
 /// Returns `None` for a symlink, which carries no ACL. Under `--fake-super`
 /// only the source's `%aacl`/`%dacl` stash is read, as on the network path.
 ///
-/// upstream: `flist.c:2052-2059 send_file_name()` calls `get_acl()` for every
-/// non-symlink under `preserve_acls`, and `flist.c:2077-2081` sends it right
+/// upstream: `flist.c:2121-2128 send_file_name()` calls `get_acl()` for every
+/// non-symlink under `preserve_acls`, and `flist.c:2150-2158` sends it right
 /// after the entry.
 #[cfg(not(all(target_os = "linux", feature = "acl")))]
 fn read_batch_source_acl(
@@ -644,7 +644,7 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::TempDir;
 
-    /// upstream: flist.c:1891 - a symlink's `F_LENGTH` is its `st_size`, which
+    /// upstream: flist.c:1956 - a symlink's `F_LENGTH` is its `st_size`, which
     /// lstat reports as the target byte length. Batch capture must record the
     /// same value the network flist would, otherwise `--list-only`/`%l` and the
     /// `--stats` total computed from a replayed batch diverge from upstream.
@@ -678,11 +678,11 @@ mod tests {
         );
     }
 
-    /// upstream: flist.c:1898 - `file->mode = st.st_mode` is one assignment for
+    /// upstream: flist.c:1963 - `file->mode = st.st_mode` is one assignment for
     /// every type. A batch capture is the same flist the network path would
     /// send, so a symlink's recorded mode must be its lstat mode. On Linux that
     /// is 0o777 by kernel fiat; on the `CAN_CHMOD_SYMLINK` platforms
-    /// (rsync.h:456-457) it is whatever `lchmod` set, and a hardcoded constant
+    /// (rsync.h:500-501) it is whatever `lchmod` set, and a hardcoded constant
     /// would lose it. Asserting equality with lstat covers both.
     #[test]
     fn symlink_batch_entry_carries_the_lstat_mode() {
@@ -735,7 +735,7 @@ mod answer_tests {
 
     /// The batch records the value the entry holds when it is answered, not
     /// the one the list read kept: upstream's sender re-reads by path
-    /// (xattrs.c:686-697), and the batch is a copy of that stream.
+    /// (xattrs.c:689-700), and the batch is a copy of that stream.
     #[test]
     fn the_answer_is_reread_from_the_entry() {
         let (_dir, path, item) = fixture();
@@ -747,7 +747,7 @@ mod answer_tests {
     }
 
     /// A value gone at answer time is answered with nothing and marks the
-    /// run failed, which ends it with exit 23 (log.c:337-338).
+    /// run failed, which ends it with exit 23 (log.c:497-500).
     #[test]
     fn a_removed_value_answers_nothing_and_fails_the_run() {
         let (_dir, path, item) = fixture();

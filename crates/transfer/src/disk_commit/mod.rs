@@ -49,7 +49,7 @@ pub use self::thread::{DiskThreadHandle, spawn_disk_thread};
 /// The backup ladder and the fields it borrows, shared with the
 /// `--delay-updates` sweep.
 ///
-/// upstream: `receiver.c:710` `handle_delayed_updates()` and `rsync.c:897-898`
+/// upstream: `receiver.c:755` `handle_delayed_updates()` and `rsync.c:956-957`
 /// `finish_transfer()` both call the same `make_backup(fname, False)`, so the
 /// sweep is not a second implementation - it is a second caller.
 pub(crate) use self::config::BackupEnv;

@@ -33,7 +33,7 @@ const DEFAULT_BUFFER_LEN: usize = 128 * 1024;
 /// does ([`flush_literal_backlog`]); the consecutive-match scan flushes whole
 /// chunks ([`flush_whole_chunks`]). Both bound memory.
 ///
-/// upstream: rsync.h:159, match.c:408 `hash_search()`
+/// upstream: rsync.h:161, match.c:427 `hash_search()`
 const CHUNK_SIZE: usize = 32 * 1024;
 
 /// Minimum bytes per parallel stripe in [`DeltaGenerator::generate_chunked_counted`].
@@ -47,8 +47,8 @@ const MIN_PARALLEL_CHUNK_BYTES: usize = 1024 * 1024;
 /// Per-scan counters backing the `--debug=deltasum` per-file line and the
 /// sender's run totals.
 ///
-/// upstream: match.c:433-437 zeroes `false_alarms`/`hash_hits`/`matches` at the
-/// top of `match_sums()`; match.c:474-476 folds them into the run totals that
+/// upstream: match.c:452-456 zeroes `false_alarms`/`hash_hits`/`matches` at the
+/// top of `match_sums()`; match.c:533-535 folds them into the run totals that
 /// `match_report()` prints. `hash_hits`/`false_alarms` are replayed from
 /// upstream's own hash table (see [`UpstreamHashTable`]) while they are
 /// reported, and zero otherwise.
@@ -56,9 +56,9 @@ const MIN_PARALLEL_CHUNK_BYTES: usize = 1024 * 1024;
 pub struct ScanCounters {
     /// Confirmed block matches emitted as `Copy` tokens.
     pub matches: u64,
-    /// upstream: match.c:236 - offsets whose `hash_table` bucket was non-empty.
+    /// upstream: match.c:255 - offsets whose `hash_table` bucket was non-empty.
     pub hash_hits: u64,
-    /// upstream: match.c:284 - chain candidates the strong compare rejected.
+    /// upstream: match.c:303 - chain candidates the strong compare rejected.
     pub false_alarms: u64,
 }
 
@@ -121,12 +121,12 @@ fn flush_seq_match_run(
 /// The signature layout only ever leaves the *last* block short (every earlier
 /// block spans a full `block_len`), which is why upstream derives its scan
 /// bound from that one block: `end = len + 1 - s->sums[s->count-1].len`
-/// (`match.c:199`). Returns `None` when the basis divides evenly into full
+/// (`match.c:218`). Returns `None` when the basis divides evenly into full
 /// blocks, in which case there is no short tail to match.
 /// Moves the scan window `skip` bytes forward onto a block boundary when the
 /// source there still matches `block`.
 ///
-/// upstream: match.c:309-329 - the zero-run realignment re-reads the source at
+/// upstream: match.c:328-348 - the zero-run realignment re-reads the source at
 /// the boundary and matches there, sending the bytes before it as literals.
 /// Returns `None` when the source ends before a full block at the boundary
 /// (upstream's `aligned_offset + l <= len` fails, so it never looks), and
@@ -212,7 +212,7 @@ fn short_final_block_len(index: &DeltaSignatureIndex, block_len: usize) -> Optio
 /// `scan_end` is upstream's `end = len + 1 - s->sums[s->count-1].len`; `None`
 /// (no source length known) flushes whenever the backlog is large enough.
 ///
-/// upstream: match.c:408-409 `hash_search()`
+/// upstream: match.c:427-428 `hash_search()`
 fn flush_literal_backlog(
     pending: &mut Vec<u8>,
     tokens: &mut Vec<DeltaToken<'static>>,
@@ -410,7 +410,7 @@ pub struct DeltaGenerator {
     consecutive_match_needed: u8,
     /// Enforces upstream's in-place ("updating basis file") monotonicity guard.
     ///
-    /// When `true` the scan mirrors `match.c:235` (`updating_basis_file`): a
+    /// When `true` the scan mirrors `match.c:262` (`updating_basis_file`): a
     /// candidate whose basis offset precedes the current source cursor is
     /// suppressed and its bytes are emitted as a literal instead of a `Copy`.
     /// This is required under `--inplace`, where the receiver reads the basis
@@ -424,8 +424,8 @@ pub struct DeltaGenerator {
     /// scan-start lines.
     ///
     /// Upstream scans a `map_file()`d source whose length it always has, and
-    /// prints it as `len=` in both `hash search` lines (match.c:180-182,
-    /// :199-202). oc scans a `Read` stream, so the length has to arrive from
+    /// prints it as `len=` in both `hash search` lines (match.c:201-203,
+    /// :220-223). oc scans a `Read` stream, so the length has to arrive from
     /// the caller. `None` suppresses those two lines rather than inventing a
     /// number; every production caller sets it.
     source_len: Option<u64>,
@@ -451,8 +451,8 @@ impl DeltaGenerator {
     /// literal run is cut after a collision skip. Without a length it flushes
     /// whenever the backlog is large enough.
     ///
-    /// upstream: match.c:182-184, :199-202 print `len` from `map_file()`'s
-    /// known source length; match.c:199 derives `end` from it.
+    /// upstream: match.c:201-203, :220-223 print `len` from `map_file()`'s
+    /// known source length; match.c:218 derives `end` from it.
     #[must_use]
     pub const fn with_source_len(mut self, len: u64) -> Self {
         self.source_len = Some(len);
@@ -489,10 +489,10 @@ impl DeltaGenerator {
     /// Deviation from upstream: only the `offset >= cursor` guard is mirrored.
     /// Upstream also unlinks bypassed chain entries, prefers the block at the
     /// aligned offset (`SUMFLG_SAME_OFFSET`) and re-aligns zero runs
-    /// (match.c:275-319).
+    /// (match.c:309-353).
     ///
-    /// upstream: match.c:243 (`if (updating_basis_file && s->sums[i].offset <
-    /// offset ...)`), sender.c:629-630 (`updating_basis_file = ... inplace ...`).
+    /// upstream: match.c:262 (`if (updating_basis_file && s->sums[i].offset <
+    /// offset ...)`), sender.c:688-689 (`updating_basis_file = ... inplace ...`).
     #[must_use]
     pub fn with_updating_basis_file(mut self, updating: bool) -> Self {
         self.updating_basis_file = updating;
@@ -535,7 +535,7 @@ impl DeltaGenerator {
     /// [`ScanCounters`] the caller needs for the `--debug=deltasum` per-file
     /// counter line and the sender's run totals.
     ///
-    /// upstream: match.c:433-437 (per-file counters), match.c:510-512 (run
+    /// upstream: match.c:452-456 (per-file counters), match.c:533-535 (run
     /// total accumulation).
     pub fn generate_counted<R: Read>(
         &self,
@@ -576,7 +576,7 @@ impl DeltaGenerator {
     /// current source `cursor` under the in-place guard.
     ///
     /// With the guard off this is always `true` (no restriction). With it on it
-    /// mirrors `match.c:235`: the block's basis offset (`idx * block_len`) must
+    /// mirrors `match.c:262`: the block's basis offset (`idx * block_len`) must
     /// be at or ahead of the write cursor, otherwise the receiver would read a
     /// destination region it has already overwritten. A block matched at its
     /// identical offset (`basis_offset == cursor`, upstream's
@@ -584,10 +584,10 @@ impl DeltaGenerator {
     #[inline]
     /// Applies upstream's `--inplace` preference to a confirmed match.
     ///
-    /// upstream: match.c:290-308. Rewrites `matched` to the block at the
+    /// upstream: match.c:309-327. Rewrites `matched` to the block at the
     /// match's own offset when that block also matches, and returns the
     /// boundary block and distance when an all-zero window may be realigned
-    /// onto the next boundary (match.c:309-329), which needs the source bytes
+    /// onto the next boundary (match.c:328-348), which needs the source bytes
     /// past the window.
     fn inplace_choice(
         &self,
@@ -650,11 +650,11 @@ impl DeltaGenerator {
     /// ([`Self::generate_chunked_counted`]). A basis block stays matchable for the
     /// whole scan, however many source windows it matches, exactly as
     /// upstream's `hash_search()` leaves its hash chains intact outside
-    /// `--inplace` (`match.c:229-345`).
+    /// `--inplace` (`match.c:256-381`).
     ///
     /// `tail_match` states whether `reader`'s EOF is the source file's EOF. Only
     /// then may the short-final-block probe run: upstream reaches that block
-    /// solely at offset `len - s->sums[s->count-1].len` (`match.c:199`), so a
+    /// solely at offset `len - s->sums[s->count-1].len` (`match.c:218`), so a
     /// stripe that merely stops early must not claim it mid-file.
     fn scan_inner<R: Read>(
         &self,
@@ -690,7 +690,7 @@ impl DeltaGenerator {
         let mut last_match = 0u64;
         // upstream prints `sum=%.8x k=%ld` and the level-3 `hash search`
         // parameter line once, right after the first window's checksum is
-        // computed (match.c:189-202). oc computes that checksum inside the
+        // computed (match.c:210-223). oc computes that checksum inside the
         // scan loop, so the emission rides the first full window.
         let mut first_window = true;
 
@@ -709,10 +709,10 @@ impl DeltaGenerator {
         let mut consecutive_false_offsets = 0u32;
         // Window-start offset the last collision skip landed on. Upstream never
         // tests the window at a landing: it rolls one byte and increments
-        // (match.c:367-381, :412), so a landing on the short final block's
+        // (match.c:386-400, :431), so a landing on the short final block's
         // offset leaves that block literal.
         let mut skip_landing: Option<u64> = None;
-        // upstream: match.c:199 `end = len + 1 - s->sums[s->count-1].len`, the
+        // upstream: match.c:218 `end = len + 1 - s->sums[s->count-1].len`, the
         // bound the early literal flush tests against.
         let scan_end = self
             .source_len
@@ -732,7 +732,7 @@ impl DeltaGenerator {
         let mut buffer_pos = 0usize;
         let mut buffer_len = 0usize;
 
-        // upstream: match.c:182-184 - the scan-start line, before the first
+        // upstream: match.c:201-203 - the scan-start line, before the first
         // window checksum. The level-3 companion (`s->blength`/`count`) waits
         // for that checksum, exactly as upstream orders them.
         if let Some(source_len) = self.source_len {
@@ -759,7 +759,7 @@ impl DeltaGenerator {
                     .roll(outgoing_byte, byte)
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                 if emit_literals {
-                    // upstream: match.c:408-409 - the early flush runs once per
+                    // upstream: match.c:427-428 - the early flush runs once per
                     // offset, after a collision skip too, before `++offset`.
                     let flushed = flush_literal_backlog(
                         &mut pending_literals,
@@ -785,7 +785,7 @@ impl DeltaGenerator {
 
             if first_window {
                 first_window = false;
-                // upstream: match.c:194-195 then :199-202 - the initial window
+                // upstream: match.c:213-214 then :220-223 - the initial window
                 // checksum, then the scan parameters, in that order.
                 trace_deltasum::trace_initial_sum(digest.value(), window.len());
                 if let Some(source_len) = self.source_len {
@@ -797,10 +797,10 @@ impl DeltaGenerator {
                 }
             }
 
-            // upstream: match.c:214-217
+            // upstream: match.c:233-236
             trace_deltasum::trace_scan_offset(offset, digest.sum2(), digest.sum1());
 
-            // upstream: match.c:336-349 - `check_want_i` runs only after the
+            // upstream: match.c:355-368 - `check_want_i` runs only after the
             // capped chain walk confirmed a match.
             let (first, second) = window.as_slices();
             if let Some(replay) = replay.as_mut() {
@@ -820,7 +820,7 @@ impl DeltaGenerator {
                     &same_offset,
                     &mut unlinked,
                 );
-                // upstream: match.c:338-345 - `want_i` only overrides a match
+                // upstream: match.c:357-364 - `want_i` only overrides a match
                 // the chain found.
                 let hint = chain.and(want_i).filter(|&hint| {
                     inplace_ok(hint) && index.check_block_match_slices(hint, digest, first, second)
@@ -851,7 +851,7 @@ impl DeltaGenerator {
                         offset += skip as u64;
                         matched = Some(block);
                     }
-                    // upstream: match.c:302-307 already moved `i` to the
+                    // upstream: match.c:321-326 already moved `i` to the
                     // boundary block; `check_want_i` may still prefer the hint.
                     Some(false) => matched = Some(hint.unwrap_or(block)),
                 }
@@ -864,7 +864,7 @@ impl DeltaGenerator {
                     // upstream 3.5.2 CVE-2026-119741: bound strong-checksum work
                     // on consecutive weak-checksum collisions by skipping
                     // `block_len - 1` bytes as literals. Upstream clamps the
-                    // skip to `end-1-offset` (match.c:369); where that clamp
+                    // skip to `end-1-offset` (match.c:388); where that clamp
                     // bites, fewer than a tail's worth of bytes remain after
                     // this refill, so the EOF tail probe cannot run either.
                     let (w1, w2) = window.as_slices();
@@ -914,7 +914,7 @@ impl DeltaGenerator {
             }
             if let Some(mut match_idx) = matched {
                 consecutive_false_offsets = 0;
-                // upstream: match.c:351-361 - emit the match and advance one block.
+                // upstream: match.c:370-380 - emit the match and advance one block.
                 // After each match, refill the window in bulk and compute the
                 // rolling checksum via SIMD-accelerated update() instead of
                 // block_len individual push_back()+update_byte() calls. Chained
@@ -939,13 +939,13 @@ impl DeltaGenerator {
                         replay.mark_same_offset(match_idx, offset);
                     }
 
-                    // upstream: match.c:271-275
+                    // upstream: match.c:290-294
                     trace_deltasum::trace_potential_match(
                         offset,
                         match_idx as u64,
                         rolling.digest().value(),
                     );
-                    // upstream: match.c:133-138 `matched()` - `n` is the
+                    // upstream: match.c:140-145 `matched()` - `n` is the
                     // literal run this match terminates, which is exactly the
                     // gap since the previous match ended.
                     trace_deltasum::trace_match(
@@ -1013,7 +1013,7 @@ impl DeltaGenerator {
                     rolling.reset();
                     offset += block_len as u64;
 
-                    // upstream: match.c:353-357 - recomputes checksum from scratch
+                    // upstream: match.c:372-376 - recomputes checksum from scratch
                     // over the next window via get_checksum1() (SIMD-accelerated).
                     let mut filled = 0usize;
                     while filled < block_len {
@@ -1041,7 +1041,7 @@ impl DeltaGenerator {
                         rolling.update(s2);
                     }
 
-                    // upstream: match.c:336-349 - the next block boundary runs the
+                    // upstream: match.c:355-368 - the next block boundary runs the
                     // same capped walk, hinted with the recorded
                     // [`DeltaSignatureIndex::next_match`] link so a stored
                     // successor that diverges from `last_matched + 1` is
@@ -1127,13 +1127,13 @@ impl DeltaGenerator {
         // EOF tail match, mirroring the three cooperating pieces of upstream's
         // `hash_search()`:
         //
-        // - `end = len + 1 - s->sums[s->count-1].len` (`match.c:199`) derives the
+        // - `end = len + 1 - s->sums[s->count-1].len` (`match.c:218`) derives the
         //   scan bound from the LAST block's length, not from `blength`, so the
         //   scan keeps going past `len - blength`.
         // - the rolling window shrinks byte by byte once there is nothing left to
-        //   feed it (`--k` when `!more`, `match.c:354-364`).
+        //   feed it (`--k` when `!more`, `match.c:409-419`).
         // - a candidate is accepted only when `l = MIN(blength, len-offset)`
-        //   equals `s->sums[i].len` (`match.c:254-256`).
+        //   equals `s->sums[i].len` (`match.c:267-278`).
         //
         // Together those admit exactly one short match, at offset
         // `len - tail_len` with a `tail_len`-byte window: every other shrunk
@@ -1148,7 +1148,7 @@ impl DeltaGenerator {
         // to be found by scan. This block sits OUTSIDE the scan loop and so runs
         // at most once per call; probing per window would be quadratic.
         //
-        // upstream: match.c:369 clamps a collision skip to `end-1-offset`, so a
+        // upstream: match.c:388 clamps a collision skip to `end-1-offset`, so a
         // skip that reaches the tail offset lands on it and leaves it untested.
         // A skip that would pass it leaves fewer than `tail_len` bytes here.
         if tail_match
@@ -1169,13 +1169,13 @@ impl DeltaGenerator {
                 let digest = RollingDigest::from_bytes(tail);
                 index
                     .find_tail_match(digest, tail, &[])
-                    // upstream: match.c:243 - the in-place guard applies
+                    // upstream: match.c:262 - the in-place guard applies
                     // to the tail candidate like any other.
                     .filter(|&idx| self.basis_offset_ok(index, block_len, idx, offset))
             };
             if let Some(tail_idx) = tail_hit {
                 matches += 1;
-                // upstream: match.c:271-275 then :133-138 - the short
+                // upstream: match.c:290-294 then :140-145 - the short
                 // final block is matched and emitted like any other,
                 // just with its own shorter length.
                 trace_deltasum::trace_potential_match(
@@ -1239,18 +1239,18 @@ impl DeltaGenerator {
             }
         }
 
-        // upstream: match.c:478-479. The per-file counter line is NOT emitted
-        // here: upstream prints it at match.c:505-508, AFTER `sending file_sum`
-        // and the checksum trailer (match.c:465-466). The counters therefore
+        // upstream: match.c:497-498. The per-file counter line is NOT emitted
+        // here: upstream prints it at match.c:528-531, AFTER `sending file_sum`
+        // and the checksum trailer (match.c:524-525). The counters therefore
         // travel out through `ScanCounters` and the caller that writes that
         // trailer emits the line, which is what keeps the three lines in
         // upstream's order.
         trace_deltasum::trace_done_hash_search();
 
         // Nothing is printed at DELTASUM level 1 here. upstream's only level-1
-        // delta diagnostic is match_report()'s `total:` line (match.c:480-489),
+        // delta diagnostic is match_report()'s `total:` line (match.c:539-548),
         // which the sender emits ONCE for the whole run - not once per file -
-        // from a single place (sender.c:818). The run totals travel out through
+        // from a single place (sender.c:916). The run totals travel out through
         // `ScanCounters` so the driver can print that line once.
 
         Ok((
@@ -1314,7 +1314,7 @@ impl DeltaGenerator {
         // Counters for the per-file `--debug=deltasum` line. `matches` counts
         // blocks the scan CONFIRMED, including one later demoted to a literal
         // by the consecutive-match rule - the confirmation is what upstream's
-        // counter records (match.c:343 `matches++` sits at the accepted-block
+        // counter records (match.c:377 `matches++` sits at the accepted-block
         // site, before any emission decision).
         let mut replay = trace_deltasum::counters_reported()
             .then(|| UpstreamHashTable::new(index, self.updating_basis_file));
@@ -1327,7 +1327,7 @@ impl DeltaGenerator {
             Vec::new()
         };
 
-        // upstream: match.c:182-184
+        // upstream: match.c:201-203
         if let Some(source_len) = self.source_len {
             trace_deltasum::trace_hash_search_start(block_len, source_len);
             trace_deltasum::trace_hash_search_params(
@@ -1388,10 +1388,10 @@ impl DeltaGenerator {
             }
 
             let digest = rolling.digest();
-            // upstream: match.c:214-217
+            // upstream: match.c:233-236
             trace_deltasum::trace_scan_offset(offset, digest.sum2(), digest.sum1());
             let (first, second) = window.as_slices();
-            // upstream: match.c:243 - under --inplace, suppress a candidate whose
+            // upstream: match.c:262 - under --inplace, suppress a candidate whose
             // basis offset precedes the write cursor so it demotes to a literal.
             if !rechecking && let Some(replay) = replay.as_mut() {
                 replay.probe_window(index, digest, offset, first, second);
@@ -1493,7 +1493,7 @@ impl DeltaGenerator {
                 if let Some(replay) = replay.as_mut() {
                     replay.mark_same_offset(match_idx, offset);
                 }
-                // upstream: match.c:271-275 then :133-138
+                // upstream: match.c:290-294 then :140-145
                 trace_deltasum::trace_potential_match(
                     offset,
                     match_idx as u64,
@@ -1580,7 +1580,7 @@ impl DeltaGenerator {
         // Drain any residual window bytes as literals.
         //
         // The ungated scan probes the basis's short final block here
-        // (`match.c:254-256`); this path deliberately does not. Its whole premise
+        // (`match.c:267-278`); this path deliberately does not. Its whole premise
         // is that a halved strong sum is only trustworthy when a neighbouring
         // block corroborates the match, and the final short block has no
         // successor to corroborate it. Admitting it would mean a second, weaker
@@ -1596,7 +1596,7 @@ impl DeltaGenerator {
         }
         flush_pending!();
 
-        // upstream: match.c:478-479. As in `scan`, the counter
+        // upstream: match.c:497-498. As in `scan`, the counter
         // line belongs to the caller that writes the checksum trailer.
         trace_deltasum::trace_done_hash_search();
 
@@ -1646,7 +1646,7 @@ impl DeltaGenerator {
     /// that reconstructs exactly, only the token boundaries may differ.)
     ///
     /// On a basis with duplicate-content blocks the choice between siblings
-    /// depends on the `want_i` adjacency hint (`match.c:321-334`), and each
+    /// depends on the `want_i` adjacency hint (`match.c:355-368`), and each
     /// stripe starts that hint fresh instead of inheriting the sequential
     /// scan's state at the stripe boundary. A stripe can therefore pick a
     /// different sibling, so the token stream can diverge; callers gate the
@@ -1688,7 +1688,7 @@ impl DeltaGenerator {
             return self.generate_gated(Cursor::new(source), index, &mut ScanBuffers::default());
         }
 
-        // The in-place monotonicity guard (`match.c:235`) compares each match's
+        // The in-place monotonicity guard (`match.c:262`) compares each match's
         // basis offset against the global source cursor. Parallel stripes only
         // know a stripe-local cursor, so route the guarded scan through the
         // sequential path, which tracks the true global offset.
@@ -1725,7 +1725,7 @@ impl DeltaGenerator {
     /// locking. Only a stripe that runs to `source.len()` sees the file's real
     /// EOF, so only it may claim the basis's short final block; a stripe that
     /// stops at a boundary would otherwise place that block mid-file, where
-    /// upstream's `MIN((OFF_T)s->blength, len-offset)` test (`match.c:248`) never
+    /// upstream's `MIN((OFF_T)s->blength, len-offset)` test (`match.c:267`) never
     /// admits it.
     fn scan_ranges_and_merge<'a>(
         &self,
@@ -2303,7 +2303,7 @@ mod tests {
             })
             .sum();
         // The fallback is the ungated scan, which also takes the short final
-        // block through its EOF tail probe (`match.c:254-256`), so the whole
+        // block through its EOF tail probe (`match.c:267-278`), so the whole
         // basis is Copied: the full block plus the 200-byte tail.
         assert_eq!(
             copied,
@@ -2724,7 +2724,7 @@ mod tests {
 
     /// rsync 3.5.2 sends a long literal run as whole `CHUNK_SIZE` pieces from
     /// the previous match: its early flush sends exactly one chunk
-    /// (match.c:408-409) and the run's tail goes out when the next match is
+    /// (match.c:427-428) and the run's tail goes out when the next match is
     /// found. Flushing the whole `blength + CHUNK_SIZE` backlog instead put a
     /// 700-byte piece after every chunk, 4 bytes of extra framing each.
     #[test]
@@ -2781,7 +2781,7 @@ mod tests {
     }
 
     /// After a collision skip the backlog jumps by `blength - 1` bytes, so
-    /// match.c:408-409's early flush sends a chunk plus a short piece. These
+    /// match.c:427-428's early flush sends a chunk plus a short piece. These
     /// are the pieces rsync 3.5.2 wrote to a `--write-batch` file for this
     /// exact source and basis (420,000 bytes, 700-byte blocks). Flushing whole
     /// chunks instead sent 12 full chunks and one 26,784-byte piece.
@@ -2803,7 +2803,7 @@ mod tests {
         assert_eq!(script.literal_bytes(), LEN as u64);
     }
 
-    /// match.c:408-409 stops flushing early once `end - offset <= CHUNK_SIZE`
+    /// match.c:427-428 stops flushing early once `end - offset <= CHUNK_SIZE`
     /// (`end = len + 1 - last block length`), so the final run carries the
     /// rest. Without a source length the scan cannot see `end` and keeps
     /// flushing, which moves the last cut.
@@ -2914,7 +2914,7 @@ mod tests {
 
     /// rsync 3.5.2's framing as a direct model: every literal piece is
     /// `min(CHUNK_SIZE, remaining)` bytes counted from the end of the previous
-    /// match (match.c:408-409 sends exactly one chunk early, token.c:316-330
+    /// match (match.c:427-428 sends exactly one chunk early, token.c:316-330
     /// cuts the rest), and every matched block is one token.
     fn model_pieces(segments: &[Segment]) -> Vec<WirePiece> {
         let mut pieces = Vec::new();
@@ -2961,7 +2961,7 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(48))]
 
-        /// Without collision skips, match.c:408-409 flushes exactly one chunk
+        /// Without collision skips, match.c:427-428 flushes exactly one chunk
         /// at a time, so every piece is cut at `CHUNK_SIZE` from the previous
         /// match. For any block length, file shape and stripe count, the
         /// sequential and striped scans send exactly those pieces and rebuild

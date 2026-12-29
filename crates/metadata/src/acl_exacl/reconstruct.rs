@@ -23,15 +23,15 @@ use crate::id_lookup::{
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `change_sacl_perms()` (`acls.c:1087-1162`), which fills base
+/// Mirrors `change_sacl_perms()` (`acls.c:1089-1164`), which fills base
 /// entries from the file mode when the ACL was received stripped, and the
-/// mask fill in `recv_rsync_acl()` (`acls.c:1000-1006`).
+/// mask fill in `recv_rsync_acl()` (`acls.c:1002-1008`).
 pub(super) fn reconstruct_acl(acl: &RsyncAcl, mode: Option<u32>) -> RsyncAcl {
     let Some(mode) = mode else {
         return acl.clone();
     };
 
-    // upstream: acls.c:1162 change_sacl_perms() returns
+    // upstream: acls.c:1164 change_sacl_perms() returns
     // `(old_mode & ~ACCESSPERMS) | (mode & ACCESSPERMS)`, so only the low 0o777
     // permission bits ever feed the ACL's USER_OBJ/GROUP_OBJ/MASK/OTHER
     // entries. Mask off setuid/setgid/sticky here so those special bits can
@@ -41,19 +41,19 @@ pub(super) fn reconstruct_acl(acl: &RsyncAcl, mode: Option<u32>) -> RsyncAcl {
 
     let mut result = acl.clone();
 
-    // upstream: acls.c:1121-1122 - user_obj from mode bits 8-6
+    // upstream: acls.c:1123-1124 - user_obj from mode bits 8-6
     if result.user_obj == NO_ENTRY {
         result.user_obj = ((perm_mode >> 6) & 7) as u8;
     }
-    // upstream: acls.c:1124-1128 - group_obj from mode bits 5-3
+    // upstream: acls.c:1126-1130 - group_obj from mode bits 5-3
     if result.group_obj == NO_ENTRY {
         result.group_obj = ((perm_mode >> 3) & 7) as u8;
     }
-    // upstream: acls.c:1140-1141 - other_obj from mode bits 2-0
+    // upstream: acls.c:1142-1143 - other_obj from mode bits 2-0
     if result.other_obj == NO_ENTRY {
         result.other_obj = (perm_mode & 7) as u8;
     }
-    // upstream: acls.c:1000-1006 recv_rsync_acl() - mask from mode bits 5-3
+    // upstream: acls.c:1002-1008 recv_rsync_acl() - mask from mode bits 5-3
     // when named entries exist
     if !result.names.is_empty() && result.mask_obj == NO_ENTRY {
         result.mask_obj = ((perm_mode >> 3) & 7) as u8;
@@ -76,27 +76,27 @@ pub(super) fn reconstruct_acl(acl: &RsyncAcl, mode: Option<u32>) -> RsyncAcl {
 /// when the receiver cannot resolve the UID/GID locally. The function never
 /// drops a named entry: an unresolved wire ID is forwarded to `setfacl`
 /// verbatim, mirroring upstream's `recv_add_id()` fallback at
-/// `uidlist.c:282` (`id2 = id`) and `match_uid()`/`match_gid()` semantics at
-/// `uidlist.c:297-337`. The receiver-side ID resolution happens here so the
+/// `uidlist.c:315` (`id2 = id`) and `match_uid()`/`match_gid()` semantics at
+/// `uidlist.c:330-370`. The receiver-side ID resolution happens here so the
 /// upstream `--debug=own2` line (`"uid %u(%s) maps to %u"`,
-/// `uidlist.c:287-291`) reaches operators investigating non-root ACL
+/// `uidlist.c:320-324`) reaches operators investigating non-root ACL
 /// restores, which previously dropped silently.
 ///
 /// # Upstream Reference
 ///
-/// - `acls.c:399-409` `pack_smb_acl` - passes `ida->id` straight to
+/// - `acls.c:401-411` `pack_smb_acl` - passes `ida->id` straight to
 ///   `sys_acl_set_info()` without dropping unresolved IDs.
-/// - `acls.c:927-959` `recv_ida_entries` - resolves incoming named entries via
+/// - `acls.c:929-961` `recv_ida_entries` - resolves incoming named entries via
 ///   `recv_user_name`/`recv_group_name`, or `match_uid`/`match_gid` under
 ///   incremental recursion.
-/// - `uidlist.c:243-294` `recv_add_id` - falls back to the raw wire id when
+/// - `uidlist.c:284-327` `recv_add_id` - falls back to the raw wire id when
 ///   the name does not resolve; emits the `DEBUG_GTE(OWN, 2)` mapping line.
 ///
 /// # Cross-host remapping
 ///
 /// When `id_map` is present, named entry ids are remapped through the received
 /// id-list plus `--usermap`/`--groupmap`, mirroring upstream `match_acl_ids()`
-/// (`acls.c:1430-1450`). Without a mapper the receiver falls back to the
+/// (`acls.c:1432-1452`). Without a mapper the receiver falls back to the
 /// name-based NSS resolution described above.
 pub(super) fn rsync_acl_to_entries(acl: &RsyncAcl, id_map: Option<&AclIdMapper>) -> Vec<AclEntry> {
     let mut entries = Vec::new();
@@ -155,26 +155,26 @@ pub(super) fn rsync_acl_to_entries(acl: &RsyncAcl, id_map: Option<&AclIdMapper>)
 /// 1. When the sender shipped a name, try local NSS (`getpwnam_r`/`getgrnam_r`)
 ///    and use the resolved id when found - matches `recv_add_id()`
 ///    `user_to_uid(name, ...)`/`group_to_gid(name, ...)` at
-///    `uidlist.c:273-280`.
+///    `uidlist.c:314-315`.
 /// 2. When no name was shipped, probe the wire id against local NSS
 ///    (`getpwuid_r`/`getgrgid_r`) so the upstream `DEBUG_GTE(OWN, 2)`
 ///    mapping line fires for both resolved and unresolved entries (the
 ///    upstream debug emission runs unconditionally inside `recv_add_id` at
-///    `uidlist.c:287-291`).
+///    `uidlist.c:320-324`).
 /// 3. Always return the chosen id (resolved or unchanged wire id). Upstream
-///    falls back to `id2 = id` at `uidlist.c:282` and the receiver still
+///    falls back to `id2 = id` at `uidlist.c:315` and the receiver still
 ///    calls `sys_acl_set_info()` with whatever id is in `ida->id`
-///    (`acls.c:405-408`), so unmappable IDs flow through to the kernel.
+///    (`acls.c:407-410`), so unmappable IDs flow through to the kernel.
 ///
 /// When `id_map` is present it takes precedence: the id is remapped through the
 /// received id-list plus `--usermap`/`--groupmap`, mirroring upstream
-/// `match_acl_ids()` (`acls.c:1430-1450`). The id-list already folds in the
+/// `match_acl_ids()` (`acls.c:1432-1452`). The id-list already folds in the
 /// sender-supplied name resolution, so this is the cross-host path.
 pub(super) fn resolve_ida_id(ida: &IdAccess, id_map: Option<&AclIdMapper>) -> u32 {
     let is_user = ida.access & NAME_IS_USER != 0;
     let wire = ida.id;
 
-    // upstream: acls.c:1438-1441 match_racl_ids - convert every named entry id
+    // upstream: acls.c:1440-1443 match_racl_ids - convert every named entry id
     // through the same uid/gid table as file owners (match_uid/match_gid).
     if let Some(mapper) = id_map {
         let mapped = if is_user {

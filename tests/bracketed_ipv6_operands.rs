@@ -1,9 +1,9 @@
 //! Operands whose host is a bracketed IPv6 literal.
 //!
-//! upstream: options.c:3322-3373 `parse_hostspec()` skips the `[...]` of an
+//! upstream: options.c:3829-3880 `parse_hostspec()` skips the `[...]` of an
 //! IPv6 literal, so the `::` inside `[::1]:path` is address text, not the
 //! daemon separator, and the brackets are elided from the host
-//! (options.c:3315-3320). main.c:1480-1535 then picks a remote shell for
+//! (options.c:3822-3827). main.c:1608-1663 then picks a remote shell for
 //! `HOST:PATH` and a daemon for `HOST::PATH` or `rsync://`. oc searched the
 //! raw operand for `::`, sent `[::1]:Music` down the daemon path and refused
 //! it as an invalid bracketed daemon host.
@@ -237,7 +237,7 @@ fn bracketed_ipv6_operands_reach_the_remote_shell_like_upstream() {
 }
 
 /// A `[` that does not open the host, an empty `[]`, or text after the `]`
-/// makes no hostspec (options.c:3354-3360): the operand is a local path, so
+/// makes no hostspec (options.c:3861-3867): the operand is a local path, so
 /// no shell runs and the missing source ends the transfer with code 23.
 #[test]
 fn malformed_brackets_are_local_paths_like_upstream() {

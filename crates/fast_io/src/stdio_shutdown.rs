@@ -31,9 +31,9 @@
 //! handles are not sockets and the SSH / remote-shell transport this
 //! fix targets is Unix-only.
 //!
-//! upstream: io.c:1066 `noop_io_until_death()` (read loop that
-//! terminates on EOF); io.c:282 `whine_about_eof()` treats EOF
-//! inside the `kluge_around_eof` window as a clean exit; cleanup.c:254
+//! upstream: io.c:1145 `noop_io_until_death()` (read loop that
+//! terminates on EOF); io.c:288 `whine_about_eof()` treats EOF
+//! inside the `kluge_around_eof` window as a clean exit; cleanup.c:275
 //! `noop_io_until_death()` call in `_exit_cleanup`.
 
 use std::io;

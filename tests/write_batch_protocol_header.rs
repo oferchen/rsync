@@ -1,9 +1,9 @@
 //! A local `--write-batch` stamps the protocol the run speaks into the batch
 //! header, so `--protocol` can record a batch an older reader accepts.
 //!
-//! upstream: io.c:2566 `write_int(batch_fd, protocol_version)`. Upstream
+//! upstream: io.c:2694 `write_int(batch_fd, protocol_version)`. Upstream
 //! 3.4.x and 3.5.0 refuse a newer header outright ("The protocol version in
-//! the batch file is too new", compat.c:612), so a protocol-33 build that
+//! the batch file is too new", compat.c:618), so a protocol-33 build that
 //! ignored `--protocol` here could never write a batch for them.
 
 use std::fs;
@@ -72,13 +72,13 @@ fn a_local_batch_records_the_protocol_option() {
     }
 }
 
-/// upstream: main.c:933-935 `read_final_goodbye()` - a sender echoes the
+/// upstream: main.c:990-992 `read_final_goodbye()` - a sender echoes the
 /// goodbye `NDX_DONE` only at protocol >= 31, so an older batch ends at the
 /// stats trailer. 3.4.4, 3.5.0 and 3.5.1 reject a protocol-30 batch that
-/// carries the extra byte ("Invalid packet at end of run", main.c:1130).
+/// carries the extra byte ("Invalid packet at end of run", main.c:1222).
 #[test]
 fn only_a_protocol_31_batch_ends_with_the_goodbye_ndx_done() {
-    // 0x1234 bytes: the stats trailer's total_size (main.c:376) is then the
+    // 0x1234 bytes: the stats trailer's total_size (main.c:398) is then the
     // varlong30 [0x00, 0x34, 0x12], followed by the build and transfer times
     // (3 bytes each) and, at >= 31 only, the goodbye byte.
     const TOTAL_SIZE: [u8; 3] = [0x00, 0x34, 0x12];

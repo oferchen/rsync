@@ -9,7 +9,7 @@ use core::client::HumanReadableMode;
 /// under `-h`/`-hh`.
 pub(crate) fn format_summary_rate(rate: f64, human_readable: HumanReadableMode) -> String {
     if !human_readable.is_enabled() {
-        // upstream: main.c:426 formats the rate with human_dnum(rate, 2), i.e.
+        // upstream: main.c:448 formats the rate with human_dnum(rate, 2), i.e.
         // do_big_dnum(rate, human_readable, 2). do_big_num (lib/compat.c:170)
         // inserts the thousands separator only when human_flag != 0, so level 0
         // (`--no-h`) renders raw ("1509.61") while the default level 1 groups
@@ -21,7 +21,7 @@ pub(crate) fn format_summary_rate(rate: f64, human_readable: HumanReadableMode) 
         };
     }
 
-    // upstream: main.c:426 human_dnum uses the same do_big_num unit path as the
+    // upstream: main.c:448 human_dnum uses the same do_big_num unit path as the
     // byte counters, so the rate honours the level's base under `-h`/`-hh`.
     format_human_rate(rate, human_readable.unit_base())
 }
@@ -41,7 +41,7 @@ pub(crate) fn format_human_rate(rate: f64, base: f64) -> String {
 }
 
 /// Formats a transfer rate for the progress line (`%7sB/s`), mirroring
-/// upstream 3.5.2 `progress.c:121-125`: `rate_human_level` promotes default
+/// upstream 3.5.2 `progress.c:137-141`: `rate_human_level` promotes default
 /// `Grouped` (1) to `DecimalUnits` (2) while preserving `Raw` (0), `DecimalUnits`
 /// (2), and `BinaryUnits` (3).
 pub(crate) fn format_progress_rate(
@@ -66,7 +66,7 @@ pub(crate) fn format_progress_rate_decimal(rate: f64) -> String {
 
 /// Formats a pre-computed transfer rate (bytes/sec) for the progress line.
 ///
-/// upstream: progress.c:121-125 rprint_progress
+/// upstream: progress.c:137-141 rprint_progress
 pub(crate) fn format_progress_rate_from_value(
     rate: f64,
     human_readable: HumanReadableMode,
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn summary_rate_raw_under_no_h() {
-        // upstream: --no-h sets human_readable = 0, so main.c:426's human_dnum
+        // upstream: --no-h sets human_readable = 0, so main.c:448's human_dnum
         // passes human_flag 0 and do_big_num inserts no separator. A rate that
         // crosses 1000 must therefore render raw, not grouped, matching the real
         // binary's "sent X bytes  received Y bytes  1509.61 bytes/sec" trailer.
@@ -140,7 +140,7 @@ mod tests {
     }
 
     /// Progress rate always uses base-1024 units regardless of `-h`/`-hh`.
-    /// upstream: progress.c:106-107 rprint_progress never consults human_num.
+    /// upstream: progress.c:112-115 rprint_progress never consults human_num.
     #[test]
     fn progress_rate_ignores_human_readable_mode() {
         // 2 MiB/s must render as `2.00MB/s` in every human-readable mode -
@@ -165,7 +165,7 @@ mod tests {
     }
 
     /// A zero rate always renders `0.00kB/s`, never `0.00B/s`.
-    /// upstream: progress.c:106-107 - a zero rate falls into the `kB/s` tier.
+    /// upstream: progress.c:112-115 - a zero rate falls into the `kB/s` tier.
     #[test]
     fn progress_rate_zero_is_kb_per_sec_in_every_mode() {
         for mode in [
@@ -181,12 +181,12 @@ mod tests {
         }
     }
 
-    /// Upstream `rprint_progress` (progress.c:106-107) caps its unit scaling
+    /// Upstream `rprint_progress` (progress.c:112-115) caps its unit scaling
     /// at `GB/s` and never substitutes a sentinel for the rate field. The
     /// numeric value is printed verbatim with the `%7.2f` format, growing
     /// the field width when the value exceeds 7 chars. We mirror this:
     /// extreme rates stay in `GB/s` units with no placeholder substitution.
-    /// upstream: progress.c:106-107 rprint_progress
+    /// upstream: progress.c:112-115 rprint_progress
     #[test]
     fn progress_rate_has_no_overflow_sentinel() {
         let huge = 1_000_000_000_000.0_f64; // 1 TB/s
@@ -199,7 +199,7 @@ mod tests {
     }
 
     /// Verifies the three upstream rate tiers (`kB/s`, `MB/s`, `GB/s`) using
-    /// base-1024 scaling. upstream: progress.c:106-107 rprint_progress.
+    /// base-1024 scaling. upstream: progress.c:112-115 rprint_progress.
     #[test]
     fn progress_rate_unit_tiers_mirror_upstream() {
         // Below 1024 B/s prints in kB/s with the fractional value.

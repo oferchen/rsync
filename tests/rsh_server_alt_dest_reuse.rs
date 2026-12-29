@@ -1,6 +1,6 @@
 //! An rsh `--server` receiver must reuse an up-to-date alt-dest file.
 //!
-//! upstream: generator.c:1110 `try_dests_reg()` - when a missing destination
+//! upstream: generator.c:1388 `try_dests_reg()` - when a missing destination
 //! has a match in a `--compare-dest` / `--copy-dest` / `--link-dest`
 //! directory that passes the quick check and has unchanged attributes
 //! (match level 3), compare-dest skips the file, link-dest hard-links it and
@@ -13,7 +13,7 @@
 //!   quick check still saw the file, which is why compare-dest matched);
 //! - a relative alt dir was opened against the server's cwd, while upstream
 //!   rewrites it to `curr_dir/bdir`, the destination directory
-//!   (main.c:898-911).
+//!   (main.c:955-968).
 //!
 //! Every cell pushes through a `--rsh` shim, so the receiver is the real
 //! `oc-rsync --server`, and asserts the positive outcome of the reuse: a
@@ -114,7 +114,7 @@ fn link_dest_hard_links_an_up_to_date_alt_file() {
             (dst.dev(), dst.ino()),
             (alt.dev(), alt.ino()),
             "{option}: upstream try_dests_reg() hard-links a level-3 match \
-             (generator.c:1114-1146); the destination is a separate inode\n{itemized}",
+             (generator.c:1436-1461); the destination is a separate inode\n{itemized}",
         );
     }
 }
@@ -139,7 +139,7 @@ fn copy_dest_copies_an_up_to_date_alt_file_without_sending_it() {
         assert!(
             !itemized.lines().any(|line| line.starts_with("<f")),
             "{option}: upstream copies a level-2/3 match locally \
-             (copy_altdest_file, generator.c:1161) and sends nothing; the \
+             (copy_altdest_file, generator.c:1473) and sends nothing; the \
              client itemized a transfer:\n{itemized}",
         );
     }
@@ -157,7 +157,7 @@ fn compare_dest_skips_an_up_to_date_alt_file() {
         assert!(
             !root.join("dst/f").exists(),
             "{option}: upstream skips a level-3 compare-dest match \
-             (generator.c:1149-1155); the file was transferred\n{itemized}",
+             (generator.c:1463-1467); the file was transferred\n{itemized}",
         );
     }
 }

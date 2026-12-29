@@ -6,17 +6,17 @@
 //!
 //! # Upstream Reference
 //!
-//! - `fileio.c:212-216` `reset_block_tracker()` - per-file reset, called from
-//!   `receiver.c:489` at the top of `receive_data()`.
-//! - `fileio.c:218-242` `track_block_touches()` - the forward high-water mark.
-//! - `fileio.c:169,180` - sparse data spans are counted only when not seeking.
-//! - `fileio.c:251-252` - dense writes are counted only when not seeking.
+//! - `fileio.c:230-234` `reset_block_tracker()` - per-file reset, called from
+//!   `receiver.c:515` at the top of `receive_data()`.
+//! - `fileio.c:236-260` `track_block_touches()` - the forward high-water mark.
+//! - `fileio.c:175,186` - sparse data spans are counted only when not seeking.
+//! - `fileio.c:269-270` - dense writes are counted only when not seeking.
 
-/// Size of one logical block in bytes. upstream: fileio.c:228 `offset / 4096`.
+/// Size of one logical block in bytes. upstream: fileio.c:246 `offset / 4096`.
 pub const TOUCHED_BLOCK_SIZE: u64 = 4096;
 
 /// Largest count upstream can report: `stats.touched_blocks_4k` is an `int64`
-/// that saturates at `INT64_MAX` (fileio.c:236-237).
+/// that saturates at `INT64_MAX` (fileio.c:254-255).
 const TOUCHED_BLOCKS_MAX: u64 = i64::MAX as u64;
 
 /// Counts the distinct 4 KiB logical blocks a receiver writes.
@@ -65,8 +65,8 @@ impl BlockTouchTracker {
 
     /// Resets the per-file high-water mark before a new file is written.
     ///
-    /// upstream: fileio.c:212-216 `reset_block_tracker()`, called at
-    /// receiver.c:489 so a recycled descriptor cannot suppress the next file's
+    /// upstream: fileio.c:230-234 `reset_block_tracker()`, called at
+    /// receiver.c:515 so a recycled descriptor cannot suppress the next file's
     /// blocks.
     pub const fn start_file(&mut self) {
         self.last_touched_blk = None;
@@ -74,7 +74,7 @@ impl BlockTouchTracker {
 
     /// Credits a write of `len` bytes at absolute file `offset`.
     ///
-    /// upstream: fileio.c:218-242 `track_block_touches()`.
+    /// upstream: fileio.c:236-260 `track_block_touches()`.
     pub fn record(&mut self, offset: u64, len: u64) {
         if len == 0 {
             return;
@@ -200,7 +200,7 @@ mod tests {
         }
     }
 
-    /// WHY: upstream saturates the int64 counter at INT64_MAX (fileio.c:236).
+    /// WHY: upstream saturates the int64 counter at INT64_MAX (fileio.c:254).
     #[test]
     fn total_saturates_at_int64_max() {
         let mut t = BlockTouchTracker {

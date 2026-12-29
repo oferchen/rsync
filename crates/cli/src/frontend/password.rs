@@ -158,10 +158,10 @@ fn build_shell_command(command: &OsStr) -> Command {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/authenticate.c:238` - `getpassf()` opens `--password-file`
+/// - `authenticate.c:307` - `getpassf()` opens `--password-file`
 ///   with `open_no_attacker_symlinks(filename, O_RDONLY, 0)`.
-/// - `rsync-3.5.2/syscall.c:744` - `open_no_attacker_symlinks()`; the
-///   trust rule is at `syscall.c:499`.
+/// - `syscall.c:861` - `open_no_attacker_symlinks()`; the
+///   trust rule is at `syscall.c:665`.
 fn open_operator_named(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
@@ -202,7 +202,7 @@ pub(crate) fn load_password_file(path: &Path) -> Result<Vec<u8>, Message> {
     // handle. This mirrors upstream rsync's approach and avoids time-of-check
     // to time-of-use races where an attacker swaps the path after the
     // metadata check but before the read.
-    // upstream: authenticate.c:238-240 - rsyserr(FERROR, errno,
+    // upstream: authenticate.c:307-309 - rsyserr(FERROR, errno,
     // "could not open password file %s") then exit_cleanup(RERR_SYNTAX).
     let mut file = open_operator_named(path).map_err(|error| {
         rsync_error!(
@@ -349,7 +349,7 @@ mod tests {
     ///
     /// The refusal direction needs a symlink owned by a third uid, which needs
     /// root to plant; the upstream suite covers it in its root leg
-    /// (`password-file-symlink_test.py`, which skips without root). What is
+    /// (`password-file-symlink.py`, which skips without root). What is
     /// checkable here is the other direction, and it is the one a regression
     /// would break: swapping the walk for a refuse-all resolver would reject
     /// this legitimate self-owned parent symlink and break every operator who

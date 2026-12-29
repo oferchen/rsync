@@ -22,7 +22,7 @@ mod clonefile;
 ///
 /// Every other failure is the clone failing to create the destination. The
 /// standard copy path then stages its temp beside the destination and reports
-/// that failure per file, as upstream reports its mkstemp (`receiver.c:465-468`);
+/// that failure per file, as upstream reports its mkstemp (`receiver.c:486-489`);
 /// upstream has no clone fast path to fail differently.
 #[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 fn is_confinement_refusal(error: &std::io::Error) -> bool {
@@ -179,11 +179,11 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // When `Some`, the copy reconstructs the file from a `--copy-dest` basis.
     // The transfer itemizes as a local change (`c`) compared against the basis
     // rather than a network transfer (`>`).
-    // upstream: generator.c:1215 try_dests_reg() -
+    // upstream: generator.c:1489 try_dests_reg() -
     // itemize(..., ITEM_LOCAL_CHANGE, ...).
     reference_basis: Option<PathBuf>,
     // A basis-directory file that matched nothing but is the delta basis for
-    // the missing destination (generator.c:1230, :2201-2205).
+    // the missing destination (generator.c:1505, :2636-2640).
     alt_dest_basis: Option<AltDestBasis>,
 ) -> Result<TransferOutcome, LocalCopyError> {
     #[cfg(not(all(unix, any(feature = "xattr", feature = "acl"))))]
@@ -215,7 +215,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         redoing,
     } = flags;
 
-    // upstream: flist.c:1794-1800 - stream a `--copy-devices` device as a
+    // upstream: flist.c:1859-1865 - stream a `--copy-devices` device as a
     // regular file of its readable byte length instead of the zero stat size.
     let device_as_file_size = context.copy_device_as_file_size(source, metadata);
     let file_size = device_as_file_size.unwrap_or(metadata.len());
@@ -238,7 +238,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
 
     // When the exact destination is absent and --fuzzy is active, look for a
     // similarly-named file in the destination directory to serve as the delta
-    // basis. upstream: generator.c:1804-1832 - when `statret != 0 &&
+    // basis. upstream: generator.c:2181-2209 - when `statret != 0 &&
     // fuzzy_basis`, `find_fuzzy()` selects the closest-named candidate and the
     // generator uses it as `fnamecmp` (the delta basis) instead of sending the
     // whole file.
@@ -249,7 +249,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // receiver rewrites the reconstruction into that same leaf in place
     // (`one_inplace`). Compute it once here so the basis selection below, the
     // in-place write strategy, and the delta loop all agree on the one file.
-    // upstream: generator.c:2213-2220 + 2270-2274, receiver.c:1153-1155.
+    // upstream: generator.c:2648-2655 + 2270-2274, receiver.c:1294-1296.
     let one_inplace_partial_file =
         super::write_strategy::one_inplace_partial_file(context, destination);
     let partial_dir_basis: Option<(&Path, fast_io::EntryMetadata)> = match one_inplace_partial_file
@@ -262,10 +262,10 @@ pub(in crate::local_copy) fn execute_transfer_once(
         _ => None,
     };
 
-    // upstream: generator.c:2196-2205 - the alt-dest scan runs before the
+    // upstream: generator.c:2629-2640 - the alt-dest scan runs before the
     // partial-dir and fuzzy lookups. A `--partial-dir` leaf still replaces it as
-    // `fnamecmp` (:2312-2316), and a found basis sets `statret = 0`, which
-    // skips the fuzzy search (:2222).
+    // `fnamecmp` (:2752-2756), and a found basis sets `statret = 0`, which
+    // skips the fuzzy search (:2657).
     let alt_dest_basis = alt_dest_basis.filter(|_| {
         !whole_file_enabled && existing_metadata.is_none() && partial_dir_basis.is_none()
     });
@@ -275,7 +275,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         && partial_dir_basis.is_none()
         && alt_dest_basis.is_none()
     {
-        // upstream: generator.c:895 compares against the source file's mtime
+        // upstream: generator.c:934 compares against the source file's mtime
         // (whole seconds) for the fuzzy size/modtime fast-path.
         let target_mtime = metadata.modified().ok().map(system_time_to_unix_secs);
         find_fuzzy_basis(
@@ -299,7 +299,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         let algorithm = context.options().transfer_checksum_algorithm();
         let sum_length = block_sum_length(redoing);
         match partial_dir_basis {
-            // upstream: generator.c:2312-2316 `prepare_to_open` - `partialptr`
+            // upstream: generator.c:2752-2756 `prepare_to_open` - `partialptr`
             // overrides both the destination and any fuzzy basis as `fnamecmp`.
             Some((leaf, ref meta)) => {
                 build_delta_signature(leaf, meta, block_size, algorithm, sum_length)?
@@ -350,7 +350,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // basis upstream calls FNAMECMP_BACKUP.
     let mut backup_is_basis = false;
     if let Some(existing) = existing_metadata {
-        // upstream: generator.c:2323,2328 - under --inplace, --backup COPIES the
+        // upstream: generator.c:2763,2806 - under --inplace, --backup COPIES the
         // pre-image aside (preserving the destination inode for the in-place
         // rewrite) rather than renaming the destination away. Only a regular-file
         // inplace update qualifies; every other entry keeps the rename path.
@@ -359,9 +359,9 @@ pub(in crate::local_copy) fn execute_transfer_once(
             && context.options().backup_enabled()
             && !context.mode().is_dry_run();
         if inplace_regular_backup {
-            // upstream: generator.c:2371-2399 - the delta is built against the
+            // upstream: generator.c:2806-2825 - the delta is built against the
             // backup copy (`fnamecmp_type = FNAMECMP_BACKUP`) while the
-            // destination inode is rewritten in place; receiver.c:1022-1024
+            // destination inode is rewritten in place; receiver.c:1100-1102
             // reads matched blocks from that backup. A backup name that cannot
             // be cleared or created skips the file (`goto cleanup`).
             match context.backup_existing_entry_copy(destination)? {
@@ -375,7 +375,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
                 InplaceBackup::Refused => return Ok(TransferOutcome::Complete),
             }
         } else {
-            // upstream: rsync.c:898 - `make_backup(fname, False)` tries a
+            // upstream: rsync.c:957 - `make_backup(fname, False)` tries a
             // hard link into the backup area before renaming.
             if let Err(error) = context.backup_existing_entry(
                 destination,
@@ -388,7 +388,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
                     context.settle_delayed_backup(error)?;
                     return Ok(TransferOutcome::Complete);
                 }
-                // upstream: rsync.c:899-900 - `if (!ok)
+                // upstream: rsync.c:958-959 - `if (!ok)
                 // exit_cleanup(RERR_FILEIO)`; the walk's
                 // `report_commit_failure()` turns the tagged error into it.
                 return Err(error);
@@ -396,7 +396,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
             // When a rename moved the basis file, delta transfer must read
             // matched blocks from the backup location. The delta signature is
             // only built for regular files, so this condition is sufficient.
-            // upstream: receiver.c:1022-1024 (FNAMECMP_BACKUP).
+            // upstream: receiver.c:1100-1102 (FNAMECMP_BACKUP).
             if delta_signature.is_some()
                 && context.options().backup_enabled()
                 && !context.mode().is_dry_run()
@@ -416,7 +416,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // socket, or a device without `--copy-devices`) is materialised as an empty
     // placeholder. A `--copy-devices` device (`device_as_file_size.is_some()`)
     // instead falls through to the generic read/write loop below, which streams
-    // its `file_size` bytes just like a regular file (upstream sender.c:746-753).
+    // its `file_size` bytes just like a regular file (upstream sender.c:831-838).
     if !file_type.is_file() && device_as_file_size.is_none() {
         // A placeholder write carries no appended tail and no whole-file
         // checksum, so it can never fail verification.
@@ -548,7 +548,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // bytes.
     //
     // `--copy-devices` is the one case that must keep the recorded value: a
-    // device is streamed as `file_size` bytes (upstream sender.c:746-753) while
+    // device is streamed as `file_size` bytes (upstream sender.c:831-838) while
     // its own `st_size` is 0, so fstat here would bound the copy to nothing.
     let transfer_size = match device_as_file_size {
         Some(size) => size,
@@ -591,7 +591,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // `verify_failed` is upstream's `recv_ok == 0` for this file, decided before
     // the append rather than after it because the local executor can compare the
     // two prefixes directly. The append still runs: upstream retains the result
-    // and re-deltas it in phase 2 (receiver.c:1352-1357, generator.c:2646-2690).
+    // and re-deltas it in phase 2 (receiver.c:1514-1519, generator.c:3136-3182).
     let mut verify_failed = false;
     let append_offset = match append_mode {
         AppendMode::Append {
@@ -614,7 +614,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         reader
             .seek(SeekFrom::Start(append_offset))
             .map_err(|error| LocalCopyError::io("copy file", source, error))?;
-        // upstream: generator.c:824-830 - the append head describes the kept
+        // upstream: generator.c:2904-2915 - the append head describes the kept
         // prefix and carries no sums; the sender echoes it into the batch.
         let head = append_sum_head(
             append_offset,
@@ -635,7 +635,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // A batch reader resolves the basis from the recorded type, so a delta
     // built against the partial-dir leaf or a fuzzy match must say so, or the
     // replay applies its blocks to the destination.
-    // upstream: generator.c:2424-2429, sender.c:477-488.
+    // upstream: generator.c:2877-2882, sender.c:483-494.
     if delta_signature.is_some() {
         if partial_dir_basis.is_some() {
             context.record_batch_basis(protocol::FnameCmpType::PartialDir, &[])?;
@@ -654,11 +654,11 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // The override is the alt-basis file `basis_stat` chose (`--copy-dest`, or
     // `--link-dest` at match level 2). It is opened again here through the
     // alt-basis opener, so a name swapped after the check is not followed.
-    // upstream: util1.c:391-438 copy_file() - owner_walk_parent() then
+    // upstream: util1.c:480-527 copy_file() - owner_walk_parent() then
     // openat(O_RDONLY | O_NOFOLLOW). A failed open prints `open %s`
     // (FERROR_XFER), copy_altdest_file() adds `copy_file %s => %s` under
-    // INFO_GTE(COPY, 1) (generator.c:974), and recv_generator() then transfers
-    // the file from the source (generator.c:1209-1213, :2197-2207).
+    // INFO_GTE(COPY, 1) (generator.c:1044), and recv_generator() then transfers
+    // the file from the source (generator.c:1480-1487, :2631-2642).
     let mut copy_source_override = copy_source_override;
     let mut reference_basis = reference_basis;
     let opened_override = match copy_source_override.as_ref() {
@@ -704,8 +704,8 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // `one_inplace_partial_file` (the `--partial-dir` leaf, upstream's
     // `partialptr`) was resolved once above where the delta basis is selected;
     // it is both the basis name and, under `one_inplace`, the file the
-    // reconstruction is written into. upstream: generator.c:2214-2220 +
-    // receiver.c:1153.
+    // reconstruction is written into. upstream: generator.c:2649-2655 +
+    // receiver.c:1294.
     let strategy = select_write_strategy(
         append_offset,
         inplace_enabled,
@@ -716,9 +716,9 @@ pub(in crate::local_copy) fn execute_transfer_once(
         one_inplace_partial_file.is_some(),
         destination,
     );
-    // upstream: receiver.c:1242-1246 registers no cleanup name for a file
+    // upstream: receiver.c:1386-1390 registers no cleanup name for a file
     // written in place, so an aborted transfer keeps what it wrote there
-    // (cleanup.c:197 only unlinks `cleanup_fname`, the temp file).
+    // (cleanup.c:216 only unlinks `cleanup_fname`, the temp file).
     let writes_in_place = matches!(strategy, WriteStrategy::Append | WriteStrategy::Inplace);
 
     // Opt-in (`iouring-data-writes`): route eligible whole-file writes through the io_uring
@@ -764,7 +764,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
 
     // The length of the regular file being written in place, upstream's `size_r`
     // under `inplace_sizing`; `None` for a new file and for a device.
-    // upstream: receiver.c:1283 passes `inplace || one_inplace`.
+    // upstream: receiver.c:1416 passes `inplace || one_inplace`.
     let mut in_place_len = match strategy {
         WriteStrategy::Inplace | WriteStrategy::Append => existing_metadata
             .filter(|existing| existing.is_file())
@@ -783,7 +783,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
             strategy,
             WriteStrategy::Inplace | WriteStrategy::InplacePartialDir
         );
-    // upstream: receiver.c:501-503 - "The most compatible way to create a sparse
+    // upstream: receiver.c:527-530 - "The most compatible way to create a sparse
     // file is to start with no length." Upstream does so even when the
     // destination is the source, and then loses everything past the data it has
     // already read. That file keeps its contents here, and its zero runs are
@@ -801,14 +801,14 @@ pub(in crate::local_copy) fn execute_transfer_once(
     let preallocate_target = guard
         .as_ref()
         .map_or(destination, |existing_guard| existing_guard.staging_path());
-    // upstream: receiver.c:495 - preallocated_len records how much of the file
+    // upstream: receiver.c:521 - preallocated_len records how much of the file
     // has reserved blocks so a later sparse zero run inside that extent is
     // punched into a hole rather than seeked over (which would leave the
     // preallocated blocks allocated). Under --sparse the reservation must span
     // the file's size for the punch to reach it, so the sparse setting selects
     // the reservation upstream makes.
-    // upstream: syscall.c:2807 - `sparse_files <= 0` selects FALLOC_FL_KEEP_SIZE.
-    // upstream: receiver.c:492 - in place, only a file that grows is reserved
+    // upstream: syscall.c:3143 - `sparse_files <= 0` selects FALLOC_FL_KEEP_SIZE.
+    // upstream: receiver.c:518 - in place, only a file that grows is reserved
     // (`!inplace_sizing || total_size > size_r`).
     let mut preallocated_len = maybe_preallocate_destination(
         &mut writer,
@@ -819,9 +819,9 @@ pub(in crate::local_copy) fn execute_transfer_once(
             .preallocate_enabled()
             .then(|| Reservation::for_sparse(use_sparse_writes)),
     )?;
-    // upstream: receiver.c:499-506 - the inplace branch (`preallocated_len =
+    // upstream: receiver.c:525-533 - the inplace branch (`preallocated_len =
     // size_r`) is an `else if` reached only when the preallocate branch
-    // (receiver.c:492) did NOT run. A non-zero reservation above IS that branch
+    // (receiver.c:518) did NOT run. A non-zero reservation above IS that branch
     // having run, so leave it alone. Otherwise an interior zero run inside the
     // old contents must be punched; seeking over it would leave old bytes. A
     // file emptied above has none left, so its zero runs are plain holes.
@@ -869,17 +869,17 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // basis and IS the writer's file (the InplacePartialDir strategy opened it,
     // untruncated when a delta exists), so the reconstruction reads and rewrites
     // it in place exactly as upstream's `updating_basis_or_equiv` path does
-    // (receiver.c:1155). The basis is therefore NOT separate from the writer.
+    // (receiver.c:1296). The basis is therefore NOT separate from the writer.
     let delta_basis = match one_inplace_partial_file {
         Some(ref leaf) => leaf.as_path(),
         None => delta_basis_override.as_deref().unwrap_or(destination),
     };
     // The basis role decides the delta loop's two in-place flags.
-    // - upstream: receiver.c:1155 `one_inplace` sets `updating_basis_or_equiv`,
+    // - upstream: receiver.c:1296 `one_inplace` sets `updating_basis_or_equiv`,
     //   so a `--partial-dir` leaf the InplacePartialDir writer holds open is
     //   rewritten in place even without the `--inplace` flag.
     // - The `--inplace --backup` copy is a basis separate from the in-place
-    //   writer (sender.c:637-638, receiver.c:1157).
+    //   writer (sender.c:688-689, receiver.c:1298).
     // - Any other separate basis (renamed backup, fuzzy) sits beside a freshly
     //   created destination with nothing to skip over.
     let basis_role = if one_inplace_partial_file.is_some() {
@@ -918,7 +918,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         start,
         basis_role,
     );
-    // upstream: receiver.c:664-671 - "inplace: New data could be shorter than
+    // upstream: receiver.c:696-704 - "inplace: New data could be shorter than
     // old data." Only a copy that ran to its end is cut, so an interrupted one
     // keeps the rest of the old file. The sparse writer and the delta loop set
     // the length themselves.
@@ -966,9 +966,9 @@ pub(in crate::local_copy) fn execute_transfer_once(
             // recorded whether or not the redo lands.
             //
             // upstream: the sender corrupts the whole-file checksum on a read
-            // error (match.c:454-463), so the receiver fails verification,
-            // unlinks the temp file (receiver.c:1335 `do_unlink_at(fnametmp)`)
-            // and requests the phase-2 resend (receiver.c:1372-1375).
+            // error (match.c:509-522), so the receiver fails verification,
+            // unlinks the temp file (receiver.c:1495 `do_unlink_at(fnametmp)`)
+            // and requests the phase-2 resend (receiver.c:1534-1537).
             if context.source_read_events() != source_read_events_before {
                 drop(writer_for_metadata.take());
                 if let Some(guard) = guard.take() {
@@ -976,7 +976,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
                 }
                 // Mirror the error path: a partial-mode discard() finalised
                 // the temp onto its partial destination (upstream's retained
-                // partial, receiver.c:1318-1333); a plain new file is removed.
+                // partial, receiver.c:1478-1493); a plain new file is removed.
                 if existing_metadata.is_none() && !partial_enabled {
                     remove_incomplete_destination(destination);
                 }
@@ -1002,7 +1002,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
             // capture ops inline in flush_literal_chunk/copy_matched_block.
             // upstream: match.c:match_sums() - whole-file path writes literals.
             if delta_signature.is_none() {
-                // upstream: match.c:466-469 - an append sends only the tail as literal.
+                // upstream: match.c:485-488 - an append sends only the tail as literal.
                 context.finish_read_loop_whole_file(file_size.saturating_sub(append_offset));
             }
 
@@ -1057,8 +1057,8 @@ pub(in crate::local_copy) fn execute_transfer_once(
         .record_copy_method(CopyMethodKind::Standard);
     context.summary_mut().record_elapsed(elapsed);
     // upstream: only receive_data() -> write_file() credits touched blocks
-    // (fileio.c:251-252). A --copy-dest / match-level-2 --link-dest basis copy
-    // is upstream's copy_altdest_file() -> copy_file() (generator.c:968), which
+    // (fileio.c:269-270). A --copy-dest / match-level-2 --link-dest basis copy
+    // is upstream's copy_altdest_file() -> copy_file() (generator.c:1035), which
     // writes through full_write() and is never counted.
     if copy_source_override.is_none() {
         context
@@ -1074,7 +1074,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
     let total_bytes = Some(metadata_snapshot.len());
     let wrote_data = outcome.literal_bytes() > 0 || append_offset > 0;
 
-    // upstream: generator.c:1215 try_dests_reg() - a `--copy-dest` reconstruction
+    // upstream: generator.c:1489 try_dests_reg() - a `--copy-dest` reconstruction
     // itemizes the attribute columns against the alternate basis (`sxp->st`), not the
     // (absent) prior destination, and never sets ITEM_IS_NEW. Comparing source
     // against the basis with `destination_previously_existed = true` keeps the
@@ -1155,7 +1155,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         return Err(timeout_error);
     }
 
-    // upstream: receiver.c:1335-1360 - a pass that failed verification unlinks
+    // upstream: receiver.c:1495-1522 - a pass that failed verification unlinks
     // its temp file ("discarded") but leaves an in-place update where it is
     // ("retained"); both are resent in phase 2 with full-width sums.
     if outcome.verification_failed() {
@@ -1191,7 +1191,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         preserve_acls,
     )?;
 
-    // upstream: receiver.c:1283 - `recv_ok = receive_data(...)` compares the
+    // upstream: receiver.c:1416 - `recv_ok = receive_data(...)` compares the
     // sender's whole-file checksum against the receiver's. The local executor
     // reduces that comparison to the pre-append prefix comparison recorded in
     // `verify_failed` (see `determine_append_mode`), because both sides sum the
@@ -1209,7 +1209,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
 /// A refusal is one line for this file: the run goes on, the file still gets
 /// its attributes, and the exit code becomes 23.
 ///
-/// upstream: receiver.c:668-671 - `rsyserr(FERROR_XFER, errno, "ftruncate
+/// upstream: receiver.c:700-704 - `rsyserr(FERROR_XFER, errno, "ftruncate
 /// failed on %s", full_fname(fname))`, with no `goto` after it.
 pub(super) fn cut_to_written_length(
     context: &mut CopyContext,
@@ -1237,7 +1237,7 @@ pub(super) fn cut_to_written_length(
 /// `--debug=FUZZY` selection line and returns the candidate's path and
 /// metadata so the caller can build a delta signature against it.
 ///
-/// upstream: generator.c:873 - `find_fuzzy()` selects the basis and the
+/// upstream: generator.c:912 - `find_fuzzy()` selects the basis and the
 /// generator announces `"fuzzy basis selected for %s: %s"` at
 /// `DEBUG_GTE(FUZZY, 1)` before using it as `fnamecmp`.
 fn find_fuzzy_basis(
@@ -1263,7 +1263,7 @@ fn find_fuzzy_basis(
         return None;
     }
 
-    // upstream: generator.c:1824-1830 - announce the selected basis at FUZZY,1
+    // upstream: generator.c:2201-2207 - announce the selected basis at FUZZY,1
     // as `"fuzzy basis selected for %s: %s"`, where the target is `fname` (the
     // relative transfer path) and the basis is `f_name(fuzzy_file)` - the
     // basis's relative flist name, not an absolute filesystem path. The basis
@@ -1284,7 +1284,7 @@ fn find_fuzzy_basis(
 }
 
 /// Converts a [`std::time::SystemTime`] to whole seconds since the Unix epoch
-/// for the fuzzy size/modtime fast-path comparison. upstream: generator.c:895
+/// for the fuzzy size/modtime fast-path comparison. upstream: generator.c:934
 /// `same_time(fp->modtime, 0, file->modtime, 0)`.
 fn system_time_to_unix_secs(time: std::time::SystemTime) -> i64 {
     match time.duration_since(std::time::UNIX_EPOCH) {

@@ -5,16 +5,16 @@ impl CopyContext<'_> {
     /// Reports whether `--safe-links` forbids backing up `destination`,
     /// emitting upstream's `SYMSAFE,1` notice when it does.
     ///
-    /// upstream: `backup.c:289-310` gates the hard-link/rename fast path and
-    /// `backup.c:368-375` gates the copy fallback on the same rule. Upstream
+    /// upstream: `backup.c:820-841` gates the hard-link/rename fast path and
+    /// `backup.c:911-918` gates the copy fallback on the same rule. Upstream
     /// carries both because `link_or_rename()` would otherwise hard-link an
     /// escaping symlink into the backup area and `goto success`, never reaching
-    /// the copy path's check - its own comment at `backup.c:282-288` says so.
+    /// the copy path's check - its own comment at `backup.c:813-819` says so.
     /// Routing both oc sites through one predicate is what stops them drifting
     /// apart again, which is exactly how the fast path came to be unguarded.
     ///
     /// A `readlink` failure refuses the backup rather than permitting it:
-    /// upstream fails closed at `backup.c:295-300` on the same reasoning, that
+    /// upstream fails closed at `backup.c:826-831` on the same reasoning, that
     /// an unverifiable target must not be preserved into the backup area.
     fn backup_refused_by_safe_links(
         &self,
@@ -29,7 +29,7 @@ impl CopyContext<'_> {
         }
 
         let Ok(target) = fs::read_link(destination) else {
-            // upstream: backup.c:296-297
+            // upstream: backup.c:827-828
             info_log!(
                 Symsafe,
                 1,
@@ -46,7 +46,7 @@ impl CopyContext<'_> {
             return false;
         }
 
-        // upstream: backup.c:303-306
+        // upstream: backup.c:834-837
         info_log!(
             Symsafe,
             1,
@@ -64,18 +64,18 @@ impl CopyContext<'_> {
     /// parameter: callers backing up an item that is about to be unlinked
     /// outright (the delete pass) pass `true` to skip straight to the rename
     /// tier, since the caller removes the original right after regardless of
-    /// which strategy placed the backup (`delete.c:228-234`). Callers backing
+    /// which strategy placed the backup (`delete.c:323-343`). Callers backing
     /// up an item before overwriting it with fresh content pass `false` so
-    /// the hard-link tier runs first (`rsync.c:898` `finish_transfer()`,
-    /// `receiver.c:710` `handle_delayed_updates()`).
+    /// the hard-link tier runs first (`rsync.c:957` `finish_transfer()`,
+    /// `receiver.c:755` `handle_delayed_updates()`).
     ///
     /// `role` is upstream's `who_am_i()` at the call site - `receiver` for
-    /// those two, `generator` for `delete.c:230` and `generator.c:2521` - and
-    /// tags a refused step of the backup's `set_file_attrs()` (backup.c:420),
+    /// those two, `generator` for `delete.c:325` and `generator.c:2960` - and
+    /// tags a refused step of the backup's `set_file_attrs()` (backup.c:963),
     /// which is reported without stopping the copy.
     ///
     /// Emits an `--info=BACKUP` notice mirroring upstream
-    /// (backup.c:432-433) under `INFO_GTE(BACKUP, 1)` once the backup has been
+    /// (backup.c:975-976) under `INFO_GTE(BACKUP, 1)` once the backup has been
     /// placed successfully. The wording matches upstream byte-for-byte:
     /// `backed up <fname> to <buf>`.
     ///
@@ -135,7 +135,7 @@ impl CopyContext<'_> {
             .map_err(failed)?;
         }
 
-        // upstream: backup.c:289-310 - honour --safe-links BEFORE the
+        // upstream: backup.c:820-841 - honour --safe-links BEFORE the
         // hard-link/rename fast path. Without this the fast path preserves an
         // escaping symlink in the backup area and returns successfully, so the
         // cross-device check further down is never consulted.
@@ -152,7 +152,7 @@ impl CopyContext<'_> {
             remove_stale_backup_entry(&backup_path)
         };
 
-        // upstream: backup.c:239-246 link_or_rename() - try a hard link into
+        // upstream: backup.c:770-777 link_or_rename() - try a hard link into
         // the backup area first when the caller doesn't prefer a rename
         // outright. A successful link leaves the destination's inode as the
         // backup, so no metadata reapply is needed below (same as RENAME).
@@ -162,7 +162,7 @@ impl CopyContext<'_> {
             match create_backup_hard_link(destination, &backup_path) {
                 Ok(()) => Some(BackupStrategy::HardLink),
                 Err(error) if is_vanished(&error, destination) => return Ok(()),
-                // upstream: backup.c:318-327 - a stale backup entry is
+                // upstream: backup.c:857-870 - a stale backup entry is
                 // removed and the hard link retried once.
                 Err(error) if is_stale_backup_conflict(&error) => {
                     clear_stale_backup().map_err(failed)?;
@@ -175,7 +175,7 @@ impl CopyContext<'_> {
                 // different filesystem, or a type the platform cannot
                 // hard-link) falls through to the rename tier below, mirroring
                 // `link_or_rename`'s in-call rename fallback. Deviation from
-                // upstream: backup.c:245 takes that fallback only for a regular
+                // upstream: backup.c:776 takes that fallback only for a regular
                 // file; any other type goes straight to the copy tier.
                 Err(_) => None,
             }
@@ -191,7 +191,7 @@ impl CopyContext<'_> {
             match backup_rename(destination, &backup_path) {
                 Ok(()) => BackupStrategy::Rename,
                 Err(error) if is_vanished(&error, destination) => return Ok(()),
-                // upstream: backup.c:318-327 - link_or_rename failing with EEXIST or
+                // upstream: backup.c:857-870 - link_or_rename failing with EEXIST or
                 // EISDIR is recoverable: lstat the target and call delete_item with
                 // DEL_RECURSE, then retry. EISDIR fires when the backup-dir already
                 // contains a directory at the path we need (e.g. user pre-created
@@ -209,7 +209,7 @@ impl CopyContext<'_> {
                     BackupStrategy::Rename
                 }
                 Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
-                    // upstream: backup.c:368-375 - the copy fallback re-checks
+                    // upstream: backup.c:911-918 - the copy fallback re-checks
                     // --safe-links before recreating the symlink. Upstream keeps
                     // this alongside the fast-path check above; both go through the
                     // one predicate so they cannot implement different rules.
@@ -229,7 +229,7 @@ impl CopyContext<'_> {
                         kind => kind.into(),
                     })? {
                         Some(strategy) => strategy,
-                        // upstream: backup.c:386-397 - a non-regular file that is
+                        // upstream: backup.c:929-940 - a non-regular file that is
                         // neither backed up as a device/special (gates off) nor a
                         // symlink is skipped; make_backup returns 3 and leaves no
                         // backup, so emit no trace and no "backed up" notice.
@@ -240,7 +240,7 @@ impl CopyContext<'_> {
             }
         };
 
-        // upstream: backup.c:418-421 - set_file_attrs(buf, file, NULL, fname,
+        // upstream: backup.c:961-964 - set_file_attrs(buf, file, NULL, fname,
         // ATTRS_ACCURATE_TIME) copies the source node's mode/owner/times onto
         // the freshly-created backup node (with preserve_xattrs temporarily
         // cleared), overriding the umask/copy defaults. Every cross-device copy
@@ -257,7 +257,7 @@ impl CopyContext<'_> {
             let metadata_options = self.metadata_options();
             // upstream: rsync.c:set_file_attrs() skips chmod for symlinks and
             // applies ownership/times with AT_SYMLINK_NOFOLLOW.
-            // upstream: backup.c:420 ignores set_file_attrs()' result - a
+            // upstream: backup.c:963 ignores set_file_attrs()' result - a
             // refused step is its own FERROR_XFER line and the backup stands.
             if strategy == BackupStrategy::Symlink {
                 let applied = apply_symlink_metadata_with_options(
@@ -270,21 +270,21 @@ impl CopyContext<'_> {
                 let applied =
                     apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options);
                 self.settle_set_file_attrs(role, applied)?;
-                // upstream: backup.c:337-342 - the copy tier reads the
+                // upstream: backup.c:880-885 - the copy tier reads the
                 // PRE-IMAGE's access ACL off the source leaf (`get_acl_fdat`)
                 // and caches it against the backup's file_struct
                 // (`cache_tmp_acl`) BEFORE `copy_file`; `set_file_attrs` at
-                // backup.c:420 then stamps it onto the backup through
-                // `set_acl_fdat` (rsync.c:800-801). The hard-link and rename tiers
-                // `goto success` at backup.c:317 and never reach that block -
+                // backup.c:963 then stamps it onto the backup through
+                // `set_acl_fdat` (rsync.c:828-829). The hard-link and rename tiers
+                // `goto success` at backup.c:848 and never reach that block -
                 // they move or share the inode, so the ACL travels with it for
                 // free. Only the tiers that create a FRESH node need the
                 // explicit carry, and `io::copy` in `copy_pre_image_to_backup`
                 // moves bytes and mode bits alone.
                 //
-                // Upstream's own `!S_ISLNK(file->mode)` guard at backup.c:338
+                // Upstream's own `!S_ISLNK(file->mode)` guard at backup.c:881
                 // excludes the SYMLINK tier (a symlink holds no ACL, and
-                // rsync.c:800 re-checks the same predicate), which is why this
+                // rsync.c:828 re-checks the same predicate), which is why this
                 // sits in the non-symlink arm alongside COPY and DEVICE.
                 //
                 // `destination` is still the pre-image at this point: the copy
@@ -316,7 +316,7 @@ impl CopyContext<'_> {
             )?;
         }
 
-        // upstream: backup.c:240-241,255-256,362-363,379-380,413-414 -
+        // upstream: backup.c:771-772,786-787,905-906,922-923,956-957 -
         // DEBUG_GTE(BACKUP, 1) emits one of HLINK/RENAME/DEVICE/SYMLINK/COPY
         // per success path. oc-rsync's local-copy executor prefers a
         // same-filesystem hard link, falls back to rename, then falls back to
@@ -330,7 +330,7 @@ impl CopyContext<'_> {
             BackupStrategy::Device => trace_make_backup_device(&destination_display),
         }
 
-        // upstream: backup.c:433 - rprintf(FINFO, "backed up %s to %s\n", fname, buf)
+        // upstream: backup.c:976 - rprintf(FINFO, "backed up %s to %s\n", fname, buf)
         // emits fname and buf as the rsync-relative paths (e.g. "deep/name1"),
         // not absolute filesystem paths. Strip the destination_root prefix so
         // the message matches upstream byte-for-byte and grep-by-relative-path
@@ -493,12 +493,12 @@ impl CopyContext<'_> {
     /// regular-file inplace updates; other entries keep the rename path.
     ///
     /// upstream: backup.c make_backup() inplace copy path - the generator makes
-    /// the backup a COPY (`generator.c:2295` `copy_file(fname, backupptr, ...)`,
-    /// with the delta twin opening the backup at `generator.c:2328-2357`) BEFORE
+    /// the backup a COPY (`generator.c:2766` `copy_file(fname, backupptr, ...)`,
+    /// with the delta twin opening the backup at `generator.c:2806-2826`) BEFORE
     /// the receiver rewrites the destination in place. The inplace copy bypasses
     /// `make_backup()`, so it emits no `DEBUG_GTE(BACKUP, 1)` trace, but it still
     /// emits the `INFO_GTE(BACKUP, 1)` "backed up X to Y" line
-    /// (`generator.c:2448-2451`).
+    /// (`generator.c:2930-2933`).
     pub(super) fn backup_existing_entry_copy(
         &mut self,
         destination: &Path,
@@ -539,12 +539,12 @@ impl CopyContext<'_> {
             }
         }
 
-        // upstream: generator.c:2383-2396 (delta) and util1.c:347-376 (the
+        // upstream: generator.c:2809-2817 (delta) and util1.c:352-381 (the
         // whole-file copy_file()) - duplicate the pre-image; the destination
         // inode is left in place to be rewritten by the inplace writer. A
         // previous backup is unlinked and the new one created exclusively. The
         // backup path is operator-named, so it resolves through the ownership
-        // walk - generator.c:2327 raises `operator_path_resolve` for exactly
+        // walk - generator.c:2766 raises `operator_path_resolve` for exactly
         // this copy because it bypasses `make_backup()`.
         let source_meta = match copy_pre_image_to_backup(destination, &backup_path) {
             Ok(meta) => meta,
@@ -556,7 +556,7 @@ impl CopyContext<'_> {
             {
                 return Ok(InplaceBackup::Vanished);
             }
-            // upstream: generator.c:2383-2396 - `rsyserr(FERROR_XFER, errno,
+            // upstream: generator.c:2809-2817 - `rsyserr(FERROR_XFER, errno,
             // "unlink %s" / "open %s", full_fname(backupptr))`, then `goto
             // cleanup`: the file is skipped and the run finishes with exit 23.
             // A failed close of the finished backup does the same (rsync 3.5.3
@@ -583,7 +583,7 @@ impl CopyContext<'_> {
             }
         };
 
-        // upstream: generator.c:2489 set_file_attrs(backupptr, back_file, ...) -
+        // upstream: generator.c:2926 set_file_attrs(backupptr, back_file, ...) -
         // the backup carries the source node's mode/owner/times. fs::copy
         // preserves only permissions, so reapply full metadata like the
         // cross-device COPY fallback in backup_existing_entry. The metadata is
@@ -593,7 +593,7 @@ impl CopyContext<'_> {
             let applied =
                 apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options);
             self.settle_set_file_attrs("generator", applied)?;
-            // upstream: generator.c:2473 copy_xattrs() under --fake-super
+            // upstream: generator.c:2922 copy_xattrs() under --fake-super
             // re-records the source stat in `user.rsync.%stat`; no-op otherwise.
             #[cfg(all(unix, feature = "xattr"))]
             store_effective_fake_super_if_requested(
@@ -605,7 +605,7 @@ impl CopyContext<'_> {
             )?;
         }
 
-        // upstream: generator.c:2491-2494 - INFO_GTE(BACKUP, 1) "backed up X to
+        // upstream: generator.c:2930-2933 - INFO_GTE(BACKUP, 1) "backed up X to
         // Y". No DEBUG_GTE(BACKUP) trace: the inplace copy bypasses make_backup().
         let dest_root = self.destination_root();
         let destination_rel = destination.strip_prefix(dest_root).unwrap_or(destination);
@@ -626,13 +626,13 @@ impl CopyContext<'_> {
     /// Forcibly removes a type-conflicting destination entry (backing it up
     /// first if needed) to make room for an incoming item of a different type.
     ///
-    /// upstream: generator.c:2190 recv_generator() clears the conflicting
+    /// upstream: generator.c:2610 recv_generator() clears the conflicting
     /// destination with `delete_item(fname, mode, del_opts | DEL_FOR_FILE)`.
-    /// delete.c:241-257 `delete_item()` suppresses `log_delete()` and the
+    /// delete.c:350-366 `delete_item()` suppresses `log_delete()` and the
     /// `stats.deleted_files` bump whenever `flags & DEL_MAKE_ROOM` is set, so
     /// the make-room removal of the conflicting entry itself is silent and
     /// uncounted (unlike a genuine delete-pass deletion). When that entry is a
-    /// directory, `delete_dir_contents()` (delete.c:126) recurses with
+    /// directory, `delete_dir_contents()` (delete.c:186) recurses with
     /// DEL_MAKE_ROOM stripped, so its contents are itemized (`*deleting`) and
     /// counted like ordinary deletions while the directory node stays silent.
     pub(super) fn force_remove_destination(
@@ -651,8 +651,8 @@ impl CopyContext<'_> {
             return Ok(());
         }
 
-        // upstream: delete.c:228-230 - `delete_item()` (the callee behind
-        // generator.c:2149's DEL_FOR_FILE removal) always calls
+        // upstream: delete.c:323-325 - `delete_item()` (the callee behind
+        // generator.c:2610's DEL_FOR_FILE removal) always calls
         // `make_backup(fbuf, True)`, so the hard-link tier is skipped here
         // exactly as it is for a genuine delete-pass removal.
         if let Some(error) = self.backup_before_delete(destination, relative, file_type)? {
@@ -697,7 +697,7 @@ impl CopyContext<'_> {
 
     /// Itemizes and counts the contents of a conflicting directory that is
     /// being cleared to make room for an incoming item, mirroring upstream's
-    /// `delete_dir_contents()` recursion (delete.c:91-183): the children are
+    /// `delete_dir_contents()` recursion (delete.c:151-265): the children are
     /// reported like delete-pass deletions (DEL_MAKE_ROOM stripped) while the
     /// directory node itself is removed silently by the caller.
     pub(crate) fn record_make_room_contents(
@@ -730,7 +730,7 @@ fn is_vanished(error: &io::Error, existing: &Path) -> bool {
 /// Returns `true` when a hard-link or rename attempt into the backup area
 /// failed because a stale entry already occupies `backup_path`.
 ///
-/// upstream: `backup.c:318` - `link_or_rename()` fails with `EEXIST` or
+/// upstream: `backup.c:857` - `link_or_rename()` fails with `EEXIST` or
 /// `EISDIR` when the backup path is already occupied. Windows reports
 /// renaming or linking onto an existing directory as `ERROR_ACCESS_DENIED`
 /// (`PermissionDenied`) rather than `EEXIST`/`EISDIR`, so it is treated the
@@ -749,7 +749,7 @@ fn is_stale_backup_conflict(error: &io::Error) -> bool {
 /// Clears whatever occupies `backup_path` so a hard-link or rename retry can
 /// land cleanly.
 ///
-/// upstream: `backup.c:318-327` - `make_backup()` lstats the stale backup
+/// upstream: `backup.c:941-950` - `make_backup()` lstats the stale backup
 /// target and calls `delete_item(...DEL_FOR_BACKUP | DEL_RECURSE)` before
 /// retrying `link_or_rename()`.
 fn remove_stale_backup_entry(backup_path: &Path) -> io::Result<()> {
@@ -769,13 +769,13 @@ fn remove_stale_backup_entry(backup_path: &Path) -> io::Result<()> {
 #[derive(Debug)]
 pub(crate) enum InplaceBackup {
     /// The pre-image now lives at this path: the basis upstream names
-    /// `FNAMECMP_BACKUP` (generator.c:2399).
+    /// `FNAMECMP_BACKUP` (generator.c:2825).
     Copied(PathBuf),
     /// The destination vanished before it could be read; nothing was backed up.
     Vanished,
     /// The backup name could not be cleared or created, or the finished backup
     /// failed to close. Upstream's `unlink %s`, `open %s` or `close failed on
     /// %s` line was printed and the file must be skipped
-    /// (generator.c:2383-2396 `goto cleanup`), finishing the run with exit 23.
+    /// (generator.c:2809-2817 `goto cleanup`), finishing the run with exit 23.
     Refused,
 }

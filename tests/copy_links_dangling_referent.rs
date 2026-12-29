@@ -1,11 +1,11 @@
 //! A `-L` transfer that meets a dangling symlink must report "symlink has no
 //! referent" and exit 23, not call the entry vanished and exit 24.
 //!
-//! upstream `flist.c:1672-1685`, `make_file()`: when one of the `--copy*links`
+//! upstream `flist.c:1731-1744`, `make_file()`: when one of the `--copy*links`
 //! options made the sender dereference the entry, an `ENOENT` on a path that
 //! `lstat` still shows as a symlink sets `IOERR_GENERAL` and logs
 //! `FERROR_XFER "symlink has no referent: %s"`. Only a genuinely missing entry
-//! takes the `IOERR_VANISHED` / "file has vanished" arm. `cleanup.c:210-218`
+//! takes the `IOERR_VANISHED` / "file has vanished" arm. `cleanup.c:229-237`
 //! then maps the two bits to 23 and 24.
 //!
 //! The network sender used to hand every `ENOENT` to the vanished arm, so a pull

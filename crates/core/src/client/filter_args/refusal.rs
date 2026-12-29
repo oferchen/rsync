@@ -11,17 +11,17 @@ use logging::escape::{EscapeStyle, escape_for_output};
 /// exit code.
 ///
 /// The cause line comes first. A refusal that carries a role is upstream's
-/// `rsyserr()` line, `<program>: [<who>] <text>` (log.c:565-590); one without
+/// `rsyserr()` line, `<program>: [<who>] <text>` (log.c:760-785); one without
 /// is a bare `rprintf(FERROR, ...)` line such as filter_rule_err()'s
 /// (exclude.c:132-136). `log_exit()`'s trailer follows, tagged with `who`, as
-/// the `exit_cleanup()` after either one prints it (log.c:1025, cleanup.c:103).
+/// the `exit_cleanup()` after either one prints it (log.c:1220, cleanup.c:119).
 ///
 /// `who` is upstream's `who_am_i()` for the process that parsed the rule: the
 /// client, a remote-shell server, or a daemon's sender or pre-fork receiver.
 ///
 /// `style` escapes the cause line, which echoes operator- or peer-supplied
 /// rule text: upstream's `rwrite()` passes it through `filtered_fwrite()`
-/// (log.c:476, log.c:499), so a VT in a rule prints as `\#013`. A caller
+/// (log.c:666, log.c:691), so a VT in a rule prints as `\#013`. A caller
 /// whose writer escapes on its own (a log file) passes
 /// `EscapeStyle::passthrough()`.
 ///
@@ -68,7 +68,7 @@ mod tests {
         rendered_with(who, refusal, EscapeStyle::terminal(false))
     }
 
-    /// upstream: exclude.c:1714-1719 - an operator-named merge file that will
+    /// upstream: exclude.c:1732-1737 - an operator-named merge file that will
     /// not open is `rsyserr()` (`rsync: [who] ...`) followed by log_exit()'s
     /// RERR_FILEIO trailer, two lines where oc used to print one.
     #[test]
@@ -94,7 +94,7 @@ mod tests {
     }
 
     /// upstream: exclude.c:132-136 filter_rule_err() and the file-named open
-    /// failure (exclude.c:1710-1712) are `rprintf(FERROR, ...)`, so their line
+    /// failure (exclude.c:1728-1730) are `rprintf(FERROR, ...)`, so their line
     /// names no process: only the trailer does.
     #[test]
     fn a_refusal_without_a_role_prints_a_bare_line() {
@@ -111,7 +111,7 @@ mod tests {
     }
 
     /// upstream: exclude.c:1376 echoes the refused rule through
-    /// `rprintf(FERROR, ...)`, and log.c:499 `filtered_fwrite()` escapes it,
+    /// `rprintf(FERROR, ...)`, and log.c:691 `filtered_fwrite()` escapes it,
     /// so a VT in the rule (and in the `'%c'` detail) prints as `\#013`.
     /// Measured against rsync 3.5.2: `--filter=$'+\vfoo'` prints
     /// `invalid modifier '\#013' at position 1 in filter rule: +\#013foo`.

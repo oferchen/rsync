@@ -6,10 +6,10 @@
 //! (recursion from a cleanup step, or a signal handler firing mid-cleanup)
 //! can neither overwrite that code nor re-run the cleanup steps.
 //!
-//! upstream: cleanup.c:113-117 - `if (!exit_code) { exit_code = code; ... }`
+//! upstream: cleanup.c:129-134 - `if (!exit_code) { exit_code = code; ... }`
 //! preserves the first error's exit info when recursing, and
-//! cleanup.c:210-212 lets a later non-zero code fill in when the first entry
-//! carried 0. upstream: cleanup.c:105 + cleanup.c:126 - the `switch_step`
+//! cleanup.c:229-231 lets a later non-zero code fill in when the first entry
+//! carried 0. upstream: cleanup.c:121 + cleanup.c:145 - the `switch_step`
 //! static makes the cleanup body single-entrant.
 //!
 //! oc reaches the exit decision from two threads instead of from recursion:
@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 ///
 /// Zero is the "unset" sentinel, exactly as in upstream's `exit_code` static:
 /// recording 0 never latches, so a clean first entrant leaves the latch open
-/// for a later error (upstream: cleanup.c:211-213).
+/// for a later error (upstream: cleanup.c:229-231).
 #[derive(Debug)]
 pub struct ExitCodeLatch {
     /// The latched exit code; 0 means no error has been recorded yet.
@@ -48,7 +48,7 @@ impl ExitCodeLatch {
 
     /// Records `code` if no non-zero code has been recorded yet.
     ///
-    /// upstream: cleanup.c:113-117 - only the first non-zero writer wins;
+    /// upstream: cleanup.c:129-134 - only the first non-zero writer wins;
     /// a zero `code` never latches.
     pub fn record(&self, code: i32) {
         if code != 0 {
@@ -61,8 +61,8 @@ impl ExitCodeLatch {
     /// Records `code`, then returns the code the process must exit with:
     /// the latched value if any writer has latched one, otherwise `code`.
     ///
-    /// upstream: cleanup.c:113-117 (first writer wins) combined with
-    /// cleanup.c:210-212 (a zero first entry takes a later non-zero code).
+    /// upstream: cleanup.c:129-134 (first writer wins) combined with
+    /// cleanup.c:229-231 (a zero first entry takes a later non-zero code).
     pub fn resolve(&self, code: i32) -> i32 {
         self.record(code);
         let latched = self.code.load(Ordering::SeqCst);
@@ -71,7 +71,7 @@ impl ExitCodeLatch {
 
     /// Claims process termination; returns `true` for the first caller only.
     ///
-    /// upstream: cleanup.c:105 + cleanup.c:126 - `switch_step` runs the
+    /// upstream: cleanup.c:121 + cleanup.c:145 - `switch_step` runs the
     /// cleanup body once no matter how often `_exit_cleanup` is re-entered.
     /// In oc's threaded shape the second entrant is another thread, so the
     /// loser must not call `process::exit` at all: it defers to the winner,
@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn zero_never_latches_so_a_later_error_fills_in() {
-        // upstream: cleanup.c:211-213 - a clean first entrant leaves the
+        // upstream: cleanup.c:229-231 - a clean first entrant leaves the
         // latch open for a later non-zero code.
         let latch = ExitCodeLatch::new();
         assert_eq!(latch.resolve(0), 0);

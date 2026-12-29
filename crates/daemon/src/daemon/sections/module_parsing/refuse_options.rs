@@ -8,7 +8,7 @@
 
 /// Options that cannot be refused via wildcard-only patterns.
 ///
-/// upstream: options.c:1049-1071 set_refuse_options() marks certain options as
+/// upstream: options.c:1099-1121 set_refuse_options() marks certain options as
 /// "vital" (`descrip = "a="`): they can only be refused by explicit name, not via `*` or other
 /// glob wildcards. This prevents administrators from accidentally breaking the
 /// protocol handshake by refusing all options with `*`.
@@ -16,7 +16,7 @@ const VITAL_OPTIONS: &[&str] = &[
     "server",
     "rsh",
     "e",
-    // upstream: options.c:1065 marks the `log-format` long_options[] entry (the
+    // upstream: options.c:1115 marks the `log-format` long_options[] entry (the
     // deprecated alias of `out-format`) exact-match only - "aka out-format (NOT
     // log-file-format)". The wildcard-able `out-format` entry is left refusable,
     // so `log-format` is the vital name a `refuse options = *` cannot touch.
@@ -38,7 +38,7 @@ const VITAL_OPTIONS: &[&str] = &[
 /// Options refused by default in daemon mode, overridable only by an explicit
 /// negated exact match (e.g. `refuse options = !copy-devices`).
 ///
-/// upstream: options.c:1074-1077 - when `am_daemon`, set_refuse_options() seeds the
+/// upstream: options.c:1124-1127 - when `am_daemon`, set_refuse_options() seeds the
 /// refuse list with `copy-devices` and `write-devices` before applying the
 /// module's `refuse options` rules, so a daemon rejects client device
 /// read/write unless the module explicitly allows it. Both are also vital
@@ -57,7 +57,7 @@ const DEFAULT_REFUSED_OPTIONS: &[&str] = &["copy-devices", "write-devices"];
 /// Vital options (e.g., `--server`, `--sender`, `--dry-run`) cannot be refused
 /// by wildcard patterns and require explicit naming.
 ///
-/// upstream: options.c:984 parse_one_refuse_match() with `wildmatch` semantics.
+/// upstream: options.c:1033 parse_one_refuse_match() with `wildmatch` semantics.
 ///
 /// Test-only: the live refusal point is `refused_client_arg`, applied to the
 /// post-`@RSYNCD: OK` argv as upstream's `parse_arguments()` does. This helper
@@ -66,7 +66,7 @@ const DEFAULT_REFUSED_OPTIONS: &[&str] = &["copy-devices", "write-devices"];
 fn refused_option<'a>(module: &ModuleDefinition, options: &'a [String]) -> Option<&'a str> {
     // No early-out on an empty refuse list: a daemon still refuses the default
     // device options (`copy-devices`/`write-devices`) even with no `refuse
-    // options` line. upstream: options.c:1074-1077.
+    // options` line. upstream: options.c:1124-1127.
     options.iter().find_map(|candidate| {
         let canonical = canonical_option(candidate);
         let short = long_option_short_letter(&canonical);
@@ -83,7 +83,7 @@ fn refused_option<'a>(module: &ModuleDefinition, options: &'a [String]) -> Optio
 /// `long_options[]` is a single table that popt reads in both directions, so
 /// both lookups below derive from this one table and cannot disagree.
 ///
-/// upstream: `options.c:610-875` - the `shortName` and `longName` columns.
+/// upstream: `options.c:640-924` - the `shortName` and `longName` columns.
 struct ShortOption {
     letter: char,
     /// `None` for rows whose `longName` is NULL, matched by letter only.
@@ -92,13 +92,13 @@ struct ShortOption {
 
 /// Upstream's complete short-option column: all 51 letters.
 ///
-/// Verified letter-for-letter against `options.c:609-870` (`long_options[]`,
-/// terminator at :870): oc lacks none of upstream's letters and invents none.
-/// `long_daemon_options[]` at :873 is deliberately out of scope - upstream's
-/// own refuse scan walks only `long_options` (`options.c:980`).
+/// Verified letter-for-letter against `options.c:640-924` (`long_options[]`,
+/// terminator at :924): oc lacks none of upstream's letters and invents none.
+/// `long_daemon_options[]` at :927 is deliberately out of scope - upstream's
+/// own refuse scan walks only `long_options` (`options.c:1047`).
 ///
 /// Deviation from upstream: THREE rows keep an oc-specific `long_name` where
-/// upstream has NULL - `D` (options.c:680), `F` (:751) and `P` (:785). Each over-refuses
+/// upstream has NULL - `D` (options.c:712), `F` (:792) and `P` (:833). Each over-refuses
 /// relative to upstream, which fails CLOSED, so they are an operator-visible
 /// policy decision rather than a bug fix; see the per-row comments below.
 const SHORT_OPTIONS: &[ShortOption] = &[
@@ -327,7 +327,7 @@ fn lookup_short(letter: char) -> Option<&'static ShortOption> {
 /// the refuse-list matcher so rules can reference either form (`refuse options
 /// = verbose` and `= v` are equivalent).
 ///
-/// upstream: `options.c:1000-1001` `parse_one_refuse_match()` - compares the rule
+/// upstream: `options.c:1049-1050` `parse_one_refuse_match()` - compares the rule
 /// against BOTH the `longName` and the `shortName` of every entry.
 fn long_option_short_letter(long_name: &str) -> Option<char> {
     SHORT_OPTIONS
@@ -337,7 +337,7 @@ fn long_option_short_letter(long_name: &str) -> Option<char> {
 }
 
 /// The short name of the `long_options[]` row a refusal names, as
-/// `create_refuse_error()` reports it (options.c:1428-1429).
+/// `create_refuse_error()` reports it (options.c:1535-1536).
 ///
 /// `D`, `F` and `P` are rows of their own upstream with no long name, so no
 /// long option reports them.
@@ -356,20 +356,20 @@ fn refused_short_letter(long_name: &str) -> Option<char> {
 /// `--` prefix to match the upstream `--<longname>` diagnostic) so callers
 /// can include it verbatim in the error message.
 ///
-/// upstream: clientserver.c:1164 - the daemon runs `parse_arguments()` on the
+/// upstream: clientserver.c:1200 - the daemon runs `parse_arguments()` on the
 /// post-OK arg list; popt treats each bundled short letter as a separate
 /// option and rejects any that the module's refuse list disabled.
 fn refused_client_arg(module: &ModuleDefinition, client_args: &[String]) -> Option<String> {
     // No early-out on an empty refuse list: a daemon still refuses the default
     // device options (`copy-devices`/`write-devices`) even with no `refuse
-    // options` line. upstream: options.c:1074-1077.
+    // options` line. upstream: options.c:1124-1127.
 
-    // upstream: options.c:2396-2422 - a `refuse options = delete` rule matches
-    // the single `delete` popt entry, but the enforcement at options.c:2364 is
+    // upstream: options.c:2792-2818 - a `refuse options = delete` rule matches
+    // the single `delete` popt entry, but the enforcement at options.c:2815 is
     // semantic: `if (refused_delete && (delete_mode || missing_args == 2))`.
     // Every delete-timing variant (`--delete-before/during/after/delay`),
     // `--delete-excluded`, `--del`, and `--delete-missing-args` sets
-    // `delete_mode` (options.c:2341-2354), so refusing `delete` refuses them
+    // `delete_mode` (options.c:2792-2805), so refusing `delete` refuses them
     // all. The lexical per-arg scan below only matches e.g. `delete-during`
     // against a `delete*` glob, never the bare `delete` rule, so this semantic
     // pass catches the timing variants the client actually sends on the wire
@@ -380,7 +380,7 @@ fn refused_client_arg(module: &ModuleDefinition, client_args: &[String]) -> Opti
             return Some("--delete".to_owned());
         }
 
-        // upstream: options.c:2424-2433 - `--remove-source-files` inherits the
+        // upstream: options.c:2840-2849 - `--remove-source-files` inherits the
         // refusal of `delete`, but ONLY when this process is the sender:
         // `if (refused_delete && am_sender)`. On a pull the daemon is the
         // sender and would be deleting its OWN module contents, which is what
@@ -391,10 +391,10 @@ fn refused_client_arg(module: &ModuleDefinition, client_args: &[String]) -> Opti
         // Upstream's own comment pins the narrower half: the inference runs off
         // the refusal of "delete" only, never a `delete-FOO` option - and
         // `refused_delete` is set solely by the bare `delete` row
-        // (options.c:1128), which is exactly what `is_option_refused(.., "delete")`
+        // (options.c:1196), which is exactly what `is_option_refused(.., "delete")`
         // asks here.
         // `remove_source_files` is non-zero for the deprecated
-        // `--remove-sent-files` spelling too (options.c:745).
+        // `--remove-sent-files` spelling too (options.c:785).
         if daemon_is_sender(client_args)
             && client_args.iter().any(|arg| {
                 is_long_option(arg, "remove-source-files")
@@ -426,7 +426,7 @@ fn refused_client_arg(module: &ModuleDefinition, client_args: &[String]) -> Opti
                 let Some(option) = lookup_short(letter) else {
                     // Not an option letter. Upstream is position-independent -
                     // popt marks a refused entry wherever it sits in the bundle
-                    // (options.c:1117 rewrites `op->val`, options.c:2045-2049
+                    // (options.c:1185 rewrites `op->val`, options.c:2373-2377
                     // refuses it) - so an unrecognised byte must NOT end the
                     // scan. Breaking here let a client prefix its bundle with
                     // any non-letter and slip the rest past the refuse list
@@ -477,26 +477,26 @@ fn refused_client_arg(module: &ModuleDefinition, client_args: &[String]) -> Opti
 /// must pick a timing. The option reported is the refused one, not the one the
 /// client sent, as `create_refuse_error(refused_X)` names its row.
 ///
-/// upstream: options.c:1765-1768 (`-P`), :2202-2205 (`no-iconv`), :2342-2353
-/// (delete timing), :2551-2567 (`append`/`write-devices`), :2586-2588 and
-/// :2608-2610 (`partial`).
+/// upstream: options.c:1997-2000 (`-P`), :2522-2525 (`no-iconv`), :2793-2804
+/// (delete timing), :3031-3047 (`append`/`write-devices`), :3066-3068 and
+/// :3088-3090 (`partial`).
 fn refused_implied_option(module: &ModuleDefinition, client_args: &[String]) -> Option<String> {
     let has = |name: &str| client_args.iter().any(|arg| is_long_option(arg, name));
     let refused = |name: &str| is_option_refused(module, name, None);
 
-    // upstream: options.c:1765-1768 - `-P` checks both rows before setting
+    // upstream: options.c:1997-2000 - `-P` checks both rows before setting
     // `do_progress` and `keep_partial`. A refused `partial` is reported by the
     // per-letter scan already, since `P` maps to that row.
     if refused("progress") && short_bundles(client_args).any(|letters| letters.contains('P')) {
         return Some("--progress".to_owned());
     }
 
-    // upstream: options.c:2238-2241 - refusing `no-iconv` demands `--iconv`.
+    // upstream: options.c:2522-2525 - refusing `no-iconv` demands `--iconv`.
     if refused("no-iconv") && !client_args.iter().any(|arg| is_long_option(arg, "iconv")) {
         return Some("--no-iconv".to_owned());
     }
 
-    // upstream: options.c:2395-2408 - with no timing named, a bare `--delete`
+    // upstream: options.c:2791-2804 - with no timing named, a bare `--delete`
     // or `--delete-excluded` picks one, and refuses only when both are refused.
     let timing_named = [
         "del",
@@ -515,15 +515,15 @@ fn refused_implied_option(module: &ModuleDefinition, client_args: &[String]) -> 
         return Some("--delete-before".to_owned());
     }
 
-    // upstream: options.c:2606-2622 - `--append` (either form) and
+    // upstream: options.c:3031-3047 - `--append` (either form) and
     // `--write-devices` switch on `inplace`, so they fall under its refusal.
     let append_or_devices = has("append") || has("append-verify") || has("write-devices");
     if append_or_devices && refused("inplace") {
         return Some("--inplace".to_owned());
     }
 
-    // upstream: options.c:2641-2643 - "--inplace implies --partial for refusal
-    // purposes"; :2601-2610 - so does a `--partial-dir` that cleans to nothing.
+    // upstream: options.c:3066-3068 - "--inplace implies --partial for refusal
+    // purposes"; :3081-3090 - so does a `--partial-dir` that cleans to nothing.
     if refused("partial") {
         let inplace = append_or_devices || has("inplace");
         // `clean_fname()` reduces a value made only of `.` and `/` components
@@ -571,9 +571,9 @@ fn is_long_option(arg: &str, long_name: &str) -> bool {
 /// Reports whether the daemon is the sender for this transfer, i.e. the client
 /// is pulling from the module.
 ///
-/// upstream: options.c:868 + :1530-1535 - the client puts `--sender` in the server
+/// upstream: options.c:917 + :1780-1785 - the client puts `--sender` in the server
 /// argv and `OPT_SENDER` sets `am_sender = 1`. `sender` is one of the options a
-/// module may never refuse (options.c:1048, mirrored in [`VITAL_OPTIONS`]), so
+/// module may never refuse (options.c:1116, mirrored in [`VITAL_OPTIONS`]), so
 /// it is always present and never filtered out when the daemon is sending.
 fn daemon_is_sender(client_args: &[String]) -> bool {
     client_args.iter().any(|arg| is_long_option(arg, "sender"))
@@ -583,9 +583,9 @@ fn daemon_is_sender(client_args: &[String]) -> bool {
 /// `refuse options = delete` rule can reject it regardless of which timing
 /// variant the client sent.
 ///
-/// upstream: options.c:2396-2418 - `--delete`, `--del`, every
+/// upstream: options.c:2792-2814 - `--delete`, `--del`, every
 /// `--delete-WHEN` variant, and `--delete-excluded` all set `delete_mode`;
-/// `--delete-missing-args` sets `missing_args = 2`. options.c:2364 then
+/// `--delete-missing-args` sets `missing_args = 2`. options.c:2815 then
 /// refuses the transfer whenever `refused_delete` is set and any of those is
 /// active. `--delete-missing-args` also needs the `missing_args == 2` guard
 /// there, which matches this option once it has been requested.
@@ -607,9 +607,9 @@ fn enables_delete_mode(arg: &str) -> bool {
 /// Long-option spellings that name the same capability, so refusing any one of
 /// them refuses all of them.
 ///
-/// upstream: options.c:1014-1023 `parse_one_refuse_match()` - after an exact
+/// upstream: options.c:1063-1072 `parse_one_refuse_match()` - after an exact
 /// (non-wild) rule matches a row it walks the whole table again and marks every
-/// other row where `same_refuse_action(op, matched_op)` (options.c:948) holds.
+/// other row where `same_refuse_action(op, matched_op)` (options.c:1015) holds.
 /// That predicate folds two rows together when both are constant assignments
 /// to the same destination with the same resulting value
 /// (`refuse_const_assign`), or otherwise when argInfo, val and destination all
@@ -689,7 +689,7 @@ fn names_same_capability(pattern: &str, long_name: &str) -> bool {
 /// ordered refuse list.
 ///
 /// Mirrors upstream `set_refuse_options` / `parse_one_refuse_match`
-/// (options.c:1016, :966): each rule is compared against BOTH the option's `longName`
+/// (options.c:1083, :1033): each rule is compared against BOTH the option's `longName`
 /// and its `shortName`, and rules are applied in the order they appear so the
 /// last match wins. A rule starting with `!` un-refuses a previously matched
 /// option, enabling allow-list configurations like
@@ -699,7 +699,7 @@ fn names_same_capability(pattern: &str, long_name: &str) -> bool {
 /// `a` and `archive` are special-cased to expand to the wildcard
 /// `[ardlptgoD]` so they refuse every short letter implied by upstream's
 /// `OPT_a` POPT alias, matching the `parse_one_refuse_match` rewrite at
-/// options.c:975-978.
+/// options.c:1042-1045.
 ///
 /// When a rule is a wildcard (`*`, `?`, `[`), it cannot affect vital options
 /// (`--server`, `--sender`, `--dry-run`, `-e`, `-s`, ...). Non-wild rules
@@ -710,12 +710,12 @@ fn is_option_refused(
     short_letter: Option<char>,
 ) -> bool {
     let vital = is_option_vital(long_name, short_letter);
-    // upstream: options.c:1074-1077 - a daemon seeds `copy-devices`/`write-devices`
+    // upstream: options.c:1124-1127 - a daemon seeds `copy-devices`/`write-devices`
     // as refused before applying the module's rules. Start from that default so
     // the loop below can only un-refuse them via an explicit negated exact match.
     let mut refused = DEFAULT_REFUSED_OPTIONS.contains(&long_name);
     // Compared in its ORIGINAL case: upstream passes `shortName` to `wildmatch`
-    // verbatim (options.c:983). `-O` and `-o` are separate table rows
+    // verbatim (options.c:1050). `-O` and `-o` are separate table rows
     // (omit-dir-times vs owner) and a rule naming one must not reach the other.
     let short_str = short_letter.map(|c| c.to_string());
 
@@ -725,14 +725,14 @@ fn is_option_refused(
         } else {
             (false, rule.as_str())
         };
-        // The rule is used verbatim (options.c:1085-1088): `--delete` or
+        // The rule is used verbatim (options.c:1135-1138): `--delete` or
         // `delete=x` names no option and so refuses nothing.
         if pattern_raw.is_empty() {
             continue;
         }
         let mut pattern = pattern_raw.to_owned();
 
-        // upstream: options.c:993-996 - `a` / `archive` rules expand to the
+        // upstream: options.c:1042-1045 - `a` / `archive` rules expand to the
         // character class containing every short letter implied by `-a`.
         let is_glob = if pattern == "a" || pattern == "archive" {
             "[ardlptgoD]".clone_into(&mut pattern);
@@ -741,15 +741,15 @@ fn is_option_refused(
             pattern.contains('*') || pattern.contains('?') || pattern.contains('[')
         };
 
-        // upstream: options.c:1068 - vital options (the 1037-1049 list) get `descrip = "a="`
+        // upstream: options.c:1118 - vital options (the 1037-1049 list) get `descrip = "a="`
         // and `parse_one_refuse_match` only updates them when the rule is
-        // exact, never wild (options.c:984-987). Mirror that here so
+        // exact, never wild (options.c:1051-1054). Mirror that here so
         // administrators cannot wreck the handshake with `refuse options = *`.
         if is_glob && vital {
             continue;
         }
 
-        // upstream: options.c:1000-1001 - the rule is tried against both
+        // upstream: options.c:1049-1050 - the rule is tried against both
         // `op->longName` and `op->shortName`, so `!verbose` and `!v` name the
         // same option. Both comparisons are case-SENSITIVE; that is what keeps
         // `[ardlptgoD]` matching `-D` while leaving `-d` alone.
@@ -757,7 +757,7 @@ fn is_option_refused(
         // A non-wild rule names a CAPABILITY, not one spelling of it, so it
         // also covers every other spelling that sets the same thing - see
         // `names_same_capability`. Upstream applies that second pass only when
-        // the match was exact (`if (!is_wild)`, options.c:990),
+        // the match was exact (`if (!is_wild)`, options.c:1057),
         // so the glob arm below deliberately does not consult the aliases.
         let matches = if is_glob {
             refuse_glob_match(&pattern, long_name)
@@ -774,15 +774,15 @@ fn is_option_refused(
         }
     }
 
-    // upstream: options.c:1095-1106 - once the module's own `refuse options`
+    // upstream: options.c:1145-1156 - once the module's own `refuse options`
     // rules have been applied, a daemon appends these refusals unconditionally,
     // so no `!log-file` / `!iconv` negation above can re-enable them:
-    //   - `log-file*` (options.c:1082) refuses both `--log-file` and
+    //   - `log-file*` (options.c:1150) refuses both `--log-file` and
     //     `--log-file-format`, keeping clients from redirecting the daemon's
     //     server-side logging.
-    //   - `iconv` (options.c:1078-1080) is refused only when the module has no
+    //   - `iconv` (options.c:1146-1148) is refused only when the module has no
     //     `charset` configured (`!*lp_charset(module_id)`).
-    //   - `insecure-links` (options.c:1087, new in 3.5.0) is a LOCAL-ONLY
+    //   - `insecure-links` (options.c:1155, new in 3.5.0) is a LOCAL-ONLY
     //     opt-out, so a client must never be able to switch off the daemon's
     //     symlink confinement by sending it. The daemon's own opt-out is the
     //     `insecure links` module parameter, never this flag.
@@ -795,7 +795,7 @@ fn is_option_refused(
     if long_name == "iconv" && module.charset.as_deref().map_or("", str::trim).is_empty() {
         return true;
     }
-    // upstream: options.c:1108-1125 - what the platform cannot honour.
+    // upstream: options.c:1158-1175 - what the platform cannot honour.
     if core::server::server_argv::unsupported_long_option(long_name).is_some() {
         return true;
     }
@@ -805,7 +805,7 @@ fn is_option_refused(
 
 /// Returns true when either the long-form name or the short-letter form is in
 /// the vital list, mirroring upstream's check of both `op->longName` and
-/// `op->shortName` at options.c:1036-1050.
+/// `op->shortName` at options.c:1104-1118.
 fn is_option_vital(long_name: &str, short_letter: Option<char>) -> bool {
     if is_vital_option(long_name) {
         return true;
@@ -834,7 +834,7 @@ fn is_vital_option(canonical: &str) -> bool {
 ///
 /// Delegates to oc's `wildmatch`, which is the port of upstream's `dowild`
 /// (`lib/wildmatch.c:64-298`). Upstream matches refuse rules with exactly that
-/// function and nothing else - `options.c:982-983` calls
+/// function and nothing else - `options.c:1049-1050` calls
 /// `wildmatch(ref, op->longName)` and `wildmatch(ref, shortName)`
 /// unconditionally, for wild and non-wild rules alike.
 ///
@@ -867,7 +867,7 @@ fn canonical_option(text: &str) -> String {
         .next()
         .unwrap_or("");
     // Case is PRESERVED. upstream matches refuse rules with `wildmatch`
-    // (options.c:982-983), not `iwildmatch` - the case-folding variant exists
+    // (options.c:1049-1050), not `iwildmatch` - the case-folding variant exists
     // (lib/wildmatch.c:311-322, `force_lower_case = 1`) and is deliberately not
     // used here, and no `tolower`/`strcasecmp` appears anywhere in the refuse
     // path. Folding merged distinct options: `refuse options = O` also refused
@@ -960,70 +960,70 @@ mod capability_alias_tests {
     /// refusing one upstream no longer knows).
     ///
     /// The oracle below is every non-zero `shortName` in upstream
-    /// `options.c:611-869` (`long_options[]`, opening brace at :609, terminator
-    /// `{0,0,0,0, 0, 0, 0}` at :870), in source order. Three rows carry a NULL
-    /// `longName` and are matched by letter only: `D` (options.c:679), `F`
-    /// (:751) and `P` (:785). `long_daemon_options[]` (options.c:873) is out of
+    /// `options.c:642-923` (`long_options[]`, opening brace at :640, terminator
+    /// `{0,0,0,0, 0, 0, 0}` at :924), in source order. Three rows carry a NULL
+    /// `longName` and are matched by letter only: `D` (options.c:712), `F`
+    /// (:792) and `P` (:833). `long_daemon_options[]` (options.c:927) is out of
     /// scope: the refuse scan walks only `long_options[]`.
     ///
-    /// upstream: options.c:610-876 - the single `long_options[]` popt table.
+    /// upstream: options.c:640-925 - the single `long_options[]` popt table.
     #[test]
     fn short_option_letters_match_upstream_long_options_table() {
         use std::collections::BTreeSet;
 
-        // Every non-zero shortName in options.c:611-869, in source order.
+        // Every non-zero shortName in options.c:642-923, in source order.
         const UPSTREAM_SHORT_LETTERS: &[char] = &[
-            'V', // version          options.c:612
-            'v', // verbose          options.c:613
-            'q', // quiet            options.c:621
-            'h', // human-readable   options.c:625
-            'n', // dry-run          options.c:628
-            'a', // archive          options.c:629
-            'r', // recursive        options.c:630
-            'd', // dirs             options.c:637
-            'p', // perms            options.c:642
-            'E', // executability    options.c:645
-            'A', // acls             options.c:646
-            'X', // xattrs           options.c:649
-            't', // times            options.c:652
-            'U', // atimes           options.c:655
-            'N', // crtimes          options.c:660
-            'O', // omit-dir-times   options.c:663
-            'J', // omit-link-times  options.c:666
-            '@', // modify-window    options.c:669
-            'o', // owner            options.c:673
-            'g', // group            options.c:676
-            'D', // (NULL longName)  options.c:679
-            'l', // links            options.c:691
-            'L', // copy-links       options.c:694
-            'k', // copy-dirlinks    options.c:701
-            'K', // keep-dirlinks    options.c:702
-            'H', // hard-links       options.c:703
-            'R', // relative         options.c:706
-            'I', // ignore-times     options.c:714
-            'x', // one-file-system  options.c:716
-            'u', // update           options.c:719
-            'S', // sparse           options.c:726
-            'F', // (NULL longName)  options.c:751
-            'f', // filter           options.c:752
-            'C', // cvs-exclude      options.c:757
-            'W', // whole-file       options.c:758
-            'c', // checksum         options.c:761
-            'B', // block-size       options.c:766
-            'y', // fuzzy            options.c:770
-            'z', // compress         options.c:773
-            'P', // (NULL longName)  options.c:785
-            'm', // prune-empty-dirs options.c:793
-            'i', // itemize-changes  options.c:800
-            'b', // backup           options.c:805
-            '0', // from0            options.c:814
-            's', // secluded-args    options.c:818
-            'e', // rsh              options.c:837
-            'T', // temp-dir         options.c:839
-            '4', // ipv4             options.c:842
-            '6', // ipv6             options.c:843
-            '8', // 8-bit-output     options.c:844
-            'M', // remote-option    options.c:859
+            'V', // version          options.c:643
+            'v', // verbose          options.c:644
+            'q', // quiet            options.c:652
+            'h', // human-readable   options.c:656
+            'n', // dry-run          options.c:659
+            'a', // archive          options.c:660
+            'r', // recursive        options.c:661
+            'd', // dirs             options.c:668
+            'p', // perms            options.c:673
+            'E', // executability    options.c:676
+            'A', // acls             options.c:677
+            'X', // xattrs           options.c:680
+            't', // times            options.c:685
+            'U', // atimes           options.c:688
+            'N', // crtimes          options.c:693
+            'O', // omit-dir-times   options.c:696
+            'J', // omit-link-times  options.c:699
+            '@', // modify-window    options.c:702
+            'o', // owner            options.c:706
+            'g', // group            options.c:709
+            'D', // (NULL longName)  options.c:712
+            'l', // links            options.c:724
+            'L', // copy-links       options.c:727
+            'k', // copy-dirlinks    options.c:734
+            'K', // keep-dirlinks    options.c:735
+            'H', // hard-links       options.c:736
+            'R', // relative         options.c:739
+            'I', // ignore-times     options.c:748
+            'x', // one-file-system  options.c:752
+            'u', // update           options.c:755
+            'S', // sparse           options.c:767
+            'F', // (NULL longName)  options.c:792
+            'f', // filter           options.c:793
+            'C', // cvs-exclude      options.c:798
+            'W', // whole-file       options.c:799
+            'c', // checksum         options.c:802
+            'B', // block-size       options.c:807
+            'y', // fuzzy            options.c:813
+            'z', // compress         options.c:820
+            'P', // (NULL longName)  options.c:833
+            'm', // prune-empty-dirs options.c:843
+            'i', // itemize-changes  options.c:852
+            'b', // backup           options.c:857
+            '0', // from0            options.c:866
+            's', // secluded-args    options.c:870
+            'e', // rsh              options.c:889
+            'T', // temp-dir         options.c:891
+            '4', // ipv4             options.c:894
+            '6', // ipv6             options.c:895
+            '8', // 8-bit-output     options.c:896
+            'M', // remote-option    options.c:911
         ];
 
         let expected: BTreeSet<char> = UPSTREAM_SHORT_LETTERS.iter().copied().collect();
@@ -1046,7 +1046,7 @@ mod capability_alias_tests {
         let extra: Vec<char> = actual.difference(&expected).copied().collect();
         assert!(
             missing.is_empty() && extra.is_empty(),
-            "oc SHORT_OPTIONS drifted from upstream long_options[] (options.c:610-876): \
+            "oc SHORT_OPTIONS drifted from upstream long_options[] (options.c:640-925): \
              letters upstream has but oc lacks = {missing:?}; \
              letters oc refuses but upstream no longer knows = {extra:?}"
         );
@@ -1058,9 +1058,9 @@ mod short_options_drift_tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// Every short letter in upstream's `long_options[]` (`options.c:610-875`),
+    /// Every short letter in upstream's `long_options[]` (`options.c:640-924`),
     /// paired with the `longName` on the same row. `None` marks the three rows
-    /// upstream leaves NULL - `-D` (:679), `-F` (:751) and `-P` (:785) - which
+    /// upstream leaves NULL - `-D` (:712), `-F` (:792) and `-P` (:833) - which
     /// popt matches by letter only.
     ///
     /// This is the ground truth the [`SHORT_OPTIONS`] table must not drift from.
@@ -1307,7 +1307,7 @@ mod bundle_scan_tests {
     /// leading unknown byte cannot be used to smuggle a refused letter behind it.
     /// `-9z` puts the unknown `9` before the refused `z`.
     ///
-    /// upstream: options.c:1135 rewrites `op->val`, :2045-2049 refuses it - the mark
+    /// upstream: options.c:1185 rewrites `op->val`, :2373-2377 refuses it - the mark
     /// is independent of position in the bundle.
     #[test]
     fn an_unknown_byte_does_not_end_the_bundle_scan() {

@@ -9,7 +9,7 @@
 //! - `match.c:hash_search()` - consumer of rolling checksums during delta detection
 //!
 //! Upstream rsync has no NEON path; aarch64 falls through to the scalar loop
-//! at `target/interop/upstream-src/rsync-3.5.2/checksum.c:303-318`. The
+//! at `target/interop/upstream-src/rsync-3.5.3/checksum.c:342-389`. The
 //! vector-register-resident `s1` / `s2` pattern below mirrors the
 //! x86 SSSE3/SSE2 loop in `simd-checksum-x86_64.cpp:113-314`, adapted to
 //! NEON intrinsics.
@@ -61,7 +61,7 @@ use core::arch::aarch64::{
 use std::sync::OnceLock;
 
 const BLOCK_LEN: usize = 16;
-// upstream: checksum.c:307 - schar *buf treats bytes as signed [-128,127].
+// upstream: checksum.c:346 - schar *buf treats bytes as signed [-128,127].
 // Weights map byte i to (BLOCK_LEN - i) for the prefix-sum contribution to s2.
 const HIGH_WEIGHTS: [i16; 8] = [16, 15, 14, 13, 12, 11, 10, 9];
 const LOW_WEIGHTS: [i16; 8] = [8, 7, 6, 5, 4, 3, 2, 1];

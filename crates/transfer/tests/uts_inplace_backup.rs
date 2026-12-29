@@ -13,9 +13,9 @@
 //! Upstream condition (both from `generator.c`):
 //!   `inplace && make_backups > 0 && fnamecmp_type == FNAMECMP_FNAME`
 //! -> `copy_file(fname, backupptr, ...)` for the whole-file/read-batch case
-//! (`generator.c:2281-2295`), or a copy written through the held `f_copy` for
-//! the delta case (`generator.c:2328-2348`), then the `INFO_GTE(BACKUP, 1)`
-//! "backed up X to Y" line at `generator.c:2448-2450`.
+//! (`generator.c:2763-2766`), or a copy written through the held `f_copy` for
+//! the delta case (`generator.c:2806-2809`), then the `INFO_GTE(BACKUP, 1)`
+//! "backed up X to Y" line at `generator.c:2930-2932`.
 //!
 //! # Why this matters
 //!

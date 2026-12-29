@@ -325,9 +325,9 @@ fn build_handshake_result(
         buffered: buffered_data,
         compat_exchanged: false,
         client_args: Some(client_args),
-        // upstream: clientserver.c:1297-1298 - the reconciled minimum of the
+        // upstream: clientserver.c:1333-1334 - the reconciled minimum of the
         // client's forwarded `--timeout` and the module's `timeout` directive,
-        // which is what `main.c:1313` then advertises as `MSG_IO_TIMEOUT`.
+        // which is what `main.c:1430` then advertises as `MSG_IO_TIMEOUT`.
         io_timeout: io_timeout.map(NonZeroU64::get),
         negotiated_algorithms: None,
         compat_flags: None,
@@ -342,7 +342,7 @@ struct FatalReportState {
     logged: AtomicBool,
     /// Marked when a receiving module crosses upstream's receiver/generator
     /// fork, which decides the process the trailer names.
-    /// upstream: main.c:1077 do_recv()
+    /// upstream: main.c:1141 do_recv()
     fork_point: Arc<core::server::ForkPoint>,
     /// The root of the served module, which no reported name may show.
     module_root: Option<core::server::ServedRoot>,
@@ -363,14 +363,14 @@ fn run_daemon_transfer(
     log_sink: Option<&SharedLogSink>,
     report: &FatalReportState,
 ) -> ServerResult {
-    // upstream: clientserver.c:1182 - a socket daemon clears `msgs2stderr`, so
+    // upstream: clientserver.c:1218 - a socket daemon clears `msgs2stderr`, so
     // its fatal cause and log_exit() trailer travel to the client as MSG_ERROR
     // frames. The brand is the daemon binary's own, from argv[0].
     let role = config.role;
-    // upstream: log.c:390-407 - rwrite() hands a daemon's message to logit()
+    // upstream: log.c:586-598 - rwrite() hands a daemon's message to logit()
     // before it frames it for the peer, so the log keeps the cause and trailer
     // even when the client exits on the first frame and its remote shell
-    // takes this process down with it (cleanup.c:203-204 kill_all()).
+    // takes this process down with it (cleanup.c:221-222 kill_all()).
     let fatal_report = move |error: &io::Error, code: i32| {
         let lines = fatal_lines(error, code, role, report);
         if let Some(log) = log_sink {
@@ -411,7 +411,7 @@ fn log_fatal_lines(log: &SharedLogSink, lines: &[Vec<u8>]) {
 ///
 /// A per-directory filter file is named relative to the module.
 ///
-/// upstream: rsync.c:987-995 who_am_i(), main.c:1077 do_recv()
+/// upstream: rsync.c:1074-1082 who_am_i(), main.c:1141 do_recv()
 fn fatal_lines(
     error: &io::Error,
     code: i32,
@@ -431,16 +431,16 @@ fn fatal_lines(
 
 /// Renders one per-file daemon transfer-log line into the module's `log format`.
 ///
-/// This is the daemon's own `log_item(FLOG)` write (upstream `log.c:951-959`),
+/// This is the daemon's own `log_item(FLOG)` write (upstream `log.c:1146-1154`),
 /// invoked once per processed entry by the transfer engine, in flist-index
 /// order, before the transfer ends. The `%i` string is pre-rendered with the correct
 /// direction glyph by the sending/receiving context; here the row's per-file
 /// fields fill the module format alongside the constant connection fields.
-/// A deletion row is upstream's `log_delete()` write instead (log.c:1012-1016).
+/// A deletion row is upstream's `log_delete()` write instead (log.c:1207-1211).
 struct DaemonFileLogWriter {
     log: SharedLogSink,
     fmt: String,
-    /// upstream `logfile_format_has_o_or_i` (clientserver.c:831): whether a
+    /// upstream `logfile_format_has_o_or_i` (clientserver.c:867): whether a
     /// deletion renders through `fmt` or through the fixed `deleting %n`.
     fmt_has_o_or_i: bool,
     operation: TransferOperation,
@@ -454,8 +454,8 @@ struct DaemonFileLogWriter {
 
 impl DaemonFileLog for DaemonFileLogWriter {
     fn on_entry(&self, row: &DaemonLogRow) {
-        // upstream: log.c:1012-1016 log_delete() falls back to "deleting %n" when
-        // the format has neither %o nor %i; log.c:871 log_item() writes no row
+        // upstream: log.c:1207-1211 log_delete() falls back to "deleting %n" when
+        // the format has neither %o nor %i; log.c:1151 log_item() writes no row
         // for an empty format.
         let (fmt, operation) = if row.deleted {
             let fmt = if self.fmt_has_o_or_i {
@@ -469,7 +469,7 @@ impl DaemonFileLog for DaemonFileLogWriter {
         } else {
             (self.fmt.as_str(), self.operation)
         };
-        // upstream: log.c:780 `%t` renders timestring(time(NULL)) at the moment
+        // upstream: log.c:975 `%t` renders timestring(time(NULL)) at the moment
         // the line is written; per-file lines flush right after the transfer.
         let timestamp = logging_sink::logfile::format_log_timestamp(SystemTime::now());
         let filename = row.name.to_string_lossy();
@@ -522,7 +522,7 @@ impl DaemonFileLog for DaemonFileLogWriter {
     }
 
     fn on_message(&self, line: &[u8]) {
-        // upstream: log.c:143 - logit() writes the message bytes behind the log
+        // upstream: log.c:202 - logit() writes the message bytes behind the log
         // file's own timestamp and pid prefix.
         log_raw_line(&self.log, line);
     }
@@ -538,8 +538,8 @@ impl DaemonFileLog for DaemonFileLogWriter {
 /// its end (0, or the RERR_* its I/O errors map to), `Err` for one a fatal
 /// error stopped.
 ///
-/// upstream: cleanup.c:214-219 maps the run's `io_error` and `got_xfer_error`
-/// into the exit code; cleanup.c:223-224 has a daemon always call log_exit().
+/// upstream: cleanup.c:232-237 maps the run's `io_error` and `got_xfer_error`
+/// into the exit code; cleanup.c:244-245 has a daemon always call log_exit().
 fn execute_transfer(
     ctx: &ModuleRequestContext<'_>,
     config: ServerConfig,
@@ -552,9 +552,9 @@ fn execute_transfer(
 ) -> Result<i32, i32> {
     if let Some(log) = ctx.log_sink {
         // upstream: the daemon sender announces the walk with the FLOG-only
-        // `building file list` (flist.c:2760) and the daemon receiver mirrors
-        // it with `receiving file list` (flist.c:3123); both land in the
-        // daemon log via rwrite()'s am_daemon branch (log.c:290-303).
+        // `building file list` (flist.c:2848) and the daemon receiver mirrors
+        // it with `receiving file list` (flist.c:3226); both land in the
+        // daemon log via rwrite()'s am_daemon branch (log.c:588-599).
         let banner = match role {
             ServerRole::Generator => "building file list",
             ServerRole::Receiver => "receiving file list",
@@ -562,7 +562,7 @@ fn execute_transfer(
         log_message(log, &rsync_info!(banner).with_role(Role::Daemon));
     }
 
-    // upstream: clientserver.c:827-830 - a module with `transfer logging = yes`
+    // upstream: clientserver.c:863-866 - a module with `transfer logging = yes`
     // makes the daemon write one `log_item(FLOG)` line per processed file. Build
     // the per-file sink so the transfer engine can render each entry into the
     // module's `log format`; `%i` renders on the daemon path whenever the format
@@ -570,7 +570,7 @@ fn execute_transfer(
     // independently of the client's `-i`.
     //
     // The writer exists whenever the daemon has a log sink, because upstream's
-    // rwrite() (log.c:312) logs every diagnostic on `am_daemon` whether or not
+    // rwrite() (log.c:588) logs every diagnostic on `am_daemon` whether or not
     // the module has `transfer logging`; the per-file rows stay gated on it.
     let transfer_format = transfer_log_format(module);
     let daemon_log = ctx.log_sink.map(|log| {
@@ -621,7 +621,7 @@ fn execute_transfer(
 
     // Diagnostics emitted while the transfer ran go to the daemon log.
     //
-    // upstream: log.c:390-407 `else if (am_daemon || logfile_name)` calls
+    // upstream: log.c:586-598 `else if (am_daemon || logfile_name)` calls
     // `logit()` for EVERY code that reaches it, not for `FLOG` alone - `FLOG`
     // is merely the code that `return`s afterwards instead of also reaching
     // the stream switch. So a daemon that raises `FERROR` mid-session logs it
@@ -647,24 +647,24 @@ fn execute_transfer(
                 ServerStats::Receiver(stats) => (stats.io_error, stats.got_xfer_error),
             };
             let code = core::exit_code::io_error_exit_code(io_error, got_xfer_error).unwrap_or(0);
-            // upstream: log.c:1029 - only the sender's totals are whole before
+            // upstream: log.c:1224 - only the sender's totals are whole before
             // the run ends, so a receiver logs them only for a clean exit. The
             // end-of-run exit_cleanup(0) sets `am_server = 2`, which keeps a
-            // nonzero code's trailer out of the log (cleanup.c:121-122,
-            // log.c:947).
+            // nonzero code's trailer out of the log (cleanup.c:140-141,
+            // log.c:1230).
             if let Some(log) = ctx.log_sink
                 && (code == 0 || role == ServerRole::Generator)
             {
                 // The per-file transfer-log lines are written by the transfer
                 // engine's daemon-log hook (see `DaemonFileLogWriter`), one row
                 // per processed entry in flist-index order - mirroring upstream's
-                // per-file `log_item(FLOG)` (receiver.c:1290 / sender.c:787).
+                // per-file `log_item(FLOG)` (receiver.c:1424 / sender.c:884).
                 // Only the totals trailer is emitted here.
                 //
-                // upstream: cleanup.c:223-227 - `am_daemon` always runs
+                // upstream: cleanup.c:243-247 - `am_daemon` always runs
                 // log_exit(), whose FLOG totals trailer
                 // `sent %s bytes  received %s bytes  total size %s`
-                // (log.c:942, plain `big_num()` digits) closes every
+                // (log.c:1225, plain `big_num()` digits) closes every
                 // daemon transfer in the log.
                 let (sent, received, total_size) = match &server_stats {
                     ServerStats::Generator(stats) => {
@@ -684,10 +684,10 @@ fn execute_transfer(
             Ok(code)
         }
         Err(err) => {
-            // upstream: cleanup.c:113-117 - the session exits with the peer's
-            // MSG_ERROR_EXIT value (io.c:1930) or its own RERR_*, and a
+            // upstream: cleanup.c:129-134 - the session exits with the peer's
+            // MSG_ERROR_EXIT value (io.c:2069) or its own RERR_*, and a
             // daemon logit()s the cause and the log_exit() trailer it reports
-            // (log.c:310-327, log.c:947-963).
+            // (log.c:586-598, log.c:1230-1246).
             let code = core::server::remote_exit_code(&err)
                 .unwrap_or_else(|| core::server::error::rerr_for_io_error(&err));
             if let Some(log) = ctx.log_sink

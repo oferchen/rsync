@@ -169,9 +169,9 @@ fn single_char_wildcard_exclude_does_not_block_top_level_deletion() {
 /// destination file inside it survives - exactly as upstream preserves it.
 ///
 /// Upstream only calls `generator.c:delete_in_dir()` for a file-list directory
-/// that carries `FLAG_CONTENT_DIR` (generator.c:382, 1534, 2317). An implied
+/// that carries `FLAG_CONTENT_DIR` (generator.c:443, 2364, 3328). An implied
 /// parent dir created to hold a `--files-from` entry has that flag cleared
-/// (`flist.c:2174 flags & ~FLAG_CONTENT_DIR`), so it is never a delete-scan
+/// (`flist.c:2251 flags & ~FLAG_CONTENT_DIR`), so it is never a delete-scan
 /// target and its extraneous contents are left in place. Registering every
 /// file-list directory as a scan target (keying it off the parent-of-a-visible
 /// child) deleted `subdir/stale.txt` here, which upstream keeps - a silent
@@ -267,7 +267,7 @@ fn receiver_set_and_get_filter_chain() {
 /// client-side rule.
 ///
 /// upstream: `exclude.c:parse_filter_str()` parses argv rules into the single
-/// `filter_list` that `flist.c:3666 is_excluded()` consults during prune.
+/// `filter_list` that `flist.c:3769 is_excluded()` consults during prune.
 #[test]
 fn client_pull_populates_filter_chain_from_cli_rules() {
     use protocol::filters::{FilterRuleWireFormat, RuleType};
@@ -368,7 +368,7 @@ fn delete_ordinary_subdir_succeeds_with_no_io_error() {
 /// A destination subdirectory replaced by a symlink that leaves the
 /// destination is no directory to sweep: it is passed over without an error.
 ///
-/// upstream: generator.c:425-427 `do_delete_pass()`.
+/// upstream: generator.c:451-453 `do_delete_pass()`.
 #[cfg(unix)]
 #[test]
 fn delete_pass_passes_over_an_escaping_dir_symlink() {
@@ -379,8 +379,8 @@ fn delete_pass_passes_over_an_escaping_dir_symlink() {
 /// nothing below it is removed: each removal goes through the confined unlink,
 /// which refuses and reports the transfer error that lifts the exit code to 23.
 ///
-/// upstream: flist.c:2373 - `get_dirlist()` opens with a plain `opendir()`;
-/// syscall.c:866-924 - `do_unlink_at()` resolves the parent with
+/// upstream: flist.c:2413 - `get_dirlist()` opens with a plain `opendir()`;
+/// syscall.c:1250-1310 - `do_unlink_at()` resolves the parent with
 /// `secure_relative_dirfd()`, which refuses the escape with `ELOOP`.
 #[cfg(unix)]
 #[test]

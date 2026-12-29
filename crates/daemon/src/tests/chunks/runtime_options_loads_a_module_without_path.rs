@@ -1,7 +1,7 @@
 /// A module with no `path` loads; it is refused only when selected.
 ///
 /// upstream: rsync_module() replies `@ERROR: no path setting.` when a client
-/// selects it (clientserver.c:877-881); lp_load() accepts the section.
+/// selects it (clientserver.c:917-921); lp_load() accepts the section.
 #[test]
 fn runtime_options_loads_a_module_without_path() {
     let mut file = NamedTempFile::new().expect("config file");

@@ -9,7 +9,7 @@
 //! 3.5.2 at hand, each row also runs with its client, and with its client and
 //! daemon.
 //!
-//! upstream: options.c:1526 - one `poptGetNextOpt()` loop reads every word.
+//! upstream: options.c:1757 - one `poptGetNextOpt()` loop reads every word.
 #![cfg(unix)]
 
 use std::fs;
@@ -413,7 +413,7 @@ fn a_dry_run_of_the_daemon_alone_sends_no_file() {
                         continue;
                     }
                     // The daemon ends with 2. A client that pulls is told so
-                    // from protocol 31 on (cleanup.c:242-257); below, the
+                    // from protocol 31 on (cleanup.c:262-277); below, the
                     // closed connection is an error of its own. That holds
                     // for old files in the destination, as here: without them
                     // a client of rsync 3.5.2 stops by itself, with other
@@ -585,7 +585,7 @@ fn assert_words(direction: Direction, options: &[&str], words: &'static str, des
 /// openrsync, the rsync of macOS, sends every option in a word of its own.
 ///
 /// The daemon stores a pushed symlink with a prefix that disables it, because
-/// the module has no chroot (clientserver.c:1074-1075).
+/// the module has no chroot (clientserver.c:1110-1111).
 #[test]
 fn the_words_of_openrsync_are_all_read() {
     let archive = |link: &str| {
@@ -610,8 +610,8 @@ fn the_words_of_openrsync_are_all_read() {
 /// the client which timeout is in force: the shorter of the client's and the
 /// module's.
 ///
-/// upstream: options.c:2575, clientserver.c:1297-1298, main.c:1315-1316, and
-/// io.c:1771-1775 for the line that the client prints.
+/// upstream: options.c:2991, clientserver.c:1333-1334, main.c:1429-1430, and
+/// io.c:1876-1880 for the line that the client prints.
 #[test]
 fn a_timeout_value_in_a_word_of_its_own_is_read() {
     let words = "--server --sender -te.LsfxCIvu --dirs --timeout 15";
@@ -678,7 +678,7 @@ fn hook_line(cell: &Cell) -> String {
 
 /// The hook gets the client's words as they were sent, not as they are read.
 ///
-/// upstream: clientserver.c:624-630 write_pre_exec_args() passes on the argv
+/// upstream: clientserver.c:658-664 write_pre_exec_args() passes on the argv
 /// of read_args().
 #[test]
 fn the_pre_xfer_hook_gets_the_words_as_sent() {
@@ -754,7 +754,7 @@ fn an_unknown_option_in_a_later_word_is_refused() {
 /// The hook also runs for a client whose options are refused, with the exit
 /// code of the refusal.
 ///
-/// upstream: clientserver.c:968-997 - the process that runs the hook waits for
+/// upstream: clientserver.c:1004-1033 - the process that runs the hook waits for
 /// the one that parses the options, however that one ends.
 #[test]
 fn the_post_xfer_hook_runs_after_an_unknown_option() {

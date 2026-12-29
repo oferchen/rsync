@@ -193,9 +193,9 @@ fn execute_without_specials_records_skip_event() {
 /// Verifies that skipping a non-regular source emits the upstream
 /// `--info=NONREG` notice through the diagnostic event queue.
 ///
-/// NONREG sits in upstream's `info_verbosity[0]` table (options.c:257) and
+/// NONREG sits in upstream's `info_verbosity[0]` table (options.c:281) and
 /// is therefore enabled by default at level 1, independent of `-v`. The
-/// emitted wording mirrors `generator.c:2113`:
+/// emitted wording mirrors `generator.c:2557`:
 /// `skipping non-regular file "<path>"`.
 #[cfg(unix)]
 #[test]
@@ -245,7 +245,7 @@ fn skipping_non_regular_emits_info_nonreg_notice() {
 }
 
 /// Verifies that `--info=nononreg` (level 0) suppresses the NONREG notice,
-/// matching upstream's `INFO_GTE(NONREG, 1)` gate (generator.c:2151).
+/// matching upstream's `INFO_GTE(NONREG, 1)` gate (generator.c:2554).
 #[cfg(unix)]
 #[test]
 fn nononreg_suppresses_info_nonreg_notice() {
@@ -376,7 +376,7 @@ fn execute_with_one_file_system_sends_mount_point_without_contents() {
             .join("file.txt")
             .exists()
     );
-    // upstream: flist.c:1727-1728 - a single -x sends the mount point as an
+    // upstream: flist.c:1786-1787 - a single -x sends the mount point as an
     // empty directory (FLAG_MOUNT_DIR, no FLAG_CONTENT_DIR).
     let mount = destination.join("source").join("mount");
     assert!(mount.is_dir());
@@ -1072,7 +1072,7 @@ fn execute_recopy_fifo_reuses_existing_same_identity_fifo() {
 
     let metadata = fs::symlink_metadata(&dest_fifo).expect("dest metadata");
     assert!(metadata.file_type().is_fifo());
-    // upstream: generator.c:2088-2099 - an existing FIFO of the same _S_IFMT
+    // upstream: generator.c:2491-2502 - an existing FIFO of the same _S_IFMT
     // bucket quick-checks equal, so the generator applies attributes in place
     // (set_file_attrs) and itemizes iflags=0 (`.S...`), never recreating the
     // node; it is therefore NOT counted as a created special. Before the
@@ -1081,7 +1081,7 @@ fn execute_recopy_fifo_reuses_existing_same_identity_fifo() {
     assert_eq!(
         report.summary().fifos_created(),
         0,
-        "a metadata-only FIFO change is not a creation (upstream generator.c:2096)"
+        "a metadata-only FIFO change is not a creation (upstream generator.c:2499)"
     );
     assert!(
         report
@@ -1523,9 +1523,9 @@ fn execute_fifo_produces_fifo_copied_event() {
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:584` - `itemize()` sets `ITEM_IS_NEW` when `statret < 0`
+/// - `generator.c:667` - `itemize()` sets `ITEM_IS_NEW` when `statret < 0`
 ///   (the destination special file did not exist).
-/// - `log.c:768-769` - `ITEM_IS_NEW` fills itemize slots 2-10 with `+`.
+/// - `log.c:1048-1049` - `ITEM_IS_NEW` fills itemize slots 2-10 with `+`.
 #[cfg(unix)]
 #[test]
 fn execute_fifo_creation_sets_was_created_for_itemize() {
@@ -1840,7 +1840,7 @@ fn execute_copy_unsafe_links_in_tree_preserves_safe_and_dereferences_unsafe() {
 /// `--info=SYMSAFE` notice once for each unsafe symlink that gets
 /// followed.
 ///
-/// Mirrors `flist.c:495-500` in upstream rsync 3.5.1:
+/// Mirrors `flist.c:514-519` in upstream rsync 3.5.3:
 /// ```c
 /// if (copy_unsafe_links && unsafe_symlink(linkbuf, path)) {
 ///     if (INFO_GTE(SYMSAFE, 1)) {
@@ -1909,7 +1909,7 @@ fn copy_unsafe_links_emits_info_symsafe_notice() {
 
 /// Verifies that the default verbosity configuration (no `--info=SYMSAFE`)
 /// suppresses the notice during a `--copy-unsafe-links` dereference,
-/// matching upstream's `INFO_GTE(SYMSAFE, 1)` gate (flist.c:496).
+/// matching upstream's `INFO_GTE(SYMSAFE, 1)` gate (flist.c:515).
 #[cfg(unix)]
 #[test]
 fn copy_unsafe_links_default_verbosity_suppresses_info_symsafe_notice() {

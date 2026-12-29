@@ -6,7 +6,7 @@
 //! address from the environment and seeds it with `0.0.0.0`:
 //!
 //! ```c
-//! /* clientname.c:63-78 */
+//! /* clientname.c:62-77 */
 //! if (am_daemon < 0) {              /* daemon over --rsh mode */
 //!     strlcpy(ipaddr_buf, "0.0.0.0", sizeof ipaddr_buf);
 //!     if ((env_str = getenv("REMOTE_HOST"))    != NULL
@@ -119,9 +119,9 @@ fn pull_with(binary: &Path, root: &Path, peer_env: Option<(&str, &str)>) -> Outp
 
     let mut cmd = Command::new(binary);
     cmd.current_dir(root)
-        // upstream: flist.c:2974-2977 - a directory operand is skipped outright
+        // upstream: flist.c:3061-3064 - a directory operand is skipped outright
         // ("skipping directory .") unless `xfer_dirs` is on, and `xfer_dirs`
-        // comes from `-r`, `-d`, or `--list-only` (options.c:2323-2329). This
+        // comes from `-r`, `-d`, or `--list-only` (options.c:2774-2780). This
         // fixture's admit/deny signal is "did payload.txt arrive", so without
         // `-r` the admitted case would deliver nothing either and the control
         // could not discriminate. Verified against a real rsync 3.5.0 daemon.
@@ -152,7 +152,7 @@ fn transferred(output: &Output, dest: &Path) -> bool {
 /// THE headline case. Before this fix the daemon fabricated `127.0.0.1`, so the
 /// canonical "local only" rule matched a client that is not local at all.
 ///
-/// upstream: clientname.c:65 seeds `0.0.0.0`, which matches no loopback token.
+/// upstream: clientname.c:64 seeds `0.0.0.0`, which matches no loopback token.
 #[test]
 fn loopback_allow_does_not_admit_a_remote_shell_client() {
     let (tmp, root) = setup("127.0.0.1");
@@ -171,7 +171,7 @@ fn loopback_allow_does_not_admit_a_remote_shell_client() {
 /// does it, the matching allow rule admits. Without this, the denial above
 /// would also pass on a daemon that denied everything unconditionally.
 ///
-/// upstream: clientname.c:66 - `REMOTE_HOST` is the first variable consulted.
+/// upstream: clientname.c:65 - `REMOTE_HOST` is the first variable consulted.
 #[test]
 fn remote_host_env_admits_the_matching_allow_rule() {
     let (tmp, root) = setup(PEER_IP);
@@ -189,7 +189,7 @@ fn remote_host_env_admits_the_matching_allow_rule() {
 /// `SSH_CONNECTION` carries four space-separated fields; only the first is the
 /// peer. A build that used the whole value would fail to parse it and deny.
 ///
-/// upstream: clientname.c:70-74 - truncate at the first space.
+/// upstream: clientname.c:69-73 - truncate at the first space.
 #[test]
 fn ssh_connection_env_is_truncated_to_the_peer_address() {
     let (tmp, root) = setup(PEER_IP);
@@ -232,7 +232,7 @@ fn subnet_allow_does_not_admit_an_unknown_peer() {
 /// The deny direction: `hosts deny` must see the peer `sshd` reported, or a
 /// deny rule naming an abusive client is silently bypassed.
 ///
-/// upstream: clientname.c:66-77 feeds `allow_access()` (access.c) the address
+/// upstream: clientname.c:65-76 feeds `allow_access()` (access.c) the address
 /// from `SSH_CONNECTION`.
 #[test]
 fn ssh_connection_peer_is_refused_by_a_matching_deny_rule() {
@@ -277,7 +277,7 @@ fn leading_zero_peer_admitted(binary: &Path, rule: &str) -> bool {
 
 /// Task 754: a leading-zero peer string must not slip past a deny rule.
 ///
-/// upstream: clientname.c:76 `valid_ipaddr()` accepts `010.1.2.3` and keeps it
+/// upstream: clientname.c:75 `valid_ipaddr()` accepts `010.1.2.3` and keeps it
 /// as the peer string; access.c:219 `match_address()` then parses it with
 /// `getaddrinfo(AI_NUMERICHOST)`, which on glibc and musl reads `010` as octal,
 /// so the peer is 8.1.2.3 and `hosts deny = 8.1.2.3` refuses it. oc read the

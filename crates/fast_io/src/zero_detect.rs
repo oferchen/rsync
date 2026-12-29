@@ -144,7 +144,7 @@ pub enum SparseSpan {
 /// zero probe. A buffer without long zero runs costs one byte read per
 /// `min_hole` bytes.
 ///
-/// upstream: fileio.c:130-189 `write_sparse()` - `l1`/`l2` are the leading and
+/// upstream: fileio.c:133-195 `write_sparse()` - `l1`/`l2` are the leading and
 /// trailing runs, and the `z < SPARSE_WRITE_SIZE` test keeps short interior
 /// runs inside the data span.
 ///
@@ -450,7 +450,7 @@ mod tests {
     use super::*;
 
     /// Byte-at-a-time transcription of upstream `write_sparse()`'s scan.
-    /// upstream: fileio.c:130-189
+    /// upstream: fileio.c:133-195
     fn reference_spans(buf: &[u8], min_hole: usize) -> Vec<SparseSpan> {
         let len = buf.len();
         let mut l1 = 0;
@@ -527,7 +527,7 @@ mod tests {
         assert_eq!(spans(&buf, 1024), [SparseSpan::Data(0..65_536)]);
     }
 
-    /// upstream: fileio.c:163 - `if (z < SPARSE_WRITE_SIZE)` keeps the run in
+    /// upstream: fileio.c:169 - `if (z < SPARSE_WRITE_SIZE)` keeps the run in
     /// the data span; a run of exactly the threshold is a hole.
     #[test]
     fn sparse_spans_interior_run_threshold_is_inclusive() {
@@ -548,7 +548,7 @@ mod tests {
         }
     }
 
-    /// upstream: fileio.c:134-137 - `l1` and `l2` are deferred whatever their
+    /// upstream: fileio.c:137-140 - `l1` and `l2` are deferred whatever their
     /// length, so they can merge with the neighbouring writes' zeros.
     #[test]
     fn sparse_spans_edge_runs_are_zeros_at_any_length() {

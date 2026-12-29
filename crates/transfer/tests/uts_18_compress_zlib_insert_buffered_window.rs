@@ -1,10 +1,10 @@
 //! UTS-NEXTEST-EDGE.n: nextest port of the upstream
-//! `compress-zlib-insert_test.py` scenario, locking in the BufferedMap
+//! `compress-zlib-insert.py` scenario, locking in the BufferedMap
 //! window-length clamp from UTS-18.g.1/.g.2/.g.3.
 //!
 //! # Background
 //!
-//! Upstream rsync's `compress-zlib-insert_test.py` (testsuite issue #951)
+//! Upstream rsync's `compress-zlib-insert.py` (testsuite issue #951)
 //! exercises `-z` / `-zz` against an incompressible basis whose tail sits
 //! near the basis-window edge. The transfer routes the basis through
 //! `map_file`/`map_ptr` (`fileio.c`), and a defect in our buffered mapper's
@@ -52,8 +52,8 @@
 //!
 //! # Upstream references
 //!
-//! - Upstream test: `testsuite/compress-zlib-insert_test.py` (issue #951).
-//! - Upstream code path: `fileio.c:map_ptr()` lines 338-417.
+//! - Upstream test: `testsuite/tests/transfer/compress-zlib-insert.py` (issue #951).
+//! - Upstream code path: `fileio.c:map_ptr()` lines 457-541.
 //! - In-tree lineage: UTS-18.f (panic-to-Err guard), UTS-18.g.1/.g.2/.g.3
 //!   (window_len clamp), EDG-PANIC.3 (negative-bounds coverage).
 

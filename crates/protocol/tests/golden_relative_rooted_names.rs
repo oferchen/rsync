@@ -5,9 +5,9 @@
 //! `--write-batch` push, protocol 33, compat flags 0x1fe) for
 //! `rsync -tR /tmp/fanc-rel-27VyLi/abs/x host:dst/`: the three implied parent
 //! directories and the file. Without a `/./` pivot the whole operand is the
-//! name (flist.c:2887-2888 `fn = fbuf`), the sender never strips its root
-//! (flist.c:3070 `flist_sort_and_clean(flist, 0)`), and the receiver strips it
-//! only after its sort (flist.c:3316-3319, flist.c:3662-3674).
+//! name (flist.c:2964-2965 `fn = fbuf`), the sender never strips its root
+//! (flist.c:3162 `flist_sort_and_clean(flist, 0)`), and the receiver strips it
+//! only after its sort (flist.c:3408-3411, flist.c:3754-3766).
 //!
 //! The entry keeps the stripped name, which is the path the file lands at, and
 //! carries the slash as [`FileEntry::is_rooted`].
@@ -126,7 +126,7 @@ fn an_unrooted_name_is_sent_without_the_slash() {
 }
 
 /// Without `--relative` the same list is refused at its first name, with
-/// rsync 3.5.2's message (flist.c:1080-1083) and `RERR_UNSUPPORTED`.
+/// rsync 3.5.2's message (flist.c:1097-1100) and `RERR_UNSUPPORTED`.
 #[test]
 fn a_rooted_name_is_refused_without_relative() {
     let error = match decode(false) {

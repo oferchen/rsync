@@ -3,7 +3,7 @@
 //! `FERROR` line and keeps going, exactly as rsync 3.5.1 does:
 //!
 //! ```c
-//! /* receiver.c:1318-1325 - recv_files() */
+//! /* receiver.c:1478-1485 - recv_files() */
 //!         } else if (keep_partial && partialptr && (!one_inplace || delay_updates)) {
 //!                 if (!handle_partial_dir(partialptr, PDIR_CREATE)) {
 //!                         rprintf(FERROR,

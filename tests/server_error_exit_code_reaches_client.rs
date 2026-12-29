@@ -2,17 +2,17 @@
 //! `RERR_*` code, carried by `MSG_ERROR_EXIT`.
 //!
 //! Upstream's `_exit_cleanup()` writes the code it is about to exit with onto
-//! the multiplexed stream before the process ends (cleanup.c:242-258), and the
+//! the multiplexed stream before the process ends (cleanup.c:263-279), and the
 //! peer's `read_a_msg()` turns receipt of that frame into the NORETURN
-//! `_exit_cleanup(val, __FILE__, 0 - __LINE__)` (io.c:1892-1930). The client
+//! `_exit_cleanup(val, __FILE__, 0 - __LINE__)` (io.c:2069-2107). The client
 //! therefore exits with the *server's* code, not with whatever the connection
 //! dropping happened to look like locally.
 //!
 //! The fixture is a push whose server receiver cannot create the destination
 //! root: get_local_name() reports `mkdir %s failed` and exits `RERR_FILEIO`
-//! whatever the errno (main.c:817-821). It runs before do_recv() forks
-//! (main.c:1248), so the line and the trailer name the unforked `Receiver`
-//! (rsync.c:987-995). Measured against the rsync 3.5.1 tarball build over a
+//! whatever the errno (main.c:871-875). It runs before do_recv() forks
+//! (main.c:1362), so the line and the trailer name the unforked `Receiver`
+//! (rsync.c:1074-1082). Measured against the rsync 3.5.1 tarball build over a
 //! remote shell (3.5.2 gives the same codes):
 //!
 //! | client | server | protocol | client-observed exit |
@@ -20,7 +20,7 @@
 //! | rsync  | rsync  | 32       | 11                   |
 //! | rsync  | rsync  | 30       | 12                   |
 //!
-//! The protocol split is upstream's gate. `cleanup.c:245` reads
+//! The protocol split is upstream's gate. `cleanup.c:265` reads
 //! `protocol_version >= 31 || am_receiver`, but `am_receiver` selects the forked
 //! receiver child's *sibling* message channel, not the socket; a single-process
 //! port must gate on the protocol version alone, which is exactly what the two
@@ -28,7 +28,7 @@
 //!
 //! Every cell runs under the oc client and, when it is installed, the 3.5.2
 //! client. The latter answers the frame with `kill_all(SIGUSR1)`
-//! (cleanup.c:202-203); the remote shell execs the server, so that kill lands
+//! (cleanup.c:221-222); the remote shell execs the server, so that kill lands
 //! on the server itself, and only a report printed before the frame survives.
 
 #![cfg(unix)]
@@ -181,14 +181,14 @@ fn push_into_unwritable_parent(client: &Path, extra: &[&str]) -> (i32, String, P
 /// The server's own report: rsyserr()'s line, then log_exit()'s `RERR_FILEIO`
 /// trailer naming the unforked receiver, each exactly once and in that order.
 ///
-/// upstream: main.c:817-821, log.c:1025-1051, rsync.c:987-995
+/// upstream: main.c:871-875, log.c:1220-1246, rsync.c:1074-1082
 fn assert_server_report(client: &Path, root: &Path, text: &str) {
     assert_mkdir_report(client, &format!("\"{}\"", root.display()), text);
 }
 
 /// [`assert_server_report`] for a destination root `full_fname()` renders as
 /// `fname`: quoted, and module-relative with ` (in <module>)` inside a daemon
-/// module (util1.c:1528).
+/// module (util1.c:1650).
 fn assert_mkdir_report(client: &Path, fname: &str, text: &str) {
     let line = format!("[Receiver] mkdir {fname} failed: Permission denied (13)\n");
     let trailer = "error in file IO (code 11) at ";
@@ -211,8 +211,8 @@ fn assert_mkdir_report(client: &Path, fname: &str, text: &str) {
 /// `RERR_FILESELECT` its EACCES would grade, and its report must survive the
 /// 3.5.2 client's kill.
 ///
-/// upstream: main.c:817-821; cleanup.c:251 `send_msg_int(MSG_ERROR_EXIT,
-/// exit_code)`; io.c:1930 `_exit_cleanup(val, __FILE__, 0 - __LINE__)`.
+/// upstream: main.c:871-875; cleanup.c:271 `send_msg_int(MSG_ERROR_EXIT,
+/// exit_code)`; io.c:2069 `_exit_cleanup(val, __FILE__, 0 - __LINE__)`.
 #[test]
 fn server_fatal_exit_code_reaches_the_client() {
     if is_root() {
@@ -235,11 +235,11 @@ fn server_fatal_exit_code_reaches_the_client() {
 /// client is left inferring `RERR_STREAMIO` (12) from the closed stream. A
 /// blanket "always propagate" change would redden it.
 ///
-/// upstream: cleanup.c:245 `protocol_version >= 31`.
+/// upstream: cleanup.c:265 `protocol_version >= 31`.
 ///
 /// Measured against rsync 3.5.1 (50 runs each, rsync client and server):
 /// protocol 30 exits 12 every time, never 10. The client writes the file list
-/// and NDX_FLIST_EOF in one flush (main.c:1398), so it has nothing left to
+/// and NDX_FLIST_EOF in one flush (main.c:1520), so it has nothing left to
 /// write when the server dies and reads EOF instead of hitting EPIPE. The
 /// whine and the server's own report pin that the 12 comes from that EOF.
 #[test]
@@ -259,7 +259,7 @@ fn protocol_30_keeps_the_stream_io_code() {
         assert_server_report(&client, &root, &text);
         assert!(
             text.contains("connection unexpectedly closed (0 bytes received so far) [sender]"),
-            "{client:?}: the client must have read EOF (io.c:303), not failed a write; \
+            "{client:?}: the client must have read EOF (io.c:309), not failed a write; \
              output was:\n{text}"
         );
     }
@@ -300,10 +300,10 @@ fn a_successful_remote_shell_push_still_exits_zero() {
 }
 
 /// A local copy fails the same way: get_local_name() runs in the client before
-/// it forks the local server (main.c:1412), so the report names the unforked
+/// it forks the local server (main.c:1534), so the report names the unforked
 /// `Receiver` and the copy exits `RERR_FILEIO`.
 ///
-/// upstream: main.c:817-821
+/// upstream: main.c:871-875
 #[test]
 fn local_copy_dest_mkdir_failure_reports_file_io() {
     if is_root() {
@@ -348,17 +348,17 @@ fn local_copy_dest_mkdir_failure_reports_file_io() {
 }
 
 /// The destination root is created up front only when the first file list
-/// holds more than one entry or the destination ends in a slash (main.c:808).
+/// holds more than one entry or the destination ends in a slash (main.c:857).
 /// Each cell sits on an edge of that count, with no trailing slash:
 ///
 /// - a copy-contents operand whose every child is filtered out lists only its
 ///   "." entry, so recv_generator creates the root and its mkdir failure is a
-///   per-file error (generator.c:1873-1883, exit 23);
-/// - `-d src/` lists "." and the children (flist.c:2991), and a file given
-///   twice is counted twice (flist.c:3060), so both fail the pre-flight mkdir
+///   per-file error (generator.c:2309-2319, exit 23);
+/// - `-d src/` lists "." and the children (flist.c:3089), and a file given
+///   twice is counted twice (flist.c:3163), so both fail the pre-flight mkdir
 ///   with `RERR_FILEIO`.
 ///
-/// upstream: main.c:808-821, flist.c:3107 send_extra_file_list()
+/// upstream: main.c:857-875, flist.c:3199 send_extra_file_list()
 /// Builds a cell's source operands from the fixture's source directory.
 type OperandsFor = fn(&Path) -> Vec<String>;
 
@@ -441,11 +441,11 @@ fn local_copy_dest_root_mkdir_follows_file_total() {
 }
 
 /// A daemon receiver fails the same way. Upstream's daemon skips the
-/// change_dir#4 of do_server_recv() (main.c:1212) and reaches
+/// change_dir#4 of do_server_recv() (main.c:1322) and reaches
 /// get_local_name() with the module-relative destination, so full_fname()
 /// names it inside the module.
 ///
-/// upstream: main.c:817-821, util1.c:1528
+/// upstream: main.c:871-875, util1.c:1650
 #[test]
 fn daemon_dest_mkdir_failure_reports_file_io() {
     if is_root() {

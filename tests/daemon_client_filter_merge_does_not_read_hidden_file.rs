@@ -15,7 +15,7 @@
 //! rule that the daemon read would keep `decoy` from being sent, so `decoy`
 //! arriving at the client shows the hidden file was not read.
 //!
-//! upstream: exclude.c:1638-1659 parse_filter_file() - every merge-file open
+//! upstream: exclude.c:1653-1674 parse_filter_file() - every merge-file open
 //! is checked against `daemon_filter_list` on the module-relative path, on
 //! both roles; a hidden file is treated as non-existent, with no error and no
 //! fatal-vs-silent oracle. MEASURED against rsync 3.5.1: every scenario below
@@ -152,7 +152,7 @@ fn anchored_rule_is_matched_on_the_module_relative_path() {
             nested: ""
         }),
         "the daemon read `sub/secret`, which the module-anchored `exclude = /sub/secret` \
-         hides; the gate must match the module-relative path (exclude.c:1640-1647)"
+         hides; the gate must match the module-relative path (exclude.c:1655-1662)"
     );
 }
 
@@ -212,7 +212,7 @@ fn pull_anchored_rule_is_matched_on_the_module_relative_path() {
         decoy_is_sent_on_pull("exclude = /sub/secret", "sub"),
         "the daemon sender read `sub/secret`, which the module-anchored \
          `exclude = /sub/secret` hides; the gate must match the module-relative \
-         path (exclude.c:1640-1647)"
+         path (exclude.c:1655-1662)"
     );
 }
 
@@ -258,9 +258,9 @@ fn push_with_argv_option(option: &str) -> (std::process::Output, bool) {
 /// never make the daemon read a file its module filter hides.
 ///
 /// upstream: a forwarded dir-merge rule is gated like a stream one
-/// (`exclude.c:1638-1659`), so the push runs and `decoy` is deleted; a
+/// (`exclude.c:1653-1674`), so the push runs and `decoy` is deleted; a
 /// forwarded `--exclude-from`/`--include-from` naming a hidden file rejects the
-/// options before anything is read (`options.c:1636-1652`, `options.c:2684`).
+/// options before anything is read (`options.c:1895-1911`, `options.c:3227`).
 /// MEASURED against rsync 3.5.1: rc 0 with `decoy` deleted, and rc 4 with
 /// "Your options have been rejected by the server." respectively.
 #[test]

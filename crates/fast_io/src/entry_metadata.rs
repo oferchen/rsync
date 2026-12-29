@@ -68,7 +68,7 @@ impl EntryMetadata {
     /// placeholder on disk reports the device, FIFO or socket, mode and
     /// ownership it stands for.
     ///
-    /// upstream: xattrs.c:1372-1377 x_lstat(), xattrs.c:1259-1262 get_stat_xattr()
+    /// upstream: xattrs.c:1438-1443 x_lstat(), xattrs.c:1306-1309 get_stat_xattr()
     #[cfg(unix)]
     #[must_use]
     pub fn with_overlay(self, mode: u32, rdev: u64, uid: u32, gid: u32) -> Self {
@@ -91,7 +91,7 @@ impl EntryMetadata {
     /// upstream's own re-stat of the real file - reads this; comparisons
     /// against the sender's attributes read `self`.
     ///
-    /// upstream: xattrs.c:1298 set_stat_xattr() - `x_lstat(fname, &fst, &xst)`
+    /// upstream: xattrs.c:1348 set_stat_xattr() - `x_lstat(fname, &fst, &xst)`
     /// keeps the real stat (`fst`) apart from the folded one (`xst`).
     #[must_use]
     pub fn real(&self) -> &Self {
@@ -172,7 +172,7 @@ impl EntryMetadata {
     /// kernel does not report this device's size in the stat" rather than "no
     /// bytes", and the real size has to be read another way.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:1797-1798` - `if (st.st_size == 0) st.st_size
+    /// upstream: `flist.c:1862-1863` - `if (st.st_size == 0) st.st_size
     /// = get_device_size(...)`.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -569,7 +569,7 @@ mod tests {
     /// An overlay reports the recorded mode, type bits included, rdev and ids
     /// while every other field stays the lookup's own; `real()` still answers
     /// with the inode as it is, and a second overlay replaces the first
-    /// instead of nesting. upstream: xattrs.c:1259-1262 get_stat_xattr()
+    /// instead of nesting. upstream: xattrs.c:1306-1309 get_stat_xattr()
     #[test]
     fn an_overlay_replaces_mode_rdev_and_ids_and_keeps_the_rest() {
         let dir = tempfile::tempdir().expect("tempdir");

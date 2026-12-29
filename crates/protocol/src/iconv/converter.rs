@@ -16,11 +16,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync.c:180` `iconvbufs()` - central conversion with `ICB_INCLUDE_BAD`
+//! - `rsync.c:185` `iconvbufs()` - central conversion with `ICB_INCLUDE_BAD`
 //!   flag controlling whether invalid bytes are passed through or cause errors.
-//! - `flist.c:1065` - recv uses `ICB_INIT` only (strict).
-//! - `io.c:1454-1455` - `read_line(RL_CONVERT)` uses `ICB_INCLUDE_BAD` (lossy).
-//! - `rsync.c:305` - `send_protected_args` uses `ICB_INCLUDE_BAD` (lossy).
+//! - `flist.c:1086` - recv uses `ICB_INIT` only (strict).
+//! - `io.c:1562-1563` - `read_line(RL_CONVERT)` uses `ICB_INCLUDE_BAD` (lossy).
+//! - `rsync.c:311` - `send_protected_args` uses `ICB_INCLUDE_BAD` (lossy).
 
 use std::borrow::Cow;
 
@@ -311,14 +311,14 @@ impl FilenameConverter {
     /// whether any verbatim pass-through occurred.
     ///
     /// This mirrors upstream `iconvbufs()` with `ICB_INCLUDE_BAD` set: on an
-    /// unconvertible byte it runs `*obuf++ = *ibuf++` (rsync.c:262), copying
+    /// unconvertible byte it runs `*obuf++ = *ibuf++` (rsync.c:267), copying
     /// the offending source byte straight to the output rather than
     /// substituting it.
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:1454-1455` - `read_line(RL_CONVERT)` uses `ICB_INCLUDE_BAD`
-    /// - `rsync.c:305` - `send_protected_args` uses `ICB_INCLUDE_BAD`
+    /// - `io.c:1562-1563` - `read_line(RL_CONVERT)` uses `ICB_INCLUDE_BAD`
+    /// - `rsync.c:311` - `send_protected_args` uses `ICB_INCLUDE_BAD`
     #[cfg(feature = "iconv")]
     pub fn remote_to_local_lossy<'a>(&self, bytes: &'a [u8]) -> ConversionOutcome<'a> {
         if self.is_identity() {
@@ -346,7 +346,7 @@ impl FilenameConverter {
     /// any verbatim pass-through occurred.
     ///
     /// This mirrors upstream `iconvbufs()` with `ICB_INCLUDE_BAD` set
-    /// (rsync.c:262 `*obuf++ = *ibuf++`).
+    /// (rsync.c:267 `*obuf++ = *ibuf++`).
     #[cfg(feature = "iconv")]
     pub fn local_to_remote_lossy<'a>(&self, bytes: &'a [u8]) -> ConversionOutcome<'a> {
         if self.is_identity() {
@@ -517,15 +517,15 @@ impl FilenameConverter {
 /// semantics: bytes that cannot be converted are copied to the output
 /// verbatim rather than substituted.
 ///
-/// Upstream `iconvbufs()` (rsync.c:180) runs a single `iconv()` from the
+/// Upstream `iconvbufs()` (rsync.c:185) runs a single `iconv()` from the
 /// source charset to the target charset. When `iconv()` reports `EILSEQ` (an
 /// invalid input byte, or an input character that the target charset cannot
 /// represent) and `ICB_INCLUDE_BAD` is set, it executes `*obuf++ = *ibuf++`
-/// (rsync.c:262): it copies the offending source byte straight into the
+/// (rsync.c:267): it copies the offending source byte straight into the
 /// output and advances one byte, then resumes conversion. Trailing incomplete
 /// multibyte sequences are likewise passed through under
-/// `ICB_INCLUDE_INCOMPLETE`, which both lossy callers set (io.c:1454-1455
-/// `read_line(RL_CONVERT)`, rsync.c:305 `send_protected_args`).
+/// `ICB_INCLUDE_INCOMPLETE`, which both lossy callers set (io.c:1562-1563
+/// `read_line(RL_CONVERT)`, rsync.c:311 `send_protected_args`).
 ///
 /// Because `encoding_rs` converts through a Unicode intermediate rather than a
 /// direct charset-to-charset table, this walks the input one source byte at a
@@ -569,7 +569,7 @@ fn convert_include_bad(
                 match std::str::from_utf8(&scalar[..written]) {
                     Ok(text) if encode_scalar(text, &mut encoder, tgt, &mut out) => {
                         // Target charset cannot represent the scalar: copy its
-                        // source bytes verbatim (rsync.c:262).
+                        // source bytes verbatim (rsync.c:267).
                         out.extend_from_slice(span);
                         had_bad = true;
                     }
@@ -588,7 +588,7 @@ fn convert_include_bad(
                 // consumed since the last emitted scalar. Feeding one byte at a
                 // time means any following byte is never consumed into this
                 // result, so `input[seq_start..pos]` is precisely the bad run.
-                // Copy it verbatim (rsync.c:262).
+                // Copy it verbatim (rsync.c:267).
                 out.extend_from_slice(&input[seq_start..pos]);
                 had_bad = true;
                 seq_start = pos;
@@ -613,7 +613,7 @@ fn convert_include_bad(
 ///
 /// Returns `true` when the target charset cannot represent the scalar, in
 /// which case nothing is appended and the caller copies the verbatim source
-/// bytes (mirroring upstream's `*obuf++ = *ibuf++`, rsync.c:262).
+/// bytes (mirroring upstream's `*obuf++ = *ibuf++`, rsync.c:267).
 #[cfg(feature = "iconv")]
 fn encode_scalar(
     text: &str,
@@ -682,7 +682,7 @@ pub(super) fn is_utf8_name(name: &str) -> bool {
 /// Creates a [`FilenameConverter`] for the locale charset.
 ///
 /// Deviation from upstream: the locale charset is not queried (upstream
-/// `rsync.c:77-83` `default_charset()` uses `nl_langinfo(CODESET)`); this
+/// `rsync.c:76-82` `default_charset()` uses `nl_langinfo(CODESET)`); this
 /// always returns the identity converter.
 #[cfg(feature = "iconv")]
 #[must_use]

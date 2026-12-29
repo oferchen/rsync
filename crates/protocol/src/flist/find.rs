@@ -1,6 +1,6 @@
 //! Name lookup in a sorted file list.
 //!
-//! upstream: flist.c:3383-3470 - `flist_find()`, `flist_find_name()` and
+//! upstream: flist.c:3475-3562 - `flist_find()`, `flist_find_name()` and
 //! `flist_find_ignore_dirness()` binary-search `flist->sorted` with the same
 //! `f_name_cmp()` order the list was sorted in.
 
@@ -18,8 +18,8 @@ use super::wire_path::path_bytes_to_wire;
 /// Cleared (deduplicated) slots are stepped over. The probe is compared as raw
 /// bytes, so on Unix the lookup allocates nothing.
 ///
-/// upstream: flist.c:3434 `flist_find_name(flist, name, -1)`, which is
-/// `flist_find_ignore_dirness()` (flist.c:3463) over `flist_find()`.
+/// upstream: flist.c:3526 `flist_find_name(flist, name, -1)`, which is
+/// `flist_find_ignore_dirness()` (flist.c:3555) over `flist_find()`.
 #[must_use]
 pub fn flist_find_name<'a, E: Borrow<FileEntry>>(
     sorted: &'a [E],
@@ -46,7 +46,7 @@ pub fn flist_find_name<'a, E: Borrow<FileEntry>>(
         .or_else(|| find_sorted(sorted, &name, true, protocol_pre29))
 }
 
-/// upstream: flist.c:3383 `flist_find()` - binary search that steps over
+/// upstream: flist.c:3475 `flist_find()` - binary search that steps over
 /// cleared slots. Below protocol 29 it also returns -1 on a dirness mismatch,
 /// but `flist_find_ignore_dirness()` then retries with the other kind and
 /// finds the same entry, so the outcome needs no check of its own.

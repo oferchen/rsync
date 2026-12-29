@@ -2,9 +2,9 @@
 
 //! Rewords `clap` parse failures as the line upstream's popt pass prints.
 //!
-//! upstream: options.c:2087-2090 formats `"%s%s: %s\n"` from `poptBadOption()`
-//! (the argv token as typed, popt/popt.c:1616-1632) and `poptStrerror()`
-//! (popt/popt.c:1634-1664), and option_error() (options.c:925-936) prints it
+//! upstream: options.c:2379-2382 formats `"%s%s: %s\n"` from `poptBadOption()`
+//! (the argv token as typed, popt/popt.c:1621-1637) and `poptStrerror()`
+//! (popt/popt.c:1639-1669), and option_error() (options.c:974-985) prints it
 //! behind the program name.
 
 use std::collections::HashMap;
@@ -19,22 +19,22 @@ use core::server::server_argv::{
 
 use super::short_options::{classify_long_options, classify_short_options};
 
-/// upstream: popt/popt.c:1638 `POPT_ERROR_NOARG`.
+/// upstream: popt/popt.c:1643 `POPT_ERROR_NOARG`.
 const MISSING_ARGUMENT: &str = "missing argument";
 
-/// upstream: popt/popt.c:1640 `POPT_ERROR_UNWANTEDARG`.
+/// upstream: popt/popt.c:1645 `POPT_ERROR_UNWANTEDARG`.
 const UNWANTED_ARGUMENT: &str = "option does not take an argument";
 
-/// upstream: popt/popt.c:1652 `POPT_ERROR_BADNUMBER`.
+/// upstream: popt/popt.c:1657 `POPT_ERROR_BADNUMBER`.
 const BAD_NUMBER: &str = "invalid numeric value";
 
-/// upstream: popt/popt.c:1654 `POPT_ERROR_OVERFLOW`.
+/// upstream: popt/popt.c:1659 `POPT_ERROR_OVERFLOW`.
 const OVERFLOW: &str = "number too large or too small";
 
 /// The popt argument types that read a number.
 #[derive(Clone, Copy)]
 enum PoptNumber {
-    /// upstream: popt/popt.c:1149-1152 `POPT_ARG_INT`.
+    /// upstream: popt/popt.c:1167-1170 `POPT_ARG_INT`.
     Int,
     /// A `POPT_ARG_INT` that must also be a TCP port: see [`parse_popt_port`].
     Port,
@@ -53,9 +53,9 @@ impl PoptNumber {
 /// The client options popt converts to a number itself, by `clap` id, with
 /// the popt argument type of each.
 ///
-/// upstream: options.c:670 `modify-window` (and `-@`), :751 `max-delete`,
-/// :782-783 `compress-level`/`zl`, :784-785 `compress-threads`/`zt`, :832
-/// `timeout`, :834 `contimeout`, :855 `port`, :863 `protocol`, :864
+/// upstream: options.c:702 `modify-window` (and `-@`), :791 `max-delete`,
+/// :829-830 `compress-level`/`zl`, :831-832 `compress-threads`/`zt`, :881
+/// `timeout`, :883 `contimeout`, :904 `port`, :912 `protocol`, :913
 /// `checksum-seed` - every `long_options[]` entry of a numeric popt type. The
 /// size and time options (`--max-size`, `--bwlimit`, `--stop-after`, ...) are
 /// `POPT_ARG_STRING` there: rsync parses those itself and words its own
@@ -74,11 +74,11 @@ const POPT_NUMBER_OPTIONS: &[(&str, PoptNumber)] = &[
 
 /// Reads a value the way popt reads a `POPT_ARG_INT`.
 ///
-/// upstream: popt/popt.c:1081-1096 `poptParseInteger()` reads the value with
+/// upstream: popt/popt.c:1099-1114 `poptParseInteger()` reads the value with
 /// `strtoll(val, &end, 0)` - optional leading whitespace and sign, then a hex
 /// (`0x`), octal (leading `0`) or decimal number - and rejects any unparsed
-/// tail; popt.c:1149-1152 then refuses a value outside `int`. The error strings
-/// are popt.c:1651-1654 `poptStrerror()`. An empty value converts nothing and
+/// tail; popt.c:1167-1170 then refuses a value outside `int`. The error strings
+/// are popt.c:1656-1659 `poptStrerror()`. An empty value converts nothing and
 /// leaves `end` at a NUL, so popt accepts it as 0.
 pub(crate) fn parse_popt_int(value: &str) -> Result<i32, &'static str> {
     if value.is_empty() {
@@ -110,8 +110,8 @@ pub(crate) fn parse_popt_int(value: &str) -> Result<i32, &'static str> {
 /// Reads a `--port` value: a number popt accepts that is also a TCP port.
 ///
 /// A deliberate difference from rsync 3.5.2, which checks no range: it turns
-/// a negative port into the default (main.c:1613-1614) and hands any other
-/// value to getaddrinfo() in decimal (socket.c:395), where glibc keeps the low
+/// a negative port into the default (main.c:1803-1804) and hands any other
+/// value to getaddrinfo() in decimal (socket.c:396), where glibc keeps the low
 /// 16 bits and `--port=70000` dials 4464. A value outside 0-65535 is refused
 /// here instead, with popt's overflow text, as upstream has no line for it.
 pub(crate) fn parse_popt_port(value: &str) -> Result<u16, &'static str> {
@@ -152,8 +152,8 @@ pub(crate) fn popt_numbers(
 /// Every refusal `parse_arguments()` writes into `err_buf` reaches the user
 /// through this one line, so a cause built here never needs its own prefix.
 ///
-/// upstream: options.c:933 option_error() - `RSYNC_NAME ": %s"`,
-/// called from main.c:1916 before exit_cleanup(RERR_SYNTAX)
+/// upstream: options.c:982 option_error() - `RSYNC_NAME ": %s"`,
+/// called from main.c:2129 before exit_cleanup(RERR_SYNTAX)
 pub(crate) fn option_error(
     program: &str,
     kind: ErrorKind,
@@ -164,7 +164,7 @@ pub(crate) fn option_error(
 
 /// The client's refusal of an option this platform cannot honour.
 ///
-/// upstream: options.c:1433-1448 `create_refuse_error()`.
+/// upstream: options.c:1522-1537 `create_refuse_error()`.
 pub(crate) fn unsupported_option_error(program: &str, option: &PlatformOption) -> clap::Error {
     option_error(
         program,
@@ -262,12 +262,12 @@ fn classify_number_options(
 
 /// Walks `argv` the way popt does, up to the first refusal.
 ///
-/// upstream: popt/popt.c:1367-1369 refuses a switch written `--name=value`;
-/// popt.c:1380-1412 takes the rest of a short cluster (less one leading `=`)
+/// upstream: popt/popt.c:1385-1387 refuses a switch written `--name=value`;
+/// popt.c:1398-1430 takes the rest of a short cluster (less one leading `=`)
 /// or else the next token as an option's value whatever it looks like, and
-/// refuses the option only when no token is left; popt.c:1132-1157 converts a
-/// number as soon as it is read. popt.c:1290-1292 stops reading options at
-/// `--`, and options.c:2003-2005 ends rsync's option loop at `--help`.
+/// refuses the option only when no token is left; popt.c:1150-1175 converts a
+/// number as soon as it is read. popt.c:1308-1310 stops reading options at
+/// `--`, and options.c:2288-2290 ends rsync's option loop at `--help`.
 ///
 /// The walk gives up on a token outside the option table, and on a value that
 /// looks like an option unless its option reads a number: popt consumes that

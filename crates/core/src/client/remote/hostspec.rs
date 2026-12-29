@@ -2,12 +2,12 @@
 //!
 //! Used to validate every source of a remote pull and to strip each source's
 //! hostspec before its path is sent to a daemon, exactly as upstream walks
-//! `remote_argv` in `main.c:1588-1610`.
+//! `remote_argv` in `main.c:1778-1800`.
 //!
 //! # Upstream Reference
 //!
-//! - `options.c:3322-3370` `parse_hostspec()`
-//! - `options.c:3379-3405` `check_for_hostspec()`
+//! - `options.c:3829-3877` `parse_hostspec()`
+//! - `options.c:3886-3912` `check_for_hostspec()`
 
 use std::ffi::{OsStr, OsString};
 use std::net::Ipv6Addr;
@@ -27,7 +27,7 @@ pub(crate) struct Hostspec {
     pub(crate) bracketed: bool,
 }
 
-/// upstream: options.c:3322 `parse_hostspec()`. `port` is `Some` only for the
+/// upstream: options.c:3829 `parse_hostspec()`. `port` is `Some` only for the
 /// body of an `rsync://` URL, where running out of string or meeting a `/`
 /// ends the host and a `:PORT` is parsed into it.
 fn parse_hostspec(s: &[u8], mut port: Option<&mut i32>) -> Option<Hostspec> {
@@ -109,7 +109,7 @@ fn atoi(digits: &[u8]) -> i32 {
     })
 }
 
-/// upstream: options.c:3379 `check_for_hostspec()`.
+/// upstream: options.c:3886 `check_for_hostspec()`.
 ///
 /// Recognises `HOST:PATH`, `HOST::PATH` and `rsync://HOST[:PORT]/PATH`. With
 /// `port` given, a daemon spelling leaves it non-zero: an explicit URL port,
@@ -150,9 +150,9 @@ pub(crate) fn check_for_hostspec(s: &[u8], mut port: Option<&mut i32>) -> Option
 /// Whether `operand` names an rsync daemon: `HOST::PATH`, or any operand
 /// with the `rsync://` prefix (matched case-insensitively).
 ///
-/// upstream: main.c:1480 and :1527 pass the operand to `check_for_hostspec()`
+/// upstream: main.c:1608 and :1655 pass the operand to `check_for_hostspec()`
 /// with `&rsync_port`, and a non-zero port afterwards selects a daemon
-/// connection (main.c:1501, :1535). The `[...]` of an IPv6 literal is skipped
+/// connection (main.c:1629, :1663). The `[...]` of an IPv6 literal is skipped
 /// by that parser, so the `::` inside `[::1]:path` never counts. An
 /// `rsync://` URL whose authority it cannot split, such as a bare IPv6
 /// address, falls back in 3.5.2 to `HOST:PATH` with the host `rsync`; oc keeps
@@ -163,7 +163,7 @@ pub(crate) fn is_daemon_operand(operand: &OsStr) -> bool {
     has_url_prefix(bytes) || (check_for_hostspec(bytes, Some(&mut port)).is_some() && port != 0)
 }
 
-/// Whether `s` starts with `URL_PREFIX`, ignoring case (options.c:3383).
+/// Whether `s` starts with `URL_PREFIX`, ignoring case (options.c:3890).
 fn has_url_prefix(s: &[u8]) -> bool {
     s.get(..URL_PREFIX.len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(URL_PREFIX))
@@ -194,7 +194,7 @@ pub(crate) const UNBRACKETED_IPV6: &str = "IPv6 daemon addresses must be enclose
 /// non-empty `%zone` that is kept verbatim (RFC 6874). An unbracketed token is
 /// a host name or IPv4 address, neither of which can contain `:`.
 ///
-/// Deliberate deviation: upstream's `parse_hostspec()` (options.c:3354-3360)
+/// Deliberate deviation: upstream's `parse_hostspec()` (options.c:3861-3867)
 /// checks only the bracket structure, so 3.5.2 passes `[1.2.3.4]` or
 /// `[example.com]` on with the brackets stripped.
 ///
@@ -245,7 +245,7 @@ pub(crate) fn operand_bytes(operand: &OsStr) -> &[u8] {
 }
 
 /// The path part of a remote source, with its hostspec stripped the way
-/// `main.c:1589` does (`remote_argv[i] = arg`). `None` for a local operand.
+/// `main.c:1779` does (`remote_argv[i] = arg`). `None` for a local operand.
 ///
 /// The bytes after the hostspec are kept verbatim, so a non-UTF-8 name
 /// reaches the daemon unchanged.
@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn url_without_port_asks_for_the_default_only_when_none_is_set() {
         assert_eq!(check("rsync://h/mod/I", 0), t("h", "mod/I", -1));
-        // main.c:1588 carries dummy_port across args, so an earlier port stays.
+        // main.c:1778 carries dummy_port across args, so an earlier port stays.
         assert_eq!(check("rsync://h/mod/I", 8873), t("h", "mod/I", 8873));
     }
 
@@ -353,7 +353,7 @@ mod tests {
 
     /// The `::` inside an IPv6 literal is address text: only a `::` after the
     /// host, or an `rsync://` prefix in any case, makes a daemon operand
-    /// (main.c:1480, :1501).
+    /// (main.c:1608, :1629).
     #[test]
     fn daemon_operands_follow_check_for_hostspec() {
         for (operand, daemon) in [

@@ -5,8 +5,8 @@
 //! block that is seeked past or a sparse hole. These pin that per message kind
 //! so a pull prints the count upstream's receiver would report.
 //!
-//! upstream: fileio.c:212-243 (reset/track), fileio.c:168-180 (sparse spans),
-//! fileio.c:251-252 (dense writes), fileio.c:294-313 skip_matched().
+//! upstream: fileio.c:230-261 (reset/track), fileio.c:174-186 (sparse spans),
+//! fileio.c:269-270 (dense writes), fileio.c:312-331 skip_matched().
 
 use std::fs;
 use std::path::Path;

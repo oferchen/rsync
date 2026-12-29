@@ -1,7 +1,7 @@
 //! A destination stat that fails for a reason other than ENOENT is reported
 //! only after the `--*-dest` directories had their turn.
 //!
-//! upstream: generator.c:2196-2265 - `try_dests_reg()` runs whenever
+//! upstream: generator.c:2629-2703 - `try_dests_reg()` runs whenever
 //! `statret != 0`, whatever the errno. It has three outcomes:
 //!
 //! - `-2`: the file was linked or copied, nothing more is said about it;
@@ -49,7 +49,7 @@ enum Alt {
 
 /// `": strerror(errno) (errno)"` as `rsyserr()` prints it on this platform.
 ///
-/// upstream: log.c:584-585 `rsyserr()` - `": %s (%d)"`.
+/// upstream: log.c:779-780 `rsyserr()` - `": %s (%d)"`.
 fn errno_text(errno: Errno) -> String {
     let error = std::io::Error::from_raw_os_error(errno.raw_os_error());
     format!(": {}", logging::upstream_errno_text(&error))
@@ -219,7 +219,7 @@ fn a_failed_alt_dest_copy_reports_mkstemp_then_the_stat_failure() {
 }
 
 /// A `--link-dest` link is `-2`: a non-daemon receiver follows the
-/// self-owned symlink on both ends (syscall.c:1145-1200), the link lands,
+/// self-owned symlink on both ends (syscall.c:1547-1707), the link lands,
 /// and no stat failure is reported. Pull only: the `--server` receiver of a
 /// push runs under oc's Landlock allowlist, which denies the link outside
 /// the destination.

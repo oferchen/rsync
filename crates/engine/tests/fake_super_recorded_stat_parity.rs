@@ -9,8 +9,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `xattrs.c:1216-1266` `get_stat_xattr()` (via `x_lstat()`)
-//! - `xattrs.c:1304-1356` `set_stat_xattr()`
+//! - `xattrs.c:1263-1313` `get_stat_xattr()` (via `x_lstat()`)
+//! - `xattrs.c:1354-1420` `set_stat_xattr()`
 #![cfg(target_os = "linux")]
 
 use std::fs;
@@ -53,7 +53,7 @@ fn copy_archive(source: &Path, dest: &Path) {
         .times(true)
         // `-a`'s `-D`: the sender lists a placeholder as the node its `%stat`
         // records, so without it a special placeholder is skipped as
-        // non-regular (flist.c make_file() -> x_lstat(), generator.c:2031).
+        // non-regular (flist.c make_file() -> x_lstat(), generator.c:2475).
         .devices(true)
         .specials(true)
         .fake_super(true);
@@ -62,7 +62,7 @@ fn copy_archive(source: &Path, dest: &Path) {
 }
 
 /// A recorded `100600 0,0 77:77` on a 0644 placeholder: upstream sets the real
-/// mode to 0600 (`(fmode & ACCESSPERMS) | 0600`, xattrs.c:1314-1315) and keeps
+/// mode to 0600 (`(fmode & ACCESSPERMS) | 0600`, xattrs.c:1365-1367) and keeps
 /// the `%stat`, because uid/gid 77 differ from the copying user.
 #[test]
 fn recorded_stat_sets_the_real_mode_and_keeps_the_foreign_owner() {
@@ -91,7 +91,7 @@ fn recorded_stat_sets_the_real_mode_and_keeps_the_foreign_owner() {
 }
 
 /// A recorded stat that equals the copy's real stat is redundant: upstream
-/// leaves no `%stat` on the destination (xattrs.c:1325-1336).
+/// leaves no `%stat` on the destination (xattrs.c:1387-1397).
 #[test]
 fn recorded_stat_equal_to_the_real_stat_is_not_stored() {
     let temp = tempdir().expect("tempdir");
@@ -120,7 +120,7 @@ fn recorded_stat_equal_to_the_real_stat_is_not_stored() {
 
 /// Placeholders for a FIFO, a socket, a char and a block device whose recorded owner is
 /// the copying user. The recorded type differs from the regular placeholder on
-/// disk, so upstream keeps every `%stat` (xattrs.c:1314-1326 compares the
+/// disk, so upstream keeps every `%stat` (xattrs.c:1365-1388 compares the
 /// placeholder's own `S_IFMT` against the recorded mode) and the copy still
 /// reads back as the special file.
 #[test]

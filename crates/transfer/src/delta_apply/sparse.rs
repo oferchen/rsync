@@ -21,7 +21,7 @@ use crate::constants::SPARSE_WRITE_SIZE;
 /// `preallocated_len` (fresh temp file, or bytes past the old EOF) need no
 /// punch because a seek over never-written space already reads as zeros.
 ///
-/// upstream: `fileio.c:88` `if (sparse_past_write >= preallocated_len)`.
+/// upstream: `fileio.c:91` `if (sparse_past_write >= preallocated_len)`.
 #[derive(Debug, Default)]
 pub struct SparseWriteState {
     /// Accumulated pending zero bytes (upstream `sparse_seek`).
@@ -39,14 +39,14 @@ pub struct SparseWriteState {
     /// every data write and hole seek so no per-zero-run `stream_position()`
     /// query (and its buffer flush + `lseek`) is issued.
     ///
-    /// upstream: `fileio.c:186` `sparse_past_write = offset + len - l2`.
+    /// upstream: `fileio.c:192` `sparse_past_write = offset + len - l2`.
     stream_offset: u64,
     /// Whether [`Self::stream_offset`] has been primed from the writer's real
     /// position. Guards the single position query per file.
     offset_primed: bool,
     /// Distinct 4 KiB blocks written by data spans at their absolute offsets.
     /// Zero runs and [`Self::skip_matched`] spans are never credited.
-    /// upstream: fileio.c:168-169,179-180 - `if (!use_seek)
+    /// upstream: fileio.c:174-175,185-186 - `if (!use_seek)
     /// track_block_touches(f, offset + start, ...)`.
     touched: BlockTouchTracker,
 }
@@ -77,7 +77,7 @@ impl SparseWriteState {
     /// `stream_position()` query with at most one query per file.
     ///
     /// upstream: `write_file()` passes a caller-tracked `offset` rather than
-    /// querying the OS position (`fileio.c:247`).
+    /// querying the OS position (`fileio.c:265`).
     #[inline]
     fn ensure_offset<W: Seek>(&mut self, writer: &mut W) -> io::Result<u64> {
         if !self.offset_primed {
@@ -91,7 +91,7 @@ impl SparseWriteState {
     /// stale basis data are punched rather than merely seeked over (which would
     /// leave the old bytes on disk in an `--inplace` update).
     ///
-    /// upstream: `fileio.c:88` seek-vs-punch decision keyed on `preallocated_len`.
+    /// upstream: `fileio.c:91` seek-vs-punch decision keyed on `preallocated_len`.
     pub const fn set_preallocated_len(&mut self, len: u64) {
         self.preallocated_len = len;
     }
@@ -120,7 +120,7 @@ impl SparseWriteState {
     /// Flushes the pending zero run: seeks forward to leave a hole and records
     /// the range for punching when it overlaps the pre-existing basis extent.
     ///
-    /// upstream: `fileio.c:84-99` `flush_sparse_hole()`.
+    /// upstream: `fileio.c:87-102` `flush_sparse_hole()`.
     #[inline]
     pub fn flush<W: Write + Seek>(&mut self, writer: &mut W) -> io::Result<()> {
         if self.pending_zeros == 0 {
@@ -152,7 +152,7 @@ impl SparseWriteState {
     /// run of at least `SPARSE_WRITE_SIZE` bytes, are deferred as holes; the
     /// data between two such runs is written in one `write()`.
     ///
-    /// upstream: fileio.c:130-189 `write_sparse()`.
+    /// upstream: fileio.c:133-195 `write_sparse()`.
     #[inline]
     pub fn write<W: Write + Seek>(&mut self, writer: &mut W, data: &[u8]) -> io::Result<usize> {
         self.write_spans(writer, data, true)
@@ -164,8 +164,8 @@ impl SparseWriteState {
     /// holes are still punched, but the data spans are not credited as touched
     /// blocks: upstream seeks over them instead of writing.
     ///
-    /// upstream: fileio.c:298-300 skip_matched() -> `write_file(fd, 1 /*use_seek*/,
-    /// ...)`, and fileio.c:168,179 skip block accounting when `use_seek`.
+    /// upstream: fileio.c:316-318 skip_matched() -> `write_file(fd, 1 /*use_seek*/,
+    /// ...)`, and fileio.c:174,185 skip block accounting when `use_seek`.
     pub fn skip_matched<W: Write + Seek>(
         &mut self,
         writer: &mut W,
@@ -212,7 +212,7 @@ impl SparseWriteState {
     /// returned length makes it a hole. When the run overlaps the basis it is
     /// recorded for punching, since truncating cannot free those blocks.
     ///
-    /// upstream: `fileio.c:47-66` `sparse_end()` - `do_ftruncate(f, size)` with
+    /// upstream: `fileio.c:50-69` `sparse_end()` - `do_ftruncate(f, size)` with
     /// no lseek, after `do_punch_hole()` when updating a basis.
     pub fn finish<W: Write + Seek>(&mut self, writer: &mut W) -> io::Result<u64> {
         let start = self.ensure_offset(writer)?;
@@ -337,7 +337,7 @@ mod tests {
         // a distinct write, so it is that write's leading run. A run inside one
         // write is deferred the same way once it reaches SPARSE_WRITE_SIZE;
         // shorter ones are written literally (as upstream) and overwrite the basis.
-        // upstream: fileio.c:84-99 flush_sparse_hole().
+        // upstream: fileio.c:87-102 flush_sparse_hole().
         let mut state = SparseWriteState::new();
         state.set_preallocated_len(1000);
         let mut cursor = Cursor::new(vec![0xAAu8; 2000]);
@@ -384,7 +384,7 @@ mod tests {
         // whole 16 KB fell in one window and the interior zeros were written
         // literally, leaving them allocated on disk (issue #257). The write pass
         // must therefore write only the 8 KB of real data and seek the 8 KB hole.
-        // upstream: fileio.c:144-177 write_sparse() defers interior zero runs of
+        // upstream: fileio.c:150-183 write_sparse() defers interior zero runs of
         // at least SPARSE_WRITE_SIZE as holes.
         let mut state = SparseWriteState::new();
         let mut w = CountingWriter {
@@ -406,7 +406,7 @@ mod tests {
 
     /// WHY: only written data spans are touched blocks; a zero run between them
     /// is a seeked hole and must not be credited (upstream TEST 5 expects 2 for
-    /// `data + hole + data`). fileio.c:168-180.
+    /// `data + hole + data`). fileio.c:174-186.
     #[test]
     fn touched_blocks_credit_data_spans_not_holes() {
         let mut state = SparseWriteState::new();
@@ -421,7 +421,7 @@ mod tests {
 
     /// WHY: an in-place matched block is seeked over upstream (`use_seek`), so
     /// feeding it through `skip_matched` must credit nothing, while the same
-    /// bytes through `write` do. fileio.c:298-300.
+    /// bytes through `write` do. fileio.c:316-318.
     #[test]
     fn skip_matched_credits_no_touched_blocks() {
         let mut skipped = SparseWriteState::new();
@@ -493,7 +493,7 @@ mod tests {
         // seeks, the trailing run none (sparse_end() ftruncates instead), and
         // at most one position query for the whole file, while the byte output
         // is identical to a plain (non-sparse) writer.
-        // upstream: fileio.c:130-189 write_sparse().
+        // upstream: fileio.c:133-195 write_sparse().
         let mut reference = vec![0xAAu8; 2048];
         reference.extend(std::iter::repeat_n(0u8, 3072)); // hole 1
         reference.extend(std::iter::repeat_n(0xBBu8, 2048));
@@ -556,7 +556,7 @@ mod tests {
     /// WHY: data without a long zero run goes out in one write however large
     /// it is; the old scan issued one write per 1,024-byte window and relied
     /// on the caller's buffering to hide it.
-    /// upstream: fileio.c:174-182 - the tail `emit_sparse_span()`.
+    /// upstream: fileio.c:180-188 - the tail `emit_sparse_span()`.
     #[test]
     fn hole_free_data_is_one_write() {
         let data: Vec<u8> = (0..64 * 1024usize).map(|i| (i % 251) as u8 + 1).collect();
@@ -572,7 +572,7 @@ mod tests {
     /// trailing and a leading window run and seeked over; upstream keeps a run
     /// below `SPARSE_WRITE_SIZE` inside the write. A run of exactly
     /// `SPARSE_WRITE_SIZE` is a hole wherever it falls.
-    /// upstream: fileio.c:163 - `if (z < SPARSE_WRITE_SIZE)`.
+    /// upstream: fileio.c:169 - `if (z < SPARSE_WRITE_SIZE)`.
     #[test]
     fn interior_run_is_a_hole_only_from_the_threshold() {
         for (run, writes) in [(600usize, vec![2200]), (1024, vec![700, 900])] {
@@ -593,7 +593,7 @@ mod tests {
     /// WHY: rsync 3.5.2 does not seek over a file's trailing zero run; the
     /// receiver's single `set_len` to the logical length makes it a hole. A
     /// seek there is one wasted `lseek` per file that ends in a hole.
-    /// upstream: fileio.c:47-66 sparse_end() - `do_ftruncate(f, size)`.
+    /// upstream: fileio.c:50-69 sparse_end() - `do_ftruncate(f, size)`.
     #[test]
     fn trailing_zero_run_is_left_to_set_len() {
         let mut data = vec![0x5Au8; 3000];
@@ -621,7 +621,7 @@ mod tests {
 
     /// WHY: over an existing basis the trailing run still holds stale bytes,
     /// so it must be punched even though it is not seeked over.
-    /// upstream: fileio.c:51-54 sparse_end() - `do_punch_hole()` when
+    /// upstream: fileio.c:54-57 sparse_end() - `do_punch_hole()` when
     /// updating a basis, then `do_ftruncate()`.
     #[test]
     fn trailing_zero_run_over_the_basis_is_recorded_for_punching() {

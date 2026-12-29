@@ -31,10 +31,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// conversion; after chroot the file is no longer reachable and timestamps
 /// silently fall back to UTC.
 ///
-/// upstream: clientserver.c:1046 `rsync_module()` calls `tzset()` before
-/// `chroot(module_chdir)` at clientserver.c:1050; `start_daemon()` does the
+/// upstream: clientserver.c:1082 `rsync_module()` calls `tzset()` before
+/// `chroot(module_chdir)` at clientserver.c:1088; `start_daemon()` does the
 /// same before the daemon-level `chroot(lp_daemon_chroot())` at
-/// clientserver.c:1473-1474.
+/// clientserver.c:1569-1571.
 #[cfg(unix)]
 #[allow(unsafe_code)]
 pub fn apply_chroot(path: &Path) -> io::Result<()> {
@@ -61,8 +61,8 @@ pub fn apply_chroot(path: &Path) -> io::Result<()> {
 /// drop, so every later lookup resolves relative to it and never re-walks the
 /// module's ancestors as the unprivileged identity.
 ///
-/// upstream: clientserver.c:1063 `change_dir(module_chdir, CD_NORMAL)`, which
-/// runs above the `setgid()`/`setuid()` at clientserver.c:1098/1123.
+/// upstream: clientserver.c:1099 `change_dir(module_chdir, CD_NORMAL)`, which
+/// runs above the `setgid()`/`setuid()` at clientserver.c:1138/1163.
 #[cfg(unix)]
 pub fn enter_directory(dir: std::os::fd::BorrowedFd<'_>) -> io::Result<()> {
     nix::unistd::fchdir(dir).map_err(nix_to_io)
@@ -77,7 +77,7 @@ pub fn enter_directory(dir: std::os::fd::BorrowedFd<'_>) -> io::Result<()> {
 /// the process root unchanged (chrooting to `/` is a no-op); failure (almost
 /// always `EPERM`) means the daemon is unprivileged.
 ///
-/// upstream: clientserver.c:890 `rsync_module()` - `chroot("/") < 0` probes
+/// upstream: clientserver.c:926 `rsync_module()` - `chroot("/") < 0` probes
 /// capability before the real `chroot(module_chdir)` later in the function.
 #[cfg(unix)]
 pub fn probe_chroot_capability() -> io::Result<()> {
@@ -93,11 +93,11 @@ pub fn probe_chroot_capability() -> io::Result<()> {
 /// `nobody` default). An empty slice leaves the group identity untouched.
 ///
 /// The call sequence follows upstream's security-critical ordering:
-/// 1. `setgid(gids[0])` - drop the primary group (clientserver.c:1098)
+/// 1. `setgid(gids[0])` - drop the primary group (clientserver.c:1138)
 /// 2. `setgroups(gids)` - install the group set, clearing every inherited
-///    supplementary group (clientserver.c:1105)
+///    supplementary group (clientserver.c:1145)
 /// 3. `setuid()` - drop user privileges (irreversible, must be last;
-///    clientserver.c:1123)
+///    clientserver.c:1163)
 ///
 /// upstream: `clientserver.c:rsync_module()` - setgid/setgroups/setuid after
 /// chroot.
@@ -114,7 +114,7 @@ pub fn drop_privileges(uid: Option<u32>, gids: &[u32]) -> Result<(), PrivilegeDr
 /// A call of a privilege drop. It displays as upstream names it in the
 /// `<call> failed` log line: `setgid 65534`, `setgroups`, `setuid 65534`.
 ///
-/// upstream: clientserver.c:1103, :1110, :1132
+/// upstream: clientserver.c:1139, :1146, :1168
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropCall {
     /// `setgid(2)` to this gid.
@@ -304,7 +304,7 @@ pub fn drop_privileges(uid: Option<u32>, gids: &[u32]) -> Result<(), PrivilegeDr
 ///
 /// Non-Unix platforms have no root uid and always return `false`.
 ///
-/// upstream: clientserver.c:835 `am_root = (uid == ROOT_UID)`.
+/// upstream: clientserver.c:871 `am_root = (uid == ROOT_UID)`.
 #[cfg(unix)]
 pub fn is_effective_root() -> bool {
     nix::unistd::geteuid().is_root()
@@ -576,8 +576,8 @@ mod tests {
     }
 
     /// WHY: the daemon answers `@ERROR: setgid failed`, `setgroups failed` or
-    /// `setuid failed` by the call that failed (clientserver.c:1104, :1111,
-    /// :1133), and a process whose group drop failed must never go on to
+    /// `setuid failed` by the call that failed (clientserver.c:1140, :1147,
+    /// :1169), and a process whose group drop failed must never go on to
     /// `setuid`: it would keep the old groups under the new uid.
     #[cfg(unix)]
     #[test]
@@ -597,7 +597,7 @@ mod tests {
     }
 
     /// WHY: upstream skips the group calls when no gid is configured
-    /// (clientserver.c:1100 `if (gid_list.count)`) and the uid call when no
+    /// (clientserver.c:1136 `if (gid_list.count)`) and the uid call when no
     /// uid is; the irreversible `setuid` is always last.
     #[cfg(unix)]
     #[test]
@@ -655,7 +655,7 @@ mod tests {
     /// fails (e.g., non-existent path, non-root caller) the function must
     /// still surface the original chroot error verbatim.
     ///
-    /// upstream: clientserver.c:1046 - `tzset()` before chroot.
+    /// upstream: clientserver.c:1082 - `tzset()` before chroot.
     #[cfg(unix)]
     #[test]
     fn apply_chroot_tzset_does_not_mask_chroot_failure() {
@@ -681,7 +681,7 @@ mod tests {
     ///   3. Convert a fixed UTC epoch with `localtime_r` and assert the
     ///      local hour matches EST5.
     ///
-    /// upstream: clientserver.c:1046 `rsync_module()` and clientserver.c:1483
+    /// upstream: clientserver.c:1082 `rsync_module()` and clientserver.c:1569
     /// `start_daemon()` call `tzset()` before chroot.
     #[cfg(unix)]
     #[test]

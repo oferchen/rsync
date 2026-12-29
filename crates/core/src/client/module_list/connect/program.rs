@@ -7,10 +7,10 @@
 //!
 //! On Unix, the child process's stdin and stdout are connected via a loopback
 //! TCP socketpair (AF_INET on `127.0.0.1`) instead of OS pipes, mirroring
-//! upstream rsync's `sock_exec()` in `socket.c:1054-1084`, which uses
+//! upstream rsync's `sock_exec()` in `socket.c:1117-1147`, which uses
 //! `socketpair_tcp()`. A socket (not a pipe) is required so the child's
 //! `STDIN_FILENO` passes the `getsockopt(SO_TYPE)` check in `is_a_socket()`
-//! (`socket.c:662`). The AF_INET loopback family (rather than an AF_UNIX
+//! (`socket.c:663`). The AF_INET loopback family (rather than an AF_UNIX
 //! socketpair) additionally gives a daemon reached this way a real `127.0.0.1`
 //! peer address via `getpeername()`, which it needs for `hosts allow` /
 //! `hosts deny` matching - an AF_UNIX peer carries no address and is rejected
@@ -25,7 +25,7 @@
 //! into a word a shell parses. The template is operator-supplied, but the host
 //! is not: it comes from the `rsync://host/module` operand. Upstream therefore
 //! applies two defences before substituting, and so does this module
-//! (upstream: socket.c:498-503 `open_socket_out_wrapped()`):
+//! (upstream: socket.c:499-504 `open_socket_out_wrapped()`):
 //!
 //! - the host is refused outright unless every byte stays data through a shell
 //!   pass, and its first byte is additionally restricted
@@ -63,7 +63,7 @@ use crate::client::{
 /// `127.0.0.1` peer address for the daemon's `hosts allow` / `hosts deny`
 /// matching.
 ///
-/// upstream: socket.c:1054-1084 - `sock_exec()` uses `socketpair_tcp()` and
+/// upstream: socket.c:1117-1147 - `sock_exec()` uses `socketpair_tcp()` and
 /// `dup2(fd[1], STDIN_FILENO)` / `dup2(fd[1], STDOUT_FILENO)` in the child.
 #[cfg(unix)]
 pub(crate) fn connect_via_program(
@@ -79,7 +79,7 @@ pub(crate) fn connect_via_program(
         .cloned()
         .unwrap_or_else(|| OsString::from("sh"));
 
-    // upstream: socket.c:1059 sock_exec() -> socket.c:912 socketpair_tcp(fd).
+    // upstream: socket.c:1122 sock_exec() -> socket.c:975 socketpair_tcp(fd).
     // A connected AF_INET pair on the loopback address, NOT a Unix-domain
     // socketpair: both ends carry a real 127.0.0.1 peer address, so a daemon
     // that derives the client address from getpeername() for `hosts allow` /
@@ -93,7 +93,7 @@ pub(crate) fn connect_via_program(
     })?;
 
     // The child gets one end of the socketpair as both stdin and stdout.
-    // upstream: socket.c:1074-1075 - dup2(fd[1], STDIN_FILENO), dup2(fd[1], STDOUT_FILENO)
+    // upstream: socket.c:1137-1138 - dup2(fd[1], STDIN_FILENO), dup2(fd[1], STDOUT_FILENO)
     //
     // We need two `Stdio` values from the same fd. `Stdio::from()` consumes
     // the `OwnedFd`, so clone the child socket for the second handle.
@@ -124,7 +124,7 @@ pub(crate) fn connect_via_program(
     })?;
 
     // Parent keeps fd[0] for reading and writing.
-    // upstream: socket.c:1082-1083 - close(fd[1]); return fd[0];
+    // upstream: socket.c:1145-1146 - close(fd[1]); return fd[0];
     Ok(super::DaemonStream::program(
         ConnectProgramStream::from_socketpair(child, parent_sock),
     ))
@@ -132,7 +132,7 @@ pub(crate) fn connect_via_program(
 
 /// Creates a connected AF_INET socket pair on the loopback address.
 ///
-/// std equivalent of upstream rsync's `socketpair_tcp()` (`socket.c:912`):
+/// std equivalent of upstream rsync's `socketpair_tcp()` (`socket.c:975`):
 /// bind a listener on `127.0.0.1:0`, connect a second socket to it, and accept.
 /// Returns `(accepted, connected)` - two TCP streams that are peers of each
 /// other, both reporting a `127.0.0.1` peer address via `getpeername()`.
@@ -266,7 +266,7 @@ impl ConnectProgramConfig {
 
     /// Whether the template contains a substitution specifier at all.
     ///
-    /// upstream: socket.c:498 - `strchr(prog, '%')`. A `%` byte is ASCII, so a
+    /// upstream: socket.c:499 - `strchr(prog, '%')`. A `%` byte is ASCII, so a
     /// lossy view answers this question identically for a non-UTF-8 template.
     fn template_has_specifier(&self) -> bool {
         self.template.to_string_lossy().contains('%')
@@ -274,14 +274,14 @@ impl ConnectProgramConfig {
 
     /// Renders the template, substituting `%H` and `%P`.
     ///
-    /// Deviation from upstream: socket.c:518-534 substitutes only `%H` and `%%`
+    /// Deviation from upstream: socket.c:519-535 substitutes only `%H` and `%%`
     /// and passes every other `%x` through, so upstream leaves `%P` literal.
     ///
     /// Returns [`UNSAFE_CONNECT_HOST`] when the host cannot be safely
     /// substituted; the rendered command is run through `sh -c`, so an
     /// unchecked host would be shell syntax rather than data.
     pub(crate) fn format_command(&self, host: &str, port: u16) -> Result<OsString, String> {
-        // upstream: socket.c:498-536 - the refusal, the quoting and the
+        // upstream: socket.c:499-537 - the refusal, the quoting and the
         // substitution all sit inside `if (prog && strchr(prog, '%'))`, so a
         // template with no specifier never inspects the host at all.
         if !self.template_has_specifier() {
@@ -598,7 +598,7 @@ impl Drop for ConnectProgramStream {
         // after the last byte - a daemon spawned through `RSYNC_CONNECT_PROG`
         // runs its `post-xfer exec` hook there - must be allowed to finish.
         //
-        // upstream: socket.c:1054 `sock_exec()` forks the connect program and
+        // upstream: socket.c:1117 `sock_exec()` forks the connect program and
         // never signals it; the child ends when the socket closes.
         drop(self.transport.take());
         if let Some(child) = &mut self.child {
@@ -609,13 +609,13 @@ impl Drop for ConnectProgramStream {
 
 /// The refusal text upstream prints when a host cannot be substituted.
 ///
-/// upstream: socket.c:500 - `rprintf(FERROR, "unsafe host characters for
+/// upstream: socket.c:501 - `rprintf(FERROR, "unsafe host characters for
 /// RSYNC_CONNECT_PROG\n")`.
 const UNSAFE_CONNECT_HOST: &str = "unsafe host characters for RSYNC_CONNECT_PROG";
 
 /// Whether `byte` stays data when a shell re-parses the word containing it.
 ///
-/// upstream: socket.c:211-215. The set is deliberately wider than a DNS name:
+/// upstream: socket.c:212-216. The set is deliberately wider than a DNS name:
 /// `RSYNC_CONNECT_PROG` exists for custom transports, where `%H` may be an
 /// alias the program resolves itself rather than a name the resolver ever sees,
 /// so `+` and `~` are allowed inside the string. `%` is required for an IPv6
@@ -626,7 +626,7 @@ const fn connect_host_byte_is_safe(byte: u8) -> bool {
 
 /// Whether `host` must be refused rather than substituted into the template.
 ///
-/// upstream: socket.c:204-217 `shell_unsafe_connect_host()`.
+/// upstream: socket.c:205-218 `shell_unsafe_connect_host()`.
 ///
 /// The first byte is checked separately because several of the otherwise
 /// allowed ones change an argument's MEANING rather than its text, which no
@@ -652,7 +652,7 @@ fn shell_unsafe_connect_host(host: &str) -> bool {
 /// Wraps `host` in single quotes so the outer shell sees exactly one literal
 /// word, rendering an embedded quote as `'\''`.
 ///
-/// upstream: socket.c:152 `shell_quote_connect_host()`.
+/// upstream: socket.c:153 `shell_quote_connect_host()`.
 fn shell_quote_connect_host(host: &str) -> String {
     let mut quoted = String::with_capacity(host.len() + 2);
     quoted.push('\'');
@@ -673,8 +673,8 @@ fn shell_quote_connect_host(host: &str) -> String {
 /// `format_command` fails for exactly one reason - the host did not survive
 /// [`shell_unsafe_connect_host`] - and upstream reports that as a failure to
 /// open the connection, not as a usage error: `open_socket_out_wrapped()`
-/// returns -1 (socket.c:499-502) and `start_socket_client()` answers with
-/// `exit_cleanup(RERR_SOCKETIO)` (clientserver.c:163-165).
+/// returns -1 (socket.c:500-503) and `start_socket_client()` answers with
+/// `exit_cleanup(RERR_SOCKETIO)` (clientserver.c:164-166).
 ///
 /// Both `connect_via_program` arms route through here so the unix and non-unix
 /// builds cannot drift to different codes.
@@ -811,7 +811,7 @@ mod tests {
 
     /// An empty host is refused, not substituted.
     ///
-    /// upstream: socket.c:208 - `if (!*host || ...) return 1`. It survives a
+    /// upstream: socket.c:209 - `if (!*host || ...) return 1`. It survives a
     /// direct exec as an empty argument but vanishes when a nested shell
     /// re-splits the command, shifting every later argument left.
     #[test]
@@ -840,7 +840,7 @@ mod tests {
     /// `@` is outside upstream's allowed byte set, so a `user@host` form is
     /// refused rather than quoted.
     ///
-    /// upstream: socket.c:211-215 - the set is alphanumerics plus `._:-%+~`.
+    /// upstream: socket.c:212-216 - the set is alphanumerics plus `._:-%+~`.
     #[test]
     fn format_command_refuses_a_byte_outside_the_allowed_set() {
         let config = ConnectProgramConfig::new("nc %H %P".into(), None).unwrap();
@@ -852,7 +852,7 @@ mod tests {
 
     /// Every host the upstream cell expects to be refused.
     ///
-    /// upstream: `testsuite/connect-prog-host-quoting_test.py`. The first four
+    /// upstream: `testsuite/tests/daemon/connect-prog-host-quoting.py`. The first four
     /// are refused by the leading-byte rule (they change an argument's meaning,
     /// which quoting cannot undo); the injection string is refused because `;`,
     /// space, `$`, `{` and `#` are all outside the allowed set.
@@ -877,7 +877,7 @@ mod tests {
 
     /// Every host the upstream cell expects to survive, quoted.
     ///
-    /// upstream: `testsuite/connect-prog-host-quoting_test.py`. `+`, `~` and
+    /// upstream: `testsuite/tests/daemon/connect-prog-host-quoting.py`. `+`, `~` and
     /// `%` are legal mid-word - `%` in particular is required for an IPv6 zone
     /// id, which the cell passes as `[fe80::1%eth0]` and rsync unwraps to
     /// `fe80::1%eth0` before this point.
@@ -902,7 +902,7 @@ mod tests {
 
     /// A template with no specifier never inspects the host at all.
     ///
-    /// upstream: socket.c:498-536 - the refusal, the quoting and the substitution
+    /// upstream: socket.c:499-537 - the refusal, the quoting and the substitution
     /// all sit inside `if (prog && strchr(prog, '%'))`. Without this gate a
     /// fixed command such as `nc localhost 873` would start failing for hosts
     /// it never interpolates.
@@ -917,7 +917,7 @@ mod tests {
     /// `format_command` because `'` is outside the allowed byte set. Pinned
     /// directly so the two halves cannot drift apart.
     ///
-    /// upstream: socket.c:152 `shell_quote_connect_host()`.
+    /// upstream: socket.c:153 `shell_quote_connect_host()`.
     #[test]
     fn shell_quote_renders_an_embedded_quote_as_the_escape_sequence() {
         assert_eq!(shell_quote_connect_host("a'b"), r"'a'\''b'");
@@ -1041,7 +1041,7 @@ mod tests {
     /// delay, so a child that is killed on drop deterministically leaves no
     /// marker.
     ///
-    /// upstream: socket.c:1054 `sock_exec()` never signals the child.
+    /// upstream: socket.c:1117 `sock_exec()` never signals the child.
     #[cfg(unix)]
     #[test]
     fn dropping_the_stream_lets_the_connect_program_finish_after_eof() {

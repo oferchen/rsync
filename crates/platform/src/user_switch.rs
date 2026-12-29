@@ -15,8 +15,8 @@
 //!
 //! # Upstream Reference
 //!
-//! `main.c:253-319` `become_copy_as_user()`; the privileged calls are at
-//! `main.c:287-311`.
+//! `main.c:275-341` `become_copy_as_user()`; the privileged calls are at
+//! `main.c:309-333`.
 
 use std::io;
 
@@ -42,7 +42,7 @@ pub struct UserSwitchError {
 /// `setgroups`, `initgroups`, `setuid`, `seteuid`. glibc and musl apply each
 /// call to every thread of the process, as a single-threaded upstream sees it.
 ///
-/// upstream: main.c:287-311
+/// upstream: main.c:309-333
 ///
 /// # Errors
 ///

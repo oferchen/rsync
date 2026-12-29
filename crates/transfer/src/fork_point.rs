@@ -1,8 +1,8 @@
 //! Client-pull model of upstream's receiver/generator fork.
 //!
 //! A pulling upstream client receives the file list as a single process, then
-//! forks in `do_recv()` (main.c:1077): the child becomes the receiver
-//! (main.c:1083) and the parent the generator (main.c:1142). Each prints its
+//! forks in `do_recv()` (main.c:1141): the child becomes the receiver
+//! (main.c:1156) and the parent the generator (main.c:1236). Each prints its
 //! own diagnostics and trailers, so who reports a failure depends on whether
 //! it struck before or after the fork. oc runs both halves in one context; the
 //! [`ForkPoint`] records when the transfer crosses upstream's fork so the
@@ -10,20 +10,20 @@
 //!
 //! After the fork the generator reads nothing from the peer: its
 //! `stats.total_read` grows only by what the receiver child writes it over the
-//! multiplexed error pipe (main.c:1098 `io_start_multiplex_out(f_out)`). The
+//! multiplexed error pipe (main.c:1178 `io_start_multiplex_out(f_out)`). The
 //! marker models those writes so a failure names the generator's own count.
 //!
-//! upstream: rsync.c:987-995 `who_am_i()`.
+//! upstream: rsync.c:1074-1082 `who_am_i()`.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Sentinel for "the fork has not happened yet".
 const NOT_FORKED: u64 = u64::MAX;
 
-/// A multiplex frame header (io.c:1003-1011 `mplex_write()`).
+/// A multiplex frame header (io.c:1075-1083 `mplex_write()`).
 const FRAME_HEADER: u64 = 4;
 
-/// The payload of `send_msg_int()`: one 4-byte integer (io.c:1196-1203).
+/// The payload of `send_msg_int()`: one 4-byte integer (io.c:1282-1289).
 const INT_PAYLOAD: u64 = 4;
 
 /// Shared marker for the point where an upstream pull client would fork.
@@ -52,7 +52,7 @@ impl Default for ForkPoint {
 impl ForkPoint {
     /// Records the fork, with the raw read count both halves inherit.
     ///
-    /// upstream: main.c:1075-1077 - `io_flush(FULL_FLUSH)` then `do_fork()`;
+    /// upstream: main.c:1134-1141 - `io_flush(FULL_FLUSH)` then `do_fork()`;
     /// the generator keeps the `stats.total_read` it had at that moment.
     pub fn mark(&self, total_read: u64) {
         self.total_read_at_fork.store(total_read, Ordering::Relaxed);
@@ -67,8 +67,8 @@ impl ForkPoint {
     }
 
     /// Counts `len` bytes the receiver writes the generator as stream data:
-    /// `write_int()` of `NDX_FLIST_EOF` (rsync.c:359) or a forwarded sub-list
-    /// (rsync.c:377-381, io.c:1669-1672 and io.c:2167-2188).
+    /// `write_int()` of `NDX_FLIST_EOF` (rsync.c:364) or a forwarded sub-list
+    /// (rsync.c:382-386, io.c:1781-1784 and io.c:2302-2323).
     ///
     /// Consecutive data shares one `MSG_DATA` frame. Upstream also closes a
     /// frame whenever `perform_io()` flushes before blocking on input, which
@@ -87,7 +87,7 @@ impl ForkPoint {
     }
 
     /// Counts one `send_msg_int()` frame from the receiver to the generator:
-    /// `MSG_SUCCESS`, `MSG_REDO` or `MSG_NO_SEND` (receiver.c:1341-1385).
+    /// `MSG_SUCCESS`, `MSG_REDO` or `MSG_NO_SEND` (receiver.c:1501-1547).
     pub(crate) fn send_int_message(&self) {
         if self.total_read_at_fork().is_none() {
             return;

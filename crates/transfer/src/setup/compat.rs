@@ -2,7 +2,7 @@
 //!
 //! Handles writing and exchanging compatibility flags between server and client,
 //! including the pre-release `'V'` capability encoding difference. Mirrors
-//! upstream `compat.c:754-759`.
+//! upstream `compat.c:770-775`.
 
 use super::capability::client_has_pre_release_v_flag;
 use protocol::CompatibilityFlags;
@@ -22,7 +22,7 @@ use std::io::{self, Write};
 ///
 /// # Upstream reference
 ///
-/// `compat.c:745-750`:
+/// `compat.c:770-775`:
 /// ```c
 /// if (strchr(client_info, 'V') != NULL) {
 ///     if (!write_batch)
@@ -39,7 +39,7 @@ pub(crate) fn write_compat_flags<W: Write + ?Sized>(
     if client_has_pre_release_v_flag(client_info) {
         // Pre-release 'V' client: implicitly enable VARINT_FLIST_FLAGS and
         // write as a single byte (upstream: write_batch is never true here).
-        // upstream: compat.c:755-757
+        // upstream: compat.c:771-773
         flags |= CompatibilityFlags::VARINT_FLIST_FLAGS;
         writer.write_all(&[flags.bits() as u8])?;
     } else {

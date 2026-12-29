@@ -57,7 +57,7 @@ fn parse_protocol_from_greeting_extracts_version() {
 
 #[test]
 fn advertised_digests_strip_the_trailing_newline() {
-    // upstream: compat.c:864-865 - the level-2 NSTR echo must render the
+    // upstream: compat.c:880-881 - the level-2 NSTR echo must render the
     // digest list verbatim, without the greeting's trailing newline.
     assert_eq!(
         advertised_digests_in_greeting("@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4\n").names(),
@@ -75,9 +75,9 @@ fn advertised_digests_are_absent_for_a_version_only_greeting() {
     assert!(advertised_digests_in_greeting("@RSYNCD: 30.0\r\n").is_absent());
 }
 
-// upstream: clientserver.c:232-237 - a server greeting that ends in the
+// upstream: clientserver.c:255-260 - a server greeting that ends in the
 // separating space advertises an EMPTY list, which the client must NOT read as
-// "no list": upstream aborts on it (compat.c:385-407) instead of falling back to
+// "no list": upstream aborts on it (compat.c:389-411) instead of falling back to
 // the protocol-keyed default.
 #[test]
 fn a_trailing_space_in_the_server_greeting_advertises_an_empty_list() {
@@ -92,7 +92,7 @@ fn a_trailing_space_in_the_server_greeting_advertises_an_empty_list() {
 
 #[test]
 fn advertised_digests_preserve_unknown_tokens() {
-    // upstream: compat.c:862-865 emits the raw banner string, including
+    // upstream: compat.c:878-881 emits the raw banner string, including
     // unknown algorithm names. Parity matters for the diagnostic.
     assert_eq!(
         advertised_digests_in_greeting("@RSYNCD: 31.0 sha512 unknown sha1 bogus md4\n").names(),
@@ -106,7 +106,7 @@ fn parse_protocol_from_greeting_handles_version_only() {
 }
 
 // WHY: the greeting is only parsed, as upstream's sscanf does
-// (clientserver.c:209); the [MIN, MAX] window is setup_protocol's, after
+// (clientserver.c:236); the [MIN, MAX] window is setup_protocol's, after
 // `@RSYNCD: OK`. Refusing here would skip the client's own greeting and module
 // request, which upstream always sends.
 #[test]
@@ -134,7 +134,7 @@ fn scripted_daemon_handshake(daemon_side: &str) -> (Result<ProtocolVersion, Clie
 
 // LIVE PROOF at the client-path level: a newer daemon (34, 35, or the
 // hypothetical 40 = MAX_PROTOCOL_VERSION) negotiates down to ours instead of
-// refusing. upstream: clientserver.c:246-247 exchange_protocols() keeps
+// refusing. upstream: clientserver.c:269-270 exchange_protocols() keeps
 // `protocol_version` when the peer is newer.
 #[test]
 fn daemon_handshake_downgrades_newer_daemons_to_33() {
@@ -157,7 +157,7 @@ fn daemon_handshake_downgrades_newer_daemons_to_33() {
 
 // WHY: a daemon outside [28, 40] is refused the way upstream refuses it - only
 // after the client has sent its greeting and module and read `@RSYNCD: OK`
-// (clientserver.c:395-413, then compat.c:621-625 setup_protocol), with the
+// (clientserver.c:433-451, then compat.c:627-631 setup_protocol), with the
 // shell-clean text and RERR_PROTOCOL (2), not RERR_STARTCLIENT (5). 41 is past
 // MAX_PROTOCOL_VERSION; 27 is below oc's documented floor of 28.
 #[test]
@@ -203,7 +203,7 @@ fn daemon_handshake_does_not_refuse_before_ok() {
     );
 }
 // WHY: with no digest list in the greeting the auth digest is keyed on the
-// session protocol, MIN(ours, peer) (compat.c:871 after exchange_protocols()).
+// session protocol, MIN(ours, peer) (compat.c:896 after exchange_protocols()).
 // A client forced to 29 against a protocol-31 daemon must answer with the
 // pre-30 md4, not the md5 the daemon's own number alone would pick.
 #[test]
@@ -593,7 +593,7 @@ mod early_input_roundtrip_tests {
 /// Pins the daemon `@ERROR` -> client mapping.
 ///
 /// Regression coverage for the port of upstream's
-/// `testsuite/daemon-chroot-acl_test.py`. The python test greps the
+/// `testsuite/tests/daemon/daemon-chroot-acl.py`. The python test greps the
 /// client's combined output for `@ERROR` to confirm the GHSA-rjfm-3w2m-jf4f
 /// hostname-deny path fired; if the client renders only its envelope
 /// (`oc-rsync error: access denied ... (code 5)`) without echoing the
@@ -641,7 +641,7 @@ mod handle_at_error_tests {
 
     #[test]
     fn maps_to_client_server_protocol_exit_code() {
-        // upstream: main.c:1983-1985 - @ERROR client-server handshake failures
+        // upstream: main.c:2196-2198 - @ERROR client-server handshake failures
         // exit with RERR_STARTCLIENT (code 5).
         let err = handle_daemon_at_error("@ERROR: auth failed on module foo");
         assert_eq!(err.exit_code(), CLIENT_SERVER_PROTOCOL_EXIT_CODE);
@@ -657,9 +657,9 @@ mod handle_at_error_tests {
     /// string matching no branch, and the loop spun forever emitting empty
     /// MOTD lines. The guard must convert EOF into a clean protocol error.
     ///
-    /// upstream: clientserver.c:406-410 - `read_line_old()` returning false
+    /// upstream: clientserver.c:440-444 - `read_line_old()` returning false
     /// yields "didn't get server startup line" and `return -1`
-    /// (RERR_STARTCLIENT, main.c:1979-1981).
+    /// (RERR_STARTCLIENT, main.c:2196-2198).
     #[test]
     fn handshake_errors_on_daemon_eof_instead_of_looping() {
         use std::io::{BufReader, Cursor};
@@ -706,7 +706,7 @@ mod handle_at_error_tests {
         perform_daemon_handshake(&mut reader, &mut writer, &request, true, None, None, None)
     }
 
-    // upstream: clientserver.c:221-228 (am_client == 1) - a server greeting at
+    // upstream: clientserver.c:244-251 (am_client == 1) - a server greeting at
     // protocol >= 30 that omits the ".subprotocol" suffix is fatal:
     // `rsync: the server omitted the subprotocol value: <buf>` + RERR_STARTCLIENT.
     // The gate fires at protocol 30, one below the shared parser's own leniency
@@ -725,7 +725,7 @@ mod handle_at_error_tests {
         );
     }
 
-    // upstream: clientserver.c:238-244 (am_client == 1) - a protocol > 31 greeting
+    // upstream: clientserver.c:261-267 (am_client == 1) - a protocol > 31 greeting
     // that omits the digest name list is fatal:
     // `rsync: the server omitted the digest name list: <buf>` + RERR_STARTCLIENT.
     #[test]
@@ -742,7 +742,7 @@ mod handle_at_error_tests {
         );
     }
 
-    // upstream: clientserver.c:229 - protocol < 30 defaults remote_sub to 0 and
+    // upstream: clientserver.c:252 - protocol < 30 defaults remote_sub to 0 and
     // needs no digest list, so the greeting is accepted and the handshake
     // proceeds (here it reaches the module-response phase and hits EOF). The
     // failure must NOT be the greeting-omission refusal.
@@ -760,7 +760,7 @@ mod handle_at_error_tests {
     #[test]
     fn ghsa_rjfm_3w2m_jf4f_payload_renders_intact() {
         // The exact wire string the daemon emits for the GHSA-rjfm-3w2m-jf4f
-        // hostname-deny ACL path. upstream: clientserver.c:784 -
+        // hostname-deny ACL path. upstream: clientserver.c:820 -
         // `@ERROR: access denied to %s from %s (%s)\n`.
         let wire = "@ERROR: access denied to chrootmod from 127.0.0.1 (127.0.0.1)";
         let err = handle_daemon_at_error(wire);
@@ -846,8 +846,8 @@ mod quic_url_tests {
 /// The username sent in the `@RSYNCD` auth response, one case per row of the
 /// table measured against the real rsync 3.5.1 client.
 ///
-/// upstream: clientserver.c:293-296 (`USER` then `LOGNAME`) composed with
-/// authenticate.c:451-452 (`if (!user || !*user) user = "nobody";`).
+/// upstream: clientserver.c:316-319 (`USER` then `LOGNAME`) composed with
+/// authenticate.c:542-543 (`if (!user || !*user) user = "nobody";`).
 mod daemon_auth_username_tests {
     use super::super::resolve_auth_username;
 
@@ -871,7 +871,7 @@ mod daemon_auth_username_tests {
 
     /// An unset environment authenticates as `nobody`, not `rsync`.
     ///
-    /// upstream: authenticate.c:447.
+    /// upstream: authenticate.c:543.
     #[test]
     fn absent_environment_falls_back_to_nobody() {
         assert_eq!(resolve_auth_username(None, None, None), "nobody");

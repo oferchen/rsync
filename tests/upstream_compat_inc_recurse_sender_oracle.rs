@@ -6,7 +6,7 @@
 //! produced and accepted by the same code. The "#84" family (a
 //! `--files-from` entry whose implied parent is a symlink was dropped from
 //! the list, and upstream's receiver aborted with "ABORTING due to invalid
-//! path from sender", flist.c:2931, exit 4) lived exactly in this blind
+//! path from sender", flist.c:3019, exit 4) lived exactly in this blind
 //! spot. This oracle pins the sender-facing half: oc pushes `-r` to a real
 //! upstream 3.5.2 receiver over both transports (remote-shell wrapper and
 //! daemon) and the upstream binary is the judge.
@@ -14,31 +14,31 @@
 //! # Proving INC_RECURSE actually negotiated
 //!
 //! The literal client banner `receiving incremental file list`
-//! (flist.c:2847) can never appear here: it is printed via `FCLIENT` under
+//! (flist.c:2935) can never appear here: it is printed via `FCLIENT` under
 //! an `!am_server` gate, and in both legs the upstream receiver runs as a
 //! server. The oracle therefore asserts the server-side equivalents, which
 //! are stronger because they count actual wire segments:
 //!
 //! - the capability string oc sends carries `i`
-//!   (`-re.iLsfxCIvu`; upstream compat.c:163-181 `set_allow_inc_recurse()`,
-//!   options.c:3046 `maybe_add_e_option()`) - captured from the wrapper's
+//!   (`-re.iLsfxCIvu`; upstream compat.c:167-185 `set_allow_inc_recurse()`,
+//!   options.c:3795 `maybe_add_e_option()`) - captured from the wrapper's
 //!   argv log on the remote-shell leg;
 //! - with `-M--debug=flist2` delivering the debug level to the receiver
-//!   (a client never forwards `--debug=`, options.c:3126-3130; the server
-//!   parses the remote option like a user `--debug`, options.c:1888-1891,
-//!   and a daemon caps it per flag at `max verbosity`, options.c:546-572),
+//!   (a client never forwards `--debug=`, options.c:3694-3698; the server
+//!   parses the remote option like a user `--debug`, options.c:2209-2212,
+//!   and a daemon caps it per flag at `max verbosity`, options.c:575-601),
 //!   upstream prints one
-//!   `received %d names` line per `recv_file_list()` call (flist.c:2966)
+//!   `received %d names` line per `recv_file_list()` call (flist.c:3064)
 //!   and one `[receiver] receiving flist for dir %d` line per extra
-//!   sub-list (rsync.c:373). A non-INC_RECURSE transfer produces exactly
+//!   sub-list (rsync.c:379). A non-INC_RECURSE transfer produces exactly
 //!   one `received %d names` line and zero `receiving flist for dir`
 //!   lines, so more than one segment is proof the receiver ran the
 //!   incremental ladder. The negative control below pins that distinction
 //!   so the segment-count oracle cannot rot into a vacuous pass.
 //!
 //! The fixture holds more than `MIN_FILECNT_LOOKAHEAD = 1000` files
-//! (rsync.h:151) across three directory levels so the sender-side lookahead
-//! throttle (sender.c:234,268 `send_extra_file_list()`) is exercised, not
+//! (rsync.h:154) across three directory levels so the sender-side lookahead
+//! throttle (sender.c:245,279 `send_extra_file_list()`) is exercised, not
 //! just the segment framing.
 //!
 //! # Gating
@@ -64,7 +64,7 @@ use test_support::{
     DirDiff, DirDiffOptions, UpstreamVersion, require_upstream_rsync, upstream_compat_enabled,
 };
 
-/// upstream: rsync.h:152 `#define MIN_FILECNT_LOOKAHEAD 1000`.
+/// upstream: rsync.h:154 `#define MIN_FILECNT_LOOKAHEAD 1000`.
 const MIN_FILECNT_LOOKAHEAD: usize = 1000;
 
 /// Fixture shape: 12 top-level dirs x 2 subdirs each, 30 files per dir.
@@ -160,7 +160,7 @@ fn run_oc_client(args: &[&std::ffi::OsStr]) -> Output {
         .expect("spawn oc-rsync client")
 }
 
-/// Count `received %d names` receiver lines (flist.c:2966, FLIST >= 2).
+/// Count `received %d names` receiver lines (flist.c:3064, FLIST >= 2).
 /// One per `recv_file_list()` call, so exactly 1 without INC_RECURSE.
 fn count_received_names(stdout: &str) -> usize {
     stdout
@@ -169,7 +169,7 @@ fn count_received_names(stdout: &str) -> usize {
         .count()
 }
 
-/// Count `[receiver] receiving flist for dir %d` lines (rsync.c:373,
+/// Count `[receiver] receiving flist for dir %d` lines (rsync.c:379,
 /// FLIST >= 2). These only exist on the INC_RECURSE extra-sub-list path.
 fn count_flist_for_dir(stdout: &str) -> usize {
     stdout
@@ -252,7 +252,7 @@ fn rsh_push_negotiates_inc_recurse_and_segments_flist() {
     assert_success(&output, "oc-rsync push via rsh wrapper to upstream 3.5.2");
 
     // Negotiation evidence, sender side: oc must advertise INC_RECURSE.
-    // upstream: compat.c:163-181, options.c:3111 maybe_add_e_option().
+    // upstream: compat.c:167-185, options.c:3606 maybe_add_e_option().
     let caps = server_capabilities(&argv_log);
     assert!(
         caps.contains('i'),
@@ -268,12 +268,12 @@ fn rsh_push_negotiates_inc_recurse_and_segments_flist() {
     assert!(
         segments > 1,
         "upstream receiver must report more than one 'received N names' segment \
-         under INC_RECURSE (flist.c:2966); got {segments}\nstdout:\n{stdout}"
+         under INC_RECURSE (flist.c:3064); got {segments}\nstdout:\n{stdout}"
     );
     assert!(
         extra_lists >= 1,
         "upstream receiver must report per-directory sub-lists \
-         ('receiving flist for dir', rsync.c:373); got {extra_lists}\nstdout:\n{stdout}"
+         ('receiving flist for dir', rsync.c:379); got {extra_lists}\nstdout:\n{stdout}"
     );
 
     assert_trees_equal(&src, &dest);
@@ -350,8 +350,8 @@ fn rsh_push_no_inc_recursive_control_yields_single_segment() {
 /// Daemon leg fixture: an upstream `rsync --daemon` exposing one
 /// read-write module. `max verbosity = 4` lets the `-M--debug=flist2`
 /// remote option through the daemon's per-flag clamp: FLIST2 is row 3
-/// (options.c:248), above the default `max verbosity = 1`
-/// (clientserver.c:1223 `limit_output_verbosity(lp_max_verbosity())`).
+/// (options.c:273), above the default `max verbosity = 1`
+/// (clientserver.c:1268 `limit_output_verbosity(lp_max_verbosity())`).
 struct UpstreamDaemon {
     _workdir: TempDir,
     module_root: PathBuf,
@@ -432,12 +432,12 @@ fn daemon_push_negotiates_inc_recurse_and_segments_flist() {
     assert!(
         segments > 1,
         "upstream daemon receiver must report more than one 'received N names' \
-         segment under INC_RECURSE (flist.c:2966); got {segments}\nstdout:\n{stdout}"
+         segment under INC_RECURSE (flist.c:3064); got {segments}\nstdout:\n{stdout}"
     );
     assert!(
         extra_lists >= 1,
         "upstream daemon receiver must report per-directory sub-lists \
-         ('receiving flist for dir', rsync.c:373); got {extra_lists}\nstdout:\n{stdout}"
+         ('receiving flist for dir', rsync.c:379); got {extra_lists}\nstdout:\n{stdout}"
     );
 
     assert_trees_equal(&src, &daemon.module_root);
@@ -445,11 +445,11 @@ fn daemon_push_negotiates_inc_recurse_and_segments_flist() {
 
 /// Regression pin for the #84 shape: a `--files-from` entry whose implied
 /// parent is a symlink. `send_implied_dirs()` runs with `copy_links` and
-/// `xfer_dirs` forced on (flist.c:2212-2214), so upstream stats the parent
+/// `xfer_dirs` forced on (flist.c:2285-2287), so upstream stats the parent
 /// through the symlink and sends it as a directory. Before the fix, oc
 /// used `symlink_metadata`, dropped the parent, and shipped `link/file`
 /// with no `link` entry - upstream's receiver rejects that list with
-/// "ABORTING due to invalid path from sender" (flist.c:2931) and exits 4.
+/// "ABORTING due to invalid path from sender" (flist.c:3019) and exits 4.
 /// An oc<->oc run cannot see this: only the real receiver aborts.
 #[test]
 fn files_from_symlinked_implied_parent_does_not_abort() {

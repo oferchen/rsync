@@ -1,7 +1,7 @@
 use super::common::*;
 use super::*;
 
-// upstream: options.c:1909-1916 - a rejected --chmod arg prints
+// upstream: options.c:2181-2190 - a rejected --chmod arg prints
 // `Invalid argument passed to --chmod (%s)` (verbatim raw arg) and exits
 // RERR_SYNTAX (1). We assert the message and exit code byte-for-byte.
 #[test]
@@ -27,8 +27,8 @@ fn run_reports_invalid_chmod_specification() {
         assert_eq!(code, 1, "`--chmod={spec}` must exit RERR_SYNTAX");
         assert!(stdout.is_empty());
         let rendered = String::from_utf8(stderr).expect("diagnostic utf8");
-        // upstream: options.c:933 option_error() prints the cause on its own
-        // `rsync: ` line; main.c:1916-1917 then prints the syntax trailer.
+        // upstream: options.c:982 option_error() prints the cause on its own
+        // `rsync: ` line; main.c:2129-2130 then prints the syntax trailer.
         let mut lines = rendered.lines();
         assert_eq!(
             lines.next(),
@@ -61,8 +61,8 @@ fn clap_error_uses_canonical_exit_code_text() {
     );
 }
 
-// upstream: options.c:1898-1903 - the 21st alt-dest arg overflows the shared
-// `basis_dir[]` array (rsync.h:203 MAX_BASIS_DIRS) and exits RERR_SYNTAX (1)
+// upstream: options.c:2162-2167 - the 21st alt-dest arg overflows the shared
+// `basis_dir[]` array (rsync.h:206 MAX_BASIS_DIRS) and exits RERR_SYNTAX (1)
 // with a verbatim `ERROR: at most 20 <opt> args may be specified` message. We
 // assert both the exit code and the message end-to-end.
 #[test]

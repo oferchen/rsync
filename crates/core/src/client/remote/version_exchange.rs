@@ -1,10 +1,10 @@
 //! The exit status of a failed protocol-version exchange with a server.
 //!
-//! upstream: compat.c:607-608 setup_protocol() - the client writes its version
+//! upstream: compat.c:612-613 setup_protocol() - the client writes its version
 //! and reads the peer's before buffered I/O starts, so both go through io.c
 //! safe_write()/safe_read(). Each way that exchange fails exits `RERR_STREAMIO`,
-//! or `RERR_PROTOCOL` for an out-of-range version (compat.c:621-625).
-//! `RERR_STARTCLIENT` is only main.c:1981, where start_client() fails before
+//! or `RERR_PROTOCOL` for an out-of-range version (compat.c:627-631).
+//! `RERR_STARTCLIENT` is only main.c:2198, where start_client() fails before
 //! any I/O, so a remote shell that dies first never reaches it.
 
 use std::io;
@@ -23,7 +23,7 @@ use crate::server::{VersionExchangeError, VersionExchangeStep};
 ///
 /// `child_exit` is the remote-shell child's mapped exit status when it was
 /// reaped. exit_cleanup() keeps the worse of it and the local code
-/// (cleanup.c:150-152); the diagnostic line stays the local one.
+/// (cleanup.c:169-170); the diagnostic line stays the local one.
 pub(crate) fn version_exchange_failure(
     error: &io::Error,
     child_exit: Option<ExitCode>,
@@ -38,15 +38,15 @@ pub(crate) fn version_exchange_failure(
         .filter(|child| child.as_i32() > base.as_i32())
         .unwrap_or(base);
     if error.kind() == io::ErrorKind::UnexpectedEof {
-        // upstream: io.c:299-303 whine_about_eof(); nothing is counted before
-        // buffered input starts (main.c:1378-1381).
+        // upstream: io.c:305-309 whine_about_eof(); nothing is counted before
+        // buffered input starts (main.c:1500-1503).
         return connection_unexpectedly_closed_error(0, exit, role);
     }
     if let Some(failed) = VersionExchangeError::of(error) {
         return program_line_error(safe_io_line(failed, role), exit, role);
     }
     if exit != base {
-        // upstream: log.c:1025 log_exit() names the winning child code.
+        // upstream: log.c:1220 log_exit() names the winning child code.
         return remote_exit_error(exit, role);
     }
     invalid_argument_error_typed_with_role(&format!("handshake failed: {error}"), base, role)
@@ -54,9 +54,9 @@ pub(crate) fn version_exchange_failure(
 
 /// The rsyserr() line safe_write()/safe_read() print for a failed step.
 ///
-/// upstream: io.c:401-405 safe_write() - `"safe_write failed to write %d bytes
+/// upstream: io.c:407-411 safe_write() - `"safe_write failed to write %d bytes
 /// to %s"`, where what_fd_is() names the client's `sock_f_out` "socket";
-/// io.c:356-358 safe_read() - `"safe_read failed to read %d bytes"`. rsyserr()
+/// io.c:362-364 safe_read() - `"safe_read failed to read %d bytes"`. rsyserr()
 /// (log.c) prefixes `[who_am_i()]` and appends `": %s (%d)"`.
 fn safe_io_line(failed: &VersionExchangeError, role: Role) -> String {
     let len = VersionExchangeError::LEN;
@@ -136,7 +136,7 @@ mod tests {
     }
 
     /// Any write failure, errno or not, is RERR_STREAMIO, not RERR_SOCKETIO:
-    /// safe_write() exits 12 whatever the errno (io.c:401-405).
+    /// safe_write() exits 12 whatever the errno (io.c:407-411).
     #[test]
     fn any_version_write_failure_exits_stream_io() {
         let error = exchange(&[], &mut ClosedPipe(broken_pipe));
@@ -147,7 +147,7 @@ mod tests {
     }
 
     /// A read that fails without EOF prints the safe_read() line and is
-    /// still RERR_STREAMIO (io.c:356-358).
+    /// still RERR_STREAMIO (io.c:362-364).
     #[test]
     fn version_read_error_exits_stream_io_with_the_safe_read_line() {
         struct ResetPeer;
@@ -182,7 +182,7 @@ mod tests {
         );
     }
 
-    /// An out-of-range peer version stays RERR_PROTOCOL (compat.c:621-625).
+    /// An out-of-range peer version stays RERR_PROTOCOL (compat.c:627-631).
     #[test]
     fn bad_peer_version_exits_protocol() {
         let error = exchange(&[0, 0, 0, 0], &mut Vec::new());

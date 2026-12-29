@@ -2,7 +2,7 @@
 //!
 //! A remote-shell daemon whose environment names no usable client address
 //! asks fd 0 for its peer and renders it with `getnameinfo(NI_NUMERICHOST)`
-//! (upstream: clientname.c:55-84). The text depends on the C library for a
+//! (upstream: clientname.c:54-86). The text depends on the C library for a
 //! peer that is not an IP socket - glibc renders an `AF_UNIX` peer as
 //! `localhost`, other libraries may refuse the family - so oc asks the same
 //! function rather than guessing its answer.
@@ -22,12 +22,12 @@ const HOST_BUF_LEN: usize = 100;
 ///
 /// Returns `Ok(Some(text))` with what the C library wrote, and `Ok(None)` when
 /// `getnameinfo` fails; upstream ignores that result and keeps the buffer's
-/// previous contents (clientname.c:81).
+/// previous contents (clientname.c:83).
 ///
 /// # Errors
 ///
 /// Returns the `getpeername` error when `fd` is not a connected socket - a
-/// pipe, as sshd hands a command (upstream: clientname.c:319-327).
+/// pipe, as sshd hands a command (upstream: clientname.c:79-82).
 #[allow(unsafe_code)]
 pub fn peer_numeric_host(fd: BorrowedFd<'_>) -> io::Result<Option<String>> {
     let peer: SockaddrStorage = getpeername(fd.as_raw_fd())?;

@@ -10,7 +10,7 @@ pub enum OptionsRejected {
     /// A basis directory or an absolute `--partial-dir` that the daemon
     /// module's rules exclude.
     ///
-    /// upstream: main.c:1284-1287 do_server_recv() prints this text with
+    /// upstream: main.c:1398-1401 do_server_recv() prints this text with
     /// `rprintf(FERROR, ...)` before it exits.
     HiddenDirectory,
     /// A file has to be sent, but only the server does a dry run.
@@ -19,7 +19,7 @@ pub enum OptionsRejected {
     /// not send. In a pull it sends one that a dry run reads as the next file
     /// index. rsync 3.5.2 ends with this code when it reads the wrong value.
     ///
-    /// upstream: io.c:2247-2289 read_sum_head(), rsync.c:982
+    /// upstream: io.c:2375-2417 read_sum_head(), rsync.c:1069
     /// read_ndx_and_attrs()
     OneSidedDryRun,
 }

@@ -55,9 +55,9 @@
 //!
 //! # Upstream reference
 //!
-//! - `target/interop/upstream-src/rsync-3.5.2/delete.c:191-288`
+//! - `target/interop/upstream-src/rsync-3.5.3/delete.c:273-399`
 //!   (`delete_item`): per-cohort dispatch order the batcher preserves.
-//! - `target/interop/upstream-src/rsync-3.5.2/generator.c:320-395`
+//! - `target/interop/upstream-src/rsync-3.5.3/generator.c:346-421`
 //!   (`delete_in_dir`): one cohort per destination parent directory.
 
 use std::sync::atomic::{AtomicBool, Ordering};

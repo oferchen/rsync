@@ -1,7 +1,7 @@
 //! Port of the upstream rsync 3.5.1 testsuite `symlink-ignore_test.py`.
 //!
 //! Upstream source of truth:
-//!   `testsuite/symlink-ignore_test.py`
+//!   `testsuite/tests/path/symlink-ignore.py`
 //!
 //! Why this matters: rsync's default symlink policy is to *not* copy symlinks
 //! at all. A symlink is only transferred when the user opts in with `-l`

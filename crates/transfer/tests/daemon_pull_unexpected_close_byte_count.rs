@@ -4,9 +4,9 @@
 //! stream 12, a reset socket 10, a silent peer 30, a destination that cannot
 //! be created 11.
 //!
-//! upstream: io.c:938 adds to `stats.total_read` only inside `perform_io()`,
+//! upstream: io.c:1002 adds to `stats.total_read` only inside `perform_io()`,
 //! which runs once `client_run()` starts multiplexed or buffered input
-//! (main.c:1378-1381).
+//! (main.c:1500-1503).
 //! `setup_protocol()` reads the compat flags and checksum seed before that,
 //! through `safe_read()`, so those bytes are never counted. oc used to count
 //! them, and reported 5 bytes more than upstream for every cut.
@@ -14,11 +14,11 @@
 //! The expected counts were measured with rsync 3.5.1 as the client against
 //! the same replayed stream: 0, 10, 22 and 26 bytes for the cuts below.
 //!
-//! Who reports the cut depends on upstream's fork (main.c:1077 do_recv()).
+//! Who reports the cut depends on upstream's fork (main.c:1141 do_recv()).
 //! Inside the file list the client is still the lone `Receiver`; once the
 //! list is in, the receiver child whines first and the generator, which reads
 //! nothing more from the peer, whines with the count it inherited
-//! (rsync.c:987-995 who_am_i(), cleanup.c:240-256).
+//! (rsync.c:1074-1082 who_am_i(), cleanup.c:261-277).
 //!
 //! Every expected report below was printed by rsync 3.5.1 as the client
 //! against the same replayed stream.
@@ -254,11 +254,11 @@ fn trailer(name: &str, code: i32, who: &str) -> String {
     format!("{name} (code {code}) [{who}=")
 }
 
-/// upstream: io.c:930-946 perform_io() - a reset socket is the reading
+/// upstream: io.c:994-1016 perform_io() - a reset socket is the reading
 /// process's `read error` and RERR_SOCKETIO. Inside the file list that is the
 /// lone `Receiver`, and the run exits 10. After it the receiver child reports
 /// the reset, and the generator, seeing its error pipe close, whines and
-/// exits 12 (cleanup.c:240-256).
+/// exits 12 (cleanup.c:261-277).
 ///
 /// Linux delivers the bytes already queued before the reset, so the cut is
 /// exact; other kernels may drop them, which would move the cut.
@@ -295,10 +295,10 @@ fn a_reset_daemon_stream_exits_by_the_phase_it_struck() {
     }
 }
 
-/// upstream: io.c:256-266 check_timeout() - a peer silent past --timeout is
+/// upstream: io.c:262-272 check_timeout() - a peer silent past --timeout is
 /// RERR_TIMEOUT (30). Before the fork the lone `Receiver` times out. After it
 /// the receiver never does: the generator times out, and its exit SIGUSR1s the
-/// receiver, whose own trailer prints last (cleanup.c:202-203, main.c:1684).
+/// receiver, whose own trailer prints last (cleanup.c:221-222, main.c:1878).
 #[test]
 fn a_silent_daemon_times_out_from_the_process_upstream_names() {
     let timeout = "io timeout after 1 seconds -- exiting";
@@ -328,7 +328,7 @@ fn a_silent_daemon_times_out_from_the_process_upstream_names() {
     }
 }
 
-/// upstream: main.c:817-821 get_local_name() - once the list is in, a
+/// upstream: main.c:871-875 get_local_name() - once the list is in, a
 /// destination root the client cannot create is the lone `Receiver`'s
 /// `mkdir ... failed` and RERR_FILEIO (11), before any fork.
 #[test]
@@ -397,7 +397,7 @@ fn serve_one_file(listener: TcpListener) -> JoinHandle<()> {
     })
 }
 
-/// upstream: receiver.c:1341-1347 - a received file costs the generator one
+/// upstream: receiver.c:1501-1509 - a received file costs the generator one
 /// 8-byte MSG_SUCCESS when --remove-source-files is on, and nothing
 /// otherwise, so only the generator's count moves. Measured with rsync 3.5.1
 /// against this stream: the receiver read 107 bytes either way, the generator
@@ -442,9 +442,9 @@ fn serve_error_exit(listener: TcpListener, code: i32) -> JoinHandle<()> {
     })
 }
 
-/// upstream: io.c:1899-1937 - the peer's `MSG_ERROR_EXIT` ends the client
+/// upstream: io.c:2031-2069 - the peer's `MSG_ERROR_EXIT` ends the client
 /// with the peer's code through `_exit_cleanup(val, __FILE__, 0 - __LINE__)`,
-/// and the negative line keeps log_exit() quiet (cleanup.c:221-225): the peer
+/// and the negative line keeps log_exit() quiet (cleanup.c:242-246): the peer
 /// already reported the failure. rsync 3.5.1 against this stream exits 11 and
 /// prints nothing; with `-v` only its `receiving file list ...` banner.
 #[test]
@@ -503,10 +503,10 @@ fn serve_exit_frames(
     })
 }
 
-/// upstream: io.c:1899-1937 read_a_msg() - the pre-fork receiver answers an
+/// upstream: io.c:2031-2069 read_a_msg() - the pre-fork receiver answers an
 /// empty `MSG_ERROR_EXIT` with an empty one at any protocol, and a code with
-/// an empty one from protocol 31; then cleanup.c:242-253 makes it wait for
-/// the daemon's exit (io.c:1066-1085 noop_io_until_death), answering the
+/// an empty one from protocol 31; then cleanup.c:263-274 makes it wait for
+/// the daemon's exit (io.c:1145-1164 noop_io_until_death), answering the
 /// daemon's own empty frame there too. RERR_PARTIAL is no exception. rsync
 /// 3.5.1 against each stream writes exactly these bytes and exits so.
 #[test]
@@ -548,9 +548,9 @@ fn a_peer_error_exit_is_answered_as_upstreams_receiver_answers_it() {
     }
 }
 
-/// upstream: cleanup.c:223-225 - a `--log-file` run still calls log_exit()
+/// upstream: cleanup.c:243-245 - a `--log-file` run still calls log_exit()
 /// after `MSG_ERROR_EXIT` unless `INFO_GTE(STATS, 1)`, which `-v` sets
-/// (options.c:257). rsync 3.5.1 prints `rsync error: error in file IO
+/// (options.c:282). rsync 3.5.1 prints `rsync error: error in file IO
 /// (code 11) at io.c(1930) [Receiver=3.5.1]` for the first and nothing for
 /// the second.
 #[test]
@@ -600,12 +600,12 @@ fn serve_handshake_reset(
     })
 }
 
-/// upstream: io.c:351-358 safe_read() - before multiplexed I/O starts, a
+/// upstream: io.c:357-364 safe_read() - before multiplexed I/O starts, a
 /// failed read is `safe_read failed to read %d bytes` and RERR_STREAMIO, not
 /// perform_io()'s `read error` and RERR_SOCKETIO. `len` is what the read
 /// asked for: the 1-byte length of the daemon's checksum list
-/// (compat.c:369-372 recv_negotiate_str()), or the 4-byte checksum seed
-/// (compat.c:826). rsync 3.5.1 against these streams prints exactly the
+/// (compat.c:374-377 recv_negotiate_str()), or the 4-byte checksum seed
+/// (compat.c:851). rsync 3.5.1 against these streams prints exactly the
 /// lines below and exits 12.
 #[cfg(target_os = "linux")]
 #[test]
@@ -662,10 +662,10 @@ fn serve_list_then_reset_after_error_exit(listener: TcpListener) -> JoinHandle<(
     })
 }
 
-/// upstream: cleanup.c:222-254 - _exit_cleanup() calls log_exit() before
+/// upstream: cleanup.c:242-274 - _exit_cleanup() calls log_exit() before
 /// noop_io_until_death(), so the trailer of a client's own fatal error comes
 /// before the `read error` the wait for the daemon's exit then hits
-/// (io.c:918-925). rsync 3.5.1 against this stream prints exactly these three
+/// (io.c:982-989). rsync 3.5.1 against this stream prints exactly these three
 /// lines in this order and exits 11.
 #[cfg(target_os = "linux")]
 #[test]

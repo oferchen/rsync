@@ -1,7 +1,7 @@
 // Filter options a client passes in the daemon's server argv.
 //
 // An upstream client never sends filter rules in the argv on its own; they
-// travel on the filter list (`exclude.c:1944`). `-M` / `--remote-option`
+// travel on the filter list (`exclude.c:1964`). `-M` / `--remote-option`
 // hands any option to the daemon's `parse_arguments()`, which applies these
 // exactly as a command line would, so each one is a peer-chosen rule and the
 // `-from` spellings are peer-chosen file opens.
@@ -9,7 +9,7 @@
 /// The message upstream sends when a client argv filter option names a file
 /// the daemon's filter hides.
 ///
-/// upstream: `options.c:2739-2741`.
+/// upstream: `options.c:3227-3229`.
 const ARGV_FILTER_OPTIONS_REJECTED: &str = "Your options have been rejected by the server.";
 
 /// Why a client argv filter option ends the session.
@@ -17,13 +17,13 @@ const ARGV_FILTER_OPTIONS_REJECTED: &str = "Your options have been rejected by t
 enum ArgvFilterRefusal {
     /// A `-from` file the daemon's filter hides, or an empty `-from` name.
     ///
-    /// upstream: `options.c:1663-1679` jumps to `options_rejected`.
+    /// upstream: `options.c:1895-1911` jumps to `options_rejected`.
     Rejected,
     /// A malformed rule or an unreadable file, with upstream's exit code.
     ///
     /// upstream: `filter_rule_err()` exits `RERR_SYNTAX` (`exclude.c:132-136`);
     /// `XFLG_FATAL_ERRORS` makes a failed open exit `RERR_FILEIO`
-    /// (`exclude.c:1714-1719`).
+    /// (`exclude.c:1732-1737`).
     Fatal {
         /// The exit code the session ends with.
         code: ExitCode,
@@ -35,11 +35,11 @@ enum ArgvFilterRefusal {
 /// The files a client's argv filter options name, as the daemon reads them.
 ///
 /// upstream: a module without chroot sets `sanitize_paths`
-/// (`clientserver.c:1067-1068`), so every name is sanitized to the module
+/// (`clientserver.c:1107-1108`), so every name is sanitized to the module
 /// root; a chrooted daemon reaches the same file through the chroot. A
 /// `-from` name the module's rules hide rejects the options
-/// (`options.c:1636-1652`); a hidden merge file is treated as absent, with no
-/// open (`exclude.c:1639-1664`). Every other open is confined beneath the
+/// (`options.c:1895-1911`); a hidden merge file is treated as absent, with no
+/// open (`exclude.c:1654-1679`). Every other open is confined beneath the
 /// module root.
 struct ModuleArgvFiles<'a> {
     /// The module root every name resolves beneath, as messages show it.
@@ -60,12 +60,12 @@ impl core::client::filter_args::FilterFileSource for ModuleArgvFiles<'_> {
     }
 
     /// A daemon sanitizes the name before it joins it, because a module
-    /// without chroot sets `sanitize_paths` (clientserver.c:1067-1068). An
+    /// without chroot sets `sanitize_paths` (clientserver.c:1107-1108). An
     /// absolute name lands beneath the module root and a leading `..` is
     /// dropped, so a refusal names the module-prefixed path, as 3.5.2 prints
     /// it (MEASURED: `. /etc/hostname` -> `<module>/etc/hostname`).
     ///
-    /// upstream: exclude.c:715-747 parse_merge_name(), util1.c:1235
+    /// upstream: exclude.c:715-747 parse_merge_name(), util1.c:1357
     /// sanitize_path() with `rootdir = module_dir` for an absolute name.
     fn merge_path(&self, name: &Path, _base_dir: &Path) -> std::path::PathBuf {
         if is_bare_merge_name(name) {
@@ -145,7 +145,7 @@ fn is_bare_merge_name(name: &Path) -> bool {
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:1620-1656` - the `--filter`, `--exclude`, `--include` and
+/// - `options.c:1879-1915` - the `--filter`, `--exclude`, `--include` and
 ///   `-from` arms of `parse_arguments()`.
 fn build_argv_filter_rules(
     client_args: &[String],
@@ -188,10 +188,10 @@ fn build_argv_filter_rules(
 /// Opens `relative` beneath the module root, never leaving it.
 ///
 /// The parser reads the file, so a name that opens as a directory ends at its
-/// first read like an empty file, as on the client (exclude.c:1764-1769).
+/// first read like an empty file, as on the client (exclude.c:1782-1785).
 ///
 /// On Unix the open is upstream's: the ownership walk from the module root,
-/// judged against the module (exclude.c:1677-1690), so a `..` that climbs out
+/// judged against the module (exclude.c:1692-1708), so a `..` that climbs out
 /// or a symlink that points out is refused with `ELOOP`. Elsewhere
 /// [`join_module_relative`] keeps the name below the root.
 fn open_module_file(root: &Path, relative: &str) -> io::Result<Box<dyn std::io::Read>> {
@@ -217,11 +217,11 @@ fn open_module_file(root: &Path, relative: &str) -> io::Result<Box<dyn std::io::
 /// the reason reaches the daemon log alone, followed by the totals line every
 /// daemon exit logs.
 ///
-/// upstream: `clientserver.c:1263-1276` reports the rejection's `err_buf` and
-/// exits; `exclude.c:136` and `exclude.c:1714-1719` call `exit_cleanup()`
-/// from `parse_arguments()` (`clientserver.c:1160`), ahead of the
-/// `setup_protocol()` at `clientserver.c:1226`; `cleanup.c:222-226` runs
-/// `log_exit()`, whose totals line is `log.c:942`.
+/// upstream: `clientserver.c:1299-1312` reports the rejection's `err_buf` and
+/// exits; `exclude.c:136` and `exclude.c:1732-1737` call `exit_cleanup()`
+/// from `parse_arguments()` (`clientserver.c:1200`), ahead of the
+/// `setup_protocol()` at `clientserver.c:1271`; `cleanup.c:243-247` runs
+/// `log_exit()`, whose totals line is `log.c:1225`.
 fn refuse_argv_filters(
     ctx: &mut ModuleRequestContext<'_>,
     refusal: &ArgvFilterRefusal,
@@ -249,8 +249,8 @@ fn refuse_argv_filters(
                 .and_then(|log| log.lock().ok().map(|sink| sink.brand()))
                 .unwrap_or(Brand::Oc);
             // Raw: the log sink and the stderr copy below each escape a line
-            // once, as upstream's logit() (log.c:143) and filtered_fwrite()
-            // (log.c:499) do; escaping here too would turn `\#013` into
+            // once, as upstream's logit() (log.c:202) and filtered_fwrite()
+            // (log.c:691) do; escaping here too would turn `\#013` into
             // `\#134#013`.
             let mut lines = Vec::new();
             let _ = core::client::filter_args::write_refusal(
@@ -261,7 +261,7 @@ fn refuse_argv_filters(
                 logging::escape::EscapeStyle::passthrough(),
             );
             // upstream: msgs2stderr keeps its default of 2 until after
-            // parse_arguments() returns (options.c:103, clientserver.c:1164-1182),
+            // parse_arguments() returns (options.c:108, clientserver.c:1200-1218),
             // so rwrite() puts these lines on the daemon's own stderr as well as
             // in its log; the client reads only EOF.
             write_stderr_copy(&mut io::stderr().lock(), &lines);
@@ -282,7 +282,7 @@ fn refuse_argv_filters(
 
 /// Writes the refusal `lines` to the daemon's stderr, one escaped line each.
 ///
-/// upstream: log.c:437-499 - while `parse_arguments()` runs, `am_server` is
+/// upstream: log.c:626-691 - while `parse_arguments()` runs, `am_server` is
 /// set and `msgs2stderr` is still 2, so rwrite() falls through to
 /// filtered_fwrite(stderr, .., !allow_8bit_chars, ..) and a control byte in
 /// the echoed rule prints as `\#ooo`.
@@ -297,7 +297,7 @@ fn write_stderr_copy<W: Write>(out: &mut W, lines: &[u8]) {
 
 /// The `who_am_i()` a daemon reports while it parses the client's options.
 ///
-/// upstream: rsync.c:987-995 - `am_sender` is already set from `--sender` by
+/// upstream: rsync.c:1074-1082 - `am_sender` is already set from `--sender` by
 /// then, and a receiving daemon has not forked, so it is the pre-fork
 /// `Receiver`.
 fn argv_parse_role(client_args: &[String]) -> Role {
@@ -350,7 +350,7 @@ mod argv_parse_role_tests {
         assert!(!is_bare_merge_name(Path::new("..")));
     }
 
-    /// upstream: rsync.c:987-995 - a 3.5.2 daemon prints its argv filter
+    /// upstream: rsync.c:1074-1082 - a 3.5.2 daemon prints its argv filter
     /// refusal as `[sender]` on a pull and as the pre-fork `[Receiver]` on a
     /// push (measured with `-M--filter='. nope'`).
     #[test]

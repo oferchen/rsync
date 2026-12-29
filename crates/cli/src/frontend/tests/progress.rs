@@ -151,7 +151,7 @@ fn progress_transfer_routes_messages_to_stderr_when_requested() {
 
 #[test]
 fn progress_percent_unknown_total_resolves_to_complete() {
-    // upstream: progress.c:119 - `pct = ofs == size ? 100 : ...` never emits a
+    // upstream: progress.c:133 - `pct = ofs == size ? 100 : ...` never emits a
     // `??` sentinel for the percent field. oc emits one progress line per file
     // at completion, so an unknown total resolves to 100%, not `??%`.
     assert_eq!(format_progress_percent(42, None), "100%");
@@ -214,10 +214,10 @@ fn progress_reports_unknown_totals_with_placeholder() {
     assert_eq!(code, 0);
     assert!(stderr.is_empty());
     let rendered = String::from_utf8(stdout).expect("progress output is UTF-8");
-    // upstream: receiver.c:918 - a lone special (fifo) is not ITEM_TRANSFER,
+    // upstream: receiver.c:992 - a lone special (fifo) is not ITEM_TRANSFER,
     // so per-file `--progress` prints no per-file progress block for it. The
     // terminal `end_progress(0)` summary at NDX_DONE fires only under
-    // `--info=progress2` (receiver.c:852-856), not plain `--progress`. The
+    // `--info=progress2` (receiver.c:917-921), not plain `--progress`. The
     // fifo's name still prints via the name-output path. Verified against rsync
     // 3.4.4: `--progress --specials <fifo>` emits just `<fifo>\n` - no `??%`
     // placeholder, no `to-chk` line.

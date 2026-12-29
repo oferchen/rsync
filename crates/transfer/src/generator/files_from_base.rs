@@ -31,7 +31,7 @@ impl LineDir {
 
 /// A `--files-from` source argument the sender cannot enter.
 ///
-/// upstream: flist.c:2799-2803 `send_file_list()` -
+/// upstream: flist.c:2876-2880 `send_file_list()` -
 /// `rsyserr(FERROR_XFER, errno, "change_dir %s failed", full_fname(argv[0]))`,
 /// then `exit_cleanup(RERR_FILESELECT)` whatever the errno.
 #[derive(Debug)]

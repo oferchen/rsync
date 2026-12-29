@@ -11,7 +11,7 @@
 //!   sync path that the original interop test happened to exercise.
 //! - **UTS-2.f**: regression test that the SSH-mode alt-dest
 //!   transfer with `--copy-dest=<missing-path>` auto-creates the missing
-//!   destination root, mirroring upstream's `main.c:805-822`
+//!   destination root, mirroring upstream's `main.c:854-876`
 //!   `get_local_name()` flow.
 //! - **UTS-2.g**: wire-byte parity check confirming the mkdir is
 //!   receiver-local. No `MSG_*` frame, capability advertisement, or other
@@ -40,9 +40,9 @@
 //!
 //! ## Upstream Reference
 //!
-//! - `main.c:805-822 get_local_name()` - pre-flight `do_mkdir(dest_path, ACCESSPERMS)`
+//! - `main.c:872-889 get_local_name()` - pre-flight `do_mkdir(dest_path, ACCESSPERMS)`
 //!   when `file_total > 1 || trailing_slash`.
-//! - `main.c:880-918 check_alt_basis_dirs()` - the alt-dest flow that consumes
+//! - `main.c:934-975 check_alt_basis_dirs()` - the alt-dest flow that consumes
 //!   `--copy-dest`, `--link-dest`, and `--compare-dest`. Alt-dest paths are
 //!   used as basis only; the actual destination root creation stays in
 //!   `get_local_name()` and is therefore covered by the same pre-flight
@@ -68,7 +68,7 @@ use transfer::receiver::ensure_dest_root_exists;
 /// pre-flight would fail the assertion that the root materialized.
 ///
 /// See the module docstring for the full call-graph trace.
-// upstream: main.c:805-822 get_local_name()
+// upstream: main.c:854-876 get_local_name()
 #[test]
 fn uts_2_e_pre_flight_runs_under_server_dispatch() {
     let tmp = tempdir().expect("tempdir");
@@ -102,7 +102,7 @@ fn uts_2_e_pre_flight_runs_under_server_dispatch() {
 /// UTS-2.f - SSH-mode alt-dest transfer with `--copy-dest=<missing>` auto-
 /// creates the missing destination root.
 ///
-/// Mirrors the upstream alt-dest interop test (`testsuite/alt-dest_test.py`)
+/// Mirrors the upstream alt-dest interop test (`testsuite/tests/path/alt-dest.py`)
 /// where the client passes `rsync src/ user@host:/missing/dest/
 /// --copy-dest=/some/basis/dir`. The local-mode receiver creates the dest
 /// root through the file-list-driven per-entry mkdir, but `--server` mode
@@ -114,19 +114,19 @@ fn uts_2_e_pre_flight_runs_under_server_dispatch() {
 /// manual mkdir on the receiver host, and refuses to auto-create through a
 /// symlinked dest. This test asserts
 /// the post-fix behaviour on the alt-dest cell that motivated the work.
-// upstream: main.c:805-822 get_local_name() pre-flight + main.c:880-918
+// upstream: main.c:854-876 get_local_name() pre-flight + main.c:934-975
 // check_alt_basis_dirs() alt-dest dispatch
 #[test]
 fn uts_2_f_ssh_alt_dest_auto_creates_missing_dest_root() {
     let tmp = tempdir().expect("tempdir");
     // Single missing leaf whose parent (tmp) already exists: upstream
-    // `main.c:817` `do_mkdir(dest_path)` creates exactly one level and fails
+    // `main.c:871` `do_mkdir(dest_path)` creates exactly one level and fails
     // with ENOENT on a deeper missing chain unless `--mkpath` was forwarded.
     let dest_root = tmp.path().join("missing_dest_root");
     let copy_dest_basis = tmp.path().join("basis_for_copy_dest");
 
     // The copy-dest basis is materialized by the operator separately;
-    // upstream's main.c:913-916 only warns when the basis path is missing,
+    // upstream's main.c:970-973 only warns when the basis path is missing,
     // and never requires the dest to exist. The dest-root pre-flight is
     // what fixes the interop failure.
     fs::create_dir_all(&copy_dest_basis).expect("seed copy-dest basis");
@@ -180,7 +180,7 @@ fn uts_2_f_ssh_alt_dest_auto_creates_missing_dest_root() {
 /// argument (the most plausible way to leak bytes), this test would not
 /// compile and the wire-parity invariant would be re-evaluated at the
 /// type level rather than silently regressed at runtime.
-// upstream: main.c:805-822 - do_mkdir is local to the receiver; no
+// upstream: main.c:854-876 - do_mkdir is local to the receiver; no
 // equivalent of MSG_MKDIR exists in the wire protocol.
 #[test]
 fn uts_2_g_wire_byte_parity_mkdir_is_receiver_local() {

@@ -1,6 +1,6 @@
 //! The client-facing banner a network client prints around its file list.
 //!
-//! upstream: flist.c:2772-2775 (send_file_list) and flist.c:3130-3133
+//! upstream: flist.c:2849-2852 (send_file_list) and flist.c:3222-3225
 //! (recv_file_list) pick exactly one of two banners:
 //!
 //! ```c
@@ -11,8 +11,8 @@
 //! ```
 //!
 //! with `show_filelist_progress = INFO_GTE(FLIST, 1) && xfer_dirs && !am_server
-//! && !inc_recurse` (flist.c:172). `inc_recurse` is the negotiated
-//! `CF_INC_RECURSE` bit (compat.c:757), not the `--recursive` flag.
+//! && !inc_recurse` (flist.c:176). `inc_recurse` is the negotiated
+//! `CF_INC_RECURSE` bit (compat.c:782), not the `--recursive` flag.
 
 use std::io::{self, Write};
 
@@ -43,10 +43,10 @@ pub(crate) enum FlistSide {
 impl FlistBanner {
     /// Selects the banner from upstream's two gates.
     ///
-    /// `xfer_dirs` is `recurse || dirs || list_only` (options.c:2326-2329).
+    /// `xfer_dirs` is `recurse || dirs || list_only` (options.c:2777-2780).
     /// Both banners are FINFO output, which rwrite() drops under `--quiet`
-    /// (log.c:344-345); `start_filelist_progress()` returns early there too
-    /// (flist.c:177).
+    /// (log.c:613-614); `start_filelist_progress()` returns early there too
+    /// (flist.c:181).
     pub(crate) fn select(client_mode: bool, inc_recurse: bool, xfer_dirs: bool) -> Self {
         if !client_mode || !info_gte(InfoFlag::Flist, 1) || finfo_suppressed() {
             Self::None
@@ -61,8 +61,8 @@ impl FlistBanner {
 
     /// Writes the part printed before the list.
     ///
-    /// upstream: flist.c:179 - `"%s ... "` with no newline for the progress
-    /// banner; flist.c:2764 / flist.c:3122 for the incremental one.
+    /// upstream: flist.c:183 - `"%s ... "` with no newline for the progress
+    /// banner; flist.c:2852 / flist.c:3225 for the incremental one.
     pub(crate) fn start(self, side: FlistSide, out: &mut dyn Write) -> io::Result<()> {
         match (self, side) {
             (Self::None, _) => return Ok(()),
@@ -80,13 +80,13 @@ impl FlistBanner {
 
     /// Writes the part printed once the `count`-entry list is complete.
     ///
-    /// upstream: flist.c:201-211 finish_filelist_progress() - `done` at FLIST
+    /// upstream: flist.c:205-215 finish_filelist_progress() - `done` at FLIST
     /// level 1; at level 2 the `%d file%sto consider` total, preceded by the
-    /// ` %d files...\r` ticks that flist.c:194-197 maybe_emit_filelist_progress()
+    /// ` %d files...\r` ticks that flist.c:199-202 maybe_emit_filelist_progress()
     /// writes for every hundredth entry. The sender ticks before adding each
-    /// entry (flist.c:2092, counts 0, 100, ...), the receiver after
-    /// (flist.c:3253, counts 100, 200, ...). The first tick starts on a fresh
-    /// line because `start` left `output_needs_newline` set (log.c:375-378).
+    /// entry (flist.c:2169, counts 0, 100, ...), the receiver after
+    /// (flist.c:3356, counts 100, 200, ...). The first tick starts on a fresh
+    /// line because `start` left `output_needs_newline` set (log.c:644-648).
     pub(crate) fn finish(
         self,
         side: FlistSide,
@@ -126,7 +126,7 @@ impl FlistBanner {
 }
 
 /// Runs `emit` against the client stream the banner belongs on: stderr under
-/// `--msgs2stderr` (log.c:272), stdout otherwise.
+/// `--msgs2stderr` (log.c:548), stdout otherwise.
 pub(crate) fn with_client_stream(
     msgs_to_stderr: bool,
     emit: impl FnOnce(&mut dyn Write) -> io::Result<()>,
@@ -216,7 +216,7 @@ mod tests {
 
     /// At FLIST level 2 (`-P`, `-vv`) the progress banner ends with the
     /// entry count and carries a tick for every hundredth entry - from 0 on
-    /// the sender, from 100 on the receiver (flist.c:2092 vs flist.c:3253).
+    /// the sender, from 100 on the receiver (flist.c:2169 vs flist.c:3356).
     #[test]
     fn flist2_reports_the_count_with_upstream_ticks() {
         let mut config = VerbosityConfig::from_verbose_level(1);

@@ -1,7 +1,7 @@
 //! Receiver-side re-filter of received file-list names.
 //!
 //! A receiver must never be forced to materialize a path its own filter rules
-//! exclude. Upstream `recv_file_entry()` (flist.c:1366-1374) re-runs every
+//! exclude. Upstream `recv_file_entry()` (flist.c:1385-1393) re-runs every
 //! received name through `check_server_filter` and aborts with
 //! `RERR_UNSUPPORTED` when a sender smuggles an excluded name into the list.
 //! These tests encode that invariant for a client that pulls, with its rules
@@ -68,7 +68,7 @@ fn included_names_pass_via_filter_chain() {
 
 #[test]
 fn trust_sender_skips_recheck() {
-    // upstream: flist.c:1475 - `!trust_sender_filter` guards the re-check; a
+    // upstream: flist.c:1494 - `!trust_sender_filter` guards the re-check; a
     // local transfer or `--trust-sender` skips it entirely.
     let mut config = client_config();
     config.trust_sender = true;
@@ -230,11 +230,11 @@ fn directory_only_wire_rule_still_rejects_a_smuggled_directory() {
 
 #[test]
 fn a_server_accepts_names_its_rules_exclude() {
-    // upstream: options.c:2730-2731 - `am_server` sets trust_sender_filter. The
+    // upstream: options.c:3218-3219 - `am_server` sets trust_sender_filter. The
     // rules a server receives come from its client, which is the sender, so
     // they say what to protect from deletion, not what the client may send. A
     // module's own rules refuse each file they hide in the generator
-    // (generator.c:1700-1711) and must not end the session here.
+    // (generator.c:2041-2052) and must not end the session here.
     for daemon_rules in [
         Vec::new(),
         vec![FilterRuleWireFormat::exclude("debug.*".to_owned())],
@@ -256,7 +256,7 @@ fn a_server_accepts_names_its_rules_exclude() {
 
 #[test]
 fn transfer_root_never_rejected() {
-    // upstream: flist.c:1248 - the transfer root (`.`) is exempt from the
+    // upstream: flist.c:1267 - the transfer root (`.`) is exempt from the
     // re-check even when a catch-all exclude would otherwise match it.
     let mut ctx = ReceiverContext::new_for_test(&test_handshake(), client_config());
     ctx.set_filter_chain(chain_excluding("*"));

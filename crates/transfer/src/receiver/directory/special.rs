@@ -14,7 +14,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:2031-2107` `recv_generator()` - `FT_DEVICE` (when `am_root`
+//! - `generator.c:2475-2551` `recv_generator()` - `FT_DEVICE` (when `am_root`
 //!   and `preserve_devices`) and `FT_SPECIAL` (when `preserve_specials`) call
 //!   `atomic_create` -> `do_mknod_at` to create the node from the flist entry.
 //! - `syscall.c:do_mknod()` - the underlying `mknod(2)` (or fake-super
@@ -45,7 +45,7 @@ use crate::receiver::transfer::Settled;
 /// Creates the device, FIFO or socket of `entry`, or its `--fake-super`
 /// placeholder, beneath the confined parent of `node_path`.
 ///
-/// upstream: syscall.c:1461-1596 do_mknod_at()
+/// upstream: syscall.c:1886-1949 do_mknod_at()
 #[cfg(unix)]
 fn create_special_node(
     sandbox: Option<&fast_io::DirSandbox>,
@@ -95,9 +95,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2031-2033` - `!drop_devices && ((am_root && preserve_devices &&
+    /// - `generator.c:2475-2477` - `!drop_devices && ((am_root && preserve_devices &&
     ///   ftype == FT_DEVICE) || (preserve_specials && ftype == FT_SPECIAL))`
-    /// - `generator.c:2091` - `atomic_create(file, fname, NULL, NULL, rdev, ...)`
+    /// - `generator.c:2535` - `atomic_create(file, fname, NULL, NULL, rdev, ...)`
     pub(in crate::receiver) fn create_specials<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         dest_dir: &Path,
@@ -121,7 +121,7 @@ impl ReceiverContext {
 
     /// [`create_specials`](Self::create_specials) restricted to the flat-index
     /// range `[range.start, range.end)`. Upstream creates each node inline as
-    /// `recv_generator()` reaches it (generator.c:2031-2107), so per-segment
+    /// `recv_generator()` reaches it (generator.c:2475-2551), so per-segment
     /// calls that tile the list match one whole-list call.
     #[cfg(unix)]
     pub(in crate::receiver) fn create_specials_in_range<
@@ -135,7 +135,7 @@ impl ReceiverContext {
         sandbox: Option<&fast_io::DirSandbox>,
         writer: &mut W,
     ) -> std::io::Result<()> {
-        // upstream: generator.c:2072 `!drop_devices && ...` - --drop-D
+        // upstream: generator.c:2475 `!drop_devices && ...` - --drop-D
         // withholds CREATION without touching preserve_devices /
         // preserve_specials, which also frame the file list's rdev fields.
         // Entries fall through to the non-regular skip path exactly as they do
@@ -155,12 +155,12 @@ impl ReceiverContext {
             if !skipped && !(creates && (entry.is_device() || entry.is_special())) {
                 continue;
             }
-            // upstream: generator.c:1699-1713 - the daemon filter is checked
+            // upstream: generator.c:2040-2054 - the daemon filter is checked
             // before the existence gate and the device/special branch.
             if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                 continue;
             }
-            // upstream: generator.c:1794-1843 - the existence gate precedes
+            // upstream: generator.c:2165-2220 - the existence gate precedes
             // both the device/special branch and the non-regular skip.
             if self
                 .skip_non_regular_by_existence_gate(
@@ -179,7 +179,7 @@ impl ReceiverContext {
             }
             let is_device = entry.is_device();
 
-            // upstream: generator.c:1980-1982 - a follower is handed to
+            // upstream: generator.c:2383-2385 - a follower is handed to
             // hard_link_check() before the FT_SPECIAL/FT_DEVICE branch, so it
             // is linked to its leader (create_hardlinks) and never mknod'ed.
             if self.config.flags.hard_links
@@ -192,12 +192,12 @@ impl ReceiverContext {
             let node_path = dest_dir.join(relative_path);
 
             // Ensure parent directory exists for --relative paths.
-            // upstream: generator.c:1753-1763 make_path() for relative_paths
+            // upstream: generator.c:2094-2111 make_path() for relative_paths
             if let Some(parent) = node_path.parent() {
                 let _ = super::dest_create_dir_all(sandbox, dest_dir, parent);
             }
 
-            // upstream: generator.c:2089-2104 - the destination is read through
+            // upstream: generator.c:2492-2507 - the destination is read through
             // x_lstat(), so a --fake-super placeholder answers with its %stat
             // type and rdev.
             let existing =
@@ -208,7 +208,7 @@ impl ReceiverContext {
                     })?;
             let disposition = SpecialDisposition::of(existing.as_ref(), entry);
             let up_to_date = disposition == SpecialDisposition::UpToDate;
-            // upstream: generator.c:2096/2094 - itemize() compares the stat
+            // upstream: generator.c:2499/2538 - itemize() compares the stat
             // taken before set_file_attrs() refreshes it.
             let iflags = match disposition {
                 SpecialDisposition::UpToDate => {
@@ -220,7 +220,7 @@ impl ReceiverContext {
                     existing.as_ref(),
                     ItemFlags::ITEM_LOCAL_CHANGE | ItemFlags::ITEM_REPORT_CHANGE,
                 ),
-                // upstream: generator.c:2135-2136 - the base flags are the same
+                // upstream: generator.c:2538-2539 - the base flags are the same
                 // for a new node; itemize() adds ITEM_IS_NEW for statret < 0.
                 SpecialDisposition::Create => self.itemize_existing_flags(
                     entry,
@@ -235,14 +235,14 @@ impl ReceiverContext {
             // truly absent destination is ITEM_IS_NEW and bumps
             // stats.created_devices / stats.created_specials; a same-type
             // up-to-date node or a replaced wrong-type obstacle is not a
-            // creation (upstream generator.c:2080 `dest_existed`). Probed
+            // creation (upstream generator.c:2483 `dest_existed`). Probed
             // before the obstacle unlink below so a replacement is not
             // misclassified as new.
             let mut dest_existed = up_to_date;
 
             if !up_to_date {
                 dest_existed = super::dest_entry_exists(sandbox, dest_dir, &node_path);
-                // upstream: generator.c:2105 - `else if (basis_dir[0] != NULL)`
+                // upstream: generator.c:2508 - `else if (basis_dir[0] != NULL)`
                 // is reached only when the destination is absent (`statret !=
                 // 0`). An identical node in a `--compare-dest` basis leaves the
                 // destination absent; a `--link-dest` basis is hard-linked. A
@@ -292,19 +292,19 @@ impl ReceiverContext {
                     && !self.config.fake_super
                     && metadata::socket_creation_unsupported(relative_path);
                 // What stands at the name stays then, except a directory.
-                // upstream: generator.c:2512-2526 - only `dir_in_the_way` is
+                // upstream: generator.c:2951-2965 - only `dir_in_the_way` is
                 // deleted before the node is tried
                 if skips_socket && existing.as_ref().is_some_and(|old| !old.is_dir()) {
                     self.warn_socket_skipped(writer, dest_dir, &node_path);
                     continue;
                 }
 
-                // upstream: generator.c:2132 atomic_create(..., del_for_flag) -
+                // upstream: generator.c:2535 atomic_create(..., del_for_flag) -
                 // one decision for the obstacle: rmdir a directory, back up or
                 // unlink anything else. The refusal is reported inside, so a
                 // blocked entry no longer exits 0 in silence.
                 //
-                // upstream: generator.c:2081-2088 - the noun in the refusal
+                // upstream: generator.c:2484-2491 - the noun in the refusal
                 // comes from the NEW entry's type, DEL_FOR_DEVICE for a device
                 // and DEL_FOR_SPECIAL for a FIFO or socket.
                 let make_way_for = if is_device {
@@ -331,7 +331,7 @@ impl ReceiverContext {
                     continue;
                 }
 
-                // upstream: generator.c:2132 atomic_create -> do_mknod_at.
+                // upstream: generator.c:2535 atomic_create -> do_mknod_at.
                 // Every kind goes through the confined parent dirfd, so a
                 // destination symlink that leaves the tree, or a parent
                 // swapped for one, cannot redirect the new node.
@@ -356,10 +356,10 @@ impl ReceiverContext {
                         self.warn_socket_skipped(writer, dest_dir, &node_path);
                         continue;
                     }
-                    // upstream: generator.c:2564-2565 atomic_create() -
+                    // upstream: generator.c:2998-2999 atomic_create() -
                     // rsyserr(FERROR_XFER, e, "mknod %s failed",
                     // full_fname(create_name)). FERROR_XFER sets
-                    // got_xfer_error (log.c:337-338), which lifts the exit to
+                    // got_xfer_error (log.c:606-607), which lifts the exit to
                     // RERR_PARTIAL (23); the entry is skipped, the run goes on.
                     let _ = self.emit_generator_error_xfer(
                         writer,
@@ -373,7 +373,7 @@ impl ReceiverContext {
                 }
             }
 
-            // upstream: generator.c:2094/2092 set_file_attrs(fname, file, ...) runs
+            // upstream: generator.c:2497/2092 set_file_attrs(fname, file, ...) runs
             // for both the freshly-created and up-to-date branches so the node
             // carries the sender-supplied perms/owner/times.
             let options = MetadataOptions::new()
@@ -391,10 +391,10 @@ impl ReceiverContext {
             if let Err(error) = apply_metadata_from_file_entry(&node_path, entry, &options) {
                 let _ = self.emit_generator_attrs_failure(writer, dest_dir, &error);
             }
-            // upstream: rsync.c:800 set_file_attrs() -> set_acl() for every
+            // upstream: rsync.c:828 set_file_attrs() -> set_acl() for every
             // non-symlink entry, devices and specials included; a FIFO is
             // pinned with O_NONBLOCK and a device or socket is addressed
-            // through its parent (rsync.c:563-571, acls.c:1315-1321).
+            // through its parent (rsync.c:566-574, acls.c:1317-1323).
             if let Err(error) = apply_acls_from_receiver_cache(
                 &node_path,
                 entry,
@@ -410,16 +410,16 @@ impl ReceiverContext {
             let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, entry);
             self.record_no_transfer_itemize(flist_idx, iflags.raw());
             if up_to_date {
-                // upstream: rsync.c:823-828 set_file_attrs() - "%s is uptodate" at
+                // upstream: rsync.c:854-872 set_file_attrs() - "%s is uptodate" at
                 // INFO_GTE(NAME, 2)
                 info_log!(Name, 2, "{} is uptodate", relative_path.display());
             } else if !dest_existed {
-                // upstream: receiver.c:925-938 - a newly created device
+                // upstream: receiver.c:999-1012 - a newly created device
                 // (created_devices) or FIFO/socket (created_specials),
                 // classified by mode.
                 self.record_created(entry.mode());
             }
-            // upstream: generator.c:2101-2102 (identical) and :2144-2145 (made)
+            // upstream: generator.c:2504-2505 (identical) and :2547-2548 (made)
             self.send_generator_success(writer, flist_idx, Settled::InPlace)?;
         }
         Ok(())
@@ -429,7 +429,7 @@ impl ReceiverContext {
     /// verified parent. The inode is only a placeholder, so the entry is
     /// skipped and the exit code stays clear.
     ///
-    /// upstream: generator.c:2551-2562 atomic_create() - the S_ISSOCK arm;
+    /// upstream: generator.c:2990-2996 atomic_create() - the S_ISSOCK arm;
     /// log.c:rwrite() - a server frames FWARNING as MSG_WARNING, so a push
     /// reports it too.
     #[cfg(unix)]
@@ -465,7 +465,7 @@ impl ReceiverContext {
         dest_dir: &Path,
         writer: &mut W,
     ) -> std::io::Result<()> {
-        // upstream: generator.c:2072 - see the unix arm above.
+        // upstream: generator.c:2475 - see the unix arm above.
         let creates = !self.config.flags.skip_dest_writes()
             && !self.config.flags.drop_devices
             && (self.config.flags.devices || self.config.flags.specials);
@@ -507,7 +507,7 @@ impl ReceiverContext {
     /// Whether any file-list entry can reach the non-regular skip, so a
     /// transfer that preserves every non-regular type skips the pass.
     ///
-    /// upstream: generator.c:1675-1681 - under `list_only` recv_generator()
+    /// upstream: generator.c:2016-2022 - under `list_only` recv_generator()
     /// lists the entry and returns before every skip branch, so a listing
     /// never prints the line. Dry-run carries on to it.
     fn may_skip_non_regular(&self) -> bool {
@@ -527,10 +527,10 @@ impl ReceiverContext {
     /// without the privilege to create it, or a FIFO/socket without
     /// `--specials`. `--drop-D` sends devices and specials the same way.
     ///
-    /// upstream: generator.c:1985 `preserve_links && ftype == FT_SYMLINK`,
-    /// generator.c:2072-2074 `!drop_devices && ((am_root && preserve_devices
+    /// upstream: generator.c:2388 `preserve_links && ftype == FT_SYMLINK`,
+    /// generator.c:2475-2477 `!drop_devices && ((am_root && preserve_devices
     /// && ftype == FT_DEVICE) || (preserve_specials && ftype == FT_SPECIAL))`,
-    /// and generator.c:2150 `if (ftype != FT_REG)`.
+    /// and generator.c:2553 `if (ftype != FT_REG)`.
     fn skips_as_non_regular(&self, entry: &FileEntry) -> bool {
         let flags = &self.config.flags;
         if entry.is_symlink() {
@@ -542,7 +542,7 @@ impl ReceiverContext {
         }
     }
 
-    /// The `am_root` term of the device arm (generator.c:2073). Without it an
+    /// The `am_root` term of the device arm (generator.c:2476). Without it an
     /// unprivileged receiver would enter the creation branch, unlink whatever
     /// occupies the destination, and only then fail the `mknod` it could never
     /// perform. `am_root` is non-zero under `--fake-super` (the -1 arm of the
@@ -554,10 +554,10 @@ impl ReceiverContext {
 
     /// Reports an entry the receiver leaves uncreated.
     ///
-    /// upstream: generator.c:2150-2155 - `INFO_GTE(NONREG, 1)`, which is
-    /// info_verbosity[0] (options.c:257) and so prints at default verbosity.
+    /// upstream: generator.c:2553-2558 - `INFO_GTE(NONREG, 1)`, which is
+    /// info_verbosity[0] (options.c:281) and so prints at default verbosity.
     /// A lone entry the single-file rename wrote under the destination
-    /// operand's name is still named by its file-list name: generator.c:2152-2153
+    /// operand's name is still named by its file-list name: generator.c:2555-2556
     /// swaps `fname` for `f_name(file, NULL)` under `solo_file`.
     fn report_skipped_non_regular(&self, entry: &FileEntry) {
         logging::info_log_bytes!(Nonreg, 1, {
@@ -581,7 +581,7 @@ impl ReceiverContext {
 ///
 /// A `%stat` record that does not parse, which upstream treats as fatal.
 ///
-/// upstream: xattrs.c:1372-1377 x_lstat()
+/// upstream: xattrs.c:1438-1443 x_lstat()
 #[cfg(unix)]
 fn existing_special_stat(
     sandbox: Option<&fast_io::DirSandbox>,
@@ -614,8 +614,8 @@ enum SpecialDisposition {
 
 #[cfg(unix)]
 impl SpecialDisposition {
-    /// upstream: generator.c:2089-2093 compares `ftype` with `stype`, then
-    /// quick_check_ok() (generator.c:670-680) compares `st_rdev` for a device
+    /// upstream: generator.c:2492-2496 compares `ftype` with `stype`, then
+    /// quick_check_ok() (generator.c:753-763) compares `st_rdev` for a device
     /// and the `_S_IFMT` bits for a special.
     fn of(existing: Option<&fast_io::EntryMetadata>, entry: &FileEntry) -> Self {
         const S_IFMT: u32 = 0o170_000;
@@ -653,7 +653,7 @@ enum SpecialKind {
     Special,
 }
 
-/// upstream: generator.c:651-664 get_file_type() - block and character devices share
+/// upstream: generator.c:697-710 get_file_type() - block and character devices share
 /// `FT_DEVICE`, FIFOs and sockets share `FT_SPECIAL`.
 #[cfg(unix)]
 const fn special_kind(file_type: u32) -> Option<SpecialKind> {

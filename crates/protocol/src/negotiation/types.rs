@@ -247,8 +247,8 @@ impl From<BufferedPrefixTooSmall> for io::Error {
 /// Upstream rsync has two handshake styles:
 ///
 /// * The ASCII `@RSYNCD:` greeting of the daemon (`rsync://`) transport, used at
-///   every protocol version (upstream `compat.c:853-866 output_daemon_greeting()`,
-///   `clientserver.c:209`).
+///   every protocol version (upstream `compat.c:869-882 output_daemon_greeting()`,
+///   `clientserver.c:236`).
 /// * The binary 4-byte protocol-version exchange of the remote-shell transport.
 ///
 /// If the very first byte equals `b'@'`, the stream is treated as a daemon

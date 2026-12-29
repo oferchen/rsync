@@ -1,11 +1,11 @@
 /// A handshake line longer than upstream's line buffer ends the session with
 /// no reply, instead of being read in full and answered.
 ///
-/// upstream: `io.c:2642-2663` `read_line_old()` keeps one byte for the NUL
+/// upstream: `io.c:2770-2791` `read_line_old()` keeps one byte for the NUL
 /// (`bufsiz--`) and fails when the buffer fills before a newline, and
-/// `clientserver.c:1416,1427` reads the greeting into `char line[1024]`; on that
+/// `clientserver.c:1508,1510` reads the greeting into `char line[1024]`; on that
 /// failure `exchange_protocols()` returns -1 without a word to a non-client
-/// peer (`clientserver.c:203-206`). Measured on 3.5.1: a 64 MiB greeting gets
+/// peer (`clientserver.c:230-233`). Measured on 3.5.1: a 64 MiB greeting gets
 /// the connection reset and nothing else.
 #[cfg(unix)]
 #[test]

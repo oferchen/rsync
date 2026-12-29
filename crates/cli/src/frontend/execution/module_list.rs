@@ -17,8 +17,8 @@ pub(crate) fn render_module_list<W: Write, E: Write>(
         writeln!(stderr, "@WARNING: {warning}")?;
     }
 
-    // upstream: clientserver.c:438-439 prints the MOTD and every module row
-    // with rprintf(FINFO), which log.c:344-345 drops under --quiet.
+    // upstream: clientserver.c:472-473 prints the MOTD and every module row
+    // with rprintf(FINFO), which log.c:613-614 drops under --quiet.
     if logging::finfo_suppressed() {
         return Ok(());
     }
@@ -29,7 +29,7 @@ pub(crate) fn render_module_list<W: Write, E: Write>(
         }
     }
 
-    // upstream: clientserver.c:1390 - `io_printf(fd, "%-15s\t%s\n", name, comment)`
+    // upstream: clientserver.c:1439 - `io_printf(fd, "%-15s\t%s\n", name, comment)`
     // always emits the name, a tab, then the (possibly empty) comment. The name
     // already carries its `%-15s` padding (preserved by the `\t` split in
     // ModuleListEntry::from_line), so a comment-less module renders as

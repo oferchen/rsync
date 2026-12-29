@@ -2,7 +2,7 @@
 //! stdin and stdout, and the parent-side reader and writer over it.
 //!
 //! upstream: pipe.c:57 `piped_child()` creates two `fd_pair()`s - one per
-//! direction - and util1.c:84 `fd_pair()` is `socketpair(AF_UNIX,
+//! direction - and util1.c:85 `fd_pair()` is `socketpair(AF_UNIX,
 //! SOCK_STREAM, 0)` wherever `HAVE_SOCKETPAIR` is defined. On Unix the wire
 //! is therefore two socketpairs, exactly as upstream; if the kernel refuses
 //! either pair the spawn falls back to `Stdio::piped()` anonymous pipes and

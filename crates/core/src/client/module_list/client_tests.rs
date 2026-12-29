@@ -246,7 +246,7 @@ fn run_module_list_reports_access_denied() {
     handle.join().expect("server thread");
 }
 
-/// upstream: clientserver.c:428-429 and 438-439 print each line a daemon
+/// upstream: clientserver.c:462-463 and 438-439 print each line a daemon
 /// sends before giving up with its own rprintf(), so a refusal carries one
 /// cause line per received line rather than one joined text.
 #[test]
@@ -942,7 +942,7 @@ fn run_module_list_uses_connect_program_command() {
 
 /// The connect program inherits the client's environment untouched: upstream
 /// exports `RSYNC_PORT` only to a daemon reached over a remote shell
-/// (main.c:1653-1654), never to `RSYNC_CONNECT_PROG` (socket.c:1055-1080
+/// (main.c:1843-1844), never to `RSYNC_CONNECT_PROG` (socket.c:1118-1143
 /// `sock_exec`). Exporting the daemon port here would hand the program a
 /// variable no upstream client ever sets.
 #[cfg(unix)]
@@ -974,8 +974,8 @@ fn connect_program_does_not_receive_rsync_port() {
 /// syntax code.
 ///
 /// upstream: `open_socket_out_wrapped()` prints the refusal and returns -1
-/// (socket.c:499-502); `start_socket_client()` turns that into
-/// `exit_cleanup(RERR_SOCKETIO)` (clientserver.c:163-165). Measured against
+/// (socket.c:500-503); `start_socket_client()` turns that into
+/// `exit_cleanup(RERR_SOCKETIO)` (clientserver.c:164-166). Measured against
 /// real rsync 3.5.0: `rsync rsync://-rf/mod/` with a `%H` template reports
 /// `unsafe host characters for RSYNC_CONNECT_PROG` and exits 10, where oc
 /// exited 1.
@@ -1010,7 +1010,7 @@ fn connect_program_host_refusal_exits_socket_io() {
         error.exit_code(),
         crate::client::SOCKET_IO_EXIT_CODE,
         "upstream exits RERR_SOCKETIO for a connection it could not open \
-         (clientserver.c:163-165)"
+         (clientserver.c:164-166)"
     );
 }
 
@@ -1208,7 +1208,7 @@ fn run_module_list_via_proxy_includes_auth_header() {
     daemon_handle.join().expect("daemon thread");
 }
 
-/// upstream: socket.c:346-353 - `open_socket_out()` folds an IDN host to
+/// upstream: socket.c:347-354 - `open_socket_out()` folds an IDN host to
 /// A-labels before choosing between a direct connect and `RSYNC_PROXY`, so the
 /// proxy's CONNECT request names a host its resolver can find (UTS `idn`
 /// observes exactly this request).
@@ -1256,8 +1256,8 @@ fn list_from_unacknowledged_daemon(responses: Vec<&'static str>) -> ModuleList {
 }
 
 /// A daemon sends its MOTD, then one `%-15s\t%s` row per module, then
-/// `@RSYNCD: EXIT` (clientserver.c:1394, send_listing). Upstream prints every line once,
-/// in arrival order (clientserver.c:432-435), so each line must land in exactly
+/// `@RSYNCD: EXIT` (clientserver.c:1443, send_listing). Upstream prints every line once,
+/// in arrival order (clientserver.c:470-473), so each line must land in exactly
 /// one of the MOTD or the module rows, and a MOTD line that holds a tab must
 /// not move below the lines that follow it.
 #[test]

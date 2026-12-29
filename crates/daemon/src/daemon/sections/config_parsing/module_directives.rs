@@ -52,7 +52,7 @@ fn rule_value(value: &str) -> Vec<String> {
 }
 
 /// Returns `value` unless it is empty. An empty string value is still a set
-/// value (loadparm.c:382-385 `string_set()` stores `""`), so callers store
+/// value (loadparm.c:385-388 `string_set()` stores `""`), so callers store
 /// the `None` this returns as an explicit override, not as "unset".
 fn non_empty(value: &str) -> Option<&str> {
     (!value.is_empty()).then_some(value)
@@ -88,16 +88,16 @@ fn apply_module_directive(
     match key {
         // upstream: daemon-parm.txt `STRING name` (P_LOCAL) - a `name` line
         // overwrites the section's own name, which is what lp_number() looks a
-        // module up by and what the listing prints (clientserver.c:1381).
+        // module up by and what the listing prints (clientserver.c:1439).
         "name" => value.clone_into(&mut builder.name),
         // upstream: an empty P_PATH stores "", which rsync_module() refuses
-        // when the module is selected (clientserver.c:877-881).
+        // when the module is selected (clientserver.c:917-921).
         "path" => builder.set_path(PathBuf::from(strip_trailing_slashes(value))),
         "comment" => {
             let comment = if value.is_empty() {
                 None
             } else {
-                // upstream: clientserver.c:1390 - read only by the listing,
+                // upstream: clientserver.c:1439 - read only by the listing,
                 // before any connection variable is set.
                 Some(expand_environment_vars(value))
             };
@@ -111,17 +111,17 @@ fn apply_module_directive(
             let patterns = parse_host_list(value);
             builder.set_hosts_deny(patterns);
         }
-        // upstream: authenticate.c:297-298 - an empty `auth users` lets anyone
+        // upstream: authenticate.c:379-380 - an empty `auth users` lets anyone
         // in; as a P_LOCAL value it also clears an inherited global list.
         "authusers" => builder.set_auth_users(parse_auth_user_list(value)),
         "authdigest" => {
             builder.set_auth_digest(value);
         }
-        // upstream: authenticate.c:131-159 check_secret() opens the file when a
+        // upstream: authenticate.c:198-226 check_secret() opens the file when a
         // client authenticates, so a missing or unusable file fails only that
         // authentication. An empty value is stored as "" and overrides a global
         // `secrets file`, so every login fails with "no secrets file"
-        // (authenticate.c:149-150).
+        // (authenticate.c:216-217).
         "secretsfile" if value.is_empty() => builder.secrets_file = Some(None),
         "secretsfile" => builder.set_secrets_file(daemon_parameter_path(value)),
         // upstream: an empty P_STRING stores "", which refuses nothing.
@@ -174,12 +174,12 @@ fn apply_module_directive(
                 builder.set_munge_symlinks(parsed);
             }
         }
-        // upstream: clientserver.c:837 and :848 - an empty `uid`/`gid` means
+        // upstream: clientserver.c:873 and :884 - an empty `uid`/`gid` means
         // the default (`*lp_uid(i) ? ... : am_root ? NOBODY_USER : NULL`), and
-        // as a stored "" it overrides a global `uid`/`gid` (loadparm.c:347-348).
+        // as a stored "" it overrides a global `uid`/`gid` (loadparm.c:350-351).
         "uid" if value.is_empty() => builder.uid = Some(None),
         "gid" if value.is_empty() => builder.gid = Some(None),
-        // upstream: clientserver.c:837-874 resolves the names when a client
+        // upstream: clientserver.c:873-910 resolves the names when a client
         // selects the module, so a value that does not resolve now is kept
         // and refuses only that module.
         "uid" => builder.set_uid(parse_uid_setting(value).ok_or_else(|| value.to_owned())),
@@ -217,10 +217,10 @@ fn apply_module_directive(
                 builder.set_transfer_logging(parsed);
             }
         }
-        // upstream: log.c:871 - an empty format writes no per-file rows
+        // upstream: log.c:1066 - an empty format writes no per-file rows
         // (`deleting` lines still go out); it is not the built-in default.
         "logformat" => builder.set_log_format(Some(value.to_owned())),
-        // upstream: an empty value overrides a global `log file`; log.c:225-228
+        // upstream: an empty value overrides a global `log file`; log.c:317-320
         // log_init() then logs the module through syslog.
         "logfile" if value.is_empty() => builder.log_file = Some(None),
         "logfile" => builder.set_log_file(daemon_parameter_path(value)),
@@ -301,7 +301,7 @@ fn apply_module_directive(
             }
         }
         // upstream: daemon-parm.txt - `exclude_from` STRING, default NULL.
-        // Loaded via parse_filter_file() in clientserver.c:934-951, which opens
+        // Loaded via parse_filter_file() in clientserver.c:974-991, which opens
         // the stored value as given: a relative path resolves against the
         // daemon's working directory at read time (pre-change_dir, so the
         // launch cwd), never against the config file's directory. See
@@ -316,10 +316,10 @@ fn apply_module_directive(
         // upstream: daemon-parm.txt:27 - `filter` STRING, P_LOCAL. Last-wins like
         // every other directive: `do_parameter()` reaches `string_set()`, which
         // overwrites the previous value
-        // (loadparm.c:571-573), so a second `filter` line REPLACES the first.
+        // (loadparm.c:589-591), so a second `filter` line REPLACES the first.
         // It does not extend it - a value carrying several rules says so with
         // whitespace inside that one value. An empty value is stored as "" and
-        // clears the global rules, since clientserver.c:937-956 parses only the
+        // clears the global rules, since clientserver.c:973-992 parses only the
         // module's own value.
         "filter" => builder.set_filter(rule_value(value)),
         // upstream: daemon-parm.txt:25 - `exclude` STRING, P_LOCAL.
@@ -327,26 +327,26 @@ fn apply_module_directive(
         // upstream: daemon-parm.txt:31 - `include` STRING, P_LOCAL.
         "include" => builder.set_include(rule_value(value)),
         // upstream: daemon-parm.txt:63 `reverse_lookup` BOOL, P_LOCAL. Consumed
-        // per-module at clientserver.c:768 `lp_reverse_lookup(i)`.
+        // per-module at clientserver.c:808 `lp_reverse_lookup(i)`.
         "reverselookup" => {
             if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_reverse_lookup(parsed);
             }
         }
         // upstream: daemon-parm.txt:34 `lock_file` STRING, P_LOCAL. Consumed
-        // per-module at clientserver.c:791 `claim_connection(lp_lock_file(i), ...)`.
+        // per-module at clientserver.c:831 `claim_connection(lp_lock_file(i), ...)`.
         // An empty value is stored as "" and, being non-NULL, wins over the
-        // global value (loadparm.c:347 FN_LOCAL_STRING), so a limited module
+        // global value (loadparm.c:350 FN_LOCAL_STRING), so a limited module
         // then fails to open its lock file.
         "lockfile" => builder.set_lock_file(daemon_parameter_path(value)),
         // upstream: daemon-parm.txt:44 `syslog_tag` (STRING, P_LOCAL). Consumed
-        // per-module at log.c:152 `openlog(lp_syslog_tag(module_id), ...)`.
+        // per-module at log.c:215 `openlog(lp_syslog_tag(module_id), ...)`.
         // An empty value is kept as "", not replaced by the global tag.
         "syslogtag" => builder.set_syslog_tag(value.to_owned()),
         // upstream: daemon-parm.txt:54 `syslog_facility` (ENUM, P_LOCAL). Consumed
-        // per-module at log.c:152 `openlog(..., lp_syslog_facility(module_id))`.
+        // per-module at log.c:215 `openlog(..., lp_syslog_facility(module_id))`.
         "syslogfacility" => {
-            // upstream: loadparm.c:575-586 `case P_ENUM` - a name that matches a
+            // upstream: loadparm.c:593-604 `case P_ENUM` - a name that matches a
             // facility is stored canonically; an unrecognised name that parses as
             // a positive integer (`atoi(value) > 0`) is stored as that raw
             // numeric facility; any other unrecognised name leaves the inherited
@@ -385,7 +385,7 @@ fn apply_module_directive(
             ));
         }
         _ if is_global_only_directive(key) => {
-            // upstream: loadparm.c:517-520 do_parameter() - a known P_GLOBAL parameter
+            // upstream: loadparm.c:535-538 do_parameter() - a known P_GLOBAL parameter
             // that appears inside a module section is reported and ignored,
             // never applied to the module (loadparm.c: "Global parameter %s
             // found in module section!").

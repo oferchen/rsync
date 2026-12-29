@@ -89,7 +89,7 @@ def consumer_needing(tcp: bool, root: bool, peer_slot: bool = False) -> str:
     if root:
         body += "import os\nif os.geteuid() != 0:\n    raise SystemExit(0)\n"
     if peer_slot:
-        # daemon-symlink-escape-matrix_test.py:75-79 verbatim in shape: the
+        # daemon-symlink-escape-matrix_test.py verbatim in shape: the
         # peer WINS over the archive binary, so a wrong peer is not merely an
         # extra oracle, it is a substitute one.
         body += (

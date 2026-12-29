@@ -5,17 +5,17 @@
 //! Upstream accumulates `stats.total_transferred_size` by adding each
 //! transferred file's `F_LENGTH` at the exact point it bumps `xferred_files`:
 //!
-//! - `sender.c:635`   - `stats.total_transferred_size += F_LENGTH(file);`
-//! - `receiver.c:976` - `stats.total_transferred_size += F_LENGTH(file);`
+//! - `sender.c:694`   - `stats.total_transferred_size += F_LENGTH(file);`
+//! - `receiver.c:1050` - `stats.total_transferred_size += F_LENGTH(file);`
 //!
-//! The value never crosses the wire: `main.c:handle_stats()` (`main.c:329-389`)
+//! The value never crosses the wire: `main.c:handle_stats()` (`main.c:351-411`)
 //! exchanges only `total_read`, `total_written`, `total_size` and the two
 //! flist timing counters. Each side computes `total_transferred_size` locally,
 //! and for every direction the process that runs the transfer loop is the
 //! client that prints the summary - on a push the client is the sender
 //! (`sender.c`), on a pull the client is the receiver (`receiver.c`). So a
 //! correct implementation reports the real summed length in BOTH directions
-//! purely from its own accumulation. `main.c:442-443` in `output_summary()`
+//! purely from its own accumulation. `main.c:464-465` in `output_summary()`
 //! renders the `Total transferred file size: %s bytes` line from it.
 //!
 //! # What this test pins
@@ -44,9 +44,9 @@
 //!
 //! # Upstream References
 //!
-//! - `sender.c:635` / `receiver.c:976` - `total_transferred_size += F_LENGTH`.
-//! - `main.c:329-389` - `handle_stats()`: the stat is NOT sent on the wire.
-//! - `main.c:442-443` in `output_summary()` - the summary line.
+//! - `sender.c:694` / `receiver.c:1050` - `total_transferred_size += F_LENGTH`.
+//! - `main.c:351-411` - `handle_stats()`: the stat is NOT sent on the wire.
+//! - `main.c:464-465` in `output_summary()` - the summary line.
 
 #![cfg(unix)]
 
@@ -149,8 +149,8 @@ fn assert_transferred_size(stdout: &str, stderr: &str, expected: usize) {
         stdout.contains(&needle),
         "missing `{needle}` line in --stats output.\n\
          A remote transfer that failed to accumulate total_transferred_size \
-         (push: sender.c:344) or to adopt it into the client summary (pull: \
-         receiver.c:800) prints `Total transferred file size: 0 bytes` here.\n\
+         (push: sender.c:357) or to adopt it into the client summary (pull: \
+         receiver.c:847) prints `Total transferred file size: 0 bytes` here.\n\
          stdout:\n{stdout}\nstderr:\n{stderr}",
     );
     assert!(
@@ -187,7 +187,7 @@ impl DaemonScratch {
 }
 
 /// Push direction: client is the sender, so it accumulates
-/// `total_transferred_size` itself (`sender.c:635`). Destination starts empty
+/// `total_transferred_size` itself (`sender.c:694`). Destination starts empty
 /// so all three files transfer and the summed length is deterministic.
 #[test]
 fn daemon_push_reports_total_transferred_file_size() {
@@ -243,7 +243,7 @@ fn daemon_push_reports_total_transferred_file_size() {
 }
 
 /// Pull direction: client is the receiver, so it accumulates
-/// `total_transferred_size` itself (`receiver.c:976`) and must adopt it into
+/// `total_transferred_size` itself (`receiver.c:1050`) and must adopt it into
 /// the client summary. Regression guard for the opposite direction.
 #[test]
 fn daemon_pull_reports_total_transferred_file_size() {

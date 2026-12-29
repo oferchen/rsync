@@ -5,7 +5,7 @@
 //!
 //! Upstream `options.c:server_options()` never forwards `--write-batch` or
 //! `--read-batch`, and sends `--only-write-batch=X` only when the client is
-//! the sender (`options.c:3026-3027`), so on a pull no batch flag reaches
+//! the sender (`options.c:3586-3587`), so on a pull no batch flag reaches
 //! the daemon: the batch file is a client-local concern. On a pull
 //! (`oc-rsync rsync://host/mod/ DEST`), the client is the receiver and the
 //! receiver is the side that materialises the batch file. The daemon
@@ -37,7 +37,7 @@
 //! 3. The batch file is created and non-empty, and its header decodes to
 //!    the negotiated protocol version. The batch format has NO ASCII magic:
 //!    upstream `batch.c:113` writes the stream-flags i32 first, then
-//!    `io.c:2754` writes the protocol-version i32. So bytes 4..8 of the file
+//!    `io.c:2889` writes the protocol-version i32. So bytes 4..8 of the file
 //!    must equal the negotiated protocol (33). Emitted by
 //!    `crates/batch/src/writer.rs::write_header`.
 //! 4. A subsequent `oc-rsync --read-batch=FILE DEST_REPLAY/` (no remote
@@ -47,7 +47,7 @@
 //!    tree. Assertions 1-4 all passed while the recorded trailer was
 //!    unreadable by upstream, because oc's own `--read-batch` stops as
 //!    soon as it has the file data. Only upstream's
-//!    `read_final_goodbye()` (`main.c:921-952`) validates the tail.
+//!    `read_final_goodbye()` (`main.c:978-1009`) validates the tail.
 //!    Skipped with a printed reason when no genuine 3.5.2 is installed.
 //!
 //! # Platform gate
@@ -73,9 +73,9 @@
 //! - `options.c:server_options()` - source of truth that the batch
 //!   flags are client-local. Mirrored by `strip_client_only_batch_flags`
 //!   in `daemon_transfer/orchestration/arguments.rs`.
-//! - `main.c:1939-1945` - `--write-batch` / `--only-write-batch`
+//! - `main.c:2156-2162` - `--write-batch` / `--only-write-batch`
 //!   open the batch fd before the transfer drives the receiver.
-//! - `batch.c:113` `write_int(fd, flags)` then `io.c:2754`
+//! - `batch.c:113` `write_int(fd, flags)` then `io.c:2889`
 //!   `write_int(batch_fd, protocol_version)` - the header format this test
 //!   asserts against: stream-flags i32 + protocol-version i32, no ASCII magic.
 
@@ -373,7 +373,7 @@ fn daemon_pull_write_batch_records_and_replays() {
     // the header assertion below trips.
     //
     // upstream: batch.c:113 `write_int(fd, flags)` followed by
-    // io.c:2754 `write_int(batch_fd, protocol_version)`. The batch format has
+    // io.c:2889 `write_int(batch_fd, protocol_version)`. The batch format has
     // NO ASCII magic - the first field is the stream-flags i32, the second is
     // the negotiated protocol version. So the header is validated by decoding
     // the protocol-version field (bytes 4..8) rather than a magic string.
@@ -453,7 +453,7 @@ fn daemon_pull_write_batch_records_and_replays() {
 /// oc-rsync replaying its own batch is not an oracle for wire compatibility:
 /// its `--read-batch` stops as soon as it has what it needs, so a trailer with
 /// a duplicated stats block or an extra `NDX_DONE` replays clean. Upstream's
-/// `read_final_goodbye()` (`main.c:921-952`) does not - it reads one more index
+/// `read_final_goodbye()` (`main.c:978-1009`) does not - it reads one more index
 /// after the goodbye and aborts with `RERR_PROTOCOL` on anything but EOF. Only
 /// upstream can tell the two apart, which is why a batch recorded over a daemon
 /// pull was unreadable by `rsync --read-batch` while every oc-side assertion

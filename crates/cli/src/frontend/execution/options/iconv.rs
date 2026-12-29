@@ -23,7 +23,7 @@ use core::{
 /// Returns a client-role `Message` for a malformed specification (exit 1), a
 /// charset that cannot be opened (exit 4), or an iconv-disabled build (exit 1).
 ///
-/// upstream: options.c:843 (`--iconv` is a plain string option), options.c:2231-2241
+/// upstream: options.c:892 (`--iconv` is a plain string option), options.c:2515-2525
 /// (`-` clears it on the client), rsync.c:setup_iconv() (splits `LOCAL,REMOTE` and
 /// opens the converters).
 pub(crate) fn resolve_iconv_setting(
@@ -60,7 +60,7 @@ pub(crate) fn resolve_iconv_setting(
 /// checking that every charset it names can actually be opened.
 ///
 /// Upstream refuses to start when `iconv_open` fails, exiting
-/// `RERR_UNSUPPORTED` (4) from `setup_iconv()` (`rsync.c:131-141`). Like the
+/// `RERR_UNSUPPORTED` (4) from `setup_iconv()` (`rsync.c:136-146`). Like the
 /// `#[cfg(not(feature = "iconv"))]` twin below, this refuses rather than
 /// completing the transfer with filenames silently untranscoded; only the exit
 /// code differs, each matching its own upstream site.
@@ -68,7 +68,7 @@ pub(crate) fn resolve_iconv_setting(
 fn accept_parsed_setting(setting: IconvSetting) -> Result<IconvSetting, Message> {
     match setting.validate_charsets() {
         Ok(()) => Ok(setting),
-        // upstream: rsync.c:134 - `exit_cleanup(RERR_UNSUPPORTED)`.
+        // upstream: rsync.c:139 - `exit_cleanup(RERR_UNSUPPORTED)`.
         Err(detail) => Err(rsync_error!(4, detail).with_role(Role::Client)),
     }
 }
@@ -76,7 +76,7 @@ fn accept_parsed_setting(setting: IconvSetting) -> Result<IconvSetting, Message>
 /// Rejects an explicit iconv setting with a hard error when the `iconv`
 /// feature was disabled at build time.
 ///
-/// upstream: options.c:1117-1119 - a build without `ICONV_OPTION` refuses
+/// upstream: options.c:1167-1169 - a build without `ICONV_OPTION` refuses
 /// `--iconv` as an unsupported option.
 #[cfg(not(feature = "iconv"))]
 fn accept_parsed_setting(_setting: IconvSetting) -> Result<IconvSetting, Message> {
@@ -106,7 +106,7 @@ mod tests {
     /// never resolve to "no conversion".
     ///
     /// Upstream `setup_iconv()` calls `exit_cleanup(RERR_UNSUPPORTED)` when
-    /// `iconv_open` fails (`rsync.c:131-141`) and prints
+    /// `iconv_open` fails (`rsync.c:136-146`) and prints
     /// `iconv_open("UTF-8", "<charset>") failed`. Measured against a built
     /// rsync 3.5.0: `--iconv=NOSUCHCHARSET` gives exit 4 and transfers
     /// nothing, where oc used to give exit 0 having copied every file with
@@ -124,13 +124,13 @@ mod tests {
         assert_eq!(
             error.code(),
             Some(4),
-            "upstream: rsync.c:134 RERR_UNSUPPORTED"
+            "upstream: rsync.c:139 RERR_UNSUPPORTED"
         );
         assert!(
             error
                 .to_string()
                 .contains(r#"iconv_open("UTF-8", "NOSUCHCHARSET") failed"#),
-            "message must match upstream rsync.c:131-132, got: {error}"
+            "message must match upstream rsync.c:136-137, got: {error}"
         );
     }
 

@@ -1,7 +1,7 @@
-//! Nextest port of the upstream `testsuite/missing_test.py` scenario.
+//! Nextest port of the upstream `rsync-3.5.2/testsuite/missing_test.py` scenario.
 //!
 //! Upstream test source:
-//! `testsuite/missing_test.py`.
+//! `rsync-3.5.2/testsuite/missing_test.py`.
 //!
 //! # Background
 //!
@@ -34,10 +34,10 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/missing_test.py` - the upstream script this file ports.
+//! - `rsync-3.5.2/testsuite/missing_test.py` - the upstream script this file ports.
 //! - `generator.c` - `dry_missing_dir` / `skip_dir` handling in
 //!   `recv_generator()` (the 3.5.1 successors of `missing_below`) and the
-//!   `--ignore-non-existing` skip path (`generator.c:1757-1763`).
+//!   `--ignore-non-existing` skip path (`generator.c:2165-2177`).
 //! - `generator.c:do_delete_pass()` - the `--delete-after` deletion pass that
 //!   must still run.
 

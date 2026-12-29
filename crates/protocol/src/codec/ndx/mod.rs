@@ -34,9 +34,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `io.c:2541-2585` - `write_ndx()` function
-//! - `io.c:2588-2630` - `read_ndx()` function
-//! - `rsync.h:316-319` - NDX constant definitions
+//! - `io.c:2676-2720` - `write_ndx()` function
+//! - `io.c:2723-2765` - `read_ndx()` function
+//! - `rsync.h:322-325` - NDX constant definitions
 
 mod codec;
 mod constants;

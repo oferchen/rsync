@@ -9,10 +9,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:660-703` - `change_pathname()`
-//! - `flist.c:2929-2937` - an operand is entered before it is scanned
-//! - `sender.c:421` - and again before a removal, when another one was entered
-//! - `sender.c:579` - and when a request names another operand's entry
+//! - `flist.c:681-724` - `change_pathname()`
+//! - `flist.c:3006-3014` - an operand is entered before it is scanned
+//! - `sender.c:427` - and again before a removal, when another one was entered
+//! - `sender.c:628` - and when a request names another operand's entry
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -40,8 +40,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:673-674` - returns at once for the same `F_PATHNAME`
-    /// - `util1.c:1430-1470` - `change_dir()`: `secure_relative_dirfd()` and
+    /// - `flist.c:690-691` - returns at once for the same `F_PATHNAME`
+    /// - `util1.c:1552-1592` - `change_dir()`: `secure_relative_dirfd()` and
     ///   `fchdir()` for a daemon without the `insecure links` opt-out,
     ///   `chdir()` otherwise
     pub(in crate::generator) fn enter_operand_dir(&mut self, base: &Arc<Path>) -> io::Result<()> {
@@ -100,8 +100,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:579` - `if (!change_pathname(file, NULL, 0)) continue;`
-    /// - `flist.c:690-699` - the `change_dir %s failed` line and
+    /// - `sender.c:628` - `if (!change_pathname(file, NULL, 0)) continue;`
+    /// - `flist.c:711-720` - the `change_dir %s failed` line and
     ///   `IOERR_GENERAL`
     pub(in crate::generator) fn enter_entry_operand<W: Write>(
         &mut self,
@@ -135,8 +135,8 @@ impl GeneratorContext {
     /// item.
     ///
     /// A directory that leads elsewhere inside the root is followed, as
-    /// `get_xattr_data()` does by reading the path (xattrs.c:197-200). An open
-    /// of the file itself stays beneath the operand (sender.c:699-713).
+    /// `get_xattr_data()` does by reading the path (xattrs.c:200-203). An open
+    /// of the file itself stays beneath the operand (sender.c:768-782).
     #[cfg(feature = "xattr")]
     pub(in crate::generator) fn confine_xattr_request<W: Write>(
         &mut self,
@@ -219,8 +219,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:421-422` - `if (!change_pathname(file, NULL, 0)) return;`
-    /// - `sender.c:83-204` - `secure_sender_parent_fd()`
+    /// - `sender.c:427-428` - `if (!change_pathname(file, NULL, 0)) return;`
+    /// - `sender.c:86-207` - `secure_sender_parent_fd()`
     pub(in crate::generator) fn source_removal_parent(
         &mut self,
         ndx: usize,

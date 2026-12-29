@@ -1,7 +1,7 @@
 //! Without INC_RECURSE a receiver aborts on a file-list entry whose parent
 //! directory the sender did not list.
 //!
-//! upstream: generator.c:1730-1752 recv_generator() - "ABORTING due to
+//! upstream: generator.c:2071-2093 recv_generator() - "ABORTING due to
 //! invalid path from sender: %s/%s" and exit_cleanup(RERR_PROTOCOL). A
 //! well-formed sender never produces such a list, so the `rewrite-rsh`
 //! relay turns `d/Mxyz` into `dM/xyz` on the wire (same length, so every
@@ -278,7 +278,7 @@ fn the_destination_is_untouched_by_an_aborted_push() {
 }
 
 /// WHY: a pulling client checks the list against what it asked for before
-/// any generator runs (flist.c:1374 in 3.5.2), so a `-R` pull meets that
+/// any generator runs (flist.c:1393), so a `-R` pull meets that
 /// refusal (exit 4) and never this check.
 #[test]
 fn a_relative_pull_is_refused_earlier_as_an_unrequested_name() {
@@ -305,7 +305,7 @@ fn a_relative_pull_is_refused_earlier_as_an_unrequested_name() {
 
 /// WHY: rsync 3.5.2 lists a bad list without complaint and does not check
 /// it on a dry run into a destination it has not created, or below a
-/// directory a dry run found missing (generator.c:1675-1681, :1716, :1883).
+/// directory a dry run found missing (generator.c:2016-2022, :2057, :2282).
 #[test]
 fn list_only_and_dry_runs_do_not_check() {
     let fx = fixture();
@@ -421,9 +421,9 @@ fn lists_a_real_sender_produces_transfer_unchanged() {
 /// WHY: below protocol 31 the abort is not announced, so a daemon must close
 /// the connection at once or the client waits forever for file requests.
 /// Upstream's abort runs in the generator, which never waits for the peer: its
-/// input is the receiver's pipe (main.c:1150-1157). A real sender omits the
+/// input is the receiver's pipe (main.c:1248-1255). A real sender omits the
 /// implied directories under `-R --no-implied-dirs` below protocol 30
-/// (flist.c:2779-2780, :2994), so no relay is needed. Measured against a
+/// (flist.c:2856-2857, :3081), so no relay is needed. Measured against a
 /// rsync 3.5.2 daemon: the client prints the abort and the generator
 /// trailer, then `connection unexpectedly closed`, and exits 12.
 #[cfg(feature = "daemon")]
@@ -471,10 +471,10 @@ fn a_daemon_closes_the_connection_after_an_abort_below_protocol_31() {
 }
 
 /// WHY: under `--delete-missing-args` a missing operand below a missing
-/// directory is a warning, not an abort (generator.c:1745-1746). The sender
+/// directory is a warning, not an abort (generator.c:2086-2087). The sender
 /// sends the implied parent `nope` through make_file(), which reports it as
-/// vanished (flist.c:2507-2516, :1672-1693) and exits 24; the receiver makes
-/// no parent for the mode-0 entry (generator.c:1755, :1786). Measured with
+/// vanished (flist.c:2584-2593, :1731-1752) and exits 24; the receiver makes
+/// no parent for the mode-0 entry (generator.c:2096, :2157). Measured with
 /// rsync 3.5.2 as both ends, pull and push.
 #[test]
 fn a_missing_arg_below_an_absent_directory_only_warns() {
@@ -518,8 +518,8 @@ fn a_missing_arg_below_an_absent_directory_only_warns() {
 }
 
 /// WHY: the sender stats an implied parent with `copy_links` forced on
-/// (flist.c:2504), so a dangling symlink there is "symlink has no referent"
-/// with IOERR_GENERAL (flist.c:1680-1685, exit 23), not a vanished file.
+/// (flist.c:2581), so a dangling symlink there is "symlink has no referent"
+/// with IOERR_GENERAL (flist.c:1739-1744, exit 23), not a vanished file.
 /// Measured identical with rsync 3.5.2 as both ends.
 #[test]
 fn a_dangling_symlink_as_implied_parent_has_no_referent() {
@@ -566,9 +566,9 @@ fn pull_below_listed(
 }
 
 /// The three ways rsync 3.5.2 settles `d/M/yz` below the listed `d`
-/// (generator.c:1685-1695 `skip_dir`): `--existing` skips the missing `d`
-/// (:1798), a failed mkdir of `d` skips it (:1922), and otherwise the walk
-/// reaches the entry, having made `d`, and aborts (:1750-1752).
+/// (generator.c:2026-2036 `skip_dir`): `--existing` skips the missing `d`
+/// (:2175), a failed mkdir of `d` skips it (:2321), and otherwise the walk
+/// reaches the entry, having made `d`, and aborts (:2091-2093).
 fn below_listed_cells(
     fx: &Fixture,
     client: &Path,

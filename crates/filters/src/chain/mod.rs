@@ -113,7 +113,7 @@ pub struct FilterChain {
     /// The daemon module's own filter rules, consulted before every
     /// per-directory merge-file open.
     ///
-    /// upstream: exclude.c:1639-1665 parse_filter_file - when
+    /// upstream: exclude.c:1654-1680 parse_filter_file - when
     /// `daemon_filter_list.head` is set, the merge file's module-relative path
     /// is run through `check_filter(&daemon_filter_list, ...)` and a hidden
     /// file is treated as non-existent: its rules are never read. `None` on
@@ -121,7 +121,7 @@ pub struct FilterChain {
     daemon_gate: Option<FilterSet>,
     /// Absolute module root the gate's merge-file paths are made relative to.
     ///
-    /// upstream: exclude.c:1640-1647 - the checked name is the merge file's
+    /// upstream: exclude.c:1655-1662 - the checked name is the merge file's
     /// path with `module_dir` stripped, so an anchored daemon rule such as
     /// `/sub/secret` matches whichever module subdirectory the transfer is
     /// rooted at. When `None`, paths are taken relative to the transfer root.
@@ -292,7 +292,7 @@ impl FilterChain {
     /// `e`-modified dir-merge in a module `filter` directive never loads its
     /// own file.
     ///
-    /// upstream: exclude.c:1639-1665 parse_filter_file - a merge file hidden
+    /// upstream: exclude.c:1654-1680 parse_filter_file - a merge file hidden
     /// by `daemon_filter_list` is skipped without tripping fatal-error
     /// handling; exclude.c:1558-1571 - FILTRULE_EXCLUDE_SELF adds the merge
     /// file's basename to the containing list BEFORE the file is read.
@@ -304,7 +304,7 @@ impl FilterChain {
     /// [`set_daemon_filter_gate`](Self::set_daemon_filter_gate) judges each
     /// merge file by its module-relative path, as upstream does.
     ///
-    /// upstream: exclude.c:1640-1647 - `dir = line + module_dirlen` strips the
+    /// upstream: exclude.c:1655-1662 - `dir = line + module_dirlen` strips the
     /// module directory before `check_filter(&daemon_filter_list, ...)`.
     pub fn set_daemon_gate_root(&mut self, root: impl Into<PathBuf>) {
         self.daemon_gate_root = Some(root.into());
@@ -320,9 +320,9 @@ impl FilterChain {
     /// Under `--relative` each parent directory is checked too, and a hidden
     /// one hides the operand.
     ///
-    /// upstream: flist.c:2948-2950 - `is_excluded(fbuf, .., SERVER_FILTERS)`,
+    /// upstream: flist.c:3030-3032 - `is_excluded(fbuf, .., SERVER_FILTERS)`,
     /// which consults only `daemon_filter_list` (exclude.c:1111-1115), and
-    /// `relative_paths && path_is_daemon_excluded(fbuf, 1)` (flist.c:556-576).
+    /// `relative_paths && path_is_daemon_excluded(fbuf, 1)` (flist.c:575-595).
     #[must_use]
     pub fn daemon_hides_operand(&self, path: &Path, is_dir: bool, relative: bool) -> bool {
         let (Some(gate), Some(root)) = (&self.daemon_gate, &self.daemon_gate_root) else {
@@ -346,7 +346,7 @@ impl FilterChain {
     /// Returns `true` when the daemon gate hides the merge file `filename`
     /// inside the directory whose transfer-relative prefix is `rel_dir`.
     ///
-    /// upstream: exclude.c:1640-1649 - the checked name is the merge file's
+    /// upstream: exclude.c:1655-1664 - the checked name is the merge file's
     /// path relative to the module root (`dirbuf` + pattern with `module_dir`
     /// stripped), matched with `name_flags == 0` (never as a directory).
     fn daemon_gate_hides(&self, directory: &Path, rel_dir: Option<&str>, filename: &str) -> bool {
@@ -362,7 +362,7 @@ impl FilterChain {
             Some(dir) if !dir.is_empty() => format!("{dir}/{filename}"),
             _ => filename.to_owned(),
         };
-        // upstream: exclude.c:1644-1647 strips module_dir off an absolute
+        // upstream: exclude.c:1659-1662 strips module_dir off an absolute
         // spelling so the anchored daemon rule still matches; the relative
         // spelling here only needs its leading `/` (an anchor-root merge
         // filename) removed to match the same module-relative form.
@@ -563,7 +563,7 @@ impl FilterChain {
             let config = &self.merge_configs[config_index];
             let merge_path = directory.join(config.filename());
 
-            // upstream: exclude.c:1639-1665 - a merge file hidden by the
+            // upstream: exclude.c:1654-1680 - a merge file hidden by the
             // daemon's own filter list is treated as non-existent, so a
             // daemon-excluded (or `:e` self-excluded) merge file contributes
             // no rules at all.
@@ -756,7 +756,7 @@ impl FilterChain {
         descriptor: &InlineDirMerge,
     ) -> Result<usize, FilterChainError> {
         let merge_path = directory.join(&descriptor.filename);
-        // upstream: exclude.c:1639-1665 - the daemon-list gate guards EVERY
+        // upstream: exclude.c:1654-1680 - the daemon-list gate guards EVERY
         // parse_filter_file() open, so a dir-merge declared inside another
         // merge file is refused the same way a top-level one is.
         if self.daemon_gate_hides(
@@ -992,7 +992,7 @@ impl FilterChain {
         dir: &ParentDir,
     ) -> Result<(), FilterChainError> {
         let config = &self.merge_configs[config_index];
-        // upstream: exclude.c:1639-1665 - as for every other merge file.
+        // upstream: exclude.c:1654-1680 - as for every other merge file.
         if self.daemon_gate_hides(&dir.path, None, config.filename()) {
             return Ok(());
         }
@@ -1082,7 +1082,7 @@ impl FilterChain {
                 config.word_split() || config.cvs_mode(),
             ));
         } else if config.word_split() {
-            // upstream: exclude.c:1772-1773 - the `w` modifier splits the merge
+            // upstream: exclude.c:1786-1787 - the `w` modifier splits the merge
             // file on any whitespace and parses every token as its own
             // rule (comments are not stripped, line 1806).
             parse_rules_word_split(content, &report_name, config.specifies_side(), &self.cvs)

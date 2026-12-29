@@ -20,12 +20,12 @@ use core::server::writer::MessageRoute;
 /// Returns the first long option the server must refuse as unknown.
 ///
 /// upstream: the server parses its argv with the same popt table as the client
-/// (options.c:1497), so popt rejects a long option it does not know wherever
+/// (options.c:1746), so popt rejects a long option it does not know wherever
 /// it sits (`-M--bogus-opt`, an `--rsync-path` wrapper) and the server exits
 /// RERR_SYNTAX before touching the destination. Taking it for a path instead
 /// would create it under the server's cwd. A real path never looks like an
 /// option here: `safe_arg()` sends a filename that starts with `-` as `./-...`
-/// (options.c:2709). Only tokens before the `--` marker are options, and the
+/// (options.c:3252). Only tokens before the `--` marker are options, and the
 /// value slot of a two-argument long option is not one.
 pub(super) fn refused_server_option(args: &[OsString]) -> Option<ArgvRefusal> {
     let (args, _operands) = split_at_end_of_options(args);
@@ -68,7 +68,7 @@ fn refused_long_option(text: &str, after_server: bool) -> Option<ArgvRefusal> {
                     after_server,
                 })
             }
-            // upstream: options.c:1909-1916 `case OPT_CHMOD`.
+            // upstream: options.c:2181-2190 `case OPT_CHMOD`.
             ("chmod", Some(spec)) if ::metadata::ChmodModifiers::parse(spec).is_err() => {
                 Some(ArgvRefusal {
                     text: format!("Invalid argument passed to --chmod ({spec})"),
@@ -84,7 +84,7 @@ fn refused_long_option(text: &str, after_server: bool) -> Option<ArgvRefusal> {
 
 /// Detects whether secluded-args mode is requested in the server arguments.
 ///
-/// Upstream rsync's `server_options()` (options.c:2860-2861) embeds `s` in the
+/// Upstream rsync's `server_options()` (options.c:3349-3350) embeds `s` in the
 /// compact flag string when `protect_args` is active - e.g.
 /// `-slogDtprze.iLsfxCIvu`. The `s` appears in the transfer-flag portion
 /// (before the first `.`), never in the capability/info suffix.
@@ -92,7 +92,7 @@ fn refused_long_option(text: &str, after_server: bool) -> Option<ArgvRefusal> {
 /// This function checks both standalone `-s` and `s` embedded in compact
 /// flag arguments (single-dash args that are not long flags).
 ///
-/// upstream: options.c:821 - `{"secluded-args", 's', ...}`
+/// upstream: options.c:870 - `{"secluded-args", 's', ...}`
 pub(crate) fn detect_secluded_args_flag(args: &[OsString]) -> bool {
     // A path operand named `-s` must not enable secluded args: after the
     // end-of-options marker popt yields operands, never flags.
@@ -103,7 +103,7 @@ pub(crate) fn detect_secluded_args_flag(args: &[OsString]) -> bool {
         // first one that takes an argument, whose value is the rest of the
         // token. That stops the scan at `e` in `-logDtpre.iLsfxCIvu`, so the
         // `s` among the capability letters is never read as secluded args.
-        // upstream: options.c:2860-2861 - protect_args placed at argstr[1]
+        // upstream: options.c:3349-3350 - protect_args placed at argstr[1]
         match s.strip_prefix('-') {
             Some(cluster) if !cluster.starts_with('-') => cluster
                 .chars()
@@ -124,10 +124,10 @@ pub(super) struct ServerLongFlags {
     pub(super) is_receiver: bool,
     /// Bandwidth limit forwarded by the client as whole KiB per second.
     ///
-    /// upstream: options.c:3041 - `server_options()` emits `--bwlimit=%d` where
-    /// `%d` is the rate in whole KiB (options.c:1831). Only the sender-role
+    /// upstream: options.c:3530 - `server_options()` emits `--bwlimit=%d` where
+    /// `%d` is the rate in whole KiB (options.c:2122). Only the sender-role
     /// server (`--sender`) acts on it; a receiver disables its own throttle
-    /// (main.c:1096). Captured raw here and parsed when building the config.
+    /// (main.c:1176). Captured raw here and parsed when building the config.
     pub(super) bwlimit: Option<String>,
     pub(super) ignore_errors: bool,
     pub(super) fsync: bool,
@@ -142,14 +142,14 @@ pub(super) struct ServerLongFlags {
     pub(super) trust_sender: bool,
     /// Keep partially transferred files (upstream: `--partial`, long-form only).
     ///
-    /// upstream: options.c:3134-3135 - `server_options()` emits bare `--partial`
+    /// upstream: options.c:3629-3630 - `server_options()` emits bare `--partial`
     /// (never a compact `P` letter) when the client is the sender and no
     /// `--partial-dir` is configured. The receiver consults `keep_partial`
     /// (receiver.c) to leave interrupted temp files in place.
     pub(super) partial: bool,
     /// Explicit specials override (upstream: `--specials` / `--no-specials`).
     ///
-    /// upstream: options.c:3002-3007 - the compact `D` letter carries
+    /// upstream: options.c:3491-3496 - the compact `D` letter carries
     /// preserve_devices only, so specials arrive separately: `--specials`
     /// (`Some(true)`) or `--no-specials` (`Some(false)`). `None` leaves the
     /// value implied by the compact `D` letter untouched.
@@ -158,14 +158,14 @@ pub(super) struct ServerLongFlags {
     pub(super) drop_devices: Option<bool>,
     pub(super) qsort: bool,
     pub(super) checksum_seed: Option<String>,
-    /// `--protocol=N` (options.c:860), raw text parsed later as a popt int.
+    /// `--protocol=N` (options.c:912), raw text parsed later as a popt int.
     pub(super) protocol: Option<String>,
     pub(super) checksum_choice: Option<String>,
     pub(super) min_size: Option<String>,
     pub(super) max_size: Option<String>,
     /// Memory allocation cap forwarded by the client.
     ///
-    /// upstream: options.c:3104-3105 - `--max-alloc=arg` is emitted by
+    /// upstream: options.c:3599-3600 - `--max-alloc=arg` is emitted by
     /// `server_options()` when the user-supplied value differs from the
     /// default. Each side enforces its own cap, so the server records and
     /// applies the value locally.
@@ -182,61 +182,61 @@ pub(super) struct ServerLongFlags {
     /// the argv it is handed but filter rules travel over the protocol where
     /// it cannot see them (rsync.1.md:1438-1447).
     ///
-    /// upstream: options.c:64-65 (`confine_root`/`confine_rootlen`), :690 (the
-    /// popt entry), :2391-2408 (validation), syscall.c:163
+    /// upstream: options.c:68-69 (`confine_root`/`confine_rootlen`), :723 (the
+    /// popt entry), :2862-2879 (validation), syscall.c:183
     /// `confinement_root()` - `am_daemon ? module_dir : confine_root`.
     pub(super) confine_root: Option<String>,
     /// `--insecure-links`, which upstream never forwards: an operator gives it
     /// to a remote-shell server through `--rsync-path`.
     ///
-    /// upstream: options.c:698-699 (the popt entries), :3077-3080 (not
+    /// upstream: options.c:730-731 (the popt entries), :3640-3643 (not
     /// forwarded by `server_options()`).
     pub(super) insecure_links: bool,
     pub(super) from0: bool,
     pub(super) inplace: bool,
     /// Append data onto shorter destination files (upstream: `--append`).
     ///
-    /// upstream: options.c:1871-1875 - `OPT_APPEND` increments `append_mode`
+    /// upstream: options.c:2126-2130 - `OPT_APPEND` increments `append_mode`
     /// on the server side, so a single `--append` sets `append_mode == 1`.
-    /// server_options() (options.c:3132-3135) always emits the bare `--append`
+    /// server_options() (options.c:3700-3703) always emits the bare `--append`
     /// long flag (never `--append-verify`); the receiver seeks past the
-    /// existing length and the sender streams only the tail (sender.c:354,
-    /// generator.c:792).
+    /// existing length and the sender streams only the tail (sender.c:367,
+    /// generator.c:882).
     pub(super) append: bool,
-    /// upstream: options.c:730 / 3171-3172 - `--preallocate` (preallocate_files)
+    /// upstream: options.c:770 / 3739-3740 - `--preallocate` (preallocate_files)
     /// is forwarded to a server receiver, which `fallocate()`s each destination
     /// file to its eventual length before writing to reduce fragmentation.
     pub(super) preallocate: bool,
     /// `--fake-super` - record privileged metadata in the
     /// `user.rsync.%stat` xattr instead of applying it to the inode.
     ///
-    /// upstream: options.c:673 `{"fake-super", 0, POPT_ARG_VAL, &am_root, -1,
+    /// upstream: options.c:705 `{"fake-super", 0, POPT_ARG_VAL, &am_root, -1,
     /// 0, 0}` - an ordinary popt entry in the one table both the client and
     /// the server parse, so it binds wherever it appears in argv. It is
     /// deliberately NOT emitted by `server_options()` ("only affects the side
     /// where the option is used", rsync.1), which is exactly why an operator
     /// injects it into the server command line - via `--rsync-path='rsync
     /// --fake-super'` or a wrapper's rsync-path shim (upstream's own
-    /// `testsuite/rrsync-specials-denied_test.py` uses `#!/bin/sh\nexec
+    /// `testsuite/tests/rrsync/rrsync-specials-denied.py` uses `#!/bin/sh\nexec
     /// <RSYNC> --fake-super "$@"`). It therefore arrives BEFORE `--server`,
     /// ahead of the compact flag string. `None` leaves the value the
     /// transport/daemon already decided (`fake super = yes`) untouched.
     pub(super) fake_super: Option<bool>,
     /// `--super` (`Some(true)`) or `--no-super` (`Some(false)`) as last given
-    /// (options.c:671-672); `None` keeps the euid default.
+    /// (options.c:703-704); `None` keeps the euid default.
     pub(super) super_mode: Option<bool>,
     /// Re-verify the existing prefix under append (upstream: `--append-verify`,
     /// wire-encoded as a doubled `--append`, `append_mode == 2`).
     ///
-    /// upstream: options.c:1873 - a second `--append` on the server bumps
+    /// upstream: options.c:2128 - a second `--append` on the server bumps
     /// `append_mode` to 2, folding the on-disk prefix into the whole-file
-    /// checksum (match.c:414, receiver.c:529) so a corrupted prefix fails
+    /// checksum (match.c:469, receiver.c:556) so a corrupted prefix fails
     /// verification and triggers a full re-transmit.
     pub(super) append_verify: bool,
     pub(super) size_only: bool,
     /// Modification-time window in whole seconds (upstream: `--modify-window=NUM`).
     ///
-    /// upstream: options.c:3114-3119 - `server_options()` emits `--modify-window=%d`
+    /// upstream: options.c:3609-3614 - `server_options()` emits `--modify-window=%d`
     /// (or `-@%d` for a negative value) when the client set `modify_window`. The receiver's
     /// quick-check consults this via `same_time()` so files within the window
     /// are not needlessly re-transferred.
@@ -248,11 +248,11 @@ pub(super) struct ServerLongFlags {
     /// Force removal of a directory obstacle (upstream: `--force`,
     /// `force_delete`, long-form only).
     ///
-    /// upstream: options.c:3089-3090 - `if (force_delete) args[ac++] =
+    /// upstream: options.c:3584-3585 - `if (force_delete) args[ac++] =
     /// "--force"`, emitted in the `am_sender` block so it reaches a server
     /// acting as the receiver. It is the second term of the `DEL_RECURSE`
-    /// decision at generator.c:1629/2481 and of the `write_del_stats()` gate at
-    /// generator.c:2868/2913, so the receiver has to be told.
+    /// decision at generator.c:1995/2963 and of the `write_del_stats()` gate at
+    /// generator.c:3412/3463, so the receiver has to be told.
     pub(super) force: bool,
     /// Defer the delete pass until after the transfer (upstream: `--delete-after`
     /// / `--delete-delay`, i.e. `delete_after` or `delete_during == 2`).
@@ -261,12 +261,12 @@ pub(super) struct ServerLongFlags {
     /// file (including each destination `.rsync-filter` merge file) has landed,
     /// so per-directory merge protect rules are honoured at delete time.
     ///
-    /// upstream: generator.c:158 - `EARLY_DELETE_DONE_MSG = !(delete_during == 2
-    /// || delete_after)`; generator.c:2901-2902 late delete pass.
+    /// upstream: generator.c:173 - `EARLY_DELETE_DONE_MSG = !(delete_during == 2
+    /// || delete_after)`; generator.c:3451-3452 late delete pass.
     pub(super) late_delete: bool,
     /// Defer the delete *decision* until after the transfer (upstream:
     /// `--delete-after` / `delete_after` only). Set apart from [`late_delete`]
-    /// because `--delete-delay` decides during the walk (generator.c:351-352) and
+    /// because `--delete-delay` decides during the walk (generator.c:412-413) and
     /// defers only the unlink, so its delete pass runs early like `--delete-during`.
     ///
     /// [`late_delete`]: Self::late_delete
@@ -274,7 +274,7 @@ pub(super) struct ServerLongFlags {
     /// Explicit `--delete-before` (upstream `delete_before`). Plain `--delete`
     /// and `--delete-during` leave it false.
     ///
-    /// upstream: compat.c:175-177 - a receiver with `delete_before` refuses
+    /// upstream: compat.c:179-181 - a receiver with `delete_before` refuses
     /// inc-recursion.
     pub(super) delete_before: bool,
     /// Also delete destination entries the filter list excludes (upstream:
@@ -283,7 +283,7 @@ pub(super) struct ServerLongFlags {
     /// Tracked apart from [`delete`] because it is an input to
     /// `receiver_wants_filter_list`, which BOTH ends must compute identically:
     /// `prune_empty_dirs || (delete_mode && (!delete_excluded || protocol >= 29))`
-    /// (upstream exclude.c:1946-1947 `send_filter_list` / :1975-1976
+    /// (upstream exclude.c:1966-1967 `send_filter_list` / :1995-1996
     /// `recv_filter_list`). Folding it into [`delete`] left this side reading
     /// `false`, so below protocol 29 the client correctly sent no list while the
     /// server still tried to read one and consumed the file list as a rule
@@ -293,7 +293,7 @@ pub(super) struct ServerLongFlags {
     pub(super) delete_excluded: bool,
     /// Remove source files after a successful transfer.
     ///
-    /// upstream: options.c:3231-3234 - `server_options()` emits
+    /// upstream: options.c:3731-3734 - `server_options()` emits
     /// `--remove-source-files` (or the legacy alias `--remove-sent-files`)
     /// whenever the client asked for sender-side removal. The flag is
     /// long-form only; the sender's `successful_send()` reads the global
@@ -302,42 +302,42 @@ pub(super) struct ServerLongFlags {
     pub(super) remove_source_files: bool,
     /// The removal arrived as the deprecated `--remove-sent-files`.
     ///
-    /// upstream: options.c:745 - that spelling stores 2, which the generator
-    /// tells apart from `--remove-source-files` (generator.c:2295).
+    /// upstream: options.c:785 - that spelling stores 2, which the generator
+    /// tells apart from `--remove-source-files` (generator.c:2735).
     pub(super) remove_sent_files: bool,
     /// Stream device contents as regular files (upstream: `--copy-devices`).
     ///
-    /// upstream: options.c:3236-3237 - `if (copy_devices && !am_sender) args[ac++] =
+    /// upstream: options.c:3736-3737 - `if (copy_devices && !am_sender) args[ac++] =
     /// "--copy-devices"`. The flag is forwarded only when the remote peer is the
     /// sender (a pull), so this server-side process is the sender and must
     /// convert each block/char device into a regular file whose contents are
-    /// streamed (`flist.c:1790`).
+    /// streamed (`flist.c:1859`).
     pub(super) copy_devices: bool,
     /// Dereference symlinks that point outside the transfer tree (upstream:
     /// `--copy-unsafe-links`, long-form only).
     ///
-    /// upstream: options.c:696 - the popt entry binds `copy_unsafe_links`, and
-    /// server_options() forwards the bare long flag (options.c:3075-3076).
-    /// Only the sending side consumes it (flist.c:492 `readlink_stat()`); the
-    /// receiver clears it (main.c:1024).
+    /// upstream: options.c:729 - the popt entry binds `copy_unsafe_links`, and
+    /// server_options() forwards the bare long flag (options.c:3638-3639).
+    /// Only the sending side consumes it (flist.c:514 `readlink_stat()`); the
+    /// receiver clears it (main.c:1082).
     pub(super) copy_unsafe_links: bool,
 
     /// Skip symlinks that point outside the transfer tree (upstream:
     /// `--safe-links`, long-form only).
     ///
-    /// upstream: options.c:697 - the popt entry binds `safe_symlinks`, and
-    /// server_options() forwards the bare long flag (options.c:3083-3084).
-    /// Only the receiving side consumes it (generator.c:1951
+    /// upstream: options.c:729 - the popt entry binds `safe_symlinks`, and
+    /// server_options() forwards the bare long flag (options.c:3646-3647).
+    /// Only the receiving side consumes it (generator.c:2391
     /// `safe_symlinks && unsafe_symlink(sl, fname)`); the sender transmits
     /// every symlink.
     pub(super) safe_links: bool,
     /// Whether `--stats` was forwarded by the client.
     ///
-    /// upstream: options.c:3097-3098 - `server_options()` emits `--stats` when the
+    /// upstream: options.c:3592-3593 - `server_options()` emits `--stats` when the
     /// client is the sender and requested detailed statistics. oc's server-side
     /// `do_stats` flag gates emission of `NDX_DEL_STATS` during the goodbye
     /// phase; upstream gates that on `delete_mode || force_delete || read_batch`
-    /// (generator.c:2868, 2913).
+    /// (generator.c:3412, 3463).
     pub(super) stats: bool,
     /// Skip updating files that exist at destination (upstream: `--ignore-existing`).
     pub(super) ignore_existing: bool,
@@ -347,41 +347,41 @@ pub(super) struct ServerLongFlags {
     pub(super) max_delete: Option<String>,
     /// Iconv specification forwarded by the client (upstream: `--iconv=CHARSET`).
     ///
-    /// upstream: options.c:2974-2982 - client forwards the post-comma half of
+    /// upstream: options.c:3463-3471 - client forwards the post-comma half of
     /// `--iconv=LOCAL,REMOTE` (or the whole spec if no comma) so the server
     /// opens its own iconv context against the wire's UTF-8 charset.
     pub(super) iconv: Option<String>,
     /// I/O timeout in seconds forwarded by the client (upstream: `--timeout=N`).
     ///
-    /// upstream: options.c:3034-3038 - `server_options()` emits `--timeout=%d` whenever
+    /// upstream: options.c:3523-3527 - `server_options()` emits `--timeout=%d` whenever
     /// the client has `io_timeout` set. Recognising it here keeps it out of
     /// the positional-argument list; without this the value lands in
     /// `parse_server_flag_string_and_args` and corrupts the destination path.
     pub(super) timeout: Option<String>,
     /// Reference directories for basis file lookup.
-    /// upstream: options.c:3182-3191 - `--compare-dest`, `--copy-dest`, `--link-dest`
+    /// upstream: options.c:3682-3691 - `--compare-dest`, `--copy-dest`, `--link-dest`
     pub(super) reference_directories: Vec<ReferenceDirectory>,
     /// Raw `--info=FLAGS` values forwarded by the client.
     ///
-    /// upstream: options.c:3195-3198 - `server_options()` emits the output of
+    /// upstream: options.c:3695-3698 - `server_options()` emits the output of
     /// `make_output_option(info_words, info_levels, ...)`, so the server
     /// receives `--info=...` whenever the client has non-default info levels.
     pub(super) info: Vec<OsString>,
     /// Raw `--debug=FLAGS` values the server's argv carries.
     ///
-    /// A client never sends `--debug=` (upstream: options.c:3194-3198 calls
+    /// A client never sends `--debug=` (upstream: options.c:3694-3698 calls
     /// `make_output_option()` for `info_words` only); the value reaches the
     /// server only when the user passes it via `-M--debug=X`. The server
     /// parses `--debug=...` the same way upstream parses a user `--debug` arg
-    /// (options.c:1890 `parse_output_words(debug_words, ...)`), silently
-    /// ignoring unknown tokens because `am_server` (options.c:484). Without
+    /// (options.c:2211 `parse_output_words(debug_words, ...)`), silently
+    /// ignoring unknown tokens because `am_server` (options.c:512). Without
     /// capturing it here the token falls through to
     /// `parse_server_flag_string_and_args` and is mistaken for a positional
     /// destination path (`failed to create destination root --debug=hlink4`).
     pub(super) debug: Vec<OsString>,
     /// Explicit compression algorithm forwarded by the client.
     ///
-    /// upstream: options.c:3059-3064 - `server_options()` emits long-form
+    /// upstream: options.c:3548-3553 - `server_options()` emits long-form
     /// `--new-compress` (zlibx), `--old-compress` (zlib), or
     /// `--compress-choice=ALGO` (zstd/lz4) whenever the negotiated codec is
     /// not the default CPRES_ZLIB carried by the compact `-z` flag. Capturing
@@ -390,7 +390,7 @@ pub(super) struct ServerLongFlags {
     pub(super) compress_choice: Option<String>,
     /// Compression level forwarded by the client (`--compress-level=N`).
     ///
-    /// upstream: options.c:2996-3000 - `server_options()` emits
+    /// upstream: options.c:3485-3489 - `server_options()` emits
     /// `--compress-level=%d` whenever `do_compression` is active and the level
     /// differs from the unspecified default. The raw `N` string is captured so
     /// the server can apply the same level to its codec; without recognising
@@ -399,7 +399,7 @@ pub(super) struct ServerLongFlags {
     pub(super) compression_level: Option<String>,
     /// Log format forwarded by the client (upstream: `--log-format=FMT`).
     ///
-    /// upstream: options.c:3011-3021 - the client sends `--log-format=%i`
+    /// upstream: options.c:3500-3510 - the client sends `--log-format=%i`
     /// (or `%i%I`, `%o`, `X`) so the server knows whether the generator
     /// should produce itemize data. The server does not use the full format
     /// string - it only inspects it for `%i` / `%o` tokens to set
@@ -407,7 +407,7 @@ pub(super) struct ServerLongFlags {
     pub(super) log_format: Option<String>,
     /// Partial-directory path forwarded by the client (`--partial-dir=DIR`).
     ///
-    /// upstream: options.c:3127-3131 - `server_options()` emits the option
+    /// upstream: options.c:3622-3626 - `server_options()` emits the option
     /// as TWO separate argv entries (`--partial-dir`, then the value) via
     /// `safe_arg("", partial_dir)`, NOT the `--partial-dir=VALUE` form, and
     /// only when the dir is not the default `.~tmp~`.
@@ -415,76 +415,76 @@ pub(super) struct ServerLongFlags {
     /// `parse_server_flag_string_and_args` and gets parsed as a positional
     /// destination path - the receiver then creates a directory literally
     /// named `--partial-dir` at the transfer root and never honours the
-    /// partial-dir semantics. Upstream's `symlink-dirlink-basis_test.py`
+    /// partial-dir semantics. Upstream's `symlink-dirlink-basis.py`
     /// (test 7) drives this path with
     /// `--protocol=28 --partial-dir=.rsync-partial`.
     pub(super) partial_dir: Option<OsString>,
     /// Whether `--delay-updates` was forwarded by the client.
     ///
-    /// upstream: options.c:3132-3133 - `server_options()` emits
+    /// upstream: options.c:3627-3628 - `server_options()` emits
     /// `--delay-updates` whenever `partial_dir` is set (default or not).
     pub(super) delay_updates: bool,
     pub(super) delay_symlinks: bool,
     pub(super) nice_specs: Vec<Option<String>>,
     /// Whether `--mkpath` was forwarded by the client (upstream: `--mkpath`).
     ///
-    /// upstream: options.c:3245-3246 - `if (mkpath_dest_arg && am_sender)
+    /// upstream: options.c:3745-3746 - `if (mkpath_dest_arg && am_sender)
     /// args[ac++] = "--mkpath"`. Long-form only. Gates the receiver's
-    /// dest-arg path creation (`main.c:759` `make_path` vs `main.c:817`
+    /// dest-arg path creation (`main.c:791` `make_path` vs `main.c:871`
     /// single `do_mkdir`).
     pub(super) mkpath: bool,
     /// Whether the client forwarded `--list-only` (upstream `list_only > 1`).
     ///
-    /// upstream: options.c:2988-2989 - forwarded so the peer knows the transfer
+    /// upstream: options.c:3477-3478 - forwarded so the peer knows the transfer
     /// is a listing. The receiver renders the flist without writing to the
     /// destination.
     pub(super) list_only: bool,
     /// The diagnostic route the client asked for with `--msgs2stderr` or
     /// `--no-msgs2stderr`, `None` when it forwarded neither.
     ///
-    /// upstream: options.c:620-621, options.c:3023-3026.
+    /// upstream: options.c:650-651, options.c:3512-3515.
     pub(super) msgs2stderr: Option<core::server::writer::MessageRoute>,
     /// Whether the client forwarded `--only-write-batch=X` (upstream
     /// `write_batch = -1`). Emitted only in the `am_sender` block, so it
     /// reaches this process only when it is the server receiver on a push.
     ///
-    /// upstream: options.c:3091-3092 - `if (write_batch < 0) args[ac++] =
-    /// "--only-write-batch=X"`. On the receiver, main.c:1946-1947 forces
+    /// upstream: options.c:3586-3587 - `if (write_batch < 0) args[ac++] =
+    /// "--only-write-batch=X"`. On the receiver, main.c:2163-2164 forces
     /// `dry_run = 1` (no destination writes) while `do_xfers` stays 1 so the
     /// generator still sends real block checksums; the push sender records the
-    /// batch locally (sender.c:502) and streams no delta data over the wire.
+    /// batch locally (sender.c:557) and streams no delta data over the wire.
     pub(super) only_write_batch: bool,
 
     /// Whether the client forwarded `--no-implied-dirs` (upstream
     /// `implied_dirs == 0`).
     ///
-    /// upstream: options.c:3225-3226 - forwarded to the sender on a pull. As the
+    /// upstream: options.c:3725-3726 - forwarded to the sender on a pull. As the
     /// server-side sender, this process must omit the implied parent dirs from
-    /// the flist at protocol < 30 (flist.c:2983-2986); protocol >= 30 always
-    /// sends them (flist.c:2769-2770).
+    /// the flist at protocol < 30 (flist.c:3081-3084); protocol >= 30 always
+    /// sends them (flist.c:2857-2858).
     pub(super) no_implied_dirs: bool,
 
     /// Whether the client forwarded `--no-r` (upstream `recurse = 0`).
     ///
-    /// upstream: options.c:2993-2994 - `if (xfer_dirs && !recurse &&
+    /// upstream: options.c:3482-3483 - `if (xfer_dirs && !recurse &&
     /// delete_mode && am_sender) args[ac++] = "--no-r"`. A client running
     /// `-d --delete` (e.g. `--files-from --delete`) forwards `--no-r` so the
     /// remote receiver can delete with `-d` sans `-r`; the server-side popt
-    /// table clears `recurse` (options.c:632 `{"no-r", ..., &recurse, 0}`).
+    /// table clears `recurse` (options.c:663 `{"no-r", ..., &recurse, 0}`).
     pub(super) no_recurse: bool,
 
     /// Whether the client forwarded `--no-W` (upstream `whole_file = 0`).
     ///
-    /// upstream: options.c:3204-3208 - under `--inplace`, `if (sparse_files &&
+    /// upstream: options.c:3704-3708 - under `--inplace`, `if (sparse_files &&
     /// !whole_file && am_sender) args[ac++] = "--no-W"` works around an older
     /// remote bug for `--inplace --sparse`. The server-side popt table clears
-    /// `whole_file` (options.c:760 `{"no-W", ..., &whole_file, 0}`).
+    /// `whole_file` (options.c:801 `{"no-W", ..., &whole_file, 0}`).
     pub(super) no_whole_file: bool,
 
     /// Whether the client forwarded `--relative` / `--no-relative`.
     ///
-    /// upstream: options.c:2954-2955 - `if (relative_paths) argstr[x++] = 'R';`
-    /// packs the compact `R` letter for relative mode, and options.c:3153-3154
+    /// upstream: options.c:3443-3444 - `if (relative_paths) argstr[x++] = 'R';`
+    /// packs the compact `R` letter for relative mode, and options.c:3721-3722
     /// emits the long `--no-relative` when relative paths are off (including the
     /// `--files-from` default, which is otherwise relative). The long form must
     /// be recognised and consumed here; otherwise it falls through to the
@@ -495,7 +495,7 @@ pub(super) struct ServerLongFlags {
 
     /// Whether the client forwarded `--open-noatime` (upstream `open_noatime`).
     ///
-    /// upstream: options.c:3242-3243 - `if (open_noatime && preserve_atimes <= 1)
+    /// upstream: options.c:3742-3743 - `if (open_noatime && preserve_atimes <= 1)
     /// args[ac++] = "--open-noatime"`. Forwarded to the sender so it opens each
     /// source file with `O_NOATIME`, avoiding an atime update on read.
     pub(super) open_noatime: bool,
@@ -503,7 +503,7 @@ pub(super) struct ServerLongFlags {
     /// Whether the client forwarded `--delete-missing-args` (upstream
     /// `missing_args == 2`).
     ///
-    /// upstream: options.c:3109-3110 - `if (missing_args == 2) args[ac++] =
+    /// upstream: options.c:3604-3605 - `if (missing_args == 2) args[ac++] =
     /// "--delete-missing-args"`. Needs both sides: a vanished top-level source
     /// arg becomes a mode-0 sentinel the receiver deletes at the destination.
     pub(super) delete_missing_args: bool,
@@ -511,14 +511,14 @@ pub(super) struct ServerLongFlags {
     /// Whether the client forwarded `--ignore-missing-args` (upstream
     /// `missing_args == 1`).
     ///
-    /// upstream: options.c:3111-3112 - `else if (missing_args == 1 && !am_sender)
+    /// upstream: options.c:3606-3607 - `else if (missing_args == 1 && !am_sender)
     /// args[ac++] = "--ignore-missing-args"`. A vanished top-level source arg is
     /// silently dropped from the file list rather than raising an error.
     pub(super) ignore_missing_args: bool,
 
     /// Backup suffix forwarded by the client (upstream: `--suffix=SUFFIX`).
     ///
-    /// upstream: options.c:3052-3054 - `server_options()` emits
+    /// upstream: options.c:3541-3543 - `server_options()` emits
     /// `safe_arg("--suffix", backup_suffix)` (joined `--suffix=VALUE`) whenever
     /// the suffix differs from the default. The server receiver's backup path
     /// honours it; without recognising the flag the value leaked into the
@@ -528,56 +528,56 @@ pub(super) struct ServerLongFlags {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2981-2985` - `"--backup-dir"` then `safe_arg("", backup_dir)`,
+    /// - `options.c:3535-3539` - `"--backup-dir"` then `safe_arg("", backup_dir)`,
     ///   two argv slots.
     pub(super) backup_dir: Option<String>,
     /// The `--temp-dir` value the client forwarded.
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:3106-3109` - `"--temp-dir"` then `safe_arg("", tmpdir)`, two
+    /// - `options.c:3674-3677` - `"--temp-dir"` then `safe_arg("", tmpdir)`, two
     ///   argv slots.
     pub(super) temp_dir: Option<String>,
 
     /// User id/name map spec forwarded by the client (upstream: `--usermap=SPEC`).
     ///
-    /// upstream: options.c:3161-3162 - `safe_arg("--usermap", usermap)` (joined
+    /// upstream: options.c:3656-3657 - `safe_arg("--usermap", usermap)` (joined
     /// `--usermap=VALUE`) is emitted inside the `am_sender` block so a server
     /// receiver maps ownership on the destination.
     pub(super) usermap: Option<String>,
 
     /// Group id/name map spec forwarded by the client (upstream: `--groupmap=SPEC`).
     ///
-    /// upstream: options.c:3164-3165 - `safe_arg("--groupmap", groupmap)` (joined
+    /// upstream: options.c:3659-3660 - `safe_arg("--groupmap", groupmap)` (joined
     /// `--groupmap=VALUE`), emitted alongside `--usermap` in the `am_sender` block.
     pub(super) groupmap: Option<String>,
 
     /// Skip-compress suffix list forwarded by the client (upstream:
     /// `--skip-compress=LIST`).
     ///
-    /// upstream: options.c:3100-3101 - `safe_arg("--skip-compress", skip_compress)`
+    /// upstream: options.c:3595-3596 - `safe_arg("--skip-compress", skip_compress)`
     /// (joined `--skip-compress=VALUE`), emitted in the `else` (client-receiver)
     /// branch so a server sender skips compression for the listed suffixes.
     pub(super) skip_compress: Option<String>,
 
     /// Block size forwarded by the client (upstream: `-B%u`).
     ///
-    /// upstream: options.c:3028-3032 - `asprintf(&arg, "-B%u", block_size)`
+    /// upstream: options.c:3517-3521 - `asprintf(&arg, "-B%u", block_size)`
     /// emits a standalone `-B<digits>` token after the compact flag string.
     /// Recognised here so it is not mistaken for a positional destination path.
     pub(super) block_size: Option<String>,
     /// `--devices` / `--no-devices`, which set `preserve_devices` alone
-    /// (options.c:682-683); the `-D` letter sets it with specials.
+    /// (options.c:714-715); the `-D` letter sets it with specials.
     pub(super) devices: Option<bool>,
-    /// `--munge-links` / `--no-munge-links` (options.c:700-701).
+    /// `--munge-links` / `--no-munge-links` (options.c:732-733).
     pub(super) munge_symlinks: Option<bool>,
     /// Every `--chmod` value, in order; upstream appends each to
-    /// `chmod_modes` (options.c:1909-1916).
+    /// `chmod_modes` (options.c:2181-2190).
     pub(super) chmod: Vec<String>,
-    /// `--compress-threads=N` / `--zt=N` (options.c:784-785).
+    /// `--compress-threads=N` / `--zt=N` (options.c:831-832).
     pub(super) compress_threads: Option<String>,
     /// `--no-inc-recursive` / `--no-i-r` cleared `allow_inc_recurse`
-    /// (options.c:634-637), and no later `--inc-recursive` set it again.
+    /// (options.c:664-667), and no later `--inc-recursive` set it again.
     pub(super) no_inc_recurse: bool,
 }
 
@@ -694,9 +694,9 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
             "--no-zero-copy" => flags.zero_copy_policy = Some(fast_io::ZeroCopyPolicy::Disabled),
             "--write-devices" => flags.write_devices = true,
             "--trust-sender" => flags.trust_sender = true,
-            // upstream: options.c:3134-3135 - bare --partial (no compact 'P').
+            // upstream: options.c:3629-3630 - bare --partial (no compact 'P').
             "--partial" => flags.partial = true,
-            // upstream: options.c:3002-3007 - --specials / --no-specials convey
+            // upstream: options.c:3491-3496 - --specials / --no-specials convey
             // preserve_specials separately from the compact 'D' (devices) letter.
             "--specials" => flags.specials = Some(true),
             "--no-specials" => flags.specials = Some(false),
@@ -708,41 +708,41 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
             "--drop-D" => flags.drop_devices = Some(true),
             "--no-drop-D" => flags.drop_devices = Some(false),
             "--qsort" => flags.qsort = true,
-            // upstream: options.c:3157-3158 - `if (use_qsort) args[ac++] =
+            // upstream: options.c:3652-3653 - `if (use_qsort) args[ac++] =
             // "--use-qsort"`. This is the spelling server_options() actually
             // emits; it selects the C-library qsort over the stable merge sort
-            // (flist.c:2178). Map it onto the same `qsort` sink as oc's own
+            // (flist.c:2255). Map it onto the same `qsort` sink as oc's own
             // `--qsort` so both forms drive identical flist-ordering behavior.
             "--use-qsort" => flags.qsort = true,
-            // upstream: options.c:3242-3243 - `--open-noatime` forwarded to the
+            // upstream: options.c:3742-3743 - `--open-noatime` forwarded to the
             // sender so it opens source files with O_NOATIME (do_open).
             "--open-noatime" => flags.open_noatime = true,
-            // upstream: options.c:3109-3110 - `--delete-missing-args`
+            // upstream: options.c:3604-3605 - `--delete-missing-args`
             // (missing_args == 2): a vanished top-level source arg becomes a
             // mode-0 sentinel the receiver deletes at the destination.
             "--delete-missing-args" => flags.delete_missing_args = true,
-            // upstream: options.c:3111-3112 - `--ignore-missing-args`
+            // upstream: options.c:3606-3607 - `--ignore-missing-args`
             // (missing_args == 1): a vanished top-level source arg is silently
             // dropped from the file list rather than raising an error.
             "--ignore-missing-args" => flags.ignore_missing_args = true,
-            // upstream: options.c:3089-3090 - `if (force_delete) args[ac++] =
+            // upstream: options.c:3652-3653 - `if (force_delete) args[ac++] =
             // "--force"`, emitted in the am_sender block so it reaches a server
             // acting as the receiver. It is the second term of the DEL_RECURSE
-            // decision (`generator.c:2481`: `delete_mode || force_delete`) that
+            // decision (`generator.c:2963`: `delete_mode || force_delete`) that
             // lets a POPULATED directory obstacle be cleared for a non-directory,
-            // and of the `write_del_stats()` gate (generator.c:2868). Discarding
+            // and of the `write_del_stats()` gate (generator.c:3412). Discarding
             // it here left the receiver refusing at 23 where 3.5.0 exits 0.
             "--force" => flags.force = true,
-            // upstream: options.c:3093-3094 - `if (am_root > 1) args[ac++] =
+            // upstream: options.c:3588-3589 - `if (am_root > 1) args[ac++] =
             // "--super"`. Both spellings share `am_root` with `--fake-super`
-            // (options.c:671-673), so either one ends a fake-super set
+            // (options.c:703-705), so either one ends a fake-super set
             // earlier, and the value reaches the receiver's delete grant
-            // (delete.c:155).
+            // (delete.c:229).
             "--super" | "--no-super" => {
                 flags.fake_super = Some(false);
                 flags.super_mode = Some(s.as_ref() == "--super");
             }
-            // upstream: options.c:3239-3240 - `if (preallocate_files && am_sender)
+            // upstream: options.c:3739-3740 - `if (preallocate_files && am_sender)
             // args[ac++] = "--preallocate"`, forwarded to a server receiver so
             // it fallocate()s each destination file before writing (receiver.c:
             // 492). Preallocation affects only on-disk block allocation, never
@@ -750,7 +750,7 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
             // results; the flag is carried onto the receiver config to reserve
             // extents up front.
             "--preallocate" => flags.preallocate = true,
-            // upstream: options.c:673 - `{"fake-super", 0, POPT_ARG_VAL,
+            // upstream: options.c:705 - `{"fake-super", 0, POPT_ARG_VAL,
             // &am_root, -1, 0, 0}`. server_options() never emits it, so it can
             // only reach a server the way an operator injects it:
             // `--rsync-path='rsync --fake-super'` or an rsync-path shim. That
@@ -760,34 +760,34 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
             // positional list. MEASURED before this arm existed: a push through
             // such a shim delivered nothing at all and exited 0.
             "--fake-super" => flags.fake_super = Some(true),
-            // upstream: options.c:711 / 3157-3158 - `--no-implied-dirs` is
+            // upstream: options.c:743 / 3725-3726 - `--no-implied-dirs` is
             // forwarded to the sender on a pull. The server-side sender must omit
             // implied parent dirs from the flist at protocol < 30.
             "--no-implied-dirs" | "--no-i-d" => flags.no_implied_dirs = true,
-            // upstream: options.c:710-713 - the positive spellings restore the
+            // upstream: options.c:742-745 - the positive spellings restore the
             // default `implied_dirs = 1`.
             "--implied-dirs" | "--i-d" => flags.no_implied_dirs = false,
-            // upstream: options.c:633 / 2928-2929 - `--no-r` clears `recurse`
+            // upstream: options.c:663 / 3482-3483 - `--no-r` clears `recurse`
             // on the server-side popt table. A client running `-d --delete`
             // forwards it so the remote can delete with `-d` sans `-r`.
             "--no-r" | "--no-recursive" => flags.no_recurse = true,
-            // upstream: options.c:761 / 3139-3140 - `--no-W` clears `whole_file`
+            // upstream: options.c:801 / 3707-3708 - `--no-W` clears `whole_file`
             // so `--inplace --sparse` streams a delta instead of the whole file.
             "--no-W" | "--no-whole-file" => flags.no_whole_file = true,
-            // upstream: options.c:2954-2955 / 3153-3154 - the sender packs the
+            // upstream: options.c:3443-3444 / 3721-3722 - the sender packs the
             // compact `R` letter for relative mode; when relative paths are off
             // (including the `--files-from` default being explicitly disabled),
             // server_options() emits the long `--no-relative` instead. Recognise
             // and record both so the flag is consumed rather than mistaken for a
             // positional path, and so the server-side sender flattens each
-            // --files-from entry to its basename (flist.c:2850) with no
-            // implied parent directories (options.c:2333-2334).
+            // --files-from entry to its basename (flist.c:2938) with no
+            // implied parent directories (options.c:2784-2785).
             "--no-relative" | "--no-R" => flags.relative = Some(false),
             "--relative" => flags.relative = Some(true),
             "--from0" => flags.from0 = true,
             "--inplace" => flags.inplace = true,
-            // upstream: options.c:1871-1875 - OPT_APPEND increments append_mode
-            // on the server side. server_options() (options.c:3132-3135) emits a
+            // upstream: options.c:2126-2130 - OPT_APPEND increments append_mode
+            // on the server side. server_options() (options.c:3700-3703) emits a
             // single bare `--append` for append_mode == 1 and a doubled
             // `--append --append` for append_mode == 2 (`--append-verify`); the
             // client never forwards the long-form `--append-verify`. So the
@@ -800,24 +800,24 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
                 flags.append = true;
             }
             "--size-only" => flags.size_only = true,
-            // upstream: --numeric-ids is long-form only (options.c:3154-3155)
+            // upstream: --numeric-ids is long-form only (options.c:3649-3650)
             "--numeric-ids" => flags.numeric_ids = true,
-            // upstream: --delete variants are long-form only (options.c:3077-3086)
+            // upstream: --delete variants are long-form only (options.c:3572-3581)
             "--delete" | "--delete-during" | "--del" => {
                 flags.delete = true;
             }
-            // upstream: options.c:3077-3078 server_options() forwards an explicit
-            // --delete-before verbatim; compat.c:174-176 keys on it.
+            // upstream: options.c:3572-3573 server_options() forwards an explicit
+            // --delete-before verbatim; compat.c:179-181 keys on it.
             "--delete-before" => {
                 flags.delete = true;
                 flags.delete_before = true;
             }
-            // upstream: options.c:3085-3088 server_options() emits `--delete`
+            // upstream: options.c:3580-3583 server_options() emits `--delete`
             // only in the `else if (delete_mode && !delete_excluded)` arm, then
             // adds `--delete-excluded` separately - so `--delete-excluded`
             // arrives INSTEAD of `--delete`, not alongside it, and setting
             // `delete` here is what carries delete_mode over. That matches
-            // options.c:2343, where `delete_mode || delete_excluded` turns
+            // options.c:2794, where `delete_mode || delete_excluded` turns
             // `--delete-excluded` alone into a delete mode.
             //
             // Keeping only `delete` made the server disagree with the client
@@ -826,15 +826,15 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
                 flags.delete = true;
                 flags.delete_excluded = true;
             }
-            // upstream: generator.c:158 EARLY_DELETE_DONE_MSG = !(delete_during==2
+            // upstream: generator.c:173 EARLY_DELETE_DONE_MSG = !(delete_during==2
             // || delete_after). --delete-delay defers only the goodbye del-stats
             // and the physical unlink; its delete *decision* still runs during the
-            // walk (generator.c:351-352), so the delete pass stays early.
+            // walk (generator.c:412-413), so the delete pass stays early.
             "--delete-delay" => {
                 flags.delete = true;
                 flags.late_delete = true;
             }
-            // upstream: generator.c:2993-2994 - only --delete-after defers the
+            // upstream: generator.c:3451-3452 - only --delete-after defers the
             // delete *decision* to after the transfer, so a destination
             // `.rsync-filter` merge file transferred by this run protects matching
             // entries at delete time.
@@ -843,43 +843,43 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
                 flags.late_delete = true;
                 flags.delete_after = true;
             }
-            // upstream: options.c:3231-3234 - --remove-source-files is long-form
+            // upstream: options.c:3731-3734 - --remove-source-files is long-form
             // only. --remove-sent-files is the deprecated alias that still names
             // the same option in `parse_arguments()`.
             "--remove-source-files" | "--remove-sent-files" => {
                 flags.remove_source_files = true;
                 flags.remove_sent_files = s == "--remove-sent-files";
             }
-            // upstream: options.c:3236-3237 - `--copy-devices` is forwarded to the
+            // upstream: options.c:3736-3737 - `--copy-devices` is forwarded to the
             // remote sender (pull) so it streams device contents as a regular
-            // file (flist.c:1790). Long-form only.
+            // file (flist.c:1859). Long-form only.
             "--copy-devices" => flags.copy_devices = true,
-            // upstream: options.c:3143-3144 - `--copy-unsafe-links` forwarded as
+            // upstream: options.c:3638-3639 - `--copy-unsafe-links` forwarded as
             // a bare long flag; a server sender dereferences unsafe symlinks
-            // while building the file list (flist.c:492).
+            // while building the file list (flist.c:514).
             "--copy-unsafe-links" => flags.copy_unsafe_links = true,
-            // upstream: options.c:3151-3152 - `--safe-links` forwarded as a bare
+            // upstream: options.c:3646-3647 - `--safe-links` forwarded as a bare
             // long flag; the receiving side's generator consumes it
-            // (generator.c:1951).
+            // (generator.c:2391).
             "--safe-links" => flags.safe_links = true,
             "--insecure-links" => flags.insecure_links = true,
             "--no-insecure-links" => flags.insecure_links = false,
-            // upstream: options.c:3097-3098 - --stats forwarded by server_options()
+            // upstream: options.c:3592-3593 - --stats forwarded by server_options()
             // when do_stats was set. In oc the flag also drives NDX_DEL_STATS in the
-            // goodbye phase; upstream keys that on delete_mode (generator.c:2954).
+            // goodbye phase; upstream keys that on delete_mode (generator.c:3412).
             "--stats" => flags.stats = true,
-            // upstream: options.c:3167-3168 - --ignore-existing sent as long-form arg
+            // upstream: options.c:3662-3663 - --ignore-existing sent as long-form arg
             "--ignore-existing" => flags.ignore_existing = true,
-            // upstream: options.c:3171-3172 - --existing (--ignore-non-existing),
+            // upstream: options.c:3666-3667 - --existing (--ignore-non-existing),
             // sent as a long-form arg
             "--existing" | "--ignore-non-existing" => flags.existing_only = true,
-            // upstream: options.c:3059-3064 - non-ZLIB compression algorithms
+            // upstream: options.c:3548-3553 - non-ZLIB compression algorithms
             // come across the wire as bare long flags. Mapping them to the
             // wire-name strings keeps parity with how the daemon path resolves
             // CompressionAlgorithm in `transfer::run_server_with_handshake`.
             "--new-compress" => flags.compress_choice = Some("zlibx".to_owned()),
             "--old-compress" => flags.compress_choice = Some("zlib".to_owned()),
-            // upstream: options.c:3127-3131 - server_options() emits
+            // upstream: options.c:3622-3626 - server_options() emits
             // `--partial-dir` and its value as TWO separate argv entries.
             // Consume the next arg verbatim as the directory path.
             "--partial-dir" => {
@@ -888,26 +888,26 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
                     idx += 1;
                 }
             }
-            // upstream: options.c:3132-3133 - emitted alongside --partial-dir.
+            // upstream: options.c:3627-3628 - emitted alongside --partial-dir.
             "--delay-updates" => flags.delay_updates = true,
             "--delay-symlinks" => flags.delay_symlinks = true,
             "--no-nice" => flags.nice_specs.push(None),
-            // upstream: options.c:3245-3246 - --mkpath forwarded to the server
+            // upstream: options.c:3745-3746 - --mkpath forwarded to the server
             // receiver when the client is the sender (push). --no-mkpath is the
-            // negation (options.c:848). Gates dest-arg path creation below.
+            // negation (options.c:900). Gates dest-arg path creation below.
             "--mkpath" => flags.mkpath = true,
             "--no-mkpath" => flags.mkpath = false,
-            // upstream: options.c:2988-2989 - `--list-only` forwarded when the
+            // upstream: options.c:3477-3478 - `--list-only` forwarded when the
             // client used the explicit flag (list_only > 1). The receiver lists
             // the flist without writing to the destination.
             "--list-only" => flags.list_only = true,
-            // upstream: options.c:3023-3026 - the client forwards its own
+            // upstream: options.c:3512-3515 - the client forwards its own
             // `--msgs2stderr` / `--no-msgs2stderr`; the server's rwrite()
-            // routes its diagnostics by it (log.c:357).
+            // routes its diagnostics by it (log.c:626).
             "--msgs2stderr" | "--no-msgs2stderr" => {
                 flags.msgs2stderr = core::server::writer::MessageRoute::from_server_flag(&s);
             }
-            // upstream: options.c:2378-2380 - `--old-dirs`/`--old-d` set
+            // upstream: options.c:2774-2776 - `--old-dirs`/`--old-d` set
             // xfer_dirs=4, resolved to recurse=1 plus an appended `- /*/*`
             // filter. server_options() never forwards these
             // deprecated flags; a client encodes them as `-r` in the compact
@@ -918,7 +918,7 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
             // upstream: options.c long_options[] - the negations and aliases a
             // client can forward with `-M`, which set the same variables as
             // the spellings above. `-M` options come last in the server argv
-            // (options.c:3251-3258), so a negation overrides what precedes it.
+            // (options.c:3751-3758), so a negation overrides what precedes it.
             "--append-verify" => {
                 flags.append = true;
                 flags.append_verify = true;
@@ -943,7 +943,7 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
             "--no-munge-links" => flags.munge_symlinks = Some(false),
             "--inc-recursive" | "--i-r" => flags.no_inc_recurse = false,
             "--no-inc-recursive" | "--no-i-r" => flags.no_inc_recurse = true,
-            // upstream: options.c:1831-1835 `case OPT_NO_ICONV`.
+            // upstream: options.c:2070-2074 `case OPT_NO_ICONV`.
             "--no-iconv" => flags.iconv = None,
             "--no-bwlimit" => flags.bwlimit = None,
             "--no-timeout" => flags.timeout = None,
@@ -964,7 +964,7 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
                     idx += 2;
                     continue;
                 }
-                // upstream: options.c:3114-3119 - a negative modify_window is
+                // upstream: options.c:3609-3614 - a negative modify_window is
                 // forwarded via the short `-@%d` spelling (e.g. `-@-1`), emitted
                 // as its own argv slot after the compact flag string. The value
                 // is the joined remainder; run.rs parses it via
@@ -972,7 +972,7 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
                 if let Some(window) = s.strip_prefix("-@") {
                     flags.modify_window = Some(window.to_owned());
                 }
-                // upstream: options.c:3028-3029 - block_size arrives as a
+                // upstream: options.c:3517-3518 - block_size arrives as a
                 // standalone `-B%u` token (e.g. `-B131072`) after the compact
                 // flag string. Guard on trailing digits so only the block-size
                 // spelling is consumed here, never some other `-B...` token.
@@ -1012,11 +1012,11 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:2981-2985` - `--backup-dir`
-/// - `options.c:3106-3109` - `--temp-dir`
-/// - `options.c:3119-3122` - `--copy-dest` / `--link-dest` / `--compare-dest`
+/// - `options.c:3535-3539` - `--backup-dir`
+/// - `options.c:3674-3677` - `--temp-dir`
+/// - `options.c:3687-3690` - `--copy-dest` / `--link-dest` / `--compare-dest`
 ///   via `alt_dest_opt(0)` + `safe_arg("", basis_dir[i])`
-/// - `options.c:3143-3146` - `--files-from`
+/// - `options.c:3711-3714` - `--files-from`
 fn apply_two_arg_long_flag(flag: &str, value: &str, flags: &mut ServerLongFlags) {
     match flag {
         "--compare-dest" => flags.reference_directories.push(ReferenceDirectory::new(
@@ -1051,7 +1051,7 @@ fn parse_value_bearing_flag(s: &str, flags: &mut ServerLongFlags) {
     {
         flags.checksum_choice = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--modify-window=") {
-        // upstream: options.c:3114-3119 - server_options() emits `--modify-window=%d`.
+        // upstream: options.c:3609-3614 - server_options() emits `--modify-window=%d`.
         flags.modify_window = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--min-size=") {
         flags.min_size = Some(value.to_owned());
@@ -1060,7 +1060,7 @@ fn parse_value_bearing_flag(s: &str, flags: &mut ServerLongFlags) {
     } else if let Some(value) = s.strip_prefix("--max-alloc=") {
         flags.max_alloc = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--bwlimit=") {
-        // upstream: options.c:3041 - client forwards `--bwlimit=%d` in whole KiB.
+        // upstream: options.c:3530 - client forwards `--bwlimit=%d` in whole KiB.
         flags.bwlimit = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--stop-at=") {
         flags.stop_options.push(StopOption::At(value.into()));
@@ -1082,48 +1082,48 @@ fn parse_value_bearing_flag(s: &str, flags: &mut ServerLongFlags) {
         // need an arm or the fix is half a fix.
         flags.backup_dir = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--temp-dir=") {
-        // upstream: server_options() splits it into two slots (options.c:3175-3176).
+        // upstream: server_options() splits it into two slots (options.c:3675-3676).
         flags.temp_dir = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--suffix=") {
-        // upstream: options.c:3053-3054 - safe_arg("--suffix", backup_suffix).
+        // upstream: options.c:3542-3543 - safe_arg("--suffix", backup_suffix).
         flags.backup_suffix = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--usermap=") {
-        // upstream: options.c:3161-3162 - safe_arg("--usermap", usermap).
+        // upstream: options.c:3656-3657 - safe_arg("--usermap", usermap).
         flags.usermap = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--groupmap=") {
-        // upstream: options.c:3164-3165 - safe_arg("--groupmap", groupmap).
+        // upstream: options.c:3659-3660 - safe_arg("--groupmap", groupmap).
         flags.groupmap = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--skip-compress=") {
-        // upstream: options.c:3100-3101 - safe_arg("--skip-compress", skip_compress).
+        // upstream: options.c:3595-3596 - safe_arg("--skip-compress", skip_compress).
         flags.skip_compress = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--iconv=") {
-        // upstream: options.c:2974-2982 - server-side iconv forwarded by client
+        // upstream: options.c:3463-3471 - server-side iconv forwarded by client
         flags.iconv = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--timeout=") {
-        // upstream: options.c:3034-3038 - server_options() emits `--timeout=%d` from io_timeout
+        // upstream: options.c:3523-3527 - server_options() emits `--timeout=%d` from io_timeout
         flags.timeout = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--nice=") {
         flags.nice_specs.push(Some(value.to_owned()));
     } else if let Some(value) = s.strip_prefix("--io-uring-depth=") {
         flags.io_uring_depth = Some(value.to_owned());
-    // upstream: options.c:3059-3064 - `--compress-choice=ALGO` / `--zc=ALGO`
+    // upstream: options.c:3548-3553 - `--compress-choice=ALGO` / `--zc=ALGO`
     // names the negotiated codec when it is not the default CPRES_ZLIB.
     } else if let Some(value) = s
         .strip_prefix("--compress-choice=")
         .or_else(|| s.strip_prefix("--zc="))
     {
         flags.compress_choice = Some(value.to_owned());
-    // upstream: options.c:2996-3000 - `--compress-level=%d` carries the
+    // upstream: options.c:3485-3489 - `--compress-level=%d` carries the
     // explicit compression level so the server codec matches the client.
     } else if let Some(value) = s
         .strip_prefix("--compress-level=")
         .or_else(|| s.strip_prefix("--zl="))
     {
         flags.compression_level = Some(value.to_owned());
-    // upstream: options.c:3011-3021 - client forwards --log-format=%i (or %o,
+    // upstream: options.c:3500-3510 - client forwards --log-format=%i (or %o,
     // %i%I, X) so the server knows whether to generate itemize data.
     } else if s.strip_prefix("--only-write-batch=").is_some() {
-        // upstream: options.c:3091-3092 - server_options() always emits the
+        // upstream: options.c:3586-3587 - server_options() always emits the
         // literal `--only-write-batch=X` placeholder (the real batch path
         // lives on the client). The value carries no server-side meaning; we
         // only latch the flag so run_server_mode forces the receiver into
@@ -1134,7 +1134,7 @@ fn parse_value_bearing_flag(s: &str, flags: &mut ServerLongFlags) {
         .strip_prefix("--log-format=")
         .or_else(|| s.strip_prefix("--out-format="))
     {
-        // upstream: options.c:801-802 - both names set `stdout_format`.
+        // upstream: options.c:850-851 - both names set `stdout_format`.
         flags.log_format = Some(value.to_owned());
     } else if let Some(value) = s.strip_prefix("--chmod=") {
         flags.chmod.push(value.to_owned());
@@ -1144,10 +1144,10 @@ fn parse_value_bearing_flag(s: &str, flags: &mut ServerLongFlags) {
     {
         flags.compress_threads = Some(value.to_owned());
     } else if let Some(mode) = s.strip_prefix("--stderr=") {
-        // upstream: options.c:2061-2077 - refused_server_option already
+        // upstream: options.c:2353-2369 - refused_server_option already
         // refused a mode outside the three names.
         flags.msgs2stderr = core::server::writer::MessageRoute::from_stderr_mode(mode);
-    // upstream: options.c:3195-3198 - server_options() forwards info levels.
+    // upstream: options.c:3695-3698 - server_options() forwards info levels.
     // Capture the raw value so run_server_mode can parse it tolerantly via
     // parse_info_flags_server (mirroring `am_server` in parse_output_words).
     } else if let Some(value) = s.strip_prefix("--info=") {
@@ -1157,7 +1157,7 @@ fn parse_value_bearing_flag(s: &str, flags: &mut ServerLongFlags) {
     // (unknown tokens ignored, mirroring `am_server` in parse_output_words).
     } else if let Some(value) = s.strip_prefix("--debug=") {
         flags.debug.push(OsString::from(value));
-    // upstream: options.c:3182-3191 - reference directory args
+    // upstream: options.c:3682-3691 - reference directory args
     } else if let Some(value) = s.strip_prefix("--compare-dest=") {
         flags.reference_directories.push(ReferenceDirectory::new(
             ReferenceDirectoryKind::Compare,
@@ -1178,7 +1178,7 @@ fn parse_value_bearing_flag(s: &str, flags: &mut ServerLongFlags) {
 
 /// Whether `arg` is a `--name` or `--name=VALUE` token of 3.5.2's table.
 ///
-/// upstream: options.c:610-876 - the table the server's popt pass reads.
+/// upstream: options.c:640-925 - the table the server's popt pass reads.
 fn is_upstream_long_option(arg: &str) -> bool {
     arg.strip_prefix("--")
         .map(|rest| rest.split_once('=').map_or(rest, |(name, _)| name))
@@ -1213,17 +1213,17 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
             | "--msgs2stderr"
             | "--no-msgs2stderr"
             | "--qsort"
-            // upstream: options.c:3157-3158 - the spelling server_options()
+            // upstream: options.c:3652-3653 - the spelling server_options()
             // actually emits for use_qsort (oc's own forwarder uses --qsort).
             | "--use-qsort"
-            // upstream: options.c:3242-3243 - `--open-noatime` (sender O_NOATIME).
+            // upstream: options.c:3742-3743 - `--open-noatime` (sender O_NOATIME).
             | "--open-noatime"
-            // upstream: options.c:3089-3090 - `--force` (force_delete), am_sender
+            // upstream: options.c:3584-3585 - `--force` (force_delete), am_sender
             // block so it reaches a server receiver.
             | "--force"
-            // upstream: options.c:3093-3094 - `--super` (am_root > 1).
+            // upstream: options.c:3588-3589 - `--super` (am_root > 1).
             | "--super"
-            // upstream: options.c:673 - `--fake-super` (am_root == -1). An
+            // upstream: options.c:705 - `--fake-super` (am_root == -1). An
             // ordinary popt entry, so the server table binds it wherever it
             // appears; server_options() never emits it, so it arrives only
             // because an operator injected it (`--rsync-path='rsync
@@ -1231,15 +1231,15 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
             // where an unrecognised `-`-leading token is taken for the compact
             // flag string.
             | "--fake-super"
-            // upstream: options.c:3239-3240 - `--preallocate` (preallocate_files).
+            // upstream: options.c:3739-3740 - `--preallocate` (preallocate_files).
             | "--preallocate"
-            // upstream: options.c:3109-3112 - missing-args cooperation flags.
+            // upstream: options.c:3604-3607 - missing-args cooperation flags.
             | "--delete-missing-args"
             | "--ignore-missing-args"
             | "--no-implied-dirs"
-            // upstream: options.c:2994/3140/3154 - server_options() emits these
+            // upstream: options.c:3483/3708/3722 - server_options() emits these
             // negations; the server-side popt table clears recurse/whole_file/
-            // relative_paths (options.c:632/760/707). Recognise them so they are
+            // relative_paths (options.c:663/801/740). Recognise them so they are
             // not mistaken for positional destination paths.
             | "--no-r"
             | "--no-W"
@@ -1285,7 +1285,7 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
         || arg == "--old-compress"
         || arg.starts_with("--nice=")
         || arg.starts_with("--checksum-seed=")
-        // upstream: options.c:863 - `--protocol` is an ordinary POPT_ARG_INT
+        // upstream: options.c:912 - `--protocol` is an ordinary POPT_ARG_INT
         // on the server table. server_options() never forwards it, so it
         // arrives only via `-M--protocol=N` or an rsync-path wrapper.
         || arg.starts_with("--protocol=")
@@ -1296,7 +1296,7 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
         || arg.starts_with("--compare-dest=")
         || arg.starts_with("--copy-dest=")
         || arg.starts_with("--link-dest=")
-        // upstream: options.c:3046-3050 / 3106-3109 - server_options() emits
+        // upstream: options.c:3535-3539 / 3674-3677 - server_options() emits
         // `--backup-dir` / `--temp-dir` as SPLIT two-arg slots (`--flag` +
         // safe_arg), recognised by is_two_arg_server_long_flag. oc's own
         // forwarder (invocation/builder.rs) emits the JOINED `--flag=value`
@@ -1306,20 +1306,20 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
         || arg.starts_with("--backup-dir=")
         || arg.starts_with("--temp-dir=")
         || arg.starts_with("--modify-window=")
-        // upstream: options.c:3114-3119 - a negative modify_window arrives as the
+        // upstream: options.c:3609-3614 - a negative modify_window arrives as the
         // short `-@%d` token (e.g. `-@-1`) after the compact flag string, so it
         // must be recognised here or it leaks into the positional path list.
         || arg.starts_with("-@")
         || arg.starts_with("--min-size=")
         || arg.starts_with("--max-size=")
         || arg.starts_with("--max-alloc=")
-        // upstream: options.c:1647-1683 - argv filter options, which
+        // upstream: options.c:1879-1915 - argv filter options, which
         // `normalize_server_argv` has joined to their value.
         || is_joined_filter_option(arg)
         || arg.starts_with("--stop-at=")
         || arg.starts_with("--stop-after=")
         || arg.starts_with("--files-from=")
-        // upstream: options.c:691 - `--confine-root` is POPT_ARG_STRING, and a
+        // upstream: options.c:723 - `--confine-root` is POPT_ARG_STRING, and a
         // restricted-directory wrapper appends the JOINED `--confine-root=DIR`
         // form to the server argv (support/rrsync main():637-644). Without this
         // entry the token is not recognised as a flag at all and leaks into the
@@ -1328,13 +1328,13 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
         // or directory`, rc=12. Same allow-list-drift class as the alt-dest and
         // --backup-dir/--temp-dir joined forms above.
         || arg.starts_with("--confine-root=")
-        // upstream: options.c:3040-3044 - server_options() emits `--bwlimit=%d`
+        // upstream: options.c:3529-3533 - server_options() emits `--bwlimit=%d`
         // (whole KiB) as a JOINED long flag. Recognise it so the value is not
         // mistaken for a positional destination path; a separate pass captures
         // the numeric value into ServerLongFlags::bwlimit.
         || arg.starts_with("--bwlimit=")
         || arg.starts_with("--max-delete=")
-        // upstream: options.c:3053-3054 / 3093-3094 / 3096-3097 / 3035-3036 -
+        // upstream: options.c:3542-3543 / 3656-3657 / 3659-3660 / 3595-3596 -
         // server_options() emits these as joined `--flag=value` via safe_arg().
         // Recognise them so they are not mistaken for positional destination
         // paths (same positional-dest leak class as --partial-dir / alt-dest).
@@ -1342,7 +1342,7 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
         || arg.starts_with("--usermap=")
         || arg.starts_with("--groupmap=")
         || arg.starts_with("--skip-compress=")
-        // upstream: options.c:3028-3029 - block_size arrives as a standalone
+        // upstream: options.c:3517-3518 - block_size arrives as a standalone
         // `-B%u` token. Guard on trailing digits so only that spelling matches.
         || (arg.starts_with("-B")
             && arg.len() > 2
@@ -1351,7 +1351,7 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
         || arg.starts_with("--timeout=")
         || arg.starts_with("--io-uring-depth=")
         || arg.starts_with("--log-format=")
-        // upstream: options.c:799 - `--log-file` is POPT_ARG_STRING in the
+        // upstream: options.c:846 - `--log-file` is POPT_ARG_STRING in the
         // client/server table, so a server accepts it and binds the value.
         // `server_options()` never emits it; it reaches a server only as a
         // client's remote option (`-M--log-file=FILE`), which a restricted
@@ -1368,21 +1368,21 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
         // pass. Same allow-list-drift class as `--confine-root=` above.
         //
         // The value is deliberately not captured: oc's server has no log-file
-        // sink (upstream calls `log_init(0)` from options.c:2594), so storing
+        // sink (upstream calls `log_init(0)` from options.c:3019), so storing
         // it would create a field with no reader. Recognising the token is
         // what stops the leak; server-side `--log-file` writing is separate.
-        // `--log-file-format` (options.c:800) is accepted through the table
+        // `--log-file-format` (options.c:848) is accepted through the table
         // the same way and read by nothing: without a log file upstream drops
-        // it too (options.c:2595-2596).
+        // it too (options.c:3020-3021).
         || arg.starts_with("--log-file=")
         || arg.starts_with("--info=")
-        // upstream: options.c:1926 - `--debug=FLAGS` parsed via
+        // upstream: options.c:2211 - `--debug=FLAGS` parsed via
         // parse_output_words(debug_words, ...). The client forwards it like
         // --info; recognise it so the value is consumed, not mistaken for a
         // positional destination path.
         || arg.starts_with("--debug=")
         || arg.starts_with("--partial-dir=")
-        // upstream: options.c:3091-3092 - `--only-write-batch=X` reaches a
+        // upstream: options.c:3586-3587 - `--only-write-batch=X` reaches a
         // server receiver on a push. Recognise it so the placeholder token is
         // not mistaken for a positional destination path.
         || arg.starts_with("--only-write-batch=")
@@ -1408,9 +1408,9 @@ pub(super) fn is_known_server_long_flag(arg: &str) -> bool {
 /// Short options that carry a value (popt `POPT_ARG_STRING`) and can appear as
 /// the final letter of oc's compact flag string.
 ///
-/// Only `-e` qualifies. `maybe_add_e_option()` (options.c:3202, called at :2904) appends the
+/// Only `-e` qualifies. `maybe_add_e_option()` (options.c:3770, called at :3458) appends the
 /// `e.<caps>` capability suffix as the LAST bytes of `argstr`, and `-e` is `POPT_ARG_STRING`
-/// (options.c:837). In the joined form the `.`-payload rides inside the same token, so the compact
+/// (options.c:889). In the joined form the `.`-payload rides inside the same token, so the compact
 /// string ends in a capability letter (never a bare `e`); only when the exec line is re-tokenized
 /// by a remote shell does the value split off, leaving the compact string ending in `e`.
 const VALUE_BEARING_COMPACT_SHORT_FLAGS: &[u8] = b"e";
@@ -1419,7 +1419,7 @@ const VALUE_BEARING_COMPACT_SHORT_FLAGS: &[u8] = b"e";
 /// option whose value was split into the following argv token.
 ///
 /// See [`VALUE_BEARING_COMPACT_SHORT_FLAGS`]. In the joined form the capability
-/// suffix (`e.<caps>`, options.c:3212-3233) rides inside the token and the string
+/// suffix (`e.<caps>`, options.c:3780-3798) rides inside the token and the string
 /// ends in a capability letter, so this returns `false` and the existing
 /// joined path is untouched. It returns `true` only for the split form
 /// (`-vve` with the `.<caps>` value as a separate token), mirroring popt

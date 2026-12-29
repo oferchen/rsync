@@ -11,10 +11,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `util1.c:1235` - `sanitize_path(dest, p, rootdir, depth, flags)`
-//! - `flist.c:1083` - applied to received file names in daemon mode
-//! - `flist.c:2811`, `flist.c:2817` - applied to `--files-from` entries
-//! - `flist.c:1553-1554` - applied to symlink targets when `sanitize_paths && !munge_symlinks`
+//! - `util1.c:1357` - `sanitize_path(dest, p, rootdir, depth, flags)`
+//! - `flist.c:1104` - applied to received file names in daemon mode
+//! - `flist.c:2899`, `flist.c:2905` - applied to `--files-from` entries
+//! - `flist.c:1576-1577` - applied to symlink targets when `sanitize_paths && !munge_symlinks`
 
 /// Sanitizes a path to prevent directory traversal beyond the module root.
 ///
@@ -30,7 +30,7 @@
 ///
 /// # Upstream Reference
 ///
-/// - `util1.c:1235-1308` - `sanitize_path()`
+/// - `util1.c:1357-1430` - `sanitize_path()`
 pub fn sanitize_path(path: &str) -> String {
     sanitize_path_with_depth(path, 0, false)
 }
@@ -42,7 +42,7 @@ pub fn sanitize_path(path: &str) -> String {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2811` - `sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)`
+/// - `flist.c:2899` - `sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)`
 pub fn sanitize_path_keep_dot_dirs(path: &str) -> String {
     sanitize_path_with_depth(path, 0, true)
 }
@@ -59,7 +59,7 @@ pub fn sanitize_path_keep_dot_dirs(path: &str) -> String {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2811` - `sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)`
+/// - `flist.c:2899` - `sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)`
 pub fn sanitize_path_keep_dot_dirs_bytes(path: &[u8]) -> Vec<u8> {
     sanitize_path_bytes(path, 0, true)
 }
@@ -85,10 +85,10 @@ pub fn sanitize_path_keep_dot_dirs_bytes(path: &[u8]) -> Vec<u8> {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:1554` - `sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`
+/// - `flist.c:1577` - `sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`
 ///   applied to a received symlink target when `sanitize_paths &&
 ///   !munge_symlinks`.
-/// - `flist.c:1092` - `lastdir_depth = count_dir_elements(lastdir)`.
+/// - `flist.c:1113` - `lastdir_depth = count_dir_elements(lastdir)`.
 pub fn sanitize_path_bytes_default(path: &[u8], depth: usize) -> Vec<u8> {
     sanitize_path_bytes(path, i32::try_from(depth).unwrap_or(i32::MAX), false)
 }
@@ -107,10 +107,10 @@ pub fn sanitize_path_bytes_default(path: &[u8], depth: usize) -> Vec<u8> {
 ///
 /// # Upstream Reference
 ///
-/// - `util1.c:1242-1263` - the `dest != p` arm: `if (*p == '/') { if
+/// - `util1.c:1364-1385` - the `dest != p` arm: `if (*p == '/') { if
 ///   (!rootdir) rootdir = module_dir; ... depth = 0; p++; }`
-/// - `options.c:2418` - `--backup-dir`, depth 0
-/// - `main.c:1254-1257` - basis dirs and `--partial-dir`, `curr_dir_depth`
+/// - `options.c:2889` - `--backup-dir`, depth 0
+/// - `main.c:1368-1371` - basis dirs and `--partial-dir`, `curr_dir_depth`
 #[must_use]
 pub fn sanitize_path_rooted_bytes(path: &[u8], rootdir: &[u8], depth: usize) -> Vec<u8> {
     if path.first() != Some(&b'/') {
@@ -118,7 +118,7 @@ pub fn sanitize_path_rooted_bytes(path: &[u8], rootdir: &[u8], depth: usize) -> 
     }
     let mut prefix = Vec::with_capacity(rootdir.len() + path.len() + 1);
     prefix.extend_from_slice(rootdir);
-    // upstream: util1.c:1256 - "a rootdir of len 1 is "/", so this avoids a
+    // upstream: util1.c:1378 - "a rootdir of len 1 is "/", so this avoids a
     // 2nd slash".
     if rootdir.len() > 1 {
         prefix.push(b'/');
@@ -157,7 +157,7 @@ pub fn sanitize_path_rooted(
 ///
 /// # Upstream Reference
 ///
-/// - `util1.c:1235-1308`
+/// - `util1.c:1357-1430`
 fn sanitize_path_with_depth(path: &str, depth: i32, keep_dot_dirs: bool) -> String {
     let out = sanitize_path_bytes(path.as_bytes(), depth, keep_dot_dirs);
     String::from_utf8(out).unwrap_or_else(|_| ".".to_string())
@@ -173,7 +173,7 @@ fn sanitize_path_with_depth(path: &str, depth: i32, keep_dot_dirs: bool) -> Stri
 ///
 /// # Upstream Reference
 ///
-/// - `util1.c:1235-1308`
+/// - `util1.c:1357-1430`
 fn sanitize_path_bytes(bytes: &[u8], depth: i32, keep_dot_dirs: bool) -> Vec<u8> {
     sanitize_path_into(Vec::with_capacity(bytes.len()), bytes, depth, keep_dot_dirs)
 }
@@ -184,7 +184,7 @@ fn sanitize_path_bytes(bytes: &[u8], depth: i32, keep_dot_dirs: bool) -> Vec<u8>
 ///
 /// # Upstream Reference
 ///
-/// - `util1.c:1264-1308`
+/// - `util1.c:1386-1430`
 fn sanitize_path_into(
     mut result: Vec<u8>,
     bytes: &[u8],
@@ -193,12 +193,12 @@ fn sanitize_path_into(
 ) -> Vec<u8> {
     let mut p = 0usize;
 
-    // upstream: util1.c:1270-1273 - discard a leading slash (absolute -> relative)
+    // upstream: util1.c:1392-1395 - discard a leading slash (absolute -> relative)
     if p < bytes.len() && bytes[p] == b'/' {
         p += 1;
     }
 
-    // upstream: util1.c:1260-1263 - drop leading "./" unless SP_KEEP_DOT_DIRS
+    // upstream: util1.c:1382-1385 - drop leading "./" unless SP_KEEP_DOT_DIRS
     if !keep_dot_dirs {
         while p + 1 < bytes.len() && bytes[p] == b'.' && bytes[p + 1] == b'/' {
             p += 2;
@@ -265,7 +265,7 @@ fn sanitize_path_into(
     // slash is meaningful - on a `--files-from` line it selects a directory's
     // contents rather than the directory itself - so it must not be stripped.
     if result.is_empty() {
-        // upstream: util1.c:1301-1304 - an empty result becomes ".".
+        // upstream: util1.c:1423-1426 - an empty result becomes ".".
         b".".to_vec()
     } else {
         result
@@ -617,11 +617,11 @@ mod tests {
         );
     }
 
-    /// upstream: util1.c:1242-1263 - an absolute value is re-rooted at the
+    /// upstream: util1.c:1364-1385 - an absolute value is re-rooted at the
     /// rootdir with its depth forced to 0, so a `..` climb can reach neither
     /// above the rootdir nor into the rootdir's own spelling. This is the
     /// arm a daemon's `--backup-dir`, `--partial-dir` and alt-basis dirs take
-    /// (options.c:2418, main.c:1254-1257), and the rootdir is `module_dir`.
+    /// (options.c:2889, main.c:1368-1371), and the rootdir is `module_dir`.
     #[test]
     fn rooted_absolute_value_re_roots_at_the_rootdir_with_depth_zero() {
         for (path, root, depth, want) in [
@@ -647,7 +647,7 @@ mod tests {
         }
     }
 
-    /// upstream: util1.c:1242 - the rootdir applies only inside
+    /// upstream: util1.c:1364 - the rootdir applies only inside
     /// `if (*p == '/')`, so a relative value is sanitized exactly as the
     /// rootless form is, keeping up to `depth` leading `..`.
     #[test]

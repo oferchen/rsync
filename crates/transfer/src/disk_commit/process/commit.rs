@@ -23,7 +23,7 @@ use super::super::config::{BackupConfig, BackupEnv, DiskCommitConfig, PartialMod
 
 /// Sparse finalization carried from the write pass.
 ///
-/// upstream: `fileio.c:47` `sparse_end()` - truncate the file to its logical
+/// upstream: `fileio.c:50` `sparse_end()` - truncate the file to its logical
 /// length (leaving the trailing region a hole) and punch the in-basis zero
 /// runs so an `--inplace` update does not retain stale bytes.
 pub(super) struct SparseFinalize {
@@ -36,7 +36,7 @@ pub(super) struct SparseFinalize {
 /// Truncates `target` to the sparse logical length and punches its in-basis
 /// zero runs. Runs before the file is put into place.
 ///
-/// upstream: `fileio.c:47` `sparse_end()` runs inside `receive_data()` BEFORE
+/// upstream: `fileio.c:50` `sparse_end()` runs inside `receive_data()` BEFORE
 /// `receiver.c` calls `finish_transfer()` -> `set_file_attrs()`. Both `set_len`
 /// (ftruncate) and `punch_hole` (fallocate) update the file mtime, so this must
 /// run before the timestamp is applied or the just-set mtime is clobbered. The
@@ -62,7 +62,7 @@ pub(super) fn finalize_sparse_file(file: &mut fs::File, sparse: &SparseFinalize)
 /// Opens an existing destination entry for writing, anchored beneath the
 /// destination sandbox when `path` lies inside the destination tree.
 ///
-/// upstream: syscall.c:3926-3939 held_dfd_for()
+/// upstream: syscall.c:4416-4433 held_dfd_for()
 #[cfg(unix)]
 pub(super) fn open_dest_for_write(env: BackupEnv<'_>, path: &Path) -> io::Result<fs::File> {
     match env.anchor(path) {
@@ -143,8 +143,8 @@ pub(super) struct CommitOutcome {
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c:1302-1331`: delay_updates stages to partial dir
-/// - `receiver.c:701-736`: `handle_delayed_updates()` bulk rename
+/// - `receiver.c:1462-1491`: delay_updates stages to partial dir
+/// - `receiver.c:746-783`: `handle_delayed_updates()` bulk rename
 pub(super) fn commit_file(
     begin: &BeginMessage,
     config: &DiskCommitConfig,
@@ -153,7 +153,7 @@ pub(super) fn commit_file(
     bytes_written: u64,
     sparse_final: Option<SparseFinalize>,
 ) -> io::Result<CommitOutcome> {
-    // upstream: fileio.c:47 sparse_end() - the temp+rename path truncates and
+    // upstream: fileio.c:50 sparse_end() - the temp+rename path truncates and
     // punches the temp file in the caller BEFORE applying metadata, so the
     // ftruncate/punch cannot re-stamp the mtime that set_file_attrs applied.
     // The inplace path finalizes in its dedicated branch below (after any
@@ -166,7 +166,7 @@ pub(super) fn commit_file(
     // inode is rewritten in place, so a rename-to-backup here would move the very
     // file we already overwrote (its pre-transfer contents are gone by commit).
     // Upstream instead COPIES the pre-image aside BEFORE the inplace rewrite
-    // (generator.c:2281 on the whole-file branch, generator.c:2328-2356 on the
+    // (generator.c:2763 on the whole-file branch, generator.c:2806-2825 on the
     // delta branch, which also retags the basis FNAMECMP_BACKUP); oc mirrors
     // the delta branch in `find_basis_file_with_config` and the whole-file
     // branch in `process_file` / `process_whole_file` via `make_backup_copy`
@@ -188,10 +188,10 @@ pub(super) fn commit_file(
         && config.delay_updates
         && let Some(staging_path) = delay_updates_staging_path(config, &begin.file_path)
     {
-        // upstream: util1.c:1613-1625 handle_partial_dir(..., PDIR_CREATE)
+        // upstream: util1.c:1735-1747 handle_partial_dir(..., PDIR_CREATE)
         // creates the partial directory before moving the temp into it,
         // and clears a non-directory standing at that name first
-        // (:1523-1528). Without the clear, `create_dir_all` reports
+        // (:1740-1745). Without the clear, `create_dir_all` reports
         // `AlreadyExists` for that shape and the `?` fails the whole
         // transfer where upstream unlinks the obstruction and proceeds -
         // measured against real 3.5.1 over a daemon push, which exits 0.
@@ -210,10 +210,10 @@ pub(super) fn commit_file(
         // `--delay-updates` succeeded. aarch64 has no legacy `mkdir(2)` for
         // glibc to lower to, which is why the defect was architecture-only.
         //
-        // The staging dir is created 0700 (util1.c:1625 `do_mkdir_at(dir,
-        // 0700)`), not ACCESSPERMS like the backup-dir parents (backup.c:128).
+        // The staging dir is created 0700 (util1.c:1747 `do_mkdir_at(dir,
+        // 0700)`), not ACCESSPERMS like the backup-dir parents (backup.c:412).
         if let Some(parent) = staging_path.parent() {
-            // upstream: receiver.c:1319-1325 - a staging dir that cannot be
+            // upstream: receiver.c:1479-1485 - a staging dir that cannot be
             // made discards this file with a plain FERROR line and the run
             // goes on.
             let tag_partial_dir = |e| {
@@ -240,10 +240,10 @@ pub(super) fn commit_file(
                 e,
             )
         };
-        // upstream: receiver.c:1328 finish_transfer(partialptr, ...) renames
+        // upstream: receiver.c:1488 finish_transfer(partialptr, ...) renames
         // through do_rename_at(), which refuses a `..` partial dir
-        // (syscall.c:2090-2091, :3377-3381) after the dir was made above; the
-        // temp is then unlinked (rsync.c:919-925) when the guard drops.
+        // (syscall.c:2424-2425, :3786-3790) after the dir was made above; the
+        // temp is then unlinked (rsync.c:1000-1006) when the guard drops.
         if let Some(dir) = configured_partial_dir(config) {
             engine::refuse_partial_dir_move(dir)
                 .map_err(|_| engine::refused_partial_dir_rename(cleanup_guard.path()))
@@ -261,7 +261,7 @@ pub(super) fn commit_file(
     }
 
     let was_copy = if needs_rename {
-        // upstream: rsync.c:916-917 finish_transfer() - both names as the
+        // upstream: rsync.c:987-988 finish_transfer() - both names as the
         // receiver holds them, relative to the destination directory.
         logging::debug_log!(
             Recv,
@@ -287,18 +287,18 @@ pub(super) fn commit_file(
         CleanupManager::global().unregister_temp_file(cleanup_guard.path());
         result
     } else if begin.is_inplace && !begin.is_device_target {
-        // upstream: receiver.c:668 gates the in-place ftruncate on
+        // upstream: receiver.c:700 gates the in-place ftruncate on
         // `!IS_DEVICE(file->mode)`, so `--write-devices` never truncates the
         // target device - its data lands via the in-place writes and a
         // block/char device has no length to set (ftruncate would fail EINVAL).
         if let Some(ref sparse) = sparse_final {
-            // upstream: fileio.c:51-56 sparse_end() - punch stale basis blocks
+            // upstream: fileio.c:54-59 sparse_end() - punch stale basis blocks
             // then ftruncate to the logical length for the in-place update.
             finalize_sparse(config.backup_env(), &begin.file_path, sparse)?;
         } else {
-            // upstream: receiver.c:668-671 - ftruncate(fd, offset): the length
+            // upstream: receiver.c:700-704 - ftruncate(fd, offset): the length
             // received, not the file-list length. In append mode the offset
-            // starts at the kept prefix (receiver.c:544-545) and
+            // starts at the kept prefix (receiver.c:571-572) and
             // bytes_written counts only what follows it.
             let file = open_dest_for_write(config.backup_env(), &begin.file_path)?;
             file.set_len(begin.append_offset + bytes_written)?;
@@ -308,7 +308,7 @@ pub(super) fn commit_file(
         false
     };
     cleanup_guard.keep();
-    // upstream: receiver.c:1308-1316 - once the file is committed, a basis that
+    // upstream: receiver.c:1468-1476 - once the file is committed, a basis that
     // came from the partial directory (FNAMECMP_PARTIAL_DIR) is unlinked and the
     // now-empty partial-dir is rmdir'd via handle_partial_dir(PDIR_DELETE).
     remove_partial_dir_basis(config, begin);
@@ -325,7 +325,7 @@ pub(super) fn commit_file(
 ///
 /// Best-effort: a missing partial file or a non-empty partial-dir leaves the
 /// filesystem untouched. The absolute-`--partial-dir` exemption belongs to
-/// [`engine::remove_partial_dir`], which owns upstream `util1.c:1601-1602` for
+/// [`engine::remove_partial_dir`], which owns upstream `util1.c:1723-1724` for
 /// both of oc's removal sites.
 fn remove_partial_dir_basis(config: &DiskCommitConfig, begin: &BeginMessage) {
     let PartialMode::PartialDir(ref dir) = config.partial_mode else {
@@ -334,8 +334,8 @@ fn remove_partial_dir_basis(config: &DiskCommitConfig, begin: &BeginMessage) {
     let Some(partial) = crate::temp_guard::partial_dir_fname(&begin.file_path, dir) else {
         return;
     };
-    // upstream: receiver.c:1307 removes only `fnamecmp == partialptr`. An entry
-    // the basis open refused (receiver.c:1109-1123) is not this transfer's.
+    // upstream: receiver.c:1467 removes only `fnamecmp == partialptr`. An entry
+    // the basis open refused (receiver.c:1250-1264) is not this transfer's.
     if begin.xattr_basis.as_deref() != Some(partial.as_path()) {
         return;
     }
@@ -364,7 +364,7 @@ fn remove_partial_dir_basis(config: &DiskCommitConfig, begin: &BeginMessage) {
 /// # Upstream Reference
 ///
 /// - `delete.c:75-77` - the no-held-dirfd arm is `robust_unlink(fbuf)`, and
-///   `util1.c:548` shows `robust_unlink` is `do_unlink_at(fname)` on both sides
+///   `util1.c:679` shows `robust_unlink` is `do_unlink_at(fname)` on both sides
 ///   of its `ETXTBSY` `#ifdef`. Upstream's fallback is the confined `do_*_at()`
 ///   wrapper, never a bare `unlink()`.
 #[cfg(unix)]
@@ -399,7 +399,7 @@ fn remove_partial_basis_confined(_config: &DiskCommitConfig, partial: &Path) {
 /// `partial_dir_fname(fname)`. The directory itself is whatever
 /// `--partial-dir` names; `--delay-updates` alone is promoted to the implicit
 /// `.~tmp~` by `TransferConfigBuilder::effective_partial_dir`
-/// (upstream options.c:2627-2628), so the staging directory is read from the
+/// (upstream options.c:3052-3053), so the staging directory is read from the
 /// configured partial mode rather than hardcoded here.
 ///
 /// Returns `None` when the config carries no partial directory, which leaves
@@ -429,20 +429,20 @@ pub(super) fn delay_updates_staging_path(
 /// Plain `--partial` puts the partial over the destination through
 /// `finish_transfer(..., overwriting_basis = !partial_dir)`, which backs the
 /// destination up first under `--backup`. A failed backup is returned before
-/// anything is renamed, as upstream exits on it (`rsync.c:897-900`). The redo
+/// anything is renamed, as upstream exits on it (`rsync.c:956-959`). The redo
 /// pass leaves `config.backup` unset for plain `--partial`, so the original
 /// backed up by the first pass is never replaced by a partial one.
 ///
 /// `zero_mtime` selects between the two upstream retention paths for plain
 /// `--partial`:
 ///
-/// - `true` (signal/abort cleanup): upstream `cleanup.c:175-181` zeros the
+/// - `true` (signal/abort cleanup): upstream `cleanup.c:193-199` zeros the
 ///   modtime (`cleanup_file->modtime = 0`, `tweak_modtime = 1`) so an
 ///   interrupted partial stands out in `ls` and is not skipped by `--update`.
 ///   Used by the interrupt paths (channel disconnect, `Abort`, `Shutdown`).
-/// - `false` (normal failed-verify keep): upstream `receiver.c:1326` calls
+/// - `false` (normal failed-verify keep): upstream `receiver.c:1486` calls
 ///   `finish_transfer(..., recv_ok, ...)` with `recv_ok == 0`, which maps to
-///   `ATTRS_SKIP_MTIME` (`rsync.c:911-912`), so the retained stub keeps its
+///   `ATTRS_SKIP_MTIME` (`rsync.c:974-974`), so the retained stub keeps its
 ///   recent temp-creation mtime rather than being reset to the epoch.
 ///
 /// `--partial-dir` never zeros the mtime in either case (upstream routes it
@@ -450,11 +450,11 @@ pub(super) fn delay_updates_staging_path(
 ///
 /// # Upstream Reference
 ///
-/// - `cleanup.c:169-170` - `handle_partial_dir()` moves temp to partial-dir
-/// - `cleanup.c:174-180` - signal cleanup zeros modtime for plain `--partial`
-/// - `receiver.c:1326` - normal keep uses `ok_to_set_time = recv_ok` (0 on fail)
-/// - `rsync.c:911-912` - `ok_to_set_time ? ATTRS_ACCURATE_TIME : ATTRS_SKIP_MTIME`
-/// - `rsync.c:897-900` - `make_backup()` before the partial replaces `fname`
+/// - `cleanup.c:188-189` - `handle_partial_dir()` moves temp to partial-dir
+/// - `cleanup.c:193-199` - signal cleanup zeros modtime for plain `--partial`
+/// - `receiver.c:1486` - normal keep uses `ok_to_set_time = recv_ok` (0 on fail)
+/// - `rsync.c:974-974` - `ok_to_set_time ? ATTRS_ACCURATE_TIME : ATTRS_SKIP_MTIME`
+/// - `rsync.c:956-959` - `make_backup()` before the partial replaces `fname`
 pub(super) fn retain_partial_file(
     config: &DiskCommitConfig,
     cleanup_guard: &mut TempFileGuard,
@@ -468,12 +468,12 @@ pub(super) fn retain_partial_file(
             if let Some(ref backup_config) = config.backup {
                 backup_notice = make_backup(dest_path, backup_config, config.backup_env())?;
             }
-            // upstream: cleanup.c:158-184 - with no partial_dir, the abort
+            // upstream: cleanup.c:176-202 - with no partial_dir, the abort
             // cleanup zeros the modtime and finish_transfer() sets it on the
             // temp, through the temp's directory and without following a
             // symlink, before robust_rename() puts the temp at the
-            // destination (rsync.c:905-918).
-            // The normal failed-verify keep (receiver.c:1326, ok_to_set_time=0
+            // destination (rsync.c:965-999).
+            // The normal failed-verify keep (receiver.c:1486, ok_to_set_time=0
             // -> ATTRS_SKIP_MTIME) keeps the temp's recent mtime, so the epoch
             // is set only when `zero_mtime` is set (the interrupt paths).
             let temp_path = cleanup_guard.path().to_path_buf();
@@ -492,17 +492,17 @@ pub(super) fn retain_partial_file(
                     cleanup_guard.keep();
                 }
                 Err(e) => {
-                    // upstream: rsync.c:919-922 finish_transfer() - the
-                    // failed rename is reported; cleanup.c:182-183 ignores
+                    // upstream: rsync.c:1000-1003 finish_transfer() - the
+                    // failed rename is reported; cleanup.c:200-201 ignores
                     // the result and the run goes on.
                     report_refused_rename(config, &temp_path, dest_path, &e);
                 }
             }
         }
         PartialMode::PartialDir(dir) => {
-            // upstream: cleanup.c:170-171 - move temp file into partial-dir
+            // upstream: cleanup.c:188-189 - move temp file into partial-dir
             let temp_path = cleanup_guard.path().to_path_buf();
-            // upstream: cleanup.c:170-171 - finish_transfer() runs only once
+            // upstream: cleanup.c:188-189 - finish_transfer() runs only once
             // handle_partial_dir() has the directory, and says nothing itself
             // when it has not.
             let partial_path = crate::temp_guard::partial_dir_fname(dest_path, dir);
@@ -527,7 +527,7 @@ pub(super) fn retain_partial_file(
                     return Ok(backup_notice);
                 }
             }
-            // upstream: rsync.c:910-913 - finish_transfer() stats the temp for
+            // upstream: rsync.c:973-975 - finish_transfer() stats the temp for
             // its attributes, and reports a refused walk, before the rename.
             let _ = super::metadata::refused_operator_temp(&temp_path, config);
             match cleanup_guard.rename_to_partial_dir(dest_path, dir, config.do_fsync) {
@@ -552,7 +552,7 @@ pub(super) fn retain_partial_file(
 
 /// Reports the failed rename of a kept partial, as `finish_transfer()` does.
 ///
-/// upstream: rsync.c:919-922
+/// upstream: rsync.c:1000-1003
 fn report_refused_rename(
     config: &DiskCommitConfig,
     temp_path: &Path,
@@ -583,7 +583,7 @@ fn report_refused_rename(
 /// as "do not change", so the stamp would be skipped silently.
 /// `from_unix_time(0, 0)` is 1970-01-01, a non-zero FILETIME Windows applies.
 ///
-/// upstream: cleanup.c:158-184, rsync.c:905-918 finish_transfer()
+/// upstream: cleanup.c:176-202, rsync.c:965-999 finish_transfer()
 pub(super) fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
     let epoch = filetime::FileTime::from_unix_time(0, 0);
     if let Err(e) = set_temp_mtime(config, temp_path, epoch) {
@@ -646,9 +646,9 @@ fn set_temp_mtime(
 /// `--insecure-links` restores the plain stat and open inside
 /// [`fast_io::ConfinedFallback`].
 ///
-/// upstream: rsync.c:529-537 (`link_stat()` before any attribute), rsync.c:616-634
+/// upstream: rsync.c:537-544 (`link_stat()` before any attribute), rsync.c:619-637
 /// (op_pin: `operator_path_resolve` with no held directory opens the leaf
-/// through `do_open_at()`, syscall.c:1722-1733), rsync.c:772-786
+/// through `do_open_at()`, syscall.c:2018-2029), rsync.c:800-814
 /// (`do_futimens(op_leaf_fd)`, or `ELOOP` forced when refused)
 #[cfg(unix)]
 fn stamp_operator_temp(
@@ -661,7 +661,7 @@ fn stamp_operator_temp(
 
     let confined = fast_io::ConfinedFallback::confined();
     let full_fname = || crate::full_fname::full_fname_path(temp_path, config.full_fname_paths());
-    // upstream: rsync.c:529-537 set_file_attrs() - link_stat() resolves the
+    // upstream: rsync.c:537-544 set_file_attrs() - link_stat() resolves the
     // temp's directory through the walk and lstats the leaf; a failure is
     // reported with its own errno before any attribute is touched.
     let parent = match lstat_operator_temp(temp_path) {
@@ -683,8 +683,8 @@ fn stamp_operator_temp(
     match opened {
         Ok(leaf) => fast_io::set_fd_times(leaf.as_fd(), None, Some(mtime)),
         Err(e) if config.am_root.is_set() || e.raw_os_error() == Some(fast_io::errno::ELOOP) => {
-            // upstream: rsync.c:633-634 sets op_refuse, and rsync.c:776-777
-            // forces errno to ELOOP for the set-times report at :783-785.
+            // upstream: rsync.c:636-637 sets op_refuse, and rsync.c:804-805
+            // forces errno to ELOOP for the set-times report at :811-813.
             let refused = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
             report_commit_step(format!(
                 "rsync: [receiver] failed to set times on {}: {}",
@@ -709,7 +709,7 @@ fn stamp_operator_temp(
 /// ownership walk and lstats the temp beneath it, returning the walked
 /// directory and the leaf name (`None` for a bare name).
 ///
-/// upstream: rsync.c:529-537 set_file_attrs() - link_stat() under
+/// upstream: rsync.c:537-544 set_file_attrs() - link_stat() under
 /// `operator_path_resolve`, before any attribute is touched
 #[cfg(unix)]
 pub(super) fn lstat_operator_temp(
@@ -776,10 +776,10 @@ pub(super) fn rename_with_io_uring_fallback(old_path: &Path, new_path: &Path) ->
 /// (`transfer_ops::response.rs`) and the primary #6808 ownership/timestamp
 /// anchoring.
 ///
-/// upstream: `syscall.c:2076` `do_rename_at()` opens each slashed path's parent
+/// upstream: `syscall.c:2410` `do_rename_at()` opens each slashed path's parent
 /// via `secure_relative_open()` (openat2 `RESOLVE_BENEATH`) and issues
 /// `renameat()` against the resulting dirfd, gated on `secure_relpath_active()`
-/// (`syscall.c:117`).
+/// (`syscall.c:136`).
 ///
 /// In every other case (no sandbox, or a `--temp-dir`/partial-dir on a
 /// different tree than `dest_dir`) it falls back to the existing io_uring /
@@ -801,7 +801,7 @@ pub(super) fn rename_config_sandboxed(
 /// [`rename_config_sandboxed`] with the configured `--partial-dir`, where a
 /// relative one stages the cross-filesystem copy.
 ///
-/// upstream: `rsync.c:918` `finish_transfer()` passes `temp_copy_name` to
+/// upstream: `rsync.c:999` `finish_transfer()` passes `temp_copy_name` to
 /// `robust_rename()`; see [`crate::robust_rename::finish_rename`].
 #[cfg(unix)]
 fn commit_rename(
@@ -899,9 +899,9 @@ fn rename_sandboxed_once(
     // A temp outside the destination (an absolute `--temp-dir`) has its
     // parent resolved by the ownership walk and the destination side stays
     // confined beneath the root, each side on its own.
-    // upstream: syscall.c:2126-2141 do_rename_at() - "An *absolute* side is an
+    // upstream: syscall.c:2460-2475 do_rename_at() - "An *absolute* side is an
     // operator path [...] resolve its parent via the ownership walk"; the
-    // opt-out keeps the plain rename (syscall.c:2091-2092, :2136).
+    // opt-out keeps the plain rename (syscall.c:2425-2426, :2470).
     if let Some(dest_dir) = config.dest_dir.as_deref()
         && old_path.strip_prefix(dest_dir).is_err()
         && !fast_io::confinement::session_optout_allowed()
@@ -956,14 +956,14 @@ pub(super) fn rename_config_sandboxed(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/util1.c:1613-1625` `handle_partial_dir(..., PDIR_CREATE)` -
+/// - `util1.c:1735-1747` `handle_partial_dir(..., PDIR_CREATE)` -
 ///   the whole retention runs under `operator_path_resolve`.
-/// - `rsync-3.5.2/syscall.c:2101` `do_rename_at()` under that flag.
+/// - `syscall.c:2435` `do_rename_at()` under that flag.
 ///
 /// A `--temp-dir` on another filesystem fails that rename with `EXDEV`, so it
 /// goes through [`crate::robust_rename::robust_rename`] for the copy fallback,
 /// with no partial retarget: the staging path already is the partial name.
-/// upstream: `receiver.c:1309` `finish_transfer(partialptr, fnametmp, ...,
+/// upstream: `receiver.c:1469` `finish_transfer(partialptr, fnametmp, ...,
 /// NULL, ...)`.
 #[cfg(unix)]
 fn stage_into_partial_dir(
@@ -1008,9 +1008,9 @@ pub(super) fn is_cross_device(e: &io::Error) -> bool {
 /// `--backup-dir` (or `--backup` suffix landing on another mount) on a
 /// different filesystem than the destination triggers.
 ///
-/// upstream: `backup.c:265` `make_backup_inner()` - after `link_or_rename()`
+/// upstream: `backup.c:796` `make_backup_inner()` - after `link_or_rename()`
 /// cannot move the pre-image across the mount (`do_rename_at` fails with
-/// `EXDEV`), rsync falls back to `copy_file()` (`backup.c:401`), leaving the
+/// `EXDEV`), rsync falls back to `copy_file()` (`backup.c:944`), leaving the
 /// original for the temp->destination rename to replace. oc copies through
 /// [`backup_copy_then_unlink`], which carries the mode bits as upstream's
 /// `copy_file(..., file->mode)` does.
@@ -1021,7 +1021,7 @@ pub(super) fn is_cross_device(e: &io::Error) -> bool {
 /// so its identity travels with it for free. The copy tier does not, which is
 /// why upstream applies the attributes explicitly on that branch alone:
 /// `set_file_attrs(buf, file, NULL, fname, ATTRS_ACCURATE_TIME)`
-/// (`backup.c:420`), reached only from the `copy_file()` arm at `backup.c:400`.
+/// (`backup.c:963`), reached only from the `copy_file()` arm at `backup.c:943`.
 /// Without it a cross-device `--backup-dir` keeps the bytes and the mode but
 /// SILENTLY loses owner, group and both timestamps - the backup stops being a
 /// faithful pre-image of what was replaced.
@@ -1052,7 +1052,7 @@ fn backup_rename_or_copy(old_path: &Path, new_path: &Path, env: BackupEnv<'_>) -
     match backup_rename_syscall(env, old_path, new_path) {
         Ok(()) => Ok(false),
         Err(e) if is_cross_device(&e) => {
-            // upstream: backup.c:400-416 - the keep_backup copy tier duplicates
+            // upstream: backup.c:943-959 - the keep_backup copy tier duplicates
             // the pre-image with copy_file(); oc unlinks the source afterwards so
             // the backup ends up on the other filesystem.
             //
@@ -1061,7 +1061,7 @@ fn backup_rename_or_copy(old_path: &Path, new_path: &Path, env: BackupEnv<'_>) -
             // owner and timestamps have to be read while the inode still exists.
             let source_meta = fs::symlink_metadata(old_path)?;
             backup_copy_then_unlink(env, old_path, new_path)?;
-            // upstream: backup.c:420 set_file_attrs() on the copy branch.
+            // upstream: backup.c:963 set_file_attrs() on the copy branch.
             apply_copied_backup_metadata(new_path, &source_meta, env);
             Ok(true)
         }
@@ -1072,7 +1072,7 @@ fn backup_rename_or_copy(old_path: &Path, new_path: &Path, env: BackupEnv<'_>) -
 /// Copies the pre-image into the backup and unlinks it, through the resolver
 /// the backup rename itself used.
 ///
-/// upstream: `backup.c:400-416` - the copy tier runs `copy_file()` with
+/// upstream: `backup.c:943-959` - the copy tier runs `copy_file()` with
 /// `operator_path_resolve` in effect, so a backup-dir parent flipped to a
 /// symlink cannot redirect the write.
 #[cfg(unix)]
@@ -1105,8 +1105,8 @@ fn backup_copy_then_unlink(env: BackupEnv<'_>, old_path: &Path, new_path: &Path)
 /// construction: the destination's pre-transfer bytes are then MOVED out of the
 /// module and the client still exits 0.
 ///
-/// upstream: `backup.c:443-449` `make_backup()` sets `operator_path_resolve`
-/// around the whole backup, and `syscall.c:2030` `do_rename_at()` walks each
+/// upstream: `backup.c:986-994` `make_backup()` sets `operator_path_resolve`
+/// around the whole backup, and `syscall.c:2435` `do_rename_at()` walks each
 /// side with `owner_walk_parent()` while it is set. A session with no
 /// confinement root - every plain local or remote-shell client - has nothing to
 /// be outside of, so only the ownership half applies there.
@@ -1156,7 +1156,7 @@ fn backup_rename_confined(_env: BackupEnv<'_>, old_path: &Path, new_path: &Path)
 /// A name outside the destination (an absolute `--backup-dir`) stays absolute
 /// and walks from `/`.
 ///
-/// upstream: `backup.c:437-449` `make_backup()` - `operator_path_resolve = 1`
+/// upstream: `backup.c:988-992` `make_backup()` - `operator_path_resolve = 1`
 /// around the whole ladder.
 #[cfg(unix)]
 struct BackupWalkBase<'a> {
@@ -1264,7 +1264,7 @@ impl Drop for ForceExdev {
 /// Otherwise - the common `--backup-dir` case, where the backup tree may live
 /// on a different mount than the destination - it falls back to
 /// [`backup_rename_or_copy`], which renames and, on a cross-device failure,
-/// copies the pre-image and unlinks the original (upstream `backup.c:265`).
+/// copies the pre-image and unlinks the original (upstream `backup.c:796`).
 /// Returns `Ok(true)` when that copy fallback ran so the caller can emit the
 /// upstream `make_backup: COPY` trace instead of `RENAME`.
 #[cfg(unix)]
@@ -1318,8 +1318,8 @@ fn backup_rename_sandboxed(
 /// error, matching a real `--backup-dir` on another mount where `link(2)` fails
 /// with `EXDEV` before `rename(2)` does.
 ///
-/// upstream: `backup.c:443-449` `make_backup()`; `backup.c:239-246`
-/// `link_or_rename()`; `syscall.c:1100` `do_link_at()` under
+/// upstream: `backup.c:986-994` `make_backup()`; `backup.c:770-777`
+/// `link_or_rename()`; `syscall.c:1572` `do_link_at()` under
 /// `operator_path_resolve`.
 fn backup_hardlink_syscall(env: BackupEnv<'_>, old_path: &Path, new_path: &Path) -> io::Result<()> {
     #[cfg(test)]
@@ -1352,9 +1352,9 @@ fn backup_hardlink_syscall(env: BackupEnv<'_>, old_path: &Path, new_path: &Path)
 /// the temp->destination rename to replace. Any failure returns `false` so the
 /// caller falls through to the unchanged rename/copy tier.
 ///
-/// upstream: `backup.c:239-246` - `do_link_at` success traces HLINK and returns
+/// upstream: `backup.c:770-777` - `do_link_at` success traces HLINK and returns
 /// 2; a link failure on a regular file falls through to `do_rename_at`.
-/// upstream: `backup.c:318-327` `make_backup_inner()` - an `EEXIST`/`EISDIR`
+/// upstream: `backup.c:857-870` `make_backup_inner()` - an `EEXIST`/`EISDIR`
 /// collision deletes the stale backup entry and retries `link_or_rename` once.
 fn backup_hardlink_tier(env: BackupEnv<'_>, old_path: &Path, new_path: &Path) -> bool {
     match backup_hardlink_syscall(env, old_path, new_path) {
@@ -1372,16 +1372,16 @@ fn backup_hardlink_tier(env: BackupEnv<'_>, old_path: &Path, new_path: &Path) ->
 /// With `--backup-dir`, each freshly-created subdirectory inherits its
 /// corresponding destination directory's attributes and any non-directory
 /// obstruction is removed, mirroring upstream `copy_valid_path`
-/// (backup.c:88-190) via the shared [`create_backup_dir_parents`] helper; the
+/// (backup.c:360-481) via the shared [`create_backup_dir_parents`] helper; the
 /// leaf `mkdir` stays SEC-1.j sandbox-anchored through the injected
 /// [`create_dir_all_sandboxed`]. Without `--backup-dir` the backup lands
 /// alongside the destination, whose parent already exists, so upstream runs no
-/// `copy_valid_path` (backup.c:195) and a plain create suffices.
+/// `copy_valid_path` (backup.c:487) and a plain create suffices.
 ///
 /// A failure to make the `--backup-dir` itself is tagged
 /// [`CommitOp::BackupDir`](crate::temp_guard::CommitOp::BackupDir): upstream's
 /// `get_backup_name()` makes that directory with `make_path()` and returns NULL
-/// without a message when it cannot (backup.c:206-208), so the run ends on the
+/// without a message when it cannot (backup.c:498-500), so the run ends on the
 /// exit line alone.
 fn create_backup_path_parents(
     parent: &Path,
@@ -1466,16 +1466,16 @@ fn create_dir_all_sandboxed(_env: BackupEnv<'_>, parent: &Path, _mode: u32) -> i
 
 /// Creates a backup of the destination file before overwriting.
 ///
-/// Mirrors upstream `backup.c:make_backup()`, called from `rsync.c:897`
+/// Mirrors upstream `backup.c:make_backup()`, called from `rsync.c:956`
 /// `finish_transfer()` as `make_backup(fname, False)`: `link_or_rename()` tries
 /// `do_link_at` first (HLINK, upstream `ret == 2`, the original stays in place
 /// for the temp->destination rename to replace) and only falls back to
 /// `do_rename_at` (RENAME) or the cross-device copy tier (COPY) when the link
 /// cannot be made. Parent directories are created if needed when using
 /// `--backup-dir`. On success, emits the matching `--debug=BACKUP` mechanism
-/// notice (`backup.c:240-241`/`:255-256`/`:414`) and returns a [`BackupNotice`] carrying the
+/// notice (`backup.c:771-772`/`:786-787`/`:957`) and returns a [`BackupNotice`] carrying the
 /// destination-relative paths so the main thread can emit upstream's
-/// `INFO_GTE(BACKUP, 1)` line (`backup.c:432`). The disk thread cannot emit
+/// `INFO_GTE(BACKUP, 1)` line (`backup.c:975`). The disk thread cannot emit
 /// the info line directly because its thread-local [`logging::VerbosityConfig`]
 /// is never seeded with the user's `--info=backup` selection.
 pub(crate) fn make_backup(
@@ -1495,7 +1495,7 @@ pub(crate) fn make_backup(
         &backup_config.suffix,
     );
 
-    // upstream: backup.c:402-403 reports BOTH operands - `keep_backup failed:
+    // upstream: backup.c:945-946 reports BOTH operands - `keep_backup failed:
     // %s -> "%s"` over `full_fname(fname)` and the backup destination `buf`.
     // `backup_path` is chosen here and nowhere else, so every failure below is
     // tagged with it at the raising site; the reporter cannot recompute it.
@@ -1512,14 +1512,14 @@ pub(crate) fn make_backup(
         create_backup_path_parents(parent, backup_config, env).map_err(failed)?;
     }
 
-    // upstream: backup.c:230-246 - `prefer_rename` is False here (rsync.c:897),
+    // upstream: backup.c:761-777 - `prefer_rename` is False here (rsync.c:956),
     // so `do_link_at` runs first. The tier is limited to a regular pre-image:
     // upstream gates symlinks and specials on CAN_HARDLINK_SYMLINK /
-    // CAN_HARDLINK_SPECIAL (backup.c:231-238), and this commit path only ever
+    // CAN_HARDLINK_SPECIAL (backup.c:762-769), and this commit path only ever
     // replaces a regular destination anyway.
     let is_regular = dest_is_regular(env, file_path);
     if is_regular && backup_hardlink_tier(env, file_path, &backup_path) {
-        // upstream: backup.c:240-241 - DEBUG_GTE(BACKUP, 1) HLINK success. The
+        // upstream: backup.c:771-772 - DEBUG_GTE(BACKUP, 1) HLINK success. The
         // original is deliberately left in place (upstream returns 2 and
         // finish_transfer does not redirect fnamecmp); the temp->destination
         // rename that follows replaces it.
@@ -1541,11 +1541,11 @@ pub(crate) fn make_backup(
         })
         .map_err(failed)?;
     if was_copy {
-        // upstream: backup.c:414 - DEBUG_GTE(BACKUP, 1) "make_backup: COPY %s
+        // upstream: backup.c:957 - DEBUG_GTE(BACKUP, 1) "make_backup: COPY %s
         // successful." when the cross-device copy tier moved the pre-image.
         trace_make_backup_copy(&fast_io::plain_path(file_path).display().to_string());
     } else {
-        // upstream: backup.c:255-256 - DEBUG_GTE(BACKUP, 1) on the RENAME success
+        // upstream: backup.c:786-787 - DEBUG_GTE(BACKUP, 1) on the RENAME success
         // branch of link_or_rename.
         trace_make_backup_rename(&fast_io::plain_path(file_path).display().to_string());
     }
@@ -1555,7 +1555,7 @@ pub(crate) fn make_backup(
 /// Builds the destination-relative [`BackupNotice`] for a completed backup. A
 /// path outside the destination is named without a literal Windows prefix.
 ///
-/// upstream: `backup.c:432` - INFO_GTE(BACKUP, 1) fires on the `success:` label
+/// upstream: `backup.c:975` - INFO_GTE(BACKUP, 1) fires on the `success:` label
 /// for every successful backup, whichever mechanism ran. Paths are displayed
 /// relative to the destination root to match upstream test assertions
 /// (`testsuite/backup.test`). The actual `info_log!` emission happens on the
@@ -1581,10 +1581,10 @@ fn backup_notice(
 ///
 /// upstream: the generator makes the inplace backup a COPY, on both of its
 /// branches: the whole-file/read-batch branch copies via `copy_file()` and
-/// keeps `fnamecmp_type == FNAMECMP_FNAME` (`generator.c:2280-2301`), while the
+/// keeps `fnamecmp_type == FNAMECMP_FNAME` (`generator.c:2762-2768`), while the
 /// delta branch opens the backup for writing, streams the pre-image into it
 /// during `generate_and_send_sums()`, and retags the basis
-/// `fnamecmp_type = FNAMECMP_BACKUP` (`generator.c:2328-2356`). Either way the
+/// `fnamecmp_type = FNAMECMP_BACKUP` (`generator.c:2806-2825`). Either way the
 /// copy is taken BEFORE the receiver rewrites the destination in place: a plain
 /// rename-to-backup would move the very inode we are about to update, so the
 /// pre-image must be duplicated first. oc calls this from both mirrors of those
@@ -1595,7 +1595,7 @@ fn backup_notice(
 /// (upstream's inplace copy bypasses `make_backup()` and so emits no
 /// `DEBUG_GTE(BACKUP, 1)` trace), but it still returns a [`BackupNotice`] so
 /// the session thread emits the same `INFO_GTE(BACKUP, 1)` "backed up X to Y"
-/// line (`generator.c:2448-2450`).
+/// line (`generator.c:2930-2932`).
 ///
 /// Called before the first inplace write. Returns `Ok(None)` when the
 /// destination does not yet exist (nothing to back up), matching upstream's
@@ -1622,24 +1622,24 @@ pub(crate) fn make_backup_copy(
         create_backup_path_parents(parent, backup_config, env)?;
     }
 
-    // upstream: generator.c:2337 copy_file() - duplicate the pre-transfer bytes
+    // upstream: generator.c:2766 copy_file() - duplicate the pre-transfer bytes
     // into the backup, leaving the original inode in place to be updated.
     // Whatever occupies the backup name is unlinked first and the backup is
-    // created with O_EXCL (util1.c:351 and :369; generator.c:2383 and :2391 on
+    // created with O_EXCL (util1.c:356 and :374; generator.c:2809 and :2809 on
     // the delta path), so a planted leaf symlink is replaced, never followed.
     // The backup path is operator-named and resolves through the ownership
-    // walk: generator.c:2283 raises `operator_path_resolve` around this copy
+    // walk: generator.c:2766 raises `operator_path_resolve` around this copy
     // precisely because the in-place backup bypasses `make_backup()`.
-    // The pre-image is read beneath the pinned destination (util1.c:411-412
+    // The pre-image is read beneath the pinned destination (util1.c:497-498
     // opens it by a name relative to the entered destination), and its stat
     // is taken from that descriptor before the copy, so it describes the bytes
     // copied rather than whatever a concurrent write leaves behind.
     let source_meta = copy_pre_image_to_backup(file_path, &backup_path)?;
-    // upstream: generator.c:2491 set_file_attrs(backupptr, back_file, ...) - the
+    // upstream: generator.c:2930 set_file_attrs(backupptr, back_file, ...) - the
     // in-place backup is a COPY, so it carries no inode identity of its own.
     apply_copied_backup_metadata(&backup_path, &source_meta, env);
 
-    // upstream: generator.c:2491-2493 - INFO_GTE(BACKUP, 1) "backed up X to Y".
+    // upstream: generator.c:2930-2932 - INFO_GTE(BACKUP, 1) "backed up X to Y".
     // The `info_log!` emission happens on the session thread (see
     // `crate::pipeline::receiver::PipelinedReceiver::queue_backup_notice` for the disk-thread
     // caller and the request loop for the delta-basis caller).
@@ -1677,7 +1677,7 @@ mod backup_copy_tier_confinement {
     /// instead of followed. The cell asserts on what the out-of-root directory
     /// holds: a plain path copy writes the pre-image there.
     ///
-    /// upstream: `backup.c:400-416` - `copy_file()` under
+    /// upstream: `backup.c:943-959` - `copy_file()` under
     /// `operator_path_resolve`.
     #[test]
     fn cross_device_backup_copy_refuses_an_escaping_interior_symlink() {
@@ -1773,7 +1773,7 @@ mod confined_partial_basis_cleanup {
     /// explicitly rather than left to the process default so the cell states
     /// the variable it holds at zero instead of inheriting it.
     ///
-    /// upstream: `syscall.c:169-170` - `confinement_root()` returns NULL for a
+    /// upstream: `syscall.c:189-190` - `confinement_root()` returns NULL for a
     /// non-daemon caller, so nothing here is a divergence to work around.
     fn confine_to_nothing() {
         install_session(&Activation {
@@ -1832,9 +1832,9 @@ mod confined_partial_basis_cleanup {
     /// What refuses here is the sandbox ANCHOR, not a root - upstream reaches
     /// the same refusal the same way, by anchoring
     /// `secure_relative_open(NULL, fnamecmp, ...)` on `AT_FDCWD` after the
-    /// receiver `change_dir()`d onto the destination (`receiver.c:1081-1087`),
+    /// receiver `change_dir()`d onto the destination (`receiver.c:1220-1226`),
     /// with `confine_root` left NULL for a non-daemon client
-    /// (`syscall.c:169-170`).
+    /// (`syscall.c:189-190`).
     ///
     /// ⚠ The escaping component is the PREFIX `.rsync-partial`, not the leaf.
     /// `unlink(2)` never follows a terminal symlink, so a leaf-symlink fixture
@@ -1874,7 +1874,7 @@ mod confined_partial_basis_cleanup {
     /// ships an availability regression: a plain `oc-rsync -a --partial-dir=...
     /// src/ dst/` into a `dst/` whose subdirectory is a symlink would stop
     /// cleaning up its own partial basis. upstream splices a relative in-tree
-    /// target back into the walk (`syscall.c:3102`) rather than refusing it.
+    /// target back into the walk (`syscall.c:3576`) rather than refusing it.
     #[test]
     fn partial_basis_cleanup_follows_a_relative_in_tree_partial_dir_without_a_confine_root() {
         let (_keep, root) = test_support::create_canonical_tempdir();

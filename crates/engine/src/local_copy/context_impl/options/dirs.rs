@@ -67,7 +67,7 @@ impl CopyContext<'_> {
     }
 
     /// Mirrors upstream `xfer_dirs`: `recurse || -d || (list_only when
-    /// neither was given)` (options.c:2324-2329).
+    /// neither was given)` (options.c:2775-2780).
     pub(super) fn xfer_dirs_enabled(&self) -> bool {
         self.recursive_enabled() || self.dirs_enabled() || self.list_only_enabled()
     }
@@ -107,7 +107,7 @@ impl CopyContext<'_> {
     /// whether the run has entered the root: after that rsync works in `.` and
     /// never looks at the link again.
     ///
-    /// upstream: main.c:775-781 - `change_dir(dest_path, CD_NORMAL)`.
+    /// upstream: main.c:807-813 - `change_dir(dest_path, CD_NORMAL)`.
     #[cfg(unix)]
     fn trusts_root_symlink(&self, metadata: &fast_io::EntryMetadata) -> bool {
         fast_io::symlink_owner_is_trusted(metadata.uid())
@@ -124,20 +124,20 @@ impl CopyContext<'_> {
     /// Upstream reaches this decision from three separate places, and each
     /// grants the follow on its own:
     ///
-    /// - `--keep-dirlinks`: `generator.c:2159` stats the entry with
+    /// - `--keep-dirlinks`: `generator.c:2635` stats the entry with
     ///   `gen_entry_stat(.., keep_dirlinks && is_dir)`, which FOLLOWS, so a
     ///   symlink to a directory reports `FT_DIR` and never reaches the
-    ///   `delete_item(.., DEL_FOR_DIR)` at `generator.c:1841`. The same call
+    ///   `delete_item(.., DEL_FOR_DIR)` at `generator.c:2277`. The same call
     ///   passes `keep_dirlinks && is_dir`, so a sender *file* of that name
     ///   still lstats and still replaces the symlink.
-    /// - The destination root: `util1.c:1313` `change_dir()` resolves the
+    /// - The destination root: `util1.c:1435` `change_dir()` resolves the
     ///   operator's own destination argument and `fchdir`s to it, independent
     ///   of `--keep-dirlinks`. Trust here is ownership, not location - uid 0 or
     ///   our euid is the admin's own `/backup -> /mnt/disk` layout; any other
     ///   uid raced the component and stays refused. `--insecure-links` takes
-    ///   upstream's plain `chdir()` arm (`util1.c:1393`), which follows any
+    ///   upstream's plain `chdir()` arm (`util1.c:1515`), which follows any
     ///   owner's symlink.
-    /// - `--relative --no-implied-dirs`: `generator.c:2132-2133` tests the
+    /// - `--relative --no-implied-dirs`: `generator.c:2576-2577` tests the
     ///   parent with `do_stat_at()`, which FOLLOWS. A parent that already
     ///   resolves makes the whole `make_path()` arm dead, so the symlink is
     ///   left in place and the transfer writes through it. That redirection is
@@ -172,9 +172,9 @@ impl CopyContext<'_> {
     /// The `--no-implied-dirs` follow above is granted by a `do_stat_at()` that
     /// follows, but the directory creation it guards runs through upstream's
     /// confined walk, which follows a relative in-tree symlink
-    /// (`syscall.c:3102` `ds_descend`) and refuses an absolute target
-    /// (`syscall.c:3094`) or a `..` that climbs above the anchor
-    /// (`syscall.c:3037`). Without that second half the follow becomes an
+    /// (`syscall.c:3576` `ds_descend`) and refuses an absolute target
+    /// (`syscall.c:3568`) or a `..` that climbs above the anchor
+    /// (`syscall.c:3511`). Without that second half the follow becomes an
     /// escape: an attacker-planted `dest/A -> /elsewhere` would redirect the
     /// whole implied-parent chain outside the tree.
     ///
@@ -192,10 +192,10 @@ impl CopyContext<'_> {
 
     /// Removes a non-directory occupying a level where a directory must exist.
     ///
-    /// upstream: `generator.c:2300-2303` `recv_generator()` - a directory entry
+    /// upstream: `generator.c:2740-2743` `recv_generator()` - a directory entry
     /// that finds a non-directory in its place runs `delete_item(fname, ..,
     /// del_opts | DEL_FOR_DIR)` and carries on. `--force` contributes only
-    /// `DEL_RECURSE` (`generator.c:2034`), which governs recursing into a
+    /// `DEL_RECURSE` (`generator.c:2478`), which governs recursing into a
     /// non-empty *directory*, so clearing a non-directory is unconditional.
     /// Callers reach this only after establishing that `existing` is not a
     /// directory.
@@ -291,7 +291,7 @@ impl CopyContext<'_> {
     /// `--force` is set.
     ///
     /// Each destination-tree level is decided on its own, outermost first.
-    /// upstream: `generator.c:2300-2303` `recv_generator()` receives every
+    /// upstream: `generator.c:2740-2743` `recv_generator()` receives every
     /// implied parent as its own file-list entry, so an in-the-way
     /// non-directory is found at the level that holds it. Resolving the whole
     /// path in one step would instead traverse such a level, and a symlink
@@ -313,10 +313,10 @@ impl CopyContext<'_> {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1718-1725` - `do_stat_at(dn)`, then `make_path()` and
+    /// - `generator.c:2096-2110` - `do_stat_at(dn)`, then `make_path()` and
     ///   `recv_generator: mkdir %s failed`
-    /// - `generator.c:1873-1887` - the implied directory's failed `mkdir`
-    /// - `generator.c:2213-2223` - `recv_generator: failed to stat %s`
+    /// - `generator.c:2272-2286` - the implied directory's failed `mkdir`
+    /// - `generator.c:2689-2703` - `recv_generator: failed to stat %s`
     pub(super) fn prepare_entry_parent(
         &mut self,
         destination: &Path,
@@ -361,7 +361,7 @@ impl CopyContext<'_> {
     /// walk refused. Later entries below the same directory add no line.
     /// Returns `false`, without a report, for any other `error`.
     ///
-    /// upstream: `generator.c:1873-1887` - the implied directory is its own
+    /// upstream: `generator.c:2272-2286` - the implied directory is its own
     /// file-list entry; its `mkdir` fails and `skipping_dir_contents` drops
     /// everything below it.
     pub(crate) fn report_refused_parent(&mut self, error: &LocalCopyError) -> bool {
@@ -399,9 +399,9 @@ impl CopyContext<'_> {
     /// The failure of a directory entry below an unusable `--no-implied-dirs`
     /// parent, or `None` when `error` is not that case and stands as it is.
     ///
-    /// upstream: `generator.c:1782-1783` stats the directory through the
+    /// upstream: `generator.c:2153-2154` stats the directory through the
     /// confined walk, and the `mkdir` that follows fails the same way
-    /// (`generator.c:1873-1887`). Its parent's `make_path()` runs, and is
+    /// (`generator.c:2309-2323`). Its parent's `make_path()` runs, and is
     /// reported first, only when the parent's own following stat fails.
     pub(crate) fn unusable_parent_cause(
         &mut self,
@@ -446,9 +446,9 @@ impl CopyContext<'_> {
     /// A parent that is itself a dangling symlink is not reported either:
     /// `make_path()` takes the `EEXIST` of its `mkdir` for an existing
     /// directory unless the name resolves to something else
-    /// (`util1.c:241-251`), and returns success.
+    /// (`util1.c:242-252`), and returns success.
     ///
-    /// upstream: `generator.c:1735-1763` - the check runs for the first of
+    /// upstream: `generator.c:2076-2111` - the check runs for the first of
     /// consecutive entries with the same `parent_dirname`, so one directory
     /// is reported once.
     fn report_unusable_relative_parent(&mut self, parent: &Path) -> bool {
@@ -473,7 +473,7 @@ impl CopyContext<'_> {
     /// The refusal of `destination`'s parent that keeps `--existing` from
     /// skipping an entry whose parent is pending.
     ///
-    /// upstream: `generator.c:1794-1801` - `--existing` skips an entry only when
+    /// upstream: `generator.c:2165-2178` - `--existing` skips an entry only when
     /// its stat failed with `ENOENT`. Behind a refused parent it failed with
     /// `ELOOP`, so the creation is tried and its failure reported. A dry run
     /// creates nothing and reports nothing.
@@ -496,7 +496,7 @@ impl CopyContext<'_> {
     /// The entry then counts as missing without a stat. upstream: each parent
     /// is its own earlier flist entry, so a real run has already replaced it
     /// before `recv_generator()` stats the leaf, and a dry run marks it
-    /// `dry_missing_dir` and skips the stat (generator.c:1716-1726, :1884).
+    /// `dry_missing_dir` and skips the stat (generator.c:2057-2067, :2283).
     /// Only levels at or below the destination root count: the prefix above it
     /// is the operator's own path, entered once by `change_dir()` and never a
     /// file-list entry (main.c `get_local_name()`).
@@ -521,7 +521,7 @@ impl CopyContext<'_> {
             .any(
                 |component| match fast_io::destination_at::symlink_metadata_secure(component) {
                     Ok(existing) => !self.is_usable_parent(component, &existing),
-                    // upstream: generator.c:1782-1783 + 1884 - a refused stat
+                    // upstream: generator.c:2153-2154 + 1884 - a refused stat
                     // reads as a missing directory.
                     Err(error) => {
                         error.kind() == io::ErrorKind::NotFound
@@ -536,7 +536,7 @@ impl CopyContext<'_> {
     ///
     /// `--relative` parents are not remembered: they are prepared one by one.
     ///
-    /// upstream: generator.c:1882-1886
+    /// upstream: generator.c:2281-2285
     pub(in crate::local_copy) fn note_dry_missing_dir(&mut self, directory: &Path) {
         if self.mode.is_dry_run()
             && !self.relative_paths_enabled()
@@ -548,7 +548,7 @@ impl CopyContext<'_> {
 
     /// Whether `destination` lies below a directory the dry run did not create.
     ///
-    /// upstream: generator.c:1716 `is_below(file, dry_missing_dir)`
+    /// upstream: generator.c:2057 `is_below(file, dry_missing_dir)`
     pub(in crate::local_copy) fn below_dry_missing_dir(&self, destination: &Path) -> bool {
         self.dry_missing_dir.as_deref().is_some_and(|missing| {
             destination
@@ -561,7 +561,7 @@ impl CopyContext<'_> {
     /// that directory: it is one, or it is a symlink to one that is followed
     /// here.
     ///
-    /// upstream: `flist.c:519-524` `link_stat()` - a follow that fails keeps
+    /// upstream: `flist.c:538-543` `link_stat()` - a follow that fails keeps
     /// the `lstat`, so a dangling link is an obstruction like any other.
     pub(in crate::local_copy) fn is_usable_parent(
         &self,
@@ -578,7 +578,7 @@ impl CopyContext<'_> {
 
     /// Records a directory entered before the transfer as a verified parent.
     ///
-    /// upstream: main.c:865-868 - the receiver writes a single-file
+    /// upstream: main.c:919-922 - the receiver writes a single-file
     /// destination from inside the parent `change_dir#3` entered, so that
     /// parent is never examined again as a destination-tree level. Without
     /// this, an operator's own symlink there would be judged an obstruction.
@@ -606,12 +606,12 @@ impl CopyContext<'_> {
             return Ok(());
         }
 
-        // upstream: main.c:770 get_local_name() - the destination argument's own
+        // upstream: main.c:802 get_local_name() - the destination argument's own
         // missing leading directories are only materialised when --mkpath is set
         // (`make_path(dest_path, ...)`); without it a missing parent prefix makes
         // the transfer fail (ENOENT) rather than being auto-created. Source-relative
         // subdirs created UNDER an existing destination root during recursion are a
-        // separate concern governed by --implied-dirs (main.c:828 do_mkdir of the
+        // separate concern governed by --implied-dirs (main.c:882 do_mkdir of the
         // dest root + generator.c dir creation). Distinguish the two by whether the
         // parent lies at/below the destination root: a parent strictly above the
         // root is the destination arg's leading prefix and needs --mkpath.
@@ -624,12 +624,12 @@ impl CopyContext<'_> {
                 Ok(existing) => {
                     self.replace_parent_entry_dry_run(parent, &existing, allow_creation)
                 }
-                // upstream: generator.c:1782-1783 - a refused stat reads as a
+                // upstream: generator.c:2153-2154 - a refused stat reads as a
                 // missing directory, and the dry run's `mkdir` never runs. The
                 // level is not a verified directory, so it is not cached.
                 Err(error) if fast_io::is_symlink_refusal(&error) => return Ok(()),
-                // upstream: main.c:844 - `do_mkdir()` returns 0 under `dry_run`
-                // (syscall.c:2183 `do_mkdir()`: `if (dry_run) return 0;`), so the destination
+                // upstream: main.c:898 - `do_mkdir()` returns 0 under `dry_run`
+                // (syscall.c:2588 `do_mkdir()`: `if (dry_run) return 0;`), so the destination
                 // directory and every subdir the transfer creates never fail a
                 // dry run, independent of --implied-dirs. In dry-run mode the
                 // physical mkdir is elided, so a missing parent at or below the
@@ -676,7 +676,7 @@ impl CopyContext<'_> {
             match fast_io::destination_at::symlink_metadata_secure(parent) {
                 Ok(existing) if self.is_usable_parent(parent, &existing) => Ok(()),
                 Ok(existing) => self.replace_parent_entry_forbidden(parent, &existing),
-                // upstream: generator.c:2173-2177 - with `--no-implied-dirs`
+                // upstream: generator.c:2576-2580 - with `--no-implied-dirs`
                 // the implied parent dirs are absent from the flist, but under
                 // `relative_paths && !implied_dirs` recv_generator() still
                 // materializes a missing leading dir on demand via

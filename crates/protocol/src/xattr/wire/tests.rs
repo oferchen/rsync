@@ -460,7 +460,7 @@ fn checksum_verification() {
 /// The abbreviation digest of protocol 30-32 is the plain, unseeded MD5 of the
 /// value. Upstream computes it via `sum_init(xattr_sum_nni, checksum_seed)`,
 /// but the `CSUM_MD5` case of `sum_init()` does `md5_begin()` with no seed
-/// (`checksum.c:615-616`); only the MD4-family cases fold the seed in. A seeded
+/// (`checksum.c:703-704`); only the MD4-family cases fold the seed in. A seeded
 /// digest here would never equal the receiver's locally computed value, so
 /// upstream would re-request every large xattr in full. This locks the digest
 /// to seed-independent plain MD5 so oc-rsync stays byte-compatible.
@@ -905,13 +905,13 @@ fn sender_response_round_trip_with_todo_entries() {
 ///
 /// - Generator -> sender request (`send_xattr_request`, `fname == NULL`):
 ///   upstream writes `write_varint(f_out, rxa->num - prior_req)` for each
-///   requested entry then `write_byte(f_out, 0)` (`xattrs.c:681`, `xattrs.c:702`).
+///   requested entry then `write_byte(f_out, 0)` (`xattrs.c:684`, `xattrs.c:705`).
 ///   Requesting the 1st and 3rd entries (0-based 0 and 2, 1-based num 1 and 3)
 ///   yields deltas 1 and 2 then the 0 terminator: `[0x01, 0x02, 0x00]`.
 /// - Sender -> receiver response (`send_sender_xattr_response`, sender path):
 ///   upstream writes, per TODO entry, `write_varint(num - prior_req)`,
 ///   `write_varint(len)`, `write_bigbuf(ptr, len)`, then `write_byte(0)`
-///   (`xattrs.c:681-702`). num 1 with `b"abc"` and num 3 with `b"de"` give
+///   (`xattrs.c:684-705`). num 1 with `b"abc"` and num 3 with `b"de"` give
 ///   `[0x01,0x03,'a','b','c', 0x02,0x02,'d','e', 0x00]`.
 ///
 /// All values are < 0x80 so each varint is a single byte, making the golden
@@ -925,7 +925,7 @@ fn abbreviated_request_response_wire_is_golden() {
     assert_eq!(req, vec![0x01, 0x02, 0x00], "generator request bytes");
 
     // recv side (sender) parses it back to the same 0-based indices and flags
-    // exactly those entries XSTATE_TODO. upstream: xattrs.c:774-776 recv_xattr_request.
+    // exactly those entries XSTATE_TODO. upstream: xattrs.c:777-779 recv_xattr_request.
     let mut list = XattrList::new();
     for i in 1..=3u32 {
         let mut e = XattrEntry::abbreviated(
@@ -940,7 +940,7 @@ fn abbreviated_request_response_wire_is_golden() {
     assert_eq!(indices, vec![0, 2]);
 
     // Sender -> receiver: the re-read values of the two TODO entries, in num
-    // order, each with its length as re-read (upstream: xattrs.c:686-697).
+    // order, each with its length as re-read (upstream: xattrs.c:689-700).
     let mut resp_list = XattrList::new();
     for i in 1..=3u32 {
         let mut e = XattrEntry::new(format!("user.a{i}").into_bytes(), vec![0u8; 100]);
@@ -1022,7 +1022,7 @@ fn large_cache_index() {
 /// 2. The bytes `b"user.foo"` appear in the serialized `send_xattr`
 ///    output as the on-wire name, immediately followed by the NUL
 ///    terminator. This is a byte-for-byte parity check against upstream
-///    rsync `xattrs.c:send_xattr()` (`xattrs.c:523-571`).
+///    rsync `xattrs.c:send_xattr()` (`xattrs.c:526-574`).
 #[test]
 fn user_prefix_preserved_in_wire_bytes() {
     use crate::xattr::{XattrEntry, XattrList, local_to_wire};
@@ -1085,7 +1085,7 @@ fn read_definitions_exceeds_max_count() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("xattr count out of range"));
     // WHY: upstream reads these counts/lengths via read_varint_bounded /
-    // read_varint_size (xattrs.c:826,835-836; io.c:2112-2134), which
+    // read_varint_size (xattrs.c:829,838-839; io.c:2247-2269), which
     // exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun. The ProtocolViolation
     // tag must survive so the core exit-code mapper reproduces exit 2, not the
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
@@ -1119,7 +1119,7 @@ fn read_definitions_exceeds_max_name_len() {
             .starts_with("wire size xattr name_len out of range: ")
     );
     // WHY: upstream reads these counts/lengths via read_varint_bounded /
-    // read_varint_size (xattrs.c:826,835-836; io.c:2112-2134), which
+    // read_varint_size (xattrs.c:829,838-839; io.c:2247-2269), which
     // exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun. The ProtocolViolation
     // tag must survive so the core exit-code mapper reproduces exit 2, not the
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
@@ -1152,7 +1152,7 @@ fn read_definitions_exceeds_max_value_len() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("exceeds maximum"));
     // WHY: upstream reads these counts/lengths via read_varint_bounded /
-    // read_varint_size (xattrs.c:826,835-836; io.c:2112-2134), which
+    // read_varint_size (xattrs.c:829,838-839; io.c:2247-2269), which
     // exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun. The ProtocolViolation
     // tag must survive so the core exit-code mapper reproduces exit 2, not the
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
@@ -1183,7 +1183,7 @@ fn recv_xattr_exceeds_max_count() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("xattr count out of range"));
     // WHY: upstream reads these counts/lengths via read_varint_bounded /
-    // read_varint_size (xattrs.c:826,835-836; io.c:2112-2134), which
+    // read_varint_size (xattrs.c:829,838-839; io.c:2247-2269), which
     // exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun. The ProtocolViolation
     // tag must survive so the core exit-code mapper reproduces exit 2, not the
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
@@ -1218,7 +1218,7 @@ fn recv_xattr_exceeds_max_name_len() {
             .starts_with("wire size xattr name_len out of range: ")
     );
     // WHY: upstream reads these counts/lengths via read_varint_bounded /
-    // read_varint_size (xattrs.c:826,835-836; io.c:2112-2134), which
+    // read_varint_size (xattrs.c:829,838-839; io.c:2247-2269), which
     // exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun. The ProtocolViolation
     // tag must survive so the core exit-code mapper reproduces exit 2, not the
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
@@ -1250,7 +1250,7 @@ fn recv_xattr_exceeds_max_value_len() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("exceeds maximum"));
     // WHY: upstream reads these counts/lengths via read_varint_bounded /
-    // read_varint_size (xattrs.c:826,835-836; io.c:2112-2134), which
+    // read_varint_size (xattrs.c:829,838-839; io.c:2247-2269), which
     // exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun. The ProtocolViolation
     // tag must survive so the core exit-code mapper reproduces exit 2, not the
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
@@ -1286,7 +1286,7 @@ fn recv_xattr_values_exceeds_max_value_len() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("exceeds maximum"));
     // WHY: upstream reads these counts/lengths via read_varint_bounded /
-    // read_varint_size (xattrs.c:826,835-836; io.c:2112-2134), which
+    // read_varint_size (xattrs.c:829,838-839; io.c:2247-2269), which
     // exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun. The ProtocolViolation
     // tag must survive so the core exit-code mapper reproduces exit 2, not the
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
@@ -1304,7 +1304,7 @@ fn recv_xattr_values_exceeds_max_value_len() {
 #[test]
 fn read_definitions_missing_nul_maps_to_fileio() {
     // A literal xattr name whose declared bytes lack the trailing NUL. upstream:
-    // xattrs.c:857-860 receive_xattr() rejects this with
+    // xattrs.c:860-863 receive_xattr() rejects this with
     // exit_cleanup(RERR_FILEIO) (exit 11) - a file-IO error, NOT a protocol (2)
     // or stream (12) error. WHY it matters: a drop-in tool must reproduce
     // upstream's exact exit classification. io::Error::other maps to RERR_FILEIO
@@ -1349,8 +1349,8 @@ fn read_definitions_large_datum_within_max_alloc_decodes() {
     let mut cursor = Cursor::new(buf);
     let set = read_xattr_definitions(&mut cursor).expect("datum below --max-alloc must decode");
     // WHY: upstream reads datum_len via read_varint_size(f, MAX_WIRE_XATTR_DATALEN,
-    // ...) at xattrs.c:836, where MAX_WIRE_XATTR_DATALEN is 0x7fffffff (rsync.h:178);
-    // the real bound is --max-alloc (default 1 GiB, options.c:209). A 64 MiB cap
+    // ...) at xattrs.c:839, where MAX_WIRE_XATTR_DATALEN is 0x7fffffff (rsync.h:181);
+    // the real bound is --max-alloc (default 1 GiB, options.c:233). A 64 MiB cap
     // rejected legitimate resource forks that upstream accepts under its
     // default config. A drop-in tool must accept the same transfers upstream does.
     assert_eq!(set.len(), 1);
@@ -1504,7 +1504,7 @@ fn recv_xattr_values_lowered_max_alloc_rejects_sub_gib_length() {
 /// A negative datum varint cannot fit the signed-`int32` field encoding, so it
 /// stays a protocol violation (exit 2) even when `--max-alloc` is raised to the
 /// field maximum. WHY: upstream's read_varint_size rejects a negative value
-/// with RERR_PROTOCOL regardless of `max_alloc` (io.c:2125-2134); raising the
+/// with RERR_PROTOCOL regardless of `max_alloc` (io.c:2260-2269); raising the
 /// allocation ceiling must never make a malformed field decode.
 #[test]
 fn read_definitions_negative_datum_rejected_even_when_max_alloc_raised() {
@@ -1540,7 +1540,7 @@ fn read_definitions_negative_datum_rejected_even_when_max_alloc_raised() {
 /// Upstream `xattrs.c:send_xattr()` has NO `protocol_version` branch: the
 /// literal encoding (ndx+1, count, per-entry name_len/datum_len/name+NUL/value)
 /// is byte-identical for protocol 30, 31, and 32. The `CF_AVOID_XATTR_OPTIM`
-/// capability and `want_xattr_optim` gate (compat.c:758, only active at
+/// capability and `want_xattr_optim` gate (compat.c:783, only active at
 /// protocol >= 31) affect the transfer-phase hardlink optimisation, not this
 /// flist wire format. This test guards against ever re-introducing a
 /// version-conditioned xattr wire encoding, which desynced proto-30 peers with
@@ -1591,8 +1591,8 @@ fn literal_entry_with_name_len(name_len: usize) -> Vec<u8> {
 fn read_definitions_name_len_boundary_matches_upstream() {
     use crate::xattr::MAX_WIRE_XATTR_NAME_LEN;
 
-    // WHY: upstream read_varint_size (io.c:2132) refuses only `v > max`, with
-    // max = MAX_WIRE_XATTR_NAMELEN = 4096 (rsync.h:177). A name of exactly 4096
+    // WHY: upstream read_varint_size (io.c:2260) refuses only `v > max`, with
+    // max = MAX_WIRE_XATTR_NAMELEN = 4096 (rsync.h:180). A name of exactly 4096
     // wire bytes must be accepted or oc rejects xattrs an upstream sender ships;
     // 4097 must be refused as RERR_PROTOCOL.
     assert_eq!(MAX_WIRE_XATTR_NAME_LEN, 4096);
@@ -1647,13 +1647,13 @@ fn recv_xattr_name_len_boundary_matches_upstream() {
 /// A peer whose relative request deltas overflow the accumulated 1-based
 /// `num` is a protocol violation, not a wrap or a panic. Upstream checks for
 /// signed overflow before `num += rel_pos` and exits RERR_PROTOCOL.
-/// upstream: xattrs.c:730-734 recv_xattr_request().
+/// upstream: xattrs.c:733-737 recv_xattr_request().
 #[test]
 fn xattr_request_num_below_one_is_protocol_violation() {
     // Fuzz reproducer (acl_xattr_wire): a negative delta drove `num` to
     // i32::MIN and `num - 1` overflowed. Nums are 1-based, so any num below 1
     // names no entry; upstream exits RERR_PROTOCOL with "[%s] could not find
-    // xattr #%d for %s" (xattrs.c:763-767). Deltas [1, -1] reach num 0 (a bare
+    // xattr #%d for %s" (xattrs.c:766-770). Deltas [1, -1] reach num 0 (a bare
     // 0 delta is the terminator), [i32::MIN] reaches num i32::MIN.
     for (deltas, num) in [(&[1, -1][..], 0), (&[i32::MIN][..], i32::MIN)] {
         let mut req = Vec::new();
@@ -1706,7 +1706,7 @@ fn xattr_request_accumulation_overflow_is_protocol_violation() {
 /// Builds a sender list as the file-list reader does: full values, nums
 /// 1..=n in sorted order.
 /// A sender's list as the file-list writer stores it: a long value starts
-/// abbreviated (upstream: xattrs.c:329-331).
+/// abbreviated (upstream: xattrs.c:332-334).
 fn sender_list_of(values: &[(&str, usize)]) -> XattrList {
     let mut list = XattrList::new();
     for (i, &(name, len)) in values.iter().enumerate() {
@@ -1744,7 +1744,7 @@ fn assert_protocol_violation(err: &std::io::Error, text: &str) {
 /// A request for a num past the end of the list names no xattr. Skipping it
 /// would leave the receiver waiting for a value the sender never sends, so
 /// upstream aborts the run with RERR_PROTOCOL.
-/// upstream: xattrs.c:762-766 recv_xattr_request().
+/// upstream: xattrs.c:765-769 recv_xattr_request().
 #[test]
 fn xattr_request_for_unknown_num_is_protocol_violation() {
     let mut list = sender_list_of(&[("user.a", 40), ("user.b", 40)]);
@@ -1756,7 +1756,7 @@ fn xattr_request_for_unknown_num_is_protocol_violation() {
 /// Only a value longer than MAX_FULL_DATUM went out as a checksum, so only
 /// such an item can be requested. A request for a value that was sent in
 /// full means the peer's list is out of step with ours.
-/// upstream: xattrs.c:767-771 recv_xattr_request().
+/// upstream: xattrs.c:770-774 recv_xattr_request().
 #[test]
 fn xattr_request_for_value_sent_in_full_is_protocol_violation() {
     let mut list = sender_list_of(&[("user.big", 40), ("user.small", MAX_FULL_DATUM)]);
@@ -1771,7 +1771,7 @@ fn xattr_request_for_value_sent_in_full_is_protocol_violation() {
 /// An item already marked for sending cannot be requested again: upstream
 /// sees its state is no longer XSTATE_ABBREV. Deltas 2, -1, 1 request num 2
 /// twice.
-/// upstream: xattrs.c:767-771 recv_xattr_request().
+/// upstream: xattrs.c:770-774 recv_xattr_request().
 #[test]
 fn xattr_request_for_the_same_item_twice_is_protocol_violation() {
     let mut list = sender_list_of(&[("user.a", 40), ("user.b", 50)]);
@@ -1786,7 +1786,7 @@ fn xattr_request_for_the_same_item_twice_is_protocol_violation() {
 /// The refusal names the item as the sender read it (`rxa->name`), not by
 /// its wire name: an attribute read locally as `b` and sent as `user.b`
 /// prints `b`.
-/// upstream: xattrs.c:768-770 recv_xattr_request().
+/// upstream: xattrs.c:771-773 recv_xattr_request().
 #[test]
 fn xattr_request_refusal_names_the_local_name() {
     let mut list = XattrList::new();
@@ -1803,7 +1803,7 @@ fn xattr_request_refusal_names_the_local_name() {
 }
 
 /// A backward delta is legal on the sender, which scans the list both ways.
-/// upstream: xattrs.c:738-748 recv_xattr_request().
+/// upstream: xattrs.c:741-751 recv_xattr_request().
 #[test]
 fn xattr_request_with_a_backward_delta_marks_both_items() {
     let mut list = sender_list_of(&[("user.a", 40), ("user.b", 50)]);
@@ -1815,7 +1815,7 @@ fn xattr_request_with_a_backward_delta_marks_both_items() {
 
 /// The overflow text carries upstream's role suffix. The first num must
 /// name an item, or the lookup refuses it before the sum can overflow.
-/// upstream: xattrs.c:729-735 recv_xattr_request().
+/// upstream: xattrs.c:732-738 recv_xattr_request().
 #[test]
 fn xattr_request_overflow_text_names_the_sender() {
     let mut list = sender_list_of(&[("user.a", 40)]);

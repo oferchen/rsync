@@ -54,7 +54,7 @@ pub(crate) fn copy_file(
         .or_else(|| source.file_name().map(PathBuf::from))
         .or_else(|| destination.file_name().map(PathBuf::from))
         .unwrap_or_default();
-    // upstream: flist.c:1794-1800 - `--copy-devices` streams a device as a
+    // upstream: flist.c:1859-1865 - `--copy-devices` streams a device as a
     // regular file, so its readable length (not the zero stat size) drives the
     // size checks, stats, and the copy byte count.
     let device_as_file_size = context.copy_device_as_file_size(source, metadata);
@@ -88,7 +88,7 @@ pub(crate) fn copy_file(
             Ok(existing) => Some(existing),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
-                // upstream: generator.c:2261-2265 - a stat that fails for any
+                // upstream: generator.c:2697-2703 - a stat that fails for any
                 // reason but ENOENT (a parent the secure walk refuses) is
                 // reported FERROR_XFER and the file skipped.
                 let shown = fast_io::refusal_errno::reported_refusal(&error);
@@ -109,9 +109,9 @@ pub(crate) fn copy_file(
 
     let mut destination_previously_existed = existing_metadata.is_some();
 
-    // upstream: generator.c:1794-1843 - the `--existing` / `--ignore-existing`
+    // upstream: generator.c:2165-2220 - the `--existing` / `--ignore-existing`
     // gate reads the lstat taken BEFORE either make-way removal
-    // (generator.c:2149 / 2477-2483), so a skipped entry leaves any obstacle
+    // (generator.c:2610 / 2959-2965), so a skipped entry leaves any obstacle
     // standing. The skip itself is recorded once the batch iflags are settled.
     let existence_skip = if parent_refused {
         None
@@ -121,8 +121,8 @@ pub(crate) fn copy_file(
             DestinationEntry::from_optional(existing_metadata.as_ref()),
         )
     };
-    // upstream: generator.c:2159-2174 - the size limits `goto cleanup` ahead of
-    // the make-way removal at generator.c:2189-2194, so a file they leave out
+    // upstream: generator.c:2635-2650 - the size limits `goto cleanup` ahead of
+    // the make-way removal at generator.c:2595-2623, so a file they leave out
     // must not cost the destination the directory or device at its name.
     let size_skip = size_limit_skip(context, file_size);
     let makes_way = existence_skip.is_none() && size_skip.is_none();
@@ -131,18 +131,18 @@ pub(crate) fn copy_file(
         .is_some_and(|existing| existing.file_type().is_dir())
         && makes_way
     {
-        // upstream: generator.c:2189-2194 recv_generator() - a regular file is
+        // upstream: generator.c:2595-2623 recv_generator() - a regular file is
         // arriving over a destination directory. Upstream calls
         // delete_item(fname, mode, del_opts | DEL_FOR_FILE) UNCONDITIONALLY;
         // del_opts carries DEL_RECURSE only under --delete/--force and that
-        // flag selects the RECURSION, not the removal (delete.c:207-209 - "If
+        // flag selects the RECURSION, not the removal (delete.c:296-298 - "If
         // DEL_RECURSE is not set, this just reports emptiness"). So an empty
         // directory is rmdir'd and the file placed with no options at all, and
         // a populated one is refused out loud at exit 23.
         //
         // The number of source operands plays no part. When two operands hold a
         // file and a directory of one name, flist_sort_and_clean() keeps the
-        // directory (flist.c:3617-3636); `claim_destination()` applies that
+        // directory (flist.c:3709-3728); `claim_destination()` applies that
         // rule before the file gets here, except in the runs named below.
         if context.may_clear_another_operands_directory() && !context.force_replacements_enabled() {
             return Ok(true);
@@ -155,20 +155,20 @@ pub(crate) fn copy_file(
             recurse,
             crate::local_copy::MakeWayFor::File,
         )? {
-            // upstream: generator.c:2191 `goto cleanup` - this entry is skipped,
+            // upstream: generator.c:2611 `goto cleanup` - this entry is skipped,
             // the rest of the transfer continues, and the run finishes 23.
             return Ok(true);
         }
         // The conflicting directory is gone, so the incoming file is created
         // fresh: upstream sets statret = -1 after the make-room delete
-        // (generator.c:2151), so dest_mode() applies new-file permissions and
+        // (generator.c:2612), so dest_mode() applies new-file permissions and
         // the itemize row reports a creation (`>f+++++++++`) rather than an
         // update against the removed directory.
         destination_previously_existed = false;
         existing_metadata = None;
     }
 
-    // upstream: generator.c:2189-2194 recv_generator() - the DEVICE arm of the
+    // upstream: generator.c:2595-2623 recv_generator() - the DEVICE arm of the
     // same make-way condition:
     //
     //   if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE)))
@@ -176,7 +176,7 @@ pub(crate) fn copy_file(
     // `--write-devices` is the ONLY thing that keeps a device node standing
     // under an arriving regular file. Without it the node is cleared and an
     // ordinary file is created at that name; with it the node survives and the
-    // transfer writes THROUGH it (`receiver.c:1187`).
+    // transfer writes THROUGH it (`receiver.c:1328`).
     //
     // The local executor reached the right destination TYPE by accident in its
     // default shape - temp-file staging renames over whatever is there - but it
@@ -184,7 +184,7 @@ pub(crate) fn copy_file(
     // name instead (`--inplace`, `--append`, and `--write-devices`'s own
     // implied inplace) wrote through a device the operator never asked to
     // write through. Deciding it here also restores the itemize/stats view:
-    // upstream sets `statret = -1` after the removal (generator.c:2192), so the
+    // upstream sets `statret = -1` after the removal (generator.c:2612), so the
     // entry reports a creation (`>f+++++++++`, "created files: 1") rather than
     // an update against the node that is no longer there.
     //
@@ -203,16 +203,16 @@ pub(crate) fn copy_file(
             fast_io::EntryMetadata::file_type,
         );
         if !crate::local_copy::clear_device_obstacle(context, destination, relative, device_type)? {
-            // upstream: generator.c:2191 `goto cleanup` - this entry is skipped,
+            // upstream: generator.c:2611 `goto cleanup` - this entry is skipped,
             // the rest of the transfer continues, and the run finishes 23.
             return Ok(true);
         }
-        // upstream: generator.c:2192-2193 - `statret = -1; stat_errno = ENOENT;`
+        // upstream: generator.c:2612-2613 - `statret = -1; stat_errno = ENOENT;`
         destination_previously_existed = false;
         existing_metadata = None;
     }
 
-    // upstream: generator.c:620-621 itemize() - `ITEM_IS_NEW` is decided by
+    // upstream: generator.c:666-667 itemize() - `ITEM_IS_NEW` is decided by
     // the pre-transfer destination stat, which has now settled (including
     // the make-way overrides above). Patch it into the iflags word
     // `begin_batch_file_delta()` already reserved for this file, before any
@@ -233,9 +233,9 @@ pub(crate) fn copy_file(
         return Ok(true);
     }
 
-    // upstream: generator.c:2159-2174 recv_generator() - the max-size/min-size
+    // upstream: generator.c:2562-2577 recv_generator() - the max-size/min-size
     // filter runs after the "not creating new" (--existing) check at
-    // generator.c:1769, so an out-of-range file absent from the destination
+    // generator.c:2183, so an out-of-range file absent from the destination
     // reports "not creating new file" rather than a size skip.
     //
     // Record the skip as a client event rather than emitting it via `info_log!`
@@ -257,7 +257,7 @@ pub(crate) fn copy_file(
         return Ok(false);
     }
 
-    // upstream: generator.c:2189-2194 recv_generator() - the remaining entry
+    // upstream: generator.c:2595-2623 recv_generator() - the remaining entry
     // types of the make-way condition, tested after the size limits. No option
     // keeps a symlink, FIFO or socket under an arriving regular file, so an
     // in-place write can never reach what a symlink points at.
@@ -294,7 +294,7 @@ pub(crate) fn copy_file(
     match context.prepare_entry_parent(destination)? {
         EntryParent::Ready => {}
         EntryParent::Reported => return Ok(true),
-        // upstream: generator.c:2261-2265 - a stat that fails with ENOENT is a
+        // upstream: generator.c:2697-2703 - a stat that fails with ENOENT is a
         // missing file, not an error, so the receiver's own open fails. That
         // failure is reported here without an open: the parent is a symlink
         // that can lead somewhere else by now.
@@ -322,7 +322,7 @@ pub(crate) fn copy_file(
     // preallocated / existing extent (guided by preallocated_len) instead of
     // seeking, so those modes still produce sparse output. Append mode is the
     // exception - upstream flips `sparse_files` off during the append pass
-    // (receiver.c:953-954,963-964) so the pre-existing prefix is never hole-punched.
+    // (receiver.c:1027-1028,1037-1038) so the pre-existing prefix is never hole-punched.
     let use_sparse_writes = context.sparse_enabled() && !context.append_enabled();
     let partial_enabled = context.partial_enabled();
     let inplace_enabled = context.inplace_enabled();
@@ -364,7 +364,7 @@ pub(crate) fn copy_file(
         return Ok(true);
     }
 
-    // upstream: generator.c:608-613 - itemize() lights ITEM_REPORT_XATTR only
+    // upstream: generator.c:654-659 - itemize() lights ITEM_REPORT_XATTR only
     // when xattr_diff() finds the destination's attributes differ from the
     // sender's. Capture that here, before the transfer or the metadata apply
     // can write the source attributes onto the destination; comparing after the
@@ -422,7 +422,7 @@ pub(crate) fn copy_file(
 
 /// Reports which size limit, if any, leaves a file of `file_size` bytes out.
 ///
-/// upstream: generator.c:2159-2174 - `--max-size` is tested before `--min-size`.
+/// upstream: generator.c:2562-2577 - `--max-size` is tested before `--min-size`.
 fn size_limit_skip(context: &CopyContext, file_size: u64) -> Option<LocalCopyAction> {
     if context
         .max_file_size_limit()
@@ -444,7 +444,7 @@ fn size_limit_skip(context: &CopyContext, file_size: u64) -> Option<LocalCopyAct
 /// Mirrors the `SkippedMissingDestination` recording path so the notice renders
 /// inline during the generator phase (before the statistics block) in file
 /// order, matching upstream `recv_generator()` which prints the notice via
-/// `rprintf(FINFO, ...)` and then `goto cleanup`. upstream: generator.c:2156-2171.
+/// `rprintf(FINFO, ...)` and then `goto cleanup`. upstream: generator.c:2559-2574.
 fn record_size_skip(
     context: &mut CopyContext,
     source: &Path,

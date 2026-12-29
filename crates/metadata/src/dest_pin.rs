@@ -10,9 +10,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/rsync.c:582-597` - the secure re-pin of the leaf, and
+//! - `rsync.c:585-600` - the secure re-pin of the leaf, and
 //!   `xattr_refuse` when the re-pin fails on a slashed path
-//! - `rsync-3.5.2/rsync.c:713-716,800` - xattr and ACL writes skipped on refusal
+//! - `rsync.c:732-740,828` - xattr and ACL writes skipped on refusal
 
 use std::path::Path;
 
@@ -68,7 +68,7 @@ pub(crate) fn pin_destination(path: &Path, confine_root: Option<&Path>) -> DestP
         Ok(fast_io::DestLeaf::Parent { dir, leaf }) => DestPin::Parent { dir, leaf },
         #[cfg(not(all(target_os = "linux", feature = "acl")))]
         Ok(fast_io::DestLeaf::Parent { .. }) => DestPin::Parent {},
-        // upstream: rsync.c:597 - `if (held_fd < 0 && strchr(fname, '/'))
+        // upstream: rsync.c:600 - `if (held_fd < 0 && strchr(fname, '/'))
         // xattr_refuse = 1;`. A single-component name has no parent to flip,
         // so the path-based call is still safe there.
         Err(_) if relative.parent().is_some_and(|p| !p.as_os_str().is_empty()) => DestPin::Refused,

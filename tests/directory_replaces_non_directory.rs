@@ -1,14 +1,14 @@
 //! A non-directory standing where a transferred directory must go is cleared
 //! out of the way, as rsync 3.5.2 does on a push and on a pull.
 //!
-//! upstream: generator.c:1782 `gen_entry_stat(fname, file, &sx.st,
+//! upstream: generator.c:2153 `gen_entry_stat(fname, file, &sx.st,
 //! keep_dirlinks && is_dir)` stats the destination without following a
-//! symlink, and generator.c:1876-1880 hands anything that is not a directory
+//! symlink, and generator.c:2275-2279 hands anything that is not a directory
 //! to `delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_DIR)` before the
-//! mkdir. For a non-directory that is delete.c:228-238: `make_backup()` under
+//! mkdir. For a non-directory that is delete.c:323-347: `make_backup()` under
 //! `--backup`, `unlink` otherwise, and no `*deleting` line because
-//! `DEL_MAKE_ROOM` is set (delete.c:241). `--delete` and `--force` only add
-//! `DEL_RECURSE` (generator.c:1666), which a non-directory never consults, so
+//! `DEL_MAKE_ROOM` is set (delete.c:350). `--delete` and `--force` only add
+//! `DEL_RECURSE` (generator.c:1995), which a non-directory never consults, so
 //! the obstacle is replaced with or without them. The directory is then new:
 //! `statret = -1` makes `itemize()` print `cd+++++++++`, in a dry run too.
 //!
@@ -42,7 +42,7 @@ enum Obstacle {
     LinkToFile,
     DanglingLink,
     /// A file at `ro/d1`, inside a directory the receiver cannot write to
-    /// until it has raised it for the transfer (generator.c:1941-1949).
+    /// until it has raised it for the transfer (generator.c:2341-2350).
     FileInReadOnlyDir,
     /// Nothing in the way: `ro/` exists, empty and unwritable, and `ro/d1`
     /// has to be made inside it.

@@ -7,13 +7,13 @@
 //! The expected lines and exit codes are rsync 3.5.2's, measured on the same
 //! fixtures with a real foreign-owned symlink:
 //!
-//! - an existing destination directory: `change_dir#1` (main.c:777-781);
-//! - a directory the run creates: `change_dir#2` (main.c:837-839);
+//! - an existing destination directory: `change_dir#1` (main.c:809-813);
+//! - a directory the run creates: `change_dir#2` (main.c:891-893);
 //! - the parent of a single-file destination: `change_dir#3`
-//!   (main.c:865-868).
+//!   (main.c:919-922).
 //!
 //! All three exit `RERR_FILESELECT` (3) after the refusal line
-//! (syscall.c:561-564). One deliberate deviation: 3.5.2 creates the new
+//! (syscall.c:666-669). One deliberate deviation: 3.5.2 creates the new
 //! directory through the symlink before `change_dir#2` refuses it, leaving
 //! `outside/newdir` behind; oc refuses before creating anything.
 
@@ -264,10 +264,10 @@ mod untrusted_destination_symlink {
 
     /// `--mkpath` builds a single-file destination's missing parents the way
     /// 3.5.2's `make_path()` does, through `do_mkdir_at()`
-    /// (syscall.c:2290-2335). A relative destination takes the
+    /// (syscall.c:2624-2669). A relative destination takes the
     /// `secure_relative_dirfd()` arm: an in-tree symlink is followed and one
     /// that leaves the tree fails the mkdir with `ELOOP`, whoever owns it
-    /// (main.c:757-760, :819, exit 11). Cells with a relative destination
+    /// (main.c:789-792, :873, exit 11). Cells with a relative destination
     /// run with the cwd at the fixture base; nextest gives each test its own
     /// process.
     mod mkpath {
@@ -401,7 +401,7 @@ mod untrusted_destination_symlink {
             );
         }
 
-        /// `--insecure-links` turns off both arms (syscall.c:117-130
+        /// `--insecure-links` turns off both arms (syscall.c:136-149
         /// secure_relpath_active() returns 0 under symlink_optout_allowed()):
         /// even another user's absolute link is followed.
         #[test]

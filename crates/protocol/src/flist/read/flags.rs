@@ -17,7 +17,7 @@ use crate::flist::flags::{FileFlags, XMIT_EXTENDED_FLAGS, XMIT_IO_ERROR_ENDLIST}
 /// The first byte of each file entry encodes transmission flags that control
 /// which metadata fields follow. A zero byte signals end-of-list.
 ///
-/// upstream: flist.c:recv_file_entry() lines 760-780
+/// upstream: flist.c:recv_file_entry() lines 1089-1109
 #[derive(Debug)]
 pub enum FlagsResult {
     /// End of file list reached (zero flags byte).
@@ -50,7 +50,7 @@ impl FileListReader {
     /// `FlagsResult::IoError` for I/O error markers, or
     /// `FlagsResult::Flags` for valid entry flags.
     ///
-    /// upstream: flist.c:recv_file_entry() lines 2660-2705
+    /// upstream: flist.c:recv_file_entry() lines 3300-3345
     pub(super) fn read_flags<R: Read + ?Sized>(&self, reader: &mut R) -> io::Result<FlagsResult> {
         let use_varint = self.use_varint_flags();
 
@@ -73,7 +73,7 @@ impl FileListReader {
             return Ok(FlagsResult::EndOfList);
         }
 
-        // upstream: flist.c:3211 - extended flags only exist in protocol >= 28.
+        // upstream: flist.c:3303 - extended flags only exist in protocol >= 28.
         // In protocol < 28, bit 2 is XMIT_SAME_RDEV_pre28, not XMIT_EXTENDED_FLAGS.
         let (ext_byte, ext16_byte) = if use_varint {
             (

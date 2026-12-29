@@ -46,8 +46,8 @@ use crate::frontend::execution::resolve_stop_options;
 ///
 /// upstream: pipe.c:144-149 - the forked child refuses it with the remote
 /// prefix and exits RERR_SYNTAX, then the parent reads EOF on the pipe and
-/// exits RERR_STREAMIO from whine_about_eof() (io.c:303). The child is past
-/// the parent's own parse_arguments() (options.c:2735 cleared
+/// exits RERR_STREAMIO from whine_about_eof() (io.c:309). The child is past
+/// the parent's own parse_arguments() (options.c:3223 cleared
 /// `am_starting_up`) and has not forked, so it is the lone `Receiver`:
 /// 3.5.2 prints `... at pipe.c(149) [Receiver=3.5.2]`.
 fn refuse_local_remote_option<Err: Write>(
@@ -84,7 +84,7 @@ where
         };
     };
     // upstream: main() sets the process up from the client's own options,
-    // which stay the sender's; pipe.c:131-148 local_child() re-parses `-M` in
+    // which stay the sender's; pipe.c:131-149 local_child() re-parses `-M` in
     // the forked receiver alone, after clearing its log file and chmod modes.
     let mut pass = Pass::process();
     let mut run = match translate(*client, &mut pass, stdout, stderr) {
@@ -106,7 +106,7 @@ where
 /// What a translation pass may do beyond turning options into a config.
 ///
 /// upstream: main() runs the process setup once on the client's own options;
-/// pipe.c:109-148 local_child() later re-runs parse_arguments() over `-M` in the
+/// pipe.c:109-149 local_child() later re-runs parse_arguments() over `-M` in the
 /// forked receiver without repeating it. The process pass owns every global and
 /// every read a second pass must not repeat.
 pub(crate) struct Pass {
@@ -173,7 +173,7 @@ impl Pass {
     }
 
     /// upstream: pipe.c:137-141 clears the receiver's inherited log file, and
-    /// a `-M--log-file` parsed after it (:143-148) opens the receiver's own.
+    /// a `-M--log-file` parsed after it (:144-149) opens the receiver's own.
     fn open_log_file(&mut self, path: &Path) -> Option<io::Result<File>> {
         if self.logs {
             return None;
@@ -218,7 +218,7 @@ where
     Out: Write,
     Err: Write,
 {
-    // upstream: progress.c:230-234 checks `tcgetpgrp(STDOUT_FILENO)` to
+    // upstream: progress.c:296-300 checks `tcgetpgrp(STDOUT_FILENO)` to
     // suppress progress when the process is not in the foreground terminal
     // group. We detect terminal status on the output destination (stdout
     // by default, stderr when msgs_to_stderr is active) to decide between
@@ -469,7 +469,7 @@ where
         stop_options,
         out_format,
         // `--dparam` never reaches here: `run` routes it to the daemon-option
-        // check first, as upstream's OPT_DAEMON does (options.c:871, 1538).
+        // check first, as upstream's OPT_DAEMON does (options.c:920, 1788).
         dparam: _,
         no_iconv,
         prefer_aes_gcm,
@@ -528,19 +528,19 @@ where
     }
     // Record `--8-bit-output` alongside the stderr routing so the notice render
     // boundary escapes a filename operand's bytes with the same `use_isprint`
-    // switch upstream's `rwrite()` applies (log.c:499 `!allow_8bit_chars`).
+    // switch upstream's `rwrite()` applies (log.c:691 `!allow_8bit_chars`).
     if pass.is_process() {
         crate::frontend::progress::diagnostic::set_eight_bit_output(eight_bit_output);
     }
     // Publish the same decision process-wide so the transfer engine's remote-frame
     // sink (a demuxed MSG_INFO/MSG_ERROR from the peer, written straight to the
     // terminal) escapes with the same switch. This mirrors upstream's file-scope
-    // `allow_8bit_chars` global, which every `rwrite()` boundary reads (log.c:425).
+    // `allow_8bit_chars` global, which every `rwrite()` boundary reads (log.c:691).
     if pass.is_process() {
         logging::escape::set_eight_bit_output(eight_bit_output);
-        // upstream: rsync.c:95-98 - a process that is not a server opens
+        // upstream: rsync.c:100-103 - a process that is not a server opens
         // `ic_chck` unless `-8` is in effect, so its terminal lines are checked
-        // against the locale charset (log.c:462-494). This path is the client;
+        // against the locale charset (log.c:652-686). This path is the client;
         // the server and daemon entry points never set it.
         logging::escape::set_message_charset_check(!eight_bit_output);
     }
@@ -552,8 +552,8 @@ where
     // The parser already folded `--quiet` into `verbosity = 0`, which is what
     // silences every verbosity-gated line. Upstream additionally keeps `quiet`
     // as its own global and consults it in the `FINFO` arm of `rwrite()`
-    // (log.c:344-345), so a notice it prints at DEFAULT verbosity - `skipping
-    // directory %s` (flist.c:1709) - still disappears under `-q`. Carrying the
+    // (log.c:613-614), so a notice it prints at DEFAULT verbosity - `skipping
+    // directory %s` (flist.c:1772) - still disappears under `-q`. Carrying the
     // flag past the parser is what makes those two states distinguishable.
     if pass.is_process() {
         logging::set_quiet(quiet);
@@ -562,7 +562,7 @@ where
 
     // Publish `--insecure-links` and `--confine-root` for the operator-path
     // ownership walk. Upstream reads its `insecure_links` and `confine_root`
-    // globals from inside `ona_open()` (syscall.c:380, :316-328), so the answer
+    // globals from inside `ona_open()` (syscall.c:505, :520-532), so the answer
     // reaches every operator-path open without any of them naming the flags;
     // this is where oc gives those globals a value. Without the root, a
     // `--confine-root` transfer walks ownership but measures against nothing,
@@ -571,7 +571,7 @@ where
     // Client side only. The daemon arm of `optout_allowed` reads the served
     // module's `insecure links` directive, which is not known until a module is
     // selected, and upstream is explicit that a peer-supplied
-    // `--insecure-links` must never reach it (syscall.c:134-138). Leaving the
+    // `--insecure-links` must never reach it (syscall.c:153-157). Leaving the
     // daemon on the default keeps the confinement fully engaged there.
     if pass.is_process() {
         fast_io::confinement::install_local_session(
@@ -655,15 +655,15 @@ where
     let mut remainder = match extract_operands(raw_remainder) {
         Ok(operands) => operands,
         Err(unsupported) => {
-            // upstream: options.c:933 option_error() prints the token through
-            // rprintf(FERROR, ...), so log.c:499 escapes a control byte in it.
+            // upstream: options.c:982 option_error() prints the token through
+            // rprintf(FERROR, ...), so log.c:691 escapes a control byte in it.
             let line = unsupported.refusal_line(stderr.brand().client_program_name());
             let _ = stderr.write_escaped_line(&line);
             return Err(fail_with_message(unsupported.to_message(), stderr));
         }
     };
 
-    // upstream: batch.c:305-311 elides `cooked_argv`, the operands as parsed,
+    // upstream: batch.c:306-312 elides `cooked_argv`, the operands as parsed,
     // from the replay script; keep them before any expansion or
     // `--files-from` merging rewrites the list.
     let cooked_operands = remainder.clone();
@@ -700,15 +700,15 @@ where
     // the protocol-gated `--stats` lines; a legacy (< 28) value is validated
     // against the wire range only when an operand is remote.
     let has_remote_operand = remainder.iter().any(|op| operand_is_remote(op));
-    // upstream: main.c:1480-1507 start_client() - a remote first operand makes
+    // upstream: main.c:1608-1635 start_client() - a remote first operand makes
     // the client the receiver; anything else leaves it the sender.
     let client_role = if remainder.first().is_some_and(|op| operand_is_remote(op)) {
         Role::PreForkReceiver
     } else {
         Role::Sender
     };
-    // upstream: rsync.c:131-140 setup_iconv() runs once the client knows its
-    // role (main.c:664-679, after the transport is set up), so --help and
+    // upstream: rsync.c:136-145 setup_iconv() runs once the client knows its
+    // role (main.c:686-700, after the transport is set up), so --help and
     // --version never reach it and its trailer names the sender or Receiver.
     let iconv_setting = match resolve_iconv_setting(iconv.as_deref(), no_iconv) {
         Ok(setting) => setting,
@@ -717,7 +717,7 @@ where
     let desired_protocol =
         resolve_desired_protocol(protocol.as_ref(), has_remote_operand, client_role, stderr)?;
 
-    // upstream: options.c:2225-2229 `if (do_stats) parse_output_words("stats2", ...)`
+    // upstream: options.c:2509-2513 `if (do_stats) parse_output_words("stats2", ...)`
     // (or "stats3" with `-vv`). The legacy `--stats` flag maps to level 2; with
     // higher verbosity it bumps to level 3. A subsequent `--info=statsN` token
     // overrides this default inside `parse_info_settings`.
@@ -817,13 +817,13 @@ where
         .as_ref()
         .and_then(|value: &ParsedChown| value.group());
 
-    // upstream: options.c:2682 - only open files_from locally when the spec
+    // upstream: options.c:3147 - only open files_from locally when the spec
     // is NOT a hostspec. Remote files-from (`:path` or `host:path`) are read
     // by the server, so the client never opens them.
     let files_from_resolved = resolve_files_from_source(&files_from);
-    // upstream: main.c:1529-1533 start_client() - rprintf(FERROR) and
+    // upstream: main.c:1657-1661 start_client() - rprintf(FERROR) and
     // exit_cleanup(RERR_SYNTAX) once both operands proved local. --read-batch
-    // takes the other branch (main.c:1542) and never gets here.
+    // takes the other branch (main.c:1670) and never gets here.
     if files_from_resolved.is_remote() && !has_remote_operand && read_batch.is_none() {
         let cause = rsync_error!(
             1,
@@ -831,8 +831,8 @@ where
         );
         return Err(fail_with_setup_error(cause, Role::Sender, stderr));
     }
-    // upstream: options.c:2678-2679 - `--files-from=-` is the one descriptor 0,
-    // and a remote transfer gives it a single reader: main.c:1432-1435
+    // upstream: options.c:3143-3144 - `--files-from=-` is the one descriptor 0,
+    // and a remote transfer gives it a single reader: main.c:1550-1553
     // start_filesfrom_forwarding() on a pull. The transfer reads the list
     // there, so reading standard input here as well would leave it at end of
     // file and the sender would be forwarded an empty list.
@@ -850,7 +850,7 @@ where
     let files_from_active = !files_from.is_empty();
     let empty_file_list = files_from_active && !has_remote_operand && file_list_operands.is_empty();
 
-    // upstream: main.c:672, flist.c:2798-2803 - the sender of a local copy enters
+    // upstream: main.c:693, flist.c:2875-2880 - the sender of a local copy enters
     // the source argument and takes the names from the list. A split run needs
     // both; the operands below hold the two already joined.
     let listed_names = (files_from_active
@@ -902,7 +902,7 @@ where
             address_mode,
             bind_address: bind_address.as_ref(),
             connect_program: connect_program.as_ref(),
-            // upstream: main.c:1505 - only an explicit `-e` carries a
+            // upstream: main.c:1633 - only an explicit `-e` carries a
             // daemon listing over a remote shell.
             remote_shell: parsed
                 .remote_shell
@@ -921,12 +921,12 @@ where
 
     let implied_dirs_option = implied_dirs;
 
-    // upstream: options.c:2368-2373 - `if (files_from) { if (recurse == 1)
+    // upstream: options.c:2764-2769 - `if (files_from) { if (recurse == 1)
     // recurse = 0; ... }`. Only the value `-a` implies (recurse == 1,
-    // options.c:1664-1665 `if (!recurse) recurse = 1`) is cleared; an explicit `-r`
-    // sets recurse == 2 (options.c:630 `POPT_ARG_VAL, &recurse, 2`) and
+    // options.c:1923-1924 `if (!recurse) recurse = 1`) is cleared; an explicit `-r`
+    // sets recurse == 2 (options.c:661 `POPT_ARG_VAL, &recurse, 2`) and
     // SURVIVES --files-from, so upstream still recurses into a directory named
-    // in the list and still packs the compact `r` letter (options.c:2882).
+    // in the list and still packs the compact `r` letter (options.c:3436).
     //
     // `recursive_override` is `Some(true)` exactly for the forms whose recursion
     // outlives a files-from list (explicit `-r`, and `--old-dirs`), and `None`
@@ -939,29 +939,29 @@ where
         recursive
     };
 
-    // upstream: options.c:638 - `-d` sets `xfer_dirs = 2`. Capture that before
+    // upstream: options.c:668 - `-d` sets `xfer_dirs = 2`. Capture that before
     // the files-from default below folds the implied `xfer_dirs = 1` into the
     // same flag, because the compact `d` letter is packed only for the explicit
-    // level (options.c:2814-2816).
+    // level (options.c:3368-3370).
     let dirs_explicit = dirs == Some(true);
 
-    // upstream: options.c:2371-2372 - `if (xfer_dirs < 0) xfer_dirs = 1;` when
+    // upstream: options.c:2767-2768 - `if (xfer_dirs < 0) xfer_dirs = 1;` when
     // files_from is active. This is the implied level, not an explicit `-d`.
     let dirs = if files_from_active { Some(true) } else { dirs };
 
-    // upstream: compat.c:731-759 - a local transfer negotiates compat_flags
+    // upstream: compat.c:747-775 - a local transfer negotiates compat_flags
     // between its sender and receiving child, and batch.c records them in the
     // batch header so a reader decodes the file list and delta stream the
     // same way.
     //
-    // CF_INC_RECURSE follows set_allow_inc_recurse() (compat.c:162-180); the
+    // CF_INC_RECURSE follows set_allow_inc_recurse() (compat.c:167-185); the
     // engine then writes the file list in the incremental layout the bit
-    // promises, which an inc-recursive reader requires (flist.c:3230).
+    // promises, which an inc-recursive reader requires (flist.c:3333).
     let local_batch_compat_flags = {
         use protocol::CompatibilityFlags;
-        // upstream: compat.c:748-749 - a local transfer's child advertises 'u',
+        // upstream: compat.c:764-765 - a local transfer's child advertises 'u',
         // so CF_ID0_NAMES is set and the post-flist id lists carry the name of
-        // id 0 (uidlist.c:398-405).
+        // id 0 (uidlist.c:431-438).
         let flags = CompatibilityFlags::SAFE_FILE_LIST
             | CompatibilityFlags::AVOID_XATTR_OPTIMIZATION
             | CompatibilityFlags::CHECKSUM_SEED_FIX
@@ -983,7 +983,7 @@ where
         };
         #[cfg(unix)]
         let flags = flags | CompatibilityFlags::SYMLINK_TIMES;
-        // upstream: compat.c:737-739 - CF_SYMLINK_ICONV is gated on
+        // upstream: compat.c:753-755 - CF_SYMLINK_ICONV is gated on
         // `#ifdef ICONV_OPTION`. Mirror that with the `iconv` cargo feature
         // so batch headers from iconv-less builds do not advertise a
         // capability the writer cannot honour.
@@ -992,21 +992,21 @@ where
         flags.bits() as i32
     };
 
-    // upstream: compat.c:831-834 setup_protocol() -
+    // upstream: compat.c:847-850 setup_protocol() -
     //   if (!checksum_seed) checksum_seed = time(NULL) ^ (getpid() << 6);
     //   write_int(f_out, checksum_seed);
-    // The finalised seed is what io.c:2757 start_write_batch() records in the
-    // batch header, so an explicit --checksum-seed=N (options.c:861) must flow
+    // The finalised seed is what io.c:2892 start_write_batch() records in the
+    // batch header, so an explicit --checksum-seed=N (options.c:913) must flow
     // through unchanged and only an unset seed is derived from time/pid.
     let batch_checksum_seed = explicit_batch_seed(checksum_seed).unwrap_or_else(derive_batch_seed);
 
-    // upstream: batch.c:297 - write_arg(raw_argv[0]) writes the exact binary
+    // upstream: batch.c:298 - write_arg(raw_argv[0]) writes the exact binary
     // path the user invoked into the generated BATCH.sh, byte for byte.
     let invoker = std::env::args_os()
         .next()
         .unwrap_or_else(|| std::ffi::OsString::from("oc-rsync"));
 
-    // upstream: io.c:2761 write_int(batch_fd, protocol_version) - the header
+    // upstream: io.c:2889 write_int(batch_fd, protocol_version) - the header
     // records the protocol the run speaks, which `--protocol` lowers on a local
     // copy too, so a batch can be written for an older reader.
     let batch_protocol = i32::from(
@@ -1039,7 +1039,7 @@ where
         )
     } else {
         read_batch.as_ref().map(|path| {
-            // upstream: compat.c:612 - the reader refuses a batch newer than
+            // upstream: compat.c:617 - the reader refuses a batch newer than
             // the protocol it runs, so `--protocol` is the replay ceiling.
             BatchConfig::new(
                 BatchMode::Read,
@@ -1057,13 +1057,13 @@ where
             None => {}
             Some(Ok(file)) => {
                 log_file_for_local = Some(summary::LogFileConfig {
-                    // upstream: log.c:132-148 logit() - every log-file line is
+                    // upstream: log.c:179-204 logit() - every log-file line is
                     // stamped with `%Y/%m/%d %H:%M:%S [pid] `.
                     file: logging_sink::logfile::LogFileWriter::new(file),
                     format: template.clone(),
                 });
             }
-            // upstream: log.c:182-189 logfile_open() - a log file that cannot
+            // upstream: log.c:268-281 logfile_open() - a log file that cannot
             // be opened is reported and ignored; the transfer carries on.
             Some(Err(error)) => {
                 let line = logging::rsyserr_io(
@@ -1079,7 +1079,7 @@ where
     }
 
     // Build transfer operands early so we can check if this is a daemon transfer.
-    // upstream: flist.c:2799 - source dir is chdir target, not a transfer source
+    // upstream: flist.c:2876 - source dir is chdir target, not a transfer source
     // `has_remote_operand` was computed above (protocol resolution needs it).
     let mut transfer_operands = Vec::with_capacity(file_list_operands.len() + remainder.len());
     if files_from_active && !file_list_operands.is_empty() {
@@ -1089,7 +1089,7 @@ where
             // files_from_path and uses the source dir as base_dir for resolving
             // relative filenames. Individual file entries must NOT be operands -
             // they corrupt the generator's base_dir derivation (paths.first()).
-            // upstream: main.c:1344 client_run(), flist.c:2799 - argv[0] is the chdir
+            // upstream: main.c:1458 client_run(), flist.c:2876 - argv[0] is the chdir
             // target, filesfrom_fd is a separate channel.
             transfer_operands.extend(remainder);
         } else {
@@ -1135,12 +1135,12 @@ where
         return Err(exit_code);
     }
 
-    // upstream: batch.c:291 write_batch_shell_file() - the replay script reconstructs the original
+    // upstream: batch.c:292 write_batch_shell_file() - the replay script reconstructs the original
     // command's pass-through options (transfer-affecting flags like -a/-z/
     // --numeric-ids) from raw_argv, eliding the filename operands. Capture the
     // raw argv and operands so the batch script generator can re-emit them.
     let batch_config = batch_config.map(|cfg| {
-        // upstream: flist.c:3074-3075 - the writer omits the post-flist id-lists under
+        // upstream: flist.c:3166-3167 - the writer omits the post-flist id-lists under
         // --numeric-ids (numeric_ids is not a recorded stream flag), so carry it
         // into the batch config for both write and read modes.
         let cfg = cfg.with_numeric_ids(numeric_ids);
@@ -1152,21 +1152,21 @@ where
         }
     });
 
-    // upstream: options.c:812 - `--list-only` sets `list_only = 2`, the explicit
-    // form that server_options() forwards as `--list-only` (options.c:2923
+    // upstream: options.c:861 - `--list-only` sets `list_only = 2`, the explicit
+    // form that server_options() forwards as `--list-only` (options.c:3477
     // `list_only > 1`). The implicit `list_only |= 1` never reaches 2, so
     // it is never forwarded. Capture the explicit bit before the OR.
     let list_only_arg = list_only;
     let list_only = list_only || lists_only_operand;
 
-    // upstream: options.c:2386-2387 - relative_paths defaults to 1 when files_from
+    // upstream: options.c:2782-2783 - relative_paths defaults to 1 when files_from
     let effective_relative = if files_from_active && relative.is_none() {
         Some(true)
     } else {
         relative
     };
 
-    // upstream: options.c:2388-2389 - `if (!relative_paths) implied_dirs = 0;`.
+    // upstream: options.c:2784-2785 - `if (!relative_paths) implied_dirs = 0;`.
     // Implied directories only exist for relative-rooted transfer paths, so
     // when relative paths are disabled implied_dirs is forced off regardless
     // of any explicit `--implied-dirs`. Otherwise it defaults on.
@@ -1231,7 +1231,7 @@ where
     let prune_empty_dirs_flag = prune_empty_dirs.unwrap_or(false);
     let fsync_flag = fsync_option.unwrap_or(false);
     let append_enabled = append.unwrap_or(false);
-    // upstream: options.c:2606-2624 - `--append` and `--write-devices` each
+    // upstream: options.c:3031-3049 - `--append` and `--write-devices` each
     // force the global inplace flag on. Both live in
     // `engine::write_strategy::implies_inplace`, the single owner of the rule,
     // so this front end and the `ServerConfig` promotion cannot drift apart.
@@ -1245,7 +1245,7 @@ where
     let checksum_for_config = checksum.unwrap_or(false);
     let fuzzy_level_value = fuzzy.unwrap_or(0);
 
-    // upstream: options.c:2551-2563,2526,2945-2956 - the resolved
+    // upstream: options.c:2967-2979,2997,3499-3510 - the resolved
     // out-format string tells the server which placeholders it uses. Upstream
     // derives `stdout_format_has_i` from that resolved string, not from the `-i`
     // flag: an explicit `--out-format` without `%i` clears it even under `-i`
@@ -1471,7 +1471,7 @@ where
             name_level,
             crate::frontend::progress::NameOutputLevel::UpdatedAndUnchanged
         ))
-        // upstream: main.c:828 - `INFO_GTE(NAME, 1) || stdout_format_has_i`;
+        // upstream: main.c:882 - `INFO_GTE(NAME, 1) || stdout_format_has_i`;
         // `-v` raises NAME to 1 unless `--info=name0` overrode it.
         .with_created_directory_notice(
             out_format_forwards_i
@@ -1484,8 +1484,8 @@ where
                     verbosity > 0
                 },
         )
-        // upstream: log.c:997-1006 - the server half sends deleted names
-        // only under `INFO_GTE(DEL, 1) || stdout_format`; options.c:2560-2579
+        // upstream: log.c:1192-1201 - the server half sends deleted names
+        // only under `INFO_GTE(DEL, 1) || stdout_format`; options.c:2976-2995
         // sets `stdout_format` from `--out-format`, `-i` or `INFO_GTE(NAME, 1)`.
         .with_deletion_reports(
             out_format.is_some()
@@ -1531,10 +1531,10 @@ where
 
 /// Reports whether a local recording sets `CF_INC_RECURSE`.
 ///
-/// upstream: compat.c:163-181 set_allow_inc_recurse() - recursion without
+/// upstream: compat.c:167-185 set_allow_inc_recurse() - recursion without
 /// `--qsort` allows it, unless the receiving child deletes before or after the
 /// transfer, delays updates or prunes empty directories; `--no-inc-recursive`
-/// clears it outright (options.c:634).
+/// clears it outright (options.c:665).
 fn local_batch_inc_recurse(
     recursive: bool,
     inc_recursive: Option<bool>,
@@ -1557,12 +1557,12 @@ fn local_batch_inc_recurse(
 /// Returns the explicit checksum seed to record in a batch header, or `None`
 /// when the seed must be derived from time/pid.
 ///
-/// upstream: compat.c:832-833 `if (!checksum_seed) checksum_seed = ...` - the
-/// parsed `--checksum-seed=N` (options.c:861, an `int` defaulting to 0) is only
+/// upstream: compat.c:848-849 `if (!checksum_seed) checksum_seed = ...` - the
+/// parsed `--checksum-seed=N` (options.c:913, an `int` defaulting to 0) is only
 /// treated as user-supplied when it is non-zero. An explicit `--checksum-seed=0`
 /// is indistinguishable from an unset seed and therefore derives a fresh one,
 /// exactly like omitting the flag. `N` is already an `i32`, matching upstream's
-/// `int checksum_seed` (options.c:151), so it reaches the batch header verbatim.
+/// `int checksum_seed` (options.c:170), so it reaches the batch header verbatim.
 fn explicit_batch_seed(parsed: Option<i32>) -> Option<i32> {
     match parsed {
         Some(n) if n != 0 => Some(n),
@@ -1572,7 +1572,7 @@ fn explicit_batch_seed(parsed: Option<i32>) -> Option<i32> {
 
 /// Derives a checksum seed from the current time and pid.
 ///
-/// upstream: compat.c:833 `checksum_seed = time(NULL) ^ (getpid() << 6)`.
+/// upstream: compat.c:849 `checksum_seed = time(NULL) ^ (getpid() << 6)`.
 fn derive_batch_seed() -> i32 {
     use std::time::{SystemTime, UNIX_EPOCH};
     let timestamp = SystemTime::now()
@@ -1593,13 +1593,13 @@ fn derive_batch_seed() -> i32 {
 /// parent-component case (`--log-file=/tmp/somedir/rsync.log`, where the leaf
 /// does not exist yet) is not defended by `O_NOFOLLOW` alone.
 ///
-/// upstream: `syscall.c:744` `open_no_attacker_symlinks()` - the entry point for
+/// upstream: `syscall.c:861` `open_no_attacker_symlinks()` - the entry point for
 /// the opens that are not confined beneath a root, `--log-file` among them
-/// (`syscall.c:282-283`).
+/// (`syscall.c:326-327`).
 ///
-/// upstream: log.c:177 passes `0644`, not `0666`. The difference is observable:
+/// upstream: log.c:260 passes `0644`, not `0666`. The difference is observable:
 /// upstream additionally forces `umask(022 | orig_umask)` around the open
-/// (log.c:164), so it can never create a group- or world-writable log; passing
+/// (log.c:254), so it can never create a group- or world-writable log; passing
 /// `0666` here would do exactly that under a permissive umask. `0644` reaches
 /// upstream's fixed point without needing the umask dance.
 fn open_log_file(path: &Path) -> io::Result<File> {
@@ -1621,7 +1621,7 @@ mod tests {
 
     /// An explicit non-zero `--checksum-seed=N` must be recorded in the batch
     /// header verbatim so `--read-batch` replays with the identical seed.
-    /// upstream: compat.c:832-834 writes the parsed seed unchanged; io.c:2764
+    /// upstream: compat.c:848-850 writes the parsed seed unchanged; io.c:2892
     /// tees that same value into the header. Regressing this (e.g. always
     /// deriving a fresh seed) makes upstream `--read-batch` compute mismatched
     /// checksums against a batch oc-rsync wrote.
@@ -1631,7 +1631,7 @@ mod tests {
     }
 
     /// A negative seed must reach the batch header verbatim. upstream:
-    /// options.c:151 stores the seed in an `int` and io.c:2757
+    /// options.c:170 stores the seed in an `int` and io.c:2892
     /// `write_int(batch_fd, checksum_seed)` writes those same 32 bits, so a
     /// batch oc-rsync writes stays readable by upstream `--read-batch`.
     #[test]
@@ -1643,7 +1643,7 @@ mod tests {
         assert_eq!(explicit_batch_seed(Some(-1)), Some(-1));
     }
 
-    /// upstream: compat.c:832 `if (!checksum_seed)` treats an explicit
+    /// upstream: compat.c:848 `if (!checksum_seed)` treats an explicit
     /// `--checksum-seed=0` as unset, so it derives a fresh seed just like
     /// omitting the flag. Both must return `None` from the explicit-seed
     /// selector so the caller falls back to derivation.

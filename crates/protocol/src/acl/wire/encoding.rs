@@ -21,8 +21,8 @@ use crate::acl::constants::{ACCESS_SHIFT, ACL_VALID_NAME_BITS, ACL_VALID_OBJ_BIT
 ///
 /// # Upstream Reference
 ///
-/// See `acls.c` lines 52-57 for the encoding rationale, and
-/// `send_ida_entries()` (`acls.c:819-833`) for the encoder.
+/// See `acls.c` lines 54-59 for the encoding rationale, and
+/// `send_ida_entries()` (`acls.c:821-835`) for the encoder.
 pub(crate) fn encode_access(access: u32, include_name: bool) -> u32 {
     let perms = access & !NAME_IS_USER;
     let mut encoded = perms << ACCESS_SHIFT;
@@ -58,7 +58,7 @@ pub(crate) fn encode_access(access: u32, include_name: bool) -> u32 {
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `recv_acl_access()` in `acls.c` lines 902-925: named entries are
+/// Mirrors `recv_acl_access()` in `acls.c` lines 904-927: named entries are
 /// checked against `SMB_ACL_VALID_NAME_BITS` and object entries against
 /// `SMB_ACL_VALID_OBJ_BITS`, both `(4|2|1)` for POSIX ACLs.
 ///
@@ -69,7 +69,7 @@ pub(crate) fn decode_access(encoded: u32, is_name_entry: bool) -> io::Result<(u3
         let flags = encoded & 0x03;
         let mut access = encoded >> ACCESS_SHIFT;
 
-        // upstream: acls.c:909 rejects `access & ~SMB_ACL_VALID_NAME_BITS`
+        // upstream: acls.c:911 rejects `access & ~SMB_ACL_VALID_NAME_BITS`
         // after the shift, before folding in NAME_IS_USER.
         if access & !ACL_VALID_NAME_BITS != 0 {
             return Err(access_value_error(access));
@@ -82,7 +82,7 @@ pub(crate) fn decode_access(encoded: u32, is_name_entry: bool) -> io::Result<(u3
 
         Ok((access, name_follows))
     } else {
-        // upstream: acls.c:917 rejects `access & ~SMB_ACL_VALID_OBJ_BITS`.
+        // upstream: acls.c:919 rejects `access & ~SMB_ACL_VALID_OBJ_BITS`.
         if encoded & !ACL_VALID_OBJ_BITS != 0 {
             return Err(access_value_error(encoded));
         }
@@ -92,7 +92,7 @@ pub(crate) fn decode_access(encoded: u32, is_name_entry: bool) -> io::Result<(u3
 
 /// Builds the out-of-range access-bit error.
 ///
-/// upstream: acls.c:918-921 `recv_acl_access()` prints "value out of range"
+/// upstream: acls.c:920-923 `recv_acl_access()` prints "value out of range"
 /// and calls `exit_cleanup(RERR_STREAMIO)`. A bare `InvalidData` io::Error maps
 /// to `RERR_STREAMIO` (exit 12) via the core exit-code mapper
 /// (`exit_code/codes.rs`), so no dedicated error variant is introduced.

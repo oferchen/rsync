@@ -7,7 +7,7 @@ use std::num::{NonZeroU8, NonZeroU32};
 /// A basis smaller than one block still yields a usable index.
 ///
 /// Upstream runs `build_hash_table()` + `hash_search()` for any `s->count > 0`
-/// (`match.c:match_sums()`), and the short-block rule at `match.c:254-256`
+/// (`match.c:match_sums()`), and the short-block rule at `match.c:267-278`
 /// matches that lone block. Refusing to build the index here made the sender
 /// re-send every sub-block-size file entirely as literal data.
 #[test]

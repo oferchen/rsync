@@ -92,7 +92,7 @@ where
 
 /// Parses and resolves the `--protocol` argument into a [`ProtocolVersion`].
 ///
-/// upstream: `setup_protocol` (compat.c:601-641) runs for local copies too, so
+/// upstream: `setup_protocol` (compat.c:606-646) runs for local copies too, so
 /// upstream accepts `--protocol` on a local transfer (protocol `20..=33` all
 /// exit 0; local output is identical regardless). This build never negotiates a
 /// protocol for a local copy, so any accepted value is simply ignored there
@@ -102,7 +102,7 @@ where
 ///
 /// `client_role` is the role `setup_protocol` runs under on the client, which
 /// tags the trailer of a refused value: the sender, or the receiver before it
-/// forks when the first operand is remote (main.c:1480-1507 `start_client()`).
+/// forks when the first operand is remote (main.c:1608-1635 `start_client()`).
 pub(crate) fn resolve_desired_protocol<Err>(
     protocol: Option<&OsString>,
     has_remote_operand: bool,
@@ -117,8 +117,8 @@ where
     };
     match parse_protocol_version_arg(value.as_os_str(), has_remote_operand) {
         // A local copy negotiates nothing, but upstream still runs it at the
-        // requested protocol, which gates its `--stats` lines (compat.c:631-640,
-        // main.c:434-448), so the version is kept for both.
+        // requested protocol, which gates its `--stats` lines (compat.c:637-646,
+        // main.c:456-470), so the version is kept for both.
         Ok(ProtocolArg::Supported(version)) => Ok(Some(version)),
         Ok(ProtocolArg::LegacyLocalOnly(raw)) => {
             if has_remote_operand {
@@ -128,9 +128,9 @@ where
             }
         }
         Ok(ProtocolArg::PeerLimited) => Ok(None),
-        // upstream: options.c:2087-2090 formats popt's refusal as
-        // `"%s%s: %s\n"` behind the program name (options.c:933), and
-        // main.c:1916-1917 exits RERR_SYNTAX as the client.
+        // upstream: options.c:2379-2382 formats popt's refusal as
+        // `"%s%s: %s\n"` behind the program name (options.c:982), and
+        // main.c:2129-2130 exits RERR_SYNTAX as the client.
         Err(ProtocolArgError::NotAnInt(reason)) => {
             let program = stderr.brand().client_program_name();
             let value = value.to_string_lossy();
@@ -141,7 +141,7 @@ where
                 stderr,
             ))
         }
-        // upstream: compat.c:624-626, :633-635, :638-640 - each line is its own
+        // upstream: compat.c:629-631, :638-640, :643-645 - each line is its own
         // rprintf(FERROR, ...) ahead of exit_cleanup(RERR_PROTOCOL).
         Err(ProtocolArgError::Refused(lines)) => {
             for line in lines {
@@ -177,7 +177,7 @@ where
 ///
 /// `show_version` is a count: 1 = human-readable output (upstream `-V`),
 /// 2+ = machine-readable JSON (upstream `-VV`).
-/// upstream: options.c:2098-2099 - version_opt_cnt selects JSON vs human-readable
+/// upstream: options.c:2390-2391 - version_opt_cnt selects JSON vs human-readable
 pub(crate) fn maybe_print_help_or_version<Out>(
     show_help: bool,
     show_version: u8,
@@ -235,7 +235,7 @@ where
 /// Refuses `--munge-links` when `<root>/rsyncd-munged` is a directory, since
 /// a munged symlink would then resolve through it.
 ///
-/// upstream: options.c:2435-2443 `parse_arguments()` - stats `SYMLINK_PREFIX`
+/// upstream: options.c:2851-2859 `parse_arguments()` - stats `SYMLINK_PREFIX`
 /// with its trailing slash trimmed and exits `RERR_UNSUPPORTED`.
 pub(crate) fn refuse_unsafe_munge_links<Err: Write>(
     munge_links: bool,
@@ -456,7 +456,7 @@ mod tests {
         );
     }
 
-    /// upstream: options.c:2435-2443 - a client with `--munge-links` refuses
+    /// upstream: options.c:2851-2859 - a client with `--munge-links` refuses
     /// to run while `/rsyncd-munged` is a directory, with RERR_UNSUPPORTED.
     #[test]
     fn munge_links_refuses_when_the_prefix_dir_exists() {

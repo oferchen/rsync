@@ -8,12 +8,12 @@
 //! happened to exist at the destination and linked the group's new names to
 //! it. The run exited 0 with names holding data the source never had.
 //!
-//! upstream: generator.c:2585-2606 `handle_skipped_hlink()` and
-//! hlink.c:601-621 `skip_hard_link()` mark a skipped member
+//! upstream: generator.c:3019-3052 `handle_skipped_hlink()` and
+//! hlink.c:618-645 `skip_hard_link()` mark a skipped member
 //! `FLAG_SKIP_HLINK`; hlink.c:260-295 `check_prior()` never links to one, and
 //! hlink.c:313-324 `hard_link_check()` makes the next member the group's
 //! "virtual first", which is transferred like any other file. A size limit
-//! (generator.c:2159-2173) skips without that call, and every member has the
+//! (generator.c:2562-2576) skips without that call, and every member has the
 //! same size, so nothing of the group is created.
 //!
 //! Each cell compares the destination tree and the exit code with those of
@@ -289,7 +289,7 @@ const FAILED_TRANSFER: Cell = Cell {
 /// An identical `a1` in the `--compare-dest` directory keeps `a1` out of the
 /// transfer, yet the group is created whole.
 ///
-/// upstream: generator.c:2197-2202 - `try_dests_reg()` returning -2 leaves
+/// upstream: generator.c:2631-2637 - `try_dests_reg()` returning -2 leaves
 /// the name absent without `handle_skipped_hlink()`, so the next member is
 /// transferred and `a1` is linked to it.
 const COMPARE_DEST: Cell = Cell {

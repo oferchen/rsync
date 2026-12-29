@@ -68,7 +68,7 @@ impl MetadataOptions {
     /// Upstream's `am_root` for the ownership gates: `--super` or
     /// `--no-super` when given, else whether the effective uid is root.
     ///
-    /// upstream: options.c:671-672, main.c:1877. The euid is the cached libc
+    /// upstream: options.c:703-704, main.c:2090. The euid is the cached libc
     /// identity, so fakeroot's faked root counts as root as it does upstream.
     #[must_use]
     pub fn am_root(&self) -> bool {
@@ -115,7 +115,7 @@ impl MetadataOptions {
     /// `fast_io::secure_chmod_at`) must bypass that guard, because the user
     /// has explicitly opted into following dest-side symlinks-to-dirs.
     ///
-    /// upstream: generator.c:1782 - `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`.
+    /// upstream: generator.c:2153 - `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`.
     #[must_use]
     pub const fn keep_dirlinks(&self) -> bool {
         self.keep_dirlinks
@@ -158,7 +158,7 @@ impl MetadataOptions {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2246` - `set_file_attrs()` is unconditionally called for
+    /// - `generator.c:2726` - `set_file_attrs()` is unconditionally called for
     ///   quick-check matched files. oc-rsync mirrors this by always calling the
     ///   apply chain when `requires_apply()` returns true.
     #[must_use]
@@ -179,7 +179,7 @@ impl MetadataOptions {
     /// How a path-based metadata apply resolves the destination's parent.
     ///
     /// - `--keep-dirlinks`: the operator opted into following dest-side
-    ///   symlinked directories (`generator.c:1745`,
+    ///   symlinked directories (`generator.c:2153`,
     ///   `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`), so the parent is
     ///   resolved through the ambient namespace.
     /// - Otherwise the op is anchored on a confined parent dirfd. When the

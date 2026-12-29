@@ -29,7 +29,7 @@ fn apply_include_directive(
         ));
     }
 
-    // upstream: params.c:419 include_config() stats the value as written, so a
+    // upstream: params.c:436 include_config() stats the value as written, so a
     // relative path names a file under the daemon's working directory, not
     // beside the including config.
     let include_path = daemon_parameter_path(trimmed);
@@ -80,7 +80,7 @@ fn apply_include_directive(
         return Ok(());
     }
 
-    // `&include`: upstream: loadparm.c:do_section:598-614 - `]push` saves
+    // `&include`: upstream: loadparm.c:do_section:616-632 - `]push` saves
     // `Vars`, `]reset` restores it before each later directory entry, and
     // `]pop` restores it at the end. Each of them also sets bInGlobalSection,
     // so the included file starts in, and the includer resumes in, the global

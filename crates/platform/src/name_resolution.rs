@@ -279,7 +279,7 @@ fn sid_rid(sid: &[u8]) -> Option<u32> {
 /// The C library's `getaddrinfo` `AI_NUMERICHOST` hint: accept only a
 /// numeric address, never a name to resolve.
 ///
-/// upstream: clientname.c:116-123 `client_name()` passes it with
+/// upstream: clientname.c:118-125 `client_name()` passes it with
 /// `SOCK_STREAM` to check a peer string is a numeric address.
 #[cfg(not(windows))]
 pub const AI_NUMERICHOST: i32 = libc::AI_NUMERICHOST;

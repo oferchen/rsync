@@ -311,7 +311,7 @@ fn perishable_cvs_rules_transfer_vs_deletion() {
     assert!(!set.allows(Path::new("file.bak"), false));
 
     // Deletion: the top-level scan runs with `ignore_perishable` unset
-    // (upstream delete.c:208), so perishable CVS rules protect a matching
+    // (upstream delete.c:297), so perishable CVS rules protect a matching
     // destination entry from `--delete` exactly like `--cvs-exclude --delete`
     // preserves a pre-existing `*.o` at the transfer root.
     assert!(!set.allows_deletion(Path::new("main.o"), false));

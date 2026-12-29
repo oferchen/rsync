@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 
 /// Resolves a `--files-from` CLI value into a `FilesFromSource`.
 ///
-/// The resolution mirrors upstream rsync's `options.c:2671-2731`:
+/// The resolution mirrors upstream rsync's `options.c:3136-3219`:
 /// - `"-"` means stdin
 /// - `:path` (bare colon prefix) means a remote file opened by the server
 ///   using the host taken from the transfer operand
 /// - `host:path` (hostspec form) means a remote file opened by the named
-///   host (must match the transfer host, validated in `main.c:1494` and `:1518`)
+///   host (must match the transfer host, validated in `main.c:1626` and `:1650`)
 /// - Otherwise, a local file read by the client
 ///
 /// Only the last `--files-from` argument takes effect, matching upstream
@@ -21,10 +21,10 @@ use std::path::{Path, PathBuf};
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:2627` - `check_for_hostspec()` detects `host:path` prefix
-/// - `options.c:2633-2634` - `files_from = p; filesfrom_host = h;`
-/// - `options.c:2635-2639` - `:-` (remote stdin) is rejected
-/// - `options.c:3311-3335` - `check_for_hostspec()` parses `host:path`
+/// - `options.c:3147` - `check_for_hostspec()` detects `host:path` prefix
+/// - `options.c:3153-3154` - `files_from = p; filesfrom_host = h;`
+/// - `options.c:3155-3159` - `:-` (remote stdin) is rejected
+/// - `options.c:3886-3910` - `check_for_hostspec()` parses `host:path`
 pub(crate) fn resolve_files_from_source(files_from: &[OsString]) -> core::client::FilesFromSource {
     use core::client::FilesFromSource;
 
@@ -49,7 +49,7 @@ pub(crate) fn resolve_files_from_source(files_from: &[OsString]) -> core::client
     // module specs (`host::module`). The latter is for daemon transfers,
     // which we do not currently support for files-from.
     if let Some((host, path)) = split_hostspec(&text) {
-        // upstream: options.c:3379-3403 / options.c:3211-3215 -
+        // upstream: options.c:3886-3910 / options.c:3711-3715 -
         // check_for_hostspec strips the host prefix and forwards the path to
         // the remote server. When the host resolves to localhost AND the
         // stripped path is openable on this client, emit the hybrid variant.
@@ -83,7 +83,7 @@ pub(crate) fn resolve_files_from_source(files_from: &[OsString]) -> core::client
 /// allowing a hybrid local-open + wire-forward dispatch.
 ///
 /// Deviation from upstream: upstream only compares `filesfrom_host` with the
-/// transfer host (`main.c:1494`, `:1518`); it has no `localhost` special case.
+/// transfer host (`main.c:1626`, `:1650`); it has no `localhost` special case.
 fn host_is_localhost(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
 }
@@ -92,7 +92,7 @@ fn host_is_localhost(host: &str) -> bool {
 /// hostspec. Returns `None` for local paths, Windows drive letters, daemon
 /// module specs (`::`), and URL forms.
 ///
-/// Based on `options.c:3311-3335 check_for_hostspec()`:
+/// Based on `options.c:3886-3910 check_for_hostspec()`:
 /// - Reject URL forms (`rsync://`); those are daemon URLs, handled elsewhere
 /// - Reject `host::module` (daemon module spec)
 /// - Reject paths beginning with `/` (no host part)
@@ -126,7 +126,7 @@ fn split_hostspec(text: &str) -> Option<(&str, &str)> {
         return None;
     }
 
-    // Reject `host:-` (upstream options.c:2690-2694 rejects remote stdin).
+    // Reject `host:-` (upstream options.c:3155-3159 rejects remote stdin).
     if rest == "-" {
         return None;
     }

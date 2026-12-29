@@ -8,7 +8,7 @@
 //! `/a\\/**`, which admits `a\/x`. The trailing backslash is the case
 //! CVE-2026-70461 mis-counted (NEWS.md, 3.5.2): left single, the rule would be
 //! `/a\/**`, which wildmatch reads as `/a/**`, so the receiver would refuse
-//! `a\/x` as an unrequested file-list name (flist.c:1368).
+//! `a\/x` as an unrequested file-list name (flist.c:1387).
 //!
 //! The sender reads a `--files-from` entry literally, but the receiver's rule
 //! for it turns wild on a `*` (exclude.c:509-516). `a/***` then carries

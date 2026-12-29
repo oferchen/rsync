@@ -1,6 +1,6 @@
 //! Tests verifying that --info=progress2 output format matches upstream rsync.
 //!
-//! Upstream rsync --info=progress2 format (progress.c:79-130):
+//! Upstream rsync --info=progress2 format (progress.c:86-146):
 //!
 //! **Final tick** (per file):
 //!   `         10,000 100%    0.50kB/s    0:00:01 (xfr#1, to-chk=2/3)`
@@ -49,7 +49,7 @@ fn validate_final_tick(line: &str) -> Result<(), String> {
     }
 
     // Must contain a percentage (digits followed by %; the percent field never
-    // uses a `??` sentinel - progress.c:128).
+    // uses a `??` sentinel - progress.c:133).
     if !trimmed.contains('%') {
         return Err(format!("final tick missing percentage: {trimmed:?}"));
     }
@@ -224,7 +224,7 @@ fn split_progress2_lines(output: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Upstream: progress.c:79-83 - the final tick of the last file emits
+/// Upstream: progress.c:86-90 - the final tick of the last file emits
 /// `(xfr#N, to-chk=0/T)` with a trailing newline.
 #[test]
 fn progress2_single_file_final_tick_matches_upstream_format() {
@@ -244,7 +244,7 @@ fn progress2_single_file_final_tick_matches_upstream_format() {
 
     // Final tick should show to-chk=0/2: the trailing-slash copy enumerates the
     // source root directory plus the single file, so `num_files == 2` (reg: 1,
-    // dir: 1). upstream: flist.c:3087 counts directories into stats.num_files,
+    // dir: 1). upstream: flist.c:3179 counts directories into stats.num_files,
     // so `rsync -r source/ dest` reports `to-chk=0/2` here. Verified against
     // rsync 3.4.4: `Number of files: 2 (reg: 1, dir: 1)`.
     assert!(
@@ -253,7 +253,7 @@ fn progress2_single_file_final_tick_matches_upstream_format() {
     );
 }
 
-/// Upstream: progress.c:101 - in-flight ticks in progress2 mode use trailing
+/// Upstream: progress.c:105 - in-flight ticks in progress2 mode use trailing
 /// spaces instead of the xfr/chk trailer.
 #[test]
 fn progress2_inflight_ticks_have_no_xfr_trailer() {
@@ -292,7 +292,7 @@ fn progress2_all_lines_match_upstream_format() {
     }
 }
 
-/// Upstream: progress.c:106-107 - rate field uses base-1024 scaling with
+/// Upstream: progress.c:112-115 - rate field uses base-1024 scaling with
 /// `kB/s`, `MB/s`, `GB/s` units. Verify the rate unit is one of these.
 #[test]
 fn progress2_rate_unit_matches_upstream_tiers() {
@@ -314,7 +314,7 @@ fn progress2_rate_unit_matches_upstream_tiers() {
     }
 }
 
-/// Upstream: progress.c:112-113 - time field uses `H:MM:SS` format
+/// Upstream: progress.c:120-121 - time field uses `H:MM:SS` format
 /// (`%4u:%02u:%02u`). For a fast transfer, this should be `0:00:0X`.
 #[test]
 fn progress2_time_field_uses_hmmss_format() {
@@ -329,7 +329,7 @@ fn progress2_time_field_uses_hmmss_format() {
     }
 }
 
-/// Upstream: progress.c:120 - bytes field uses 15-char right-aligned field
+/// Upstream: progress.c:136 - bytes field uses 15-char right-aligned field
 /// with thousands separators.
 #[test]
 fn progress2_bytes_field_uses_thousands_separator() {
@@ -345,7 +345,7 @@ fn progress2_bytes_field_uses_thousands_separator() {
     );
 }
 
-/// Upstream: progress.c:79-83 - multiple files produce sequential xfr#
+/// Upstream: progress.c:86-90 - multiple files produce sequential xfr#
 /// indices, with the final file showing `to-chk=0/N`.
 #[test]
 fn progress2_multiple_files_sequential_xfr_indices() {
@@ -416,7 +416,7 @@ fn progress2_multiple_files_all_final_ticks_match_format() {
     }
 }
 
-/// upstream: progress.c:120 - the bytes field width is 15 chars.
+/// upstream: progress.c:136 - the bytes field width is 15 chars.
 /// Verify `format_progress_bytes` + right-align produces 15-char field.
 #[test]
 fn progress2_bytes_field_width_15_chars() {
@@ -431,14 +431,14 @@ fn progress2_bytes_field_width_15_chars() {
     }
 }
 
-/// upstream: progress.c:120 - the percentage field is 4 chars wide.
+/// upstream: progress.c:136 - the percentage field is 4 chars wide.
 #[test]
 fn progress2_percentage_field_width_4_chars() {
     let test_cases: &[(u64, Option<u64>, &str)] = &[
         (0, Some(100), "  0%"),
         (50, Some(100), " 50%"),
         (100, Some(100), "100%"),
-        // upstream progress.c:119 - unknown total resolves to 100%, never `??%`.
+        // upstream progress.c:133 - unknown total resolves to 100%, never `??%`.
         (0, None, "100%"),
     ];
 
@@ -457,7 +457,7 @@ fn progress2_percentage_field_width_4_chars() {
     }
 }
 
-/// upstream: progress.c:106-107 - the rate field is 11 chars wide
+/// upstream: progress.c:112-115 - the rate field is 11 chars wide
 /// (7-char value + 4-char unit suffix).
 #[test]
 fn progress2_rate_field_width_11_chars() {
@@ -473,7 +473,7 @@ fn progress2_rate_field_width_11_chars() {
     }
 }
 
-/// upstream: progress.c:112-113 - the time field is 10 chars wide
+/// upstream: progress.c:120-121 - the time field is 10 chars wide
 /// (`%4u:%02u:%02u`).
 #[test]
 fn progress2_time_field_width_10_chars() {
@@ -495,7 +495,7 @@ fn progress2_time_field_width_10_chars() {
     }
 }
 
-/// upstream: progress.c:109-110 - overflow sentinel `??:??:??` right-aligned
+/// upstream: progress.c:117-118 - overflow sentinel `??:??:??` right-aligned
 /// in 10-char field produces `"  ??:??:??"`.
 #[test]
 fn progress2_time_overflow_sentinel_10_chars() {
@@ -505,7 +505,7 @@ fn progress2_time_overflow_sentinel_10_chars() {
     assert_eq!(padded, "  ??:??:??");
 }
 
-/// upstream: progress.c:106-107 - rate units use `kB/s`, `MB/s`, `GB/s`
+/// upstream: progress.c:112-115 - rate units use `kB/s`, `MB/s`, `GB/s`
 /// with base-1024 divisors. Verify the tier boundaries.
 #[test]
 fn progress2_rate_unit_tier_boundaries() {
@@ -665,9 +665,9 @@ fn progress2_cli_multiple_files_format_parity() {
 /// Verifies that the composed progress2 line (bytes + pct + rate + time +
 /// trailer) produces the correct field order and separators when assembled
 /// from the individual formatter functions, matching upstream's format
-/// string: `"\r%15s %3d%% %7.2f%s %s%s"` (progress.c:129).
+/// string: `"\r%15s %3d%% %7.2f%s %s%s"` (progress.c:141).
 ///
-/// upstream: progress.c:106-130 rprint_progress
+/// upstream: progress.c:115-146 rprint_progress
 #[test]
 fn progress2_composed_line_field_order_matches_upstream() {
     let bytes_field = format!(
@@ -708,7 +708,7 @@ fn progress2_composed_line_field_order_matches_upstream() {
 /// Verifies that an in-flight progress2 line (no xfr trailer, trailing spaces)
 /// has the correct field order when assembled from formatter functions.
 ///
-/// upstream: progress.c:101 - in-flight ticks emit trailing spaces
+/// upstream: progress.c:105 - in-flight ticks emit trailing spaces
 #[test]
 fn progress2_composed_inflight_line_field_order_matches_upstream() {
     let bytes_field = format!(

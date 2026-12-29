@@ -1,5 +1,5 @@
 //! A pull client names a file only once its temp file has opened, as
-//! upstream's receiver does (receiver.c:1254-1264: a failed `open_tmpfile()`
+//! upstream's receiver does (receiver.c:1398-1410: a failed `open_tmpfile()`
 //! `continue`s before `log_item()`). A file whose temp cannot be created shows
 //! its mkstemp error and no name line.
 //!

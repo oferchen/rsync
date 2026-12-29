@@ -1,7 +1,7 @@
 /// Normalises an `auth digest` value into a module's digest floor.
 ///
 /// An empty value is the same state as an absent directive: upstream guards the
-/// whole check with `if (min_digest && *min_digest)` (authenticate.c:313-314),
+/// whole check with `if (min_digest && *min_digest)` (authenticate.c:390-391),
 /// so `auth digest =` imposes no floor. Collapsing it to `None` here leaves the
 /// enforcement site one `Option` to reason about instead of a second
 /// present-but-empty state that every caller would have to remember.
@@ -15,7 +15,7 @@ fn normalize_auth_digest(value: &str) -> Option<String> {
 
 /// Splits a daemon config list value the way upstream's `conf_strtok` does.
 ///
-/// upstream: `util1.c:1029 conf_strtok()`. It has TWO modes, selected by the
+/// upstream: `util1.c:1162 conf_strtok()`. It has TWO modes, selected by the
 /// value itself:
 ///
 /// - the value starts (after leading whitespace) with `,` - split on COMMAS
@@ -25,15 +25,15 @@ fn normalize_auth_digest(value: &str) -> Option<String> {
 ///
 /// The leading comma is the documented opt-in for entries containing spaces,
 /// which is how a group name with a space is written. Upstream states the
-/// consequence of getting this wrong at `authenticate.c:350`: splitting such an
+/// consequence of getting this wrong at `authenticate.c:427`: splitting such an
 /// entry on whitespace "tore such an entry apart, so the rule the admin wrote
 /// never matched and a rule they never wrote appeared from its tail" - a
 /// false DENY and a false ALLOW at once.
 ///
 /// ⚠ SCOPE: upstream routes exactly TWO directives through `conf_strtok` -
-/// `auth users` (authenticate.c:356) and `gid` (clientserver.c:844, :861).
+/// `auth users` (authenticate.c:433) and `gid` (clientserver.c:884, :901).
 /// Everything else keeps its own splitter; in particular `hosts allow` /
-/// `hosts deny` use a plain `strtok(list2, " ,\t")` at `access.c:270` with NO
+/// `hosts deny` use a plain `strtok(list2, " ,\t")` at `access.c:337` with NO
 /// leading-comma mode. Do not widen this helper to those directives - that
 /// would introduce a divergence rather than remove one.
 fn conf_split(value: &str) -> Vec<&str> {
@@ -55,7 +55,7 @@ fn conf_split(value: &str) -> Vec<&str> {
 ///
 /// Every token becomes a rule, in order and in its original case: upstream
 /// tries each token against the connecting user with the case-sensitive
-/// `wildmatch` and stops at the first hit (authenticate.c:351-402), so
+/// `wildmatch` and stops at the first hit (authenticate.c:433-492), so
 /// `B*:rw b*:deny *` denies `bob`. Folding or de-duplicating names would drop
 /// the rule that decides. Group references using `@group` syntax are stored verbatim and resolved to
 /// membership at authentication time (see `authorize_auth_user`), matching
@@ -85,12 +85,12 @@ fn conf_split(value: &str) -> Vec<&str> {
 /// - bob is denied access
 /// - charlie has default access (uses module settings)
 pub(crate) fn parse_auth_user_list(value: &str) -> Vec<AuthUser> {
-    // upstream: authenticate.c:297-298 - an empty value lets anyone in.
+    // upstream: authenticate.c:379-380 - an empty value lets anyone in.
     if value.is_empty() {
         return Vec::new();
     }
 
-    // upstream: authenticate.c:351 iterates this value with conf_strtok(), so a
+    // upstream: authenticate.c:433 iterates this value with conf_strtok(), so a
     // leading comma opts the whole list into comma-only splitting and an entry
     // may then contain spaces (e.g. a group name like `@domain admins`). Each
     // token is kept verbatim (including `@group`) and matched at auth time.
@@ -103,7 +103,7 @@ pub(crate) fn parse_auth_user_list(value: &str) -> Vec<AuthUser> {
         .collect();
 
     // A value made only of separators still demands a login, and no rule can
-    // match it: every attempt ends in "no matching rule" (authenticate.c:406).
+    // match it: every attempt ends in "no matching rule" (authenticate.c:497).
     if rules.is_empty() {
         return vec![AuthUser::nobody()];
     }
@@ -112,7 +112,7 @@ pub(crate) fn parse_auth_user_list(value: &str) -> Vec<AuthUser> {
 
 /// Splits an `auth users` token into its name and access level.
 ///
-/// upstream: authenticate.c:354-366. The name ends at the FIRST `:`. Only the
+/// upstream: authenticate.c:436-448. The name ends at the FIRST `:`. Only the
 /// first letter after it is read (`d` for deny), or the first two for `ro` and
 /// `rw`, each case-insensitively, so `:Deny`, `:d` and `:RO` all take effect.
 /// Any other text leaves the default access, but the name is still cut at the
@@ -133,11 +133,11 @@ fn parse_access_suffix(entry: &str) -> (&str, UserAccessLevel) {
 
 /// Splits a `refuse options` value into its rules.
 ///
-/// upstream: options.c:1079-1093 set_refuse_options(). The only separator is
+/// upstream: options.c:1129-1143 set_refuse_options(). The only separator is
 /// the space character, and every token is applied in order with the last
 /// match winning, so `delete !delete delete` refuses `--delete`. Tokens keep
 /// their case because the rules are matched with the case-sensitive
-/// `wildmatch` (options.c:1000-1001): `H` names `--hard-links`, not `-h`. A
+/// `wildmatch` (options.c:1049-1050): `H` names `--hard-links`, not `-h`. A
 /// comma or tab is part of its token, as it is upstream.
 pub(crate) fn parse_refuse_option_list(value: &str) -> Vec<String> {
     value
@@ -161,7 +161,7 @@ enum BooleanDirective {
 
 /// Classifies a boolean directive value the way upstream `set_boolean()` does.
 ///
-/// upstream: loadparm.c:482-495. Accepts only `yes`/`true`/`1` and
+/// upstream: loadparm.c:495-513. Accepts only `yes`/`true`/`1` and
 /// `no`/`false`/`0` (case-insensitive); when `allow_unset` is set (P_BOOL3
 /// params) also accepts `unset`/`-1` as a tri-state. Upstream does NOT accept
 /// `on`/`off`.
@@ -194,9 +194,9 @@ pub(crate) fn parse_boolean_directive(value: &str) -> Option<bool> {
 /// `Some(flag)` for a concrete value. Returns `None` when the value is the
 /// BOOL3 `unset` tri-state (leave the setting unconfigured) or is malformed.
 ///
-/// upstream: loadparm.c:537-543 - `do_parameter()` calls `set_boolean()` and
+/// upstream: loadparm.c:555-561 - `do_parameter()` calls `set_boolean()` and
 /// ignores its failure return, so a badly formed boolean only warns
-/// (loadparm.c:491) and the directive's previous default is retained rather
+/// (loadparm.c:509) and the directive's previous default is retained rather
 /// than aborting the load.
 pub(crate) fn apply_bool3_directive(value: &str) -> Option<Option<bool>> {
     // upstream: loadparm.c set_boolean(pb, value, True) - `unset`/`-1` stores
@@ -224,7 +224,7 @@ pub(crate) fn apply_boolean_directive(value: &str, allow_unset: bool) -> Option<
 
 /// rsync 3.5.2's line for a value `set_boolean()` rejects.
 ///
-/// upstream: loadparm.c:491 - `rprintf(FLOG, "Badly formed boolean in
+/// upstream: loadparm.c:509 - `rprintf(FLOG, "Badly formed boolean in
 /// configuration file: \"%s\".\n", parmvalue)`.
 fn badly_formed_boolean_line(value: &str) -> String {
     format!("Badly formed boolean in configuration file: \"{value}\".")
@@ -233,7 +233,7 @@ fn badly_formed_boolean_line(value: &str) -> String {
 /// Strips trailing `/` characters from a `P_PATH` value, keeping at least one
 /// character.
 ///
-/// upstream: loadparm.c:562-569 `case P_PATH` - `while (len > 1 && ptr[len-1] ==
+/// upstream: loadparm.c:580-587 `case P_PATH` - `while (len > 1 && ptr[len-1] ==
 /// '/') len--`, so `/srv/data/` is stored as `/srv/data`, `//` becomes `/`, and
 /// a bare `/` is left unchanged. Applied to the `path` and `temp dir` directives.
 pub(crate) fn strip_trailing_slashes(value: &str) -> String {
@@ -247,7 +247,7 @@ pub(crate) fn strip_trailing_slashes(value: &str) -> String {
 
 /// Parses the leading integer of a config value the way C `atoi()` does.
 ///
-/// upstream: loadparm.c:550-552 stores `atoi(parmvalue)` for P_INTEGER
+/// upstream: loadparm.c:568-570 stores `atoi(parmvalue)` for P_INTEGER
 /// directives. `atoi` skips leading whitespace, reads an optional sign followed
 /// by the leading run of decimal digits, and stops at the first non-digit (so
 /// `"5x"` yields `5`). It yields `0` when no digits are present. Overflow
@@ -300,8 +300,8 @@ pub(crate) fn parse_numeric_identifier(value: &str) -> Option<u32> {
 /// that does not resolve, so the caller emits the same `invalid uid '<value>'`
 /// config error it already produced for a bad numeric id.
 ///
-/// upstream: uidlist.c:144 `user_to_uid()` called with `num_ok = True`
-/// (clientserver.c:835 `rsync_module()`) - a value made only of digits is `id_parse()`d, any
+/// upstream: uidlist.c:156 `user_to_uid()` called with `num_ok = True`
+/// (clientserver.c:875 `rsync_module()`) - a value made only of digits is `id_parse()`d, any
 /// other value goes through `getpwnam()`.
 pub(crate) fn parse_uid_setting(value: &str) -> Option<u32> {
     let trimmed = value.trim();
@@ -324,12 +324,12 @@ pub(crate) fn parse_uid_setting(value: &str) -> Option<u32> {
 /// `*` requests every group the target user belongs to; it must appear first,
 /// and any following tokens are extra explicit gids.
 ///
-/// upstream: clientserver.c:848-879 `rsync_module()` splits `lp_gid()` with
+/// upstream: clientserver.c:884-915 `rsync_module()` splits `lp_gid()` with
 /// `conf_strtok`; `*` triggers `want_all_groups`, and each remaining token is
 /// added via `add_a_group`. The whole list is later installed with
 /// `setgroups`, clearing inherited supplementary groups.
 pub(crate) fn parse_gid_setting(value: &str) -> Result<GidSetting, String> {
-    // upstream: clientserver.c:848 and :861 walk this value with conf_strtok(),
+    // upstream: clientserver.c:884 and :901 walk this value with conf_strtok(),
     // the same splitter `auth users` uses - so `gid = ,domain users` names ONE
     // group containing a space, not two groups.
     let mut tokens = conf_split(value).into_iter();
@@ -360,7 +360,7 @@ pub(crate) fn parse_gid_setting(value: &str) -> Result<GidSetting, String> {
 
 /// Returns the `gid` token upstream's rsync_module() refuses first.
 ///
-/// upstream: clientserver.c:848-874 walks the list with conf_strtok(); a `*`
+/// upstream: clientserver.c:884-910 walks the list with conf_strtok(); a `*`
 /// is honoured only as the first entry, and every other token goes through
 /// add_a_group(), which replies `@ERROR: invalid gid <token>` for the first
 /// one group_to_gid() cannot resolve (a later `*` included). Only called for a
@@ -385,8 +385,8 @@ fn rejected_gid_token(value: &str) -> String {
 /// resolved through the local NSS database (`getgrnam`). An unresolvable token
 /// is an error, matching the config value rejection upstream performs.
 ///
-/// upstream: uidlist.c:170 `group_to_gid()` called with `num_ok = True`
-/// (clientserver.c:701 `add_a_group()`) - a digits-only token is `id_parse()`d,
+/// upstream: uidlist.c:182 `group_to_gid()` called with `num_ok = True`
+/// (clientserver.c:739 `add_a_group()`) - a digits-only token is `id_parse()`d,
 /// any other token goes through `getgrnam()`.
 fn parse_gid_token(token: &str) -> Result<u32, String> {
     if token.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -431,7 +431,7 @@ pub(crate) fn parse_max_connections_directive(value: &str) -> MaxConnections {
 mod conf_strtok_tests {
     use super::*;
 
-    // upstream: util1.c:1029 conf_strtok() - a value NOT starting with a comma
+    // upstream: util1.c:1162 conf_strtok() - a value NOT starting with a comma
     // splits on `" ,\t\r\n"`, so whitespace separates entries.
     #[test]
     fn without_a_leading_comma_whitespace_separates_entries() {

@@ -7,8 +7,8 @@
 //! # Upstream Reference
 //!
 //! - `sender.c:send_files()` - Main transfer loop
-//! - `flist.c:2739` - `send_file_list()` builds and sends file list
-//! - `main.c:921-952` - `read_final_goodbye()` protocol finalization
+//! - `flist.c:2827` - `send_file_list()` builds and sends file list
+//! - `main.c:978-1009` - `read_final_goodbye()` protocol finalization
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -41,7 +41,7 @@ pub(crate) struct SourceRemovalDrains {
 
 impl GeneratorContext {
     /// The file-list banner this sender prints on its own client-visible
-    /// output: upstream's choice in `send_file_list()` (flist.c:2772-2775)
+    /// output: upstream's choice in `send_file_list()` (flist.c:2849-2852)
     /// between `building file list ... done` and `sending incremental file
     /// list`, keyed on the negotiated `CF_INC_RECURSE` bit rather than on
     /// `--recursive`.
@@ -60,20 +60,20 @@ impl GeneratorContext {
     ///
     /// Upstream has no batched drain: `read_a_msg()` calls
     /// `successful_send(val)` the instant it demultiplexes a `MSG_SUCCESS`
-    /// frame (`io.c:1831-1845`), so the unlink - and the `FERROR_XFER` a
+    /// frame (`io.c:1943-1957`), so the unlink - and the `FERROR_XFER` a
     /// refused unlink raises - happens wherever the sender is doing I/O, inside
-    /// `send_files()` and again inside `read_final_goodbye()` (`main.c:1010`).
+    /// `send_files()` and again inside `read_final_goodbye()` (`main.c:1067`).
     /// Our reader accumulates the indices instead of dispatching them, so that
     /// eagerness has to be reproduced by draining at each point upstream would
     /// already have reacted.
     ///
     /// **Phase 1** runs before the sender answers the goodbye. That is the last
-    /// moment a diagnostic still reaches a pulling client: `sender.c:456-463`
+    /// moment a diagnostic still reaches a pulling client: `sender.c:470-477`
     /// ends every failing arm at `FERROR_XFER`, and it is the LOG CODE that
     /// carries the exit status, not an `io_error` bit - `rwrite()` sets
-    /// `got_xfer_error` (`log.c:337-338`) and, on a server, forwards the text
-    /// as `MSG_ERROR_XFER` (`log.c:357-367`) so the client sets it too, which
-    /// `cleanup.c:217-218` lifts to `RERR_PARTIAL` (23) at BOTH ends. Once the
+    /// `got_xfer_error` (`log.c:606-607`) and, on a server, forwards the text
+    /// as `MSG_ERROR_XFER` (`log.c:626-636`) so the client sets it too, which
+    /// `cleanup.c:236-237` lifts to `RERR_PARTIAL` (23) at BOTH ends. Once the
     /// sender writes its `NDX_DONE` the client writes its own and stops
     /// reading, so a frame written after that lands in a dead window and the
     /// client exits 0 for a destructive-intent option that did not do its job.
@@ -91,9 +91,9 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:1831-1845` - `MSG_SUCCESS` dispatches `successful_send(val)` inline
-    /// - `sender.c:396` - `successful_send()` performs the guarded unlink
-    /// - `main.c:1006-1010` - `read_final_goodbye()` still drives `read_a_msg()`
+    /// - `io.c:1943-1957` - `MSG_SUCCESS` dispatches `successful_send(val)` inline
+    /// - `sender.c:410` - `successful_send()` performs the guarded unlink
+    /// - `main.c:1063-1067` - `read_final_goodbye()` still drives `read_a_msg()`
     pub(crate) fn goodbye_draining_source_removals<R: Read, W: Write>(
         &mut self,
         io: &mut IoBuf<ServerReader<R>, W>,
@@ -128,8 +128,8 @@ impl GeneratorContext {
     /// # Upstream Reference
     ///
     /// - `sender.c:send_files()` - Main transfer loop
-    /// - `flist.c:2739` - `send_file_list()` builds and sends file list
-    /// - `main.c:921-952` - `read_final_goodbye()` protocol finalization
+    /// - `flist.c:2827` - `send_file_list()` builds and sends file list
+    /// - `main.c:978-1009` - `read_final_goodbye()` protocol finalization
     pub fn run<R: Read, W: Write>(
         &mut self,
         io: &mut IoBuf<ServerReader<R>, W>,
@@ -137,12 +137,12 @@ impl GeneratorContext {
         mut progress: Option<&mut dyn super::super::super::TransferProgressCallback>,
         mut itemize: Option<&mut dyn super::super::super::ItemizeCallback>,
     ) -> io::Result<GeneratorStats> {
-        // upstream: io.c:1728-1739 - MSG_BLOCK_STATS is valid on the sender only
+        // upstream: io.c:1833-1844 - MSG_BLOCK_STATS is valid on the sender only
         // once protocol 33 is negotiated; anywhere else it is an invalid message.
         if self.protocol.supports_block_stats() {
             io.input().accept_block_stats();
         }
-        // upstream: log.c:437-446 - a server sender's rwrite() frames a peer's
+        // upstream: log.c:626-635 - a server sender's rwrite() frames a peer's
         // MSG_INFO/MSG_ERROR back to the client; its stdout may be the stream.
         io.input()
             .set_local_role(crate::reader::LocalRole::from_client_mode(
@@ -161,10 +161,10 @@ impl GeneratorContext {
             })?;
         }
 
-        // upstream: main.c:1294 - recv_filter_list() in server mode
+        // upstream: main.c:1408 - recv_filter_list() in server mode
         self.receive_filter_list_if_server(io.input())?;
 
-        // upstream: flist.c:2772-2775 send_file_list() - a client-side sender
+        // upstream: flist.c:2849-2852 send_file_list() - a client-side sender
         // prints its file-list banner before the walk produces any per-file
         // output. Write it DIRECTLY to the client stream: the deferred
         // `info_log!` event buffer is only drained by the CLI after the live
@@ -177,9 +177,9 @@ impl GeneratorContext {
             flist_banner.start(FlistSide::Sender, out)
         })?;
 
-        // upstream: flist.c:2487-2514 - resolve --files-from paths if configured.
+        // upstream: flist.c:2564-2591 - resolve --files-from paths if configured.
         // Below protocol 31 the client forwards the names un-multiplexed, so
-        // they are read past the demultiplexer (flist.c:2792-2798).
+        // they are read past the demultiplexer (flist.c:2880-2886).
         let files_from_entries = if self.protocol.forwards_files_from_unmultiplexed() {
             self.resolve_files_from_paths(paths, &mut io.input().unframed())?
         } else {
@@ -191,13 +191,13 @@ impl GeneratorContext {
             .advance_to(TransferPhase::FileListTransfer)
             .map_err(crate::fsm_error)?;
 
-        // upstream: flist.c:2750 - send_file_list()
+        // upstream: flist.c:2827 - send_file_list()
         let file_count = {
             let _t = PhaseTimer::new("file-list-build-send");
             let build = match &files_from_entries {
-                // upstream: flist.c:2816-2821 - with a list, the names come
+                // upstream: flist.c:2893-2898 - with a list, the names come
                 // from it alone. One that names nothing sends nothing; the
-                // source argument is only its base (flist.c:2799-2803).
+                // source argument is only its base (flist.c:2876-2880).
                 Some(entries) => {
                     let base_dir = paths.first().cloned().unwrap_or_else(|| PathBuf::from("."));
                     self.build_file_list_with_base(&base_dir, entries)
@@ -218,20 +218,20 @@ impl GeneratorContext {
             self.flush_flist_diagnostics(io.output())?;
             self.send_file_list(io.output())?
         };
-        // upstream: flist.c:3048-3049 - finish_filelist_progress() once the
+        // upstream: flist.c:3140-3141 - finish_filelist_progress() once the
         // list (and its end marker) is on the wire.
         with_client_stream(msgs_to_stderr, |out| {
             flist_banner.finish(FlistSide::Sender, file_count, out)
         })?;
 
-        // upstream: acls.c:820-826 - named ACL-entry ids join the shared id-list
+        // upstream: acls.c:822-828 - named ACL-entry ids join the shared id-list
         // so the receiver remaps them like file owners. Runs after the file list
         // is sent (ACL cache complete) and before the id-list is transmitted.
         self.collect_acl_id_mappings()?;
         self.send_id_lists(io.output())?;
         self.send_io_error_flag(io.output())?;
 
-        // upstream: main.c:1396 - client_run() prints `file list sent` at
+        // upstream: main.c:1514 - client_run() prints `file list sent` at
         // DEBUG_GTE(FLIST, 3); the server sender has no such line.
         if self.config.connection.client_mode {
             protocol::flist::trace_file_list_sent();
@@ -242,14 +242,14 @@ impl GeneratorContext {
             .advance_to(TransferPhase::DeltaTransfer)
             .map_err(crate::fsm_error)?;
 
-        // upstream: main.c:994-1000 do_server_sender() -
+        // upstream: main.c:1051-1057 do_server_sender() -
         //   flist = send_file_list(f_out, argc, argv);
         //   if (!flist || flist->used == 0) { io_end_buffering_in(0); exit_cleanup(0); }
         //
         // An empty file list means every requested path failed to be listed
         // (missing source, unreadable directory, everything filtered out). The
         // peer's client_run() mirrors this: with an empty list it skips do_recv()
-        // entirely (main.c:1397-1409), so it never sends an ndx, never sends
+        // entirely (main.c:1519-1531), so it never sends an ndx, never sends
         // NDX_DONE, and never joins the goodbye handshake - it just reports the
         // io_error we already sent and waits in noop_io_until_death() for our FIN.
         // Entering send_files() here would block forever reading an ndx the peer
@@ -257,11 +257,11 @@ impl GeneratorContext {
         // connection down, which is what releases the peer.
         //
         // Server-side only, exactly as upstream: a client-mode sender (push)
-        // runs send_files() unconditionally from client_run() (main.c:1361).
+        // runs send_files() unconditionally from client_run() (main.c:1483).
         if file_count == 0 && !self.config.connection.client_mode {
-            // upstream: cleanup.c:195-196 - exit_cleanup(0) runs
+            // upstream: cleanup.c:213-214 - exit_cleanup(0) runs
             // io_flush(FULL_FLUSH). send_file_list() leaves its output
-            // buffered (main.c:1398 flushes it later on the normal path), so
+            // buffered (main.c:1520 flushes it later on the normal path), so
             // without this the peer never sees the end of the empty list.
             io.output().flush_all_pending()?;
             self.pipeline
@@ -285,7 +285,7 @@ impl GeneratorContext {
         }
 
         // INC_RECURSE sub-lists are sent lazily inside the loop via
-        // SegmentScheduler, matching upstream sender.c:524,550 cadence.
+        // SegmentScheduler, matching upstream sender.c:573,607 cadence.
         let transfer_result = {
             let _t = PhaseTimer::new("generator-transfer-loop");
             self.run_transfer_loop(io, &mut progress, &mut itemize)?
@@ -296,16 +296,16 @@ impl GeneratorContext {
             .advance_to(TransferPhase::Finalization)
             .map_err(crate::fsm_error)?;
 
-        // upstream: main.c:1004-1006 - do_server_sender() calls io_flush then handle_stats
+        // upstream: main.c:1061-1063 - do_server_sender() calls io_flush then handle_stats
         // before read_final_goodbye. Server-sender writes transfer stats to the wire;
         // client-sender handle_stats(-1) puts nothing on the wire but, under
         // --write-batch, writes the same five values straight to batch_fd
-        // (main.c:374-383). Both land BEFORE read_final_goodbye tees the goodbye
+        // (main.c:400-409). Both land BEFORE read_final_goodbye tees the goodbye
         // NDX_DONE, which is the order --read-batch parses them back in.
         //
-        // upstream: main.c:1005 io_flush(FULL_FLUSH) then main.c:334-335
+        // upstream: main.c:1062 io_flush(FULL_FLUSH) then main.c:356-357
         // handle_stats() caches stats.total_read/total_written (the raw descriptor
-        // counters, io.c:938/877) BEFORE the stats trailer and read_final_goodbye.
+        // counters, io.c:1002/935) BEFORE the stats trailer and read_final_goodbye.
         // Flush buffered transfer output to the transport counter, then snapshot
         // both raw wire totals here so the trailing stats + goodbye bytes stay
         // excluded, exactly as upstream's cache-then-write ordering does. Absent
@@ -346,8 +346,8 @@ impl GeneratorContext {
         // `goodbye_draining_source_removals`.
         self.goodbye_draining_source_removals(io, &mut ndx_read_codec, &mut ndx_write_codec)?;
 
-        // upstream: main.c:1011 - do_server_sender() runs io_flush(FULL_FLUSH)
-        // after read_final_goodbye(), and cleanup.c:194-195 flushes again on a
+        // upstream: main.c:1068 - do_server_sender() runs io_flush(FULL_FLUSH)
+        // after read_final_goodbye(), and cleanup.c:213-214 flushes again on a
         // clean exit_cleanup(0). The multiplex writer has no flushing Drop, so
         // a byte still buffered when the writer graph drops never reaches the
         // peer. Peer-already-closed is tolerated; every other error surfaces.
@@ -427,8 +427,8 @@ impl GeneratorContext {
             .advance_to(TransferPhase::Complete)
             .map_err(crate::fsm_error)?;
 
-        // upstream: log.c:417-418 - each MSG_ERROR_XFER the peer sends sets
-        // got_xfer_error on receipt; cleanup.c:217-218 then reports
+        // upstream: log.c:606-607 - each MSG_ERROR_XFER the peer sends sets
+        // got_xfer_error on receipt; cleanup.c:236-237 then reports
         // RERR_PARTIAL. The receiver emits MSG_ERROR_XFER when it cannot open a
         // file's output (e.g. mkstemp() denied by a read-only destination dir)
         // and discards the delta. Recorded as got_xfer_error rather than an
@@ -438,10 +438,10 @@ impl GeneratorContext {
             self.got_xfer_error = true;
         }
 
-        // upstream: handle_stats() reports stats.total_size (main.c:355
+        // upstream: handle_stats() reports stats.total_size (main.c:377
         // write_varlong30(f, stats.total_size, 3)), accumulated in
         // send_file_entry() as `F_LENGTH(file)` for regular files and symlinks
-        // only (flist.c:915-916). Read the value tallied at send time - summing
+        // only (flist.c:936-937). Read the value tallied at send time - summing
         // `self.file_list` here is wrong because INC_RECURSE drains sent
         // segments, leaving only the final sub-list, and would also count
         // directory sizes that upstream excludes.
@@ -455,7 +455,7 @@ impl GeneratorContext {
             num_specials: flist_send_stats.num_specials,
             files_transferred: transfer_result.files_transferred,
             transferred_file_size: transfer_result.transferred_file_size,
-            // upstream: main.c:330-331,457-460 - a client sender reports its own
+            // upstream: main.c:356-357,479-482 - a client sender reports its own
             // cached raw descriptor counters as "Total bytes sent/received". Use
             // the raw wire totals snapshotted at the handle_stats point above, not
             // the logical delta/token tallies.
@@ -463,7 +463,7 @@ impl GeneratorContext {
             bytes_read: total_read,
             matched_data: transfer_result.matched_data,
             literal_data: transfer_result.literal_data,
-            // upstream: io.c:1734 stores the remote receiver's count, read off
+            // upstream: io.c:1839 stores the remote receiver's count, read off
             // the wire before the final goodbye NDX_DONE; 0 when none arrived.
             touched_blocks_4k: io.input().touched_blocks_4k(),
             total_size: flist_send_stats.total_size,

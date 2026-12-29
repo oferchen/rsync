@@ -10,9 +10,9 @@
 //! Upstream's receiver discards the unverifiable data (the destination is left
 //! as it was) and queues a redo. It then reads each `NDX_DONE` as the sender's
 //! next phase boundary: `recv_files()` has no notion of a request still being
-//! outstanding (receiver.c:852-876 - `if (++phase > max_phase) break;`). The
+//! outstanding (receiver.c:917-950 - `if (++phase > max_phase) break;`). The
 //! transfer then hits end-of-stream, which is `whine_about_eof()`
-//! (io.c:282-304): "connection unexpectedly closed (N bytes received so far)",
+//! (io.c:288-310): "connection unexpectedly closed (N bytes received so far)",
 //! exit RERR_STREAMIO (12).
 //!
 //! oc used to stop at the first `NDX_DONE`, because the redo it had already
@@ -137,7 +137,7 @@ fn a_forged_partial_dir_basis_ends_on_the_broken_stream_like_upstream() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // upstream: io.c:298-303 - the whine, then exit_cleanup(RERR_STREAMIO).
+    // upstream: io.c:304-309 - the whine, then exit_cleanup(RERR_STREAMIO).
     assert_eq!(output.status.code(), Some(12), "got: {text}");
     assert!(
         text.contains("connection unexpectedly closed (")

@@ -2,7 +2,7 @@
 //! compact flag string at all.
 //!
 //! ```c
-//! /* options.c:2905-2907 server_options() */
+//! /* options.c:3459-3461 server_options() */
 //! if (x > 1)
 //!         args[ac++] = argstr;
 //! ```
@@ -11,7 +11,7 @@
 //! appends the `-e.` capability letters. Below 30 nothing is appended, so a
 //! flagless push sends `rsync --server . DEST`. 3.5.2's server parses that argv
 //! with the same popt table as any other, consumes `.` as its chdir slot and
-//! DEST as the destination (main.c:1207-1214 `do_server_recv()`), and
+//! DEST as the destination (main.c:1317-1324 `do_server_recv()`), and
 //! transfers. The oc server used to refuse it with "missing rsync server flag
 //! string", which the client reported as exit 12.
 //!

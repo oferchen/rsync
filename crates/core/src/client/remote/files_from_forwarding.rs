@@ -7,7 +7,7 @@
 //! # Upstream Reference
 //!
 //! - `io.c:forward_filesfrom_data()` - reads from local fd, writes to socket
-//! - `main.c:1226-1234,1428-1431` - `start_filesfrom_forwarding(filesfrom_fd)`
+//! - `main.c:1340-1348,1550-1553` - `start_filesfrom_forwarding(filesfrom_fd)`
 
 use crate::client::config::{ClientConfig, FilesFromSource};
 use crate::client::error::{ClientError, invalid_argument_error};
@@ -22,7 +22,7 @@ pub(crate) struct StagedFilesFrom {
     /// The same names before conversion, or `None` when nothing was
     /// converted and `wire` already holds them.
     ///
-    /// upstream: io.c:86 and io.c:512 call `add_implied_include()` on each
+    /// upstream: io.c:89 and io.c:531 call `add_implied_include()` on each
     /// name before `iconvbufs()` converts it, so the implied rules are in the
     /// local charset - the one received names are converted back into.
     pub(crate) local: Option<Vec<u8>>,
@@ -41,7 +41,7 @@ pub(crate) fn read_local_files_from_for_forwarding(
     config: &ClientConfig,
 ) -> Result<StagedFilesFrom, ClientError> {
     let eol_nulls = config.from0();
-    // upstream: compat.c:820-827 - filesfrom_convert is set when
+    // upstream: compat.c:836-843 - filesfrom_convert is set when
     // protect_args && files_from && (am_sender ? ic_send : ic_recv) != -1.
     // For pull, this peer is the receiver writing to the wire; the converter
     // transcodes from local charset to the UTF-8 wire encoding.
@@ -66,7 +66,7 @@ pub(crate) fn read_local_files_from_for_forwarding(
             read_path_into(path, &mut wire_data, eol_nulls)?;
         }
         FilesFromSource::HybridLocalRemote { local_path, .. } => {
-            // upstream: options.c:2675-2720 - a localhost:path hostspec is a
+            // upstream: options.c:3140-3185 - a localhost:path hostspec is a
             // single local fd. This function only runs on PULL (gated by the
             // resolver's stage_local_bytes), where the receiver opens the file
             // locally and forwards its bytes to the remote sender. The remote
@@ -103,7 +103,7 @@ fn read_path_into(
     wire_data: &mut Vec<u8>,
     eol_nulls: bool,
 ) -> Result<(), ClientError> {
-    // upstream: options.c:2719 - the same `open_no_attacker_symlinks()` guard
+    // upstream: options.c:3184 - the same `open_no_attacker_symlinks()` guard
     // as the local read. Forwarding the list to a remote sender does not make
     // the local path any less operator-supplied.
     let mut file = super::operator_file::open_read(path).map_err(|e| {

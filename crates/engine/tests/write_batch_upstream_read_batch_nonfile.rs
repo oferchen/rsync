@@ -15,9 +15,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:1869-1872`/`:2003-2009`/`:2093-2096 itemize()`,
-//!   `receiver.c:918-971` (`stats.created_{dirs,symlinks,specials}`),
-//!   `receiver.c:738 no_batched_update()` (a missing special entry aborts
+//! - `generator.c:2305-2308`/`:2447-2453`/`:2537-2540 itemize()`,
+//!   `receiver.c:992-1045` (`stats.created_{dirs,symlinks,specials}`),
+//!   `receiver.c:785 no_batched_update()` (a missing special entry aborts
 //!   the replay with exit 23).
 
 #![cfg(unix)]
@@ -96,7 +96,7 @@ fn upstream_read_batch_counts_created_dirs_symlinks_and_specials() {
     assert!(
         status.success(),
         "upstream --read-batch of an oc batch must not abort (a missing special entry \
-         triggers exit 23 via receiver.c:575 no_batched_update); stdout:\n{stdout}\n\
+         triggers exit 23 via receiver.c:602 no_batched_update); stdout:\n{stdout}\n\
          stderr:\n{}",
         String::from_utf8_lossy(&stderr)
     );

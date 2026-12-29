@@ -1,7 +1,7 @@
 //! `--delete-missing-args` must not empty a populated directory unless
 //! `--delete` or `--force` is in effect.
 //!
-//! upstream `generator.c:1786-1790` handles the mode-0 entry a missing operand
+//! upstream `generator.c:2157-2161` handles the mode-0 entry a missing operand
 //! becomes:
 //!
 //! ```text
@@ -14,10 +14,10 @@
 //! ```
 //!
 //! with `int del_opts = delete_mode || force_delete ? DEL_RECURSE : 0;`
-//! (`generator.c:1629`). Without `DEL_RECURSE`, `delete_dir_contents()` only
-//! probes (`delete.c:115-118`) and a populated directory comes back
+//! (`generator.c:1995`). Without `DEL_RECURSE`, `delete_dir_contents()` only
+//! probes (`delete.c:175-178`) and a populated directory comes back
 //! `DR_NOT_EMPTY` with `cannot delete non-empty directory: %s` at FINFO
-//! (`delete.c:178-180`); the directory and everything in it is kept and the
+//! (`delete.c:260-262`); the directory and everything in it is kept and the
 //! run still exits 0. An empty directory is removed either way.
 //!
 //! Ground truth, rsync 3.5.1 with `--delete-missing-args src/nope src/empty dst/`

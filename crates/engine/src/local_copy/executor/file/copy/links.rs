@@ -118,7 +118,7 @@ pub(super) fn process_links(
         ignore_times_enabled,
         checksum_enabled,
     )? {
-        // upstream: generator.c:1110-1235 try_dests_reg() - a LINK_DEST candidate
+        // upstream: generator.c:1388-1511 try_dests_reg() - a LINK_DEST candidate
         // that passes the quick-check (data matches) is hard-linked only when its
         // preserved attributes also match the source (match_level 3). When the
         // attributes differ (match_level 2) upstream does NOT hard-link: it falls
@@ -190,12 +190,12 @@ pub(super) fn process_links(
         // `hlink.c:251` belongs to maybe_hard_link(), the -H COHORT path, which
         // names the in-transfer group leader by its relative realname.
         // --link-dest goes through a DIFFERENT upstream function -
-        // hard_link_one(file, fname, oldname, terse) at hlink.c:475-492 - which
+        // hard_link_one(file, fname, oldname, terse) at hlink.c:489-506 - which
         // prints nothing on success and only rsyserr()s on failure. Its caller
         // try_dests_reg() (generator.c) then itemizes with an EMPTY xname, so
         // the itemize row is the only output upstream produces here.
 
-        // upstream: hlink.c:489-508 / generator.c:1159-1174 - a `--link-dest`
+        // upstream: hlink.c:489-508 / generator.c:1446-1457 - a `--link-dest`
         // cluster member is linked from the basis, so it ends up sharing the
         // same inode as its already-placed in-transfer leader. `maybe_hard_link`
         // then takes the same-inode branch, itemizing with an empty xname and
@@ -244,7 +244,7 @@ pub(super) fn process_links(
             Some(record_path),
             file_type,
         )?;
-        // upstream: generator.c:1151 try_dests_reg() - at match_level 3 the
+        // upstream: generator.c:1436 try_dests_reg() - at match_level 3 the
         // file is only hard-linked; set_file_attrs runs *only* under --atimes.
         // Rewriting metadata unconditionally would, under --fake-super, write a
         // `user.rsync.%stat` xattr onto the shared basis inode that upstream never
@@ -252,7 +252,7 @@ pub(super) fn process_links(
         // reference-copy path above, so `attrs_match` is always true here; the
         // non-Unix stub cannot evaluate attrs, so it reapplies as before.
         if !attrs_match || metadata_options.atimes() {
-            // upstream: generator.c:1176 - the generator's set_file_attrs().
+            // upstream: generator.c:1324 - the generator's set_file_attrs().
             let attrs = apply_file_metadata_with_options(destination, metadata, &metadata_options);
             context.settle_set_file_attrs("generator", attrs)?;
             #[cfg(all(unix, feature = "xattr"))]
@@ -294,7 +294,7 @@ pub(super) fn process_links(
         // and unnecessarily removes + re-creates the destination entry.
         if is_already_hardlinked(destination, &existing_target) {
             if let Some(existing) = existing_metadata {
-                // upstream: generator.c:2288 - the generator's set_file_attrs()
+                // upstream: generator.c:2726 - the generator's set_file_attrs()
                 // on an up-to-date file.
                 let attrs = ::metadata::apply_file_metadata_if_changed(
                     destination,
@@ -358,7 +358,7 @@ pub(super) fn process_links(
                 },
                 context.options().modify_window(),
             );
-            // upstream: hlink.c:246-249 + generator.c:570-573 - the hardlink
+            // upstream: hlink.c:246-249 + generator.c:616-619 - the hardlink
             // leader-reuse path emits `itemize(..., ITEM_LOCAL_CHANGE, ...)`,
             // and ITEM_REPORT_TIME fires whenever the leader's source mtime
             // differs from the existing destination alias's mtime, even
@@ -375,7 +375,7 @@ pub(super) fn process_links(
             // shares the source group leader's inode, `maybe_hard_link()`
             // calls `itemize(fname, file, ndx, statret, sxp,
             // ITEM_LOCAL_CHANGE | ITEM_XNAME_FOLLOWS, 0, "")` with an
-            // empty xname. `log.c:675-689` skips the `%L` `=> %s` suffix
+            // empty xname. `log.c:955-969` skips the `%L` `=> %s` suffix
             // when the xname is empty, so the upstream `-i` row for an
             // already-linked alias is `hf<dots>` with no trailer (line
             // 122 of `testsuite/itemize.test`: `hf$allspace foo/extra`).
@@ -524,7 +524,7 @@ pub(super) fn process_links(
         // follower must NOT overwrite that mapping with its own path; doing so
         // would point later followers at this alias instead of the holder.
         context.summary_mut().record_hard_link();
-        // upstream: hlink.c:246-249 + log.c:760-774 - thread the leader's
+        // upstream: hlink.c:246-249 + log.c:955-969 - thread the leader's
         // relative path through the snapshot's `symlink_target` slot so the
         // `%L` placeholder emits the upstream `=> %s` suffix. Strip the
         // destination root so the path is relative.
@@ -541,7 +541,7 @@ pub(super) fn process_links(
         // slots reflect the real deltas (mtime / perms / etc.) instead of
         // collapsing to all-dots-or-spaces.
         //
-        // upstream: generator.c:1179-1183 - the itemize for a hardlinked alias
+        // upstream: generator.c:1327-1330 - the itemize for a hardlinked alias
         // is computed with `statret = 1` against the group leader's stat
         // (`sxp->st`), not a (possibly absent) prior destination. Comparing the
         // source against the leader (`existing_target`) keeps the size/time/perm
@@ -581,7 +581,7 @@ pub(super) fn process_links(
             },
             context.options().modify_window(),
         );
-        // upstream: generator.c:570-573 - ITEM_REPORT_TIME fires for the
+        // upstream: generator.c:616-619 - ITEM_REPORT_TIME fires for the
         // hardlink-create path when the source mtime differs from the
         // existing destination alias, even without `-t`. Use `TransferTime`
         // (`T`) to mirror the `testsuite/itemize.test` golden at line 78.
@@ -604,7 +604,7 @@ pub(super) fn process_links(
         // upstream: hlink.c:224-258 maybe_hard_link() - a freshly linked
         // follower is itemized through atomic_create() with the follower's
         // *own* statret, which is < 0 when its destination did not yet exist.
-        // log.c:768-772 then sets ITEM_IS_NEW, filling attribute slots 2-10
+        // log.c:1048-1052 then sets ITEM_IS_NEW, filling attribute slots 2-10
         // with '+' so the row renders `hf+++++++++`. The already-shared-inode
         // (uptodate) alias is handled by the `is_already_hardlinked` branch
         // above and stays blank, so only a genuinely new follower is marked
@@ -617,7 +617,7 @@ pub(super) fn process_links(
         // A match bumps statret to 1, so the itemize above never sets
         // ITEM_IS_NEW and the follower renders blank (`hf          `) - mirroring
         // the leader that was itself satisfied from the alt-dest tree
-        // (generator.c:1073-1198 try_dests_reg). Mark the follower created only
+        // (generator.c:1388-1511 try_dests_reg). Mark the follower created only
         // when its destination is new AND no alt-dest basis satisfies it, so a
         // fresh local group still renders `hf+++++++++`.
         let matched_from_dests = !context.reference_directories().is_empty()
@@ -683,7 +683,7 @@ pub(super) fn process_links(
     {
         match decision {
             ReferenceDecision::Skip(basis) => {
-                // upstream: generator.c:1191,1143-1145 / rsync.c:828 - "is uptodate"
+                // upstream: generator.c:1466,1327-1330 / rsync.c:872 - "is uptodate"
                 // emitted at INFO_GTE(NAME, 2) when a reference-directory match
                 // means no transfer is needed. Rendered by the CLI from the
                 // MetadataReused event (cli::frontend::progress::render) so
@@ -691,24 +691,24 @@ pub(super) fn process_links(
                 // info_log! would route it through the post-summary
                 // diagnostic drain and break upstream ordering.
                 //
-                // upstream: generator.c:1336 - a `--compare-dest` match itemizes
+                // upstream: generator.c:1614 - a `--compare-dest` match itemizes
                 // `.f` against the compare basis (`sxp->st`), so the attribute
                 // columns reflect drift vs the basis, not the absent
                 // destination. Compare source against the basis with
                 // `destination_previously_existed = true` so identical files
                 // stay blank.
                 //
-                // upstream: generator.c:1152-1156 - the `find_exact_for_existing`
+                // upstream: generator.c:1437-1443 - the `find_exact_for_existing`
                 // unlink sits ABOVE the `alt_dest_type == LINK_DEST` branch, so an
                 // exact (match_level 3) basis clears a pre-existing destination for
                 // `--compare-dest` too, not only for `--link-dest`. That is the
                 // point of `--compare-dest`: the file lives in the reference tree,
                 // so the destination keeps only what differs, and leaving a
                 // redundant copy behind would defeat it. `find_exact_for_existing`
-                // is `statret == 0` at the call site (generator.c:2156) - i.e.
+                // is `statret == 0` at the call site (generator.c:2631) - i.e.
                 // exactly "the destination already exists".
                 //
-                // upstream: generator.c:1156 `goto got_nothing_for_ya` - a failed
+                // upstream: generator.c:1443 `goto got_nothing_for_ya` - a failed
                 // unlink (other than ENOENT, which `remove_existing_destination`
                 // already tolerates) abandons the basis match entirely, so the file
                 // transfers normally instead of being reported up to date over a
@@ -785,12 +785,12 @@ pub(super) fn process_links(
                 }
             }
             ReferenceDecision::Basis(basis) => {
-                // upstream: generator.c:2201-2205 - the level-1 file becomes
+                // upstream: generator.c:2636-2640 - the level-1 file becomes
                 // `fnamecmp`; the data still comes from the source.
                 alt_dest_basis = Some(basis);
             }
             ReferenceDecision::Copy(source) => {
-                // upstream: generator.c:1200-1209 - copy_altdest_file() copies
+                // upstream: generator.c:1476-1480 - copy_altdest_file() copies
                 // the basis into place and itemizes as ITEM_LOCAL_CHANGE (`c`).
                 // The copy still flows through the transfer pipeline via
                 // `copy_source_override`; `reference_basis` flags the record so
@@ -835,13 +835,13 @@ pub(super) fn process_links(
                 }
 
                 if degrade_to_copy {
-                    // upstream: generator.c:1200 try_a_copy - a cross-device
+                    // upstream: generator.c:1476 try_a_copy - a cross-device
                     // hard-link failure falls back to copy_altdest_file(), which
                     // still itemizes as a local change (`c`).
                     reference_basis = Some(path.clone());
                     copy_source_override = Some(AltCopySource::unchecked(path));
                 } else if copy_source_override.is_none() {
-                    // upstream: generator.c:1176 - the generator's set_file_attrs().
+                    // upstream: generator.c:1324 - the generator's set_file_attrs().
                     let attrs =
                         apply_file_metadata_with_options(destination, metadata, &metadata_options);
                     context.settle_set_file_attrs("generator", attrs)?;
@@ -863,7 +863,7 @@ pub(super) fn process_links(
                     // shared inode and followers inherit for free.
                     //
                     // upstream: hlink.c::hard_link_check returns 1 for
-                    // followers; generator.c:1943-1945 exits before
+                    // followers; generator.c:2383-2385 exits before
                     // set_file_attrs() so set_acl() is never invoked on a
                     // follower alias.
                     #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -879,7 +879,7 @@ pub(super) fn process_links(
                             Some(context.destination_root()),
                         )?;
                     }
-                    // upstream: hlink.c:236 - "%s => %s" at INFO_GTE(NAME, 1)
+                    // upstream: hlink.c:250 - "%s => %s" at INFO_GTE(NAME, 1)
                     // when a hard link is created from a reference directory.
                     info_log!(Name, 1, "{} => {}", record_path.display(), path.display());
                     context.record_hard_link(metadata, destination);
@@ -937,7 +937,7 @@ mod tests {
     //! link path. Strings are matched byte-for-byte against upstream rsync.
     //!
     //! upstream: log.c log_item / send_directory NAME emissions
-    //! upstream: hlink.c:251 ("=>"), generator.c:1191/1305 ("is uptodate").
+    //! upstream: hlink.c:251 ("=>"), generator.c:1466/1620 ("is uptodate").
 
     use logging::{DiagnosticEvent, InfoFlag, VerbosityConfig, drain_events, info_log, init};
 
@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn local_copy_hard_link_emission_matches_upstream() {
-        // upstream: hlink.c:236 - "%s => %s" at INFO_GTE(NAME, 1)
+        // upstream: hlink.c:250 - "%s => %s" at INFO_GTE(NAME, 1)
         init_name_level(1);
         info_log!(Name, 1, "{} => {}", "out/file.txt", "ref/file.txt");
         let msgs = name_messages();
@@ -976,7 +976,7 @@ mod tests {
 
     #[test]
     fn local_copy_uptodate_emission_matches_upstream() {
-        // upstream: rsync.c:824-828 - "%s is uptodate" at INFO_GTE(NAME, 2)
+        // upstream: rsync.c:868-872 - "%s is uptodate" at INFO_GTE(NAME, 2)
         init_name_level(2);
         info_log!(Name, 2, "{} is uptodate", "out/file.txt");
         let msgs = name_messages();
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn local_copy_uptodate_suppressed_below_level_two() {
-        // upstream: rsync.c:824 - INFO_GTE(NAME, 2) gates the emission
+        // upstream: rsync.c:868 - INFO_GTE(NAME, 2) gates the emission
         init_name_level(1);
         info_log!(Name, 2, "{} is uptodate", "out/file.txt");
         assert!(

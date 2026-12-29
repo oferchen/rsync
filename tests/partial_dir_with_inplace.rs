@@ -1,6 +1,6 @@
 //! `RSYNC_PARTIAL_DIR` and `--partial-dir` in a run that writes in place.
 //!
-//! upstream: options.c:2630-2657 - an in-place run refuses a `--partial-dir`
+//! upstream: options.c:3055-3082 - an in-place run refuses a `--partial-dir`
 //! option, however it is spelled, and never reads the environment variable.
 
 use std::fs;
@@ -83,7 +83,7 @@ fn server_arguments(options: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// upstream: options.c:2645, :3133-3134 - an in-place run clears
+/// upstream: options.c:3070, :3628-3629 - an in-place run clears
 /// `keep_partial`, so `--partial` does not reach the server.
 #[cfg(unix)]
 #[test]

@@ -34,14 +34,14 @@
 //!   name was sent or the lookup fails, the ACE is dropped.
 //!
 //! Deviation from upstream: upstream never drops a named entry; an id
-//! without a usable name is kept verbatim (`uidlist.c:281-282`) and applied
-//! as-is (`acls.c:399-409`). Windows has no numeric id to fall back on.
+//! without a usable name is kept verbatim (`uidlist.c:315-315`) and applied
+//! as-is (`acls.c:401-411`). Windows has no numeric id to fall back on.
 //!
 //! # Upstream Reference
 //!
-//! - `acls.c:837-898` (`send_rsync_acl`, `send_acl`)
-//! - `acls.c:961-1022` (`recv_rsync_acl`, `receive_acl`)
-//! - `acls.c:1087-1162` (`change_sacl_perms`), `acls.c:1423-1426` (`set_acl`)
+//! - `acls.c:839-900` (`send_rsync_acl`, `send_acl`)
+//! - `acls.c:963-1024` (`recv_rsync_acl`, `receive_acl`)
+//! - `acls.c:1089-1164` (`change_sacl_perms`), `acls.c:1425-1428` (`set_acl`)
 
 mod common;
 mod dacl;

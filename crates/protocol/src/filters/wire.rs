@@ -70,7 +70,7 @@ pub struct FilterRuleWireFormat {
     ///
     /// Upstream carries filter patterns as a raw `char *` end-to-end
     /// (`exclude.c:316` allocates `rule->pattern = new_array(char, ...)`;
-    /// `exclude.c:1937` writes it verbatim with `write_buf`; `exclude.c:1983`
+    /// `exclude.c:1957` writes it verbatim with `write_buf`; `exclude.c:2003`
     /// reads it back into a `char[]` with `read_sbuf`) and never validates the
     /// bytes as UTF-8. Storing an [`OsString`] rather than a `String` lets a
     /// pattern containing non-UTF-8 bytes round-trip through the wire
@@ -89,7 +89,7 @@ pub struct FilterRuleWireFormat {
     /// the body and is legal.
     ///
     /// upstream: exclude.c:1392-1393 parse_rule_tok() sets the flag;
-    /// exclude.c:1843-1844,1878 get_rule_prefix() writes `/` and returns NULL
+    /// exclude.c:1863-1864,1898 get_rule_prefix() writes `/` and returns NULL
     /// once the prefix outgrows `legal_len`.
     pub abs_path: bool,
     /// Marks the rule upstream implies for a relative `--partial-dir`.
@@ -98,7 +98,7 @@ pub struct FilterRuleWireFormat {
     /// always parses back as `false`. Its `perishable` flag is resolved by the
     /// sending client once the protocol is known, because upstream sets
     /// `FILTRULE_PERISHABLE` on it only when `!am_sender || protocol_version
-    /// >= 30` (compat.c:803-807).
+    /// >= 30` (compat.c:828-832).
     pub implied_partial_dir: bool,
     /// Marks a sender-side rule whose side comes from `--delete-excluded`
     /// elision rather than from `FILTRULE_SENDER_SIDE`, so its prefix carries
@@ -109,7 +109,7 @@ pub struct FilterRuleWireFormat {
     ///
     /// upstream: exclude.c:1478-1481 parse_rule_tok() sets the flag only on a
     /// rule parsed once `delete_excluded` is already set, while
-    /// exclude.c:1908-1911 send_rules() elides every unsided rule as
+    /// exclude.c:1928-1931 send_rules() elides every unsided rule as
     /// sender-only, wherever it sat on the command line.
     pub sender_side_by_elision: bool,
     /// Directory-only pattern (trailing `/`).
@@ -151,7 +151,7 @@ pub struct FilterRuleWireFormat {
     /// gating for CVS rules - kept local on a receiving client, and (for the
     /// `:C` per-directory merge) only crossing the wire on protocol >= 29.
     ///
-    /// upstream: exclude.c:1950-1968 send_filter_list() - the `-C` rules are
+    /// upstream: exclude.c:1970-1988 send_filter_list() - the `-C` rules are
     /// added to the transmitted list only when `am_sender`, and `:C` only when
     /// `protocol_version >= 29`; otherwise they are appended after `send_rules()`
     /// and stay local.
@@ -237,7 +237,7 @@ impl FilterRuleWireFormat {
 
 /// Reads a 4-byte little-endian integer from the stream.
 ///
-/// This mirrors upstream rsync's `read_int()` function in io.c:2010,
+/// This mirrors upstream rsync's `read_int()` function in io.c:2152,
 /// which reads 4 bytes and interprets them as a little-endian int32.
 fn read_i32_le(reader: &mut dyn Read) -> io::Result<i32> {
     let mut buf = [0u8; 4];
@@ -247,7 +247,7 @@ fn read_i32_le(reader: &mut dyn Read) -> io::Result<i32> {
 
 /// Writes a 4-byte little-endian integer to the stream.
 ///
-/// This mirrors upstream rsync's `write_int()` function in io.c:2387,
+/// This mirrors upstream rsync's `write_int()` function in io.c:2515,
 /// which writes 4 bytes as a little-endian int32.
 fn write_i32_le(writer: &mut dyn Write, value: i32) -> io::Result<()> {
     writer.write_all(&value.to_le_bytes())
@@ -290,13 +290,13 @@ fn wire_bytes_to_pattern(bytes: &[u8]) -> OsString {
 
 /// Largest filter-rule record accepted from a peer, in bytes.
 ///
-/// upstream: rsync.h:782-786 defines
+/// upstream: rsync.h:810-814 defines
 /// `BIGPATHBUFLEN = MAXPATHLEN < 4096 ? 4096+1024 : MAXPATHLEN+1024`, and
-/// `recv_filter_list` sizes its receive buffer with it (exclude.c:1973).
+/// `recv_filter_list` sizes its receive buffer with it (exclude.c:1993).
 ///
 /// The value is 5120 on every platform oc supports, but not for the same
-/// reason on each: rsync.h:762 defines `MAXPATHLEN 1024` only `#ifndef`, and
-/// rsync.h:390 includes `<sys/param.h>` first, so the system value wins - 4096
+/// reason on each: rsync.h:806 defines `MAXPATHLEN 1024` only `#ifndef`, and
+/// rsync.h:404 includes `<sys/param.h>` first, so the system value wins - 4096
 /// on Linux, 1024 on macOS. Linux takes the `MAXPATHLEN+1024` arm and macOS
 /// takes the `4096+1024` arm, and both land on 5120.
 ///
@@ -311,7 +311,7 @@ const MAX_FILTER_RULE_LEN: u32 = 5120;
 ///
 /// Reads a sequence of filter rules terminated by a 4-byte integer 0.
 /// Upstream uses `read_int()` / `write_int()` which are 4-byte little-endian integers,
-/// NOT varints. This matches upstream's recv_filter_list() in exclude.c:1971-1984.
+/// NOT varints. This matches upstream's recv_filter_list() in exclude.c:1991-2004.
 pub fn read_filter_list(
     reader: &mut dyn Read,
     protocol: ProtocolVersion,
@@ -326,8 +326,8 @@ pub fn read_filter_list(
             break;
         }
 
-        // upstream: exclude.c:1980-1981 - `recv_filter_list` reads into
-        // `char line[BIGPATHBUFLEN]` (:1973) and calls `overflow_exit("recv_rules")`
+        // upstream: exclude.c:2000-2001 - `recv_filter_list` reads into
+        // `char line[BIGPATHBUFLEN]` (:1993) and calls `overflow_exit("recv_rules")`
         // for `len >= sizeof line`. Its `len` is an `unsigned int`, so a negative
         // wire value widens to a huge unsigned and takes the SAME branch; casting
         // to u32 here reproduces that, which is why this one bound also subsumes
@@ -358,7 +358,7 @@ pub fn read_filter_list(
 /// wire input; only the I/O mechanism (await vs blocking) differs. Gated on
 /// `tokio-transfer`.
 ///
-/// This matches upstream's `recv_filter_list()` in `exclude.c:1971-1984`, which reads
+/// This matches upstream's `recv_filter_list()` in `exclude.c:1991-2004`, which reads
 /// 4-byte `read_int()` length prefixes until a zero terminator.
 ///
 /// # Errors
@@ -390,8 +390,8 @@ where
             break;
         }
 
-        // upstream: exclude.c:1980-1981 - `recv_filter_list` reads into
-        // `char line[BIGPATHBUFLEN]` (:1973) and calls `overflow_exit("recv_rules")`
+        // upstream: exclude.c:2000-2001 - `recv_filter_list` reads into
+        // `char line[BIGPATHBUFLEN]` (:1993) and calls `overflow_exit("recv_rules")`
         // for `len >= sizeof line`. Its `len` is an `unsigned int`, so a negative
         // wire value widens to a huge unsigned and takes the SAME branch; casting
         // to u32 here reproduces that, which is why this one bound also subsumes
@@ -417,7 +417,7 @@ where
 ///
 /// Writes a sequence of filter rules followed by a 4-byte zero terminator.
 /// Upstream uses `write_int()` which is a 4-byte little-endian integer, NOT varint.
-/// This matches upstream's send_filter_list() / send_rules() in exclude.c:1888-1964.
+/// This matches upstream's send_filter_list() / send_rules() in exclude.c:1908-1984.
 pub fn write_filter_list<W: Write>(
     writer: &mut W,
     rules: &[FilterRuleWireFormat],
@@ -444,7 +444,7 @@ pub fn write_filter_list<W: Write>(
 /// The rule-type prefix and every modifier byte are ASCII, so parsing scans
 /// the leading bytes directly and treats the remaining bytes as the raw
 /// pattern body. The pattern is never validated as UTF-8: upstream carries it
-/// as a raw `char *` (`exclude.c:1983` `read_sbuf` into a `char[]`), so a
+/// as a raw `char *` (`exclude.c:2003` `read_sbuf` into a `char[]`), so a
 /// non-UTF-8 pattern is preserved verbatim rather than rejected.
 fn parse_wire_rule(buf: &[u8], protocol: ProtocolVersion) -> io::Result<FilterRuleWireFormat> {
     if buf.is_empty() {
@@ -454,7 +454,7 @@ fn parse_wire_rule(buf: &[u8], protocol: ProtocolVersion) -> io::Result<FilterRu
         ));
     }
 
-    // upstream: exclude.c:1974 - protocol < 29 uses XFLG_OLD_PREFIXES
+    // upstream: exclude.c:1994 - protocol < 29 uses XFLG_OLD_PREFIXES
     if protocol.uses_old_prefixes() {
         return parse_wire_rule_old_prefix(buf);
     }
@@ -554,15 +554,15 @@ fn invalid_modifier(buf: &[u8], byte: u8, position: usize) -> io::Error {
 /// Parses a wire rule using modern prefix rules (protocol >= 29).
 ///
 /// Mirrors upstream `parse_rule_tok()` (exclude.c:1241-1487). `recv_filter_list()`
-/// (exclude.c:1971-1984) feeds peer bytes through that same parser with
+/// (exclude.c:1991-2004) feeds peer bytes through that same parser with
 /// `xflags = 0` at protocol >= 29, so every guard below applies to a wire rule
 /// exactly as it does to a command-line one.
 ///
 /// Upstream applies no `protocol_version` test anywhere in the modifier switch,
 /// which is why this function takes no protocol argument. The `p`-requires-30
 /// and `s`/`r`-require-29 rules are SENDER rules living in `get_rule_prefix`
-/// (exclude.c:1865-1877 - `s` at :1865-1867, `r` at :1868-1871, `p` at
-/// :1872-1877); applying them here made `-p foo` at protocol 29 decode to the
+/// (exclude.c:1885-1897 - `s` at :1885-1887, `r` at :1888-1891, `p` at
+/// :1892-1897); applying them here made `-p foo` at protocol 29 decode to the
 /// pattern `"p foo"`.
 fn parse_wire_rule_modern(buf: &[u8]) -> io::Result<FilterRuleWireFormat> {
     // The rule-type prefix is always a single ASCII byte, so decode it as a
@@ -633,7 +633,7 @@ fn parse_wire_rule_modern(buf: &[u8]) -> io::Result<FilterRuleWireFormat> {
                 // once NO_PREFIXES is set or the prefix already picked a side.
                 // Re-deriving the implied flags keeps an upstream peer's `:C`
                 // no-inherit/word-split semantics; get_rule_prefix collapses them
-                // back to a bare `C` (exclude.c:1847-1860 - the `C` arm emits
+                // back to a bare `C` (exclude.c:1867-1880 - the `C` arm emits
                 // just `C`, and the `else` branch that would have emitted
                 // `n`/`w`/`-`/`+` is skipped entirely), so a decoded `:C`
                 // re-encodes as `:C` with no double application.
@@ -753,10 +753,10 @@ fn strip_directory_suffix(rule: &mut FilterRuleWireFormat, pattern_bytes: &[u8])
 ///
 /// # Upstream Reference
 ///
-/// `exclude.c:1922-1927` - sender exits with RERR_PROTOCOL when prefix is NULL
+/// `exclude.c:1942-1947` - sender exits with RERR_PROTOCOL when prefix is NULL
 fn serialize_rule(rule: &FilterRuleWireFormat, protocol: ProtocolVersion) -> io::Result<Vec<u8>> {
     let prefix = super::prefix::build_rule_prefix(rule, protocol).ok_or_else(|| {
-        // upstream: exclude.c:1926 exit_cleanup(RERR_PROTOCOL) (exit 2). Tag the
+        // upstream: exclude.c:1946 exit_cleanup(RERR_PROTOCOL) (exit 2). Tag the
         // error so the core exit-code mapper yields RERR_PROTOCOL, not
         // RERR_STREAMIO(12).
         crate::protocol_violation::protocol_violation(
@@ -839,7 +839,7 @@ mod tests {
 
     /// A plain exclude round-trips at protocol 28, where the sender emits
     /// the bare pattern with no `"- "` prefix (upstream `get_rule_prefix()`
-    /// sets `legal_len = 0`, exclude.c:1841) and the receiver treats the
+    /// sets `legal_len = 0`, exclude.c:1861) and the receiver treats the
     /// old-style prefixes as optional (exclude.c:1276-1284).
     #[test]
     fn old_prefix_bare_exclude_roundtrip() {
@@ -1042,7 +1042,7 @@ mod tests {
         assert!(parsed[0].perishable);
     }
 
-    /// upstream: `exclude.c:1854-1859` get_rule_prefix() emits `-` between `w`
+    /// upstream: `exclude.c:1874-1879` get_rule_prefix() emits `-` between `w`
     /// and `e` when FILTRULE_NO_PREFIXES is set on a merge/dir-merge rule;
     /// `exclude.c:1381-1385` parse_rule_tok() accepts `-` after `:` or `.`.
     /// Round-trip ensures encode/decode parity for `:- .excl`.
@@ -1073,7 +1073,7 @@ mod tests {
     }
 
     /// upstream: `exclude.c:1386-1391` parse_rule_tok() - `+` after `:` or `.`
-    /// sets FILTRULE_NO_PREFIXES|FILTRULE_INCLUDE; `exclude.c:1855-1856`
+    /// sets FILTRULE_NO_PREFIXES|FILTRULE_INCLUDE; `exclude.c:1875-1876`
     /// get_rule_prefix() emits `+` when both bits are set.
     #[test]
     fn dir_merge_no_prefixes_plus_roundtrip() {
@@ -1151,7 +1151,7 @@ mod tests {
     }
 
     /// A protocol 28 peer gets the bare pattern: upstream writes no `s`
-    /// (exclude.c:1865-1867) and no `p` (exclude.c:1872-1874) below protocol
+    /// (exclude.c:1885-1887) and no `p` (exclude.c:1892-1894) below protocol
     /// 29/30, and the role-dependent refusals live at the transfer call site.
     /// A modifier that IS written still refuses - see
     /// `protocol_downgrade_rejects_written_modifier`.
@@ -1170,8 +1170,8 @@ mod tests {
         assert_eq!(buf, expected);
     }
 
-    /// upstream: exclude.c:1845-1846 writes `!` whatever the protocol, which
-    /// overflows `legal_len = 1` (:1878-1879), so the rule cannot be sent.
+    /// upstream: exclude.c:1865-1866 writes `!` whatever the protocol, which
+    /// overflows `legal_len = 1` (:1898-1899), so the rule cannot be sent.
     #[test]
     fn protocol_downgrade_rejects_written_modifier() {
         let mut rule = FilterRuleWireFormat::exclude("test".to_owned());
@@ -1185,8 +1185,8 @@ mod tests {
     /// A filter rule whose pattern contains a non-UTF-8 byte must round-trip
     /// through the wire serialize/parse pair byte-for-byte. Upstream carries the
     /// pattern as a raw `char *` and never validates it as UTF-8
-    /// (`exclude.c:1937` `write_buf(f_out, ent->pattern, len)` on send,
-    /// `exclude.c:1983` `read_sbuf(f_in, line, len)` into a `char[]` on recv),
+    /// (`exclude.c:1957` `write_buf(f_out, ent->pattern, len)` on send,
+    /// `exclude.c:2003` `read_sbuf(f_in, line, len)` into a `char[]` on recv),
     /// so a `0xFF` byte survives verbatim. Before the pattern became byte-based
     /// the reader rejected such a record as `InvalidData` (the pinned rejection
     /// is retired by this round-trip). The 0xFF byte cannot live in a `String`,

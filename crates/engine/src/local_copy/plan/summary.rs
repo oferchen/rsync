@@ -9,8 +9,8 @@ use std::time::Duration;
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:3236-3248` - `recv_file_list()` per-type tally.
-/// - `main.c:391-415` - `output_itemized_counts()` derives `reg`.
+/// - `flist.c:3339-3351` - `recv_file_list()` per-type tally.
+/// - `main.c:413-437` - `output_itemized_counts()` derives `reg`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FileTypeTotals {
     /// Directories in the file list (`stats.num_dirs`).
@@ -123,7 +123,7 @@ pub struct LocalCopySummary {
     fifos_created: u64,
     // Per-type counts of entries whose destination did NOT previously exist,
     // mirroring upstream's `stats.created_{files,symlinks,devices,specials}`
-    // accounting (receiver.c:924-938 / sender.c:586-600): every ITEM_IS_NEW
+    // accounting (receiver.c:998-1012 / sender.c:645-659): every ITEM_IS_NEW
     // entry bumps the created counter for its type, whether or not it moved
     // file data. Kept distinct from the "copied" tallies above, which also
     // count in-place updates of pre-existing files/symlinks/nodes. `created_dirs`
@@ -147,14 +147,14 @@ pub struct LocalCopySummary {
     bytes_copied: u64,
     matched_bytes: u64,
     // Distinct 4 KiB logical blocks the receiver wrote, for the protocol-33
-    // `Number of 4 KiB logical blocks touched` line. upstream: rsync.h:1100
-    // `stats.touched_blocks_4k`, accumulated by fileio.c:218
+    // `Number of 4 KiB logical blocks touched` line. upstream: rsync.h:1137
+    // `stats.touched_blocks_4k`, accumulated by fileio.c:236
     // track_block_touches().
     touched_blocks_4k: u64,
     // Cumulative delta-matcher diagnostics for the `-vv` `total:` line.
-    // upstream: match.c:510-512 folds each file's per-file `matches`,
+    // upstream: match.c:533-535 folds each file's per-file `matches`,
     // `hash_hits`, and `false_alarms` into `total_*` after `match_sums()`
-    // returns, and `match_report()` (match.c:480) prints the totals once. The
+    // returns, and `match_report()` (match.c:539) prints the totals once. The
     // local-copy executor has no forked sender running `match_sums()`, so it
     // accumulates the same running totals here.
     delta_matches: u64,
@@ -268,7 +268,7 @@ impl LocalCopySummary {
     /// before the transfer). Distinct from [`Self::files_copied`], which also
     /// counts in-place updates of pre-existing files.
     ///
-    /// upstream: receiver.c:924-938 / sender.c:595-608 - the reg portion of
+    /// upstream: receiver.c:998-1012 / sender.c:646-659 - the reg portion of
     /// `stats.created_files`, reported by `--stats` as
     /// `Number of created files: N (reg: X, ...)`.
     #[must_use]
@@ -280,7 +280,7 @@ impl LocalCopySummary {
     /// before the transfer). Distinct from [`Self::symlinks_copied`], which
     /// also counts re-pointed pre-existing links.
     ///
-    /// upstream: receiver.c:932-933 `stats.created_symlinks++`.
+    /// upstream: receiver.c:1006-1007 `stats.created_symlinks++`.
     #[must_use]
     pub const fn created_symlinks(&self) -> u64 {
         self.created_symlinks
@@ -289,7 +289,7 @@ impl LocalCopySummary {
     /// Returns the number of newly created device nodes (destination absent
     /// before the transfer).
     ///
-    /// upstream: receiver.c:935-936 `stats.created_devices++`.
+    /// upstream: receiver.c:1009-1010 `stats.created_devices++`.
     #[must_use]
     pub const fn created_devices(&self) -> u64 {
         self.created_devices
@@ -298,7 +298,7 @@ impl LocalCopySummary {
     /// Returns the number of newly created special files - FIFOs and sockets -
     /// (destination absent before the transfer).
     ///
-    /// upstream: receiver.c:937-938 `stats.created_specials++`.
+    /// upstream: receiver.c:1011-1012 `stats.created_specials++`.
     #[must_use]
     pub const fn created_specials(&self) -> u64 {
         self.created_specials
@@ -375,14 +375,14 @@ impl LocalCopySummary {
     /// Returns the number of distinct 4 KiB logical blocks the receiver wrote.
     ///
     /// Rendered as `Number of 4 KiB logical blocks touched` when the negotiated
-    /// protocol is 33 or newer. upstream: main.c:446-448 output_summary().
+    /// protocol is 33 or newer. upstream: main.c:468-470 output_summary().
     #[must_use]
     pub const fn touched_blocks_4k(&self) -> u64 {
         self.touched_blocks_4k
     }
 
     /// Adds `blocks` to the touched-block total, saturating at `INT64_MAX` like
-    /// upstream's `int64` counter (fileio.c:236-237).
+    /// upstream's `int64` counter (fileio.c:254-255).
     pub(in crate::local_copy) fn record_touched_blocks(&mut self, blocks: u64) {
         self.touched_blocks_4k = self
             .touched_blocks_4k
@@ -393,7 +393,7 @@ impl LocalCopySummary {
     /// Returns the number of basis blocks the delta matcher reused across the
     /// whole run - the `matches=` field of the `-vv` `total:` line.
     ///
-    /// upstream: `match.c:512` `total_matches`.
+    /// upstream: `match.c:535` `total_matches`.
     #[must_use]
     pub const fn delta_matches(&self) -> u64 {
         self.delta_matches
@@ -402,7 +402,7 @@ impl LocalCopySummary {
     /// Returns the run's cumulative delta-probe hash hits - the `hash_hits=`
     /// field of the `-vv` `total:` line.
     ///
-    /// upstream: `match.c:510` `total_hash_hits`. oc counts bithash-prefilter
+    /// upstream: `match.c:533` `total_hash_hits`. oc counts bithash-prefilter
     /// positives rather than upstream's `SUM2HASH` bucket hits; see
     /// [`crate::delta::ProbeCounters`] for why the two are not comparable.
     #[must_use]
@@ -413,7 +413,7 @@ impl LocalCopySummary {
     /// Returns the run's cumulative delta-probe false alarms - the
     /// `false_alarms=` field of the `-vv` `total:` line.
     ///
-    /// upstream: `match.c:511` `total_false_alarms`. See
+    /// upstream: `match.c:534` `total_false_alarms`. See
     /// [`crate::delta::ProbeCounters`] for oc's counting semantics.
     #[must_use]
     pub const fn delta_false_alarms(&self) -> u64 {
@@ -466,7 +466,7 @@ impl LocalCopySummary {
     ///
     /// Unlike [`Self::total_elapsed`] (the sum of per-file copy durations, which
     /// is ~0 for CoW/clonefile), this is a single span suitable for computing a
-    /// transfer rate that mirrors upstream `main.c:422` `bytes_per_sec_human_dnum`.
+    /// transfer rate that mirrors upstream `main.c:444` `bytes_per_sec_human_dnum`.
     #[must_use]
     pub const fn wall_clock_elapsed(&self) -> Duration {
         self.wall_clock_elapsed
@@ -559,7 +559,7 @@ impl LocalCopySummary {
     ///
     /// `sent` and `received` are what upstream's client half would have
     /// counted on the socketpair it shares with its forked server half
-    /// (main.c:334-335 handle_stats), as replayed by the local wire model.
+    /// (main.c:356-357 handle_stats), as replayed by the local wire model.
     pub(in crate::local_copy) const fn record_wire_totals(&mut self, sent: u64, received: u64) {
         self.bytes_sent = sent;
         self.bytes_received = received;
@@ -581,7 +581,7 @@ impl LocalCopySummary {
     ///
     /// Remote transfers take these from the sender's `flist_buildtime` and
     /// `flist_xfertime`: the peer's stats trailer on a pull, the local
-    /// generator on a push (`main.c:374-377`, `flist.c:3016-3044`).
+    /// generator on a push (`main.c:396-399`, `flist.c:3119-3147`).
     #[must_use]
     pub const fn with_file_list_times(mut self, generation_ms: u64, transfer_ms: u64) -> Self {
         self.file_list_generation = Duration::from_millis(generation_ms);
@@ -592,7 +592,7 @@ impl LocalCopySummary {
     /// Sets the touched-block total reported by a remote transfer.
     ///
     /// On a pull the local receiver counted it; on a push it arrives from the
-    /// remote receiver in `MSG_BLOCK_STATS` (io.c:1721-1732).
+    /// remote receiver in `MSG_BLOCK_STATS` (io.c:1833-1844).
     #[must_use]
     pub const fn with_touched_blocks_4k(mut self, blocks: u64) -> Self {
         self.touched_blocks_4k = blocks;
@@ -601,7 +601,7 @@ impl LocalCopySummary {
 
     /// Returns `true` when the transfer materialised the destination root directory.
     ///
-    /// upstream: main.c:829-830 - `rprintf(FINFO, "created directory %s\n", dest_path)`
+    /// upstream: main.c:883-884 - `rprintf(FINFO, "created directory %s\n", dest_path)`
     /// gated on `INFO_GTE(NAME, 1) || stdout_format_has_i`. The CLI mirrors this
     /// gate to emit the notice ahead of the per-entry itemize lines so the
     /// upstream `testsuite/itemize.test` golden matches.
@@ -615,7 +615,7 @@ impl LocalCopySummary {
     /// bumps the created-directory tally when the root is a real "." flist
     /// entry.
     ///
-    /// upstream: receiver.c:924-938 - the pre-flight mkdir of the destination
+    /// upstream: receiver.c:998-1012 - the pre-flight mkdir of the destination
     /// root sets ITEM_IS_NEW on the synthesized "." entry, so
     /// `stats.created_files++`/`stats.created_dirs++` count it - but ONLY when
     /// the flist actually carries that "." entry (a non-relative copy-contents
@@ -658,11 +658,11 @@ impl LocalCopySummary {
         created_stats: protocol::CreatedStats,
         file_type_totals: FileTypeTotals,
     ) -> Self {
-        // upstream: main.c:433 output_itemized_counts() - the "Number of
+        // upstream: main.c:455 output_itemized_counts() - the "Number of
         // files" line reports the total plus a per-type breakdown where the
         // regular-file count is the remainder (total minus dirs/links/devs/
         // specials). The receiver classifies the file list into these tallies
-        // (flist.c:3236-3248); reg is derived here so a remote pull prints the
+        // (flist.c:3339-3351); reg is derived here so a remote pull prints the
         // same `reg: R, dir: D, link: L` line as a local copy instead of
         // counting every entry as a regular file.
         let non_regular = file_type_totals
@@ -677,12 +677,12 @@ impl LocalCopySummary {
             devices_total: file_type_totals.devices,
             fifos_total: file_type_totals.specials,
             files_copied: files_transferred as u64,
-            // upstream: receiver.c:976 stats.total_transferred_size, computed
+            // upstream: receiver.c:1050 stats.total_transferred_size, computed
             // locally by the pulling client's receiver (never sent on the wire).
             transferred_file_size,
             // upstream never sends `stats.created_*` over the wire - the client
             // recomputes the "Number of created files" breakdown locally from
-            // its own itemize pass (receiver.c:924-938). For a remote pull the
+            // its own itemize pass (receiver.c:998-1012). For a remote pull the
             // receiver reconstructs it into `created_stats`; map each per-type
             // count through so the breakdown matches upstream (reg is the
             // derived remainder, distinct from `files_copied`, which also counts
@@ -696,9 +696,9 @@ impl LocalCopySummary {
             bytes_sent,
             bytes_copied: literal_data,
             matched_bytes: matched_data,
-            // upstream: flist.c:3345 - the pulling client's receiver accumulates
+            // upstream: flist.c:3437 - the pulling client's receiver accumulates
             // stats.flist_size from its own raw read counter across every
-            // recv_file_list() span; it is never sent over the wire (main.c:452
+            // recv_file_list() span; it is never sent over the wire (main.c:474
             // prints each role's local figure).
             file_list_size: flist_size,
             total_source_bytes,
@@ -735,10 +735,10 @@ impl LocalCopySummary {
         created_stats: protocol::CreatedStats,
         file_type_totals: FileTypeTotals,
     ) -> Self {
-        // upstream: main.c:433 output_itemized_counts() - "Number of files"
+        // upstream: main.c:455 output_itemized_counts() - "Number of files"
         // reports the total plus a per-type breakdown where reg is the
         // remainder. The sender tallies the typed counts in send_file_entry()
-        // (flist.c:726-746); reg is derived here so a push prints the same
+        // (flist.c:747-767); reg is derived here so a push prints the same
         // `reg: R, dir: D, link: L` line as a local copy instead of counting
         // every entry as a regular file.
         let non_regular = file_type_totals
@@ -753,12 +753,12 @@ impl LocalCopySummary {
             devices_total: file_type_totals.devices,
             fifos_total: file_type_totals.specials,
             files_copied: files_transferred as u64,
-            // upstream: sender.c:643 stats.total_transferred_size, computed
+            // upstream: sender.c:694 stats.total_transferred_size, computed
             // locally by the pushing client's sender (never sent on the wire).
             transferred_file_size,
             // See `from_receiver_stats`: on a push the local sender reconstructs
             // the created breakdown from the `ITEM_IS_NEW` iflags it reads off
-            // the wire (sender.c:587-600), so map each per-type count through.
+            // the wire (sender.c:646-659), so map each per-type count through.
             created_regular_files: created_stats.regular(),
             directories_created: created_stats.dirs,
             created_symlinks: created_stats.symlinks,
@@ -777,9 +777,9 @@ impl LocalCopySummary {
             total_elapsed: elapsed,
             wall_clock_elapsed: elapsed,
             // `file_list_size` stays 0 on a push: upstream's client sender
-            // samples stats.total_written around send_file_list (flist.c:2766,
-            // flist.c:3075), but the encoded list is still sitting unflushed in
-            // the 64 KiB iobuf.out (io.c:1567), so the raw counter has not
+            // samples stats.total_written around send_file_list (flist.c:2854,
+            // flist.c:3178), but the encoded list is still sitting unflushed in
+            // the 64 KiB iobuf.out (io.c:1675), so the raw counter has not
             // moved and the client prints `File list size: 0`.
             ..Default::default()
         }
@@ -792,9 +792,9 @@ impl LocalCopySummary {
     /// literal_bytes`, which silently assumed every non-literal byte came from
     /// a block match. Append mode falsifies that: the pre-existing prefix is
     /// neither literal nor matched, so the derivation counted the whole prefix
-    /// as matched while upstream reports zero. upstream: match.c:144 grows
+    /// as matched while upstream reports zero. upstream: match.c:151 grows
     /// `stats.matched_data` only inside `matched()`, and append mode never
-    /// reaches it (match.c:430-431 sets `last_match = s->flength; s->count =
+    /// reaches it (match.c:485-486 sets `last_match = s->flength; s->count =
     /// 0;` and the hash loop is skipped).
     pub(in crate::local_copy) fn record_file(
         &mut self,
@@ -824,7 +824,7 @@ impl LocalCopySummary {
     /// Folds one delta-scanned file's match diagnostics into the run totals
     /// rendered on the `-vv` `total:` line.
     ///
-    /// upstream: `match.c:510-512` - `total_hash_hits += hash_hits` etc. once
+    /// upstream: `match.c:533-535` - `total_hash_hits += hash_hits` etc. once
     /// per file, immediately after that file's `match_sums()` returns.
     pub(in crate::local_copy) fn record_delta_probe(
         &mut self,
@@ -839,12 +839,12 @@ impl LocalCopySummary {
     /// Records a would-be transfer for a `--dry-run`, mirroring upstream's
     /// sender under `dry_run`.
     ///
-    /// upstream: `sender.c:642-643` increments `stats.xferred_files` and
+    /// upstream: `sender.c:693-694` increments `stats.xferred_files` and
     /// `stats.total_transferred_size += F_LENGTH(file)` before the
     /// `if (!do_xfers)` guard, so both count the file even in a dry run. The
     /// guard then `continue`s before `match_sums()`, which is the sole place
-    /// `stats.literal_data` (`match.c:477`) and `stats.matched_data`
-    /// (`match.c:144`) are accumulated - so both stay 0 under `--dry-run`.
+    /// `stats.literal_data` (`match.c:536`) and `stats.matched_data`
+    /// (`match.c:151`) are accumulated - so both stay 0 under `--dry-run`.
     /// `transmitted` feeds `bytes_sent` (total written) exactly as `record_file`
     /// would, keeping the "Total bytes sent" line unchanged.
     pub(in crate::local_copy) fn record_dry_run_file(&mut self, file_size: u64, transmitted: u64) {
@@ -894,7 +894,7 @@ impl LocalCopySummary {
     ///
     /// A local copy always runs upstream's `send_file_list()`, so its
     /// "File list generation time" line is always printed
-    /// (`flist.c:3016-3020`, `main.c:453`).
+    /// (`flist.c:3119-3123`, `main.c:475`).
     pub(in crate::local_copy) fn finalize_file_list_generation(&mut self) {
         self.file_list_generation = Duration::from_millis(protocol::stats::flist_buildtime_ms(
             self.file_list_generation,
@@ -945,12 +945,12 @@ impl LocalCopySummary {
     /// dry-run modes, so `--stats` counts match upstream even when no file data
     /// moved (a new empty file, symlink, device, FIFO, or empty directory).
     ///
-    /// upstream: receiver.c:924-938 / sender.c:595-608 - `stats.created_*++`
+    /// upstream: receiver.c:998-1012 / sender.c:646-659 - `stats.created_*++`
     /// under the `iflags & ITEM_IS_NEW` guard, keyed by the entry's mode.
     /// Counts a regular file whose send was attempted but whose source could
     /// not be opened.
     ///
-    /// upstream: sender.c:633-643 - `stats.created_files` (for a new entry),
+    /// upstream: sender.c:684-694 - `stats.created_files` (for a new entry),
     /// `stats.xferred_files` and `stats.total_transferred_size` grow before
     /// the open, so a failed open still counts. Nothing was read, so literal
     /// and matched data are left alone.
@@ -1055,7 +1055,7 @@ mod tests {
     /// The receiver-measured flist span must reach the client summary.
     ///
     /// WHY: upstream never sends `stats.flist_size` over the wire - the pulling
-    /// client prints its own locally measured span (flist.c:3334, main.c:452).
+    /// client prints its own locally measured span (flist.c:3437, main.c:474).
     /// Before the fix the remote-pull constructor dropped it, so `--stats`
     /// printed `File list size: 0` on every remote transfer.
     #[test]
@@ -1085,7 +1085,7 @@ mod tests {
     /// entry was reported as `reg` and the dir/link/dev/special totals were zero
     /// (`Number of files: 6 (reg: 6)` instead of `(reg: 2, dir: 3, link: 1)`).
     ///
-    /// upstream: flist.c:3247-3259 per-type tally; main.c:391-415 derives `reg`.
+    /// upstream: flist.c:3339-3351 per-type tally; main.c:413-437 derives `reg`.
     #[test]
     fn from_receiver_stats_derives_file_type_breakdown() {
         let summary = LocalCopySummary::from_receiver_stats(
@@ -1217,7 +1217,7 @@ mod tests {
     /// instead of reporting the old over-count (`files_transferred`) with the
     /// dir/link/dev/special sub-counts stuck at zero.
     ///
-    /// upstream: receiver.c:924-938 / sender.c:595-608 - `stats.created_*`.
+    /// upstream: receiver.c:998-1012 / sender.c:646-659 - `stats.created_*`.
     #[test]
     fn from_receiver_stats_maps_created_breakdown() {
         let created_stats = protocol::CreatedStats {
@@ -1294,7 +1294,7 @@ mod tests {
     /// data, so every entry was reported as `reg` (`Number of files: 6 (reg:
     /// 6)` instead of `(reg: 3, dir: 2, link: 1)`).
     ///
-    /// upstream: flist.c:730-750 per-type tally; main.c:391-415 derives `reg`.
+    /// upstream: flist.c:747-767 per-type tally; main.c:413-437 derives `reg`.
     #[test]
     fn from_generator_stats_derives_file_type_breakdown() {
         let summary = LocalCopySummary::from_generator_stats(
@@ -1356,7 +1356,7 @@ mod tests {
     }
 
     /// The `-vv` `total:` line reports RUN totals, not the last file's figures.
-    /// upstream: match.c:510-512 folds each file's counters into `total_*` and
+    /// upstream: match.c:533-535 folds each file's counters into `total_*` and
     /// match_report() prints the accumulation once, so a per-file overwrite
     /// would under-report every multi-file transfer.
     #[test]
@@ -1411,8 +1411,8 @@ mod tests {
     #[test]
     fn record_dry_run_file_leaves_literal_and_matched_zero() {
         // upstream: under --dry-run the sender counts the file
-        // (sender.c:634-635) but never reaches match_sums(), so
-        // stats.literal_data (match.c:477) and stats.matched_data (match.c:144)
+        // (sender.c:693-694) but never reaches match_sums(), so
+        // stats.literal_data (match.c:536) and stats.matched_data (match.c:151)
         // stay 0. A dry-run that WOULD transfer must not inflate either.
         let mut summary = LocalCopySummary::default();
         summary.record_dry_run_file(1000, 1000);

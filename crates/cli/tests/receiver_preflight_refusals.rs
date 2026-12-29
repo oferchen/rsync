@@ -1,11 +1,11 @@
 //! The receiver refuses two destinations before it transfers anything.
 //!
-//! - `--backup-dir`: upstream: main.c:1036-1057 do_recv() stats the backup
+//! - `--backup-dir`: upstream: main.c:1094-1115 do_recv() stats the backup
 //!   directory, resolved against the destination. A path that is not a
 //!   directory exits `RERR_SYNTAX` (1), any stat failure but `ENOENT` exits
 //!   `RERR_FILEIO` (11).
 //! - An existing destination directory the receiver cannot enter: upstream:
-//!   main.c:776-781 get_local_name() reports `change_dir#1 %s failed` and exits
+//!   main.c:808-813 get_local_name() reports `change_dir#1 %s failed` and exits
 //!   `RERR_FILESELECT` (3), dry run or not.
 //!
 //! Every cell asserts the rsync 3.5.2 result measured on glibc. When the 3.5.2
@@ -159,7 +159,7 @@ struct Cell {
 }
 
 const ALL_LEGS: &[Leg] = &[Leg::Local, Leg::Push, Leg::Pull, Leg::DaemonPush];
-// A daemon module sanitizes an absolute --backup-dir (options.c:2473), so only
+// A daemon module sanitizes an absolute --backup-dir (options.c:2889), so only
 // the destination-relative spellings reach a daemon unchanged.
 const SHELL_LEGS: &[Leg] = &[Leg::Local, Leg::Push, Leg::Pull];
 
@@ -255,7 +255,7 @@ fn check_unsearchable_root(leg: Leg, options: &[String]) {
         fs::set_permissions(&out, fs::Permissions::from_mode(0o755)).expect("chmod 755");
         let case = format!("{leg:?} {options:?} unsearchable root / {pair}");
         assert_eq!(code, Some(3), "{case}: {stderr}");
-        // upstream: main.c:776-781 - every receiver, the local copy included,
+        // upstream: main.c:808-813 - every receiver, the local copy included,
         // prints `change_dir#1 "<dest>/" failed: <strerror>` and exits on the
         // code-3 trailer; its source location is the binary's own.
         let message = format!(

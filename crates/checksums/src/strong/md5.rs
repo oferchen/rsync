@@ -14,7 +14,7 @@ use super::openssl_support;
 /// # Upstream Reference
 ///
 /// - `checksum.c:get_checksum2()` - seed ordering logic
-/// - `compat.c:736` - `CF_CHKSUM_SEED_FIX` negotiation
+/// - `compat.c:761` - `CF_CHKSUM_SEED_FIX` negotiation
 ///
 /// The flag controls:
 ///
@@ -154,7 +154,7 @@ impl Default for Md5Seed {
 ///
 /// - `checksum.c:get_checksum2()` - strong checksum computation (MD5 for protocol >= 30)
 /// - `checksum.c:file_checksum()` - whole-file MD5 for file list validation
-/// - `compat.c:759` - `CF_CHKSUM_SEED_FIX` sets `proper_seed_order`
+/// - `compat.c:784` - `CF_CHKSUM_SEED_FIX` sets `proper_seed_order`
 ///
 /// # Examples
 ///

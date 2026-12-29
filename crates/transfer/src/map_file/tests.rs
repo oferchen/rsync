@@ -492,7 +492,7 @@ fn window_slide_forward_reuses_overlap() {
 /// must not drop bytes the overlap branch is about to relocate.
 ///
 /// Reproduces a data-loss path: upstream
-/// `fileio.c:365-368` `realloc_array` only grows; mirroring that, `Vec::resize`
+/// `fileio.c:489-492` `realloc_array` only grows; mirroring that, `Vec::resize`
 /// must never shrink the buffer while `copy_within` is about to shift a
 /// suffix of the old window to the head of the new window.
 #[test]

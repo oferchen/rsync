@@ -57,10 +57,10 @@ pub enum ReferenceDirectoryKind {
 impl ReferenceDirectoryKind {
     /// Names the command-line option this kind was given as.
     ///
-    /// upstream: `options.c:1468` `alt_dest_opt()`. Upstream reads the single
+    /// upstream: `options.c:1557` `alt_dest_opt()`. Upstream reads the single
     /// `alt_dest_type` in effect rather than a per-entry kind, which it can do
     /// because combining two alt-dest options is rejected outright
-    /// (`options.c:1854-1858`, exit 1) - so at most one kind is ever present and the
+    /// (`options.c:2153-2157`, exit 1) - so at most one kind is ever present and the
     /// per-entry kind carries exactly the same information.
     #[must_use]
     pub const fn option_name(self) -> &'static str {
@@ -127,7 +127,7 @@ impl ReferenceDirectory {
     /// Anchors the basis on `curr_dir`, the directory the receiver writes
     /// into.
     ///
-    /// upstream: `main.c:889-911` `check_alt_basis_dirs()` strips one
+    /// upstream: `main.c:946-968` `check_alt_basis_dirs()` strips one
     /// trailing `/` and rewrites a relative `basis_dir[j]` to
     /// `curr_dir/bdir`, so every later `pathjoin(basis_dir[j], fname)` is
     /// independent of the process cwd. `dest_dir_pending` is upstream's
@@ -162,7 +162,7 @@ impl ReferenceDirectory {
 
 /// Removes at most ONE trailing separator, and never from a bare root.
 ///
-/// upstream: `main.c:889-891`
+/// upstream: `main.c:946-948`
 /// `if (bd_len > 1 && bdir[bd_len-1] == '/') bdir[--bd_len] = '\0';`
 ///
 /// Exactly one, because the count decides *which* diagnostic fires. Measured
@@ -221,7 +221,7 @@ fn strip_one_trailing_separator(path: &Path) -> PathBuf {
 /// Returns what follows a leading `../`, or `None` when the path does not
 /// start with one.
 ///
-/// upstream: `main.c:900` `strncmp(bdir, "../", 3) == 0` - a bare `..` has no
+/// upstream: `main.c:957` `strncmp(bdir, "../", 3) == 0` - a bare `..` has no
 /// separator after it and is not stripped.
 fn strip_leading_parent(path: &Path) -> Option<&Path> {
     let mut components = path.components();
@@ -258,7 +258,7 @@ pub struct LocalCopyOptions {
     pub(super) compression_level_override: Option<CompressionLevel>,
     pub(super) compression_level: CompressionLevel,
     /// Worker count for `ZSTD_c_nbWorkers`, only meaningful for zstd.
-    /// upstream: `token.c:752`, `options.c:93`.
+    /// upstream: `token.c:752`, `options.c:98`.
     pub(super) compression_threads: Option<NonZeroU8>,
     pub(super) open_noatime: bool,
     pub(super) whole_file: Option<bool>,
@@ -337,9 +337,9 @@ pub struct LocalCopyOptions {
     /// dry-run mode but lists every enumerated entry - including symlinks,
     /// devices, FIFOs, and sockets - instead of skipping non-regular files.
     ///
-    /// upstream: generator.c:1355 `list_file_entry()` lists every flist entry
+    /// upstream: generator.c:1633 `list_file_entry()` lists every flist entry
     /// regardless of `--links`/`--devices`/`--specials` because list-only mode
-    /// never runs the generator's non-regular skip path (main.c:721
+    /// never runs the generator's non-regular skip path (main.c:750
     /// `get_local_name()` returns NULL for `list_only`).
     pub(super) list_only: bool,
     pub(super) preserve_hard_links: bool,
@@ -579,7 +579,7 @@ mod tests {
             assert_eq!(anchor("/", "/x/dst", true), PathBuf::from("/"));
         }
 
-        /// upstream: main.c:900-906 - only `dry_run > 1` drops a leading
+        /// upstream: main.c:957-963 - only `dry_run > 1` drops a leading
         /// `../`, and only one of them, so the result names the same
         /// directory a live run would reach through the created destination.
         #[test]

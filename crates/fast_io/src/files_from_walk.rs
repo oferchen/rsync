@@ -14,10 +14,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/syscall.c:149` `filesfrom_owner_walk_active()` - the gate.
-//! - `rsync-3.5.2/flist.c:403-436` `filesfrom_link_stat()` - the entry stat.
-//! - `rsync-3.5.2/flist.c:2273-2276` `secure_opendir()` - the directory scan.
-//! - `rsync-3.5.2/syscall.c:3685-3708` `do_open_checklinks()` - the content open.
+//! - `syscall.c:168` `filesfrom_owner_walk_active()` - the gate.
+//! - `flist.c:422-455` `filesfrom_link_stat()` - the entry stat.
+//! - `flist.c:2346-2349` `secure_opendir()` - the directory scan.
+//! - `syscall.c:4104-4127` `do_open_checklinks()` - the content open.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
@@ -58,7 +58,7 @@ impl FilesFromBase {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/syscall.c:449-462` `ona_open()` - `getcwd()` after the
+    /// - `syscall.c:520-533` `ona_open()` - `getcwd()` after the
     ///   `chdir()`, so upstream's path always is that of the directory it is in.
     pub fn open(path: &Path) -> io::Result<Self> {
         Self::open_with(path, || {})
@@ -96,7 +96,7 @@ impl FilesFromBase {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/util1.c:1394` `change_dir()` - a sender that is no daemon
+    /// - `util1.c:1516` `change_dir()` - a sender that is no daemon
     ///   takes the plain `chdir()`.
     pub fn enter(dir: &Path) -> io::Result<Self> {
         let entered = Self::open(dir)?;
@@ -116,8 +116,8 @@ impl FilesFromBase {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/flist.c:403-436` `filesfrom_link_stat()` of `.`
-    /// - `rsync-3.5.2/syscall.c:449-462` `ona_open()` - `getcwd()` is judged
+    /// - `flist.c:422-455` `filesfrom_link_stat()` of `.`
+    /// - `syscall.c:520-533` `ona_open()` - `getcwd()` is judged
     pub fn dot_metadata(&self) -> io::Result<crate::EntryMetadata> {
         let (dir, dot) = self.parent(Path::new(""))?;
         crate::fstatat_follow(dir.as_fd(), &dot).map(crate::EntryMetadata::At)
@@ -140,7 +140,7 @@ impl FilesFromBase {
     /// confinement root would still look inside. One moved within the root is
     /// refused too. Without a root nothing is judged and nothing is checked.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:449-462` `ona_open()` reads `getcwd()`
+    /// upstream: `syscall.c:520-533` `ona_open()` reads `getcwd()`
     /// for every walk, and refuses the entry once that is outside.
     fn check_still_named(&self) -> io::Result<()> {
         if crate::confinement::session_confinement_root().is_none() {
@@ -172,7 +172,7 @@ impl FilesFromBase {
     /// Open the parent of `entry` through the walk and judge the leaf's
     /// would-be absolute path against the confinement root.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:773-806` `owner_walk_parent()`.
+    /// upstream: `syscall.c:940-978` `owner_walk_parent()`.
     fn parent(&self, entry: &Path) -> io::Result<(OwnedFd, OsString)> {
         // The base itself (an entry such as `dir/./`) is the leaf `.` of an
         // empty parent, as upstream's `strrchr()` split makes it.
@@ -202,7 +202,7 @@ impl FilesFromBase {
     /// The parent directory and leaf name of a list entry, for a removal
     /// relative to that directory.
     ///
-    /// upstream: `rsync-3.5.2/sender.c:112-113` `secure_sender_parent_fd()` -
+    /// upstream: `sender.c:115-116` `secure_sender_parent_fd()` -
     /// `if (filesfrom_owner_walk_active()) return owner_walk_parent(...)`.
     ///
     /// # Errors
@@ -223,7 +223,7 @@ impl FilesFromBase {
     /// The entry is looked up once: one replaced meanwhile is reported as it
     /// was or as it is, never as missing.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:403-436` `filesfrom_link_stat()`.
+    /// upstream: `flist.c:422-455` `filesfrom_link_stat()`.
     ///
     /// # Errors
     ///
@@ -273,7 +273,7 @@ impl FilesFromBase {
     /// The directory a symlinked list entry leads to, or `None` when upstream
     /// keeps the symlink's own attributes.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:419-428`.
+    /// upstream: `flist.c:438-447`.
     fn followed(&self, entry: &Path) -> io::Result<Option<Metadata>> {
         match self.walk(entry, traversal_dir_flags()) {
             Ok((target, _)) => File::from(target).metadata().map(Some),
@@ -291,7 +291,7 @@ impl FilesFromBase {
 
     /// The target of a list entry that is a symlink, read through the walk.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:438-455` `filesfrom_readlink()`.
+    /// upstream: `flist.c:457-474` `filesfrom_readlink()`.
     ///
     /// # Errors
     ///
@@ -304,7 +304,7 @@ impl FilesFromBase {
     /// Open a list entry's content: the parent through the walk, the leaf
     /// `O_NOFOLLOW`.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:3691-3708` - the `files_from` arm of
+    /// upstream: `syscall.c:4110-4127` - the `files_from` arm of
     /// `do_open_checklinks()`.
     ///
     /// # Errors
@@ -317,7 +317,7 @@ impl FilesFromBase {
 
     /// List a directory reached through a list entry.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:2273-2276` - `secure_opendir()` opens a
+    /// upstream: `flist.c:2346-2349` - `secure_opendir()` opens a
     /// `--files-from` directory with `open_no_attacker_symlinks(fbuf,
     /// O_RDONLY | O_DIRECTORY, 0)`.
     ///

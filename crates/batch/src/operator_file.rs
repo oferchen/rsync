@@ -15,24 +15,24 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/syscall.c:744` `open_no_attacker_symlinks()` - walk each
+//! - `syscall.c:861` `open_no_attacker_symlinks()` - walk each
 //!   component without following it; follow a symlink only when it is owned by
-//!   uid 0 or our euid, refuse any other-uid one (`syscall.c:499`).
-//! - `rsync-3.5.2/batch.c:254` - the `.sh` companion, created `0700`.
-//! - `rsync-3.5.2/batch.c:263` - `--write-batch`, created `0600`.
-//! - `rsync-3.5.2/batch.c:267` - `--read-batch`, opened read-only.
+//!   uid 0 or our euid, refuse any other-uid one (`syscall.c:665`).
+//! - `batch.c:255` - the `.sh` companion, created `0700`.
+//! - `batch.c:264` - `--write-batch`, created `0600`.
+//! - `batch.c:268` - `--read-batch`, opened read-only.
 
 use std::fs::File;
 use std::io;
 use std::path::Path;
 
-/// Mode upstream creates the batch file with (`batch.c:263`).
+/// Mode upstream creates the batch file with (`batch.c:264`).
 ///
 /// Owner-only: the batch stream carries the transferred file *contents*, so a
 /// world-readable batch would publish everything the transfer moved.
 pub const BATCH_FILE_MODE: u32 = 0o600;
 
-/// Mode upstream creates the `.sh` companion with (`batch.c:254`).
+/// Mode upstream creates the `.sh` companion with (`batch.c:255`).
 ///
 /// Owner-only plus execute, because the generated script is meant to be run.
 pub const BATCH_SCRIPT_MODE: u32 = 0o700;

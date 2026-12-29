@@ -3,7 +3,7 @@
 //! client `--numeric-ids` short-circuits both lists, and - critically - that
 //! a daemon-forced numeric-ids state still reads the list off the wire.
 //!
-//! upstream: uidlist.c:465,473 - `recv_id_list` runs for `numeric_ids <= 0`
+//! upstream: uidlist.c:500,508 - `recv_id_list` runs for `numeric_ids <= 0`
 //! (both Off and the daemon-forced `-1`); only an explicit client
 //! `--numeric-ids` (`> 0`) skips the read.
 
@@ -38,7 +38,7 @@ fn receive_id_lists_skips_when_numeric_ids_explicit() {
 /// NDX, hanging every transfer from a real upstream client (whose own
 /// `numeric_ids` is `0` and therefore sends a populated list).
 ///
-/// upstream: uidlist.c:465,473 - `(preserve_uid || preserve_acls) && numeric_ids <= 0`.
+/// upstream: uidlist.c:500,508 - `(preserve_uid || preserve_acls) && numeric_ids <= 0`.
 #[test]
 fn receive_id_lists_reads_when_daemon_forced() {
     let handshake = test_handshake();
@@ -124,7 +124,7 @@ fn receive_id_lists_skips_both_when_neither_flag_set() {
 /// on the receiver (but whose name does) must end up owned by the local id, not
 /// the raw sender id - the whole point of the non-numeric name list.
 ///
-/// upstream: uidlist.c:483-494 `recv_id_list` remap loop via `match_uid`.
+/// upstream: uidlist.c:518-529 `recv_id_list` remap loop via `match_uid`.
 #[test]
 #[cfg(unix)]
 fn remap_rewrites_flist_uid_from_sent_name() {
@@ -221,7 +221,7 @@ fn remap_uid_with_usermap(sender_uid: u32, sender_name: &[u8], usermap: &str) ->
 /// Bug #1 (name keying): a NAME `--usermap` rule must match the sender's
 /// transmitted name, not a name re-derived from the raw id on the receiver.
 ///
-/// upstream: uidlist.c:257-261 recv_add_id - `strcmp(node->u.name, name)` where
+/// upstream: uidlist.c:298-302 recv_add_id - `strcmp(node->u.name, name)` where
 /// `name` is the transmitted wire name. Sender uid 1500 need not exist locally.
 #[test]
 #[cfg(unix)]
@@ -235,7 +235,7 @@ fn remap_usermap_name_rule_matches_sender_name() {
 
 /// Bug #1 (wildcard keying): a WILD `--usermap` rule matches the sender name.
 ///
-/// upstream: uidlist.c:256-258 - `wildmatch(node->u.name, name)`.
+/// upstream: uidlist.c:297-299 - `wildmatch(node->u.name, name)`.
 #[test]
 #[cfg(unix)]
 fn remap_usermap_wildcard_rule_matches_sender_name() {
@@ -252,7 +252,7 @@ fn remap_usermap_wildcard_rule_matches_sender_name() {
 /// old behaviour) would make the numeric rule `1500:5000` miss. The map must be
 /// applied on the raw id 1500 first.
 ///
-/// upstream: uidlist.c:255-267 + 486 - the uidmap scan runs on the raw id
+/// upstream: uidlist.c:296-308 + 486 - the uidmap scan runs on the raw id
 /// inside match_uid before F_OWNER is rewritten.
 #[test]
 #[cfg(unix)]
@@ -267,7 +267,7 @@ fn remap_usermap_numeric_rule_wins_over_local_name_resolution() {
 /// No `--usermap` rule matches: fall back to the id-list's name-resolved local
 /// id (upstream user_to_uid(name)). Sender name "root" resolves to local uid 0.
 ///
-/// upstream: uidlist.c:273-280 recv_add_id fallback.
+/// upstream: uidlist.c:314-315 recv_add_id fallback.
 #[test]
 #[cfg(unix)]
 fn remap_falls_back_to_local_name_resolution_when_no_rule_matches() {
@@ -303,7 +303,7 @@ impl metadata::id_lookup::NameConverterCallbacks for ResolvingConverter {
 
 /// THE INLINE-NAME PATH. A peer may describe ownership on the file-list ENTRY
 /// (`XMIT_USER_NAME_FOLLOWS`) instead of in the trailing id list, and upstream
-/// resolves it right there - `flist.c:1229` calls `recv_user_name()`, the same
+/// resolves it right there - `flist.c:1252` calls `recv_user_name()`, the same
 /// `recv_add_id()` path `recv_id_list()` uses.
 ///
 /// The wire here is exactly what such a peer sends: one entry carrying the
@@ -313,8 +313,8 @@ impl metadata::id_lookup::NameConverterCallbacks for ResolvingConverter {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:1223-1235` - `recv_file_entry()` inline user-name arm
-/// - `uidlist.c:418-433` - `recv_user_name()` -> `recv_add_id()`
+/// - `flist.c:1246-1258` - `recv_file_entry()` inline user-name arm
+/// - `uidlist.c:451-466` - `recv_user_name()` -> `recv_add_id()`
 #[cfg(unix)]
 #[test]
 fn an_inline_entry_name_is_resolved_without_a_trailing_id_list() {
@@ -327,7 +327,7 @@ fn an_inline_entry_name_is_resolved_without_a_trailing_id_list() {
         .with_preserve_uid(true)
         .with_name_follows(true);
     writer.write_entry(&mut wire, &entry).expect("write entry");
-    // upstream: flist.c:2635 write_end_of_flist() - a single 0 flag byte ends
+    // upstream: flist.c:2712 write_end_of_flist() - a single 0 flag byte ends
     // the list in byte-flags mode.
     wire.push(0);
     // An EMPTY trailing id list: the terminator and nothing else. This is what
@@ -416,7 +416,7 @@ fn uid_list_wire() -> Vec<u8> {
 /// A name the converter does not know keeps the sender's numeric id - the
 /// tolerated outcome, and the control that makes the next test discriminating.
 ///
-/// upstream: uidlist.c:243-294 `recv_add_id()` - an unresolved name leaves the
+/// upstream: uidlist.c:284-327 `recv_add_id()` - an unresolved name leaves the
 /// sender's id in place.
 #[cfg(unix)]
 #[test]
@@ -444,7 +444,7 @@ fn an_unknown_name_keeps_the_senders_id() {
 /// ownership decision the operator configured a converter to take away from
 /// the sender.
 ///
-/// upstream: clientserver.c:1338-1343 - a converter that cannot be spoken to
+/// upstream: clientserver.c:1383-1388 - a converter that cannot be spoken to
 /// is `exit_cleanup(RERR_SOCKETIO)`; the session never proceeds to map names
 /// without it.
 #[cfg(unix)]
@@ -463,10 +463,10 @@ fn a_dead_converter_aborts_instead_of_keeping_the_senders_id() {
     assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
 }
 
-/// Under INC_RECURSE there is no trailing id list (`flist.c:3296-3299` reads it
+/// Under INC_RECURSE there is no trailing id list (`flist.c:3399-3402` reads it
 /// only `!inc_recurse`), so upstream maps each entry's group as it is decoded:
 /// `recv_file_entry()` calls `match_gid()`/`recv_group_name()`, which run the
-/// `--groupmap` rules (`flist.c:1235-1244`, `uidlist.c:243-294`). A push into
+/// `--groupmap` rules (`flist.c:1258-1267`, `uidlist.c:284-327`). A push into
 /// an oc daemon negotiates INC_RECURSE, so a receiver that only remapped after
 /// the trailing list kept the sender's gid in every segment.
 #[cfg(unix)]
@@ -528,7 +528,7 @@ fn groupmap_applies_to_every_inc_recurse_segment() {
 /// The same mapping when the sender names the group on the entry
 /// (`XMIT_GROUP_NAME_FOLLOWS`), as an oc or upstream sender does at
 /// protocol >= 30: `recv_group_name()` runs the rules once, on the wire name
-/// (flist.c:1239-1240, uidlist.c:438-457), and the entry keeps only the
+/// (flist.c:1262-1263, uidlist.c:471-490), and the entry keeps only the
 /// mapped id. A name left on the entry would be mapped a second time when the
 /// metadata is applied, so `1000:2000,2000:3000` would end at 3000.
 #[cfg(unix)]
@@ -609,7 +609,7 @@ fn remap_numeric(
 /// wildcard apply while a name rule cannot match. Before the fix the remap
 /// returned early and the entry kept the sender's ids.
 ///
-/// upstream: uidlist.c:488-495 recv_id_list(), uidlist.c:243-286 recv_add_id().
+/// upstream: uidlist.c:521-528 recv_id_list(), uidlist.c:284-319 recv_add_id().
 #[test]
 #[cfg(unix)]
 fn remap_numeric_ids_still_applies_usermap_and_groupmap() {

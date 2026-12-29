@@ -8,8 +8,8 @@ use crate::frontend::{execution::exit_trailer, write_message};
 /// Reports an option-value refusal the way upstream's `option_error()` does
 /// and returns the exit code.
 ///
-/// upstream: options.c:933 option_error() - `RSYNC_NAME ": %s"` on its own
-/// line, then main.c:1916-1917 `exit_cleanup(RERR_SYNTAX)` prints the
+/// upstream: options.c:982 option_error() - `RSYNC_NAME ": %s"` on its own
+/// line, then main.c:2129-2130 `exit_cleanup(RERR_SYNTAX)` prints the
 /// trailer, so the cause is never folded into the trailer text.
 pub(super) fn fail_with_option_error<Err>(cause: Message, stderr: &mut MessageSink<Err>) -> i32
 where
@@ -22,7 +22,7 @@ where
 /// Reports a parse refusal printed with a bare `rprintf(FERROR, ...)` before
 /// `exit_cleanup()`, and returns the exit code.
 ///
-/// upstream: options.c:484-487 parse_output_words() - the cause line carries
+/// upstream: options.c:511-514 parse_output_words() - the cause line carries
 /// no program-name prefix, then the syntax trailer follows on its own line.
 pub(super) fn fail_with_ferror_line<Err>(cause: Message, stderr: &mut MessageSink<Err>) -> i32
 where
@@ -36,7 +36,7 @@ where
 /// followed by a trailer tagged with the role the client has already taken -
 /// and returns the exit code.
 ///
-/// upstream: rsync.c:132-134 setup_iconv() - the cause line has no prefix and
+/// upstream: rsync.c:137-139 setup_iconv() - the cause line has no prefix and
 /// `exit_cleanup(RERR_UNSUPPORTED)` tags the trailer with who_am_i(), which is
 /// the sender on a push or local copy and the Receiver on a pull.
 pub(super) fn fail_with_setup_error<Err>(

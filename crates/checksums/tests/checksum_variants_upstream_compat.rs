@@ -493,7 +493,7 @@ fn md5_seeded_empty_data_produces_valid_digest() {
 // CF_CHKSUM_SEED_FIX active) vs legacy (seed-after-data) ordering, ensuring
 // that regressions in seed mixing are caught immediately.
 //
-// upstream: checksum.c:356-374 get_checksum2() CSUM_MD5 branch
+// upstream: checksum.c:427-445 get_checksum2() CSUM_MD5 branch
 
 #[test]
 fn cf_chksum_seed_fix_golden_proper_order() {

@@ -1,6 +1,6 @@
 //! The receiver's `--backup-dir` pre-flight.
 //!
-//! upstream: main.c:1036-1057 do_recv() stats the backup directory once,
+//! upstream: main.c:1094-1115 do_recv() stats the backup directory once,
 //! after get_local_name() has entered the destination and before any file
 //! is transferred, so a relative value names a directory under the
 //! destination.
@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub enum BackupDirRefusal {
     /// The path exists but is not a directory.
-    /// upstream: main.c:1043-1045 - `RERR_SYNTAX`.
+    /// upstream: main.c:1101-1103 - `RERR_SYNTAX`.
     NotDirectory(String),
     /// `stat` failed for a reason other than the path's absence.
-    /// upstream: main.c:1047-1049 - `RERR_FILEIO`.
+    /// upstream: main.c:1105-1107 - `RERR_FILEIO`.
     Stat(String, io::Error),
 }
 
@@ -40,14 +40,14 @@ impl std::error::Error for BackupDirRefusal {}
 ///
 /// A missing directory is accepted: upstream only notes it as `(new)` and
 /// creates it on the first backup. A value that names the destination itself
-/// (`.`) disables the backup directory upstream (options.c:2516-2527), so it
+/// (`.`) disables the backup directory upstream (options.c:2932-2943), so it
 /// is not checked.
 pub fn check_backup_dir(backup_dir: &Path, dest_dir: &Path) -> Result<(), BackupDirRefusal> {
     let Some(shown) = shown_backup_dir(backup_dir) else {
         return Ok(());
     };
     // Collecting the components drops the trailing slash upstream lops at
-    // main.c:1039-1040, so a regular file is reported as one rather than as
+    // main.c:1097-1098, so a regular file is reported as one rather than as
     // `ENOTDIR`.
     let normalized: PathBuf = backup_dir.components().collect();
     // `join` keeps a rooted value as it is.
@@ -63,8 +63,8 @@ pub fn check_backup_dir(backup_dir: &Path, dest_dir: &Path) -> Result<(), Backup
 /// The value as upstream's `backup_dir_buf` names it in the diagnostic, or
 /// `None` when upstream drops the backup directory.
 ///
-/// upstream: options.c:2514-2530 strips leading `./` pairs and a lone `.`,
-/// then appends a slash; main.c:1039-1040 removes the last byte again when the
+/// upstream: options.c:2930-2946 strips leading `./` pairs and a lone `.`,
+/// then appends a slash; main.c:1097-1098 removes the last byte again when the
 /// buffer is longer than one byte.
 fn shown_backup_dir(backup_dir: &Path) -> Option<String> {
     let given = backup_dir.to_string_lossy();

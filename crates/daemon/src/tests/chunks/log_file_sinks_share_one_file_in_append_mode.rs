@@ -1,7 +1,7 @@
 /// Every daemon connection opens its own sink on the same `log file` and the
 /// lines must land after each other, never on top of each other. That needs
 /// the file opened `O_APPEND`, as upstream's logfile_open() does
-/// (log.c:176-178, `O_WRONLY|O_APPEND|O_CREAT` then `fdopen(fd, "a")`); a
+/// (log.c:259-263, `O_WRONLY|O_APPEND|O_CREAT` then `fdopen(fd, "a")`); a
 /// plain write-mode open would put every sink at offset 0, so the second
 /// sink's line would overwrite the first.
 #[test]

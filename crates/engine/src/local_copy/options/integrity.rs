@@ -29,7 +29,7 @@ impl LocalCopyOptions {
     /// Selects the block strong checksum the delta transfer computes over the
     /// basis and the source windows.
     ///
-    /// upstream: checksum.c:192-207 `parse_checksum_choice()` keeps this
+    /// upstream: checksum.c:210-225 `parse_checksum_choice()` keeps this
     /// (`xfer_sum_nni`) apart from the `--checksum` file sum (`file_sum_nni`).
     #[must_use]
     #[doc(alias = "--checksum-choice")]

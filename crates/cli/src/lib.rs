@@ -26,9 +26,9 @@ pub use frontend::progress::diagnostic::enable_live_stdio;
 /// Adopts the environment's `LC_CTYPE` locale for the whole process and records
 /// its codeset for terminal escaping.
 ///
-/// upstream: main.c:1911 `setlocale(LC_CTYPE, "")` runs before option parsing,
+/// upstream: main.c:2124 `setlocale(LC_CTYPE, "")` runs before option parsing,
 /// and every later multibyte decision on output uses that locale's codeset
-/// (rsync.c:75-83 `default_charset()`, log.c:251-274 `locale_char_len()`).
+/// (rsync.c:76-85 `default_charset()`, log.c:365-388 `locale_char_len()`).
 /// Call once from `main`, before any thread exists.
 pub fn init_process_locale() {
     logging::escape::set_locale_codeset(::platform::locale::init_ctype_locale().as_deref());

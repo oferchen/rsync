@@ -11,17 +11,17 @@ use protocol::ProtocolVersion;
 
 use crate::frontend::arguments::parse_popt_int;
 
-/// upstream: compat.c:624-625 `setup_protocol()` - a peer version outside
-/// `MIN_PROTOCOL_VERSION..=MAX_PROTOCOL_VERSION` (rsync.h:148, :150).
+/// upstream: compat.c:629-630 `setup_protocol()` - a peer version outside
+/// `MIN_PROTOCOL_VERSION..=MAX_PROTOCOL_VERSION` (rsync.h:150, :152).
 const SHELL_CLEAN: &[&str] = &[
     "protocol version mismatch -- is your shell clean?",
     "(see the rsync manpage for an explanation)",
 ];
-/// upstream: compat.c:633-634 `setup_protocol()` with `am_server` unset and
-/// `MIN_PROTOCOL_VERSION` 20 (rsync.h:148).
-const AT_LEAST: &[&str] = &["--protocol must be at least 20 on the Client."];
 /// upstream: compat.c:638-639 `setup_protocol()` with `am_server` unset and
-/// `PROTOCOL_VERSION` 33 (rsync.h:115).
+/// `MIN_PROTOCOL_VERSION` 20 (rsync.h:150).
+const AT_LEAST: &[&str] = &["--protocol must be at least 20 on the Client."];
+/// upstream: compat.c:643-644 `setup_protocol()` with `am_server` unset and
+/// `PROTOCOL_VERSION` 33 (rsync.h:117).
 const NO_MORE_THAN: &[&str] = &["--protocol must be no more than 33 on the Client."];
 
 /// One `REFUSALS` row: the first and last `--protocol` value it covers, then
@@ -36,15 +36,15 @@ type RefusalRow = (
 /// What the client's `setup_protocol()` prints for a `--protocol` value before
 /// it exits `RERR_PROTOCOL`. `None` is a value the transfer accepts.
 ///
-/// upstream: compat.c:601-641. A local copy reads its own value back from the
-/// forked server (`remote_protocol == protocol_version`), so compat.c:622-623
-/// catches a value outside `20..=40` and compat.c:637 one in `34..=40`. Against
+/// upstream: compat.c:606-646. A local copy reads its own value back from the
+/// forked server (`remote_protocol == protocol_version`), so compat.c:627-628
+/// catches a value outside `20..=40` and compat.c:642 one in `34..=40`. Against
 /// a remote peer `remote_protocol` is the peer's own in-range version and
-/// compat.c:609-610 lowers a larger value to it, which leaves only
-/// compat.c:632 for a value below 20.
+/// compat.c:614-615 lowers a larger value to it, which leaves only
+/// compat.c:637 for a value below 20.
 ///
 /// A value above 40 sent to a remote peer is refused by that peer with the
-/// `SHELL_CLEAN` lines (compat.c:622-626 on the server), so the same lines are
+/// `SHELL_CLEAN` lines (compat.c:627-631 on the server), so the same lines are
 /// printed for it here, before any connection is made.
 const REFUSALS: [RefusalRow; 3] = [
     (i32::MIN, 19, Some(SHELL_CLEAN), Some(AT_LEAST)),
@@ -65,7 +65,7 @@ pub(crate) enum ProtocolArg {
     /// An upstream-valid version in `20..=27`, below this build's wire floor.
     LegacyLocalOnly(u8),
     /// A version in `34..=40` on a remote transfer, which upstream lowers to
-    /// the peer's version (compat.c:609-610): the transfer runs unpinned.
+    /// the peer's version (compat.c:614-615): the transfer runs unpinned.
     PeerLimited,
 }
 
@@ -73,7 +73,7 @@ pub(crate) enum ProtocolArg {
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum ProtocolArgError {
     /// popt cannot read the value as an `int`; holds `poptStrerror()`'s text
-    /// (popt/popt.c:1651-1654). Exits `RERR_SYNTAX`.
+    /// (popt/popt.c:1656-1659). Exits `RERR_SYNTAX`.
     NotAnInt(&'static str),
     /// `setup_protocol()` refuses the value; holds the lines it prints ahead
     /// of the `RERR_PROTOCOL` trailer.
@@ -82,8 +82,8 @@ pub(crate) enum ProtocolArgError {
 
 /// Parses and classifies the `--protocol` command-line argument.
 ///
-/// upstream: options.c:863 binds `--protocol` with `POPT_ARG_INT`, so any `int`
-/// passes the option parser and only `setup_protocol()` (compat.c:601-641)
+/// upstream: options.c:912 binds `--protocol` with `POPT_ARG_INT`, so any `int`
+/// passes the option parser and only `setup_protocol()` (compat.c:606-646)
 /// range-checks it. What that check prints depends on whether the transfer is
 /// `remote`; see `REFUSALS`.
 pub(crate) fn parse_protocol_version_arg(

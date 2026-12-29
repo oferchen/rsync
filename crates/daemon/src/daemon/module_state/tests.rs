@@ -65,7 +65,7 @@ fn module_definition_permits_respects_hosts_deny() {
 
 #[test]
 fn module_definition_allow_match_short_circuits_deny() {
-    // upstream: access.c:357-360 - "If we match an allow-list item, we
+    // upstream: access.c:368-371 - "If we match an allow-list item, we
     // always allow access." A peer matching any allow pattern is admitted
     // before the deny list is consulted, even when a deny pattern would
     // otherwise match.
@@ -83,10 +83,10 @@ fn module_definition_allow_match_short_circuits_deny() {
 
 #[test]
 fn module_definition_deny_applies_when_allow_does_not_match() {
-    // upstream: access.c:361-372 - when the allow list is non-empty but
+    // upstream: access.c:372-383 - when the allow list is non-empty but
     // the peer matches none of its entries, fall through to the deny list.
     // A deny-list match here refuses the connection; a non-match admits
-    // (access.c:307-308 "Allow all other access").
+    // (access.c:382-383 "Allow all other access").
     let def = ModuleDefinition {
         hosts_allow: vec![HostPattern::Ipv4 {
             network: Ipv4Addr::new(192, 168, 0, 0),
@@ -101,17 +101,17 @@ fn module_definition_deny_applies_when_allow_does_not_match() {
     let denied = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
     assert!(!def.permits(denied, PeerHost::new(None, true)));
 
-    // Peer outside both allow and deny: admitted because access.c:304-305
-    // returns 0 only on a deny-list match; otherwise access.c:308 allows.
+    // Peer outside both allow and deny: admitted because access.c:379-380
+    // returns 0 only on a deny-list match; otherwise access.c:383 allows.
     // The allow-list non-match short-circuits to refuse only when the
-    // deny list is empty (access.c:298-299).
+    // deny list is empty (access.c:373-374).
     let outside_both = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
     assert!(def.permits(outside_both, PeerHost::new(None, true)));
 }
 
 #[test]
 fn module_definition_allow_short_circuit_skips_dns_fail_closed_guard() {
-    // upstream: access.c:357-363 - an allow-list match returns 1 before
+    // upstream: access.c:368-374 - an allow-list match returns 1 before
     // the deny list is consulted. A hostname-pattern deny rule combined
     // with unresolvable reverse DNS must not refuse a peer that already
     // matched an IP-based allow rule, because upstream never reaches the
@@ -134,8 +134,8 @@ fn module_definition_allow_short_circuit_skips_dns_fail_closed_guard() {
 fn module_definition_matches_upstream_rsync_fns_allow_list() {
     // upstream: testsuite/rsync.fns (rsync 3.4.x and earlier) - the standard
     // daemon config carried `hosts allow = localhost 127.0.0.0/24 192.168.0.0/16
-    // 10.0.0.0/8 $hostname` with no `hosts deny`; 3.5.1's
-    // testsuite/rsyncfns.py:1313 narrows it to `localhost 127.0.0.0/8`. Every IPv4 in those
+    // 10.0.0.0/8 $hostname` with no `hosts deny`; 3.5.3's
+    // testsuite/harness/daemon_config.py:18 narrows it to `localhost 127.0.0.0/8`. Every IPv4 in those
     // ranges must be admitted; every IPv4 outside must be refused. This
     // pins the CIDR matcher against upstream's testsuite expectations.
     let def = ModuleDefinition {
@@ -244,7 +244,7 @@ fn module_definition_max_connections_defaults_to_unlimited() {
 fn negative_max_connections_refuses_every_connection() {
     // upstream: connection.c:39 `for (i = 0; i < max_connections; i++)` cannot
     // run for a negative limit, so claim_connection falls through to
-    // `errno = 0; return 0` and clientserver.c:797-800 refuses with the
+    // `errno = 0; return 0` and clientserver.c:837-840 refuses with the
     // configured number echoed verbatim. rsyncd.conf.5: "A negative value
     // disables the module". Clamping the sign to zero would invert this into
     // "serve the module with no limit at all", so the refusal - and the sign
@@ -406,8 +406,8 @@ fn aborted_transfer_releases_connection_slot() {
 }
 
 // WHY: rsync 3.5.2 uses the name getnameinfo() returns unchanged
-// (clientname.c:147-153) and forward-confirms that same string
-// (clientname.c:434). Measured with a hosts-file line `127.0.0.1
+// (clientname.c:149-155) and forward-confirms that same string
+// (clientname.c:426). Measured with a hosts-file line `127.0.0.1
 // dotted.example.`: the daemon logs `connect from dotted.example.`. Dropping
 // the root dot would log, export and match a name the resolver never gave.
 #[test]
@@ -486,8 +486,8 @@ fn module_peer_hostname_uses_cache() {
 }
 
 // WHY: a daemon log names why a peer shows up as UNKNOWN in the same words
-// rsync 3.5.2's client_name() and check_name() use (clientname.c:113-156,
-// :425-466), so log readers and scripts see the same text from either daemon.
+// rsync 3.5.2's client_name() and check_name() use (clientname.c:115-158,
+// :417-458), so log readers and scripts see the same text from either daemon.
 #[test]
 fn peer_name_lookup_failures_log_upstream_lines() {
     clear_test_hostname_overrides();
@@ -525,7 +525,7 @@ fn peer_name_lookup_failures_log_upstream_lines() {
 
 // WHY: client_name() parses the peer string with AI_NUMERICHOST before any
 // lookup and logs a string that is not numeric as malformed
-// (clientname.c:116-123); a numeric one goes on to the reverse lookup.
+// (clientname.c:118-125); a numeric one goes on to the reverse lookup.
 #[test]
 fn a_non_numeric_peer_string_is_a_malformed_address() {
     let line = malformed_peer_address("localhost")
@@ -537,7 +537,7 @@ fn a_non_numeric_peer_string_is_a_malformed_address() {
 
 // WHY: a daemon over a remote shell with no client variable in its
 // environment uses 0.0.0.0, and upstream returns UNKNOWN for it without a
-// lookup or a log line (clientname.c:113-114). A lookup here would put a
+// lookup or a log line (clientname.c:115-116). A lookup here would put a
 // failure line in every such session's log.
 #[test]
 fn unaddressed_peer_is_unknown_without_a_lookup_or_log_line() {
@@ -560,7 +560,7 @@ fn unaddressed_peer_is_unknown_without_a_lookup_or_log_line() {
 // The second assertion is the one that discriminates: an implementation that
 // ignores `lock_file` and returns `None` still satisfies the first arm.
 //
-// upstream: clientserver.c:795 - `rsync_module()` calls `claim_connection()`
+// upstream: clientserver.c:831 - `rsync_module()` calls `claim_connection()`
 // for every daemon connection regardless of how it arrived.
 #[test]
 fn build_module_runtimes_with_lock_file_shares_the_daemon_wide_limiter() {
@@ -600,7 +600,7 @@ fn build_module_runtimes_with_lock_file_shares_the_daemon_wide_limiter() {
     );
 }
 
-// upstream: clientserver.c:795 `claim_connection(lp_lock_file(i), ...)` - the
+// upstream: clientserver.c:831 `claim_connection(lp_lock_file(i), ...)` - the
 // lock file is P_LOCAL, so a module that sets its own `lock file` claims slots
 // in that file while modules without an override share the daemon-wide file.
 #[test]
@@ -656,7 +656,7 @@ fn build_module_runtimes_honours_per_module_lock_file() {
     ));
 }
 
-// upstream: clientserver.c:770-773 - when the global default disables reverse
+// upstream: clientserver.c:806-809 - when the global default disables reverse
 // lookup (host stays undetermined), a module that enables it resolves the peer
 // via `lp_reverse_lookup(i)`. The call site computes the effective value as
 // `global || module.reverse_lookup`; this proves the module override reaches
@@ -702,7 +702,7 @@ fn per_module_reverse_lookup_gates_resolution_when_global_disabled() {
 // WHY: only a module that carries a resolved syslog tag/facility should reopen
 // the process-wide syslog handle for its connection; a module inheriting the
 // daemon-global logger must leave it untouched (returns None) so the startup
-// tag/facility keep serving. upstream: log.c:193-212 log_init(1) reopens per module.
+// tag/facility keep serving. upstream: log.c:285-304 log_init(1) reopens per module.
 #[cfg(unix)]
 #[test]
 fn reconfigure_syslog_only_when_module_sets_a_value() {
@@ -792,7 +792,7 @@ fn an_unreadable_peer_is_decided_normally_by_non_address_tokens() {
     let host = PeerHost::new(None, false);
     assert!(module_with_rules(&[], &[]).permits_peer(&unreadable_peer(), host));
     assert!(module_with_rules(&["*"], &["8.1.2.3"]).permits_peer(&unreadable_peer(), host));
-    // A failed reverse lookup leaves the `UNKNOWN` sentinel (clientname.c:93-95).
+    // A failed reverse lookup leaves the `UNKNOWN` sentinel (clientname.c:95-97).
     assert!(
         module_with_rules(&["unknown"], &[])
             .permits_peer(&unreadable_peer(), PeerHost::new(None, true))

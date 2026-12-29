@@ -141,7 +141,7 @@ impl CompiledRule {
     /// sees it, a `/`-separated byte string. A received file-list name is
     /// passed as its own bytes, so no platform rendering folds a `\` in it:
     /// upstream runs `check_filter()` on the received `thisname` itself
-    /// (flist.c:1368-1374), on every platform.
+    /// (flist.c:1387-1393), on every platform.
     pub(crate) fn matches_bytes(
         &self,
         name: &[u8],

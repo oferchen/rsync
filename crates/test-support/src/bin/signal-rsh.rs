@@ -14,7 +14,7 @@
 //!
 //! The client learns the server's code from this process's exit status, and
 //! rsync 3.5.1 reads it with a non-blocking wait once its side of the
-//! connection closes (cleanup.c:146-153). A process closes its descriptors
+//! connection closes (cleanup.c:165-171). A process closes its descriptors
 //! before it becomes waitable, so a client that sees the close first finds
 //! nothing to reap and keeps its own `RERR_STREAMIO`. On Unix a holder
 //! process therefore keeps the client's descriptors open until this process

@@ -1,9 +1,9 @@
 //! `--checksum` with a `none` file checksum is refused like upstream 3.5.2.
 //!
-//! upstream: checksum.c:548-551 `file_checksum()` - `CSUM_NONE` falls to the
+//! upstream: checksum.c:636-639 `file_checksum()` - `CSUM_NONE` falls to the
 //! default case, prints `Invalid checksum-choice for --checksum: none (0)` and
 //! exits `RERR_UNSUPPORTED` (4). The file checksum is the second comma
-//! component when there is one (checksum.c:192-205), so `none,md5` is accepted
+//! component when there is one (checksum.c:210-223), so `none,md5` is accepted
 //! and `md5,none` is refused.
 
 use std::fs;
@@ -137,7 +137,7 @@ fn upstream_3_5_1_agrees_on_every_cell() {
 ///
 /// An oc client from a 3.5.2 server ends with 3.5.2's exit code and text. A
 /// 3.5.2 client from an oc server does not yet: a 3.5.2 sender never flushes
-/// the MSG_ERROR_EXIT it queues (cleanup.c:250-254, io.c:1073-1075), so its
+/// the MSG_ERROR_EXIT it queues (cleanup.c:271-275, io.c:1152-1154), so its
 /// client sees the connection close (12), while an oc sender delivers the 4,
 /// and the oc server's message does not reach that client's stderr. An oc
 /// client shows the oc server's refusal, which proves the server refused
@@ -199,7 +199,7 @@ fn pull_leaves_the_refusal_to_the_remote_sender() {
     }
 }
 
-/// Upstream refuses only once it sums a file (flist.c:1819-1820), so a source
+/// Upstream refuses only once it sums a file (flist.c:1884-1885), so a source
 /// with no regular file is copied.
 #[test]
 fn a_source_without_regular_files_is_copied() {

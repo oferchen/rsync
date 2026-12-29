@@ -11,7 +11,7 @@ use std::sync::Once;
 
 /// Emits a one-time warning that ACLs are not supported on iOS/tvOS/watchOS.
 ///
-/// upstream: `options.c:2019` - "ACLs are not supported on this %s\n".
+/// upstream: `options.c:2304` - "ACLs are not supported on this %s\n".
 fn warn_acl_unsupported() {
     static WARN_ONCE: Once = Once::new();
     WARN_ONCE.call_once(|| {
@@ -28,7 +28,7 @@ fn warn_acl_unsupported() {
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:1983`: "ACLs are not supported on this %s\n"
+/// - `options.c:2304`: "ACLs are not supported on this %s\n"
 #[allow(clippy::module_name_repetitions)]
 pub fn sync_acls(
     source: &Path,
@@ -128,7 +128,7 @@ pub fn store_acls_via_fake_super(
 ///
 /// iOS/tvOS/watchOS lack POSIX default-ACL support, so this stub returns
 /// `ACCESSPERMS & ~umask` without emitting `--debug=ACL` output. Mirrors
-/// upstream's `#ifdef SUPPORT_ACLS` guard at `generator.c:1775-1778`.
+/// upstream's `#ifdef SUPPORT_ACLS` guard at `generator.c:2123-2126`.
 #[allow(clippy::module_name_repetitions)]
 #[must_use]
 pub fn default_perms_for_dir(dir: &Path, orig_umask: u32) -> u32 {

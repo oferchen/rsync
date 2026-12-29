@@ -11,8 +11,8 @@
 /// as an intermittent `daemon-refuse-delete-alias` failure on the upstream
 /// 3.5.0 testsuite rather than a hard one.
 ///
-/// upstream never closes immediately: `cleanup.c:264-265` sleeps 100 ms for any
-/// server exiting non-zero, and `clientserver.c:1266` adds 400 ms on the
+/// upstream never closes immediately: `cleanup.c:284-285` sleeps 100 ms for any
+/// server exiting non-zero, and `clientserver.c:1311` adds 400 ms on the
 /// post-`@RSYNCD: OK` error path before `exit_cleanup(RERR_UNSUPPORTED)`.
 ///
 /// What this pins is the observable half of that contract: the frames arrive
@@ -181,7 +181,7 @@ fn run_daemon_refusal_lingers_so_the_peer_can_read_it() {
     assert!(
         open_for >= MIN_LINGER,
         "daemon closed {open_for:?} after writing the refusal, before the {MIN_LINGER:?} linger \
-         upstream keeps (cleanup.c:264-265); a close that prompt lets the kernel answer with RST \
+         upstream keeps (cleanup.c:284-285); a close that prompt lets the kernel answer with RST \
          and discard the error frames",
     );
 

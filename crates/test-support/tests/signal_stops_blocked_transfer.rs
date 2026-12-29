@@ -1,12 +1,12 @@
 //! A shutdown signal must stop a transfer whose writer is blocked on a full
 //! transport, with exit code 20 and upstream's message.
 //!
-//! upstream: SIGINT, SIGTERM and SIGHUP share `sig_int` (main.c:1923-1925),
+//! upstream: SIGINT, SIGTERM and SIGHUP share `sig_int` (main.c:2136-2138),
 //! installed without `SA_RESTART`. A client sender exits from inside the
-//! handler (rsync.c:855, rsync.c:874); a server records the signal and
-//! `perform_io` acts on it at io.c:849-850 and io.c:997-998. Either way a
+//! handler (rsync.c:908, rsync.c:927); a server records the signal and
+//! `perform_io` acts on it at io.c:898-899 and io.c:1067-1068. Either way a
 //! process blocked writing to a peer that no longer reads stops with
-//! `RERR_SIGNAL`, "received SIGINT, SIGTERM, or SIGHUP" (log.c:102).
+//! `RERR_SIGNAL`, "received SIGINT, SIGTERM, or SIGHUP" (log.c:117).
 //!
 //! oc used to retry the interrupted write (client) or the interrupted wait
 //! (server) and stayed blocked until SIGKILL.
@@ -45,7 +45,7 @@ use test_support::{UpstreamVersion, require_upstream_rsync};
 /// Bounds each run; a run that reaches it is the hang this test exists for.
 const BUDGET: Duration = Duration::from_secs(60);
 
-/// upstream log.c:102, the `RERR_SIGNAL` text.
+/// upstream log.c:117, the `RERR_SIGNAL` text.
 const SIGNAL_TEXT: &str = "received SIGINT, SIGTERM, or SIGHUP (code 20)";
 
 /// The syscall a sleeping thread is blocked in, or `None` while it runs or
@@ -308,7 +308,7 @@ fn own_lines(client: &Deadlined, role: &str) -> Vec<String> {
 
 /// Oracle cell: a pushing client signalled while blocked in a write prints
 /// exactly what rsync 3.5.2's does - the bare RERR_SIGNAL trailer
-/// (rsync.c:874), with no `transfer failed: ` prefix.
+/// (rsync.c:927), with no `transfer failed: ` prefix.
 #[test]
 fn a_signalled_push_client_prints_what_rsync_3_5_2_prints() {
     let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) else {

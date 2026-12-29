@@ -11,15 +11,15 @@
 //!
 //! # Upstream Reference
 //!
-//! - `options.c:103` - `int msgs2stderr = 2;` (`--stderr=errors`).
-//! - `options.c:2059-2060` - any explicit setting sets `saw_stderr_opt`.
-//! - `compat.c:653-654` - `if (!saw_stderr_opt && protocol_version <= 28 &&
+//! - `options.c:108` - `int msgs2stderr = 2;` (`--stderr=errors`).
+//! - `options.c:2387-2388` - any explicit setting sets `saw_stderr_opt`.
+//! - `compat.c:661-662` - `if (!saw_stderr_opt && protocol_version <= 28 &&
 //!   am_server) msgs2stderr = 0;`
-//! - `clientserver.c:1177-1178` - a daemon not run over a remote shell
+//! - `clientserver.c:1217-1218` - a daemon not run over a remote shell
 //!   (`am_daemon > 0`) sets `msgs2stderr = 0`.
-//! - `log.c:357` - `if (am_server && msgs2stderr != 1 && (msgs2stderr != 2 ||
+//! - `log.c:626` - `if (am_server && msgs2stderr != 1 && (msgs2stderr != 2 ||
 //!   f != stderr))` frames the line; otherwise it is written locally.
-//! - `main.c:1405` - the client's `wait_process_with_flush(pid, &exit_code)`.
+//! - `main.c:1527` - the client's `wait_process_with_flush(pid, &exit_code)`.
 
 use protocol::{MessageCode, ProtocolVersion};
 
@@ -40,7 +40,7 @@ pub enum MessageRoute {
 impl MessageRoute {
     /// The route a server argument selects, or `None` for any other argument.
     ///
-    /// upstream: options.c:620-621 - `--msgs2stderr` sets 1, `--no-msgs2stderr`
+    /// upstream: options.c:650-651 - `--msgs2stderr` sets 1, `--no-msgs2stderr`
     /// sets 0.
     #[must_use]
     pub fn from_server_flag(flag: &str) -> Option<Self> {
@@ -54,7 +54,7 @@ impl MessageRoute {
     /// The route a `--stderr=MODE` value selects, or `None` for an unknown
     /// mode. Any non-empty prefix of a mode name selects it.
     ///
-    /// upstream: options.c:2061-2075 - `errors` sets 2, `all` 1, `client` 0,
+    /// upstream: options.c:2353-2367 - `errors` sets 2, `all` 1, `client` 0,
     /// each matched with `strncmp(name, arg, strlen(arg))`.
     #[must_use]
     pub fn from_stderr_mode(mode: &str) -> Option<Self> {
@@ -72,7 +72,7 @@ impl MessageRoute {
     /// or the default - framed below protocol 29, where the client may not
     /// have set up a stderr for the server, errors to stderr otherwise.
     ///
-    /// upstream: compat.c:654-655, options.c:2095-2096.
+    /// upstream: compat.c:661-662, options.c:2387-2388.
     #[must_use]
     pub fn resolve(requested: Option<Self>, protocol: ProtocolVersion) -> Self {
         requested.unwrap_or(if protocol.as_u8() <= 28 {
@@ -84,8 +84,8 @@ impl MessageRoute {
 
     /// Whether a line of `code` is written to this process's stderr.
     ///
-    /// upstream: log.c:417-425 sends `FERROR*`/`FWARNING` to `stderr` and
-    /// `FINFO` to `stdout`; log.c:357 frames unless `msgs2stderr == 1`, or
+    /// upstream: log.c:606-614 sends `FERROR*`/`FWARNING` to `stderr` and
+    /// `FINFO` to `stdout`; log.c:626 frames unless `msgs2stderr == 1`, or
     /// `msgs2stderr == 2` and the line is bound for `stderr`.
     #[must_use]
     pub fn writes_locally(self, code: MessageCode) -> bool {
@@ -99,7 +99,7 @@ impl MessageRoute {
 
 /// The frame code a line of `code` travels as for a peer speaking `protocol`.
 ///
-/// upstream: log.c:439-444 - below protocol 30 `MSG_ERROR` becomes
+/// upstream: log.c:628-633 - below protocol 30 `MSG_ERROR` becomes
 /// `MSG_ERROR_XFER` and `MSG_WARNING` becomes `MSG_INFO`, the only codes the
 /// older peer knows. The remap follows the stderr decision, so it never
 /// changes where a line goes.
@@ -133,7 +133,7 @@ mod tests {
     /// protocol 28 and older frame them, because that client may have no
     /// stderr wired up for the server; an explicit request always wins.
     ///
-    /// upstream: options.c:103, compat.c:654-655, options.c:2095-2096.
+    /// upstream: options.c:108, compat.c:661-662, options.c:2387-2388.
     #[test]
     fn resolve_mirrors_the_default_the_protocol_floor_and_an_explicit_request() {
         assert_eq!(
@@ -155,7 +155,7 @@ mod tests {
         }
     }
 
-    /// log.c:357 - only `msgs2stderr == 1` takes FINFO off the wire; the
+    /// log.c:626 - only `msgs2stderr == 1` takes FINFO off the wire; the
     /// default takes every error and warning code off it.
     #[test]
     fn writes_locally_follows_rwrite() {
@@ -170,7 +170,7 @@ mod tests {
         assert!(MessageRoute::AllToStderr.writes_locally(Info));
     }
 
-    /// log.c:359-364.
+    /// log.c:628-633.
     #[test]
     fn frame_code_downgrades_only_below_protocol_30() {
         use MessageCode::{Error, ErrorXfer, Info, Warning};
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(MessageRoute::from_server_flag("--stderr=all"), None);
     }
 
-    /// options.c:2061-2075 - each mode name, or any non-empty prefix of it.
+    /// options.c:2353-2367 - each mode name, or any non-empty prefix of it.
     #[test]
     fn from_stderr_mode_reads_names_and_their_prefixes() {
         for (mode, route) in [

@@ -188,7 +188,7 @@ fn run(
     // (exclude.c:756-775), which holds this run's own temporary tree.
     let exit = output.status.code().expect("exit code");
     // Upstream's forked receiver races the sender to stderr with its own
-    // SIGUSR1 trailer (main.c:1687), so the trailer compared is the one that
+    // SIGUSR1 trailer (main.c:1877), so the trailer compared is the one that
     // names the run's exit code.
     let code = format!("(code {exit})");
     Outcome {
@@ -365,7 +365,7 @@ fn sided_merge_file_refuses_a_sided_rule() {
 /// #227: an empty pattern is "unexpected end of filter rule" unless the rule
 /// has `C` (exclude.c:1474-1476), so a bare `exclude` or `merge` in a merge
 /// file is refused, and a word-split file ends every rule at whitespace
-/// (exclude.c:1772), so `exclude foo` there is a bare `exclude`. A `C` merge
+/// (exclude.c:1786), so `exclude foo` there is a bare `exclude`. A `C` merge
 /// rule with no name merges `.cvsignore` (exclude.c:1553-1557).
 #[test]
 fn merge_file_rules_end_where_upstream_ends_them() {
@@ -416,7 +416,7 @@ fn every_c_rule_matches_the_list_built_for_the_first() {
 }
 
 /// `-C` only sets cvs_exclude; send_filter_list() appends `:C` and `-C` after
-/// every other rule (exclude.c:1951-1954, 1962-1967). MEASURED: `-C
+/// every other rule (exclude.c:1971-1974, 1982-1987). MEASURED: `-C
 /// --filter=+_*.o` transfers `a.o`.
 #[test]
 fn cvs_exclude_rules_follow_every_other_rule() {
@@ -651,7 +651,7 @@ fn abs_path_rules_match_below_the_daemon_module() {
 }
 
 /// Deleting an extraneous directory empties it first, and each child it holds
-/// meets the filters on its own (delete.c:91-183 delete_dir_contents): a
+/// meets the filters on its own (delete.c:151-265 delete_dir_contents): a
 /// protected or excluded child stays, so the directory stays too, and
 /// upstream only prints `cannot delete non-empty directory`. oc used to remove
 /// the whole tree, protected files and all.
@@ -691,7 +691,7 @@ fn delete_keeps_protected_files_inside_an_extraneous_directory() {
 }
 
 /// Emptying an extraneous directory loads that directory's own per-directory
-/// merge files first (delete.c:105 push_local_filters), so a rule that lives
+/// merge files first (delete.c:165 push_local_filters), so a rule that lives
 /// only in the doomed directory's merge file protects its children there and
 /// below. oc evaluated the children without it and deleted them.
 #[test]
@@ -744,7 +744,7 @@ fn delete_loads_the_merge_files_of_an_extraneous_directory() {
 /// line is an exclude pattern, so the same `+ file3` line names the file
 /// `+ file3` and re-includes nothing. `n` drops the outer rules below the
 /// nested directory (exclude.c:901-902). The `.excl` pair is exclude.test's
-/// (exclude_test.py:273-276); the `.rules` pair carries prefixes, so the
+/// (testsuite/tests/transfer/exclude.py:241-244); the `.rules` pair carries prefixes, so the
 /// unrestricted and `n` runs parse cleanly.
 #[test]
 fn nested_merge_file_rules_scope_like_upstream() {

@@ -9,8 +9,8 @@ use engine::signature::SignatureAlgorithm;
 pub enum StrongChecksumAlgorithm {
     /// Automatically selects the negotiated algorithm.
     ///
-    /// Mirrors upstream negotiation (`compat.c:539 negotiate_the_strings()`,
-    /// `checksum.c:192 parse_checksum_choice()`): when no explicit `--checksum-choice` is given
+    /// Mirrors upstream negotiation (`compat.c:544 negotiate_the_strings()`,
+    /// `checksum.c:210 parse_checksum_choice()`): when no explicit `--checksum-choice` is given
     /// and both peers advertise it, the strongest mutually supported checksum
     /// wins. For a local copy - where upstream still negotiates over the forked
     /// child's pipe with `do_negotiated_strings` set (protocol 31+) - that is
@@ -19,8 +19,8 @@ pub enum StrongChecksumAlgorithm {
     Auto,
     /// No transfer checksum; disables delta and forces whole-file transfers.
     ///
-    /// Mirrors upstream `CSUM_NONE` (see `checksum.c:63`). When selected as the
-    /// transfer algorithm, upstream `checksum.c:215-216` unconditionally sets
+    /// Mirrors upstream `CSUM_NONE` (see `checksum.c:81`). When selected as the
+    /// transfer algorithm, upstream `checksum.c:233-234` unconditionally sets
     /// `whole_file = 1`.
     None,
     /// MD4 strong checksum.
@@ -105,7 +105,7 @@ pub struct StrongChecksumChoice {
     file: StrongChecksumAlgorithm,
 }
 
-/// upstream: checksum.c:156-157 parse_csum_name() - `rprintf(FERROR,
+/// upstream: checksum.c:174-175 parse_csum_name() - `rprintf(FERROR,
 /// "unknown checksum name: %s\n", name)` with the name as the user spelled
 /// it, then `exit_cleanup(RERR_UNSUPPORTED)` (errcode.h:28).
 fn unknown_checksum_name(name: &str) -> Message {
@@ -153,7 +153,7 @@ impl StrongChecksumChoice {
     /// Refuses `--checksum` when the file checksum (second component) is
     /// `none`.
     ///
-    /// upstream: checksum.c:548-551 `file_checksum()` - `CSUM_NONE` falls to
+    /// upstream: checksum.c:636-639 `file_checksum()` - `CSUM_NONE` falls to
     /// the default case, which prints `Invalid checksum-choice for --checksum:
     /// %s (%d)` and exits `RERR_UNSUPPORTED`.
     ///
@@ -186,11 +186,11 @@ impl StrongChecksumChoice {
 
     /// Resolves the file checksum algorithm into a [`SignatureAlgorithm`].
     ///
-    /// upstream: checksum.c:192-205 parse_checksum_choice - `file_sum_nni`
+    /// upstream: checksum.c:210-223 parse_checksum_choice - `file_sum_nni`
     /// comes from the second comma component. An `auto` sub-component resolves
     /// via `parse_csum_name` to the implied checksum, which is md5 at proto>=30
-    /// (checksum.c:136-141), but ONLY when the choice is "set". The fully-auto
-    /// forms (`auto` / `auto,auto`) null `checksum_choice` (options.c:2117-2123)
+    /// (checksum.c:154-159), but ONLY when the choice is "set". The fully-auto
+    /// forms (`auto` / `auto,auto`) null `checksum_choice` (options.c:2438-2445)
     /// and negotiate the strongest mutually supported checksum instead, which
     /// for a modern local copy is xxh128. Mirror that split: resolve a lone
     /// `auto` file sub-component to md5 on the suppressed path, and fall back to
@@ -223,7 +223,7 @@ impl StrongChecksumChoice {
 
     /// Reports whether the transfer algorithm is the `none` sentinel.
     ///
-    /// Upstream `checksum.c:215-216` forces `whole_file = 1` whenever the
+    /// Upstream `checksum.c:233-234` forces `whole_file = 1` whenever the
     /// negotiated transfer checksum is `CSUM_NONE`. The config builder uses
     /// this to promote `whole_file` at build time so the delta pipeline is
     /// never engaged when the user explicitly disables the transfer
@@ -236,12 +236,12 @@ impl StrongChecksumChoice {
     /// Returns the transfer-checksum override that drives protocol 30+
     /// negotiation, mirroring upstream's send-gate and `auto` resolution.
     ///
-    /// upstream: options.c:2153-2159 nulls `checksum_choice` only when the raw
+    /// upstream: options.c:2438-2445 nulls `checksum_choice` only when the raw
     /// string is exactly `auto` or `auto,auto`; any other value stays set and
-    /// suppresses the vstring exchange (compat.c:544 `if (!checksum_choice)`).
+    /// suppresses the vstring exchange (compat.c:550 `if (!checksum_choice)`).
     /// On that suppressed path `parse_checksum_choice` resolves the transfer
     /// (first) component with `parse_csum_name`, where `auto` becomes the
-    /// implied md5 at proto>=30 (checksum.c:136-141). Returns `None` only for
+    /// implied md5 at proto>=30 (checksum.c:154-159). Returns `None` only for
     /// the fully-auto choice so the negotiator's `send_checksum` gate
     /// (`checksum_override.is_none()`) stays true and the exchange picks the
     /// strongest mutual checksum (xxh128 for a modern peer). Every set choice
@@ -395,7 +395,7 @@ mod tests {
 
         #[test]
         fn parse_none() {
-            // upstream: checksum.c:63 - { CSUM_NONE, 0, "none", NULL }.
+            // upstream: checksum.c:81 - { CSUM_NONE, 0, "none", NULL }.
             let choice = StrongChecksumChoice::parse("none").unwrap();
             assert_eq!(choice.transfer(), StrongChecksumAlgorithm::None);
             assert_eq!(choice.file(), StrongChecksumAlgorithm::None);
@@ -407,7 +407,7 @@ mod tests {
             );
         }
 
-        /// upstream: checksum.c:548-551 - only a `none` FILE checksum reaches
+        /// upstream: checksum.c:636-639 - only a `none` FILE checksum reaches
         /// the default case, and only when `--checksum` computes one.
         #[test]
         fn validate_file_checksum_refuses_only_a_none_file_sum_under_checksum() {
@@ -498,10 +498,10 @@ mod tests {
             );
         }
 
-        // upstream: options.c:2153-2159 + compat.c:545 - "auto,md5" keeps
+        // upstream: options.c:2438-2445 + compat.c:550 - "auto,md5" keeps
         // checksum_choice non-null, so the vstring exchange is SUPPRESSED
         // (send_checksum = checksum_override.is_none() in negotiate.rs). The
-        // transfer "auto" resolves to implied md5 (checksum.c:136-141) and the
+        // transfer "auto" resolves to implied md5 (checksum.c:154-159) and the
         // file component is the explicit md5. WHY: returning None here would
         // re-enable the vstring and desync against an upstream peer that sends
         // nothing; resolving to xxh128 would compute the wrong whole-file sum.
@@ -522,9 +522,9 @@ mod tests {
             );
         }
 
-        // upstream: checksum.c:192-205 - the SECOND component of "md5,auto" is
+        // upstream: checksum.c:210-223 - the SECOND component of "md5,auto" is
         // parsed with parse_csum_name("auto"), which is implied md5 at proto>=30
-        // (checksum.c:136-141), NOT the negotiated xxh128. WHY: the choice is
+        // (checksum.c:154-159), NOT the negotiated xxh128. WHY: the choice is
         // "set" (checksum_choice non-null), so the file sum follows the
         // suppressed-path resolution, not the fully-auto negotiated one.
         #[test]
@@ -543,7 +543,7 @@ mod tests {
             );
         }
 
-        // upstream: options.c:2153-2159 - ONLY "auto" and "auto,auto" null
+        // upstream: options.c:2438-2445 - ONLY "auto" and "auto,auto" null
         // checksum_choice, leaving send_checksum true so negotiate_the_strings
         // exchanges lists and picks the strongest mutual checksum (xxh128 for a
         // modern local copy). WHY: these two forms must keep override == None,

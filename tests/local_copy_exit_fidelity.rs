@@ -2,7 +2,7 @@
 //! prints its listing and statistics, and picks that exit code the way upstream
 //! does.
 //!
-//! upstream `cleanup.c:211-219` decides the exit status only after the transfer:
+//! upstream `cleanup.c:229-237` decides the exit status only after the transfer:
 //!
 //! ```text
 //! if (io_error & IOERR_DEL_LIMIT) exit_code = RERR_DEL_LIMIT;   /* 25 */
@@ -12,9 +12,9 @@
 //! ```
 //!
 //! so a later flag overrides an earlier one and 23 outranks 25. A `--max-delete`
-//! cap is only `skipped_deletes++` (`delete.c:217-219`), reported once as
+//! cap is only `skipped_deletes++` (`delete.c:307-309`), reported once as
 //! `Deletions stopped due to --max-delete limit (%d skipped)`
-//! (`generator.c:2904-2907`); it never stops the transfer.
+//! (`generator.c:3454-3457`); it never stops the transfer.
 //!
 //! Measured against rsync 3.5.1 with `src/{a,sub/z}` copied and `src/unread`
 //! unreadable, `dst/{stale1,stale2,sub/stale3}` extraneous:
@@ -175,7 +175,7 @@ fn a_pure_delete_limit_exits_25_after_its_rows_and_totals() {
     );
     assert!(
         stderr.contains("the --max-delete limit stopped deletions (code 25)"),
-        "log.c:100 names RERR_DEL_LIMIT in the trailer:\n{stderr}"
+        "log.c:122 names RERR_DEL_LIMIT in the trailer:\n{stderr}"
     );
     assert!(
         !stdout.contains("max deletions reached"),

@@ -7,10 +7,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `util1.c:1313-1496` - `change_dir(const char *dir, int set_path_only)`.
-//! - `util1.c:1492-1493` - the sole `DEBUG_GTE(CHDIR, 1)` site emitting
+//! - `util1.c:1435-1618` - `change_dir(const char *dir, int set_path_only)`.
+//! - `util1.c:1614-1615` - the sole `DEBUG_GTE(CHDIR, 1)` site emitting
 //!   `"[%s] change_dir(%s)\n"` after a successful `chdir()` syscall.
-//! - `options.c:309` - `DEBUG_WORD(CHDIR, W_CLI|W_SRV, ...)` flag table
+//! - `options.c:334` - `DEBUG_WORD(CHDIR, W_CLI|W_SRV, ...)` flag table
 //!   entry, capping useful emissions at level 1.
 
 pub mod trace;

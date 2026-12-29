@@ -26,11 +26,11 @@
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:1252-1259` - `sanitize_path()` on each basis dir, then
+/// - `main.c:1366-1373` - `sanitize_path()` on each basis dir, then
 ///   `check_alt_basis_dirs()`
-/// - `generator.c:1119-1139` - `try_dests_reg()` quick-check against each
+/// - `generator.c:1399-1421` - `try_dests_reg()` quick-check against each
 ///   basis dir
-/// - `flist.c:2974-2976` - a directory operand is skipped without `-r`
+/// - `flist.c:3061-3063` - a directory operand is skipped without `-r`
 #[cfg(unix)]
 #[test]
 fn daemon_compare_dest_push_skips_unchanged_files() {
@@ -162,10 +162,10 @@ fn daemon_compare_dest_push_skips_unchanged_files() {
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:1252-1259` - `sanitize_path()` on each basis dir, then
+/// - `main.c:1366-1373` - `sanitize_path()` on each basis dir, then
 ///   `check_alt_basis_dirs()`
-/// - `generator.c:1151-1193` - `try_dests_reg()` hard-links an exact match
-/// - `flist.c:2974-2976` - a directory operand is skipped without `-r`
+/// - `generator.c:1436-1468` - `try_dests_reg()` hard-links an exact match
+/// - `flist.c:3061-3063` - a directory operand is skipped without `-r`
 #[cfg(unix)]
 #[test]
 fn daemon_link_dest_push_creates_hardlinks() {

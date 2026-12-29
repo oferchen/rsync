@@ -3,7 +3,7 @@
 //! A deliberate oc improvement over upstream. Upstream's macOS build has no
 //! race-safe ACL primitive (`SUPPORT_ACL_FD` is Linux-only,
 //! `configure.ac:1512-1514`), so `set_rsync_acl()` sets the extended ACL by
-//! path and re-walks every parent (`acls.c:1315-1322`). A parent flipped to a
+//! path and re-walks every parent (`acls.c:1317-1324`). A parent flipped to a
 //! symlink between the confined pin and that call redirects the ACL outside
 //! the destination tree. Here the ACL goes through `acl_set_fd_np` on the
 //! `O_NOFOLLOW` leaf fd the xattr writes already hold ([`crate::dest_pin`]),
@@ -11,9 +11,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/acls.c:399-409` `pack_smb_acl()` - under `HAVE_OSX_ACLS`
+//! - `acls.c:401-411` `pack_smb_acl()` - under `HAVE_OSX_ACLS`
 //!   only the named user/group entries are packed
-//! - `rsync-3.5.2/lib/sysacls.c:2833-2874` `sys_acl_set_info()` - the
+//! - `lib/sysacls.c:2833-2874` `sys_acl_set_info()` - the
 //!   per-entry encoding [`fast_io::acl_fd`] mirrors
 
 use std::fs::{File, Permissions};
@@ -59,7 +59,7 @@ pub(super) fn apply_access_acl_fd(
     {
         return Err(MetadataError::new(op, destination, e));
     }
-    // upstream: rsync.c:806-820 - restore the special bits after the ACL.
+    // upstream: rsync.c:837-851 - restore the special bits after the ACL.
     if let Some(mode) = mode.filter(|m| m & SPECIAL_MODE_BITS != 0) {
         let current = file
             .metadata()

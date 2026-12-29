@@ -18,7 +18,7 @@ use super::filter_program::{
 
 /// Formats an [`io::Error`] the way upstream rsync's `rsyserr()` does.
 ///
-/// The text is `"<strerror> (<errno>)"` (upstream `log.c:585` `": %s (%d)"`), rather than
+/// The text is `"<strerror> (<errno>)"` (upstream `log.c:780` `": %s (%d)"`), rather than
 /// Rust's `std::io::Error` `Display`, which renders `" (os error <errno>)"`.
 /// Errors without an OS errno fall back to the `Display` string verbatim.
 ///
@@ -106,7 +106,7 @@ impl LocalCopyError {
     /// Attaches the report of a run that finished every entry but still owes a
     /// non-zero exit code.
     ///
-    /// upstream: `cleanup.c:211-219` derives the exit code from `io_error` and
+    /// upstream: `cleanup.c:229-237` derives the exit code from `io_error` and
     /// `got_xfer_error` only after the transfer, its itemize lines and its
     /// statistics are complete, so the caller must still render this report.
     #[must_use]
@@ -164,7 +164,7 @@ impl LocalCopyError {
     /// upstream's `write failed on %s` and ends the copy with `RERR_FILEIO`.
     /// Upstream names the destination even when the bytes went to a temp file.
     ///
-    /// upstream: receiver.c:658-660 - `rsyserr(FERROR_XFER, errno, "write
+    /// upstream: receiver.c:690-692 - `rsyserr(FERROR_XFER, errno, "write
     /// failed on %s", full_fname(fname))` then `exit_cleanup(RERR_FILEIO)`.
     #[must_use]
     pub fn destination_write(action: &'static str, path: &Path, source: io::Error) -> Self {
@@ -225,7 +225,7 @@ impl LocalCopyError {
     /// Constructs an error for a non-`--relative` DOTDIR source argument whose
     /// directory cannot be entered.
     ///
-    /// upstream: `flist.c:690-698` `change_pathname()` - `change_dir %s failed`
+    /// upstream: `flist.c:707-715` `change_pathname()` - `change_dir %s failed`
     /// sets `IOERR_GENERAL`, yielding `RERR_PARTIAL`, and the transfer
     /// continues with the remaining sources.
     #[must_use]
@@ -239,7 +239,7 @@ impl LocalCopyError {
     /// Constructs an error for a `--files-from` source argument the sender
     /// cannot enter.
     ///
-    /// upstream: `flist.c:2799-2803` `send_file_list()` - `change_dir %s
+    /// upstream: `flist.c:2876-2880` `send_file_list()` - `change_dir %s
     /// failed`, then `exit_cleanup(RERR_FILESELECT)`.
     #[must_use]
     pub fn files_from_base_failed(path: impl Into<PathBuf>, source: io::Error) -> Self {
@@ -252,9 +252,9 @@ impl LocalCopyError {
     /// Constructs an error for a destination directory that could not be
     /// created, with or without `--mkpath`.
     ///
-    /// upstream: `main.c:817-821` `get_local_name()` - `mkdir %s failed`,
+    /// upstream: `main.c:871-875` `get_local_name()` - `mkdir %s failed`,
     /// then `exit_cleanup(RERR_FILEIO)`; a failed `--mkpath` `make_path()`
-    /// jumps to the same label (main.c:759-761).
+    /// jumps to the same label (main.c:791-793).
     #[must_use]
     pub fn destination_mkdir_failed(path: impl Into<PathBuf>, source: io::Error) -> Self {
         Self::new(LocalCopyErrorKind::DestinationMkdirFailed {
@@ -271,7 +271,7 @@ impl LocalCopyError {
 
     /// Constructs an error for a destination directory that cannot be entered.
     ///
-    /// upstream: `main.c:777-781`, `:837-839` and `:865-868`
+    /// upstream: `main.c:809-813`, `:891-893` and `:919-922`
     /// `get_local_name()` - `change_dir#N %s failed`, then
     /// `exit_cleanup(RERR_FILESELECT)`.
     #[must_use]
@@ -303,7 +303,7 @@ impl LocalCopyError {
     ///
     /// upstream: `rsync.c:sig_int()` calls `exit_cleanup(RERR_SIGNAL)`, which
     /// `log.c:log_exit()` renders as `received SIGINT, SIGTERM, or SIGHUP`
-    /// (the fixed `rerr_names` entry for `RERR_SIGNAL`, log.c:95).
+    /// (the fixed `rerr_names` entry for `RERR_SIGNAL`, log.c:118).
     #[must_use]
     pub const fn interrupted() -> Self {
         Self::new(LocalCopyErrorKind::Interrupted)
@@ -317,7 +317,7 @@ impl LocalCopyError {
     /// is emitted at the skip site; this error only carries the exit code and
     /// the summary message.
     ///
-    /// upstream: `cleanup.c:218-219` `_exit_cleanup()` maps `io_error &
+    /// upstream: `cleanup.c:236-237` `_exit_cleanup()` maps `io_error &
     /// IOERR_GENERAL` to `RERR_PARTIAL`.
     #[must_use]
     pub const fn partial_transfer() -> Self {
@@ -327,8 +327,8 @@ impl LocalCopyError {
     /// Constructs the end-of-run summary for a transfer whose only problem was
     /// a source that vanished; each vanish was reported where it happened.
     ///
-    /// upstream: `cleanup.c:216-217` maps `io_error & IOERR_VANISHED` to
-    /// `RERR_VANISHED`, which `log.c:99` names `some files vanished before
+    /// upstream: `cleanup.c:234-235` maps `io_error & IOERR_VANISHED` to
+    /// `RERR_VANISHED`, which `log.c:121` names `some files vanished before
     /// they could be transferred` at warning level.
     #[must_use]
     pub const fn vanished_summary() -> Self {
@@ -379,7 +379,7 @@ impl LocalCopyError {
     /// Constructs the refusal of a `--relative` operand whose `name` in the file
     /// list would hold a `..` (exit code 1, `RERR_SYNTAX`).
     ///
-    /// upstream: flist.c:2909-2918 `send_file_list()`.
+    /// upstream: flist.c:2986-2995 `send_file_list()`.
     #[must_use]
     pub fn parent_dir_in_relative_path(name: impl Into<PathBuf>) -> Self {
         Self::new(LocalCopyErrorKind::ParentDirInRelativePath { name: name.into() })
@@ -400,7 +400,7 @@ impl LocalCopyError {
     ///
     /// # Upstream Reference
     ///
-    /// - `cleanup.c:210-219`: `_exit_cleanup()` maps `io_error` flags to exit codes
+    /// - `cleanup.c:229-238`: `_exit_cleanup()` maps `io_error` flags to exit codes
     #[must_use]
     pub fn exit_code(&self) -> i32 {
         match &self.kind {
@@ -519,8 +519,8 @@ impl LocalCopyError {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:465-468`, `receiver.c:1242-1261`, `rsync.c:918-927`.
-    /// - `receiver.c:1319-1325` - the staging-dir arm.
+    /// - `receiver.c:486-489`, `receiver.c:1386-1407`, `rsync.c:999-1008`.
+    /// - `receiver.c:1479-1485` - the staging-dir arm.
     pub(crate) fn report_commit_failure<T: Default>(
         self,
         destination_root: &Path,
@@ -543,11 +543,11 @@ impl LocalCopyError {
             &upstream_io_error(source),
             crate::commit_failure::commit_op_offset(source),
         ) else {
-            // upstream: backup.c:206-208 - nothing is printed before the exit.
+            // upstream: backup.c:498-500 - nothing is printed before the exit.
             return Err(Self::backup_dir_failed());
         };
-        // upstream: rsync.c:897-900, receiver.c:545-548, receiver.c:658-660,
-        // receiver.c:679-681 and receiver.c:1296-1300 print their line, then
+        // upstream: rsync.c:956-959, receiver.c:572-575, receiver.c:690-692,
+        // receiver.c:714-716 and receiver.c:1454-1458 print their line, then
         // exit_cleanup(RERR_FILEIO) from the receiver.
         if let CommitDisposition::Abort(_) = disposition {
             return Err(Self::file_io(LocalCopySide::Receiver, line));
@@ -571,7 +571,7 @@ impl LocalCopyError {
     /// Reports whether a source argument does not exist, which stops no
     /// deletion, unlike one that cannot be examined.
     ///
-    /// upstream: flist.c:2951-2955.
+    /// upstream: flist.c:3033-3037.
     pub(crate) fn is_missing_operand(&self) -> bool {
         matches!(&self.kind, LocalCopyErrorKind::LinkStatFailed { source, .. }
             if source.kind() == io::ErrorKind::NotFound)
@@ -599,8 +599,8 @@ impl LocalCopyError {
 /// The half of upstream's local copy a fatal error belongs to, which names
 /// the role in its exit trailer.
 ///
-/// upstream: main.c:1416 - a local copy's client process is the sender; its
-/// forked generator stats and compares the destination (generator.c:1745).
+/// upstream: main.c:1534 - a local copy's client process is the sender; its
+/// forked generator stats and compares the destination (generator.c:2153).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocalCopySide {
     /// The half that reads and lists the source.
@@ -704,7 +704,7 @@ pub enum LocalCopyErrorKind {
         duration: Duration,
     },
     /// Deletions were halted because the configured limit was exceeded.
-    // upstream: generator.c:2998 - `Deletions stopped due to --max-delete
+    // upstream: generator.c:3456 - `Deletions stopped due to --max-delete
     // limit (%d skipped)` with no pluralized noun.
     #[error("Deletions stopped due to --max-delete limit ({} skipped)", logging::comma_num(*skipped))]
     DeleteLimitExceeded {
@@ -729,7 +729,7 @@ pub enum LocalCopyErrorKind {
     /// A `--relative` operand names a `..` directory in the part that goes into
     /// the file list.
     ///
-    /// upstream: flist.c:2909-2918 - `exit_cleanup(RERR_SYNTAX)` (1).
+    /// upstream: flist.c:2986-2995 - `exit_cleanup(RERR_SYNTAX)` (1).
     #[error("found \"..\" dir in relative path: {}", logging::slash_path(name))]
     ParentDirInRelativePath {
         /// The cleaned name upstream prints, always with `/` as a file list has it.
@@ -737,14 +737,14 @@ pub enum LocalCopyErrorKind {
     },
     /// The `--copy-as` identity switch was refused or failed.
     ///
-    /// upstream: main.c:253-318 `become_copy_as_user()` - every case exits
+    /// upstream: main.c:275-340 `become_copy_as_user()` - every case exits
     /// `RERR_SYNTAX` (1).
     #[error(transparent)]
     CopyAs(::metadata::CopyAsError),
     /// A file I/O step aborted the transfer with `RERR_FILEIO` (exit 11), such
     /// as a `--fake-super` source whose `%stat` does not parse.
     ///
-    /// upstream: xattrs.c:1253-1258 - `exit_cleanup(RERR_FILEIO)`.
+    /// upstream: xattrs.c:1300-1305 - `exit_cleanup(RERR_FILEIO)`.
     #[error("{message}")]
     FileIo {
         /// The half of the copy that hit the error.
@@ -756,8 +756,8 @@ pub enum LocalCopyErrorKind {
     /// backing up, which aborts the transfer with `RERR_FILEIO` (exit 11) and
     /// no diagnostic beyond the exit line.
     ///
-    /// upstream: backup.c:206-208 `get_backup_name()` returns NULL without a
-    /// message when `make_path()` fails; rsync.c:898-900 `finish_transfer()`
+    /// upstream: backup.c:498-500 `get_backup_name()` returns NULL without a
+    /// message when `make_path()` fails; rsync.c:957-959 `finish_transfer()`
     /// then calls `exit_cleanup(RERR_FILEIO)`.
     #[error("error in file IO")]
     BackupDirFailed,
@@ -765,15 +765,15 @@ pub enum LocalCopyErrorKind {
     /// `RERR_PARTIAL` (exit 23). The per-entry cause was already reported at
     /// the skip site (e.g. an unconvertible `--iconv` filename).
     ///
-    /// upstream: `log.c:105` maps `RERR_PARTIAL` to `some files/attrs were not transferred
-    /// (see previous errors)`, selected when `io_error` is set at exit (`cleanup.c:217`).
+    /// upstream: `log.c:120` maps `RERR_PARTIAL` to `some files/attrs were not transferred
+    /// (see previous errors)`, selected when `io_error` is set at exit (`cleanup.c:236`).
     #[error("some files/attrs were not transferred (see previous errors)")]
     PartialTransfer,
     /// One or more sources vanished between the walk and their send, and
     /// nothing worse happened, so the transfer completes with
     /// `RERR_VANISHED` (exit 24). Each vanish was reported where it happened.
     ///
-    /// upstream: `log.c:106` maps `RERR_VANISHED` to `some files vanished
+    /// upstream: `log.c:121` maps `RERR_VANISHED` to `some files vanished
     /// before they could be transferred`, printed as a warning
     /// (`log.c:log_exit()`).
     #[error("some files vanished before they could be transferred")]
@@ -782,7 +782,7 @@ pub enum LocalCopyErrorKind {
     /// exiting `RERR_SIGNAL` (20). The copy loop stopped mid-file so the
     /// destination guard could finalise its `--partial` file.
     ///
-    /// upstream: `log.c:102` maps `RERR_SIGNAL` to the fixed diagnostic
+    /// upstream: `log.c:117` maps `RERR_SIGNAL` to the fixed diagnostic
     /// `received SIGINT, SIGTERM, or SIGHUP`, emitted once by `log.c:log_exit()`.
     #[error("received SIGINT, SIGTERM, or SIGHUP")]
     Interrupted,
@@ -807,13 +807,13 @@ impl LocalCopyErrorKind {
 /// failure line.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationEntry {
-    /// `change_dir#1` (`main.c:777-781`): a directory that exists when it is
-    /// entered, here one `--mkpath` has just made (`main.c:757-772`).
+    /// `change_dir#1` (`main.c:809-813`): a directory that exists when it is
+    /// entered, here one `--mkpath` has just made (`main.c:789-804`).
     Existing,
-    /// `change_dir#2` (`main.c:837-839`): the directory the pre-flight
+    /// `change_dir#2` (`main.c:891-893`): the directory the pre-flight
     /// `do_mkdir()` created.
     Created,
-    /// `change_dir#3` (`main.c:865-868`): the parent of a single-file
+    /// `change_dir#3` (`main.c:919-922`): the parent of a single-file
     /// destination.
     Parent,
 }
@@ -833,9 +833,9 @@ impl DestinationEntry {
 /// Why `get_local_name()` refuses an existing non-directory destination.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationConflict {
-    /// The file list holds more than one entry (`main.c:785-790`).
+    /// The file list holds more than one entry (`main.c:834-839`).
     MoreThanOneFile,
-    /// The file list's only entry is a directory (`main.c:791-796`).
+    /// The file list's only entry is a directory (`main.c:840-845`).
     DirectoryOverNonDirectory,
 }
 
@@ -906,7 +906,7 @@ mod tests {
     use super::*;
     use std::io::ErrorKind;
 
-    /// upstream `rsyserr()` prints `"%s (%d)"` (log.c:585). An `io::Error`
+    /// upstream `rsyserr()` prints `"%s (%d)"` (log.c:780). An `io::Error`
     /// built around a custom payload reports no `raw_os_error()`, so the errno
     /// must still be recovered from the rendered text - otherwise wrapping an
     /// error anywhere in the I/O stack silently drops it from the message.
@@ -993,7 +993,7 @@ mod tests {
 
     #[test]
     fn local_copy_error_delete_limit_exceeded_message_matches_upstream() {
-        // upstream: generator.c:2998 emits `Deletions stopped due to
+        // upstream: generator.c:3456 emits `Deletions stopped due to
         // --max-delete limit (%d skipped)` verbatim with no `entry`/`entries`
         // noun, so the count renders identically for one or many skips.
         let one = LocalCopyError::delete_limit_exceeded(1).to_string();
@@ -1030,7 +1030,7 @@ mod tests {
     #[test]
     fn local_copy_error_interrupted_is_signal_exit() {
         // upstream: rsync.c:sig_int -> exit_cleanup(RERR_SIGNAL) (20); the
-        // diagnostic is log.c:95's fixed `received SIGINT, SIGTERM, or SIGHUP`,
+        // diagnostic is log.c:117's fixed `received SIGINT, SIGTERM, or SIGHUP`,
         // not a per-file RERR_PARTIAL (23).
         let error = LocalCopyError::interrupted();
         assert_eq!(error.exit_code(), SIGNAL_EXIT_CODE);
@@ -1238,7 +1238,7 @@ mod tests {
 
     /// A missing file the receiver tried to create or open is the receiver's
     /// failure, not a vanished source: upstream says "file has vanished" (exit
-    /// 24) only from the sender's own open (sender.c:715), and the receiver's
+    /// 24) only from the sender's own open (sender.c:806), and the receiver's
     /// `open %s failed` is FERROR_XFER (exit 23). The commit-op tag is what
     /// tells the two apart, never the errno.
     #[test]
@@ -1263,7 +1263,7 @@ mod tests {
 
     /// A failed write of the received file ends the copy the way upstream's
     /// receiver does: `write failed on %s` naming the destination, then
-    /// `RERR_FILEIO` from the receiver (receiver.c:658-660).
+    /// `RERR_FILEIO` from the receiver (receiver.c:690-692).
     ///
     /// Unix arm: raw errno 28 is `ENOSPC` there but Win32
     /// `ERROR_OUT_OF_PAPER` on Windows, which has its own arm below.
@@ -1327,8 +1327,8 @@ mod tests {
     /// the run carries on to exit 23; a fatal backup or close failure, and an
     /// untagged error, are handed back for the caller's abort path unchanged.
     ///
-    /// upstream: receiver.c:465-468, receiver.c:1242-1261, rsync.c:918-927 are
-    /// per-file; rsync.c:897-900 and receiver.c:1296-1300 exit RERR_FILEIO.
+    /// upstream: receiver.c:486-489, receiver.c:1386-1407, rsync.c:999-1008 are
+    /// per-file; rsync.c:956-959 and receiver.c:1454-1458 exit RERR_FILEIO.
     #[test]
     fn report_commit_failure_marks_only_per_file_commit_failures_reported() {
         use crate::commit_failure::{CommitOp, attach_commit_op};
@@ -1369,7 +1369,7 @@ mod tests {
                 .expect_err("untagged stays an error")
                 .is_reported()
         );
-        // upstream: receiver.c:1319-1325 - the file is dropped, the run is not
+        // upstream: receiver.c:1479-1485 - the file is dropped, the run is not
         // failed.
         assert!(matches!(
             tagged(CommitOp::PartialDir).report_commit_failure::<bool>(root),

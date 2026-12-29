@@ -129,7 +129,7 @@ pub fn linkat(
 /// - `EINVAL` when `name` contains an interior NUL byte (translated from
 ///   [`std::ffi::NulError`]).
 ///
-/// upstream: syscall.c:1493-1495 do_mknod_at() - mknodat() on the walked parent
+/// upstream: syscall.c:4837-4845 do_mknod_at() - mknodat() on the walked parent
 pub fn mknodat(dirfd: BorrowedFd<'_>, name: &OsStr, mode: u32, dev: u64) -> io::Result<()> {
     #[cfg(any(test, feature = "test-seams"))]
     if let Some(error) = crate::test_seams::mknodat_failure() {
@@ -178,7 +178,7 @@ pub fn mknodat(dirfd: BorrowedFd<'_>, name: &OsStr, mode: u32, dev: u64) -> io::
 /// Surfaces the underlying syscall error verbatim, plus `EINVAL` when
 /// `name` contains an interior NUL byte.
 ///
-/// upstream: syscall.c:1496-1508 do_mknod_at() - the mkfifoat() retry
+/// upstream: syscall.c:4847-4865 do_mknod_at() - the mkfifoat() retry
 pub fn mkfifoat(dirfd: BorrowedFd<'_>, name: &OsStr, mode: u32) -> io::Result<()> {
     let c_name =
         CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
@@ -213,7 +213,7 @@ pub fn mkfifoat(dirfd: BorrowedFd<'_>, name: &OsStr, mode: u32) -> io::Result<()
 /// The `mknodat(2)` / `mkfifoat(2)` errno verbatim, or `EOPNOTSUPP` for a
 /// socket beneath a real dirfd.
 ///
-/// upstream: syscall.c:1567-1588 do_mknod_at() - mknodat() then the per-call
+/// upstream: syscall.c:4839-4867 do_mknod_at() - mknodat() then the per-call
 /// mkfifoat() retry and the S_ISSOCK EOPNOTSUPP arm.
 pub(crate) fn mknodat_with_retry(
     dirfd: BorrowedFd<'_>,
@@ -251,7 +251,7 @@ pub(crate) fn mknodat_with_retry(
 ///
 /// The `unlinkat(2)` / `openat(2)` errno verbatim.
 ///
-/// upstream: syscall.c:1484-1492 / 1336-1356 do_mknod_at() - the fake-super
+/// upstream: syscall.c:4830-4836 / 1336-1356 do_mknod_at() - the fake-super
 /// placeholder created against the held dirfd.
 pub(crate) fn fake_super_placeholder_at(dirfd: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
     match super::unlinkat(dirfd, name, super::UnlinkFlags::File) {
@@ -276,7 +276,7 @@ pub(crate) fn fake_super_placeholder_at(dirfd: BorrowedFd<'_>, name: &OsStr) -> 
 /// Such a socket keeps the `mknodat(2)` errno, so that the caller can report
 /// it or bind the socket itself. Any other socket fails with `EOPNOTSUPP`.
 ///
-/// upstream: syscall.c:1577-1586 do_mknod_at() - the S_ISSOCK arm
+/// upstream: syscall.c:4851-4865 do_mknod_at() - the S_ISSOCK arm
 fn create_special_leaf(
     dirfd: BorrowedFd<'_>,
     name: &OsStr,
@@ -357,20 +357,20 @@ pub fn make_path_beneath_cwd(path: &Path, mode: u32) -> io::Result<()> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/util1.c:231-266` `make_path()` - the deepest directory is
+/// - `util1.c:232-267` `make_path()` - the deepest directory is
 ///   tried first and the walk climbs only on `ENOENT`, so the failure is the
 ///   errno of the deepest `do_mkdir_at()` that did not find a missing parent;
-///   the missing components are then created top-down (util1.c:270-284).
-/// - `rsync-3.5.2/syscall.c:2306-2332` `do_mkdir_at()` -
+///   the missing components are then created top-down (util1.c:271-285).
+/// - `syscall.c:2640-2666` `do_mkdir_at()` -
 ///   `secure_relative_dirfd(NULL, dirpath)` then `mkdirat()`.
-/// - `rsync-3.5.2/syscall.c:3320-3324` `secure_relative_open()` - an
+/// - `syscall.c:3729-3733` `secure_relative_open()` - an
 ///   absolute path is `EINVAL`.
 ///
 /// # Errors
 ///
 /// `EINVAL` for an absolute `path`, the walk's `ELOOP` for an escaping
 /// component, or the first `mkdirat` error other than `EEXIST` on an existing
-/// directory (util1.c:244-246).
+/// directory (util1.c:245-247).
 pub fn make_path_beneath(anchor: BorrowedFd<'_>, path: &Path, mode: u32) -> io::Result<()> {
     if path.is_absolute() {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
@@ -392,7 +392,7 @@ pub fn make_path_beneath(anchor: BorrowedFd<'_>, path: &Path, mode: u32) -> io::
 
 /// One `do_mkdir_at()` of `make_path()`: `mkdirat` the last of `names` against
 /// its parent, reached by the walk beneath `anchor`. `EEXIST` on a directory
-/// is success; on anything else it stays `EEXIST` (util1.c:244-246).
+/// is success; on anything else it stays `EEXIST` (util1.c:245-247).
 fn mkdir_beneath(anchor: BorrowedFd<'_>, names: &[&OsStr], mode: u32) -> io::Result<()> {
     let Some((leaf, parent)) = names.split_last() else {
         return Ok(());
@@ -420,7 +420,7 @@ fn mkdir_beneath(anchor: BorrowedFd<'_>, names: &[&OsStr], mode: u32) -> io::Res
 /// relative walk reports: a non-directory as the last component is `ENOTDIR`,
 /// one before it is `ELOOP`.
 ///
-/// upstream: syscall.c:3279-3281 `secure_relative_open()` - an intermediate
+/// upstream: syscall.c:3759-3761 `secure_relative_open()` - an intermediate
 /// component that fails to descend with `ENOTDIR` is reported as `ELOOP`.
 fn walk_parent_beneath(anchor: BorrowedFd<'_>, parent: &Path) -> io::Result<std::os::fd::OwnedFd> {
     crate::dir_sandbox::walk_beneath(anchor, parent).map_err(|error| {
@@ -453,10 +453,10 @@ fn walk_parent_beneath(anchor: BorrowedFd<'_>, parent: &Path) -> io::Result<std:
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/util1.c:1430-1446` `change_dir()` - the `am_daemon &&
+/// - `util1.c:1552-1568` `change_dir()` - the `am_daemon &&
 ///   (!am_chrooted || module_dirlen) && !symlink_optout_allowed()` arm,
 ///   `secure_relative_dirfd(NULL, dir)` then `fchdir()`.
-/// - `rsync-3.5.2/syscall.c:3477-3484` - an absolute path or a `..`
+/// - `syscall.c:3886-3893` - an absolute path or a `..`
 ///   component is `EINVAL`.
 ///
 /// # Errors
@@ -484,10 +484,10 @@ pub fn open_dir_beneath(anchor: BorrowedFd<'_>, path: &Path) -> io::Result<std::
 /// `anchor` holds: its parent is reached through the confined walk first,
 /// then the last component is `mkdirat` against it.
 ///
-/// Deliberate deviation: upstream's `do_mkdir()` (`syscall.c:2254-2261`) is a
+/// Deliberate deviation: upstream's `do_mkdir()` (`syscall.c:2588-2595`) is a
 /// plain `mkdir()` that follows a parent symlink leaving the tree and makes
 /// the directory outside it; only the `change_dir#2` that follows
-/// (`main.c:836-840`) refuses it. Here the escape is refused with `ELOOP`
+/// (`main.c:890-894`) refuses it. Here the escape is refused with `ELOOP`
 /// before anything is made. Every other parent failure is the walk's plain
 /// errno, the one that `mkdir()` would have reported.
 ///
@@ -510,7 +510,7 @@ pub fn create_dir_beneath(anchor: BorrowedFd<'_>, path: &Path, mode: u32) -> io:
 
 /// `path` as the plain names of a walk beneath an anchor, without `.`.
 ///
-/// upstream: syscall.c:3477-3484 - an absolute path or a `..` component is
+/// upstream: syscall.c:3886-3893 - an absolute path or a `..` component is
 /// `EINVAL`.
 fn plain_relative(path: &Path) -> io::Result<std::path::PathBuf> {
     let mut relative = std::path::PathBuf::new();
@@ -527,7 +527,7 @@ fn plain_relative(path: &Path) -> io::Result<std::path::PathBuf> {
 /// Create every missing directory of `dir_path`, which is
 /// `dest_dir.join(relative_dir)`, beneath the `sandbox` root.
 ///
-/// upstream `make_path()` (`util1.c:189-240`) issues `do_mkdir_at()` for each
+/// upstream `make_path()` (`util1.c:190-241`) issues `do_mkdir_at()` for each
 /// missing prefix, so every component is created and entered relative to the
 /// pinned destination, never re-resolved from the absolute path. Here:
 /// - a directory the sandbox already holds is present, so nothing is issued;
@@ -656,7 +656,7 @@ pub fn symlinkat_via_sandbox_or_fallback(
 /// is `EOPNOTSUPP`; a top-level one keeps the `mknodat(2)` errno, because
 /// upstream binds that one by path and the caller decides about it.
 ///
-/// upstream: rsync-3.5.2/syscall.c:1461-1596 do_mknod_at() - the secure_relpath
+/// upstream: syscall.c:1886-1949 do_mknod_at() - the secure_relpath
 /// arm (split parent + mknodat on the held dirfd), including the mkfifoat retry
 /// and the S_ISSOCK EOPNOTSUPP refusal for a nested node.
 pub fn mknodat_via_sandbox_or_fallback(
@@ -716,8 +716,8 @@ pub enum LinkDestArm {
 
 /// The arm [`link_dest_via_sandbox_or_fallback`] takes for this session.
 ///
-/// upstream: generator.c:1167-1171 sets `operator_path_resolve` from `op = !am_daemon`
-/// around `hard_link_one()`; syscall.c:1168-1169 returns `do_link()` under the
+/// upstream: generator.c:1449-1455 sets `operator_path_resolve` from `op = !am_daemon`
+/// around `hard_link_one()`; syscall.c:1571-1572 returns `do_link()` under the
 /// operator arm when `symlink_optout_allowed()`, which the ownership walk's
 /// resolver mirrors by resolving no parent.
 #[must_use]
@@ -733,7 +733,7 @@ pub fn link_dest_arm() -> LinkDestArm {
 /// `dest_dir`, resolving both parents as rsync 3.5.2's `do_link_at()` does
 /// for the arm [`link_dest_arm`] picks.
 ///
-/// upstream: syscall.c:1145-1200 `do_link_at()` - `owner_walk_parent()` on
+/// upstream: syscall.c:1547-1707 `do_link_at()` - `owner_walk_parent()` on
 /// both sides under `operator_path_resolve`, else each parent through
 /// `secure_relative_open()`.
 ///
@@ -927,9 +927,9 @@ fn leader_beneath<'a>(dest_dir: &Path, leader_path: &'a Path) -> Option<&'a Path
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:1145` `do_link_at()` - resolves the parent of each
+/// - `syscall.c:1709` `do_link_at()` - resolves the parent of each
 ///   side and issues `linkat` against the resulting dirfd.
-/// - `rsync-3.5.2/syscall.c:3103` `ds_descend()` - the per-component walk that
+/// - `syscall.c:3506` `ds_descend()` - the per-component walk that
 ///   refuses an absolute symlink target.
 ///
 /// # Errors
@@ -999,7 +999,7 @@ pub fn confined_link_anonymous(staged: BorrowedFd<'_>, root: &Path, dest: &Path)
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:3103` `ds_descend()` - the per-component walk.
+/// - `syscall.c:3506` `ds_descend()` - the per-component walk.
 /// - `rsync-3.5.1/receiver.c` - upstream's always-stage-then-rename shape.
 ///
 /// # Errors

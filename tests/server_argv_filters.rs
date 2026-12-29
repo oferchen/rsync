@@ -1,11 +1,11 @@
 //! Filter options on a remote-shell server's own argv, as 3.5.2 applies them.
 //!
-//! upstream: options.c:1647-1683 and :1718-1727 parse `-f`, `--exclude`,
+//! upstream: options.c:1879-1915 and :1986-1995 parse `-f`, `--exclude`,
 //! `--include`, the `-from` pair and `-F` into `filter_list` ahead of the
-//! client's wire rules (exclude.c:1971-1986), relative to the server's cwd.
-//! The pass restarts at `--server` (options.c:1517-1524) without clearing that
+//! client's wire rules (exclude.c:1991-2006), relative to the server's cwd.
+//! The pass restarts at `--server` (options.c:1766-1773) without clearing that
 //! list, so an option ahead of `--server` applies twice. A missing filter file
-//! is `rsyserr()` plus RERR_FILEIO (exclude.c:1714-1719). A daemon parses the
+//! is `rsyserr()` plus RERR_FILEIO (exclude.c:1732-1737). A daemon parses the
 //! client's `-M` options in the same pass, short clusters included. Every
 //! transfer is driven by the 3.5.2 client under a deadline, so a hang fails as
 //! a TIMEOUT.
@@ -332,7 +332,7 @@ fn clustered_filter_on_a_daemon_argv_protects_from_delete() {
 
 /// A side-specific argv rule applies on the server whichever side it names:
 /// `check_filter()` never looks at `FILTRULES_SIDES`, which only steer what
-/// goes on the wire (exclude.c:1904-1906) and the add-time drop under
+/// goes on the wire (exclude.c:1924-1926) and the add-time drop under
 /// `XFLG_ANCHORED2ABS|XFLG_ABS_IF_SLASH` (exclude.c:279-285), neither of which
 /// an argv rule meets. So a receiver-side `P a` hides `a` from a pull and a
 /// sender-side `H gone` keeps `gone` from a `--delete` push.
@@ -424,7 +424,7 @@ fn daemon_forwarded_rule_modifiers_hide_like_upstream() {
 
 /// The line a daemon logs when `rule`, forwarded by `-M--filter=`, names a
 /// merge file it cannot open. An inetd-run daemon has no stderr to read, but
-/// rwrite() logs every FERROR line (log.c:385-410). The log prefix, program
+/// rwrite() logs every FERROR line (log.c:581-599). The log prefix, program
 /// name and module path are each run's own, so all three are normalized.
 fn daemon_merge_refusal(daemon: &Path, rule: &str) -> String {
     let temp = tempfile::tempdir().unwrap();

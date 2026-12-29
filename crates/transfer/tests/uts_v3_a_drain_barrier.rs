@@ -21,8 +21,8 @@
 //! read on the receive side.
 //!
 //! upstream: `cleanup.c:_exit_cleanup()` does a final `io_flush(FULL_FLUSH)`
-//! on a clean exit (`cleanup.c:194-195`) before `close_all()`
-//! (`cleanup.c:265`) shuts the socket, so every queued byte hits the wire
+//! on a clean exit (`cleanup.c:213-214`) before `close_all()`
+//! (`cleanup.c:286`) shuts the socket, so every queued byte hits the wire
 //! before the kernel queues FIN.
 
 use std::io::{Read, Write};

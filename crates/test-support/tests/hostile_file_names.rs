@@ -1,7 +1,7 @@
 //! A receiver writes nothing outside its destination, whatever names the
 //! sender puts in the file list.
 //!
-//! upstream: flist.c:1080-1084 recv_file_entry() refuses a name with a `..`
+//! upstream: flist.c:1097-1101 recv_file_entry() refuses a name with a `..`
 //! component or, without `--relative`, a leading slash. The check does not
 //! depend on `--trust-sender`. On Windows a name can leave the destination in
 //! more ways: `\` separates components too, and a drive or root prefix makes
@@ -55,7 +55,7 @@ enum Kind {
     FileToUpdate,
     /// A directory named like the top of the fixture's own path, with the rest
     /// of the path to `out` and a file below it. Every parent is in the list,
-    /// so the receiver's check for missing parents (generator.c:1730-1752)
+    /// so the receiver's check for missing parents (generator.c:2071-2093)
     /// does not refuse the file.
     TreeBelowTop,
 }

@@ -177,12 +177,12 @@ where
         }
         Err(error) => {
             // upstream: the lines a failed connect prints before its trailer
-            // (socket.c:464-475), as for a transfer.
+            // (socket.c:465-476), as for a transfer.
             let program = stderr.brand().client_program_name();
             for line in error.program_lines() {
                 let _ = stderr.write_escaped_line(&format!("{program}: {line}"));
             }
-            // upstream: clientserver.c:428-429 and 438-439 - each line a
+            // upstream: clientserver.c:462-463 and 472-473 - each line a
             // refusing daemon sent is its own rprintf(), escaped on its own.
             for line in error.cause_lines() {
                 let _ = stderr.write_escaped_line(line);

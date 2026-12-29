@@ -293,8 +293,8 @@ fn delete_missing_args_no_destination_entry_succeeds() {
 }
 
 // Directory vanished: a vanished directory operand reaches upstream's
-// `delete_item(fname, mode, del_opts)` (generator.c:1749-1753), and `del_opts`
-// carries `DEL_RECURSE` only for `--delete` or `--force` (generator.c:1629).
+// `delete_item(fname, mode, del_opts)` (generator.c:2157-2161), and `del_opts`
+// carries `DEL_RECURSE` only for `--delete` or `--force` (generator.c:1995).
 /// Copies `vanish_dir` (removed from the source after planning) and `keep.txt`
 /// into a destination that already holds a populated `vanish_dir/`.
 fn copy_with_vanished_populated_dir(
@@ -348,7 +348,7 @@ fn delete_missing_args_removes_destination_directory_under_delete() {
 }
 
 // Without DEL_RECURSE `delete_dir_contents()` refuses a populated directory
-// (delete.c:115-118) and only reports it (delete.c:178-181). Removing it
+// (delete.c:175-178) and only reports it (delete.c:260-263). Removing it
 // anyway destroys a tree the user never asked to delete.
 #[test]
 fn delete_missing_args_keeps_populated_destination_directory_without_delete() {

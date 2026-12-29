@@ -25,7 +25,7 @@ pub(crate) enum CompressLevelArg {
 
 /// Outcome of parsing `--compress-choice=NAME`.
 ///
-/// upstream: options.c:2169-2172 `if (compress_choice && strcasecmp(...,
+/// upstream: options.c:2455-2458 `if (compress_choice && strcasecmp(...,
 /// "auto") != 0) parse_compress_choice(0); else compress_choice = NULL;` -
 /// the literal `auto` is nulled out so normal codec negotiation runs, distinct
 /// from `none` (which disables compression) and an explicit codec.
@@ -112,8 +112,8 @@ pub(crate) fn parse_compress_level_value(argument: &OsStr) -> Result<i32, Messag
 /// When `codec` is `None` no `--compress-choice` fixed the algorithm, so the
 /// negotiated codec - and therefore whether level `0` means "off" - is not yet
 /// known. Upstream defers this decision: `init_compression_level()`
-/// (`token.c:55`) runs from `parse_compress_choice(1)` (`compat.c:831`) only
-/// after `negotiate_the_strings()` (`compat.c:820`) has picked the codec, so a
+/// (`token.c:55`) runs from `parse_compress_choice(1)` (`compat.c:856`) only
+/// after `negotiate_the_strings()` (`compat.c:845`) has picked the codec, so a
 /// literal `0` disables zlib/zlibx but maps to zstd/lz4's default. Mirror that
 /// by carrying the raw level forward without clamping and never disabling here;
 /// the post-negotiation resolution applies the codec's `off_level`.
@@ -142,7 +142,7 @@ pub(crate) fn parse_compress_choice(argument: &OsStr) -> Result<CompressChoice, 
         return Err(unknown_compress_name(&original));
     }
 
-    // upstream: options.c:2169 - only the literal `auto` (case-insensitive) is
+    // upstream: options.c:2455 - only the literal `auto` (case-insensitive) is
     // nulled; anything else, including `auto,auto`, is passed to
     // parse_compress_choice and rejected if unknown.
     if trimmed.eq_ignore_ascii_case("auto") {
@@ -159,7 +159,7 @@ pub(crate) fn parse_compress_choice(argument: &OsStr) -> Result<CompressChoice, 
     }
 }
 
-/// upstream: compat.c:190-191 parse_compress_choice() - `rprintf(FERROR,
+/// upstream: compat.c:194-195 parse_compress_choice() - `rprintf(FERROR,
 /// "unknown compress name: %s\n", compress_choice)` with the name as the user
 /// spelled it, then `exit_cleanup(RERR_UNSUPPORTED)` (errcode.h:28).
 fn unknown_compress_name(name: &str) -> Message {
@@ -200,22 +200,22 @@ pub(crate) fn parse_bandwidth_limit(argument: &OsStr) -> Result<Option<Bandwidth
 /// Upper bound for `--compress-threads`.
 ///
 /// Deviation from upstream: upstream accepts any `int`, clamps negatives to 0
-/// (options.c:2145-2146) and caps only a daemon at 8 (options.c:2151-2152); oc
+/// (options.c:2467-2468) and caps only a daemon at 8 (options.c:2473-2474); oc
 /// rejects negative values and values above 64 with a diagnostic.
 const COMPRESS_THREADS_MAX: i32 = 64;
 
 /// Parses `--compress-threads=N` into an optional worker count.
 ///
 /// Returns `Ok(None)` for `0` (delegates the choice to zstd, matching
-/// `do_compression_threads = 0` in upstream `options.c:93`). Returns
+/// `do_compression_threads = 0` in upstream `options.c:98`). Returns
 /// `Ok(Some(n))` for positive integers up to [`COMPRESS_THREADS_MAX`].
 /// Rejects negative values, non-numeric input, and out-of-range positive
 /// integers with a user-facing error message.
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:783-784` - `--compress-threads` / `--zt` are `POPT_ARG_INT`.
-/// - `options.c:2181-2182` - upstream clamps negative values to 0.
+/// - `options.c:831-832` - `--compress-threads` / `--zt` are `POPT_ARG_INT`.
+/// - `options.c:2467-2468` - upstream clamps negative values to 0.
 pub(crate) fn parse_compress_threads(argument: &OsStr) -> Result<Option<NonZeroU8>, Message> {
     let original = argument.to_string_lossy().into_owned();
     let trimmed = original.trim();
@@ -290,8 +290,8 @@ mod tests {
     #[test]
     fn compress_level_zero_without_codec_defers_off_level() {
         // upstream: token.c:55 init_compression_level() runs from
-        // parse_compress_choice(1) (compat.c:831) only AFTER
-        // negotiate_the_strings() (compat.c:820). Without --compress-choice the
+        // parse_compress_choice(1) (compat.c:856) only AFTER
+        // negotiate_the_strings() (compat.c:845). Without --compress-choice the
         // codec is unknown at parse time, so `--compress-level=0` must NOT
         // disable compression here - the raw level is carried forward and the
         // off_level decision is deferred to the negotiated codec. A literal 0
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn parse_compress_choice_auto_is_nulled() {
-        // upstream: options.c:2169-2172 - the literal `auto` (case-insensitive)
+        // upstream: options.c:2455-2458 - the literal `auto` (case-insensitive)
         // is nulled so normal codec negotiation runs; it is neither a disable
         // nor an explicit codec.
         assert!(matches!(
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn parse_compress_choice_auto_auto_is_rejected() {
-        // upstream: options.c:2169 only special-cases the exact token `auto`;
+        // upstream: options.c:2455 only special-cases the exact token `auto`;
         // `auto,auto` falls through to parse_compress_choice and is rejected
         // as an unknown compress name (RERR_UNSUPPORTED, exit 4).
         let error = parse_compress_choice(OsStr::new("auto,auto")).expect_err("auto,auto rejected");

@@ -1,10 +1,10 @@
 // A relative module `path` is resolved against the daemon's current directory,
 // not refused - including under `use chroot`.
 //
-// upstream: `normalize_path` (util1.c:1500-1521) opens with
+// upstream: `normalize_path` (util1.c:1622-1643) opens with
 // `if (*path != '/') { /* Make path absolute. */ ... }`, and `rsync_module()`
 // routes every module path through it on both the chroot arm
-// (clientserver.c:898-916) and the no-chroot arm (:916-918). There is no
+// (clientserver.c:938-956) and the no-chroot arm (:956-958). There is no
 // absolute-path requirement anywhere in upstream's config parser.
 //
 // oc previously refused this configuration outright, which is why the 3.5.0

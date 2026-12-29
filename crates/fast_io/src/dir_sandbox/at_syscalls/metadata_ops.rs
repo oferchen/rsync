@@ -203,7 +203,7 @@ pub fn secure_chmod_at(path: &Path, mode: u32, follow_symlinks: bool) -> io::Res
 /// `fchmodat` with the set-group-ID semantics `chmod(2)` has on this platform.
 ///
 /// Upstream reaches every mode change through `do_chmod()` -> `chmod(2)`
-/// (syscall.c:900). oc anchors the same change on a walked parent dirfd for
+/// (syscall.c:1365). oc anchors the same change on a walked parent dirfd for
 /// symlink-race safety, which means it issues `fchmodat(2)` instead - and the
 /// two syscalls do NOT agree about `S_ISGID` for an unprivileged caller.
 ///
@@ -232,7 +232,7 @@ pub fn secure_chmod_at(path: &Path, mode: u32, follow_symlinks: bool) -> io::Res
 /// does not own the target is refused for the setgid-free mode too, and that
 /// error propagates.
 ///
-/// upstream: rsync-3.5.1 syscall.c:1774 `do_chmod()` -> `chmod(2)`; rsync.c:806-818
+/// upstream: syscall.c:2125 `do_chmod()` -> `chmod(2)`; rsync.c:837-849
 /// `set_file_attrs()` treats the chmod result as fatal for a non-symlink, which
 /// is why the refusal must not reach it.
 fn chmodat_with_chmod_setgid_semantics(
@@ -281,7 +281,7 @@ fn fchmodat_nofollow_setgid_retry(
 /// oc keeps its `S_ISGID` retry on the pathname calls, matching what the
 /// descriptor path's `fchmod` already does on macOS.
 ///
-/// upstream: rsync-3.5.2 syscall.c:1842 `do_fchmodat_nofollow()`
+/// upstream: syscall.c:2162 `do_fchmodat_nofollow()`
 fn chmod_entry_nofollow(dirfd: BorrowedFd<'_>, leaf: &OsStr, mode: u32) -> io::Result<()> {
     use nix::fcntl::OFlag;
     use nix::sys::stat::Mode;
@@ -294,7 +294,7 @@ fn chmod_entry_nofollow(dirfd: BorrowedFd<'_>, leaf: &OsStr, mode: u32) -> io::R
     // POSIX-fixed `S_IFMT` / `S_IFIFO`, literal for the same reason as SETGID.
     let is_fifo = st.mode() & 0o170_000 == 0o010_000;
     // Never open a FIFO outside Linux: the descriptor would make this process
-    // a reader and wake a blocked writer. upstream: syscall.c:1858-1890.
+    // a reader and wake a blocked writer. upstream: syscall.c:2179-2211.
     if !cfg!(target_os = "linux") && is_fifo {
         return fchmodat_nofollow_setgid_retry(dirfd, leaf, mode);
     }
@@ -317,7 +317,7 @@ fn chmod_entry_nofollow(dirfd: BorrowedFd<'_>, leaf: &OsStr, mode: u32) -> io::R
 }
 
 /// The errno an `O_NOFOLLOW` open returns for a symlink: Linux and Solaris
-/// `ELOOP`, FreeBSD `EMLINK`, NetBSD `EFTYPE`. upstream: syscall.c:1900-1912.
+/// `ELOOP`, FreeBSD `EMLINK`, NetBSD `EFTYPE`. upstream: syscall.c:2221-2233.
 fn is_symlink_refusal(errno: nix::errno::Errno) -> bool {
     use nix::errno::Errno;
     #[cfg(any(target_os = "macos", target_os = "netbsd"))]
@@ -335,7 +335,7 @@ fn chmod_fallthrough(dirfd: BorrowedFd<'_>, leaf: &OsStr, mode: u32) -> io::Resu
 /// Linux tail of `do_fchmodat_nofollow()`: a no-follow chmod the C library or
 /// kernel cannot do is retried through `fchmodat2`, then skipped with
 /// upstream's warning - never turned into a following chmod.
-/// upstream: syscall.c:1921-1941
+/// upstream: syscall.c:2242-2263
 #[cfg(target_os = "linux")]
 fn chmod_fallthrough(dirfd: BorrowedFd<'_>, leaf: &OsStr, mode: u32) -> io::Result<()> {
     let unsupported =
@@ -433,7 +433,7 @@ pub fn secure_chmod_at_dirfd(
 /// then left as it is. `mode` is the full `st_mode` word, file type included,
 /// as upstream passes it.
 ///
-/// upstream: rsync-3.5.2 syscall.c:1774 `do_chmod()`
+/// upstream: syscall.c:2125 `do_chmod()`
 ///
 /// # Errors
 ///

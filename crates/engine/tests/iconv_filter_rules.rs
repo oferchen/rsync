@@ -19,11 +19,11 @@
 //!
 //! - `exclude.c:check_filter()` - first-match-wins filter evaluation
 //!   against local-charset filenames.
-//! - `flist.c:2001-2025` `send_file_name()` - `ic_send` conversion
+//! - `flist.c:2074-2098` `send_file_name()` - `ic_send` conversion
 //!   applied AFTER filter evaluation on the sender.
-//! - `flist.c:1058-1074` `recv_file_entry()` - `ic_recv` conversion on
+//! - `flist.c:1079-1095` `recv_file_entry()` - `ic_recv` conversion on
 //!   the receiver side.
-//! - `rsync.c:118-140` `setup_iconv()` - LOCAL/REMOTE split.
+//! - `rsync.c:124-146` `setup_iconv()` - LOCAL/REMOTE split.
 
 // macOS APFS and Windows NTFS reject raw non-UTF-8 bytes (e.g., the
 // 0xe9 byte produced by UTF-8 -> ISO-8859-1 conversion). Restrict to

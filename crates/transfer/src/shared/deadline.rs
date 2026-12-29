@@ -9,8 +9,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `options.c:155` - `stop_at_utime` global, set from the options at `options.c:2002-2018`
-//! - `io.c:943-945 perform_io()` - "stopping at requested limit" and `RERR_TIMEOUT`
+//! - `options.c:175` - `stop_at_utime` global, set from the options at `options.c:2324-2346`
+//! - `io.c:1013-1015 perform_io()` - "stopping at requested limit" and `RERR_TIMEOUT`
 
 use std::io;
 use std::time::{Instant, SystemTime};
@@ -45,7 +45,7 @@ impl TransferDeadline {
 
     /// Returns an I/O error indicating the deadline was reached.
     ///
-    /// The error uses `TimedOut` kind with upstream's message (`io.c:944`).
+    /// The error uses `TimedOut` kind with upstream's message (`io.c:1014`).
     /// Exit code 30 (`RERR_TIMEOUT`) is mapped by the caller.
     pub fn as_io_error() -> io::Error {
         io::Error::new(io::ErrorKind::TimedOut, "stopping at requested limit")

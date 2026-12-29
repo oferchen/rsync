@@ -4,7 +4,7 @@
 //! so regular files, directories, symlinks, devices and specials skip under
 //! exactly the same conditions.
 //!
-//! upstream: generator.c:1794-1842 recv_generator()
+//! upstream: generator.c:2165-2219 recv_generator()
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ impl ReceiverContext {
     /// device or special) at `dest_path` and emits the SKIP notice, returning
     /// why the entry is skipped, or `None` when it is not.
     ///
-    /// upstream: generator.c:1782 gen_entry_stat() - the destination is read
+    /// upstream: generator.c:2153 gen_entry_stat() - the destination is read
     /// with `link_stat()`, so a destination symlink counts as present even when
     /// it dangles; only a directory under `--keep-dirlinks` follows it.
     pub(in crate::receiver) fn skip_non_regular_by_existence_gate<
@@ -72,8 +72,8 @@ impl ReceiverContext {
     /// Reports whether `--existing` keeps the hard-link follower `entry` from
     /// being linked, because nothing exists at its destination.
     ///
-    /// upstream: generator.c:1794-1810 - a missing destination returns under
-    /// `ignore_non_existing` before generator.c:1980 `hard_link_check()` is
+    /// upstream: generator.c:2165-2187 - a missing destination returns under
+    /// `ignore_non_existing` before generator.c:2383 `hard_link_check()` is
     /// reached, so the name is not linked to a member that does exist.
     pub(in crate::receiver) fn existing_only_skips_follower(
         &self,
@@ -91,11 +91,11 @@ impl ReceiverContext {
 
     /// Emits upstream's SKIP notice for an entry the existence gate skipped.
     ///
-    /// upstream: generator.c:1804-1808 - `not creating new %s "%s"` names the
-    /// entry a "directory" or a "file"; generator.c:1784-1799 - `%s exists%s`
+    /// upstream: generator.c:2181-2185 - `not creating new %s "%s"` names the
+    /// entry a "directory" or a "file"; generator.c:2198-2213 - `%s exists%s`
     /// gains a parenthesised reason at `INFO_GTE(SKIP, 2)`. Both are gated on
     /// `INFO_GTE(SKIP, 1)`. A skipped directory becomes `skip_dir`
-    /// (generator.c:1761), so nothing below it is reported; its descendants are
+    /// (generator.c:2175), so nothing below it is reported; its descendants are
     /// recognised by their absent parent.
     pub(in crate::receiver) fn emit_existence_skip_notice<
         W: crate::writer::MsgInfoSender + ?Sized,
@@ -144,7 +144,7 @@ fn parent_present(dest_dir: &Path, relative: &Path) -> bool {
 /// The `INFO_GTE(SKIP, 2)` reason for a non-regular entry left standing by
 /// `--ignore-existing`.
 ///
-/// upstream: generator.c:1825-1833 - `(type change)` when the `FT_*` class
+/// upstream: generator.c:2202-2210 - `(type change)` when the `FT_*` class
 /// differs, `(file change)` when `quick_check_ok()` fails (another symlink
 /// target, device rdev or special `S_IFMT`), `(attr change)` when
 /// `unchanged_attrs()` fails, else `(uptodate)`.
@@ -160,7 +160,7 @@ fn non_regular_exists_reason(
     if !same_content {
         return " (file change)";
     }
-    // upstream: generator.c:513-525 unchanged_attrs() - a symlink compares
+    // upstream: generator.c:554-566 unchanged_attrs() - a symlink compares
     // its mtime only when link times are kept, and never its permissions
     // (Linux lacks CAN_CHMOD_SYMLINK).
     let mut options = context.build_metadata_options();
@@ -182,8 +182,8 @@ fn non_regular_exists_reason(
 }
 
 /// Compares `entry` against the destination `meta`: `None` when the `FT_*`
-/// class differs (generator.c:614 get_file_type()), otherwise whether
-/// `quick_check_ok()` (generator.c:630-683) holds.
+/// class differs (generator.c:697 get_file_type()), otherwise whether
+/// `quick_check_ok()` (generator.c:713-766) holds.
 fn same_class_content(
     entry: &FileEntry,
     dest_path: &Path,

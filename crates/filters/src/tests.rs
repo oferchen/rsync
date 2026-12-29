@@ -195,7 +195,7 @@ fn include_rule_for_directory_restores_descendants() {
 
 #[test]
 fn relative_path_conversion_handles_dot_components() {
-    // upstream: exclude.c:rule_matches() lines 947-951 - a pattern with an
+    // upstream: exclude.c:rule_matches() lines 1046-1050 - a pattern with an
     // internal slash but no leading `/` tail-matches against the last N+1
     // path components. So `- foo/bar` excludes both `foo/bar` and any path
     // whose last two components are `foo, bar`, including
@@ -222,7 +222,7 @@ fn protect_rule_blocks_deletion_without_affecting_transfer() {
 #[test]
 fn perishable_rule_protects_from_deletion_at_top_level() {
     // upstream: exclude.c:1193 check_filter() only skips perishable rules when
-    // `ignore_perishable` is set (delete.c:208), which happens exclusively
+    // `ignore_perishable` is set (delete.c:297), which happens exclusively
     // inside a directory being wholly deleted. The top-level delete scan runs
     // with it unset, so a perishable exclude protects a matching destination
     // entry from `--delete` exactly like a plain exclude. `--delete-excluded`

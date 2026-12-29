@@ -7,7 +7,7 @@ fn log_connection(log: &SharedLogSink, host: &str, peer: &PeerAddress) {
 /// Resolves the peer's host name as `client_name()` does, logging why a lookup
 /// fell back to `UNKNOWN`.
 ///
-/// upstream: clientname.c:100-156 `client_name()` - every failure is an FLOG
+/// upstream: clientname.c:102-158 `client_name()` - every failure is an FLOG
 /// line written before the `connect from` line that names the host.
 fn lookup_peer_host(peer_ip: IpAddr, log: Option<&SharedLogSink>) -> Option<String> {
     match resolve_peer_hostname(peer_ip) {
@@ -25,7 +25,7 @@ fn lookup_peer_host(peer_ip: IpAddr, log: Option<&SharedLogSink>) -> Option<Stri
 /// address: a non-IP stdin, or an environment value `valid_ipaddr()` accepted
 /// but `getaddrinfo` cannot read.
 ///
-/// upstream: clientname.c:116-123 - `client_name()` parses the string with
+/// upstream: clientname.c:118-125 - `client_name()` parses the string with
 /// `AI_NUMERICHOST` and logs `malformed address %s: %s` when that fails.
 fn lookup_remote_peer_host(peer: &PeerAddress, log: Option<&SharedLogSink>) -> Option<String> {
     match peer.ip() {
@@ -41,7 +41,7 @@ fn lookup_remote_peer_host(peer: &PeerAddress, log: Option<&SharedLogSink>) -> O
 
 /// Logs that fd 0 has no peer to read.
 ///
-/// upstream: clientname.c:323-326 - `rsyserr(FLOG, errno, "getpeername on fd%d
+/// upstream: clientname.c:79-81 - `rsyserr(FLOG, errno, "getpeername on fd%d
 /// failed", fd)`; a remote-shell daemon's `f_in` is fd 0. The role is
 /// who_am_i() before the server arguments are parsed.
 fn log_getpeername_failure(log: &SharedLogSink, error: &io::Error) {
@@ -57,7 +57,7 @@ fn log_name_lookup_failure(log: &SharedLogSink, failure: &NameLookupFailure) {
 }
 
 pub(crate) fn log_list_request(log: &SharedLogSink, host: &str, peer: &PeerAddress) {
-    // upstream: clientserver.c:1565 - `module-list request from %s (%s)`
+    // upstream: clientserver.c:1652 - `module-list request from %s (%s)`
     let text = format!("module-list request from {host} ({peer})");
     let message = rsync_info!(text).with_role(Role::Daemon);
     log_message(log, &message);
@@ -69,7 +69,7 @@ pub(crate) fn log_module_request(
     peer_ip: impl std::fmt::Display,
     module: &str,
 ) {
-    // upstream: clientserver.c:791 - `rsync allowed access on module %s from %s (%s)`
+    // upstream: clientserver.c:827 - `rsync allowed access on module %s from %s (%s)`
     let text = format!("rsync allowed access on module {module} from {host} ({peer_ip})");
     let message = rsync_info!(text).with_role(Role::Daemon);
     log_message(log, &message);
@@ -77,7 +77,7 @@ pub(crate) fn log_module_request(
 
 /// Logs a refusal by the module's `max connections` cap.
 ///
-/// upstream: clientserver.c:801-802 - `rprintf(FLOG, "max connections (%d)
+/// upstream: clientserver.c:837-838 - `rprintf(FLOG, "max connections (%d)
 /// reached\n", lp_max_connections(i))`. `limit` is the configured number, so a
 /// module disabled with a negative value keeps its minus sign.
 pub(crate) fn log_module_limit(log: &SharedLogSink, limit: i32) {
@@ -87,7 +87,7 @@ pub(crate) fn log_module_limit(log: &SharedLogSink, limit: i32) {
 
 /// Logs a failure to open the module's lock file.
 ///
-/// upstream: clientserver.c:797-798 - `rsyserr(FLOG, errno, "failed to open
+/// upstream: clientserver.c:833-834 - `rsyserr(FLOG, errno, "failed to open
 /// lock file %s", lp_lock_file(i))`. The role is who_am_i() before the server
 /// arguments are parsed.
 fn log_module_lock_error(log: &SharedLogSink, lock_file: &Path, error: &io::Error) {
@@ -103,10 +103,10 @@ fn log_module_lock_error(log: &SharedLogSink, lock_file: &Path, error: &io::Erro
 /// The refusal text upstream builds once and delivers to BOTH the peer and the
 /// daemon log.
 ///
-/// upstream: `options.c:1433-1447` `create_refuse_error()` fills `err_buf` with
+/// upstream: `options.c:1522-1536` `create_refuse_error()` fills `err_buf` with
 /// `"The server is configured to refuse --<longName>\n"`, and the post-`@RSYNCD:
-/// OK` failure branch at `clientserver.c:1254` reaches `option_error()`
-/// (`options.c:907-918`), which emits that same buffer via
+/// OK` failure branch at `clientserver.c:1299` reaches `option_error()`
+/// (`options.c:974-985`), which emits that same buffer via
 /// `rprintf(FERROR, RSYNC_NAME ": %s", err_buf)`. A daemon's `FERROR` lands in
 /// the log file, so upstream has ONE string serving as both the peer's `@ERROR`
 /// payload and the logged line.
@@ -116,7 +116,7 @@ fn log_module_lock_error(log: &SharedLogSink, lock_file: &Path, error: &io::Erro
 /// saw upstream's wording while the log carried an oc-invented
 /// `refusing option '...' for module '...'` line that no upstream site emits.
 ///
-/// upstream: options.c:1433-1447 `create_refuse_error()` appends ` (-X)` when
+/// upstream: options.c:1522-1536 `create_refuse_error()` appends ` (-X)` when
 /// the refused row has a short name, e.g. `--compress (-z)`.
 pub(crate) fn refused_option_message(refused: &str) -> String {
     match refused.strip_prefix("--").and_then(refused_short_letter) {
@@ -127,12 +127,12 @@ pub(crate) fn refused_option_message(refused: &str) -> String {
 
 /// Logs a refused option in upstream's words.
 ///
-/// upstream: `options.c:933` - `rprintf(FERROR, RSYNC_NAME ": %s", err_buf)`.
+/// upstream: `options.c:982` - `rprintf(FERROR, RSYNC_NAME ": %s", err_buf)`.
 /// The logged line therefore carries the `rsync: ` prefix `option_error()` adds
 /// and nothing more: upstream names no module, host or peer here, because the
 /// connection is already identified by the line's pid stamp and by the
 /// preceding `rsync allowed access on module %s from %s (%s)`
-/// (`clientserver.c:787`), which oc emits faithfully.
+/// (`clientserver.c:827`), which oc emits faithfully.
 ///
 /// The log CODE is deliberately left as it was. Upstream routes this at
 /// `FERROR` while oc records it at info level; both reach the daemon log file,
@@ -146,14 +146,14 @@ fn log_module_refused_option(log: &SharedLogSink, refused: &str) {
 
 /// Logs a failure to read the client's argument vector.
 ///
-/// upstream: `io.c:1510-1511` - `read_args()` reports the refusal where it
+/// upstream: `io.c:1611-1612` - `read_args()` reports the refusal where it
 /// happens, e.g. `rprintf(FERROR, "too many daemon arguments\n")`, and a
 /// daemon's `FERROR` reaches the log file. oc sent that refusal to the peer and
 /// logged nothing at all, so an operator watching the log could not see why a
 /// connection was cut - the guard fired invisibly.
 ///
 /// The text is the error's own and is emitted bare: unlike `option_error()`
-/// (`options.c:933`) upstream adds no `rsync: ` prefix at this site.
+/// (`options.c:982`) upstream adds no `rsync: ` prefix at this site.
 fn log_client_args_failure(log: &SharedLogSink, error: &io::Error) {
     let message = rsync_info!(error.to_string()).with_role(Role::Daemon);
     log_message(log, &message);
@@ -167,8 +167,8 @@ pub(crate) fn log_module_auth_failure(
     suffix: &str,
 ) {
     // upstream: `auth failed on module %s from %s (%s)` is the common prefix;
-    // what follows differs by refusal. authenticate.c:313 / :320 / :336 append
-    // `: %s` before a username is known, and :428 appends ` for %s: %s` once it
+    // what follows differs by refusal. authenticate.c:395 / :402 / :418 append
+    // `: %s` before a username is known, and :524 appends ` for %s: %s` once it
     // is. `AuthDenial::log_suffix` picks between those shapes, so this layer
     // just concatenates - one owner for the prefix, one for the tail.
     let text = format!("auth failed on module {module} from {host} ({peer_ip}){suffix}");
@@ -191,7 +191,7 @@ pub(crate) fn log_module_denied(
     peer_ip: impl std::fmt::Display,
     module: &str,
 ) {
-    // upstream: clientserver.c:778 - `rsync denied on module %s from %s (%s)`
+    // upstream: clientserver.c:814 - `rsync denied on module %s from %s (%s)`
     let text = format!("rsync denied on module {module} from {host} ({peer_ip})");
     let message = rsync_info!(text).with_role(Role::Daemon);
     log_message(log, &message);
@@ -203,7 +203,7 @@ pub(crate) fn log_unknown_module(
     peer_ip: impl std::fmt::Display,
     module: &str,
 ) {
-    // upstream: clientserver.c:1578 - `unknown module '%s' tried from %s (%s)`
+    // upstream: clientserver.c:1665 - `unknown module '%s' tried from %s (%s)`
     let text = format!("unknown module '{module}' tried from {host} ({peer_ip})");
     let message = rsync_info!(text).with_role(Role::Daemon);
     log_message(log, &message);

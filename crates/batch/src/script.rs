@@ -18,7 +18,7 @@ use std::io::{self, Write};
 ///
 /// # Upstream Reference
 ///
-/// - `batch.c:291-348`: `write_batch_shell_file()` writes the raw command
+/// - `batch.c:292-349`: `write_batch_shell_file()` writes the raw command
 ///   without a shebang line. The `.sh` file is opened with mode `S_IRUSR |
 ///   S_IWUSR | S_IXUSR` (0o700).
 pub fn generate_script(config: &BatchConfig) -> BatchResult<()> {
@@ -46,7 +46,7 @@ pub fn generate_script_with_filters(
 
 /// Create (or truncate) the `.sh` companion of the batch file.
 ///
-/// upstream: batch.c:249-258 open_batch_files() creates `BATCH.sh` through
+/// upstream: batch.c:249-259 open_batch_files() creates `BATCH.sh` through
 /// `open_no_attacker_symlinks()` at `S_IRUSR|S_IWUSR|S_IXUSR`, before the
 /// batch file itself. Passing the mode to the create is what makes the script
 /// executable; upstream never chmods afterwards, so an existing file keeps
@@ -86,35 +86,35 @@ pub(crate) fn create_script_file(config: &BatchConfig) -> BatchResult<File> {
 ///
 /// # Upstream Reference
 ///
-/// - `batch.c:291-348`: `write_batch_shell_file()`.
+/// - `batch.c:292-349`: `write_batch_shell_file()`.
 /// - `batch.c:213-240`: `write_filter_rules()` embeds filter rules in the
 ///   shell script using a `<<'#E#'` heredoc.
-/// - `batch.c:298-303`: filter option selection based on protocol version.
-/// - `batch.c:336-340`: destination placeholder `${1:-<dest>}`.
+/// - `batch.c:299-304`: filter option selection based on protocol version.
+/// - `batch.c:337-341`: destination placeholder `${1:-<dest>}`.
 pub(crate) fn write_script<W: Write>(
     out: &mut W,
     config: &BatchConfig,
     filter_rules: Option<&[Vec<u8>]>,
     destination: Option<&OsStr>,
 ) -> io::Result<()> {
-    // upstream: batch.c:297 - write_arg(raw_argv[0]) - the exact binary the
+    // upstream: batch.c:298 - write_arg(raw_argv[0]) - the exact binary the
     // user invoked.
     out.write_all(&shell_quote(config.invoker.as_encoded_bytes()))?;
 
-    // upstream: batch.c:298-303 - embed filter option before --read-batch
+    // upstream: batch.c:299-304 - embed filter option before --read-batch
     // so the heredoc at the end of the script feeds rules into stdin
     if filter_rules.is_some() {
         if config.protocol_version >= 29 {
-            // upstream: batch.c:299-300 write_opt("--filter", "._-") - the value
+            // upstream: batch.c:300-301 write_opt("--filter", "._-") - the value
             // goes through write_arg(), so it is quoted like any other.
             write_opt(out, b"--filter", b"._-")?;
         } else {
-            // upstream: batch.c:301-302 write_opt("--exclude-from", "-")
+            // upstream: batch.c:302-303 write_opt("--exclude-from", "-")
             write_opt(out, b"--exclude-from", b"-")?;
         }
     }
 
-    // upstream: batch.c:305-335 - reconstruct the pass-through options from
+    // upstream: batch.c:306-336 - reconstruct the pass-through options from
     // the original invocation and convert --write-batch to --read-batch. When
     // the raw argv was not captured (legacy callers), fall back to emitting
     // just the --read-batch option so the script still replays the batch file.
@@ -124,7 +124,7 @@ pub(crate) fn write_script<W: Write>(
         write_replay_options(out, &config.replay_args, &config.operands)?;
     }
 
-    // upstream: batch.c:336-340 - destination placeholder
+    // upstream: batch.c:337-341 - destination placeholder
     // write_opt("${1:-", NULL) + write_arg(dest) + "}". The operand is passed
     // through check_for_hostspec so only the local path (not any host: prefix)
     // lands in the ${1:-<dest>} default.
@@ -135,7 +135,7 @@ pub(crate) fn write_script<W: Write>(
     }
     out.write_all(b"}")?;
 
-    // upstream: batch.c:341-342 - append filter rules as heredoc
+    // upstream: batch.c:342-343 - append filter rules as heredoc
     if let Some(rules) = filter_rules {
         write_filter_heredoc(out, rules, config.eol_nulls)?;
     }
@@ -145,7 +145,7 @@ pub(crate) fn write_script<W: Write>(
 
 /// Write ` OPT=ARG` with `ARG` quoted by [`shell_quote`].
 ///
-/// upstream: batch.c:200-211 write_opt()
+/// upstream: batch.c:208-219 write_opt()
 fn write_opt<W: Write>(out: &mut W, opt: &[u8], arg: &[u8]) -> io::Result<()> {
     out.write_all(b" ")?;
     out.write_all(opt)?;
@@ -215,24 +215,24 @@ fn write_filter_heredoc<W: Write>(
 ///
 /// This is the single source of truth for which options a batch replay must
 /// re-apply. It mirrors the argument-reconstruction loop in upstream rsync's
-/// `batch.c:write_batch_shell_file()` (batch.c:305-335):
+/// `batch.c:write_batch_shell_file()` (batch.c:306-336):
 ///
 /// - Elides the positional filename operands (`operands`) by reverse-matching
 ///   them against `replay_args`, exactly as upstream nulls out the trailing
-///   `cooked_argv` filenames (batch.c:305-311). The destination is re-supplied
+///   `cooked_argv` filenames (batch.c:306-312). The destination is re-supplied
 ///   by the caller through the `${1:-<dest>}` placeholder.
 /// - Strips `--files-from`, `--filter`, `--include`, `--exclude`, and `-f`
 ///   together with their value arguments; their rules are replayed via the
-///   heredoc instead (batch.c:316-327).
+///   heredoc instead (batch.c:317-328).
 /// - Converts `--write-batch`/`--only-write-batch` to `--read-batch`
-///   (batch.c:328-330).
-/// - Passes through every remaining argument verbatim (batch.c:331-334).
+///   (batch.c:329-331).
+/// - Passes through every remaining argument verbatim (batch.c:332-335).
 fn write_replay_options<W: Write>(
     out: &mut W,
     replay_args: &[OsString],
     operands: &[OsString],
 ) -> io::Result<()> {
-    // upstream: batch.c:305-311 - null out the trailing filename operands so
+    // upstream: batch.c:306-312 - null out the trailing filename operands so
     // they are not re-emitted; the destination returns via ${1:-<dest>}.
     let mut elide = vec![false; replay_args.len()];
     let mut oi = operands.len();
@@ -245,7 +245,7 @@ fn write_replay_options<W: Write>(
         }
     }
 
-    // upstream: batch.c:313-335 - emit the surviving options.
+    // upstream: batch.c:314-336 - emit the surviving options.
     let mut i = 1;
     while i < replay_args.len() {
         if elide[i] {
@@ -253,7 +253,7 @@ fn write_replay_options<W: Write>(
             continue;
         }
         let p = replay_args[i].as_encoded_bytes();
-        // upstream: batch.c:316-323 - skip filter/include/exclude/files-from
+        // upstream: batch.c:317-324 - skip filter/include/exclude/files-from
         // options and their value argument (unless attached with '=').
         if [
             &b"--files-from"[..],
@@ -270,12 +270,12 @@ fn write_replay_options<W: Write>(
             i += 1;
             continue;
         }
-        // upstream: batch.c:324-327 - skip -f and its value argument.
+        // upstream: batch.c:325-328 - skip -f and its value argument.
         if p == b"-f" {
             i += 2;
             continue;
         }
-        // upstream: batch.c:328-330 - strncmp() prefix match, then
+        // upstream: batch.c:329-331 - strncmp() prefix match, then
         // write_opt("--read-batch", p[len] == '=' ? p + len + 1 : NULL).
         let batch_opt = [&b"--write-batch"[..], b"--only-write-batch"]
             .into_iter()
@@ -286,7 +286,7 @@ fn write_replay_options<W: Write>(
                 None => out.write_all(b" --read-batch")?,
             }
         } else {
-            // upstream: batch.c:331-334 - pass through all other arguments.
+            // upstream: batch.c:332-335 - pass through all other arguments.
             out.write_all(b" ")?;
             out.write_all(&shell_quote(p))?;
         }
@@ -362,20 +362,20 @@ fn is_plain_option_byte(b: u8) -> bool {
 /// - `rsync://host/path` -> `path`
 /// - `/local/path`, `rel/path`, `dest` -> unchanged
 ///
-/// upstream: options.c:check_for_hostspec / batch.c:336
+/// upstream: options.c:check_for_hostspec / batch.c:337
 fn strip_hostspec(dest: &[u8]) -> &[u8] {
     const URL_PREFIX: &[u8] = b"rsync://";
-    // upstream: options.c:3383 - an rsync:// URL is matched case-insensitively.
+    // upstream: options.c:3890 - an rsync:// URL is matched case-insensitively.
     if dest.len() >= URL_PREFIX.len() && dest[..URL_PREFIX.len()].eq_ignore_ascii_case(URL_PREFIX) {
         let rest = &dest[URL_PREFIX.len()..];
         if let Some(off) = parse_hostspec_path(rest, true) {
             return &rest[off..];
         }
     }
-    // upstream: options.c:3392 - parse_hostspec(s, &path, NULL).
+    // upstream: options.c:3899 - parse_hostspec(s, &path, NULL).
     match parse_hostspec_path(dest, false) {
         Some(off) => {
-            // upstream: options.c:3396-3399 - a leading ':' (the daemon '::'
+            // upstream: options.c:3903-3906 - a leading ':' (the daemon '::'
             // separator) is stripped from the returned path.
             let path = &dest[off..];
             path.strip_prefix(b":").unwrap_or(path)
@@ -385,7 +385,7 @@ fn strip_hostspec(dest: &[u8]) -> &[u8] {
 }
 
 /// Locate the path portion of a `[user@]host[:port]` spec, mirroring upstream
-/// `parse_hostspec` (options.c:3254). Returns the byte offset in `s` where the
+/// `parse_hostspec` (options.c:3829). Returns the byte offset in `s` where the
 /// path begins when `s` starts with a valid host, or `None` otherwise.
 /// `is_url` mirrors upstream's non-NULL `port_ptr` (parsing an `rsync://` host).
 fn parse_hostspec_path(b: &[u8], is_url: bool) -> Option<usize> {
@@ -543,7 +543,7 @@ mod tests {
     /// Verify `strip_hostspec` mirrors upstream `check_for_hostspec`, writing
     /// only the local path into the generated `.sh` `${1:-<dest>}` default.
     ///
-    /// upstream: batch.c:336 passes the last operand through check_for_hostspec
+    /// upstream: batch.c:337 passes the last operand through check_for_hostspec
     /// so a batch captured against a remote destination does not embed the
     /// `host:` prefix in the replay script.
     #[test]
@@ -575,7 +575,7 @@ mod tests {
     /// Verify a batch written against a remote destination operand strips the
     /// `host:` prefix from the generated `${1:-<dest>}` default.
     ///
-    /// upstream: batch.c:336-340 write_batch_shell_file passes the destination
+    /// upstream: batch.c:337-341 write_batch_shell_file passes the destination
     /// through check_for_hostspec before writing it.
     #[test]
     fn test_generate_script_strips_remote_destination() {
@@ -635,7 +635,7 @@ mod tests {
 
     /// Verify the script embeds an absolute invoker path verbatim.
     ///
-    /// Upstream `batch.c:297` writes `raw_argv[0]` literally so the replay
+    /// Upstream `batch.c:298` writes `raw_argv[0]` literally so the replay
     /// script works regardless of `PATH`. The CI testsuite invokes oc-rsync
     /// by absolute path, so the generated BATCH.sh must also use the
     /// absolute path - otherwise the wrapper script fails with
@@ -660,7 +660,7 @@ mod tests {
         assert!(
             first_line.starts_with(&format!("'{absolute_invoker}'")),
             "wrapper script must start with the configured invoker path \
-             (matches upstream batch.c:259 raw_argv[0]); got: {first_line}"
+             (matches upstream batch.c:296 raw_argv[0]); got: {first_line}"
         );
         assert!(first_line.contains("--read-batch="));
     }
@@ -710,7 +710,7 @@ mod tests {
     /// Verify that a bare `--write-batch NAME` pair becomes `--read-batch NAME`
     /// on the production replay path, with the name emitted exactly once.
     ///
-    /// upstream: batch.c:328-330 write_opt("--read-batch", NULL) - the bare form
+    /// upstream: batch.c:329-331 write_opt("--read-batch", NULL) - the bare form
     /// leaves the following argument to be passed through as its own token.
     #[test]
     fn test_generate_script_bare_write_batch() {
@@ -749,7 +749,7 @@ mod tests {
     /// Verify that `--exclude X`, `-f X` and `--include=` are stripped together
     /// with their value arguments on the production replay path.
     ///
-    /// upstream: batch.c:316-327 skips --filter, --include, --exclude, -f args.
+    /// upstream: batch.c:317-328 skips --filter, --include, --exclude, -f args.
     #[test]
     fn test_generate_script_strips_filter_args() {
         let temp_dir = test_support::create_tempdir();
@@ -790,7 +790,7 @@ mod tests {
     /// Verify that `generate_script_with_filters` embeds filter rules via heredoc
     /// and adds --filter=._- for protocol >= 29.
     ///
-    /// upstream: batch.c:213-240 write_filter_rules() + batch.c:298-303 option.
+    /// upstream: batch.c:213-240 write_filter_rules() + batch.c:299-304 option.
     #[test]
     fn test_generate_script_with_filters_embeds_heredoc() {
         let temp_dir = test_support::create_tempdir();
@@ -857,7 +857,7 @@ mod tests {
 
     /// Verify that protocol < 29 uses --exclude-from=- instead of --filter=._-.
     ///
-    /// upstream: batch.c:301-302 write_opt("--exclude-from", "-")
+    /// upstream: batch.c:302-303 write_opt("--exclude-from", "-")
     #[test]
     fn test_generate_script_with_filters_protocol_28_exclude_from() {
         let temp_dir = test_support::create_tempdir();
@@ -891,7 +891,7 @@ mod tests {
 
     /// Verify that `generate_script_with_filters` embeds the supplied
     /// destination as the `${1:-<dest>}` fallback, matching upstream
-    /// `batch.c:336-340` (`write_opt("${1:-", NULL) + write_arg(dest) + "}"`).
+    /// `batch.c:337-341` (`write_opt("${1:-", NULL) + write_arg(dest) + "}"`).
     ///
     /// Without this, `./BATCH.sh` invoked with no argument falls back to `.`
     /// (the current working directory) instead of the original destination,
@@ -930,7 +930,7 @@ mod tests {
 
     /// Verify that destinations containing shell-unsafe characters are
     /// single-quoted in the `${1:-<dest>}` placeholder, matching upstream
-    /// `batch.c:339` which calls `write_arg(p)` (always single-quoted).
+    /// `batch.c:340` which calls `write_arg(p)` (always single-quoted).
     #[test]
     fn test_generate_script_with_filters_quotes_destination_with_spaces() {
         let temp_dir = test_support::create_tempdir();
@@ -990,7 +990,7 @@ mod tests {
     /// recorded with (`-a`, `-z`, `--numeric-ids`, ...); otherwise replaying
     /// the batch applies a different set of transfer semantics than the capture
     /// used, diverging from upstream `batch.c:write_batch_shell_file()`
-    /// (batch.c:305-335). Filename operands and filter options must be elided
+    /// (batch.c:306-336). Filename operands and filter options must be elided
     /// (the destination returns via `${1:-<dest>}`; filter rules via the
     /// heredoc).
     #[test]
@@ -1077,7 +1077,7 @@ mod tests {
         let metadata = fs::metadata(&script_path).unwrap();
         let permissions = metadata.permissions();
         use std::os::unix::fs::PermissionsExt as _;
-        // upstream: batch.c:254 batch_sh_fd opened with
+        // upstream: batch.c:255 batch_sh_fd opened with
         // S_IRUSR | S_IWUSR | S_IXUSR (0o700)
         assert_eq!(
             permissions.mode() & 0o777,

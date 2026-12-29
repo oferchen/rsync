@@ -1,6 +1,6 @@
 #[test]
 fn module_definition_ipv4_allow_short_circuits_deny() {
-    // upstream: access.c:356-359 - "If we match an allow-list item, we
+    // upstream: access.c:367-370 - "If we match an allow-list item, we
     // always allow access." A peer that matches any entry in the allow
     // list is admitted before the deny list is consulted, even when an
     // overlapping deny rule would otherwise match.
@@ -17,10 +17,10 @@ fn module_definition_ipv4_allow_short_circuits_deny() {
         PeerHost::new(None, true)
     ));
     // Outside both the allowed and denied subnets - admitted because
-    // access.c:304-305 only refuses on a deny-list match; otherwise
-    // access.c:307-308 falls through to "Allow all other access". The
+    // access.c:379-380 only refuses on a deny-list match; otherwise
+    // access.c:382-383 falls through to "Allow all other access". The
     // allow-list non-match short-circuits to refuse only when the deny
-    // list is empty (access.c:296-298).
+    // list is empty (access.c:371-373).
     assert!(module.permits(
         IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
         PeerHost::new(None, true)

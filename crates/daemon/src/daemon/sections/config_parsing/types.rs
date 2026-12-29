@@ -63,11 +63,11 @@ pub(crate) struct ParsedConfigModules {
     /// Global bind address from the `address` directive.
     ///
     /// upstream: daemon-parm.txt:3 - `bind_address|address` STRING, public name
-    /// `address`; clientserver.c:1786 `daemon_main()` binds the listener to it.
+    /// `address`; clientserver.c:1937 `daemon_main()` binds the listener to it.
     bind_address: Option<(Result<IpAddr, BindAddressFailure>, ConfigDirectiveOrigin)>,
     /// Process-wide daemon uid from the `daemon uid` global directive.
     ///
-    /// upstream: daemon-parm.txt:6 `daemon_uid`; clientserver.c:1519-1532
+    /// upstream: daemon-parm.txt:6 `daemon_uid`; clientserver.c:1606-1619
     /// `start_daemon()` applies `lp_daemon_uid()` per connection. Deviation from
     /// upstream: oc applies it once in the listener before the accept loop.
     /// Distinct from the P_LOCAL `uid` module default. The value is a username
@@ -75,7 +75,7 @@ pub(crate) struct ParsedConfigModules {
     daemon_uid: Option<(String, ConfigDirectiveOrigin)>,
     /// Process-wide daemon gid from the `daemon gid` global directive.
     ///
-    /// upstream: daemon-parm.txt:5 `daemon_gid`; clientserver.c:1506-1518
+    /// upstream: daemon-parm.txt:5 `daemon_gid`; clientserver.c:1593-1605
     /// `start_daemon()` applies `lp_daemon_gid()` per connection. Distinct
     /// from the P_LOCAL `gid` module default. The
     /// value is a groupname string or numeric gid resolved at runtime.
@@ -85,7 +85,7 @@ pub(crate) struct ParsedConfigModules {
     ///
     /// upstream: daemon-parm.txt:10 - `socket options` STRING. Comma-separated
     /// list of TCP/IP socket options applied to the daemon listener socket via
-    /// `set_socket_options()` (socket.c:610, socket.c:837).
+    /// `set_socket_options()` (socket.c:611, socket.c:888).
     socket_options: Option<(String, ConfigDirectiveOrigin)>,
     /// Whether incoming connections require a PROXY protocol header (V1 or V2).
     ///
@@ -94,7 +94,7 @@ pub(crate) struct ParsedConfigModules {
     /// Addresses whose PROXY protocol header the daemon is willing to believe.
     ///
     /// upstream: daemon-parm.txt:9 - `proxy_protocol_hosts` STRING, P_GLOBAL,
-    /// default NULL (read back as ""). Read by `allow_proxy_protocol_peer()` (access.c:311), which
+    /// default NULL (read back as ""). Read by `allow_proxy_protocol_peer()` (access.c:386), which
     /// returns 0 for an empty list, so an unset directive rejects every peer.
     proxy_protocol_hosts: Option<(Vec<HostPattern>, ConfigDirectiveOrigin)>,
     /// TCP port the daemon listens on.
@@ -103,7 +103,7 @@ pub(crate) struct ParsedConfigModules {
     /// Directory the daemon chroots into before forking children.
     ///
     /// upstream: daemon-parm.txt:4 - `daemon chroot` STRING, P_GLOBAL, applied
-    /// per connection by `start_daemon()` (clientserver.c:1470-1495).
+    /// per connection by `start_daemon()` (clientserver.c:1566-1592).
     /// Deviation from upstream: oc applies it once in the listener before the
     /// accept loop.
     daemon_chroot: Option<(PathBuf, ConfigDirectiveOrigin)>,

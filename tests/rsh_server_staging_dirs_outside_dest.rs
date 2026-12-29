@@ -1,8 +1,8 @@
 //! An rsh `--server` receiver must reach a `--backup-dir` or absolute
 //! `--partial-dir` that lies outside the destination.
 //!
-//! upstream: backup.c:65-136 renames the replaced file into `--backup-dir`,
-//! creating the directory on first use, and receiver.c:820-849 reads an
+//! upstream: backup.c:319-420 renames the replaced file into `--backup-dir`,
+//! creating the directory on first use, and receiver.c:867-914 reads an
 //! existing `--partial-dir` file as the basis and removes it once the file
 //! lands. Neither directory has to be under the destination. The oc
 //! `--server` receiver confines itself with Landlock, and a ruleset that

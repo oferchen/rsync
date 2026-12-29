@@ -129,8 +129,8 @@ pub(super) fn try_clone(
     // its own create.
     //
     // upstream: `rsync-3.5.1/receiver.c` has no CoW fast path at all - it
-    // always stages into a temp and commits with `robust_rename()` (`rsync.c:918`),
-    // which renames through `do_rename_at()` (`util1.c:620`), inheriting
+    // always stages into a temp and commits with `robust_rename()` (`rsync.c:999`),
+    // which renames through `do_rename_at()` (`util1.c:750`), inheriting
     // confinement from the rename. This keeps oc's optimisation on the same
     // invariant rather than beside it.
     // The clone READS the source, so the source side takes the SAME confined
@@ -143,7 +143,7 @@ pub(super) fn try_clone(
     // hypothetical one: it is what made the upstream `symlink-race-source`
     // cell leak on macOS while the confined open refused the same shape.
     //
-    // upstream: `rsync-3.5.2/sender.c:223-260` `sender_open_confined()` - the
+    // upstream: `sender.c:226-263` `sender_open_confined()` - the
     // sender's content read is confined, and this CoW fast path is an oc
     // extension that must not weaken that invariant.
     #[cfg(unix)]
@@ -180,7 +180,7 @@ pub(super) fn try_clone(
             // Any other failure to create the clone falls through, as the Linux
             // FICLONE tier does: the standard path stages a temp beside the
             // destination and reports its failure per file, exactly as
-            // upstream's mkstemp does (receiver.c:465-468).
+            // upstream's mkstemp does (receiver.c:486-489).
             Err(error) => {
                 debug_log!(
                     Clone,
@@ -246,7 +246,7 @@ pub(super) fn try_clone(
         // consulted, so nothing was matched.
         .record_file(file_size, file_size, crate::local_copy::MATCHED_NONE, None);
     // upstream writes the same bytes through write_file(), crediting every
-    // block from offset 0 (fileio.c:251-252).
+    // block from offset 0 (fileio.c:269-270).
     context.summary_mut().record_touched_blocks(
         crate::block_touch::BlockTouchTracker::blocks_spanned(0, file_size),
     );

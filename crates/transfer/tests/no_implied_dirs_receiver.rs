@@ -1,13 +1,13 @@
 //! `--relative --no-implied-dirs` leaves the destination's own parents alone.
 //!
 //! upstream: at protocol 30+ the sender lists every implied parent anyway,
-//! flagged `FLAG_IMPLIED_DIR` (flist.c:2769-2770, flist.c:2456), and the
+//! flagged `FLAG_IMPLIED_DIR` (flist.c:2857-2858, flist.c:2544), and the
 //! generator under `!implied_dirs` neither creates, lists, names nor re-times
-//! one (generator.c:1640, generator.c:1811, generator.c:2586). A destination
+//! one (generator.c:2018, generator.c:2238, generator.c:3076). A destination
 //! parent that is a symlink leading out of the destination is therefore never
 //! replaced: the entry's stat through the confined walk fails and is reported
-//! (generator.c:2213-2223), a deeper parent's `make_path()` fails the same way
-//! (generator.c:1718-1725), and the run ends `RERR_PARTIAL`. Measured on
+//! (generator.c:2689-2703), a deeper parent's `make_path()` fails the same way
+//! (generator.c:2096-2110), and the run ends `RERR_PARTIAL`. Measured on
 //! 3.5.1 for a local copy, a pull and a push alike.
 #![cfg(unix)]
 use std::fs;
@@ -32,7 +32,7 @@ const MODES: [Mode; 3] = [Mode::Local, Mode::Pull, Mode::Push];
 /// Both the text and the number are the libc's (glibc, musl and macOS differ),
 /// so the needle is built, never spelled out.
 ///
-/// upstream: log.c:584-585 `rsyserr()` - `": %s (%d)"`.
+/// upstream: log.c:779-780 `rsyserr()` - `": %s (%d)"`.
 fn errno_text(errno: Errno) -> String {
     let error = std::io::Error::from_raw_os_error(errno.raw_os_error());
     format!(": {}", logging::upstream_errno_text(&error))
@@ -139,7 +139,7 @@ fn a_symlinked_parent_leading_out_is_kept_and_its_entries_are_reported() {
         for (needle, lines) in [
             ("recv_generator: failed to stat \"", 2),
             ("recv_generator: mkdir \"", 1),
-            // upstream: syscall.c:2991-3002 - the portable walk refuses an
+            // upstream: syscall.c:3394-3405 - the portable walk refuses an
             // escape with ELOOP; oc's EXDEV escape signal must not leak out.
             (eloop.as_str(), 3),
             (exdev.as_str(), 0),
@@ -306,8 +306,8 @@ fn a_recursed_operand_leaves_its_implied_parent_alone() {
 /// is reported once with the skip line, and nothing below it is written,
 /// on every transport and both recursion modes. Measured on 3.5.1.
 ///
-/// upstream: generator.c:1782-1783 stats the directory through the confined
-/// walk, generator.c:1873-1887 reports the failed mkdir and skips its
+/// upstream: generator.c:2153-2154 stats the directory through the confined
+/// walk, generator.c:2309-2323 reports the failed mkdir and skips its
 /// contents.
 #[test]
 fn a_recursed_directory_below_a_symlinked_parent_is_reported_and_skipped() {

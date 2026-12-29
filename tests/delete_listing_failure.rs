@@ -1,13 +1,13 @@
 //! A `--delete` sweep that cannot list a directory stops later sweeps the way
 //! rsync 3.5.2 does, and never stops the transfer.
 //!
-//! upstream: flist.c:2373-2385 send_directory() - a failed opendir other than
+//! upstream: flist.c:2416-2462 send_directory() - a failed opendir other than
 //! ENOENT prints `opendir %s failed` (FERROR_XFER) and sets IOERR_GENERAL.
-//! generator.c:339-346 delete_in_dir() - once io_error holds it, every later
+//! generator.c:365-372 delete_in_dir() - once io_error holds it, every later
 //! sweep prints `IO error encountered -- skipping file deletion` once and
 //! returns, unless --ignore-errors. The sweep that met the failure finishes its
-//! own list; delete.c:178-180 names each directory the unlistable one keeps.
-//! cleanup.c:214-218 - the run exits 23, even under --ignore-errors.
+//! own list; delete.c:260-262 names each directory the unlistable one keeps.
+//! cleanup.c:232-236 - the run exits 23, even under --ignore-errors.
 //!
 //! Two shapes, kept apart because they fail in different places:
 //!
@@ -17,8 +17,8 @@
 //!   arrive: before this was fixed a local copy dropped it, losing data.
 //! - `ListedDir`: the file-list directory `a` itself cannot be listed under
 //!   --delete-before, so nothing in it is deleted and `b`'s sweep is skipped.
-//!   upstream: generator.c:399-437 do_delete_pass() runs before the
-//!   generator raises any directory to owner rwx (generator.c:1941-1948), so
+//!   upstream: generator.c:425-463 do_delete_pass() runs before the
+//!   generator raises any directory to owner rwx (generator.c:2341-2349), so
 //!   it meets the on-disk mode; every other timing sweeps after the raise.
 //! - `Unwritable`: `a` lists but cannot be written, so the unlink of `a/old`
 //!   fails under --delete-before and the other sweeps continue.
@@ -254,8 +254,8 @@ const STOPPED: [&str; 4] = [
     "IO error encountered -- skipping file deletion",
 ];
 
-/// --delete-delay replays without the gate (generator.c:300-313), and
-/// --ignore-errors opens it (generator.c:339).
+/// --delete-delay replays without the gate (generator.c:317-339), and
+/// --ignore-errors opens it (generator.c:365).
 const CONTINUED: [&str; 4] = [
     "cannot delete non-empty directory: a/x/locked",
     "deleting a/x/sib",
@@ -471,7 +471,7 @@ control_cells! {
 }
 
 /// Controls: every other timing sweeps `a` after the generator raised it to
-/// owner rwx (generator.c:1941-1948), so `a/old` and `b/z` both go and the
+/// owner rwx (generator.c:2341-2349), so `a/old` and `b/z` both go and the
 /// run exits 0; the directory keeps its final mode.
 fn deletes_after_the_raise(leg: Leg, shape: Shape, timing: &str) {
     let none = |_: Leg, _: &str| Vec::new();

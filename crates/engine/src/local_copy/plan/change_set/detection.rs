@@ -11,7 +11,7 @@ impl LocalCopyChangeSet {
     /// Computes a change set for a file-like entry (regular files and symlinks).
     ///
     /// The position-2 `c` glyph is reserved for `--checksum` mode (upstream:
-    /// `generator.c:2379` - `if (always_checksum > 0) iflags |=
+    /// `generator.c:2875` - `if (always_checksum > 0) iflags |=
     /// ITEM_REPORT_CHANGE`); this constructor leaves it cleared. Callers
     /// running under `--checksum` should use
     /// [`for_file_with_checksum`](Self::for_file_with_checksum) and pass
@@ -42,7 +42,7 @@ impl LocalCopyChangeSet {
 
     /// Computes a change set, gating the `c` (checksum) glyph on `checksum_enabled`.
     ///
-    /// upstream: generator.c:2422 - `if (always_checksum > 0) iflags |=
+    /// upstream: generator.c:2875 - `if (always_checksum > 0) iflags |=
     /// ITEM_REPORT_CHANGE`. The position-2 `c` glyph fires only under
     /// `--checksum`; without it, even when the receiver wrote new data, the
     /// itemize line keeps `.` in slot 2. Callers that have an explicit
@@ -50,7 +50,7 @@ impl LocalCopyChangeSet {
     /// when checksum-mode is active.
     ///
     /// `xattrs_changed` is the *result* of the xattr comparison, not the `-X`
-    /// flag: upstream `generator.c:608-614` sets `ITEM_REPORT_XATTR` only when
+    /// flag: upstream `generator.c:654-660` sets `ITEM_REPORT_XATTR` only when
     /// `xattr_diff()` finds the destination's attributes differ from the
     /// sender's. Compute it with
     /// `xattrs_differ_from_source`
@@ -94,15 +94,15 @@ impl LocalCopyChangeSet {
         // link (`metadata::CAN_CHMOD_SYMLINK` = macOS/BSD), so report and
         // action never drift: a reported `p` is always backed by the matching
         // apply in metadata::apply_symlink_permissions_like. Upstream skips the
-        // compare only where `CAN_CHMOD_SYMLINK` is undefined (rsync.h:456-457,
+        // compare only where `CAN_CHMOD_SYMLINK` is undefined (rsync.h:500-501,
         // HAVE_LCHMOD or HAVE_SETATTRLIST, probed at configure.ac:942,950); the
-        // `#ifndef` block at generator.c:548-552 then compiles out. On Linux
+        // `#ifndef` block at generator.c:631-635 then compiles out. On Linux
         // the const is false and a link's `st_mode` is a fixed 0777, so nothing
         // is reported or applied. Mirrors the receiver itemize guard.
         let is_symlink = metadata.is_symlink();
         let symlink_perms_ok = !is_symlink || ::metadata::CAN_CHMOD_SYMLINK;
 
-        // upstream: generator.c:574-576 - itemize() sets ITEM_REPORT_ATIME when
+        // upstream: generator.c:620-622 - itemize() sets ITEM_REPORT_ATIME when
         // `atimes_ndx` (`-U`) is active for a non-dir, non-symlink whose access
         // time differs from the destination. same_time() is called with a zero
         // nanosecond component for both sides (F_ATIME(file) and st_atime), so
@@ -133,11 +133,11 @@ impl LocalCopyChangeSet {
         }
 
         // A `--chmod` spec never reaches a symlink's mode: upstream gates every
-        // `tweak_mode()` call on `!S_ISLNK` (flist.c:1966-1967 send_file_name,
-        // flist.c:1221-1222 recv_file_entry, rsync.c:795-796 the daemon
+        // `tweak_mode()` call on `!S_ISLNK` (flist.c:2039-2040 send_file_name,
+        // flist.c:1244-1245 recv_file_entry, rsync.c:823-824 the daemon
         // `outgoing chmod`), so a link's mode arrives at itemize() untweaked and
         // the `p` column stays driven by the plain `-p` / `-E` compare
-        // (generator.c:424-433 `perms_differ`). Reporting `p` here would be a
+        // (generator.c:502-511 `perms_differ`). Reporting `p` here would be a
         // report with no apply behind it, since
         // metadata::apply_symlink_permissions_like ignores `--chmod` for the
         // same reason.
@@ -184,8 +184,8 @@ impl LocalCopyChangeSet {
 
     /// Computes a change set for an existing destination directory.
     ///
-    /// Mirrors upstream `itemize()` (`generator.c:554-622`) for the directory
-    /// branch reached via `generator.c:1869-1872` when `statret == 0`: the
+    /// Mirrors upstream `itemize()` (`generator.c:595-668`) for the directory
+    /// branch reached via `generator.c:2305-2308` when `statret == 0`: the
     /// receiver flags `ITEM_REPORT_TIME` when `mtime_differs` (gated by
     /// `!omit_dir_times`), `ITEM_REPORT_PERMS` when the masked mode bits
     /// differ, and `ITEM_REPORT_OWNER`/`ITEM_REPORT_GROUP` when ownership
@@ -207,8 +207,8 @@ impl LocalCopyChangeSet {
         if times_preserved {
             let new_mtime = metadata_modified_time(source);
             let old_mtime = metadata_modified_time(existing);
-            // upstream: generator.c:570 - itemize() sets ITEM_REPORT_TIME via
-            // `!same_time(file->modtime, 0, &sxp->st)`. same_time() (util1.c:1744)
+            // upstream: generator.c:616 - itemize() sets ITEM_REPORT_TIME via
+            // `!same_time(file->modtime, 0, &sxp->st)`. same_time() (util1.c:1867)
             // compares whole seconds under `--modify-window`, so a sub-second
             // mtime drift on a directory must NOT light the `t` glyph. This is
             // type-agnostic in upstream: directories use the same same_time()
@@ -256,19 +256,19 @@ impl LocalCopyChangeSet {
     /// Computes a change set for a recreated symlink whose existing
     /// destination already pointed somewhere different.
     ///
-    /// Mirrors upstream `generator.c:2048-2049`, where the recreate path calls
+    /// Mirrors upstream `generator.c:2451-2452`, where the recreate path calls
     /// `itemize(... ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE ...)`.
     /// `ITEM_REPORT_CHANGE` lights up the `c` glyph in position 2 to signal
     /// that the link target itself changed. `itemize()` then adds
     /// `ITEM_REPORT_TIME` when `keep_time` holds and the symlink's mtime
     /// differs from the existing link's mtime; without `keep_time` (no `-t`,
-    /// or `-J`) the `ITEM_LOCAL_CHANGE` branch at generator.c:532-536 sets it
+    /// or `-J`) the `ITEM_LOCAL_CHANGE` branch at generator.c:615-619 sets it
     /// unconditionally.
     ///
     /// The mtime comparison uses `same_time()` semantics via
     /// `system_time_within_window`, not exact equality: upstream `itemize()` at
-    /// `generator.c:533-534` calls `mtime_differs()` ->
-    /// `same_time(stp->st_mtime, ..., file->modtime, ...)` (util1.c:1744), which
+    /// `generator.c:622-623` calls `mtime_differs()` ->
+    /// `same_time(stp->st_mtime, ..., file->modtime, ...)` (util1.c:1867), which
     /// with the default `modify_window == 0` compares WHOLE SECONDS only
     /// (`f1_sec == f2_sec`) and ignores the fractional part. Two links whose
     /// mtimes fall in the same wall-clock second but differ in nanoseconds
@@ -296,9 +296,9 @@ impl LocalCopyChangeSet {
                 }
             }
         } else {
-            // upstream: generator.c:569-573 - without `keep_time` the
+            // upstream: generator.c:615-619 - without `keep_time` the
             // ITEM_LOCAL_CHANGE branch sets ITEM_REPORT_TIME unconditionally
-            // for a recreated link. log.c:746-749 renders it `t` when mtimes
+            // for a recreated link. log.c:1026-1029 renders it `t` when mtimes
             // are preserved (`-J` only drops keep_time, not preserve_mtimes)
             // and `T` when they are not.
             let change = if metadata_options.times() {
@@ -313,8 +313,8 @@ impl LocalCopyChangeSet {
         // not currently apply a symlink's mode (nothing calls lchmod or
         // setattrlist), so it must not report a change it will not make.
         // Upstream is not the reason - it chmods every file type
-        // (rsync.c:806-820, no S_ISLNK gate) and handles symlink portability
-        // inside do_chmod (syscall.c:1705), which tries lchmod then
+        // (rsync.c:837-851, no S_ISLNK gate) and handles symlink portability
+        // inside do_chmod (syscall.c:2125), which tries lchmod then
         // setattrlist(FSOPT_NOFOLLOW). Revisit with symlink-mode support.
         change_set
     }
@@ -322,19 +322,19 @@ impl LocalCopyChangeSet {
     /// Computes a change set for a device or special file whose existing
     /// destination is being recreated because it differs from the source.
     ///
-    /// Mirrors upstream `generator.c:2132-2137`: after `atomic_create()`
+    /// Mirrors upstream `generator.c:2535-2540`: after `atomic_create()`
     /// recreates the node, `itemize()` runs with
     /// `ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE` and `statret == 0`.
     /// `ITEM_REPORT_CHANGE` lights the position-2 `c` glyph; its source is the
     /// `st_rdev` mismatch (for devices) or the `_S_IFMT` mismatch (for
     /// specials) that made `quick_check_ok()` return false at
-    /// `generator.c:657-671`, so the caller passes that comparison in via
-    /// `content_differs`. `itemize()` (`generator.c:517-585`) then derives the
+    /// `generator.c:746-760`, so the caller passes that comparison in via
+    /// `content_differs`. `itemize()` (`generator.c:595-668`) then derives the
     /// remaining glyphs exactly as for a regular file: `ITEM_REPORT_TIME`
     /// (rendered `t` when preserving mtimes and they differ, `T` when mtimes
     /// are not preserved because `ITEM_LOCAL_CHANGE` marks a fresh recreate),
     /// `ITEM_REPORT_PERMS`, and owner/group. Size is never reported because
-    /// `S_ISREG` is false for device and special nodes (`generator.c:527`).
+    /// `S_ISREG` is false for device and special nodes (`generator.c:605`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_recreated_device(
         source: &impl StatFields,
@@ -347,7 +347,7 @@ impl LocalCopyChangeSet {
     ) -> Self {
         let mut change_set = Self::new();
 
-        // upstream: generator.c:2135-2136 - the recreate path passes
+        // upstream: generator.c:2538-2539 - the recreate path passes
         // ITEM_REPORT_CHANGE, but it is only reached because quick_check_ok()
         // found a differing device number / special type. Light the `c` glyph
         // from that same comparison.
@@ -355,11 +355,11 @@ impl LocalCopyChangeSet {
             change_set = change_set.with_checksum_changed(true);
         }
 
-        // upstream: generator.c:569-573 - with preserve_mtimes (`keep_time`),
+        // upstream: generator.c:615-619 - with preserve_mtimes (`keep_time`),
         // ITEM_REPORT_TIME fires only when the mtime differs (rendered `t`).
         // Without preserve_mtimes, the ITEM_LOCAL_CHANGE branch sets
         // ITEM_REPORT_TIME unconditionally for a freshly recreated node
-        // (rendered `T` via log.c:748-749). When the node is not being
+        // (rendered `T` via log.c:1028-1029). When the node is not being
         // recreated (`content_differs == false`, i.e. the upstream identical
         // branch that passes iflags 0) the time is reported only under
         // preserve_mtimes when it differs.
@@ -375,7 +375,7 @@ impl LocalCopyChangeSet {
             change_set = change_set.with_time_change(Some(TimeChange::TransferTime));
         }
 
-        // upstream: generator.c:590-595 - perms compared via BITS_EQUAL under
+        // upstream: generator.c:636-641 - perms compared via BITS_EQUAL under
         // preserve_perms; an explicit --chmod always reports.
         if metadata_options.permissions() && permissions_changed(source, Some(existing), true) {
             change_set = change_set.with_permissions_changed(true);
@@ -384,7 +384,7 @@ impl LocalCopyChangeSet {
             change_set = change_set.with_permissions_changed(true);
         }
 
-        // upstream: generator.c:596-599 - owner/group flags.
+        // upstream: generator.c:642-645 - owner/group flags.
         if owner_changed(metadata_options, source, Some(existing), true) {
             change_set = change_set.with_owner_changed(true);
         }
@@ -427,8 +427,8 @@ fn determine_time_change(
         let new_mtime = metadata_modified_time(metadata);
         let old_mtime = existing.and_then(metadata_modified_time);
 
-        // upstream: generator.c:570 - the ITEM_REPORT_TIME bit is set via
-        // `!same_time(file->modtime, 0, &sxp->st)`. same_time() (util1.c:1744)
+        // upstream: generator.c:616 - the ITEM_REPORT_TIME bit is set via
+        // `!same_time(file->modtime, 0, &sxp->st)`. same_time() (util1.c:1867)
         // treats two mtimes as equal when their whole-second delta is within
         // `--modify-window`, so a sub-window drift must NOT light the `t` glyph.
         match (new_mtime, old_mtime) {
@@ -595,7 +595,7 @@ fn metadata_modified_time(metadata: &impl StatFields) -> Option<SystemTime> {
 }
 /// Extracts the whole-second access time from filesystem metadata.
 ///
-/// upstream: generator.c:575 compares `st_atime` via `same_time(..., 0, ..., 0)`
+/// upstream: generator.c:621 compares `st_atime` via `same_time(..., 0, ..., 0)`
 /// - a zero nanosecond component on both sides - so only whole seconds matter.
 #[cfg(unix)]
 fn metadata_access_secs(metadata: &impl StatFields) -> i64 {

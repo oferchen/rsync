@@ -4,7 +4,7 @@
 //! `updated` bitmask - not from whether the file's DATA moved:
 //!
 //! ```c
-//! /* rsync.c:823-828 */
+//! /* rsync.c:854-872 */
 //! if (INFO_GTE(NAME, 2) && flags & ATTRS_REPORT) {
 //!     if (updated)
 //!         rprintf(FCLIENT, "%s\n", fname);
@@ -105,7 +105,7 @@ fn name_row(root: &Path, dst_mode: u32, verbosity_flag: &str) -> Option<String> 
 /// A chmod against an otherwise-identical file: upstream counts that as
 /// `updated`, so the row is the bare name.
 ///
-/// upstream: rsync.c:823-828 `set_file_attrs()`.
+/// upstream: rsync.c:854-872 `set_file_attrs()`.
 #[test]
 fn attribute_only_change_reports_the_bare_name() {
     for flag in ["-vv", "--info=name2"] {
@@ -121,7 +121,7 @@ fn attribute_only_change_reports_the_bare_name() {
 /// Nothing changed at all, so `updated` stays zero and the `is uptodate`
 /// wording is correct. Without this cell, "never say uptodate" would pass.
 ///
-/// upstream: rsync.c:826 `set_file_attrs()`.
+/// upstream: rsync.c:870 `set_file_attrs()`.
 #[test]
 fn unchanged_file_still_reports_is_uptodate() {
     for flag in ["-vv", "--info=name2"] {
@@ -176,7 +176,7 @@ fn push_name_rows(root: &Path, flags: &[&str]) -> Vec<String> {
 /// so is a symlink the receiver created (a local change there).
 /// Measured on rsync 3.5.2 with `-rltpv`: `l -> a`, then `sub/`.
 ///
-/// upstream: log.c:962-971 `maybe_log_item()`, sender.c:508 `itemizing`.
+/// upstream: log.c:1157-1166 `maybe_log_item()`, sender.c:555 `itemizing`.
 #[test]
 fn push_names_local_changes_and_directories_but_not_an_attribute_only_file() {
     let temp = tempfile::tempdir().expect("temp dir");

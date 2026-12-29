@@ -1,9 +1,9 @@
 //! A daemon sender writes each diagnostic it frames for the client to its
 //! module log first.
 //!
-//! upstream: log.c:392-412 - `rwrite()` hands a daemon's message to `logit()`,
-//! which writes and flushes it (log.c:135-137), before the `am_server` branch
-//! frames it for the peer (log.c:357-366).
+//! upstream: log.c:588-601 - `rwrite()` hands a daemon's message to `logit()`,
+//! which writes and flushes it (log.c:200-203), before the `am_server` branch
+//! frames it for the peer (log.c:626-635).
 
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};

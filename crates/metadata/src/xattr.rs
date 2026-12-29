@@ -18,7 +18,7 @@
 //!
 //! - `xattrs.c:rsync_xal_get()` - read xattrs into the wire-list cache.
 //! - `xattrs.c:rsync_xal_set()` - apply received xattrs on the receiver.
-//! - `xattrs.c:61-64, 268-269` - permitted-namespace policy on Linux.
+//! - `xattrs.c:64-67, 271-272` - permitted-namespace policy on Linux.
 
 use crate::dest_pin::{DestPin, pin_destination};
 use crate::error::{LIST_XATTR_CONTEXT, MetadataError, NamedXattrError, READ_XATTR_CONTEXT};
@@ -37,9 +37,9 @@ use crate::xattr_windows as backend;
 
 /// Returns upstream's `user_only` for the receiver's destination writes.
 ///
-/// upstream: xattrs.c:1002 `int user_only = am_root <= 0;` - `rsync_xal_set()`
+/// upstream: xattrs.c:1006 `int user_only = am_root <= 0;` - `rsync_xal_set()`
 /// lists and prunes only the `user.*` namespace unless `am_root > 0`. The
-/// sender and the generator's read use `xattrs.c:249` instead (see
+/// sender and the generator's read use `xattrs.c:252` instead (see
 /// [`XattrRole::user_only`](crate::xattr_send::XattrRole::user_only)).
 fn receiver_user_only(am_root: AmRoot) -> bool {
     cfg!(target_os = "linux") && !am_root.is_privileged()
@@ -48,8 +48,8 @@ fn receiver_user_only(am_root: AmRoot) -> bool {
 /// Upstream's default `am_root` for a path that has no option context: the
 /// euid, with no `--super`, `--no-super` or `--fake-super`.
 ///
-/// upstream: `main.c:1877` `am_root = our_uid == ROOT_UID`, where `our_uid`
-/// is libc `geteuid()` (`rsync.h:1473`), so `fakeroot`'s LD_PRELOAD is
+/// upstream: `main.c:2090` `am_root = our_uid == ROOT_UID`, where `our_uid`
+/// is libc `geteuid()` (`rsync.h:1520`), so `fakeroot`'s LD_PRELOAD is
 /// visible to it; [`crate::am_root`] reads the same libc value.
 fn euid_am_root() -> AmRoot {
     AmRoot::resolve(None, false, crate::am_root())
@@ -57,13 +57,13 @@ fn euid_am_root() -> AmRoot {
 
 /// Checks whether an xattr name is permitted for the given `user_only` mode.
 ///
-/// Mirrors upstream rsync `xattrs.c:268` in `rsync_xal_get()`:
+/// Mirrors upstream rsync `xattrs.c:271` in `rsync_xal_get()`:
 /// `user_only ? !HAS_PREFIX(name, USER_PREFIX) : HAS_PREFIX(name, SYSTEM_PREFIX)`.
 /// - `user_only == false` (the sender, root or not; and root receivers): keep
 ///   every namespace except `system.*`, so `user.*`, `security.*` (e.g. SELinux
 ///   labels), and `trusted.*` are all transmitted.
 /// - `user_only == true` (a non-root receiver): keep only the `user.*` namespace,
-///   matching the non-root store restriction at `xattrs.c:876-879`.
+///   matching the non-root store restriction at `xattrs.c:879-882`.
 /// - On non-Linux platforms (macOS, FreeBSD, Windows): no namespace filtering,
 ///   since those systems use a single flat namespace (NTFS ADS, `com.apple.*`,
 ///   FreeBSD `user`-only, etc.).
@@ -72,7 +72,7 @@ fn is_xattr_permitted(name: &str, user_only: bool) -> bool {
     const USER_PREFIX: &str = "user.";
     const SYSTEM_PREFIX: &str = "system.";
 
-    // upstream: xattrs.c:268 rsync_xal_get() - the sender (user_only == false)
+    // upstream: xattrs.c:271 rsync_xal_get() - the sender (user_only == false)
     // skips only the system.* namespace, so a non-root sender still transmits
     // user.*, security.*, and trusted.*; a non-root receiver (user_only == true)
     // keeps only user.*.
@@ -111,7 +111,7 @@ fn is_xattr_unsupported(_error: &io::Error) -> bool {
 ///
 /// Upstream evaluates the namespace rule only as the `else` of the
 /// `x`-modifier filter rule, so the two are mutually exclusive
-/// (`xattrs.c:262-269`).
+/// (`xattrs.c:265-272`).
 #[derive(Clone, Copy)]
 enum NamespaceScreen {
     /// Apply upstream's namespace rule with the given `user_only` value.
@@ -157,7 +157,7 @@ impl NamespaceScreen {
 
 /// Selects the namespace screen for one read.
 ///
-/// upstream: xattrs.c:262-269 (`rsync_xal_get`) and :375-382 (`copy_xattrs`) -
+/// upstream: xattrs.c:265-272 (`rsync_xal_get`) and :378-385 (`copy_xattrs`) -
 /// the namespace test is the `else` of the `saw_xattr_filter` branch, so an
 /// `x`-modifier filter REPLACES it rather than stacking with it. Both readers
 /// make that same decision, so the rule has a single owner.
@@ -169,7 +169,7 @@ const fn namespace_screen(filter_governs: bool, user_only: bool) -> NamespaceScr
     }
 }
 
-/// The receiver's namespace screen for `am_root` (`xattrs.c:1002`).
+/// The receiver's namespace screen for `am_root` (`xattrs.c:1006`).
 const fn receiver_screen(am_root: AmRoot) -> NamespaceScreen {
     NamespaceScreen::Apply {
         user_only: cfg!(target_os = "linux") && !am_root.is_privileged(),
@@ -211,10 +211,10 @@ fn remove_attribute(path: &Path, name: &[u8], follow_symlinks: bool) -> Result<(
 /// Per attribute the selection reproduces `rsync_xal_get()` in upstream order:
 ///
 /// 1. The `x`-modifier filter, if any, decides alone; otherwise the namespace
-///    rule applies. The two are mutually exclusive (`xattrs.c:262-269`). The
-///    namespace rule keys on `user_only` (`xattrs.c:249`), which is `0` for
+///    rule applies. The two are mutually exclusive (`xattrs.c:265-272`). The
+///    namespace rule keys on `user_only` (`xattrs.c:252`), which is `0` for
 ///    the sender and `!am_root` for the generator.
-/// 2. The `rsync.%FOO` internal-attribute gate (`xattrs.c:273-279`): a sender
+/// 2. The `rsync.%FOO` internal-attribute gate (`xattrs.c:276-282`): a sender
 ///    below `-XX` drops them all, and `--fake-super` additionally drops the
 ///    three store attributes at any level.
 /// 3. The surviving name is translated to wire format via `local_to_wire()`.
@@ -236,7 +236,7 @@ pub fn read_xattrs_for_wire(
         XattrEntry, is_fake_super_store_attr, is_rsync_internal, local_to_wire, strip_send_disguise,
     };
 
-    // upstream: xattrs.c:249 - `user_only = am_sender ? 0 : !am_root`. The
+    // upstream: xattrs.c:252 - `user_only = am_sender ? 0 : !am_root`. The
     // sender skips only the system.* namespace and still transmits user.*,
     // security.* (e.g. SELinux labels), and trusted.*; a non-root generator
     // reading the destination to diff it keeps user.* alone, so a namespace it
@@ -254,7 +254,7 @@ pub fn read_xattrs_for_wire(
     for name in &attrs {
         let name_str = String::from_utf8_lossy(name);
 
-        // upstream: xattrs.c:262-264 - name_is_excluded(name, NAME_IS_XATTR,
+        // upstream: xattrs.c:265-267 - name_is_excluded(name, NAME_IS_XATTR,
         // ALL_FILTERS) drops the attribute before it is ever read.
         if let Some(filter) = opts.filter
             && !filter(&name_str)
@@ -262,7 +262,7 @@ pub fn read_xattrs_for_wire(
             continue;
         }
 
-        // upstream: xattrs.c:273-279 - no rsync.%FOO attribute is copied
+        // upstream: xattrs.c:276-282 - no rsync.%FOO attribute is copied
         // without two -X options, and the fake-super store attributes are
         // never copied while --fake-super is active (am_root < 0), because
         // they describe this side's store rather than the file's metadata.
@@ -273,16 +273,16 @@ pub fn read_xattrs_for_wire(
             continue;
         }
 
-        // upstream: xattrs.c:537-545 - a fake-super sender strips the disguise
+        // upstream: xattrs.c:540-548 - a fake-super sender strips the disguise
         // from the names it transmits; the generator keeps its own names.
         let local = if opts.role.is_sender() {
             strip_send_disguise(name, opts.am_root)
         } else {
             name
         };
-        // upstream: xattrs.c:538-557 - translate local name to wire format.
+        // upstream: xattrs.c:541-560 - translate local name to wire format.
         // The namespace test already ran in the listing screen above
-        // (xattrs.c:262-270): `system.*` is gone for every role unless a
+        // (xattrs.c:265-273): `system.*` is gone for every role unless a
         // filter governs, so no second gate applies here.
         // Filtered out when the namespace is not exposable.
         let Some(wire_name) = local_to_wire(local, true) else {
@@ -298,10 +298,10 @@ pub fn read_xattrs_for_wire(
         entries.push(entry);
     }
 
-    // upstream: xattrs.c:309 - qsort by name
+    // upstream: xattrs.c:312 - qsort by name
     entries.sort_unstable_by(|a, b| a.name().cmp(b.name()));
 
-    // upstream: xattrs.c:313-314 - after the ascending qsort, upstream walks the
+    // upstream: xattrs.c:316-317 - after the ascending qsort, upstream walks the
     // array backwards assigning `rxa->num = count` down to 1, which lands
     // num = sorted_position + 1 (first name gets 1, last gets count). The
     // receiver re-derives the same 1-based ascending num in receive order
@@ -336,9 +336,9 @@ pub use fast_io::xattr_staged::StagedRead;
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:686-697` - `send_xattr_request()` re-reads the long datum
+/// - `xattrs.c:689-700` - `send_xattr_request()` re-reads the long datum
 ///   with `get_xattr_data(fname, -1, rxa->name, &len, 0)`
-/// - `xattrs.c:199-240` - with fd -1, `get_xattr_data()` reads by path with
+/// - `xattrs.c:202-243` - with fd -1, `get_xattr_data()` reads by path with
 ///   `sys_lgetxattr`, the entry itself, in two calls
 #[cfg(unix)]
 #[must_use]
@@ -370,7 +370,7 @@ pub fn reread_xattr(path: &Path, local_name: &[u8], expected_len: usize) -> Stag
 
 /// Whether a failed size query is the silent one: upstream's
 /// `get_xattr_data()` returns without a message on `ENOTSUP`
-/// (`xattrs.c:205-206`). Only the query stage is silent.
+/// (`xattrs.c:208-209`). Only the query stage is silent.
 #[cfg(unix)]
 #[must_use]
 pub fn reread_query_is_silent(error: &io::Error) -> bool {
@@ -409,7 +409,7 @@ pub fn strip_source_xattrs(
 /// deletes those names, so a clone that copied them would keep them. Ordinary
 /// names are left for [`sync_xattrs`] to reconcile.
 ///
-/// upstream: `xattrs.c:272-280` `rsync_xal_get()` - the sender drops the
+/// upstream: `xattrs.c:275-283` `rsync_xal_get()` - the sender drops the
 /// `rsync.%` names unless `-XX` is given.
 ///
 /// Returns `true` when at least one attribute was removed.
@@ -458,7 +458,7 @@ fn strip_source_xattrs_where(
 /// cannot access are excluded (`list_attributes` already applies the namespace
 /// filter). Used by the `--link-dest` match-level check to decide whether a
 /// basis file's xattrs already equal the source's.
-/// upstream: generator.c:498 xattrs_differ() via generator.c:511 unchanged_attrs()
+/// upstream: generator.c:539 xattrs_differ() via generator.c:552 unchanged_attrs()
 pub fn xattrs_match(a: &Path, b: &Path, follow_symlinks: bool) -> Result<bool, MetadataError> {
     let mut a_map: std::collections::BTreeMap<Vec<u8>, Vec<u8>> = std::collections::BTreeMap::new();
     for name in list_attributes(a, follow_symlinks, receiver_screen(euid_am_root()))? {
@@ -495,7 +495,7 @@ pub fn xattrs_match(a: &Path, b: &Path, follow_symlinks: bool) -> Result<bool, M
 /// case, which never transfers them as -X data. Excluding them from the delete
 /// pass also protects the `%stat` that the fake-super metadata step writes on
 /// the destination independently of the xattr transfer.
-/// upstream: xattrs.c:273-279 rsync_xal_get() - rsync.%FOO skipped for the sender.
+/// upstream: xattrs.c:276-282 rsync_xal_get() - rsync.%FOO skipped for the sender.
 pub fn sync_xattrs(
     source: &Path,
     destination: &Path,
@@ -518,15 +518,15 @@ pub fn sync_xattrs(
 
     for name in &source_attrs {
         let name_str = String::from_utf8_lossy(name);
-        // upstream: xattrs.c:273 - rsync's own metadata channel is never copied.
+        // upstream: xattrs.c:276 - rsync's own metadata channel is never copied.
         if protocol::xattr::is_rsync_internal(&name_str) {
             retained.insert(name.clone());
             continue;
         }
         // Retain ONLY what the source side actually transfers. upstream's
-        // prune (xattrs.c:1074-1094) walks the destination list and removes any
+        // prune (xattrs.c:1100-1123) walks the destination list and removes any
         // name absent from the sender's `xalp`; a name the sender's
-        // `rsync_xal_get` screened out (xattrs.c:262-264) never enters `xalp`,
+        // `rsync_xal_get` screened out (xattrs.c:265-267) never enters `xalp`,
         // so upstream DELETES the destination copy. Inserting before the filter
         // exempted it instead, leaving a stale value behind - measured against
         // rsync 3.5.0 with `--filter='Hx user.shared'` present on both sides:
@@ -587,9 +587,9 @@ pub enum CopyXattrsError {
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:358-402` `copy_xattrs()` - `user_only = am_root <= 0`,
+/// - `xattrs.c:361-405` `copy_xattrs()` - `user_only = am_root <= 0`,
 ///   `saw_xattr_filter` else the namespace test, `sys_fsetxattr` on `dest_fd`
-/// - `util1.c:510-515` - `copy_file()` calls it through the held `ifd`/`ofd`
+/// - `util1.c:629-634` - `copy_file()` calls it through the held `ifd`/`ofd`
 #[cfg(unix)]
 pub fn copy_xattrs_at(
     source: &std::fs::File,
@@ -614,7 +614,7 @@ pub fn copy_xattrs_at(
         }
         let value = match backend::read_attribute_at(source, &name) {
             Ok(Some(value)) => value,
-            // upstream: xattrs.c:203-208 - a name gone since the listing is
+            // upstream: xattrs.c:206-211 - a name gone since the listing is
             // reported and ends the copy; ENOTSUP ends it with no report.
             Ok(None) => {
                 return Err(CopyXattrsError::Read {
@@ -684,7 +684,7 @@ pub fn sync_xattrs_from_list(
 ///
 /// rsync's own metadata channel (fake-super `%stat`/`%aacl`/`%dacl`) is never
 /// removed: it is managed separately and is not part of the -X data set.
-/// upstream: xattrs.c:1074-1094 rsync_xal_set().
+/// upstream: xattrs.c:1100-1123 rsync_xal_set().
 fn prune_unretained(
     dest: &DestinationXattrs<'_>,
     screen: NamespaceScreen,
@@ -730,9 +730,9 @@ fn prune_unretained(
 ///   abbreviated entry's existing destination value in place (its name is still
 ///   protected from the removal sweep, matching upstream's `still_abbrev`).
 /// * `am_root` - upstream's `am_root`: which namespaces are written and
-///   pruned (`xattrs.c:1002`), whether the owner-write grant applies
-///   (`xattrs.c:1151`), and under `--fake-super` that the destination's own
-///   `rsync.%stat` is never removed as extraneous (`xattrs.c:1087`).
+///   pruned (`xattrs.c:1006`), whether the owner-write grant applies
+///   (`xattrs.c:1198`), and under `--fake-super` that the destination's own
+///   `rsync.%stat` is never removed as extraneous (`xattrs.c:1114`).
 /// * `filter` - Optional `x`-modifier filter predicate. When present, a name for
 ///   which it returns `false` is neither applied to the destination nor removed
 ///   from it, mirroring upstream's `saw_xattr_filter` screening.
@@ -744,9 +744,9 @@ fn prune_unretained(
 /// than `MAX_FULL_DATUM` carried only as a digest), upstream re-reads the value
 /// from `fnamecmp` via `get_xattr_data()` and confirms the length and
 /// `xattr_sum_nni` digest match before applying it; a mismatch takes the
-/// `still_abbrev` path (xattrs.c:1014-1061). The `filter` argument mirrors the
-/// receive-side screening upstream performs in `receive_xattr()` (xattrs.c:868-871,
-/// drop an excluded received name) and `rsync_xal_set()` (xattrs.c:1078-1080, keep an
+/// `still_abbrev` path (xattrs.c:1020-1087). The `filter` argument mirrors the
+/// receive-side screening upstream performs in `receive_xattr()` (xattrs.c:871-874,
+/// drop an excluded received name) and `rsync_xal_set()` (xattrs.c:1104-1106, keep an
 /// excluded destination name), both gated on `name_is_excluded(name,
 /// NAME_IS_XATTR, ALL_FILTERS)`.
 pub fn apply_xattrs_from_list(
@@ -787,7 +787,7 @@ pub fn apply_xattrs_from_list(
             continue;
         }
 
-        // upstream: xattrs.c:868-871 receive_xattr() drops a received xattr whose
+        // upstream: xattrs.c:871-874 receive_xattr() drops a received xattr whose
         // name is excluded by an `x`-modifier filter rule before it is stored,
         // so it is never applied to the destination.
         if !filter.is_none_or(|predicate| predicate(&name_str)) {
@@ -804,7 +804,7 @@ pub fn apply_xattrs_from_list(
 
         let name_bytes = entry.name().to_vec();
 
-        // upstream: xattrs.c:1014-1061 rsync_xal_set() - an abbreviated entry
+        // upstream: xattrs.c:1020-1087 rsync_xal_set() - an abbreviated entry
         // carries only a digest of a value the sender expects the receiver to
         // already hold on the basis (fnamecmp) file. Resolve the full value
         // locally by re-reading the basis attribute and confirming its length
@@ -843,10 +843,10 @@ pub fn apply_xattrs_from_list(
     for name in &dest_attrs {
         if !applied_names.contains(name) {
             let name_str = String::from_utf8_lossy(name);
-            // upstream: xattrs.c:1078-1080 rsync_xal_set() skips the removal of a
+            // upstream: xattrs.c:1104-1106 rsync_xal_set() skips the removal of a
             // destination xattr whose name is excluded by an `x`-modifier
             // filter rule, leaving the pre-existing value in place.
-            // upstream: xattrs.c:1087-1088 - a fake-super receiver keeps the
+            // upstream: xattrs.c:1114-1117 - a fake-super receiver keeps the
             // %stat that set_stat_xattr() wrote; it is not -X data.
             if is_xattr_permitted(&name_str, user_only)
                 && filter.is_none_or(|predicate| predicate(&name_str))
@@ -865,7 +865,7 @@ pub fn apply_xattrs_from_list(
 /// Upstream performs every destination-side xattr mutation inside
 /// `set_xattr()`, which grants a temporary `S_IWUSR` for the duration of the
 /// whole batch and restores the original mode once the batch ends
-/// (`xattrs.c:1155-1181`); the set loop and the removal loop beneath it in
+/// (`xattrs.c:1202-1228`); the set loop and the removal loop beneath it in
 /// `rsync_xal_set()` both run under that single grant.
 ///
 /// oc reaches the same destination state from three entry points
@@ -911,7 +911,7 @@ impl<'a> DestinationXattrs<'a> {
     }
 
     /// Lists the destination's attribute names, screened per `screen`.
-    /// upstream: `xattrs.c:1008` - `rsync_xal_set()` lists through
+    /// upstream: `xattrs.c:1014` - `rsync_xal_set()` lists through
     /// `get_xattr_names(fname, fd)`, so a held fd is listed with
     /// `flistxattr` rather than by re-resolving the path.
     fn list(&self, screen: NamespaceScreen) -> Result<Vec<Vec<u8>>, MetadataError> {
@@ -920,7 +920,7 @@ impl<'a> DestinationXattrs<'a> {
             DestPin::Pinned(file) => crate::xattr_unix::list_attributes_at(file)
                 .map(|names| screen_names(names, screen))
                 .map_err(|error| map_xattr_error("list extended attributes", self.path, error)),
-            // upstream: rsync.c:713-716 - a refused pin skips set_xattr()
+            // upstream: rsync.c:732-740 - a refused pin skips set_xattr()
             // entirely, so nothing is listed either.
             #[cfg(unix)]
             DestPin::Refused => Ok(Vec::new()),
@@ -935,7 +935,7 @@ impl<'a> DestinationXattrs<'a> {
     fn write(&self, name: &[u8], value: &[u8]) -> Result<(), MetadataError> {
         match &self.sink {
             DestPin::Path => write_attribute(self.path, name, value, self.follow_symlinks),
-            // upstream: rsync.c:563-571 - a device or socket holds no fd, and
+            // upstream: rsync.c:566-574 - a device or socket holds no fd, and
             // set_xattr() falls back to the path.
             #[cfg(unix)]
             DestPin::Parent { .. } => write_attribute(self.path, name, value, self.follow_symlinks),
@@ -948,7 +948,7 @@ impl<'a> DestinationXattrs<'a> {
     }
 
     /// Removes one attribute. upstream: `sys_lremovexattr` in
-    /// `rsync_xal_set()` (`xattrs.c:1095-1096`), with the same fd choice.
+    /// `rsync_xal_set()` (`xattrs.c:1124-1125`), with the same fd choice.
     fn remove(&self, name: &[u8]) -> Result<(), MetadataError> {
         match &self.sink {
             DestPin::Path => remove_attribute(self.path, name, self.follow_symlinks),
@@ -983,7 +983,7 @@ struct TempWritePermission {
 enum GrantTarget {
     /// The path, for a destination that is not pinned.
     Path(std::path::PathBuf),
-    /// The pinned inode. upstream: `xattrs.c:1146-1156` - "With a held fd the
+    /// The pinned inode. upstream: `xattrs.c:1193-1203` - "With a held fd the
     /// perm change goes through fchmod() on the pinned inode rather than
     /// re-resolving the path."
     Pinned(std::fs::File),
@@ -999,7 +999,7 @@ impl TempWritePermission {
 
     /// Adds `S_IWUSR` when required, returning a guard only if the mode was
     /// actually changed. Returns `None` (a no-op) when `am_root` is non-zero
-    /// (upstream's `if (!am_root ...)`, `xattrs.c:1151`), when the
+    /// (upstream's `if (!am_root ...)`, `xattrs.c:1198`), when the
     /// target is a symlink (no meaningful owner-write bit; upstream guards with
     /// `!S_ISLNK`), when the file is already owner-writable, or when the
     /// permission change cannot be applied - matching upstream, which then just
@@ -1089,7 +1089,7 @@ mod tests {
     /// Returns the local name of an `rsync.%<suffix>` internal attribute.
     ///
     /// Upstream's `RSYNC_PREFIX` is `user.rsync.` on Linux and `rsync.`
-    /// elsewhere (`xattrs.c:66-71`).
+    /// elsewhere (`xattrs.c:69-74`).
     fn internal_xattr_name(suffix: &str) -> Vec<u8> {
         #[cfg(target_os = "linux")]
         {
@@ -1104,7 +1104,7 @@ mod tests {
     /// Reports whether the collected list carries the local name `name`.
     ///
     /// A non-Linux sender emits `user.`-prefixed wire names for anything not
-    /// already under `RSYNC_PREFIX` (`xattrs.c:540-544`), so the local name has
+    /// already under `RSYNC_PREFIX` (`xattrs.c:543-547`), so the local name has
     /// to be translated before the lookup.
     fn wire_contains(list: &XattrList, name: &[u8]) -> bool {
         let expected = protocol::xattr::local_to_wire(name, true)
@@ -1457,7 +1457,7 @@ mod tests {
         );
     }
 
-    // upstream: xattrs.c:273-279 - the rsync.%stat fake-super channel is never
+    // upstream: xattrs.c:276-282 - the rsync.%stat fake-super channel is never
     // part of the -X data set. It must not be copied from the source, and a
     // fake-super-written %stat already on the destination must survive the
     // delete pass. Regression guard for the `xattrs` conformance test's
@@ -1513,7 +1513,7 @@ mod tests {
     /// be re-materialised later. Collapsing the level to a bool makes `-XX` a
     /// silent synonym for `-X` while the help text still advertises the store.
     ///
-    /// upstream: xattrs.c:273-274 - `if (name_len > RPRE_LEN && name[RPRE_LEN]
+    /// upstream: xattrs.c:276-277 - `if (name_len > RPRE_LEN && name[RPRE_LEN]
     /// == '%' && HAS_PREFIX(name, RSYNC_PREFIX)) { if ((am_sender &&
     /// preserve_xattrs < 2) ...) continue; }`
     #[test]
@@ -1570,7 +1570,7 @@ mod tests {
     /// so copying them onward would hand the peer a stale store. Other
     /// `rsync.%` names are unaffected and remain governed by the level alone.
     ///
-    /// upstream: xattrs.c:275-278 - `am_root < 0 && (strcmp(..., XSTAT_SUFFIX)
+    /// upstream: xattrs.c:278-281 - `am_root < 0 && (strcmp(..., XSTAT_SUFFIX)
     /// == 0 || ... XACC_ACL_SUFFIX ... || ... XDEF_ACL_SUFFIX ...)`, where
     /// `am_root < 0` is what `set_fake_super()` sets.
     #[test]
@@ -1623,7 +1623,7 @@ mod tests {
     /// sender list that carries it too. Dropping it on the generator side
     /// would make every `-XX` re-run report a phantom `x` change.
     ///
-    /// upstream: xattrs.c:274 - `if ((am_sender && preserve_xattrs < 2) ...)`
+    /// upstream: xattrs.c:277 - `if ((am_sender && preserve_xattrs < 2) ...)`
     #[test]
     fn generator_keeps_the_rsync_store_at_a_single_x() {
         let dir = test_support::create_tempdir();
@@ -1666,13 +1666,13 @@ mod tests {
     /// A non-root generator screens away every namespace it could not store.
     ///
     /// This is what keeps the itemize `x` column honest: upstream's non-root
-    /// receiver can only write `user.*` (`xattrs.c:876-879`), so comparing a
+    /// receiver can only write `user.*` (`xattrs.c:879-882`), so comparing a
     /// `security.*` or `trusted.*` name it will never touch would report a
     /// change that upstream does not report and that no transfer could ever
     /// settle. The sender is exempt at any privilege level, which is why the
     /// role - not `am_root` alone - decides.
     ///
-    /// upstream: xattrs.c:249 - `int user_only = am_sender ? 0 : !am_root;`
+    /// upstream: xattrs.c:252 - `int user_only = am_sender ? 0 : !am_root;`
     #[cfg(target_os = "linux")]
     #[test]
     fn non_root_generator_screens_out_non_user_namespaces() {
@@ -1709,7 +1709,7 @@ mod tests {
 
     /// An `x`-modifier filter screens the names the sender collects.
     ///
-    /// upstream: xattrs.c:262-264 - `if (saw_xattr_filter) { if
+    /// upstream: xattrs.c:265-267 - `if (saw_xattr_filter) { if
     /// (name_is_excluded(name, NAME_IS_XATTR, ALL_FILTERS)) continue; }`
     #[test]
     fn sender_applies_the_xattr_name_filter() {
@@ -1749,7 +1749,7 @@ mod tests {
     ///
     /// Upstream's two branches are mutually exclusive: `if (saw_xattr_filter)
     /// {...} else if (user_only ? ... : HAS_PREFIX(name, SYSTEM_PREFIX))
-    /// continue;` (xattrs.c:262-269). So with any `x`-modifier rule present a
+    /// continue;` (xattrs.c:265-272). So with any `x`-modifier rule present a
     /// `system.*` name that the namespace rule would have dropped is instead
     /// judged by the filter alone. Screening on both would silently ignore an
     /// admitting rule the user wrote.
@@ -1770,7 +1770,7 @@ mod tests {
             return;
         }
 
-        // Without a filter the namespace rule drops it (xattrs.c:268).
+        // Without a filter the namespace rule drops it (xattrs.c:271).
         let unfiltered = read_xattrs_for_wire(&file, &XattrSendOptions::new(XattrRole::Sender))
             .expect("read without filter");
         assert!(
@@ -1795,7 +1795,7 @@ mod tests {
         );
     }
 
-    // upstream: xattrs.c:313-314 assigns each xattr num = sorted_position + 1
+    // upstream: xattrs.c:316-317 assigns each xattr num = sorted_position + 1
     // (ascending). The receiver re-derives the identical 1-based ascending num
     // in receive order (protocol::xattr::cache `for num in 1..=count`). The
     // abbreviated (>MAX_FULL_DATUM) value request round-trip keys on num, so the
@@ -1885,7 +1885,7 @@ mod tests {
 
     /// An `x`-modifier filter REPLACES the namespace screen, it does not stack
     /// with it: upstream reaches the namespace test only through the `else` of
-    /// the `saw_xattr_filter` branch (xattrs.c:262-269, :375-382). Screening
+    /// the `saw_xattr_filter` branch (xattrs.c:265-272, :378-385). Screening
     /// first and filtering second made `--filter='+x trusted.foo'` inert for a
     /// non-root Linux receiver - the name was gone before its rule ran.
     ///
@@ -1936,7 +1936,7 @@ mod tests {
     /// !am_root` is always 0 on the sender. The decision is exercised directly
     /// with representative names so it runs deterministically as an ordinary
     /// user - setting real `security.*` xattrs would require privilege.
-    /// upstream: xattrs.c:1002 `int user_only = am_root <= 0;` - a
+    /// upstream: xattrs.c:1006 `int user_only = am_root <= 0;` - a
     /// `--fake-super` receiver (am_root -1) stores and prunes only `user.*`,
     /// like a plain user; only a privileged receiver (am_root > 0) touches the
     /// other namespaces. Testing `am_root != 0` instead would let a fake-super
@@ -1955,7 +1955,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn is_xattr_permitted_sender_skips_only_system_namespace() {
-        // upstream: xattrs.c:268 rsync_xal_get() with user_only == false takes
+        // upstream: xattrs.c:271 rsync_xal_get() with user_only == false takes
         // the `HAS_PREFIX(name, SYSTEM_PREFIX)` branch: skip only system.*.
         assert!(is_xattr_permitted("user.foo", false));
         assert!(
@@ -1971,11 +1971,11 @@ mod tests {
 
     /// A non-root receiver (upstream `user_only == true`) keeps only the
     /// `user.*` namespace, matching upstream's non-root store restriction at
-    /// `xattrs.c:876-879`.
+    /// `xattrs.c:879-882`.
     #[test]
     #[cfg(target_os = "linux")]
     fn is_xattr_permitted_receiver_user_only_keeps_only_user_namespace() {
-        // upstream: xattrs.c:268 rsync_xal_get() with user_only == true takes
+        // upstream: xattrs.c:271 rsync_xal_get() with user_only == true takes
         // the `!HAS_PREFIX(name, USER_PREFIX)` branch: keep only user.*.
         assert!(is_xattr_permitted("user.foo", true));
         assert!(!is_xattr_permitted("security.selinux", true));
@@ -1985,9 +1985,9 @@ mod tests {
 
     /// The receiver screen must answer upstream's `am_root`, not a raw euid.
     ///
-    /// upstream: `xattrs.c:1002` `int user_only = am_root <= 0;` where
-    /// `am_root` is `main.c:1873`'s cached `MY_UID() == ROOT_UID`, and
-    /// `MY_UID()` is the **libc** `geteuid()` (`rsync.h:1457`). `fakeroot`
+    /// upstream: `xattrs.c:1006` `int user_only = am_root <= 0;` where
+    /// `am_root` is `main.c:2090`'s cached `MY_UID() == ROOT_UID`, and
+    /// `MY_UID()` is the **libc** `geteuid()` (`rsync.h:1520`). `fakeroot`
     /// interposes that libc symbol, so upstream under `fakeroot` sees
     /// `am_root == 1` and keeps every namespace but `system.*`. A raw
     /// `geteuid` syscall is invisible to the interposition, still reports the
@@ -2036,7 +2036,7 @@ mod tests {
             assert!(
                 !receiver_user_only(euid_am_root()),
                 "upstream keeps security.*/trusted.* on a fakeroot receiver \
-                 because am_root is 1 there (xattrs.c:1002)"
+                 because am_root is 1 there (xattrs.c:1006)"
             );
             return;
         }
@@ -2139,8 +2139,8 @@ mod tests {
     /// The source read and the destination prune consult DIFFERENT filters.
     ///
     /// upstream: the source read is the sender's `rsync_xal_get()`
-    /// (xattrs.c:262) and the prune is the generator's sweep in
-    /// `rsync_xal_set()` (xattrs.c:1078); `rule_matches()` elides a
+    /// (xattrs.c:265) and the prune is the generator's sweep in
+    /// `rsync_xal_set()` (xattrs.c:1104); `rule_matches()` elides a
     /// side-flagged rule before its pattern is consulted (exclude.c:1010), so
     /// an `H`/`S` rule reaches only the first and a `P`/`R` rule only the
     /// second.
@@ -2198,7 +2198,7 @@ mod tests {
         // present on BOTH sides. `retained` must be keyed on what the source
         // side actually transfers, so a source-denied name still reaches the
         // prune loop and is deleted from the destination - upstream's
-        // xattrs.c:1074-1094 removes any destination name absent from the
+        // xattrs.c:1100-1123 removes any destination name absent from the
         // sender's `xalp`. With `retained.insert` above the source filter this
         // row is the only one that fails; the two disjoint fixtures below
         // cannot see it, which is why they are not sufficient on their own.
@@ -2361,7 +2361,7 @@ mod tests {
     // every one of them - covering only the entry that happened to be fixed
     // first is what let `sync_xattrs` and `strip_source_xattrs` ship without
     // the grant. A fourth entry point added without the batch fails here.
-    // upstream: xattrs.c:1155-1181 set_xattr.
+    // upstream: xattrs.c:1202-1228 set_xattr.
     #[cfg(unix)]
     #[test]
     fn every_destination_entry_point_mutates_a_read_only_file() {
@@ -2458,7 +2458,7 @@ mod tests {
     // Receive-side mirror of the send-side x-modifier filter (#128): a received
     // xattr whose name the filter excludes must never be applied to the
     // destination, even though the sender put it on the wire, while an allowed
-    // name IS applied. upstream: xattrs.c:868-871 receive_xattr() drops an excluded
+    // name IS applied. upstream: xattrs.c:871-874 receive_xattr() drops an excluded
     // received name via name_is_excluded(name, NAME_IS_XATTR, ALL_FILTERS).
     #[test]
     fn apply_xattrs_from_list_filter_drops_excluded_received() {
@@ -2507,7 +2507,7 @@ mod tests {
 
     // A destination xattr the filter excludes must be preserved even when it is
     // absent from the received list, while a non-excluded stale attr is still
-    // removed. upstream: xattrs.c:1078-1080 rsync_xal_set() skips the removal of an
+    // removed. upstream: xattrs.c:1104-1106 rsync_xal_set() skips the removal of an
     // excluded destination name.
     #[test]
     fn apply_xattrs_from_list_filter_preserves_excluded_dest_attr() {
@@ -2602,7 +2602,7 @@ mod tests {
 
     /// Without a basis file an abbreviated entry cannot be resolved, so its
     /// value is not written - but a full entry in the same list still applies.
-    /// upstream: xattrs.c:1014-1024 rsync_xal_set() takes the `still_abbrev` path
+    /// upstream: xattrs.c:1020-1050 rsync_xal_set() takes the `still_abbrev` path
     /// when it cannot recover the value; a receiver with no local copy keeps the
     /// attribute unset rather than writing a checksum as if it were the datum.
     #[test]
@@ -2648,7 +2648,7 @@ mod tests {
     /// apply the full value to the destination - byte-identical to a transfer
     /// that carried the value in full. Losing this resolution silently drops
     /// every large (>32-byte) xattr on interop with an upstream sender that
-    /// abbreviates it. upstream: xattrs.c:1014-1061 rsync_xal_set().
+    /// abbreviates it. upstream: xattrs.c:1020-1087 rsync_xal_set().
     #[test]
     fn apply_xattrs_from_list_resolves_abbreviated_against_basis() {
         use protocol::xattr::compute_xattr_checksum;
@@ -2808,7 +2808,7 @@ mod tests {
     ///
     /// A path-based `lsetxattr` follows parent symlinks (it declines only the
     /// leaf), so this is exactly the redirect upstream's held-fd model
-    /// closes. upstream: rsync.c:582-598 + xattrs.c:386-390.
+    /// closes. upstream: rsync.c:585-601 + xattrs.c:389-393.
     ///
     /// CVE-2026-53799 function guard: this pins the confined arm of
     /// `apply_xattrs_from_list`. It does not drive the receiver, so it
@@ -2932,7 +2932,7 @@ mod tests {
     /// the sender did not send. Listing by path after a parent swap reads the
     /// OUTSIDE file's names, so the in-tree stale attribute survives and the
     /// sweep is steered by the attacker. Upstream lists through the held fd
-    /// (`xattrs.c:1008` `get_xattr_names(fname, fd)`).
+    /// (`xattrs.c:1014` `get_xattr_names(fname, fd)`).
     #[cfg(all(unix, feature = "xattr"))]
     #[test]
     fn a_pinned_batch_lists_the_held_inode_after_a_parent_swap() {
@@ -2959,7 +2959,7 @@ mod tests {
     /// The temporary owner-write grant is restored when the batch ends. A
     /// path-based restore after a parent swap chmods the OUTSIDE file to the
     /// in-tree file's mode. Upstream restores with `fchmod(fd)` on the held
-    /// inode (`xattrs.c:1146-1180`).
+    /// inode (`xattrs.c:1193-1227`).
     #[cfg(all(unix, feature = "xattr"))]
     #[test]
     fn a_pinned_batch_restores_its_write_grant_on_the_held_inode() {
@@ -2999,7 +2999,7 @@ mod tests {
 
     /// The destination root's own attributes go through a descriptor opened
     /// once, as upstream applies them to `.` from inside the root
-    /// (`main.c:778`). A root renamed away and replaced by a symlink after the
+    /// (`main.c:810`). A root renamed away and replaced by a symlink after the
     /// batch opened must not redirect the write.
     #[cfg(all(unix, feature = "xattr"))]
     #[test]
@@ -3029,7 +3029,7 @@ mod tests {
                 .is_some()
         );
     }
-    // upstream: xattrs.c:1087-1088 - rsync_xal_set() never removes the
+    // upstream: xattrs.c:1114-1117 - rsync_xal_set() never removes the
     // receiver's own %stat under fake-super. The receiver writes it before
     // the -X data, and a sender never sends it, so a removal pass that treats
     // it as extraneous erases the only record of a 0444 mode or an owner.
@@ -3076,7 +3076,7 @@ mod tests {
         (src, dst)
     }
 
-    // upstream: xattrs.c:358-402 copy_xattrs() has no rsync.%* skip, so the
+    // upstream: xattrs.c:361-405 copy_xattrs() has no rsync.%* skip, so the
     // alternate-basis copy carries the basis's internal names with the data.
     // A copy that filtered them like the wire path would drop a --fake-super
     // %stat or %aacl the basis holds.
@@ -3102,7 +3102,7 @@ mod tests {
         );
     }
 
-    // upstream: xattrs.c:375-379 - with an x-modifier filter in force the
+    // upstream: xattrs.c:378-382 - with an x-modifier filter in force the
     // filter alone decides; the namespace screen is not applied on top.
     #[cfg(all(unix, feature = "xattr"))]
     #[test]
@@ -3122,7 +3122,7 @@ mod tests {
         assert_eq!(backend::read_attribute_at(&dst, &drop).unwrap(), None);
     }
 
-    // upstream: xattrs.c:386-394 - a failed set is reported with the name and
+    // upstream: xattrs.c:389-397 - a failed set is reported with the name and
     // ends the copy. A 0444 destination makes fsetxattr fail with EACCES for
     // anyone but root, whatever the descriptor's open mode.
     #[cfg(all(unix, feature = "xattr"))]
@@ -3147,7 +3147,7 @@ mod tests {
     /// Under `--fake-super` the sender strips the `user.rsync.` disguise
     /// before sending, so a requested wire name differs from the local one.
     /// The re-read must use the local name, as upstream reads the `rxa->name`
-    /// it listed (xattrs.c:692): the wire name names nothing on the file.
+    /// it listed (xattrs.c:695): the wire name names nothing on the file.
     #[cfg(target_os = "linux")]
     #[test]
     fn fake_super_reread_reads_the_disguised_local_name() {
@@ -3171,7 +3171,7 @@ mod tests {
 
     /// A requested resource fork past the kernel's 64 MiB single-call
     /// ceiling is re-read whole, as 3.5.2's `sys_lgetxattr` loops with a
-    /// rising position (lib/sysxattrs.c:75-95); one `getxattr(2)` would
+    /// rising position (lib/sysxattrs.c:95-115); one `getxattr(2)` would
     /// return a truncated value.
     #[cfg(target_os = "macos")]
     #[test]

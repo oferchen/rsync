@@ -62,7 +62,7 @@ fn record_skipped_symlink(
 /// wire model. A parent whose ACL or xattrs cannot be read is left out, as
 /// upstream leaves it out.
 ///
-/// upstream: flist.c:2455-2513 send_implied_dirs(), flist.c:2940-2942 for the
+/// upstream: flist.c:2532-2590 send_implied_dirs(), flist.c:3017-3019 for the
 /// `.` of a leading `./`.
 pub(super) fn capture_implied_parent(
     context: &mut CopyContext,
@@ -93,7 +93,7 @@ pub(super) fn capture_implied_parent(
 /// Reads an operand's ACL and xattrs into the entry slot as the sender half
 /// lists it; `false` when the read failed and the operand is dropped.
 ///
-/// upstream: flist.c:2054-2091 send_file_name().
+/// upstream: flist.c:2123-2164 send_file_name().
 fn read_operand_attrs(
     context: &mut CopyContext,
     source_path: &Path,
@@ -131,10 +131,10 @@ pub(super) fn handle_directory_contents_copy(
     }
 
     if !recursion_enabled && !dirs_enabled {
-        // upstream: flist.c:2976 - `rprintf(FINFO, "skipping directory %s\n",
+        // upstream: flist.c:3063 - `rprintf(FINFO, "skipping directory %s\n",
         // fbuf)`, where `fbuf` is the operand AFTER the `dir`/`fn` split. A
         // trailing-slash operand is split into `dir = <path>` and `fn = "."`
-        // (flist.c:2837-2845), so the name upstream prints is a bare `.` - not
+        // (flist.c:2914-2922), so the name upstream prints is a bare `.` - not
         // nothing. Without the fallback the whole line disappeared for every
         // DOTDIR spelling (`dir/`, `dir/.`), which is the one shape this
         // handler exists to serve.
@@ -157,7 +157,7 @@ pub(super) fn handle_directory_contents_copy(
 
     // A trailing-slash source is listed as "." (DOTDIR_NAME), but under
     // `--relative` as the directory itself (SLASH_ENDING_NAME).
-    // upstream: flist.c:2893-2907 send_file_list()
+    // upstream: flist.c:2970-2984 send_file_list()
     let listed_name = relative_root
         .and_then(|root| non_empty_path(root.as_path()))
         .unwrap_or_else(|| Path::new("."));
@@ -174,7 +174,7 @@ pub(super) fn handle_directory_contents_copy(
         0,
     )?;
 
-    // upstream: flist.c:3003 - trailing-slash sources (DOTDIR_NAME /
+    // upstream: flist.c:3090 - trailing-slash sources (DOTDIR_NAME /
     // SLASH_ENDING_NAME) walk their immediate children even when global
     // recursion is off, so `--files-from` entries like `from/./` and
     // `subsubdir2/` populate the destination with one level of contents.
@@ -236,7 +236,7 @@ pub(super) fn handle_directory_copy(
         return Ok(());
     }
 
-    // upstream: main.c:800 get_local_name() - when `file_total > 1 ||
+    // upstream: main.c:849 get_local_name() - when `file_total > 1 ||
     // trailing_slash` the destination is treated as a directory and the source
     // directory name is kept as a path component. For a no-trailing-slash
     // directory source `file_total > 1` holds exactly when the directory is
@@ -247,7 +247,7 @@ pub(super) fn handle_directory_copy(
     // (file_total == 1) keeps the flag false and is materialised AS the
     // destination (its own name dropped), matching `rsync -r empty n` -> `n/`.
     let target = if destination_behaves_like_directory {
-        // upstream: flist.c:2004-2027 + flist.c:1062-1076 - filename is
+        // upstream: flist.c:2073-2096 + flist.c:1079-1093 - filename is
         // transcoded LOCAL -> wire -> REMOTE; for local-copy this
         // collapses to LOCAL -> REMOTE applied here before joining.
         let converted = transcode_filename_component(name, context.options().iconv());
@@ -264,7 +264,7 @@ pub(super) fn handle_directory_copy(
     if !read_operand_attrs(context, source_path, metadata, &relative) {
         return Ok(());
     }
-    // upstream: flist.c:3003-3024 send_file_list() - with `-r` the source
+    // upstream: flist.c:3090-3116 send_file_list() - with `-r` the source
     // directory is sent with FLAG_TOP_DIR | FLAG_CONTENT_DIR, without it a
     // plain name carries neither. Capture it so the batch file matches
     // upstream's wire format.
@@ -309,7 +309,7 @@ pub(super) fn handle_symlink_copy(
     destination_behaves_like_directory: bool,
     prefer_root_destination: bool,
 ) -> Result<(), LocalCopyError> {
-    // upstream: generator.c:1679 list_file_entry() lists every flist entry,
+    // upstream: generator.c:2020 list_file_entry() lists every flist entry,
     // so `--list-only` must record the symlink (dry-run only reports it) even
     // when `--links` is off; a real transfer without `--links` still skips it.
     if context.links_enabled()
@@ -344,7 +344,7 @@ pub(super) fn handle_symlink_copy(
 /// Reports whether `--copy-unsafe-links` turns this operand symlink into a
 /// copy of its referent.
 ///
-/// upstream: flist.c:485-509 readlink_stat() dereferences an unsafe link
+/// upstream: flist.c:504-528 readlink_stat() dereferences an unsafe link
 /// before `-l` is consulted, so the operand reaches [`copy_symlink`] (which
 /// performs the copy) even when links are not preserved.
 fn dereferences_unsafe_operand(
@@ -376,7 +376,7 @@ pub(super) fn handle_fifo_copy(
     destination_behaves_like_directory: bool,
     prefer_root_destination: bool,
 ) -> Result<bool, LocalCopyError> {
-    // upstream: generator.c:1679 list_file_entry() lists FIFOs/sockets in
+    // upstream: generator.c:2020 list_file_entry() lists FIFOs/sockets in
     // `--list-only` output regardless of `--specials`; a real transfer without
     // `--specials` still skips them.
     if !context.specials_enabled() && !context.list_only_enabled() {
@@ -433,13 +433,13 @@ pub(super) fn handle_device_copy(
     if context.copy_devices_as_files_enabled() {
         let _ = copy_file(context, source_path, &target, metadata, record_path)?;
     } else if !context.may_create_devices() && !context.list_only_enabled() {
-        // upstream: generator.c:1679 list_file_entry() lists devices in
+        // upstream: generator.c:2020 list_file_entry() lists devices in
         // `--list-only` output regardless of `--devices`; a real transfer
         // without `--devices` still skips them.
         //
         // The creation predicate - not the bare `--devices` flag - because
         // upstream also requires `!drop_devices` and a non-zero `am_root`
-        // before it will attempt the mknod (generator.c:2031-2033). Skipping
+        // before it will attempt the mknod (generator.c:2475-2477). Skipping
         // here leaves the destination untouched; entering the branch would
         // remove any obstruction first and only then fail.
         context.record_skipped_non_regular(record_path);
@@ -509,7 +509,7 @@ pub(super) fn handle_non_directory_source(
             false,
             context.options().iconv(),
         );
-        // upstream: flist.c:3618-3636 flist_sort_and_clean() - a later
+        // upstream: flist.c:3710-3728 flist_sort_and_clean() - a later
         // duplicate name in the merged multi-source list is dropped ("keep
         // the first one"): the first operand's copy wins and the duplicate is
         // neither transferred, itemized, nor batch-captured.
@@ -632,8 +632,8 @@ enum Placeholder {
 /// branch, as the directory planner's entries do. `--list-only` and
 /// `--copy-devices` keep a device placeholder on the file path.
 ///
-/// upstream: flist.c make_file() -> xattrs.c:1372 x_lstat(),
-/// generator.c:2031-2034
+/// upstream: flist.c make_file() -> xattrs.c:1438 x_lstat(),
+/// generator.c:2475-2478
 fn placeholder_kind(
     context: &CopyContext,
     source: &Path,

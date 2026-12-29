@@ -1,10 +1,10 @@
 //! A daemon module with `charset` must not change how files are numbered when
 //! the client sends no `--iconv`.
 //!
-//! rsync 3.5.2 opens the module's converter early (clientserver.c:763-768) and
-//! closes it once the client's options show no `--iconv` (:1279-1290). A daemon
+//! rsync 3.5.2 opens the module's converter early (clientserver.c:799-804) and
+//! closes it once the client's options show no `--iconv` (:1315-1326). A daemon
 //! that keeps it leaves its file list unsorted while the client sorts its own
-//! (flist.c:3065, need_unsorted_flist), so file contents are stored under other
+//! (flist.c:3157, need_unsorted_flist), so file contents are stored under other
 //! files' names and the transfer still exits 0.
 
 #![cfg(all(any(target_os = "linux", target_os = "macos"), feature = "daemon"))]
@@ -150,7 +150,7 @@ fn an_option_value_that_looks_like_no_iconv_keeps_the_conversion() {
 }
 
 /// Under `-s` the server parses the client's options in two passes, and only
-/// the first decides how files are numbered (options.c:2232-2237). A remote
+/// the first decides how files are numbered (options.c:2516-2521). A remote
 /// option that adds or clears `--iconv` arrives in the second.
 const SECOND_PASS_ICONV: [&[&str]; 2] = [
     &["-s", "--iconv=utf-8", "-M--no-iconv"],
@@ -207,7 +207,7 @@ fn a_remote_shell_server_numbers_files_by_the_first_argument_pass() {
 
 /// Without a converter the daemon would number its files in another order than
 /// the client, so the session has to end before anything is written
-/// (rsync.c:131-135 exits RERR_UNSUPPORTED).
+/// (rsync.c:136-140 exits RERR_UNSUPPORTED).
 #[test]
 fn a_charset_that_cannot_be_opened_refuses_a_client_that_sends_iconv() {
     let fixture = Fixture::new("no-such-charset");

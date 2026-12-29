@@ -38,7 +38,7 @@ const CAP_FEATURE_AVAILABLE: bool = false;
 /// refused when a client selects it (`@ERROR: setuid failed`), and the other
 /// modules are served.
 ///
-/// upstream: clientserver.c:1127-1133 rsync_module() changes the user per
+/// upstream: clientserver.c:1163-1169 rsync_module() changes the user per
 /// connection and reports a failure to that client only.
 ///
 /// On non-Linux targets this is a no-op.

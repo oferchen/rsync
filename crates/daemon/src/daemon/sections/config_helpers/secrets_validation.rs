@@ -32,7 +32,7 @@ fn validate_secrets_file_from_env(
 ///
 /// Only the file *type* is checked here. Mode and ownership are NOT: upstream
 /// stores the `secrets file` value verbatim at parse time and applies the
-/// permission rules in `check_secret()` (authenticate.c:168-181), gated on
+/// permission rules in `check_secret()` (authenticate.c:228-241), gated on
 /// `lp_strict_modes(module)`. Enforcing them here would make `strict modes = no`
 /// unhonourable - the daemon would refuse the whole config instead of serving
 /// the other-accessible file the operator deliberately opted into. The single

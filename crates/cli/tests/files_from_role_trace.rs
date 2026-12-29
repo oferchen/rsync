@@ -9,8 +9,8 @@
 //! Every cell asserts the rsync 3.5.2 result, and runs 3.5.2 against the same
 //! expectation when the oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`).
 //!
-//! upstream: main.c:672 `local_child()` gets the plain operands;
-//! flist.c:2798-2821 `send_file_list()` enters `argv[0]`, then reads the list.
+//! upstream: main.c:693 `local_child()` gets the plain operands;
+//! flist.c:2875-2898 `send_file_list()` enters `argv[0]`, then reads the list.
 #![cfg(unix)]
 
 use std::fs::{self, File};
@@ -217,8 +217,8 @@ fn refused(program: &Path, options: &[&str], operands: [&str; 2]) -> Option<i32>
     output.status.code()
 }
 
-/// upstream: options.c:2719 opens the list before the child starts,
-/// main.c:1529-1533 refuses a remote one, flist.c:2799 enters the source.
+/// upstream: options.c:3184 opens the list before the child starts,
+/// main.c:1657-1661 refuses a remote one, flist.c:2876 enters the source.
 #[test]
 fn every_route_refuses_before_it_creates_the_destination() {
     for program in programs() {
@@ -243,7 +243,7 @@ fn every_route_refuses_before_it_creates_the_destination() {
 }
 
 /// `src/d` is listed without its contents, so no file is summed and the `none`
-/// checksum is not refused (flist.c:1819-1820).
+/// checksum is not refused (flist.c:1884-1885).
 #[test]
 fn a_listed_directory_without_its_contents_is_not_refused() {
     for program in programs() {

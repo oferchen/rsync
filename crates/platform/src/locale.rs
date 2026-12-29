@@ -1,9 +1,9 @@
 //! Process locale initialisation.
 //!
-//! upstream: main.c:1910-1911 calls `setlocale(LC_CTYPE, "")` before it parses
-//! any option, and rsync.c:75-83 `default_charset()` then names the active
+//! upstream: main.c:2123-2124 calls `setlocale(LC_CTYPE, "")` before it parses
+//! any option, and rsync.c:76-85 `default_charset()` then names the active
 //! codeset with `nl_langinfo(CODESET)`. The codeset decides which name bytes
-//! the client's terminal output treats as printable (rsync.c:95-98, log.c:476).
+//! the client's terminal output treats as printable (rsync.c:100-103, log.c:666).
 
 /// Adopts the environment's `LC_CTYPE` locale and returns its codeset name.
 ///

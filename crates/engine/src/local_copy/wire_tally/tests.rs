@@ -138,7 +138,7 @@ fn a_long_literal_run_is_chunked_like_simple_send_token() {
 }
 
 /// `--dry-run` moves no data: the sender only echoes NDX and iflags
-/// (sender.c:639-642).
+/// (sender.c:698-701).
 #[test]
 fn dry_run_transfer_is_an_echo() {
     let entries = [dir("."), file("f", 5000)];
@@ -178,7 +178,7 @@ fn an_abandoned_transfer_is_not_counted() {
 }
 
 /// Each extra sub-list adds one NDX_DONE in each direction
-/// (generator.c:2698, sender.c:525-538), carried in the middle tail frame.
+/// (generator.c:3190, sender.c:582-595), carried in the middle tail frame.
 #[test]
 fn every_sub_list_adds_an_ndx_done_each_way() {
     let flat = [dir("."), file("f", 1)];
@@ -196,7 +196,7 @@ fn every_sub_list_adds_an_ndx_done_each_way() {
     assert_eq!(nested_received, flat_received + 5);
 }
 
-/// Frames split at the 64 KiB output buffer (io.c:1567).
+/// Frames split at the 64 KiB output buffer (io.c:1675).
 #[test]
 fn a_round_beyond_one_buffer_takes_more_frames() {
     assert_eq!(frames::framed_for_test(0), 0);
@@ -206,7 +206,7 @@ fn a_round_beyond_one_buffer_takes_more_frames() {
 }
 
 /// Unlike incremental lists, a flat list puts owner names in trailing id
-/// lists (flist.c:3063) and rides its NDX_DONE in the last request frame.
+/// lists (flist.c:3166) and rides its NDX_DONE in the last request frame.
 #[test]
 fn flat_list_counts_id_lists_and_merges_the_list_done() {
     let flags = local_flags() & !CompatibilityFlags::INC_RECURSE;
@@ -248,7 +248,7 @@ fn the_created_directory_notice_is_one_info_frame() {
 }
 
 /// A deleted name reaches the client only when it asked for per-item output
-/// (log.c:997-1006): one `MSG_DELETED` frame per name, a directory's with its
+/// (log.c:1192-1201): one `MSG_DELETED` frame per name, a directory's with its
 /// trailing NUL. Without that request the deletion costs nothing on the wire.
 #[test]
 fn deleted_names_are_counted_only_when_reported() {
@@ -426,7 +426,7 @@ fn totals_do_not_depend_on_the_order_entries_are_added() {
 }
 
 /// With CF_ID0_NAMES a flat list's id lists name id 0 even when no entry
-/// uses it (uidlist.c:398-405); the cost is exactly what `IdList` encodes
+/// uses it (uidlist.c:431-438); the cost is exactly what `IdList` encodes
 /// for that extra pair.
 #[cfg(unix)]
 #[test]

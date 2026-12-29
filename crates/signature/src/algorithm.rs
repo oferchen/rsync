@@ -80,7 +80,7 @@ pub enum SignatureAlgorithm {
     /// versions when `checksum_seed` is zero.
     Md4,
     /// MD4 with rsync's checksum seed appended after the data, mirroring
-    /// upstream `get_checksum2()` (`checksum.c:322`, MD4 branch at 376-412).
+    /// upstream `get_checksum2()` (`checksum.c:393`, MD4 branch at 376-412).
     ///
     /// Used by protocol versions below 30 when `checksum_seed != 0`. The
     /// seed value is encoded as four little-endian bytes appended to the
@@ -94,7 +94,7 @@ pub enum SignatureAlgorithm {
     /// Supports optional seeded hashing with configurable ordering for protocol
     /// compatibility. The `seed_config` determines whether the seed is hashed
     /// before or after the file data, controlled by the `CF_CHKSUM_SEED_FIX`
-    /// compatibility flag (upstream: checksum.c:360 `proper_seed_order`).
+    /// compatibility flag (upstream: checksum.c:431 `proper_seed_order`).
     Md5 {
         /// Seed configuration for MD5 checksum calculation.
         seed_config: Md5Seed,
@@ -103,7 +103,7 @@ pub enum SignatureAlgorithm {
     Sha1,
     /// SHA-1 with rsync's checksum seed hashed before the data.
     ///
-    /// upstream: checksum.c:324-337 get_checksum2() - the OpenSSL arm, which
+    /// upstream: checksum.c:395-408 get_checksum2() - the OpenSSL arm, which
     /// is the only SHA-1 implementation, feeds the 4 little-endian seed bytes
     /// first when `checksum_seed != 0`. A zero seed hashes the data alone.
     Sha1Seeded {
@@ -157,7 +157,7 @@ impl SignatureAlgorithm {
             Self::Sha1 => DigestBuf::from_slice(Sha1::digest(data).as_ref(), effective_len),
             Self::Sha1Seeded { seed } => {
                 let mut h = Sha1::new();
-                // upstream: checksum.c:331-334 - the seed precedes the data
+                // upstream: checksum.c:402-405 - the seed precedes the data
                 if seed != 0 {
                     h.update(&seed.to_le_bytes());
                 }
@@ -210,7 +210,7 @@ impl SignatureAlgorithm {
             _ => {
                 // Seeded MD4 cannot use the SIMD batch path because the per-block
                 // input includes a 4-byte LE seed suffix appended after the data.
-                // upstream: checksum.c:393-396 get_checksum2().
+                // upstream: checksum.c:464-467 get_checksum2().
                 blocks
                     .iter()
                     .map(|data| self.compute_truncated(data, len))
@@ -241,7 +241,7 @@ impl SignatureAlgorithm {
                 let mut h = Md4::new();
                 h.update(a);
                 h.update(b);
-                // upstream: checksum.c:393-396 - append seed as 4 LE bytes
+                // upstream: checksum.c:464-467 - append seed as 4 LE bytes
                 if seed != 0 {
                     h.update(&seed.to_le_bytes());
                 }
@@ -411,7 +411,7 @@ mod tests {
     /// or an rsync 3.5.2 peer matches no block under `--checksum-choice=sha1`.
     /// Expected digests are SHA-1 of the bytes upstream feeds the digest.
     ///
-    /// upstream: `checksum.c:324-337` get_checksum2() OpenSSL arm.
+    /// upstream: `checksum.c:395-408` get_checksum2() OpenSSL arm.
     #[test]
     fn sha1_seeded_prepends_le_seed_like_upstream() {
         use std::fmt::Write as _;
@@ -445,7 +445,7 @@ mod tests {
     /// Verifies seeded MD4 matches upstream's "append 4 LE seed bytes after
     /// data" semantics for both the contiguous and split-slice paths.
     ///
-    /// upstream: `checksum.c:376-412` get_checksum2() MD4 branch.
+    /// upstream: `checksum.c:447-483` get_checksum2() MD4 branch.
     #[test]
     fn md4_seeded_signature_matches_upstream_format() {
         let data: &[u8] = b"two-block payload that splits across slices";

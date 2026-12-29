@@ -2,18 +2,18 @@
 //! 3.5.2's delete_item() does, whether or not the operand ends in a slash.
 //!
 //! upstream:
-//! - flist.c:2946-2966 send_file_list() - under `--relative` the whole operand
+//! - flist.c:3023-3048 send_file_list() - under `--relative` the whole operand
 //!   is stat'ed, so `src/nope/` that does not exist is sent as a mode-0 entry
 //!   named `src/nope`, exactly like `src/nope`.
-//! - generator.c:1786-1792 recv_generator() - that entry reaches
+//! - generator.c:2157-2163 recv_generator() - that entry reaches
 //!   `delete_item(fname, sx.st.st_mode, del_opts)` and nothing else: it is
 //!   never itemized or requested, with or without `--dry-run`.
-//! - generator.c:1666 - `del_opts` carries `DEL_RECURSE` only for `--delete` or
+//! - generator.c:1995 - `del_opts` carries `DEL_RECURSE` only for `--delete` or
 //!   `--force`, so a populated directory is otherwise kept and named
-//!   (delete.c:113-118, delete.c:176-179).
-//! - delete.c:217-246 - each removal is capped by `--max-delete`, logged
-//!   through log_delete() and counted; syscall.c:848-850 and
-//!   syscall.c:1598-1600 only report it under `--dry-run`.
+//!   (delete.c:173-178, delete.c:258-261).
+//! - delete.c:307-355 - each removal is capped by `--max-delete`, logged
+//!   through log_delete() and counted; syscall.c:1240-1242 and
+//!   syscall.c:1951-1953 only report it under `--dry-run`.
 //!
 //! Every row runs with the same binary on both ends - once rsync 3.5.2, once
 //! oc-rsync - as a local copy and pushing and pulling over a remote shell and
@@ -208,7 +208,7 @@ type Outcome = (Option<i32>, Vec<String>, Vec<String>, Vec<String>);
 ///
 /// The deletion's lines are moved ahead of the rest of stdout, each group
 /// keeping its order: a remote generator sends them as messages and its
-/// itemize rows as data (log.c:866 `MSG_DELETED`), so how the two interleave
+/// itemize rows as data (log.c:1061 `MSG_DELETED`), so how the two interleave
 /// on the client is up to the I/O buffer, not the option under test.
 fn run(binary: &Path, leg: Leg, row: &Row) -> Outcome {
     let tmp = create_tempdir();

@@ -1,8 +1,8 @@
 //! The inetd daemon runs the same `proxy protocol` gate as the listener.
 //!
 //! upstream: `daemon_main()` hands an inetd socket straight to `start_daemon()`
-//! (clientserver.c:1748-1759), and `start_daemon()` is where the gate lives
-//! (clientserver.c:1443-1446):
+//! (clientserver.c:1896-1909), and `start_daemon()` is where the gate lives
+//! (clientserver.c:1537-1542):
 //!
 //! ```c
 //! if (lp_proxy_protocol()) {

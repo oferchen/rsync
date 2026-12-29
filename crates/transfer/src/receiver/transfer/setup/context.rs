@@ -39,7 +39,7 @@ use super::wire_filters::parse_wire_filters_for_receiver;
 /// `--chmod` modifiers into the single list the receiver applies.
 ///
 /// Upstream keeps both in one `chmod_modes` list: the daemon prepends its
-/// module modes ahead of the client's (`clientserver.c:1299`
+/// module modes ahead of the client's (`clientserver.c:1344`
 /// `parse_chmod(p, &chmod_modes)`), and `chmod.c:tweak_mode()` walks the list
 /// in order. This mirrors that order - daemon modes first, then the client's -
 /// and collapses the two `Option`s so at most one allocation is produced. On a
@@ -68,9 +68,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2763-2767` - the `DEBUG_GTE(FLIST, 1)` gate and both
+    /// - `generator.c:3300-3304` - the `DEBUG_GTE(FLIST, 1)` gate and both
     ///   message texts
-    /// - `log.c:330-346` - `rwrite()` under `am_server` frames FINFO as
+    /// - `log.c:599-615` - `rwrite()` under `am_server` frames FINFO as
     ///   `MSG_INFO` instead of writing it locally
     fn emit_delta_transmission_notice<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
@@ -97,8 +97,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1416-1417` - client receiver activates multiplex at protocol >= 23
-    /// - `main.c:1220-1221` - server receiver activates multiplex at protocol >= 30
+    /// - `main.c:1538-1539` - client receiver activates multiplex at protocol >= 23
+    /// - `main.c:1330-1331` - server receiver activates multiplex at protocol >= 30
     pub(in crate::receiver) fn setup_transfer<
         R: Read,
         W: io::Write + crate::writer::MsgInfoSender + ?Sized,
@@ -149,7 +149,7 @@ impl ReceiverContext {
             .advance_to(TransferPhase::FileListTransfer)
             .map_err(crate::fsm_error)?;
 
-        // upstream: main.c:1227-1234 - server-receiver opened a local
+        // upstream: main.c:1341-1348 - server-receiver opened a local
         // `--files-from` file (filesfrom_fd) and now forwards its contents
         // to the sender (the client) over f_out so the sender can build the
         // file list. Upstream interleaves this with `recv_file_list` via the
@@ -159,7 +159,7 @@ impl ReceiverContext {
         self.forward_files_from_to_sender(writer)?;
         self.trace_implied_includes()?;
 
-        // upstream: flist.c:3373-3376 recv_file_list() - the first list arrival
+        // upstream: flist.c:3465-3468 recv_file_list() - the first list arrival
         // prints the file-list banner on the client's own output. Write it
         // DIRECTLY to the client stream here instead of through the deferred
         // `info_log!` event buffer: that buffer is only drained by the CLI's
@@ -179,9 +179,9 @@ impl ReceiverContext {
         // sets `flist_eof`); under INC_RECURSE the drivers pull segments lazily
         // via the on-demand primitives (`ensure_flat_idx` /
         // `ensure_all_segments_loaded`), mirroring upstream's generator which
-        // fetches sub-lists on demand rather than up front (generator.c:2772).
+        // fetches sub-lists on demand rather than up front (generator.c:3309).
         let file_count = self.receive_file_list(reader)?;
-        // upstream: flist.c:3277 - finish_filelist_progress() once the
+        // upstream: flist.c:3369 - finish_filelist_progress() once the
         // whole list has arrived.
         with_client_stream(msgs_to_stderr, |out| {
             flist_banner.finish(FlistSide::Receiver, file_count, out)
@@ -189,7 +189,7 @@ impl ReceiverContext {
 
         let (file_count, setup) = self.build_pipeline_setup(file_count)?;
 
-        // upstream: main.c:725-726 - get_local_name() returns before it enters
+        // upstream: main.c:754-755 - get_local_name() returns before it enters
         // the destination under `list_only`, so do_recv() resolves both options
         // against the directory the server started in, a daemon's module root.
         let working_dir = if self.config.flags.list_only {
@@ -205,7 +205,7 @@ impl ReceiverContext {
         self.check_server_backup_dir(writer, &working_dir)?;
         self.open_option_dirs_literally()?;
 
-        // upstream: main.c:820-821 - the receiver prints `created directory
+        // upstream: main.c:874-875 - the receiver prints `created directory
         // <dest>` right after the file list arrives, before generate_files()
         // drives the per-entry itemize rows. Emit it here, after the dest-root
         // pre-flight mkdir recorded `dest_root` and before the drivers
@@ -214,22 +214,22 @@ impl ReceiverContext {
         // `run_pipelined_incremental`).
         self.announce_created_directory(writer, &setup.dest_dir)?;
 
-        // upstream: main.c:1443-1445 - client_run() reaches do_recv(), and with
+        // upstream: main.c:1561-1563 - client_run() reaches do_recv(), and with
         // it the fork, only for a non-empty list.
         if !self.is_empty_client_flist(file_count) {
-            // upstream: main.c:1259, main.c:1446 - check_alt_basis_dirs() runs
+            // upstream: main.c:1373, main.c:1564 - check_alt_basis_dirs() runs
             // right after get_local_name(), so a basis named relative to a
             // destination this run created is stat'ed through that directory.
             self.warn_unusable_basis_dirs(writer)?;
             self.mark_fork();
-            // upstream: generator.c:2836-2854 - generate_files() runs in the
+            // upstream: generator.c:3287-3305 - generate_files() runs in the
             // child do_recv() forks, so its first lines follow the file list
             // and get_local_name().
             debug_log!(Genr, 1, "generator starting pid={}", std::process::id());
             self.emit_delta_transmission_notice(writer);
         }
 
-        // upstream: generator.c:1730-1752 - without INC_RECURSE every entry's
+        // upstream: generator.c:2071-2093 - without INC_RECURSE every entry's
         // parent directory must be in the list; checked before generating.
         self.orphan_entries = self.abort_on_entry_without_parent(&setup.dest_dir, writer)?;
 
@@ -239,7 +239,7 @@ impl ReceiverContext {
     /// Checks a server receiver's `--temp-dir` and anchors a relative value at
     /// `working_dir`.
     ///
-    /// upstream: main.c:1072-1086 do_recv() stats `tmpdir` after
+    /// upstream: main.c:1131-1166 do_recv() stats `tmpdir` after
     /// get_local_name() has chdir'd into the destination, so a relative value
     /// names a directory under the destination, except in a listing. A missing
     /// or non-directory value ends the transfer with a message the peer prints
@@ -305,7 +305,7 @@ impl ReceiverContext {
 
     /// Checks a server receiver's `--backup-dir` before any file moves.
     ///
-    /// upstream: main.c:1036-1057 do_recv() - a backup directory that is not a
+    /// upstream: main.c:1094-1115 do_recv() - a backup directory that is not a
     /// directory ends the transfer with `RERR_SYNTAX`, any stat failure but
     /// `ENOENT` with `RERR_FILEIO`; the peer prints the message. A client
     /// receiver checked its own value before connecting.
@@ -344,11 +344,11 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:833-834` - `if (INFO_GTE(NAME, 1) || stdout_format_has_i)
+    /// - `main.c:887-888` - `if (INFO_GTE(NAME, 1) || stdout_format_has_i)
     ///   rprintf(FINFO, "created directory %s\n", dest_path)`. The print
-    ///   precedes the `dry_run++` at `main.c:836`, so a dry run still reports
+    ///   precedes the `dry_run++` at `main.c:890`, so a dry run still reports
     ///   the directory it would create.
-    /// - `main.c:814-815` - `*cp = '\0'` lops the operand's trailing slash
+    /// - `main.c:868-869` - `*cp = '\0'` lops the operand's trailing slash
     ///   before the print, so `dest/` is reported as `dest`.
     ///
     /// The gate reads the `NAME` info category (seeded on the server receiver
@@ -376,7 +376,7 @@ impl ReceiverContext {
         }
         // A daemon receiver resolved the operand against the module root, but
         // upstream names it as the client did, relative to the module it has
-        // chdir'd into (clientserver.c:rsync_module(), main.c:836), so the
+        // chdir'd into (clientserver.c:rsync_module(), main.c:890), so the
         // server's own path never reaches the client.
         let dest_dir = self
             .config
@@ -384,7 +384,7 @@ impl ReceiverContext {
             .served_module_root()
             .and_then(|root| dest_dir.strip_prefix(root).ok())
             .unwrap_or(dest_dir);
-        // upstream lops the operand's single trailing slash (main.c:801-802);
+        // upstream lops the operand's single trailing slash (main.c:850-851);
         // mirror that here so `dest/` renders as `dest`, while keeping a bare
         // separator (a root path) intact.
         let shown = self.shown(dest_dir);
@@ -408,9 +408,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1259`, `main.c:1446` - `check_alt_basis_dirs()` follows
+    /// - `main.c:1373`, `main.c:1564` - `check_alt_basis_dirs()` follows
     ///   `get_local_name()` in both receiver entry points.
-    /// - `main.c:913-916` - the two `FWARNING` lines; the exit code is untouched.
+    /// - `main.c:970-973` - the two `FWARNING` lines; the exit code is untouched.
     fn warn_unusable_basis_dirs<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -427,7 +427,7 @@ impl ReceiverContext {
     }
 
     /// The file-list banner this receiver prints on its own client-visible
-    /// output: upstream's choice in `recv_file_list()` (flist.c:3130-3133)
+    /// output: upstream's choice in `recv_file_list()` (flist.c:3222-3225)
     /// between `receiving file list ... done` and `receiving incremental file
     /// list`, keyed on the negotiated `CF_INC_RECURSE` bit rather than on
     /// `--recursive`.
@@ -459,21 +459,21 @@ impl ReceiverContext {
     /// writes. Shared by [`build_pipeline_setup`](Self::build_pipeline_setup)
     /// and the backup-parent creation paths so a `--backup-dir` subtree inherits
     /// its source directory's attributes identically regardless of caller
-    /// (upstream `copy_valid_path` -> `set_file_attrs`, backup.c:142-174).
+    /// (upstream `copy_valid_path` -> `set_file_attrs`, backup.c:426-460).
     pub(in crate::receiver) fn build_metadata_options(&self) -> MetadataOptions {
         MetadataOptions::new()
             .preserve_permissions(self.config.flags.perms)
-            // upstream: options.c:2934 packs the compact 'E' into
+            // upstream: options.c:3423 packs the compact 'E' into
             // server_options only inside `else if (preserve_executability &&
             // am_sender)`, so on a pull `-E` never rides the wire to the remote
             // sender; the local client IS the receiver and applies it itself.
-            // rsync.c:472-480 dest_mode() layers the source executability
+            // rsync.c:477-485 dest_mode() layers the source executability
             // bits onto the destination mode when `!preserve_perms`. Without
             // this the ssh/daemon pull left files at their existing mode while
             // the local copy executor honoured `-E` (local_copy metadata.rs:7).
             .preserve_executability(self.config.flags.preserve_executability)
             .preserve_times(self.config.flags.times)
-            // upstream: rsync.c:733 same_mtime() -> util1.c:1744 same_time()
+            // upstream: rsync.c:759 same_mtime() -> util1.c:1867 same_time()
             // skips re-stamping an mtime already within --modify-window.
             .with_modify_window(self.config.file_selection.modify_window)
             .preserve_atimes(self.config.flags.atimes)
@@ -481,7 +481,7 @@ impl ReceiverContext {
             .preserve_owner(self.config.flags.owner)
             .preserve_group(self.config.flags.group)
             .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-            // upstream: generator.c:1782 - `gen_entry_stat(fname, file, &sx.st,
+            // upstream: generator.c:2153 - `gen_entry_stat(fname, file, &sx.st,
             // keep_dirlinks && is_dir)` follows a destination symlink-to-dir
             // at stat time instead of rejecting it. The
             // `chmod_path_honoring_keep_dirlinks` helper in
@@ -492,7 +492,7 @@ impl ReceiverContext {
             // client sent `K` in the compact flag string, breaking the
             // `symlink-dirlink-basis` regression test.
             .with_keep_dirlinks(self.config.flags.keep_dirlinks)
-            // upstream: clientserver.c:1206-1207 - `fake super = yes` on the
+            // upstream: clientserver.c:1242-1243 - `fake super = yes` on the
             // daemon module forces fake-super metadata storage on the receiver
             // (ownership and special-file metadata go to user.rsync.%stat
             // xattrs instead of being applied to inodes).
@@ -502,11 +502,11 @@ impl ReceiverContext {
             // receiver, both funnelled through `chmod.c:tweak_mode()`:
             //   - daemon module `incoming chmod` (clientserver.c:rsync_module()
             //     + generator.c, `daemon_chmod_modes`), and
-            //   - the client `--chmod` flag (options.c:1875 `chmod_modes`),
+            //   - the client `--chmod` flag (options.c:2185 `chmod_modes`),
             //     which is never forwarded to the remote, so on a pull the
             //     local client IS the receiver and applies it itself
-            //     (flist.c:1221-1222 recv_file_entry()).
-            // Upstream keeps both in one list (clientserver.c:1308 prepends the
+            //     (flist.c:1244-1245 recv_file_entry()).
+            // Upstream keeps both in one list (clientserver.c:1344 prepends the
             // daemon modes ahead of `chmod_modes`); we merge here in the same
             // order and hand the result to the single chmod-application site in
             // `apply_permissions_with_chmod`. On a pull `daemon_incoming_chmod`
@@ -532,19 +532,19 @@ impl ReceiverContext {
     ///
     /// The daemon filter is NAME-based and anchored at the module root, so it
     /// must see the module-relative name. Upstream gets that for free:
-    /// `rsync_module()` chdir's into the module (clientserver.c:916
+    /// `rsync_module()` chdir's into the module (clientserver.c:956
     /// `module_chdir = normalize_path(module_dir, ..)`) long before either
     /// consumer runs, which is why upstream's own diagnostics quote
     /// `"excluded/x2.tx"` and `secret`, never an absolute path. oc instead
     /// carries these paths as `<module root>/<peer tail>` joined absolute, so an
     /// anchored rule like `/excluded/***` could never match and every rule
     /// silently passed. Stripping the module root is upstream's
-    /// `p1 = curr_dir + module_dirlen` (util1.c:1477), and the basis-dir loop's
-    /// own `dir = clean + module_dirlen` (main.c:1270), expressed against an
+    /// `p1 = curr_dir + module_dirlen` (util1.c:1599), and the basis-dir loop's
+    /// own `dir = clean + module_dirlen` (main.c:1384), expressed against an
     /// owned path.
     ///
     /// The clean is upstream's own `sanitize_path(clean, dir, "/", 0,
-    /// SP_DEFAULT)` (main.c:1266, options.c:2429), so `.` is dropped and every
+    /// SP_DEFAULT)` (main.c:1380, options.c:2900), so `.` is dropped and every
     /// `..` collapses or is discarded at depth 0 - a relative `../excluded`
     /// is matched as `excluded`, never as a name that climbs out of the rule's
     /// reach.
@@ -580,7 +580,7 @@ impl ReceiverContext {
     /// Refuses the session when the daemon module's filter list excludes one of
     /// the alternate-basis directories the client asked for.
     ///
-    /// upstream: `main.c:1259-1288` - after `check_alt_basis_dirs()`, a receiver
+    /// upstream: `main.c:1373-1402` - after `check_alt_basis_dirs()`, a receiver
     /// with a non-empty `daemon_filter_list` runs every `basis_dir[]` entry
     /// through `check_filter(elp, FLOG, dir, 1)` and, on a match, prints
     /// `"Your options have been rejected by the server."` and calls
@@ -602,13 +602,13 @@ impl ReceiverContext {
         };
         for reference in &self.config.reference_directories {
             // `path` is the directory that is opened. The daemon put it below
-            // the module root, an absolute value as main.c:1254 does and a
+            // the module root, an absolute value as main.c:1368 does and a
             // relative one below the destination, so without that root it has
             // the name the rules are written for. A symlink in it is judged by
             // its own name, as every name the module's rules see.
             let name = self.daemon_filter_name(&reference.path);
             // Each parent too: a pull of `a/b/f` is refused when `/a` is
-            // hidden (flist.c:556 path_is_daemon_excluded()), so the basis must
+            // hidden (flist.c:575 path_is_daemon_excluded()), so the basis must
             // not give access to it either.
             let hidden = name
                 .ancestors()
@@ -624,7 +624,7 @@ impl ReceiverContext {
     /// Refuses a peer-supplied staging directory that the daemon module's own
     /// filter list excludes.
     ///
-    /// upstream: `options.c:2473-2500` - with a non-empty `daemon_filter_list`
+    /// upstream: `options.c:2889-2916` - with a non-empty `daemon_filter_list`
     /// and `!am_sender`, both `tmpdir` and `backup_dir` are re-sanitised against
     /// rootdir `"/"` and run through `check_filter(elp, FLOG, dir, 1)`. An empty
     /// value, or a match, jumps to `options_rejected`, which prints
@@ -632,7 +632,7 @@ impl ReceiverContext {
     /// `RERR_SYNTAX`.
     ///
     /// Like the basis-directory check above, this matches the module-rooted
-    /// path that is opened: `options.c:2418-2425` sanitises both options in
+    /// path that is opened: `options.c:2889-2896` sanitises both options in
     /// place first (rootdir `NULL`, i.e. `module_dir`).
     ///
     /// `is_dir` is `true`, mirroring upstream's single `check_filter(..., 1)`:
@@ -653,7 +653,7 @@ impl ReceiverContext {
             if dir.as_os_str().is_empty()
                 || !filters.allows_name(&self.daemon_filter_name(dir), true)
             {
-                // upstream: options.c:1291 - the refusal text carries no path;
+                // upstream: options.c:1377 - the refusal text carries no path;
                 // the rejected option goes to the daemon's log, not the peer.
                 return Err(protocol::syntax_violation(
                     "Your options have been rejected by the server.",
@@ -665,7 +665,7 @@ impl ReceiverContext {
     /// Refuses a peer-supplied `--partial-dir` that the daemon module's own
     /// filter list excludes.
     ///
-    /// upstream: `main.c:1276-1284` - the server receiver, inside the same
+    /// upstream: `main.c:1390-1398` - the server receiver, inside the same
     /// `if (daemon_filter_list.head)` block that screens `basis_dir[]`, screens
     /// `partial_dir` too: re-sanitise against rootdir `"/"`, drop the
     /// module-dir prefix, then `check_filter(elp, FLOG, dir, 1)`; a match jumps
@@ -677,7 +677,7 @@ impl ReceiverContext {
     /// - It is gated on `*partial_dir == '/'`, a path with a root. On Windows
     ///   that is not `is_absolute()`, which also asks for a drive. By the time
     ///   it runs, a rooted value has already been re-rooted at `module_dir` by
-    ///   the `sanitize_path` at `main.c:1275`, so it is module-anchored, while a
+    ///   the `sanitize_path` at `main.c:1389`, so it is module-anchored, while a
     ///   relative value still names a directory beside each destination file and
     ///   is covered by the destination check instead. oc reaches the same state
     ///   through `clamp_basis_to_module` on the daemon's client-arg path, so the
@@ -688,7 +688,7 @@ impl ReceiverContext {
     ///   module with `munge symlinks`, not with this filter. Resolving first
     ///   would refuse what upstream permits.
     ///
-    /// There is deliberately no empty-value arm here. `options.c:2606-2607`
+    /// There is deliberately no empty-value arm here. `options.c:3086-3087`
     /// normalises an empty or `"."` partial-dir to `NULL` before it can ever be
     /// forwarded, so unlike `--backup-dir` upstream has nothing to reject.
     fn reject_daemon_excluded_partial_dir(&self) -> io::Result<()> {
@@ -709,7 +709,7 @@ impl ReceiverContext {
     /// Refuses a destination argument that the daemon module's own filter list
     /// excludes.
     ///
-    /// upstream: `main.c:731-750` `get_local_name()` - when
+    /// upstream: `main.c:760-779` `get_local_name()` - when
     /// `daemon_filter_list.head` is set, the destination argument is checked by
     /// NAME against the daemon filter and the transfer is aborted with
     /// `RERR_FILESELECT` if it matches. The check runs before the destination
@@ -721,7 +721,7 @@ impl ReceiverContext {
     /// the resolver. This is deliberately a name-based filter decision and not
     /// a confinement one: on a `path = /` module upstream's
     /// `abspath_outside_confinement` short-circuits (`rootlen <= 1`,
-    /// `syscall.c:255-257`), so the module `exclude` is the *only* thing
+    /// `syscall.c:299-301`), so the module `exclude` is the *only* thing
     /// standing between a peer-supplied `..` traversal and the excluded
     /// subtree.
     ///
@@ -741,7 +741,7 @@ impl ReceiverContext {
             return Ok(());
         };
         let cleaned = self.daemon_filter_name(dest);
-        // upstream: main.c:742-743 - a trailing `/` or `/.` component is
+        // upstream: main.c:771-772 - a trailing `/` or `/.` component is
         // lopped off before matching, and a bare `.` is not checked at all.
         let cleaned = match cleaned.file_name() {
             Some(name) if name == "." => {
@@ -752,7 +752,7 @@ impl ReceiverContext {
         if cleaned.as_os_str().is_empty() || cleaned == Path::new(".") {
             return Ok(());
         }
-        // upstream: main.c:736-744 calls check_filter() TWICE, once per
+        // upstream: main.c:765-773 calls check_filter() TWICE, once per
         // name_flags value, and refuses if either says excluded - the daemon
         // does not yet know whether the dest names a directory.
         //
@@ -768,7 +768,7 @@ impl ReceiverContext {
         if filters.allows_name(&cleaned, false) && filters.allows_name(&cleaned, true) {
             return Ok(());
         }
-        // upstream: main.c:746-747 quotes the ORIGINAL argument, not the
+        // upstream: main.c:775-776 quotes the ORIGINAL argument, not the
         // collapsed copy used for matching.
         Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -783,20 +783,20 @@ impl ReceiverContext {
         let removed = self.sanitize_file_list();
         let file_count = file_count - removed;
 
-        // upstream: flist.c:1366-1374 recv_file_entry() re-runs each received
+        // upstream: flist.c:1385-1393 recv_file_entry() re-runs each received
         // name through the receiver's own filter list and aborts with
         // RERR_UNSUPPORTED if the sender sent a name the receiver excludes. This
         // runs after sanitize (which mirrors clean_fname) so the paths are
         // already cleaned, matching upstream's per-entry ordering.
         self.recheck_received_filter()?;
 
-        // upstream: flist.c:1370-1374 recv_file_entry() also validates each
+        // upstream: flist.c:1389-1393 recv_file_entry() also validates each
         // received name against the implied-include list built from the
         // client's requested source args, aborting with RERR_UNSUPPORTED if the
         // sender injected a name that was never requested (CVE-2022-29154).
         self.recheck_received_implied_includes()?;
 
-        // upstream: flist.c:1459-1481 recv_file_entry() re-asserts
+        // upstream: flist.c:1478-1500 recv_file_entry() re-asserts
         // XMIT_NO_CONTENT_DIR|XMIT_TOP_DIR on any directory the implied-include
         // list only allows as a parent, so a sender that omits
         // XMIT_NO_CONTENT_DIR cannot make delete_in_dir() sweep the siblings of
@@ -817,7 +817,7 @@ impl ReceiverContext {
         let dest_arg = self.config.args.first();
         let trailing_slash = dest_arg.is_some_and(|arg| dest_arg_has_trailing_slash(arg));
         let dest = dest_arg.map_or_else(|| PathBuf::from("."), PathBuf::from);
-        // upstream: main.c:720-723 get_local_name() - NS() renders a missing
+        // upstream: main.c:749-752 get_local_name() - NS() renders a missing
         // destination as `<NULL>`.
         debug_log!(
             Recv,
@@ -827,20 +827,20 @@ impl ReceiverContext {
             dest_arg.map_or_else(|| "<NULL>".into(), |arg| arg.to_string_lossy())
         );
 
-        // upstream: main.c:725-726 - get_local_name() returns before any check
+        // upstream: main.c:754-755 - get_local_name() returns before any check
         // or change_dir() of the destination in listing mode.
         let list_only = self.config.flags.list_only;
         if !list_only {
             self.reject_daemon_excluded_destination(&dest)?;
         }
 
-        // upstream: main.c:1259-1288 - the daemon receiver vets the client's
+        // upstream: main.c:1373-1402 - the daemon receiver vets the client's
         // alternate-basis directories against the module filter list right after
         // the destination is known, refusing the whole session if any is
         // excluded. Ordered after the destination check because upstream reaches
-        // it later in the same function (get_local_name at :1229, this at :1243).
+        // it later in the same function (get_local_name at :1361, this at :1375).
         self.reject_daemon_excluded_basis_dirs()?;
-        // upstream: options.c:2473-2500 - the same daemon-filter gate also vets
+        // upstream: options.c:2889-2916 - the same daemon-filter gate also vets
         // the client's staging directories (--temp-dir, --backup-dir), refusing
         // the session when either names an excluded directory. Ordered with the
         // other two module-filter refusals so a rejected session never reaches
@@ -851,7 +851,7 @@ impl ReceiverContext {
         // to the result. A daemon's module root has the same form already.
         let dest = fast_io::LiteralRoot::new(dest)?;
 
-        // upstream: main.c:753-870 get_local_name() - vet the operand as given,
+        // upstream: main.c:782-924 get_local_name() - vet the operand as given,
         // before a lone file's name is split off it below, and create the
         // destination root when the transfer is multi-file or the operand
         // carries a trailing slash. Every `--server` receiver entry reaches
@@ -860,14 +860,14 @@ impl ReceiverContext {
         // shell. No `MSG_*` frame is emitted: upstream's `do_mkdir()` acts
         // on the local filesystem directly.
         //
-        // upstream: main.c:1443-1444 - `get_local_name()` lives inside the
+        // upstream: main.c:1561-1562 - `get_local_name()` lives inside the
         // non-empty-list arm of client_run(). A client handed an empty list
         // must not create the destination directory: `rsync host:/missing
         // /new/` leaves `/new/` absent. `do_server_recv()` calls
-        // `get_local_name()` unconditionally (main.c:1248-1249), so the gate
+        // `get_local_name()` unconditionally (main.c:1362-1363), so the gate
         // is client-side only.
         //
-        // upstream: util1.c:1363-1392 change_dir() - each change_dir#N there
+        // upstream: util1.c:1485-1514 change_dir() - each change_dir#N there
         // enters through the ownership walk, so a foreign-owned symlink is
         // refused at the step that names it. The walked descriptor is pinned
         // below. The daemon server keeps its anchored arm instead.
@@ -886,7 +886,7 @@ impl ReceiverContext {
         };
         let dest_root = entered.root;
 
-        // upstream: main.c:818-845 get_local_name() - single-file rename
+        // upstream: main.c:872-899 get_local_name() - single-file rename
         // semantics. When the transfer is exactly one non-directory entry,
         // the operand carries no trailing slash, and the destination path
         // does not name an existing directory, upstream's get_local_name()
@@ -908,11 +908,11 @@ impl ReceiverContext {
         let dest_dir = dest.open().to_path_buf();
         self.literal_dest = Some(dest);
         // get_local_name() above still reads the lone entry's mode
-        // (main.c:791); every pass after it must see an unnamed entry as cleared.
+        // (main.c:840); every pass after it must see an unnamed entry as cleared.
         self.clear_unnamed_entries_from(0);
         // upstream: log.c `case 'f'` - a daemon receiver prefixes each logged
         // name with its `curr_dir` below the module root, the directory
-        // get_local_name() left it in (main.c:744-858).
+        // get_local_name() left it in (main.c:773-912).
         if self.daemon_log_active
             && let Some(root) = self.config.connection.daemon_module_root.as_deref()
         {
@@ -922,14 +922,14 @@ impl ReceiverContext {
                 .to_path_buf();
         }
 
-        // upstream: main.c:826 - record whether the pre-flight mkdir
+        // upstream: main.c:880 - record whether the pre-flight mkdir
         // created the dest root so the root entry's itemize row can OR in
         // ITEM_IS_NEW (cd+++++++++ ./) only when it was actually created.
         self.dest_root = dest_root;
-        // upstream: main.c:1259 - with get_local_name() done, curr_dir is
+        // upstream: main.c:1373 - with get_local_name() done, curr_dir is
         // `dest_dir`, and check_alt_basis_dirs() rewrites a relative basis
-        // onto it (main.c:898-911). A daemon module sets sanitize_paths
-        // (clientserver.c:1067-1068) and keeps its basis module-relative.
+        // onto it (main.c:955-968). A daemon module sets sanitize_paths
+        // (clientserver.c:1107-1108) and keeps its basis module-relative.
         if self.config.connection.daemon_module_root.is_none() {
             let dest_dir_pending = self.config.flags.skip_dest_writes() && !dest_dir.is_dir();
             for reference in &mut self.config.reference_directories {
@@ -947,7 +947,7 @@ impl ReceiverContext {
         // the `INFO_GTE(NAME, 1) || stdout_format_has_i` gate.
 
         // The walked descriptor is pinned under the spelling every later open
-        // uses, oc's form of upstream's fchdir() into it (util1.c:1385-1392):
+        // uses, oc's form of upstream's fchdir() into it (util1.c:1507-1514):
         // a symlinked destination resolves once, in the walk, and a component
         // swapped after it cannot redirect the transfer.
         #[cfg(unix)]
@@ -981,12 +981,12 @@ impl ReceiverContext {
         // `/srv` is a link - refuse every transfer, because the policy that
         // belongs to the tail was being applied to the root as well.
         //
-        // upstream: clientserver.c:1097 - `use_secure_symlinks = am_daemon &&
+        // upstream: clientserver.c:1133 - `use_secure_symlinks = am_daemon &&
         // (!am_chrooted || module_dirlen)` gates the do_*_at wrappers in
         // syscall.c. `am_daemon` is the serving process only, so the client
         // half of an `rsync://` pull, an SSH server receiver and a local
         // receiver are all unconfined here and take the plain-open arm of
-        // `secure_basis_open()` (receiver.c:165). Reading
+        // `secure_basis_open()` (receiver.c:186). Reading
         // `is_daemon_connection` instead - it is set on BOTH ends of an
         // `rsync://` transfer - made oc refuse an ordinary symlinked
         // destination on a daemon pull that upstream accepts.
@@ -1003,7 +1003,7 @@ impl ReceiverContext {
         // resolved beneath it; its own attributes go through its descriptor.
         // A daemon's operator named only the module, so the peer's remainder
         // is entered beneath the module root.
-        // upstream: util1.c change_dir(), clientserver.c:1063
+        // upstream: util1.c change_dir(), clientserver.c:1099
         let destination_root = match self.config.connection.served_module_root() {
             Some(module_root) => {
                 metadata::DestinationRoot::served(dest_dir.clone(), module_root.to_path_buf())
@@ -1012,7 +1012,7 @@ impl ReceiverContext {
         };
         // The metadata applier and the sandbox resolve the same parents beneath
         // the same root; one held parent serves both, as upstream's single
-        // held_dfd_for() slot does (syscall.c:3858-3871).
+        // held_dfd_for() slot does (syscall.c:4416-4433).
         #[cfg(unix)]
         let destination_root = match &sandbox {
             Some(sandbox) => destination_root.sharing_held(sandbox.held_dir()),
@@ -1036,7 +1036,7 @@ impl ReceiverContext {
         };
         self.live_acl_cache.clone_from(&acl_cache);
 
-        // upstream: uidlist.c:483-484 match_acl_ids() - build the cross-host id
+        // upstream: uidlist.c:518-519 match_acl_ids() - build the cross-host id
         // remapper for named ACL entries from the received uid/gid id-lists plus
         // `--usermap`/`--groupmap`, snapshotted so it can ride the Arc onto the
         // disk-commit thread that applies cached ACLs.
@@ -1079,7 +1079,7 @@ impl ReceiverContext {
         &mut self,
         wire_rules: Vec<FilterRuleWireFormat>,
     ) -> io::Result<()> {
-        // upstream: options.c:1647-1683 - rules the client passed in the
+        // upstream: options.c:1879-1915 - rules the client passed in the
         // server argv (via `-M`) sit in `filter_list` ahead of these.
         let combined = self.config.server_filter_rules(wire_rules);
 
@@ -1117,7 +1117,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `exclude.c:1638-1659` - `check_filter(&daemon_filter_list, ...)` on
+    /// - `exclude.c:1653-1674` - `check_filter(&daemon_filter_list, ...)` on
     ///   the merge file's path with `module_dirlen` stripped, before the open.
     fn install_daemon_merge_gate(&self, chain: &mut FilterChain) -> io::Result<()> {
         let daemon_rules = &self.config.daemon_filter_rules;
@@ -1149,11 +1149,11 @@ impl ReceiverContext {
     ///
     /// - `exclude.c:recv_filter_list()` parses every rule into the single
     ///   `filter_list` that both `generator.c:delete_in_dir()` (the `--delete`
-    ///   pass) and `flist.c:3666` (`is_excluded()` in the `--prune-empty-dirs`
+    ///   pass) and `flist.c:3769` (`is_excluded()` in the `--prune-empty-dirs`
     ///   pass) consult. The client parses its argv rules into that same list at
     ///   startup (`exclude.c:parse_filter_str`), so its own rules reach both
     ///   decision points unchanged. `deletion_filter_chain` is cloned from
-    ///   `filter_chain` and folds in `--delete-excluded` (exclude.c:1984) so the
+    ///   `filter_chain` and folds in `--delete-excluded` (exclude.c:2004) so the
     ///   per-directory merge reload in `delete_extraneous_files` keeps the same
     ///   global rules and dir-merge configs while `--prune-empty-dirs` stays
     ///   unperturbed.
@@ -1173,7 +1173,7 @@ impl ReceiverContext {
         for config in merge_configs {
             chain.add_merge_config(config);
         }
-        // upstream: exclude.c:1638-1659 parse_filter_file() - every merge-file
+        // upstream: exclude.c:1653-1674 parse_filter_file() - every merge-file
         // open, including a dir-merge file the client named, is checked
         // against `daemon_filter_list` on the receiving side too; a hidden file
         // is treated as non-existent. The gate is the module's rules ALONE, and
@@ -1199,10 +1199,10 @@ impl ReceiverContext {
 
     /// How this receiver enters its destination.
     ///
-    /// upstream: util1.c:1351-1446 change_dir() - a non-daemon receiver walks
+    /// upstream: util1.c:1473-1568 change_dir() - a non-daemon receiver walks
     /// unless `--insecure-links` restores the plain chdir. A daemon serving an
     /// module no chroot guards (unchrooted, or the inner path of a `/./`
-    /// chroot) is in the module root already (clientserver.c:1063) and enters
+    /// chroot) is in the module root already (clientserver.c:1099) and enters
     /// the client's destination beneath it through the confined walk unless
     /// `insecure links = yes`; a module chrooted at its root takes the plain
     /// chdir.
@@ -1259,41 +1259,41 @@ impl ReceiverContext {
     ) -> io::Error {
         use crate::receiver::{DestRootFailure, DestRootSelectError, SelectStep};
         match crate::receiver::dest_root_failure(error) {
-            // upstream: main.c:798-803 - the stat comes before the slash is
+            // upstream: main.c:847-852 - the stat comes before the slash is
             // lopped, so full_fname() shows it.
             Ok(DestRootFailure::Stat(cause)) => DestRootSelectError::into_io(
                 SelectStep::Stat,
                 self.get_local_name_fname(dest_dir, trailing_slash),
                 cause,
             ),
-            // upstream: main.c:757-762 reports a make_path() failure before
-            // the slash is lopped; main.c:809-821 lops it before do_mkdir().
+            // upstream: main.c:789-794 reports a make_path() failure before
+            // the slash is lopped; main.c:863-875 lops it before do_mkdir().
             // A server receiver gets here too: its change_dir#4 is into the
             // `.` operand the client sends ahead of the destination
-            // (main.c:1209-1217, options.c server_options()), and
-            // do_server_recv() then calls get_local_name() (main.c:1248).
+            // (main.c:1319-1327, options.c server_options()), and
+            // do_server_recv() then calls get_local_name() (main.c:1362).
             Ok(DestRootFailure::Mkdir { cause, slash_kept }) => {
                 crate::receiver::DestRootMkdirError::into_io(
                     self.get_local_name_fname(dest_dir, slash_kept && trailing_slash),
                     cause,
                 )
             }
-            // upstream: main.c:776-781 - the slash is still on dest_path, so
+            // upstream: main.c:808-813 - the slash is still on dest_path, so
             // full_fname() shows it.
             Ok(DestRootFailure::ChangeDir1(cause)) => DestRootSelectError::into_io(
                 SelectStep::ChangeDir1,
                 self.get_local_name_fname(dest_dir, trailing_slash),
                 cause,
             ),
-            // upstream: main.c:809-810 lops the slash before the mkdir, so
-            // change_dir#2 (main.c:836-840) names the directory without it.
+            // upstream: main.c:863-864 lops the slash before the mkdir, so
+            // change_dir#2 (main.c:890-894) names the directory without it.
             Ok(DestRootFailure::ChangeDir2(cause)) => DestRootSelectError::into_io(
                 SelectStep::ChangeDir2,
                 self.get_local_name_fname(dest_dir, false),
                 cause,
             ),
-            // upstream: main.c:865-869 - change_dir#3 names the parent, whose
-            // slash was lopped at :859.
+            // upstream: main.c:919-923 - change_dir#3 names the parent, whose
+            // slash was lopped at :913.
             Ok(DestRootFailure::ChangeDir3 { cause, parent }) => DestRootSelectError::into_io(
                 SelectStep::ChangeDir3,
                 self.get_local_name_fname(&parent, false),
@@ -1331,7 +1331,7 @@ impl ReceiverContext {
     /// An empty list takes the same branch with no entry to rename: upstream
     /// enters the operand's parent, dry run or not, and neither creates nor
     /// looks into the operand. A client handed an empty list ends before the
-    /// result is used (`main.c:1443`).
+    /// result is used (`main.c:1561`).
     ///
     /// Behaviour is unchanged when:
     ///
@@ -1357,8 +1357,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:818-845` - `get_local_name()` rename branch
-    /// - `receiver.c:722` - `fname = local_name ? local_name : f_name(...)`
+    /// - `main.c:872-899` - `get_local_name()` rename branch
+    /// - `receiver.c:767` - `fname = local_name ? local_name : f_name(...)`
     fn apply_single_file_rename(
         &mut self,
         dest: fast_io::LiteralRoot,
@@ -1403,7 +1403,7 @@ impl ReceiverContext {
         if basename_path.components().count() != 1 {
             return dest;
         }
-        // An entry whose name was emptied stays inactive (generator.c:2892), so
+        // An entry whose name was emptied stays inactive (generator.c:3343), so
         // it is not given the operand's name.
         if let Some(entry) = self.file_list.first_mut().filter(|entry| entry.is_active()) {
             self.single_file_renamed_from = Some(entry.path().clone());
@@ -1419,7 +1419,7 @@ impl ReceiverContext {
     /// parsed `--usermap`/`--groupmap` rules so named ACL entries are remapped
     /// exactly like file owners.
     ///
-    /// upstream: uidlist.c:486 + acls.c:1428-1450 - `match_acl_ids()`.
+    /// upstream: uidlist.c:519 + acls.c:1430-1452 - `match_acl_ids()`.
     #[cfg(unix)]
     pub(in crate::receiver) fn build_acl_id_mapper(&self) -> metadata::AclIdMapper {
         metadata::AclIdMapper::new(
@@ -1453,7 +1453,7 @@ impl ReceiverContext {
     /// Forwards a server-receiver-side `--files-from=<localpath>` file to the
     /// sender (peer) over the protocol writer.
     ///
-    /// Upstream's `main.c:1227-1234` server-receiver opens `filesfrom_fd`
+    /// Upstream's `main.c:1341-1348` server-receiver opens `filesfrom_fd`
     /// locally and registers it with `start_filesfrom_forwarding`. The I/O
     /// scheduler then interleaves writes to `f_out` (toward the sender) with
     /// reads from `f_in` (the incoming flist). The sender's `send_file_list`
@@ -1470,9 +1470,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1227-1234` - `start_filesfrom_forwarding(filesfrom_fd)`
-    /// - `io.c:455-563` - `forward_filesfrom_data()` core loop
-    /// - `options.c:3153-3165` - server-side `--files-from <path>` arg form
+    /// - `main.c:1341-1348` - `start_filesfrom_forwarding(filesfrom_fd)`
+    /// - `io.c:472-582` - `forward_filesfrom_data()` core loop
+    /// - `options.c:3721-3733` - server-side `--files-from <path>` arg form
     fn forward_files_from_to_sender<W: io::Write + crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -1485,7 +1485,7 @@ impl ReceiverContext {
             _ => return Ok(()),
         };
 
-        // upstream: options.c:2719 open_no_attacker_symlinks(files_from, O_RDONLY|O_BINARY, 0).
+        // upstream: options.c:3184 open_no_attacker_symlinks(files_from, O_RDONLY|O_BINARY, 0).
         let file = std::fs::File::open(path).map_err(|err| {
             io::Error::new(
                 err.kind(),
@@ -1499,7 +1499,7 @@ impl ReceiverContext {
         })?;
         let mut reader = io::BufReader::new(file);
 
-        // upstream: io.c:482 forward_filesfrom_data() preserves --from0
+        // upstream: io.c:501 forward_filesfrom_data() preserves --from0
         // semantics for already-NUL-delimited inputs. Use the same gating
         // here so a `--from0 --files-from /path` push round-trips cleanly.
         //
@@ -1511,13 +1511,13 @@ impl ReceiverContext {
         // kernel drains it while `recv_file_list` reads back from f_in.
         let from0 = self.config.file_selection.from0;
         let mut staged = Vec::with_capacity(4096);
-        // upstream: compat.c:825 - `filesfrom_convert = !filesfrom_host &&
-        // ic_recv != -1` under protect_args, so io.c:502 converts each name
+        // upstream: compat.c:841 - `filesfrom_convert = !filesfrom_host &&
+        // ic_recv != -1` under protect_args, so io.c:521 converts each name
         // with ic_send before it is forwarded.
         let iconv = self.config.connection.files_from_converter();
         protocol::forward_files_from(&mut reader, &mut staged, from0, iconv)?;
 
-        // upstream: io.c:1405-1407 start_filesfrom_forwarding - below protocol 31 the
+        // upstream: io.c:1494-1499 start_filesfrom_forwarding - below protocol 31 the
         // names are forwarded un-multiplexed (MPLX_TO_BUFFERED), so on a
         // multiplexed server stream we bypass MSG_DATA framing to match the
         // wire a real upstream sender expects; at protocol >= 31 they stay
@@ -1563,7 +1563,7 @@ mod merge_chmod_tests {
 
     /// When both sources are present the daemon modes apply first and the client
     /// modes second, mirroring upstream's single `chmod_modes` list
-    /// (clientserver.c:1299 prepends the daemon modes). The client's `F640` OR
+    /// (clientserver.c:1344 prepends the daemon modes). The client's `F640` OR
     /// clause runs last, so it wins over the daemon's earlier `Fg-r` AND.
     #[test]
     fn daemon_and_client_both_apply_in_order() {
@@ -1576,7 +1576,7 @@ mod merge_chmod_tests {
 
 /// A remote push creates the destination root on the server-mode receiver, and
 /// upstream reports it with `created directory <dest>` via `rprintf(FINFO, ...)`
-/// (main.c:820-821). These tests pin that the server receiver frames the notice
+/// (main.c:874-875). These tests pin that the server receiver frames the notice
 /// as `MSG_INFO` (so the pushing client renders it) exactly when upstream's
 /// `INFO_GTE(NAME, 1) || stdout_format_has_i` gate is satisfied, and stays
 /// silent otherwise.
@@ -1661,10 +1661,10 @@ mod created_directory_notice_tests {
         writer.info
     }
 
-    /// upstream: main.c:820-821 - `-v` raises `INFO_NAME` to 1, so a push that
+    /// upstream: main.c:874-875 - `-v` raises `INFO_NAME` to 1, so a push that
     /// created the dest root reports `created directory <dest>` as a `MSG_INFO`
     /// frame. The trailing slash of the `dest/` operand is lopped
-    /// (main.c:809-810), so `dst/` renders as `dst`.
+    /// (main.c:863-864), so `dst/` renders as `dst`.
     #[test]
     fn push_dash_v_reports_created_directory_via_msg_info() {
         logging::init(VerbosityConfig::from_verbose_level(1));
@@ -1675,7 +1675,7 @@ mod created_directory_notice_tests {
         );
     }
 
-    /// upstream: main.c:828 - without `-v` and without `%i` in the
+    /// upstream: main.c:882 - without `-v` and without `%i` in the
     /// out-format, `INFO_GTE(NAME, 1) || stdout_format_has_i` is false, so the
     /// notice is suppressed even though the dest root was created.
     #[test]
@@ -1685,7 +1685,7 @@ mod created_directory_notice_tests {
         assert!(run(&ctx, "dst/").is_empty());
     }
 
-    /// upstream: main.c:828 - the `stdout_format_has_i` half of the OR fires
+    /// upstream: main.c:882 - the `stdout_format_has_i` half of the OR fires
     /// the notice under a `%i`-bearing out-format even without `-v`.
     #[test]
     fn push_with_itemize_reports_even_without_verbose() {
@@ -1697,7 +1697,7 @@ mod created_directory_notice_tests {
         );
     }
 
-    /// upstream: main.c:828 - `--info=name0` drops `INFO_NAME` to 0 even
+    /// upstream: main.c:882 - `--info=name0` drops `INFO_NAME` to 0 even
     /// under `-v`, suppressing the notice, matching the local-copy gate.
     #[test]
     fn push_info_name0_suppresses_notice_under_verbose() {
@@ -1721,7 +1721,7 @@ mod created_directory_notice_tests {
 /// The receiver warns about an unusable `--link-dest` / `--copy-dest` /
 /// `--compare-dest` directory only from inside the destination it entered.
 ///
-/// upstream: main.c:1259, main.c:1446 - `check_alt_basis_dirs()` follows
+/// upstream: main.c:1373, main.c:1564 - `check_alt_basis_dirs()` follows
 /// `get_local_name()`, so `--link-dest=../basis` beside a destination that this
 /// run creates is found and nothing is printed.
 #[cfg(all(test, unix))]
@@ -1851,9 +1851,9 @@ mod basis_dir_warning_tests {
         );
     }
 
-    /// upstream: main.c:913-916 - a basis that is still missing from inside
+    /// upstream: main.c:970-973 - a basis that is still missing from inside
     /// the destination is reported with the destination-anchored path, as one
-    /// `MSG_WARNING` frame carrying its newline (log.c:355-366).
+    /// `MSG_WARNING` frame carrying its newline (log.c:551-562).
     #[test]
     fn a_missing_basis_is_framed_as_a_warning() {
         let temp = test_support::create_tempdir();
@@ -1870,7 +1870,7 @@ mod basis_dir_warning_tests {
     }
 
     /// A daemon module reported its sanitized basis args when it resolved
-    /// them (main.c:898 skips the `curr_dir` join under `sanitize_paths`), so
+    /// them (main.c:955 skips the `curr_dir` join under `sanitize_paths`), so
     /// the receiver must not report them a second time.
     #[test]
     fn a_daemon_module_is_not_warned_twice() {
@@ -1887,7 +1887,7 @@ mod basis_dir_warning_tests {
 /// names ride the socket un-multiplexed (raw) below protocol 31 and MSG_DATA
 /// framed at protocol >= 31.
 ///
-/// upstream: io.c:1407 `if (protocol_version < 31 && OUT_MULTIPLEXED)` switches
+/// upstream: io.c:1499 `if (protocol_version < 31 && OUT_MULTIPLEXED)` switches
 /// the output stream to `MPLX_TO_BUFFERED` for the forwarding window.
 #[cfg(test)]
 mod files_from_forwarding_framing_tests {
@@ -1987,7 +1987,7 @@ mod files_from_forwarding_framing_tests {
         (path.to_string_lossy().into_owned(), expected)
     }
 
-    /// upstream: io.c:1509 - at protocol 29 (< 31) the forwarded names are sent
+    /// upstream: io.c:1610 - at protocol 29 (< 31) the forwarded names are sent
     /// raw, with no `MSG_DATA` framing, so a real upstream sender's `read_line`
     /// consumes the bytes verbatim.
     #[test]
@@ -2001,7 +2001,7 @@ mod files_from_forwarding_framing_tests {
         );
     }
 
-    /// upstream: io.c:1255 - at protocol 30 (< 31) the stream is still switched
+    /// upstream: io.c:1342 - at protocol 30 (< 31) the stream is still switched
     /// to buffered, so the names remain raw even though the server output is
     /// multiplexed.
     #[test]
@@ -2015,7 +2015,7 @@ mod files_from_forwarding_framing_tests {
         );
     }
 
-    /// upstream: io.c:1407 - at protocol 31+ the stream stays multiplexed, so
+    /// upstream: io.c:1499 - at protocol 31+ the stream stays multiplexed, so
     /// the forwarded names are wrapped in a single `MSG_DATA` frame.
     #[test]
     fn proto31_forwards_names_framed() {
@@ -2050,7 +2050,7 @@ mod files_from_forwarding_framing_tests {
         })
     }
 
-    /// upstream: compat.c:820-827 - without protect_args `filesfrom_convert`
+    /// upstream: compat.c:836-843 - without protect_args `filesfrom_convert`
     /// stays clear, so the names leave exactly as the list holds them.
     #[cfg(feature = "iconv")]
     #[test]
@@ -2058,7 +2058,7 @@ mod files_from_forwarding_framing_tests {
         assert_eq!(forward_latin1_list(false), b"caf\xE9\0\0");
     }
 
-    /// upstream: io.c:502 - under protect_args each name is converted with
+    /// upstream: io.c:521 - under protect_args each name is converted with
     /// ic_send before it is forwarded.
     #[cfg(feature = "iconv")]
     #[test]
@@ -2070,7 +2070,7 @@ mod files_from_forwarding_framing_tests {
 /// Delta-transmission notice routing: upstream prints the line locally on a
 /// client generator but frames it as `MSG_INFO` on a server generator, so the
 /// far-end client both renders it and counts its bytes in `received`
-/// (upstream: generator.c:2849-2853, log.c:437-453).
+/// (upstream: generator.c:3300-3304, log.c:626-642).
 #[cfg(test)]
 mod delta_transmission_notice_tests {
     use std::io;

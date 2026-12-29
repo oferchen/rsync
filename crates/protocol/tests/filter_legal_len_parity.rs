@@ -1,10 +1,10 @@
 //! Parity assertions for upstream rsync's `legal_len=1` rule at protocol < 29.
 //!
-//! Upstream `exclude.c:1829` sets `legal_len=1` when serializing filter rules
+//! Upstream `exclude.c:1849` sets `legal_len=1` when serializing filter rules
 //! for a peer that speaks protocol < 29, so only the single-character prefixes
 //! `+ `, `- ` (and the bare clear `!`) are allowed on the wire. If the rule
 //! list contains anything else - the dir-merge `:` prefix or any modifier
-//! flag - upstream's `send_rules()` at `exclude.c:1922-1927` exits
+//! flag - upstream's `send_rules()` at `exclude.c:1942-1947` exits
 //! `RERR_PROTOCOL` with "filter rules are too modern for remote rsync"
 //! before any bytes leave the sender.
 //!
@@ -32,7 +32,7 @@ fn dir_merge_rule(pattern: &str) -> FilterRuleWireFormat {
 
 /// Dir-merge `:` rules cannot be encoded at protocol 28.
 ///
-/// Mirrors upstream `exclude.c:1829-1833`: `legal_len=1` rejects any prefix
+/// Mirrors upstream `exclude.c:1849-1853`: `legal_len=1` rejects any prefix
 /// longer than `"+ "`/`"- "`, and the `:` rule type unconditionally exceeds
 /// that budget.
 #[test]
@@ -43,7 +43,7 @@ fn dir_merge_prefix_unsendable_at_protocol_28() {
 
     assert!(
         prefix.is_none(),
-        "dir-merge rules must be unsendable at protocol 28 (upstream exclude.c:1530 legal_len=1); got {prefix:?}",
+        "dir-merge rules must be unsendable at protocol 28 (upstream exclude.c:1849 legal_len=1); got {prefix:?}",
     );
 }
 
@@ -69,7 +69,7 @@ fn serialize_rule_errors_with_too_modern_for_dir_merge_at_protocol_28() {
                 protocol::ProtocolViolation,
             >
         ),
-        "too-modern filter must be tagged RERR_PROTOCOL (exclude.c:1627, exit 2)",
+        "too-modern filter must be tagged RERR_PROTOCOL (exclude.c:1946, exit 2)",
     );
     assert!(
         err.to_string()
@@ -85,13 +85,13 @@ fn serialize_rule_errors_with_too_modern_for_dir_merge_at_protocol_28() {
 
 /// Every modifier upstream WRITES at protocol 28 is independently unsendable.
 ///
-/// Upstream `exclude.c:1829` budgets one prefix byte and the length test at
-/// `:1878` rejects anything longer, so each of these modifiers pushes the
+/// Upstream `exclude.c:1849` budgets one prefix byte and the length test at
+/// `:1898` rejects anything longer, so each of these modifiers pushes the
 /// prefix past `legal_len=1` and triggers the `RERR_PROTOCOL` exit at
 /// `send_rules:1922-1927`.
 ///
 /// `perishable` is NOT in this list, and its absence is the point: upstream
-/// never writes `p` below protocol 30 (`:1872-1874`), so it cannot overflow.
+/// never writes `p` below protocol 30 (`:1892-1894`), so it cannot overflow.
 /// Its refusal is a separate, sender-only branch - see
 /// `perishable_is_omitted_not_refused_at_protocol_28` below. Listing it here
 /// made a receiving client abort a pre-29 pull that upstream completes.
@@ -115,7 +115,7 @@ fn each_modifier_unsendable_at_protocol_28() {
         let prefix = build_rule_prefix(&rule, proto(PROTO_28));
         assert!(
             prefix.is_none(),
-            "modifier '{name}' must be unsendable at protocol 28 (upstream exclude.c:1530 legal_len=1)",
+            "modifier '{name}' must be unsendable at protocol 28 (upstream exclude.c:1849 legal_len=1)",
         );
 
         let mut buf = Vec::new();
@@ -137,10 +137,10 @@ fn each_modifier_unsendable_at_protocol_28() {
 /// Each would be refused if its flag were mistaken for a prefix modifier:
 ///
 /// - A leading `/` rides in the pattern body; only the `/` modifier
-///   (`FILTRULE_ABS_PATH`) is a prefix byte (`exclude.c:1843`). A client's
+///   (`FILTRULE_ABS_PATH`) is a prefix byte (`exclude.c:1863`). A client's
 ///   `--exclude=/foo` never sets that flag (`exclude.c:297-300` needs
 ///   XFLG_ANCHORED2ABS), so upstream sends `/foo`.
-/// - `s` and `r` are not written below protocol 29 (`exclude.c:1865-1871`),
+/// - `s` and `r` are not written below protocol 29 (`exclude.c:1885-1891`),
 ///   so a one-sided, protect (`P`) or risk (`R`) rule degrades to a plain
 ///   exclude or include.
 ///
@@ -212,7 +212,7 @@ fn anchored_and_sided_rules_are_sendable_at_protocol_28() {
 
 /// A perishable rule is OMITTED at protocol 28, not refused.
 ///
-/// Upstream `get_rule_prefix` (`exclude.c:1872-1876`) writes `p` only at
+/// Upstream `get_rule_prefix` (`exclude.c:1892-1896`) writes `p` only at
 /// protocol >= 30. Below that it emits nothing and returns NULL solely when
 /// `am_sender` - a role this serializer does not know. So the wire form is the
 /// receiver's: the rule survives with a bare pattern and no modifier byte.
@@ -249,7 +249,7 @@ fn perishable_is_omitted_not_refused_at_protocol_28() {
 /// `parse_rule_tok()` at protocol < 29, where `"+ "` and `"- "` are
 /// *optional* prefixes: any other text - including a `':'` - falls through
 /// as an exclude pattern. Only the sender refuses to emit modern rules at
-/// old protocols (`send_rules`, exclude.c:1922-1927); the receiver stays
+/// old protocols (`send_rules`, exclude.c:1942-1947); the receiver stays
 /// lenient. Construct the wire frame manually (length-prefixed payload +
 /// zero terminator) since `write_filter_list` refuses to emit it.
 #[test]
@@ -308,7 +308,7 @@ fn known_failures_conf_marks_merge_filter_only_up_to_proto_28() {
     };
 
     // Both client roles refuse a -F dir-merge below protocol 29 (upstream
-    // send_rules, exclude.c:1921-1929), so the cell is known for both.
+    // send_rules, exclude.c:1941-1949), so the cell is known for both.
     for direction in ["up", "oc"] {
         for proto in ["28", "27"] {
             assert!(

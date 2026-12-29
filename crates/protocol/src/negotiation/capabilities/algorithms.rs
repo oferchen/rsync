@@ -3,8 +3,8 @@ use std::io;
 /// Supported checksum algorithms in preference order.
 ///
 /// This list mirrors upstream rsync 3.5.1's `valid_checksums_items[]`
-/// (checksum.c:49-65) verbatim - names AND order - as a full-featured
-/// upstream build compiles it. `get_default_nno_list()` (compat.c:463-505)
+/// (checksum.c:55-83) verbatim - names AND order - as a full-featured
+/// upstream build compiles it. `get_default_nno_list()` (compat.c:468-510)
 /// renders the default advertisement from it: the client drops the trailing
 /// "none", the server keeps it, and the "xxhash" alias never appears because
 /// upstream marks it a duplicate of "xxh64". The default wire bytes must
@@ -21,7 +21,7 @@ pub(super) const SUPPORTED_CHECKSUMS: &[&str] =
 /// Returns supported compression algorithms in preference order for negotiation.
 ///
 /// This list controls which algorithms are advertised during vstring
-/// negotiation (upstream compat.c:548-549). The order matches upstream's
+/// negotiation (upstream compat.c:553-554). The order matches upstream's
 /// `valid_compressions_items[]` preference: zstd > lz4 > zlibx > zlib > none.
 ///
 /// Both zstd and lz4 are included when their respective features are enabled -
@@ -35,20 +35,20 @@ pub(super) const SUPPORTED_CHECKSUMS: &[&str] =
 /// capability) is negotiated, which restricts lz4/zstd selection to peers new
 /// enough to send that flag (upstream 3.2.0+, protocol 31), mirroring upstream.
 /// Explicit `--compress-choice=lz4` still works independently of this list
-/// (upstream compat.c:548).
+/// (upstream compat.c:553).
 ///
 /// # Upstream reference
 ///
-/// upstream: compat.c:102-113 `valid_compressions_items[]` - preference-ordered
+/// upstream: compat.c:106-117 `valid_compressions_items[]` - preference-ordered
 /// list guarded by `SUPPORT_ZSTD` and `SUPPORT_LZ4` compile flags.
 pub(super) fn supported_compressions() -> Vec<&'static str> {
     let mut list = Vec::with_capacity(5);
 
-    // upstream: compat.c:103-105 - zstd is first when SUPPORT_ZSTD is defined
+    // upstream: compat.c:107-109 - zstd is first when SUPPORT_ZSTD is defined
     #[cfg(feature = "zstd")]
     list.push("zstd");
 
-    // upstream: compat.c:106-108 - lz4 follows zstd when SUPPORT_LZ4 is defined
+    // upstream: compat.c:110-112 - lz4 follows zstd when SUPPORT_LZ4 is defined
     #[cfg(feature = "lz4")]
     list.push("lz4");
 
@@ -59,7 +59,7 @@ pub(super) fn supported_compressions() -> Vec<&'static str> {
 /// Resolves a checksum name to its canonical wire spelling, or `None` when the
 /// name is not a build-supported algorithm.
 ///
-/// Mirrors upstream `get_nni_by_name()` (compat.c:224-239): the lookup is
+/// Mirrors upstream `get_nni_by_name()` (compat.c:228-243): the lookup is
 /// case-insensitive (`strncasecmp`), and an alias entry resolves to its
 /// `main_nni` canonical name (`xxhash` becomes `xxh64`). Unrecognised names
 /// resolve to `None` so callers skip them, exactly as upstream's negotiation
@@ -80,7 +80,7 @@ pub(super) fn resolve_checksum_name(name: &str) -> Option<&'static str> {
 /// The compression counterpart of [`resolve_checksum_name`]. Feature-gated
 /// codecs (lz4, zstd) absent from this build are treated as unrecognised,
 /// matching upstream's compile-time `valid_compressions_items[]` gating
-/// (compat.c:101-112).
+/// (compat.c:106-117).
 pub(super) fn resolve_compression_name(name: &str) -> Option<&'static str> {
     let canonical = CompressionAlgorithm::parse(&name.to_ascii_lowercase())
         .ok()?
@@ -96,7 +96,7 @@ pub(super) fn resolve_compression_name(name: &str) -> Option<&'static str> {
 /// and each side selects a mutually supported entry from the peer's list. For
 /// protocol versions below 30, [`MD4`](Self::MD4) is always used. Variant order
 /// carries no meaning; the preference order is `SUPPORTED_CHECKSUMS`, which
-/// mirrors upstream 3.5.1's `valid_checksums_items[]` (checksum.c:49-65).
+/// mirrors upstream 3.5.1's `valid_checksums_items[]` (checksum.c:55-83).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ChecksumAlgorithm {
@@ -133,7 +133,7 @@ impl ChecksumAlgorithm {
     /// Parses an algorithm from its wire protocol name.
     ///
     /// Accepts "xxhash" as an alias for XXH64, matching upstream rsync's
-    /// `valid_checksums_items` table (checksum.c:49-65) where both "xxh64" and
+    /// `valid_checksums_items` table (checksum.c:55-83) where both "xxh64" and
     /// "xxhash" map to `CSUM_XXH64`. No other spellings exist in that table,
     /// so anything else - including a shortened "xxh" - is unrecognised, just
     /// as upstream's `get_nni_by_name()` reports.
@@ -156,7 +156,7 @@ impl ChecksumAlgorithm {
     /// Names the whole-file checksum a `--checksum-choice` spec selects, or
     /// `None` when it leaves that sum to negotiation (`auto` or empty).
     ///
-    /// upstream: checksum.c:196-205 `parse_checksum_choice()` - the spec splits
+    /// upstream: checksum.c:214-223 `parse_checksum_choice()` - the spec splits
     /// on its first `,`. The part after names the file sum; without a comma the
     /// file sum takes the transfer sum's name.
     ///
@@ -179,7 +179,7 @@ impl ChecksumAlgorithm {
     /// sum than this would make the reader consume more bytes per block than
     /// were written, desyncing the signature-block stream.
     ///
-    /// upstream: checksum.c:232-268 `csum_len_for_type()` (non-flist form).
+    /// upstream: checksum.c:250-294 `csum_len_for_type()` (non-flist form).
     #[must_use]
     pub const fn digest_len(self) -> usize {
         match self {

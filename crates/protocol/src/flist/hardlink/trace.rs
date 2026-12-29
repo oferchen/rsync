@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn upstream_wire_shapes() {
-        // upstream: hlink.c:78,320,340,346,368,385 - each HLINK debug emission.
+        // upstream: hlink.c:78,327,354,360,382,399 - each HLINK debug emission.
         assert_eq!(big_num(2_049_000_000), "2,049,000,000");
 
         init_at(3);

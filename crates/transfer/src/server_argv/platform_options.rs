@@ -21,7 +21,7 @@ impl fmt::Display for PlatformOption {
 
 /// Whether `metadata::set_crtime()` can set a file's creation time here.
 ///
-/// upstream: rsync.h:644-646 defines `SUPPORT_CRTIMES` with `getattrlist()`
+/// upstream: rsync.h:672-674 defines `SUPPORT_CRTIMES` with `getattrlist()`
 /// (macOS) or on Cygwin.
 pub const SUPPORTS_CRTIMES: bool = cfg!(any(target_os = "macos", windows));
 
@@ -30,7 +30,7 @@ pub const SUPPORTS_CRTIMES: bool = cfg!(any(target_os = "macos", windows));
 /// The other rows upstream guards this way (`atimes`, `link-dest`, `stop-at`,
 /// `outbuf`) work on every platform oc-rsync supports.
 ///
-/// upstream: options.c:1108-1125 `set_refuse_options()`.
+/// upstream: options.c:1158-1175 `set_refuse_options()`.
 pub const UNSUPPORTED_OPTIONS: &[PlatformOption] = if SUPPORTS_CRTIMES {
     &[]
 } else {

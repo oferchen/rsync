@@ -2,7 +2,7 @@
 //!
 //! Handles the `-e.xxx` capability string that rsync uses to advertise
 //! supported features during connection setup. Mirrors upstream
-//! `options.c:maybe_add_e_option()` and `compat.c:712-734`.
+//! `options.c:maybe_add_e_option()` and `compat.c:748-770`.
 
 use protocol::CompatibilityFlags;
 use std::borrow::Cow;
@@ -25,7 +25,7 @@ pub(crate) struct CapabilityMapping {
     pub(crate) requires_inc_recurse: bool,
     /// Whether this capability requires the iconv feature to be compiled in.
     ///
-    /// Mirrors upstream `#ifdef ICONV_OPTION` gating (compat.c:737-739) for
+    /// Mirrors upstream `#ifdef ICONV_OPTION` gating (compat.c:753-755) for
     /// CF_SYMLINK_ICONV. The runtime caller must skip mappings whose
     /// `requires_iconv` is true when the `iconv` cargo feature is disabled,
     /// otherwise the peer will run `sender_symlink_iconv` against a stream
@@ -35,7 +35,7 @@ pub(crate) struct CapabilityMapping {
 
 /// Table-driven capability to flag mappings.
 ///
-/// This mirrors upstream compat.c:713-743 in a maintainable format.
+/// This mirrors upstream compat.c:729-759 in a maintainable format.
 /// Order matches upstream rsync for documentation consistency.
 pub(crate) const CAPABILITY_MAPPINGS: &[CapabilityMapping] = &[
     // INC_RECURSE: 'i' - requires allow_inc_recurse
@@ -58,7 +58,7 @@ pub(crate) const CAPABILITY_MAPPINGS: &[CapabilityMapping] = &[
         requires_iconv: false,
     },
     // SYMLINK_ICONV: 's' - gated on the `iconv` cargo feature, mirroring
-    // upstream's `#ifdef ICONV_OPTION` (compat.c:737-739). Without the
+    // upstream's `#ifdef ICONV_OPTION` (compat.c:753-755). Without the
     // feature the runtime filter in `iconv_capability_compiled_in()` skips
     // this row so we neither advertise CF_SYMLINK_ICONV in `-e.<...>` nor
     // accept it from the peer.
@@ -122,7 +122,7 @@ pub(crate) const CAPABILITY_MAPPINGS: &[CapabilityMapping] = &[
 ///
 /// This letter is NOT an upstream rsync capability. Upstream ignores unknown
 /// capability letters in `client_info` (it only `strchr`s for its own known
-/// set, compat.c:712-732), so advertising it to a stock peer is inert. It is
+/// set, compat.c:748-768), so advertising it to a stock peer is inert. It is
 /// the wire channel that carries "this oc client opted in": the private
 /// [`CompatibilityFlags::CONSECUTIVE_MATCH`] bit is only ever set when the oc
 /// server sees this letter AND is itself opted in.
@@ -145,7 +145,7 @@ fn consecutive_match_opt_in() -> bool {
 /// Returns whether the iconv capability ('s' / CF_SYMLINK_ICONV) is
 /// compiled into this build.
 ///
-/// Mirrors upstream's `#ifdef ICONV_OPTION` (compat.c:737-739) which
+/// Mirrors upstream's `#ifdef ICONV_OPTION` (compat.c:753-755) which
 /// gates the advertisement and recognition of CF_SYMLINK_ICONV on
 /// build-time iconv availability.
 #[inline]
@@ -159,7 +159,7 @@ const fn iconv_capability_compiled_in() -> bool {
 /// advertise. Used when the capability string must be a standalone argument
 /// (e.g., daemon text protocol where args are newline-separated).
 ///
-/// Mirrors upstream `options.c:3096-3146 maybe_add_e_option()`.
+/// Mirrors upstream `options.c:3591-3641 maybe_add_e_option()`.
 pub fn build_capability_string(allow_inc_recurse: bool) -> String {
     let mut result = String::from("-e.");
     append_capability_chars(&mut result, allow_inc_recurse);
@@ -168,13 +168,13 @@ pub fn build_capability_string(allow_inc_recurse: bool) -> String {
 
 /// Builds the `e.xxx` capability suffix for embedding into a compact flag string.
 ///
-/// Upstream `options.c:2793` appends the capability characters directly into
+/// Upstream `options.c:3281` appends the capability characters directly into
 /// the same argstr buffer that holds the transfer flags, producing a single
 /// argument like `-logDtprHve.iLsfxCIvu`. This function returns the `e.xxx`
 /// portion without the leading `-` so callers can concatenate it with their
 /// flag string.
 ///
-/// Mirrors upstream `options.c:3096-3146 maybe_add_e_option()`.
+/// Mirrors upstream `options.c:3591-3641 maybe_add_e_option()`.
 pub fn build_capability_string_suffix(allow_inc_recurse: bool) -> String {
     let mut result = String::from("e.");
     append_capability_chars(&mut result, allow_inc_recurse);
@@ -211,7 +211,7 @@ fn append_capability_chars(buf: &mut String, allow_inc_recurse: bool) {
 ///
 /// The `-e` option contains a string like "efxCIvu" where each letter indicates
 /// a capability the client supports. This mirrors upstream's `client_info` string
-/// parsing in compat.c:712-732.
+/// parsing in compat.c:748-768.
 ///
 /// # Capability Letters
 /// - 'i' - incremental recurse
@@ -264,12 +264,12 @@ pub(crate) fn parse_client_info(client_args: &[String]) -> Cow<'_, str> {
 
 /// Extracts a peer's advertised `(protocol, subprotocol)` from the `-e`
 /// capability payload embedded in a compact server flag string, mirroring
-/// upstream `check_sub_protocol`'s parse of `client_info` (compat.c:140-149).
+/// upstream `check_sub_protocol`'s parse of `client_info` (compat.c:144-153).
 ///
 /// Upstream's `client_info` is the raw value of the client's `-e` option
-/// (`client_info = shell_cmd`, compat.c:163-164). A pre-release client
+/// (`client_info = shell_cmd`, compat.c:168-169). A pre-release client
 /// negotiating the newest protocol emits `-e<proto>.<sub><caps>`
-/// (options.c:3041-3046), e.g. `-e32.7LsfxCIvu`; a release client emits
+/// (options.c:3601-3606), e.g. `-e32.7LsfxCIvu`; a release client emits
 /// `-e.<caps>`, e.g. `-e.LsfxCIvu`. `check_sub_protocol()` then computes
 /// `their_protocol = atoi(client_info)` and, when a `.` follows,
 /// `their_sub = atoi(dot+1)`. The leading `.` of a release payload makes the
@@ -282,13 +282,13 @@ pub(crate) fn parse_peer_subprotocol(flag_string: &str) -> (u8, u8) {
     let Some(info) = e_capability_payload(flag_string) else {
         return (0, 0);
     };
-    // upstream: compat.c:141 `atoi(client_info)` - a leading '.' (release peer)
+    // upstream: compat.c:146 `atoi(client_info)` - a leading '.' (release peer)
     // or any non-digit start yields 0.
     let their_protocol = leading_atoi(info);
     if their_protocol == 0 {
         return (0, 0);
     }
-    // upstream: compat.c:142 `strchr(client_info, '.')` then `atoi(dot+1)`.
+    // upstream: compat.c:146 `strchr(client_info, '.')` then `atoi(dot+1)`.
     let Some(dot) = info.find('.') else {
         return (0, 0);
     };
@@ -337,7 +337,7 @@ fn leading_atoi(s: &str) -> u8 {
 /// Builds compatibility flags based on client capabilities.
 ///
 /// Uses table-driven approach for maintainability. This mirrors upstream
-/// compat.c:712-734 which checks the client_info string to determine
+/// compat.c:748-770 which checks the client_info string to determine
 /// which flags to enable.
 ///
 /// # Arguments
@@ -368,7 +368,7 @@ pub(crate) fn build_compat_flags_from_client_info(
             continue;
         }
 
-        // upstream: compat.c:714-719 sets CF_SYMLINK_TIMES / CF_SYMLINK_ICONV
+        // upstream: compat.c:730-735 sets CF_SYMLINK_TIMES / CF_SYMLINK_ICONV
         // from the server's OWN compile-time capability (`#ifdef`), NOT from the
         // client's advertisement - only f/x/C/I/v/u are client_info-gated. The
         // platform_ok / requires_iconv guards above already encode that own
@@ -405,7 +405,7 @@ pub(crate) fn build_compat_flags_from_client_info(
 ///
 /// # Upstream reference
 ///
-/// `compat.c:737` - `if (strchr(client_info, 'V') != NULL)`
+/// `compat.c:773` - `if (strchr(client_info, 'V') != NULL)`
 pub(crate) fn client_has_pre_release_v_flag(client_info: &str) -> bool {
     client_info.contains('V')
 }
@@ -415,7 +415,7 @@ pub(crate) fn client_has_pre_release_v_flag(client_info: &str) -> bool {
 ///
 /// In daemon server mode the client's `-e` capabilities ride `client_args`; in
 /// SSH server mode they are embedded in the compact `flag_string`
-/// (`client_info = shell_cmd`, upstream compat.c:164-165). Returns an empty
+/// (`client_info = shell_cmd`, upstream compat.c:169-170). Returns an empty
 /// string when neither carries an `-e.<...>` capability list. Both branches
 /// scan via [`parse_client_info`], so this stays consistent with the flag-build
 /// path even though the two consumers keep separate call sites.
@@ -436,7 +436,7 @@ pub(crate) fn resolve_server_client_info<'a>(
 }
 
 /// Derives the sender's `receiver_symlink_times`, mirroring upstream
-/// compat.c:755-759.
+/// compat.c:791-795.
 ///
 /// The value reflects the RECEIVER's ability to set symlink times, which is not
 /// necessarily this process's own platform capability. When we are the server
@@ -446,11 +446,11 @@ pub(crate) fn resolve_server_client_info<'a>(
 /// cannot apply. When we are a client sender the receiver's capability is the
 /// negotiated `CF_SYMLINK_TIMES` flag. Only the sender consults this (upstream
 /// sets it under `if (am_sender)`); it drives the position-4 `t`/`T` itemize
-/// glyph for symlinks (log.c:713-715).
+/// glyph for symlinks (log.c:1025-1027).
 ///
 /// # Upstream reference
 ///
-/// `compat.c:755-759`:
+/// `compat.c:791-795`:
 /// ```c
 /// if (am_sender) {
 ///     receiver_symlink_times = am_server
@@ -464,10 +464,10 @@ pub(crate) fn sender_receiver_symlink_times(
     compat_flags: Option<CompatibilityFlags>,
 ) -> bool {
     if am_server {
-        // upstream compat.c:765-766 - strchr(client_info, 'L') != NULL
+        // upstream compat.c:781-782 - strchr(client_info, 'L') != NULL
         client_info.contains('L')
     } else {
-        // upstream compat.c:767 - !!(compat_flags & CF_SYMLINK_TIMES)
+        // upstream compat.c:783 - !!(compat_flags & CF_SYMLINK_TIMES)
         compat_flags.is_some_and(|f| f.contains(CompatibilityFlags::SYMLINK_TIMES))
     }
 }

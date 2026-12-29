@@ -3,9 +3,9 @@
 //! A lookup has two back ends - the host user database and, when a daemon
 //! module configures `name converter`, an operator-supplied subprocess - and
 //! upstream treats their failures differently. `getpwnam()` returning nothing
-//! (for any reason) leaves the sender's numeric id in place (uidlist.c:160-163),
+//! (for any reason) leaves the sender's numeric id in place (uidlist.c:172-175),
 //! whereas a name-converter transport failure ends the session outright
-//! (clientserver.c:1326, :1333 `exit_cleanup()`). Collapsing both into
+//! (clientserver.c:1380, :1387 `exit_cleanup()`). Collapsing both into
 //! `Ok(None)` is what lets a dead converter read as "this name has no id",
 //! which is the fail-open shape [`LookupError`] exists to prevent.
 
@@ -27,7 +27,7 @@ pub type LookupResult<T> = Result<Option<T>, LookupError>;
 pub enum LookupError {
     /// The host user database call failed.
     ///
-    /// upstream: uidlist.c:160-163 `user_to_uid()` - a `getpwnam()` that yields
+    /// upstream: uidlist.c:172-175 `user_to_uid()` - a `getpwnam()` that yields
     /// no entry is "no id"; the caller keeps the sender's numeric id. Upstream
     /// cannot distinguish "absent" from "the NSS backend errored" and neither
     /// arm ends the transfer, so this variant is tolerated the same way.
@@ -35,10 +35,10 @@ pub enum LookupError {
 
     /// The daemon name converter could not answer.
     ///
-    /// upstream: clientserver.c:1333-1336 (request too large,
-    /// `RERR_UNSUPPORTED`) and :1329-1334 (write to the converter failed,
+    /// upstream: clientserver.c:1378-1381 (request too large,
+    /// `RERR_UNSUPPORTED`) and :1383-1388 (write to the converter failed,
     /// `RERR_SOCKETIO`) both call `exit_cleanup()`, and a converter that has
-    /// closed its answer pipe (:1336-1337) dies on the next request's write. The
+    /// closed its answer pipe (:1390-1391) dies on the next request's write. The
     /// session ends; the lookup never degrades into "no such name".
     Converter(io::Error),
 }
@@ -102,7 +102,7 @@ pub enum UserGroupsError {
 /// having one of it is what keeps the fail-closed rule from being re-decided
 /// (and re-lost) per call site.
 ///
-/// upstream: uidlist.c:160-163 vs clientserver.c:1335/:1333.
+/// upstream: uidlist.c:172-175 vs clientserver.c:1380/:1387.
 pub fn no_id_unless_converter_failed<T>(result: LookupResult<T>) -> io::Result<Option<T>> {
     match result {
         Ok(value) => Ok(value),

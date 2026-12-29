@@ -19,12 +19,12 @@ use super::{LocalCopyExecution, LocalCopyRecordHandler, LocalCopyReport, LocalCo
 pub struct LocalCopyPlan {
     pub(super) sources: Vec<SourceSpec>,
     /// How often each entry of `sources` was given. Upstream counts every
-    /// operand toward `file_total` (flist.c:3060) although only one copy of a
+    /// operand toward `file_total` (flist.c:3163) although only one copy of a
     /// repeated name is transferred.
     pub(super) occurrences: Vec<usize>,
     /// The index into `sources` of every source operand, in the order given.
     /// Upstream stats and reports each operand as it reaches it
-    /// (flist.c:2948-2977), a repeated one included.
+    /// (flist.c:3030-3064), a repeated one included.
     pub(super) operand_order: Vec<usize>,
     pub(super) destination: DestinationSpec,
     /// The source argument of a `--files-from` list that names no entry.
@@ -40,8 +40,8 @@ impl LocalCopyPlan {
     /// destination are still checked, and a destination directory is still
     /// created, as for any other list.
     ///
-    /// upstream: `flist.c:2799-2821` `send_file_list()` enters `argv[0]` and
-    /// reads the list to its end; `main.c:1248` `do_server_recv()` then runs
+    /// upstream: `flist.c:2876-2898` `send_file_list()` enters `argv[0]` and
+    /// reads the list to its end; `main.c:1362` `do_server_recv()` then runs
     /// `get_local_name()` on the empty file list.
     ///
     /// # Errors
@@ -64,7 +64,7 @@ impl LocalCopyPlan {
     /// Constructs a plan from CLI-style operands, with `--relative` off.
     ///
     /// Use [`Self::from_operands_with_relative`] when the flag is known; it is
-    /// the operand rule at `flist.c:2835-2842` that reads it.
+    /// the operand rule at `flist.c:2923-2930` that reads it.
     ///
     /// The operands must contain at least one source and a destination. A
     /// trailing path separator on a source operand mirrors upstream rsync's
@@ -98,8 +98,8 @@ impl LocalCopyPlan {
     /// [`Self::from_operands`] with `--relative` known.
     ///
     /// The flag scopes one operand rule: upstream's trailing-`..` DOTDIR
-    /// append (`flist.c:2835-2842`) sits in the arm `--relative` short-circuits
-    /// past (`flist.c:2821-2823`). See
+    /// append (`flist.c:2923-2930`) sits in the arm `--relative` short-circuits
+    /// past (`flist.c:2909-2911`). See
     /// `operands::operand_ends_in_parent_dir`, which carries the full citation.
     ///
     /// # Errors
@@ -113,12 +113,12 @@ impl LocalCopyPlan {
             return Err(LocalCopyError::missing_operands());
         }
 
-        // upstream: flist.c:3605-3635 - flist_sort_and_clean() deduplicates
+        // upstream: flist.c:3697-3727 - flist_sort_and_clean() deduplicates
         // entries with identical paths via FLAG_DUPLICATE, keeping only the
         // first occurrence. We deduplicate source operands here to prevent
         // the same directory or file from being processed multiple times.
         // `a/` and `a` are two entries, `.` and `a`, so neither repeats the
-        // other (flist.c:2837-2845). Under --relative both are named `a`.
+        // other (flist.c:2914-2922). Under --relative both are named `a`.
         let all_sources: Vec<SourceSpec> = operands[..operands.len() - 1]
             .iter()
             .map(|operand| SourceSpec::from_operand(operand, relative_paths))
@@ -394,7 +394,7 @@ mod tests {
         assert!(debug.contains("LocalCopyPlan"));
     }
 
-    /// upstream: flist.c:3605-3635 - flist_sort_and_clean() marks duplicate
+    /// upstream: flist.c:3697-3727 - flist_sort_and_clean() marks duplicate
     /// entries with FLAG_DUPLICATE. Passing the same source operand multiple
     /// times must not produce duplicate entries in the plan.
     #[test]
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(plan.sources()[2].path(), Path::new("src3"));
     }
 
-    /// upstream: flist.c:2948-2977 - send_file_list() stats and reports every
+    /// upstream: flist.c:3030-3064 - send_file_list() stats and reports every
     /// operand as it reaches it, so a repeated operand keeps its place in the
     /// command line even though only one copy of it is transferred.
     #[test]
@@ -460,8 +460,8 @@ mod tests {
         assert_eq!(plan.source_occurrences(), [2, 2, 1]);
     }
 
-    /// upstream: flist.c:2837-2845 - `src/` becomes the entry `.` and `src` the
-    /// entry `src`, so flist_sort_and_clean() (flist.c:3600-3637) merges
+    /// upstream: flist.c:2914-2922 - `src/` becomes the entry `.` and `src` the
+    /// entry `src`, so flist_sort_and_clean() (flist.c:3692-3729) merges
     /// neither into the other. Dropping one leaves its files out of the copy
     /// without an error.
     #[test]
@@ -481,8 +481,8 @@ mod tests {
     /// Two sources postpone the delete sweep under --relative, so `src/ src`
     /// must stay the one source that upstream's file list makes of it.
     ///
-    /// upstream: flist.c:2822-2830 keeps the name of an operand under
-    /// --relative, and flist.c:3600-3637 merges equal names.
+    /// upstream: flist.c:2899-2907 keeps the name of an operand under
+    /// --relative, and flist.c:3692-3729 merges equal names.
     #[test]
     fn relative_operands_that_differ_in_the_slash_are_one_source() {
         for operands in [["src/", "src", "dst"], ["src", "src/", "dst"]] {

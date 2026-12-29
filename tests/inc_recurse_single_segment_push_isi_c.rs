@@ -5,7 +5,7 @@
 //! 3.5.2 sender on the same source. The client negotiates protocol 32 with
 //! INC_RECURSE, so the oc sender runs its incremental file list against a
 //! real upstream receiver. With ten files the whole list is one segment
-//! (flist.c:46 `MIN_FILECNT_LOOKAHEAD` is 1000), so the end-of-list marker
+//! (flist.c:56 `MIN_FILECNT_LOOKAHEAD` is 1000), so the end-of-list marker
 //! follows the first segment directly.
 //!
 //! Both pulls must exit 0, land the same tree as the source, and print the

@@ -1,14 +1,14 @@
 //! A file-list entry the receiver cannot name never touches the destination.
 //!
 //! When `--iconv` cannot convert a received name, upstream empties it
-//! (flist.c:1069-1078) and every later pass skips the entry through
-//! `F_IS_ACTIVE()` (generator.c:2892). oc kept the entry's type, joined its
+//! (flist.c:1086-1095) and every later pass skips the entry through
+//! `F_IS_ACTIVE()` (generator.c:3343). oc kept the entry's type, joined its
 //! empty name to the destination root, found a directory "in the way" of a
 //! regular file and, under `--delete` or `--force`, removed the whole
 //! destination.
 //!
 //! The same slots appear when two operands send one name: the duplicate is
-//! cleared (flist.c:3634) but keeps its index.
+//! cleared (flist.c:3726) but keeps its index.
 //!
 //! Every cell asserts the exit code and the exact tree measured with a 3.5.2
 //! receiver. When the 3.5.2 oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`,
@@ -252,7 +252,7 @@ fn dry_run_push_reports_nothing_for_the_unnamed_entry() {
 }
 
 /// A cleared entry has mode 0, which is also how `--delete-missing-args` marks
-/// an operand to delete (generator.c:1786). Only the named operand `gone` goes.
+/// an operand to delete (generator.c:2157). Only the named operand `gone` goes.
 #[test]
 fn delete_missing_args_does_not_delete_the_unnamed_entry() {
     let tree = ["a", "a/f", "a/old", "keep", "keepdir", "keepdir/x"];
@@ -620,7 +620,7 @@ fn an_unconvertible_symlink_target_is_named_like_upstream() {
     }
 }
 
-/// An unconvertible target empties the entry's name as well (flist.c:1550), so
+/// An unconvertible target empties the entry's name as well (flist.c:1569), so
 /// what the destination holds under that name stays, whatever the option that
 /// would let a symlink replace it. oc removed it, could not create a symlink
 /// with an empty target and stopped the transfer. #9223
@@ -701,11 +701,11 @@ fn an_unconvertible_symlink_target_keeps_the_existing_entry() {
 }
 
 /// The conversion error stops `--delete`. `--ignore-errors` lifts that stop
-/// (generator.c:339), and the sweep then finds no list entry for `t`, whose name
-/// was emptied (generator.c:381), so `t` goes with the other extra entries.
+/// (generator.c:365), and the sweep then finds no list entry for `t`, whose name
+/// was emptied (generator.c:407), so `t` goes with the other extra entries.
 ///
 /// The transfer still ends with exit 23: the name is emptied only after the
-/// transfer-root check (flist.c:1359), so not even a daemon that turns an empty
+/// transfer-root check (flist.c:1378), so not even a daemon that turns an empty
 /// name into `.` refuses the entry with exit 2.
 #[test]
 fn ignore_errors_sweeps_the_entry_an_unconvertible_symlink_target_unnamed() {
@@ -763,7 +763,7 @@ fn ignore_errors_sweeps_the_entry_an_unconvertible_symlink_target_unnamed() {
 }
 
 /// Only the member whose own target failed loses its name. The others copy its
-/// data, the empty target included, and keep theirs (flist.c:1521-1523): their
+/// data, the empty target included, and keep theirs (flist.c:1540-1542): their
 /// symlinks cannot be created, what the destination has under those names stays,
 /// and `--delete --ignore-errors` still finds them in the list. Which member
 /// comes first follows the order the sender reads the directory in.
@@ -844,7 +844,7 @@ fn symlink_targets_are_not_converted_below_protocol_30() {
 /// A batch recorded without a conversion error carries a row for every entry.
 /// Replayed into a charset that cannot hold a name or a symlink target, that row
 /// names a cleared entry and ends the run with exit 2, before anything changed.
-/// upstream: receiver.c:887-897.
+/// upstream: receiver.c:961-971.
 #[test]
 fn batch_replay_refuses_the_row_of_a_cleared_entry() {
     let mut with_t = [KEPT, &["t"]].concat();
@@ -887,7 +887,7 @@ fn batch_replay_refuses_the_row_of_a_cleared_entry() {
 }
 
 /// Below protocol 31 a server announces no exit code, but it still flushes the
-/// lines it queued for the client before it goes (cleanup.c:257-258). The
+/// lines it queued for the client before it goes (cleanup.c:277-278). The
 /// destination is a file, which ends the session right after the file list.
 #[test]
 fn queued_lines_reach_the_client_when_the_server_refuses_below_protocol_31() {
@@ -922,8 +922,8 @@ fn queued_lines_reach_the_client_when_the_server_refuses_below_protocol_31() {
 }
 
 /// A daemon that is not chrooted to its module sanitizes names, which turns the
-/// empty one into `.`: it refuses a non-directory with exit 2 (flist.c:1086,
-/// :1359) before the module changes.
+/// empty one into `.`: it refuses a non-directory with exit 2 (flist.c:1103,
+/// :1378) before the module changes.
 #[test]
 fn daemon_push_refuses_the_unnamed_entry_and_keeps_the_module() {
     for options in [["-rl", "--delete"], ["-rl", "--force"]] {
@@ -997,7 +997,7 @@ fn daemon_push_takes_an_unnamed_directory_for_the_module_root_incrementally() {
 }
 
 /// A pull that trusts its sender skips the requested-name check that would
-/// otherwise refuse the empty name (flist.c:1368).
+/// otherwise refuse the empty name (flist.c:1387).
 fn trusting_pull(fixture: &Fixture, client: &Path, server: &Path, dest: &str) -> Command {
     let mut command = fixture.over_rsh(client, server);
     command
@@ -1051,7 +1051,7 @@ fn batch_replay_keeps_the_destination() {
 
 /// A name below a directory cannot be emptied inside a sub-list: both receivers
 /// stop with exit 4. An unconvertible symlink target can, because it leaves the
-/// directory part of the name (flist.c:1549-1550), so a sub-list needs the same
+/// directory part of the name (flist.c:1568-1569), so a sub-list needs the same
 /// protection as the first list.
 #[test]
 fn an_unnamed_symlink_in_a_sub_list_keeps_the_existing_entry() {
@@ -1093,7 +1093,7 @@ fn an_unnamed_symlink_in_a_sub_list_keeps_the_existing_entry() {
 }
 
 /// An unnamed entry is no reason to keep the empty directory in front of it:
-/// upstream's walk starts at `flist->low`, above it (flist.c:3587-3594).
+/// upstream's walk starts at `flist->low`, above it (flist.c:3679-3686).
 #[test]
 fn an_unnamed_entry_does_not_keep_an_empty_directory() {
     for kind in [Kind::File, Kind::Symlink] {
@@ -1217,7 +1217,7 @@ fn a_listing_keeps_its_order_after_an_unnamed_entry() {
 }
 
 /// `--no-implied-dirs` leaves the parent `p` out of the listing
-/// (generator.c:1677), which must not move the rows after it.
+/// (generator.c:2018), which must not move the rows after it.
 #[test]
 fn a_listing_keeps_its_order_after_a_skipped_implied_parent() {
     check_listing(

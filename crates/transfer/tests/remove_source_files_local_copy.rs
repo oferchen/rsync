@@ -13,10 +13,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `sender.c:396` - `successful_send()` performs the unlink (`sender.c:454`)
-//! - `options.c:745,3163-3164` - `--remove-source-files` option and its
+//! - `sender.c:410` - `successful_send()` performs the unlink (`sender.c:468`)
+//! - `options.c:786,3731-3732` - `--remove-source-files` option and its
 //!   forwarding to the server-side sender
-//! - `testsuite/delete_test.py` - end-to-end coverage
+//! - `testsuite/tests/transfer/delete.py` - end-to-end coverage
 
 use std::fs;
 use std::process::Command;
@@ -79,7 +79,7 @@ fn remove_source_files_unlinks_transferred_files() {
         "source dir/subdir/leaf.txt should have been removed"
     );
 
-    // upstream: sender.c:404 successful_send() unlinks only the sent file,
+    // upstream: sender.c:410 successful_send() unlinks only the sent file,
     // never its parent directory, so the empty dir hierarchy must survive.
     assert!(from.join("dir").is_dir(), "source dir/ should remain");
     assert!(
@@ -95,8 +95,8 @@ fn remove_source_files_unlinks_transferred_files() {
 /// `--remove-source-files` under `--dry-run` must NOT touch the source
 /// tree. Upstream never reaches `successful_send()` under `--dry-run`: the
 /// receiver skips the file before any success message when `!do_xfers`
-/// (receiver.c:997-1002) and the generator gates its success path on
-/// `!dry_run` (generator.c:2256-2257).
+/// (receiver.c:1071-1076) and the generator gates its success path on
+/// `!dry_run` (generator.c:2738-2739).
 #[test]
 fn remove_source_files_dry_run_preserves_source() {
     let rsync_bin = test_support::oc_rsync_bin();

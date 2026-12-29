@@ -4,7 +4,7 @@
 //! Upstream reads an id answer strictly:
 //!
 //! ```c
-//! /* clientserver.c:1340-1354 - namecvt_call(), name-to-id branch */
+//! /* clientserver.c:1390-1394 - namecvt_call(), name-to-id branch */
 //! if (!*buf)
 //!         return False;
 //! for (p = buf; *p; p++) {
@@ -16,7 +16,7 @@
 //! and the receiver falls back to the id the sender sent when the lookup fails:
 //!
 //! ```c
-//! /* uidlist.c:273-276 - recv_add_id() */
+//! /* uidlist.c:314-314 - recv_add_id() */
 //! else if (*name && id) {
 //!         ...
 //!         id2 = user_to_uid(name, &uid, False) ? (id_t)uid : id;
@@ -125,7 +125,7 @@ fn push_through_converter(answer: &str) -> Option<Outcome> {
 
     // `uid = 0` / `gid = 0` keep the daemon root, so it can chown to whatever
     // the mapping says. Numeric values never reach the converter
-    // (uidlist.c:149, `num_ok`).
+    // (uidlist.c:161, `num_ok`).
     let conf = format!(
         "port = {port}\n\
          use chroot = no\n\
@@ -190,8 +190,8 @@ fn assert_sender_ids_kept(answer: &str) {
         outcome.received,
         Some(outcome.sent),
         "a converter answer of {answer:?} is a failed lookup \
-         (clientserver.c:1345-1354), so the receiver must keep the sender's \
-         ids (uidlist.c:276) - never map the name to uid/gid 0"
+         (clientserver.c:1393-1394), so the receiver must keep the sender's \
+         ids (uidlist.c:314) - never map the name to uid/gid 0"
     );
 }
 

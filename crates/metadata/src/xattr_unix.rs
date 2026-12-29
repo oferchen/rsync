@@ -32,7 +32,7 @@ pub fn list_attributes(path: &Path, follow_symlinks: bool) -> io::Result<Vec<OsS
 /// On macOS the read is routed through the macOS variant so resource
 /// forks larger than the kernel's 64 MiB single-call ceiling are fetched in
 /// full via positioned `getxattr(2)` calls, matching upstream rsync's
-/// `sys_lgetxattr` (`lib/sysxattrs.c:75-96`). On other Unix platforms the
+/// `sys_lgetxattr` (`lib/sysxattrs.c:95-116`). On other Unix platforms the
 /// value fits in a single call, so the `xattr` crate is used directly.
 #[cfg(not(target_os = "macos"))]
 pub fn read_attribute(
@@ -50,7 +50,7 @@ pub fn read_attribute(
 
 /// macOS variant of [`read_attribute`]: reads past the kernel's 64 MiB
 /// single-call ceiling for resource forks with positioned `getxattr(2)` calls,
-/// as upstream's `sys_lgetxattr` does (`lib/sysxattrs.c:75-96`).
+/// as upstream's `sys_lgetxattr` does (`lib/sysxattrs.c:95-116`).
 #[cfg(target_os = "macos")]
 pub fn read_attribute(
     path: &Path,
@@ -96,7 +96,7 @@ pub fn remove_attribute(path: &Path, name: &[u8], follow_symlinks: bool) -> io::
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/xattrs.c:386-390` - `fd >= 0 ? sys_fsetxattr : sys_lsetxattr`
+/// - `xattrs.c:389-393` - `fd >= 0 ? sys_fsetxattr : sys_lsetxattr`
 pub fn write_attribute_at(file: &File, name: &[u8], value: &[u8]) -> io::Result<()> {
     xattr::FileExt::set_xattr(file, OsStr::from_bytes(name), value)
 }
@@ -106,7 +106,7 @@ pub fn write_attribute_at(file: &File, name: &[u8], value: &[u8]) -> io::Result<
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/xattrs.c:196-238` `get_xattr_data()` - `sys_fgetxattr`
+/// - `xattrs.c:210-253` `get_xattr_data()` - `sys_fgetxattr`
 ///   when a held fd is supplied, `sys_lgetxattr` otherwise
 pub fn read_attribute_at(file: &File, name: &[u8]) -> io::Result<Option<Vec<u8>>> {
     xattr::FileExt::get_xattr(file, OsStr::from_bytes(name))
@@ -116,7 +116,7 @@ pub fn read_attribute_at(file: &File, name: &[u8]) -> io::Result<Option<Vec<u8>>
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/xattrs.c:149-177` `get_xattr_names()` - `sys_flistxattr`
+/// - `xattrs.c:152-180` `get_xattr_names()` - `sys_flistxattr`
 ///   when a held fd is supplied, `sys_llistxattr` otherwise
 pub fn list_attributes_at(file: &File) -> io::Result<Vec<OsString>> {
     Ok(xattr::FileExt::list_xattr(file)?.collect())
@@ -126,7 +126,7 @@ pub fn list_attributes_at(file: &File) -> io::Result<Vec<OsString>> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/xattrs.c:1095-1096` - the same fd-vs-path choice on removal
+/// - `xattrs.c:1124-1125` - the same fd-vs-path choice on removal
 pub fn remove_attribute_at(file: &File, name: &[u8]) -> io::Result<()> {
     xattr::FileExt::remove_xattr(file, OsStr::from_bytes(name))
 }

@@ -3,7 +3,7 @@
 //! [`BandwidthLimitComponents`] stores the result of parsing a bandwidth
 //! argument and records whether the limit was explicitly supplied. This
 //! distinction lets daemon modules apply upstream rsync's precedence rule
-//! in `options.c:2543` - the strictest byte-per-second rate wins.
+//! in `options.c:3023` - the strictest byte-per-second rate wins.
 
 use std::num::NonZeroU64;
 use std::str::FromStr;
@@ -133,7 +133,7 @@ impl BandwidthLimitComponents {
     /// Deviation from upstream: `daemon_bwlimit = 0` means "no daemon cap" and
     /// keeps the client rate, whereas an unlimited override here clears it.
     ///
-    /// upstream: options.c:2598-2599 - min(client, daemon) wins
+    /// upstream: options.c:3023-3024 - min(client, daemon) wins
     #[must_use]
     pub fn constrained_by(&self, override_components: &Self) -> Self {
         let mut rate = self.rate;
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn constrained_by_takes_minimum_rate() {
-        // upstream: options.c:2598 - min(client, daemon) wins.
+        // upstream: options.c:3023 - min(client, daemon) wins.
         let c1 = BandwidthLimitComponents::new(Some(nz(1000)));
         let c2 = BandwidthLimitComponents::new(Some(nz(500)));
         let constrained = c1.constrained_by(&c2);

@@ -168,7 +168,7 @@ fn parse_comments_and_empty_lines() {
 
 /// A lone `\r` ends a rule here too, and CRLF ends exactly one.
 ///
-/// upstream: exclude.c:1774-1793 - the read loop breaks on `\n` OR `\r`, and
+/// upstream: exclude.c:1788-1805 - the read loop breaks on `\n` OR `\r`, and
 /// on `\r` it swallows a following `\n`. `str::lines` breaks only on `\n`, so
 /// a `\r`-separated file used to collapse into one unmatched pattern; the
 /// trailing space below is what makes the boundary decide the pattern.
@@ -315,7 +315,7 @@ fn parse_trailing_whitespace_is_kept_in_pattern() {
 
 #[test]
 fn parse_whitespace_only_line_is_rejected() {
-    // upstream: exclude.c:1806 parse_filter_file - a whitespace-only line is
+    // upstream: exclude.c:1826 parse_filter_file - a whitespace-only line is
     // neither empty nor a comment, so it falls through to parse_rule_tok and
     // errors rather than being skipped as blank.
     let result = parse_rules("   \n- *.bak\n", Path::new("test"));
@@ -1028,7 +1028,7 @@ fn parse_dir_merge_w_modifier_sets_word_split_on_rule() {
     assert!(rules[0].is_word_split());
 }
 
-// upstream: exclude.c:1772-1773 - word-split tokenises on any whitespace and parses
+// upstream: exclude.c:1786-1787 - word-split tokenises on any whitespace and parses
 // each token as a rule; `_` separates a token's prefix from its pattern.
 #[test]
 fn parse_rules_word_split_splits_on_any_whitespace() {
@@ -1063,7 +1063,7 @@ fn parse_rules_word_split_rejects_bare_token() {
     );
 }
 
-// upstream: exclude.c:1273-1275, 1772-1773 - `:w-` tokenises on whitespace with each
+// upstream: exclude.c:1273-1275, 1786-1787 - `:w-` tokenises on whitespace with each
 // token a literal exclude (no prefix dispatch).
 #[test]
 fn parse_rules_no_prefixes_word_split_literal_tokens() {

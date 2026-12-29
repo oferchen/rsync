@@ -35,15 +35,15 @@ pub(super) use protocol::IOERR_VANISHED as IOERR_VANISHED_ONLY;
 /// - `ignore_errors`: when `true`, non-fatal failures are logged but the
 ///   shared `io_error` flag is NOT set. Upstream `--ignore-errors` instead
 ///   keeps `io_error` but stops it from gating deletion
-///   (`generator.c:304 delete_in_dir()`) and from reaching the wire
-///   (`flist.c:3068 send_file_list()`).
+///   (`generator.c:365 delete_in_dir()`) and from reaching the wire
+///   (`flist.c:3171 send_file_list()`).
 /// - `continue_on_error`: when `true`, non-fatal failures do not abort the
 ///   drain - the emitter records the error in `io_error` (unless
 ///   suppressed by `ignore_errors`) and moves on to the next entry. When
 ///   `false`, the first non-fatal failure also stops the drain.
 ///
 /// The emitter never aborts the pass on a per-entry errno on its own
-/// (mirroring upstream `delete.c:141-164`, where the
+/// (mirroring upstream `delete.c:201-246`, where the
 /// `delete_dir_contents()` loop moves on after a failed `delete_item()`);
 /// only `continue_on_error: false`
 /// turns the first failure into an aborting error.
@@ -57,7 +57,7 @@ pub struct EmitterErrorPolicy {
 
 impl Default for EmitterErrorPolicy {
     /// Upstream's default: surface non-fatal errors via `io_error` but
-    /// keep going. Matches `delete.c:141-164`: a failed `delete_item()` is
+    /// keep going. Matches `delete.c:201-246`: a failed `delete_item()` is
     /// reported and the `delete_dir_contents()` loop continues to the next
     /// entry.
     fn default() -> Self {

@@ -37,16 +37,16 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:517-612 itemize()` computes the report bits (`rsync.h:244-254`):
+//! - `generator.c:595-695 itemize()` computes the report bits (`rsync.h:249-259`):
 //!   `ITEM_REPORT_TIME` (1<<3) when the mtime differs, `ITEM_REPORT_PERMS`
 //!   (1<<4) when the mode differs, and so on; `ITEM_REPORT_SIZE` (1<<2) is set
-//!   only for a regular file (`generator.c:527-528` `S_ISREG`) and the same bit
+//!   only for a regular file (`generator.c:605-606` `S_ISREG`) and the same bit
 //!   is `ITEM_REPORT_TIMEFAIL` for a symlink, so it must not appear on a
 //!   non-regular entry.
-//! - `generator.c:584` ORs in `ITEM_IS_NEW` only for an absent destination;
+//! - `generator.c:667` ORs in `ITEM_IS_NEW` only for an absent destination;
 //!   a kept entry therefore carries none of `ITEM_IS_NEW` (1<<13),
 //!   `ITEM_LOCAL_CHANGE` (1<<14), or `ITEM_TRANSFER` (1<<15).
-//! - `receiver.c:918-971` reads the word in the `!(iflags & ITEM_TRANSFER)`
+//! - `receiver.c:992-1045` reads the word in the `!(iflags & ITEM_TRANSFER)`
 //!   branch and, with `ITEM_IS_NEW` clear, itemizes the change without bumping
 //!   any `created_*` counter.
 
@@ -65,15 +65,15 @@ use protocol::CompatibilityFlags;
 use protocol::codec::{NdxCodec, NdxCodecEnum};
 use tempfile::tempdir;
 
-/// `rsync.h:259` - `#define ITEM_TRANSFER (1<<15)`.
+/// `rsync.h:264` - `#define ITEM_TRANSFER (1<<15)`.
 const ITEM_TRANSFER: u16 = 0x8000;
-/// `rsync.h:258` - `#define ITEM_LOCAL_CHANGE (1<<14)`.
+/// `rsync.h:263` - `#define ITEM_LOCAL_CHANGE (1<<14)`.
 const ITEM_LOCAL_CHANGE: u16 = 0x4000;
-/// `rsync.h:257` - `#define ITEM_IS_NEW (1<<13)`.
+/// `rsync.h:262` - `#define ITEM_IS_NEW (1<<13)`.
 const ITEM_IS_NEW: u16 = 0x2000;
-/// `rsync.h:248` - `#define ITEM_REPORT_TIME (1<<3)`.
+/// `rsync.h:253` - `#define ITEM_REPORT_TIME (1<<3)`.
 const ITEM_REPORT_TIME: u16 = 1 << 3;
-/// `rsync.h:249` - `#define ITEM_REPORT_PERMS (1<<4)`.
+/// `rsync.h:254` - `#define ITEM_REPORT_PERMS (1<<4)`.
 const ITEM_REPORT_PERMS: u16 = 1 << 4;
 /// A kept symlink whose only change is its mtime: `ITEM_REPORT_TIME`.
 const KEPT_TIME: u16 = ITEM_REPORT_TIME;
@@ -152,9 +152,9 @@ fn write_batch_records_metadata_only_iflags_for_kept_dirs_and_symlinks() {
         .expect("mtime dest symlink");
 
     // The transfer root "." is itemized like any kept directory
-    // (generator.c:1906-1908 -> itemize(), :568-573 ITEM_REPORT_TIME on
+    // (generator.c:2305-2307 -> itemize(), :614-619 ITEM_REPORT_TIME on
     // mtime_differs), and with the default modify_window same_time() compares
-    // whole seconds (util1.c:1746-1747). Left at creation time, the two roots
+    // whole seconds (util1.c:1869-1870). Left at creation time, the two roots
     // differ whenever the fixture straddles a second boundary, which adds a
     // third ITEM_REPORT_TIME word for ".". Pin both roots to one time so the
     // word run is exactly the two entries above; the children's times were

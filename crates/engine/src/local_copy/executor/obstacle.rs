@@ -14,13 +14,13 @@
 //! gates the removal on an option:
 //!
 //! ```text
-//! generator.c:2148-2153            (a regular file is arriving)
+//! generator.c:2595-2623            (a regular file is arriving)
 //! if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
 //!         if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
 //!                 goto cleanup;
 //!         statret = -1;
 //!
-//! generator.c:2477-2483            (atomic_create(), a symlink/device/special)
+//! generator.c:2959-2965            (atomic_create(), a symlink/device/special)
 //! if (make_backups > 0 && !dir_in_the_way) {
 //!         if (!make_backup(fname, skip_atomic))
 //!                 return 0;
@@ -34,7 +34,7 @@
 //! `del_opts` carries `DEL_RECURSE` only under `--delete` / `--force`, and
 //! `DEL_RECURSE` selects the RECURSION, not the removal: `delete_item()` runs
 //! either way and `delete_dir_contents()` "just reports emptiness" when the flag
-//! is clear (`delete.c:207-209`). So an EMPTY directory obstacle is `rmdir`'d
+//! is clear (`delete.c:296-298`). So an EMPTY directory obstacle is `rmdir`'d
 //! and the replacement placed at exit 0 with no options at all, and a POPULATED
 //! one is refused OUT LOUD - `cannot delete non-empty directory` on stdout,
 //! `could not make way for new <noun>` on stderr, that one entry skipped, and
@@ -45,11 +45,11 @@
 //! directory was dropped in silence at exit 0, and a symlink or special aborted
 //! the run with an oc-only argument error that has no upstream analogue.
 //!
-//! `dir_in_the_way` also forces `skip_atomic` (`generator.c:2469-2472`), which
+//! `dir_in_the_way` also forces `skip_atomic` (`generator.c:2951-2954`), which
 //! is why the `make_backup` arm above is unreachable for a directory in EITHER
 //! mode. `delete_item()` then splits the same way one level down - the `rmdir`
-//! arm at `delete.c:221-226`, the `make_backup`/`unlink` arm in the `else` at
-//! `delete.c:227-238` - so the directory NODE is never backed up. Its CONTENTS
+//! arm at `delete.c:312-321`, the `make_backup`/`unlink` arm in the `else` at
+//! `delete.c:322-347` - so the directory NODE is never backed up. Its CONTENTS
 //! are: the `DEL_RECURSE` peel calls `delete_item()` per child, and that child
 //! takes the `make_backup` arm under `--backup`. With a `--backup-dir` the
 //! children move out and the `rmdir` then succeeds; with a plain `~` suffix they
@@ -58,14 +58,14 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:2148-2153` - the `DEL_FOR_FILE` removal ahead of a regular-file transfer
-//! - `generator.c:2469-2483` - `atomic_create()`'s `dir_in_the_way` / `skip_atomic` / `del_opts`
-//! - `delete.c:204-214` - `delete_dir_contents()` reached first for a directory
-//! - `delete.c:221-226` - the `rmdir` arm
-//! - `delete.c:259-268` - the `ENOTEMPTY` / `rsyserr` / `ENOENT` split
-//! - `delete.c:272-286` - `could not make way for %s %s: %s` at `FERROR_XFER`
-//! - `log.c:337-338` - `case FERROR_XFER: got_xfer_error = 1;`
-//! - `cleanup.c:217-218` - `got_xfer_error` lifts a zero exit to `RERR_PARTIAL`
+//! - `generator.c:2595-2623` - the `DEL_FOR_FILE` removal ahead of a regular-file transfer
+//! - `generator.c:2951-2965` - `atomic_create()`'s `dir_in_the_way` / `skip_atomic` / `del_opts`
+//! - `delete.c:293-304` - `delete_dir_contents()` reached first for a directory
+//! - `delete.c:312-321` - the `rmdir` arm
+//! - `delete.c:368-377` - the `ENOTEMPTY` / `rsyserr` / `ENOENT` split
+//! - `delete.c:381-397` - `could not make way for %s %s: %s` at `FERROR_XFER`
+//! - `log.c:606-607` - `case FERROR_XFER: got_xfer_error = 1;`
+//! - `cleanup.c:236-237` - `got_xfer_error` lifts a zero exit to `RERR_PARTIAL`
 
 use std::ffi::OsStr;
 use std::fs;
@@ -87,7 +87,7 @@ use crate::local_copy::{CopyContext, LocalCopyError};
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:275-282` - the `DEL_MAKE_ROOM` switch that picks the noun
+/// - `delete.c:386-393` - the `DEL_MAKE_ROOM` switch that picks the noun
 #[derive(Clone, Copy)]
 pub(crate) enum MakeWayFor {
     /// upstream `DEL_FOR_FILE` - `"regular file"`.
@@ -101,7 +101,7 @@ pub(crate) enum MakeWayFor {
 }
 
 impl MakeWayFor {
-    /// upstream: `delete.c:275-279` - the `desc` assigned per `DEL_FOR_*`.
+    /// upstream: `delete.c:386-390` - the `desc` assigned per `DEL_FOR_*`.
     const fn description(self) -> &'static str {
         match self {
             Self::File => "regular file",
@@ -129,10 +129,10 @@ pub(crate) fn clear_directory_obstacle(
     recurse: bool,
     make_way_for: MakeWayFor,
 ) -> Result<bool, LocalCopyError> {
-    // upstream: delete.c:204-214 - `delete_item()` calls
+    // upstream: delete.c:293-304 - `delete_item()` calls
     // `delete_dir_contents()` FIRST for a directory, and a DR_NOT_EMPTY from
     // there short-circuits the `rmdir` entirely. The emptiness probe is a
-    // `get_dirlist()` readdir (delete.c:110-117), not an errno, so it still
+    // `get_dirlist()` readdir (delete.c:170-177), not an errno, so it still
     // refuses under `--dry-run` - where the `rmdir` itself would have returned
     // 0 without touching anything (`syscall.c do_rmdir_at()`'s `if (dry_run)
     // return 0`).
@@ -152,20 +152,20 @@ pub(crate) fn clear_directory_obstacle(
             context.register_progress();
             Ok(true)
         }
-        // upstream: delete.c:267 - `errno == ENOENT` maps to DR_SUCCESS.
+        // upstream: delete.c:377-378 - an ENOENT failure maps to DR_SUCCESS.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             context.register_progress();
             Ok(true)
         }
         Err(error) => {
             if is_dir_not_empty(&error) {
-                // upstream: delete.c:260-262 - the SECOND site the same notice
+                // upstream: delete.c:369-371 - the SECOND site the same notice
                 // comes from. A `--backup` peel renames each child in place, so
                 // `delete_dir_contents()` returns DR_SUCCESS and only the rmdir
                 // errno reveals that the directory refilled itself.
                 report_not_empty(destination, relative);
             } else {
-                // upstream: delete.c:264-266 - rsyserr(FERROR_XFER, errno,
+                // upstream: delete.c:373-375 - rsyserr(FERROR_XFER, errno,
                 // "delete_file: %s(%s) failed", what, fbuf). The obstacle is cleared by
                 // the generator (atomic_create -> delete_item), so who_am_i() is
                 // `generator`.
@@ -189,16 +189,16 @@ pub(crate) fn clear_directory_obstacle(
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:110-118` - `get_dirlist()`, then `if (!dirlist->used) goto done`
-/// - `delete.c:115-118` - `if (!(flags & DEL_RECURSE)) { ret = DR_NOT_EMPTY; goto done; }`
+/// - `delete.c:170-178` - `get_dirlist()`, then `if (!dirlist->used) goto done`
+/// - `delete.c:175-178` - `if (!(flags & DEL_RECURSE)) { ret = DR_NOT_EMPTY; goto done; }`
 fn peel_or_probe(
     context: &mut CopyContext,
     destination: &Path,
     relative: Option<&Path>,
     recurse: bool,
 ) -> Result<bool, LocalCopyError> {
-    // upstream: generator.c:1813-1815 sets DEL_NO_UID_WRITE for an obstacle we
-    // own but cannot write, and delete.c:202-203 chmods it before the
+    // upstream: generator.c:2190-2192 sets DEL_NO_UID_WRITE for an obstacle we
+    // own but cannot write, and delete.c:291-292 chmods it before the
     // emptiness check.
     if let Ok(metadata) = fs::symlink_metadata(destination) {
         grant_owner_write_before_delete(
@@ -219,9 +219,9 @@ fn peel_or_probe(
         return Ok(listing.is_empty);
     }
 
-    // upstream: delete.c:217 - each child is capped like a delete-pass victim,
-    // and delete.c:141-149 - a child that is a `--one-file-system` mount point
-    // (FLAG_MOUNT_DIR, flist.c:1715) is never entered and pins the obstacle.
+    // upstream: delete.c:307 - each child is capped like a delete-pass victim,
+    // and delete.c:201-211 - a child that is a `--one-file-system` mount point
+    // (FLAG_MOUNT_DIR, flist.c:1778) is never entered and pins the obstacle.
     // The leaf walk enforces both, so it empties the obstacle whenever either
     // `--max-delete` or `-x` is in force, as the delete passes do.
     if context.options().max_deletion_limit().is_some() || context.one_file_system_enabled() {
@@ -232,7 +232,7 @@ fn peel_or_probe(
         return clear_make_room_contents_capped(context, destination, &display);
     }
 
-    // upstream: delete.c:141-163 - the children are reported like delete-pass
+    // upstream: delete.c:201-244 - the children are reported like delete-pass
     // deletions (DEL_MAKE_ROOM is stripped for them) while the directory node
     // itself stays silent.
     context.record_make_room_contents(destination, relative)?;
@@ -250,8 +250,8 @@ fn peel_or_probe(
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:115-118` - without `DEL_RECURSE`, any entry is `DR_NOT_EMPTY`
-/// - `delete.c:178-181` - the notice, with no error and no exit-code change
+/// - `delete.c:175-178` - without `DEL_RECURSE`, any entry is `DR_NOT_EMPTY`
+/// - `delete.c:260-263` - the notice, with no error and no exit-code change
 pub(crate) fn refuse_populated_directory(
     context: &CopyContext,
     directory: &Path,
@@ -283,10 +283,10 @@ struct Probe {
 /// Lists `directory` to see whether it holds anything.
 ///
 /// A directory that vanished counts as empty: upstream maps the `ENOENT` that
-/// follows to `DR_SUCCESS` (`delete.c:267`).
+/// follows to `DR_SUCCESS` (`delete.c:377-378`).
 ///
-/// upstream: delete.c:110-118 tests `dirlist->used`, which has no entry for a
-/// mount point under `-xx` (flist.c:1719-1727).
+/// upstream: delete.c:170-178 tests `dirlist->used`, which has no entry for a
+/// mount point under `-xx` (flist.c:1778-1786).
 fn probe_directory(
     context: &CopyContext,
     directory: &Path,
@@ -336,8 +336,8 @@ fn probe_directory(
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:178-181` - the `delete_dir_contents()` site
-/// - `delete.c:260-262` - the `rmdir`-errno site
+/// - `delete.c:260-263` - the `delete_dir_contents()` site
+/// - `delete.c:369-371` - the `rmdir`-errno site
 fn report_not_empty(destination: &Path, relative: Option<&Path>) {
     logging::info_log!(
         Del,
@@ -354,7 +354,7 @@ fn report_not_empty(destination: &Path, relative: Option<&Path>) {
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:272-286` - the `DEL_MAKE_ROOM` block reached via `check_ret`
+/// - `delete.c:381-397` - the `DEL_MAKE_ROOM` block reached via `check_ret`
 fn report_make_way_failure(
     context: &mut CopyContext,
     destination: &Path,
@@ -389,8 +389,8 @@ fn report_make_way_failure(
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:2148` - `if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE)))`
-/// - `rsync.h:1396` - `#define IS_DEVICE(mode) (S_ISCHR(mode) || S_ISBLK(mode))`
+/// - `generator.c:2595` - `if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE)))`
+/// - `rsync.h:1459` - `#define IS_DEVICE(mode) (S_ISCHR(mode) || S_ISBLK(mode))`
 #[cfg(unix)]
 pub(crate) fn device_destination_blocks_regular_file(
     metadata: &fast_io::EntryMetadata,
@@ -420,7 +420,7 @@ pub(crate) fn device_destination_blocks_regular_file(
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:2189` - `if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE)))`
+/// - `generator.c:2595` - `if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE)))`
 pub(crate) fn link_or_special_blocks_regular_file(metadata: &fast_io::EntryMetadata) -> bool {
     let file_type = metadata.file_type();
     #[cfg(unix)]
@@ -451,10 +451,10 @@ pub(crate) fn link_or_special_blocks_regular_file(metadata: &fast_io::EntryMetad
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:2149` - `delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE)`
-/// - `delete.c:227-238` - the `make_backup(fbuf, True)` / `del_unlink()` split
-/// - `delete.c:264-268` - the `rsyserr` / `ENOENT` outcome split
-/// - `syscall.c:866-921` `do_unlink_at()` - `if (dry_run) return 0`, then the
+/// - `generator.c:2610` - `delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE)`
+/// - `delete.c:322-347` - the `make_backup(fbuf, True)` / `del_unlink()` split
+/// - `delete.c:373-377` - the `rsyserr` / `ENOENT` outcome split
+/// - `syscall.c:1250-1306` `do_unlink_at()` - `if (dry_run) return 0`, then the
 ///   parent through `secure_relative_dirfd()`
 pub(crate) fn clear_device_obstacle(
     context: &mut CopyContext,
@@ -471,7 +471,7 @@ pub(crate) fn clear_device_obstacle(
         return Ok(true);
     }
 
-    // upstream: delete.c:228 - `make_backups > 0 && !(flags & DEL_FOR_BACKUP)
+    // upstream: delete.c:323 - `make_backups > 0 && !(flags & DEL_FOR_BACKUP)
     // && (backup_dir || !is_backup_file(fbuf))`.
     let name = destination.file_name().map_or_else(
         || destination.as_os_str().to_os_string(),
@@ -489,7 +489,7 @@ pub(crate) fn clear_device_obstacle(
         }
     }
 
-    // upstream: delete.c:230-236 - whichever arm ran, the node is gone by the
+    // upstream: delete.c:325-345 - whichever arm ran, the node is gone by the
     // time delete_item() reports DR_SUCCESS; a rename already removed it, which
     // is the `ok == 2` fall-through to `del_unlink()` collapsing to ENOENT.
     match fast_io::destination_at::remove_file_secure(destination) {
@@ -497,13 +497,13 @@ pub(crate) fn clear_device_obstacle(
             context.register_progress();
             Ok(true)
         }
-        // upstream: delete.c:267 - `errno == ENOENT` maps to DR_SUCCESS.
+        // upstream: delete.c:377-378 - an ENOENT failure maps to DR_SUCCESS.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             context.register_progress();
             Ok(true)
         }
         Err(error) => {
-            // upstream: delete.c:264-266 - rsyserr(FERROR_XFER, errno,
+            // upstream: delete.c:373-375 - rsyserr(FERROR_XFER, errno,
             // "delete_file: %s(%s) failed", what, fbuf).
             logging::escape::eprint_terminal_fmt(format_args!(
                 "rsync: [generator] delete_file: unlink({}) failed: {}",
@@ -543,8 +543,8 @@ fn display_name(destination: &Path, relative: Option<&Path>) -> String {
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:91-181` - `delete_dir_contents()`
-/// - `delete.c:227-238` - the `make_backup` / `unlink` arm `delete_item()` takes per child
+/// - `delete.c:151-263` - `delete_dir_contents()`
+/// - `delete.c:322-347` - the `make_backup` / `unlink` arm `delete_item()` takes per child
 fn clear_contents(
     context: &mut CopyContext,
     directory: &Path,
@@ -586,10 +586,10 @@ fn clear_contents(
             continue;
         }
 
-        // upstream: delete.c:228 - `make_backups > 0 && !(flags &
+        // upstream: delete.c:323 - `make_backups > 0 && !(flags &
         // DEL_FOR_BACKUP) && (backup_dir || !is_backup_file(fbuf))`.
         if context.options().should_backup_before_delete(&name) {
-            // upstream: delete.c:230 - `make_backup(fbuf, True)`; the item is
+            // upstream: delete.c:325 - `make_backup(fbuf, True)`; the item is
             // unlinked outright right after whichever strategy placed the
             // backup, so the hard-link tier is skipped.
             if context
@@ -637,7 +637,7 @@ mod device_predicate_tests {
         meta.file_type().is_char_device().then_some(meta)
     }
 
-    /// upstream: `generator.c:2189` - without `write_devices` an `FT_DEVICE`
+    /// upstream: `generator.c:2595` - without `write_devices` an `FT_DEVICE`
     /// destination fails the keep condition, so `delete_item()` clears it.
     #[test]
     fn a_device_destination_is_an_obstacle_without_write_devices() {
@@ -712,7 +712,7 @@ mod device_predicate_tests {
     /// after the destination was entered: the unlink must be refused, not run on
     /// the same name outside.
     ///
-    /// upstream: `syscall.c:914` - `do_unlink_at()` opens the parent with
+    /// upstream: `syscall.c:1298` - `do_unlink_at()` opens the parent with
     /// `secure_relative_dirfd()`.
     #[test]
     fn a_swapped_parent_does_not_redirect_the_unlink() {

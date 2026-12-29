@@ -19,7 +19,7 @@
 //! without file-before-directory distinction, implicit trailing '/', or the
 //! "."-sorts-first rule (that special case is gated on `t_PATH`, which pre-29
 //! never produces).
-//! upstream: flist.c:3814 - `protocol_version >= 29 ? t_PATH : t_ITEM`
+//! upstream: flist.c:3906 - `protocol_version >= 29 ? t_PATH : t_ITEM`
 
 use std::cmp::Ordering;
 
@@ -129,7 +129,7 @@ pub(super) fn compare_entry_with_name(
 /// For a writer that numbers entries it no longer holds, such as a local copy
 /// recording a batch.
 ///
-/// upstream: flist.c:3796-3940 `f_name_cmp()`.
+/// upstream: flist.c:3888-4032 `f_name_cmp()`.
 #[must_use]
 pub fn compare_wire_names(
     a: &[u8],
@@ -173,7 +173,7 @@ pub fn compare_file_entries_pre29(a: &FileEntry, b: &FileEntry) -> Ordering {
 /// included. Two rooted names share the slash, so their order is that of the
 /// rest.
 ///
-/// upstream: flist.c:3861-3864 - the dirname of a rooted top-level name is
+/// upstream: flist.c:3953-3956 - the dirname of a rooted top-level name is
 /// empty, and `f_name_cmp()` supplies the '/' that follows it.
 fn compare_names_pre29(a: &[u8], rooted_a: bool, b: &[u8], rooted_b: bool) -> Ordering {
     match (rooted_a, rooted_b) {
@@ -195,16 +195,16 @@ fn compare_rooted_with_unrooted_pre29(rooted: &[u8], other: &[u8]) -> Ordering {
 /// the unrooted `other`. Returns where the rooted name sorts.
 ///
 /// The receiver strips the slash only after its sort (upstream:
-/// flist.c:3662-3674), so both sides order the two names with it in place.
+/// flist.c:3754-3766), so both sides order the two names with it in place.
 fn compare_rooted_with_unrooted(other: &[u8], other_key: &SortKey) -> Ordering {
-    // upstream: flist.c:3828-3840, flist.c:3855-3856 - a rooted name has a
+    // upstream: flist.c:3920-3932, flist.c:3947-3948 - a rooted name has a
     // dirname, which makes it a t_PATH. The "." root and a top-level
     // non-directory are t_ITEMs, and an item sorts ahead of a path.
     let other_is_path = other_key.is_dir || other_key.last_slash != u32::MAX;
     if other == b"." || !other_is_path {
         return Ordering::Greater;
     }
-    // upstream: flist.c:3861-3864, flist.c:3922 - the rooted name's first
+    // upstream: flist.c:3953-3956, flist.c:4014 - the rooted name's first
     // byte is its '/', compared with the first byte of the other path.
     b'/'.cmp(other.first().unwrap_or(&0))
 }
@@ -215,10 +215,10 @@ fn compare_rooted_with_unrooted(other: &[u8], other_key: &SortKey) -> Ordering {
 /// At protocol < 29, upstream `f_name_cmp()` uses `t_path = t_ITEM`,
 /// meaning directories are NOT treated specially - no implicit trailing
 /// slash, no files-before-dirs. This is a simple lexicographic sort.
-/// upstream: flist.c:3814 - `protocol_version >= 29 ? t_PATH : t_ITEM`
+/// upstream: flist.c:3906 - `protocol_version >= 29 ? t_PATH : t_ITEM`
 ///
 /// There is also NO "." sorts-first rule here. Upstream's special case
-/// (`flist.c:3820` and its `c2` twin at `:3833`) is gated on
+/// (`flist.c:3923` and its `c2` twin at `:3936`) is gated on
 /// `type1 == t_PATH`, and `t_path` is `t_ITEM` below protocol 29, so the
 /// branch can never be taken. The root marker "." is compared as the plain
 /// byte 0x2E, which puts every name starting below 0x2E (`!"#$%&'()*+,-`
@@ -330,7 +330,7 @@ fn compare_with_keys(bytes_a: &[u8], key_a: &SortKey, bytes_b: &[u8], key_b: &So
 ///
 /// - `flist.c:flist_sort_and_clean()` - Called after `send_file_list()`
 ///   and `recv_file_list()` to sort entries.
-/// - `flist.c:2178` `fsort()` - `if (use_qsort) qsort(...); else fsort_tmp(...);`
+/// - `flist.c:2255` `fsort()` - `if (use_qsort) qsort(...); else fsort_tmp(...);`
 pub fn sort_file_list(file_list: &mut [FileEntry], use_qsort: bool, protocol_pre29: bool) {
     let n = file_list.len();
     if n <= 1 {
@@ -347,7 +347,7 @@ pub fn sort_file_list(file_list: &mut [FileEntry], use_qsort: bool, protocol_pre
 
     if protocol_pre29 {
         // Protocol < 29: plain lexicographic sort, no file-before-dir.
-        // upstream: flist.c:3814 - t_path = t_ITEM at protocol < 29.
+        // upstream: flist.c:3906 - t_path = t_ITEM at protocol < 29.
         let cmp = |a: &SortKey, b: &SortKey| {
             let bytes_a = file_list[a.index as usize].name_bytes();
             let bytes_b = file_list[b.index as usize].name_bytes();
@@ -419,7 +419,7 @@ pub struct CleanResult {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:3609-3626` - "If one is a dir and the other is not, we want to
+/// - `flist.c:3712-3729` - "If one is a dir and the other is not, we want to
 ///   keep the dir because it might have contents in the list. Otherwise keep
 ///   the first one." When both are dirs, upstream merges the vital flags into
 ///   the survivor (`fp->flags |= file->flags & (FLAG_TOP_DIR|FLAG_CONTENT_DIR)`).
@@ -435,7 +435,7 @@ pub(super) fn resolve_duplicate(
         // Keep the directory (write) over the plain file (read).
         (true, false) => false,
         // Both directories - keep the first and merge the vital flags into it.
-        // upstream: flist.c:3628-3632 (!am_sender) `fp->flags |= file->flags &
+        // upstream: flist.c:3720-3724 (!am_sender) `fp->flags |= file->flags &
         // (FLAG_TOP_DIR|FLAG_CONTENT_DIR); fp->flags &= file->flags |
         // ~FLAG_IMPLIED_DIR;`. oc holds FLAG_IMPLIED_DIR as a top directory
         // without content, so the survivor is implied only if both were, and
@@ -464,10 +464,10 @@ pub(super) fn resolve_duplicate(
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:3608-3615` - "Make sure that this directory doesn't duplicate a
+/// - `flist.c:3700-3707` - "Make sure that this directory doesn't duplicate a
 ///   non-directory earlier in the list." Upstream sets `file->mode = S_IFREG`
 ///   and calls `flist_find()` with `flist->high` at the previous kept entry.
-/// - `flist.c:3383-3421` - `flist_find()`, a binary search that walks off
+/// - `flist.c:3475-3513` - `flist_find()`, a binary search that walks off
 ///   cleared slots.
 fn find_regfile_dup(file_list: &[FileEntry], dir_idx: usize) -> Option<usize> {
     let dir = &file_list[dir_idx];
@@ -531,9 +531,9 @@ fn find_regfile_dup(file_list: &[FileEntry], dir_idx: usize) -> Option<usize> {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:3561-3649 flist_sort_and_clean()` - the sort + duplicate-clean.
-/// - `flist.c:3576-3587` - `am_sender && !inc_recurse` skips the clean loop.
-/// - `flist.c:3634 clear_file()` - the receiver tombstones the dropped slot.
+/// - `flist.c:3664-3752 flist_sort_and_clean()` - the sort + duplicate-clean.
+/// - `flist.c:3679-3690` - `am_sender && !inc_recurse` skips the clean loop.
+/// - `flist.c:3737 clear_file()` - the receiver tombstones the dropped slot.
 #[must_use]
 pub fn flist_clean(
     mut file_list: Vec<FileEntry>,
@@ -546,14 +546,14 @@ pub fn flist_clean(
         return (file_list, stats);
     }
 
-    // upstream: flist.c:3595-3598 - a non-incremental sender sets `i = used - 1`
+    // upstream: flist.c:3687-3690 - a non-incremental sender sets `i = used - 1`
     // so the clean loop never runs; it transmits duplicates as-is so the
     // receiver's tombstones keep NDX aligned with this full array.
     if am_sender && !inc_recurse {
         return (file_list, stats);
     }
 
-    // upstream: flist.c:3587-3594 - anchor `prev` on the first active entry.
+    // upstream: flist.c:3679-3686 - anchor `prev` on the first active entry.
     // A freshly sorted list has no tombstones, but scan defensively.
     let mut prev = 0usize;
     while prev < len && !file_list[prev].is_active() {
@@ -570,7 +570,7 @@ pub fn flist_clean(
             continue;
         }
 
-        // upstream: flist.c:3606-3617 - a duplicate is either the same name as
+        // upstream: flist.c:3698-3709 - a duplicate is either the same name as
         // the previous kept entry, or (for a directory) an earlier same-named
         // non-dir found via flist_find(). Names compare as raw bytes
         // (`f_name_cmp()`), so distinct non-UTF-8 names never collide.
@@ -590,7 +590,7 @@ pub fn flist_clean(
             continue;
         };
 
-        // upstream: flist.c:3618-3646 - keep the directory over a plain file
+        // upstream: flist.c:3710-3738 - keep the directory over a plain file
         // (it may have contents in the list), else keep the first; the receiver
         // tombstones the dropped slot in place. `resolve_duplicate` returns
         // `true` when the later entry `i` wins.
@@ -793,7 +793,7 @@ mod tests {
     /// array length and every NDX slot, rather than compacting and renumbering.
     /// A shorter list would desync the receiver's NDX from an upstream sender's
     /// full un-deduped array (received "non-regular file" / silent corruption).
-    /// upstream: flist.c:3645 clear_file() drops the slot without moving others.
+    /// upstream: flist.c:3737 clear_file() drops the slot without moving others.
     #[test]
     fn flist_clean_tombstones_file_duplicates_in_place() {
         // Two files with same name - keep first, tombstone the second slot.
@@ -859,7 +859,7 @@ mod tests {
         // A duplicate directory carrying TOP_DIR must pass that flag to the
         // survivor: TOP_DIR scopes --delete, so dropping it on merge would
         // wrongly make the surviving directory eligible for deletion.
-        // upstream: flist.c:3631 `fp->flags |= file->flags & FLAG_TOP_DIR`.
+        // upstream: flist.c:3723 `fp->flags |= file->flags & FLAG_TOP_DIR`.
         let mut dir1 = make_dir("subdir");
         dir1.set_top_dir(false);
         let mut dir2 = make_dir("subdir");
@@ -876,7 +876,7 @@ mod tests {
     /// recursed into from the first. Neither names it on the command line, so
     /// the survivor has content but is no top directory, in either order.
     ///
-    /// upstream: flist.c:1480-1485 with the merge at flist.c:3628-3632.
+    /// upstream: flist.c:1499-1504 with the merge at flist.c:3720-3724.
     #[test]
     fn flist_clean_keeps_an_implied_parent_out_of_the_top_dirs() {
         // (top, content) of the pair, and of the survivor. (true, false) is an
@@ -927,7 +927,7 @@ mod tests {
 
     /// A non-incremental SENDER must skip the clean pass entirely and transmit
     /// duplicates as-is; otherwise it would ship fewer entries than the receiver
-    /// tombstones, desyncing the wire NDX. upstream: flist.c:3595-3598.
+    /// tombstones, desyncing the wire NDX. upstream: flist.c:3687-3690.
     #[test]
     fn flist_clean_sender_noninc_skips_dedup() {
         let entries = vec![make_file("dup"), make_file("dup"), make_file("z")];
@@ -951,7 +951,7 @@ mod tests {
 
     /// A directory that duplicates a NON-ADJACENT same-named non-dir (separated
     /// by an entry that sorts before the dir's implicit trailing '/') must still
-    /// be detected and the file dropped. upstream: flist.c:3608-3615 flist_find()
+    /// be detected and the file dropped. upstream: flist.c:3700-3707 flist_find()
     /// as-regfile. This is the #145 half of the fix.
     #[test]
     fn flist_clean_dir_dups_nonadjacent_regfile() {
@@ -975,7 +975,7 @@ mod tests {
     /// files sort between the two. Files sort before every directory of their
     /// level, so the twin of dir `n` can sit any distance back; when the file
     /// survives, the receiver creates it and every entry below `n/` fails.
-    /// upstream: flist.c:3608-3615 - `flist_find()` binary-searches for it.
+    /// upstream: flist.c:3700-3707 - `flist_find()` binary-searches for it.
     #[test]
     fn flist_clean_dir_dups_regfile_behind_unrelated_files() {
         let mut entries = vec![
@@ -1026,7 +1026,7 @@ mod tests {
     }
 
     /// Two distinct names that are not valid UTF-8 must both survive the clean
-    /// pass. Upstream compares raw name bytes (flist.c:3606 `f_name_cmp()`), so
+    /// pass. Upstream compares raw name bytes (flist.c:3952 `f_name_cmp()`), so
     /// `f\xef` and `g\xef` are different entries; a lossy comparison that maps
     /// every non-UTF-8 name to the same string would tombstone the second one
     /// and the receiver would silently skip it with exit code 0.
@@ -1220,7 +1220,7 @@ mod tests {
 
     /// Protocol < 29: directories do NOT sort after files at the same level.
     /// Plain lexicographic byte comparison, no implicit trailing '/'.
-    /// upstream: flist.c:3814 - `t_path = t_ITEM` at protocol < 29.
+    /// upstream: flist.c:3906 - `t_path = t_ITEM` at protocol < 29.
     #[test]
     fn pre29_no_files_before_dirs() {
         let mut entries = vec![make_file("zebra.txt"), make_dir("aardvark")];
@@ -1233,7 +1233,7 @@ mod tests {
     /// Protocol < 29 has NO "."-sorts-first rule: "." is compared as the plain
     /// byte 0x2E, so any name whose first byte is below 0x2E sorts BEFORE it.
     ///
-    /// Upstream's special case (`flist.c:3831`, `:3833`) is gated on
+    /// Upstream's special case (`flist.c:3923`, `:3936`) is gated on
     /// `type1 == t_PATH`, and `t_path` is `t_ITEM` below protocol 29, so it can
     /// never fire. Because "." is entry 0 of nearly every transfer
     /// (`flist.c:send_file_list()`), hoisting it unconditionally would shift every later
@@ -1259,7 +1259,7 @@ mod tests {
     }
 
     /// A writer that numbers entries by name alone must get the order the list
-    /// itself is sorted in, at either protocol (flist.c:3814).
+    /// itself is sorted in, at either protocol (flist.c:3906).
     #[test]
     fn wire_names_sort_like_the_list_they_number() {
         for (pre29, expected) in [
@@ -1317,7 +1317,7 @@ mod tests {
             vec!["!bang", "-dash", ".", "abc.txt", "sub", "sub/x"]
         );
 
-        // Protocol 29+ keeps the "." special case (upstream flist.c:3831).
+        // Protocol 29+ keeps the "." special case (upstream flist.c:3923).
         let mut modern = build();
         sort_file_list(&mut modern, false, false);
         let names: Vec<&str> = modern.iter().map(FileEntry::name).collect();
@@ -1397,7 +1397,7 @@ mod tests {
 
     /// WHY: both sides number the list by this order, and rsync 3.5.2 sorts a
     /// `--relative` list before the receiver strips the leading slashes
-    /// (flist.c:3319, flist.c:3662-3674). The order below is the one a 3.5.2
+    /// (flist.c:3411, flist.c:3754-3766). The order below is the one a 3.5.2
     /// receiver itemized for `rsync -aR /tmp/x/src/ abc/b zzz/c host:dst/`:
     /// the rooted names first, because '/' sorts ahead of 'a'. Sorting the
     /// stripped names instead puts `abc` ahead of `tmp` and shifts every NDX.
@@ -1436,9 +1436,9 @@ mod tests {
     }
 
     /// WHY: a rooted name has a dirname, so `f_name_cmp()` makes it a t_PATH
-    /// (flist.c:3837-3840). The `.` root and a top-level non-directory are
-    /// t_ITEMs and sort ahead of it (flist.c:3855-3856), and against another
-    /// path its '/' is compared as a byte (flist.c:3861-3864), which puts a
+    /// (flist.c:3929-3932). The `.` root and a top-level non-directory are
+    /// t_ITEMs and sort ahead of it (flist.c:3947-3948), and against another
+    /// path its '/' is compared as a byte (flist.c:3953-3956), which puts a
     /// directory whose name starts below '/' ahead of it.
     #[test]
     fn rooted_names_sort_after_items_and_as_a_slash_among_paths() {
@@ -1465,7 +1465,7 @@ mod tests {
     }
 
     /// WHY: the `/.` a sender lists for `-R /` leads the rooted names, as `.`
-    /// leads the unrooted ones (flist.c:3831-3834), but it is still a t_PATH
+    /// leads the unrooted ones (flist.c:3923-3926), but it is still a t_PATH
     /// against an unrooted name.
     #[test]
     fn rooted_dot_leads_only_the_rooted_names() {
@@ -1525,10 +1525,10 @@ mod tests {
     }
 
     /// Every pairing of the four directory states the wire can carry, merged
-    /// as flist.c:3628-3632 does: the survivor is an implied parent only when
+    /// as flist.c:3720-3724 does: the survivor is an implied parent only when
     /// both copies were. A directory named on its own `--files-from` line and
     /// also implied by another line is a requested directory, so
-    /// `--no-implied-dirs` must still set its attributes (generator.c:1848).
+    /// `--no-implied-dirs` must still set its attributes (generator.c:2238).
     #[test]
     fn duplicate_directory_stays_implied_only_if_both_copies_were() {
         // (top_dir, content_dir); implied is a top directory without content.

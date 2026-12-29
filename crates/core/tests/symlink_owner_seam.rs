@@ -16,7 +16,7 @@ fn foreign_uid() -> u32 {
 }
 
 /// The operator's own symlink is followed; the same link judged as another
-/// user's is refused with ELOOP, as syscall.c:560 refuses it.
+/// user's is refused with ELOOP, as syscall.c:665 refuses it.
 #[test]
 fn an_override_armed_in_a_consumer_crate_changes_the_walk() {
     let temp = tempfile::tempdir().expect("tempdir");

@@ -26,7 +26,7 @@
 //!
 //! # Upstream Reference
 //!
-//! The command splitting follows upstream `main.c:do_cmd()` (main.c:547-578).
+//! The command splitting follows upstream `main.c:do_cmd()` (main.c:569-600).
 //!
 //! Deviation from upstream: `parse_shell_command` honours backslash escapes and
 //! splits on any whitespace; upstream splits on spaces only, has no backslash

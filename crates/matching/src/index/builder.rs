@@ -80,7 +80,7 @@ impl DeltaSignatureIndex {
     /// single block is short still yields an index: upstream runs
     /// `build_hash_table()` + `hash_search()` for any `s->count > 0`
     /// (`match.c:match_sums()`), and its short-block rule
-    /// (`l = MIN(blength, len-offset) == s->sums[i].len`, `match.c:254-256`)
+    /// (`l = MIN(blength, len-offset) == s->sums[i].len`, `match.c:267-278`)
     /// then matches that lone block through the EOF tail probe. Returning
     /// `None` here would send such a file entirely as literal data. Only a
     /// signature with no blocks at all - an empty basis, which upstream also

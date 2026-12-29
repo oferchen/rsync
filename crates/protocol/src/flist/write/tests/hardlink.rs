@@ -45,7 +45,7 @@ fn write_hardlink_follower_round_trip_protocol_30() {
     let mut buf = Vec::new();
     let mut writer = FileListWriter::new(protocol).with_preserve_hard_links(true);
 
-    // A follower must reference an already-seen leader (upstream flist.c:1106).
+    // A follower must reference an already-seen leader (upstream flist.c:1123).
     // Write the leader at NDX 0 and the follower at NDX 1 pointing back to it.
     let mut leader = FileEntry::new_file("file1.txt".into(), 100, 0o644);
     leader.set_hardlink_idx(u32::MAX);
@@ -520,7 +520,7 @@ fn entry_after_abbreviated_follower_is_diffed_against_the_follower() {
 }
 
 /// Device variant: the follower carries its leader's rdev major into the
-/// static on both sides (upstream `flist.c:send_file_entry()` line 764 and
+/// static on both sides (upstream `flist.c:send_file_entry()` line 785 and
 /// `recv_file_entry()` lines 1131-1134), so a later device with the leader's
 /// major is sent with `XMIT_SAME_RDEV_MAJOR` and must decode to that major.
 #[test]

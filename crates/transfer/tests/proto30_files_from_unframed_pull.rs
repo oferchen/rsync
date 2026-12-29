@@ -13,12 +13,12 @@
 //!
 //! # Upstream Reference
 //!
-//! - 3.0.9 `main.c:978` start_server() - input multiplexed for protocol >= 30.
-//! - 3.0.9 `io.c:685-741` read_timeout() - the client forwards the names raw,
+//! - 3.0.9 `main.c:1035` start_server() - input multiplexed for protocol >= 30.
+//! - 3.0.9 `io.c:724-780` read_timeout() - the client forwards the names raw,
 //!   newlines rewritten to NULs, then a lone NUL as the end marker.
-//! - 3.0.9 `io.c:797` read_line() - the sender reads them with a raw `read()`.
-//! - 3.5.1 `io.c:1400-1405` start_filesfrom_forwarding() and
-//!   `flist.c:2792-2798` send_file_list() - `MPLX_TO_BUFFERED` below 31.
+//! - 3.0.9 `io.c:836` read_line() - the sender reads them with a raw `read()`.
+//! - 3.5.1 `io.c:1499-1504` start_filesfrom_forwarding() and
+//!   `flist.c:2880-2886` send_file_list() - `MPLX_TO_BUFFERED` below 31.
 
 #![cfg(unix)]
 

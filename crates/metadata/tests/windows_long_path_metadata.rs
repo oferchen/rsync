@@ -210,7 +210,7 @@ fn long_path_ads_round_trip() {
     // Read the xattrs back; the boundary path here is
     // `fast_io::alternate_streams::list_names` feeding `FindFirstStreamW`. The wire
     // encoder prefixes the local stream name with `user.` on non-Linux
-    // peers (matches upstream xattrs.c:546-558).
+    // peers (matches upstream xattrs.c:549-561).
     let wire = read_xattrs_for_wire(&file, &XattrSendOptions::new(XattrRole::Sender))
         .expect("read ADS on long path");
     let expected_wire_name: &[u8] = b"user.Zone.Identifier";

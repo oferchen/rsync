@@ -7,7 +7,7 @@
 /// Records a global-section directive value, overwriting whatever an earlier
 /// occurrence of the same directive stored.
 ///
-/// upstream: loadparm.c:498-590 do_parameter() - the parameter pointer is
+/// upstream: loadparm.c:516-608 do_parameter() - the parameter pointer is
 /// resolved from parm_table and assigned unconditionally, with no seen-set and
 /// no duplicate check, so a directive repeated in one config file keeps its
 /// last value. Routing every global slot through this one helper keeps that
@@ -90,11 +90,11 @@ fn apply_global_directive(
     {
         return Ok(());
     }
-    // upstream: loadparm.c:330 RETURN_EXPANDED - a global string is expanded on
+    // upstream: loadparm.c:333 RETURN_EXPANDED - a global string is expanded on
     // its first read, which for these is before any connection variable is
-    // set (clientserver.c:187, :1480-1519, :1594, :1851; socket.c:610), so
+    // set (clientserver.c:199, :1566-1606, :1683, :1937; socket.c:611), so
     // only the daemon's own environment can resolve a reference. A typed
-    // parameter is expanded here too, before it is parsed (loadparm.c:525-534).
+    // parameter is expanded here too, before it is parsed (loadparm.c:543-552).
     let expanded;
     let value = if EARLY_READ_GLOBALS.contains(&key) || is_typed_parameter(key) {
         expanded = expand_environment_vars(value);
@@ -128,16 +128,16 @@ fn apply_global_directive(
         }
         "motdfile" if value.is_empty() => state.motd_lines.clear(),
         "motdfile" => {
-            // upstream: clientserver.c:187-192 opens `lp_motd_file()` as given,
+            // upstream: clientserver.c:199-204 opens `lp_motd_file()` as given,
             // so a relative value resolves against the daemon's cwd.
             let motd_path = daemon_parameter_path(value.trim());
-            // upstream: clientserver.c:192 reads the motd through
+            // upstream: clientserver.c:204 reads the motd through
             // `open_no_attacker_symlinks()`. The daemon is typically root here,
             // so a symlink planted at any component of an operator-named motd
             // path would otherwise splice an arbitrary file into the greeting.
             // An unreadable motd is NOT fatal. upstream opens the file per
             // connection and keeps the failure local to the greeting
-            // (clientserver.c:188-197):
+            // (clientserver.c:204-224):
             //
             //     int motd_fd = open_no_attacker_symlinks(motd, O_RDONLY, 0);
             //     FILE *f = motd_fd >= 0 ? fdopen(motd_fd, "r") : NULL;
@@ -184,7 +184,7 @@ fn apply_global_directive(
             state.global_secrets_file = None;
             state.module_defaults.secrets_file = Some(None);
         }
-        // upstream: authenticate.c:131-159 check_secret() opens the value as
+        // upstream: authenticate.c:198-226 check_secret() opens the value as
         // given when a client authenticates, so a missing or unusable file
         // fails only that authentication, never the config load.
         "secretsfile" => {
@@ -223,7 +223,7 @@ fn apply_global_directive(
         // value is stored as "" (loadparm.c string_set) and replaces the
         // DEFAULT_LOCK_FILE default, so a limited module then fails to open it.
         "lockfile" => {
-            // upstream: clientserver.c:795 reads `lp_lock_file(i)` per module,
+            // upstream: clientserver.c:831 reads `lp_lock_file(i)` per module,
             // so a reference is resolved for each connection; the template
             // travels to every module that sets no `lock file` of its own.
             state.module_defaults.lock_file_template =
@@ -315,7 +315,7 @@ fn apply_global_directive(
         // connection state exists: `auto` (the default) only while the
         // listener is under load, `always` for every client, `never` for none.
         // Values compare case-insensitively like upstream's P_ENUM labels
-        // (loadparm.c:575-586), but an unknown value is a hard error rather
+        // (loadparm.c:593-604), but an unknown value is a hard error rather
         // than ignored, so an operator never believes a policy is in force that
         // is not. Global-only like the other QUIC directives.
         #[cfg(feature = "quic")]
@@ -363,7 +363,7 @@ fn apply_global_directive(
         // upstream: daemon-parm.txt:54 - `syslog facility` ENUM sets the syslog
         // facility for daemon log messages (e.g., "daemon", "local0"-"local7").
         "syslogfacility" => {
-            // upstream: loadparm.c:575-586 `case P_ENUM` - a facility name is
+            // upstream: loadparm.c:593-604 `case P_ENUM` - a facility name is
             // stored as that facility, otherwise `atoi(value) > 0` stores the
             // raw number, and any other value leaves the setting unchanged.
             let facility = match logging_sink::canonical_syslog_facility(value) {
@@ -402,9 +402,9 @@ fn apply_global_directive(
         }
         // upstream: daemon-parm.txt `Locals:` `uid` is P_LOCAL. A value in the
         // global section is the default `lp_uid(module_id)` every module
-        // inherits (clientserver.c:833); it is NOT a process-wide daemon drop.
+        // inherits (clientserver.c:873); it is NOT a process-wide daemon drop.
         // Conflating it with the P_GLOBAL `daemon uid` made a root daemon drop
-        // every uid-less module to `nobody` (clientserver.c:833 `am_root ?
+        // every uid-less module to `nobody` (clientserver.c:873 `am_root ?
         // NOBODY_USER`) even when the operator set a global `uid = 0`.
         "uid" if value.is_empty() => state.module_defaults.uid = Some(None),
         "uid" => {
@@ -414,7 +414,7 @@ fn apply_global_directive(
         }
         // upstream: daemon-parm.txt `Locals:` `gid` is P_LOCAL - the global
         // value is the default `lp_gid(module_id)` every module inherits
-        // (clientserver.c:844), distinct from the P_GLOBAL `daemon gid` drop.
+        // (clientserver.c:884), distinct from the P_GLOBAL `daemon gid` drop.
         "gid" if value.is_empty() => state.module_defaults.gid = Some(None),
         "gid" => {
             state.module_defaults.gid = Some(Some(
@@ -423,7 +423,7 @@ fn apply_global_directive(
         }
         // upstream: daemon-parm.txt `Globals:` `daemon_uid`/`daemon_gid` are
         // P_GLOBAL. `daemon uid` sets the process-wide uid, applied per
-        // connection by `start_daemon()` (clientserver.c:1509 `lp_daemon_uid`).
+        // connection by `start_daemon()` (clientserver.c:1606 `lp_daemon_uid`).
         // Deviation from upstream: oc drops to it once, before the accept loop.
         "daemonuid" if value.is_empty() => state.daemon_uid = None,
         "daemonuid" => {
@@ -434,7 +434,7 @@ fn apply_global_directive(
                 line_number,
             );
         }
-        // upstream: clientserver.c:1506 `lp_daemon_gid` - `daemon gid` sets the
+        // upstream: clientserver.c:1603 `lp_daemon_gid` - `daemon gid` sets the
         // process-wide gid; oc's listener drops to it before the accept loop.
         "daemongid" if value.is_empty() => state.daemon_gid = None,
         "daemongid" => {
@@ -479,7 +479,7 @@ fn apply_global_directive(
             store_global_directive(&mut state.proxy_protocol, parsed, canonical, line_number);
         }
         "proxyprotocolhosts" => {
-            // upstream: access.c:375-381 `allow_proxy_protocol_peer()` reads
+            // upstream: access.c:386-393 `allow_proxy_protocol_peer()` reads
             // the list with `if (!list || !*list) return 0;`, so an empty
             // value is legal config that trusts nobody - which the empty
             // pattern set expresses, since nothing matches against it.
@@ -510,7 +510,7 @@ fn apply_global_directive(
         //
         // Last-wins here too: `do_parameter()` resolves the same parameter
         // pointer whether the section is global or a module and assigns it
-        // through `string_set()` (loadparm.c:498-590), so a repeated global
+        // through `string_set()` (loadparm.c:516-608), so a repeated global
         // `exclude` REPLACES the default rather than extending it, and an
         // empty one clears it.
         "exclude" => state.module_defaults.exclude = Some(rule_value(value)),
@@ -529,7 +529,7 @@ fn apply_global_directive(
                 state.module_defaults.transfer_logging = Some(parsed);
             }
         }
-        // upstream: log.c:871 - an empty format writes no per-file rows; it
+        // upstream: log.c:1066 - an empty format writes no per-file rows; it
         // still replaces the built-in default.
         "logformat" => state.module_defaults.log_format = Some(value.to_owned()),
         // `log file` feeds TWO consumers, because upstream reads it through two
@@ -537,23 +537,23 @@ fn apply_global_directive(
         // value is the default every module inherits - that is the
         // `module_defaults` half. But `FN_LOCAL_STRING(lp_log_file, log_file)`
         // also resolves to the global value at `module_id < 0`, and
-        // `daemon_main` calls `log_init(0)` (clientserver.c:1789) at startup,
+        // `daemon_main` calls `log_init(0)` (clientserver.c:1940) at startup,
         // before any connection selects a module. That startup read is the
         // `state.log_file` half, and it is what opens the daemon-wide log that
         // carries the listening banner and every pre-module diagnostic
-        // (`clientserver.c:1394`'s proxy rejection among them).
+        // (`clientserver.c:1475`'s proxy rejection among them).
         //
         // Recording only the module default leaves `log_init`'s equivalent with
         // nothing to open, so the log file is never created and those lines are
         // lost - measured against rsync 3.5.1, which writes three of them here.
-        // upstream: log.c:225-228 - an empty name opens no log file.
+        // upstream: log.c:317-320 - an empty name opens no log file.
         "logfile" if value.is_empty() => {
             state.module_defaults.log_file = Some(None);
             state.log_file = None;
         }
         "logfile" => {
             state.module_defaults.log_file = Some(Some(daemon_parameter_path(value)));
-            // upstream: log.c:224 - the startup `log_init(0)` reads the
+            // upstream: log.c:316 - the startup `log_init(0)` reads the
             // global value before any connection variable exists.
             let startup = daemon_parameter_path(&expand_environment_vars(value));
             store_global_directive(&mut state.log_file, startup, canonical, line_number);
@@ -569,8 +569,8 @@ fn apply_global_directive(
         // `timeout` feeds TWO consumers, for the same reason `log file` does.
         // It is `P_LOCAL`, so the global value is every module's default - the
         // `module_defaults` half. But `daemon_handshake_timeout(-1)`
-        // (clientserver.c:92-100) reads `lp_timeout(-1)`, i.e. the GLOBAL value,
-        // and clientserver.c:1441 arms it BEFORE any module has been selected,
+        // (clientserver.c:96-104) reads `lp_timeout(-1)`, i.e. the GLOBAL value,
+        // and clientserver.c:1535 arms it BEFORE any module has been selected,
         // to bound the pre-module handshake. Recording only the module default
         // leaves that phase reading nothing and silently falling back to the
         // 60s built-in bound.
@@ -667,7 +667,7 @@ fn apply_global_directive(
             }
         }
         // Same storage rule as the module-scoped arms in module_directives.rs:
-        // parse_filter_file() (clientserver.c:934-951) opens the stored value
+        // parse_filter_file() (clientserver.c:974-991) opens the stored value
         // as given, so a relative path resolves against the daemon's cwd at
         // read time - never against the config file's directory.
         "excludefrom" => {
@@ -676,7 +676,7 @@ fn apply_global_directive(
         "includefrom" => {
             state.module_defaults.include_from = Some(non_empty(value).map(daemon_parameter_path));
         }
-        // upstream: clientserver.c:1390 - read only by the listing.
+        // upstream: clientserver.c:1439 - read only by the listing.
         "comment" => {
             state.module_defaults.comment = Some(non_empty(value).map(expand_environment_vars));
         }
@@ -698,9 +698,9 @@ fn apply_global_directive(
         // upstream: daemon-parm.txt:20 - `auth users` is P_LOCAL, so a value in
         // the global section is the default every module inherits unless it sets
         // its own list (loadparm.c init_section/copy_section). Modules that omit
-        // `auth users` must then still authenticate (authenticate.c:288
+        // `auth users` must then still authenticate (authenticate.c:352
         // auth_server reads lp_auth_users), so store the list as the default.
-        // upstream: authenticate.c:297-298 - an empty list means no restriction.
+        // upstream: authenticate.c:379-380 - an empty list means no restriction.
         "authusers" => state.module_defaults.auth_users = Some(parse_auth_user_list(value)),
         // upstream: daemon-parm.txt:19 - `auth digest` is P_LOCAL, so a global
         // value becomes the floor every module inherits unless it sets its own.
@@ -708,9 +708,9 @@ fn apply_global_directive(
             state.module_defaults.auth_digest = Some(normalize_auth_digest(value));
         }
         // upstream: `path` is P_LOCAL, so a global value is the path every
-        // later module copies unless it sets its own (loadparm.c:394-398).
+        // later module copies unless it sets its own (loadparm.c:397-401).
         "path" => state.module_defaults.path = Some(PathBuf::from(strip_trailing_slashes(value))),
-        // upstream: loadparm.c:439 add_a_section() - a global `name` is copied into
+        // upstream: loadparm.c:452 add_a_section() - a global `name` is copied into
         // each new section and then overwritten by the section's own name.
         "name" => {}
         // Every other name is not a daemon parameter; the parser reported

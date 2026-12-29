@@ -1,6 +1,6 @@
 //! Conformance of the filter-rule wire decoder against upstream `parse_rule_tok`.
 //!
-//! `recv_filter_list()` (exclude.c:1971-1984) feeds peer-supplied bytes through
+//! `recv_filter_list()` (exclude.c:1991-2004) feeds peer-supplied bytes through
 //! the same `parse_rule_tok()` that parses a command-line rule, with
 //! `xflags = 0` at protocol >= 29. Every guard upstream applies to a filter rule
 //! therefore applies to a rule arriving over the wire.
@@ -14,7 +14,7 @@ use protocol::filters::{FilterRuleWireFormat, RuleType, read_filter_list};
 use std::io;
 
 /// Frames one rule the way `recv_filter_list()` reads it: 4-byte LE length,
-/// body, 4-byte LE zero terminator (upstream: exclude.c:1979-1984).
+/// body, 4-byte LE zero terminator (upstream: exclude.c:1999-2004).
 fn decode(payload: &[u8], version: u8) -> io::Result<Vec<FilterRuleWireFormat>> {
     let protocol = ProtocolVersion::from_supported(version).expect("supported version");
     let mut buf = Vec::new();
@@ -289,7 +289,7 @@ fn the_same_byte_is_a_valid_modifier_on_a_non_clear_rule() {
 //
 // Upstream has no protocol test in the modifier switch; the `p`-requires-30
 // and `s`/`r`-require-29 rules live in the SENDER (get_rule_prefix,
-// exclude.c:1865-1877).
+// exclude.c:1885-1897).
 
 #[test]
 fn perishable_is_accepted_at_protocol_29() {

@@ -58,8 +58,8 @@ fn push_into_module_with_temp_dir(temp_dir: &str, create: bool) -> (Result<(), S
 /// A module `temp dir` names a directory inside the module, whether it is
 /// written absolute or relative.
 ///
-/// upstream: options.c:2470-2471 re-roots an absolute `tmpdir` at the module
-/// (`sanitize_path(NULL, tmpdir, NULL, 0, SP_DEFAULT)`), and main.c:1059-1061
+/// upstream: options.c:2886-2887 re-roots an absolute `tmpdir` at the module
+/// (`sanitize_path(NULL, tmpdir, NULL, 0, SP_DEFAULT)`), and main.c:1118-1120
 /// do_recv() resolves a relative one from the destination it has chdir'd
 /// into. rsync 3.5.1 serves both configs below with exit 0.
 #[cfg(unix)]
@@ -75,7 +75,7 @@ fn daemon_module_temp_dir_resolves_inside_the_module() {
 /// A module `temp dir` that does not exist ends the push with upstream's
 /// message and `RERR_SYNTAX`.
 ///
-/// upstream: main.c:1067-1069 - `The temp-dir does not exist: %s` and
+/// upstream: main.c:1126-1128 - `The temp-dir does not exist: %s` and
 /// `exit_cleanup(RERR_SYNTAX)`.
 #[cfg(unix)]
 #[test]

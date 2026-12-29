@@ -21,10 +21,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `main.c:921-950` - `read_final_goodbye()`
-//! - `generator.c:2866-2870` - early del_stats path
-//! - `generator.c:2910-2914` - late del_stats path
-//! - `rsync.c:338-343` - NDX_DEL_STATS handling in `read_ndx_and_attrs()`
+//! - `main.c:978-1007` - `read_final_goodbye()`
+//! - `generator.c:3408-3414` - early del_stats path
+//! - `generator.c:3460-3464` - late del_stats path
+//! - `rsync.c:343-348` - NDX_DEL_STATS handling in `read_ndx_and_attrs()`
 
 use std::io::Cursor;
 
@@ -64,7 +64,7 @@ fn emit_daemon_sender_goodbye(scenario: GoodbyeScenario) -> Vec<u8> {
     let mut codec = create_ndx_codec(scenario.protocol);
 
     // Extended goodbye (protocol 31+) gates the NDX_DEL_STATS emission.
-    // upstream: generator.c:2952-3006
+    // upstream: generator.c:3408-3464
     let extended = scenario.protocol >= 31;
     if extended && scenario.send_del_stats {
         codec.write_ndx(&mut buf, NDX_DEL_STATS).unwrap();
@@ -116,7 +116,7 @@ fn golden_plain_push_proto29_ends_with_legacy_ndx_done() {
 ///
 /// - Modern NDX encoding for `NDX_DEL_STATS` (-3). Negative NDX values
 ///   start with the `0xFF` prefix and a delta against `prev_negative`
-///   (initialised to 1). upstream: io.c:2548-2592 - `write_ndx()`.
+///   (initialised to 1). upstream: io.c:2676-2720 - `write_ndx()`.
 /// - 5 varints: `files`, `dirs`, `symlinks`, `devices`, `specials`.
 /// - `0x00`: modern NDX encoding for `NDX_DONE` (-1).
 #[test]
@@ -183,7 +183,7 @@ fn golden_compression_does_not_alter_goodbye() {
 ///
 /// The `supports_extended_goodbye()` gate suppresses NDX_DEL_STATS on
 /// protocol < 31, so the wire stream is identical to a plain push.
-/// upstream: main.c:921-950 - extended exchange added in protocol 31.
+/// upstream: main.c:978-1007 - extended exchange added in protocol 31.
 #[test]
 fn golden_proto30_delete_does_not_emit_del_stats() {
     let stats = DeleteStats {

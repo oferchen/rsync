@@ -133,9 +133,9 @@ impl LocalCopyOptions {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:684` - `{"write-devices", 0, POPT_ARG_VAL, &write_devices, 1, 0, 0}`
-    /// - `generator.c:2148` - `!(stype == FT_REG || (write_devices && stype == FT_DEVICE))`
-    /// - `receiver.c:1187` - `write_to_device = write_devices && IS_DEVICE(st.st_mode)`
+    /// - `options.c:717` - `{"write-devices", 0, POPT_ARG_VAL, &write_devices, 1, 0, 0}`
+    /// - `generator.c:2595` - `!(stype == FT_REG || (write_devices && stype == FT_DEVICE))`
+    /// - `receiver.c:1328` - `write_to_device = write_devices && IS_DEVICE(st.st_mode)`
     #[must_use]
     #[doc(alias = "--write-devices")]
     pub const fn write_devices(mut self, write_devices: bool) -> Self {
@@ -178,7 +178,7 @@ impl LocalCopyOptions {
     /// (including symlinks, devices, FIFOs, and sockets) rather than skipping
     /// non-regular files as a real transfer would.
     ///
-    /// upstream: generator.c:1355 `list_file_entry()`.
+    /// upstream: generator.c:1633 `list_file_entry()`.
     #[must_use]
     pub const fn list_only(mut self, list_only: bool) -> Self {
         self.list_only = list_only;
@@ -246,7 +246,7 @@ impl LocalCopyOptions {
 
     /// Reports whether an existing device destination may be written through.
     ///
-    /// upstream: `options.c:685` `--write-devices`.
+    /// upstream: `options.c:717` `--write-devices`.
     #[must_use]
     pub const fn write_devices_enabled(&self) -> bool {
         self.write_devices

@@ -25,14 +25,14 @@
 //! - high-byte: `[0x80, 0x86, 0x80, 0x82]` / `[0x82, 0x80, 0x86, 0x80]`
 //!
 //! The high-byte case exercises the signed-byte path (`schar *buf` cast
-//! at upstream `checksum.c:307`); without sign-extension the s1/s2 values
+//! at upstream `checksum.c:346`); without sign-extension the s1/s2 values
 //! would diverge from upstream.
 //!
 //! # Upstream Reference
 //!
-//! - `target/interop/upstream-src/rsync-3.5.2/checksum.c:307` - signed
+//! - `target/interop/upstream-src/rsync-3.5.3/checksum.c:346` - signed
 //!   reinterpretation of buffer bytes for the rolling sum.
-//! - `target/interop/upstream-src/rsync-3.5.2/match.c:163-414` -
+//! - `target/interop/upstream-src/rsync-3.5.3/match.c:182-433` -
 //!   `hash_search()` consults strong checksum after a rolling-digest hit.
 
 use checksums::RollingChecksum;
@@ -107,7 +107,7 @@ fn low_byte_collision_pair_shares_rolling_digest() {
 }
 
 /// High-byte case: bytes `>= 0x80` exercise the signed-`schar` interpretation
-/// from upstream `checksum.c:307`. Without sign-extension the constructed
+/// from upstream `checksum.c:346`. Without sign-extension the constructed
 /// pair would produce divergent `s1`/`s2`, so this test is also a guard
 /// against any future regression of the unsigned-vs-signed bug fixed in
 /// PR #3560.

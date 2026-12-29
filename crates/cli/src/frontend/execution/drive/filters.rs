@@ -21,7 +21,7 @@ where
 {
     let cvs = filters::CvsSession::default();
     // upstream: options.c parses these in the client before any fork, where
-    // who_am_i() is "client" (rsync.c:989-990).
+    // who_am_i() is "client" (rsync.c:1076-1077).
     let filter_rules = build_filter_rules(inputs, &cvs, &ProcessFilterFiles { who: Role::Client })
         .map_err(|refusal| {
             let brand = stderr.brand();

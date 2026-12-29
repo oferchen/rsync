@@ -40,12 +40,12 @@
 //!   the only block-aligned matches available are at offsets
 //!   `0, block_size, ..., (K-1) * block_size`. After matching each
 //!   planted block the generator jumps forward by `block_size` bytes
-//!   (upstream `match.c:351-361`), so non-aligned sliding windows
+//!   (upstream `match.c:370-380`), so non-aligned sliding windows
 //!   inside the planted prefix are never probed.
 //!
 //! # Upstream Reference
 //!
-//! - `target/interop/upstream-src/rsync-3.5.2/match.c:237-288` -
+//! - `target/interop/upstream-src/rsync-3.5.3/match.c:256-307` -
 //!   `hash_search()` two-stage gate (rolling sum then strong sum).
 //! - zsync `librcksum/rsum.c:362-366` - bithash probe before the
 //!   hash-table descent (planned in #2059).

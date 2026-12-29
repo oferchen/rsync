@@ -7,15 +7,15 @@
 //! choice, incremental recursion, symlink-times, and so on) and must match
 //! upstream byte-for-byte or a peer negotiates the wrong feature set.
 //!
-//! upstream: options.c:2264 `server_options()` builds `argstr` (the compact flag
-//! string) and appends the capability letters; main.c:1205 `do_cmd()` execs the
+//! upstream: options.c:2634 `server_options()` builds `argstr` (the compact flag
+//! string) and appends the capability letters; main.c:1315 `do_cmd()` execs the
 //! remote shell with those args.
 //!
 //! The transfer is oriented as a PUSH (`src/ host:dst/`), so the client under
 //! test is the sender and advertises the full capability set including the
 //! inc-recurse `i` letter. This is the direction where the drop-in contract holds
 //! byte-for-byte: on a PULL oc deliberately suppresses `i` because its receive
-//! path clears CF_INC_RECURSE (compat.c:162 `set_allow_inc_recurse()`), so a pull
+//! path clears CF_INC_RECURSE (compat.c:167 `set_allow_inc_recurse()`), so a pull
 //! comparison would flag intended behaviour rather than a regression.
 //!
 //! This check observes the invocation directly: it runs each client with `-e`

@@ -1,8 +1,8 @@
 //! UTS-NEXTEST-EDGE.i: nextest port of the upstream
-//! `testsuite/chdir-symlink-race_test.py` security scenario.
+//! `testsuite/tests/path/chdir-symlink-race.py` security scenario.
 //!
 //! Upstream test source:
-//! `testsuite/chdir-symlink-race_test.py`
+//! `testsuite/tests/path/chdir-symlink-race.py`
 //! (3.5.0 rewrote the shell `.test` scripts as Python; the scenario is
 //! carried over unchanged from the 3.4.x `chdir-symlink-race.test`).
 //!

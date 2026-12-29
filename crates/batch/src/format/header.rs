@@ -52,10 +52,10 @@ impl BatchHeader {
     ///
     /// Format matches upstream rsync batch file layout:
     /// 1. Stream flags bitmap (i32) - `batch.c:113 write_int(fd, flags)`
-    /// 2. Protocol version (i32) - `io.c:2754 write_int(batch_fd, protocol_version)`
+    /// 2. Protocol version (i32) - `io.c:2889 write_int(batch_fd, protocol_version)`
     /// 3. Compat flags (varint, if protocol >= 30) -
-    ///    `io.c:2756 write_varint(batch_fd, compat_flags)`
-    /// 4. Checksum seed (i32) - `io.c:2757 write_int(batch_fd, checksum_seed)`
+    ///    `io.c:2891 write_varint(batch_fd, compat_flags)`
+    /// 4. Checksum seed (i32) - `io.c:2892 write_int(batch_fd, checksum_seed)`
     pub fn write_to<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         self.write_stream_flags(writer)?;
         self.write_protocol_fields(writer)
@@ -63,7 +63,7 @@ impl BatchHeader {
 
     /// Write the stream-flags bitmap that opens the header.
     ///
-    /// upstream: batch.c:113 write_int(fd, flags), called from main.c:1948
+    /// upstream: batch.c:113 write_int(fd, flags), called from main.c:2161
     /// as soon as the batch file is open.
     pub fn write_stream_flags<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         self.stream_flags
@@ -72,7 +72,7 @@ impl BatchHeader {
 
     /// Write the protocol fields that follow the stream flags.
     ///
-    /// upstream: io.c:2754-2764 start_write_batch() - protocol version, the
+    /// upstream: io.c:2882-2892 start_write_batch() - protocol version, the
     /// compat flags at protocol >= 30, then the checksum seed.
     pub fn write_protocol_fields<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         write_i32(writer, self.protocol_version)?;
@@ -86,21 +86,21 @@ impl BatchHeader {
     ///
     /// Format matches upstream rsync (same order as write_to):
     /// 1. Stream flags bitmap (i32) - `batch.c:118 read_int(fd)`
-    /// 2. Protocol version (i32) - read as `remote_protocol` via `compat.c:607`
-    /// 3. Compat flags (varint, if protocol >= 30) - `compat.c:752 read_varint(f_in)`
+    /// 2. Protocol version (i32) - read as `remote_protocol` via `compat.c:613`
+    /// 3. Compat flags (varint, if protocol >= 30) - `compat.c:777 read_varint(f_in)`
     /// 4. Checksum seed (i32) - read via normal protocol negotiation
     pub fn read_from<R: Read>(reader: &mut R) -> io::Result<Self> {
         // upstream: batch.c:118 batch_stream_flags = read_int(fd)
         let raw_bitmap = BatchFlags::read_raw(reader)?;
 
-        // upstream: compat.c:608 remote_protocol = read_int(f_in)
+        // upstream: compat.c:613 remote_protocol = read_int(f_in)
         let protocol_version = read_i32(reader)?;
 
         // Reconstruct flags with the correct protocol version mask
         // upstream: batch.c:125-128 protocol-version gating of flag bits
         let stream_flags = BatchFlags::from_bitmap(raw_bitmap, protocol_version);
 
-        // upstream: compat.c:761 compat_flags = read_varint(f_in)
+        // upstream: compat.c:777 compat_flags = read_varint(f_in)
         let compat_flags = if protocol_version >= 30 {
             Some(read_varint(reader)?)
         } else {

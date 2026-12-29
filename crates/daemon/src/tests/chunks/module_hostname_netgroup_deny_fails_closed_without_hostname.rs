@@ -7,7 +7,7 @@
 /// would let a client evade a deny rule simply by lacking a PTR record. The
 /// fail-closed guard (GHSA-rjfm-3w2m-jf4f) must therefore treat `@netgroup`
 /// deny rules as requiring a hostname, matching upstream's `if (!host || !*host)
-/// return 0` bail-out before the membership test (access.c:40-41).
+/// return 0` bail-out before the membership test (access.c:44-45).
 ///
 /// upstream: access.c:44-45 - `match_hostname` returns no-match when the host
 /// is absent, before reaching the `innetgr` netgroup branch.

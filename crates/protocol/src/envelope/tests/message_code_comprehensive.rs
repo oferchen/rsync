@@ -698,7 +698,7 @@ fn log_code_methods_are_const() {
 /// The rsync protocol uses non-contiguous values for historical reasons.
 #[test]
 fn message_code_sparse_value_ranges() {
-    // Contiguous range: 0-11 (11 is MSG_BLOCK_STATS, rsync.h:302)
+    // Contiguous range: 0-11 (11 is MSG_BLOCK_STATS, rsync.h:307)
     for i in 0u8..=11 {
         assert!(
             MessageCode::from_u8(i).is_some(),

@@ -1137,7 +1137,7 @@ mod rule_ordering {
         assert!(!set.allows(Path::new("file.tmp"), false));
 
         // Deletion: the top-level scan runs with `ignore_perishable` unset
-        // (upstream exclude.c:1193-1194 / delete.c:208), so the perishable exclude
+        // (upstream exclude.c:1193-1194 / delete.c:297), so the perishable exclude
         // protects a matching entry exactly like a plain exclude.
         assert!(!set.allows_deletion(Path::new("file.tmp"), false));
     }

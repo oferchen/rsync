@@ -12,7 +12,7 @@
 //! completion port drained with `GetQueuedCompletionStatusEx`. When neither
 //! batch is available or sparse mode is requested, the thread falls back to
 //! the buffered writer using a reusable 256 KB scratch buffer that mirrors
-//! upstream's static `wf_writeBuf` (fileio.c:262-266).
+//! upstream's static `wf_writeBuf` (fileio.c:280-284).
 
 use std::io;
 use std::thread::{self, JoinHandle};
@@ -201,7 +201,7 @@ fn log_iocp_status(policy: fast_io::IocpPolicy, batch_created: bool) {
 /// Main loop of the disk commit thread.
 ///
 /// Allocates a single 256KB write buffer reused across all files, matching
-/// upstream rsync's static `wf_writeBuf` (fileio.c:262-266). On Linux 5.6+
+/// upstream rsync's static `wf_writeBuf` (fileio.c:280-284). On Linux 5.6+
 /// with io_uring support, a batched ring writer is created once and reused
 /// across all files for reduced syscall overhead.
 fn disk_thread_main(
@@ -224,7 +224,7 @@ fn disk_thread_main(
     log_io_uring_status(config.io_uring_policy, disk_batch.is_some());
     log_iocp_status(config.iocp_policy, iocp_batch.is_some());
 
-    // upstream: receiver.c:658-660 and rsync.c:897-900 - a fatal commit error
+    // upstream: receiver.c:690-692 and rsync.c:956-959 - a fatal commit error
     // is exit_cleanup(), which never returns, so no later file is touched.
     // Files the network thread queued behind it are drained unwritten and
     // answered with `discarded_after_fatal()`, keeping one result per file.

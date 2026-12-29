@@ -5,10 +5,10 @@
 //! inside both transfer roles:
 //!
 //! ```c
-//! /* receiver.c:823 */  int itemizing = am_server ? logfile_format_has_i : ...;
-//! /* receiver.c:919 */  maybe_log_item(file, iflags, itemizing, xname);   /* non-transfer */
-//! /* receiver.c:1290 */ log_item(log_code, file, iflags, NULL);           /* per transfer */
-//! /* sender.c:500/585 */ ... mirror on the daemon-sender (pull) side.
+//! /* receiver.c:870 */  int itemizing = am_server ? logfile_format_has_i : ...;
+//! /* receiver.c:993 */  maybe_log_item(file, iflags, itemizing, xname);   /* non-transfer */
+//! /* receiver.c:1424 */ log_item(log_code, file, iflags, NULL);           /* per transfer */
+//! /* sender.c:555/585 */ ... mirror on the daemon-sender (pull) side.
 //! ```
 //!
 //! With `log format = %o %f %l %i` a push of three new files therefore logs the
@@ -115,7 +115,7 @@ fn push_logs_one_recv_line_per_entry() {
         fs::write(src.join(name), vec![b'x'; size]).expect("src file");
     }
     // Backdate the destination module directory so the pushed root `.` reports a
-    // metadata-only `.d..t......` time row (upstream generator.c:563-567), making
+    // metadata-only `.d..t......` time row (upstream generator.c:604-613), making
     // the dir line deterministic rather than dependent on same-second timing.
     let old = FileTime::from_unix_time(1_000_000_000, 0);
     set_file_mtime(&module_dir, old).expect("backdate module dir");
@@ -482,7 +482,7 @@ fn pull_without_owner_or_group_logs_zero_uid_and_default_gid() {
 }
 
 /// A non-root daemon receiver that cannot set an entry's group logs
-/// `DEFAULT` for `%G`, because uidlist.c:284 marks the entry
+/// `DEFAULT` for `%G`, because uidlist.c:317 marks the entry
 /// `FLAG_SKIP_GROUP` and log.c `case 'G'` tests that flag.
 ///
 /// Skip condition (the test passes with a printed reason): running as root,
@@ -863,7 +863,7 @@ const DELETE_FORMAT: &str = "%o|%f|%n|%l|%U|%G|%M|%B|%b|%c|%C|%i";
 /// zeroed entry that keeps only the victim's mode, ahead of the per-file rows.
 ///
 /// Upstream oracle (rsync 3.5.1 daemon, lxhost, `xferlog_oracle.sh` step 3):
-/// log.c:892-929 `log_delete()` renders `del.`, the victim's name (`%n` with a
+/// log.c:1172-1212 `log_delete()` renders `del.`, the victim's name (`%n` with a
 /// slash for a directory), length/uid 0, gid 0 under `-g`, mtime 0, the real
 /// permission bits, zero byte counts, a blank `%C` and `*deleting  `; the
 /// generator deletes a directory's descendants first and walks each directory
@@ -968,7 +968,7 @@ fn push_delete_with_empty_log_file_format_logs_only_deleting_lines() {
     );
 }
 
-/// A dry run deletes nothing and logs no deletion (log.c:924 `dry_run`).
+/// A dry run deletes nothing and logs no deletion (log.c:1207 `dry_run`).
 #[test]
 fn push_delete_dry_run_logs_no_deletion() {
     let Some(text) = module_log(
@@ -993,7 +993,7 @@ fn push_delete_after_logs_del_rows_after_the_transfer_rows() {
 }
 
 /// `--delete-delay` decides during the walk but unlinks, and so logs, only
-/// after the transfer (generator.c:2419 `do_delayed_deletions()`).
+/// after the transfer (generator.c:2922 `do_delayed_deletions()`).
 #[test]
 fn push_delete_delay_logs_del_rows_after_the_transfer_rows() {
     assert_del_rows_trail("--delete-delay");
@@ -1042,7 +1042,7 @@ fn push_into_a_module_subdirectory_prefixes_percent_f() {
 }
 
 /// A deletion below a module subdirectory carries the same prefix as the
-/// transfer rows (log.c:924 `log_formatted()` takes the same `case 'f'`).
+/// transfer rows (log.c:1207 `log_formatted()` takes the same `case 'f'`).
 #[test]
 fn push_delete_into_a_module_subdirectory_prefixes_del_rows() {
     let Some(text) = module_log_at(
@@ -1087,7 +1087,7 @@ fn pull_from_a_module_subdirectory_prefixes_percent_f() {
     assert_has_line(&lines, "send|p/sub/g|g");
 }
 
-/// upstream: receiver.c:722 writes the lone file of a single-file push to the
+/// upstream: receiver.c:767 writes the lone file of a single-file push to the
 /// destination's basename (`local_name`), but log_item() renders
 /// `f_name(file)`, so the log keeps the file-list name below the parent
 /// directory (measured against rsync 3.5.1: `recv|a/t0|t0`).
@@ -1134,7 +1134,7 @@ fn single_file_push_to_a_new_name_logs_the_file_list_name() {
     assert_has_line(&transfer_lines(&text, "recv|"), "recv|a/t0|t0");
 }
 
-/// upstream: delete.c:126 - a file replacing a non-empty directory clears it
+/// upstream: delete.c:186 - a file replacing a non-empty directory clears it
 /// through delete_dir_contents(), which drops `DEL_MAKE_ROOM` before it
 /// recurses, so every entry inside is logged while the directory itself is
 /// not (measured against rsync 3.5.1: `x/sub/b`, `x/sub`, `x/a`, no `x`).
@@ -1213,8 +1213,8 @@ const MAKE_ROOM_REFUSAL: [&str; 2] = [
 /// The make-room refusal reaches the module log as well as the client, ahead
 /// of the per-file rows, and the push exits `RERR_PARTIAL`.
 ///
-/// upstream: delete.c:179 (`FINFO`) and delete.c:283 (`FERROR_XFER`) reach
-/// log.c:312-331 `rwrite()`, which `logit()`s every message on a daemon before
+/// upstream: delete.c:261 (`FINFO`) and delete.c:394 (`FERROR_XFER`) reach
+/// log.c:588-600 `rwrite()`, which `logit()`s every message on a daemon before
 /// the server frames it for the client (measured against rsync 3.5.1: both
 /// lines, then `recv|.|`, exit 23).
 #[test]
@@ -1245,8 +1245,8 @@ fn push_refused_by_a_non_empty_dir_logs_the_refusal() {
 }
 
 /// A module without `transfer logging` still logs diagnostics: upstream's
-/// `rwrite()` gates `logit()` on `am_daemon` alone (log.c:312), and only the
-/// per-file rows depend on `transfer logging` (clientserver.c:823).
+/// `rwrite()` gates `logit()` on `am_daemon` alone (log.c:588), and only the
+/// per-file rows depend on `transfer logging` (clientserver.c:863).
 #[test]
 fn refusal_is_logged_without_transfer_logging() {
     let Some((text, status)) = run_module_log(
@@ -1270,7 +1270,7 @@ fn refusal_is_logged_without_transfer_logging() {
 
 /// A refusal naming a file that is not valid UTF-8 reaches the module log byte
 /// for byte. upstream's logit() hands the raw name to filtered_fwrite()
-/// (log.c:136), which escapes only control and C1 bytes, so 0xff stays raw.
+/// (log.c:202), which escapes only control and C1 bytes, so 0xff stays raw.
 #[cfg(target_os = "linux")]
 #[test]
 fn refusal_logs_a_non_utf8_name_verbatim() {
@@ -1346,8 +1346,8 @@ fn directory_rows(client_args: &[&str]) -> Option<Vec<String>> {
 /// deletion then touched it.
 ///
 /// Upstream oracle (rsync 3.5.1 daemon, the same fixture): no `.d` row.
-/// upstream: generator.c:1907-1965 recv_generator() itemizes the directory
-/// before `delete_in_dir()`, and generator.c:2780-2801 does the same for each
+/// upstream: generator.c:2306-2366 recv_generator() itemizes the directory
+/// before `delete_in_dir()`, and generator.c:3317-3338 does the same for each
 /// sub-list's directory under INC_RECURSE.
 #[test]
 fn push_delete_during_itemizes_a_directory_before_deleting_in_it() {
@@ -1362,7 +1362,7 @@ fn push_delete_during_itemizes_a_directory_before_deleting_in_it() {
 ///
 /// Upstream oracle (rsync 3.5.1 daemon, the same fixture): `.d..t...... ./`
 /// and `.d..t...... d/`.
-/// upstream: generator.c:2322-2323 `do_delete_pass()` runs before
+/// upstream: generator.c:2762-2763 `do_delete_pass()` runs before
 /// generate_files() walks the list.
 #[test]
 fn push_delete_before_itemizes_the_directories_its_pass_changed() {

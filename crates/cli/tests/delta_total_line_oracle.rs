@@ -1,8 +1,8 @@
 //! Oracle: the `-vv` `total:` line of a delta transfer equals rsync 3.5.1's.
 //!
-//! upstream: match.c:516-525 `match_report()`. `matches` and `data` follow
+//! upstream: match.c:539-548 `match_report()`. `matches` and `data` follow
 //! from the delta itself, but `hash_hits` and `false_alarms` are defined by
-//! upstream's own `hash_table` (match.c:84-110, 214-271), which oc's matcher
+//! upstream's own `hash_table` (match.c:84-110, 237-303), which oc's matcher
 //! does not use; oc replays that table to report them. Each fixture runs as a
 //! local copy, a push and a pull, so the local engine and both wire sender
 //! roles are held to the same numbers.
@@ -144,7 +144,7 @@ fn weak_sum_collisions() -> Fixture {
 /// share both the weak sum and the first two bytes of the seeded MD5 strong
 /// sum. Under `--checksum-seed=1` the first pass accepts those false matches,
 /// the whole-file checksum fails, and the redo pass with full-length strong
-/// sums counts them as false alarms (receiver.c redo, match.c:268-271).
+/// sums counts them as false alarms (receiver.c redo, match.c:300-303).
 ///
 /// The collisions are MD5 collisions, so MD5 is pinned: a negotiated XXH128
 /// has none, and the cell would then compare two transfers without a redo.

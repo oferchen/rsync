@@ -2,8 +2,8 @@
 //!
 //! A pushing upstream client is one process, the sender. A pulling client
 //! receives the file list as one process (`who_am_i()` = `"Receiver"`), then
-//! forks in `do_recv()` (main.c:1077): the child becomes the receiver and the
-//! parent the generator, and each reports its own failures (rsync.c:987-995).
+//! forks in `do_recv()` (main.c:1141): the child becomes the receiver and the
+//! parent the generator, and each reports its own failures (rsync.c:1074-1082).
 //! oc runs both halves in one context, so it names the process upstream would
 //! from the [`ForkPoint`] the receiver marks.
 //!
@@ -51,7 +51,7 @@ impl ReportingSide {
     }
 
     /// The process whose exit trailer closes the run: after the fork the
-    /// generator, the parent, is the last to exit (main.c:1142).
+    /// generator, the parent, is the last to exit (main.c:1236).
     pub(crate) const fn exit_role(self) -> Role {
         self.who_am_i(ProcessPhase::ForkedGenerator)
     }
@@ -74,15 +74,15 @@ impl ReportingSide {
 
     /// Completes the report of a fatal failure in the client's own receive.
     ///
-    /// upstream: cleanup.c:241-257 - a receiver child exiting with any code but
+    /// upstream: cleanup.c:261-277 - a receiver child exiting with any code but
     /// `RERR_SOCKETIO`, `RERR_STREAMIO`, `RERR_SIGNAL1` or `RERR_TIMEOUT` sends
     /// `MSG_ERROR_EXIT`, and the generator exits silently with that code. For
     /// those four it sends nothing, so the generator meets end-of-file on the
     /// error pipe, whines with its own read count and exits `RERR_STREAMIO`
-    /// (io.c:299-303), after the receiver's report.
+    /// (io.c:305-309), after the receiver's report.
     ///
     /// `generator_exit` is the generator's code, `RERR_STREAMIO` or the
-    /// remote-shell child's worse status (cleanup.c:146-153).
+    /// remote-shell child's worse status (cleanup.c:165-171).
     pub(crate) fn finish(self, report: ClientError, generator_exit: ExitCode) -> ClientError {
         match self {
             Self::PostFork { generator_read }
@@ -103,7 +103,7 @@ impl ReportingSide {
 /// Maps a failure of the client's own half of a transfer to upstream's report.
 ///
 /// `child_exit` is the remote-shell child's status, `None` on a daemon socket;
-/// exit_cleanup() keeps the worse of it and the local code (cleanup.c:146-153).
+/// exit_cleanup() keeps the worse of it and the local code (cleanup.c:165-171).
 /// `io_timeout` is the `--timeout` in force on the connection, in seconds.
 pub(crate) fn local_failure_error(
     error: &io::Error,
@@ -119,7 +119,7 @@ pub(crate) fn local_failure_error(
             .filter(|child| child.as_i32() > code.as_i32())
             .unwrap_or(code)
     };
-    // upstream: main.c:1393 and :1428 client_run() - the switch happens
+    // upstream: main.c:1511 and :1546 client_run() - the switch happens
     // before either side forks, in the process who_am_i() names.
     if let Some(failed) = error
         .get_ref()
@@ -127,7 +127,7 @@ pub(crate) fn local_failure_error(
     {
         return copy_as_error(failed, role);
     }
-    // upstream: main.c:817-821 get_local_name() - rsyserr() then
+    // upstream: main.c:871-875 get_local_name() - rsyserr() then
     // exit_cleanup(RERR_FILEIO), before the remote sender has finished.
     if let Some(failed) = DestRootMkdirError::of(error) {
         let line = format!(
@@ -137,20 +137,20 @@ pub(crate) fn local_failure_error(
         );
         return program_line_error(line, ExitCode::FileIo, role);
     }
-    // upstream: main.c:798-803 and :865-869 get_local_name() - rsyserr()
+    // upstream: main.c:847-852 and :919-923 get_local_name() - rsyserr()
     // then exit_cleanup(RERR_FILESELECT) when the destination cannot be
     // stat()ed for any reason but its absence, or its parent cannot be
     // entered.
     if let Some(failed) = DestRootSelectError::of(error) {
         return program_line_error(format!("[{who}] {failed}"), ExitCode::FileSelect, role);
     }
-    // upstream: flist.c:2799-2803 send_file_list() - rsyserr() then
+    // upstream: flist.c:2876-2880 send_file_list() - rsyserr() then
     // exit_cleanup(RERR_FILESELECT) when the `--files-from` source argument
     // cannot be entered.
     if let Some(failed) = FilesFromBaseError::of(error) {
         return program_line_error(format!("[{who}] {failed}"), ExitCode::FileSelect, role);
     }
-    // upstream: exclude.c:1711-1716 parse_filter_file() - rsyserr() then
+    // upstream: exclude.c:1729-1734 parse_filter_file() - rsyserr() then
     // exit_cleanup(RERR_FILEIO). The receiving side reads per-directory filter
     // files only in its delete pass, which is the generator's.
     if let Some(stop) = filters::PerDirMergeStop::of(error) {
@@ -166,7 +166,7 @@ pub(crate) fn local_failure_error(
         let report = cause_line_error(failed.to_string(), ExitCode::StreamIo, role);
         return side.finish(report, ExitCode::StreamIo);
     }
-    // upstream: io.c:282-304 whine_about_eof() - the peer closed the stream.
+    // upstream: io.c:288-310 whine_about_eof() - the peer closed the stream.
     // The forked receiver cannot reap the parent's child, so only a lone
     // receiver takes its status.
     if error.kind() == io::ErrorKind::UnexpectedEof {
@@ -177,15 +177,15 @@ pub(crate) fn local_failure_error(
         let report = connection_unexpectedly_closed_error(bytes_received, own, role);
         return side.finish(report, worse(ExitCode::StreamIo));
     }
-    // upstream: io.c:961-967 perform_io() - a failed write of the peer's
+    // upstream: io.c:1031-1037 perform_io() - a failed write of the peer's
     // stream is rsyserr(FERROR_SOCKET, errno, "write error") and
     // exit_cleanup(RERR_SOCKETIO), whatever errno the write returned.
     if let Some(failed) = crate::server::PeerWriteError::of(error) {
-        // upstream: main.c:1077 do_recv() - after the fork the generator, the
+        // upstream: main.c:1141 do_recv() - after the fork the generator, the
         // parent, is the process that writes the peer's stream, so a failed
         // write is its report and its exit, folded with the remote shell's
-        // status (cleanup.c:146-153). The receiver child meets the closed
-        // stream on its own read (io.c:299-303) and exits 12, which is not
+        // status (cleanup.c:165-171). The receiver child meets the closed
+        // stream on its own read (io.c:305-309) and exits 12, which is not
         // the client's exit.
         if let ReportingSide::PostFork { .. } = side {
             let line = format!(
@@ -202,7 +202,7 @@ pub(crate) fn local_failure_error(
         let report = program_line_error(line, worse(ExitCode::SocketIo), role);
         return side.finish(report, ExitCode::StreamIo);
     }
-    // upstream: io.c:259-266 check_timeout() - no input within --timeout.
+    // upstream: io.c:265-272 check_timeout() - no input within --timeout.
     if let Some(seconds) = io_timeout
         && matches!(
             error.kind(),
@@ -211,7 +211,7 @@ pub(crate) fn local_failure_error(
     {
         return timeout_error(side, seconds);
     }
-    // upstream: io.c:351-358 safe_read() - before multiplexed I/O starts a
+    // upstream: io.c:357-364 safe_read() - before multiplexed I/O starts a
     // failed read is RERR_STREAMIO, not perform_io()'s RERR_SOCKETIO.
     if let Some(failed) = SafeReadError::of(error) {
         let line = format!(
@@ -223,14 +223,14 @@ pub(crate) fn local_failure_error(
         return side.finish(report, ExitCode::StreamIo);
     }
     // upstream: a RERR_PROTOCOL refusal is rprintf(FERROR, <line>) then
-    // exit_cleanup(RERR_PROTOCOL), e.g. exclude.c:1924-1926 and
+    // exit_cleanup(RERR_PROTOCOL), e.g. exclude.c:1944-1946 and
     // hlink.c:141-149; the line stands bare above log_exit()'s trailer. A
     // bare exit_cleanup(RERR_PROTOCOL) prints the trailer alone.
     if let Some(violation) = error
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<protocol::ProtocolViolation>())
     {
-        // upstream: generator.c:1750-1752 - a violation the receiving side's
+        // upstream: generator.c:2091-2093 - a violation the receiving side's
         // generator raises is reported by that process, under its own role.
         let role = match side {
             ReportingSide::PostFork { .. } if violation.raised_by_generator() => Role::Generator,
@@ -242,7 +242,7 @@ pub(crate) fn local_failure_error(
         };
         return side.finish(report, ExitCode::Protocol);
     }
-    // upstream: io.c:930-946 perform_io() - a failed read of the peer's
+    // upstream: io.c:994-1016 perform_io() - a failed read of the peer's
     // stream is rsyserr(FERROR_SOCKET, errno, "read error") and
     // exit_cleanup(RERR_SOCKETIO).
     if error.raw_os_error().is_some()
@@ -256,12 +256,12 @@ pub(crate) fn local_failure_error(
         return side.finish(report, ExitCode::StreamIo);
     }
     let transfer_exit = ExitCode::from_io_error(error);
-    // upstream: cleanup.c:113-117 keeps the first exit code, and
-    // cleanup.c:146-153 folds in the child's status only if a WNOHANG poll
+    // upstream: cleanup.c:129-134 keeps the first exit code, and
+    // cleanup.c:165-171 folds in the child's status only if a WNOHANG poll
     // finds it already gone. A failure the client raises itself - a refused
-    // filter rule (exclude.c:1924-1926), an unenterable destination
-    // (main.c:778-781), a --checksum-choice the file list cannot use
-    // (checksum.c:549-551) - leaves the remote side blocked on its input, so
+    // filter rule (exclude.c:1944-1946), an unenterable destination
+    // (main.c:810-813), a --checksum-choice the file list cannot use
+    // (checksum.c:637-639) - leaves the remote side blocked on its input, so
     // the poll finds it running and the local code stands. A status learned
     // only after the stream closed - the embedded transport's exit report -
     // is that child's own EOF code (12) instead, so only a failure of the
@@ -285,10 +285,10 @@ pub(crate) fn local_failure_error(
 
 /// Reports a peer silent for longer than `--timeout`.
 ///
-/// upstream: io.c:256-266 check_timeout() returns early for `am_receiver`, so
+/// upstream: io.c:262-272 check_timeout() returns early for `am_receiver`, so
 /// once forked it is the generator that times out. Its exit_cleanup() then
-/// sends the receiver SIGUSR1 (cleanup.c:202-203), whose handler exits
-/// `RERR_SIGNAL1` with its own trailer (main.c:1684-1688); the generator's
+/// sends the receiver SIGUSR1 (cleanup.c:221-222), whose handler exits
+/// `RERR_SIGNAL1` with its own trailer (main.c:1878-1882); the generator's
 /// `RERR_TIMEOUT` is the run's exit code.
 fn timeout_error(side: ReportingSide, seconds: u64) -> ClientError {
     let cause = |role: Role| {
@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(side.exit_role(), Role::Generator);
     }
 
-    /// The four codes cleanup.c:241-242 keeps off the error pipe leave the
+    /// The four codes cleanup.c:262-263 keeps off the error pipe leave the
     /// generator to whine and exit 12 after the receiver's own report.
     #[test]
     fn a_stream_class_failure_after_the_fork_ends_on_the_generator_whine() {
@@ -378,7 +378,7 @@ mod tests {
     /// After the fork a closed stream reaches both processes: the receiver
     /// whines with its own count and 12, the generator with the count it
     /// inherited, and the run takes the worse of 12 and the child's status
-    /// (cleanup.c:146-153), which the receiver child cannot reap.
+    /// (cleanup.c:165-171), which the receiver child cannot reap.
     #[test]
     fn an_eof_after_the_fork_reports_receiver_then_generator() {
         let eof = io::Error::from(io::ErrorKind::UnexpectedEof);
@@ -415,7 +415,7 @@ mod tests {
         assert!(report.preceding().is_none());
     }
 
-    /// WHY: io.c:961-967 reports a failed write as `write error` with that
+    /// WHY: io.c:1031-1037 reports a failed write as `write error` with that
     /// write's errno and RERR_SOCKETIO, whatever the errno: a reset met by a
     /// write is not a `read error`, and a broken pipe is not a bare cause.
     #[cfg(unix)]
@@ -440,11 +440,11 @@ mod tests {
         }
     }
 
-    /// WHY: after do_recv()'s fork (main.c:1077) the generator writes the
+    /// WHY: after do_recv()'s fork (main.c:1141) the generator writes the
     /// peer's stream, so a failed write is the generator's `write error` and
-    /// RERR_SOCKETIO (io.c:961-967), or the remote shell's worse status once
-    /// it is reaped (cleanup.c:146-153). The receiver's own end-of-file report
-    /// (io.c:299-303) comes first and its 12 never decides the run: a pull
+    /// RERR_SOCKETIO (io.c:1031-1037), or the remote shell's worse status once
+    /// it is reaped (cleanup.c:165-171). The receiver's own end-of-file report
+    /// (io.c:305-309) comes first and its 12 never decides the run: a pull
     /// whose sender dies mid-delta exits 10 or 22, never 12.
     #[cfg(unix)]
     #[test]
@@ -476,7 +476,7 @@ mod tests {
 
     /// A file-I/O failure after the fork reaches the generator as
     /// MSG_ERROR_EXIT, so the receiver's report is the last word and its code
-    /// the run's (cleanup.c:241-251).
+    /// the run's (cleanup.c:262-272).
     #[test]
     fn a_file_io_failure_after_the_fork_ends_on_the_receiver() {
         let full = io::Error::new(io::ErrorKind::StorageFull, "disk full");
@@ -489,7 +489,7 @@ mod tests {
 
     /// A refused `--copy-as` spec prints upstream's bare FERROR line, a failed
     /// call its rsyserr line under the program name; both exit RERR_SYNTAX
-    /// (main.c:253-318), not the code the io::Error kind would map to.
+    /// (main.c:275-340), not the code the io::Error kind would map to.
     #[test]
     fn a_copy_as_failure_exits_1_with_upstreams_line_shape() {
         let wrap = |err| io::Error::new(io::ErrorKind::InvalidInput, err);
@@ -542,7 +542,7 @@ mod tests {
 
     /// Every local abort that reaches the fallthrough prints its own text as
     /// the cause line, then log_exit()'s trailer for the code it maps to
-    /// (log.c:1025-1051), never a `transfer failed: ` prefix. The cases span
+    /// (log.c:1220-1246), never a `transfer failed: ` prefix. The cases span
     /// the kinds and codes the fallthrough sees, a refused filter rule
     /// (RERR_SYNTAX, exclude.c:133-137) among them.
     #[test]
@@ -579,7 +579,7 @@ mod tests {
     }
 
     /// A destination that cannot be stat()ed is refused with rsync's own
-    /// line and RERR_FILESELECT (main.c:798-803), not the mkdir failure's
+    /// line and RERR_FILESELECT (main.c:847-852), not the mkdir failure's
     /// RERR_FILEIO.
     #[test]
     fn an_unstatable_destination_is_the_receivers_line_and_code_3() {
@@ -600,7 +600,7 @@ mod tests {
     }
 
     /// A shutdown signal ends a client sender with the bare RERR_SIGNAL
-    /// trailer, as rsync.c:874 exits from inside the handler; it used to read
+    /// trailer, as rsync.c:927 exits from inside the handler; it used to read
     /// `transfer failed: received SIGINT, ...`.
     #[test]
     fn a_shutdown_signal_is_the_bare_code_20_trailer() {
@@ -617,7 +617,7 @@ mod tests {
     }
 
     /// A bare exit_cleanup(RERR_PROTOCOL) prints only the trailer
-    /// (sender.c:409-411).
+    /// (sender.c:423-425).
     #[test]
     fn a_bare_protocol_exit_is_the_code_2_trailer_alone() {
         let report = local_failure_error(

@@ -9,11 +9,11 @@
 //!
 //! - `pipe.c:55` (level 1) - `print_child_argv("opening connection using:", command)`
 //!   in `piped_child()` before spawning the remote shell.
-//! - `clientserver.c:393` (level 1) - `print_child_argv("sending daemon args:", sargs)`
+//! - `clientserver.c:431` (level 1) - `print_child_argv("sending daemon args:", sargs)`
 //!   immediately before writing the daemon argument list to the socket.
-//! - `rsync.c:298` (level 1) - `print_child_argv("protected args:", args + i + 1)`
+//! - `rsync.c:303` (level 1) - `print_child_argv("protected args:", args + i + 1)`
 //!   in `send_protected_args()` before the per-arg iconv loop.
-//! - `main.c:648` (level 2) - per-argument `cmd[%d]=%s` enumeration inside
+//! - `main.c:670` (level 2) - per-argument `cmd[%d]=%s` enumeration inside
 //!   `do_cmd()` once the final remote argv has been assembled.
 
 pub mod trace;

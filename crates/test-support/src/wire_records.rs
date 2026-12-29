@@ -96,7 +96,7 @@ pub fn skip_filter_list(data: &[u8]) -> &[u8] {
 /// Decodes the generator's records from `data`.
 ///
 /// Each record is an index (`io.c:read_ndx()`), the item flags, the optional
-/// basis type and name (`generator.c:625-640`) and, for a transfer request
+/// basis type and name (`generator.c:671-686`) and, for a transfer request
 /// that is not a dry run, the checksum head and its sums
 /// (`io.c:write_sum_head()`), which are skipped. `NDX_DONE` and the negative
 /// indexes carry no record and are passed over.

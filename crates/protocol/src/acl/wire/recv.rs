@@ -23,14 +23,14 @@ use super::types::{AclType, RecvAclResult};
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `recv_ida_entries()` in `acls.c` lines 927-959.
+/// Mirrors `recv_ida_entries()` in `acls.c` lines 929-961.
 ///
 /// Deviation from upstream: ids are returned as sent, together with any name
 /// bytes; upstream maps them through `recv_user_name()` / `match_uid()` /
 /// `match_gid()` inside this function.
 pub fn recv_ida_entries<R: Read + ?Sized>(reader: &mut R) -> io::Result<(IdaEntries, u8)> {
-    // upstream: acls.c:930 recv_ida_entries() reads the count via
-    // read_varint_bounded(f, 0, MAX_WIRE_ACL_COUNT, "ACL count") (io.c:2112-2121),
+    // upstream: acls.c:932 recv_ida_entries() reads the count via
+    // read_varint_bounded(f, 0, MAX_WIRE_ACL_COUNT, "ACL count") (io.c:2247-2256),
     // which aborts with exit_cleanup(RERR_PROTOCOL) (exit 2) on an over-range
     // value. Tag it so the core exit-code mapper yields RERR_PROTOCOL, not the
     // RERR_STREAMIO (12) that a bare InvalidData maps to.
@@ -80,7 +80,7 @@ pub fn recv_ida_entries<R: Read + ?Sized>(reader: &mut R) -> io::Result<(IdaEntr
 ///
 /// # Upstream Reference
 ///
-/// Mirrors the `recv_acl_access(f, NULL)` calls in `acls.c` lines 983-990.
+/// Mirrors the `recv_acl_access(f, NULL)` calls in `acls.c` lines 985-992.
 fn recv_obj_access<R: Read + ?Sized>(reader: &mut R) -> io::Result<u8> {
     let encoded = read_varint(reader)? as u32;
     let (access, _) = decode_access(encoded, false)?;
@@ -111,7 +111,7 @@ pub fn recv_rsync_acl<R: Read + ?Sized>(
     acl_type: AclType,
     cached: usize,
 ) -> io::Result<RecvAclResult> {
-    // upstream: acls.c:966-972 - `ndx` is the cache index + 1, 0 for a literal
+    // upstream: acls.c:968-974 - `ndx` is the cache index + 1, 0 for a literal
     // ACL; a negative or too-large value ends the transfer.
     let ndx = read_varint(reader)?;
     if !usize::try_from(ndx).is_ok_and(|ndx| ndx <= cached) {
@@ -152,13 +152,13 @@ pub fn recv_rsync_acl<R: Read + ?Sized>(
         let (entries, computed_mask) = recv_ida_entries(reader)?;
         acl.names = entries;
 
-        // upstream: acls.c:999-1008 recv_rsync_acl(). When named entries are
+        // upstream: acls.c:1001-1010 recv_rsync_acl(). When named entries are
         // present but no explicit mask was transmitted, the mask must be
         // reconstructed - a POSIX ACL with named entries requires one.
         //
         // For an ACCESS ACL upstream derives the mask from the file mode group
         // bits, `(mode >> 3) & 7`: the sender's rsync_acl_strip_perms()
-        // (acls.c:154-155) drops the mask *only* when it equals those bits, so the
+        // (acls.c:156-157) drops the mask *only* when it equals those bits, so the
         // mode is the authoritative source. That reconstruction is deferred to
         // reconstruct_acl() at apply time, which has the mode, so the ACCESS
         // mask is left as NO_ENTRY here; folding in the OR of the named-entry
@@ -185,7 +185,7 @@ pub fn recv_rsync_acl<R: Read + ?Sized>(
 ///
 /// # Upstream Reference
 ///
-/// Mirrors the wire reads of `receive_acl()` in `acls.c` lines 1016-1022.
+/// Mirrors the wire reads of `receive_acl()` in `acls.c` lines 1018-1024.
 pub fn recv_acl<R: Read + ?Sized>(
     reader: &mut R,
     is_directory: bool,
@@ -219,7 +219,7 @@ pub fn recv_acl<R: Read + ?Sized>(
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `recv_rsync_acl()` in `acls.c` lines 961-1014, which both
+/// Mirrors `recv_rsync_acl()` in `acls.c` lines 963-1016, which both
 /// reads from wire and appends to `racl_list`, returning the index.
 fn recv_rsync_acl_cached<R: Read + ?Sized>(
     reader: &mut R,
@@ -263,7 +263,7 @@ fn recv_rsync_acl_cached<R: Read + ?Sized>(
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `receive_acl()` in `acls.c` lines 1016-1022.
+/// Mirrors `receive_acl()` in `acls.c` lines 1018-1024.
 pub fn receive_acl_cached<R: Read + ?Sized>(
     reader: &mut R,
     is_directory: bool,
@@ -287,7 +287,7 @@ mod edg_panic_tests {
     use std::io;
 
     /// A malicious peer must not crash the parser by sending a cache index that
-    /// underflows the `wire_value - 1` remap. upstream: acls.c:966-972 reads the
+    /// underflows the `wire_value - 1` remap. upstream: acls.c:968-974 reads the
     /// index and rejects out-of-range values; the varint i32::MIN must return a
     /// clean InvalidData error rather than panicking under overflow-checks.
     #[test]
@@ -299,7 +299,7 @@ mod edg_panic_tests {
     }
 
     /// WHY: rsync 3.5.2 ends the transfer on a negative ACL index
-    /// (acls.c:966-970, `ndx < 0`). Reading -1 as "literal ACL follows" would
+    /// (acls.c:968-972, `ndx < 0`). Reading -1 as "literal ACL follows" would
     /// consume the next bytes as ACL data and desynchronise the stream, so the
     /// varint -1 (wire bytes FF FF FF FF FF) must be refused with upstream's
     /// message, without reading past the index.
@@ -326,7 +326,7 @@ mod edg_panic_tests {
     }
 
     /// WHY: upstream prints the wire index (cache index + 1) against the
-    /// cache length (acls.c:968-969) and accepts an index equal to it.
+    /// cache length (acls.c:970-971) and accepts an index equal to it.
     #[test]
     fn recv_rsync_acl_checks_the_wire_index_against_the_cache_length() {
         assert!(matches!(

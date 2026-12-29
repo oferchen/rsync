@@ -2,8 +2,8 @@
 //! confined `openat` helpers.
 //!
 //! Re-exported from `libc` unchanged so consumer crates can spell the exact
-//! flag set upstream rsync passes (`syscall.c:2882` `do_open_nofollow()`,
-//! `syscall.c:3548` `do_mkstemp_atfd()`) without declaring an FFI crate of their own.
+//! flag set upstream rsync passes (`syscall.c:3217` `do_open_nofollow()`,
+//! `syscall.c:3966` `do_mkstemp_atfd()`) without declaring an FFI crate of their own.
 
 pub use libc::{
     O_CLOEXEC, O_CREAT, O_DIRECTORY, O_EXCL, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY, O_TRUNC,
@@ -12,7 +12,7 @@ pub use libc::{
 
 /// Linux-only `O_NOATIME`, used by `--open-noatime`.
 ///
-/// upstream: `syscall.c:2899-2901` in `do_open_nofollow()` (`syscall.c:2882`) -
+/// upstream: `syscall.c:3234-3236` in `do_open_nofollow()` (`syscall.c:3217`) -
 /// `O_NOATIME` is added only where it is defined.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use libc::O_NOATIME;

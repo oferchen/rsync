@@ -21,7 +21,7 @@
 //! *requested* duration rather than the *actual* duration so the
 //! invariants hold deterministically regardless of OS scheduling.
 //
-// upstream: io.c:2330 `sleep_for_bwlimit()` - the rate enforcement
+// upstream: io.c:2458 `sleep_for_bwlimit()` - the rate enforcement
 // routine our `BandwidthLimiter::register` mirrors.
 
 use bandwidth::{BandwidthLimiter, parse_bandwidth_argument, recorded_sleep_session};
@@ -181,9 +181,9 @@ proptest! {
 /// "unlimited" and preventing any limiter from being constructed.
 ///
 /// Upstream rsync accepts `--bwlimit=0` as unlimited (`unlimited_0` in the
-/// `parse_size_arg()` call at `options.c:1827`); with `bwlimit == 0` the
-/// `if (bwlimit)` at `options.c:2545` leaves `bwlimit_writemax` at 0, so
-/// `io.c:979` never calls `sleep_for_bwlimit`.
+/// `parse_size_arg()` call at `options.c:2118`); with `bwlimit == 0` the
+/// `if (bwlimit)` at `options.c:3025` leaves `bwlimit_writemax` at 0, so
+/// `io.c:1049` never calls `sleep_for_bwlimit`.
 #[test]
 fn zero_rate_means_unlimited() {
     let parsed = parse_bandwidth_argument("0").expect("parse succeeds");

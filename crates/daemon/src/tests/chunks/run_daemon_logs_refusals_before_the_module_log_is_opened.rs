@@ -4,8 +4,8 @@
 /// the uid/gid and path checks and the daemon filter parse. A refused peer
 /// therefore never reaches the module log, and that log is not even created.
 ///
-/// upstream: clientserver.c:777-791 the access lines, :813-817 auth_server(),
-/// then :960 `log_init(1)`; log.c:193-229 reopens to `lp_log_file(module_id)`.
+/// upstream: clientserver.c:813-827 the access lines, :849-853 auth_server(),
+/// then :996 `log_init(1)`; log.c:285-321 reopens to `lp_log_file(module_id)`.
 #[test]
 fn run_daemon_logs_refusals_before_the_module_log_is_opened() {
     let _lock = ENV_LOCK.lock().expect("env lock");

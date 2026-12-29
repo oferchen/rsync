@@ -14,7 +14,7 @@ use super::parser::operand_is_remote;
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2863` - `strstr(fbuf, "/./")` detects embedded marker
+/// - `flist.c:2951` - `strstr(fbuf, "/./")` detects embedded marker
 fn entry_contains_dot_marker(operand: &OsStr) -> bool {
     #[cfg(unix)]
     {
@@ -49,7 +49,7 @@ fn entry_contains_dot_marker(operand: &OsStr) -> bool {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2811` - `sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)` on
+/// - `flist.c:2899` - `sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)` on
 ///   every line read from `filesfrom_fd`.
 fn clamp_files_from_entry(entry: &OsStr) -> OsString {
     #[cfg(unix)]
@@ -84,7 +84,7 @@ fn clamp_files_from_entry(entry: &OsStr) -> OsString {
 /// Windows directory has such a name, so no listed file is lost. One without a
 /// marker keeps its text too: put together again, `/src` would be `\src`.
 ///
-/// upstream: flist.c:2799 enters `argv[0]` before the list is read, so a `/./`
+/// upstream: flist.c:2876 enters `argv[0]` before the list is read, so a `/./`
 /// in it takes no part in the split of a line.
 pub(super) fn directory_without_markers(directory: &Path) -> PathBuf {
     let has_colon =
@@ -123,8 +123,8 @@ pub(super) fn directory_without_markers(directory: &Path) -> PathBuf {
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:2331-2332` - `--files-from` implies `--relative`
-/// - `flist.c:2788` - source dir (`argv[0]`) used as chdir base for file list entries
+/// - `options.c:2782-2783` - `--files-from` implies `--relative`
+/// - `flist.c:2876` - source dir (`argv[0]`) used as chdir base for file list entries
 pub(crate) fn resolve_file_list_entries(
     entries: &mut [OsString],
     explicit_operands: &[OsString],
@@ -171,11 +171,11 @@ pub(crate) fn resolve_file_list_entries(
         // (non-files-from) path. A files-from line is always a name below the
         // source directory: `h:x` is the file `h:x`, and no host is looked for
         // in it, or the author of the list would choose where to connect
-        // (upstream: flist.c:2820-2822 reads the line and only sanitizes it).
+        // (upstream: flist.c:2897-2899 reads the line and only sanitizes it).
         // `sanitize_path` strips a leading `/` itself, so bailing out
         // here would make the clamp unreachable for exactly the entries that
         // most need it - upstream takes `/file` as relative to the transfer
-        // root, not as a filesystem-absolute path (flist.c:2811 via
+        // root, not as a filesystem-absolute path (flist.c:2899 via
         // `util1.c`, which skips one leading slash before walking components).
         if !files_from_active
             && (operand_is_remote(entry.as_os_str()) || Path::new(entry).is_absolute())
@@ -184,10 +184,10 @@ pub(crate) fn resolve_file_list_entries(
         }
 
         if files_from_active {
-            // upstream: flist.c:2822 - `sanitize_path(fbuf, fbuf, "", 0,
+            // upstream: flist.c:2899 - `sanitize_path(fbuf, fbuf, "", 0,
             // SP_KEEP_DOT_DIRS)` is applied UNCONDITIONALLY to every line read
             // from the files-from fd, before the name is joined onto argv[0].
-            // The neighbouring argv arm at :2816-2817 makes the same call but gates
+            // The neighbouring argv arm at :2904-2905 makes the same call but gates
             // it on `sanitize_paths`, and that asymmetry is the point: a line
             // out of a files-from file is supplied by the file, an argv operand
             // is supplied by the operator. Every entry reaching here came from
@@ -217,7 +217,7 @@ pub(crate) fn resolve_file_list_entries(
                 continue;
             }
 
-            // upstream: flist.c:2874-2881 - when relative_paths is set and a
+            // upstream: flist.c:2951-2958 - when relative_paths is set and a
             // file list entry contains "/./", upstream splits the entry at that
             // marker: the portion before becomes a chdir prefix (relative to
             // argv[0]), and the portion after becomes the transferred filename.

@@ -16,9 +16,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/syscall.c:3771-3788` - the persistent ancestor-dirfd stack
+//! - `syscall.c:4190-4207` - the persistent ancestor-dirfd stack
 //!   and why a raced ancestor resolving to the held inode is sound.
-//! - `rsync-3.5.2/syscall.c:3812-3884` `dpc_dir_fd()` - reuse while the path
+//! - `syscall.c:4238-4325` `dpc_dir_fd()` - reuse while the path
 //!   matches, re-resolve (and release the old descriptors) when it diverges.
 
 use std::io;

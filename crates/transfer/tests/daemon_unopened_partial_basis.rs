@@ -16,11 +16,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/compat.c:747`, `:798-799` - the `I` capability sets
+//! - `compat.c:763`, `:814-815` - the `I` capability sets
 //!   `inplace_partial`.
-//! - `rsync-3.5.2/receiver.c:1012`, `:1019-1020` - the partial-dir basis names
+//! - `receiver.c:1090`, `:1097-1098` - the partial-dir basis names
 //!   `partialptr`.
-//! - `rsync-3.5.2/receiver.c:1109-1123` - the refusal and the fallback.
+//! - `receiver.c:1250-1264` - the refusal and the fallback.
 #![cfg(unix)]
 
 use std::fs;
@@ -326,7 +326,7 @@ fn daemon_without_inplace_partial_falls_back_to_no_basis() {
 /// the partial-dir file exists, an in-place daemon takes it as the basis and
 /// the transfer goes on to verify the forged data.
 ///
-/// upstream: receiver.c:1109 - the refusal is inside `if (fd1 == -1)`
+/// upstream: receiver.c:1250 - the refusal is inside `if (fd1 == -1)`
 #[test]
 fn daemon_with_inplace_partial_takes_an_opened_partial_basis() {
     let (compat, log) = forged_push("-le.LsfxCIu", false, Some(&[b'p'; 38]));

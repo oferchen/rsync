@@ -10,7 +10,7 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1076-1084` - after the chroot (`:1044-1052`) upstream
+/// - `clientserver.c:1112-1120` - after the chroot (`:1080-1084`) upstream
 ///   stats `SYMLINK_PREFIX` with its trailing slash trimmed, the absolute
 ///   `/rsyncd-munged`, so an unchrooted module consults the host root.
 /// - `rsync.h:36` - `SYMLINK_PREFIX "/rsyncd-munged/"`.

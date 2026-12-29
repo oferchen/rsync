@@ -232,7 +232,7 @@ impl<R: Read> Read for MplexReader<R> {
         // caller.
         //
         // An empty DATA frame (zero-length payload) is upstream rsync's lull
-        // keepalive (io.c:1659 maybe_send_keepalive() sends `send_msg(MSG_DATA, "", 0, 0)`).
+        // keepalive (io.c:1771 maybe_send_keepalive() sends `send_msg(MSG_DATA, "", 0, 0)`).
         // It carries no data, so it must be absorbed silently: returning the
         // resulting `Ok(0)` here would be read by callers as end-of-stream and
         // would truncate the transfer. Continue the loop instead so the next
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn mplex_reader_absorbs_empty_data_keepalive() {
-        // An empty DATA frame is upstream's lull keepalive (io.c:1666
+        // An empty DATA frame is upstream's lull keepalive (io.c:1771
         // `send_msg(MSG_DATA, "", 0, 0)`). It must be absorbed silently: the
         // reader skips it and returns the following real frame's bytes, never a
         // premature `Ok(0)` that a caller would read as end-of-stream.

@@ -1,7 +1,7 @@
 //! The size-query-then-read of one extended-attribute value, reported stage
 //! by stage as upstream's `get_xattr_data()` reports it.
 //!
-//! upstream: xattrs.c:197-240 `get_xattr_data()`.
+//! upstream: xattrs.c:200-243 `get_xattr_data()`.
 
 use std::io;
 
@@ -40,7 +40,7 @@ pub(crate) fn staged(
         Err(error) => return StagedRead::Query(error),
     };
     let mut buf = vec![0; len];
-    // upstream: xattrs.c:216 - an empty value is not read a second time.
+    // upstream: xattrs.c:219 - an empty value is not read a second time.
     if len == 0 {
         return StagedRead::Value(buf);
     }
@@ -57,7 +57,7 @@ mod tests {
 
     /// A value that grows between the calls fails the read (`ERANGE`) and
     /// one that shrinks returns short; neither is read again, because
-    /// upstream reports both (xattrs.c:222-236).
+    /// upstream reports both (xattrs.c:225-239).
     #[test]
     fn staged_read_reports_a_value_that_changed_between_the_calls() {
         match staged(

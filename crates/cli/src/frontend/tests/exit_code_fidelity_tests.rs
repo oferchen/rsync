@@ -4,7 +4,7 @@
 use super::common::*;
 use super::*;
 
-/// upstream: checksum.c:156-157 and compat.c:190-191 print the cause with a
+/// upstream: checksum.c:174-175 and compat.c:194-195 print the cause with a
 /// bare `rprintf(FERROR, ...)` - no program-name prefix - and then
 /// `exit_cleanup(RERR_UNSUPPORTED)` prints the code-4 trailer on its own line.
 fn assert_unsupported_name(code: i32, stderr: &[u8], cause: &str) {
@@ -20,10 +20,10 @@ fn assert_unsupported_name(code: i32, stderr: &[u8], cause: &str) {
     );
 }
 
-/// upstream: rsync.c:131-134 setup_iconv() - an unopenable charset prints the
+/// upstream: rsync.c:136-139 setup_iconv() - an unopenable charset prints the
 /// bare `iconv_open(...)` line, then the code-4 trailer tagged with the role
 /// the client already holds: the sender on a local copy or push, the
-/// Receiver on a pull (main.c:664-679 call it after start_client() chose).
+/// Receiver on a pull (main.c:686-700 call it after start_client() chose).
 #[cfg(feature = "iconv")]
 fn assert_iconv_refusal(args: &[&str], role_tag: &str) {
     let mut argv = vec![OsString::from(RSYNC)];
@@ -42,7 +42,7 @@ fn unopenable_iconv_charset_on_a_local_copy_tags_the_sender() {
     assert_iconv_refusal(&["--iconv=bogus", "source", "dest"], "[sender=");
 }
 
-/// The local half is opened first (rsync.c:131), so the post-comma peer
+/// The local half is opened first (rsync.c:136), so the post-comma peer
 /// charset never reaches the line.
 #[cfg(feature = "iconv")]
 #[test]
@@ -70,7 +70,7 @@ fn help_wins_over_an_unopenable_iconv_charset() {
     assert!(!stdout.is_empty());
 }
 
-/// upstream: compat.c:191 `unknown compress name` -> RERR_UNSUPPORTED
+/// upstream: compat.c:195 `unknown compress name` -> RERR_UNSUPPORTED
 /// (errcode.h:28 `RERR_UNSUPPORTED 4`), not RERR_SYNTAX.
 #[test]
 fn invalid_compress_choice_returns_unsupported() {
@@ -95,7 +95,7 @@ fn empty_compress_choice_returns_unsupported() {
     assert_unsupported_name(code, &stderr, "unknown compress name: ");
 }
 
-/// upstream: options.c:2169-2172 - `--compress-choice=auto` is nulled out so
+/// upstream: options.c:2455-2458 - `--compress-choice=auto` is nulled out so
 /// normal codec negotiation runs; it is accepted (exit 0), not rejected.
 #[test]
 fn compress_choice_auto_is_accepted() {
@@ -113,7 +113,7 @@ fn compress_choice_auto_is_accepted() {
     assert!(destination.exists());
 }
 
-/// upstream: options.c:2169 only special-cases the exact token `auto`;
+/// upstream: options.c:2455 only special-cases the exact token `auto`;
 /// `--compress-choice=auto,auto` is an unknown compress name (exit 4).
 #[test]
 fn compress_choice_auto_auto_returns_unsupported() {
@@ -156,7 +156,7 @@ fn files_from_with_a_wrong_operand_count_returns_syntax_error() {
     }
 }
 
-/// upstream: checksum.c:156 `unknown checksum name` -> RERR_UNSUPPORTED (4).
+/// upstream: checksum.c:174 `unknown checksum name` -> RERR_UNSUPPORTED (4).
 #[test]
 fn invalid_checksum_choice_returns_unsupported() {
     let (code, _stdout, stderr) = run_with_args([

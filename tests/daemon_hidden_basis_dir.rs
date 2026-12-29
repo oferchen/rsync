@@ -5,7 +5,7 @@
 //! daemon accepted a hidden directory, the client could then pull what the
 //! module does not show.
 //!
-//! upstream: main.c:1261-1288 do_server_recv(). The rows say what oc-rsync
+//! upstream: main.c:1375-1402 do_server_recv(). The rows say what oc-rsync
 //! does. `docs/differences-from-rsync-3.5.2.md` lists where that differs.
 #![cfg(unix)]
 
@@ -205,7 +205,7 @@ fn a_visible_basis_directory_is_used() {
     }
 }
 
-/// upstream: main.c:1276-1284 refuses an absolute `--partial-dir` alike.
+/// upstream: main.c:1390-1398 refuses an absolute `--partial-dir` alike.
 #[test]
 fn a_hidden_absolute_partial_dir_is_refused_with_the_reason() {
     let cell = Cell::new();

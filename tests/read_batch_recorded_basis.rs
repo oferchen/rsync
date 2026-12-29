@@ -5,7 +5,7 @@
 //! its `fnamecmp_type`: the destination, a `--partial-dir` file, the
 //! `--inplace --backup` copy, a fuzzy match or a `--copy-dest` /
 //! `--compare-dest` / `--link-dest` file. The recorded COPY tokens index that
-//! file's blocks, so the replay must open the same one (receiver.c:1009-1053).
+//! file's blocks, so the replay must open the same one (receiver.c:1087-1135).
 //! Each row below records with rsync 3.5.2 and replays the same batch with
 //! 3.5.2 and with oc, so the expectation is 3.5.2's own behaviour.
 #![cfg(unix)]
@@ -153,7 +153,7 @@ fn upstream_or_skip() -> Option<test_support::UpstreamRsync> {
 
 /// FNAMECMP_PARTIAL_DIR: the generator resumes from `.p/f`, the destination
 /// has no `f`, and the replay opens `partial_dir_fname(f)`
-/// (receiver.c:1009, :1015-1017).
+/// (receiver.c:1087, :1093-1095).
 #[test]
 fn partial_dir_row_replays_against_the_partial_file() {
     let Some(upstream) = upstream_or_skip() else {
@@ -174,7 +174,7 @@ fn partial_dir_row_replays_against_the_partial_file() {
 
 /// FNAMECMP_BASIS_DIR_LOW: the generator found `f` in `--copy-dest=../ref`,
 /// a directory relative to the destination, and the replay opens
-/// `basis_dir[0]/f` (receiver.c:1050-1052).
+/// `basis_dir[0]/f` (receiver.c:1132-1134).
 #[test]
 fn basis_dir_row_replays_against_the_alternate_basis() {
     let Some(upstream) = upstream_or_skip() else {
@@ -196,7 +196,7 @@ fn basis_dir_row_replays_against_the_alternate_basis() {
 
 /// A basis-dir row replayed without the alternate-basis option names an
 /// index past `basis_dir_cnt`: 3.5.2 refuses it as a protocol error
-/// (receiver.c:1045-1049, exit 2) instead of applying the delta to the
+/// (receiver.c:1124-1128, exit 2) instead of applying the delta to the
 /// destination.
 #[test]
 fn basis_dir_row_without_the_option_is_a_protocol_error() {
@@ -234,7 +234,7 @@ fn basis_dir_row_without_the_option_is_a_protocol_error() {
 /// `f~` and the sender matches against that copy freely, so the recorded
 /// delta moves blocks backwards. The replay must read `get_backup_name(f)`;
 /// reading the destination it is rewriting in place would copy blocks it has
-/// already overwritten (receiver.c:1018-1020, generator.c:2328).
+/// already overwritten (receiver.c:1096-1098, generator.c:2766).
 #[test]
 fn backup_row_replays_against_the_inplace_backup() {
     let Some(upstream) = upstream_or_skip() else {
@@ -263,7 +263,7 @@ fn backup_row_replays_against_the_inplace_backup() {
 
 /// FNAMECMP_FUZZY: the generator picked the similarly named `f.old` and the
 /// replay opens the recorded xname in the entry's directory
-/// (receiver.c:1021-1030). This arm already replayed correctly; the row keeps
+/// (receiver.c:1099-1108). This arm already replayed correctly; the row keeps
 /// it covered now that every arm goes through one resolver.
 #[test]
 fn fuzzy_row_replays_against_the_fuzzy_match() {
@@ -278,7 +278,7 @@ fn fuzzy_row_replays_against_the_fuzzy_match() {
 }
 
 /// The receiver's refusal line for a block match with no basis, as
-/// receiver.c:618-620 prints it: `got a block match with no basis file for
+/// receiver.c:645-647 prints it: `got a block match with no basis file for
 /// "<curr_dir>/<name>" [receiver]`.
 fn no_basis_line(out: &Output) -> String {
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -329,9 +329,9 @@ fn assert_both_refuse_partial_row(seed_replay: fn(&Path, &str), flags: &[&str]) 
     assert_eq!(lines[0], lines[1], "oc must print 3.5.2's receiver line");
 }
 
-/// receiver.c:1009 - without `--partial-dir` on the replay, `partialptr` is
+/// receiver.c:1087 - without `--partial-dir` on the replay, `partialptr` is
 /// the destination name; the destination has no `f`, so the row has no basis
-/// and its first match token is a protocol error (receiver.c:616-620).
+/// and its first match token is a protocol error (receiver.c:643-647).
 #[test]
 fn partial_dir_row_without_the_option_has_no_basis() {
     fn seed(root: &Path, name: &str) {
@@ -342,7 +342,7 @@ fn partial_dir_row_without_the_option_has_no_basis() {
     assert_both_refuse_partial_row(seed, &[]);
 }
 
-/// receiver.c:1083-1087, :1110-1122 - a relative partial-dir basis opens
+/// receiver.c:1222-1226, :1251-1263 - a relative partial-dir basis opens
 /// through `secure_relative_open()`, which refuses a `.p` symlink leading out
 /// of the destination. The refused basis is dropped, not replaced by the
 /// destination file: the row has no basis, so its match token ends the run

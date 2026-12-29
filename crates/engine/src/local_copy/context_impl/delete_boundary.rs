@@ -33,7 +33,7 @@ impl CopyContext<'_> {
     /// directory, so its filesystem opens to the delete pass. Must be called
     /// before the directory is created: one this run makes is treated apart.
     ///
-    /// upstream: flist.c:3005-3007 marks the operand FLAG_TOP_DIR.
+    /// upstream: flist.c:3092-3094 marks the operand FLAG_TOP_DIR.
     #[cfg(unix)]
     pub(super) fn note_delete_top_dir(&mut self, destination: &Path) {
         if !self.one_file_system_enabled() || self.options.delete_timing().is_none() {
@@ -59,7 +59,7 @@ impl CopyContext<'_> {
     /// the pass goes on from the filesystem it is on. Must be called before the
     /// first walk.
     ///
-    /// upstream: flist.c:3631 merges the flags of a directory listed twice.
+    /// upstream: flist.c:3723 merges the flags of a directory listed twice.
     #[cfg(unix)]
     pub(super) fn note_covered_delete_top_dir(&mut self, destination: &Path) {
         let created = self.delete_dir_device(destination).is_none();
@@ -70,7 +70,7 @@ impl CopyContext<'_> {
     /// Records a directory below an operand that this run is about to create.
     /// Must be called before it is created.
     ///
-    /// upstream: generator.c:1952-1953 gives every created directory the
+    /// upstream: generator.c:2353-2354 gives every created directory the
     /// device the pass is on, not only a command-line one.
     #[cfg(unix)]
     pub(super) fn note_delete_created_dir(&mut self, destination: &Path) {
@@ -120,11 +120,11 @@ impl CopyContext<'_> {
     /// error then counts from the start here.
     ///
     /// With hard links to keep, upstream waits for 500 entries before each list
-    /// (generator.c:2858-2864). With `--remove-source-files` it waits once 50
-    /// files are under way, or 10 from 128 KiB on (generator.c:2411-2412,
-    /// io.c:1371-1386), but not in a dry run. Below these limits rsync deletes
+    /// (generator.c:3309-3315). With `--remove-source-files` it waits once 50
+    /// files are under way, or 10 from 128 KiB on (generator.c:2864-2865,
+    /// io.c:1460-1475), but not in a dry run. Below these limits rsync deletes
     /// more than this copy. It does not wait with `--delay-updates` either, but
-    /// that turns incremental recursion off (compat.c:176-178), so there every
+    /// that turns incremental recursion off (compat.c:180-182), so there every
     /// error is known first.
     pub(super) const fn read_errors_arrive_early(&self) -> bool {
         self.options.hard_links_enabled()
@@ -136,7 +136,7 @@ impl CopyContext<'_> {
     /// error that upstream meets no later than the pass reaches `name`, but the
     /// walk only after it.
     ///
-    /// upstream: generator.c:339-347.
+    /// upstream: generator.c:365-373.
     pub(super) fn stop_delete_pass_at(&mut self, name: &Path) {
         let key = delete_order_key(non_empty_path(name));
         let earlier = self
@@ -155,8 +155,8 @@ impl CopyContext<'_> {
     ///
     /// Where read errors arrive early, the error stops every later deletion.
     ///
-    /// upstream: flist.c:3079-3081 sends `io_error` with each file list;
-    /// generator.c:339-347 tests it for each directory.
+    /// upstream: flist.c:3171-3173 sends `io_error` with each file list;
+    /// generator.c:365-373 tests it for each directory.
     pub(super) fn listing_source_dir<T>(
         &mut self,
         destination: &Path,
@@ -188,12 +188,12 @@ impl CopyContext<'_> {
     /// Another is received with the contents of its directory, just before the
     /// pass reaches that directory.
     ///
-    /// upstream: generator.c:339-347 returns before generator.c:351-361 moves
+    /// upstream: generator.c:365-373 returns before generator.c:377-387 moves
     /// `filesystem_dev`.
     ///
-    /// upstream: generator.c:2839-2840 runs do_delete_pass() over the whole
-    /// sorted list; generator.c:1961-1964 and :2877-2886 visit the same
-    /// directories in the same order during the transfer. flist.c:3631 merges
+    /// upstream: generator.c:3290-3291 runs do_delete_pass() over the whole
+    /// sorted list; generator.c:2362-2365 and :3328-3337 visit the same
+    /// directories in the same order during the transfer. flist.c:3723 merges
     /// the flags of a directory listed twice.
     #[cfg(unix)]
     pub(super) fn set_delete_pass_dirs(&mut self, dirs: Vec<DeletePassDir>) {
@@ -220,8 +220,8 @@ impl CopyContext<'_> {
             first.read_error |= same && later.read_error;
             same
         });
-        // upstream: generator.c:425 finds no such directory before the
-        // transfer; generator.c:1961-1962 and :2878-2879 skip FLAG_MISSING_DIR.
+        // upstream: generator.c:451 finds no such directory before the
+        // transfer; generator.c:2362-2363 and :3329-3330 skip FLAG_MISSING_DIR.
         let skips_missing =
             self.mode.is_dry_run() || self.options.delete_timing() == Some(DeleteTiming::Before);
         let mut devices = crate::delete::DeleteDevices::new(root);
@@ -234,7 +234,7 @@ impl CopyContext<'_> {
             if dir.device.is_none() && skips_missing {
                 continue;
             }
-            // upstream: generator.c:1952-1953 gives a directory it creates the
+            // upstream: generator.c:2353-2354 gives a directory it creates the
             // current device.
             let device = dir.device.unwrap_or_else(|| devices.current());
             devices.admits(dir.top_dir, device);
@@ -282,7 +282,7 @@ impl CopyContext<'_> {
     /// Whether the source read error found ahead of the walk reaches the pass no
     /// later than `destination`. The walk itself may not have met that error yet.
     ///
-    /// upstream: generator.c:339-347.
+    /// upstream: generator.c:365-373.
     fn delete_pass_stops_before(&self, destination: &Path) -> bool {
         self.delete_pass_stop.as_ref().is_some_and(|stop| {
             let name = destination.strip_prefix(self.destination_root()).ok();
@@ -295,7 +295,7 @@ impl CopyContext<'_> {
     /// pass and reports whether its entries may be listed. Without `-x` every
     /// directory is admitted.
     ///
-    /// upstream: generator.c:351-361 `delete_in_dir()`.
+    /// upstream: generator.c:377-387 `delete_in_dir()`.
     #[cfg(unix)]
     pub(super) fn enter_delete_dir(&mut self, destination: &Path) -> bool {
         if self.delete_pass_stops_before(destination) {
@@ -316,7 +316,7 @@ impl CopyContext<'_> {
     /// `destination`, the point at which upstream lists it whether or not this
     /// run puts its deletions off. After a read error upstream lists nothing.
     ///
-    /// upstream: generator.c:1961-1964, generator.c:2877-2886; generator.c:339-347.
+    /// upstream: generator.c:2362-2365, generator.c:3328-3337; generator.c:365-373.
     #[cfg(unix)]
     pub(super) fn advance_delete_walk(&mut self, destination: &Path) {
         if !self.delete_pass_moves_on() || self.delete_pass_stops_before(destination) {
@@ -335,7 +335,7 @@ impl CopyContext<'_> {
     /// reaches it: incremental recursion with directory times to keep makes it
     /// on an earlier visit.
     ///
-    /// upstream: generator.c:1856-1872.
+    /// upstream: generator.c:2253-2271.
     #[cfg(unix)]
     fn makes_dirs_on_earlier_visit(&self) -> bool {
         self.inc_recurse_enabled()
@@ -363,7 +363,7 @@ impl CopyContext<'_> {
         let timing = self.options.delete_timing().unwrap_or(DeleteTiming::During);
         let top_dir = self.delete_top_dirs.get(destination).copied();
         let created = top_dir == Some(true) || self.delete_created_dirs.contains(destination);
-        // upstream: generator.c:425 do_delete_pass() finds no such directory
+        // upstream: generator.c:451 do_delete_pass() finds no such directory
         // before the transfer, and FLAG_MISSING_DIR skips it in a dry run.
         if created && (self.mode.is_dry_run() || matches!(timing, DeleteTiming::Before)) {
             return false;
@@ -372,7 +372,7 @@ impl CopyContext<'_> {
             && !self.makes_dirs_on_earlier_visit()
             && !matches!(timing, DeleteTiming::After)
         {
-            // upstream: generator.c:1952-1953 - a directory made on this visit
+            // upstream: generator.c:2353-2354 - a directory made on this visit
             // takes the device the pass is on.
             None
         } else {
@@ -398,7 +398,7 @@ impl CopyContext<'_> {
     /// directory the pass is in, or was last in when `--delete-delay` replays.
     /// `None` without `-x`.
     ///
-    /// upstream: `filesystem_dev`, read by flist.c:1719 for FLAG_MOUNT_DIR.
+    /// upstream: `filesystem_dev`, read by flist.c:1778 for FLAG_MOUNT_DIR.
     #[cfg(unix)]
     pub(super) fn delete_pass_device(&self) -> Option<u64> {
         if !self.one_file_system_enabled() {
@@ -453,9 +453,9 @@ impl CopyContext<'_> {
     /// last one of the whole list, and for `--delete-after` or `--force` alone
     /// the destination root.
     ///
-    /// upstream: delete.c:109 `delete_dir_contents()` lists through
-    /// `get_dirlist()`, whose flist.c:1719 test reads `filesystem_dev`; its
-    /// callers are generator.c:1790, :2190 and :2525.
+    /// upstream: delete.c:169 `delete_dir_contents()` lists through
+    /// `get_dirlist()`, whose flist.c:1778 test reads `filesystem_dev`; its
+    /// callers are generator.c:2161, :2610 and :2964.
     #[cfg(unix)]
     pub(super) fn make_room_device(&self, path: &Path) -> Option<u64> {
         if !self.one_file_system_enabled() {
@@ -489,7 +489,7 @@ impl CopyContext<'_> {
     /// the device of another tree. `--insecure-links` holds no directory; there
     /// the lookup goes by path.
     ///
-    /// upstream: generator.c:425, :1782 - both stats follow a symlink only
+    /// upstream: generator.c:451, :2153 - both stats follow a symlink only
     /// under `--keep-dirlinks`; the root was entered with chdir().
     #[cfg(unix)]
     pub(super) fn delete_dir_device(&self, destination: &Path) -> Option<u64> {
@@ -511,8 +511,8 @@ impl CopyContext<'_> {
     /// removal, because the replay measures mount points against the last
     /// directory listed. A pass without `-x` is returned as it is.
     ///
-    /// upstream: generator.c:414-435 `do_delete_pass()`, and generator.c:386
-    /// `remember_delete()` against generator.c:300 `do_delayed_deletions()`.
+    /// upstream: generator.c:440-461 `do_delete_pass()`, and generator.c:412
+    /// `remember_delete()` against generator.c:317 `do_delayed_deletions()`.
     #[cfg(unix)]
     fn order_delete_pass(
         &mut self,

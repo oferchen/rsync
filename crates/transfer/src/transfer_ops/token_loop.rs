@@ -127,7 +127,7 @@ pub(super) fn process_remaining_tokens<R: Read>(
                     send_abort(file_tx, format!("failed to read checksum: {e}"));
                     return Err(e);
                 }
-                // upstream: receiver.c:687-689
+                // upstream: receiver.c:722-724
                 matching::trace_deltasum::trace_got_file_sum();
 
                 file_tx
@@ -166,7 +166,7 @@ pub(super) fn process_remaining_tokens<R: Read>(
                 };
                 let len = buf.len() as u64;
 
-                // upstream: receiver.c:563-569 - the literal's length and the
+                // upstream: receiver.c:590-596 - the literal's length and the
                 // output offset it lands at, before it is written.
                 matching::trace_deltasum::trace_data_recv(len as usize, total_bytes);
 
@@ -180,8 +180,8 @@ pub(super) fn process_remaining_tokens<R: Read>(
                 literal_bytes += len;
             }
             DeltaToken::BlockRef(block_idx) => {
-                // upstream: receiver.c:585-589 bounds the index by the echoed
-                // head before the receiver.c:616 no-basis test, so a
+                // upstream: receiver.c:612-616 bounds the index by the echoed
+                // head before the receiver.c:643 no-basis test, so a
                 // whole-file head refuses the token as an invalid index, and a
                 // head announcing blocks the receiver has no basis for ends on
                 // the missing basis.
@@ -189,7 +189,7 @@ pub(super) fn process_remaining_tokens<R: Read>(
                     crate::delta_apply::block_span(sum_head.layout(), block_idx)
                         .inspect_err(|error| send_abort(file_tx, error.to_string()))?;
                 let Some(basis_map) = basis_map.as_mut() else {
-                    // upstream: receiver.c:596-624 - with no output open
+                    // upstream: receiver.c:623-651 - with no output open
                     // (discard_receive_data()) the match is ordinary protocol:
                     // count it and keep draining, so the open failure stays a
                     // per-file error.
@@ -212,7 +212,7 @@ pub(super) fn process_remaining_tokens<R: Read>(
                 let mut buf = recycle_or_alloc(buf_return_rx, bytes_to_copy);
                 buf.extend_from_slice(block_data);
 
-                // upstream: receiver.c:640-650 - when updating the basis in
+                // upstream: receiver.c:667-677 - when updating the basis in
                 // place (fnamecmp == fname) and this matched block's basis
                 // offset equals the current output position, the bytes are
                 // already correct in the destination. Seek past them via
@@ -224,11 +224,11 @@ pub(super) fn process_remaining_tokens<R: Read>(
                 // data received from the sender, and the disk thread arms
                 // `--partial` retention off that. upstream sets
                 // `cleanup_got_literal` only in the literal branch
-                // (receiver.c:575), so a temp holding nothing but basis
-                // copies is unlinked on abort (cleanup.c:159, :200-201)
+                // (receiver.c:602), so a temp holding nothing but basis
+                // copies is unlinked on abort (cleanup.c:177, :219-220)
                 // rather than renamed over a complete destination.
                 let seek = updating_basis && offset == total_bytes;
-                // upstream: receiver.c:625-630 - the ` (seek)` suffix marks
+                // upstream: receiver.c:652-657 - the ` (seek)` suffix marks
                 // the in-place skip, where the basis bytes are already
                 // correct at the output offset.
                 matching::trace_deltasum::trace_recv_chunk(
@@ -319,7 +319,7 @@ mod tests {
 
     /// A block match with no basis mapped is the peer contradicting the basis
     /// the generator announced. upstream names the file and exits
-    /// RERR_PROTOCOL (receiver.c:616-620), and the rsync 3.5.1 testsuite's
+    /// RERR_PROTOCOL (receiver.c:643-647), and the rsync 3.5.1 testsuite's
     /// strict-basis cell greps for that exact text - a forged or refused basis
     /// (a leaf symlink under --link-dest) must end on it. The index is judged
     /// by the echoed head alone: the receiver's refused basis gave it no
@@ -396,7 +396,7 @@ mod tests {
 
     /// When the output cannot be opened, upstream discards the file's delta and
     /// absorbs its block matches, so the open failure is the only error and the
-    /// next file still arrives (receiver.c:604-624, :1254-1261). Ending the run
+    /// next file still arrives (receiver.c:631-651, :1398-1407). Ending the run
     /// on the match instead hides the cause and leaves the peer waiting.
     #[test]
     fn a_match_without_basis_is_absorbed_when_the_output_did_not_open() {
@@ -432,8 +432,8 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
-    /// The index is bounded before the basis is consulted (receiver.c:585-589
-    /// precedes :616), so a token one past the announced count is refused as
+    /// The index is bounded before the basis is consulted (receiver.c:612-616
+    /// precedes :643), so a token one past the announced count is refused as
     /// an invalid index even though no basis is mapped either.
     #[test]
     fn block_index_past_the_count_is_refused_before_the_basis_check() {

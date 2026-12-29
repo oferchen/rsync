@@ -62,7 +62,7 @@ use orchestration::{run_pull_transfer, run_push_transfer, send_daemon_arguments}
 /// Returns whether an operand carries a daemon URL scheme.
 ///
 /// Recognises `rsync://` in its all-lowercase or all-uppercase spelling only;
-/// upstream `check_for_hostspec()` (options.c:3383) compares the prefix with
+/// upstream `check_for_hostspec()` (options.c:3890) compares the prefix with
 /// `strncasecmp()`, so it also accepts mixed case such as `Rsync://`.
 /// `quic://` is recognised only when the `quic` feature is compiled in.
 ///
@@ -82,7 +82,7 @@ fn is_daemon_url(operand: &str) -> bool {
 /// Shared by the socket and the remote-shell daemon paths: upstream's
 /// `check_for_hostspec()` sets `rsync_port` for both spellings, and whether a
 /// remote shell is configured only decides how the connection is made
-/// (main.c:1501 `daemon_connection = shell_cmd ? 1 : -1`) and, through
+/// (main.c:1633 `daemon_connection = shell_cmd ? 1 : -1`) and, through
 /// `ModuleListRequest::default_port`, the port an operand naming none takes.
 fn parse_daemon_operand(
     config: &ClientConfig,
@@ -96,7 +96,7 @@ fn parse_daemon_operand(
 
     let daemon_operand_str = daemon_operand.to_string_lossy();
     let default_port = ModuleListRequest::default_port(config.daemon_port(), over_remote_shell);
-    // upstream: options.c:3383 matches the URL prefix with strncasecmp().
+    // upstream: options.c:3890 matches the URL prefix with strncasecmp().
     if daemon_operand_str
         .get(..URL_PREFIX.len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(URL_PREFIX))
@@ -115,7 +115,7 @@ fn parse_daemon_operand(
 
 /// The hostspec-stripped paths of a pull's second and later sources.
 ///
-/// upstream: main.c:1588-1610 walks `remote_argv` from index 1 and keeps
+/// upstream: main.c:1778-1800 walks `remote_argv` from index 1 and keeps
 /// each source's path (`remote_argv[i] = arg`); a push has one remote operand.
 fn later_source_paths(
     spec: &TransferSpec,
@@ -133,7 +133,7 @@ fn later_source_paths(
 
 /// One implied include per requested source, in operand order.
 ///
-/// upstream: main.c:1585 `add_implied_include(remote_argv[0])` and :1609
+/// upstream: main.c:1775 `add_implied_include(remote_argv[0])` and :1799
 /// `add_implied_include(arg)` for each later source (CVE-2022-29154); the
 /// receiver strips the module name (`is_daemon_connection`).
 fn implied_source_args(request: &DaemonTransferRequest) -> Vec<String> {
@@ -175,8 +175,8 @@ pub fn run_daemon_transfer(
 ) -> Result<ClientSummary, ClientError> {
     let args = config.transfer_args();
 
-    // upstream: main.c:1488-1489 - a remote source with a single operand sets
-    // `argc = 0` ("no dest arg") rather than erroring, and options.c:2320-2321
+    // upstream: main.c:1616-1617 - a remote source with a single operand sets
+    // `argc = 0` ("no dest arg") rather than erroring, and options.c:2771-2772
     // has already inferred list-only from the operand count.
     let fallback_dest = std::ffi::OsString::from(".");
     let (sources, destination) = split_transfer_operands(args, config, &fallback_dest)?;
@@ -205,7 +205,7 @@ pub fn run_daemon_transfer(
         request = request.with_transport(Transport::Quic);
     }
 
-    // upstream: socket.c:429-432 - open_socket_out() bounds connect(2) only when
+    // upstream: socket.c:430-433 - open_socket_out() bounds connect(2) only when
     // --contimeout is set; --timeout never bounds the connect phase.
     let connect_duration = resolve_connect_timeout(config.connect_timeout());
     let handshake_io_timeout = config.timeout().effective(DAEMON_SOCKET_TIMEOUT);
@@ -250,7 +250,7 @@ pub fn run_daemon_transfer(
     let mut niceness = *config.niceness();
     niceness.apply_local(crate::niceness::ProcessRole::Client);
 
-    // upstream: socket.c:434 - set_socket_options(s, sockopts) is applied
+    // upstream: socket.c:435 - set_socket_options(s, sockopts) is applied
     // pre-connect inside open_daemon_stream, before start_daemon_client()'s
     // handshake. Only applies to TCP connections, not connect programs (that
     // gate lives inside connect_direct/connect_via_proxy).
@@ -273,7 +273,7 @@ pub fn run_daemon_transfer(
         );
     }
 
-    // upstream: io.c:229 check_timeout() - io_timeout bounds all transfer I/O.
+    // upstream: io.c:235 check_timeout() - io_timeout bounds all transfer I/O.
     // Configure TCP_NODELAY and transfer-phase timeouts before splitting.
     // For TCP, settings apply to both halves (shared underlying socket).
     // For connect programs, this is a no-op.
@@ -324,9 +324,9 @@ pub fn run_daemon_transfer(
     let mut reader_half = buf_reader.into_inner();
 
     // Protocol is already negotiated via @RSYNCD text exchange (not binary 4-byte).
-    // upstream: compat.c:603 setup_protocol() - the binary version exchange
+    // upstream: compat.c:608 setup_protocol() - the binary version exchange
     // runs only while remote_protocol == 0, so it is skipped here.
-    // upstream: main.c:1585 add_implied_include() - record the requested daemon
+    // upstream: main.c:1775 add_implied_include() - record the requested daemon
     // source (module/path)
     // as an implied include for the receiver-side flist validation
     // (CVE-2022-29154); is_daemon_connection strips the module on the receiver.
@@ -357,8 +357,8 @@ pub fn run_daemon_transfer(
             observer,
         ),
     };
-    // upstream: socket.c:1054 sock_exec() keeps no pid for a connect program,
-    // so client_run() never reads its exit status (main.c:1408, :1452).
+    // upstream: socket.c:1117 sock_exec() keeps no pid for a connect program,
+    // so client_run() never reads its exit status (main.c:1526, :1570).
     let _ = close_then_reap(reader_half, writer_half, guard);
     outcome
 }
@@ -371,7 +371,7 @@ pub fn run_daemon_transfer(
 /// transfer byte, and a daemon reached through `RSYNC_CONNECT_PROG` runs its
 /// `post-xfer exec` hook exactly there.
 ///
-/// upstream: socket.c:1054 `sock_exec()` forks the connect program and never
+/// upstream: socket.c:1117 `sock_exec()` forks the connect program and never
 /// signals it; the child ends when the socket closes.
 fn close_then_reap(
     reader: DaemonStreamReader,
@@ -405,9 +405,9 @@ fn fold_remote_shell_exit(
 
 /// Executes a daemon transfer tunneled over a remote shell (SSH with `::` syntax).
 ///
-/// Mirrors upstream `main.c:1667-1672`: when `-e`/`--rsh` is active with a
+/// Mirrors upstream `main.c:1857-1862`: when `-e`/`--rsh` is active with a
 /// double-colon operand, `do_cmd()` spawns the remote shell with
-/// `rsync --server --daemon .` as the remote command (main.c:620-628), then
+/// `rsync --server --daemon .` as the remote command (main.c:642-650), then
 /// `start_inband_exchange()` speaks the `@RSYNCD:` daemon protocol over the
 /// shell's stdio pipes.
 ///
@@ -425,8 +425,8 @@ pub fn run_daemon_over_remote_shell(
 ) -> Result<ClientSummary, ClientError> {
     let args = config.transfer_args();
 
-    // upstream: main.c:1488-1489 - a remote source with a single operand sets
-    // `argc = 0` ("no dest arg") rather than erroring, and options.c:2320-2321
+    // upstream: main.c:1616-1617 - a remote source with a single operand sets
+    // `argc = 0` ("no dest arg") rather than erroring, and options.c:2771-2772
     // has already inferred list-only from the operand count.
     let fallback_dest = std::ffi::OsString::from(".");
     let (sources, destination) = split_transfer_operands(args, config, &fallback_dest)?;
@@ -442,18 +442,18 @@ pub fn run_daemon_over_remote_shell(
         TransferSpec::Pull { local_dest, .. } => vec![local_dest.clone()],
     };
 
-    // upstream: main.c:1654 - a daemon-over-remote-shell connection carries the
+    // upstream: main.c:1844 - a daemon-over-remote-shell connection carries the
     // port to the child as RSYNC_PORT rather than dialling it.
     let mut request = parse_daemon_operand(config, true)?;
     request.extra_paths = later_source_paths(&transfer_spec, sources);
 
-    // upstream: main.c:620-628 - when daemon_connection > 0, the remote
+    // upstream: main.c:642-650 - when daemon_connection > 0, the remote
     // command is `rsync_path --server --daemon .` with no server_options().
     let shell_args = config
         .daemon_remote_shell()
         .ok_or_else(|| invalid_argument_error("daemon-over-remote-shell requires -e/--rsh", 1))?;
 
-    // upstream: main.c:1659-1665 - `--contimeout` bounds spawning the helper,
+    // upstream: main.c:1849-1855 - `--contimeout` bounds spawning the helper,
     // its own connect and the daemon greeting as one phase, the way the socket
     // path bounds connect().
     let connect_deadline = config
@@ -499,7 +499,7 @@ pub fn run_daemon_over_remote_shell(
         config.password_override(),
     )
     .map_err(|error| {
-        // upstream: io.c:169-173 - the deadline outranks whatever the
+        // upstream: io.c:175-179 - the deadline outranks whatever the
         // interrupted read would have reported.
         if buf_reader.get_ref().expired() {
             connection_timed_out_error()
@@ -520,11 +520,11 @@ pub fn run_daemon_over_remote_shell(
     let batch_ctx = batch_writer.map(|bw| build_batch_context(config, bw));
 
     let buffered = buf_reader.buffer().to_vec();
-    // upstream: main.c:1674 - `set_client_connect_timeout(0)` once the
+    // upstream: main.c:1864 - `set_client_connect_timeout(0)` once the
     // in-band exchange is done; the transfer itself is not bounded by it.
     let mut reader_half = buf_reader.into_inner().into_inner();
 
-    // upstream: main.c:1585 add_implied_include() - record the requested daemon
+    // upstream: main.c:1775 add_implied_include() - record the requested daemon
     // source (module/path)
     // as an implied include for the receiver-side flist validation
     // (CVE-2022-29154); is_daemon_connection strips the module on the receiver.
@@ -575,8 +575,8 @@ mod tests {
     /// The implied includes a pull of `sources` records, built the way the
     /// daemon pull builds them, and the receiver's verdict for a name.
     ///
-    /// upstream: main.c:1585 and :1609 `add_implied_include(arg,
-    /// daemon_connection)` once per source; flist.c:1366-1373 rejects any
+    /// upstream: main.c:1775 and :1799 `add_implied_include(arg,
+    /// daemon_connection)` once per source; flist.c:1385-1392 rejects any
     /// received name none of them covers (CVE-2022-29154).
     fn implied_for(sources: &[&str]) -> ImpliedIncludes {
         let sources: Vec<OsString> = sources.iter().map(OsString::from).collect();

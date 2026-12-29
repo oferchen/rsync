@@ -21,7 +21,7 @@ fn test_rsync_protect_args_env_enables_protect_args() {
     );
 }
 
-// upstream: options.c:2142 - getenv(RSYNC_PROTECT_ARGS) != NULL && *arg
+// upstream: options.c:2427 - getenv(RSYNC_PROTECT_ARGS) != NULL && *arg
 // requires a non-empty value; an empty string falls through to the compile
 // default, which oc leaves unresolved (None) for the caller to decide.
 #[test]
@@ -102,8 +102,8 @@ fn test_rsync_rsh_env_sets_remote_shell() {
 #[test]
 #[serial]
 fn test_explicit_rsh_is_not_an_env_default() {
-    // upstream: options.c:840 - only -e sets shell_cmd, which is what routes a
-    // daemon operand through a remote shell (main.c:1505).
+    // upstream: options.c:889 - only -e sets shell_cmd, which is what routes a
+    // daemon operand through a remote shell (main.c:1633).
     let _guard = EnvGuard::set("RSYNC_RSH", "/usr/bin/ssh");
     let args = parse_args(["oc-rsync", "-e", "rsh", "src", "dest"]).unwrap();
     assert_eq!(args.remote_shell, Some("rsh".into()));
@@ -156,7 +156,7 @@ fn test_no_rsync_rsh_env() {
 #[test]
 #[serial]
 fn test_rsync_partial_dir_env_sets_partial_dir_with_partial() {
-    // upstream: options.c:2654-2657 - RSYNC_PARTIAL_DIR is consulted only when
+    // upstream: options.c:3079-3082 - RSYNC_PARTIAL_DIR is consulted only when
     // keep_partial is active (--partial/-P) and no explicit --partial-dir given.
     let _guard = EnvGuard::set("RSYNC_PARTIAL_DIR", "/tmp/.rsync-partial");
     let args = parse_args(["oc-rsync", "--partial", "src", "dest"]).unwrap();
@@ -170,7 +170,7 @@ fn test_rsync_partial_dir_env_sets_partial_dir_with_partial() {
 #[test]
 #[serial]
 fn test_rsync_partial_dir_env_ignored_without_partial() {
-    // upstream: options.c:2654 `if (keep_partial && !partial_dir && !am_server)`
+    // upstream: options.c:3079 `if (keep_partial && !partial_dir && !am_server)`
     // - without --partial/-P the env var is ignored and does not enable partial.
     let _guard = EnvGuard::set("RSYNC_PARTIAL_DIR", "/tmp/.rsync-partial");
     let args = parse_args(["oc-rsync", "src", "dest"]).unwrap();
@@ -207,7 +207,7 @@ fn test_partial_dir_flag_overrides_rsync_partial_dir_env() {
     );
 }
 
-// upstream: options.c:2654 - `!am_server`. The client has already sent its own
+// upstream: options.c:3079 - `!am_server`. The client has already sent its own
 // choice, so the server's environment must not add a directory to it.
 #[test]
 #[serial]
@@ -248,7 +248,7 @@ fn test_multiple_env_vars_together() {
     let _guard2 = EnvGuard::set("RSYNC_RSH", "ssh");
     let _guard3 = EnvGuard::set("RSYNC_PARTIAL_DIR", "/tmp");
 
-    // upstream: options.c:2654-2657 - RSYNC_PARTIAL_DIR is consulted only when
+    // upstream: options.c:3079-3082 - RSYNC_PARTIAL_DIR is consulted only when
     // keep_partial is active (--partial/-P) and no explicit --partial-dir was
     // given, so --partial is supplied for the env dir to take effect.
     let args = parse_args(["oc-rsync", "--partial", "src", "dest"]).unwrap();
@@ -294,7 +294,7 @@ fn test_flags_override_all_env_vars() {
     );
 }
 
-// upstream: options.c:2124-2129 reads RSYNC_OLD_ARGS before options.c:2139-2152
+// upstream: options.c:2409-2414 reads RSYNC_OLD_ARGS before options.c:2424-2437
 // reads RSYNC_PROTECT_ARGS, and a set RSYNC_OLD_ARGS pins secluded args off.
 #[test]
 #[serial]
@@ -306,7 +306,7 @@ fn rsync_old_args_env_wins_over_rsync_protect_args_env() {
     assert_eq!(args.old_args, Some(1));
 }
 
-// upstream: options.c:2130-2135 - an explicit --old-args turns secluded args off
+// upstream: options.c:2415-2420 - an explicit --old-args turns secluded args off
 // before RSYNC_PROTECT_ARGS is consulted, so the pair is not a conflict.
 #[test]
 #[serial]

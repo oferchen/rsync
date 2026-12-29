@@ -40,9 +40,9 @@
 //!
 //! # Upstream reference
 //!
-//! - `target/interop/upstream-src/rsync-3.5.2/delete.c:191-288`
+//! - `target/interop/upstream-src/rsync-3.5.3/delete.c:273-399`
 //!   (`delete_item`): per-cohort dispatch order the consumer preserves.
-//! - `target/interop/upstream-src/rsync-3.5.2/main.c:229-251`
+//! - `target/interop/upstream-src/rsync-3.5.3/main.c:251-273`
 //!   (`write_del_stats` / `read_del_stats`): the goodbye-phase frame the
 //!   wire ordering invariant protects. The consumer never emits the frame
 //!   itself; it preserves cohort identity so the unchanged generator-side
@@ -503,7 +503,7 @@ fn dispatch_cohort<F: DeleteFs + Sync + Send>(
                 }
             }
             Err(err) => {
-                // upstream: delete.c:141-164 / :259-270 never abort the pass on a
+                // upstream: delete.c:201-246 / :368-379 never abort the pass on a
                 // per-entry errno; record it and keep going under the
                 // default continue-on-error policy.
                 accumulate_nonfatal(&mut summary.io_error, policy, &err);
@@ -571,7 +571,7 @@ fn dispatch_one<F: DeleteFs>(fs: &F, op: &DeleteOperation) -> io::Result<Dispatc
 
 /// Empties the directory before removing it, mirroring upstream
 /// `delete_item`, which runs `delete_dir_contents` ahead of its `rmdir`
-/// (`delete.c:205-226`). The recursive peel removes the contents and then
+/// (`delete.c:294-321`). The recursive peel removes the contents and then
 /// the directory itself.
 fn dispatch_dir<F: DeleteFs>(fs: &F, path: &std::path::Path) -> io::Result<()> {
     fs.remove_dir_all(path)
@@ -1159,7 +1159,7 @@ mod tests {
         }
     }
 
-    /// upstream: delete.c:205-226 `delete_item` empties a directory with
+    /// upstream: delete.c:294-321 `delete_item` empties a directory with
     /// `delete_dir_contents` before its `rmdir`. The fake accepts any
     /// `rmdir`, so a dispatcher that tried `rmdir` first would stop there
     /// and never peel the contents.

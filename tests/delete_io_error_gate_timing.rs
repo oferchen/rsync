@@ -1,7 +1,7 @@
 //! When a source scan hits an I/O error, whether `--delete` still runs depends
 //! on *when* the delete decision is made relative to that error.
 //!
-//! Upstream has exactly one gate: `generator.c:339`
+//! Upstream has exactly one gate: `generator.c:365`
 //!
 //! ```c
 //! if (io_error & IOERR_GENERAL && !ignore_errors) {
@@ -15,7 +15,7 @@
 //!
 //! It sits inside `delete_in_dir()` - the function that DECIDES what to delete -
 //! and reads the live global `io_error`. `do_delayed_deletions()`
-//! (`generator.c:265-278`) has no gate: it is a pure executor that replays the
+//! (`generator.c:317-339`) has no gate: it is a pure executor that replays the
 //! recorded plan.
 //!
 //! So the outcome per `--delete-WHEN` is decided entirely by whether the
@@ -30,7 +30,7 @@
 //! | `--delete-delay`     | **1**       | per-segment   | no         | deleted    |
 //! | `--ignore-errors`    | -           | gate disabled | -          | deleted    |
 //!
-//! `--delete-delay` keeps `allow_inc_recurse` set: `compat.c:174-177` clears it
+//! `--delete-delay` keeps `allow_inc_recurse` set: `compat.c:179-182` clears it
 //! for `delete_before`, `delete_after`, `delay_updates` and `prune_empty_dirs`,
 //! but `--delete-delay` is `delete_during == 2` and is not in that list. Only
 //! the *unlink* is postponed, never the decision - which is why it deletes

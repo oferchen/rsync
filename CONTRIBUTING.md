@@ -9,8 +9,8 @@ for security disclosures see [`SECURITY.md`](./SECURITY.md).
 
 ## Ground rules
 
-- **Upstream is the source of truth.** oc-rsync mirrors upstream rsync 3.5.2
-  (protocol 33). Read the C source in `target/interop/upstream-src/rsync-3.5.2/`
+- **Upstream is the source of truth.** oc-rsync mirrors upstream rsync 3.5.3
+  (protocol 33). Read the C source in `target/interop/upstream-src/rsync-3.5.3/`
   before changing behaviour, and match it exactly. Any deliberate deviation
   must be stated in the PR, not made silently.
 - **No placeholders.** No `todo!`, `unimplemented!`, `TODO`, `FIXME` or `XXX`
@@ -22,7 +22,7 @@ for security disclosures see [`SECURITY.md`](./SECURITY.md).
 Fetch the upstream source if it is missing:
 ```sh
 mkdir -p target/interop/upstream-src
-curl -L https://download.samba.org/pub/rsync/src/rsync-3.5.2.tar.gz \
+curl -L https://download.samba.org/pub/rsync/src/rsync-3.5.3.tar.gz \
   | tar xz -C target/interop/upstream-src
 ```
 
@@ -158,21 +158,21 @@ only go down.
 ## Upstream source citations
 
 Annotate non-obvious protocol and wire behaviour with the upstream file and
-function, e.g. `// upstream: sender.c:803 send_files() - "sender finished"`.
+function, e.g. `// upstream: sender.c:900 send_files() - "sender finished"`.
 - **One pinned baseline.** Line numbers refer to the pinned tree
-  `target/interop/upstream-src/rsync-3.5.2/`. Do not append a version to each
+  `target/interop/upstream-src/rsync-3.5.3/`. Do not append a version to each
   citation; the baseline is recorded once, in
   `tools/ci/citation_drift_audit.py` (`VER`) and `docs/UPSTREAM_COMPARISON.md`.
 - **Quote a distinctive anchor.** Include a short verbatim string or symbol
   from the cited line so the reference can be relocated when lines move.
 - **The hard gate.** `cargo xtask citations` checks that every citation in the
   repository names a `.c`, `.h`, `.py` or `.sh` file the pinned release has,
-  at a line that file has. It reads `tools/ci/upstream-3.5.2-lines.tsv`, so it
+  at a line that file has. It reads `tools/ci/upstream-3.5.3-lines.tsv`, so it
   needs no source tree. Citations under a directory the rsync tarball does not
   ship (zsync's `librcksum/`) are out of scope.
-- **Naming a release.** `rsync-3.5.2/flist.c:2717` is accepted and checked as
+- **Naming a release.** `rsync-3.5.3/flist.c:2805` is accepted and checked as
   the bare name; prefer the bare name. Any other release, such as
-  `rsync-3.4.1/delete.c:130`, fails as a stale citation. Only this file,
+  `rsync-3.4.1/delete.c:190`, fails as a stale citation. Only this file,
   `xtask/src/commands/citations.rs` and `docs/` may name another release.
 - **On an upstream bump.** Update the source tree and `VER`, then list
   citations whose line no longer matches their anchor:

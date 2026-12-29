@@ -1,9 +1,9 @@
 //! A server argv parsed the way 3.5.2's single popt pass parses it.
 //!
-//! upstream: options.c:1515 - one popt pass over the whole argv, so a short
-//! option counts wherever it sits; options.c:1517-1524 - the first `--server`
+//! upstream: options.c:1746 - one popt pass over the whole argv, so a short
+//! option counts wherever it sits; options.c:1766-1773 - the first `--server`
 //! restarts that pass, so an option ahead of it is parsed twice; options.c:
-//! 2051-2054 and main.c:1909-1912 - an unknown option is `rsync: [on remote
+//! 2051-2054 and main.c:2126-2129 - an unknown option is `rsync: [on remote
 //! machine: ]<opt>: unknown option` and RERR_SYNTAX, with the `on remote
 //! machine` prefix and the `[server=...]` role only once `--server` was seen.
 //! Each push runs under a deadline so a hang fails as a TIMEOUT.

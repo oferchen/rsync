@@ -49,7 +49,7 @@ use super::special::restore_special_mode_bits;
 ///   that is not hardened.
 ///
 /// Deviation from upstream: on macOS the ACL goes through the held fd, where
-/// upstream sets it by path (`acls.c:1315-1322`) because its race-safe arm,
+/// upstream sets it by path (`acls.c:1317-1324`) because its race-safe arm,
 /// `SUPPORT_ACL_FD`, is defined only on Linux (`configure.ac:1512-1514`).
 /// FreeBSD keeps upstream's path-based set, and its race window, until a
 /// FreeBSD CI job can exercise an fd arm.
@@ -61,7 +61,7 @@ use super::special::restore_special_mode_bits;
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `set_acl_fdat()` and `set_rsync_acl()` (`acls.c:1166`, `acls.c:1376`),
+/// Mirrors `set_acl_fdat()` and `set_rsync_acl()` (`acls.c:1168`, `acls.c:1378`),
 /// which apply cached ACLs to destination files during the receiver's metadata
 /// application phase.
 #[allow(clippy::module_name_repetitions)]
@@ -79,7 +79,7 @@ pub fn apply_acls_from_cache(
         return Ok(());
     }
 
-    // upstream: rsync.c:582-597,800 + acls.c:1302 - a confined receiver drives
+    // upstream: rsync.c:585-600,828 + acls.c:1304 - a confined receiver drives
     // the ACL off the held leaf fd, never the re-resolved path.
     #[cfg(target_os = "linux")]
     if let Some(root) = confine_root {
@@ -94,7 +94,7 @@ pub fn apply_acls_from_cache(
         );
     }
     // Beyond upstream: macOS has no `SUPPORT_ACL_FD`, so upstream sets the
-    // ACL by path there (acls.c:1315-1322); oc writes it through the held fd.
+    // ACL by path there (acls.c:1317-1324); oc writes it through the held fd.
     #[cfg(target_os = "macos")]
     if let Some(root) = confine_root {
         match crate::dest_pin::pin_destination(destination, Some(root)) {
@@ -108,7 +108,7 @@ pub fn apply_acls_from_cache(
                     id_map,
                 );
             }
-            // upstream: rsync.c:597,800 - `xattr_refuse` skips set_acl_fdat().
+            // upstream: rsync.c:600,828 - `xattr_refuse` skips set_acl_fdat().
             crate::dest_pin::DestPin::Refused => return Ok(()),
             // A device or socket leaf, or a path outside the root: upstream's
             // path-based set below.
@@ -134,7 +134,7 @@ pub fn apply_acls_from_cache(
             ));
         }
 
-        // upstream: acls.c:change_sacl_perms() + rsync.c:806-820 - applying the access ACL
+        // upstream: acls.c:change_sacl_perms() + rsync.c:837-851 - applying the access ACL
         // re-derives the permission bits and clears setuid/setgid/sticky, which
         // are not representable in a POSIX ACL. Restore them from the
         // transferred mode so setgid/setuid binaries and sticky dirs survive an
@@ -197,8 +197,8 @@ pub fn apply_acls_from_cache(
 ///
 /// # Upstream Reference
 ///
-/// Mirrors the `am_root < 0` branches of `set_rsync_acl()` (`acls.c:1176-1182`
-/// default delete, `acls.c:1228-1251` store).
+/// Mirrors the `am_root < 0` branches of `set_rsync_acl()` (`acls.c:1178-1184`
+/// default delete, `acls.c:1230-1253` store).
 #[allow(clippy::module_name_repetitions)]
 pub fn store_acls_via_fake_super(
     destination: &Path,

@@ -3,16 +3,16 @@
 //! Upstream suppresses only the *mutations* under `-n`, never the reporting:
 //!
 //! ```c
-//! /* syscall.c:1149-1155 */
+//! /* syscall.c:1634-1640 */
 //! int do_mkdir(const char *path, mode_t mode) { if (dry_run) return 0; ... }
-//! /* rsync.c:498-499 */
+//! /* rsync.c:529-532 */
 //! if (dry_run) return 1;                 /* set_file_attrs() */
 //!
-//! /* generator.c:1480-1483 - runs whether or not the mkdir happened */
+//! /* generator.c:2305-2308 - runs whether or not the mkdir happened */
 //! if (itemizing && f_out != -1)
 //!     itemize(fnamecmp, file, ndx, statret, &sx, statret ? ITEM_LOCAL_CHANGE : 0, 0, NULL);
 //!
-//! /* receiver.c:748-762 - and so does the created-file tally */
+//! /* receiver.c:795-809 - and so does the created-file tally */
 //! if (iflags & ITEM_IS_NEW) {
 //!     stats.created_files++;
 //!     ... else if (S_ISDIR(file->mode)) stats.created_dirs++; ...
@@ -209,8 +209,8 @@ fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
     std::os::unix::fs::symlink("alpha.txt", src.join("link")).unwrap();
     // The transfer root `.` exists on both sides, so whether it gets a row
     // depends only on whether the two root mtimes differ. upstream:
-    // generator.c:532-536 sets ITEM_REPORT_TIME when mtime_differs(), and
-    // util1.c:1744-1747 same_time() compares whole seconds under the default
+    // generator.c:615-619 sets ITEM_REPORT_TIME when mtime_differs(), and
+    // util1.c:1867-1870 same_time() compares whole seconds under the default
     // modify_window of 0. `dest` is created before the source files are
     // written, so a setup that straddles a second boundary leaves the roots a
     // second apart and upstream itself prints `.d..t...... ./`. Pin dest's
@@ -305,7 +305,7 @@ fn assert_dry_run_fidelity(push: bool) {
         "{label} -ni rows must match rsync 3.4.4\nfull stdout:\n{stdout}"
     );
 
-    // upstream: main.c:431 output_itemized_counts("Number of created files").
+    // upstream: main.c:457 output_itemized_counts("Number of created files").
     // The dir sub-count is 1, not 2: the transfer root `.` already exists, so
     // only `sub/` is new.
     assert_eq!(
@@ -313,7 +313,7 @@ fn assert_dry_run_fidelity(push: bool) {
         "5 (reg: 3, dir: 1, link: 1)",
         "{label} created-file breakdown\nfull stdout:\n{stdout}"
     );
-    // upstream: receiver.c:797-800 / sender.c:350-352 - xferred_files and
+    // upstream: receiver.c:844-847 / sender.c:355-357 - xferred_files and
     // total_transferred_size are summed before the `!do_xfers` continue.
     assert_eq!(
         stat_line(&stdout, "Number of regular files transferred:"),

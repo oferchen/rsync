@@ -335,7 +335,7 @@ enum ListRoute {
 /// A `--files-from` line names a file below the source directory. A client may
 /// not read a file outside the module by a line that only Windows resolves.
 ///
-/// upstream: flist.c:2822 send_file_list() cleans each line with
+/// upstream: flist.c:2899 send_file_list() cleans each line with
 /// sanitize_path(), so `../x` and `/x` stay below the source. It knows only `/`.
 #[test]
 fn a_files_from_line_does_not_leave_the_source() {
@@ -494,7 +494,7 @@ fn a_rooted_line_stays_below_a_source_with_a_marker() {
 /// destination too. There `a\..\..\x` can lead back to the source file, and
 /// clearing the way for the copy would delete it.
 ///
-/// upstream: flist.c:2909-2918 send_file_list() refuses a `..` in that name and
+/// upstream: flist.c:2986-2995 send_file_list() refuses a `..` in that name and
 /// ends the run with `RERR_SYNTAX`.
 #[cfg(windows)]
 #[test]
@@ -557,7 +557,7 @@ fn a_relative_operand_does_not_leave_the_destination() {
 /// opened there is exactly the one named. After it, or without a `/./`, the
 /// `..` is part of the name: the run fails before any file is read or removed.
 ///
-/// upstream: flist.c:2874-2918 send_file_list() refuses only the second kind.
+/// upstream: flist.c:2951-2995 send_file_list() refuses only the second kind.
 /// oc-rsync leaves the refusal to the receiver (#9148).
 #[test]
 fn a_parent_dir_in_a_relative_operand_names_no_neighbour() {
@@ -701,7 +701,7 @@ fn a_hidden_file_is_not_served_under_another_name() {
 /// The basis holds a file with the size and time of the client's, so it is
 /// used as it is and the module shows whose contents arrived.
 ///
-/// upstream: main.c:1261-1288 refuses the session with this text.
+/// upstream: main.c:1375-1402 refuses the session with this text.
 #[test]
 fn a_hidden_directory_is_no_basis_under_another_name() {
     let mut report = Report::default();
@@ -770,7 +770,7 @@ fn a_hidden_directory_is_no_basis_under_another_name() {
 /// An operand stays below the module however it is spelled, also with `-R` and
 /// with a wildcard, which take other ways to the file.
 ///
-/// upstream: util1.c:1235 sanitize_path() keeps each operand below the module.
+/// upstream: util1.c:1357 sanitize_path() keeps each operand below the module.
 #[test]
 fn an_operand_does_not_leave_the_module() {
     let mut report = Report::default();
@@ -824,8 +824,8 @@ fn an_operand_does_not_leave_the_module() {
 /// The markers in an operand keep their meaning below a module, whose path is
 /// opened in the `\\?\` form on Windows. That form knows no `.` part.
 ///
-/// upstream: flist.c:2863 send_file_list() splits a `--relative` name at
-/// `/./`, and :2835-2845 takes a last `/.` for the contents of the directory.
+/// upstream: flist.c:2940 send_file_list() splits a `--relative` name at
+/// `/./`, and :2912-2922 takes a last `/.` for the contents of the directory.
 #[test]
 fn a_dot_part_in_an_operand_keeps_its_meaning() {
     let mut report = Report::default();
@@ -853,7 +853,7 @@ fn a_dot_part_in_an_operand_keeps_its_meaning() {
 /// A file that comes from the list and from the walk of its directory is sent
 /// once, and its row shows the name with `/`.
 ///
-/// upstream: flist.c:3587-3598 - the receiver drops the repeated name.
+/// upstream: flist.c:3679-3690 - the receiver drops the repeated name.
 #[test]
 fn a_file_listed_twice_is_sent_once() {
     let mut report = Report::default();
@@ -1069,7 +1069,7 @@ fn a_module_that_ends_in_a_dot_is_not_its_neighbour() {
 /// finds the link up to date.
 ///
 /// An unchrooted daemon that receives cuts the root off an absolute target
-/// (upstream: flist.c:1557-1558), so a push has only the relative one.
+/// (upstream: flist.c:1576-1577), so a push has only the relative one.
 #[test]
 fn a_link_to_a_name_that_ends_in_a_dot_keeps_its_target() {
     let mut report = Report::default();
@@ -1238,7 +1238,7 @@ fn a_harmless_name_arrives_through_a_daemon_and_a_batch() {
 /// A client of a daemon and the author of a batch choose the names. Neither
 /// writes outside the module or the destination.
 ///
-/// upstream: flist.c:1080-1084 recv_file_entry() refuses `..` and a leading
+/// upstream: flist.c:1097-1101 recv_file_entry() refuses `..` and a leading
 /// slash for every receiver.
 #[test]
 fn a_hostile_name_does_not_leave_a_module_or_a_replayed_destination() {

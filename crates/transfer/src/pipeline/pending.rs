@@ -53,7 +53,7 @@ impl PendingTransfer {
     ///
     /// Under `--whole-file` upstream chooses a `--partial-dir`, `--fuzzy` or
     /// alt-dest basis and names it on the wire with no block sums; the
-    /// receiver opens it all the same (receiver.c:1086-1105), and
+    /// receiver opens it all the same (receiver.c:1225-1242), and
     /// `dest_mode()` reads its stat. The data arrives as literals only.
     #[must_use]
     pub fn new_whole_file_against(

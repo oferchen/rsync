@@ -4,12 +4,12 @@
 //! the decision turns on whether the destination already existed:
 //!
 //! ```text
-//! int exists = fd1 != -1;                                      // receiver.c:1199
+//! int exists = fd1 != -1;                                      // receiver.c:1341
 //! file->mode = dest_mode(file->mode, st.st_mode, dflt_perms, exists);
-//! if (inplace || one_inplace) { ... }                          // receiver.c:1212
+//! if (inplace || one_inplace) { ... }                          // receiver.c:1356
 //! ```
 //!
-//! and `dest_mode()` itself (rsync.c:464-487):
+//! and `dest_mode()` itself (rsync.c:469-492):
 //!
 //! ```text
 //! if (exists)  new_mode = (flist_mode & ~CHMOD_BITS) | (stat_mode & CHMOD_BITS);
@@ -32,7 +32,7 @@
 //! `st` and `exists` describe the basis the receiver OPENED (`fnamecmp`), not
 //! the destination name: a `--partial-dir` file, a `--fuzzy` match or a
 //! `--compare-dest` / `--copy-dest` / `--link-dest` file lends its own bits
-//! (receiver.c:1158-1208). The basis cells pin that.
+//! (receiver.c:1299-1350). The basis cells pin that.
 //!
 //! These cells therefore cover the write paths as a SET. A regression that
 //! reintroduces the defect on any one of them fails here even if the others
@@ -179,7 +179,7 @@ fn existing_destination_keeps_its_mode_on_every_write_path() {
     for extra in [
         &[][..],                  // temp + rename
         &["--inplace"][..],       // writes through the destination
-        &["--append-verify"][..], // implies --inplace (options.c:2551-2561)
+        &["--append-verify"][..], // implies --inplace (options.c:3031-3041)
     ] {
         let Some(mode) = dest_mode_after_push(extra, true) else {
             panic!("{extra:?}: could not start the daemon, so nothing was measured");
@@ -187,7 +187,7 @@ fn existing_destination_keeps_its_mode_on_every_write_path() {
         assert_eq!(
             mode, DEST_MODE,
             "{extra:?}: upstream dest_mode() keeps an existing destination's \
-             permission bits (rsync.c:449-472, exists != 0); got {mode:04o}, \
+             permission bits (rsync.c:469-492, exists != 0); got {mode:04o}, \
              want {DEST_MODE:04o}",
         );
     }
@@ -208,7 +208,7 @@ fn existing_destination_keeps_its_mode_on_every_write_path() {
 /// `flist_mode & (~CHMOD_BITS | dflt_perms)` to mode 000 on every write path.
 /// The existing-destination cell was unaffected because its branch never reads
 /// `dflt_perms`. Fixed by capturing the umask at startup as upstream does
-/// (`main.c:1904`), before any sandbox is installed.
+/// (`main.c:2121`), before any sandbox is installed.
 #[test]
 fn new_destination_takes_the_masked_source_mode_on_every_write_path() {
     let expected = masked_source_mode();
@@ -219,7 +219,7 @@ fn new_destination_takes_the_masked_source_mode_on_every_write_path() {
         assert_eq!(
             mode, expected,
             "{extra:?}: upstream dest_mode() applies `flist_mode & (~CHMOD_BITS \
-             | dflt_perms)` to a new destination (rsync.c:449-472, exists == 0); \
+             | dflt_perms)` to a new destination (rsync.c:469-492, exists == 0); \
              got {mode:04o}, want {expected:04o}",
         );
     }
@@ -235,14 +235,14 @@ fn half(payload: &[u8]) -> Vec<u8> {
 }
 
 /// Without `--perms`, `dest_mode()` takes `st` and `exists` from the basis the
-/// receiver opened (receiver.c:1158-1208), so a `--partial-dir` file, a
+/// receiver opened (receiver.c:1299-1350), so a `--partial-dir` file, a
 /// `--fuzzy` match or an alt-dest file lends its own bits to a new
 /// destination. 3.5.1 lands `BASIS_MODE` in every cell; re-statting the final
 /// path instead lands the new-file mode.
 ///
-/// A partial wins over an existing destination (generator.c:2270-2275), and
+/// A partial wins over an existing destination (generator.c:2752-2757), and
 /// `--whole-file` changes none of it: the basis is chosen before the
-/// `whole_file` branch (:2280) and still named on the wire (:2381-2386).
+/// `whole_file` branch (:2762) and still named on the wire (:2877-2882).
 #[test]
 fn a_partial_fuzzy_or_alt_dest_basis_lends_its_bits() {
     let cells: [(&str, &[&str], Prepare); 6] = [
@@ -298,7 +298,7 @@ fn a_partial_fuzzy_or_alt_dest_basis_lends_its_bits() {
             assert_eq!(
                 mode, BASIS_MODE,
                 "{name} (whole_file={whole_file}): upstream dest_mode() keeps the \
-                 opened basis's permission bits (receiver.c:1158-1208); got \
+                 opened basis's permission bits (receiver.c:1299-1350); got \
                  {mode:04o}, want {BASIS_MODE:04o}",
             );
         }

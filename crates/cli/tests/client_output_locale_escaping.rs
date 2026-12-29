@@ -1,12 +1,12 @@
 //! Client terminal output escapes file names as rsync 3.5.2 does in the
 //! process locale.
 //!
-//! upstream: main.c:1911 adopts the environment's `LC_CTYPE`; rsync.c:95-98
-//! opens `ic_chck` for a client running without `-8`; log.c:462-494 `rwrite()`
+//! upstream: main.c:2124 adopts the environment's `LC_CTYPE`; rsync.c:100-103
+//! opens `ic_chck` for a client running without `-8`; log.c:652-686 `rwrite()`
 //! then writes each byte that does not start a valid character as `\#ooo` and
-//! passes the valid characters to `filtered_fwrite(.., 0, ..)` (log.c:476),
+//! passes the valid characters to `filtered_fwrite(.., 0, ..)` (log.c:666),
 //! which keeps a printable multibyte character raw and escapes C0 (tab
-//! excepted), DEL and the C1 controls (log.c:276-293). So under a UTF-8 locale
+//! excepted), DEL and the C1 controls (log.c:418-430). So under a UTF-8 locale
 //! `café` prints raw, and under `C` it prints as `caf\#303\#251`.
 //!
 //! # Gating
@@ -164,7 +164,7 @@ fn itemized_copy_under_c_locale_matches_upstream() {
     assert_matches_upstream("C", &["-ri"], true);
 }
 
-/// `-8` closes `ic_chck` (rsync.c:95), so a UTF-8 locale passes every byte
+/// `-8` closes `ic_chck` (rsync.c:100), so a UTF-8 locale passes every byte
 /// that is not a control, valid or not.
 #[test]
 fn eight_bit_verbose_copy_under_utf8_locale_matches_upstream() {

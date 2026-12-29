@@ -2,7 +2,7 @@
 //!
 //! Switches between plain 4-byte LE token format and compressed token
 //! format based on negotiated compression. This mirrors upstream rsync's
-//! `recv_token()` (token.c:1100) which dispatches to `simple_recv_token()`
+//! `recv_token()` (token.c:1099) which dispatches to `simple_recv_token()`
 //! or `recv_deflated_token()` depending on whether compression is active.
 //!
 //! # Wire Formats
@@ -21,7 +21,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `token.c:1100` - `recv_token()` dispatch
+//! - `token.c:1099` - `recv_token()` dispatch
 //! - `token.c:289` - `simple_recv_token()` plain format
 //! - `token.c:570` - `recv_deflated_token()` compressed format
 
@@ -205,7 +205,7 @@ impl TokenReader {
     ///
     /// # Upstream Reference
     ///
-    /// - `token.c:1130` - `see_deflate_token()` called after each block match
+    /// - `token.c:1129` - `see_deflate_token()` called after each block match
     ///
     /// # Errors
     ///

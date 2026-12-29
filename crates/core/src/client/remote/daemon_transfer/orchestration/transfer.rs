@@ -56,18 +56,18 @@ pub(crate) fn run_pull_transfer(
     let filter_rules =
         flags::build_wire_format_rules(config.filter_rules(), config.delete_excluded())?;
 
-    // upstream: compat.c:603 - protocol was negotiated via @RSYNCD text exchange,
+    // upstream: compat.c:608 - protocol was negotiated via @RSYNCD text exchange,
     // setup_protocol() skips the binary exchange because remote_protocol != 0.
     let mut handshake = build_daemon_handshake(config, protocol);
     handshake.buffered = buffered;
     let bytes_read = Arc::new(AtomicU64::new(0));
-    // upstream: io.c:259-266 check_timeout() names the --timeout in force.
+    // upstream: io.c:265-272 check_timeout() names the --timeout in force.
     let io_timeout = config.timeout().as_seconds().map(std::num::NonZero::get);
 
     let fork_point = Arc::new(crate::server::ForkPoint::default());
     let mut server_config = build_server_config_for_receiver(config, local_paths, filter_rules)?;
 
-    // upstream: main.c:1432-1435 - when pulling with --files-from pointing to a
+    // upstream: main.c:1550-1553 - when pulling with --files-from pointing to a
     // local file or stdin, the client reads the file list locally and forwards
     // it to the daemon's generator over the protocol stream.
     // Unconverted names when --iconv changed the forwarded list.
@@ -86,7 +86,7 @@ pub(crate) fn run_pull_transfer(
         None
     };
 
-    // upstream: main.c:1585 / io.c:512,549 / flist.c:1372 - the requested daemon
+    // upstream: main.c:1775 / io.c:531,568 / flist.c:1391 - the requested daemon
     // source (module/path), or each local --files-from entry, is recorded as an
     // implied include; the receiver rejects any file-list name it does not cover
     // (CVE-2022-29154). is_daemon_connection drives the module-name strip on the
@@ -98,9 +98,9 @@ pub(crate) fn run_pull_transfer(
             .as_deref()
             .or(server_config.connection.files_from_data.as_deref()),
     );
-    // upstream: exclude.c:476-494 / main.c:1585 - only a raw daemon module/path
+    // upstream: exclude.c:476-494 / main.c:1775 - only a raw daemon module/path
     // operand is recorded with skip_daemon_module=1; forwarded --files-from
-    // entries (io.c:512,549) are already module-relative and keep
+    // entries (io.c:531,568) are already module-relative and keep
     // skip_daemon_module=0. Record the decision now, from the stable
     // files-from-active signal, because files_from_data is later taken while
     // forwarding the list and would read as absent at validation time.
@@ -118,8 +118,8 @@ pub(crate) fn run_pull_transfer(
         .as_mut()
         .map(|a| a as &mut dyn TransferProgressCallback);
 
-    // upstream: main.c:1311-1316 - the daemon sends MSG_IO_TIMEOUT once, right
-    // after io_start_multiplex_out; the client reads it in io.c:1750
+    // upstream: main.c:1425-1430 - the daemon sends MSG_IO_TIMEOUT once, right
+    // after io_start_multiplex_out; the client reads it in io.c:1862
     // read_a_msg(). As the client receiver we adopt it and re-apply to the
     // live socket. Build the re-apply hook from the split socket halves;
     // connect-program (pipe) transports yield None.
@@ -200,11 +200,11 @@ pub(crate) fn run_push_transfer(
     let filter_rules =
         flags::build_wire_format_rules(config.filter_rules(), config.delete_excluded())?;
 
-    // upstream: compat.c:603 - if (remote_protocol == 0) { ... }
+    // upstream: compat.c:608 - if (remote_protocol == 0) { ... }
     let mut handshake = build_daemon_handshake(config, protocol);
     handshake.buffered = buffered;
     let bytes_read = Arc::new(AtomicU64::new(0));
-    // upstream: io.c:259-266 check_timeout() names the --timeout in force.
+    // upstream: io.c:265-272 check_timeout() names the --timeout in force.
     let io_timeout = config.timeout().as_seconds().map(std::num::NonZero::get);
 
     let server_config = build_server_config_for_generator(config, local_paths, filter_rules)?;
@@ -224,17 +224,17 @@ pub(crate) fn run_push_transfer(
         .as_mut()
         .map(|a| a as &mut dyn TransferProgressCallback);
 
-    // upstream: sender.c:648,775 log_item(FCLIENT) - on a push the client is the
+    // upstream: sender.c:699,872 log_item(FCLIENT) - on a push the client is the
     // sender, and the client-visible itemize row is printed by the SENDER from
     // the iflags the remote receiver's generator writes over the wire
-    // (generator.c:593 write_shortint(sock_f_out, iflags) for protocol >=
+    // (generator.c:676 write_shortint(sock_f_out, iflags) for protocol >=
     // 29). The remote generator's own log_item never reaches the client because
-    // log.c:869-870 gates the FCLIENT write on `!am_server`. So the local sender is
+    // log.c:1149-1150 gates the FCLIENT write on `!am_server`. So the local sender is
     // the single source of push itemize; the remote receiver must not forward a
     // pre-rendered MSG_INFO line (see receiver::emit_itemize). This restores
     // output for oc-client -> upstream-daemon pushes, where upstream never
     // forwards oc's itemize.
-    // upstream: sender.c:648 - plain `-v` (no `-i`) prints the bare `%n%L` name
+    // upstream: sender.c:699 - plain `-v` (no `-i`) prints the bare `%n%L` name
     // per file too, so the callback must be wired whenever the sender has any
     // client-visible per-file output, not only under `-i`. A custom
     // `--out-format` also wants the rows even without `-v`/`-i` so the client can
@@ -242,7 +242,7 @@ pub(crate) fn run_push_transfer(
     // writing the default line (mirrors the SSH push driver).
     let render_out_format = config.render_out_format_locally();
     // `-v` is not the gate: upstream logs names whenever NAME >= 1 sets
-    // `stdout_format` (options.c:2522-2523), which `-P` does on its own.
+    // `stdout_format` (options.c:2993-2994), which `-P` does on its own.
     let wants_client_output = config.itemize_changes()
         || logging::info_gte(logging::InfoFlag::Name, 1)
         || render_out_format;
@@ -309,7 +309,7 @@ pub(crate) fn run_push_transfer(
 /// embedded remote code (local I/O, protocol desync) print their own line,
 /// then the trailer for the code they map to.
 ///
-/// upstream: io.c:1899-1932 - `MSG_ERROR_EXIT` drives the NORETURN
+/// upstream: io.c:2031-2064 - `MSG_ERROR_EXIT` drives the NORETURN
 /// `_exit_cleanup(val)`, so the client's final exit code is the peer's code.
 fn map_server_transfer_error(
     error: std::io::Error,
@@ -335,7 +335,7 @@ fn classify_server_transfer_error(
 ) -> ClientError {
     // An interrupted transfer surfaces as whatever I/O failure the teardown
     // produced (a truncated multiplex frame, a closed socket). Upstream never
-    // reports that: `rsync.c:843-874 sig_int()` short-circuits to
+    // reports that: `rsync.c:896-927 sig_int()` short-circuits to
     // `exit_cleanup(RERR_SIGNAL)`, so the one diagnostic is the signal itself.
     if crate::signal::is_shutdown_requested() {
         return crate::client::error::signal_interrupt_error(side.local_role());
@@ -362,7 +362,7 @@ fn remote_exit_code(error: &std::io::Error) -> Option<i32> {
 /// Builds a `HandshakeResult` for daemon transfers where the protocol version
 /// was already negotiated via the `@RSYNCD` text exchange.
 ///
-/// upstream: compat.c:603 - when `remote_protocol != 0`, `setup_protocol()`
+/// upstream: compat.c:608 - when `remote_protocol != 0`, `setup_protocol()`
 /// skips the binary version exchange.
 fn build_daemon_handshake(config: &ClientConfig, protocol: ProtocolVersion) -> HandshakeResult {
     HandshakeResult {
@@ -388,8 +388,8 @@ fn build_daemon_handshake(config: &ClientConfig, protocol: ProtocolVersion) -> H
 ///
 /// A close that carries the peer's `MSG_ERROR_EXIT` code is the peer's own
 /// fatal exit, such as a daemon receiver refusing its destination in
-/// get_local_name() (main.c:798-870), not that early close: the client exits
-/// with the peer's code (io.c:1899-1932).
+/// get_local_name() (main.c:847-924), not that early close: the client exits
+/// with the peer's code (io.c:2031-2064).
 pub(super) fn is_dry_run_remote_close(error: &std::io::Error) -> bool {
     remote_exit_code(error).is_none()
         && matches!(
@@ -463,7 +463,7 @@ impl TransferProgressCallback for DaemonProgressAdapter<'_> {
 /// # Upstream Reference
 ///
 /// - `io.c:forward_filesfrom_data()` - reads from local fd, writes to socket
-/// - `main.c:1429` - `start_filesfrom_forwarding(filesfrom_fd)`
+/// - `main.c:1551` - `start_filesfrom_forwarding(filesfrom_fd)`
 #[cfg(test)]
 pub(super) use crate::client::remote::files_from_forwarding::read_local_files_from_for_forwarding as read_files_from_for_forwarding;
 
@@ -538,7 +538,7 @@ mod map_server_transfer_error_tests {
     }
 
     /// A pull rejected before the fork is reported by the lone `Receiver`
-    /// (rsync.c:987-995 who_am_i()); after it, by the generator, the last
+    /// (rsync.c:1074-1082 who_am_i()); after it, by the generator, the last
     /// process to exit.
     #[test]
     fn maps_remote_reject_pull_uses_the_phase_role() {
@@ -552,7 +552,7 @@ mod map_server_transfer_error_tests {
 
     /// A receiver-side file-list validation rejection (implied-include or
     /// daemon-filter recheck, offset overflow) mirrors upstream
-    /// `exit_cleanup(RERR_UNSUPPORTED)` (flist.c:1366,1370): the client exits
+    /// `exit_cleanup(RERR_UNSUPPORTED)` (flist.c:1389,1393): the client exits
     /// 4, not the generic 23. Measured against upstream 3.5.0: pulling
     /// `mod/a\b*` from a daemon whose glob serves `ab.txt` prints "rejecting
     /// unrequested file-list name: ab.txt" and exits 4.
@@ -602,7 +602,7 @@ mod map_server_transfer_error_tests {
     }
 
     /// A local protocol violation exits RERR_PROTOCOL (2) like upstream, e.g.
-    /// `exclude.c:1924-1926` refusing a filter rule a pre-29 peer cannot read.
+    /// `exclude.c:1944-1946` refusing a filter rule a pre-29 peer cannot read.
     /// Reporting 23 would tell the user some files transferred.
     #[test]
     fn maps_local_protocol_violation_to_rerr_protocol() {
@@ -627,7 +627,7 @@ mod map_server_transfer_error_tests {
 
     /// A signal-driven teardown must report the signal, not the I/O failure it
     /// caused. Upstream emits exactly one line for an interrupt
-    /// (`rsync.c:874` -> `log.c:log_exit()` with `RERR_SIGNAL`); reporting the
+    /// (`rsync.c:927` -> `log.c:log_exit()` with `RERR_SIGNAL`); reporting the
     /// truncated frame instead would show the user a protocol error and code
     /// 23 for something they asked for.
     #[test]
@@ -654,7 +654,7 @@ mod map_server_transfer_error_tests {
     /// whine, exit RERR_STREAMIO (12), naming the bytes received so far - not a
     /// per-file partial transfer (23). The rsync 3.5.1 strict-basis cell
     /// asserts exactly this for a sender that stops after its last token.
-    /// upstream: io.c:282-304 whine_about_eof().
+    /// upstream: io.c:288-310 whine_about_eof().
     #[test]
     fn maps_mid_transfer_eof_to_the_end_of_stream_whine() {
         let err = map_server_transfer_error(
@@ -680,7 +680,7 @@ mod map_server_transfer_error_tests {
         );
     }
 
-    /// upstream: io.c:259-266 check_timeout() - a daemon that stops sending
+    /// upstream: io.c:265-272 check_timeout() - a daemon that stops sending
     /// for longer than --timeout ends the run with RERR_TIMEOUT (30). Measured
     /// against a 3.5.1 daemon stalled by `pre-xfer exec = sleep 5` under
     /// `--timeout=1`: "[Receiver] io timeout after 1 seconds -- exiting".
@@ -701,8 +701,8 @@ mod map_server_transfer_error_tests {
     }
 
     /// After the fork the receiver never times out; the generator does, and its
-    /// exit SIGUSR1s the receiver, whose trailer prints last (io.c:256-266,
-    /// cleanup.c:202-203). Measured against a 3.5.1 client fed a stalled
+    /// exit SIGUSR1s the receiver, whose trailer prints last (io.c:262-272,
+    /// cleanup.c:221-222). Measured against a 3.5.1 client fed a stalled
     /// replayed stream after its file list, 12 runs of 12: the generator's
     /// line and code-30 trailer, then `received SIGUSR1 (code 19) [receiver=`.
     #[test]
@@ -744,7 +744,7 @@ mod map_server_transfer_error_tests {
         );
     }
 
-    /// upstream: io.c:930-946 perform_io() - a reset socket after the fork is
+    /// upstream: io.c:994-1016 perform_io() - a reset socket after the fork is
     /// the receiver's `read error` (RERR_SOCKETIO), then the generator's
     /// end-of-file whine and RERR_STREAMIO. Measured against a 3.5.1 daemon
     /// whose stream a proxy resets after 2000 bytes: rc 12.

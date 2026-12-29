@@ -1,11 +1,11 @@
 //! A local copy without `--perms` reads the destination's default ACL by the
 //! name rsync 3.5.2 reads it, so a new destination prints nothing.
 //!
-//! upstream: acls.c:1453-1488 `default_perms_for_dir()` turns a NULL dir into
+//! upstream: acls.c:1455-1493 `default_perms_for_dir()` turns a NULL dir into
 //! "." and warns only when the read itself fails; both callers pass
-//! `file->dirname ? file->dirname : "."` (generator.c:1729, receiver.c:1201)
-//! and run only when `--perms` is off (generator.c:1776-1777,
-//! receiver.c:1198-1204). oc once asked for the empty parent of a relative
+//! `file->dirname ? file->dirname : "."` (generator.c:2070, receiver.c:1343)
+//! and run only when `--perms` is off (generator.c:2124-2125,
+//! receiver.c:1339-1346). oc once asked for the empty parent of a relative
 //! `dst`, so the read failed with ENOENT and printed
 //! `default_perms_for_dir: sys_acl_get_file(, ACL_TYPE_DEFAULT): ...`.
 //!
@@ -13,7 +13,7 @@
 //! absolute new destinations, with and without `-p` - and compares exit code,
 //! stderr and the modes of the resulting tree. On Linux one more cell gives the
 //! destination's parent a default ACL, so the tree's modes show whether the
-//! ACL that was read was folded into `dest_mode()` (rsync.c:483-485). That
+//! ACL that was read was folded into `dest_mode()` (rsync.c:488-490). That
 //! cell asserts 3.5.2's modes itself, so it needs no oracle and an oc-rsync
 //! built without ACL support fails it.
 
@@ -188,8 +188,8 @@ fn set_default_acl(dir: &Path) {
 
 /// The tree rsync 3.5.2 leaves under `d:u::rwx,d:g::r-x,d:o::---`.
 ///
-/// upstream: generator.c:1776-1777 reads the parent's default ACL only when
-/// `--perms` is off, and rsync.c:483-485 masks a new entry's mode with it in
+/// upstream: generator.c:2124-2125 reads the parent's default ACL only when
+/// `--perms` is off, and rsync.c:488-490 masks a new entry's mode with it in
 /// place of the umask, so 0755 directories and `d/g` become 0750 and the 0644
 /// file `f` becomes 0640 whatever the umask is. A copy that ignored the ACL
 /// would land the umask's modes instead.

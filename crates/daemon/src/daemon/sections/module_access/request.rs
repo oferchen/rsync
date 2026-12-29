@@ -26,7 +26,7 @@ struct ModuleRequestContext<'a> {
     module_peer_host: Option<&'a str>,
     /// Whether a reverse lookup was in scope for this session (global default
     /// OR the module override), which selects between upstream's two
-    /// no-name sentinels. upstream: clientserver.c:772 `lp_reverse_lookup(i)`.
+    /// no-name sentinels. upstream: clientserver.c:808 `lp_reverse_lookup(i)`.
     reverse_lookup: bool,
     request: &'a str,
     log_sink: Option<&'a SharedLogSink>,
@@ -36,23 +36,23 @@ struct ModuleRequestContext<'a> {
     messages: &'a LegacyMessageCache,
     /// Early-input data sent by the client before the module name.
     ///
-    /// upstream: clientserver.c:634-635 `write_pre_exec_args()` - the daemon
+    /// upstream: clientserver.c:668-669 `write_pre_exec_args()` - the daemon
     /// writes `early_input` to the stdin of the `early exec` command
     /// (`exec_type == 1`).
     early_input_data: Option<Vec<u8>>,
     /// Digest name list the client advertised in its `@RSYNCD:` greeting.
     ///
-    /// upstream: clientserver.c:232-237 - `exchange_protocols()` stores it in the
+    /// upstream: clientserver.c:255-260 - `exchange_protocols()` stores it in the
     /// `daemon_auth_choices` global, which `negotiate_daemon_auth()` consumes at
-    /// authentication time (compat.c:868-869). An advertised-but-empty list is a
+    /// authentication time (compat.c:893-894). An advertised-but-empty list is a
     /// different state from no list at all, so the distinction is carried in the
     /// type rather than in an `Option<&str>`.
     client_digests: AdvertisedDigests<'a>,
     /// The client's greeting protocol when it lies outside the supported window,
     /// refused at the setup_protocol point after `@RSYNCD: OK`.
     ///
-    /// upstream: clientserver.c:213 stores `remote_protocol` unchecked;
-    /// compat.c:621-625 rejects it once the module request has been accepted.
+    /// upstream: clientserver.c:236 stores `remote_protocol` unchecked;
+    /// compat.c:627-631 rejects it once the module request has been accepted.
     unsupported_peer_protocol: Option<u32>,
     /// Set when the session must end the way upstream's forked child would
     /// `exit_cleanup()`, carrying that exit code.
@@ -62,7 +62,7 @@ struct ModuleRequestContext<'a> {
     /// the process exit status.
     session_exit_code: &'a mut Option<SessionExit>,
     /// The expanded `post-xfer exec` command, set once the module reaches
-    /// upstream's post-xfer fork point (clientserver.c:971). Every later abort
+    /// upstream's post-xfer fork point (clientserver.c:1007). Every later abort
     /// runs it; an abort before that point does not.
     post_xfer_command: Option<String>,
     /// Typed FSM state tracking the connection lifecycle phase.
@@ -76,10 +76,10 @@ struct ModuleRequestContext<'a> {
 impl ModuleRequestContext<'_> {
     /// Switches this connection's log to the module's `log file`.
     ///
-    /// upstream: clientserver.c:960 `log_init(1)` runs after the access check,
+    /// upstream: clientserver.c:996 `log_init(1)` runs after the access check,
     /// authentication, the uid/gid and path checks and the daemon filter parse,
     /// so every line before it, refusals included, stays in the daemon's log.
-    /// log.c:193-229 reopens only when the name differs; a module without its
+    /// log.c:285-321 reopens only when the name differs; a module without its
     /// own `log file` keeps the startup sink.
     fn reopen_module_log(&mut self, module: &ModuleDefinition) {
         if let Some(sink) = reopen_module_log_sink(module, self.log_sink) {
@@ -94,7 +94,7 @@ impl ModuleRequestContext<'_> {
     ///
     /// The module-level name wins over the session-level one because upstream
     /// re-resolves per module when the session left the host undetermined
-    /// (clientserver.c:768-769).
+    /// (clientserver.c:808-809).
     fn host_display(&self) -> &str {
         peer_host_display(
             self.module_peer_host.or(self.session_peer_host),
@@ -114,9 +114,9 @@ impl ModuleRequestContext<'_> {
 /// why the symptom is intermittent.
 ///
 /// Two upstream sites stack, and each arm below names the ones that apply:
-/// - `cleanup.c:263-264` - every server exiting non-zero sleeps 100 ms before
+/// - `cleanup.c:284-285` - every server exiting non-zero sleeps 100 ms before
 ///   `close_all()`.
-/// - `clientserver.c:1266` - a post-`@RSYNCD: OK` error waits a further 400 ms
+/// - `clientserver.c:1311` - a post-`@RSYNCD: OK` error waits a further 400 ms
 ///   before `exit_cleanup(RERR_UNSUPPORTED)`, because the client must also
 ///   drain the multiplexed frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,9 +130,9 @@ enum RefusalPhase {
 }
 
 impl RefusalPhase {
-    /// upstream: `cleanup.c:264-265` - `if (am_server && exit_code) msleep(100)`.
+    /// upstream: `cleanup.c:284-285` - `if (am_server && exit_code) msleep(100)`.
     const SERVER_EXIT: Duration = Duration::from_millis(100);
-    /// upstream: `clientserver.c:1275` - `msleep(400)` before `exit_cleanup()`.
+    /// upstream: `clientserver.c:1311` - `msleep(400)` before `exit_cleanup()`.
     const POST_HANDSHAKE_EXTRA: Duration = Duration::from_millis(400);
 
     const fn linger(self) -> Duration {
@@ -155,7 +155,7 @@ fn linger_before_close(phase: RefusalPhase) {
 /// Writes exactly `<payload>\n` and nothing more. Upstream never follows an
 /// `@ERROR:` line with `@RSYNCD: EXIT`: the client treats `@ERROR` as fatal
 /// and returns immediately without reading further
-/// (upstream: clientserver.c:428-432 - `strncmp(line, "@ERROR", 6) == 0` ->
+/// (upstream: clientserver.c:462-466 - `strncmp(line, "@ERROR", 6) == 0` ->
 /// `return -1`), so the server just emits the line and lets the socket close.
 /// Only the successful module-listing path emits `@RSYNCD: EXIT`.
 ///
@@ -169,11 +169,11 @@ fn linger_before_close(phase: RefusalPhase) {
 /// The refusal and the status the session ends with are one decision:
 /// `exit` is recorded in `session_exit` here, so no refusal can be written
 /// without one. upstream: every `io_printf(f_out, "@ERROR: ...")` in
-/// `rsync_module()` is followed by `return -1` (clientserver.c:787, :806,
-/// :817, :842, :864, :885, :1012, :1057, :1064, :1105-1134), which
+/// `rsync_module()` is followed by `return -1` (clientserver.c:823, :842,
+/// :853, :878, :900, :921, :1048, :1091, :1100, :1141-1170), which
 /// `start_daemon()` and `main()` pass on as exit 255
 /// ([`SessionExit::Aborted`]), or by `exit_cleanup()` with its own code
-/// (clientserver.c:1084).
+/// (clientserver.c:1120).
 fn send_error(
     stream: &mut DaemonStream,
     limiter: &mut Option<BandwidthLimiter>,
@@ -192,7 +192,7 @@ fn send_error(
 /// Sends a fatal error to the client through the multiplex stream and
 /// terminates the session.
 ///
-/// upstream: clientserver.c:1235-1274 - once `io_start_multiplex_out()`
+/// upstream: clientserver.c:1271-1310 - once `io_start_multiplex_out()`
 /// has run (which happens after the `@RSYNCD: OK` exchange) the daemon
 /// emits errors via `rwrite(FERROR, ...)`, encoded as a `MSG_ERROR_XFER`
 /// frame, followed by `MSG_ERROR_EXIT` to synchronize the error exit.
@@ -202,7 +202,7 @@ fn send_error(
 /// minus `MPLEX_BASE = 7`).
 ///
 /// A multi-line `payload` goes out one line per frame, as upstream's
-/// `rwrite()` loop does (clientserver.c:1256-1262): a client prints a control
+/// `rwrite()` loop does (clientserver.c:1301-1307): a client prints a control
 /// byte inside one message escaped, so a newline must end a frame.
 ///
 /// This is the listening daemon's half of [`refuse_post_handshake`]; a daemon
@@ -214,8 +214,8 @@ fn send_multiplexed_error_and_exit(
     exit_code: i32,
     session_exit: &mut Option<SessionExit>,
 ) -> io::Result<()> {
-    // upstream: clientserver.c:1276 exit_cleanup(RERR_UNSUPPORTED) and
-    // main.c:1203 exit_cleanup(RERR_SYNTAX) - the code sent to the peer is
+    // upstream: clientserver.c:1312 exit_cleanup(RERR_UNSUPPORTED) and
+    // main.c:1313 exit_cleanup(RERR_SYNTAX) - the code sent to the peer is
     // also the status the server exits with.
     *session_exit = Some(SessionExit::Refused(ExitCode::from_raw(exit_code)));
     let mut buffer = Vec::new();
@@ -224,7 +224,7 @@ fn send_multiplexed_error_and_exit(
         frame_bytes.push(b'\n');
         MessageFrame::new(MessageCode::ErrorXfer, frame_bytes)?.encode_into_writer(&mut buffer)?;
     }
-    // upstream: io.c:1190 send_msg_int() - little-endian 4-byte exit code.
+    // upstream: io.c:1269 send_msg_int() - little-endian 4-byte exit code.
     MessageFrame::new(MessageCode::ErrorExit, exit_code.to_le_bytes().to_vec())?
         .encode_into_writer(&mut buffer)?;
     write_limited(stream, limiter, &buffer)?;
@@ -240,7 +240,7 @@ fn send_multiplexed_error_and_exit(
 /// message. This prevents unauthenticated clients from probing which hidden
 /// modules exist.
 ///
-/// upstream: clientserver.c:777-787 - when `!lp_list(i)`, sends
+/// upstream: clientserver.c:813-823 - when `!lp_list(i)`, sends
 /// `@ERROR: Unknown module '%s'`; otherwise sends
 /// `@ERROR: access denied to %s from %s (%s)`.
 fn deny_module(
@@ -253,7 +253,7 @@ fn deny_module(
 ) -> io::Result<()> {
     let module_display = sanitize_module_identifier(&module.name);
     let error = if !module.listable {
-        // upstream: clientserver.c:780-781 - hide module existence for non-listable modules.
+        // upstream: clientserver.c:816-817 - hide module existence for non-listable modules.
         AtError::UnknownModule(module_display.into_owned())
     } else {
         AtError::AccessDenied {
@@ -283,7 +283,7 @@ fn send_daemon_ok(
 /// Logs the refusal and sends the peer upstream's error. `limit` is the
 /// configured number rendered verbatim, so a module disabled with a negative
 /// `max connections` keeps its minus sign, matching upstream's `%d` in
-/// clientserver.c:801-804.
+/// clientserver.c:837-840.
 fn handle_max_connections_exceeded(
     ctx: &mut ModuleRequestContext<'_>,
     limit: i32,
@@ -327,7 +327,7 @@ fn handle_lock_error(
 
 /// Handles refused options for a module after `@RSYNCD: OK` has been emitted.
 ///
-/// upstream: clientserver.c:1156-1277 - once the daemon has acknowledged the
+/// upstream: clientserver.c:1192-1313 - once the daemon has acknowledged the
 /// module, errors detected after `read_args()` (including refused options
 /// matched against the real argv in `parse_arguments()`) must be delivered
 /// through the multiplexed stream. Upstream funnels them through the very
@@ -348,10 +348,10 @@ fn handle_lock_error(
 /// byte `T` from "The server ..." minus `MPLEX_BASE = 7`).
 ///
 /// The `MSG_ERROR_EXIT` payload carries `RERR_UNSUPPORTED`, not
-/// `RERR_SYNTAX`. upstream: clientserver.c:1263-1277 - the single post-OK
+/// `RERR_SYNTAX`. upstream: clientserver.c:1299-1313 - the single post-OK
 /// fatal branch (`if (!ret || err_msg)`) covers both a refused option and a
 /// failed `pre-xfer exec`, and it ends in `exit_cleanup(RERR_UNSUPPORTED)`
-/// at clientserver.c:1267. That is the code the peer observes; the sibling
+/// at clientserver.c:1312. That is the code the peer observes; the sibling
 /// read-only/write-only rejection is a different decision made later in
 /// `do_server_recv()`/`do_server_sender()` and keeps `RERR_SYNTAX`.
 fn handle_refused_option_post_handshake(
@@ -364,7 +364,7 @@ fn handle_refused_option_post_handshake(
     if let Some(log) = ctx.log_sink {
         log_module_refused_option(log, refused);
     }
-    // upstream: options.c:933 option_error() - `rprintf(FERROR, RSYNC_NAME
+    // upstream: options.c:982 option_error() - `rprintf(FERROR, RSYNC_NAME
     // ": %s", err_buf)`; over the multiplexed stream there is no `@ERROR:`.
     let text = format!("rsync: {}", refused_option_message(refused));
     refuse_post_handshake(
@@ -384,9 +384,9 @@ fn handle_refused_option_post_handshake(
 /// `read only` module or a pull from a `write only` module - through the
 /// multiplexed error path.
 ///
-/// upstream: main.c:1201-1205 `do_server_recv()` rejects a read-only push
+/// upstream: main.c:1311-1315 `do_server_recv()` rejects a read-only push
 /// with `rprintf(FERROR, "ERROR: module is read only\n")` then
-/// `exit_cleanup(RERR_SYNTAX)`; main.c:962-965 `do_server_sender()` rejects a
+/// `exit_cleanup(RERR_SYNTAX)`; main.c:1019-1022 `do_server_sender()` rejects a
 /// write-only pull the same way. Both fire after `setup_protocol()` and
 /// `io_start_multiplex_out()`, so the message travels as a `MSG_ERROR_XFER`
 /// frame followed by `MSG_ERROR_EXIT`. Emitting the raw text with
@@ -415,13 +415,13 @@ fn handle_access_denied_post_handshake(
 /// Rejects a post-`@RSYNCD: OK` client-argument parse failure through the
 /// multiplexed error path.
 ///
-/// upstream: clientserver.c:1263-1276 - when `parse_arguments()` returns 0 (or
+/// upstream: clientserver.c:1299-1312 - when `parse_arguments()` returns 0 (or
 /// leaves a deferred `err_msg`), `rsync_module()` runs `option_error()`, which
 /// emits the parser's own `err_buf` text over `FERROR`
-/// (options.c:915 `rprintf(FERROR, RSYNC_NAME ": %s", err_buf)`), and then
+/// (options.c:982 `rprintf(FERROR, RSYNC_NAME ": %s", err_buf)`), and then
 /// `exit_cleanup(RERR_UNSUPPORTED)`. Both writes happen *after* the
 /// `setup_protocol()` + `io_start_multiplex_out()` pair at
-/// clientserver.c:1235-1261, which upstream performs precisely so "we can get
+/// clientserver.c:1271-1297, which upstream performs precisely so "we can get
 /// the error back to the client".
 ///
 /// Delivering this rejection with [`send_error`] instead put raw `@ERROR:`
@@ -454,7 +454,7 @@ fn handle_client_arg_rejection_post_handshake(
 /// daemon writes before turning on `io_start_multiplex_out()` for an error
 /// it needs to deliver after `@RSYNCD: OK`.
 ///
-/// upstream: clientserver.c:1235-1261 - when `read_args()` succeeds but
+/// upstream: clientserver.c:1271-1297 - when `read_args()` succeeds but
 /// `parse_arguments()` rejects an option (or any other post-OK fatal path),
 /// the daemon still has to finish the protocol setup that the client also
 /// runs unconditionally. Without it the client decodes the daemon's first
@@ -466,7 +466,7 @@ fn handle_client_arg_rejection_post_handshake(
 /// effectively unidirectional: the server writes compat flags and the
 /// checksum seed, and the client reads them silently before activating
 /// `io_start_multiplex_in()`. The bidirectional capability-string
-/// negotiation that lives at `compat.c:535-565` only fires when the
+/// negotiation that lives at `compat.c:544-574` only fires when the
 /// negotiator decides to advertise variable-strings; for the refused-
 /// options abort path we never reach the transfer so we mirror upstream's
 /// shortest viable prefix - compat flags plus the checksum seed - and
@@ -484,7 +484,7 @@ fn finalize_post_ok_protocol_for_error(
     };
     let stream = ctx.reader.get_mut();
     if protocol.uses_binary_negotiation() {
-        // upstream: compat.c:754-759 - server writes compat_flags as a
+        // upstream: compat.c:770-775 - server writes compat_flags as a
         // varint (or as a single byte when the client advertised the
         // pre-release `V` capability). Parse the client's `-e` capability
         // string out of the post-OK argv so the advertised flags match the
@@ -492,7 +492,7 @@ fn finalize_post_ok_protocol_for_error(
         let client_info = parse_client_capability_info(client_args);
         let compat_flags = build_default_post_ok_compat_flags(&client_info);
         if has_pre_release_capability(&client_info, 'V') {
-            // upstream: compat.c:754-757 - pre-release 'V' clients encode
+            // upstream: compat.c:770-773 - pre-release 'V' clients encode
             // the compat-flags byte directly rather than as a varint.
             // The flags we advertise here intentionally omit
             // `VARINT_FLIST_FLAGS`, even though upstream would have OR'd
@@ -506,7 +506,7 @@ fn finalize_post_ok_protocol_for_error(
             write_limited(stream, ctx.limiter, &buf)?;
         }
     }
-    // upstream: compat.c:832-834 - server writes a 4-byte little-endian
+    // upstream: compat.c:848-850 - server writes a 4-byte little-endian
     // checksum seed regardless of protocol version. The value is unused
     // because we abort before any transfer, but the slot has to be filled
     // so the client's matching `read_int()` consumes the same bytes
@@ -518,7 +518,7 @@ fn finalize_post_ok_protocol_for_error(
 }
 
 /// Extracts the `-e<info>` capability string the client emitted in its
-/// post-OK argv, matching upstream `compat.c:164-180`'s `client_info`.
+/// post-OK argv, matching upstream `compat.c:168-184`'s `client_info`.
 ///
 /// The capability characters live after the literal `.` separator in
 /// arguments such as `-vlogDtprez.iLsfxCIvu` or `-e.LsfxCIvu`. When the
@@ -545,7 +545,7 @@ fn parse_client_capability_info(client_args: &[String]) -> String {
 /// `V` letter that upstream uses to gate the single-byte compat-flags
 /// encoding.
 ///
-/// Matches upstream `compat.c:754` - `strchr(client_info, 'V') != NULL`.
+/// Matches upstream `compat.c:770` - `strchr(client_info, 'V') != NULL`.
 fn has_pre_release_capability(client_info: &str, letter: char) -> bool {
     client_info.contains(letter)
 }
@@ -554,7 +554,7 @@ fn has_pre_release_capability(client_info: &str, letter: char) -> bool {
 /// session, restricted to the subset that does *not* trigger upstream's
 /// variable-string negotiation step.
 ///
-/// upstream: compat.c:536-566 - `negotiate_the_strings()` is gated on
+/// upstream: compat.c:545-575 - `negotiate_the_strings()` is gated on
 /// `do_negotiated_strings`, which the client only sets when the server's
 /// compat flags carry `CF_VARINT_FLIST_FLAGS`. Refused-options aborts
 /// never reach the file-list phase, so we deliberately *do not* advertise
@@ -564,7 +564,7 @@ fn has_pre_release_capability(client_info: &str, letter: char) -> bool {
 /// never satisfy.
 ///
 /// The remaining flags are the platform-default subset upstream picks up
-/// from `compat.c:724-740` for any session that completes `setup_protocol()`
+/// from `compat.c:749-765` for any session that completes `setup_protocol()`
 /// without engaging in vstring negotiation: safe flist handling, the
 /// xattr-optimisation guard, the inplace partial-dir hint, ID-0 names,
 /// the corrected checksum-seed ordering, and incremental recursion only
@@ -614,9 +614,9 @@ fn handle_authentication(
 
     if !module.requires_authentication() {
         // `@RSYNCD: OK` is deferred to the caller: upstream emits it only after
-        // chroot + privilege drop succeed (clientserver.c:1152), so those
+        // chroot + privilege drop succeed (clientserver.c:1192), so those
         // failures stay raw pre-OK lines instead of desyncing the client.
-        // upstream: authenticate.c:296-298 - an empty/absent `auth users` list
+        // upstream: authenticate.c:379-380 - an empty/absent `auth users` list
         // lets anyone in with no access-level override, so `read only` stays.
         return Ok(Some((None, UserAccessLevel::Default)));
     }
@@ -638,7 +638,7 @@ fn handle_authentication(
         ctx.log_sink,
     )? {
         AuthenticationStatus::DigestUnsupported => {
-            // upstream: compat.c:891-895 - `exit_cleanup(RERR_UNSUPPORTED)` right
+            // upstream: compat.c:907-911 - `exit_cleanup(RERR_UNSUPPORTED)` right
             // after the refusal line, with no challenge and no auth-failure log.
             let error = AtError::UnsupportedAuthDigest {
                 digests: supported_daemon_digest_list(),
@@ -654,10 +654,10 @@ fn handle_authentication(
             Ok(None)
         }
         AuthenticationStatus::Denied(denial) => {
-            // upstream: authenticate.c:428 writes the FLOG auth-failure line
+            // upstream: authenticate.c:524 writes the FLOG auth-failure line
             // from inside auth_server(); only after it returns NULL does
             // rsync_module() emit `@ERROR: auth failed on module %s`
-            // (clientserver.c:812). The log must therefore be on disk BEFORE
+            // (clientserver.c:852). The log must therefore be on disk BEFORE
             // the peer can observe the refusal - a client that reads the error
             // and immediately inspects the daemon log has to find the reason
             // already there. Authentication deliberately does not write the
@@ -679,7 +679,7 @@ fn handle_authentication(
         } => {
             // upstream: authenticate.c auth_server() logs nothing on success -
             // the granted access is observable via the earlier "rsync allowed
-            // access on module" line (clientserver.c:786-789), so no auth-success
+            // access on module" line (clientserver.c:826-829), so no auth-success
             // line is emitted here.
             // `@RSYNCD: OK` is deferred to the caller (see the no-auth path
             // above): it is emitted only after chroot + privilege drop succeed.
@@ -690,7 +690,7 @@ fn handle_authentication(
 
 /// Tells the client that its login failed and closes the connection.
 ///
-/// upstream: clientserver.c:812 `rsync_module()`.
+/// upstream: clientserver.c:848 `rsync_module()`.
 fn refuse_login(
     ctx: &mut ModuleRequestContext<'_>,
     module: &ModuleDefinition,
@@ -734,7 +734,7 @@ fn handle_unknown_module(
         );
     }
 
-    // upstream: clientserver.c:1574-1579 - an unknown module is answered and
+    // upstream: clientserver.c:1661-1666 - an unknown module is answered and
     // start_daemon() returns -1.
     send_error(stream, limiter, &error, SessionExit::Aborted, session_exit)
 }
@@ -802,15 +802,15 @@ fn respond_with_module_request(
     };
 
     let mut hostname_cache = None;
-    // upstream: clientserver.c:1535 resolves the host when `lp_reverse_lookup(-1)`
-    // (the global default = `reverse_lookup`) is set, then rsync_module (:768-769)
+    // upstream: clientserver.c:1622 resolves the host when `lp_reverse_lookup(-1)`
+    // (the global default = `reverse_lookup`) is set, then rsync_module (:808-809)
     // resolves it per-module when `lp_reverse_lookup(i)` is set. The effective
     // per-module value is therefore the global default OR the module override.
     let module_reverse_lookup = reverse_lookup || module.reverse_lookup;
     if let Some(ip) = peer.ip() {
         module_peer_hostname(module, &mut hostname_cache, ip, module_reverse_lookup);
     }
-    // upstream: clientname.c:104-105 caches the session's lookup, so only a
+    // upstream: clientname.c:106-107 caches the session's lookup, so only a
     // module that turns `reverse lookup` on by itself makes `client_name()`
     // run, and log a failure, here.
     if let (false, Some(log), Some(Err(failure))) = (reverse_lookup, log_sink, &hostname_cache) {
@@ -820,7 +820,7 @@ fn respond_with_module_request(
         .as_ref()
         .and_then(|resolved| resolved.as_deref().ok());
 
-    // upstream: clientserver.c:761/774-775 - RSYNC_MODULE_NAME, RSYNC_HOST_NAME
+    // upstream: clientserver.c:797/810-811 - RSYNC_MODULE_NAME, RSYNC_HOST_NAME
     // and RSYNC_HOST_ADDR are set before the access check reads `hosts allow`.
     let peer_host_addr = peer.to_string();
     let peer_host_name = peer_host_display(
@@ -836,7 +836,7 @@ fn respond_with_module_request(
     let selected_module = {
         let mut definition = module.definition.clone();
         expand_selected_module_vars(&mut definition, &selected_vars);
-        // upstream: clientserver.c:795 `claim_connection(lp_lock_file(i), ...)`
+        // upstream: clientserver.c:831 `claim_connection(lp_lock_file(i), ...)`
         // opens the expanded name, so a `lock file` that names a connection
         // variable gets a limiter of its own.
         let limiter = if definition.lock_file == module.definition.lock_file {
@@ -871,9 +871,9 @@ fn respond_with_module_request(
         conn_state,
     };
 
-    // upstream: clientserver.c:777 `allow_access(addr, &host, i)` is handed the
+    // upstream: clientserver.c:813 `allow_access(addr, &host, i)` is handed the
     // same never-empty host string the log lines use, sentinels included - so a
-    // `hosts allow = UNKNOWN` line works as clientname.c:93-95 documents.
+    // `hosts allow = UNKNOWN` line works as clientname.c:95-97 documents.
     let access_host = PeerHost::new(module_peer_host, module_reverse_lookup);
     if !module.permits_peer(peer, access_host) {
         return handle_module_denied(&mut ctx, module);

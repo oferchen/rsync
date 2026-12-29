@@ -6,9 +6,9 @@
 //! `FILTRULE_PERDIR_MERGE` rule into it (`exclude.c:349-391`) whatever list the
 //! rule itself went into, so a rule that came from a module's `filter`
 //! directive - and therefore lives in `daemon_filter_list`
-//! (`clientserver.c:934`) - is registered alongside the transfer's own. The
+//! (`clientserver.c:974`) - is registered alongside the transfer's own. The
 //! sender walk then calls `change_local_filter_dir` -> `push_local_filters`
-//! per directory (`flist.c:2504-2571`), which populates that rule's
+//! per directory (`flist.c:2592-2659`), which populates that rule's
 //! `u.mergelist`, and `check_filter` recurses into `ent->u.mergelist` for every
 //! PERDIR_MERGE entry it walks. The daemon list therefore DOES descend per
 //! directory.
@@ -42,7 +42,7 @@
 //! - `exclude.c:1294-1295` - the `dir-merge` keyword maps onto `:`
 //! - `exclude.c:349-391` - `add_rule` registers the rule in `mergelist_parents`
 //! - `exclude.c:858-1000` - `push_local_filters` / `change_local_filter_dir`
-//! - `clientserver.c:934` - `filter =` parses into `daemon_filter_list`
+//! - `clientserver.c:974` - `filter =` parses into `daemon_filter_list`
 
 #![cfg(unix)]
 
@@ -280,13 +280,13 @@ fn landed(scratch: &PushScratch, relative: &str) -> bool {
 /// # Why `--delete` is part of the cell
 ///
 /// On the receiving side the ONLY caller of `change_local_filter_dir` is the
-/// delete pass (`generator.c:314` from `delete_in_dir`, `generator.c:1924-1929`
-/// and `generator.c:2799-2801` for the directories it skips), so that is the
+/// delete pass (`generator.c:375` from `delete_in_dir`, `generator.c:2362-2367`
+/// and `generator.c:3336-3338` for the directories it skips), so that is the
 /// only way the module's per-directory mergelist is ever filled. The refusal
-/// itself is `generator.c:1662-1676`, which reports
+/// itself is `generator.c:2040-2054`, which reports
 /// `ERROR: daemon refused to receive %s "%s"` at `FERROR_XFER` - a frame the
-/// server forwards to the pushing client - and `log.c:338` turns that into
-/// `got_xfer_error`, which `cleanup.c:217-218` lifts to exit 23.
+/// server forwards to the pushing client - and `log.c:607` turns that into
+/// `got_xfer_error`, which `cleanup.c:236-237` lifts to exit 23.
 ///
 /// MEASURED against a real rsync 3.5.1 daemon and client over loopback TCP,
 /// with per-cell `lsof` port-ownership asserts, module `filter = : .rsync-filter`

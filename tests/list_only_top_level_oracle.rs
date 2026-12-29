@@ -2,11 +2,11 @@
 //! destination.
 //!
 //! Upstream resolves `xfer_dirs` to 1 for a bare `--list-only`
-//! (`options.c:2324-2329`), so a `dir/` operand contributes its own "." and
+//! (`options.c:2775-2780`), so a `dir/` operand contributes its own "." and
 //! one level of children and a subdirectory is listed, not descended. The
 //! destination operand is inert: `get_local_name()` returns NULL under
-//! `list_only` (`main.c:725`) and `recv_generator()` prints each entry and
-//! returns before any destination lookup (`generator.c:1638-1643`). Several
+//! `list_only` (`main.c:754`) and `recv_generator()` prints each entry and
+//! returns before any destination lookup (`generator.c:2016-2021`). Several
 //! `dir/` operands fold into one sorted file list, so the "." row appears
 //! once (`flist.c:send_file_list()` + `flist_sort_and_clean()`).
 //!

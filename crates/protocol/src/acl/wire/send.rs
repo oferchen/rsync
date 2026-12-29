@@ -37,9 +37,9 @@ use crate::idlist::IdSightings;
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `send_ida_entries()` in `acls.c` lines 811-835. Upstream sends a
+/// Mirrors `send_ida_entries()` in `acls.c` lines 813-837. Upstream sends a
 /// name only under `inc_recurse` with `numeric_ids` off, and only when
-/// `add_uid()` / `add_gid()` see the id for the first time (uidlist.c:340-371).
+/// `add_uid()` / `add_gid()` see the id for the first time (uidlist.c:373-404).
 pub fn send_ida_entries<W: Write>(
     writer: &mut W,
     entries: &IdaEntries,
@@ -61,7 +61,7 @@ pub fn send_ida_entries<W: Write>(
         let encoded = encode_access(entry.access, has_name);
         write_varint(writer, encoded as i32)?;
 
-        // upstream: acls.c:827-830 writes a one-byte length, then the name.
+        // upstream: acls.c:829-832 writes a one-byte length, then the name.
         if has_name && let Some(ref name) = entry.name {
             let len = name.len().min(255);
             writer.write_all(&[len as u8])?;
@@ -92,7 +92,7 @@ pub fn send_ida_entries<W: Write>(
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `send_rsync_acl()` in `acls.c` lines 837-877.
+/// Mirrors `send_rsync_acl()` in `acls.c` lines 839-879.
 pub fn send_rsync_acl<W: Write>(
     writer: &mut W,
     acl: &RsyncAcl,
@@ -105,7 +105,7 @@ pub fn send_rsync_acl<W: Write>(
         AclType::Default => cache.find_default(acl),
     };
 
-    // upstream: acls.c:843 writes ndx + 1 (0 means literal data follows).
+    // upstream: acls.c:845 writes ndx + 1 (0 means literal data follows).
     let ndx = cached_index.map_or(-1, |i| i as i32);
     write_varint(writer, ndx + 1)?;
 
@@ -154,12 +154,12 @@ pub fn send_rsync_acl<W: Write>(
 /// * `cache` - ACL cache for deduplication
 /// * `names` - The ids already named on the wire, shared with the file
 ///   list's owner names; `None` sends no names. Upstream sends names only when
-///   `inc_recurse && !numeric_ids` (`acls.c:823-827`); the receiver otherwise
+///   `inc_recurse && !numeric_ids` (`acls.c:825-829`); the receiver otherwise
 ///   remaps ids through the id-list.
 ///
 /// # Upstream Reference
 ///
-/// Mirrors the wire writes of `send_acl()` in `acls.c` lines 881-900. The
+/// Mirrors the wire writes of `send_acl()` in `acls.c` lines 883-902. The
 /// caller performs upstream's `rsync_acl_fake_perms()` / `rsync_acl_strip_perms()`
 /// preparation; this function sends the ACLs as given.
 pub fn send_acl<W: Write>(

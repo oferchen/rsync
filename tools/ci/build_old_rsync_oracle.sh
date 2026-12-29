@@ -7,8 +7,8 @@
 #
 # rsync 3.5.1 ships tests that pin a behaviour against a REAL old binary when
 # one is on disk and fall back to a static prediction or a skip when it is
-# not. upstream: testsuite/daemon-symlink-escape-matrix_test.py:78-79 reads
-# rsync_3.2.7, and testsuite/daemon-auth-digest-floor_test.py:104-108 reads
+# not. upstream: testsuite/daemon-symlink-escape-matrix_test.py reads
+# rsync_3.2.7, and testsuite/daemon-auth-digest-floor_test.py reads
 # rsync_3.1.3 and skips its md5-downgrade case without it. The first:
 #
 #     elif (_repo / 'old_versions' / 'rsync_3.2.7').is_file():
@@ -23,7 +23,7 @@
 # export-ignore). So on a stock CI runner the oracle is
 # always absent, every oracle-backed cell quietly asserts the static prediction
 # instead, and the test still reports PASS: runtests.py only shows a test's
-# stdout when it does NOT pass (3.5.1 runtests.py:621), so the one line that
+# stdout when it does NOT pass (runtests.py run_one_test()), so the one line that
 # names the degradation is never printed on the green path.
 #
 # This script closes that gap by BUILDING the oracle, so the contract the test

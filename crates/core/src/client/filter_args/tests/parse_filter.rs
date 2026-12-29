@@ -302,7 +302,7 @@ fn parse_filter_directive_accepts_xattr_on_side_bound_rules_keeping_the_side() {
     );
 
     // The single-letter forms must agree with their long spellings; upstream
-    // erases the distinction before transmission (exclude.c:1824-1881
+    // erases the distinction before transmission (exclude.c:1844-1901
     // get_rule_prefix never emits H/S/P/R).
     assert_eq!(
         parse_filter_directive(OsStr::new("Px secrets"), filters::RuleSource::Argument)

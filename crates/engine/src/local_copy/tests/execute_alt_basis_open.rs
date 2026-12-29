@@ -1,8 +1,8 @@
 // The copy a `--copy-dest` match makes re-opens the alt file after
 // `basis_stat` chose it. rsync 3.5.2 opens it through the ownership walk with
-// O_NOFOLLOW (util1.c:414-428), so a name swapped between the check and the
+// O_NOFOLLOW (util1.c:500-514), so a name swapped between the check and the
 // open is refused instead of read; the file then transfers from the source and
-// the run ends with 23 (generator.c:1209-1213, :2197-2207).
+// the run ends with 23 (generator.c:1480-1487, :2631-2642).
 
 /// Source, alt file and a file outside both, all the same size, with source
 /// and alt file sharing an mtime so the quick check picks the alt file.

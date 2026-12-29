@@ -1,9 +1,9 @@
 //! A daemon receiver writes each diagnostic to its module log before framing
 //! it for the client, and its per-file rows in file-list order.
 //!
-//! upstream: log.c:392-412 - `rwrite()` hands a daemon's message to `logit()`,
-//! which writes and flushes it (log.c:135-137), before the `am_server` branch
-//! frames it for the peer (log.c:357-366). A client that has read the frame can
+//! upstream: log.c:588-601 - `rwrite()` hands a daemon's message to `logit()`,
+//! which writes and flushes it (log.c:200-203), before the `am_server` branch
+//! frames it for the peer (log.c:626-635). A client that has read the frame can
 //! therefore rely on the line already being in the daemon log.
 
 use std::io;
@@ -148,7 +148,7 @@ fn logged_names(rows: &Rows) -> Vec<(PathBuf, PathBuf)> {
         .collect()
 }
 
-/// upstream: receiver.c:919 / receiver.c:1290 - the receiver logs each entry
+/// upstream: receiver.c:993 / receiver.c:1424 - the receiver logs each entry
 /// as it reads its index, so rows recorded out of order (directory creation,
 /// candidate selection, commits) reach the log in file-list order, each under
 /// the module-relative destination directory (log.c `case 'f'`).

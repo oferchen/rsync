@@ -202,9 +202,9 @@ impl OcRsyncCliRunner {
     /// vacuously, while under 002 it adds group-write.
     ///
     /// upstream pins the umask for exactly this reason - suite-wide at
-    /// `testsuite/rsyncfns.py` (`os.umask(0o022)`, mirroring `rsync.fns`'s
+    /// `rsync-3.5.2/rsync-3.5.2/testsuite/rsyncfns.py` (`os.umask(0o022)`, mirroring `rsync.fns`'s
     /// `umask 022`), and narrowed per test where the subject is umask-sensitive
-    /// (`testsuite/chmod-option_test.py` uses `0o002`).
+    /// (`testsuite/tests/metadata/chmod-option.py` uses `0o002`).
     ///
     /// ⚠ Applied to the CHILD ONLY, via `pre_exec`, rather than by mutating
     /// this process's umask around the spawn. `umask(2)` is process-global, so

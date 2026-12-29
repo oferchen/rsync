@@ -1,6 +1,6 @@
 //! The receiver half's handling of a sender echo that is not a transfer.
 //!
-//! upstream: receiver.c:912-923 - after `read_ndx_and_attrs()` the receiver
+//! upstream: receiver.c:986-997 - after `read_ndx_and_attrs()` the receiver
 //! reads the full xattr values the generator asked for and, for an item that
 //! is not transferred, runs `set_file_attrs()` again so those values land.
 
@@ -16,14 +16,14 @@ use crate::receiver::ReceiverContext;
 use crate::receiver::transfer::candidates::dest_mtime;
 use crate::receiver::wire::SenderAttrs;
 
-/// upstream: receiver.c:922 - `BITS_SET(iflags, ITEM_XNAME_FOLLOWS|ITEM_LOCAL_CHANGE)`,
+/// upstream: receiver.c:996 - `BITS_SET(iflags, ITEM_XNAME_FOLLOWS|ITEM_LOCAL_CHANGE)`,
 /// a hard-link row, whose attributes its leader already carries.
 const HARD_LINK_ROW: u32 = ItemFlags::ITEM_XNAME_FOLLOWS | ItemFlags::ITEM_LOCAL_CHANGE;
 
 /// Reports whether upstream's receiver re-runs `set_file_attrs()` for an echo
 /// carrying these item flags.
 ///
-/// upstream: receiver.c:919-923
+/// upstream: receiver.c:993-997
 const fn echo_sets_attrs(iflags: u32) -> bool {
     iflags & ItemFlags::ITEM_TRANSFER == 0
         && iflags & ItemFlags::ITEM_REPORT_XATTR != 0
@@ -44,11 +44,11 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:913-915` - `recv_xattr_request(file, f_in)`
-    /// - `receiver.c:921-923` - `set_file_attrs(fname, file, NULL, fname, 0)`
-    /// - `rsync.c:716` - `set_xattr()` precedes the times, owner and mode steps
-    /// - `rsync.c:524` - a dry run leaves `set_file_attrs()` at once
-    /// - `syscall.c:841` - under `--list-only` each write of that step is refused
+    /// - `receiver.c:987-989` - `recv_xattr_request(file, f_in)`
+    /// - `receiver.c:995-997` - `set_file_attrs(fname, file, NULL, fname, 0)`
+    /// - `rsync.c:740` - `set_xattr()` precedes the times, owner and mode steps
+    /// - `rsync.c:532` - a dry run leaves `set_file_attrs()` at once
+    /// - `syscall.c:1233` - under `--list-only` each write of that step is refused
     pub(in crate::receiver) fn apply_non_transfer_echo<W>(
         &self,
         writer: &mut W,
@@ -106,12 +106,12 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:921-923` - the step runs, since `--list-only` leaves
-    ///   `do_xfers` set, and follows the row's own line (`:920`)
-    /// - `rsync.c:527-545`, `:656-817` - `set_file_attrs()`, in this order;
+    /// - `receiver.c:995-997` - the step runs, since `--list-only` leaves
+    ///   `do_xfers` set, and follows the row's own line (`:994`)
+    /// - `rsync.c:535-552`, `:668-848` - `set_file_attrs()`, in this order;
     ///   the first step that fails with a line ends it
-    /// - `xattrs.c:1282` - `set_stat_xattr()`, whose failure does not
-    /// - `syscall.c:841` - `RETURN_ERROR_IF_RO_OR_LO`
+    /// - `xattrs.c:1332` - `set_stat_xattr()`, whose failure does not
+    /// - `syscall.c:1233` - `RETURN_ERROR_IF_RO_OR_LO`
     pub(in crate::receiver) fn report_refused_echo_attrs<W>(
         &self,
         writer: &mut W,
@@ -208,7 +208,7 @@ impl ReceiverContext {
             const CHMOD_BITS: u32 = 0o7777;
             const S_ISGID: u32 = 0o2000;
             let mut mode = entry.mode();
-            // upstream: rsync.c:637-641 - a directory keeps its setgid bit
+            // upstream: rsync.c:640-653 - a directory keeps its setgid bit
             // when the modes are not preserved.
             if !flags.perms && entry.is_dir() {
                 mode |= found.mode() & S_ISGID;
@@ -227,18 +227,18 @@ const READ_ONLY: &str = "Read-only file system (30)";
 /// A step of `set_file_attrs()` that prints a line when its write is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RefusedStep {
-    /// upstream: rsync.c:682-684, when the owner changes.
+    /// upstream: rsync.c:694-696, when the owner changes.
     #[cfg(unix)]
     Chown,
-    /// upstream: rsync.c:682-684, when only the group changes.
+    /// upstream: rsync.c:694-696, when only the group changes.
     #[cfg(unix)]
     Chgrp,
-    /// upstream: xattrs.c:1282-1286, which refuses before it compares.
+    /// upstream: xattrs.c:1332-1336, which refuses before it compares.
     #[cfg(unix)]
     FakeStat,
-    /// upstream: rsync.c:781
+    /// upstream: rsync.c:809
     Times,
-    /// upstream: rsync.c:811-813
+    /// upstream: rsync.c:843-844
     #[cfg(unix)]
     Permissions,
 }
@@ -266,7 +266,7 @@ impl RefusedStep {
 mod tests {
     use super::*;
 
-    /// upstream: receiver.c:919-923 - only an xattr report on an item that is
+    /// upstream: receiver.c:993-997 - only an xattr report on an item that is
     /// neither transferred nor a hard-link row re-runs `set_file_attrs()`; a
     /// transfer sets its attributes when the file is finished instead.
     #[test]

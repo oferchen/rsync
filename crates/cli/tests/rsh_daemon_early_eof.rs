@@ -1,10 +1,10 @@
 //! A daemon started through a remote shell (`--server --daemon .`) whose
 //! client goes away before sending a request line exits like rsync 3.5.2.
 //!
-//! upstream: `read_line_old()` returns 0 at EOF (io.c:2642-2651), so
-//! `exchange_protocols()` (clientserver.c:206-210) or the request read in
-//! `start_daemon()` (clientserver.c:1546-1547) returns -1, and `main()`
-//! returns that from `start_daemon()` (main.c:1978): the process exits 255
+//! upstream: `read_line_old()` returns 0 at EOF (io.c:2770-2779), so
+//! `exchange_protocols()` (clientserver.c:229-233) or the request read in
+//! `start_daemon()` (clientserver.c:1633-1634) returns -1, and `main()`
+//! returns that from `start_daemon()` (main.c:2191): the process exits 255
 //! with nothing on stderr. The daemon still writes its greeting first.
 //!
 //! Every cell asserts the 3.5.2 result measured on glibc: exit 255, the

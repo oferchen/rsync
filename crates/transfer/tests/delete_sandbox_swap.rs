@@ -117,8 +117,8 @@ fn delete_directory_swap_to_symlink_refuses_descent() {
 
 /// A subdirectory swapped for a symlink between the decision to sweep it and
 /// the listing. Without `--keep-dirlinks` the listing itself is refused, so
-/// the pass learns no name to delete. With it the link is listed as rsync
-/// 3.5.2's `opendir()` lists it (flist.c:2373), and the confined unlink
+/// the pass learns no name to delete. With it the link is listed as
+/// rsync's `opendir()` lists it (flist.c:2416), and the confined unlink
 /// refuses each removal. Either way the outside tree is untouched.
 #[test]
 fn read_dir_swap_to_symlink_never_reaches_the_outside_tree() {
@@ -264,7 +264,7 @@ fn sandbox_off_fallback_matches_std_for_legitimate_delete() {
     assert!(!dir.exists(), "fallback recursive unlink must remove dir");
 }
 
-/// upstream: `delete.c:202-203` `DEL_NO_UID_WRITE` (set at `generator.c:384`) - a destination
+/// upstream: `delete.c:291-292` `DEL_NO_UID_WRITE` (set at `generator.c:410`) - a destination
 /// directory we own but cannot write to (no owner-write bit) must still be
 /// emptied and removed under `--delete`, via a proactive chmod +w rather
 /// than failing with `EACCES`. Exercised at the same sandbox anchor the

@@ -24,7 +24,7 @@ fn merge_directive_options_inherit_parent_configuration() {
 fn apply_merge_directive_rejects_exclude_if_present_in_whitespace_file() {
     let temp = test_support::create_tempdir();
     let merge_file = temp.path().join("rules.txt");
-    // A word-split file ends each rule at whitespace (exclude.c:1772), so the
+    // A word-split file ends each rule at whitespace (exclude.c:1786), so the
     // rules use `_` as their separator.
     std::fs::write(&merge_file, "risk_logs/** exclude-if-present_marker\n")
         .expect("write merge rules");
@@ -202,7 +202,7 @@ fn an_unparsable_line_in_a_merge_file_is_described_not_echoed() {
 /// The nested case, and the reason the enclosing provenance has to travel: the
 /// INNER file's own path came out of the OUTER file's contents, so upstream
 /// clears `rule_src_file` and reports only where it was named
-/// (`named_by_file` / `rule_src_named_at`, exclude.c:1735-1755). Reporting the
+/// (`named_by_file` / `rule_src_named_at`, exclude.c:1753-1773). Reporting the
 /// inner path would leak a name the peer chose.
 #[test]
 fn a_merge_file_named_by_another_file_reports_where_it_was_named() {
@@ -284,7 +284,7 @@ impl super::super::FilterFileSource for ServerFiles {
     }
 }
 
-/// upstream: exclude.c:1619-1623 prefixes the depth-limit refusal with
+/// upstream: exclude.c:1634-1638 prefixes the depth-limit refusal with
 /// who_am_i(), so a remote-shell server says `[server]` (MEASURED on 3.5.2
 /// with `-M-f '. self'`); oc hardcoded `[client]` for every process.
 #[test]

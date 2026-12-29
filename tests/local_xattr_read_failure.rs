@@ -1,12 +1,12 @@
 //! A local copy whose xattr read fails leaves the entry out of the file list
 //! before the directory's delete pass.
 //!
-//! upstream: a local copy still forks a sender, and flist.c:2062-2067
+//! upstream: a local copy still forks a sender, and flist.c:2131-2136
 //! send_file_name() drops an entry whose get_xattr() fails, after printing
 //! `get_xattr_data: lgetxattr(<full_fname>,"<name>",0) failed: ...`, with
 //! `io_error |= IOERR_GENERAL`. The list is built before the generator
 //! sweeps that directory, so delete_in_dir() sees the error and skips the
-//! deletion (generator.c:304-307). The rest of the directory still
+//! deletion (generator.c:365-368). The rest of the directory still
 //! transfers and the run ends with code 23.
 //!
 //! A copy that reads the xattrs only when it applies them notices the

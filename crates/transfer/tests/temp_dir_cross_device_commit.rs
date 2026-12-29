@@ -14,8 +14,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/util1.c:599` `robust_rename()` - the `EXDEV` arm.
-//! - `rsync-3.5.2/rsync.c:882` `finish_transfer()`.
+//! - `util1.c:730` `robust_rename()` - the `EXDEV` arm.
+//! - `rsync.c:935` `finish_transfer()`.
 
 #![cfg(target_os = "linux")]
 

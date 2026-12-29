@@ -2,8 +2,8 @@
 //! When the temp lives in an absolute `--temp-dir` outside the destination,
 //! that rename and the epoch stamp must resolve the temp's parent by the
 //! ownership walk, as rsync 3.5.2 does for every operator path
-//! (rsync.c:905-918 finish_transfer() sets `operator_path_resolve`;
-//! syscall.c:2126-2141 do_rename_at() walks an absolute side). A temp-dir
+//! (rsync.c:965-999 finish_transfer() sets `operator_path_resolve`;
+//! syscall.c:2460-2475 do_rename_at() walks an absolute side). A temp-dir
 //! component swapped for a symlink another user owns must not redirect the
 //! move onto whatever file that link reaches.
 //!
@@ -56,7 +56,7 @@ fn mtime_secs(path: &Path) -> u64 {
 
 /// rsync 3.5.2 refuses the foreign-owned link with ELOOP, so the decoy is
 /// not moved into the destination. finish_transfer() then unlinks the temp
-/// by its plain path (rsync.c:924-925, syscall.c:895-899), which removes the
+/// by its plain path (rsync.c:1005-1006, syscall.c:1279-1283), which removes the
 /// decoy the link reaches; it is never kept as a partial.
 #[test]
 fn a_foreign_owned_temp_dir_symlink_is_not_followed() {
@@ -76,7 +76,7 @@ fn a_foreign_owned_temp_dir_symlink_is_not_followed() {
     );
 }
 
-/// The epoch goes on the temp before the rename (rsync.c:910-918), so it takes
+/// The epoch goes on the temp before the rename (rsync.c:973-999), so it takes
 /// the same walk: a file behind a foreign-owned temp-dir symlink is not
 /// re-timed. A second name for the decoy outlives the by-path unlink.
 #[test]
@@ -94,7 +94,7 @@ fn a_file_behind_a_foreign_owned_temp_dir_symlink_keeps_its_mtime() {
 
 /// A symlink standing at the temp's own name is moved as a link and never
 /// followed by the stamp (op_pin opens the leaf `O_NOFOLLOW`,
-/// rsync.c:616-619), so the file it leads to keeps its time.
+/// rsync.c:619-622), so the file it leads to keeps its time.
 #[test]
 fn a_symlink_at_the_temp_name_is_not_followed_by_the_stamp() {
     let root = tempfile::tempdir().unwrap();
@@ -126,7 +126,7 @@ fn the_receivers_own_temp_dir_symlink_is_followed() {
     );
 }
 
-/// `--insecure-links` restores the plain path rename (syscall.c:2091-2092),
+/// `--insecure-links` restores the plain path rename (syscall.c:2425-2426),
 /// so even a foreign-owned link is followed.
 #[test]
 fn the_insecure_links_optout_follows_a_foreign_owned_link() {
@@ -162,10 +162,10 @@ fn destination_dir_swapped_for_a_symlink(root: &Path, target: &Path) -> (PathBuf
 }
 
 /// The rename resolves the destination's parent as well as the temp's
-/// (syscall.c:2126-2190 do_rename_at() confines each side on its own). The
+/// (syscall.c:2460-2524 do_rename_at() confines each side on its own). The
 /// kept file is named relative to the destination, so a directory swapped for
 /// a symlink that leaves it is refused whoever owns the link, and
-/// finish_transfer() then unlinks the temp (rsync.c:918-926).
+/// finish_transfer() then unlinks the temp (rsync.c:999-1007).
 #[test]
 fn a_destination_dir_symlink_that_leaves_the_destination_is_not_followed() {
     let root = tempfile::tempdir().unwrap();
@@ -185,7 +185,7 @@ fn a_destination_dir_symlink_that_leaves_the_destination_is_not_followed() {
         !temp.exists(),
         "the refused temp is unlinked, as in rsync 3.5.2"
     );
-    // upstream: rsync.c:905-917 finish_transfer() sets the times before it
+    // upstream: rsync.c:965-988 finish_transfer() sets the times before it
     // renames, so a refused rename still leaves the inode stamped.
     assert_eq!(mtime_secs(&same_inode), 0, "stamped before the rename");
 }
@@ -206,8 +206,8 @@ fn a_destination_dir_symlink_inside_the_destination_is_followed() {
 }
 
 /// A commit whose rename is refused unlinks the temp by its path, as rsync
-/// 3.5.2's finish_transfer() does (rsync.c:918-926: `rename %s -> "%s"`, then
-/// do_unlink_at(fnametmp), the plain unlink of syscall.c:895-899 because
+/// 3.5.2's finish_transfer() does (rsync.c:999-1007: `rename %s -> "%s"`, then
+/// do_unlink_at(fnametmp), the plain unlink of syscall.c:1279-1283 because
 /// operator_path_resolve is off there). With an outside `--temp-dir` swapped
 /// for a foreign-owned symlink, the walk refuses the move into the
 /// destination, and the by-path unlink then removes the file the link
@@ -246,9 +246,9 @@ fn a_refused_commit_from_a_foreign_owned_temp_dir_unlinks_the_temp_by_path() {
 
 /// An outside `--temp-dir` combined with `--partial-dir=../out`: the partial
 /// dir is made, the move into it is refused, and the temp is unlinked where it
-/// stands. rsync 3.5.2 runs cleanup.c:170-171 handle_partial_dir(), whose
-/// ownership walk takes the `..`, then fails the rename (syscall.c:3377-3381)
-/// and unlinks the temp (rsync.c:923-925).
+/// stands. rsync 3.5.2 runs cleanup.c:188-189 handle_partial_dir(), whose
+/// ownership walk takes the `..`, then fails the rename (syscall.c:3786-3790)
+/// and unlinks the temp (rsync.c:1004-1006).
 #[test]
 fn an_outside_temp_is_unlinked_when_a_climbing_partial_dir_refuses_the_move() {
     let root = tempfile::tempdir().unwrap();
@@ -273,7 +273,7 @@ fn an_outside_temp_is_unlinked_when_a_climbing_partial_dir_refuses_the_move() {
 /// `--delay-updates` staging from an outside `--temp-dir` into
 /// `--partial-dir=../out` fails with the error of the side the rename judges
 /// first: another user's symlink in the temp path gives ELOOP, a clean temp
-/// path leaves the `..` and EINVAL (syscall.c:2126-2141, then :3377-3381).
+/// path leaves the `..` and EINVAL (syscall.c:2460-2475, then :3786-3790).
 #[test]
 fn a_refused_stage_from_an_outside_temp_dir_judges_the_temp_side_first() {
     for (foreign, errno) in [

@@ -2,10 +2,10 @@
 //! daemon serving an unchrooted module enters and makes the client's
 //! destination beneath the module root, through the root's own descriptor.
 //!
-//! upstream: util1.c:1430-1446 change_dir() - `secure_relative_dirfd()` then
+//! upstream: util1.c:1552-1568 change_dir() - `secure_relative_dirfd()` then
 //! `fchdir()`: an in-tree relative symlink is followed and one that leaves the
 //! module is refused with `ELOOP`, whoever owns it. A plain `do_mkdir()`
-//! (main.c:817) follows such a link; `create_dir_beneath` refuses it first,
+//! (main.c:871) follows such a link; `create_dir_beneath` refuses it first,
 //! the deliberate deviation that keeps the directory from being made outside
 //! the module.
 //!

@@ -1,7 +1,7 @@
 //! The remote-shell child must see sockets on its stdin and stdout.
 //!
 //! upstream: pipe.c:57 `piped_child()` wires the child through two
-//! `fd_pair()`s, and util1.c:84 `fd_pair()` is `socketpair(AF_UNIX,
+//! `fd_pair()`s, and util1.c:85 `fd_pair()` is `socketpair(AF_UNIX,
 //! SOCK_STREAM, 0)`. A regression to anonymous pipes would still move bytes,
 //! so only an assertion made from inside the child - where `/proc/self/fd`
 //! names the descriptor type - can tell the two apart.

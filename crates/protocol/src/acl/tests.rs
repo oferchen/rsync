@@ -184,7 +184,7 @@ mod rsync_acl_tests {
 
 /// Tests for the `--fake-super` xattr byte format (`%aacl`/`%dacl` blobs).
 ///
-/// Upstream: `acls.c:601-635` `get_rsync_acl()` and `acls.c:1228-1250`
+/// Upstream: `acls.c:603-637` `get_rsync_acl()` and `acls.c:1230-1252`
 /// `set_rsync_acl()` (the `am_root < 0` branches).
 mod fake_super_bytes_tests {
     use super::*;
@@ -250,21 +250,21 @@ mod fake_super_bytes_tests {
 
         #[rustfmt::skip]
         let expected: Vec<u8> = vec![
-            // upstream: acls.c:1235 SIVAL(buf, 0, user_obj) -> 0x07
+            // upstream: acls.c:1237 SIVAL(buf, 0, user_obj) -> 0x07
             0x07, 0x00, 0x00, 0x00,
-            // upstream: acls.c:1236 SIVAL(buf, 4, group_obj) -> 0x05
+            // upstream: acls.c:1238 SIVAL(buf, 4, group_obj) -> 0x05
             0x05, 0x00, 0x00, 0x00,
-            // upstream: acls.c:1237 SIVAL(buf, 8, mask_obj) -> NO_ENTRY (0x80)
+            // upstream: acls.c:1239 SIVAL(buf, 8, mask_obj) -> NO_ENTRY (0x80)
             0x80, 0x00, 0x00, 0x00,
-            // upstream: acls.c:1238 SIVAL(buf, 12, other_obj) -> 0x04
+            // upstream: acls.c:1240 SIVAL(buf, 12, other_obj) -> 0x04
             0x04, 0x00, 0x00, 0x00,
-            // upstream: acls.c:1244 SIVAL(bp, 0, ida->id) -> 1000 (named user)
+            // upstream: acls.c:1246 SIVAL(bp, 0, ida->id) -> 1000 (named user)
             0xE8, 0x03, 0x00, 0x00,
-            // upstream: acls.c:1245 SIVAL(bp, 4, ida->access) -> 0x07 | NAME_IS_USER
+            // upstream: acls.c:1247 SIVAL(bp, 4, ida->access) -> 0x07 | NAME_IS_USER
             0x07, 0x00, 0x00, 0x80,
-            // upstream: acls.c:1244 SIVAL(bp, 0, ida->id) -> 100 (named group)
+            // upstream: acls.c:1246 SIVAL(bp, 0, ida->id) -> 100 (named group)
             0x64, 0x00, 0x00, 0x00,
-            // upstream: acls.c:1245 SIVAL(bp, 4, ida->access) -> 0x05 (no NAME_IS_USER)
+            // upstream: acls.c:1247 SIVAL(bp, 4, ida->access) -> 0x05 (no NAME_IS_USER)
             0x05, 0x00, 0x00, 0x00,
         ];
 
@@ -405,7 +405,7 @@ mod acl_cache_tests {
 
     /// The cache index is what the peer reuses for a later identical ACL, so
     /// two ACLs that differ only in the names resolved for their ids must
-    /// share one index, as `rsync_acl_equal()` (acls.c:195-202) compares ids
+    /// share one index, as `rsync_acl_equal()` (acls.c:197-204) compares ids
     /// and access only; a miss would send the ACL literally a second time.
     #[test]
     fn find_ignores_entry_names_like_upstream() {
@@ -672,7 +672,7 @@ mod constants_tests {
 
     #[test]
     fn xmit_flags_match_upstream() {
-        // Upstream acls.c lines 42-46
+        // Upstream acls.c lines 44-48
         assert_eq!(XMIT_USER_OBJ, 0x01);
         assert_eq!(XMIT_GROUP_OBJ, 0x02);
         assert_eq!(XMIT_MASK_OBJ, 0x04);
@@ -682,20 +682,20 @@ mod constants_tests {
 
     #[test]
     fn no_entry_matches_upstream() {
-        // Upstream acls.c line 48
+        // Upstream acls.c line 50
         assert_eq!(NO_ENTRY, 0x80);
     }
 
     #[test]
     fn xflag_constants_match_upstream() {
-        // Upstream acls.c lines 56-57
+        // Upstream acls.c lines 58-59
         assert_eq!(XFLAG_NAME_FOLLOWS, 0x0001);
         assert_eq!(XFLAG_NAME_IS_USER, 0x0002);
     }
 
     #[test]
     fn name_is_user_matches_upstream() {
-        // Upstream acls.c line 50
+        // Upstream acls.c line 52
         assert_eq!(NAME_IS_USER, 1 << 31);
     }
 
@@ -1063,7 +1063,7 @@ mod computed_mask_and_names {
         //
         // upstream: recv_rsync_acl(type=ACCESS) sets mask_obj = (mode>>3)&7,
         // the authoritative source, because rsync_acl_strip_perms() only drops
-        // the mask when it equals those mode bits (acls.c:153-156, 1000-1003).
+        // the mask when it equals those mode bits (acls.c:155-158, 1002-1005).
         // oc defers that mode-based fill to reconstruct_acl() at apply time, so
         // the wire decode must leave the mask as NO_ENTRY rather than folding in
         // the OR of the named-entry access bits (which would narrow the mask to
@@ -1097,7 +1097,7 @@ mod computed_mask_and_names {
         // DEFAULT ACL with named entries but no explicit mask. No file mode is
         // available (upstream passes mode 0), so upstream folds the group object
         // into the OR of the named-entry access bits:
-        //   computed_mask_bits |= group_obj & ~NO_ENTRY   (acls.c:1004-1005)
+        //   computed_mask_bits |= group_obj & ~NO_ENTRY   (acls.c:1006-1007)
         let mut acl = RsyncAcl::new();
         acl.user_obj = 0x07;
         acl.group_obj = 0x04; // r--
@@ -1680,7 +1680,7 @@ mod strip_perms_tests {
 /// Tests for `RsyncAcl::equal_enough`.
 ///
 /// Encodes the exact contract of upstream `rsync_acl_equal_enough()`
-/// (`acls.c` lines 209-228): the first ACL is fully populated, the second may
+/// (`acls.c` lines 211-230): the first ACL is fully populated, the second may
 /// be a condensed ACL with `NO_ENTRY` fields, and the file mode recovers a
 /// stripped `group_obj`. Only `mask_obj` presence, the `group_obj` extended
 /// entry, and the named user/group entries participate; `user_obj` and
@@ -1702,7 +1702,7 @@ mod equal_enough_tests {
 
     #[test]
     fn empty_acls_are_equal() {
-        // WHY: acls.c:212 - both masks NO_ENTRY (xor bit clear), no group
+        // WHY: acls.c:214 - both masks NO_ENTRY (xor bit clear), no group
         // check (no mask), no named entries -> equal enough.
         let a = RsyncAcl::new();
         let b = RsyncAcl::new();
@@ -1711,7 +1711,7 @@ mod equal_enough_tests {
 
     #[test]
     fn user_obj_differs_but_extended_entries_equal_is_equal_enough() {
-        // WHY: acls.c:204-206,212-227 - user_obj is NOT part of the
+        // WHY: acls.c:206-208,214-229 - user_obj is NOT part of the
         // comparison; upstream leaves it to the mode. Mask absent on both,
         // named entries identical -> equal enough despite differing user_obj
         // (and other_obj). The old code compared user_obj first and wrongly
@@ -1732,7 +1732,7 @@ mod equal_enough_tests {
 
     #[test]
     fn other_obj_differs_no_mask_is_equal_enough() {
-        // WHY: acls.c:204-206 - other_obj is left to the mode and never
+        // WHY: acls.c:206-208 - other_obj is left to the mode and never
         // compared. The old code compared other_obj and wrongly rejected.
         let mut a = RsyncAcl::new();
         a.user_obj = 7;
@@ -1748,7 +1748,7 @@ mod equal_enough_tests {
 
     #[test]
     fn stripped_group_obj_recovered_from_mode_matches_is_equal() {
-        // WHY: acls.c:217-223 - a condensed ACL omits group_obj (NO_ENTRY)
+        // WHY: acls.c:219-225 - a condensed ACL omits group_obj (NO_ENTRY)
         // only when it equalled the mask and thus the mode's group bits.
         // With mode 0o750 the group bits are 5, and racl1.group_obj is 5, so
         // the recovered comparison holds. The old code, seeing named entries,
@@ -1772,7 +1772,7 @@ mod equal_enough_tests {
 
     #[test]
     fn stripped_group_obj_mismatching_mode_is_not_equal() {
-        // WHY: acls.c:217-223 - when racl2 omits group_obj, racl1.group_obj
+        // WHY: acls.c:219-225 - when racl2 omits group_obj, racl1.group_obj
         // must equal the mode's group bits. Here group_obj is 4 but mode
         // 0o700 has group bits 0, so upstream returns false. The old code
         // ignored group_obj entirely when there were no named entries (it
@@ -1795,7 +1795,7 @@ mod equal_enough_tests {
 
     #[test]
     fn present_group_obj_compared_directly() {
-        // WHY: acls.c:224-225 - when both carry a mask and racl2 keeps its
+        // WHY: acls.c:226-227 - when both carry a mask and racl2 keeps its
         // group_obj, the two group_obj values are compared directly (the mode
         // is not consulted).
         let mut a = RsyncAcl::new();
@@ -1812,7 +1812,7 @@ mod equal_enough_tests {
 
     #[test]
     fn mask_presence_differs_is_not_equal() {
-        // WHY: acls.c:212-213 - if one ACL has a mask and the other doesn't,
+        // WHY: acls.c:214-215 - if one ACL has a mask and the other doesn't,
         // they are never equal enough. The old code, with no named entries,
         // collapsed both to their "effective group" (mask if present, else
         // group_obj); with both effective groups 6 it wrongly returned true.
@@ -1833,7 +1833,7 @@ mod equal_enough_tests {
 
     #[test]
     fn differing_mask_values_do_not_matter_when_group_and_names_match() {
-        // WHY: acls.c:212 only tests mask PRESENCE (the NO_ENTRY bit), never
+        // WHY: acls.c:214 only tests mask PRESENCE (the NO_ENTRY bit), never
         // the mask value; the actual mask is reconstructed by the
         // mode-preservation code. With both masks present, matching group_obj,
         // and equal named entries, upstream returns true even though the mask
@@ -1853,7 +1853,7 @@ mod equal_enough_tests {
 
     #[test]
     fn different_named_entry_perms_not_equal() {
-        // WHY: acls.c:227 (ida_entries_equal) - named entries must match in
+        // WHY: acls.c:229 (ida_entries_equal) - named entries must match in
         // access and id. No mask, so only the named entries are compared.
         // This guard also holds under the old code (both compared named
         // entries), so it protects shared behavior rather than the fix.
@@ -1870,7 +1870,7 @@ mod equal_enough_tests {
 
     #[test]
     fn different_named_entry_count_not_equal() {
-        // WHY: acls.c:227 (ida_entries_equal) - a differing entry count is
+        // WHY: acls.c:229 (ida_entries_equal) - a differing entry count is
         // never equal. No mask, so only the named entries are compared.
         // Shared-behavior guard, like the case above.
         let mut a = RsyncAcl::new();
@@ -1885,7 +1885,7 @@ mod equal_enough_tests {
 
     #[test]
     fn resolved_name_is_ignored_in_named_entry_comparison() {
-        // WHY: acls.c:227 (ida_entries_equal) compares only access and id,
+        // WHY: acls.c:229 (ida_entries_equal) compares only access and id,
         // not the resolved name. Two entries with the same id/access but
         // different names remain equal enough. No mask here, so the group
         // branch is skipped and only the named entries are compared.
@@ -1903,7 +1903,7 @@ mod equal_enough_tests {
 }
 
 /// Tests for `RsyncAcl::equal`, the strict comparison used for a directory's
-/// default ACL (upstream `rsync_acl_equal()`, `acls.c` lines 195-202). Unlike
+/// default ACL (upstream `rsync_acl_equal()`, `acls.c` lines 197-204). Unlike
 /// `equal_enough`, every object and named entry participates.
 mod equal_tests {
     use super::*;
@@ -1916,7 +1916,7 @@ mod equal_tests {
 
     #[test]
     fn differing_user_obj_is_not_equal() {
-        // WHY: acls.c:197 - user_obj IS part of the strict comparison (it is
+        // WHY: acls.c:199 - user_obj IS part of the strict comparison (it is
         // not for equal_enough), so a difference here rejects.
         let a = RsyncAcl::from_mode(0o755);
         let mut b = a.clone();
@@ -1926,7 +1926,7 @@ mod equal_tests {
 
     #[test]
     fn differing_other_obj_is_not_equal() {
-        // WHY: acls.c:200 - other_obj participates in the strict comparison.
+        // WHY: acls.c:202 - other_obj participates in the strict comparison.
         let a = RsyncAcl::from_mode(0o755);
         let mut b = a.clone();
         b.other_obj = 0;
@@ -1945,7 +1945,7 @@ mod equal_tests {
 
     #[test]
     fn differing_named_entry_id_is_not_equal() {
-        // WHY: acls.c:201 - ida_entries_equal compares each (access, id) pair.
+        // WHY: acls.c:203 - ida_entries_equal compares each (access, id) pair.
         let mut a = RsyncAcl::from_mode(0o644);
         a.names.push(IdAccess::user(1000, 0x06));
         let mut b = a.clone();
@@ -2019,7 +2019,7 @@ mod strip_perms_for_send_tests {
     use super::*;
 
     /// Basic file without extended ACLs: all base entries stripped.
-    /// upstream: acls.c:146-158 - user_obj, group_obj (no mask), other_obj all set to NO_ENTRY
+    /// upstream: acls.c:148-160 - user_obj, group_obj (no mask), other_obj all set to NO_ENTRY
     #[test]
     fn basic_file_all_stripped() {
         let mut acl = RsyncAcl::from_mode(0o644);
@@ -2194,7 +2194,7 @@ mod strip_perms_for_send_tests {
 /// decoded as little-endian `u32`s from a real run of
 /// `rsync-3.5.0/rsync -rA -M--fake-super src/ dst/` on Linux (`-M--fake-super`
 /// puts the receiving side, and only the receiving side, into fake-super mode -
-/// the invocation `testsuite/fake-super-acl-xattr_test.py` leg 1 uses).
+/// the invocation `testsuite/tests/metadata/fake-super-acl-xattr.py` leg 1 uses).
 mod fake_super_store_oracle_tests {
     use super::*;
 
@@ -2270,7 +2270,7 @@ mod fake_super_store_oracle_tests {
         assert_eq!(le_u32s(&acl.to_fake_super_bytes()), UPSTREAM_DIR_AACL);
     }
 
-    // Upstream's sender strips only the access ACL (`send_acl()`, acls.c:888
+    // Upstream's sender strips only the access ACL (`send_acl()`, acls.c:890
     // passes `sxp->acc_acl`), so the default ACL reaches the receiver fully
     // populated and is stored verbatim. Condensing it would be a divergence in
     // the opposite direction, so this pins that it is NOT condensed.

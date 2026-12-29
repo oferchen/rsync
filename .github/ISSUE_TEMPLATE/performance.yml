@@ -1,5 +1,5 @@
 name: Performance regression or gap
-description: oc-rsync is slower or uses more memory than rsync 3.5.2 or an earlier oc-rsync.
+description: oc-rsync is slower or uses more memory than rsync 3.5.3 or an earlier oc-rsync.
 labels: [performance]
 body:
   - type: textarea
@@ -16,7 +16,7 @@ body:
       value: |
         | binary | wall (median) | peak RSS | runs |
         |---|---|---|---|
-        | rsync 3.5.2 | | | |
+        | rsync 3.5.3 | | | |
         | oc-rsync <commit> | | | |
     validations:
       required: true

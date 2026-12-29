@@ -9,8 +9,8 @@
 /// The cache is a process-wide `OnceLock` because the `OK` and `EXIT` payloads
 /// never change, so rebuilding them per connection would only allocate.
 ///
-/// upstream: clientserver.c:1156 sends `@RSYNCD: OK\n` once a module request
-/// is accepted, and clientserver.c:1385 sends `@RSYNCD: EXIT\n` after a module
+/// upstream: clientserver.c:1192 sends `@RSYNCD: OK\n` once a module request
+/// is accepted, and clientserver.c:1443 sends `@RSYNCD: EXIT\n` after a module
 /// listing.
 #[derive(Debug)]
 struct LegacyMessageCache {

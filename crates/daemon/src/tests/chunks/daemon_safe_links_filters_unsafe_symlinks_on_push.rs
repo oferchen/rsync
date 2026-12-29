@@ -28,12 +28,12 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1074-1075` - `munge_symlinks` defaults to `!use_chroot`.
-/// - `flist.c:1525-1528` - the receiver prepends `SYMLINK_PREFIX` while
+/// - `clientserver.c:1110-1111` - `munge_symlinks` defaults to `!use_chroot`.
+/// - `flist.c:1544-1547` - the receiver prepends `SYMLINK_PREFIX` while
 ///   decoding the file list.
-/// - `generator.c:1988` - `safe_symlinks && unsafe_symlink(sl, fname)` reads
+/// - `generator.c:2391` - `safe_symlinks && unsafe_symlink(sl, fname)` reads
 ///   the munged target.
-/// - `util1.c:1670` - every absolute target is unsafe.
+/// - `util1.c:1792` - every absolute target is unsafe.
 #[cfg(unix)]
 #[test]
 fn daemon_safe_links_filters_unsafe_symlinks_on_push() {

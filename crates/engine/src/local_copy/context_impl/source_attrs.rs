@@ -8,7 +8,7 @@ impl CopyContext<'_> {
     /// `metadata` is the entry as listed (followed under `-L`); `name` is the
     /// name upstream's `get_acl` message prints.
     ///
-    /// upstream: flist.c:2054-2091 send_file_name() - get_acl() then
+    /// upstream: flist.c:2123-2164 send_file_name() - get_acl() then
     /// get_xattr(), each failure `io_error |= IOERR_GENERAL; return NULL`.
     pub(crate) fn read_source_attrs(
         &mut self,
@@ -70,7 +70,7 @@ impl CopyContext<'_> {
     /// `--copy-unsafe-links`) contributes the link's own xattrs, as upstream's
     /// sender lists and reads through `sys_llistxattr`/`sys_lgetxattr`.
     ///
-    /// upstream: xattrs.c:rsync_xal_get() with `am_sender` set; xattrs.c:162,200.
+    /// upstream: xattrs.c:rsync_xal_get() with `am_sender` set; xattrs.c:165,203.
     #[cfg(all(any(unix, windows), feature = "xattr"))]
     fn read_source_xattrs(
         &self,
@@ -88,11 +88,11 @@ impl CopyContext<'_> {
             &::metadata::XattrSendOptions {
                 role: ::metadata::XattrRole::Sender,
                 follow_symlinks: false,
-                // upstream: xattrs.c:249 - the sender reads every namespace but
+                // upstream: xattrs.c:252 - the sender reads every namespace but
                 // system.*, whoever it runs as; `am_root < 0` strips the
-                // `user.rsync.` disguise (xattrs.c:537-545).
+                // `user.rsync.` disguise (xattrs.c:540-548).
                 am_root: self.options.sender_half().am_root_level(),
-                // The local-copy options carry `-X` as a bool. upstream: xattrs.c:274.
+                // The local-copy options carry `-X` as a bool. upstream: xattrs.c:277.
                 preserve_xattrs: 1,
                 filter: sender_filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
                 checksum_seed: 0,

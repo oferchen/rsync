@@ -1,8 +1,8 @@
 //! The connection's transport core: the one place bytes cross the wire.
 //!
 //! Upstream's `perform_io()` is the only code that reads or writes the
-//! transfer descriptors (upstream: io.c:647-1042). It reads into the fixed
-//! 32 KiB `iobuf.in` (io.c:1587) whenever that buffer has room - including
+//! transfer descriptors (upstream: io.c:1118-1121). It reads into the fixed
+//! 32 KiB `iobuf.in` (io.c:1695) whenever that buffer has room - including
 //! while it waits to write - and writes whatever output is pending. [`Core`]
 //! is that function's home in oc: the reader stack and the writer stack each
 //! sit on a handle to the same core ([`CoreReader`], [`CoreWriter`]), so a
@@ -11,9 +11,9 @@
 //!
 //! Output accounting lives here too: the core counts `stats.total_written`
 //! and paces `--bwlimit` on every byte it hands the transport, as perform_io
-//! does (upstream: io.c:952, io.c:977-980). That lets it write the multiplex
+//! does (upstream: io.c:1022, io.c:1047-1050). That lets it write the multiplex
 //! output buffer out itself whenever it is about to wait for input
-//! (upstream: io.c:766-768), with no flush from the code that filled it.
+//! (upstream: io.c:805-807), with no flush from the code that filled it.
 
 use std::cell::RefCell;
 use std::io::{self, Read, Write};
@@ -36,26 +36,26 @@ pub(crate) struct Core<'a> {
     /// anything new is read.
     pending: Vec<u8>,
     /// `stats.total_read`, once input buffering has started; until then reads
-    /// are raw and uncounted (upstream: io.c:2164-2168 read_buf() bypasses
+    /// are raw and uncounted (upstream: io.c:2292-2296 read_buf() bypasses
     /// perform_io() while `iobuf.in_fd < 0`).
     read_counter: Option<Arc<AtomicU64>>,
     /// The peer closed its output; no more input will arrive
-    /// (upstream: io.c:911 sets `iobuf.in_fd = -2`).
+    /// (upstream: io.c:975 sets `iobuf.in_fd = -2`).
     in_eof: bool,
     /// `--timeout`, checked whenever a wait comes back empty.
     timeout: IoTimeout,
     /// `stats.total_written`, once output accounting has started; until then
     /// writes are uncounted, like the setup exchange upstream writes with
-    /// safe_write() (io.c:977 counts only inside perform_io()).
+    /// safe_write() (io.c:1047 counts only inside perform_io()).
     write_counter: Option<Arc<AtomicU64>>,
-    /// The sender's `--bwlimit` pacing (upstream: io.c:952 clamps each write
-    /// to `bwlimit_writemax`, io.c:980 sleep_for_bwlimit()).
+    /// The sender's `--bwlimit` pacing (upstream: io.c:1022 clamps each write
+    /// to `bwlimit_writemax`, io.c:1050 sleep_for_bwlimit()).
     limiter: Option<BandwidthLimiter>,
     /// The multiplexed output buffer, written out before every wait for input
-    /// (upstream: io.c:766-768 arms `iobuf.out` whenever it holds data).
+    /// (upstream: io.c:805-807 arms `iobuf.out` whenever it holds data).
     mux: Option<SharedMuxOut>,
     /// Whether a read that needed input may queue a keepalive on `mux`; only
-    /// the sending side's reads do (upstream: io.c:1656 returns for a process
+    /// the sending side's reads do (upstream: io.c:1762 returns for a process
     /// that is not yet sender, receiver or generator, and a forked
     /// receiver's output goes to its generator, not the peer).
     keepalive_on_read: bool,
@@ -90,14 +90,14 @@ impl<'a> Core<'a> {
     }
 
     /// Bounds the core's waits at `secs` when no `--timeout` was set
-    /// (upstream: io.c:1079-1081).
+    /// (upstream: io.c:1158-1160).
     pub(crate) fn arm_timeout_if_unset(core: &SharedCore<'a>, secs: u64) {
         core.borrow_mut().timeout.arm_if_unset(secs);
     }
 
     /// Starts counting output into `write_counter` and pacing it by
     /// `limiter`, from the point upstream's writes start going through
-    /// perform_io() (upstream: io.c:2700 io_start_multiplex_out(), or
+    /// perform_io() (upstream: io.c:2828 io_start_multiplex_out(), or
     /// io_start_buffering_out() below protocol 30).
     pub(crate) fn start_output_accounting(
         core: &SharedCore<'a>,
@@ -116,13 +116,13 @@ impl<'a> Core<'a> {
     }
 
     /// Lets reads that needed input queue a `--timeout` keepalive on the
-    /// attached multiplex output, as upstream's sender does (io.c:933-936).
+    /// attached multiplex output, as upstream's sender does (io.c:997-1000).
     pub(crate) fn keepalive_on_read(core: &SharedCore<'a>) {
         core.borrow_mut().keepalive_on_read = true;
     }
 
     /// Starts buffered, counted input, as upstream does once protocol setup
-    /// is done (upstream: io.c:1580 io_start_buffering_in()). Bytes still
+    /// is done (upstream: io.c:1681 io_start_buffering_in()). Bytes still
     /// pending from the handshake move into the input buffer and count as
     /// read, as they did when they first crossed the transport.
     pub(crate) fn start_buffering(core: &SharedCore<'a>, read_counter: Arc<AtomicU64>) {
@@ -168,7 +168,7 @@ impl<'a> Core<'a> {
             }
             if let Err(e) = self.drain_mux() {
                 // upstream: perform_io() services a readable descriptor
-                // (io.c:883-921) before a writable one (io.c:948) in the same
+                // (io.c:941-985) before a writable one (io.c:1018) in the same
                 // pass, so a peer that has gone shows up as the end of its
                 // input, not as a write error. Stop writing to it and let the
                 // read below report what it finds.
@@ -224,7 +224,7 @@ impl<'a> Core<'a> {
     }
 
     /// Hands `buf` to the transport, collecting the peer's input while the
-    /// transport has no room (upstream: io.c:946-994 with io.c:883-921 in the
+    /// transport has no room (upstream: io.c:1016-1064 with io.c:941-985 in the
     /// same pass).
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         loop {
@@ -244,7 +244,7 @@ impl<'a> Core<'a> {
 
     /// [`Self::write`] with output accounting: each write is clamped to the
     /// bandwidth limiter's burst, then counted and paced by what the
-    /// transport took (upstream: io.c:952, io.c:977-980).
+    /// transport took (upstream: io.c:1022, io.c:1047-1050).
     fn write_out(&mut self, buf: &[u8]) -> io::Result<usize> {
         let len = match &self.limiter {
             Some(limiter) => buf.len().min(limiter.write_max_bytes().max(1)),
@@ -266,7 +266,7 @@ impl<'a> Core<'a> {
 
     /// Writes out whatever the multiplex buffer holds, so nothing the peer
     /// may be waiting for stays buffered while this side waits for it
-    /// (upstream: io.c:766-768).
+    /// (upstream: io.c:805-807).
     fn drain_mux(&mut self) -> io::Result<()> {
         let Some(mux) = self.mux.clone() else {
             return Ok(());
@@ -279,7 +279,7 @@ impl<'a> Core<'a> {
     /// Reads whatever the transport has ready into the input buffer. `Some(0)`
     /// marks end of file; `None` means nothing was ready. `needed` is true
     /// when a read is waiting for this input rather than a write collecting
-    /// it (upstream: `flags & PIO_NEED_INPUT` at io.c:935).
+    /// it (upstream: `flags & PIO_NEED_INPUT` at io.c:999).
     fn fill_input(&mut self, needed: bool) -> io::Result<Option<usize>> {
         let Self {
             input, transport, ..
@@ -295,14 +295,14 @@ impl<'a> Core<'a> {
 
     /// One `perform_io()` pass: waits for output room when `want_output`,
     /// and, once input is buffered, for input whenever the buffer has room
-    /// (upstream: io.c:746-806), then reads what arrived. Before buffering
+    /// (upstream: io.c:785-845), then reads what arrived. Before buffering
     /// starts a wait is for one direction only, as upstream's raw
-    /// safe_read()/safe_write() are (io.c:310, io.c:387). A wait that ends
-    /// with nothing ready checks `--timeout` (upstream: io.c:876, io.c:335).
+    /// safe_read()/safe_write() are (io.c:316, io.c:393). A wait that ends
+    /// with nothing ready checks `--timeout` (upstream: io.c:934, io.c:341).
     ///
     /// A requested shutdown ends the wait before it starts and when it
     /// returns, and an interrupted wait counts as an empty one (upstream:
-    /// io.c:849-850 and io.c:997-998 read `got_kill_signal`; io.c:866-884
+    /// io.c:898-899 and io.c:1067-1068 read `got_kill_signal`; io.c:922-942
     /// treats an interrupted poll like a timeout).
     fn wait(&mut self, want_output: bool) -> io::Result<()> {
         crate::shared::check_shutdown()?;
@@ -331,7 +331,7 @@ impl<'a> Core<'a> {
     /// Counts and timestamps buffered-mode input; raw reads are neither
     /// (upstream: safe_read() touches neither `stats.total_read` nor
     /// `last_io_in`). A read that `needed` the input may then queue a
-    /// keepalive (upstream: io.c:933-936).
+    /// keepalive (upstream: io.c:997-1000).
     fn count_read(&mut self, n: usize, needed: bool) -> io::Result<()> {
         if let Some(counter) = &self.read_counter {
             counter.fetch_add(n as u64, Ordering::Relaxed);
@@ -460,7 +460,7 @@ mod tests {
     /// WHY: this is the point of the core. A write that has to wait for room
     /// must poll the input too and collect what the peer sent, so a peer's
     /// message is already buffered when the write later fails (upstream:
-    /// io.c:746-806 arms both directions; io.c:883-921 reads inside the
+    /// io.c:785-845 arms both directions; io.c:941-985 reads inside the
     /// write wait).
     #[test]
     fn a_waiting_write_polls_and_collects_the_peers_input() {
@@ -517,7 +517,7 @@ mod tests {
     const EPIPE: i32 = 32;
 
     /// WHY: upstream reports a failed write as a `write error` with the
-    /// write's own errno (io.c:961-967), so the core must say that it was the
+    /// write's own errno (io.c:1031-1037), so the core must say that it was the
     /// write that failed while keeping the transport's kind and errno - a
     /// later classifier cannot tell a write's `ECONNRESET` from a read's.
     #[cfg(unix)]
@@ -604,7 +604,7 @@ mod tests {
     /// WHY: `--timeout` must end a connection whose peer went silent, with
     /// upstream's message, on upstream's cadence: waits of ceil(5/2) = 3 s,
     /// the idle clock starting at the first empty one, so the third empty
-    /// wait reports 6 idle seconds (upstream: io.c:229-268 check_timeout()).
+    /// wait reports 6 idle seconds (upstream: io.c:235-274 check_timeout()).
     /// The error kind is what maps to RERR_TIMEOUT (30).
     #[test]
     fn a_silent_peer_hits_the_io_timeout_in_reads_and_writes() {
@@ -686,8 +686,8 @@ mod tests {
     }
 
     /// WHY: upstream's sender queues an empty `MSG_DATA` after a read that
-    /// needed input while `last_io_out` is still 0 (io.c:113, io.c:933-936,
-    /// io.c:1665-1668), so with `--timeout` its first frame is that keepalive;
+    /// needed input while `last_io_out` is still 0 (io.c:116, io.c:997-1000,
+    /// io.c:1771-1773), so with `--timeout` its first frame is that keepalive;
     /// a core whose role does not read that way queues nothing.
     #[test]
     fn a_senders_first_read_queues_the_keepalive_ahead_of_its_output() {
@@ -713,10 +713,10 @@ mod tests {
     }
 
     /// WHY: upstream writes `iobuf.out` whenever perform_io() is about to
-    /// wait for input (io.c:766-768), so the peer has everything this side
+    /// wait for input (io.c:805-807), so the peer has everything this side
     /// buffered before this side waits on the peer. That drain is the only
     /// flush the sender's per-file loop gets, and the bytes it writes are
-    /// counted as `stats.total_written` (io.c:977).
+    /// counted as `stats.total_written` (io.c:1047).
     #[test]
     fn a_read_that_needs_the_transport_writes_the_buffered_frame_first() {
         let (core, mut peer, written, mut mux) = core_with_mux();
@@ -732,7 +732,7 @@ mod tests {
     }
 
     /// WHY: a drain that waits for output room reads the peer's input in
-    /// the same wait (io.c:883-921); the read must serve that input, not go
+    /// the same wait (io.c:941-985); the read must serve that input, not go
     /// on to wait for more. A peer that already sent its next request and
     /// now waits for this side's reply would otherwise never be answered.
     #[test]
@@ -760,7 +760,7 @@ mod tests {
     }
 
     /// WHY: a read the input buffer can already satisfy never reaches
-    /// perform_io() (io.c:725-727), so it must not write anything: the next
+    /// perform_io() (io.c:764-766), so it must not write anything: the next
     /// bytes still join the same frame, as they do upstream.
     #[test]
     fn a_read_served_from_the_input_buffer_leaves_the_output_buffered() {
@@ -777,7 +777,7 @@ mod tests {
     }
 
     /// WHY: perform_io() reads a readable descriptor before it writes a
-    /// writable one (io.c:883-921, io.c:948), so a peer that has gone is
+    /// writable one (io.c:941-985, io.c:1018), so a peer that has gone is
     /// reported as the end of its input, the way upstream reports it
     /// (whine_about_eof), not as a write error.
     #[test]
@@ -791,8 +791,8 @@ mod tests {
     }
 
     /// WHY: `--bwlimit` paces every byte the transport takes and caps each
-    /// write at `bwlimit_writemax` (io.c:952, io.c:980), and every byte is
-    /// counted (io.c:977) - including the ones the input wait drains.
+    /// write at `bwlimit_writemax` (io.c:1022, io.c:1050), and every byte is
+    /// counted (io.c:1047) - including the ones the input wait drains.
     #[test]
     fn output_accounting_clamps_counts_and_paces_each_write() {
         let (core, mut peer, _) = core_over_socket();
@@ -848,7 +848,7 @@ mod stream_tests {
 
     /// WHY: however the descriptor fragments the stream, the reader stack
     /// must see it unchanged, and the read counter must count every byte
-    /// exactly once (upstream: io.c:938 `stats.total_read += n`).
+    /// exactly once (upstream: io.c:1002 `stats.total_read += n`).
     #[test]
     fn a_fragmented_stream_is_delivered_unchanged_and_counted_once() {
         let source: Vec<u8> = (0..70_000u32).map(|i| (i * 3) as u8).collect();
@@ -874,7 +874,7 @@ mod stream_tests {
     }
 
     /// WHY: protocol setup reads exactly what it parses and is not counted,
-    /// as upstream's pre-buffering read_buf() is (io.c:2164-2168); bytes a
+    /// as upstream's pre-buffering read_buf() is (io.c:2292-2296); bytes a
     /// handshake reader buffered come first, and once buffering starts the
     /// remainder counts as read.
     #[test]
@@ -953,7 +953,7 @@ mod stream_tests {
     /// Task 757: a signal that requests a shutdown while the core waits for
     /// output room ends the write with the shutdown error (graded 20), not
     /// with `Interrupted`, which every `write_all` above would retry
-    /// (upstream: io.c:997-998 reads `got_kill_signal` after the wait).
+    /// (upstream: io.c:1067-1068 reads `got_kill_signal` after the wait).
     #[test]
     fn a_shutdown_during_a_wait_ends_the_write_with_the_shutdown_error() {
         let err = write_through(true).unwrap_err();
@@ -961,7 +961,7 @@ mod stream_tests {
     }
 
     /// The control: an interrupted wait with no shutdown requested is an
-    /// empty one, and the write carries on (upstream: io.c:866-884).
+    /// empty one, and the write carries on (upstream: io.c:922-942).
     #[test]
     fn an_interrupted_wait_without_a_shutdown_is_an_empty_wait() {
         assert_eq!(write_through(false).unwrap(), 4);

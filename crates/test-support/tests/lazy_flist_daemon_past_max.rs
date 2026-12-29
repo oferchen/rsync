@@ -1,6 +1,6 @@
 //! The lazy INC_RECURSE sender over a daemon connection, with an oc peer on
 //! both ends, past the 10000-entry `MAX_FILECNT_LOOKAHEAD` ceiling
-//! (rsync.h:152): a daemon sender (pull) and a client sender (push).
+//! (rsync.h:155): a daemon sender (pull) and a client sender (push).
 //!
 //! A deadlock at the ceiling hangs the transfer; the test runner's
 //! slow-timeout fails it. The pushing client's PIPELINE2 trace proves the lazy

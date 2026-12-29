@@ -120,7 +120,7 @@ pub fn calculate_device_flags(
 ///
 /// For protocols 28-29 this sets only `XMIT_SAME_DEV_PRE30`. Upstream also
 /// sets `XMIT_HLINKED` for every hard-linked entry at those protocols
-/// (`flist.c:843-850`), so a caller encoding a pre-30 entry must add it.
+/// (`flist.c:864-871`), so a caller encoding a pre-30 entry must add it.
 ///
 /// # Returns
 ///

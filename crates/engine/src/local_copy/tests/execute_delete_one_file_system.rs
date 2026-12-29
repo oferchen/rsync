@@ -1,7 +1,7 @@
 /// `-x --delete` on a local copy: which destination directories the delete pass
 /// may list, and what it leaves alone inside them.
 ///
-/// upstream: generator.c:351-361 `delete_in_dir()`. Sweeping a directory
+/// upstream: generator.c:377-387 `delete_in_dir()`. Sweeping a directory
 /// upstream skips destroys files on a filesystem the user mounted there, so
 /// every cell states its survivors as well as its victims.
 #[cfg(unix)]
@@ -220,8 +220,8 @@ mod delete_one_file_system {
     /// of the last directory listed: `a/gone/sub` then looks like a mount
     /// point. The other timings judge it from `a`.
     ///
-    /// upstream: generator.c:300 `do_delayed_deletions()` with
-    /// flist.c:1719.
+    /// upstream: generator.c:317 `do_delayed_deletions()` with
+    /// flist.c:1778.
     #[test]
     fn a_delayed_replay_measures_against_the_last_directory() {
         for max_delete in [None, Some(100)] {
@@ -251,7 +251,7 @@ mod delete_one_file_system {
     /// is found on disk: in the `--delete-after` pass, or on the later visit of
     /// incremental recursion with directory times to keep.
     ///
-    /// upstream: generator.c:1952-1953, :425-431 and :1856-1872.
+    /// upstream: generator.c:2353-2354, :451-457 and :2253-2271.
     #[test]
     fn a_created_operand_opens_a_filesystem_only_when_visited_again() {
         for (timing, revisited, survives) in [
@@ -334,8 +334,8 @@ mod delete_one_file_system {
     /// files. With `--delete-after` no pass has run yet, so the root's device
     /// decides and the ordinary `x/sub` stays too.
     ///
-    /// upstream: delete.c:109, :144-152 with the `filesystem_dev` of
-    /// generator.c:351-361.
+    /// upstream: delete.c:169, :206-214 with the `filesystem_dev` of
+    /// generator.c:377-387.
     #[test]
     fn a_directory_in_the_way_keeps_the_mount_inside_it() {
         for timing in TIMINGS {
@@ -358,7 +358,7 @@ mod delete_one_file_system {
     /// A second source changes neither which files of the directory in the way
     /// go nor that the run reports it.
     ///
-    /// upstream: generator.c:2189-2194 has no count of the sources.
+    /// upstream: generator.c:2595-2623 has no count of the sources.
     #[test]
     fn a_directory_in_the_way_of_one_of_two_sources_keeps_the_mount_inside_it() {
         for timing in TIMINGS {
@@ -409,7 +409,7 @@ mod delete_one_file_system {
     /// root's device decides there; a pass during the walk is still in `top`,
     /// also when its deletions are put off to the end.
     ///
-    /// upstream: generator.c:2839-2840 against generator.c:1961-1964.
+    /// upstream: generator.c:3290-3291 against generator.c:2362-2365.
     #[test]
     fn delete_before_decides_by_the_last_operand() {
         for (timing, survives) in [
@@ -443,7 +443,7 @@ mod delete_one_file_system {
     /// reached it yet, whichever operand came first. A mounted `p/q/m/x` stays
     /// in every case.
     ///
-    /// upstream: generator.c:2839-2840 and :1961-1964.
+    /// upstream: generator.c:3290-3291 and :2362-2365.
     #[test]
     fn relative_operands_make_room_on_the_filesystem_of_the_sorted_pass() {
         let source = ["p/k", "p/q/m", "z/k"];
@@ -488,7 +488,7 @@ mod delete_one_file_system {
     /// and ends there, not on that of the operand `b`. A directory the filter
     /// rules leave out is not visited.
     ///
-    /// upstream: generator.c:357-360.
+    /// upstream: generator.c:383-386.
     #[test]
     fn delete_before_ends_in_the_last_directory_it_may_enter() {
         for (excluded, survives) in [(false, false), (true, true)] {
@@ -527,7 +527,7 @@ mod delete_one_file_system {
     /// way of a file, is judged on the root's filesystem. With incremental
     /// recursion a pass during the walk is in `a` first.
     ///
-    /// upstream: generator.c:339-347 against generator.c:351-361.
+    /// upstream: generator.c:365-373 against generator.c:377-387.
     #[test]
     fn a_read_error_known_first_opens_no_filesystem() {
         for timing in [Timing::Before, Timing::During, Timing::Delay] {
@@ -564,7 +564,7 @@ mod delete_one_file_system {
     /// cannot be reached, or whose directory does not exist, is a read error
     /// under `--delete-missing-args` too, so nothing in `c` is deleted.
     ///
-    /// upstream: flist.c:2927-2938 and :2952-2966.
+    /// upstream: flist.c:3004-3015 and :3034-3048.
     #[test]
     fn an_operand_that_cannot_be_reached_is_not_a_missing_one() {
         for timing in [Timing::Before, Timing::During] {
@@ -603,7 +603,7 @@ mod delete_one_file_system {
     /// `p/q/u` cannot be read in full and sorts ahead of `z`, which the walk
     /// reaches first. The pass ends at `p/q/u`, so nothing in `z` is deleted.
     ///
-    /// upstream: generator.c:339-347; the error arrives with the contents of
+    /// upstream: generator.c:365-373; the error arrives with the contents of
     /// `p/q/u`.
     #[test]
     fn a_read_error_ends_the_pass_for_every_later_directory() {
@@ -847,7 +847,7 @@ mod delete_one_file_system {
     /// `z/sub/.rules` names a merge file that is not there. Upstream's sender
     /// exits on that while it builds the list, so nothing is deleted.
     ///
-    /// upstream: exclude.c:1587 and :1703-1719.
+    /// upstream: exclude.c:1587 and :1721-1737.
     #[test]
     fn a_missing_nested_merge_file_ends_the_run_before_a_filesystem_opens() {
         for timing in [Timing::Before, Timing::During, Timing::Delay] {
@@ -898,7 +898,7 @@ mod delete_one_file_system {
     /// A dry run makes no directory, so it never visits `a/q`, whose parent is
     /// mounted, and `z/k` is judged on the root's filesystem.
     ///
-    /// upstream: generator.c:1886-1890 and :2877-2879.
+    /// upstream: generator.c:2285-2289 and :3328-3330.
     #[test]
     fn a_dry_run_opens_no_filesystem_for_a_missing_directory() {
         for dry_run in [false, true] {
@@ -926,7 +926,7 @@ mod delete_one_file_system {
     /// Only `--delete-before` has been in `top` by then, which makes `zz/sub`,
     /// on the root's filesystem, a mount point.
     ///
-    /// upstream: generator.c:1786-1792.
+    /// upstream: generator.c:2157-2163.
     #[test]
     fn a_missing_operand_is_deleted_on_the_filesystem_of_the_pass() {
         for timing in TIMINGS {
@@ -968,7 +968,7 @@ mod delete_one_file_system {
     /// only an operand. Here `b/n` leaves the pass on the device of `b/m`, so
     /// the delayed replay finds `b/gone/sub` on another one and keeps it.
     ///
-    /// upstream: generator.c:1952-1953.
+    /// upstream: generator.c:2353-2354.
     #[test]
     fn a_created_directory_below_an_operand_moves_no_boundary() {
         let fixture = Fixture::new(
@@ -991,8 +991,8 @@ mod delete_one_file_system {
     /// A missing operand may itself be a mount point: it is entered. A mount
     /// inside it is not, also when it is on the filesystem of the pass.
     ///
-    /// upstream: generator.c:1786-1790 calls delete_item() without a look at
-    /// the mount flag; delete.c:144-152 applies to its contents only.
+    /// upstream: generator.c:2157-2161 calls delete_item() without a look at
+    /// the mount flag; delete.c:206-214 applies to its contents only.
     #[test]
     fn a_missing_operand_on_a_mount_point_is_entered() {
         let fixture = Fixture::new(
@@ -1014,7 +1014,7 @@ mod delete_one_file_system {
     /// busy mount point. The dry run shows it, because it counts what it would
     /// remove.
     ///
-    /// upstream: flist.c:1719-1727 and delete.c:144-152.
+    /// upstream: flist.c:1778-1786 and delete.c:206-214.
     #[test]
     fn a_doubled_x_lists_a_mount_of_the_filesystem_of_the_pass() {
         for timing in TIMINGS {
@@ -1039,7 +1039,7 @@ mod delete_one_file_system {
     /// its own visit measures it against the device the pass is on. With
     /// `--delete-after` that is the root's, so `b/x/y` looks like a mount point.
     ///
-    /// upstream: generator.c:381, generator.c:1786-1793 and main.c:783.
+    /// upstream: generator.c:407, generator.c:2157-2164 and main.c:832.
     #[test]
     fn a_missing_operand_below_another_is_left_to_its_own_visit() {
         for operands in [["b", "b/x"], ["b/x", "b"]] {
@@ -1074,7 +1074,7 @@ mod delete_one_file_system {
     /// it and keeps `a/y/sub`. The mount `a/y/mnt` is on that very filesystem and
     /// is not entered either: `-x` asks to stay on one filesystem.
     ///
-    /// upstream: flist.c:3631, generator.c:300-313 and :351-361.
+    /// upstream: flist.c:3723, generator.c:317-339 and :377-387.
     #[test]
     fn a_delayed_replay_enters_no_mount_of_the_last_filesystem() {
         for (operands, last) in [(["a", "a/c"], "a/c"), (["a", "c"], "c")] {
@@ -1105,7 +1105,7 @@ mod delete_one_file_system {
     /// A nested directory that cannot be listed still gets its rmdir, as a busy
     /// mount point does, so an unreadable empty one goes with its parent.
     ///
-    /// upstream: delete.c:109-113 and :158-163.
+    /// upstream: delete.c:169-173 and :232-244.
     #[test]
     fn a_nested_directory_that_cannot_be_listed_still_gets_its_rmdir() {
         use std::os::unix::fs::PermissionsExt;
@@ -1121,7 +1121,7 @@ mod delete_one_file_system {
     /// A dry run's rmdir reports success, so a doomed directory's subdirectory
     /// is counted although a mount point inside pins it; the top one is not.
     ///
-    /// upstream: delete.c:158-163, syscall.c:1598-1600.
+    /// upstream: delete.c:232-244, syscall.c:1951-1953.
     #[test]
     fn a_dry_run_counts_a_nested_directory_that_a_mount_point_pins() {
         let fixture = Fixture::new(
@@ -1159,7 +1159,7 @@ mod delete_one_file_system {
     /// parent: the real rmdir meets it. The parent is named once, not twice as
     /// under a single `-x`, and the mount is never entered or removed.
     ///
-    /// upstream: flist.c:1719-1727, delete.c:113-115 and :259-263.
+    /// upstream: flist.c:1778-1786, delete.c:173-175 and :368-372.
     #[test]
     fn a_doubled_x_leaves_the_parent_of_a_mount_point_to_its_rmdir() {
         for (level, expected) in [
@@ -1200,7 +1200,7 @@ mod delete_one_file_system {
     /// A dry run's rmdir reports success, so under `-xx` every directory above
     /// the mount point counts as deleted, and nothing is touched.
     ///
-    /// upstream: syscall.c:1598-1600.
+    /// upstream: syscall.c:1951-1953.
     #[test]
     fn a_doubled_x_dry_run_counts_the_directories_above_a_mount_point() {
         let fixture = Fixture::new(
@@ -1217,7 +1217,7 @@ mod delete_one_file_system {
     /// A mount point at the top of a swept directory is passed over with the
     /// listing's own line, whether or not the source has the name.
     ///
-    /// upstream: flist.c:1722-1725 against generator.c:372-377.
+    /// upstream: flist.c:1781-1784 against generator.c:398-403.
     #[test]
     fn a_doubled_x_names_a_mount_point_as_skipped_from_the_listing() {
         for (level, expected) in [
@@ -1250,7 +1250,7 @@ mod delete_one_file_system {
     /// succeeds and the real rmdir refuses. A single `-x` lists the mount point
     /// and refuses both.
     ///
-    /// upstream: delete.c:109-118 with flist.c:1719-1727.
+    /// upstream: delete.c:169-178 with flist.c:1778-1786.
     #[test]
     fn a_doubled_x_dry_run_replaces_a_directory_that_holds_only_a_mount_point() {
         for recurse in [false, true] {
@@ -1288,7 +1288,7 @@ mod delete_one_file_system {
     /// The mount point is dropped before any filter sees it, so a rule that
     /// protects its name does not keep the directory either.
     ///
-    /// upstream: flist.c:1719-1727 returns ahead of is_excluded() at :1734.
+    /// upstream: flist.c:1778-1786 returns ahead of is_excluded() at :1793.
     #[test]
     fn a_doubled_x_drops_a_mount_point_before_the_filters() {
         let fixture = Fixture::new(&["top/f"], &["top/gone/m/f"], &[("top/gone/m", OTHER)]);
@@ -1303,7 +1303,7 @@ mod delete_one_file_system {
     /// A missing operand that holds only a mount point: the dry run deletes it,
     /// the real run keeps it and still succeeds.
     ///
-    /// upstream: generator.c:1786-1792.
+    /// upstream: generator.c:2157-2163.
     #[test]
     fn a_doubled_x_missing_operand_is_left_to_its_rmdir() {
         for (level, deleted) in [(1, 0), (2, 1)] {
@@ -1327,7 +1327,7 @@ mod delete_one_file_system {
     /// deletions, and one it never meets must not.
     ///
     /// upstream: pipe.c:146-153 `local_child()` applies `-M` to the receiver
-    /// only; flist.c:1719 tests the sender's `one_file_system`.
+    /// only; flist.c:1778 tests the sender's `one_file_system`.
     #[test]
     fn the_senders_option_decides_which_source_errors_count() {
         const EXTRA: [&str; 4] = ["a/old", "c/mnt/old", "c/old", "z/old"];
@@ -1367,7 +1367,7 @@ mod delete_one_file_system {
     /// directory with the same contents: whichever lookup the swap comes
     /// before, the mounted files stay.
     ///
-    /// upstream: main.c:777 enters the destination, and generator.c:425 stats
+    /// upstream: main.c:809 enters the destination, and generator.c:451 stats
     /// every directory of the pass relative to it.
     #[test]
     fn a_swapped_destination_link_does_not_open_a_mount_point() {

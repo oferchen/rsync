@@ -1,6 +1,6 @@
 //! A Windows daemon serves each connection in its own session process.
 //!
-//! upstream: socket.c:755-780 - `start_accept_loop()` forks a child for every
+//! upstream: socket.c:756-781 - `start_accept_loop()` forks a child for every
 //! accepted connection. Windows has no `fork`, so the daemon starts
 //! `oc-rsync --daemon-session` and hands it the connection; these tests pin
 //! that the session really runs in that child, and that the child refuses to
@@ -142,7 +142,7 @@ fn each_connection_is_served_by_its_own_session_process() {
 /// inner directory must therefore not be served, and neither may anything at
 /// the drive root that the post-chroot "/" would name natively.
 ///
-/// upstream: clientserver.c:887-922 `rsync_module()`.
+/// upstream: clientserver.c:923-958 `rsync_module()`.
 #[cfg(windows)]
 #[test]
 fn an_unset_use_chroot_serves_the_inner_path_below_the_outer_one() {

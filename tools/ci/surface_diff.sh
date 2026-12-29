@@ -136,7 +136,7 @@ oc_syslog_facilities() {
 #
 # oc's table is a SUBSET of the accepted wire surface by construction: the
 # server accepts unknown words unconditionally (flags/debug.rs apply_with_mode,
-# upstream options.c:484), so a green diff here proves the FORWARDING table
+# upstream options.c:512), so a green diff here proves the FORWARDING table
 # matches upstream - not that every word changes behaviour. The four oc
 # extension words (iouring/clone/sockopt/iocp) are declared in
 # surface_diff.accepted; they ride the same unconditional-forward path, so
@@ -290,7 +290,7 @@ oc_socket_options() {
 # --- surface: checksum-names ------------------------------------------------
 # Negotiable checksum names (checksum.c valid_checksums_items[] vs
 # SUPPORTED_CHECKSUMS). The upstream table needs an alias collapse: "xxhash"
-# shares CSUM_XXH64 with "xxh64", and get_default_nno_list() (compat.c:480-483)
+# shares CSUM_XXH64 with "xxh64", and get_default_nno_list() (compat.c:486-489)
 # `continue`s past duplicate nums, so upstream never advertises it. Keeping
 # the first name per CSUM_* constant reproduces that; without the collapse the
 # raw table reports a phantom "xxhash" gap. oc accepts the alias on parse
@@ -474,7 +474,7 @@ self_test() {
 
   # Alias guard: MSG_CLIENT is spelled as an alias of FCLIENT (=7). A naive
   # numeric grep misses every logcode-aliased row and finds 8 of 19 values.
-  # 3.5.1 has 19: it adds MSG_BLOCK_STATS (rsync.h:302).
+  # 3.5.1 has 19: it adds MSG_BLOCK_STATS (rsync.h:307).
   check "msg-codes resolves logcode aliases (FCLIENT=7)" \
     "7" "$(up_msg_codes | grep -x '7' || true)"
   check "msg-codes upstream extraction has all 19 values" \

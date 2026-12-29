@@ -3,15 +3,15 @@
 //! and end the run with exit 23 on both the push and the pull side.
 //!
 //! ```c
-//! /* hlink.c:478-488 - hard_link_one() */
+//! /* hlink.c:492-502 - hard_link_one() */
 //!         rsyserr(code, errno, "link %s => %s failed", full_fname(fname), oldname);
-//! /* delete.c:265 - delete_item(), run by the generator for an obstacle */
+//! /* delete.c:374 - delete_item(), run by the generator for an obstacle */
 //!         rsyserr(FERROR_XFER, errno, "delete_file: %s(%s) failed", what, fbuf);
-//! /* rsync.c:682-684, 781, 811-813 - set_file_attrs() */
+//! /* rsync.c:694-696, 809, 843-844 - set_file_attrs() */
 //!         rsyserr(FERROR_XFER, errno, "%s %s failed", change_uid ? "chown" : "chgrp", ...);
 //!         rsyserr(FERROR_XFER, errno, "failed to set times on %s", full_fname(fname));
 //!         rsyserr(FERROR_XFER, errno, "failed to set permissions on %s", full_fname(fname));
-//! /* rsync.c:987-995 - who_am_i() is "generator" in the generator process */
+//! /* rsync.c:1074-1082 - who_am_i() is "generator" in the generator process */
 //! ```
 //!
 //! Measured against rsync 3.5.1 over a real `--server` process, push and pull:
@@ -262,8 +262,8 @@ fn plant_up_to_date_pair(fx: &Fixture, setfattr: &Path, value: &str) -> bool {
 
 /// An entry that needs no transfer still receives the sender's xattrs. A value
 /// longer than 32 bytes travels as a checksum in the file list, so the
-/// generator must itemize the entry and ask for the value (`generator.c:625`,
-/// `:636-641`) and the receiver must apply the answer (`receiver.c:913-923`).
+/// generator must itemize the entry and ask for the value (`generator.c:671`,
+/// `:682-687`) and the receiver must apply the answer (`receiver.c:987-997`).
 /// Dropping either half leaves the destination without the attribute while
 /// the run still exits 0.
 #[test]
@@ -296,9 +296,9 @@ fn abbreviated_xattr_reaches_an_entry_that_is_not_transferred() {
 }
 
 /// The xattr request and its values travel only while `do_xfers` is set
-/// (`generator.c:636`, `sender.c:587`, `receiver.c:913`). `-n` clears it
-/// (`options.c:2572-2573`), so the row still reports `x` but nothing follows
-/// it; `--only-write-batch` keeps it (`main.c:1949-1950`), so the request and
+/// (`generator.c:682`, `sender.c:635`, `receiver.c:987`). `-n` clears it
+/// (`options.c:2988-2989`), so the row still reports `x` but nothing follows
+/// it; `--only-write-batch` keeps it (`main.c:2162-2163`), so the request and
 /// the values are exchanged and then not applied. If one side reads what the
 /// other does not write, both wait for ever.
 #[test]
@@ -346,8 +346,8 @@ fn xattr_report_follows_do_xfers_when_nothing_is_written() {
 
 /// One xattr list is sent once and shared by every entry that carries the
 /// same attributes. rsync 3.5.2 asks for each of its long values once
-/// (`xattrs.c:676-677`) and its sender leaves the run with "internal abbrev
-/// error" when one is asked for twice (`xattrs.c:769-772`). oc's own sender
+/// (`xattrs.c:679-680`) and its sender leaves the run with "internal abbrev
+/// error" when one is asked for twice (`xattrs.c:772-775`). oc's own sender
 /// answers a repeated request, so only a real 3.5.2 sender can judge an oc
 /// receiver here: two up-to-date entries and two new files share one list.
 #[test]
@@ -382,7 +382,7 @@ fn a_shared_xattr_list_is_requested_once_from_a_3_5_2_sender() {
             fs::write(fx.src(name), name).expect("write new file");
             assert!(set_user_xattr(&setfattr, &fx.src(name), "user.k", &value));
         }
-        // upstream: generator.c:617-619 - an entry the destination lacks
+        // upstream: generator.c:663-665 - an entry the destination lacks
         // reports its xattrs too, which is how a new directory's own long
         // value is asked for.
         let own_value = "w".repeat(120);
@@ -445,7 +445,7 @@ fn a_shared_xattr_list_is_requested_once_from_a_3_5_2_sender() {
 
 /// Two operands merged into one destination can name the same entry as a file
 /// and as a directory. The receiver keeps the directory "because it might have
-/// contents in the list" (`flist.c:3618-3622`) and clears the file. Keeping the
+/// contents in the list" (`flist.c:3710-3714`) and clears the file. Keeping the
 /// file instead creates it, and every entry below the directory then fails with
 /// `recv_generator: failed to stat ...: Not a directory` and exit 23. An
 /// unrelated file sorts between the two names, so only a search finds the twin.
@@ -509,7 +509,7 @@ fn a_directory_wins_over_a_same_named_file_from_another_operand() {
 }
 
 /// An xattr report on an entry that is not transferred makes the receiver run
-/// `set_file_attrs()` a second time (`receiver.c:921-923`), so a refused
+/// `set_file_attrs()` a second time (`receiver.c:995-997`), so a refused
 /// `utimes` is reported once by the generator and once by the receiver.
 #[test]
 fn xattr_report_reruns_set_file_attrs_in_the_receiver() {
@@ -637,7 +637,7 @@ fn hard_link_under_a_file_parent_is_reported_and_exits_23() {
 /// `atomic_create()` hands it to `delete_item()`, which removes an empty one
 /// without `--delete` or `--force`, and the link is made.
 ///
-/// upstream: generator.c:2512-2526 atomic_create(), delete.c:222-226
+/// upstream: generator.c:2951-2965 atomic_create(), delete.c:313-321
 #[test]
 fn empty_directory_in_the_way_of_a_hard_link_is_replaced() {
     use std::os::unix::fs::MetadataExt;
@@ -672,7 +672,7 @@ fn empty_directory_in_the_way_of_a_hard_link_is_replaced() {
 /// is killed (measured on push and pull), so this cell has no upstream oracle.
 /// The runner's wall-time limit is the hang guard: a hang fails the test.
 ///
-/// upstream: delete.c:178-181 (FINFO), delete.c:273-286 (FERROR_XFER)
+/// upstream: delete.c:260-263 (FINFO), delete.c:384-397 (FERROR_XFER)
 #[test]
 fn populated_directory_in_the_way_of_a_hard_link_is_refused_without_hanging() {
     for direction in DIRECTIONS {
@@ -833,7 +833,7 @@ fn failed_set_file_attrs_is_reported_and_exits_23() {
 /// Measured on rsync 3.5.2 with root-owned 0777 `dst/d` and `dst/d/e`:
 /// `d` then `d/e`, exit 23.
 ///
-/// upstream: generator.c:1932 (recv_generator), generator.c:2644-2652 (touch_up_dirs)
+/// upstream: generator.c:2331 (recv_generator), generator.c:3090-3098 (touch_up_dirs)
 #[test]
 fn directory_attr_refusal_prints_before_its_contents() {
     if running_as_root() {
@@ -887,7 +887,7 @@ fn directory_attr_refusal_prints_before_its_contents() {
 /// Measured on rsync 3.5.2 with a root-owned 0777 `dst/` and `-rt src/ dst/`:
 /// `failed to set times on "<dst>/."`, exit 23, push, pull and local.
 ///
-/// upstream: flist.c:2912-2913 (DOTDIR name), util1.c:1528 (full_fname)
+/// upstream: flist.c:2989-2990 (DOTDIR name), util1.c:1650 (full_fname)
 #[test]
 fn transfer_root_refusal_names_the_dot_entry() {
     if running_as_root() {
@@ -932,7 +932,7 @@ fn transfer_root_refusal_names_the_dot_entry() {
 /// `[receiver]`. `--inplace` writes through a root-owned 0666 file: the data
 /// lands, then the `chgrp` fails with `EPERM`.
 ///
-/// upstream: receiver.c:1340 finish_transfer() -> rsync.c:685-687
+/// upstream: receiver.c:1500 finish_transfer() -> rsync.c:697-699
 #[test]
 fn failed_receiver_set_file_attrs_uses_upstream_wording() {
     if running_as_root() {
@@ -982,10 +982,10 @@ fn failed_receiver_set_file_attrs_uses_upstream_wording() {
 
 /// `delete_in_dir()` prints its notice with a plain `rprintf(FINFO, ...)` and
 /// no `INFO_GTE()` gate, so `--info=nonreg0` keeps it and only `--quiet`
-/// drops it (log.c:344-345). Measured on 3.5.1 for push, pull and a local
+/// drops it (log.c:613-614). Measured on 3.5.1 for push, pull and a local
 /// copy.
 ///
-/// upstream: generator.c:339-346 delete_in_dir()
+/// upstream: generator.c:365-372 delete_in_dir()
 #[test]
 fn io_error_delete_notice_is_a_plain_finfo() {
     if running_as_root() {
@@ -1029,7 +1029,7 @@ fn io_error_delete_notice_is_a_plain_finfo() {
 /// upstream's `FWARNING`, which a server receiver frames as `MSG_WARNING`, so
 /// the pushing client prints it too; the run still exits 0.
 ///
-/// upstream: generator.c:2559-2562, log.c:rwrite() `am_server` framing
+/// upstream: generator.c:2993-2996, log.c:rwrite() `am_server` framing
 #[cfg(any(
     target_os = "ios",
     target_os = "macos",

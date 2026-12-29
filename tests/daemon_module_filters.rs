@@ -1,11 +1,11 @@
 //! A daemon module's own filter directives, as 3.5.2 applies them.
 //!
-//! upstream: clientserver.c:933-958 builds `daemon_filter_list` from `filter`,
+//! upstream: clientserver.c:969-994 builds `daemon_filter_list` from `filter`,
 //! `include from`, `include`, `exclude from` and `exclude` through the same
 //! parse_filter_str()/parse_filter_file() as every other rule, with
 //! `XFLG_ABS_IF_SLASH | XFLG_DIR2WILD3`. A directive the parser refuses ends
 //! the session before `@RSYNCD: OK` with the cause in the daemon log only
-//! (exclude.c:133-137, :1714-1719). Every cell pulls the same module from a
+//! (exclude.c:133-137, :1732-1737). Every cell pulls the same module from a
 //! 3.5.2 daemon and from oc's, with the 3.5.2 client under a deadline, and
 //! compares the exit, the served files and the logged cause.
 
@@ -266,7 +266,7 @@ fn a_clear_inside_a_merge_file_empties_the_module_list() {
 }
 
 /// `.e` excludes the merge file's basename before the file is read, and the
-/// open is gated on the list built so far (exclude.c:1558-1572, :1639-1664).
+/// open is gated on the list built so far (exclude.c:1558-1572, :1654-1679).
 /// The gate skips the module root's length from an absolute name whatever it
 /// is, so an operator file outside the module is still read.
 #[test]
@@ -278,7 +278,7 @@ fn a_self_excluding_merge_gates_its_own_open() {
 /// A refused directive ends the session before `@RSYNCD: OK` with the cause in
 /// the daemon log only: a bad rule (exclude.c:133-137, the rest of the string
 /// from the rule on), a bad record in a merge file (reported by where it came
-/// from, exclude.c:71-136) and a missing file (exclude.c:1714-1719).
+/// from, exclude.c:71-136) and a missing file (exclude.c:1732-1737).
 #[test]
 fn a_refused_directive_is_logged_and_sends_nothing() {
     let cells: [(&[&str], &str); 4] = [

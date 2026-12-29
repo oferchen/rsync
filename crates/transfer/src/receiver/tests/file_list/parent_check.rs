@@ -1,7 +1,7 @@
 //! Without INC_RECURSE every entry's parent directory must be in the file
 //! list, or the receiver aborts with exit 2 before generating anything.
 //!
-//! upstream: generator.c:1730-1752 recv_generator(). A sender that names
+//! upstream: generator.c:2071-2093 recv_generator(). A sender that names
 //! `dM/xyz` without sending `dM` is broken or hostile; rsync 3.5.2 prints
 //! "ABORTING due to invalid path from sender: dM/xyz" and exits with
 //! RERR_PROTOCOL. Without the check the receiver kept going, wrote what it
@@ -111,7 +111,7 @@ fn abort_line<T: std::fmt::Debug>(result: io::Result<T>) -> String {
         .get_ref()
         .and_then(|e| e.downcast_ref::<protocol::ProtocolViolation>())
         .expect("a protocol violation, which exits with RERR_PROTOCOL (2)");
-    // generator.c:1750-1752: the generator raises it, so its trailer names
+    // generator.c:2091-2093: the generator raises it, so its trailer names
     // the generator role.
     assert!(violation.raised_by_generator());
     violation.cause_line().unwrap().to_owned()
@@ -146,7 +146,7 @@ fn an_entry_whose_parent_was_not_sent_aborts_with_upstreams_line() {
 
 /// WHY: the check must not over-refuse. Every list a real sender produces
 /// names each parent, top-level entries have none, and "." is exempt
-/// (generator.c:1733 `*dn != '.' || dn[1]`), including the implied
+/// (generator.c:2074 `*dn != '.' || dn[1]`), including the implied
 /// directories `-R` sends.
 #[test]
 fn lists_a_real_sender_produces_pass() {
@@ -215,7 +215,7 @@ fn a_missing_parent_after_valid_runs_is_still_found() {
 }
 
 /// WHY: under `--delete-missing-args` upstream warns for a missing-arg entry
-/// (mode 0) whose parent is absent and keeps going (generator.c:1745-1746).
+/// (mode 0) whose parent is absent and keeps going (generator.c:2086-2087).
 #[test]
 fn a_missing_arg_without_its_parent_warns_and_continues() {
     let ctx = listed(
@@ -233,7 +233,7 @@ fn a_missing_arg_without_its_parent_warns_and_continues() {
 }
 
 /// WHY: a missing-arg parent counts as present for a missing-arg child
-/// (generator.c:1740 `missing_args == 2 && !file->mode && !f->mode`).
+/// (generator.c:2081 `missing_args == 2 && !file->mode && !f->mode`).
 #[test]
 fn a_missing_arg_under_a_missing_arg_parent_passes_silently() {
     let ctx = listed(
@@ -267,9 +267,9 @@ fn only_a_missing_arg_under_delete_missing_args_escapes_the_abort() {
 }
 
 /// WHY: upstream's walk returns before the check for `--list-only`
-/// (generator.c:1675-1681) and for a dry run into a destination it did not
-/// create (`dry_run > 1`, generator.c:1716); under INC_RECURSE the read-time
-/// check (flist.c:3227-3245, exit 4) applies instead.
+/// (generator.c:2016-2022) and for a dry run into a destination it did not
+/// create (`dry_run > 1`, generator.c:2057); under INC_RECURSE the read-time
+/// check (flist.c:3319-3337, exit 4) applies instead.
 #[test]
 fn list_only_dry_run_into_a_missing_destination_and_inc_recurse_skip_the_check() {
     let list_only = received(32, &orphan_list(), |c| c.flags.list_only = true);
@@ -284,7 +284,7 @@ fn list_only_dry_run_into_a_missing_destination_and_inc_recurse_skip_the_check()
     assert!(check(&inc).0.is_ok());
 }
 
-/// WHY: under `--iconv` the list stays in wire order (flist.c:3046-3047), so
+/// WHY: under `--iconv` the list stays in wire order (flist.c:3138-3139), so
 /// the lookup must not assume the receiver's sort.
 #[cfg(feature = "iconv")]
 #[test]
@@ -329,8 +329,8 @@ fn exclude(pattern: &str) -> FilterRuleWireFormat {
 }
 
 /// WHY: upstream returns before the check for an entry the daemon's filter
-/// refuses (generator.c:1698-1712) and for one below a listed directory it
-/// refused (`skip_dir`, generator.c:1684-1695). A rule on the missing parent
+/// refuses (generator.c:2039-2053) and for one below a listed directory it
+/// refused (`skip_dir`, generator.c:2025-2036). A rule on the missing parent
 /// alone does neither: that parent never reached recv_generator().
 #[test]
 fn daemon_filter_skips_exactly_what_upstream_skips() {
@@ -354,7 +354,7 @@ fn daemon_filter_skips_exactly_what_upstream_skips() {
 }
 
 /// WHY: under `--dry-run` rsync 3.5.2 skips the check below a directory the
-/// destination lacks (generator.c:1716 `dry_missing_dir`, set at :1883), so a
+/// destination lacks (generator.c:2057 `dry_missing_dir`, set at :2282), so a
 /// dry run onto an existing destination exits 0 there. Where that directory
 /// exists the check still runs.
 #[test]
@@ -384,7 +384,7 @@ fn a_dry_run_skips_entries_below_a_directory_the_destination_lacks() {
 }
 
 /// WHY: with implied directories missing (`-R --no-implied-dirs` below
-/// protocol 30) `is_below()` also requires the name prefix (generator.c:1403),
+/// protocol 30) `is_below()` also requires the name prefix (generator.c:1681),
 /// so an entry deeper than a missing directory but not under it is checked.
 #[test]
 fn without_implied_dirs_a_dry_run_skips_only_entries_under_the_missing_directory() {
@@ -422,7 +422,7 @@ fn index_of(ctx: &ReceiverContext, name: &str) -> usize {
 
 /// WHY: whether rsync 3.5.2 aborts on `d/M/yz` depends on `d`: an entry below
 /// a directory whose mkdir fails or that `--existing` skips returns before
-/// the parent check (generator.c:1685-1695 `skip_dir`). While `d` is not yet
+/// the parent check (generator.c:2026-2036 `skip_dir`). While `d` is not yet
 /// a directory at the destination, only the directory pass can tell, so the
 /// entry is deferred; once `d` exists it can never be `skip_dir`, so the
 /// check aborts at once.
@@ -450,7 +450,7 @@ fn an_orphan_below_a_listed_directory_the_destination_lacks_is_deferred() {
 }
 
 /// WHY: a dry run never makes directories, so nothing is left for the walk to
-/// decide; `dry_missing_dir` (generator.c:1883) already covers the missing
+/// decide; `dry_missing_dir` (generator.c:2282) already covers the missing
 /// `d`, and an existing `d` aborts.
 #[test]
 fn a_dry_run_defers_nothing() {
@@ -465,8 +465,8 @@ fn a_dry_run_defers_nothing() {
 }
 
 /// WHY: at the walk the deferred entry is skipped exactly when `skip_dir`
-/// covers it - a directory above it failed its mkdir (generator.c:1922) or
-/// `--existing` found it missing (:1798) - and aborts with the same line
+/// covers it - a directory above it failed its mkdir (generator.c:2321) or
+/// `--existing` found it missing (:2175) - and aborts with the same line
 /// otherwise.
 #[test]
 fn a_deferred_orphan_is_skipped_only_below_a_skipped_directory() {

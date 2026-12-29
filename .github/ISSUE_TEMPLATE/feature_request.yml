@@ -19,7 +19,7 @@ body:
   - type: dropdown
     id: upstream
     attributes:
-      label: Does rsync 3.5.2 have it?
+      label: Does rsync 3.5.3 have it?
       options: ["Yes - oc-rsync should match it", "No - oc-rsync only", "Not sure"]
     validations:
       required: true

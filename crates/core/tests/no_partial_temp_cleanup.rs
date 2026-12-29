@@ -1,7 +1,7 @@
 //! Interop test: SIGTERM mid daemon transfer leaves no residue without `--partial`.
 //!
 //! Default rsync writes each file to `.name.XXXXXX` and renames it on
-//! completion. An interrupt must remove that temp: `cleanup.c:194-197` unlinks
+//! completion. An interrupt must remove that temp: `cleanup.c:213-216` unlinks
 //! `cleanup_fname` whenever `keep_partial` is unset. The failure this guards
 //! against is an orphaned temp file - the destination looks clean in a casual
 //! `ls` while a hidden partial silently consumes the disk.
@@ -11,7 +11,7 @@
 //! progress rather than on a sleep.
 //!
 //! Upstream reference:
-//! - `cleanup.c:159-197` - retention gate and the unlink that follows it
+//! - `cleanup.c:177-216` - retention gate and the unlink that follows it
 //! - `receiver.c` - temp file naming pattern `.filename.XXXXXX`
 //! - `errcode.h` - `RERR_SIGNAL` is 20
 

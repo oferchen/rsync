@@ -2,7 +2,7 @@
 //!
 //! Hosts the [`DeleteFs`] trait, the production [`RealDeleteFs`] backed
 //! by `std::fs`, and the [`RecordingDeleteFs`] test fake. Splitting one
-//! method per upstream-distinguishable entry kind (`delete.c:245-256`)
+//! method per upstream-distinguishable entry kind (`delete.c:354-365`)
 //! lets unit tests assert the exact dispatch table even though all
 //! file-like kinds currently route to `unlink(2)` in production.
 //!
@@ -47,7 +47,7 @@ use crate::util::poison::lock_or_recover;
 /// Filesystem operations the emitter needs to issue a deletion.
 ///
 /// The trait carves one method per upstream-distinguishable entry kind
-/// (`delete.c:245-256`). Splitting `unlink_file` from `unlink_symlink` /
+/// (`delete.c:354-365`). Splitting `unlink_file` from `unlink_symlink` /
 /// `unlink_device` / `unlink_special` lets unit tests assert the exact
 /// dispatch table even though all four currently route to `unlink(2)` in
 /// the production implementation. Directories use `rmdir(2)`; the
@@ -104,7 +104,7 @@ pub trait DeleteFs: std::fmt::Debug {
     /// Invoked by the emitter when [`Self::rmdir`] returns
     /// [`io::ErrorKind::DirectoryNotEmpty`] and no nested
     /// [`super::super::DeletePlan`] has been published for the offending
-    /// child (upstream `delete.c:86-183 delete_dir_contents`).
+    /// child (upstream `delete.c:146-265 delete_dir_contents`).
     ///
     /// See `Self::remove_dir_all_at` for the sandbox-anchored sibling.
     fn remove_dir_all(&self, path: &Path) -> io::Result<()>;
@@ -171,13 +171,13 @@ pub trait DeleteFs: std::fmt::Debug {
 /// Windows `DeleteFileW`) on the path fallback. The sandbox path routes
 /// every leaf-removal through `fast_io::unlinkat` for the non-recursive
 /// kinds and `fast_io::recursive_unlinkat` for the recursive fallback,
-/// mirroring upstream `delete_item` (`delete.c:222-239`): `do_rmdir` for
+/// mirroring upstream `delete_item` (`delete.c:313-348`): `do_rmdir` for
 /// `S_ISDIR`, `robust_unlink` for everything else,
 /// `delete_dir_contents` for the recursive peel.
 ///
 /// `am_root` is upstream's `am_root != 0` for the recursive peel's
-/// `DEL_NO_UID_WRITE` grant (delete.c:155); [`Default`] takes the euid
-/// default (main.c:1877).
+/// `DEL_NO_UID_WRITE` grant (delete.c:229); [`Default`] takes the euid
+/// default (main.c:2090).
 #[derive(Debug, Clone, Copy)]
 pub struct RealDeleteFs {
     #[cfg(unix)]
@@ -210,7 +210,7 @@ impl RealDeleteFs {
     /// does; `in_root` says the name has no directory part below the
     /// transfer root.
     ///
-    /// upstream: delete.c:61-69 `del_chmod()` without a held directory.
+    /// upstream: delete.c:62-69 `del_chmod()` without a held directory.
     pub(crate) fn chmod(path: &Path, in_root: bool, mode: u32) -> io::Result<()> {
         DELETE_CONFINEMENT.chmod(path, in_root, mode)
     }
@@ -218,7 +218,7 @@ impl RealDeleteFs {
     /// Sets `mode` on `name` through its held parent directory, never
     /// following a symlink there.
     ///
-    /// upstream: delete.c:61-69 `del_chmod()` -> syscall.c `do_chmod_atfd()`
+    /// upstream: delete.c:62-69 `del_chmod()` -> syscall.c `do_chmod_atfd()`
     /// -> `do_fchmodat_nofollow()`.
     pub(crate) fn chmod_at(parent_fd: BorrowedFd<'_>, name: &OsStr, mode: u32) -> io::Result<()> {
         fast_io::secure_chmod_at_dirfd(parent_fd, name, mode, true)
@@ -233,15 +233,15 @@ impl RealDeleteFs {
 /// pass runs with upstream's `operator_path_resolve` clear, so its parents go
 /// through the secure walk beneath the destination: a dirlink that leaves the
 /// tree is refused with `ELOOP` even when the operator owns it
-/// (`rsync-3.5.2/delete.c:77` `robust_unlink()` -> `do_unlink_at()`).
+/// (`delete.c:77` `robust_unlink()` -> `do_unlink_at()`).
 ///
 /// # Why upstream's fallback is this wrapper family
 ///
-/// Upstream never falls back to a plain syscall. `delete.c:226` picks
+/// Upstream never falls back to a plain syscall. `delete.c:321` picks
 /// `dfd >= 0 ? do_unlink_atfd(dfd, leaf, AT_REMOVEDIR) : do_rmdir_at(fbuf)`,
 /// and the file arm at `delete.c:77` falls through to
 /// `robust_unlink(fbuf)`, which is `do_unlink_at(fname)` on both arms of its
-/// `ETXTBSY` split (`util1.c:548`). Each `do_*_at()` runs the three-arm
+/// `ETXTBSY` split (`util1.c:679`). Each `do_*_at()` runs the three-arm
 /// `owner_walk_parent` contract internally, so the held dirfd is an
 /// optimisation and a race-window closure - not the confinement.
 /// [`fast_io::ConfinedFallback`] is oc's analogue of that wrapper family, and
@@ -261,12 +261,12 @@ impl RealDeleteFs {
 /// remove any.
 ///
 /// Upstream goes further than "the fallback is confined": it refuses to let a
-/// runtime errno decide the arm at all. `open_dir_secure` (`syscall.c:3662`)
+/// runtime errno decide the arm at all. `open_dir_secure` (`syscall.c:4149`)
 /// returns `-1` with **errno deliberately cleared** when hardened resolution is
 /// not in effect - its own comment says "return -1 with errno cleared so the
 /// caller uses the full-path wrappers" - while a genuine refusal from
 /// `secure_relative_open` returns `-1` with a real errno. Two outcomes, told
-/// apart by a sentinel rather than by inspecting the failure. `delete.c:136`
+/// apart by a sentinel rather than by inspecting the failure. `delete.c:196`
 /// stores the result and `del_held_dfd()` guards `>= 0`, so either way the
 /// caller lands on the confined `do_*_at` family.
 ///
@@ -294,7 +294,7 @@ impl RealDeleteFs {
     /// `*_at` methods, or `None` when confinement is opted out and they go by
     /// full path.
     ///
-    /// upstream: delete.c:130-140 - `delete_dir_contents()` holds
+    /// upstream: delete.c:190-200 - `delete_dir_contents()` holds
     /// `open_dir_secure()` while it empties a directory.
     ///
     /// # Errors

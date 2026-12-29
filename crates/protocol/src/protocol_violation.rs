@@ -39,7 +39,7 @@ use std::io;
 ///
 /// The second field records that the receiving side's generator raised it:
 /// upstream's generator is its own process, so its `log_exit()` trailer names
-/// the generator role, not the receiver (rsync.c:987-995 `who_am_i()`).
+/// the generator role, not the receiver (rsync.c:1074-1082 `who_am_i()`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProtocolViolation(pub String, bool);
 
@@ -53,7 +53,7 @@ impl ProtocolViolation {
 
 impl ProtocolViolation {
     /// The line upstream prints before log_exit()'s RERR_PROTOCOL trailer, or
-    /// `None` for a bare `exit_cleanup(RERR_PROTOCOL)` (e.g. sender.c:409-411).
+    /// `None` for a bare `exit_cleanup(RERR_PROTOCOL)` (e.g. sender.c:423-425).
     #[must_use]
     pub fn cause_line(&self) -> Option<&str> {
         (!self.0.is_empty()).then_some(self.0.as_str())
@@ -62,7 +62,7 @@ impl ProtocolViolation {
 
 impl fmt::Display for ProtocolViolation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // upstream: log.c:90 rerr_names - the name log_exit() prints for 2.
+        // upstream: log.c:105 rerr_names - the name log_exit() prints for 2.
         f.write_str(self.cause_line().unwrap_or("protocol incompatibility"))
     }
 }
@@ -91,7 +91,7 @@ pub fn protocol_violation(msg: impl Into<String>) -> io::Error {
 /// [`protocol_violation`] raised by the receiving side's generator, whose
 /// report carries the generator role.
 ///
-/// upstream: generator.c:1750-1752 - `rprintf(FERROR, ...)` then
+/// upstream: generator.c:2091-2093 - `rprintf(FERROR, ...)` then
 /// `exit_cleanup(RERR_PROTOCOL)` in the generator process.
 pub fn generator_protocol_violation(msg: impl Into<String>) -> io::Error {
     io::Error::new(

@@ -16,7 +16,7 @@
 //! - `exclude.c:886-888 push_local_filters` - the push loop walks the GROWING
 //!   `mergelist_cnt`, so a `dir-merge` directive registered while loading a
 //!   directory's merge file is itself loaded against that same directory.
-//! - `generator.c:285-360 delete_in_dir()` - the destination deletion scan pushes the
+//! - `generator.c:346-421 delete_in_dir()` - the destination deletion scan pushes the
 //!   destination's per-dir filters onto a separate chain and pops them
 //!   afterwards, never perturbing the sender's filter list.
 
@@ -172,7 +172,7 @@ fn same_dir_nested_dir_merge_applies_to_current_dir_and_descendants() {
 /// the source-side `allows()` evaluation, so the `- .filt`/`- *.old`/`- *.bak`
 /// rules stopped matching and the excluded files were copied back and survived.
 ///
-/// upstream: generator.c:320-395 delete_in_dir runs the destination per-dir filter
+/// upstream: generator.c:346-421 delete_in_dir runs the destination per-dir filter
 /// push/pop against a separate delete_filt chain, isolating it from the sender
 /// filter_list; exclude.c:900 push_local_filters keeps inherited rules in
 /// lp->head, so a destination merge file may register nested directives an

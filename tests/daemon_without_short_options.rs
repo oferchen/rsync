@@ -4,7 +4,7 @@
 //! for the first path: a push wrote to the root of the module and overwrote a
 //! file there, exit 0, and a pull failed.
 //!
-//! upstream: options.c:2971-2972 - the word is sent only when it holds a letter.
+//! upstream: options.c:3460-3461 - the word is sent only when it holds a letter.
 #![cfg(unix)]
 
 use std::fs;

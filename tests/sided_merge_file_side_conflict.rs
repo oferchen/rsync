@@ -114,8 +114,8 @@ fn refusal_reports_where_the_rule_is_not_what_it_says() {
 /// Non-vacuity companion: the line number is real, not a hardcoded 1.
 ///
 /// upstream counts PHYSICAL lines, so the leading comment and blank line both
-/// advance the count (exclude.c:1759-1760 increments before the `;`/`#` and
-/// empty-token filter at :1806). Without this row, numbering only the rules
+/// advance the count (exclude.c:1777-1778 increments before the `;`/`#` and
+/// empty-token filter at :1826). Without this row, numbering only the rules
 /// that parse would pass the test above.
 #[test]
 fn refusal_line_number_counts_comments_and_blanks() {

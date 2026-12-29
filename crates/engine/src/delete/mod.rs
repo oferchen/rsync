@@ -23,11 +23,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `target/interop/upstream-src/rsync-3.5.2/generator.c:320-437`
+//! - `target/interop/upstream-src/rsync-3.5.3/generator.c:346-463`
 //!   (`delete_in_dir`, `do_delete_pass`).
-//! - `target/interop/upstream-src/rsync-3.5.2/delete.c:191-288`
+//! - `target/interop/upstream-src/rsync-3.5.3/delete.c:273-399`
 //!   (`delete_item`).
-//! - `target/interop/upstream-src/rsync-3.5.2/flist.c:3808-3925`
+//! - `target/interop/upstream-src/rsync-3.5.3/flist.c:3900-4017`
 //!   (`f_name_cmp`).
 
 mod cohort_batcher;

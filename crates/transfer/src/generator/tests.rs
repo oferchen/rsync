@@ -104,9 +104,9 @@ fn test_generator_for_path(
 
 /// Builds a generator for a trailing-slash (DOTDIR) source under `-d`.
 ///
-/// upstream: flist.c:2974-2977 - a directory operand is skipped outright
+/// upstream: flist.c:3061-3064 - a directory operand is skipped outright
 /// unless `xfer_dirs` is on, and `xfer_dirs` comes from `-r`, `-d`, or
-/// `--list-only` (options.c:2323-2329). A DOTDIR fixture with none of them
+/// `--list-only` (options.c:2774-2780). A DOTDIR fixture with none of them
 /// builds an EMPTY file list, so a cell that means to describe "`.` plus the
 /// directory's children" must ask for `-d` - upstream's one-level form - and
 /// not lean on recursion being off.
@@ -175,7 +175,7 @@ fn build_file_list_for(ctx: &mut GeneratorContext, base_path: &Path) -> usize {
 /// Builds a file list for the *contents* of `base_path`.
 ///
 /// Appends a trailing `/` so `build_file_list` enters the upstream
-/// `DOTDIR_NAME` branch (flist.c:2823-2845) and emits `.` plus the
+/// `DOTDIR_NAME` branch (flist.c:2911-2933) and emits `.` plus the
 /// directory's children, matching `rsync <dir>/ dst/` semantics. Used by
 /// tests that pre-populate a flat set of files and want to assert against
 /// the dot-entry-plus-children layout independent of the source basename.
@@ -264,8 +264,8 @@ impl std::io::Write for FlushCountingWriter {
 /// The file-list phase must stay buffered until the caller's one flush.
 ///
 /// Upstream's send_file_list() writes the list, the id lists, the pre-30
-/// io_error word and an INC_RECURSE NDX_FLIST_EOF (flist.c:3092) without
-/// flushing; client_run() flushes once afterwards (main.c:1398). Any flush in
+/// io_error word and an INC_RECURSE NDX_FLIST_EOF (flist.c:3195) without
+/// flushing; client_run() flushes once afterwards (main.c:1520). Any flush in
 /// between splits that write, and a receiver that dies right after reading the
 /// list (dest root mkdir fails) turns the client's next write into EPIPE: exit
 /// 10 instead of the 12 upstream reports from EOF.
@@ -289,7 +289,7 @@ fn file_list_phase_leaves_everything_buffered_for_one_flush() {
     assert_eq!(writer.flushes, 0, "the file-list phase must not flush");
 }
 /// Protocol 29 adds the id lists and the trailing io_error word; both still
-/// belong to send_file_list()'s single buffered write (flist.c:3062-3068).
+/// belong to send_file_list()'s single buffered write (flist.c:3165-3171).
 #[test]
 fn protocol_29_id_lists_and_io_error_word_are_not_flushed() {
     let mut config = test_config();
@@ -313,7 +313,7 @@ fn protocol_29_id_lists_and_io_error_word_are_not_flushed() {
     assert_eq!(writer.flushes, 0, "the file-list phase must not flush");
 }
 /// Under INC_RECURSE with no directory to expand, NDX_FLIST_EOF follows the
-/// list in the same buffered write (flist.c:3091-3092).
+/// list in the same buffered write (flist.c:3194-3195).
 #[test]
 fn inc_recurse_flist_eof_shares_the_file_list_write() {
     let mut ctx = inc_recurse_sender(Vec::new());
@@ -483,7 +483,7 @@ fn inc_recurse_gap_ndx_round_trip_preserves_original() {
     // 0 + (0 - 1) as usize = usize::MAX, and flat_to_wire_ndx(usize::MAX)
     // produced a garbage value instead of 0.
     //
-    // upstream: sender.c:560-566 - gap NDX echoed unchanged
+    // upstream: sender.c:609-615 - gap NDX echoed unchanged
     use protocol::CompatibilityFlags;
 
     let mut handshake = test_handshake_with_protocol(32);
@@ -528,7 +528,7 @@ fn inc_recurse_gap_ndx_round_trip_preserves_original() {
 /// An INC_RECURSE entry whose parent directory is absent from the file list
 /// cannot be placed in a sub-list. Upstream's receiver treats the resulting
 /// wire shape as fatal - an initial-list entry must have an empty dirname
-/// (`flist.c:3165-3180`) or it prints "ABORTING due to invalid path from
+/// (`flist.c:3268-3283`) or it prints "ABORTING due to invalid path from
 /// sender" and calls `exit_cleanup(RERR_UNSUPPORTED)` (exit 4). Salvaging the
 /// entry into the initial segment without a word means oc emits a file list a
 /// conformant peer rejects and still exits 0, so the operator sees a remote
@@ -579,12 +579,12 @@ fn inc_recurse_orphan_entry_is_reported_not_silently_emitted() {
 
 #[test]
 fn inc_recurse_gap_ndx_itemizes_parent_directory() {
-    // upstream: generator.c:2865-2873 - under INC_RECURSE every directory is
+    // upstream: generator.c:3316-3324 - under INC_RECURSE every directory is
     // itemized exactly once, via the "gap NDX" `ndx_start - 1` of ITS OWN
     // sub-list, not its own NDX. A push of `src/` containing `sub/child.txt`
     // has TWO sub-lists: the initial list (contents of the transfer root `.`)
     // and sub/'s sub-list (contents of `sub`). Each gap resolves to the OWNING
-    // directory (sender.c:552-558, `dir_flist->files[cur_flist->parent_ndx]`),
+    // directory (sender.c:609-615, `dir_flist->files[cur_flist->parent_ndx]`),
     // so upstream prints one row per directory:
     //     .d          ./
     //     cd+++++++++ sub/
@@ -623,7 +623,7 @@ fn inc_recurse_gap_ndx_itemizes_parent_directory() {
     ctx.partition_file_list_for_inc_recurse();
 
     // The builder records each sub-list's owning-directory FLAT index. The
-    // initial list owns `.` at flat 0 (flist.c:2812 keeps parent_ndx when the
+    // initial list owns `.` at flat 0 (flist.c:2900 keeps parent_ndx when the
     // first entry is "."); sub/'s pending sub-list owns `sub` at flat 1. These
     // are flat file_list indices, NOT wire dir_ndx values (`sub` has wire
     // dir_ndx 1 but that alone would misresolve to flat 0 == `.`).
@@ -638,11 +638,11 @@ fn inc_recurse_gap_ndx_itemizes_parent_directory() {
 
     // Dispatching sub/'s sub-list appends its (flat_start, ndx_start) and
     // owning-flat rows, exactly as encode_and_send_segment does in the transfer
-    // loop. upstream flist.c:3522: ndx_start = prev(1) + prev_used(2) + 1 = 4,
+    // loop. upstream flist.c:3614: ndx_start = prev(1) + prev_used(2) + 1 = 4,
     // so sub/'s gap NDX is 3. The initial list keeps ndx_start 1, gap NDX 0.
     ctx.incremental.ndx_map.set_initial_parent_flat(0);
     let sub_ndx_start = ctx.incremental.ndx_map.push_sublist(2, 1, 1);
-    assert_eq!(sub_ndx_start, 4, "flist.c:3209 - 1 + 2 + 1");
+    assert_eq!(sub_ndx_start, 4, "flist.c:3312 - 1 + 2 + 1");
 
     // Each gap resolves to its OWN owning directory; the child resolves to
     // itself. The `!= 0` anti-regression: sub/'s gap 3 must be flat 1 (`sub`),
@@ -982,7 +982,7 @@ fn filter_application_excludes_files() {
     );
 
     // Trailing-slash source exercises upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the file list is `.` + the directory's
+    // (flist.c:2911-2933) so the file list is `.` + the directory's
     // children, matching `rsync <dir>/ dst/`.
     let count = build_file_list_for_contents(&mut ctx, base_path);
 
@@ -1015,7 +1015,7 @@ fn filter_application_includes_only_matching() {
     );
 
     // Trailing-slash source exercises upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the file list is `.` + the directory's
+    // (flist.c:2911-2933) so the file list is `.` + the directory's
     // children, matching `rsync <dir>/ dst/`.
     let count = build_file_list_for_contents(&mut ctx, base_path);
 
@@ -1064,7 +1064,7 @@ fn filter_application_no_filters_includes_all() {
     let (_handshake, mut ctx) = test_generator_for_dir_contents(base_path);
 
     // Trailing-slash source exercises upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the file list is `.` + the directory's
+    // (flist.c:2911-2933) so the file list is `.` + the directory's
     // children, matching `rsync <dir>/ dst/`.
     let count = build_file_list_for_contents(&mut ctx, base_path);
 
@@ -1280,7 +1280,7 @@ fn stream_whole_file_computes_correct_checksum() {
 fn stream_whole_file_md4_prepends_seed_for_proto29() {
     // Regression (RP28 proto-29): the legacy MD4 whole-file sum must prepend
     // the 4-byte LE checksum seed before file data (upstream CSUM_MD4_OLD in
-    // checksum.c:576 sum_init). A 2.6.9 receiver computes MD4(seed || data);
+    // checksum.c:664 sum_init). A 2.6.9 receiver computes MD4(seed || data);
     // if the sender omits the seed the file is rejected with "failed
     // verification". The sender's digest must equal the receiver-side
     // ChecksumVerifier's seeded MD4.
@@ -1486,7 +1486,7 @@ fn item_flags_read_protocol_29_plus() {
 
 #[test]
 fn item_flags_read_protocol_28() {
-    // upstream: rsync.c:383-384 - protocol 28 and older carry no iflags on the
+    // upstream: rsync.c:389-390 - protocol 28 and older carry no iflags on the
     // wire, so the peer never says what changed. Upstream synthesises
     // ITEM_TRANSFER | ITEM_MISSING_DATA rather than a bare ITEM_TRANSFER: the
     // missing-data bit is what makes the itemize row read `?` ("unknown")
@@ -1534,7 +1534,7 @@ fn item_flags_read_trailing_basis_type() {
     assert_eq!(consumed, 1);
 }
 
-/// Encodes an xname length exactly as upstream `write_vstring()` (io.c:2527):
+/// Encodes an xname length exactly as upstream `write_vstring()` (io.c:2655):
 /// one byte for `len <= 0x7F`, otherwise `[len/0x100 + 0x80, len & 0xFF]`.
 fn encode_xname_vstring(payload: &[u8]) -> Vec<u8> {
     let len = payload.len();
@@ -1551,7 +1551,7 @@ fn encode_xname_vstring(payload: &[u8]) -> Vec<u8> {
 fn item_flags_read_trailing_short_xname_matches_upstream_vstring() {
     // A short xname (len <= 0x7F) is a single length byte followed by the
     // payload. The generator/sender must decode the vstring prefix, not a
-    // varint - upstream io.c:2219 read_vstring().
+    // varint - upstream io.c:2347 read_vstring().
     let payload = b"basis.old";
     let wire = encode_xname_vstring(payload);
     let mut cursor = Cursor::new(&wire[..]);
@@ -1571,7 +1571,7 @@ fn item_flags_read_trailing_short_xname_matches_upstream_vstring() {
 fn item_flags_read_trailing_long_xname_uses_two_byte_prefix() {
     // A 200-byte xname exercises the 2-byte vstring prefix. read_varint would
     // decode [0x80, 0xC8] as a completely different length and desync the
-    // stream; the vstring decode yields exactly 200. upstream io.c:2052-2053.
+    // stream; the vstring decode yields exactly 200. upstream io.c:2191-2192.
     let payload = vec![b'x'; 200];
     let wire = encode_xname_vstring(&payload);
     // Sanity: upstream 2-byte framing for len=200 is [0x80, 0xC8].
@@ -1589,7 +1589,7 @@ fn item_flags_read_trailing_long_xname_uses_two_byte_prefix() {
 
 #[test]
 fn item_flags_read_trailing_rejects_over_long_xname() {
-    // upstream io.c:2219-2236: a vstring length of >= MAXPATHLEN (4096) is a
+    // upstream io.c:2347-2364: a vstring length of >= MAXPATHLEN (4096) is a
     // protocol error. Truncating would leave the tail on the wire and desync
     // every subsequent read, so read_trailing must surface an error instead.
     // len = 4096 -> two-byte prefix [0x90, 0x00].
@@ -1607,7 +1607,7 @@ fn item_flags_read_trailing_rejects_over_long_xname() {
 #[test]
 fn item_flags_read_trailing_basis_type_and_xname() {
     // Combined ITEM_BASIS_TYPE_FOLLOWS + ITEM_XNAME_FOLLOWS: one basis-type
-    // byte precedes the xname vstring. upstream rsync.c:403-408 reads them in
+    // byte precedes the xname vstring. upstream rsync.c:409-414 reads them in
     // that order.
     let payload = b"fuzzy";
     let mut wire = vec![0x42];
@@ -1635,7 +1635,7 @@ fn item_flags_combined_flags() {
 
 #[test]
 fn item_flags_constants() {
-    // Verify constant values match upstream rsync.h:215-234
+    // Verify constant values match upstream rsync.h:217-238
     assert_eq!(ItemFlags::ITEM_REPORT_ATIME, 0x0001);
     assert_eq!(ItemFlags::ITEM_REPORT_CHANGE, 0x0002);
     assert_eq!(ItemFlags::ITEM_REPORT_SIZE, 0x0004);
@@ -1660,7 +1660,7 @@ fn item_flags_constants() {
 
 #[test]
 fn significant_item_flags_masks_framing_and_internal_bits() {
-    // upstream rsync.h:236-237 - strips BASIS_TYPE_FOLLOWS, XNAME_FOLLOWS, LOCAL_CHANGE
+    // upstream rsync.h:240-241 - strips BASIS_TYPE_FOLLOWS, XNAME_FOLLOWS, LOCAL_CHANGE
     let mask = ItemFlags::SIGNIFICANT_ITEM_FLAGS;
     assert_eq!(mask & ItemFlags::ITEM_BASIS_TYPE_FOLLOWS, 0);
     assert_eq!(mask & ItemFlags::ITEM_XNAME_FOLLOWS, 0);
@@ -1728,8 +1728,8 @@ fn significant_wire_bits_matches_upstream_mask() {
 }
 
 /// upstream: util2.c:75 my_alloc() refuses `num >= max_alloc / size`, so a
-/// signature is refused at the first count whose block array (sender.c:364)
-/// or strong-sum array (sender.c:365) reaches the ceiling, with RERR_MALLOC.
+/// signature is refused at the first count whose block array (sender.c:377)
+/// or strong-sum array (sender.c:379) reaches the ceiling, with RERR_MALLOC.
 #[test]
 fn refuse_sum_allocation_mirrors_receive_sums_allocations() {
     protocol::set_max_alloc(1024 * 1024);
@@ -1827,12 +1827,12 @@ fn read_signature_blocks_multiple_blocks() {
 
 /// The wire `remainder` must land on the LAST block, and only there.
 ///
-/// upstream: `sender.c:382-383` (receive_sums)
+/// upstream: `sender.c:388-389` (receive_sums)
 ///   `if (i == s->count-1 && s->remainder != 0) s->sums[i].len = s->remainder;`
 ///   `else                                      s->sums[i].len = s->blength;`
 ///
-/// The field is on the wire (`io.c:2284`) and range-checked
-/// (`io.c:2285-2288`); dropping it made every block claim `blength`, which
+/// The field is on the wire (`io.c:2419`) and range-checked
+/// (`io.c:2420-2423`); dropping it made every block claim `blength`, which
 /// is what left the basis's short final block unmatchable.
 #[test]
 fn read_signature_blocks_gives_only_the_last_block_the_remainder() {
@@ -1940,7 +1940,7 @@ fn signature_wire(count: u32) -> Vec<u8> {
 
 /// On an older protocol with a slow/large checksum read, the sender must poke a
 /// keepalive every `lull_mod` blocks so the peer's --timeout does not fire while
-/// the write side is starved. upstream: sender.c:388.
+/// the write side is starved. upstream: sender.c:394.
 #[test]
 fn read_signature_blocks_keepalive_fires_on_cadence() {
     let data = signature_wire(5);
@@ -1962,7 +1962,7 @@ fn read_signature_blocks_keepalive_fires_on_cadence() {
 
 /// A `lull_mod` of 0 (modern protocol, or `--timeout` unset) must never poke a
 /// keepalive, keeping the default transfer path wire-identical. upstream:
-/// sender.c:341 sets `lull_mod = 0` for protocol_version >= 31.
+/// sender.c:354 sets `lull_mod = 0` for protocol_version >= 31.
 #[test]
 fn read_signature_blocks_keepalive_disabled_never_fires() {
     let data = signature_wire(4);
@@ -2001,7 +2001,7 @@ fn read_signature_blocks_keepalive_empty_never_fires() {
     assert_eq!(pokes, 0);
 }
 
-/// upstream: sender.c:349 - `lull_mod = protocol_version >= 31 ? 0 : allowed_lull * 5`.
+/// upstream: sender.c:354 - `lull_mod = protocol_version >= 31 ? 0 : allowed_lull * 5`.
 /// Protocol 31 and newer multiplex the checksum stream, so the sender never pokes
 /// keepalives during the signature read.
 #[test]
@@ -2017,7 +2017,7 @@ fn signature_read_lull_mod_disabled_on_modern_protocol() {
 }
 
 /// On protocols below 31, the cadence is `allowed_lull * 5` blocks (seconds).
-/// upstream: sender.c:349.
+/// upstream: sender.c:354.
 #[test]
 fn signature_read_lull_mod_scales_with_lull_on_old_protocol() {
     assert_eq!(
@@ -2032,7 +2032,7 @@ fn signature_read_lull_mod_scales_with_lull_on_old_protocol() {
 
 /// Without `--timeout` there is no lull, so no keepalives even on an old
 /// protocol; the default path stays wire-identical. upstream: `allowed_lull`
-/// is 0 when no timeout is set (io.c:1299), making `lull_mod` 0.
+/// is 0 when no timeout is set (io.c:1395), making `lull_mod` 0.
 #[test]
 fn signature_read_lull_mod_zero_without_timeout() {
     assert_eq!(signature_read_lull_mod(ProtocolVersion::V30, None), 0);
@@ -2157,7 +2157,7 @@ fn flist_for_ndx_resolves_every_index_of_the_list() {
 }
 
 /// One past the last entry is refused with upstream's text and the
-/// RERR_PROTOCOL tag (rsync.c:977-981), never resolved or clamped.
+/// RERR_PROTOCOL tag (rsync.c:1064-1068), never resolved or clamped.
 #[test]
 fn flist_for_ndx_refuses_one_past_the_list_with_upstreams_text() {
     let ctx = two_entry_sender();
@@ -2294,7 +2294,7 @@ fn send_io_error_flag_with_errors_protocol_29() {
 
 #[test]
 fn send_io_error_flag_ignore_errors_suppresses_value() {
-    // Tests upstream behavior: flist.c:3079: write_int(f, ignore_errors ? 0 : io_error);
+    // Tests upstream behavior: flist.c:3171: write_int(f, ignore_errors ? 0 : io_error);
     let handshake = test_handshake_with_protocol(29);
     let mut config = test_config();
     config.deletion.ignore_errors = true;
@@ -2315,8 +2315,8 @@ fn send_io_error_flag_ignore_errors_suppresses_value() {
 ///
 /// The two wire eras carry io_error on different channels, so a test that looks
 /// at only one of them measures nothing on the other: pre-30 uses the standalone
-/// 4-byte field (`flist.c:3068`) and leaves the end-of-list marker a bare zero
-/// byte, while 30+ folds the value into the marker itself (`flist.c:2624-2634`).
+/// 4-byte field (`flist.c:3171`) and leaves the end-of-list marker a bare zero
+/// byte, while 30+ folds the value into the marker itself (`flist.c:2712-2722`).
 /// Concatenating both channels lets one assertion state the single upstream
 /// rule that governs them.
 fn sender_io_error_bytes(protocol: u8, io_error: i32, ignore_errors: bool) -> Vec<u8> {
@@ -2338,11 +2338,11 @@ fn sender_io_error_bytes(protocol: u8, io_error: i32, ignore_errors: bool) -> Ve
 /// CLASS GUARD: `--ignore-errors` suppresses the sender's io_error in BOTH wire
 /// eras, not just the legacy one.
 ///
-/// Upstream states one rule twice - `flist.c:3035-3042` selects
+/// Upstream states one rule twice - `flist.c:3127-3134` selects
 /// `write_end_of_flist(f, 0)` when `io_error == 0 || ignore_errors`, and
-/// `flist.c:3068` writes `ignore_errors ? 0 : io_error` on the pre-30 path.
+/// `flist.c:3171` writes `ignore_errors ? 0 : io_error` on the pre-30 path.
 /// oc implemented only the second, and the gap was invisible from behaviour:
-/// the peer receives `--ignore-errors` too (options.c:3072) and gates its own
+/// the peer receives `--ignore-errors` too (options.c:3635) and gates its own
 /// decode on `!ignore_errors`, so a real 3.5.0 receiver masks the extra value.
 /// Assert the BYTES, and assert both eras in one test, or a future encoding era
 /// repeats this.
@@ -2369,7 +2369,7 @@ fn ignore_errors_suppresses_the_sender_io_error_in_both_wire_eras() {
             suppressed, clean,
             "protocol {protocol}: --ignore-errors must leave the sender's \
              io_error surface byte-identical to the no-error case \
-             (flist.c:3024-3031 for 30+, flist.c:3068 for pre-30)"
+             (flist.c:3127-3134 for 30+, flist.c:3171 for pre-30)"
         );
     }
 }
@@ -2584,7 +2584,7 @@ fn id_lists_round_trip_with_numeric_ids_true() {
 /// collapse broke - the sender would send the list while the receiver skipped
 /// it (or vice versa), desyncing the stream.
 ///
-/// upstream: flist.c:3074 (send, `numeric_ids <= 0`) and uidlist.c:465,473
+/// upstream: flist.c:3166 (send, `numeric_ids <= 0`) and uidlist.c:500,508
 /// (recv, `numeric_ids <= 0`).
 #[test]
 fn id_lists_round_trip_with_daemon_forced_numeric_ids() {
@@ -2655,8 +2655,8 @@ fn create_fifo_for_test(path: &Path) {
 }
 
 /// upstream: flist.c:make_file() sends a FIFO without `--specials`; only its
-/// rdev field depends on the flag (flist.c:774). The receiver then reports it
-/// as `skipping non-regular file` (generator.c:2150-2155), which it cannot do
+/// rdev field depends on the flag (flist.c:791). The receiver then reports it
+/// as `skipping non-regular file` (generator.c:2553-2558), which it cannot do
 /// for an entry the sender left out.
 #[cfg(unix)]
 #[test]
@@ -2674,9 +2674,9 @@ fn walk_sends_fifo_when_preserve_specials_is_false() {
     let mut ctx = GeneratorContext::new_for_test(&handshake, config);
 
     // Trailing-slash source enters upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the file list contains `.` + the base
+    // (flist.c:2911-2933) so the file list contains `.` + the base
     // directory's children, matching `rsync <dir>/ dst/`. Without it the
-    // non-relative walk-base split (flist.c:2850-2861) would emit only
+    // non-relative walk-base split (flist.c:2938-2949) would emit only
     // the source basename instead of `.` plus its children.
     let count = build_file_list_for_contents(&mut ctx, base_path);
 
@@ -2700,7 +2700,7 @@ fn walk_includes_fifo_when_preserve_specials_is_true() {
     let mut ctx = GeneratorContext::new_for_test(&handshake, config);
 
     // Trailing-slash source enters upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the wire-side names are `.`, `regular.txt`,
+    // (flist.c:2911-2933) so the wire-side names are `.`, `regular.txt`,
     // and `test.fifo` instead of `<basename>/regular.txt` etc.
     let count = build_file_list_for_contents(&mut ctx, base_path);
 
@@ -2726,14 +2726,14 @@ fn walk_includes_fifo_as_special_entry_type() {
     let handshake = test_handshake();
     let mut config = test_config();
     config.flags.specials = true;
-    // upstream: flist.c:2974-2977 - `-d` is what lets a DOTDIR operand reach
+    // upstream: flist.c:3061-3064 - `-d` is what lets a DOTDIR operand reach
     // the walk at all; without any `xfer_dirs` source the operand is skipped
-    // and the list is empty (options.c:2323-2329).
+    // and the list is empty (options.c:2774-2780).
     config.flags.dirs = true;
     let mut ctx = GeneratorContext::new_for_test(&handshake, config);
 
     // Trailing-slash source enters upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the file list is `.` + the FIFO child.
+    // (flist.c:2911-2933) so the file list is `.` + the FIFO child.
     build_file_list_for_contents(&mut ctx, base_path);
 
     // "." root dir + FIFO
@@ -2975,7 +2975,7 @@ fn del_stats_not_sent_without_do_stats() {
 
 #[test]
 fn del_stats_early_sent_with_do_stats_and_delete() {
-    // upstream: generator.c:2430 (3.4.3) - early path: INFO_GTE(STATS, 2) && delete_mode
+    // upstream: generator.c:2387 (3.4.3) - early path: INFO_GTE(STATS, 2) && delete_mode
     let handshake = test_handshake();
     let mut config = test_config();
     config.do_stats = true;
@@ -2987,7 +2987,7 @@ fn del_stats_early_sent_with_do_stats_and_delete() {
 
 #[test]
 fn del_stats_early_not_sent_without_delete() {
-    // upstream: generator.c:2430 (3.4.3) - early path requires delete_mode || force_delete
+    // upstream: generator.c:2387 (3.4.3) - early path requires delete_mode || force_delete
     let handshake = test_handshake();
     let mut config = test_config();
     config.do_stats = true;
@@ -2999,7 +2999,7 @@ fn del_stats_early_not_sent_without_delete() {
 
 #[test]
 fn del_stats_late_sent_with_do_stats_only() {
-    // upstream: generator.c:2475 (3.4.3) - late path: INFO_GTE(STATS, 2) is sufficient
+    // upstream: generator.c:2432 (3.4.3) - late path: INFO_GTE(STATS, 2) is sufficient
     let handshake = test_handshake();
     let mut config = test_config();
     config.do_stats = true;
@@ -3033,7 +3033,7 @@ fn del_stats_late_with_delete_and_stats() {
     assert!(ctx.should_send_del_stats());
 }
 
-/// upstream: flist.c:2951-2957 - a list entry that is refused fails its
+/// upstream: flist.c:3033-3039 - a list entry that is refused fails its
 /// `link_stat`. It did not vanish: that would give exit 24 and let `--delete`
 /// remove the copy of a file the line may name.
 #[test]
@@ -3133,7 +3133,7 @@ fn to_exit_code_del_limit_returns_25() {
 
 #[test]
 fn to_exit_code_general_outranks_vanished_and_del_limit() {
-    // upstream: cleanup.c:211-219 - three INDEPENDENT `if`s assign in the order
+    // upstream: cleanup.c:229-237 - three INDEPENDENT `if`s assign in the order
     // DEL_LIMIT, VANISHED, GENERAL, each overwriting the last, so the GENERAL
     // arm is the one that survives when several flags are set.
     //
@@ -3157,7 +3157,7 @@ fn to_exit_code_no_errors_returns_zero() {
 /// a single NDX_DONE (4-byte LE) and the sender (generator) reads it.
 /// No NDX_DEL_STATS or extended goodbye round-trip occurs.
 ///
-/// upstream: main.c:921-952 `read_final_goodbye()`
+/// upstream: main.c:978-1009 `read_final_goodbye()`
 mod legacy_goodbye_tests {
     use super::*;
     use protocol::codec::{MonotonicNdxWriter, NdxCodec, create_ndx_codec};
@@ -3168,7 +3168,7 @@ mod legacy_goodbye_tests {
 
     /// NDX_DONE as encoded by the modern (protocol >= 30) codec.
     ///
-    /// upstream io.c:2379-2382 - single 0x00 byte with no side effects.
+    /// upstream io.c:2507-2510 - single 0x00 byte with no side effects.
     const NDX_DONE_MODERN: [u8; 1] = [0x00];
 
     /// Creates a `GeneratorContext` for a specific protocol version.
@@ -3285,13 +3285,13 @@ mod legacy_goodbye_tests {
     // UTS-15.c: the protocol 31+ goodbye NDX_DONE must reach the wire before
     // the sender blocks on the receiver's reply; batch-mode interop surfaced
     // its loss as a silent close at byte ~2241725. The transport core drains
-    // buffered output before that read (io.c:766-768), and main.c:1011
+    // buffered output before that read (io.c:805-807), and main.c:1068
     // flushes again once the goodbye is done.
 
     /// A late NDX_DEL_STATS (--delete-after) arrives inside the goodbye; a
     /// server sender owes the client its echo ahead of the goodbye NDX_DONE.
     ///
-    /// upstream: rsync.c:339-341 via main.c:945 read_final_goodbye().
+    /// upstream: rsync.c:344-346 via main.c:1002 read_final_goodbye().
     fn goodbye_del_stats_round_trip(client_mode: bool) -> (Vec<u8>, Vec<u8>) {
         let handshake = test_handshake_with_protocol(31);
         let mut config = test_config();
@@ -3343,7 +3343,7 @@ mod legacy_goodbye_tests {
 
     /// WHY: upstream's read_final_goodbye() writes the goodbye NDX_DONE and
     /// goes straight to its read, and that read is what puts the byte on the
-    /// wire (io.c:766-768). A flush here ends the frame early and sends one
+    /// wire (io.c:805-807). A flush here ends the frame early and sends one
     /// more frame than 3.5.1 does; the transport core drains the buffer when
     /// the final read waits.
     #[test]
@@ -3397,7 +3397,7 @@ mod legacy_goodbye_tests {
             Err(io::Error::from(io::ErrorKind::BrokenPipe))
         }
     }
-    /// upstream: main.c:929 and main.c:941 - both goodbye reads go through
+    /// upstream: main.c:986 and main.c:998 - both goodbye reads go through
     /// read_ndx_and_attrs(), whose EOF ends the run in io.c:whine_about_eof()
     /// with RERR_STREAMIO. A receiver that vanishes before its goodbye is
     /// therefore an error, never a clean finish.
@@ -3502,7 +3502,7 @@ mod files_from {
             .collect()
     }
 
-    /// upstream: compat.c:820-827 - `filesfrom_convert` needs protect_args, so
+    /// upstream: compat.c:836-843 - `filesfrom_convert` needs protect_args, so
     /// without `-s` the sender looks up the name exactly as it was sent.
     #[cfg(all(feature = "iconv", unix))]
     #[test]
@@ -3513,7 +3513,7 @@ mod files_from {
         );
     }
 
-    /// upstream: flist.c:2766 - under protect_args `RL_CONVERT` transcodes the
+    /// upstream: flist.c:2843 - under protect_args `RL_CONVERT` transcodes the
     /// wire name into the local charset before the lookup.
     #[cfg(all(feature = "iconv", unix))]
     #[test]
@@ -3552,7 +3552,7 @@ mod files_from {
         // A top-level entry keeps the source argument as its walk base.
         assert_eq!(result[0].path, PathBuf::from("/src/file1.txt"));
         assert_eq!(result[0].base, PathBuf::from("/src"));
-        // upstream: flist.c:2861-2872 - the default `--files-from` mode is
+        // upstream: flist.c:2938-2949 - the default `--files-from` mode is
         // non-relative (relative_paths == 0), so a nested entry splits on its
         // LAST `/`: the parent directory becomes the walk base and only the
         // basename is transmitted (`subdir/file2.txt` -> base `/src/subdir`,
@@ -3575,8 +3575,8 @@ mod files_from {
     /// where the delete pass then removed everything else, and `d/sub/..`
     /// sent nothing at all.
     ///
-    /// upstream: flist.c:2822 sanitize_path(), :2833-2872 (no --relative),
-    /// :2874-2908 (--relative).
+    /// upstream: flist.c:2899 sanitize_path(), :2910-2949 (no --relative),
+    /// :2951-2985 (--relative).
     #[test]
     fn resolve_matches_rsync_352_for_every_line_spelling() {
         fn rel(path: &Path) -> String {
@@ -3647,8 +3647,8 @@ mod files_from {
 
     /// A slash-ending `--files-from` line is a SLASH_ENDING_NAME, not a dot
     /// dir, so the filter list still applies to it. Under `--old-dirs` that
-    /// list ends with `- /*/*` (options.c:2378-2380), which excludes `d/sub`:
-    /// rsync 3.5.2 skips the line and sends nothing below it (flist.c:2969-2972).
+    /// list ends with `- /*/*` (options.c:2774-2776), which excludes `d/sub`:
+    /// rsync 3.5.2 skips the line and sends nothing below it (flist.c:3051-3054).
     /// Treating `d/sub/` as a dot dir sent `d/sub/g` without its parent, and the
     /// receiver failed those files with exit 23.
     #[test]
@@ -3737,7 +3737,7 @@ mod files_from {
 
     /// A slash-ending or dot-dir `--files-from` line naming a symlink to a
     /// directory follows it, as rsync 3.5.2 does: `scan_link_stat(fbuf, &st,
-    /// copy_dirlinks || name_type != NORMAL_NAME)` (flist.c:2948) runs on the
+    /// copy_dirlinks || name_type != NORMAL_NAME)` (flist.c:3030) runs on the
     /// name type decided before the marker was cleaned off. The cleaned path
     /// (`ln`) no longer ends in `/`, so re-deriving the type from it sent the
     /// symlink itself, and a receiver with a `ln` directory in place failed
@@ -3763,7 +3763,7 @@ mod files_from {
 
     /// Every `./` component after the `/./` anchor of a `--relative` line is
     /// dropped from the sent name, as `clean_fname()` does to the transmitted
-    /// half (util1.c:1166-1169): rsync 3.5.2 sends `d/./x/./f` as `x` and
+    /// half (util1.c:1288-1291): rsync 3.5.2 sends `d/./x/./f` as `x` and
     /// `x/f`. A kept `./` would reach the receiver as a name of its own.
     #[cfg(unix)]
     #[test]
@@ -3867,7 +3867,7 @@ mod files_from {
     /// the module root, so a symlink in it that leaves the module fails the
     /// line with ELOOP: rsync 3.5.2 prints `change_dir "ln_out" (in mymod)
     /// failed`, sets the io error and sends nothing for the line
-    /// (flist.c:2927-2932, util1.c change_dir() through
+    /// (flist.c:3004-3009, util1.c change_dir() through
     /// secure_relative_dirfd()). Resolving the line by path instead listed the
     /// directory outside the module and its contents.
     #[cfg(unix)]
@@ -3906,7 +3906,7 @@ mod files_from {
 
     /// A directory part the daemon module hides fails the line as a missing
     /// directory: change_pathname() runs `path_is_daemon_excluded(cpy, 0)`
-    /// on it before change_dir() and fails with ENOENT (flist.c:667-668), so
+    /// on it before change_dir() and fails with ENOENT (flist.c:684-685), so
     /// rsync 3.5.2 prints `change_dir "d" (in mymod) failed: No such file or
     /// directory (2)` and sends nothing, not even the dot dir.
     #[cfg(unix)]
@@ -3933,7 +3933,7 @@ mod files_from {
     /// directory, not as the name inside it: rsync 3.5.2 prints
     /// `change_dir "<src>/nodir" failed` for `nodir/./f` and `Not a
     /// directory` for a regular file in the directory part
-    /// (flist.c:690-693), where a by-path stat printed `link_stat ...
+    /// (flist.c:707-710), where a by-path stat printed `link_stat ...
     /// failed` for the name.
     #[cfg(unix)]
     #[test]
@@ -3961,7 +3961,7 @@ mod files_from {
     }
 
     /// The implied `.` of a `d/./.../f` line is sent after the sender has
-    /// entered `d`, so it carries `d`'s attributes (flist.c:2940-2943), not
+    /// entered `d`, so it carries `d`'s attributes (flist.c:3017-3020), not
     /// those of the transfer root. Sending the root's mode and mtime made the
     /// receiver stamp them onto its destination root.
     #[cfg(unix)]
@@ -4006,7 +4006,7 @@ mod files_from {
 
     /// The implied `.` is sent at the line that needs it, so a `.` an earlier
     /// line named stays ahead of it and the receiver keeps that one
-    /// (flist.c:2940-2943, :3617-3637). Sending the implied `.` before the
+    /// (flist.c:3017-3020, :3709-3729). Sending the implied `.` before the
     /// first line gave a destination root listed as the private `d` the mode
     /// of the readable source root.
     #[cfg(unix)]
@@ -4081,8 +4081,8 @@ mod files_from {
     }
 
     /// A `-R` line whose lstat fails sends no implied parent: rsync 3.5.2
-    /// drops the line at flist.c:2948-2957 (`link_stat ... failed`, then
-    /// `continue`) before send_implied_dirs() runs at :2982-2998. Sending
+    /// drops the line at flist.c:3030-3039 (`link_stat ... failed`, then
+    /// `continue`) before send_implied_dirs() runs at :3069-3085. Sending
     /// the parents anyway gave the receiver directories, with their mode and
     /// mtime, that no listed name needed.
     #[cfg(unix)]
@@ -4107,7 +4107,7 @@ mod files_from {
     }
 
     /// `--ignore-missing-args` drops a missing `-R` line silently and whole:
-    /// missing_args 1 `continue`s at flist.c:2951-2955, before any implied
+    /// missing_args 1 `continue`s at flist.c:3033-3037, before any implied
     /// parent. rsync 3.5.2 sends nothing and exits 0; sending `d/` made the
     /// receiver create or re-stamp a directory the run never asked for.
     #[cfg(unix)]
@@ -4127,7 +4127,7 @@ mod files_from {
     }
 
     /// `--delete-missing-args` keeps a missing `-R` line as a mode-0 entry
-    /// (flist.c:2962-2966), so the line passes and its existing parents are
+    /// (flist.c:3044-3048), so the line passes and its existing parents are
     /// sent with it: the receiver needs `d` to place the deletion. Guards
     /// that gating the parents on a passing line keeps this case.
     #[cfg(unix)]
@@ -4149,7 +4149,7 @@ mod files_from {
     /// destination. The missing parent is reported once for both names. Under
     /// INC_RECURSE rsync 3.5.2 sends neither name and reports it for each.
     ///
-    /// upstream: generator.c:1746-1751; flist.c:2536-2537
+    /// upstream: generator.c:2087-2092; flist.c:2613-2614
     #[cfg(unix)]
     #[test]
     fn a_name_to_delete_is_sent_without_its_missing_parent_like_rsync_352() {
@@ -4189,7 +4189,7 @@ mod files_from {
     /// sent list shows the difference. The counts are those of a 3.5.2 sender,
     /// read with `-r --debug=flist3` on the receiving side.
     ///
-    /// upstream: flist.c:2470-2476 - `F_PATHNAME(lastpath_struct) == pathname`
+    /// upstream: flist.c:2547-2553 - `F_PATHNAME(lastpath_struct) == pathname`
     #[cfg(unix)]
     #[test]
     fn a_line_with_another_base_sends_its_parent_again_like_rsync_352() {
@@ -4230,7 +4230,7 @@ mod files_from {
     /// parent they share, so rsync 3.5.2 reports it once and sends `d` once. A
     /// line without a parent and one whose parent is in the list are both such.
     ///
-    /// upstream: flist.c:2477-2494 - `lastpath` stays when nothing is looked at
+    /// upstream: flist.c:2554-2571 - `lastpath` stays when nothing is looked at
     #[cfg(unix)]
     #[test]
     fn a_line_between_two_names_to_delete_repeats_nothing_like_rsync_352() {
@@ -4299,7 +4299,7 @@ mod files_from {
     }
 
     /// A line beneath a directory the daemon module hides is a missing
-    /// line: `path_is_daemon_excluded(fbuf, 1)` fails it at flist.c:2948-2950
+    /// line: `path_is_daemon_excluded(fbuf, 1)` fails it at flist.c:3030-3032
     /// with ENOENT, so rsync 3.5.2 prints `link_stat "d/f" (in mymod)
     /// failed` and sends nothing. Sending the implied parents leaked the
     /// hidden directory's name, mode and mtime to the client.
@@ -4330,7 +4330,7 @@ mod files_from {
         }
     }
 
-    /// A line the client's filter excludes is dropped at flist.c:2969-2972,
+    /// A line the client's filter excludes is dropped at flist.c:3051-3054,
     /// before send_implied_dirs(), so rsync 3.5.2 sends neither the name nor
     /// its parents.
     #[cfg(unix)]
@@ -4347,7 +4347,7 @@ mod files_from {
     }
 
     /// Only a line that passed may claim an implied parent: send_implied_dirs()
-    /// runs per passing line (flist.c:2982-2998), so a failed `d/nofile`
+    /// runs per passing line (flist.c:3069-3085), so a failed `d/nofile`
     /// before `d/f` must not mark `d` as already sent. rsync 3.5.2 sends `d`
     /// with `d/f`.
     #[cfg(unix)]
@@ -4364,7 +4364,7 @@ mod files_from {
 
     /// A line that lists a directory is walked even though an earlier line
     /// already sent that directory as an implied parent: rsync 3.5.2 sends
-    /// every line that passes (flist.c:3003-3018) and lets the receiver merge
+    /// every line that passes (flist.c:3090-3105) and lets the receiver merge
     /// the duplicate directory. Taking `link/` for the implied `link` of
     /// `link/f` left out every other name below it, with exit 0.
     #[cfg(unix)]
@@ -4404,7 +4404,7 @@ mod files_from {
     }
 
     /// The one stat of a line decides its filter check, its implied parents
-    /// and its send (flist.c:2948, :2969-2972, :2982-2998). `d/le/` follows
+    /// and its send (flist.c:3030, :3051-3054, :3069-3085). `d/le/` follows
     /// the link, so `--include=*/ --exclude=*` keeps it as a directory and
     /// `d` goes out with it. Filtering the parents on the link's own type
     /// sent `d/le` without `d`, and rsync 3.5.2 aborts on that with `invalid
@@ -4440,7 +4440,7 @@ mod files_from {
         }
     }
 
-    /// change_dir() is a real chdir() (flist.c:690), so a directory part
+    /// change_dir() is a real chdir() (flist.c:707), so a directory part
     /// without search permission fails its line, and the next line is sent as
     /// if it had stood alone. Counting the directory as entered sent its mode
     /// as the destination root's, and the receiver could then not create
@@ -4487,8 +4487,8 @@ mod files_from {
     /// not leave the line behind without its parent: the receiver aborts the
     /// whole transfer on that. Each is reported, and nothing is sent.
     ///
-    /// upstream: flist.c:2501-2519 - the ownership walk stays on for the
-    /// parents; flist.c:1672-1697 `make_file()` reports the failed stat of each
+    /// upstream: flist.c:2578-2596 - the ownership walk stays on for the
+    /// parents; flist.c:1731-1756 `make_file()` reports the failed stat of each
     /// parent and, without INC_RECURSE, of the line.
     #[cfg(unix)]
     #[test]
@@ -4655,7 +4655,7 @@ mod files_from {
     /// confinement root must not be told. The source argument names the root
     /// through a symlink, so the path alone does not show where it leads.
     ///
-    /// upstream: flist.c:438-455 `filesfrom_readlink()`
+    /// upstream: flist.c:457-474 `filesfrom_readlink()`
     #[cfg(unix)]
     #[test]
     fn a_listed_symlink_is_not_read_outside_the_root() {
@@ -4688,7 +4688,7 @@ mod files_from {
     }
 
     /// send_implied_dirs() leaves out only the parents shared with the line
-    /// before (`lastpath`, flist.c:2477-2494), so a parent goes out again
+    /// before (`lastpath`, flist.c:2554-2571), so a parent goes out again
     /// once another line intervened, and `d` goes out again for `d/sub`
     /// because `lastpath` ended there. The number of entries is what
     /// `--stats` prints and what every later index counts from.
@@ -4713,7 +4713,7 @@ mod files_from {
     }
 
     /// A plain `--files-from` line naming a symlink is a NORMAL_NAME: without
-    /// `-k` it is sent as the link itself (flist.c:2948), never followed.
+    /// `-k` it is sent as the link itself (flist.c:3030), never followed.
     #[cfg(unix)]
     #[test]
     fn plain_symlink_line_is_sent_as_a_link_like_rsync_352() {
@@ -4854,9 +4854,9 @@ mod files_from {
         let mut config = test_config();
         config.args = vec![OsString::from(&src)];
         // A nested wire-relative name (`subdir/file.txt`) only implies its
-        // parent directory in relative mode. upstream: options.c:2368-2371 -
+        // parent directory in relative mode. upstream: options.c:2764-2767 -
         // `if (!relative_paths) implied_dirs = 0;`, so non-relative --files-from
-        // flattens each entry to its basename (flist.c:2850-2861) and emits no
+        // flattens each entry to its basename (flist.c:2938-2949) and emits no
         // implied parents. This test exercises the implied-parent path, so it
         // must run in relative mode.
         config.flags.relative = true;
@@ -4884,7 +4884,7 @@ mod files_from {
             names.iter().any(|n| n.contains("file.txt")),
             "expected file.txt in {names:?}"
         );
-        // upstream: flist.c:2859-2910 - a plain --files-from list (no leading
+        // upstream: flist.c:2936-2987 - a plain --files-from list (no leading
         // `./` anchor) in non-relative mode emits NO transfer-root `.` entry.
         // The old code emitted one unconditionally, producing a spurious
         // `.d ./` itemize row and, with --delete, scoping deletion over the
@@ -4895,12 +4895,12 @@ mod files_from {
         );
     }
 
-    /// upstream: flist.c:2506-2508 send_implied_dirs() - `copy_links = xfer_dirs = 1`
+    /// upstream: flist.c:2583-2585 send_implied_dirs() - `copy_links = xfer_dirs = 1`
     /// is in force while the ancestor chain is emitted, so each implied parent is
     /// stat-ed through symlinks. Stat-ing with `symlink_metadata` reports a
     /// symlinked ancestor as a non-directory and emits nothing for it, so the
     /// file list carries `link/file` with no `link`. A conformant receiver rejects
-    /// that with "ABORTING due to invalid path from sender" (flist.c:3228) and
+    /// that with "ABORTING due to invalid path from sender" (flist.c:3331) and
     /// exits 4 (RERR_UNSUPPORTED); upstream's sender lists `link` as a directory.
     #[cfg(unix)]
     #[test]
@@ -4949,10 +4949,10 @@ mod files_from {
         );
     }
 
-    /// upstream: the sender has no `--safe-links` check. options.c:697 binds
+    /// upstream: the sender has no `--safe-links` check. options.c:729 binds
     /// `safe_symlinks`, and its only transfer-time consumers sit on the
-    /// receiving side: the generator (generator.c:1951 `safe_symlinks &&
-    /// unsafe_symlink(sl, fname)`) and the backup path (backup.c:289, :370).
+    /// receiving side: the generator (generator.c:2391 `safe_symlinks &&
+    /// unsafe_symlink(sl, fname)`) and the backup path (backup.c:820, :913).
     /// flist.c never reads it, so every symlink - unsafe ones included - is
     /// transmitted and the receiver decides what to skip.
     #[cfg(unix)]
@@ -4989,7 +4989,7 @@ mod files_from {
         }
     }
 
-    /// upstream: flist.c:2415-2442 send_file1() - a name that cannot be
+    /// upstream: flist.c:2492-2519 send_file1() - a name that cannot be
     /// strictly transcoded under --iconv is dropped (io_error |= IOERR_GENERAL,
     /// "cannot convert filename", return NULL) so it never enters the file list.
     /// The --files-from build path runs the same per-source send_file_name(), so
@@ -5033,7 +5033,7 @@ mod files_from {
             "unconvertible --files-from name must be dropped, not passed \
              through: {names:?}"
         );
-        // upstream: flist.c:1862 - io_error |= IOERR_GENERAL -> exit 23.
+        // upstream: flist.c:1927 - io_error |= IOERR_GENERAL -> exit 23.
         assert_ne!(
             ctx.io_error() & io_error_flags::IOERR_GENERAL,
             0,
@@ -5043,13 +5043,13 @@ mod files_from {
 
     #[test]
     fn build_file_list_with_base_leading_dot_anchor_emits_implied_root_dot() {
-        // upstream: flist.c:2908-2910 - in --relative mode a leading `./`
+        // upstream: flist.c:2985-2987 - in --relative mode a leading `./`
         // anchor (`implied_dot_dir`) emits ONE transfer-root `.` via
         // `send_file_name(".", ..., (flags | FLAG_IMPLIED_DIR) & ~FLAG_CONTENT_DIR, ...)`:
         // FLAG_IMPLIED_DIR set, FLAG_TOP_DIR unset, FLAG_CONTENT_DIR cleared.
         // On the wire that pair serializes as XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR
-        // (flist.c:735-737), which the receiver decodes back to FLAG_IMPLIED_DIR
-        // (flist.c:1481-1484) - it therefore does NOT scope --delete over the
+        // (flist.c:756-758), which the receiver decodes back to FLAG_IMPLIED_DIR
+        // (flist.c:1504-1507) - it therefore does NOT scope --delete over the
         // destination root. In oc's flat encoding that is top_dir=true +
         // content_dir=false.
         let temp_dir = TempDir::new().unwrap();
@@ -5089,7 +5089,7 @@ mod files_from {
 
     #[test]
     fn build_file_list_with_base_leading_dot_without_relative_emits_no_root_dot() {
-        // upstream: flist.c:2940 - the `implied_dot_dir` root `.` lives inside
+        // upstream: flist.c:3017 - the `implied_dot_dir` root `.` lives inside
         // the `if (relative_paths)` branch. Without --relative, even a leading
         // `./` files-from entry emits no transfer-root `.`.
         let temp_dir = TempDir::new().unwrap();
@@ -5128,22 +5128,22 @@ mod files_from {
         // WHY: when --files-from contains both an explicit directory
         // (`dir/subdir`) and a file inside it (`dir/subdir/child.txt`),
         // upstream emits the directory TWICE - once from
-        // `send_implied_dirs()` as the child's ancestor (flist.c:2451,
+        // `send_implied_dirs()` as the child's ancestor (flist.c:2539,
         // ALL_FILTERS with the filter list cleared) and once from the
-        // argument loop for the explicit entry (flist.c:2996, NO_FILTERS).
+        // argument loop for the explicit entry (flist.c:3094, NO_FILTERS).
         // Verified against rsync 3.4.4: `--debug=FLIST2` prints
         //   make_file(dir,*,2) make_file(dir/subdir,*,0)
         //   make_file(dir,*,2) make_file(dir/subdir,*,2)
         //   make_file(dir/subdir/child.txt,*,0)
         // A non-incremental sender does not clean duplicates
-        // (flist.c:3282-3285), so both reach the wire and the receiver merges
+        // (flist.c:3385-3388), so both reach the wire and the receiver merges
         // them in `flist_sort_and_clean()`. Collapsing the pair here made the
         // implied-parent emission depend on the filtered top-level walk, so an
         // `--exclude` matching the parent removed it from the list entirely
         // (see `build_file_list_with_base_emits_implied_parent_matched_by_exclude`).
         //
         // The duplicate is not rejected by upstream's `implied_filter_list`
-        // check (flist.c:1767): that check tests the NAME, and a repeat of an
+        // check (flist.c:1836): that check tests the NAME, and a repeat of an
         // accepted name is accepted. Confirmed by pulling this exact list
         // through a real 3.4.4 receiver in both transfer directions.
         let temp_dir = TempDir::new().unwrap();
@@ -5155,8 +5155,8 @@ mod files_from {
         let handshake = test_handshake();
         let mut config = test_config();
         config.args = vec![OsString::from(&src)];
-        // upstream: options.c:2387 - --files-from turns --relative on, which is
-        // what gates the implied-parent emission (flist.c:2711).
+        // upstream: options.c:2783 - --files-from turns --relative on, which is
+        // what gates the implied-parent emission (flist.c:2799).
         config.flags.relative = true;
         config.flags.recursive = true;
         let mut ctx = GeneratorContext::new_for_test(&handshake, config);
@@ -5274,7 +5274,7 @@ mod files_from {
     /// give the wrong file. It also drops a repeated name, but only when both
     /// stand side by side.
     ///
-    /// upstream: flist.c:3587-3598 - without incremental recursion the sender
+    /// upstream: flist.c:3679-3690 - without incremental recursion the sender
     /// leaves the repeated name in the list.
     #[test]
     fn a_listed_name_has_a_slash_in_the_list_and_on_the_wire() {
@@ -5325,12 +5325,12 @@ mod files_from {
     fn build_file_list_with_base_emits_implied_parent_matched_by_exclude() {
         // WHY: upstream's `send_implied_dirs()` clears the filter list before
         // emitting ancestors - `filter_list.head = filter_list.tail = NULL;
-        // /* Don't filter implied dirs. */` (flist.c:2457) - so an implied
+        // /* Don't filter implied dirs. */` (flist.c:2545) - so an implied
         // parent reaches the wire even when an --exclude rule matches it. The
         // receiver needs the directory entry before its contents arrive: a real
         // rsync 3.4.4 receiver that sees `dir/file` without `dir` aborts with
         // "ABORTING due to invalid path from sender: dir/file" (exit 4 at
-        // flist.c:3228 under inc-recurse, exit 2 at generator.c:1715 without
+        // flist.c:3331 under inc-recurse, exit 2 at generator.c:2093 without
         // it).
         //
         // `dir` here is BOTH an explicit --files-from entry and the implied
@@ -5339,7 +5339,7 @@ mod files_from {
         // entirely. Verified against rsync 3.4.4 for this exact input:
         // `--debug=FLIST2` prints make_file(dir,*,2) then
         // make_file(dir/file,*,0); the explicit `dir` argument is filtered out
-        // by `is_excluded()` (flist.c:2938) and only the unfiltered implied
+        // by `is_excluded()` (flist.c:3031) and only the unfiltered implied
         // parent survives.
         //
         // Needs neither inc-recurse nor a remote peer: the missing entry is
@@ -5378,7 +5378,7 @@ mod files_from {
         assert!(
             names.contains(&"dir"),
             "an --exclude matching an implied parent must not remove it: \
-             upstream never filters implied dirs (flist.c:2179) and a real \
+             upstream never filters implied dirs (flist.c:2252) and a real \
              receiver aborts on the orphaned child: {names:?}"
         );
         let parent = ctx
@@ -5390,7 +5390,7 @@ mod files_from {
             parent.is_dir(),
             "implied parent must be sent as a directory"
         );
-        // upstream: flist.c:2467 - implied parents clear FLAG_CONTENT_DIR so an
+        // upstream: flist.c:2544 - implied parents clear FLAG_CONTENT_DIR so an
         // upstream receiver does not scan them for --delete.
         assert!(
             !parent.content_dir(),
@@ -5404,8 +5404,8 @@ mod files_from {
         // Upstream `files-from.test` regression: a `--files-from` entry of
         // the form `from/./` parses to a `FilesFromEntry` with
         // `path == base` and `name_type == DotDir` (upstream's DOTDIR_NAME
-        // case at `flist.c:3392`). With `--files-from` active,
-        // `options.c:2313-2316` clears the global `recurse` flag, so
+        // case at `flist.c:3495`). With `--files-from` active,
+        // `options.c:2764-2767` clears the global `recurse` flag, so
         // `walk_path_with_metadata` emits only the root entry; the
         // marker-dir rescan in `build_file_list_with_base` is the only
         // path that re-injects the directory's children. The previous
@@ -5421,7 +5421,7 @@ mod files_from {
         let handshake = test_handshake();
         let mut config = test_config();
         config.args = vec![OsString::from(&src)];
-        // Mirror upstream `options.c:2368-2371` - `--files-from` disables
+        // Mirror upstream `options.c:2764-2767` - `--files-from` disables
         // global recursion; the entry's DOTDIR_NAME type drives the rescan
         // instead.
         config.flags.recursive = false;
@@ -5454,7 +5454,7 @@ mod files_from {
     #[cfg(unix)]
     #[test]
     fn relative_absolute_source_preserves_full_prefix() {
-        // upstream: flist.c:2834 - no "/./" anchor on an absolute source path
+        // upstream: flist.c:2911 - no "/./" anchor on an absolute source path
         // sends the entire path (minus the leading slash, stripped post-sort
         // by the receiver) as the relative name.
         let temp_dir = TempDir::new().unwrap();
@@ -5494,7 +5494,7 @@ mod files_from {
             "expected child to retain path prefix in {names:?}"
         );
         // Every parent ancestor must be present so the receiver can resolve
-        // generator.c:1714 parent-lookup without ABORTING.
+        // generator.c:2092 parent-lookup without ABORTING.
         for ancestor in src_dir
             .ancestors()
             .skip(1)
@@ -5514,7 +5514,7 @@ mod files_from {
     #[cfg(unix)]
     #[test]
     fn relative_dot_anchor_splits_base_and_relative() {
-        // upstream: flist.c:2874 - `/./` anchor splits source: dir before the
+        // upstream: flist.c:2951 - `/./` anchor splits source: dir before the
         // anchor is treated as the base, the rest becomes the relative name.
         let temp_dir = TempDir::new().unwrap();
         let anchored = temp_dir.path().join("root");
@@ -5553,10 +5553,10 @@ mod files_from {
 
     #[test]
     fn implied_dirs_force_on_gated_to_protocol_30() {
-        // upstream: flist.c:2780 - `if (relative_paths && protocol_version
+        // upstream: flist.c:2857 - `if (relative_paths && protocol_version
         // >= 30) implied_dirs = 1;` forces the sender to emit flagged implied
         // parent dirs at protocol >= 30 regardless of --no-implied-dirs. At
-        // protocol < 30 the flag is honoured (flist.c:2983 `else if
+        // protocol < 30 the flag is honoured (flist.c:3081 `else if
         // (implied_dirs && ...)`), so --no-implied-dirs omits the purely implied
         // parents from the flist. oc once emitted them unconditionally at
         // every protocol, sending a larger file set than upstream to a proto-29
@@ -5638,8 +5638,8 @@ mod files_from {
         // Same class as above: the --files-from implied-parent loop
         // in `build_file_list_with_base` emitted purely implied parent dirs
         // unconditionally, at every protocol. Upstream gates the send on
-        // `implied_dirs` (flist.c:2983), which --no-implied-dirs clears; the
-        // force-on at flist.c:2769 only applies at protocol >= 30. So a
+        // `implied_dirs` (flist.c:3081), which --no-implied-dirs clears; the
+        // force-on at flist.c:2857 only applies at protocol >= 30. So a
         // proto-29 `--files-from --relative --no-implied-dirs` transfer must
         // omit the purely implied parent, while proto >= 30 keeps it.
         //
@@ -5724,10 +5724,10 @@ mod files_from {
     fn files_from_implied_parent_dir_clears_content_dir() {
         // DATA-LOSS, sender wire: oc's --files-from implied-parent
         // loop emitted purely implied parent dirs with the default
-        // content_dir=true. Upstream flist.c:2467 sets implied parents to
+        // content_dir=true. Upstream flist.c:2544 sets implied parents to
         // `(flags | FLAG_IMPLIED_DIR) & ~(FLAG_TOP_DIR | FLAG_CONTENT_DIR)`,
-        // which serializes as XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR (flist.c:735)
-        // and a receiver decodes to FLAG_IMPLIED_DIR (flist.c:1481-1484) - so
+        // which serializes as XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR (flist.c:756)
+        // and a receiver decodes to FLAG_IMPLIED_DIR (flist.c:1504-1507) - so
         // the receiver never scans them for --delete. With content_dir=true a
         // real upstream receiver scans the implied parent and over-deletes
         // stale files upstream preserves. In oc's flat encoding the correct
@@ -5759,26 +5759,26 @@ mod files_from {
         assert!(
             !implied.content_dir(),
             "implied parent dir must clear content_dir so an upstream receiver \
-             does not scan it for --delete (flist.c:2174)"
+             does not scan it for --delete (flist.c:2251)"
         );
         assert!(
             implied.top_dir(),
             "implied parent dir wire form is XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR \
-             (flist.c:651); oc encodes top_dir=true + content_dir=false"
+             (flist.c:672); oc encodes top_dir=true + content_dir=false"
         );
     }
 
     #[test]
     fn files_from_no_relative_flattens_and_omits_implied_parents() {
         // Under --no-relative (relative_paths == 0) upstream splits
-        // each --files-from entry on its LAST `/` (flist.c:2850-2861) so the
+        // each --files-from entry on its LAST `/` (flist.c:2938-2949) so the
         // transmitted name is the basename, and forces `implied_dirs = 0`
-        // (options.c:2313-2316) so NO implied parent directories are sent. For
+        // (options.c:2764-2767) so NO implied parent directories are sent. For
         // entry `sub/file` the sender emits only `file`, never `sub` or
         // `sub/file`. oc previously emitted the intermediate `sub` dir (and the
         // un-flattened `sub/file`), which an upstream receiver rejects as an
         // unrequested file-list name (exit 4). This must hold at every protocol,
-        // including proto >= 30 where the flist.c:2769 force-on is itself
+        // including proto >= 30 where the flist.c:2857 force-on is itself
         // gated on relative_paths.
         fn wire_names(protocol: u8) -> Vec<String> {
             let temp_dir = TempDir::new().unwrap();
@@ -5824,7 +5824,7 @@ mod files_from {
 
     #[test]
     fn non_relative_mode_emits_source_basename() {
-        // upstream: flist.c:2861-2872 - non-relative mode splits each
+        // upstream: flist.c:2938-2949 - non-relative mode splits each
         // positional on its last `/`: `dir` becomes the chdir target,
         // `fn` is link_stat'd. For source `<tmp>/payload`, dir = <tmp>
         // and fn = payload, so the wire entries carry the basename
@@ -5866,7 +5866,7 @@ mod files_from {
 
     #[test]
     fn non_relative_mode_trailing_slash_collapses_to_dot() {
-        // upstream: flist.c:2834-2856 DOTDIR_NAME branch - a trailing
+        // upstream: flist.c:2911-2933 DOTDIR_NAME branch - a trailing
         // slash makes the engine emit `.` for the source root and
         // children without the basename prefix, mirroring upstream's
         // "transfer the contents only" semantic.
@@ -5904,7 +5904,7 @@ mod files_from {
     #[test]
     fn build_file_list_with_base_skips_missing_files() {
         // Default mode emits the link_stat FERROR_XFER and leaves io_error
-        // clear; the exit code comes from got_xfer_error (upstream flist.c:2951-2955).
+        // clear; the exit code comes from got_xfer_error (upstream flist.c:3033-3037).
         let temp_dir = TempDir::new().unwrap();
         let src = temp_dir.path().join("src");
         std::fs::create_dir_all(&src).unwrap();
@@ -5921,7 +5921,7 @@ mod files_from {
             .unwrap();
 
         // exists.txt only; missing.txt is skipped with io_error. No implied
-        // root "." for a non-anchored files-from list (upstream flist.c:2908
+        // root "." for a non-anchored files-from list (upstream flist.c:2985
         // emits the root dot only when a leading "./" anchor sets
         // implied_dot_dir).
         assert_eq!(count, 1, "exists.txt only");
@@ -5937,10 +5937,10 @@ mod files_from {
             "no implied root . for a non-anchored list"
         );
 
-        // upstream: flist.c:2951-2955 - `if (errno != ENOENT) io_error |=
+        // upstream: flist.c:3033-3037 - `if (errno != ENOENT) io_error |=
         // IOERR_GENERAL`. A --files-from entry that never existed takes the
         // ENOENT arm, so no io_error bit is raised at all: that bit reaches the
-        // receiver (flist.c:2793) and would inhibit its deletions, which
+        // receiver (flist.c:2881) and would inhibit its deletions, which
         // upstream only wants "if we might be omitting an existing file".
         // Ground truth, rsync 3.4.4, `--files-from` naming a missing entry:
         // `link_stat ... failed` on stderr and exit 23, with the peer's
@@ -5950,8 +5950,8 @@ mod files_from {
             0,
             "ENOENT must leave the wire-visible io_error clear"
         );
-        // upstream: log.c:417-418 - the FERROR_XFER the walk queued is what
-        // sets got_xfer_error, and cleanup.c:217-218 turns that into exit 23.
+        // upstream: log.c:606-607 - the FERROR_XFER the walk queued is what
+        // sets got_xfer_error, and cleanup.c:236-237 turns that into exit 23.
         // Set when the queued diagnostic is framed, mirroring `rwrite()`.
         let mut buf = Vec::new();
         {
@@ -5995,7 +5995,7 @@ mod files_from {
             .unwrap();
 
         // exists.txt only; missing.txt silently skipped. No implied root "."
-        // for a non-anchored files-from list (upstream flist.c:2908 emits the
+        // for a non-anchored files-from list (upstream flist.c:2985 emits the
         // root dot only when a leading "./" anchor sets implied_dot_dir).
         assert_eq!(count, 1, "exists.txt only");
         let names: Vec<&str> = ctx
@@ -6039,7 +6039,7 @@ mod files_from {
 
         // exists.txt + mode-0 sentinel for missing.txt. No implied root "."
         // for a plain files-from list without a leading "./" anchor
-        // (upstream flist.c:2891 emits the root dot only for relative + ./ anchor).
+        // (upstream flist.c:2968 emits the root dot only for relative + ./ anchor).
         assert_eq!(count, 2, "exists.txt + sentinel for missing.txt");
         let names: Vec<&str> = ctx
             .file_list()
@@ -6179,7 +6179,7 @@ mod files_from {
 
     #[test]
     fn build_file_list_trailing_slash_missing_source_fails_change_dir_not_missing_args() {
-        // upstream: flist.c:2925-2932 + 686-694 - without --relative, `nope/`
+        // upstream: flist.c:3002-3009 + 686-694 - without --relative, `nope/`
         // is entered as a directory before anything is stat'd. The chdir
         // failure reports `change_dir`, sets IOERR_GENERAL (which also stops
         // the receiver's deletions) and skips the operand, so the mode-0
@@ -6223,7 +6223,7 @@ mod files_from {
     }
     #[test]
     fn build_file_list_operand_below_a_missing_dir_fails_change_dir_not_missing_args() {
-        // upstream: flist.c:2860-2871 + 2926-2936 - `nope/f` is split at its
+        // upstream: flist.c:2937-2948 + 2926-2936 - `nope/f` is split at its
         // last `/` and stat'd from inside `nope`, so the failed chdir is the
         // reported error. It sets IOERR_GENERAL and skips the operand before
         // the --missing-args handling, so no mode-0 sentinel is sent.
@@ -6266,11 +6266,11 @@ mod files_from {
     }
     #[test]
     fn build_file_list_default_missing_source_reports_via_error_xfer_only() {
-        // upstream: flist.c:2951-2955 - a top-level source that never existed
+        // upstream: flist.c:3033-3037 - a top-level source that never existed
         // takes the `errno == ENOENT` path, which reports FERROR_XFER but skips
         // `io_error |= IOERR_GENERAL` so the bit the receiver reads (and would
         // inhibit its deletions on) stays clear. Exit 23 comes from
-        // got_xfer_error instead (log.c:337-338, cleanup.c:217-218).
+        // got_xfer_error instead (log.c:606-607, cleanup.c:236-237).
         let temp_dir = TempDir::new().unwrap();
         let missing = temp_dir.path().join("nonexistent.txt");
 
@@ -6285,7 +6285,7 @@ mod files_from {
             0,
             "ENOENT must raise no io_error bit at all - neither IOERR_GENERAL \
              nor IOERR_VANISHED, which is reserved for a file that vanished \
-             mid-scan (flist.c:2064-2072)"
+             mid-scan (flist.c:2137-2145)"
         );
 
         let mut buf = Vec::new();
@@ -6344,8 +6344,8 @@ mod files_from {
 
     #[test]
     fn read_files_from_local_path_nul_delimited_strips_comments() {
-        // upstream: flist.c:2764 sets RL_DUMP_COMMENTS for local files
-        // independent of eol_nulls; io.c:1446 strips leading '#'/';' comment
+        // upstream: flist.c:2841 sets RL_DUMP_COMMENTS for local files
+        // independent of eol_nulls; io.c:1554 strips leading '#'/';' comment
         // lines even under --from0. Comment entries are dropped, normals kept.
         let temp_dir = TempDir::new().unwrap();
         let list_file = temp_dir.path().join("list0.txt");
@@ -6392,9 +6392,9 @@ fn generator_skips_files_matching_per_directory_merge_rules() {
         .add_merge_config(::filters::DirMergeConfig::new(".rsync-filter"));
 
     // Trailing-slash source exercises upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the file list is `.` + the directory's
+    // (flist.c:2911-2933) so the file list is `.` + the directory's
     // children, matching `rsync <dir>/ dst/`. Without it, the non-relative
-    // walk-base split (flist.c:2850-2861) emits only the source basename.
+    // walk-base split (flist.c:2938-2949) emits only the source basename.
     let count = build_file_list_for_contents(&mut ctx, base);
 
     // Should have "." + "keep.txt" + ".rsync-filter" but not "skip.log"
@@ -6436,9 +6436,9 @@ fn generator_nested_directories_cascading_merge_rules() {
         .add_merge_config(::filters::DirMergeConfig::new(".rsync-filter"));
 
     // Trailing-slash source exercises upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the file list is `.` + the directory's
+    // (flist.c:2911-2933) so the file list is `.` + the directory's
     // children, matching `rsync <dir>/ dst/`. Without it, the non-relative
-    // walk-base split (flist.c:2850-2861) prefixes every name with the
+    // walk-base split (flist.c:2938-2949) prefixes every name with the
     // source basename.
     let _count = build_file_list_for_contents(&mut ctx, base);
     let names: Vec<&str> = ctx
@@ -6500,9 +6500,9 @@ fn generator_merge_filters_properly_scoped() {
         .add_merge_config(::filters::DirMergeConfig::new(".rsync-filter"));
 
     // Trailing-slash source exercises upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the file list is `.` + the directory's
+    // (flist.c:2911-2933) so the file list is `.` + the directory's
     // children, matching `rsync <dir>/ dst/`. Without it, the non-relative
-    // walk-base split (flist.c:2850-2861) prefixes every name with the
+    // walk-base split (flist.c:2938-2949) prefixes every name with the
     // source basename and the exact-equality assertions below would miss.
     let _count = build_file_list_for_contents(&mut ctx, base);
     let names: Vec<String> = ctx
@@ -6556,9 +6556,9 @@ fn generator_no_merge_configs_unchanged_behavior() {
     // No merge configs added - filter_chain is empty
 
     // Trailing-slash source exercises upstream's DOTDIR_NAME branch
-    // (flist.c:2823-2845) so the file list is `.` + the directory's
+    // (flist.c:2911-2933) so the file list is `.` + the directory's
     // children, matching `rsync <dir>/ dst/`. Without it, the non-relative
-    // walk-base split (flist.c:2850-2861) emits only the source basename.
+    // walk-base split (flist.c:2938-2949) emits only the source basename.
     let count = build_file_list_for_contents(&mut ctx, base);
 
     // Should have "." + 2 files = 3 entries
@@ -6619,7 +6619,7 @@ fn server_mode_flushes_writer_before_filter_list_read() {
     // client's filter list. Without this flush, the client may wait for
     // server output before sending its filter list, causing a deadlock.
     //
-    // upstream: main.c:1302-1315 - io_start_multiplex_out() then recv_filter_list()
+    // upstream: main.c:1416-1429 - io_start_multiplex_out() then recv_filter_list()
     // upstream: io.c:perform_io() - flushes output buffer while waiting for input
 
     use std::sync::Arc;
@@ -6696,7 +6696,7 @@ fn scheduler_with(count: usize, per_segment: usize) -> super::segments::SegmentS
 
 #[test]
 fn segment_scheduler_starts_with_an_empty_lookahead() {
-    // upstream flist.c:2796-2797 - send_file_list() adds the initial list's
+    // upstream flist.c:2873-2874 - send_file_list() adds the initial list's
     // `used` to BOTH file_total and file_old_total, so the very first
     // send_extra_file_list() call sees a backlog of 0 and always dispatches.
     // The initial list is `cur_flist`, never lookahead.
@@ -6711,7 +6711,7 @@ fn segment_scheduler_starts_with_an_empty_lookahead() {
 
 #[test]
 fn segment_scheduler_stops_the_burst_once_the_backlog_is_reached() {
-    // upstream flist.c:2662 - `while (file_total - file_old_total < at_least)`
+    // upstream flist.c:2739 - `while (file_total - file_old_total < at_least)`
     // is re-tested every iteration, and file_total grows by each sub-list it
     // sends. Two 500-entry sub-lists reach exactly MIN_FILECNT_LOOKAHEAD, and
     // `1000 < 1000` is false, so the third must not go out.
@@ -6741,7 +6741,7 @@ fn segment_scheduler_stops_the_burst_once_the_backlog_is_reached() {
 fn segment_scheduler_dispatches_one_sub_list_below_the_threshold() {
     // A backlog one entry short of the threshold still admits a sub-list, even
     // when that one overshoots: upstream tests the condition before sending,
-    // never the post-send total (flist.c:2375).
+    // never the post-send total (flist.c:2463).
     use super::segments::MIN_FILECNT_LOOKAHEAD;
 
     let mut scheduler = scheduler_with(2, MIN_FILECNT_LOOKAHEAD - 1);
@@ -6761,7 +6761,7 @@ fn segment_scheduler_dispatches_one_sub_list_below_the_threshold() {
 
 #[test]
 fn segment_scheduler_resumes_when_the_receiver_finishes_a_sub_list() {
-    // upstream sender.c:543-547 - on the receiver's NDX_DONE the sender frees
+    // upstream sender.c:592-596 - on the receiver's NDX_DONE the sender frees
     // the oldest file-list and re-points file_old_total at the new cur_flist,
     // which drops the backlog by exactly that list's entry count and lets the
     // next send_extra_file_list() call push one more sub-list.
@@ -6808,7 +6808,7 @@ fn segment_scheduler_many_files_deadlock_scenario() {
 
 #[test]
 fn segment_scheduler_idle_growth_stops_at_the_ceiling() {
-    // upstream io.c:854-861 - while `file_total - file_old_total` is under
+    // upstream io.c:903-910 - while `file_total - file_old_total` is under
     // MAX_FILECNT_LOOKAHEAD the sender keeps the poll timeout at zero and keeps
     // topping the window up on idle turns; at or above it, it clears
     // extra_flist_sending_enabled and stops. Without this ceiling the idle path
@@ -6839,8 +6839,8 @@ fn segment_scheduler_idle_growth_stops_at_the_ceiling() {
 
 #[test]
 fn segment_scheduler_admits_a_directory_larger_than_the_whole_ceiling() {
-    // upstream flist.c:2662 tests the backlog BEFORE send1extra() runs, and
-    // send1extra() emits one entire directory (flist.c:2657-2670). A directory
+    // upstream flist.c:2739 tests the backlog BEFORE send1extra() runs, and
+    // send1extra() emits one entire directory (flist.c:2745-2758). A directory
     // with more children than the whole ceiling is therefore still sent whole
     // the moment the backlog is under the bound - upstream has the same
     // property and lives with it.
@@ -6875,7 +6875,7 @@ fn segment_scheduler_admits_a_directory_larger_than_the_whole_ceiling() {
 #[test]
 fn segment_scheduler_idle_growth_resumes_as_the_receiver_retires_sub_lists() {
     // The ceiling is a window, not a latch: each sub-list the receiver finishes
-    // drops out of the backlog (upstream sender.c:540-544) and makes room for
+    // drops out of the backlog (upstream sender.c:589-593) and makes room for
     // one more. A bound that failed to reopen would stall a transfer whose tree
     // is larger than the ceiling.
     use super::segments::{MAX_FILECNT_LOOKAHEAD, MIN_FILECNT_LOOKAHEAD};
@@ -6958,7 +6958,7 @@ fn segment_scheduler_forced_drain_ignores_the_backlog() {
 fn empty_segment_sends_wire_bytes() {
     // Regression test for empty-dir flist_done overcounting.
     // An empty segment (count==0) must still produce wire output (NDX header
-    // + end-of-flist marker), matching upstream flist.c:2364,2375-2382.
+    // + end-of-flist marker), matching upstream flist.c:2448,2463-2470.
     // The old code returned early for count==0 producing zero wire bytes,
     // which desynchronised flist_done_remaining from the receiver.
     let handshake = test_handshake();
@@ -7100,9 +7100,9 @@ fn reclaim_oldest_segment_frees_first_segment_entries() {
 /// itemizes each one later through its sub-list's gap NDX.
 ///
 /// upstream allocates an INC_RECURSE directory from `dir_flist`'s pool, not the
-/// transfer list's (flist.c:1748-1755), so `flist_free()` of the sub-list that
-/// listed it leaves it alive (flist.c:3548-3551) and `send_files()` still finds
-/// it as `dir_flist->files[cur_flist->parent_ndx]` (sender.c:552-558). If oc
+/// transfer list's (flist.c:1817-1824), so `flist_free()` of the sub-list that
+/// listed it leaves it alive (flist.c:3651-3654) and `send_files()` still finds
+/// it as `dir_flist->files[cur_flist->parent_ndx]` (sender.c:609-615). If oc
 /// wiped it with the rest of the segment, the gap NDX would resolve to a blank
 /// entry: the row printed as `cf` with no name and the created-file tally
 /// counted a special instead of a directory.
@@ -7469,7 +7469,7 @@ fn batched_flush_mixed_ndx_and_data_parity() {
 
 /// Regression tests for the `maybe_emit_itemize` emit-gate.
 ///
-/// Upstream `generator.c:625-626` emits an itemize line when ANY of four
+/// Upstream `generator.c:671-672` emits an itemize line when ANY of four
 /// conditions hold: significant flags set, `INFO_GTE(NAME, 2)`,
 /// `stdout_format_has_i > 1`, or `ITEM_XNAME_FOLLOWS`. The previous Rust
 /// gate only honored the first condition, so the `itemize.test` testsuite
@@ -7519,7 +7519,7 @@ mod itemize_emit_gate {
         captured.borrow().clone()
     }
 
-    /// upstream: generator.c:625 - `INFO_GTE(NAME, 2)` forces emission even
+    /// upstream: generator.c:671 - `INFO_GTE(NAME, 2)` forces emission even
     /// when `iflags == 0`. Without this branch the upstream `itemize.test`
     /// testsuite (run under `-ivvplrtH`) lost `.d ./`, `.d bar/`,
     /// `.f foo/config1`, and `.L foo/sym` rows on master.
@@ -7533,7 +7533,7 @@ mod itemize_emit_gate {
         );
     }
 
-    /// upstream: generator.c:625 - `INFO_GTE(NAME, 2)` is the gate.
+    /// upstream: generator.c:671 - `INFO_GTE(NAME, 2)` is the gate.
     /// `-v` (NAME level 1) is below the threshold, so unchanged entries
     /// must stay silent. This is the existing pre-fix behaviour for
     /// significant-flag-only emission.
@@ -7546,7 +7546,7 @@ mod itemize_emit_gate {
         );
     }
 
-    /// upstream: generator.c:627 - `(xname && *xname)` (encoded as
+    /// upstream: generator.c:673 - `(xname && *xname)` (encoded as
     /// `ITEM_XNAME_FOLLOWS` on the wire) forces emission. Verbose level 0
     /// proves the new branch alone is sufficient.
     #[test]
@@ -7561,10 +7561,10 @@ mod itemize_emit_gate {
 
     /// A `--hard-links -i` push where oc is BOTH the sender renderer and the
     /// receiver: the remote generator forwards `ITEM_XNAME_FOLLOWS` plus the
-    /// leader vstring (upstream `hlink.c:232-234`), and the client-side sender
-    /// owns the visible itemize (`sender.c:585 maybe_log_item`). The follower row
+    /// leader vstring (upstream `hlink.c:246-248`), and the client-side sender
+    /// owns the visible itemize (`sender.c:644 maybe_log_item`). The follower row
     /// must render `hf+++++++++ follower => leader`, not a bare
-    /// `hf+++++++++ follower`, matching upstream `%L` (`log.c:760-763`).
+    /// `hf+++++++++ follower`, matching upstream `%L` (`log.c:955-958`).
     #[test]
     fn hardlink_follower_renders_leader_suffix_through_emit_path() {
         init({
@@ -7658,11 +7658,11 @@ fn source_base_interning_round_trips_and_shares() {
 /// WHY THIS MATTERS, and why an `io_error` bit is not a substitute.
 ///
 /// Upstream's `successful_send()` sets no `io_error` bit at all: every failing
-/// arm ends at `rsyserr(FERROR_XFER, ...)` (`sender.c:456-463`), and it is that
+/// arm ends at `rsyserr(FERROR_XFER, ...)` (`sender.c:470-477`), and it is that
 /// log code that decides the exit status. `rwrite()` sets `got_xfer_error = 1`
-/// on `FERROR_XFER` (`log.c:337-338`) and, on a server, forwards the same text
-/// to the client as `MSG_ERROR_XFER` (`log.c:357-367`), which sets
-/// `got_xfer_error` on the client too; `cleanup.c:217-218` then lifts a zero
+/// on `FERROR_XFER` (`log.c:606-607`) and, on a server, forwards the same text
+/// to the client as `MSG_ERROR_XFER` (`log.c:626-636`), which sets
+/// `got_xfer_error` on the client too; `cleanup.c:236-237` then lifts a zero
 /// exit to `RERR_PARTIAL` (23) at BOTH ends. A sender that writes the failure
 /// to its own stderr therefore tells a pulling client nothing - not the
 /// message, and not the exit code - which is exactly how a destructive-intent
@@ -7670,7 +7670,7 @@ fn source_base_interning_round_trips_and_shares() {
 ///
 /// The name is asserted as well because routing the text to the peer puts it on
 /// the wire: upstream prints `f_name(file, fname)` after `change_pathname()`
-/// (`sender.c:413-415`), i.e. the file-list name, so a daemon module never
+/// (`sender.c:427-429`), i.e. the file-list name, so a daemon module never
 /// leaks its server-side prefix to the client.
 #[cfg(unix)]
 #[test]
@@ -7716,7 +7716,7 @@ fn remove_source_files_failure_yields_ferror_xfer_text() {
     let text = outcome.error_xfer.as_deref().expect(
         "a failed unlink must hand back upstream's FERROR_XFER text; \
                  without it the caller has nothing to set got_xfer_error with, \
-                 and a pulling client exits 0 (sender.c:456-460, log.c:337-338)",
+                 and a pulling client exits 0 (sender.c:470-474, log.c:606-607)",
     );
     assert!(
         text.contains("sender failed to remove"),
@@ -7729,7 +7729,7 @@ fn remove_source_files_failure_yields_ferror_xfer_text() {
     assert!(
         !text.contains(&*temp.path().to_string_lossy()),
         "the diagnostic is forwarded to the peer, so it must not carry the \
-         sender's real path prefix (sender.c:413-415 f_name after \
+         sender's real path prefix (sender.c:427-429 f_name after \
          change_pathname), got: {text:?}"
     );
 }
@@ -7737,10 +7737,10 @@ fn remove_source_files_failure_yields_ferror_xfer_text() {
 /// A source is removed when `MSG_SUCCESS` names it, whether or not this sender
 /// transmitted it.
 ///
-/// Upstream's `successful_send()` (sender.c:404) runs from the `MSG_SUCCESS`
-/// handler (io.c:1838-1852) and keeps no record of what was sent: the peer's
+/// Upstream's `successful_send()` (sender.c:410) runs from the `MSG_SUCCESS`
+/// handler (io.c:1943-1957) and keeps no record of what was sent: the peer's
 /// generator confirms an entry it found already in place, a symlink or a FIFO
-/// it made, or an alternate-directory match (generator.c:2297-2300
+/// it made, or an alternate-directory match (generator.c:2737-2740
 /// `return_with_success`), none of which the sender ever transmits. A sender
 /// that removed only what it sent left all of those behind. Nothing is
 /// transmitted here, so the removal below can only come from the confirmation.
@@ -7793,7 +7793,7 @@ fn remove_source_files_defers_until_msg_success() {
     assert!(src.exists(), "an unconfirmed source must stay in place");
 
     // A confirmation for an index no list owns is refused outright
-    // (sender.c:409 flist_for_ndx) and must not trigger a spurious deletion.
+    // (sender.c:423 flist_for_ndx) and must not trigger a spurious deletion.
     let bogus_wire = ctx.flat_to_wire_ndx(flat) + 100;
     assert!(ctx.confirm_source_removal(bogus_wire).is_err());
     assert!(
@@ -7829,13 +7829,13 @@ fn two_list_remove_source_sender(temp: &tempfile::TempDir) -> (GeneratorContext,
 }
 
 /// A `MSG_SUCCESS` naming a gap slot confirms no file. upstream refuses it
-/// (sender.c:409-411: `flist_for_ndx(ndx, "successful_send")`, then
+/// (sender.c:423-425: `flist_for_ndx(ndx, "successful_send")`, then
 /// `if (ndx < flist->ndx_start) exit_cleanup(RERR_PROTOCOL)`); the plain
 /// wire-to-flat mapping instead landed on the next list's first entry and
 /// unlinked `b`, a source the peer never confirmed.
 #[test]
 fn msg_success_for_a_gap_ndx_never_unlinks_the_next_lists_first_file() {
-    // upstream prints no line of its own here (sender.c:418-419): only the
+    // upstream prints no line of its own here (sender.c:424-425): only the
     // standard RERR_PROTOCOL exit line.
     assert_eq!(refuse_success(1), "protocol incompatibility");
 }
@@ -7874,7 +7874,7 @@ fn refuse_success_after(wire: i32, prepare: impl FnOnce(&mut GeneratorContext)) 
 }
 
 /// The gap of a list with no directory names nothing to itemize. upstream
-/// exits RERR_PROTOCOL without a line of its own (sender.c:553-555), so the
+/// exits RERR_PROTOCOL without a line of its own (sender.c:610-612), so the
 /// refusal carries only the standard exit text.
 #[test]
 fn an_item_naming_the_gap_of_a_list_without_a_directory_exits_silently() {
@@ -7899,7 +7899,7 @@ fn an_item_naming_the_gap_of_a_list_without_a_directory_exits_silently() {
 }
 
 /// One past the newest list, and far past it: upstream's flist_for_ndx()
-/// refusal (rsync.c:977-981) with the successful_send site.
+/// refusal (rsync.c:1064-1068) with the successful_send site.
 #[test]
 fn msg_success_past_the_newest_list_is_refused_with_upstreams_text() {
     for wire in [4, i32::MAX] {
@@ -7913,7 +7913,7 @@ fn msg_success_past_the_newest_list_is_refused_with_upstreams_text() {
     }
 }
 
-/// A negative index is outside every list too (io.c:1840 passes the raw int).
+/// A negative index is outside every list too (io.c:1952 passes the raw int).
 #[test]
 fn msg_success_with_a_negative_index_is_refused() {
     let err = refuse_success(-2);
@@ -7924,7 +7924,7 @@ fn msg_success_with_a_negative_index_is_refused() {
 }
 
 /// Once the initial list is freed its indices are gone, as flist_free()
-/// drops them from upstream's chain (sender.c:543-544): a late success for
+/// drops them from upstream's chain (sender.c:592-593): a late success for
 /// `a` is refused rather than resolved against a reclaimed entry.
 #[test]
 fn msg_success_for_a_freed_list_is_refused() {
@@ -7954,7 +7954,7 @@ fn msg_success_for_each_live_entry_unlinks_exactly_that_source() {
 }
 
 /// Without --remove-source-files upstream never looks at the index
-/// (sender.c:406-407), so even a bogus one is ignored.
+/// (sender.c:420-421), so even a bogus one is ignored.
 #[test]
 fn msg_success_is_ignored_without_remove_source_files() {
     let temp = create_test_files(&[
@@ -7981,7 +7981,7 @@ fn msg_success_is_ignored_without_remove_source_files() {
 /// [`confirm_source_removal`](GeneratorContext::confirm_source_removal) only for
 /// the indices that actually arrived; every index whose `MSG_SUCCESS` never
 /// crossed the wire stays pending, so its source survives. Encodes the
-/// upstream crash-safety contract (sender.c:404 `successful_send()`): an
+/// upstream crash-safety contract (sender.c:410 `successful_send()`): an
 /// interrupted transfer never deletes a source that did not safely land at the
 /// destination. The kill point is forced by choosing which confirmations are
 /// delivered - no sleeps, no race, fully deterministic.
@@ -8055,9 +8055,9 @@ fn remove_source_files_mid_commit_teardown_retains_unconfirmed_sources() {
 /// WHY A SECOND DRAIN PHASE EXISTS AT ALL.
 ///
 /// Upstream never batches: `read_a_msg()` calls `successful_send(val)` the
-/// instant it demultiplexes a `MSG_SUCCESS` frame (`io.c:1831-1845`), so the
+/// instant it demultiplexes a `MSG_SUCCESS` frame (`io.c:1943-1957`), so the
 /// unlink happens wherever the sender is doing I/O - inside `send_files()` and
-/// again inside `read_final_goodbye()` (`main.c:1010`), because the receiver
+/// again inside `read_final_goodbye()` (`main.c:1067`), because the receiver
 /// commits and acknowledges its last files after its generator has already sent
 /// `NDX_DONE`. oc's reader accumulates the indices instead of dispatching them,
 /// so that eagerness has to be reproduced by draining at each point upstream
@@ -8112,7 +8112,7 @@ fn handshake_confirmed_source_is_still_removed_by_the_second_drain() {
     let wire_late = ctx.flat_to_wire_ndx(flats[1]);
 
     // The receiver's wire, in arrival order. The MSG_SUCCESS payload is the
-    // bare 4-byte LE ndx (io.c:1220 send_msg_int(MSG_SUCCESS, ndx)); the two
+    // bare 4-byte LE ndx (io.c:1306 send_msg_int(MSG_SUCCESS, ndx)); the two
     // NDX_DONE markers ride MSG_DATA in the modern (protocol >= 30) single-byte
     // encoding.
     const NDX_DONE_BYTE: [u8; 1] = [0x00];
@@ -8159,8 +8159,8 @@ fn handshake_confirmed_source_is_still_removed_by_the_second_drain() {
     assert!(
         !sources[1].exists(),
         "a source confirmed DURING the goodbye handshake must still be removed; \
-         dropping the post-goodbye drain leaks exactly this file (sender.c:396 \
-         successful_send(), dispatched inline by io.c:1831-1845)"
+         dropping the post-goodbye drain leaks exactly this file (sender.c:410 \
+         successful_send(), dispatched inline by io.c:1943-1957)"
     );
     // Then the guard that keeps the assertions above honest.
     assert_eq!(
@@ -8190,7 +8190,7 @@ fn decode_mux_frames(buf: &[u8]) -> Vec<(protocol::MessageCode, Vec<u8>)> {
 }
 
 /// Runs `record_open_failure` against a multiplexed server writer that frames
-/// every line (a daemon, clientserver.c:1177-1178) for the negotiated protocol,
+/// every line (a daemon, clientserver.c:1217-1218) for the negotiated protocol,
 /// and returns the frames it produced.
 fn open_failure_frames(
     protocol_version: u8,
@@ -8221,7 +8221,7 @@ fn open_failure_frames(
 /// The name `full_fname()` renders for a non-daemon server process.
 ///
 /// upstream keeps `curr_dir` unconditionally and prefixes every diagnostic
-/// path with it (`util1.c:1540-1547`); for a process that selected no module
+/// path with it (`util1.c:1662-1669`); for a process that selected no module
 /// that is just the working directory. Building the expectation from
 /// `current_dir()` here keeps it an independent oracle - it never consults
 /// the renderer under test.
@@ -8230,7 +8230,7 @@ fn open_failure_frames(
 /// the platform separator, so joining it to a `/`-prefixed relative name built
 /// a MIXED expectation - `D:\a\...\transfer/src/gone.txt` - that agreed with
 /// the renderer only where the platform separator already was `/`. Upstream
-/// joins `curr_dir` and the name with a literal `/` (`util1.c:1540-1547`) and
+/// joins `curr_dir` and the name with a literal `/` (`util1.c:1662-1669`) and
 /// `full_fname` mirrors that by rendering every component with `/`, so `/` is
 /// the expectation on both platforms. Rewriting the separator here keeps the
 /// oracle independent - it still never calls the renderer - while letting it
@@ -8247,7 +8247,7 @@ fn anchored(relative: &str) -> String {
 }
 
 /// A daemon or SSH server has no stderr the client reads, so upstream's
-/// `rwrite()` (log.c:330-346) sends the vanished warning as a MSG frame
+/// `rwrite()` (log.c:626-642) sends the vanished warning as a MSG frame
 /// *instead of* writing it locally. Without the frame the client never learns
 /// which file vanished.
 #[test]
@@ -8271,7 +8271,7 @@ fn vanished_open_failure_frames_a_warning_in_server_mode() {
     );
 }
 
-/// upstream log.c:439-444 - protocol < 30 has no MSG_WARNING, so FWARNING
+/// upstream log.c:628-633 - protocol < 30 has no MSG_WARNING, so FWARNING
 /// downgrades to MSG_INFO. Sending code 4 to a protocol-29 peer would abort it
 /// with an unknown-message error.
 #[test]
@@ -8289,7 +8289,7 @@ fn vanished_open_failure_downgrades_to_info_below_protocol_30() {
     );
 }
 
-/// upstream sender.c:728 uses `rsyserr(FERROR_XFER, ...)`, which the peer's
+/// upstream sender.c:811 uses `rsyserr(FERROR_XFER, ...)`, which the peer's
 /// `rwrite()` counts as a transfer error (exit 23). MSG_ERROR_XFER exists at
 /// every supported protocol, so it never downgrades.
 #[test]
@@ -8328,7 +8328,7 @@ fn open_failure_emits_no_diagnostic_frame_in_client_mode() {
     }
 }
 
-/// upstream sender.c:756 - the diminished skip is an FWARNING, so a server
+/// upstream sender.c:841 - the diminished skip is an FWARNING, so a server
 /// frames it for the client exactly like the vanished warning.
 #[test]
 fn diminished_skip_frames_a_warning_in_server_mode() {
@@ -8361,7 +8361,7 @@ fn diminished_skip_frames_a_warning_in_server_mode() {
     assert_eq!(frames[1].0, protocol::MessageCode::NoSend);
     assert_eq!(
         ctx.io_error, 0,
-        "a diminished skip sets no io_error bit (upstream sender.c:430-438)"
+        "a diminished skip sets no io_error bit (upstream sender.c:436-444)"
     );
 }
 
@@ -8369,7 +8369,7 @@ fn diminished_skip_frames_a_warning_in_server_mode() {
 /// and returns the frames the queued file-list diagnostics produce on a
 /// multiplexed writer.
 ///
-/// `client_mode` selects upstream's `!am_server` branch (log.c:410), where the
+/// `client_mode` selects upstream's `!am_server` branch (log.c:599), where the
 /// text goes to the local terminal and nothing is framed. `module_root` is
 /// upstream's `module_dir`; a `None` root models a non-daemon server, whose
 /// `module_id < 0` leaves the absolute path untouched.
@@ -8393,7 +8393,7 @@ fn flist_walk_frames(
     let mut ctx = GeneratorContext::new_for_test(&handshake, config);
     // A daemon hands the sender a trailing-slash source for `rsync://h/mod/`
     // and `rsync://h/mod/sub/` alike (path_resolution.rs preserves it), which
-    // is what puts upstream's `curr_dir` at that directory (flist.c:2834-2856
+    // is what puts upstream's `curr_dir` at that directory (flist.c:2911-2933
     // DOTDIR_NAME -> `push_dir(dir)`).
     build_file_list_for_contents(&mut ctx, base);
 
@@ -8426,8 +8426,8 @@ fn restore_subdir(denied: &Path) {
     fs::set_permissions(denied, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// upstream flist.c:2385 - `rsyserr(FERROR_XFER, errno, "opendir %s failed",
-/// full_fname(fbuf))`, and `rwrite()` (log.c:330-340) re-sends an `am_server`
+/// upstream flist.c:2462 - `rsyserr(FERROR_XFER, errno, "opendir %s failed",
+/// full_fname(fbuf))`, and `rwrite()` (log.c:626-636) re-sends an `am_server`
 /// diagnostic as a MSG frame instead of writing it to the server's own stderr.
 /// A daemon's stderr goes to its log, not to the client, so without the frame
 /// the client sees a bare exit 23 and no reason for it.
@@ -8455,13 +8455,13 @@ fn flist_opendir_failure_frames_an_error_xfer_in_server_mode() {
     assert_eq!(
         io_error,
         super::io_error_flags::IOERR_GENERAL,
-        "upstream flist.c:2106 sets IOERR_GENERAL, which lands the run on exit 23"
+        "upstream flist.c:2179 sets IOERR_GENERAL, which lands the run on exit 23"
     );
 }
 
 /// A client that asked for a sub-path of the module (`rsync://h/mymod/sub/`)
 /// leaves upstream's `curr_dir` one level below `module_dir`, so `p1` is
-/// `/sub` and `p2` collapses to `/` (util1.c:1382-1388). Ground truth,
+/// `/sub` and `p2` collapses to `/` (util1.c:1504-1510). Ground truth,
 /// rsync 3.4.4 daemon, module `mod` at `/tmp/modrel/mod`:
 ///
 /// ```text
@@ -8538,8 +8538,8 @@ fn flist_opendir_failure_emits_no_frame_in_client_mode() {
     );
 }
 
-/// upstream log.c:439-444 - protocol < 30 has no MSG_WARNING, so the FWARNING
-/// the walk raises for a vanished entry (flist.c:1686-1689) must ride MSG_INFO.
+/// upstream log.c:628-633 - protocol < 30 has no MSG_WARNING, so the FWARNING
+/// the walk raises for a vanished entry (flist.c:1749-1752) must ride MSG_INFO.
 /// Sending code 4 to a protocol-29 peer would abort it with an unknown-message
 /// error.
 #[test]
@@ -8563,7 +8563,7 @@ fn flist_vanished_warning_downgrades_to_info_below_protocol_30() {
                 .activate_multiplex()
                 .unwrap();
             // A framing server (a daemon) for the negotiated protocol; the
-            // writer applies the pre-30 downgrade (log.c:359-364).
+            // writer applies the pre-30 downgrade (log.c:628-633).
             writer.set_message_routing(
                 crate::writer::MessageRoute::Frames,
                 ProtocolVersion::try_from(protocol_version).unwrap(),
@@ -8594,7 +8594,7 @@ fn banner_ctx(client_mode: bool, recursive: bool, inc_recurse: bool) -> Generato
 }
 
 /// A recursive client-side push that negotiated INC_RECURSE at `-v` (FLIST
-/// level 1) announces the incremental file list (upstream flist.c:2774-2775).
+/// level 1) announces the incremental file list (upstream flist.c:2851-2852).
 #[test]
 fn negotiated_inc_recurse_announces_sending_banner() {
     logging::init(logging::VerbosityConfig::from_verbose_level(1));
@@ -8606,7 +8606,7 @@ fn negotiated_inc_recurse_announces_sending_banner() {
 
 /// A recursive push whose peer did not grant INC_RECURSE (`--no-inc-recursive`,
 /// a receiver-side `--delete-after`, protocol < 30) gets upstream's
-/// `building file list ... done` instead (flist.c:172, flist.c:2761-2762).
+/// `building file list ... done` instead (flist.c:176, flist.c:2849-2850).
 #[test]
 fn recursive_without_inc_recurse_prints_building_banner() {
     logging::init(logging::VerbosityConfig::from_verbose_level(1));
@@ -8679,7 +8679,7 @@ fn server_sender_symlink_time_glyph(
     row.chars().nth(4).unwrap()
 }
 
-/// WHY: upstream compat.c:775-782 derives a server-sender's
+/// WHY: upstream compat.c:791-798 derives a server-sender's
 /// `receiver_symlink_times` from the RECEIVER's advertised `'L'` capability
 /// (`strchr(client_info, 'L')`), NOT from the server's own
 /// `CAN_SET_SYMLINK_TIMES` platform capability (which is what the negotiated
@@ -8768,7 +8768,7 @@ fn receive_empty_list(config: ServerConfig) -> GeneratorContext {
 /// fix the server dropped `C`, so `*.o` and `CVS/` were transferred instead of
 /// skipped.
 ///
-/// upstream: exclude.c:1988-1993 recv_filter_list() appends `:C` then `-C` when
+/// upstream: exclude.c:2008-2013 recv_filter_list() appends `:C` then `-C` when
 /// `am_sender`; the `-C` set includes the `*.o` / `CVS` defaults.
 #[test]
 fn server_sender_cvs_exclude_injects_default_excludes() {
@@ -8800,7 +8800,7 @@ fn server_sender_without_cvs_exclude_transfers_everything() {
 
 /// The injection is gated on the sender role: on a PUSH the server is the
 /// receiver (`ServerRole::Receiver`), and upstream transmits the CVS rules over
-/// the wire instead of re-deriving them locally (exclude.c:1951 / :1695 gate on
+/// the wire instead of re-deriving them locally (exclude.c:1971 / :2014 gate on
 /// `am_sender`). So a `-C` push server must NOT inject them a second time.
 #[test]
 fn server_receiver_does_not_inject_cvs_excludes() {
@@ -8818,7 +8818,7 @@ fn server_receiver_does_not_inject_cvs_excludes() {
 ///
 /// `partition_file_list_for_inc_recurse` builds `pending_segments`, the
 /// generator pushes each sub-list onto `ndx_segments` as it ships it
-/// (`protocol_io.rs`, citing `flist.c:3511`), and `reclaim_oldest_segment`
+/// (`protocol_io.rs`, citing `flist.c:3614`), and `reclaim_oldest_segment`
 /// runs from the transfer loop. None of that is missing.
 ///
 /// What IS missing is upstream's lazy scan. `send_directory` / `send1extra`
@@ -8896,8 +8896,8 @@ fn inc_recurse_partitions_an_already_materialised_file_list() {
 /// Windows sender could not, having no `st_dev`/`st_ino`) fails here instead
 /// of silently sending two independent files.
 ///
-/// upstream: flist.c:1857-1862 make_file() records dev/ino for `st_nlink > 1`;
-/// flist.c:828-835 send_file_entry() turns them into leader and follower.
+/// upstream: flist.c:1922-1927 make_file() records dev/ino for `st_nlink > 1`;
+/// flist.c:845-852 send_file_entry() turns them into leader and follower.
 #[test]
 fn hard_linked_sources_form_one_group_in_the_senders_file_list() {
     let temp = create_test_structure(&["a", "solo"]);
@@ -8949,9 +8949,9 @@ fn hard_linked_sources_form_one_group_in_the_senders_file_list() {
 /// first NDX plus the leader's send position in it, and the leader is the
 /// group's first member in send order.
 ///
-/// upstream: flist.c:828-835 numbers groups in `send_file_entry()`, so the gnum
+/// upstream: flist.c:845-852 numbers groups in `send_file_entry()`, so the gnum
 /// is `first_ndx + ndx` of the first member *sent*, gaps included
-/// (flist.c:3511), with `ndx` counted before the sub-list is sorted. The sorted
+/// (flist.c:3614), with `ndx` counted before the sub-list is sorted. The sorted
 /// position names a different entry whenever readdir order differs from name
 /// order, and a pre-partition position is not a wire NDX at all: an upstream
 /// receiver rejects it (`hard-link gnum N precedes flist start M`,
@@ -9372,7 +9372,7 @@ fn scan_extra_segment_orders_children_like_the_eager_build() {
 /// A directory that vanished between the initial listing and its
 /// lazy scan must be reported as vanished (IOERR_VANISHED, upstream exit
 /// 24) and yield an empty segment, never abort the scan. Mirrors upstream
-/// flist.c:2229 interpret_stat_error (stat-before-opendir on ENOENT).
+/// flist.c:2306 interpret_stat_error (stat-before-opendir on ENOENT).
 #[test]
 fn scan_extra_segment_reports_a_vanished_directory() {
     let temp = create_test_structure(&["present.txt"]);
@@ -9422,7 +9422,7 @@ fn the_recursive_walk_still_expands_the_same_fixture() {
 #[test]
 fn consecutive_entries_in_one_directory_share_a_dirname_allocation() {
     // Non-vacuity guard for the sender-side `lastdir` cache
-    // (upstream: flist.c:1776-1786, flist.c:1912-1913). `FileEntry::new_file`
+    // (upstream: flist.c:1841-1851, flist.c:1981-1982). `FileEntry::new_file`
     // derives a FRESH `Arc<Path>` per entry, so without the cache in
     // `push_file_item` each of these three entries would own a separate copy
     // of "a/b" and the pointer-equality assertions below would fail.
@@ -9489,8 +9489,8 @@ fn a_new_directory_replaces_the_cached_dirname_rather_than_aliasing_it() {
 
 /// The once-per-run `total:` match report must reach the CLIENT on a wire
 /// pull. Upstream's server-side sender prints it via `rprintf(FINFO, ...)`
-/// (match.c:485-488) under the `DEBUG_GTE(DELTASUM, 1)` gate (match.c:482),
-/// and `rwrite()` under `am_server` frames FINFO as `MSG_INFO` (log.c:330-346)
+/// (match.c:544-547) under the `DEBUG_GTE(DELTASUM, 1)` gate (match.c:541),
+/// and `rwrite()` under `am_server` frames FINFO as `MSG_INFO` (log.c:599-615)
 /// so the far-end client renders it and counts its bytes. A client-side
 /// sender (push) owns its own stdout and prints the line locally instead.
 mod match_totals_report {
@@ -9533,7 +9533,7 @@ mod match_totals_report {
 
     /// A server-side sender at `DEBUG_GTE(DELTASUM, 1)` (first active at
     /// `-vv`) must frame the line as `MSG_INFO` with upstream's exact text,
-    /// including the double spaces (match.c:486) and the trailing newline the
+    /// including the double spaces (match.c:545) and the trailing newline the
     /// FINFO payload carries on the wire.
     #[test]
     fn server_mode_frames_totals_as_msg_info() {
@@ -9547,9 +9547,9 @@ mod match_totals_report {
         init(VerbosityConfig::default());
     }
 
-    /// Below the gate (plain `-v` maps DELTASUM to 0, options.c:246-247)
+    /// Below the gate (plain `-v` maps DELTASUM to 0, options.c:271-272)
     /// nothing may cross the wire - the report must not inflate quiet
-    /// transfers, matching the early return at match.c:482-483.
+    /// transfers, matching the early return at match.c:541-542.
     #[test]
     fn server_mode_is_silent_below_deltasum_gate() {
         init_deltasum(0);
@@ -9599,7 +9599,7 @@ mod match_totals_report {
 /// protocol: both sides address entries by position (NDX), so any divergence
 /// makes the receiver request one entry and the sender answer with another.
 /// Below protocol 29 upstream sorts directories as plain items
-/// (flist.c:3803 `t_path = t_ITEM`), which reorders `empty_dir` ahead of
+/// (flist.c:3906 `t_path = t_ITEM`), which reorders `empty_dir` ahead of
 /// `excluded.log` and `dir` ahead of `dir.txt`.
 mod pre29_sort_order {
     use super::*;
@@ -9722,7 +9722,7 @@ fn dirs(prefix: &str, count: usize) -> Vec<protocol::flist::FileEntry> {
 #[test]
 fn sender_file_list_is_bounded_by_max_alloc_like_send_file_name() {
     // WHY: upstream's send_file_name() grows the sender's list through
-    // flist_expand() -> my_alloc() (flist.c:2094, util2.c:75) and exits
+    // flist_expand() -> my_alloc() (flist.c:2171, util2.c:75) and exits
     // RERR_MALLOC once the pointer array would reach --max-alloc. Without the
     // bound an oc sender builds and sends lists upstream refuses to.
     let (_handshake, mut ctx) = test_generator();
@@ -9774,7 +9774,7 @@ fn send_sub_lists(ctx: &mut GeneratorContext, ranges: &[(usize, usize)]) -> io::
 #[test]
 fn each_inc_recurse_sub_list_is_bounded_by_max_alloc() {
     // WHY: send_extra_file_list() starts every sub-list as a fresh flist_new()
-    // (flist.c:2657) that send_file_name() grows one entry at a time, so the
+    // (flist.c:2745) that send_file_name() grows one entry at a time, so the
     // bound applies per sub-list - one directory past it is refused while the
     // same number of files spread over two sub-lists is not.
     let mut ctx = inc_recurse_sender(files("f", LARGEST_LIST_AT_ONE_MIB + 1));
@@ -9790,7 +9790,7 @@ fn each_inc_recurse_sub_list_is_bounded_by_max_alloc() {
 #[test]
 fn inc_recurse_dir_flist_is_bounded_by_max_alloc_across_sub_lists() {
     // WHY: add_dirs_to_tree() appends every sent directory to the sender's
-    // dir_flist, which lives for the whole transfer (flist.c:2198). Two
+    // dir_flist, which lives for the whole transfer (flist.c:2275). Two
     // sub-lists that each fit still exhaust --max-alloc through dir_flist.
     let half = LARGEST_LIST_AT_ONE_MIB / 2 + 1;
     let mut entries = dirs("a", half);
@@ -9808,8 +9808,8 @@ fn inc_recurse_dir_flist_is_bounded_by_max_alloc_across_sub_lists() {
 /// A network sender resolves `--files-from` entries through upstream's
 /// ownership walk: the flist stat, the directory scan and the content open.
 ///
-/// upstream: `syscall.c:149` `filesfrom_owner_walk_active()`, `flist.c:468-469`
-/// `scan_link_stat()`, `sender.c:692-693` `do_open_checklinks()`.
+/// upstream: `syscall.c:168` `filesfrom_owner_walk_active()`, `flist.c:487-488`
+/// `scan_link_stat()`, `sender.c:769-770` `do_open_checklinks()`.
 #[cfg(unix)]
 mod files_from_owner_walk {
     use super::*;
@@ -9943,7 +9943,7 @@ fn raw_inc_recurse_segments(ctx: &mut GeneratorContext, lazy: bool) -> RawSegmen
 /// must each own their sub-list under INC_RECURSE.
 ///
 /// Upstream links directories by `file_struct` and compares names bytewise
-/// (`flist.c:2189 add_dirs_to_tree()`, `flist.c:3797 f_name_cmp()`), so
+/// (`flist.c:2266 add_dirs_to_tree()`, `flist.c:3900 f_name_cmp()`), so
 /// `d\xfe` and `d\xff` are unrelated. A partition keyed by a lossy UTF-8
 /// string folds both to `d\u{FFFD}` and attaches one directory's children to
 /// the other's sub-list; an upstream receiver then rejects the list with
@@ -10033,11 +10033,11 @@ fn inc_recurse_producers_scan_non_utf8_dirs_by_raw_path() {
 /// and the flush on that early return is the only one left to deliver the
 /// list's tail.
 ///
-/// upstream: main.c:996-1001 - do_server_sender() calls exit_cleanup(0) when
-/// send_file_list() produced nothing, and cleanup.c:194-195 runs
+/// upstream: main.c:1053-1058 - do_server_sender() calls exit_cleanup(0) when
+/// send_file_list() produced nothing, and cleanup.c:213-214 runs
 /// io_flush(FULL_FLUSH) on that clean exit. Below protocol 30 the io_error
-/// word follows the list as a bare int (flist.c:2757-2758) and is written
-/// without a flush, because on the normal path main.c:1398 flushes the whole
+/// word follows the list as a bare int (flist.c:2845-2846) and is written
+/// without a flush, because on the normal path main.c:1520 flushes the whole
 /// list once. The multiplex writer has no flushing Drop, so dropping the
 /// barrier strands the list end and that word in user space.
 #[test]
@@ -10076,7 +10076,7 @@ fn empty_file_list_early_return_flushes_the_io_error_word() {
             data.extend_from_slice(frame.payload());
         }
     }
-    // The word is 0 here (flist.c:2943-2944 raises IOERR_GENERAL only for a
+    // The word is 0 here (flist.c:3036-3037 raises IOERR_GENERAL only for a
     // non-ENOENT failure), but its four bytes and the end marker still have to
     // arrive; without the flush the wire carries no data frame at all.
     let mut expected = vec![0u8]; // flist end marker
@@ -10178,9 +10178,9 @@ fn filter2_fixture() -> TempDir {
 ///
 /// Expected lines are 3.5.1's for the same tree, pushed with
 /// `rsync -r -F --debug=FILTER2 src/ host:dst/`: the root is pushed at depth
-/// 0 (flist.c:2999-3002), each sub-list directory through
-/// change_local_filter_dir() (flist.c:2571, exclude.c:974-999), and the walk
-/// popping past the root resets every scope (flist.c:2723).
+/// 0 (flist.c:3097-3100), each sub-list directory through
+/// change_local_filter_dir() (flist.c:2659, exclude.c:974-999), and the walk
+/// popping past the root resets every scope (flist.c:2811).
 #[test]
 fn lazy_producer_pushes_each_filter_scope_once() {
     let temp = filter2_fixture();
@@ -10227,7 +10227,7 @@ fn lazy_producer_announces_scopes_without_merge_rules_and_pops_none() {
 }
 
 /// A dot-dir root with no subdirectory writes the flist EOF straight from
-/// send_file_list() and never pops the root's scope (flist.c:3090-3094);
+/// send_file_list() and never pops the root's scope (flist.c:3193-3197);
 /// 3.5.1 prints the single push.
 #[test]
 fn lazy_root_without_subdirectories_keeps_its_scope_pushed() {
@@ -10245,8 +10245,8 @@ fn lazy_root_without_subdirectories_keeps_its_scope_pushed() {
 ///
 /// Upstream keeps one pushed merge scope per tree depth alive across
 /// sub-lists (`exclude.c:974 change_local_filter_dir()`, called per directory
-/// from `flist.c:2571 send1extra()`), with the transfer root at depth 0
-/// (`flist.c:3001-3004`). A producer that enters only the scanned directory's
+/// from `flist.c:2659 send1extra()`), with the transfer root at depth 0
+/// (`flist.c:3099-3102`). A producer that enters only the scanned directory's
 /// own scope leaks `a/b/x` (excluded by `a/.rsync-filter`) and `a/b/c/y.bak`
 /// (excluded by the root's) to the receiver.
 #[test]
@@ -10290,7 +10290,7 @@ fn lazy_producer_applies_ancestor_dir_merge_rules() {
 
 /// The sender answers an abbreviated-xattr request with the value it reads
 /// from the file at answer time, not the one it read for the file list.
-/// upstream: xattrs.c:686-697 send_xattr_request().
+/// upstream: xattrs.c:689-700 send_xattr_request().
 #[cfg(all(unix, feature = "xattr"))]
 mod xattr_request_reread {
     use super::*;
@@ -10426,8 +10426,8 @@ mod xattr_request_reread {
 
     /// upstream's two lines for a failed re-read of `local` from the entry at
     /// `path`, listed as `fname`: `get_xattr_data()`'s rsyserr line naming
-    /// the entry as `full_fname()` quotes it (util1.c:1528-1559), then
-    /// `send_xattr_request()`'s line (xattrs.c:690-691), both FERROR_XFER.
+    /// the entry as `full_fname()` quotes it (util1.c:1650-1681), then
+    /// `send_xattr_request()`'s line (xattrs.c:693-694), both FERROR_XFER.
     fn failure_frames(
         path: &std::path::Path,
         local: &str,
@@ -10507,7 +10507,7 @@ mod xattr_request_reread {
 
     /// A request reaches the list through the index the entry kept when it
     /// was sent, as upstream reaches `rsync_xal_l` through `F_XATTR(file)`
-    /// (xattrs.c:717-721), not by searching the sent lists for the entry's
+    /// (xattrs.c:720-724), not by searching the sent lists for the entry's
     /// values: here the entry's values no longer equal any sent list, and the
     /// request still applies to the one sent for it.
     #[test]
@@ -10699,7 +10699,7 @@ mod xattr_request_reread {
     /// The re-read is a path `lgetxattr`, so a directory inside the transfer
     /// that became a symlink after the file list was built is followed, for a
     /// daemon too: 3.5.2 passes `f_name(file)` to `sys_lgetxattr()`
-    /// (xattrs.c:199-200, 686-689) and guards only the directory it changed
+    /// (xattrs.c:202-203, 689-692) and guards only the directory it changed
     /// into.
     #[test]
     fn a_parent_swapped_for_a_symlink_is_followed_like_upstream() {
@@ -10714,7 +10714,7 @@ mod xattr_request_reread {
     }
 
     /// The operand's directory was entered while the list was built, and 3.5.2
-    /// stays in it (flist.c:673-674), so replacing it does not redirect the
+    /// stays in it (flist.c:690-691), so replacing it does not redirect the
     /// read: neither for a sender that enters it with a plain `chdir()` nor
     /// for a daemon that guards it.
     #[cfg(target_os = "linux")]
@@ -10760,9 +10760,9 @@ mod xattr_request_reread {
     }
 
     /// An operand entered again is resolved again. A plain sender follows
-    /// what is there now (util1.c:1451-1455); a daemon refuses a directory
+    /// what is there now (util1.c:1573-1577); a daemon refuses a directory
     /// that left the module with 3.5.2's `change_dir` line and drops the item
-    /// (sender.c:579), and enters one that still resolves inside it.
+    /// (sender.c:628), and enters one that still resolves inside it.
     #[cfg(target_os = "linux")]
     #[test]
     fn an_operand_entered_again_is_resolved_again() {
@@ -10855,7 +10855,7 @@ mod xattr_request_reread {
     /// Where no path names an entry beneath a held directory (no `/proc`,
     /// macOS), the read resolves the operand's path anew: a daemon refuses one
     /// that leaves the module as 3.5.2's `secure_relative_dirfd()` would
-    /// (util1.c:1430-1452), and reads one that resolves inside it.
+    /// (util1.c:1552-1574), and reads one that resolves inside it.
     #[test]
     fn by_path_a_daemon_refuses_an_operand_directory_leaving_the_module() {
         let (dir, mut ctx, ndx) = operand_fixture(true);
@@ -10893,7 +10893,7 @@ mod xattr_request_reread {
 
     /// A module chrooted to its own root has no guard beyond the chroot: 3.5.2
     /// takes the plain `chdir()` when `am_chrooted && !module_dirlen`
-    /// (util1.c:1430), so an operand entered again is followed. Such a session
+    /// (util1.c:1552), so an operand entered again is followed. Such a session
     /// holds no root descriptor.
     #[test]
     fn a_daemon_chrooted_to_its_module_follows_an_operand_entered_again() {
@@ -10911,7 +10911,7 @@ mod xattr_request_reread {
 
     /// Under `-L` a symlink is listed as its target's type, but its xattrs
     /// are still read from the link itself: 3.5.2 lists them by path with
-    /// `llistxattr` (flist.c:2066, xattrs.c:161-162), so a followed link
+    /// `llistxattr` (flist.c:2135, xattrs.c:164-165), so a followed link
     /// carries none of its target's `user.*` values (Linux keeps none on a
     /// symlink). A live `rsync -aXL` run of 3.5.2 lands the link without the
     /// target's attribute.
@@ -11001,8 +11001,8 @@ mod xattr_request_reread {
 
     /// A value answered for one file is DONE on the list it shares with
     /// another, so a request for it on the second file is fatal: upstream
-    /// keeps the state on the shared item (xattrs.c:681) and refuses any
-    /// item no longer XSTATE_ABBREV (xattrs.c:767-771).
+    /// keeps the state on the shared item (xattrs.c:684) and refuses any
+    /// item no longer XSTATE_ABBREV (xattrs.c:770-774).
     #[test]
     fn a_value_answered_for_one_file_is_refused_for_another_sharing_the_list() {
         let (_dir, mut ctx, f1, f2) = shared_pair();
@@ -11039,7 +11039,7 @@ mod xattr_request_reread {
 
     /// Under `--fake-super` a disguised attribute is sent under its
     /// undisguised wire name but re-read, and named in both lines, by the
-    /// local name upstream keeps in `rxa->name` (xattrs.c:686-692). Removing
+    /// local name upstream keeps in `rxa->name` (xattrs.c:689-695). Removing
     /// it gives the lines with `user.rsync.` intact.
     #[cfg(target_os = "linux")]
     #[test]
@@ -11078,15 +11078,15 @@ mod xattr_request_reread {
 /// Directory flags a sender puts on the wire, which decide what a receiver
 /// running `--delete` may sweep.
 ///
-/// upstream: flist.c:2762 - `flags = recurse ? FLAG_CONTENT_DIR : 0`, and
-/// flist.c:3003-3021 - a top-level directory gets
+/// upstream: flist.c:2839 - `flags = recurse ? FLAG_CONTENT_DIR : 0`, and
+/// flist.c:3090-3108 - a top-level directory gets
 /// `FLAG_TOP_DIR | FLAG_CONTENT_DIR` only under `-r`, or under `-d` when its
-/// name ends in `/` or is `.` (`name_type != NORMAL_NAME`). flist.c:733-741
+/// name ends in `/` or is `.` (`name_type != NORMAL_NAME`). flist.c:750-758
 /// writes a directory without `FLAG_CONTENT_DIR` as `XMIT_NO_CONTENT_DIR`
 /// (protocol 30+), and below protocol 30 only `XMIT_TOP_DIR` is sent, which
-/// the receiver turns into a content dir (flist.c:1486-1502). A receiver
-/// deletes extraneous files only inside content dirs (generator.c:1961-1966,
-/// :417), so a directory listed without its contents must never carry the
+/// the receiver turns into a content dir (flist.c:1505-1521). A receiver
+/// deletes extraneous files only inside content dirs (generator.c:2362-2367,
+/// :443), so a directory listed without its contents must never carry the
 /// content flag or every receiver empties it.
 mod dirs_content_dir_flags {
     use super::*;
@@ -11153,19 +11153,19 @@ mod dirs_content_dir_flags {
         assert_eq!(
             dir_flags(&ctx, ".", 32),
             (true, false),
-            "slash operand `.` is FLAG_TOP_DIR | FLAG_CONTENT_DIR (flist.c:3003)"
+            "slash operand `.` is FLAG_TOP_DIR | FLAG_CONTENT_DIR (flist.c:3090)"
         );
         assert_eq!(
             dir_flags(&ctx, "sub", 32),
             (false, true),
-            "a child dir under -d must go out as XMIT_NO_CONTENT_DIR (flist.c:2762, :740)"
+            "a child dir under -d must go out as XMIT_NO_CONTENT_DIR (flist.c:2839, :757)"
         );
     }
 
     #[test]
     fn dirs_plain_operand_is_sent_without_content_or_top_dir() {
         // `-d --delete src dst/`: a NORMAL_NAME operand is sent with `flags`
-        // alone - neither FLAG_TOP_DIR nor FLAG_CONTENT_DIR (flist.c:3003-3021) -
+        // alone - neither FLAG_TOP_DIR nor FLAG_CONTENT_DIR (flist.c:3090-3108) -
         // so a receiver never sweeps dst/src.
         let (_tmp, src, mut ctx) = fixture(32, false);
         ctx.build_file_list(&[src]).unwrap();
@@ -11184,7 +11184,7 @@ mod dirs_content_dir_flags {
     #[test]
     fn dirs_below_protocol_30_marks_only_the_content_operand_top_dir() {
         // Protocol 29 has no XMIT_NO_CONTENT_DIR: a receiver treats an
-        // XMIT_TOP_DIR entry as a content dir (flist.c:1486-1502), so only the
+        // XMIT_TOP_DIR entry as a content dir (flist.c:1505-1521), so only the
         // slash operand may carry it.
         let (_tmp, src, mut ctx) = fixture(29, false);
         build_file_list_for_contents(&mut ctx, &src);
@@ -11207,7 +11207,7 @@ mod dirs_content_dir_flags {
 
     #[test]
     fn recursive_listing_keeps_every_dir_a_content_dir() {
-        // Under -r every directory is FLAG_CONTENT_DIR (flist.c:2762): the
+        // Under -r every directory is FLAG_CONTENT_DIR (flist.c:2839): the
         // -d fix must not drop the flag a recursive --delete depends on.
         let (_tmp, src, mut ctx) = fixture(32, true);
         build_file_list_for_contents(&mut ctx, &src);
@@ -11221,9 +11221,9 @@ mod dirs_content_dir_flags {
 
     #[test]
     fn files_from_dir_entry_is_content_dir_only_with_trailing_slash() {
-        // `--files-from` turns `-r` into xfer_dirs (options.c:2368-2384), so a
+        // `--files-from` turns `-r` into xfer_dirs (options.c:2764-2780), so a
         // listed directory follows the -d rule: `sub/` (SLASH_ENDING_NAME) is
-        // a content dir, `sub` (NORMAL_NAME) is not (flist.c:3003).
+        // a content dir, `sub` (NORMAL_NAME) is not (flist.c:3090).
         fn sub_flags(spelling: &[u8]) -> (bool, bool) {
             let (_tmp, src, mut ctx) = fixture(32, false);
             ctx.config.flags.relative = true;
@@ -11245,7 +11245,7 @@ mod dirs_content_dir_flags {
 
     #[test]
     fn files_from_slash_dir_lists_each_child_once() {
-        // upstream: flist.c:3003-3018 - a SLASH_ENDING_NAME entry is sent with
+        // upstream: flist.c:3090-3105 - a SLASH_ENDING_NAME entry is sent with
         // FLAG_CONTENT_DIR and send_if_directory() reads it once (one level
         // without -r, the whole subtree with it). Listing a child twice puts a
         // duplicate on the wire for a non-incremental receiver, and each extra
@@ -11269,7 +11269,7 @@ mod dirs_content_dir_flags {
     #[test]
     fn dirs_relative_slash_operand_lists_its_children_without_content() {
         // `-dR ./src/`: `src` is SLASH_ENDING_NAME, so send_file_list()
-        // expands it one level with send_if_directory() (flist.c:3017-3018).
+        // expands it one level with send_if_directory() (flist.c:3104-3105).
         // Listing `src` as a content dir without its children makes every
         // receiver empty dst/src.
         let (tmp, _src, mut ctx) = fixture(32, false);
@@ -11294,14 +11294,14 @@ mod dirs_content_dir_flags {
 
 /// `-x` / `-xx` on the sender's file-list walk.
 ///
-/// upstream: flist.c:1716-1731 make_file() - a recursed content directory
+/// upstream: flist.c:1775-1790 make_file() - a recursed content directory
 /// (FLAG_CONTENT_DIR set, FLAG_TOP_DIR clear) whose `st_dev` differs from
 /// `filesystem_dev` is a mount point. `-xx` drops it, printing
 /// `[sender] skipping mount-point dir NAME` at `--info=mount`; `-x` sends it
 /// without FLAG_CONTENT_DIR, so a receiver creates it empty and never sweeps
-/// it, and send_if_directory() (flist.c:2111-2112) does not descend. The
-/// reference device is the operand's (flist.c:3000-3001), or the expanded
-/// directory's on an incremental sub-list (flist.c:2584-2592). The tests place
+/// it, and send_if_directory() (flist.c:2184-2185) does not descend. The
+/// reference device is the operand's (flist.c:3087-3088), or the expanded
+/// directory's on an incremental sub-list (flist.c:2661-2669). The tests place
 /// any path with a `mnt` component on device 2 through the device seam.
 mod one_file_system_mount_points {
     use super::super::protocol_io::SenderDiagnostic;
@@ -11388,7 +11388,7 @@ mod one_file_system_mount_points {
         assert_eq!(sorted_names(&ctx), [".", "a", "a/x", "f", "mnt"]);
         assert!(
             sent_without_content(&ctx, "mnt"),
-            "a -x mount point goes out as XMIT_NO_CONTENT_DIR (flist.c:1729-1730)"
+            "a -x mount point goes out as XMIT_NO_CONTENT_DIR (flist.c:1788-1789)"
         );
         assert!(
             !sent_without_content(&ctx, "a"),
@@ -11405,7 +11405,7 @@ mod one_file_system_mount_points {
         assert_eq!(
             mount_notices(&ctx),
             ["[sender] skipping mount-point dir mnt\n"],
-            "upstream's FINFO text, named as on the wire (flist.c:1722-1724)"
+            "upstream's FINFO text, named as on the wire (flist.c:1781-1783)"
         );
     }
 
@@ -11437,7 +11437,7 @@ mod one_file_system_mount_points {
 
     #[test]
     fn dirs_without_recursion_lists_a_child_on_another_device() {
-        // Under -d a child is not a content dir (flist.c:2762), so -x has
+        // Under -d a child is not a content dir (flist.c:2839), so -x has
         // nothing to act on: `mnt` is listed as any other child.
         let (_tmp, src, mut ctx) = fixture(2, false);
         build_file_list_for_contents(&mut ctx, &src);
@@ -11493,7 +11493,7 @@ fn same_mtime(root: &Path, names: &[&str]) {
     }
 }
 
-/// upstream: sender.c:421 - the operand is the directory already entered, so
+/// upstream: sender.c:427 - the operand is the directory already entered, so
 /// a symlink that took its name since does not redirect the removal.
 #[cfg(unix)]
 #[test]
@@ -11513,7 +11513,7 @@ fn a_confirmed_source_is_removed_from_the_operand_directory_that_was_listed() {
     assert_eq!(outcome.io_error, 0, "{:?}", outcome.error_xfer);
 }
 
-/// upstream: sender.c:83-204 - below the operand the parent is resolved again,
+/// upstream: sender.c:86-207 - below the operand the parent is resolved again,
 /// and a symlink that leaves the operand is refused.
 #[cfg(unix)]
 #[test]
@@ -11562,8 +11562,8 @@ fn a_late_confirmation_removes_from_its_own_operand() {
     assert!(root.join("two/a").exists(), "two/a was not confirmed");
 }
 
-/// upstream: sender.c:421-422 - an operand that cannot be entered is reported
-/// by change_pathname() (flist.c:690-697) and nothing is removed.
+/// upstream: sender.c:427-428 - an operand that cannot be entered is reported
+/// by change_pathname() (flist.c:707-714) and nothing is removed.
 #[cfg(unix)]
 #[test]
 fn an_operand_that_cannot_be_entered_again_is_reported_and_removes_nothing() {
@@ -11590,7 +11590,7 @@ fn an_operand_that_cannot_be_entered_again_is_reported_and_removes_nothing() {
     );
 }
 
-/// upstream: flist.c:2836-2868 - an operand ending in `/` gains a `.` and is
+/// upstream: flist.c:2913-2945 - an operand ending in `/` gains a `.` and is
 /// split at its last `/`, so the line names `one//` as `one/`.
 #[cfg(unix)]
 #[test]
@@ -11610,7 +11610,7 @@ fn a_change_dir_line_drops_one_slash_of_the_operand() {
     assert!(line.contains("/one/\" failed: "), "{line:?}");
 }
 
-/// 3.5.2 enters the first of two operands again by its name (sender.c:421) and
+/// 3.5.2 enters the first of two operands again by its name (sender.c:427) and
 /// compares only size and time, so it removes a file that was never copied. A
 /// deliberate difference: the file is not the one listed, so it is kept.
 #[cfg(unix)]
@@ -11711,7 +11711,7 @@ fn recorded_inodes_follow_every_reordering_of_the_list() {
         assert_inodes_follow_the_list(&ctx, 6, &format!("lazy={lazy:?}"));
     }
 
-    // upstream: flist.c:2983-2998 - implied parents move ahead of their operand.
+    // upstream: flist.c:3070-3085 - implied parents move ahead of their operand.
     let mut config = test_config();
     config.flags.recursive = true;
     config.flags.relative = true;

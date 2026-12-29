@@ -2,7 +2,7 @@
 //! descriptors, so a directory swapped for a symlink while the row is read
 //! does not lead the file out of the destination.
 //!
-//! upstream: syscall.c:2126-2190 do_rename_at() - an absolute `--temp-dir`
+//! upstream: syscall.c:2460-2524 do_rename_at() - an absolute `--temp-dir`
 //! side takes the ownership walk, the destination side stays beneath the
 //! destination.
 

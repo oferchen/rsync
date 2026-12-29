@@ -4,12 +4,12 @@
 //! against `auth users`, so every stage is observable and wire-affecting:
 //!
 //! ```c
-//! /* clientserver.c:289-292, start_inband_exchange() */
+//! /* clientserver.c:316-319, start_inband_exchange() */
 //! if (!user)
 //!     user = getenv("USER");
 //! if (!user)
 //!     user = getenv("LOGNAME");
-//! /* authenticate.c:451-452 + :473, auth_client() */
+//! /* authenticate.c:542-543 + :564, auth_client() */
 //! if (!user || !*user)
 //!     user = "nobody";
 //! io_printf(fd, "%s %s\n", user, pass2);

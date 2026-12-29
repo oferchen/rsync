@@ -9,9 +9,9 @@
 //! `unconfined_u:object_r:default_t:s0` label instead of the source's
 //! domain-typed label.
 //!
-//! Upstream `xattrs.c:rsync_xal_get()` (lines 237, 254-258) lets the
+//! Upstream `xattrs.c:rsync_xal_get()` (lines 252, 269-273) lets the
 //! `security.*` namespace flow through the sender unless the sender is
-//! non-root, and `xattrs.c:receive_xattr()` (lines 828-839) keeps the
+//! non-root, and `xattrs.c:receive_xattr()` (lines 877-888) keeps the
 //! verbatim name on the receiver side whenever the receiver is root.
 //! oc-rsync mirrors this in `crates/metadata/src/xattr.rs` via
 //! [`is_xattr_permitted`] / [`local_to_wire`] / [`wire_to_local`].

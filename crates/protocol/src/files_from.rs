@@ -29,7 +29,7 @@
 //! - `io.c:forward_filesfrom_data()` - reads from local fd and writes to socket
 //! - `io.c:start_filesfrom_forwarding()` - initializes forwarding state
 //! - `io.c:read_line()` (RL_CONVERT branch) - reader-side iconv
-//! - `compat.c:812-817` - `filesfrom_convert` gating (`protect_args && files_from`)
+//! - `compat.c:837-842` - `filesfrom_convert` gating (`protect_args && files_from`)
 //! - `flist.c:send_file_list()` - sender reads filenames from `filesfrom_fd`
 //! - `options.c:server_options()` - sends `--files-from` args to server
 
@@ -55,7 +55,7 @@ use crate::iconv::FilenameConverter;
 /// # Upstream Reference
 ///
 /// - `io.c:forward_filesfrom_data()` - the core forwarding loop
-/// - `compat.c:812-817` - `filesfrom_convert` gating predicate
+/// - `compat.c:837-842` - `filesfrom_convert` gating predicate
 pub fn forward_files_from<R: Read, W: Write>(
     reader: &mut R,
     writer: &mut W,
@@ -73,7 +73,7 @@ pub fn forward_files_from<R: Read, W: Write>(
 
         let chunk = &mut buf[..n];
 
-        // upstream: io.c:482-489 - transform CR and/or LF into '\0'.
+        // upstream: io.c:501-508 - transform CR and/or LF into '\0'.
         if !eol_nulls {
             for byte in chunk.iter_mut() {
                 if *byte == b'\n' || *byte == b'\r' {
@@ -88,7 +88,7 @@ pub fn forward_files_from<R: Read, W: Write>(
                     write_filesfrom_entry(writer, &current_entry, iconv)?;
                     current_entry.clear();
                 }
-                // upstream: io.c:491-556 - collapse runs of consecutive '\0'.
+                // upstream: io.c:510-575 - collapse runs of consecutive '\0'.
             } else {
                 current_entry.push(byte);
             }
@@ -100,9 +100,9 @@ pub fn forward_files_from<R: Read, W: Write>(
         write_filesfrom_entry(writer, &current_entry, iconv)?;
     }
 
-    // upstream: io.c:464 - `write_buf(iobuf.out_fd, "\0\0", ff_lastchar ? 2 : 1)`.
+    // upstream: io.c:484 - `write_buf(iobuf.out_fd, "\0\0", ff_lastchar ? 2 : 1)`.
     // Every entry above ends in its own NUL and `ff_lastchar` starts as NUL
-    // (io.c:132), so one byte ends the list, an empty one too.
+    // (io.c:138), so one byte ends the list, an empty one too.
     writer.write_all(b"\0")?;
     writer.flush()?;
 
@@ -115,8 +115,8 @@ fn write_filesfrom_entry<W: Write>(
     entry: &[u8],
     iconv: Option<&FilenameConverter>,
 ) -> io::Result<()> {
-    // upstream: io.c:505 - ICB_INCLUDE_BAD converts what it can and copies
-    // each unconvertible byte through verbatim (rsync.c:262).
+    // upstream: io.c:524 - ICB_INCLUDE_BAD converts what it can and copies
+    // each unconvertible byte through verbatim (rsync.c:267).
     let bytes: Cow<'_, [u8]> = match iconv {
         Some(converter) => converter.local_to_remote_lossy(entry).output,
         None => Cow::Borrowed(entry),
@@ -148,10 +148,10 @@ fn write_filesfrom_entry<W: Write>(
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2809` - `read_line(filesfrom_fd, fbuf, sizeof fbuf, rl_flags)`
+/// - `flist.c:2897` - `read_line(filesfrom_fd, fbuf, sizeof fbuf, rl_flags)`
 ///   with `RL_EOL_NULLS` set when `reading_remotely`
 /// - `io.c:read_line()` (RL_CONVERT branch) - `iconvbufs(ic_recv, ...)`
-/// - `compat.c:812-817` - `filesfrom_convert` gating predicate
+/// - `compat.c:837-842` - `filesfrom_convert` gating predicate
 pub fn read_files_from_stream<R: Read>(
     reader: &mut R,
     iconv: Option<&FilenameConverter>,
@@ -245,9 +245,9 @@ fn read_files_from_stream_inner<R: Read>(
 /// dropped. Empty entries are skipped, matching the double-NUL / collapsed-run
 /// handling upstream applies to filenames.
 fn push_decoded_filename(out: &mut Vec<Vec<u8>>, raw: &[u8], iconv: Option<&FilenameConverter>) {
-    // upstream: io.c:1462 - read_line(RL_CONVERT) uses ICB_INCLUDE_BAD, which
+    // upstream: io.c:1563 - read_line(RL_CONVERT) uses ICB_INCLUDE_BAD, which
     // converts what it can and copies each unconvertible byte through
-    // verbatim (rsync.c:262).
+    // verbatim (rsync.c:267).
     let bytes: Cow<'_, [u8]> = match iconv {
         Some(converter) => converter.remote_to_local_lossy(raw).output,
         None => Cow::Borrowed(raw),
@@ -308,7 +308,7 @@ mod tests {
 
     /// A second NUL would be read as the start of the next message.
     ///
-    /// upstream: io.c:464 with `ff_lastchar` still NUL (io.c:132).
+    /// upstream: io.c:484 with `ff_lastchar` still NUL (io.c:138).
     #[test]
     fn forward_empty_input() {
         let input = b"";
@@ -555,7 +555,7 @@ mod tests {
 
     /// A name holding one invalid byte must still have its valid characters
     /// converted, with only the bad byte copied through. Upstream's
-    /// ICB_INCLUDE_BAD works byte by byte (rsync.c:262); keeping the whole
+    /// ICB_INCLUDE_BAD works byte by byte (rsync.c:267); keeping the whole
     /// name raw would make a sender look up the wire spelling of `é` and miss
     /// a file 3.5.2 finds.
     #[cfg(feature = "iconv")]
@@ -569,7 +569,7 @@ mod tests {
         assert_eq!(files, vec![b"caf\xE9\xFF".to_vec()]);
     }
 
-    /// The forwarding side mirrors io.c:505: convert what converts, copy the
+    /// The forwarding side mirrors io.c:524: convert what converts, copy the
     /// invalid byte, never substitute U+FFFD and never keep the whole name raw.
     #[cfg(feature = "iconv")]
     #[test]

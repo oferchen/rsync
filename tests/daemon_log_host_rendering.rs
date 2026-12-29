@@ -5,11 +5,11 @@
 //! `connect from` / `rsync allowed access` / `rsync denied` lines:
 //!
 //! ```c
-//! /* clientserver.c:1524-1526 */
+//! /* clientserver.c:1621-1623 */
 //! addr = client_addr(f_in);
 //! host = lp_reverse_lookup(-1) ? client_name(addr) : undetermined_hostname;
 //! rprintf(FLOG, "connect from %s (%s)\n", host, addr);
-//! /* clientserver.c:770-771 */
+//! /* clientserver.c:810-811 */
 //! set_env_str("RSYNC_HOST_NAME", host);
 //! set_env_str("RSYNC_HOST_ADDR", addr);
 //! ```
@@ -164,7 +164,7 @@ fn access_line(log: &str) -> String {
 /// With `reverse lookup = no` no name is ever sought, so upstream reports
 /// `UNDETERMINED` - not a lowercase `unknown`, and not the address.
 ///
-/// upstream: clientserver.c:130 + :1525.
+/// upstream: clientserver.c:126 + :1622.
 #[test]
 fn reverse_lookup_off_renders_undetermined_everywhere() {
     let Some(fixture) = Fixture::new("no") else {

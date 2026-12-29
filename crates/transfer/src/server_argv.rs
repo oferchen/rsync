@@ -1,7 +1,7 @@
 //! The server argv, read the way 3.5.1's single popt pass reads it.
 //!
-//! upstream: options.c:1515 parses the whole argv in one pass, and the first
-//! `--server` restarts it (options.c:1517-1524). Every oc reader of a server
+//! upstream: options.c:1746 parses the whole argv in one pass, and the first
+//! `--server` restarts it (options.c:1766-1773). Every oc reader of a server
 //! argv - the remote-shell server and the daemon - goes through
 //! [`normalize_server_argv`] so each sees the same options.
 
@@ -18,14 +18,14 @@ pub use platform_options::{
 
 /// The bare `--` that ends option processing.
 ///
-/// upstream: options.c:1515 - the server runs the same popt parser as the
+/// upstream: options.c:1746 - the server runs the same popt parser as the
 /// client (`poptGetContext(RSYNC_NAME, argc, argv, long_options, 0)`), and popt
 /// consumes a bare `--` and hands back every following argv entry as a plain
 /// operand, whatever it looks like.
 ///
 /// `support/rrsync:655` builds its command as
 /// `(RSYNC, *rsync_opts, '--', '.', *rsync_args)` and depends on precisely that
-/// property; its comment at `:558` states it outright: "an arg that starts with
+/// property; its comment at `:587` states it outright: "an arg that starts with
 /// a '-' is safe due to our use of '--' in the cmd tuple".
 const END_OF_OPTIONS: &str = "--";
 
@@ -53,12 +53,12 @@ pub fn split_at_end_of_options(args: &[OsString]) -> (&[OsString], &[OsString]) 
 
 /// A server argv rejected the way 3.5.1's popt pass rejects it.
 ///
-/// upstream: main.c:1913-1916 - a failed parse_arguments() is option_error()
-/// (options.c:907-918, `"rsync: %s"`) then `exit_cleanup(RERR_SYNTAX)`. The
+/// upstream: main.c:2126-2129 - a failed parse_arguments() is option_error()
+/// (options.c:974-985, `"rsync: %s"`) then `exit_cleanup(RERR_SYNTAX)`. The
 /// trailer names the process `server` only once `--server` has been parsed:
-/// am_server is set by that option (options.c:889), so an option refused before
+/// am_server is set by that option (options.c:945), so an option refused before
 /// it reports `[client=...]`. popt's own errors also gain `on remote machine: `
-/// under am_server (options.c:2051-2054); rsync's own refusals never do.
+/// under am_server (options.c:2379-2382); rsync's own refusals never do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArgvRefusal {
     /// The refusal text, without the program-name prefix.
@@ -69,7 +69,7 @@ pub struct ArgvRefusal {
 
 impl ArgvRefusal {
     /// popt's own refusal of `token`: `on remote machine: ` is prefixed once
-    /// `--server` was seen (options.c:2051-2054).
+    /// `--server` was seen (options.c:2379-2382).
     #[must_use]
     pub fn popt(token: &str, error: &str, after_server: bool) -> Self {
         let prefix = if after_server {
@@ -85,7 +85,7 @@ impl ArgvRefusal {
 
     /// The refusal of an option this platform cannot honour.
     ///
-    /// upstream: options.c:1433-1448 `create_refuse_error()`.
+    /// upstream: options.c:1522-1537 `create_refuse_error()`.
     #[must_use]
     pub fn unsupported(option: &PlatformOption, after_server: bool) -> Self {
         let who = if after_server {
@@ -102,18 +102,18 @@ impl ArgvRefusal {
 
 /// Rewrites a server argv into the form the server's argv scanners read.
 ///
-/// The server parses its whole argv with one popt pass (options.c:1497), so a
+/// The server parses its whole argv with one popt pass (options.c:1746), so a
 /// short-option cluster counts wherever it sits, before `--server` included.
 /// Each cluster is read as popt reads it: letters are options up to the first
 /// one that takes a value ([`SHORT_OPTIONS_WITH_VALUE`]), whose value is the
 /// rest of the token or else the next token. The rewrite puts every option
 /// letter, in order, into one compact flag string right after `--server`, with
-/// the last `-e` value (upstream's `shell_cmd`, compat.c:166) appended, so the
+/// the last `-e` value (upstream's `shell_cmd`, compat.c:170) appended, so the
 /// flag-string parser and the capability decoder read it exactly as they read
 /// a single cluster.
 ///
-/// - `-M` values are only recorded on a server (options.c:1762-1777; only a
-///   local copy's forked server re-parses them, pipe.c:143-150), so they are
+/// - `-M` values are only recorded on a server (options.c:2030-2052; only a
+///   local copy's forked server re-parses them, pipe.c:144-151), so they are
 ///   dropped, and so is `--remote-option`.
 /// - `-B`, `-@` and `-T` become the `-B<n>`, `-@<n>` and `--temp-dir=<dir>`
 ///   tokens the long-option pass reads.
@@ -137,7 +137,7 @@ impl ArgvRefusal {
 /// Returns 3.5.1's refusal for an unknown short letter, an option this platform
 /// cannot honour ([`UNSUPPORTED_OPTIONS`]), a value-taking option with no value,
 /// or a remote option that does not start with a dash
-/// (options.c:1764-1767).
+/// (options.c:2032-2035).
 pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRefusal> {
     let (options, operands) = split_at_end_of_options(args);
     let mut kept = Vec::with_capacity(args.len() + 1);
@@ -157,7 +157,7 @@ pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRef
             continue;
         }
         if text == "--server" {
-            // upstream: options.c:1535-1542 - the first `--server` restarts
+            // upstream: options.c:1766-1773 - the first `--server` restarts
             // the popt pass from argv[1], so every option ahead of it is
             // parsed twice and a counting letter (`-v`, `-X`, `-x`) counts
             // twice.
@@ -308,7 +308,7 @@ pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRef
                 'B' => kept.push(OsString::from(format!("-B{value}"))),
                 '@' => kept.push(OsString::from(format!("-@{value}"))),
                 'T' => kept.push(OsString::from(format!("--temp-dir={value}"))),
-                // upstream: options.c:753 `-f`, OPT_FILTER at :1620.
+                // upstream: options.c:793 `-f`, OPT_FILTER at :1879.
                 _ => filters.push(ArgvFilter::Option(OsString::from(format!(
                     "--filter={value}"
                 )))),
@@ -356,7 +356,7 @@ enum ArgvFilter {
 
 /// The long filter options, each taking one value.
 ///
-/// upstream: options.c:1647-1683 - OPT_FILTER, OPT_EXCLUDE, OPT_INCLUDE,
+/// upstream: options.c:1879-1915 - OPT_FILTER, OPT_EXCLUDE, OPT_INCLUDE,
 /// OPT_EXCLUDE_FROM and OPT_INCLUDE_FROM.
 pub const FILTER_OPTIONS: [&str; 5] = [
     "--filter",
@@ -376,7 +376,7 @@ pub fn is_joined_filter_option(arg: &str) -> bool {
 
 /// The rule the `count`th `-F` adds; a third and later add nothing.
 ///
-/// upstream: options.c:1754-1763.
+/// upstream: options.c:1986-1995.
 fn rsync_filter_rule(count: usize) -> Option<String> {
     match count {
         1 => Some("--filter=: /.rsync-filter".to_owned()),
@@ -387,7 +387,7 @@ fn rsync_filter_rule(count: usize) -> Option<String> {
 
 /// The letters `-a` sets, each in its own variable.
 ///
-/// upstream: options.c:1686-1702 `case 'a'`.
+/// upstream: options.c:1918-1934 `case 'a'`.
 const ARCHIVE_LETTERS: &str = "rlptgoD";
 
 /// Resets what every earlier `letter` set, as a `--no-` option does.
@@ -405,7 +405,7 @@ fn clear_letter(letters: &mut String, letter: char) {
 ///
 /// Its absence and its negation mean different things to the server, so it
 /// cannot just remove the letter: `--files-from` implies `-R` unless `--no-R`
-/// was given (options.c:2386-2387).
+/// was given (options.c:2782-2783).
 fn kept_negation(name: &str) -> Option<char> {
     match name {
         "no-recursive" | "no-r" => Some('r'),
@@ -417,7 +417,7 @@ fn kept_negation(name: &str) -> Option<char> {
 
 /// The negations kept as tokens, until a later option sets the letter again.
 ///
-/// upstream: options.c:631-633, :707-709 and :759-761 - each pair writes one
+/// upstream: options.c:661-663, :739-741 and :799-801 - each pair writes one
 /// variable, so the last one wins.
 #[derive(Default)]
 struct KeptNegations {
@@ -498,7 +498,7 @@ impl IdMaps {
         }
     }
 
-    /// upstream: options.c:1929-1959 `case OPT_USERMAP` / `OPT_GROUPMAP` - a
+    /// upstream: options.c:2214-2244 `case OPT_USERMAP` / `OPT_GROUPMAP` - a
     /// second map is refused, and the map sets `preserve_uid` / `_gid`.
     fn map(
         &mut self,
@@ -518,7 +518,7 @@ impl IdMaps {
         Ok(())
     }
 
-    /// upstream: options.c:1961-2000 `case OPT_CHOWN` - the part before the
+    /// upstream: options.c:2246-2285 `case OPT_CHOWN` - the part before the
     /// first `:` becomes `usermap = "*:USER"` when non-empty, the part after
     /// it `groupmap = "*:GROUP"`; each refuses a map set before it and sets
     /// `preserve_uid` / `_gid`. Returns the `--usermap` / `--groupmap` tokens
@@ -572,7 +572,7 @@ impl IdMaps {
 }
 
 /// rsync's own refusal of `text`, if any: no `on remote machine: ` prefix
-/// (options.c:907-918 `option_error()`).
+/// (options.c:974-985 `option_error()`).
 fn refuse(text: Option<String>, after_server: bool) -> Result<(), ArgvRefusal> {
     match text {
         Some(text) => Err(ArgvRefusal { text, after_server }),
@@ -580,7 +580,7 @@ fn refuse(text: Option<String>, after_server: bool) -> Result<(), ArgvRefusal> {
     }
 }
 
-/// Refuses a remote-option value without a leading dash, as options.c:1764-1767
+/// Refuses a remote-option value without a leading dash, as options.c:2032-2035
 /// does.
 fn check_remote_option(value: &str, after_server: bool) -> Result<(), ArgvRefusal> {
     if value.starts_with('-') {
@@ -629,13 +629,13 @@ pub const SHORT_OPTIONS_WITH_VALUE: [char; 6] = ['@', 'B', 'M', 'T', 'e', 'f'];
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:837` - `-e`/`--rsh` is `POPT_ARG_STRING` (the short arm).
-/// - `options.c:2981-2985` - `--backup-dir`
-/// - `options.c:3062-3066` - `--partial-dir`
-/// - `options.c:3106-3109` - `--temp-dir`
-/// - `options.c:3119-3122` - `--copy-dest` / `--link-dest` / `--compare-dest`
+/// - `options.c:889` - `-e`/`--rsh` is `POPT_ARG_STRING` (the short arm).
+/// - `options.c:3535-3539` - `--backup-dir`
+/// - `options.c:3622-3626` - `--partial-dir`
+/// - `options.c:3674-3677` - `--temp-dir`
+/// - `options.c:3687-3690` - `--copy-dest` / `--link-dest` / `--compare-dest`
 ///   (via `alt_dest_opt(0)`)
-/// - `options.c:3143-3146` - `--files-from`
+/// - `options.c:3711-3714` - `--files-from`
 pub fn is_two_arg_server_long_flag(arg: &str) -> bool {
     matches!(
         arg,

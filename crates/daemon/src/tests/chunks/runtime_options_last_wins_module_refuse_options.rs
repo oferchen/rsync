@@ -1,7 +1,7 @@
 /// A `refuse options` directive repeated inside one module section replaces the
 /// earlier list instead of failing the load.
 ///
-/// upstream: loadparm.c:498-592 do_parameter() assigns unconditionally, so
+/// upstream: loadparm.c:516-610 do_parameter() assigns unconditionally, so
 /// rsync 3.5.1 refuses only the options the last directive named.
 #[test]
 fn runtime_options_last_wins_module_refuse_options() {

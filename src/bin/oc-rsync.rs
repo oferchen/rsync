@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     // is load-bearing rather than stylistic: raising it later would leave
     // already-spawned workers on the old limit.
     //
-    // upstream: main.c:1848 - the first statement of main().
+    // upstream: main.c:2060 - the first statement of main().
     core::fd_limit::raise_fd_limit();
 
     // Before any thread exists or any allocation-heavy work runs, so no
@@ -46,7 +46,7 @@ fn main() -> ExitCode {
     platform::env::unset_display_without_askpass();
 
     // Still before any thread exists: `setlocale` is not thread-safe.
-    // upstream: main.c:1911 `setlocale(LC_CTYPE, "")`.
+    // upstream: main.c:2124 `setlocale(LC_CTYPE, "")`.
     cli::init_process_locale();
 
     // Do NOT hold `StdoutLock`/`StderrLock` here. Both are process-wide

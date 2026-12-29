@@ -12,7 +12,7 @@ struct SessionParams<'a> {
     proxy_policy: ProxyProtocolPolicy,
     /// Daemon-wide `timeout`, bounding the pre-module handshake phase.
     ///
-    /// upstream: clientserver.c:1451 arms the handshake deadline from
+    /// upstream: clientserver.c:1535 arms the handshake deadline from
     /// `daemon_handshake_timeout(-1)`, i.e. `lp_timeout(-1)` - the GLOBAL
     /// value, read before any module is selected. `None` is upstream's
     /// `timeout <= 0`, which takes the built-in `DAEMON_HANDSHAKE_TIMEOUT`.
@@ -39,7 +39,7 @@ struct LegacySessionParams<'a> {
     reverse_lookup: bool,
     /// Daemon-wide `timeout`, bounding the pre-module handshake phase.
     ///
-    /// upstream: clientserver.c:1451 arms the handshake deadline from
+    /// upstream: clientserver.c:1535 arms the handshake deadline from
     /// `daemon_handshake_timeout(-1)`, i.e. `lp_timeout(-1)` - the GLOBAL
     /// value, read before any module is selected. `None` is upstream's
     /// `timeout <= 0`, which takes the built-in `DAEMON_HANDSHAKE_TIMEOUT`.
@@ -83,7 +83,7 @@ fn handle_session(
     //
     // ⚠ This block previously asserted the opposite ("deliberately left
     // untimed, matching upstream") on the strength of io_timeout staying 0
-    // until a module is selected (options.c:102). That reading was accurate
+    // until a module is selected (options.c:107). That reading was accurate
     // against the 3.4.4 pin and is FALSE at 3.5.0: `grep -c daemon_handshake`
     // over io.c and clientserver.c gives 0 at 3.4.4 and 6 at each 3.5.0 file.
     // The io_timeout premise is still true and simply does not carry the
@@ -137,7 +137,7 @@ fn handle_session(
         SessionStyle::Legacy => {
             // upstream: clientserver.c - the per-connection child owns its own
             // `exit_cleanup()`, so the code is the child's exit status and never
-            // reaches the listening parent's accept loop (cleanup.c:264).
+            // reaches the listening parent's accept loop (cleanup.c:285).
             handle_legacy_session(
                 stream,
                 peer,
@@ -160,7 +160,7 @@ fn handle_session(
 ///
 /// The refusal goes to the daemon log only; the client gets no greeting.
 ///
-/// upstream: clientserver.c:1506-1532 `start_daemon()` - after the PROXY
+/// upstream: clientserver.c:1593-1619 `start_daemon()` - after the PROXY
 /// header and the reverse lookup, before the `connect from` line, a failed
 /// `group_to_gid()` or `user_to_uid()` logs the line below (FLOG) and returns
 /// -1, which closes the connection with nothing sent.
@@ -188,7 +188,7 @@ fn refuse_unresolved_daemon_id(
 /// when the direct peer is not a trusted proxy and the connection must close
 /// with nothing sent.
 ///
-/// upstream: clientserver.c:1453-1456 - `start_daemon()` runs this for every
+/// upstream: clientserver.c:1537-1542 - `start_daemon()` runs this for every
 /// daemon session, the inetd one included, before any rsync protocol data:
 ///
 /// ```c
@@ -203,7 +203,7 @@ fn refuse_unresolved_daemon_id(
 /// `hosts deny`, `%h`, and every log line - so believing one from an arbitrary
 /// direct connection lets that connection choose its own source address.
 /// Upstream fail-closes: an unset trusted-proxy list rejects everyone
-/// (access.c:313-314).
+/// (access.c:388-389).
 fn admit_proxy_protocol_peer(
     stream: &mut DaemonStream,
     peer_addr: SocketAddr,
@@ -213,14 +213,14 @@ fn admit_proxy_protocol_peer(
     match proxy_policy.decide(peer_addr.ip()) {
         ProxyHeaderDecision::NotRequired => Ok(Some(peer_addr)),
         ProxyHeaderDecision::Untrusted => {
-            // upstream: clientserver.c:1403 - a plain FLOG line, `rprintf(FLOG,
+            // upstream: clientserver.c:1475 - a plain FLOG line, `rprintf(FLOG,
             // "proxy protocol rejected from untrusted peer %s (%s)\n", host,
             // addr)`. The 3.5.0 `proxy-protocol-trusted-peer` cell greps the
             // daemon log for it.
             if let Some(log) = log_sink {
-                // upstream: clientserver.c:1399 - `host` starts as the
+                // upstream: clientserver.c:1457 - `host` starts as the
                 // UNDETERMINED sentinel, and with forward DNS off
-                // (access.c:315) nothing ever replaces it, so the rejection
+                // (access.c:390) nothing ever replaces it, so the rejection
                 // line names UNDETERMINED regardless of `reverse lookup` - no
                 // lookup has run this early in the connection.
                 let host = module_state::UNDETERMINED_HOSTNAME;
@@ -332,7 +332,7 @@ fn write_limited(
 /// How a daemon session ended when it ended with a non-zero status.
 ///
 /// Upstream's per-connection child ends in `exit_cleanup()`, whose
-/// `log_exit()` trailer goes through `rwrite()` (log.c:1047-1048, :350-399).
+/// `log_exit()` trailer goes through `rwrite()` (log.c:1242-1243, :546-594).
 /// A refusal is reported before the multiplexed stream starts, so an rsh-run
 /// daemon's trailer reaches its stderr. A transfer that ran has already sent
 /// its own diagnostics to the peer, and the trailer it ends with is queued
@@ -347,7 +347,7 @@ pub(crate) enum SessionExit {
     /// pre-fork `Receiver` role.
     ///
     /// upstream: exclude.c:136 rprintf(FERROR), then exit_cleanup() and
-    /// log_exit() (log.c:1025-1051); rsync.c who_am_i().
+    /// log_exit() (log.c:1220-1246); rsync.c who_am_i().
     RefusedWithCause { exit: ExitCode, cause: String },
     /// The session was refused and has already written its cause and trailer
     /// where they belong, so the exit prints nothing more.
@@ -359,9 +359,9 @@ pub(crate) enum SessionExit {
     /// or a TCP child passes it to `_exit()`, so the process exits 255 and
     /// prints nothing.
     ///
-    /// upstream: clientserver.c:206-210, :1546-1547 (read_line_old() EOF),
-    /// main.c:1978 `return start_daemon(...)`, clientserver.c:1823 (inetd),
-    /// socket.c:770-773 `_exit(ret)`.
+    /// upstream: clientserver.c:229-233, :1633-1634 (read_line_old() EOF),
+    /// main.c:2191 `return start_daemon(...)`, clientserver.c:1909 (inetd),
+    /// socket.c:771-774 `_exit(ret)`.
     Aborted,
 }
 
@@ -446,7 +446,7 @@ fn end_session(state: ConnectionState, exit_code: Option<SessionExit>) -> Option
 /// 3. Client sends module name (or `#list`)
 ///
 /// Returns `Some(code)` when the session ended the way upstream's per-connection
-/// child ends on `exit_cleanup()` (currently only compat.c:875's
+/// child ends on `exit_cleanup()` (currently only compat.c:911's
 /// `RERR_UNSUPPORTED` auth-digest refusal). Upstream forks per connection, so the
 /// listening parent is unaffected; only the single-session entry points (stdio,
 /// inetd) turn the code into a process exit status.
@@ -477,14 +477,14 @@ fn handle_legacy_session(
 
     // DIS-4.a R2: write the cached newest-protocol greeting bytes directly,
     // skipping the per-accept `format!`/`push_str` chain.
-    // upstream: clientserver.c:459 output_daemon_greeting
+    // upstream: clientserver.c:493 output_daemon_greeting
     write_limited(
         reader.get_mut(),
         &mut limiter,
         cached_legacy_daemon_greeting(),
     )?;
 
-    // upstream: clientserver.c:164-176 exchange_protocols() - immediately after
+    // upstream: clientserver.c:220-232 exchange_protocols() - immediately after
     // the greeting the daemon dumps the MOTD file verbatim and appends a single
     // trailing newline (write_sbuf(f_out, "\n")), before reading the client's
     // version/module request. Emitting it here (rather than only in the module
@@ -505,7 +505,7 @@ fn handle_legacy_session(
     let mut session_exit_code: Option<SessionExit> = None;
     let mut early_input_data: Option<Vec<u8>> = None;
 
-    // upstream: clientserver.c:1451 - `set_daemon_handshake_timeout(
+    // upstream: clientserver.c:1535 - `set_daemon_handshake_timeout(
     // daemon_handshake_timeout(-1))` is armed before ANY peer input is read,
     // from the DAEMON-WIDE `timeout` (module -1). No module has been selected
     // here, and a module's own value can only shorten a LATER phase, so the
@@ -522,14 +522,14 @@ fn handle_legacy_session(
 
     // TCP_QUICKACK is one-shot; re-arm before each handshake read so every
     // round's ACK stays immediate across the multi-line greeting exchange.
-    // upstream: clientserver.c:1425,1427,1538 - every pre-module line is read
+    // upstream: clientserver.c:1508,1520,1635 - every pre-module line is read
     // into `char line[1024]`.
     while let Some(line) = match read_bounded_line(
         &mut DeadlineBufRead::new(&mut reader, deadline_socket.as_ref(), &deadline),
         HANDSHAKE_LINE_BUFSIZ,
     ) {
         Ok(line) => line,
-        // upstream: io.c:154-161 - the deadline is consulted at the wait, and an
+        // upstream: io.c:160-167 - the deadline is consulted at the wait, and an
         // elapsed one DIAGNOSES then exits RERR_TIMEOUT. The read error itself
         // is only the messenger: both the guard's own refusal and SO_RCVTIMEO
         // surface as TimedOut, so the deadline - not the errno - decides.
@@ -548,7 +548,7 @@ fn handle_legacy_session(
         }
         Err(error) => return Err(error),
     } {
-        // upstream: clientserver.c:184-217 exchange_protocols() (am_client == 0) -
+        // upstream: clientserver.c:196-240 exchange_protocols() (am_client == 0) -
         // the daemon validates the client's version greeting before proceeding,
         // refusing a line that is not a banner at all, or one that omits the
         // subprotocol value (protocol >= 30) or the digest name list
@@ -562,13 +562,13 @@ fn handle_legacy_session(
             write_limited(reader.get_mut(), &mut limiter, b"\n")?;
             reader.get_mut().flush()?;
             // FSM: -> Closing after the fatal @ERROR refusal.
-            // upstream: clientserver.c:213-244 - every greeting refusal in
+            // upstream: clientserver.c:236-267 - every greeting refusal in
             // exchange_protocols() returns -1, which start_daemon() passes on
-            // (clientserver.c:1542-1543), so the process exits 255.
+            // (clientserver.c:1629-1630), so the process exits 255.
             return Ok(end_session(conn_state, Some(SessionExit::Aborted)));
         }
         match parse_legacy_daemon_message(&line) {
-            // upstream: clientserver.c:1544-1548 start_daemon() - the version
+            // upstream: clientserver.c:1631-1635 start_daemon() - the version
             // line is read exactly once, by exchange_protocols(); the very next
             // read_line_old() is the request line whatever it contains. A
             // second `@RSYNCD:` banner is therefore a module name, not a
@@ -578,7 +578,7 @@ fn handle_legacy_session(
             // whole listener (workers.rs join_worker), so a peer could end the
             // daemon with two greeting lines.
             Ok(LegacyDaemonMessage::Version(version)) if negotiated_protocol.is_none() => {
-                // upstream: clientserver.c:203-207 exchange_protocols() -
+                // upstream: clientserver.c:226-230 exchange_protocols() -
                 // `daemon_auth_choices = strchr(buf + 9, ' ')` keeps the client's
                 // digest name list for negotiate_daemon_auth(). The Version
                 // variant carries only the version, so re-parse the raw line for
@@ -603,12 +603,12 @@ fn handle_legacy_session(
                     .map_err(transition_error)?;
                 continue;
             }
-            // upstream: clientserver.c:213 exchange_protocols() only sscanf's the
+            // upstream: clientserver.c:236 exchange_protocols() only sscanf's the
             // client's number; a version outside [MIN_PROTOCOL_VERSION,
             // MAX_PROTOCOL_VERSION] is still the greeting, never a module name.
-            // setup_protocol() refuses it after `@RSYNCD: OK` (compat.c:621-625),
+            // setup_protocol() refuses it after `@RSYNCD: OK` (compat.c:627-631),
             // so the session runs at the nearest supported version until then:
-            // ours for a newer peer (clientserver.c:242-243), the floor for an
+            // ours for a newer peer (clientserver.c:269-270), the floor for an
             // older one, which keeps upstream's newline-separated argv below 30.
             Err(NegotiationError::UnsupportedVersion(raw)) if negotiated_protocol.is_none() => {
                 client_digests = advertised_digests_in_greeting(&line)
@@ -629,14 +629,14 @@ fn handle_legacy_session(
             // So is any other `@RSYNCD: ...` payload, `@RSYNCD: OPTION ...`
             // included: upstream has no client-to-daemon option line, and
             // `start_daemon` reads exactly one request line after the greeting
-            // (clientserver.c:1541-1575), so it answers `@ERROR: Unknown module
+            // (clientserver.c:1638-1671), so it answers `@ERROR: Unknown module
             // '@RSYNCD: OPTION ...'`. Module parameters come only from the
             // operator's config and the daemon's own `--dparam`
-            // (loadparm.c:667 set_dparams()), never from the peer.
+            // (loadparm.c:685 set_dparams()), never from the peer.
             //
             // `@RSYNCD: EXIT` is no exception: start_daemon() has no case for
             // it, so it reaches lp_number() like any other name and is answered
-            // `@ERROR: Unknown module '@RSYNCD: EXIT'` (clientserver.c:1574-1579).
+            // `@ERROR: Unknown module '@RSYNCD: EXIT'` (clientserver.c:1661-1666).
             Ok(
                 LegacyDaemonMessage::Version(_)
                 | LegacyDaemonMessage::Other(_)
@@ -654,7 +654,7 @@ fn handle_legacy_session(
             Err(_) => {}
         }
 
-        // upstream: clientserver.c:1549-1560 - only the first request line may
+        // upstream: clientserver.c:1636-1647 - only the first request line may
         // be `#early_input=<len>`: the daemon reads <len> raw bytes and then
         // exactly one more line, which is the request whatever it holds. A
         // second `#early_input=` is therefore an unknown `#` command.
@@ -669,13 +669,13 @@ fn handle_legacy_session(
                     )?;
                     reader.get_mut().flush()?;
                     // FSM: -> Closing after the fatal @ERROR refusal.
-                    // upstream: clientserver.c:1551-1554 `return -1`.
+                    // upstream: clientserver.c:1648-1651 `return -1`.
                     return Ok(end_session(conn_state, Some(SessionExit::Aborted)));
                 }
                 EarlyInputLength::Valid(len) => {
                     let mut data = vec![0u8; len];
                     // upstream: the payload is read under the same handshake
-                    // deadline as the lines around it (clientserver.c:1545
+                    // deadline as the lines around it (clientserver.c:1642
                     // read_buf -> io.c safe_read).
                     match DeadlineBufRead::new(&mut reader, deadline_socket.as_ref(), &deadline)
                         .read_exact(&mut data)
@@ -692,9 +692,9 @@ fn handle_legacy_session(
                                 Some(SessionExit::Refused(ExitCode::Timeout)),
                             ));
                         }
-                        // upstream: clientserver.c:1556 `read_buf()` - EOF
+                        // upstream: clientserver.c:1643 `read_buf()` - EOF
                         // inside the payload reaches whine_about_eof()
-                        // (io.c:299-303), which prints this line and calls
+                        // (io.c:305-309), which prints this line and calls
                         // `exit_cleanup(RERR_STREAMIO)`. `stats.total_read`
                         // is still 0: the lines read so far came through
                         // read_line_old(), which does not count.
@@ -734,7 +734,7 @@ fn handle_legacy_session(
         break;
     }
 
-    // upstream: clientserver.c:823, 1169 - `set_daemon_handshake_timeout(0)`
+    // upstream: clientserver.c:859, 1209 - `set_daemon_handshake_timeout(0)`
     // DISARMS the deadline once the peer-driven phase ends, so local setup,
     // operator hooks and the transfer itself are never measured against it.
     // oc's analogue is clearing the socket timeout the clamp left behind: the
@@ -745,7 +745,7 @@ fn handle_legacy_session(
         let _ = socket.set_read_timeout(None);
     }
 
-    // upstream: clientserver.c:206-210, :1546-1547 - a failed `read_line_old()`
+    // upstream: clientserver.c:229-233, :1633-1634 - a failed `read_line_old()`
     // (EOF, or a line that overflows the buffer) before the greeting or the
     // request line returns -1 before any reply, so a session that never
     // produced a request line gets no listing and exits 255.
@@ -755,7 +755,7 @@ fn handle_legacy_session(
     };
 
     if request.is_empty() || request == "#list" {
-        // upstream: clientserver.c:1429 - `if (!*line || strcmp(line,
+        // upstream: clientserver.c:1513 - `if (!*line || strcmp(line,
         // "#list") == 0) { send_listing(); }` - both an empty module
         // name (the client connected with `rsync rsync://host/`) and an
         // explicit `#list` request fall through to the module listing.
@@ -771,7 +771,7 @@ fn handle_legacy_session(
         }
         respond_with_module_list(reader.get_mut(), &mut limiter, modules, messages)?;
     } else if request.starts_with('#') {
-        // upstream: clientserver.c:1436-1440 - `if (*line == '#') { io_printf(
+        // upstream: clientserver.c:1520-1524 - `if (*line == '#') { io_printf(
         // f_out, "@ERROR: Unknown command '%s'\n", line); return -1; }`. A
         // `#`-prefixed request that is neither `#list` (handled above) nor the
         // already-consumed `#early_input=` command is a command the daemon does
@@ -780,7 +780,7 @@ fn handle_legacy_session(
         // unknown-module response reserved for a bad module name. The client
         // treats `@ERROR` as fatal and closes without reading further.
         let error = AtError::UnknownCommand(sanitize_module_identifier(&request).into_owned());
-        // upstream: clientserver.c:1571 `return -1`.
+        // upstream: clientserver.c:1668 `return -1`.
         send_error(
             reader.get_mut(),
             &mut limiter,
@@ -817,7 +817,7 @@ fn handle_legacy_session(
 /// What the daemon prints when its client closes inside the `#early_input=`
 /// payload.
 ///
-/// upstream: io.c:299-301 whine_about_eof() - `RSYNC_NAME ": connection
+/// upstream: io.c:305-307 whine_about_eof() - `RSYNC_NAME ": connection
 /// unexpectedly closed (%s bytes received so far) [%s]\n"` with
 /// `stats.total_read` 0 and `who_am_i()` still `Receiver`.
 const EARLY_INPUT_EOF_MESSAGE: &str =
@@ -839,7 +839,7 @@ enum EarlyInputLength {
 /// The length is read as C `strtol(.., 10)` reads it: leading whitespace, an
 /// optional sign, then the digits, ignoring any tail; no digits reads as 0.
 ///
-/// upstream: clientserver.c:1549-1553 - `early_input_len = strtol(...)`, then
+/// upstream: clientserver.c:1636-1640 - `early_input_len = strtol(...)`, then
 /// `<= 0 || > BIGPATHBUFLEN` is refused with `@ERROR: invalid early_input
 /// length`.
 fn early_input_length(line: &str) -> EarlyInputLength {
@@ -1046,7 +1046,7 @@ mod session_runtime_tests {
         assert_eq!(early_input_length("#list"), EarlyInputLength::Absent);
     }
 
-    /// upstream: clientserver.c:1550-1553 - `strtol` reads a numeric prefix, so
+    /// upstream: clientserver.c:1637-1640 - `strtol` reads a numeric prefix, so
     /// a trailing tail is ignored, and anything that is not a positive length
     /// within `BIGPATHBUFLEN` is refused.
     #[test]

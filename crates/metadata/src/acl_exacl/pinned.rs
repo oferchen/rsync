@@ -10,10 +10,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/lib/acl.c:120-153` `acl_to_xattr()` - the on-disk layout
-//! - `rsync-3.5.2/lib/acl.c:350-389` `acl_set_common()` /
+//! - `lib/acl.c:120-153` `acl_to_xattr()` - the on-disk layout
+//! - `lib/acl.c:350-389` `acl_set_common()` /
 //!   `acl_del_default_common()` - the fd-driven set and default-ACL delete
-//! - `rsync-3.5.2/acls.c:1203,1302` `set_rsync_acl()` - the held-fd arm
+//! - `acls.c:1205,1304` `set_rsync_acl()` - the held-fd arm
 //!   taken instead of the path-based `sys_acl_set_file()`
 
 use std::ffi::OsString;
@@ -101,7 +101,7 @@ impl AclTarget<'_> {
         match self {
             Self::Fd(file) => file.set_permissions(fs::Permissions::from_mode(mode)),
             Self::NoFollow(path) => fs::set_permissions(path, fs::Permissions::from_mode(mode)),
-            // upstream: rsync.c:811 - do_chmod_atfd(dfd, leaf, new_mode).
+            // upstream: rsync.c:843 - do_chmod_atfd(dfd, leaf, new_mode).
             Self::At { dir, leaf } => fast_io::fchmodat(dir.as_fd(), leaf.as_os_str(), mode, true),
         }
     }
@@ -139,17 +139,17 @@ pub(super) fn apply_acls_pinned(
     let target = match pin_destination(destination, Some(confine_root)) {
         DestPin::Pinned(file) => AclTarget::Fd(file),
         DestPin::Parent { dir, leaf } if proc_self_fd_usable() => AclTarget::At { dir, leaf },
-        // upstream: acls.c:1315-1321 - with no held fd and no usable dirfd
+        // upstream: acls.c:1317-1323 - with no held fd and no usable dirfd
         // arm (a /proc-less namespace), fall back to the path-based set.
         DestPin::Parent { .. } => AclTarget::NoFollow(destination),
-        // upstream: rsync.c:597,800 - `xattr_refuse` skips set_acl_fdat().
+        // upstream: rsync.c:600,828 - `xattr_refuse` skips set_acl_fdat().
         DestPin::Refused => return Ok(()),
         DestPin::Path => AclTarget::NoFollow(destination),
     };
     if matches!(target, AclTarget::NoFollow(_))
         && fs::symlink_metadata(destination).is_ok_and(|m| m.file_type().is_symlink())
     {
-        // upstream: rsync.c:800 - a symlink leaf never receives an ACL.
+        // upstream: rsync.c:828 - a symlink leaf never receives an ACL.
         return Ok(());
     }
     let fail = |op: &'static str| move |e: io::Error| MetadataError::new(op, destination, e);
@@ -166,7 +166,7 @@ pub(super) fn apply_acls_pinned(
         write_ignoring_unsupported(target.set(ACL_XATTR_ACCESS, &encode(entries)))
             .map_err(fail("apply ACL from cache"))?;
 
-        // upstream: rsync.c:806-820 - setting the access ACL re-derives the
+        // upstream: rsync.c:837-851 - setting the access ACL re-derives the
         // permission bits and drops setuid/setgid/sticky; restore them.
         if let Some(mode) = mode.filter(|m| m & SPECIAL_MODE_BITS != 0) {
             let current = target.mode().map_err(fail("inspect permissions"))?;
@@ -392,7 +392,7 @@ mod tests {
     /// between the commit and the ACL apply must not carry the ACL outside.
     /// `acl_set_file` re-walks parents, so the path-based apply writes the
     /// victim; the confined pin refuses the escaping parent and skips.
-    /// upstream: rsync.c:582-597,800 + acls.c:1302.
+    /// upstream: rsync.c:585-600,828 + acls.c:1304.
     #[test]
     fn a_swapped_parent_does_not_carry_the_acl_outside_the_confine_root() {
         let (_tmp, root, outside) = fixture();
@@ -517,7 +517,7 @@ mod tests {
     /// A FIFO is pinned like upstream's `S_ISFIFO` arm, with `O_NONBLOCK`: the
     /// apply must return without a writer and still land the ACL. A blocking
     /// open would hang here rather than fail.
-    /// upstream: rsync.c:563-571.
+    /// upstream: rsync.c:566-574.
     #[test]
     fn a_fifo_entry_receives_the_acl_without_blocking() {
         let (_tmp, root, _outside) = fixture();
@@ -554,7 +554,7 @@ mod tests {
     /// A socket is never opened (upstream pins only regular files,
     /// directories and FIFOs), so its ACL goes through the confined parent
     /// dirfd and `/proc/self/fd`, never the re-resolved path.
-    /// upstream: acls.c:1300-1304 xacl_set_at(), lib/acl.c:232-255.
+    /// upstream: acls.c:1302-1306 xacl_set_at(), lib/acl.c:232-255.
     #[test]
     fn a_socket_entry_receives_the_acl_through_its_parent_dirfd() {
         let (_tmp, root, _outside) = fixture();
@@ -589,7 +589,7 @@ mod tests {
     /// a destination parent raced into a symlink out of the tree must not
     /// carry the source's ACL onto the outside file. The unconfined run is
     /// the control that proves the fixture redirects a path-based sync.
-    /// upstream: rsync.c:555-599,800 - a local copy's receiver half.
+    /// upstream: rsync.c:558-602,828 - a local copy's receiver half.
     #[test]
     fn a_local_copy_acl_sync_is_pinned_beneath_the_destination_root() {
         let (_tmp, root, outside) = fixture();

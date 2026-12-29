@@ -603,8 +603,8 @@ impl SshChildHandle {
     /// Polls the subprocess once without blocking and returns a drop guard that
     /// sends `SIGUSR1` when dropped if the child is still running.
     ///
-    /// Splitting the `WNOHANG` poll (`cleanup.c:146-153`) from `kill_all(SIGUSR1)`
-    /// (`cleanup.c:202-203`) lets the client print its own error before the
+    /// Splitting the `WNOHANG` poll (`cleanup.c:165-171`) from `kill_all(SIGUSR1)`
+    /// (`cleanup.c:220-221`) lets the client print its own error before the
     /// remote-shell child receives `SIGUSR1` and writes its own trailer to the
     /// inherited stderr.
     ///
@@ -643,7 +643,7 @@ impl SshChildHandle {
 /// Drop guard that signals a still-running remote-shell child with `SIGUSR1`.
 ///
 /// Mirrors `kill_all(SIGUSR1)` at the end of upstream `_exit_cleanup()`
-/// (`cleanup.c:202-203`) so the child receives `SIGUSR1` after the parent has
+/// (`cleanup.c:221-222`) so the child receives `SIGUSR1` after the parent has
 /// rendered its error message.
 pub struct CleanupChild {
     #[cfg(unix)]
@@ -671,7 +671,7 @@ impl Drop for CleanupChild {
     fn drop(&mut self) {
         #[cfg(unix)]
         if let Some(pid) = self.pid.take() {
-            // upstream: util1.c:707 kill_all() ignores kill()'s result.
+            // upstream: util1.c:840 kill_all() ignores kill()'s result.
             let _ = platform::signal::send_sigusr1(pid);
         }
         drop(

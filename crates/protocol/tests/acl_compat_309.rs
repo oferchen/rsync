@@ -17,9 +17,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:1604-1607` `recv_file_entry()` - ACLs read only when `preserve_acls` is set
+//! - `flist.c:1630-1633` `recv_file_entry()` - ACLs read only when `preserve_acls` is set
 //!   and the entry is not a symlink
-//! - `flist.c:2049-2050` `send_file_name()` - ACLs skipped for symlinks
+//! - `flist.c:2122-2123` `send_file_name()` - ACLs skipped for symlinks
 //! - `acls.c` - entire file guarded by `#ifdef SUPPORT_ACLS`
 
 use std::io::Cursor;
@@ -49,7 +49,7 @@ fn regular_file_entry() -> FileEntry {
 /// writer must not emit ACL data. The ACL-enabled write produces extra bytes
 /// for the ACL cache index varint.
 ///
-/// upstream: flist.c:send_file_entry() line 654 - `if (preserve_acls && !S_ISLNK(mode))`.
+/// upstream: flist.c:send_file_entry() line 983 - `if (preserve_acls && !S_ISLNK(mode))`.
 #[test]
 fn flist_writer_skips_acl_data_when_disabled() {
     let (protocol, compat) = proto30_setup();
@@ -168,7 +168,7 @@ fn reader_with_acls_fails_on_stream_without_acl_data() {
 
 // 2. Symlinks never carry ACL data
 
-/// upstream: flist.c:send_file_entry() line 654 - `send_acl()` is called for
+/// upstream: flist.c:send_file_entry() line 983 - `send_acl()` is called for
 /// all non-symlink entries. POSIX ACLs do not apply to symlinks.
 #[test]
 fn symlink_entries_skip_acl_data() {

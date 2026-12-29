@@ -77,7 +77,7 @@ pub struct GeneratorContext {
     /// [`Self::tracks_source_inodes`].
     ///
     /// 3.5.2 keeps no such record and compares only size and time before a
-    /// removal (sender.c:451-460); this keeps a file that was never copied.
+    /// removal (sender.c:457-466); this keeps a file that was never copied.
     pub(crate) source_inodes: Vec<fast_io::InodeId>,
     /// Send position of each entry in `file_list` (parallel array, filled by
     /// the sort).
@@ -88,7 +88,7 @@ pub struct GeneratorContext {
     /// for each sorted entry, where the walk put it. Only the order within one
     /// sub-list is meaningful.
     ///
-    /// upstream: flist.c:3057-3070 - `send_file_list()` writes each entry as it
+    /// upstream: flist.c:3149-3162 - `send_file_list()` writes each entry as it
     /// is made and sorts afterwards.
     pub(crate) send_positions: Vec<u32>,
     /// One-entry interning cache for [`Self::push_file_item`].
@@ -116,13 +116,13 @@ pub struct GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1772-1782` - `make_file()` reallocates `lastdir` only when
+    /// - `flist.c:1841-1851` - `make_file()` reallocates `lastdir` only when
     ///   the directory prefix differs from the previous entry's.
-    /// - `flist.c:1908-1909` - `file->dirname = lastdir` aliases that one
+    /// - `flist.c:1981-1982` - `file->dirname = lastdir` aliases that one
     ///   string from every entry in the directory.
     last_dirname: Option<Arc<Path>>,
     /// Whether the operand being walked is an absolute `--relative` one, whose
-    /// names are sent with their leading `/` (upstream: flist.c:2887-2888).
+    /// names are sent with their leading `/` (upstream: flist.c:2964-2965).
     /// Stamped onto every entry pushed while it is set.
     pub(crate) rooted_names: bool,
     /// Per-directory scoped filter chain for file list building and deletion.
@@ -164,8 +164,8 @@ pub struct GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:337-338` - `case FERROR_XFER: got_xfer_error = 1;`
-    /// - `cleanup.c:217-218` - `got_xfer_error` maps a zero exit to `RERR_PARTIAL`
+    /// - `log.c:606-607` - `case FERROR_XFER: got_xfer_error = 1;`
+    /// - `cleanup.c:236-237` - `got_xfer_error` maps a zero exit to `RERR_PARTIAL`
     pub(crate) got_xfer_error: bool,
     /// Diagnostics raised by the file-list walk, paired with the upstream log
     /// class that decides how a server frames them.
@@ -212,8 +212,8 @@ pub struct GeneratorContext {
     /// the operand being listed, or of the directory an incremental sub-list
     /// expands.
     ///
-    /// upstream: flist.c:107 `filesystem_dev`, set at flist.c:3000-3001 and
-    /// :2591.
+    /// upstream: flist.c:111 `filesystem_dev`, set at flist.c:3087-3088 and
+    /// :2668.
     pub(crate) filesystem_dev: Option<u64>,
     /// Test-only device override for the `-x` boundary check: returns the
     /// device to use for a path, or `None` to keep the real one. Lets a test
@@ -221,15 +221,15 @@ pub struct GeneratorContext {
     #[cfg(test)]
     pub(crate) device_override: Option<fn(&std::path::Path) -> Option<u64>>,
     /// Accumulated deletion statistics received via NDX_DEL_STATS messages.
-    /// (upstream: main.c:238-247 `read_del_stats()`)
+    /// (upstream: main.c:264-273 `read_del_stats()`)
     pub(crate) delete_stats: DeleteStats,
     /// Counters from an `NDX_DEL_STATS` read during the goodbye, owed back to
     /// the client by a server sender before its goodbye `NDX_DONE`
-    /// (upstream: rsync.c:339-341).
+    /// (upstream: rsync.c:344-346).
     pub(crate) del_stats_echo: Option<DeleteStats>,
     /// Per-type file-list tallies and `total_size`, accumulated as each entry
-    /// is written to the wire (upstream: `send_file_entry()`, flist.c:650-667,
-    /// 690-691). Feeds the `--stats` "Number of files" breakdown and the real
+    /// is written to the wire (upstream: `send_file_entry()`, flist.c:667-684,
+    /// 1019-1020). Feeds the `--stats` "Number of files" breakdown and the real
     /// "Total file size" on a push; accumulated at send time because
     /// INC_RECURSE drains sent segments from `file_list`.
     pub(crate) flist_send_stats: super::FlistSendStats,
@@ -241,7 +241,7 @@ pub struct GeneratorContext {
     /// Directory the sender is serving from, i.e. upstream's `curr_dir`.
     ///
     /// Upstream's sender `push_dir()`s into the `dir` half of each positional's
-    /// `dir`/`fn` split (flist.c:2850-2861) before walking it, and
+    /// `dir`/`fn` split (flist.c:2938-2949) before walking it, and
     /// `full_fname()` renders every diagnostic path relative to that directory.
     /// oc-rsync never `chdir()`s, so the same directory - the walk `base` - is
     /// recorded here as each source entry is walked and consumed by
@@ -279,33 +279,33 @@ pub struct GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:374-383` - `handle_stats()` `else if (write_batch)` arm,
+    /// - `main.c:400-409` - `handle_stats()` `else if (write_batch)` arm,
     ///   reached only when `am_sender` and `!am_server`.
     pub(crate) batch_stats_sink: Option<BatchStatsSink>,
     /// Shared handle on the raw wire byte counter for bytes written to the
     /// transport, below multiplex framing (upstream `stats.total_written`,
-    /// io.c:977). Sampled at the `handle_stats` point (main.c:1005-1006) so the
+    /// io.c:1047). Sampled at the `handle_stats` point (main.c:1062-1063) so the
     /// sender reports raw wire bytes - the count the client sender prints and the
     /// server sender transmits over the wire - instead of a logical token tally.
     /// `None` in unit tests, where the logical fallback is used.
     pub(crate) wire_write_counter: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Shared handle on the raw wire byte counter for bytes read from the
-    /// transport (upstream `stats.total_read`, io.c:938). Sampled alongside
+    /// transport (upstream `stats.total_read`, io.c:1002). Sampled alongside
     /// [`Self::wire_write_counter`] at the `handle_stats` point. `None` in unit
     /// tests, where the logical fallback is used.
     pub(crate) wire_read_counter: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Whether the RECEIVING peer can set symlink timestamps (upstream's
-    /// `receiver_symlink_times`, compat.c:92). Computed once at construction from
+    /// `receiver_symlink_times`, compat.c:97). Computed once at construction from
     /// the receiver's advertised capability - the client's `'L'` letter when we
     /// are the server, else the negotiated `CF_SYMLINK_TIMES` flag - and consulted
     /// only by [`Self::itemize_context`] to pick the position-4 `t`/`T` glyph for
     /// a symlink. Distinct from this process's own platform capability: a Unix
     /// server-sender must not itemize a symlink time a non-Unix receiver cannot
-    /// apply (upstream compat.c:775-782).
+    /// apply (upstream compat.c:791-798).
     pub(crate) receiver_symlink_times: bool,
     /// True when this server sender must write per-file lines to a daemon
     /// module's log file (`transfer logging = yes`), regardless of the client's
-    /// `-i`. Mirrors upstream `sender.c:508` (`itemizing = logfile_format_has_i`),
+    /// `-i`. Mirrors upstream `sender.c:555` (`itemizing = logfile_format_has_i`),
     /// which routes every processed entry through
     /// `maybe_log_item()`/`log_item(FLOG)`.
     pub(crate) daemon_log_active: bool,
@@ -330,7 +330,7 @@ pub struct GeneratorContext {
     /// The explicit source roots a non-daemon sender pinned by identity while
     /// building the file list; content opens resolve beneath them.
     ///
-    /// upstream: `flist.c:241-243` `sender_source_roots`
+    /// upstream: `flist.c:245-247` `sender_source_roots`
     pub(crate) source_roots: Arc<fast_io::SourceRoots>,
     /// The held `--files-from` base the list entries resolve beneath through
     /// the ownership walk; `None` whenever
@@ -341,7 +341,7 @@ pub struct GeneratorContext {
     /// the walk of a dot-dir line so `.` is answered from the opened directory
     /// instead of a second resolution by path.
     ///
-    /// upstream: flist.c:2927-2948 - change_pathname() enters the directory,
+    /// upstream: flist.c:3004-3030 - change_pathname() enters the directory,
     /// then the `.` name is stat'd inside it.
     pub(crate) files_from_dir_metadata: Option<io::Result<fast_io::EntryMetadata>>,
     /// The last whole-file sum sent, which `%C` shows for a transfer
@@ -378,12 +378,12 @@ impl GeneratorContext {
     ///
     /// The module root doubles as `curr_dir` until the walk records one,
     /// matching a server that has only `chdir()`ed into the module root
-    /// (`clientserver.c:1059`) and not yet into a source argument.
+    /// (`clientserver.c:1099`) and not yet into a source argument.
     ///
     /// # Upstream Reference
     ///
-    /// - `util1.c:1540-1547` - `p1 = curr_dir + module_dirlen` computed
-    ///   unconditionally; `util1.c:1548` - `if (module_id >= 0)` gating only
+    /// - `util1.c:1662-1669` - `p1 = curr_dir + module_dirlen` computed
+    ///   unconditionally; `util1.c:1670` - `if (module_id >= 0)` gating only
     ///   the suffix.
     pub(crate) fn full_fname_paths(&self) -> crate::full_fname::FullFnamePaths<'_> {
         let connection = &self.config.connection;
@@ -415,18 +415,18 @@ impl GeneratorContext {
         config: ServerConfig,
         pipeline: TransferPipeline,
     ) -> Self {
-        // upstream: flist.c:3212 - ndx_start = inc_recurse ? 1 : 0
+        // upstream: flist.c:3304 - ndx_start = inc_recurse ? 1 : 0
         let inc_recurse = handshake
             .compat_flags
             .is_some_and(|f| f.contains(CompatibilityFlags::INC_RECURSE));
         let initial_ndx_start = i32::from(inc_recurse);
 
-        // upstream: compat.c:665-667 - legacy (protocol < 30) peers verify the
+        // upstream: compat.c:672-682 - legacy (protocol < 30) peers verify the
         // append prefix, so promote plain `--append` to `--append-verify`.
         let mut config = config;
         config.promote_append_mode_for_protocol(handshake.protocol);
 
-        // upstream: compat.c:775-782 - on the sender, `receiver_symlink_times`
+        // upstream: compat.c:791-798 - on the sender, `receiver_symlink_times`
         // reflects the RECEIVER's capability, not our own platform. When we are
         // the server the receiver is the client, whose `'L'` letter rides
         // `client_info` (the `-e` string in `client_args` for daemon mode, or the
@@ -511,7 +511,7 @@ impl GeneratorContext {
     /// Arms per-file daemon-log collection for a server sender whose module has
     /// `transfer logging = yes`, recording whether the `log format` carries `%i`.
     ///
-    /// upstream: sender.c:508 `itemizing = am_server ? logfile_format_has_i : ...`.
+    /// upstream: sender.c:555 `itemizing = am_server ? logfile_format_has_i : ...`.
     pub fn enable_daemon_log(&mut self, format_has_i: bool) {
         self.daemon_log_active = true;
         self.daemon_logfile_format_has_i = format_has_i;
@@ -519,16 +519,16 @@ impl GeneratorContext {
 
     /// Routes each diagnostic this sender frames for the peer to the daemon log.
     ///
-    /// upstream: log.c:392-412 - a daemon's `rwrite()` logs every message before
+    /// upstream: log.c:588-601 - a daemon's `rwrite()` logs every message before
     /// framing it, whether or not the module has `transfer logging`.
     pub fn set_daemon_log_sink(&mut self, log: crate::progress::SharedDaemonLog) {
         self.daemon_log_sink = Some(log);
     }
     /// The `(%b, %c)` pair a log line prints for the entry carrying `iflags`.
     ///
-    /// upstream: log.c:789-796 - both are 0 without `ITEM_TRANSFER`; a
+    /// upstream: log.c:984-991 - both are 0 without `ITEM_TRANSFER`; a
     /// sender's `%b` is the data written and its `%c` the data read since
-    /// `remember_initial_stats()` (sender.c:645).
+    /// `remember_initial_stats()` (sender.c:696).
     pub(crate) fn transfer_byte_counts(&self, iflags: &super::item_flags::ItemFlags) -> (u64, u64) {
         if iflags.raw() & super::item_flags::ItemFlags::ITEM_TRANSFER != 0 {
             self.daemon_log_byte_counts.get()
@@ -540,18 +540,18 @@ impl GeneratorContext {
     /// Collects one per-file daemon-log row when daemon transfer logging is armed.
     ///
     /// The daemon sender's own FLOG write, independent of the client's `-i`.
-    /// Transferred items always log (upstream `sender.c:795` `log_item()` is
+    /// Transferred items always log (upstream `sender.c:884` `log_item()` is
     /// unconditional given `logfile_format`); non-transfer items follow
-    /// `maybe_log_item()`'s `am_server` gate (`log.c:875-885`): logged only when
+    /// `maybe_log_item()`'s `am_server` gate (`log.c:1155-1165`): logged only when
     /// the format carries `%i` and the item is significant or names an alternate
     /// basis. The `%i` string uses `is_sender = true` so the direction glyph is
-    /// `<` (op `send`, upstream `log.c:792-795` / `log.c:958`).
+    /// `<` (op `send`, upstream `log.c:987-990` / `log.c:1153`).
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:500` - `itemizing = am_server ? logfile_format_has_i : ...`
-    /// - `sender.c:585` - `maybe_log_item(file, iflags, itemizing, xname)`
-    /// - `sender.c:787` - `log_item(log_code, file, iflags, NULL)` per transfer
+    /// - `sender.c:555` - `itemizing = am_server ? logfile_format_has_i : ...`
+    /// - `sender.c:644` - `maybe_log_item(file, iflags, itemizing, xname)`
+    /// - `sender.c:884` - `log_item(log_code, file, iflags, NULL)` per transfer
     pub(crate) fn record_daemon_log(
         &self,
         ndx: usize,
@@ -598,7 +598,7 @@ impl GeneratorContext {
     /// `%f` joins in front of the name.
     ///
     /// upstream: log.c `case 'f'` - a sender joins `F_PATHNAME(file)`, the
-    /// `dir` half of the positional the entry came from (flist.c:2848-2877),
+    /// `dir` half of the positional the entry came from (flist.c:2936-2965),
     /// which a daemon sender resolves from the module root.
     fn daemon_log_dir(&self, ndx: usize) -> PathBuf {
         let (Some(base), Some(root)) = (
@@ -612,8 +612,8 @@ impl GeneratorContext {
 
     /// Remembers the whole-file sum just sent, for the next `%C` log row.
     ///
-    /// upstream: match.c:488 `sum_end(sender_file_sum)` - a global that
-    /// `log_item()` (sender.c:787) reads after `match_sums()` returns.
+    /// upstream: match.c:507 `sum_end(sender_file_sum)` - a global that
+    /// `log_item()` (sender.c:884) reads after `match_sums()` returns.
     pub(super) fn note_sender_file_sum(&self, sum: &[u8]) {
         if self.daemon_log_active {
             self.sender_file_sum.set(crate::progress::file_sum_buf(sum));
@@ -640,8 +640,8 @@ impl GeneratorContext {
     /// Attaches the raw wire byte counters used for `handle_stats()` reporting.
     ///
     /// Both counters must wrap the raw transport (below multiplex framing),
-    /// matching upstream's descriptor counters `stats.total_written` (io.c:977)
-    /// and `stats.total_read` (io.c:938). Must be set before [`run`](Self::run)
+    /// matching upstream's descriptor counters `stats.total_written` (io.c:1047)
+    /// and `stats.total_read` (io.c:1002). Must be set before [`run`](Self::run)
     /// for the sender to report raw wire byte totals.
     pub fn set_wire_counters(
         &mut self,
@@ -671,7 +671,7 @@ impl GeneratorContext {
     /// the sender touches an entry.
     ///
     /// Under INC_RECURSE the remote generator itemizes a directory by sending
-    /// its sub-list's gap NDX `ndx_start - 1` (generator.c:2787), which
+    /// its sub-list's gap NDX `ndx_start - 1` (generator.c:3324), which
     /// resolves to that sub-list's owning directory, so a directory row prints
     /// `.d.. sub/` rather than the previous segment's trailing file.
     ///
@@ -683,11 +683,11 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:394` - `read_ndx_and_attrs()` calls
+    /// - `rsync.c:399` - `read_ndx_and_attrs()` calls
     ///   `flist_for_ndx(ndx, "read_ndx_and_attrs")` for every index it returns.
-    /// - `rsync.c:951-983` - `flist_for_ndx()` prints `File-list index %d not
+    /// - `rsync.c:1038-1070` - `flist_for_ndx()` prints `File-list index %d not
     ///   in %d - %d (%s) [%s]` and exits `RERR_PROTOCOL`.
-    /// - `sender.c:552-558` - the gap resolves to `dir_flist->files[parent_ndx]`.
+    /// - `sender.c:609-615` - the gap resolves to `dir_flist->files[parent_ndx]`.
     pub(crate) fn flist_for_ndx(&self, wire_ndx: i32) -> io::Result<usize> {
         self.resolve_peer_ndx(wire_ndx, NdxSite::ReadNdxAndAttrs)
     }
@@ -702,7 +702,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:409-411` - `flist_for_ndx(ndx, "successful_send")`, then
+    /// - `sender.c:423-425` - `flist_for_ndx(ndx, "successful_send")`, then
     ///   `if (ndx < flist->ndx_start) exit_cleanup(RERR_PROTOCOL)`.
     pub(crate) fn successful_send_ndx(&self, wire_ndx: i32) -> io::Result<usize> {
         self.resolve_peer_ndx(wire_ndx, NdxSite::SuccessfulSend)
@@ -727,7 +727,7 @@ impl GeneratorContext {
         )?;
         match (slot, site) {
             (NdxSlot::Entry(flat), _) => {
-                // upstream: options.c:2232-2237, flist.c:2707-2711, 3054-3057 -
+                // upstream: options.c:2516-2521, flist.c:2784-2788, 3157-3160 -
                 // when `--iconv` is active (`need_unsorted_flist = 1`), both sides
                 // address `flist->files[]` in wire send order rather than sorted
                 // order because converted names may sort differently on the peer.
@@ -740,7 +740,7 @@ impl GeneratorContext {
                 }
             }
             (NdxSlot::Gap(Some(parent)), NdxSite::ReadNdxAndAttrs) => Ok(parent),
-            // upstream: sender.c:561-563 and sender.c:418-419 exit without a
+            // upstream: sender.c:610-612 and sender.c:424-425 exit without a
             // message of their own.
             (NdxSlot::Gap(None), NdxSite::ReadNdxAndAttrs)
             | (NdxSlot::Gap(_), NdxSite::SuccessfulSend) => Err(silent_protocol_exit()),
@@ -758,7 +758,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2812` - `ndx = i + cur_flist->ndx_start`
+    /// - `generator.c:3349` - `ndx = i + cur_flist->ndx_start`
     #[cfg(test)]
     pub(crate) fn flat_to_wire_ndx(&self, flat_idx: usize) -> i32 {
         let map = &self.incremental.ndx_map;
@@ -818,7 +818,7 @@ impl GeneratorContext {
     ///
     /// - `--hard-links`: `assign_hardlink_indices` (hlink.c:match_hard_links)
     ///   assigns leader NDX values across the whole sorted list at once.
-    /// - `--acls`: `collect_acl_id_mappings` (acls.c:820-826) builds the shared
+    /// - `--acls`: `collect_acl_id_mappings` (acls.c:822-828) builds the shared
     ///   ACL id-list from the whole file list before it is transmitted.
     /// - `--relative`: `send_implied_dirs` emits ancestor directories at mixed
     ///   depths, so the initial segment is not simply "one level per source".
@@ -842,13 +842,13 @@ impl GeneratorContext {
     ///
     /// Captures `preserve_mtimes` (from `--times` flag) and `receiver_symlink_times`
     /// (the RECEIVER's advertised symlink-time capability, resolved once in
-    /// [`Self::new`] per upstream compat.c:775-782) so `format_iflags` can
+    /// [`Self::new`] per upstream compat.c:791-798) so `format_iflags` can
     /// correctly distinguish `t` from `T` at position 4.
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:746-748` - symlink time: `T` when `!preserve_mtimes || !receiver_symlink_times`
-    /// - `log.c:755-756` - non-symlink time: `T` when `!preserve_mtimes`
+    /// - `log.c:1026-1028` - symlink time: `T` when `!preserve_mtimes || !receiver_symlink_times`
+    /// - `log.c:1035-1036` - non-symlink time: `T` when `!preserve_mtimes`
     pub(crate) fn itemize_context(&self) -> itemize::ItemizeContext {
         itemize::ItemizeContext {
             preserve_mtimes: self.config.flags.times,
@@ -864,10 +864,10 @@ impl GeneratorContext {
     /// # Upstream Reference
     ///
     /// Mirrors upstream's `saw_xattr_filter` gate in `rsync_xal_get()`
-    /// (xattrs.c:262-264), which consults
+    /// (xattrs.c:265-267), which consults
     /// `name_is_excluded(name, NAME_IS_XATTR, ALL_FILTERS)`. Note that when
     /// this returns `Some`, upstream skips the namespace test entirely: the
-    /// two branches at xattrs.c:262-269 are mutually exclusive.
+    /// two branches at xattrs.c:265-272 are mutually exclusive.
     /// Only the xattr-collection path consults this.
     #[cfg(any(unix, windows))]
     pub(crate) fn xattr_name_filter(&self) -> Option<&::filters::FilterSet> {
@@ -878,14 +878,14 @@ impl GeneratorContext {
     pub(crate) fn build_flist_writer(&self) -> protocol::flist::FileListWriter {
         use crate::shared::ChecksumFactory;
 
-        // upstream: acls.c:827 - ACL entry names are written only under
+        // upstream: acls.c:829 - ACL entry names are written only under
         // incremental recursion and when names (not numeric ids) are used.
         // Without inc_recurse the receiver remaps ACL ids through the id-list
         // (match_acl_ids), so no per-entry name is needed on the wire.
         let inc_recurse = self
             .compat_flags
             .is_some_and(|f| f.contains(protocol::CompatibilityFlags::INC_RECURSE));
-        // upstream: acls.c:946 - `if (inc_recurse && !numeric_ids)`; per-entry
+        // upstream: acls.c:948 - `if (inc_recurse && !numeric_ids)`; per-entry
         // ACL names travel only when names are active (`numeric_ids == 0`).
         let acl_send_names = inc_recurse && self.config.flags.numeric_ids.is_off();
 
@@ -904,7 +904,7 @@ impl GeneratorContext {
         .with_preserve_crtimes(self.config.flags.crtimes)
         .with_preserve_acls(self.config.flags.acls)
         .with_acl_send_names(acl_send_names)
-        // upstream: flist.c:710-711,716-717 - inline XMIT_*_NAME_FOLLOWS owner
+        // upstream: flist.c:727-728,737-738 - inline XMIT_*_NAME_FOLLOWS owner
         // names are emitted only under incremental recursion. Without it the
         // names travel solely in the trailing id-list (send_id_lists), so
         // gating inline emission on inc_recurse keeps the flist bytes identical
@@ -925,7 +925,7 @@ impl GeneratorContext {
         }
 
         if let Some(ref converter) = self.config.connection.iconv {
-            // upstream: compat.c:785-787 `sender_symlink_iconv = iconv_opt &&
+            // upstream: compat.c:801-803 `sender_symlink_iconv = iconv_opt &&
             // (... CF_SYMLINK_ICONV)`. Symlink-target iconv is gated separately
             // from filename iconv: only transcode targets when the peer
             // negotiated CF_SYMLINK_ICONV. A proto-30 / pre-3.1 peer receives
@@ -1013,7 +1013,7 @@ impl GeneratorContext {
             _ => {
                 let arc: Arc<Path> = Arc::from(base.as_path());
                 self.last_source_base = Some(Arc::clone(&arc));
-                // upstream: flist.c:2929-2937 - the list build leaves the
+                // upstream: flist.c:3006-3014 - the list build leaves the
                 // sender in the last operand's directory. One that vanished
                 // since its entry was read is reported by the request or
                 // the removal that enters it again.
@@ -1031,7 +1031,7 @@ impl GeneratorContext {
     /// so no comparison, encoding, or output can observe the difference; the
     /// per-entry allocation the constructor made is simply dropped.
     ///
-    /// upstream: flist.c:1776-1786, flist.c:1912-1913 (`lastdir`).
+    /// upstream: flist.c:1841-1851, flist.c:1981-1982 (`lastdir`).
     fn intern_dirname(&mut self, entry: &mut FileEntry) {
         match &self.last_dirname {
             Some(cached) if cached == entry.dirname() => {
@@ -1057,7 +1057,7 @@ impl GeneratorContext {
     /// `F_PATHNAME`, a slash, then the flist name, so the root entry reads
     /// `src/.` rather than `src`.
     ///
-    /// upstream: sender.c:573-584 - `path = F_PATHNAME(file); slash = "/";`,
+    /// upstream: sender.c:622-632 - `path = F_PATHNAME(file); slash = "/";`,
     /// both empty when the entry has no pathname.
     pub(crate) fn send_trace_name(&self, ndx: usize) -> String {
         let name = self.file_list[ndx].path().display();
@@ -1074,7 +1074,7 @@ impl GeneratorContext {
     /// Announces the source map and the `match_sums()` entry for entry `ndx`,
     /// on the delta and the whole-file path alike.
     ///
-    /// upstream: sender.c:771-780.
+    /// upstream: sender.c:860-869.
     pub(crate) fn trace_send_files_mapped(&self, ndx: usize, size: u64) {
         if logging::debug_gte(logging::DebugFlag::Deltasum, 2) {
             let name = self.send_trace_name(ndx);
@@ -1095,9 +1095,9 @@ impl GeneratorContext {
     ///
     /// Upstream's `use_secure_symlinks` condition is
     /// `am_daemon && (!am_chrooted || module_dirlen) && !symlink_optout_allowed()`,
-    /// and `am_chrooted` is assigned in exactly ONE place: `clientserver.c:1055`, inside
+    /// and `am_chrooted` is assigned in exactly ONE place: `clientserver.c:1095`, inside
     /// `rsync_module()`'s PER-MODULE `use chroot` handling. The daemon-level
-    /// `daemon chroot` deliberately leaves it 0 - `clientserver.c:1478-1490`
+    /// `daemon chroot` deliberately leaves it 0 - `clientserver.c:1575-1587`
     /// spells out why, since that chroot confines resolution to the daemon
     /// root, not to a module boundary, so modules sharing it stay
     /// distinguishable subtrees and the per-module defenses must keep firing.
@@ -1114,10 +1114,10 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `clientserver.c:1093` - the `use_secure_symlinks` assignment
-    /// - `clientserver.c:1055` - the only assignment of `am_chrooted`
-    /// - `clientserver.c:1478-1490` - why the daemon chroot does not set it
-    /// - `sender.c:651-709` - `sender_open_confined` vs `do_open_checklinks`
+    /// - `clientserver.c:1133` - the `use_secure_symlinks` assignment
+    /// - `clientserver.c:1095` - the only assignment of `am_chrooted`
+    /// - `clientserver.c:1575-1587` - why the daemon chroot does not set it
+    /// - `sender.c:728-786` - `sender_open_confined` vs `do_open_checklinks`
     pub(crate) fn source_open(&self) -> open_source::SourceOpen {
         let follow_symlinks = self.config.flags.copy_links || self.config.flags.copy_unsafe_links;
         let root = self
@@ -1127,7 +1127,7 @@ impl GeneratorContext {
                     .map(|root| Arc::new(fast_io::ConfinedSourceRoot::new(root)))
             })
             .clone();
-        // upstream: sender.c:694-702 - the pinned-root open applies only when
+        // upstream: sender.c:763-771 - the pinned-root open applies only when
         // no symlink-following mode is set; those keep do_open_checklinks().
         let pinned_roots = (root.is_none() && !follow_symlinks && !self.config.flags.copy_dirlinks)
             .then(|| Arc::clone(&self.source_roots));
@@ -1153,7 +1153,7 @@ impl GeneratorContext {
     /// non-daemon sender with none of `--copy-links`, `--copy-unsafe-links`,
     /// `--copy-dirlinks` or the `--insecure-links` opt-out.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:149-154` `filesfrom_owner_walk_active()`.
+    /// upstream: `syscall.c:168-173` `filesfrom_owner_walk_active()`.
     #[cfg(unix)]
     pub(in crate::generator) fn filesfrom_owner_walk_active(&self) -> bool {
         let flags = &self.config.flags;
@@ -1174,8 +1174,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/flist.c:2799-2803` - `change_dir(argv[0])`
-    /// - `rsync-3.5.2/util1.c:1351-1470` `change_dir()` - the `am_daemon` arms,
+    /// - `flist.c:2876-2880` - `change_dir(argv[0])`
+    /// - `util1.c:1473-1592` `change_dir()` - the `am_daemon` arms,
     ///   and the plain `chdir()` of a sender
     ///
     /// # Errors
@@ -1197,7 +1197,7 @@ impl GeneratorContext {
     /// Holds the `--files-from` base, the source argument upstream's sender
     /// `chdir`s into before reading the list, while the walk is active.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:2799-2803` `change_dir(argv[0])`.
+    /// upstream: `flist.c:2876-2880` `change_dir(argv[0])`.
     ///
     /// # Errors
     ///
@@ -1224,11 +1224,11 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `syscall.c:163` `confinement_root()` - `am_daemon ? module_dir :
+    /// - `syscall.c:183` `confinement_root()` - `am_daemon ? module_dir :
     ///   confine_root`. The daemon arm wins unconditionally: its module
     ///   directory is already the boundary, and `--confine-root` arrives in a
     ///   peer-supplied argv where honouring it could only WIDEN the module
-    ///   (`options.c:2391-2395` nulls it out for a daemon before it is read).
+    ///   (`options.c:2862-2866` nulls it out for a daemon before it is read).
     pub(crate) fn confine_root(&self) -> Option<PathBuf> {
         confinement_root(&self.config.connection)
     }
@@ -1246,11 +1246,11 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:470-480` `scan_readlink()` - `do_readlink_atfd(scan_dirfd,
+    /// - `flist.c:492-502` `scan_readlink()` - `do_readlink_atfd(scan_dirfd,
     ///   basename)` when the leaf sits directly inside the scanned directory.
-    /// - `flist.c:2256-2295` `secure_opendir()` - the confined open that
+    /// - `flist.c:2333-2379` `secure_opendir()` - the confined open that
     ///   produces `scan_dirfd` for a daemon.
-    /// - `util1.c:1313` `change_dir()` - the per-argument descent, confined
+    /// - `util1.c:1435` `change_dir()` - the per-argument descent, confined
     ///   with `secure_relative_open()` for a non-chrooted daemon.
     ///
     /// The confined branch is Unix-only, matching
@@ -1260,7 +1260,7 @@ impl GeneratorContext {
     /// producer of a module confinement root - is itself Unix-only. On non-Unix
     /// this is the plain `read_link` it has always been.
     pub(in crate::generator) fn read_source_link(&self, full_path: &Path) -> io::Result<PathBuf> {
-        // upstream: flist.c:480-481 scan_readlink() - a list entry is read
+        // upstream: flist.c:499-500 scan_readlink() - a list entry is read
         // through the ownership walk.
         #[cfg(unix)]
         if let Some(base) = self.files_from_base.as_deref() {
@@ -1336,29 +1336,29 @@ impl GeneratorContext {
     ///
     /// The activation threshold differs by mode:
     ///
-    /// **Server mode** (daemon sender - `main.c:1306-1311` `start_server am_sender`):
-    /// - For protocol >= 30, `need_messages_from_generator = 1` (compat.c:788)
+    /// **Server mode** (daemon sender - `main.c:1420-1425` `start_server am_sender`):
+    /// - For protocol >= 30, `need_messages_from_generator = 1` (compat.c:813)
     /// - `if (need_messages_from_generator) io_start_multiplex_in(f_in);`
     ///
-    /// **Client mode** (client pushing to daemon - `main.c:1396-1397` `client_run am_sender`):
+    /// **Client mode** (client pushing to daemon - `main.c:1518-1519` `client_run am_sender`):
     /// - `if (protocol_version >= 31 || (!filesfrom_host && protocol_version >= 23))`
     /// - We don't support filesfrom, so this simplifies to >= 23
     ///
-    /// **`--remove-source-files`** (`options.c:2252-2260`): the sender must
+    /// **`--remove-source-files`** (`options.c:2674-2682`): the sender must
     /// receive `MSG_SUCCESS` before it may unlink a source, so upstream sets
     /// `need_messages_from_generator = 1` unconditionally when the flag is
     /// active, forcing input multiplex regardless of protocol version. Both
     /// peers share the option, so both force it and the stream stays in sync.
     #[must_use]
     pub(crate) const fn should_activate_input_multiplex(&self) -> bool {
-        // upstream: options.c:2291-2299 - --remove-source-files always needs the
+        // upstream: options.c:2674-2682 - --remove-source-files always needs the
         // generator->sender message channel so MSG_SUCCESS can drive the
         // deferred unlink, independent of protocol version.
         if self.config.flags.remove_source_files {
             return true;
         }
         if self.config.connection.client_mode {
-            // Client mode: >= 23 (upstream main.c:1325-1326, no filesfrom)
+            // Client mode: >= 23 (upstream main.c:1439-1440, no filesfrom)
             self.protocol.supports_multiplex_io()
         } else {
             // Server mode: >= 30 (need_messages_from_generator)
@@ -1421,7 +1421,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:337-338` - `case FERROR_XFER: got_xfer_error = 1;`
+    /// - `log.c:606-607` - `case FERROR_XFER: got_xfer_error = 1;`
     #[must_use]
     pub const fn got_xfer_error(&self) -> bool {
         self.got_xfer_error
@@ -1455,8 +1455,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:656-745` - one open, `do_fstat` and the `IS_DEVICE` guard,
-    ///   then `map_file(fd, st.st_size, ...)` at `sender.c:759` feeds
+    /// - `sender.c:733-838` - one open, `do_fstat` and the `IS_DEVICE` guard,
+    ///   then `map_file(fd, st.st_size, ...)` at `sender.c:852` feeds
     ///   `match_sums()` and the whole-file sum alike.
     pub(crate) fn open_delta_source(
         &self,
@@ -1490,7 +1490,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:656-745` - one open, `do_fstat`, the `IS_DEVICE` guard and
+    /// - `sender.c:733-838` - one open, `do_fstat`, the `IS_DEVICE` guard and
     ///   `get_device_size`, then reads of `st.st_size` bytes.
     pub(crate) fn open_source_unbuffered(
         &self,
@@ -1544,7 +1544,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:729-745` - `do_fstat` (exit `RERR_FILEIO` on failure),
+    /// - `sender.c:788-838` - `do_fstat` (exit `RERR_FILEIO` on failure),
     ///   `IS_DEVICE(st.st_mode)` guard (`RERR_PROTOCOL`), and
     ///   `st.st_size = get_device_size(fd, fname)` for a 0-length device.
     fn fstat_source_guard(&self, file: &mut std::fs::File) -> std::io::Result<OpenedSource> {
@@ -1557,7 +1557,7 @@ impl GeneratorContext {
         #[cfg(unix)]
         let size = match source_device_guard(&metadata, self.config.flags.copy_devices)? {
             Some(size) => size,
-            // upstream: sender.c:753 - st.st_size = get_device_size(fd, fname).
+            // upstream: sender.c:838 - st.st_size = get_device_size(fd, fname).
             None => get_device_size(file)?,
         };
         #[cfg(not(unix))]
@@ -1600,8 +1600,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3223 flist_free()` - frees completed file list segments
-    /// - `sender.c:533` - `flist_free(first_flist)` in sender transfer loop
+    /// - `flist.c:3326 flist_free()` - frees completed file list segments
+    /// - `sender.c:590` - `flist_free(first_flist)` in sender transfer loop
     pub(crate) fn reclaim_oldest_segment(&mut self) {
         let Some((start, end)) = self.incremental.ndx_map.reclaimable_range() else {
             return;
@@ -1767,7 +1767,7 @@ pub(crate) fn sender_fstat_error(source: &std::io::Error) -> std::io::Error {
 ///
 /// # Upstream Reference
 ///
-/// - `sender.c:732-746` - `if (IS_DEVICE(st.st_mode)) { if (!copy_devices) ...
+/// - `sender.c:792-839` - `if (IS_DEVICE(st.st_mode)) { if (!copy_devices) ...
 ///   exit_cleanup(RERR_PROTOCOL); if (st.st_size == 0) st.st_size =
 ///   get_device_size(fd, fname); }`.
 #[cfg(unix)]
@@ -1779,7 +1779,7 @@ fn source_device_guard(
     let file_type = metadata.file_type();
     if file_type.is_block_device() || file_type.is_char_device() {
         if !copy_devices {
-            // upstream: sender.c:749-751 - rprintf(FERROR, "attempt to copy
+            // upstream: sender.c:834-836 - rprintf(FERROR, "attempt to copy
             // device contents without --copy-devices\n") + exit_cleanup(RERR_PROTOCOL).
             return Err(protocol::protocol_violation(
                 "attempt to copy device contents without --copy-devices",
@@ -1797,7 +1797,7 @@ fn source_device_guard(
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:1775 get_device_size` - `lseek(fd, 0, SEEK_END)` yields the
+/// - `flist.c:1844 get_device_size` - `lseek(fd, 0, SEEK_END)` yields the
 ///   size; `lseek(fd, 0, SEEK_SET)` rewinds. A seek failure logs and returns
 ///   `0` upstream, so the transfer degrades to an empty stream rather than
 ///   aborting; the rewind failure is likewise non-fatal.
@@ -1987,7 +1987,7 @@ mod source_base_windows_tests {
 
 #[cfg(all(test, unix))]
 mod device_guard_tests {
-    //! Sender device guard (`sender.c:732-746`): a device source without
+    //! Sender device guard (`sender.c:792-839`): a device source without
     //! `--copy-devices` must abort with `RERR_PROTOCOL`, a device with
     //! `--copy-devices` defers to `get_device_size`, and a regular file
     //! reports its fstat length.
@@ -2017,7 +2017,7 @@ mod device_guard_tests {
     }
 
     /// With `--copy-devices` a 0-length device defers size resolution to
-    /// `get_device_size` (upstream `sender.c:753`), signalled by `Ok(None)`.
+    /// `get_device_size` (upstream `sender.c:838`), signalled by `Ok(None)`.
     #[test]
     fn char_device_with_copy_devices_defers_size_resolution() {
         let metadata = std::fs::metadata("/dev/null").expect("/dev/null present");
@@ -2062,14 +2062,14 @@ mod device_guard_tests {
 ///
 /// # Upstream Reference
 ///
-/// - `syscall.c:381-383` - `ona_open()` returns `open(path, flags, mode)` when
+/// - `syscall.c:506-508` - `ona_open()` returns `open(path, flags, mode)` when
 ///   `symlink_optout_allowed()`, above every use of `confinement_root()`.
-/// - `syscall.c:163-173` - `confinement_root()` - `am_daemon ? module_dir :
+/// - `syscall.c:183-193` - `confinement_root()` - `am_daemon ? module_dir :
 ///   confine_root`. The daemon arm wins unconditionally: its module directory
 ///   is already the boundary, and `--confine-root` arrives in a peer-supplied
 ///   argv where honouring it could only WIDEN the module
-///   (`options.c:2400-2404` nulls it out for a daemon before it is read).
-/// - `syscall.c:167-171` - `symlink_optout_allowed()`.
+///   (`options.c:2871-2875` nulls it out for a daemon before it is read).
+/// - `syscall.c:187-191` - `symlink_optout_allowed()`.
 fn confinement_root(connection: &crate::config::ConnectionConfig) -> Option<PathBuf> {
     // The opt-out is read on the SAME axis as the root, because upstream's two
     // arms read disjoint state: a daemon consults `lp_insecure_links(module_id)`
@@ -2091,7 +2091,7 @@ fn confinement_root(connection: &crate::config::ConnectionConfig) -> Option<Path
 }
 
 /// A bare `exit_cleanup(RERR_PROTOCOL)`: the run ends on the standard exit
-/// line alone, whose text is upstream's name for the code (log.c:90).
+/// line alone, whose text is upstream's name for the code (log.c:105).
 fn silent_protocol_exit() -> io::Error {
     protocol::bare_protocol_exit()
 }
@@ -2099,12 +2099,12 @@ fn silent_protocol_exit() -> io::Error {
 /// Where a peer-supplied NDX is read, which decides what a gap slot means.
 ///
 /// upstream passes the same site to `flist_for_ndx()` as its
-/// `fatal_error_loc` (`rsync.c:951`).
+/// `fatal_error_loc` (`rsync.c:1038`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NdxSite {
-    /// An item request: a gap names its list's directory (`sender.c:552-558`).
+    /// An item request: a gap names its list's directory (`sender.c:609-615`).
     ReadNdxAndAttrs,
-    /// A `MSG_SUCCESS` confirmation: a gap is refused (`sender.c:410-411`).
+    /// A `MSG_SUCCESS` confirmation: a gap is refused (`sender.c:424-425`).
     SuccessfulSend,
 }
 

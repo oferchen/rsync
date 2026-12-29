@@ -1,8 +1,8 @@
 //! Receive-time `--stats` counters: per-type tallies and the total size.
 //!
 //! Upstream bumps `stats.num_dirs` / `num_symlinks` / `num_devices` /
-//! `num_specials` in `recv_file_list()`'s read loop (`flist.c:3236-3249`) and
-//! `stats.total_size` in `recv_file_entry()` (`flist.c:1613-1614`), i.e. as
+//! `num_specials` in `recv_file_list()`'s read loop (`flist.c:3339-3352`) and
+//! `stats.total_size` in `recv_file_entry()` (`flist.c:1639-1640`), i.e. as
 //! each entry arrives and before `flist_sort_and_clean()` tombstones anything.
 //! The receiver mirrors that so the figures survive the release of completed
 //! INC_RECURSE segments and count exactly what upstream counts.
@@ -92,7 +92,7 @@ fn walk(list: &[FileEntry]) -> ((u64, u64, u64, u64), u64) {
 /// Releasing completed INC_RECURSE segments must not change `--stats`.
 ///
 /// WHY: the receiver frees finished sub-list segments mid-transfer (upstream
-/// `flist_free()`, receiver.c:978), zeroing their entries. A figure derived by
+/// `flist_free()`, receiver.c:1052), zeroing their entries. A figure derived by
 /// walking the list at the end would then count every freed entry as nothing
 /// and print a smaller "Number of files" breakdown and "Total file size" than
 /// upstream, whose counters were bumped as the entries arrived.
@@ -262,7 +262,7 @@ fn counters_match_list_walk_without_inc_recurse() {
 /// A `--delete-missing-args` mode-0 placeholder counts as a special.
 ///
 /// WHY: upstream's receiver tallies with a final `else stats.num_specials++`
-/// (flist.c:3248-3249), so the mode-0 entry lands in `special`, not in the
+/// (flist.c:3351-3352), so the mode-0 entry lands in `special`, not in the
 /// `reg` remainder. Measured against rsync 3.5.1: pulling an existing `a` plus
 /// a missing `nope` with `--delete-missing-args --stats` reports
 /// `Number of files: 2 (reg: 1, special: 1)`.
@@ -271,7 +271,7 @@ fn missing_args_placeholder_counts_as_special() {
     let handshake = test_handshake();
     let protocol = handshake.protocol;
     let mut config = test_config();
-    // upstream: flist.c:1201-1204 - a mode-0 entry is legal only under
+    // upstream: flist.c:1218-1222 - a mode-0 entry is legal only under
     // `--delete-missing-args`.
     config.file_selection.delete_missing_args = true;
     let mut ctx = ReceiverContext::new_for_test(&handshake, config);

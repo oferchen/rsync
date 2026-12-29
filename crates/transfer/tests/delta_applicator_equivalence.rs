@@ -3,7 +3,7 @@
 //! Proves `DeltaApplicator` reconstructs files byte-for-byte identically to
 //! the receiver token loop it replaced (the former `apply_delta_tokens` in
 //! `receiver/transfer/sync.rs`), including the compressed (`-z`) `see_token`
-//! dictionary-sync step (upstream `receiver.c:636` -> `token.c:688`
+//! dictionary-sync step (upstream `receiver.c:663` -> `token.c:688`
 //! `see_deflate_token()`).
 //!
 //! For the SAME basis + SAME constructed token stream, each test runs two
@@ -156,7 +156,7 @@ fn expected_output(ops: &[Op], payload: &[u8], block_len: usize) -> Vec<u8> {
 /// `DeltaApplicator`). Mirrors it step-for-step so the equivalence assertion
 /// compares `DeltaApplicator` against that behaviour - including the critical
 /// `token_reader.see_token(block_data)` after each block ref (upstream
-/// `receiver.c:636` -> `token.c:688`).
+/// `receiver.c:663` -> `token.c:688`).
 #[derive(Debug)]
 struct ReferenceResult {
     literal_bytes: u64,
@@ -242,13 +242,13 @@ fn reference_apply<R: Read>(
                 let block_data = map.map_ptr(offset, bytes_to_copy)?;
                 write_chunk(&mut out, &mut sparse_state, block_data)?;
                 verifier.update(block_data);
-                // upstream: receiver.c:636 see_token() -> token.c:688 see_deflate_token().
+                // upstream: receiver.c:663 see_token() -> token.c:688 see_deflate_token().
                 token_reader.see_token(block_data)?;
             }
         }
     }
 
-    // Trailing whole-file checksum verification (upstream: receiver.c:677-687).
+    // Trailing whole-file checksum verification (upstream: receiver.c:712-722).
     let checksum_len = verifier.digest_len();
     let mut expected_buf = [0u8; ChecksumVerifier::MAX_DIGEST_LEN];
     reader.read_exact(&mut expected_buf[..checksum_len])?;
@@ -279,7 +279,7 @@ fn reference_apply<R: Read>(
     let file = out
         .into_inner()
         .map_err(|e| std::io::Error::other(e.to_string()))?;
-    // upstream: fileio.c:47 sparse_end() -> do_ftruncate(f, size). finish() only
+    // upstream: fileio.c:50 sparse_end() -> do_ftruncate(f, size). finish() only
     // seeks over the trailing hole; the caller establishes the logical length via
     // set_len, mirroring DeltaApplicator. Punching in-basis holes is a block
     // deallocation that reads back as zeros identically to the truncated tail, so
@@ -649,8 +649,8 @@ fn equivalence_checksum_mismatch_both_invalid() {
 /// writer to the logical offset before the next write, so the hole started
 /// late and every following byte shifted. The applicator must never reposition
 /// between tokens.
-// upstream: receiver.c:579 write_file() - no lseek between tokens;
-// fileio.c:84 flush_sparse_hole() flushes from the current position.
+// upstream: receiver.c:606 write_file() - no lseek between tokens;
+// fileio.c:87 flush_sparse_hole() flushes from the current position.
 #[test]
 fn sparse_copy_ending_in_zeros_keeps_following_tokens_in_place() {
     let block_len = BLOCK_LEN as usize;

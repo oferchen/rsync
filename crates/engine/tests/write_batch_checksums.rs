@@ -6,10 +6,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:1819-1820` `make_file()` - hashes each regular file listed.
-//! - `flist.c:986-994` `send_file_entry()` - writes the sum.
-//! - `compat.c:414-416` `getenv_nstr()` - MD5 in a batch, MD4 below protocol 30.
-//! - `checksum.c:419-554` `file_checksum()` - takes no seed.
+//! - `flist.c:1884-1885` `make_file()` - hashes each regular file listed.
+//! - `flist.c:1003-1011` `send_file_entry()` - writes the sum.
+//! - `compat.c:418-420` `getenv_nstr()` - MD5 in a batch, MD4 below protocol 30.
+//! - `checksum.c:513-642` `file_checksum()` - takes no seed.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -96,7 +96,7 @@ fn sum(protocol: i32, data: &[u8]) -> Vec<u8> {
 }
 
 /// 0, 64 and 1024 bytes: rsync's MD4 treats exact multiples of its block
-/// apart (checksum.c:542).
+/// apart (checksum.c:630).
 fn contents() -> [(&'static str, Vec<u8>); 5] {
     [
         ("empty", Vec::new()),

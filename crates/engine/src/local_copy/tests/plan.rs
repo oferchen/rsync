@@ -236,7 +236,7 @@ fn an_empty_file_list_plan_transfers_nothing() {
     assert!(base.join("f").exists());
 }
 
-/// upstream: flist.c:2799-2803 - the sender's `change_dir()` fails before the
+/// upstream: flist.c:2876-2880 - the sender's `change_dir()` fails before the
 /// receiver looks at the destination.
 #[test]
 fn an_empty_file_list_plan_enters_its_base_first() {

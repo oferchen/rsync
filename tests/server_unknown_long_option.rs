@@ -2,11 +2,11 @@
 //! path.
 //!
 //! upstream: the server parses its argv with the same popt table as the client
-//! (options.c:1497), so `-M--bogus-opt` makes it print
+//! (options.c:1746), so `-M--bogus-opt` makes it print
 //! `--bogus-opt: unknown option` and exit RERR_SYNTAX (1) before it touches
 //! the destination; the client then exits 12. A real path never reaches the
 //! server looking like an option: `safe_arg()` sends a filename that starts
-//! with `-` as `./-...` (options.c:2709).
+//! with `-` as `./-...` (options.c:3252).
 
 #![cfg(unix)]
 
@@ -100,8 +100,8 @@ fn server_refuses_an_unknown_remote_long_option_without_writing_anything() {
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     assert_eq!(output.status.code(), Some(12), "{stderr}");
-    // upstream: options.c:2089 prefixes the popt text with `on remote
-    // machine: ` when am_server, then main.c:1913 exits RERR_SYNTAX.
+    // upstream: options.c:2381 prefixes the popt text with `on remote
+    // machine: ` when am_server, then main.c:2130 exits RERR_SYNTAX.
     let mut lines = stderr.lines();
     assert_eq!(
         lines.next(),
@@ -122,7 +122,7 @@ fn server_refuses_an_unknown_remote_long_option_without_writing_anything() {
 }
 
 /// A long option the server does know still passes: `--protocol=N` is an
-/// ordinary server option (options.c:860), not a path and not a refusal.
+/// ordinary server option (options.c:912), not a path and not a refusal.
 #[test]
 fn a_known_remote_long_option_is_still_accepted() {
     let fixture = fixture();

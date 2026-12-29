@@ -27,7 +27,7 @@ impl GeneratorContext {
     ///
     /// That number is the sub-list's `ndx_start` plus the leader's send
     /// position in it, and a sub-list opens one NDX past the previous one's end
-    /// (flist.c:3511 `prev->ndx_start + prev->used + 1`). A follower whose
+    /// (flist.c:3614 `prev->ndx_start + prev->used + 1`). A follower whose
     /// leader sits in an earlier sub-list therefore names that leader's
     /// absolute NDX, which upstream's receiver resolves through `prior_hlinks`
     /// (hlink.c:125-141) and rejects when it lands before the current sub-list
@@ -39,7 +39,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:824-831` `send_file_entry()` - the idev table persists across
+    /// - `flist.c:845-852` `send_file_entry()` - the idev table persists across
     ///   sub-lists and stores `first_ndx + ndx`, `ndx` being `flist->used`
     ///   before the sub-list is sorted
     /// - `hlink.c:idev_find()` - two-level (dev, ino) hashtable lookup
@@ -113,7 +113,7 @@ impl GeneratorContext {
             lookup_group_name_cached, lookup_user_name_cached, no_id_unless_converter_failed,
         };
 
-        // upstream: flist.c:791-801 gates add_uid()/add_gid() on `!numeric_ids`, so
+        // upstream: flist.c:808-818 gates add_uid()/add_gid() on `!numeric_ids`, so
         // the id-list is populated only when names are active (`numeric_ids ==
         // 0`). Both daemon-forced and explicit numeric-ids leave it empty.
         if self.config.flags.numeric_ids.maps_numeric() {
@@ -133,7 +133,7 @@ impl GeneratorContext {
                     // A converter that could not answer is not "this uid
                     // has no name": upstream exits rather than send a file
                     // list whose ownership the operator's converter never
-                    // vouched for (clientserver.c:1326, :1333).
+                    // vouched for (clientserver.c:1380, :1387).
                     let name = no_id_unless_converter_failed(lookup_user_name_cached(uid))?;
                     self.uid_list.add_id(uid, name);
                 }

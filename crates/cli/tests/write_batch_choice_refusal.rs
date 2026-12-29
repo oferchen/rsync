@@ -1,13 +1,13 @@
 //! Oracle cells: a batch recording refuses a forced checksum or compress
 //! choice the way rsync 3.5.2 does.
 //!
-//! upstream: compat.c:414-416 getenv_nstr() pins both negotiation lists to the
+//! upstream: compat.c:418-420 getenv_nstr() pins both negotiation lists to the
 //! old-style choice (`md5`, `md4` below protocol 30, and `zlib`) while
 //! `write_batch` is set. Only a server sees the pin: a local copy's forked
 //! child shares the client's `write_batch`, and a push forwards
-//! `--only-write-batch=X` to its receiver (options.c:3091-3092). That server
-//! refuses any other forced choice (compat.c:448-451) with exit 4, and the
-//! client, meeting the closed stream, exits 12 (io.c:299-303). A remote server
+//! `--only-write-batch=X` to its receiver (options.c:3586-3587). That server
+//! refuses any other forced choice (compat.c:452-455) with exit 4, and the
+//! client, meeting the closed stream, exits 12 (io.c:305-309). A remote server
 //! never told about the batch accepts the choice.
 //!
 //! oc leaves no batch file behind a refused local copy, where 3.5.2 leaves a
@@ -124,12 +124,12 @@ const REFUSED: &[(&[&str], &str, &str)] = &[
     (&["--cc=md4"], "checksum", "md4"),
     (&["--cc=md5,sha1"], "checksum", "md5,sha1"),
     (&["--protocol=29", "--cc=md5"], "checksum", "md5"),
-    // upstream: compat.c:839-840 - the checksum is validated first.
+    // upstream: compat.c:855-856 - the checksum is validated first.
     (&["--cc=sha1", "--zc=zlibx"], "checksum", "sha1"),
 ];
 
 /// Forced choices the pinned lists hold, and dry runs, which record nothing
-/// (options.c:2318-2319).
+/// (options.c:2701-2702).
 const ACCEPTED: &[&[&str]] = &[
     &["--zc=zlib"],
     &["--old-compress"],
@@ -209,9 +209,9 @@ fn local_copy_records_a_choice_the_batch_can_hold() {
     }
 }
 
-/// upstream: options.c:3091-3092 - only a push forwards `--only-write-batch=X`,
+/// upstream: options.c:3586-3587 - only a push forwards `--only-write-batch=X`,
 /// so only its receiver refuses, while setup_protocol() still names the
-/// process "server" (rsync.c:987-990).
+/// process "server" (rsync.c:1074-1077).
 #[test]
 fn only_write_batch_push_receiver_refuses_the_choice() {
     let upstream = require_upstream_rsync(UpstreamVersion::V3_5_2);

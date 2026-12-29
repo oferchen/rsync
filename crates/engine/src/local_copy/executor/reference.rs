@@ -21,9 +21,9 @@ pub(crate) enum ReferenceDecision {
     /// No candidate matches the source, but a basis directory holds a regular
     /// file at this name: it is the delta basis for the missing destination.
     ///
-    /// upstream: generator.c:1119-1126 - the first dir whose entry is a regular
-    /// file is `best_match` at `match_level` 1; generator.c:1230 returns it as
-    /// `FNAMECMP_BASIS_DIR_LOW + j` and :2201-2205 makes it `fnamecmp`.
+    /// upstream: generator.c:1399-1415 - the first dir whose entry is a regular
+    /// file is `best_match` at `match_level` 1; generator.c:1505 returns it as
+    /// `FNAMECMP_BASIS_DIR_LOW + j` and :2636-2640 makes it `fnamecmp`.
     Basis(AltDestBasis),
 }
 
@@ -72,7 +72,7 @@ impl AltCopySource {
     /// Opens the file read-only: beneath the checked parent when there is one,
     /// otherwise through the ownership walk; the leaf is never followed.
     ///
-    /// upstream: `rsync-3.5.2/util1.c:414-428` `copy_file()` -
+    /// upstream: `util1.c:500-514` `copy_file()` -
     /// `owner_walk_parent()` then `openat(dfd, leaf, O_RDONLY | O_NOFOLLOW)`.
     pub(crate) fn open(&self) -> io::Result<fs::File> {
         #[cfg(unix)]
@@ -164,15 +164,15 @@ pub(crate) fn resolve_reference_candidate(
 /// skipped through an attacker's symlink.
 ///
 /// Local copy has no daemon arm. Upstream selects the plain `link_stat()`
-/// fall-through on `am_daemon` (generator.c:1064), whose confinement comes from
+/// fall-through on `am_daemon` (generator.c:1206), whose confinement comes from
 /// the module resolver instead; a local copy is never a daemon worker, so the
 /// ownership walk is the only reachable arm here.
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/generator.c:999` `basis_link_stat()` - the non-daemon arm:
+/// - `generator.c:1094` `basis_link_stat()` - the non-daemon arm:
 ///   `owner_walk_parent()` then `link_stat_at()` on the leaf.
-/// - `rsync-3.5.2/generator.c:1121` / `:1110` / `:1227` / `:1254` - its call
+/// - `generator.c:1312` / `:1432` / `:1541` / `:1569` - its call
 ///   sites in `try_dests_reg()` and `try_dests_non()`.
 #[cfg(unix)]
 fn basis_stat(path: &Path) -> io::Result<fast_io::EntryMetadata> {
@@ -206,7 +206,7 @@ pub(crate) struct ReferenceQuery<'a> {
     /// The destination does not exist and the caller builds a delta, so a
     /// candidate that matches nothing but is a regular file is returned as
     /// [`ReferenceDecision::Basis`]. An existing destination stays the basis:
-    /// generator.c:1195-1196 sends `find_exact_for_existing` to
+    /// generator.c:1470-1471 sends `find_exact_for_existing` to
     /// `got_nothing_for_ya` below match_level 3.
     pub(crate) delta_basis_wanted: bool,
 }
@@ -238,7 +238,7 @@ fn unix_time_parts(time: SystemTime) -> (i64, u32) {
 /// Whether a reference basis carries the source's modification time under
 /// `--modify-window`.
 ///
-/// upstream: `rsync-3.5.2/util1.c:1744` `same_time()` - a zero window (the
+/// upstream: `util1.c:1867` `same_time()` - a zero window (the
 /// default) compares whole seconds, a negative window compares seconds and
 /// nanoseconds, and a positive window is a whole-second tolerance.
 fn reference_mtime_matches(
@@ -255,7 +255,7 @@ fn reference_mtime_matches(
 }
 
 /// Reports whether a reference basis already carries the source's preserved
-/// attributes, mirroring upstream `generator.c:512 unchanged_attrs()`.
+/// attributes, mirroring upstream `generator.c:553 unchanged_attrs()`.
 ///
 /// A `true` result is upstream match_level 3 (data and attributes both match):
 /// the basis is hard-linked (`--link-dest`) or treated as up-to-date
@@ -269,7 +269,7 @@ fn reference_mtime_matches(
 /// permission bits (`perms_differ`), owner/group (`ownership_differs`), mtime
 /// (`any_time_differs`), and, when `-X` is active, the transferable extended
 /// attributes (`xattrs_differ`), each gated on the corresponding preserve option.
-/// upstream: generator.c:512-546 unchanged_attrs - perms/ownership/time/xattr.
+/// upstream: generator.c:553-587 unchanged_attrs - perms/ownership/time/xattr.
 pub(crate) fn reference_attrs_unchanged(
     basis: &Path,
     source: &Path,
@@ -310,7 +310,7 @@ fn basis_attrs_unchanged(
         return false;
     }
 
-    // upstream: generator.c:437 mtime_differs -> util1.c:1744 same_time - the
+    // upstream: generator.c:463 mtime_differs -> util1.c:1867 same_time - the
     // mtime must match for a level-3 basis, and `same_time` compares WHOLE
     // SECONDS for the default `modify_window` of 0. Nanoseconds only enter the
     // comparison for a negative window (`--modify-window` < 0, nsec-exact), and
@@ -323,7 +323,7 @@ fn basis_attrs_unchanged(
         return false;
     }
 
-    // upstream: generator.c:519 perms_differ - Unix compares the full permission
+    // upstream: generator.c:560 perms_differ - Unix compares the full permission
     // bits; on platforms without POSIX modes (Windows) the only preserved
     // permission is the read-only attribute, matching how oc applies and
     // quick-checks permissions there.
@@ -341,7 +341,7 @@ fn basis_attrs_unchanged(
         if options.group() && source_meta.gid() != basis_meta.gid() {
             return false;
         }
-        // upstream: generator.c:546 - xattrs_differ() demotes to match_level 2,
+        // upstream: generator.c:587 - xattrs_differ() demotes to match_level 2,
         // forcing the copy + set_file_attrs that reapplies the source xattrs.
         // Owner, group, and xattrs have no meaningful equivalent on non-Unix
         // platforms, where oc preserves none of them.
@@ -381,14 +381,14 @@ fn reference_permissions_match(
 /// Searches configured reference directories for a file matching the source and
 /// returns the action for the BEST candidate.
 ///
-/// upstream: generator.c:1110-1235 `try_dests_reg()` scans every `basis_dir[]`,
+/// upstream: generator.c:1388-1511 `try_dests_reg()` scans every `basis_dir[]`,
 /// tracking the highest match_level (2 = data matches `quick_check_ok`, 3 = data
 /// and attributes both match `unchanged_attrs`), breaking early only on an exact
 /// (level-3) match, then acts on the best candidate. A first-match scan wrongly
 /// picks an earlier data-only basis over a later exact one, forcing an
 /// unnecessary copy/transfer and (for `--link-dest`) reapplying attrs onto a
 /// shared basis inode. The winning level then drives the action
-/// (generator.c:1104-1198):
+/// (generator.c:1423-1511):
 ///
 /// - `--compare-dest`: level 3 is up-to-date (skip, no write); level 2 copies the
 ///   basis in and reapplies attrs (`copy_altdest_file`).
@@ -421,12 +421,12 @@ pub(crate) fn find_reference_action(
     let mut first_regular: Option<AltDestBasis> = None;
     for (index, reference) in context.reference_directories().iter().enumerate() {
         let candidate = resolve_reference_candidate(reference.path(), relative, destination);
-        // upstream: generator.c:1121 `if (basis_link_stat(cmpbuf, &sxp->st) < 0
-        // || !S_ISREG(sxp->st.st_mode)) continue;` - and likewise at :1110,
-        // :1227 and :1254. EVERY caller treats ANY stat failure as "no candidate
+        // upstream: generator.c:1312 `if (basis_link_stat(cmpbuf, &sxp->st) < 0
+        // || !S_ISREG(sxp->st.st_mode)) continue;` - and likewise at :1432,
+        // :1541 and :1569. EVERY caller treats ANY stat failure as "no candidate
         // in this basis dir", not just ENOENT. An alt-dest arg that is missing
         // or is not a directory has already been reported once by
-        // check_alt_basis_dirs() (main.c:880); aborting the transfer on the
+        // check_alt_basis_dirs() (main.c:934); aborting the transfer on the
         // resulting ENOTDIR would fail a run upstream completes normally.
         let Ok(checked) = BasisCandidate::stat(&candidate) else {
             continue;
@@ -437,7 +437,7 @@ pub(crate) fn find_reference_action(
             continue;
         }
 
-        // upstream: generator.c:1123-1126 - match_level 1 is taken by the first
+        // upstream: generator.c:1412-1415 - match_level 1 is taken by the first
         // regular file only, and a later level-2 or level-3 candidate replaces it.
         if delta_basis_wanted
             && first_regular.is_none()
@@ -487,7 +487,7 @@ pub(crate) fn find_reference_action(
         {
             best = Some((reference.kind(), candidate, level, checked));
         }
-        // upstream: generator.c:1136 - an exact match ends the scan immediately.
+        // upstream: generator.c:1417 - an exact match ends the scan immediately.
         if level == 3 {
             break;
         }
@@ -514,7 +514,7 @@ pub(crate) fn find_reference_action(
 /// pointing at `target`. A copy-dest match reconstructs the link from the basis
 /// and itemizes it as a local change (`cL`) instead of a new entry.
 ///
-/// upstream: generator.c:1272 quick_check_ok(FT_SYMLINK) compares link targets.
+/// upstream: generator.c:1549 quick_check_ok(FT_SYMLINK) compares link targets.
 pub(crate) fn find_copy_dest_symlink(
     context: &CopyContext<'_>,
     destination: &Path,
@@ -532,7 +532,7 @@ pub(crate) fn find_copy_dest_symlink(
 /// receiver neither recreates it nor reports a transfer; it itemizes `.L`
 /// against the basis.
 ///
-/// upstream: generator.c:1336 - COMPARE_DEST forces `chg = 0` for non-directory
+/// upstream: generator.c:1614 - COMPARE_DEST forces `chg = 0` for non-directory
 /// matches, so the update char stays `.`.
 pub(crate) fn find_compare_dest_symlink(
     context: &CopyContext<'_>,
@@ -561,7 +561,7 @@ fn find_reference_symlink(
             continue;
         }
         let candidate = resolve_reference_candidate(reference.path(), relative, destination);
-        // upstream: generator.c:1264 `if (basis_link_stat(cmpbuf, &sxp->st) < 0)
+        // upstream: generator.c:1541 `if (basis_link_stat(cmpbuf, &sxp->st) < 0)
         // continue;` in try_dests_non() - ANY stat failure means "no candidate in
         // this basis dir", not just ENOENT, exactly as the regular-file lookup
         // above already treats it. An alt-dest arg that is not a directory yields
@@ -572,7 +572,7 @@ fn find_reference_symlink(
         if !candidate_metadata.file_type().is_symlink() {
             continue;
         }
-        // upstream: generator.c:679-683 quick_check_ok() FT_SYMLINK - a readlink
+        // upstream: generator.c:725-729 quick_check_ok() FT_SYMLINK - a readlink
         // that fails (`len <= 0`) returns 0, which try_dests_non() turns into a
         // `continue`. The unreadable basis link is skipped, never fatal.
         match fs::read_link(&candidate) {
@@ -594,7 +594,7 @@ fn find_reference_symlink(
 /// directories are never hard-linked, so all three kinds behave identically
 /// here.
 ///
-/// upstream: generator.c:1295-1340 try_dests_non() - a match itemizes with
+/// upstream: generator.c:1573-1618 try_dests_non() - a match itemizes with
 /// ITEM_LOCAL_CHANGE and never sets ITEM_IS_NEW (the LINK_DEST hard-link branch
 /// is skipped for directories at line 1268, and COMPARE_DEST forces
 /// ITEM_LOCAL_CHANGE for directories at lines 1299-1300).
@@ -609,7 +609,7 @@ pub(crate) fn find_copy_dest_basis(
     // row itemizes against the basis root.
     for reference in context.reference_directories() {
         let candidate = resolve_reference_candidate(reference.path(), relative, destination);
-        // upstream: generator.c:1264 - `if (basis_link_stat(cmpbuf, &sxp->st) < 0
+        // upstream: generator.c:1541 - `if (basis_link_stat(cmpbuf, &sxp->st) < 0
         // || ...) continue;`. ANY stat failure means "no candidate in this basis
         // dir", not just ENOENT. This is the transfer-root (`./`) lookup, so an
         // alt-dest arg naming a plain file yields ENOTDIR here on the very first

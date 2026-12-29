@@ -48,7 +48,7 @@ impl CopyContext<'_> {
             None => return Ok(()),
         };
 
-        // upstream: flist.c:3035-3042 - a nonzero io_error rides the end
+        // upstream: flist.c:3127-3134 - a nonzero io_error rides the end
         // marker only for a peer with a safe file list; write_end() applies
         // that gate.
         let io_error = self.batch_flist_io_error();
@@ -86,9 +86,9 @@ impl CopyContext<'_> {
     /// upstream: uidlist.c:send_id_lists() - without INC_RECURSE, ID lists
     /// are written between the flist end marker and the delta data, naming
     /// every owner and group the file list carried (inline names ride the
-    /// entries only under INC_RECURSE, flist.c:791).
+    /// entries only under INC_RECURSE, flist.c:812).
     ///
-    /// upstream: flist.c:3074 - `if (numeric_ids <= 0 && !inc_recurse)
+    /// upstream: flist.c:3166 - `if (numeric_ids <= 0 && !inc_recurse)
     /// send_id_lists(f)`. ID lists are only emitted when INC_RECURSE is
     /// inactive; under INC_RECURSE the uid/gid names are inlined into
     /// each flist entry via XMIT_USER_NAME_FOLLOWS / XMIT_GROUP_NAME_FOLLOWS
@@ -119,7 +119,7 @@ impl CopyContext<'_> {
             )
         };
 
-        // upstream: flist.c:3074 - `if (numeric_ids <= 0 && !inc_recurse)
+        // upstream: flist.c:3166 - `if (numeric_ids <= 0 && !inc_recurse)
         // send_id_lists(f)`. Under --numeric-ids no id-lists are emitted, so the
         // reader (reader/flist.rs) must find none. numeric_ids is not a stream
         // flag; it is carried in the batch config from the invocation.
@@ -127,7 +127,7 @@ impl CopyContext<'_> {
             return Ok(());
         }
 
-        // upstream: flist.c:3074 - skip send_id_lists() under INC_RECURSE.
+        // upstream: flist.c:3166 - skip send_id_lists() under INC_RECURSE.
         if compat_flags.is_some_and(|cf| {
             protocol::CompatibilityFlags::from_bits(cf as u32)
                 .contains(protocol::CompatibilityFlags::INC_RECURSE)
@@ -140,9 +140,9 @@ impl CopyContext<'_> {
         // (preserve_gid || preserve_acls). The matching reader gates on the
         // same predicates, so emitting a list it does not expect would drift
         // the stream cursor and corrupt the subsequent NDX reads. Each list
-        // names the file owners in send order (flist.c:787-797 add_uid() only
+        // names the file owners in send order (flist.c:808-818 add_uid() only
         // under preserve_uid/preserve_gid), then its terminator - followed,
-        // under CF_ID0_NAMES, by the name of id 0 (uidlist.c:398-405).
+        // under CF_ID0_NAMES, by the name of id 0 (uidlist.c:431-438).
         let send_uid_list = preserve_uid || preserve_acls;
         let send_gid_list = preserve_gid || preserve_acls;
         if !send_uid_list && !send_gid_list {
@@ -186,7 +186,7 @@ impl CopyContext<'_> {
                 |e| crate::local_copy::LocalCopyError::io(action, std::path::PathBuf::new(), e);
             let mut list = protocol::idlist::IdList::new();
             for id in owners {
-                // upstream: uidlist.c:388-394 - id 0 is named only by the
+                // upstream: uidlist.c:421-427 - id 0 is named only by the
                 // CF_ID0_NAMES trailer below.
                 if id != 0 {
                     let name = metadata::id_lookup::no_id_unless_converter_failed(lookup(id))
@@ -195,7 +195,7 @@ impl CopyContext<'_> {
                 }
             }
             if id0_names {
-                // upstream: uidlist.c:400-402 - uid_to_user(0)/gid_to_group(0).
+                // upstream: uidlist.c:433-435 - uid_to_user(0)/gid_to_group(0).
                 let name = metadata::id_lookup::no_id_unless_converter_failed(lookup(0))
                     .map_err(id_error)?;
                 list.add_id(0, name);
@@ -221,9 +221,9 @@ impl CopyContext<'_> {
     /// Appends the user and group ids the written ACLs name to the owner
     /// lists, each id once.
     ///
-    /// upstream: `acls.c:821-826 send_ida_entries()` - `add_uid()`/`add_gid()`
+    /// upstream: `acls.c:823-828 send_ida_entries()` - `add_uid()`/`add_gid()`
     /// every named entry, so the replaying receiver maps it through the same
-    /// id lists as the file owners (`uidlist.c:483-484 match_acl_ids()`).
+    /// id lists as the file owners (`uidlist.c:516-517 match_acl_ids()`).
     fn add_batch_acl_named_ids(&self, ids: [&mut Vec<u32>; 2]) {
         let Some(writer) = self.batch_flist_writer.as_ref() else {
             return;
@@ -251,8 +251,8 @@ impl CopyContext<'_> {
     /// The batch's protocol alone decides: `--checksum-choice` cannot name
     /// another digest here, and the sum takes no seed.
     ///
-    /// upstream: compat.c:414-416 getenv_nstr() allows only `md5`, or `md4`
-    /// below protocol 30, while `write_batch` is set; checksum.c:419
+    /// upstream: compat.c:418-420 getenv_nstr() allows only `md5`, or `md4`
+    /// below protocol 30, while `write_batch` is set; checksum.c:513
     /// file_checksum() never reads `checksum_seed`.
     pub(crate) fn batch_checksum_algorithm(&self) -> Option<crate::signature::SignatureAlgorithm> {
         use crate::signature::SignatureAlgorithm;
@@ -299,7 +299,7 @@ impl CopyContext<'_> {
 
     /// Sets the `ITEM_REPORT_XATTR` value block for the entry just captured.
     ///
-    /// upstream: `sender.c:490-492 write_ndx_and_attrs()` - the block follows
+    /// upstream: `sender.c:496-498 write_ndx_and_attrs()` - the block follows
     /// the entry's iflags whenever they carry `ITEM_REPORT_XATTR`.
     pub(crate) fn set_batch_xattr_report(&mut self, report: Option<Vec<u8>>) {
         self.batch_xattr_report = report;
@@ -307,8 +307,8 @@ impl CopyContext<'_> {
 
     /// Records the owner and group of a flat-list entry for the id lists.
     ///
-    /// upstream: `flist.c:791-801 send_file_entry()` - `add_uid()`/`add_gid()`
-    /// keep the first sighting of each id (uidlist.c:340-371).
+    /// upstream: `flist.c:808-818 send_file_entry()` - `add_uid()`/`add_gid()`
+    /// keep the first sighting of each id (uidlist.c:373-404).
     pub(crate) fn note_batch_entry_owner(&mut self, uid: Option<u32>, gid: Option<u32>) {
         for (ids, id) in self.batch_owner_ids.iter_mut().zip([uid, gid]) {
             if let Some(id) = id
@@ -321,7 +321,7 @@ impl CopyContext<'_> {
 
     /// Returns the `io_error` bits the file list reports to the replaying peer.
     ///
-    /// upstream: flist.c:3035 / :3066 - `ignore_errors` zeroes the value; a
+    /// upstream: flist.c:3127 / :3169 - `ignore_errors` zeroes the value; a
     /// walk error is `IOERR_GENERAL`.
     pub(in crate::local_copy) fn batch_flist_io_error(&self) -> i32 {
         if !self.batch_flist_error_dirs.is_empty() && !self.options.ignore_errors_enabled() {
@@ -351,7 +351,7 @@ impl CopyContext<'_> {
 
     /// Writes the protocol 28-29 `io_error` word that follows the id lists.
     ///
-    /// upstream: flist.c:3076-3078 - `if (protocol_version < 30)
+    /// upstream: flist.c:3168-3170 - `if (protocol_version < 30)
     /// write_int(f, ignore_errors ? 0 : io_error)`. Without it a 3.x reader
     /// takes the first file's NDX as the error word and every later read is
     /// misaligned ("File-list index ... not in -1 - N").
@@ -382,7 +382,7 @@ impl CopyContext<'_> {
     /// Emits a literal run's tokens for the current file and returns the bytes
     /// they take on the wire.
     ///
-    /// upstream: `token.c:1068 send_token()` dispatches on `do_compression`.
+    /// upstream: `token.c:1067 send_token()` dispatches on `do_compression`.
     /// Under `-z` the run's one token stream writes `send_deflated_token()`
     /// framing, into the batch when one is recorded (stream-flag bit 8,
     /// `batch.c:68`); without it, `simple_send_token()`'s plain 4-byte length
@@ -511,7 +511,7 @@ impl CopyContext<'_> {
     /// reserved here and [`Self::finalize_batch_file_delta`] overwrites it with
     /// the geometry the body was actually built against. Composing the head up
     /// front is what produced batches advertising `count=0` ahead of a body
-    /// full of block matches, which upstream rejects at `receiver.c:587-589`.
+    /// full of block matches, which upstream rejects at `receiver.c:614-616`.
     ///
     /// Must be called before any token writes for this file (before
     /// `capture_batch_whole_file` or inline delta token writes).
@@ -546,7 +546,7 @@ impl CopyContext<'_> {
         // traversal index here.
         self.batch_current_delta_idx = self.batch_flist_index - 1;
 
-        // upstream: rsync.c:384 - write iflags (u16 LE) for protocol >= 29.
+        // upstream: rsync.c:389 - write iflags (u16 LE) for protocol >= 29.
         // ITEM_TRANSFER (0x8000) indicates delta data follows.
         let batch_writer_arc = self
             .options
@@ -639,11 +639,11 @@ impl CopyContext<'_> {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:583-584 itemize()` - `iflags |= ITEM_IS_NEW` when
+    /// - `generator.c:666-667 itemize()` - `iflags |= ITEM_IS_NEW` when
     ///   `statret < 0` (destination absent).
-    /// - `sender.c:469 write_ndx_and_attrs()` - re-emits that exact iflags
+    /// - `sender.c:483 write_ndx_and_attrs()` - re-emits that exact iflags
     ///   word to the peer reading the batch.
-    /// - `sender.c:587,625` - `stats.created_files++` gated on
+    /// - `sender.c:646,684` - `stats.created_files++` gated on
     ///   `iflags & ITEM_IS_NEW`.
     pub(crate) fn record_batch_is_new(&mut self, is_new: bool) {
         if !is_new {
@@ -677,12 +677,12 @@ impl CopyContext<'_> {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2424-2429` - `ITEM_BASIS_TYPE_FOLLOWS` when
+    /// - `generator.c:2877-2882` - `ITEM_BASIS_TYPE_FOLLOWS` when
     ///   `fnamecmp_type != FNAMECMP_FNAME`, `ITEM_XNAME_FOLLOWS` for
     ///   `fnamecmp_type >= FNAMECMP_FUZZY` with the fuzzy file's basename.
-    /// - `sender.c:477-488 write_ndx_and_attrs()` - iflags, then the type byte,
+    /// - `sender.c:483-494 write_ndx_and_attrs()` - iflags, then the type byte,
     ///   then the vstring xname, ahead of any xattr request; the batch records
-    ///   this stream as the receiver reads it (`io.c:2177-2178`).
+    ///   this stream as the receiver reads it (`io.c:2305-2306`).
     pub(crate) fn record_batch_basis(
         &mut self,
         basis: protocol::FnameCmpType,
@@ -744,17 +744,17 @@ impl CopyContext<'_> {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1869-1871` (directory), `:2004-2009` (symlink),
-    ///   `:1679-1682` (device/special) - `itemize()` runs with a base of
+    /// - `generator.c:2305-2307` (directory), `:2448-2453` (symlink),
+    ///   `:2057-2060` (device/special) - `itemize()` runs with a base of
     ///   `ITEM_LOCAL_CHANGE` (dirs) or `ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE`
-    ///   (symlinks/specials); `generator.c:583-584` ORs in `ITEM_IS_NEW` when
-    ///   the destination is absent, and `generator.c:588-596` writes `NDX`
+    ///   (symlinks/specials); `generator.c:666-667` ORs in `ITEM_IS_NEW` when
+    ///   the destination is absent, and `generator.c:671-679` writes `NDX`
     ///   then the shortint iflags with no sum_head because `ITEM_TRANSFER` is
     ///   clear.
-    /// - `receiver.c:916-940` reads the word in the `!(iflags & ITEM_TRANSFER)`
+    /// - `receiver.c:990-1014` reads the word in the `!(iflags & ITEM_TRANSFER)`
     ///   branch, logs the item, and bumps `stats.created_{dirs,symlinks,
     ///   devices,specials}` under the `ITEM_IS_NEW` guard.
-    /// - `receiver.c:738-751 no_batched_update()` - a special needs this entry:
+    /// - `receiver.c:785-798 no_batched_update()` - a special needs this entry:
     ///   without it the replay aborts (exit 23) and the node is never created.
     ///   Dirs and symlinks are created from the flist regardless, but a missing
     ///   entry makes an upstream reader under-count them and drop their
@@ -774,7 +774,7 @@ impl CopyContext<'_> {
         if proto < 29 {
             return;
         }
-        // upstream: rsync.h:266 SIGNIFICANT_ITEM_FLAGS + generator.c:625-626
+        // upstream: rsync.h:270 SIGNIFICANT_ITEM_FLAGS + generator.c:671-672
         // emit gate - only these bits (or ITEM_REPORT_XATTR) reach the wire;
         // ITEM_LOCAL_CHANGE, ITEM_BASIS_TYPE_FOLLOWS and ITEM_XNAME_FOLLOWS do
         // not qualify an entry on their own.
@@ -803,7 +803,7 @@ impl CopyContext<'_> {
     /// geometry, refusing to record a token the replaying receiver would
     /// reject.
     ///
-    /// upstream: `receiver.c:587-589` aborts with `RERR_PROTOCOL` on an index that
+    /// upstream: `receiver.c:614-616` aborts with `RERR_PROTOCOL` on an index that
     /// is not below `sum.count`. Checking here means a sum_head/body mismatch
     /// fails while writing the batch instead of silently shipping a file that
     /// crashes the peer replaying it.
@@ -827,7 +827,7 @@ impl CopyContext<'_> {
     /// A fresh file checksum for the batch's protocol: MD5 from protocol 30,
     /// seeded MD4 below it.
     ///
-    /// upstream: checksum.c:142-144 (`CSUM_MD4_OLD`), :622-628 `sum_init()`.
+    /// upstream: checksum.c:160-162 (`CSUM_MD4_OLD`), :710-716 `sum_init()`.
     fn new_batch_file_sum(&self) -> FileSum {
         let writer = self
             .options
@@ -854,13 +854,13 @@ impl CopyContext<'_> {
     /// 16-byte file-level checksum of the source file contents is written:
     /// MD5 for protocol 30+, seeded MD4 below it.
     ///
-    /// upstream: match.c:439 sum_init(xfer_sum_nni, checksum_seed) then
+    /// upstream: match.c:458 sum_init(xfer_sum_nni, checksum_seed) then
     /// sum_update on file content then sum_end(sender_file_sum). For MD5
     /// (protocol >= 30), sum_init ignores the seed; protocol 28-29 use
-    /// CSUM_MD4_OLD (checksum.c:142-144), whose sum_init() feeds the 4-byte LE
-    /// seed ahead of the data (checksum.c:622-628).
+    /// CSUM_MD4_OLD (checksum.c:160-162), whose sum_init() feeds the 4-byte LE
+    /// seed ahead of the data (checksum.c:710-716).
     ///
-    /// upstream: receiver.c:687 - read_buf(f_in, sender_file_sum, xfer_sum_len)
+    /// upstream: receiver.c:722 - read_buf(f_in, sender_file_sum, xfer_sum_len)
     pub(crate) fn finalize_batch_file_delta(
         &mut self,
         source: &std::path::Path,
@@ -877,7 +877,7 @@ impl CopyContext<'_> {
 
         self.write_batch_token_end(source)?;
 
-        // upstream: match.c:439-488 - sum the source file content. A
+        // upstream: match.c:458-507 - sum the source file content. A
         // whole-file run was summed as it was recorded; a delta reads it here.
         let file_sum = if let Some(sum) = self.batch_whole_file_sum.take() {
             sum.finalize()
@@ -958,8 +958,8 @@ impl CopyContext<'_> {
     /// delta entry just completed for it. A no-op when no such entry waits
     /// (batch mode inactive, protocol < 29, or no transfer for this file).
     ///
-    /// upstream: `generator.c:554-585 itemize()` sets these bits in the word
-    /// `sender.c:469 write_ndx_and_attrs()` echoes into the batch.
+    /// upstream: `generator.c:595-631 itemize()` sets these bits in the word
+    /// `sender.c:483 write_ndx_and_attrs()` echoes into the batch.
     pub(crate) fn record_batch_transfer_report(&mut self, report: u16) {
         let Some((entry, offset)) = self.batch_report_slot.take() else {
             return;
@@ -1039,7 +1039,7 @@ impl CopyContext<'_> {
     /// bytes. An append's read loop starts at the kept prefix, so its tokens
     /// are the tail alone, as [`Self::record_batch_append`] set up.
     ///
-    /// upstream: match.c:480-486 `match_sums()` hands the whole file to
+    /// upstream: match.c:499-505 `match_sums()` hands the whole file to
     /// `matched()` with no block sums; token.c:317-327 `simple_send_token()`
     /// sends it in `CHUNK_SIZE` pieces.
     pub(super) fn record_whole_file_chunk(
@@ -1111,8 +1111,8 @@ impl CopyContext<'_> {
     /// source's prefix is summed first, so a replay can check the prefix it
     /// keeps against the sender's.
     ///
-    /// upstream: sender.c:777 echoes the generator's head into the batch;
-    /// match.c:441-469 match_sums() sums `[0, flength)` only when
+    /// upstream: sender.c:866 echoes the generator's head into the batch;
+    /// match.c:460-488 match_sums() sums `[0, flength)` only when
     /// `append_mode == 2`, then starts the literal data at `flength`.
     pub(crate) fn record_batch_append(
         &mut self,
@@ -1237,7 +1237,7 @@ impl CopyContext<'_> {
         // A cluster's single payload must be shipped under the NDX of its
         // sorted-LAST member, the one match_gnums() flags FLAG_HLINK_LAST and
         // whose transfer finish_hard_link() completes before linking every other
-        // member to it (hlink.c:113-208, hlink.c:517-586). Shipping under any
+        // member to it (hlink.c:113-208, hlink.c:531-644). Shipping under any
         // other member leaves the real data-holder without data and breaks
         // cross-implementation replay (task #18).
         let cluster_leader_ndx = self.batch_hlink_cluster_leader_ndx(&traversal_to_sorted);
@@ -1247,7 +1247,7 @@ impl CopyContext<'_> {
             {
                 return Some(leader);
             }
-            // upstream: receiver.c:890-898 - a record that names a cleared
+            // upstream: receiver.c:964-972 - a record that names a cleared
             // entry ends the replay; 3.5.2's generator never writes one.
             if self.batch_cleared_entries.contains(&traversal_idx) {
                 return None;
@@ -1277,7 +1277,7 @@ impl CopyContext<'_> {
         // Sort entries by their post-sort NDX so the delta stream is in
         // ascending NDX order, matching what upstream's recv_files() expects.
         entries.sort_by_key(|(sorted_idx, _)| *sorted_idx);
-        // upstream: sender.c:523-555 - under INC_RECURSE the sub-lists go out
+        // upstream: sender.c:572-604 - under INC_RECURSE the sub-lists go out
         // between file-data records, as far ahead as the lookahead allows.
         let mut pending_sublists = std::mem::take(&mut self.batch_pending_sublists).into_iter();
         let schedule = self.batch_list_plan.as_ref().map(|plan| {
@@ -1348,7 +1348,7 @@ impl CopyContext<'_> {
         // NDX_DONEs to break (phase 0->1->2->3, breaks when phase > max_phase).
         // For protocol < 29, max_phase=1, needs 2 NDX_DONEs.
         //
-        // upstream: sender.c:533-553 - under INC_RECURSE every NDX_DONE before
+        // upstream: sender.c:582-602 - under INC_RECURSE every NDX_DONE before
         // the last list only frees a list, so each extra list adds one.
         let proto = batch_writer_arc
             .lock()
@@ -1392,7 +1392,7 @@ impl CopyContext<'_> {
     /// `result[traversal_index] = sorted_index`.
     ///
     /// The batch's protocol picks the order: below 29 a directory is compared
-    /// as a plain name (flist.c:3814).
+    /// as a plain name (flist.c:3906).
     ///
     /// Also notes in `batch_cleared_entries` the entries the reader clears as
     /// duplicates, which keep their number but may not be named by a record.
@@ -1412,14 +1412,14 @@ impl CopyContext<'_> {
         let mut indices: Vec<usize> = (0..n).collect();
         indices.sort_by(|&a, &b| compare(a, &data[b].0, data[b].1));
 
-        // upstream: flist.c:3609-3646 - of the entries with one name the
+        // upstream: flist.c:3701-3738 - of the entries with one name the
         // reader keeps the first directory, or else the first entry.
         let mut cleared = HashSet::new();
         for run in indices.chunk_by(|&a, &b| compare(a, &data[b].0, data[b].1).is_eq()) {
             let keep = *run.iter().find(|&&i| data[i].1).unwrap_or(&run[0]);
             cleared.extend(run.iter().filter(|&&i| i != keep).map(|&i| i as i32));
             // From protocol 29 on, a file with a directory's name sorts away
-            // from it (flist.c:3608-3615).
+            // from it (flist.c:3700-3707).
             let (name, is_dir) = &data[keep];
             if *is_dir && !pre29 {
                 let first = indices.partition_point(|&i| compare(i, name, false).is_lt());
@@ -1465,9 +1465,9 @@ impl CopyContext<'_> {
     /// traversal index of the cluster leader together with whether this entry
     /// *is* that leader - the first sighting of the inode.
     ///
-    /// upstream: `flist.c:1857-1864 make_file()` remembers `(st_dev, st_ino)`
+    /// upstream: `flist.c:1922-1929 make_file()` remembers `(st_dev, st_ino)`
     /// for every non-directory with `st_nlink > 1`, and
-    /// `flist.c:824-850 send_file_entry()` turns a first sighting into
+    /// `flist.c:845-871 send_file_entry()` turns a first sighting into
     /// `XMIT_HLINK_FIRST` (recording `first_ndx + ndx`) and every repeat into a
     /// follower carrying the leader's index.
     pub(super) fn assign_batch_hlink_group(
@@ -1491,7 +1491,7 @@ impl CopyContext<'_> {
     /// After the replaying receiver runs `flist_sort_and_clean()` and
     /// `match_hard_links()` (hlink.c:113-208), the *sorted-last* member of each
     /// cluster is the one flagged `FLAG_HLINK_LAST`; upstream's generator
-    /// transfers that member and `finish_hard_link()` (hlink.c:517-586) then
+    /// transfers that member and `finish_hard_link()` (hlink.c:531-644) then
     /// links every other member to it. The cluster's single recorded payload
     /// must therefore be emitted under the sorted-last member's NDX, so a
     /// replaying receiver (upstream or oc) finds the data on the member it
@@ -1527,7 +1527,7 @@ impl CopyContext<'_> {
     ///
     /// upstream: `hlink.c:113-208 match_gnums()` marks the *sorted-first*
     /// member of each group `FLAG_HLINK_FIRST`; `generator.c` then routes every
-    /// other member through `hlink.c:314 hard_link_check()`, which returns 1
+    /// other member through `hlink.c:321 hard_link_check()`, which returns 1
     /// (skip) so no data is ever requested for it. A batch that repeated the
     /// payload for each mate would therefore not be one upstream could have
     /// produced.
@@ -1619,9 +1619,9 @@ impl CopyContext<'_> {
     /// # Upstream Reference
     ///
     /// - `flist.c:send_extra_file_list()` - per-directory sub-lists and
-    ///   `NDX_FLIST_EOF` (flist.c:2662-2730)
-    /// - `flist.c:3503,3511` - `ndx_start` of each list
-    /// - `flist.c:824-850 send_file_entry()` - the first member sent leads its
+    ///   `NDX_FLIST_EOF` (flist.c:2750-2818)
+    /// - `flist.c:3606,3614` - `ndx_start` of each list
+    /// - `flist.c:845-871 send_file_entry()` - the first member sent leads its
     ///   hardlink group and a follower carries the leader's NDX
     fn write_incremental_batch_flist(&mut self) -> Result<(), crate::local_copy::LocalCopyError> {
         let err = |e: std::io::Error| {
@@ -1666,7 +1666,7 @@ impl CopyContext<'_> {
         for (s, ndx) in plan.wire_ndx(&sorted).into_iter().enumerate() {
             traversal_to_ndx[sorted_to_traversal[s]] = ndx;
         }
-        // upstream: flist.c:2694-2701 - a list whose scan raised an error ends
+        // upstream: flist.c:2771-2778 - a list whose scan raised an error ends
         // with it; the transfer root's listing is the initial list, and a
         // directory without a sub-list falls back to it rather than lose it.
         let io_error = self.batch_flist_io_error();
@@ -1715,10 +1715,10 @@ impl CopyContext<'_> {
                     flist_writer.set_pending_acl(access, default);
                 }
                 if let Some(idx) = entry.hardlink_idx() {
-                    // upstream: flist.c:828-854 - the group's first member in
+                    // upstream: flist.c:845-871 - the group's first member in
                     // send order is its leader (XMIT_HLINK_FIRST) and every
                     // later one names that NDX; a receiver rejects a follower
-                    // whose leader it has not yet read (flist.c:1103-1107).
+                    // whose leader it has not yet read (flist.c:1124-1128).
                     // The walk captured another member first, so re-elect.
                     let group = if idx == u32::MAX {
                         traversal as u32
@@ -1742,8 +1742,8 @@ impl CopyContext<'_> {
                 .map_err(err)?;
             chunks.push(buf);
         }
-        // upstream: flist.c:2729-2730 - NDX_FLIST_EOF follows the last sub-list
-        // in the same send_extra_file_list() call (flist.c:3090-3091 when the
+        // upstream: flist.c:2806-2807 - NDX_FLIST_EOF follows the last sub-list
+        // in the same send_extra_file_list() call (flist.c:3193-3194 when the
         // initial list is the only one).
         let last = chunks
             .last_mut()
@@ -1787,7 +1787,7 @@ impl CopyContext<'_> {
 /// The `(st_dev, st_ino)` key a batch flist entry contributes to hardlink
 /// grouping, or `None` when the entry cannot belong to a cluster.
 ///
-/// upstream: `flist.c:1857-1864 make_file()` - under protocol 28 and above the
+/// upstream: `flist.c:1922-1929 make_file()` - under protocol 28 and above the
 /// candidate test is `!S_ISDIR(st.st_mode) && st.st_nlink > 1`.
 #[cfg(unix)]
 fn batch_hlink_key(metadata: &fs::Metadata, preserve_hard_links: bool) -> Option<(u64, u64)> {

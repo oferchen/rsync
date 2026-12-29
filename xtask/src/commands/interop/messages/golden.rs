@@ -347,7 +347,7 @@ mod tests {
     }
 
     /// rsync 3.5.2 prints `ACL-libacl-at` only when libacl has the `*_at`
-    /// calls (usage.c:110-124), which moves the wrap of its capability lines.
+    /// calls (usage.c:120-134), which moves the wrap of its capability lines.
     /// The CI runner's libacl lacks them and the build host's has them, so
     /// the 3.5.2 golden must accept both layouts rather than pin either one.
     #[test]

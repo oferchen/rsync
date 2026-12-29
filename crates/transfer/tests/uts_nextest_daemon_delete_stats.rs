@@ -1,15 +1,15 @@
 //! UTS-NEXTEST-EDGE.g: nextest port of the `daemon-delete-stats` scenario.
 //!
 //! Upstream scenario lineage:
-//! - `testsuite/delete_test.py` - canonical upstream delete sweep
+//! - `testsuite/tests/transfer/delete.py` - canonical upstream delete sweep
 //!   coverage.
 //! - `testsuite/daemon-delete-stats_test.py` - in 3.5.1 the
 //!   daemon-mode `NDX_DEL_STATS` exchange has its own script; through
 //!   3.4.x it was only exercised by the same `--delete --stats`
 //!   invocation under `runtests.py` daemon mode.
-//! - `generator.c:364` `do_delete_pass()` - the full-tree delete sweep
+//! - `generator.c:425` `do_delete_pass()` - the full-tree delete sweep
 //!   that populates the per-type counters.
-//! - `generator.c:2867-2872` / `generator.c:2911-2916` and `main.c:229-242`
+//! - `generator.c:3411-3416` / `generator.c:3461-3466` and `main.c:251-264`
 //!   (`write_del_stats`): the `NDX_DEL_STATS` wire frame contract, gated on
 //!   `protocol_version >= 31` and `delete_mode || force_delete || read_batch`.
 //!
@@ -69,12 +69,12 @@
 //!
 //! # Upstream References
 //!
-//! - `generator.c:364` `do_delete_pass()` - delete sweep loop.
-//! - `generator.c:2867-2872` - `write_del_stats()` early emission gate
-//!   (`delete_mode || force_delete || read_batch`); `generator.c:2911-2916`
+//! - `generator.c:425` `do_delete_pass()` - delete sweep loop.
+//! - `generator.c:3411-3416` - `write_del_stats()` early emission gate
+//!   (`delete_mode || force_delete || read_batch`); `generator.c:3461-3466`
 //!   is the late arm.
-//! - `main.c:229-242` - `write_del_stats()` wire format.
-//! - `rsync.c:338-343` - sender-side `read_ndx_and_attrs()` consumes
+//! - `main.c:251-264` - `write_del_stats()` wire format.
+//! - `rsync.c:343-348` - sender-side `read_ndx_and_attrs()` consumes
 //!   the `NDX_DEL_STATS` frame and accumulates the counters.
 //! - `crates/protocol/src/stats/delete.rs::DeleteStats::write_to` /
 //!   `read_from` - oc-rsync side of the wire format.

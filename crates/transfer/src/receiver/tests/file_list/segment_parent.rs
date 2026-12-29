@@ -1,16 +1,16 @@
 //! Per-segment parent directory and its content flag under INC_RECURSE.
 //!
 //! Upstream runs the per-directory delete for a sub-list's parent when that
-//! sub-list becomes `cur_flist` (`generator.c:2780-2801`). It finds the parent
+//! sub-list becomes `cur_flist` (`generator.c:3317-3338`). It finds the parent
 //! through `cur_flist->parent_ndx`, a `dir_flist` index, and sweeps only when
 //! the parent carries `FLAG_CONTENT_DIR`. These tests pin the two facts the
 //! receiver records for that consumer, through the real receive path:
 //!
 //! - the parent index, including the first list's `-1` rule
-//!   (`flist.c:3314-3326`), since a wrong `Some(0)` points the delete at a
+//!   (`flist.c:3417-3429`), since a wrong `Some(0)` points the delete at a
 //!   directory the list never described;
 //! - the content flag as it stands AFTER the implied-parent downgrade
-//!   (`flist.c:1848-1864`), since the sender's claim is what lets a hostile
+//!   (`flist.c:1917-1933`), since the sender's claim is what lets a hostile
 //!   peer widen `--delete` to siblings the client merely traversed.
 
 use std::io::Cursor;
@@ -176,10 +176,10 @@ fn walk_order(ctx: &ReceiverContext) -> Vec<String> {
 /// A directory is reached at the head of its own sub-list, not where it sits
 /// in its parent's list, and sub-lists are walked in arrival order.
 ///
-/// upstream: generator.c:2866-2874 runs recv_generator() for a sub-list's
+/// upstream: generator.c:3317-3325 runs recv_generator() for a sub-list's
 /// parent (`ndx_start - 1`) before the sub-list's entries; the directory's own
-/// slot in its parent's list is `is_dir < 0` (generator.c:1631-1633) and is
-/// neither listed nor itemized (generator.c:1638-1644).
+/// slot in its parent's list is `is_dir < 0` (generator.c:1997-1999) and is
+/// neither listed nor itemized (generator.c:2016-2022).
 #[test]
 fn generator_walk_order_moves_each_directory_to_its_sub_list_head() {
     let mut ctx = inc_recurse_receiver(test_config());
@@ -214,7 +214,7 @@ fn generator_walk_order_is_flat_order_for_a_single_list() {
 /// An entry that is not listed leaves a gap in the flat indexes, and the
 /// directories after it still head their own sub-lists.
 ///
-/// upstream: generator.c:2888-2892 - generate_files() skips an inactive slot
+/// upstream: generator.c:3339-3343 - generate_files() skips an inactive slot
 /// and goes on with the index of the next one.
 #[test]
 fn listing_order_survives_an_entry_that_is_not_listed() {
@@ -250,10 +250,10 @@ fn listing_order_survives_an_entry_that_is_not_listed() {
 /// A server receiver's directory row goes out at the head of the directory's
 /// own sub-list, on that sub-list's gap NDX, never inside its parent's list.
 ///
-/// upstream: generator.c:1668-1670 makes a directory met in its parent's list
-/// `is_dir < 0`, so it is only created there (generator.c:1819-1834);
+/// upstream: generator.c:1997-1999 makes a directory met in its parent's list
+/// `is_dir < 0`, so it is only created there (generator.c:2253-2270);
 /// generate_files() itemizes it with `ndx = cur_flist->ndx_start - 1` right
-/// before the sub-list's entries (generator.c:2780-2787). The pushing client's
+/// before the sub-list's entries (generator.c:3317-3324). The pushing client's
 /// sender prints rows in wire order, so a row sent at the parent's position
 /// lists every directory before its siblings' contents.
 #[test]

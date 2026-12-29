@@ -4,7 +4,7 @@
 //! the two FILE-valued parameters go through `parse_filter_file()`:
 //!
 //! ```c
-//! /* clientserver.c:937-948 */
+//! /* clientserver.c:977-988 */
 //! p = lp_include_from(module_id);
 //! parse_filter_file(&daemon_filter_list, p, rule_template(FILTRULE_INCLUDE), ...);
 //! p = lp_exclude_from(module_id);
@@ -14,9 +14,9 @@
 //! Neither template carries `FILTRULE_WORD_SPLIT`, so both are line-parsed and
 //! the reader's two decisions are upstream's:
 //!
-//! * where a record ends (`exclude.c:1774-1793`): `\n`, a lone `\r`, or `\r\n`
+//! * where a record ends (`exclude.c:1788-1805`): `\n`, a lone `\r`, or `\r\n`
 //!   as ONE terminator; and
-//! * whether it carries a rule (`exclude.c:1806`): `if (*line && (word_split ||
+//! * whether it carries a rule (`exclude.c:1826`): `if (*line && (word_split ||
 //!   (*line != ';' && *line != '#')))` - the FIRST BYTE, with no trimming.
 //!
 //! `parse_rule_tok` then takes `len = strlen((char*)s)` (`exclude.c:1465`), so
@@ -94,20 +94,20 @@ const CASES: &[Case] = &[
     Case {
         body: " #a\n",
         served: &["a", "a ", "   ", "x.tmp", "keep"],
-        why: "exclude.c:1806 tests the FIRST byte, so ` #a` is a pattern, not \
+        why: "exclude.c:1826 tests the FIRST byte, so ` #a` is a pattern, not \
               a comment; trimming first dropped the rule and SERVED a file the \
               operator asked the daemon to hide",
     },
     Case {
         body: "   \n",
         served: &["a", "a ", " #a", "x.tmp", "keep"],
-        why: "exclude.c:1806 tests `*line`, so a whitespace-only record is not \
+        why: "exclude.c:1826 tests `*line`, so a whitespace-only record is not \
               empty and becomes a pattern",
     },
     Case {
         body: "a \r*.tmp\r",
         served: &["a", " #a", "   ", "keep"],
-        why: "a lone `\\r` ends a record (exclude.c:1774), so this file holds \
+        why: "a lone `\\r` ends a record (exclude.c:1788), so this file holds \
               TWO rules; `str::lines` fused them into one pattern carrying the \
               `\\r`, which matched nothing and served both files",
     },

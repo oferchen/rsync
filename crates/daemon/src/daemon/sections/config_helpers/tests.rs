@@ -30,7 +30,7 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_auth_user_list_keeps_every_rule_in_order() {
-        // upstream: authenticate.c:351-402 tries every token in order with the
+        // upstream: authenticate.c:433-492 tries every token in order with the
         // case-sensitive wildmatch. Dropping `b*:deny` as a case-folded
         // duplicate of `B*` let `bob` fall through to `*` and log in.
         let result = parse_auth_user_list("B*:rw b*:deny *");
@@ -40,7 +40,7 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_auth_user_list_cuts_the_name_at_the_first_colon() {
-        // upstream: authenticate.c:354-366 - the name ends at the first `:`,
+        // upstream: authenticate.c:436-448 - the name ends at the first `:`,
         // then one letter (`d`) or two (`ro`, `rw`) are read without regard to
         // case. An exact lower-case suffix match left `alice:Deny` as a name
         // nobody has, so alice was let in by a later `*`.
@@ -65,7 +65,7 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_auth_user_list_empty_value_lets_anyone_in() {
-        // upstream: authenticate.c:297-298.
+        // upstream: authenticate.c:379-380.
         assert!(parse_auth_user_list("").is_empty());
     }
 
@@ -139,7 +139,7 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_refuse_option_list_keeps_case_order_and_repeats() {
-        // upstream: options.c:1079-1093 applies every token in order and
+        // upstream: options.c:1129-1143 applies every token in order and
         // matches with the case-sensitive wildmatch. Lower-casing turned `H`
         // (--hard-links) into `h`, and de-duplication dropped the final
         // `delete` that re-refuses after `!delete`.
@@ -151,7 +151,7 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_refuse_option_list_splits_on_the_space_character_only() {
-        // upstream: options.c:1080-1083 - a comma or tab stays in its token.
+        // upstream: options.c:1130-1133 - a comma or tab stays in its token.
         assert_eq!(
             parse_refuse_option_list("delete, compress"),
             vec!["delete,", "compress"]
@@ -188,7 +188,7 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_boolean_directive_rejects_on_off() {
-        // upstream: loadparm.c:484-487 set_boolean() accepts only
+        // upstream: loadparm.c:497-504 set_boolean() accepts only
         // yes/true/1 and no/false/0 - it never recognizes on/off. Accepting
         // them would let a config parse a value upstream rsync rejects.
         assert_eq!(parse_boolean_directive("on"), None);
@@ -206,7 +206,7 @@ mod config_helpers_tests {
 
     #[test]
     fn classify_boolean_directive_bool3_unset_is_valid() {
-        // upstream: loadparm.c:488 - a P_BOOL3 directive (use chroot, numeric
+        // upstream: loadparm.c:505 - a P_BOOL3 directive (use chroot, numeric
         // ids, munge symlinks, open noatime) treats `unset`/`-1` as a valid
         // tri-state, distinct from a badly formed value.
         assert!(matches!(
@@ -231,7 +231,7 @@ mod config_helpers_tests {
 
     #[test]
     fn apply_boolean_directive_malformed_keeps_default() {
-        // upstream: loadparm.c:537-543 do_parameter() ignores set_boolean()'s
+        // upstream: loadparm.c:555-561 do_parameter() ignores set_boolean()'s
         // failure, so a badly formed boolean warns and retains the default
         // rather than aborting. Here that surfaces as `None` (no value to set).
         assert_eq!(apply_boolean_directive("maybe", false), None);
@@ -243,7 +243,7 @@ mod config_helpers_tests {
 
     #[test]
     fn badly_formed_boolean_line_is_upstreams() {
-        // upstream: loadparm.c:491 set_boolean() - the value in double quotes,
+        // upstream: loadparm.c:509 set_boolean() - the value in double quotes,
         // no directive name, path or line number.
         assert_eq!(
             badly_formed_boolean_line("maybe"),
@@ -253,7 +253,7 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_atoi_matches_c_leniency() {
-        // upstream: loadparm.c:550-552 stores atoi(parmvalue) for P_INTEGER
+        // upstream: loadparm.c:568-570 stores atoi(parmvalue) for P_INTEGER
         // directives, so a trailing non-digit suffix is tolerated.
         assert_eq!(parse_atoi("5x"), 5);
         assert_eq!(parse_atoi("30 seconds"), 30);
@@ -293,7 +293,7 @@ mod config_helpers_tests {
         assert_eq!(parse_numeric_identifier("-1"), None);
     }
 
-    /// WHY: upstream clientserver.c:848-875 - a module `gid` is a
+    /// WHY: upstream clientserver.c:884-911 - a module `gid` is a
     /// whitespace/comma-separated list. Every entry must reach `setgroups`, so
     /// the parser must preserve order and count rather than collapse to one gid.
     #[test]
@@ -310,7 +310,7 @@ mod config_helpers_tests {
         );
     }
 
-    /// WHY: upstream clientserver.c:850-862 - a leading `*` requests all of the
+    /// WHY: upstream clientserver.c:886-898 - a leading `*` requests all of the
     /// target user's groups (`want_all_groups`), and may be followed by extra
     /// explicit gids.
     #[test]
@@ -325,7 +325,7 @@ mod config_helpers_tests {
         );
     }
 
-    /// WHY: upstream clientserver.c:850 - `The "*" gid must be the first item in
+    /// WHY: upstream clientserver.c:886 - `The "*" gid must be the first item in
     /// the list.` A `*` appearing later is a configuration error.
     #[test]
     fn parse_gid_setting_rejects_non_leading_star() {
@@ -551,8 +551,8 @@ mod config_helpers_tests {
 
     // WHY: operators centrally manage trusted hosts via netgroups. A `@name`
     // token must parse into the dedicated netgroup variant (upstream
-    // access.c:44-45) rather than a literal hostname, and the name must be
-    // lowercased to match upstream's `strlower(list2)` (access.c:332).
+    // access.c:48-49) rather than a literal hostname, and the name must be
+    // lowercased to match upstream's `strlower(list2)` (access.c:335).
     #[test]
     fn host_pattern_parse_netgroup_token() {
         let pattern = HostPattern::parse("@Trusted").unwrap();
@@ -560,7 +560,7 @@ mod config_helpers_tests {
     }
 
     // WHY: upstream requires `tok[1]` before treating `@` as a netgroup
-    // (access.c:44). A bare `@` is therefore not a netgroup; it falls through
+    // (access.c:48). A bare `@` is therefore not a netgroup; it falls through
     // to an ordinary hostname token that can never match a real hostname.
     #[test]
     fn host_pattern_parse_bare_at_is_not_netgroup() {
@@ -669,7 +669,7 @@ mod config_helpers_tests {
     }
 
     /// WHY: upstream matches every `hosts allow`/`hosts deny` token with
-    /// `iwildmatch()` (access.c:57), so a bracket expression is a glob. oc used
+    /// `iwildmatch()` (access.c:61), so a bracket expression is a glob. oc used
     /// to classify a bracket token as a literal name, which no real hostname
     /// can equal - a deny rule written `bad[0-9].example.com` matched nothing
     /// and the access check failed open.
@@ -685,13 +685,13 @@ mod config_helpers_tests {
         assert!(!negated.matches("host7.example.com"));
     }
 
-    /// WHY: upstream `strlower()` folds ASCII only (util1.c:926-933): a
+    /// WHY: upstream `strlower()` folds ASCII only (util1.c:1059-1066): a
     /// `hosts allow` list may hold UTF-8, and folding its bytes through a
     /// locale (or Unicode case mapping) would rewrite the name the operator
     /// wrote. Non-ASCII letters must survive the parse unchanged and must not
     /// match their lower-case forms, on either the token or the peer side.
     /// With IDN support the plain token is first folded to its A-label
-    /// (access.c:48-54), so only the wildcard token, which the fold keeps as
+    /// (access.c:52-58), so only the wildcard token, which the fold keeps as
     /// typed, still reaches the ASCII-only comparison.
     #[test]
     fn hostname_pattern_folds_ascii_only() {
@@ -711,7 +711,7 @@ mod config_helpers_tests {
     }
 
     /// WHY: the config token is lower-cased at parse (mirroring upstream's
-    /// `strlower(list2)`, access.c:268) and the resolved peer name is
+    /// `strlower(list2)`, access.c:335) and the resolved peer name is
     /// lower-cased at lookup, so an operator's capitalisation must not change
     /// which peers a rule covers - on either side, and inside brackets.
     #[test]
@@ -810,8 +810,8 @@ mod config_helpers_tests {
 
     #[test]
     fn proxy_protocol_with_no_trusted_hosts_rejects_every_peer() {
-        // upstream: access.c:377-378 `if (!list || !*list) return 0;` - the
-        // empty list is fail-closed, and clientserver.c:1771 warns about it
+        // upstream: access.c:388-389 `if (!list || !*list) return 0;` - the
+        // empty list is fail-closed, and clientserver.c:1922 warns about it
         // precisely because it is silent otherwise.
         let policy = ProxyProtocolPolicy::new(true, Vec::new());
 
@@ -827,7 +827,7 @@ mod config_helpers_tests {
         // The availability half: with the feature off no header is expected,
         // so the trust gate must not refuse anyone. Upstream reaches
         // `proxy_peer_allowed()` only inside `if (lp_proxy_protocol())`
-        // (clientserver.c:1443-1444).
+        // (clientserver.c:1537-1538).
         let policy = ProxyProtocolPolicy::new(false, Vec::new());
 
         assert!(!policy.rejects_every_peer());
@@ -853,8 +853,8 @@ mod config_helpers_tests {
 
     #[test]
     fn a_hostname_trusted_proxy_token_matches_no_real_peer() {
-        // upstream: access.c:377 sets `allow_forward_dns = 0` and
-        // clientserver.c:1391-1393 passes the `UNDETERMINED` sentinel rather
+        // upstream: access.c:388 sets `allow_forward_dns = 0` and
+        // clientserver.c:1469-1474 passes the `UNDETERMINED` sentinel rather
         // than a resolved name, so `match_hostname` can only ever compare a
         // token against that sentinel. A name-based trusted-proxy token is
         // therefore inert - and oc must reproduce that rather than resolve,

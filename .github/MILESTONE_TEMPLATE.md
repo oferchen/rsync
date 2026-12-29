@@ -13,4 +13,4 @@ next milestone first.
 -->
 Everything that must land before oc-rsync X.Y.Z is tagged.
 
-Release gates (one tracking issue each): scope freeze, performance against rsync 3.5.2, release candidate validation, documentation and CHANGELOG.
+Release gates (one tracking issue each): scope freeze, performance against rsync 3.5.3, release candidate validation, documentation and CHANGELOG.

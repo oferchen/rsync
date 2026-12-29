@@ -6,7 +6,7 @@
 //! is gid 998 ("wheel"). The top level is one list, then one sub-list per
 //! directory. `c/f` switches the group back to gid 1000 without naming it,
 //! because the top-level list already did: upstream's `add_gid()` returns a
-//! name only on an id's first sighting (uidlist.c:357-371, flist.c:795-800).
+//! name only on an id's first sighting (uidlist.c:390-404, flist.c:816-821).
 //!
 //! Decoding drops the repeated names, so the test re-attaches a name to every
 //! entry, as a sender's lookup does, before re-encoding with one writer.
@@ -140,7 +140,7 @@ fn hex_of(bytes: &[u8]) -> String {
 /// each carrying a different access ACL that names user `daemon` (uid 2),
 /// user `ofer` (uid 1000) and group `wheel` (gid 998). Each ACL is literal,
 /// yet `daemon` and `wheel` are named only in `a/f`'s, and `ofer` never in an
-/// ACL: the owner names already sent it. upstream: acls.c:821-826
+/// ACL: the owner names already sent it. upstream: acls.c:823-828
 /// send_ida_entries() takes its names from the same add_uid()/add_gid() list.
 const UPSTREAM_ACL_FLIST: &str = concat!(
     "8c01012e0000104bf02c3ded41000083e8046f66657283e8046f66657200000000",
@@ -163,7 +163,7 @@ fn id_name(id: u32, user: bool) -> &'static str {
 }
 
 /// Rebuilds the ACL as the sender read it from disk: upstream's
-/// rsync_acl_strip_perms() (acls.c:142-158) dropped the mask that equals the
+/// rsync_acl_strip_perms() (acls.c:144-160) dropped the mask that equals the
 /// mode's group bits, and the writer strips it again.
 fn named_acl(acl: &RsyncAcl, mode: u32) -> RsyncAcl {
     let mut acl = acl.clone();

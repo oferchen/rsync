@@ -3,7 +3,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:3063` - `if (numeric_ids <= 0 && !inc_recurse)
+//! - `flist.c:3166` - `if (numeric_ids <= 0 && !inc_recurse)
 //!   send_id_lists(f);`. ID lists are gated off entirely when INC_RECURSE
 //!   is negotiated; uid/gid names ride inline on each flist entry via
 //!   `XMIT_USER_NAME_FOLLOWS` / `XMIT_GROUP_NAME_FOLLOWS`.
@@ -61,7 +61,7 @@ fn make_inc_recurse_batch_writer(path: &std::path::Path) -> Arc<Mutex<BatchWrite
 }
 
 /// Under INC_RECURSE-on compat_flags the batch writer must omit the
-/// post-flist uid/gid terminators (`flist.c:3063`). With the omission in
+/// post-flist uid/gid terminators (`flist.c:3166`). With the omission in
 /// place, `BatchReader::read_protocol_flist` consumes the initial list
 /// without drifting past it, the next NDX announces `src`'s sub-list
 /// (`flist.c:send_extra_file_list()`), and that sub-list carries the
@@ -142,7 +142,7 @@ fn write_batch_under_inc_recurse_omits_post_flist_id_terminators() {
             .map(|e| e.name().to_string())
             .collect::<Vec<_>>()
     };
-    // upstream: flist.c:3241 - an inc-recursive reader refuses a nested name
+    // upstream: flist.c:3333 - an inc-recursive reader refuses a nested name
     // in the initial list, so it holds the top-level `src` alone.
     assert_eq!(names(&entries), ["src"], "initial list");
     let mut ndx_codec = reader.take_ndx_codec().expect("NDX codec set");

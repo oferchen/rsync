@@ -26,7 +26,7 @@ use std::path::Path;
 use filters::{FilterChain, FilterRule, FilterSet};
 
 /// Filter rules verbatim from the `exclude-lsh` testsuite's
-/// `scratch/exclude-from` file (testsuite/exclude-lsh_test.py).
+/// `scratch/exclude-from` file (rsync-3.5.2/testsuite/exclude-lsh_test.py).
 fn exclude_lsh_rules() -> Vec<FilterRule> {
     vec![
         FilterRule::include("**/bar"),

@@ -2,7 +2,7 @@
 ///
 /// upstream: daemon-parm.txt:36 - the `log format` default that
 /// `lp_log_format()` returns, used when `transfer logging` is enabled and no
-/// explicit `log format` is configured (clientserver.c:823-824).
+/// explicit `log format` is configured (clientserver.c:863-864).
 const DEFAULT_LOG_FORMAT: &str = "%o %h [%a] %m (%u) %f %l";
 
 /// Direction of a daemon transfer operation.
@@ -23,8 +23,8 @@ enum TransferOperation {
 impl TransferOperation {
     /// Returns the upstream-compatible string representation.
     ///
-    /// upstream: log.c:952 `log_item()` - `am_sender ? "send" : "recv"`, and
-    /// `"del."` for the rows `log_delete()` writes (log.c:928).
+    /// upstream: log.c:1147 `log_item()` - `am_sender ? "send" : "recv"`, and
+    /// `"del."` for the rows `log_delete()` writes (log.c:1211).
     const fn as_str(self) -> &'static str {
         match self {
             Self::Send => "send",
@@ -46,7 +46,7 @@ impl fmt::Display for TransferOperation {
 /// populated from the active module definition and connection state at the
 /// time of the transfer.
 ///
-/// upstream: log.c:620 `log_formatted()` - walks the format string and expands
+/// upstream: log.c:815 `log_formatted()` - walks the format string and expands
 /// escapes using global state and function-local parameters.
 struct LogFormatContext<'a> {
     /// Transfer direction (`%o`).
@@ -93,9 +93,9 @@ struct LogFormatContext<'a> {
 
 /// Upper bound on the modifier run scanned before an escape letter.
 ///
-/// upstream: `log.c:653` bounds the width-digit scan with
-/// `c - fmt < sizeof fmt - 8` and `LOG_FMT_SIZE == 32` (log.c:532); the
-/// matching `log_format_has()` scan repeats it (log.c:847). The CLI
+/// upstream: `log.c:848` bounds the width-digit scan with
+/// `c - fmt < sizeof fmt - 8` and `LOG_FMT_SIZE == 32` (log.c:812); the
+/// matching `log_format_has()` scan repeats it (log.c:1127). The CLI
 /// `--out-format` parser applies the same `LOG_FMT_SIZE - 8` cap, so the
 /// daemon and client agree on where the escape letter falls.
 const LOG_FMT_MODIFIER_RUN: usize = 32 - 8;
@@ -108,9 +108,9 @@ const LOG_FMT_MAX_WIDTH: usize = 4096;
 
 /// Humanization selected by apostrophes in a log-format escape.
 ///
-/// upstream: `log.c:647-658` counts the `'` characters before and after the
+/// upstream: `log.c:842-853` counts the `'` characters before and after the
 /// width digits and passes the total to `do_big_num()` as its `human_flag`
-/// (log.c:596/713). `lib/compat.c:170` reads that flag: one apostrophe groups
+/// (log.c:876/993). `lib/compat.c:170` reads that flag: one apostrophe groups
 /// the digits with a separator, two request decimal (K/M/G/T/P, base 1000)
 /// units, and three or more request binary (base 1024) units.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -127,7 +127,7 @@ enum LogFmtHumanize {
 
 /// Width, alignment, and humanize modifiers preceding a log-format escape.
 ///
-/// upstream: `log.c:643-661` -- the `'`/`-`/digit run that fills the `fmt`
+/// upstream: `log.c:838-856` -- the `'`/`-`/digit run that fills the `fmt`
 /// scratch buffer before the escape letter is read.
 struct LogFmtSpec {
     /// Minimum field width, capped at [`LOG_FMT_MAX_WIDTH`]; `None` when absent.
@@ -142,9 +142,9 @@ struct LogFmtSpec {
 ///
 /// Every consumed character is appended to `raw` so the caller can replay an
 /// unrecognized escape verbatim, which is how upstream leaves an unknown `%`
-/// code in the output buffer untouched (log.c:791 `if (!n) continue;`).
+/// code in the output buffer untouched (log.c:1071 `if (!n) continue;`).
 ///
-/// upstream: `log.c:647-658` -- leading apostrophes, an optional `-`, a
+/// upstream: `log.c:842-853` -- leading apostrophes, an optional `-`, a
 /// bounded digit run, then trailing apostrophes.
 fn parse_log_fmt_spec(
     chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
@@ -213,7 +213,7 @@ fn parse_log_fmt_spec(
 ///
 /// Width is measured in characters (the escaping sink later renders any
 /// non-printable byte as `\#ooo`, so the values reaching here are effectively
-/// ASCII). upstream: `log.c:878-882` runs the value through `snprintf` with the
+/// ASCII). upstream: `log.c:1073-1077` runs the value through `snprintf` with the
 /// scratch `%[-][width]s` only when a modifier is present, so a bare escape is
 /// emitted unpadded.
 fn pad_field(out: &mut String, value: &str, spec: &LogFmtSpec) {
@@ -235,7 +235,7 @@ fn pad_field(out: &mut String, value: &str, spec: &LogFmtSpec) {
 
 /// Renders a numeric escape value under the humanize mode.
 ///
-/// upstream: `log.c:681/713` pass the value to `do_big_num()`
+/// upstream: `log.c:876/993` pass the value to `do_big_num()`
 /// (`lib/compat.c:170`). The daemon fields are non-negative counts, so the
 /// negative-number handling upstream carries for signed contexts never applies.
 fn render_num(value: u64, humanize: LogFmtHumanize) -> String {
@@ -253,7 +253,7 @@ fn render_num(value: u64, humanize: LogFmtHumanize) -> String {
 
 /// Groups a value's digits in threes with a comma separator.
 ///
-/// upstream: `lib/compat.c:240-250` inserts `number_separator` every third
+/// upstream: `lib/compat.c:255-265` inserts `number_separator` every third
 /// digit. Deviation from upstream: upstream takes the separator from the
 /// locale (`get_number_separator()`); oc hard-codes `,`, matching its CLI
 /// renderer.
@@ -290,8 +290,8 @@ fn group_thousands(value: u64) -> String {
 /// through verbatim, together with any modifiers scanned before them. A literal
 /// `%%` produces a single `%` in the output.
 ///
-/// upstream: log.c:620-909 `log_formatted()` - iterates over the format string,
-/// scanning the `'`/`-`/digit modifier run (log.c:558-576) before expanding
+/// upstream: log.c:815-1104 `log_formatted()` - iterates over the format string,
+/// scanning the `'`/`-`/digit modifier run (log.c:838-856) before expanding
 /// each percent-escape from global and per-file state.
 fn expand_log_format(format: &str, ctx: &LogFormatContext<'_>) -> String {
     let mut result = String::with_capacity(format.len() * 2);
@@ -339,7 +339,7 @@ fn expand_log_format(format: &str, ctx: &LogFormatContext<'_>) -> String {
                 &render_num(ctx.bytes_checksumed, spec.humanize),
                 &spec,
             ),
-            // upstream renders `%p` with a plain `%d` (log.c:701-703), so the pid is
+            // upstream renders `%p` with a plain `%d` (log.c:896-898), so the pid is
             // width/alignment-formatted but never unit-humanized.
             'p' => pad_field(&mut result, &ctx.pid.to_string(), &spec),
             'n' => pad_field(&mut result, ctx.name, &spec),
@@ -364,7 +364,7 @@ fn expand_log_format(format: &str, ctx: &LogFormatContext<'_>) -> String {
 
 /// Appends the `%L` expansion.
 ///
-/// upstream: log.c:760-776 `case 'L'` - the ` => ` or ` -> ` connector is emitted
+/// upstream: log.c:955-971 `case 'L'` - the ` => ` or ` -> ` connector is emitted
 /// verbatim and only the target takes the width. Without a link the escape
 /// is empty unless a modifier is present, in which case four spaces precede
 /// the formatted empty string so the column lines up with linked rows.
@@ -396,11 +396,11 @@ fn permission_bits(mode: u32) -> String {
 /// upstream: log.c `case 'f'` - `pathjoin(buf2, .., dir, c)` then
 /// `clean_fname(buf2, 0)` and `if (*n == '/') n++`, where `dir` is the
 /// sender's `F_PATHNAME(file)` or the daemon receiver's
-/// `curr_dir + module_dirlen`. `clean_fname()` without flags (util1.c:1134)
+/// `curr_dir + module_dirlen`. `clean_fname()` without flags (util1.c:1256)
 /// squeezes repeated slashes, drops every `.` component that a slash follows
 /// and a trailing slash, and keeps `..` and a final `.`.
 fn log_fname(dir: &str, name: &str) -> String {
-    // upstream: util1.c:1064 pathjoin() - one '/' unless `dir` already ends in one.
+    // upstream: util1.c:1192 pathjoin() - one '/' unless `dir` already ends in one.
     let mut joined = String::with_capacity(dir.len() + name.len() + 1);
     joined.push_str(dir);
     if !joined.ends_with('/') {
@@ -447,9 +447,9 @@ fn log_transfer(format: &str, ctx: &LogFormatContext<'_>, log_sink: &SharedLogSi
 /// custom `log_format` directive. An empty format is still `Some`: it silences
 /// the per-file rows but not the `deleting` lines.
 ///
-/// upstream: clientserver.c:827 takes the module format only under `transfer
-/// logging`; log.c:871 `log_item()` then writes only when `*logfile_format` is
-/// non-empty, while log.c:924 `log_delete()` only needs it non-NULL.
+/// upstream: clientserver.c:863 takes the module format only under `transfer
+/// logging`; log.c:1151 `log_item()` then writes only when `*logfile_format` is
+/// non-empty, while log.c:1207 `log_delete()` only needs it non-NULL.
 fn transfer_log_format(module: &ModuleDefinition) -> Option<&str> {
     module
         .transfer_logging
@@ -458,9 +458,9 @@ fn transfer_log_format(module: &ModuleDefinition) -> Option<&str> {
 
 /// Returns whether the format string contains a `%<escape>` escape.
 ///
-/// Mirrors upstream `log_format_has()` (`log.c:913-945`), which sets
+/// Mirrors upstream `log_format_has()` (`log.c:1108-1140`), which sets
 /// `logfile_format_has_i` and `logfile_format_has_o_or_i`
-/// (`clientserver.c:825-828`): the daemon logs non-transfer per-file rows only
+/// (`clientserver.c:865-868`): the daemon logs non-transfer per-file rows only
 /// when its `log format` carries `%i`, and renders deletions with that format
 /// only when it carries `%i` or `%o`. The scan skips the same `'`/`-`/digit
 /// modifier run `log_formatted()` skips, so `%-8i` and `%'i` are recognised and
@@ -767,8 +767,8 @@ mod log_format_tests {
         assert_eq!(transfer_log_format(&module), Some(DEFAULT_LOG_FORMAT));
     }
 
-    /// upstream: clientserver.c:827 only takes `lp_log_format()` when `transfer
-    /// logging` is on; otherwise `logfile_format` stays NULL and log.c:871
+    /// upstream: clientserver.c:863 only takes `lp_log_format()` when `transfer
+    /// logging` is on; otherwise `logfile_format` stays NULL and log.c:1151
     /// `log_item()` writes nothing to the log file.
     #[test]
     fn transfer_log_format_is_none_without_transfer_logging() {
@@ -780,10 +780,10 @@ mod log_format_tests {
         assert_eq!(transfer_log_format(&module), None);
     }
 
-    /// upstream: log.c:1012 `log_delete()` tests `logfile_format` for NULL, not
+    /// upstream: log.c:1207 `log_delete()` tests `logfile_format` for NULL, not
     /// for emptiness, so an empty format (e.g. `--log-file-format=`) must stay
     /// visible to the writer: it still logs `deleting <name>` lines while
-    /// log.c:871 `log_item()` writes no per-file rows.
+    /// log.c:1151 `log_item()` writes no per-file rows.
     #[test]
     fn transfer_log_format_keeps_an_empty_format() {
         let module = ModuleDefinition {
@@ -794,7 +794,7 @@ mod log_format_tests {
         assert_eq!(transfer_log_format(&module), Some(""));
     }
 
-    // Modifier scan (upstream log.c:643-661).
+    // Modifier scan (upstream log.c:838-856).
     //
     // These pin WHY the daemon must scan the `'`/`-`/width run: upstream's
     // `log_formatted()` renders `%-15m` as a left-justified field, so a daemon
@@ -804,14 +804,14 @@ mod log_format_tests {
     #[test]
     fn width_right_justifies_a_string_escape() {
         let ctx = sample_context();
-        // upstream: log.c:878-882 snprintf("%15s", "backup") -> 9 leading spaces.
+        // upstream: log.c:1073-1077 snprintf("%15s", "backup") -> 9 leading spaces.
         assert_eq!(expand_log_format("%15m", &ctx), "         backup");
     }
 
     #[test]
     fn dash_left_justifies_a_string_escape() {
         let ctx = sample_context();
-        // upstream: log.c:651 records the `-`; snprintf("%-15s", "backup").
+        // upstream: log.c:846 records the `-`; snprintf("%-15s", "backup").
         assert_eq!(expand_log_format("%-15m", &ctx), "backup         ");
     }
 
@@ -839,7 +839,7 @@ mod log_format_tests {
         assert_eq!(expand_log_format("%m", &ctx), "backup");
     }
 
-    // Humanize scan (upstream log.c:647-658 -> do_big_num).
+    // Humanize scan (upstream log.c:842-853 -> do_big_num).
 
     #[test]
     fn single_apostrophe_groups_thousands() {
@@ -896,7 +896,7 @@ mod log_format_tests {
     fn pid_is_width_formatted_but_never_unit_humanized() {
         let mut ctx = sample_context();
         ctx.pid = 12345;
-        // upstream renders %p with `%d` (log.c:703): width applies, units do not.
+        // upstream renders %p with `%d` (log.c:898): width applies, units do not.
         assert_eq!(expand_log_format("%8p", &ctx), "   12345");
         assert_eq!(expand_log_format("%''p", &ctx), "12345");
     }

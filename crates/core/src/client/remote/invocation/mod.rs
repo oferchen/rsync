@@ -52,7 +52,7 @@ pub enum RemoteRole {
 ///
 /// Operands are held as [`OsString`] so a non-UTF-8 remote path (a legal Unix
 /// filename, carried by rsync as raw `char*`) survives verbatim to the
-/// remote-shell command line. upstream: `main.c:639 do_cmd()` forwards the raw
+/// remote-shell command line. upstream: `main.c:661 do_cmd()` forwards the raw
 /// `remote_argv` bytes through `safe_arg()` without transcoding.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RemoteOperands {
@@ -109,7 +109,7 @@ impl TransferSpec {
 /// protected head (`--server`, `--sender`, the compact flag string with
 /// capability suffix, `--iconv`) and the deferred remainder (long-form
 /// options, `.`, and paths) is provided separately for transmission over
-/// stdin after SSH connection (upstream: `options.c:2985-2986` NULL cutoff).
+/// stdin after SSH connection (upstream: `options.c:3474-3475` NULL cutoff).
 #[derive(Debug)]
 pub struct SecludedInvocation {
     /// Arguments to place on the SSH command line. Under secluded-args this

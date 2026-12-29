@@ -8,7 +8,7 @@
 //! # Upstream Reference
 //!
 //! - `match.c` - Block matching and delta generation
-//! - `sender.c:488-821` - File transfer with delta or whole-file paths
+//! - `sender.c:542-919` - File transfer with delta or whole-file paths
 //! - `token.c` - Token encoding with optional compression
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -48,7 +48,7 @@ pub(super) fn create_token_encoder(
         CompressionAlgorithm::Zlib | CompressionAlgorithm::ZlibX => {
             // upstream: token.c:381 - deflateInit2() uses per_file_default_level
             // (= the negotiated do_compression_level). The negotiated protocol
-            // version gates send_deflate_token()'s `offset += n1` (token.c:482),
+            // version gates send_deflate_token()'s `offset += n1` (token.c:485),
             // which must stay symmetric with the receiver's see_deflate_token()
             // buffer advance; only the level varies per --compress-level.
             let mut enc = CompressedTokenEncoder::new(level, protocol_version);
@@ -84,7 +84,7 @@ pub(super) fn create_token_encoder(
 /// level 0 (store) instead of compressing per block. All other cases keep the
 /// `configured` level.
 ///
-/// upstream: token.c:206-211 `init_set_compression()` - a bare `*` in the
+/// upstream: token.c:213-218 `init_set_compression()` - a bare `*` in the
 /// sender's dont-compress match list sets `per_file_default_level =
 /// skip_compression_level` (`Z_NO_COMPRESSION` for zlib), which token.c:381
 /// feeds into `deflateInit2()` to store the whole stream. zstd/lz4 keep
@@ -168,7 +168,7 @@ pub(super) struct StreamResult {
 ///
 /// # Upstream Reference
 ///
-/// - `fileio.c:344` - `map->status = nread ? errno : ENODATA`
+/// - `fileio.c:463` - `map->status = nread ? errno : ENODATA`
 fn short_read_error() -> io::Error {
     #[cfg(unix)]
     {
@@ -192,7 +192,7 @@ fn short_read_error() -> io::Error {
 ///
 /// # Upstream Reference
 ///
-/// - `fileio.c:403-410` - `if (nread <= 0) { status = ...; memset(...); break; }`
+/// - `fileio.c:527-534` - `if (nread <= 0) { status = ...; memset(...); break; }`
 fn read_window<R: Read>(source: &mut R, dst: &mut [u8]) -> Option<io::Error> {
     let mut filled = 0;
     while filled < dst.len() {
@@ -225,7 +225,7 @@ fn read_window<R: Read>(source: &mut R, dst: &mut [u8]) -> Option<io::Error> {
 ///
 /// # Upstream Reference
 ///
-/// - `match.c:455-464` - `for (i = 0; i < xfer_sum_len && sender_file_sum[i] == 0; i++) {}`
+/// - `match.c:510-523` - `for (i = 0; i < xfer_sum_len && sender_file_sum[i] == 0; i++) {}`
 ///   / `memset(sender_file_sum, 0, xfer_sum_len)` / `if (i == xfer_sum_len) sender_file_sum[i-1]++`
 pub(super) fn poison_file_checksum(checksum_buf: &mut [u8], checksum_len: usize) {
     let sum = &mut checksum_buf[..checksum_len];
@@ -247,13 +247,13 @@ pub(super) fn poison_file_checksum(checksum_buf: &mut [u8], checksum_len: usize)
 /// on to `file_size`.
 ///
 /// A clean EOF is *not* an error here. Upstream maps the size it fstat'ed at
-/// send time (`sender.c:729-745`), so a source that shrank after the file list was
+/// send time (`sender.c:788-838`), so a source that shrank after the file list was
 /// built is simply sent short; the scan must keep stopping at the real EOF and
 /// leave the digest untouched.
 ///
 /// # Upstream Reference
 ///
-/// - `fileio.c:403-410 map_ptr()` - zero-fill and continue on a failed read
+/// - `fileio.c:527-534 map_ptr()` - zero-fill and continue on a failed read
 pub(super) struct ScanSource<R> {
     inner: R,
     /// File-list size, used only after an error to know how far to zero-fill.
@@ -312,10 +312,10 @@ impl<R: Read> Read for ScanSource<R> {
     }
 }
 
-/// Computes upstream's per-file `updating_basis_file` flag (`sender.c:637-638`).
+/// Computes upstream's per-file `updating_basis_file` flag (`sender.c:688-689`).
 ///
 /// This gates the delta generator's backward-`Copy` suppression
-/// ([`engine::delta::DeltaGenerator::with_updating_basis_file`], `match.c:235`): when the
+/// ([`engine::delta::DeltaGenerator::with_updating_basis_file`], `match.c:262`): when the
 /// receiver rewrites the basis in place, the basis being matched is the
 /// destination itself, so a `Copy` whose basis offset precedes the source
 /// cursor would read a region the receiver has already overwritten. The bytes
@@ -330,20 +330,20 @@ impl<R: Read> Read for ScanSource<R> {
 ///                                            : make_backups <= 0));
 /// ```
 ///
-/// A missing basis-type byte defaults to `FNAMECMP_FNAME` (`rsync.c:326`).
+/// A missing basis-type byte defaults to `FNAMECMP_FNAME` (`rsync.c:331`).
 ///
 /// `--inplace --backup` splits by generator branch. On the whole-file /
 /// read-batch branch the generator backs up via `copy_file()` and keeps
-/// `fnamecmp_type == FNAMECMP_FNAME` (`generator.c:2280-2301`) - no delta, so
+/// `fnamecmp_type == FNAMECMP_FNAME` (`generator.c:2762-2768`) - no delta, so
 /// this flag never matters there. On the DELTA branch the generator writes the
 /// backup while sending sums and retags `fnamecmp_type = FNAMECMP_BACKUP`
-/// (`generator.c:2328-2356`), so at protocol >= 29 the `FNAMECMP_FNAME` test
+/// (`generator.c:2806-2825`), so at protocol >= 29 the `FNAMECMP_FNAME` test
 /// here goes FALSE: matched blocks are read from the pristine backup copy, and
 /// the sender is free to match them in any order. The `make_backups <= 0`
 /// clause carries the same rule for the legacy protocol < 29 path, which has
 /// no basis-type byte on the wire.
 ///
-/// upstream: sender.c:637-638 `updating_basis_file`.
+/// upstream: sender.c:688-689 `updating_basis_file`.
 pub(crate) fn updating_basis_file(
     inplace: bool,
     inplace_partial: bool,
@@ -412,7 +412,7 @@ pub(super) fn stream_whole_file_transfer<R: Read, W: Write>(
         );
     }
 
-    // upstream: checksum.c:576 sum_init() - the legacy MD4 whole-file sum
+    // upstream: checksum.c:664 sum_init() - the legacy MD4 whole-file sum
     // (CSUM_MD4_OLD, proto 27-29) prepends the 4-byte LE seed before file
     // data; MD5 and the modern algorithms do not. Mirror the receiver's
     // ChecksumVerifier::new so both sides agree at protocol < 30.
@@ -425,9 +425,9 @@ pub(super) fn stream_whole_file_transfer<R: Read, W: Write>(
     let read_size = (file_size as usize).clamp(1, MAX_READ_SIZE);
 
     let mut remaining = file_size;
-    // upstream: fileio.c:403-410 - a failed source read zeroes the window and
+    // upstream: fileio.c:527-534 - a failed source read zeroes the window and
     // the send continues; the error only surfaces later as a poisoned file
-    // checksum plus `read errors mapping` (sender.c:791-798).
+    // checksum plus `read errors mapping` (sender.c:890-897).
     let mut read_error: Option<io::Error> = None;
 
     buf.resize(read_size, 0);
@@ -480,9 +480,9 @@ pub(super) fn stream_whole_file_transfer<R: Read, W: Write>(
 ///
 /// # Upstream Reference
 ///
-/// - `match.c:371-390 match_sums()` - prefix `sum_update` gated on `append_mode == 2`,
+/// - `match.c:459-486 match_sums()` - prefix `sum_update` gated on `append_mode == 2`,
 ///   `s->count = 0`, `last_match = s->flength`.
-/// - `sender.c:355-364 receive_sums()` - append mode derives `flength` and reads no blocks.
+/// - `sender.c:368-377 receive_sums()` - append mode derives `flength` and reads no blocks.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stream_append_transfer<R: Read, W: Write>(
     writer: &mut W,
@@ -501,11 +501,11 @@ pub(super) fn stream_append_transfer<R: Read, W: Write>(
 
     const MAX_READ_SIZE: usize = 256 * 1024;
 
-    // upstream: match.c:441-467 - consume the existing prefix. append_mode == 2
+    // upstream: match.c:460-486 - consume the existing prefix. append_mode == 2
     // folds it into the whole-file checksum (verify); append_mode == 1 skips the
     // sum (trust). Either way the prefix bytes are never sent as tokens.
     let mut prefix_remaining = flength.min(file_size);
-    // upstream: fileio.c:403-410 - a failed source read zeroes the window and
+    // upstream: fileio.c:527-534 - a failed source read zeroes the window and
     // the send continues; the error surfaces as a poisoned file checksum.
     let mut read_error: Option<io::Error> = None;
     if prefix_remaining > 0 {
@@ -631,8 +631,8 @@ pub(super) fn script_to_wire_delta<'a>(
 /// # Upstream Reference
 ///
 /// - `token.c:send_token()` - switches between simple and deflated token sending
-/// - `token.c:send_deflated_token()` lines 460-484 - dictionary sync after block match
-/// - `token.c:see_deflate_token()` lines 631-670 - receiver-side dictionary sync
+/// - `token.c:send_deflated_token()` lines 463-487 - dictionary sync after block match
+/// - `token.c:see_deflate_token()` lines 634-673 - receiver-side dictionary sync
 #[cfg(test)]
 pub(super) fn write_delta_with_compression<W: Write>(
     writer: &mut W,
@@ -647,7 +647,7 @@ pub(super) fn write_delta_with_compression<W: Write>(
             // For CPRES_ZLIB dictionary sync we need to re-read matched block
             // data from the source file. Track the cumulative offset as we
             // process tokens sequentially (they describe the source file in
-            // order). Upstream: token.c:send_deflated_token() lines 463-484.
+            // order). Upstream: token.c:send_deflated_token() lines 466-487.
             let needs_dict_sync =
                 is_zlib && ops.iter().any(|op| matches!(op, DeltaOp::Copy { .. }));
             let mut source_file = if needs_dict_sync {
@@ -670,7 +670,7 @@ pub(super) fn write_delta_with_compression<W: Write>(
                     } => {
                         encoder.send_block_match(writer, *block_index)?;
 
-                        // upstream: token.c:463-484 - feed block data to the
+                        // upstream: token.c:466-487 - feed block data to the
                         // compressor dictionary so the deflate stream stays in
                         // sync with what the receiver sees.
                         if let Some(ref mut file) = source_file {
@@ -701,10 +701,10 @@ pub(super) struct InlineChecksumResult {
     /// Number of valid bytes in `checksum_buf`.
     pub checksum_len: usize,
     /// Bytes covered by Copy tokens (block matches) on this file.
-    /// upstream: `match.c:144` `stats.matched_data += s2length`.
+    /// upstream: `match.c:151` `stats.matched_data += s2length`.
     pub matched_data: u64,
     /// Bytes sent as literal data on this file.
-    /// upstream: `match.c:345` `stats.literal_data += s->sums[j].len`.
+    /// upstream: `match.c:364` `stats.literal_data += s->sums[j].len`.
     pub literal_data: u64,
     /// First source read error hit while re-reading matched blocks, if any.
     /// The failed window was zeroed and the token stream still finished.
@@ -723,7 +723,7 @@ struct CopySource<'b, R> {
     position: Option<u64>,
     /// Session-owned scratch the blocks are read into.
     buf: &'b mut Vec<u8>,
-    /// upstream: fileio.c:403-410 - a failed source read zeroes the window and
+    /// upstream: fileio.c:527-534 - a failed source read zeroes the window and
     /// token emission continues; the file checksum is poisoned by the caller.
     read_error: Option<io::Error>,
 }
@@ -744,7 +744,7 @@ impl<'b, R: Read + Seek> CopySource<'b, R> {
         self.buf.resize(len, 0);
         if let Some(file) = self.file.as_mut() {
             if self.position != Some(offset) {
-                // upstream: fileio.c:330-336 - an lseek failure is still fatal
+                // upstream: fileio.c:348-354 - an lseek failure is still fatal
                 // (exit_cleanup(RERR_FILEIO)); only the read is tolerated.
                 file.seek(SeekFrom::Start(offset))?;
             }
@@ -779,7 +779,7 @@ impl<'b, R: Read + Seek> CopySource<'b, R> {
 /// session so the buffer is allocated once, not per file. They are read from
 /// `source`, the descriptor the scan read, never a fresh open of the path: a
 /// source renamed or replaced since then cannot mix a second inode into the
-/// checksum. upstream: `sender.c:767` maps the one fd that `match_sums()`
+/// checksum. upstream: `sender.c:852` maps the one fd that `match_sums()`
 /// reads for both the tokens and the file sum.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_delta_with_inline_checksum<'a, W: Write>(
@@ -793,7 +793,7 @@ pub(super) fn write_delta_with_inline_checksum<'a, W: Write>(
     checksum_seed: i32,
     protocol: protocol::ProtocolVersion,
 ) -> io::Result<InlineChecksumResult> {
-    // upstream: checksum.c:576 sum_init() - prepend the 4-byte LE seed for the
+    // upstream: checksum.c:664 sum_init() - prepend the 4-byte LE seed for the
     // legacy MD4 whole-file sum (CSUM_MD4_OLD, proto 27-29); MD5 and modern
     // algorithms are unseeded. Keeps the sender symmetric with the receiver's
     // ChecksumVerifier so protocol < 30 peers accept the reconstructed file.
@@ -934,7 +934,7 @@ mod tests {
 
     // WHY: token framing is a session-level concern, not a per-file one. Once a
     // codec is negotiated (`-z`), EVERY file is framed with that codec on the
-    // wire - upstream token.c:1068 send_token() dispatches purely on the global
+    // wire - upstream token.c:1067 send_token() dispatches purely on the global
     // `do_compression`, and token.c:232 set_compression()'s per-file suffix
     // lookup is compiled out under `#if 0`. A `--skip-compress` suffix must NOT
     // switch a file to plain 4-byte-LE tokens: the receiver builds one
@@ -1200,7 +1200,7 @@ mod tests {
 
     /// The append streamer must transmit only the tail past `flength` and fold
     /// the existing prefix into the whole-file checksum only under append-verify
-    /// (append_mode == 2). Mirrors upstream match.c:440-467.
+    /// (append_mode == 2). Mirrors upstream match.c:459-486.
     #[test]
     fn stream_append_transfer_tail_and_prefix_checksum() {
         let file: Vec<u8> = (0..100u32).map(|i| (i % 256) as u8).collect();
@@ -1301,7 +1301,7 @@ mod tests {
 
     // WHY: the sender must activate the in-place guard exactly when the receiver
     // rewrites the basis (the destination) in place, i.e. it is matching against
-    // FNAMECMP_FNAME under --inplace. This is the core of upstream sender.c:637-638
+    // FNAMECMP_FNAME under --inplace. This is the core of upstream sender.c:688-689
     // at protocol >= 29 (proto 32 here): a missing basis-type byte and an
     // explicit FNAMECMP_FNAME both mean "the destination itself", so the guard
     // must engage. Without it a backward Copy would tell the receiver to read a
@@ -1333,7 +1333,7 @@ mod tests {
     // WHY: upstream keeps fnamecmp_type == FNAMECMP_FNAME under --inplace
     // --backup at protocol >= 29 - the generator copies the destination aside as
     // a backup but still reads the basis from, and rewrites, the destination in
-    // place (generator.c:2281,1898). So the guard MUST stay active with
+    // place (generator.c:2763,2806). So the guard MUST stay active with
     // --backup. The legacy `make_backups <= 0` clause only governs protocol < 29,
     // where a backup instead turns the guard off. Both directions are pinned so a
     // future refactor cannot collapse the protocol split.
@@ -1375,7 +1375,7 @@ mod tests {
         );
     }
 
-    // WHY: the partial-dir branch of sender.c:629-630 is independent of --inplace: it
+    // WHY: the partial-dir branch of sender.c:688-689 is independent of --inplace: it
     // fires only when the CF_INPLACE_PARTIAL_DIR capability was negotiated
     // (inplace_partial) AND the basis is the partial file (FNAMECMP_PARTIAL_DIR),
     // which the receiver resumes into in place. Without the negotiated capability
@@ -1756,7 +1756,7 @@ mod tests {
     /// all bits off, unless the true digest already was all zero, in which case
     /// the last byte is bumped to 1 so the poisoned value still differs.
     ///
-    /// upstream: match.c:450-459.
+    /// upstream: match.c:469-478.
     #[test]
     fn poison_file_checksum_matches_upstream_byte_rule() {
         let mut buf = [0u8; ChecksumVerifier::MAX_DIGEST_LEN];
@@ -1790,7 +1790,7 @@ mod tests {
     /// both halves: the caller sees exactly file_size bytes (zeros where the
     /// device failed) and the error is remembered instead of propagated.
     ///
-    /// upstream: fileio.c:403-410.
+    /// upstream: fileio.c:527-534.
     #[test]
     fn scan_source_zero_fills_and_records_the_read_error() {
         let mut inner = FailingReader::new(vec![7u8; 100], 1);
@@ -1814,7 +1814,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::Other);
     }
 
-    /// WHY: upstream maps the size it fstat'ed at send time (sender.c:737-753), so a
+    /// WHY: upstream maps the size it fstat'ed at send time (sender.c:788-838), so a
     /// source that shrank after the file list was built is simply sent short and
     /// verifies normally. Treating that clean EOF as a read error would poison
     /// - and so discard - every legitimately shrinking file.
@@ -1840,8 +1840,8 @@ mod tests {
     /// the peer stays in lockstep, then poisons the checksum so the receiver
     /// discards the file and the run continues to the next entry (exit 23).
     ///
-    /// upstream: fileio.c:403-410 (zero-fill and continue), match.c:450-459
-    /// (poison), sender.c:791-798 (io_error |= IOERR_GENERAL, keep going).
+    /// upstream: fileio.c:527-534 (zero-fill and continue), match.c:469-478
+    /// (poison), sender.c:888-895 (io_error |= IOERR_GENERAL, keep going).
     #[test]
     fn stream_whole_file_transfer_survives_a_read_error_and_poisons() {
         let file_size: u64 = 8 * 1024;
@@ -1933,7 +1933,7 @@ mod tests {
     /// source is shorter than the script claims, which upstream records as
     /// ENODATA) must zero-fill, finish the token stream and poison - not abort.
     ///
-    /// upstream: fileio.c:405 `map->status = nread ? errno : ENODATA`.
+    /// upstream: fileio.c:529 `map->status = nread ? errno : ENODATA`.
     #[test]
     fn write_delta_inline_checksum_survives_a_read_error_and_poisons() {
         use std::io::Write;

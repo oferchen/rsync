@@ -14,9 +14,9 @@ use std::sync::Arc;
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:901-918` - `module_dir`, the normalized module path,
+/// - `clientserver.c:937-954` - `module_dir`, the normalized module path,
 ///   rewritten only by a chroot.
-/// - `util1.c:1540-1547` - `full_fname()` strips `module_dirlen` bytes of
+/// - `util1.c:1662-1669` - `full_fname()` strips `module_dirlen` bytes of
 ///   `curr_dir`, the length of that absolute `module_dir`.
 /// - `exclude.c:735-746` `parse_merge_name()` - a relative merge name is
 ///   joined onto the module-rooted `dirbuf`.
@@ -35,7 +35,7 @@ impl ServedRoot {
     /// `from_cwd` says the process working directory is that root and paths
     /// spelled relative are spelled from it. Only a privileged session that
     /// entered the module before its privilege drop is served that way
-    /// (`clientserver.c:1063` before the setgid/setuid at `:1102`, `:1127`);
+    /// (`clientserver.c:1099` before the setgid/setuid at `:1138`, `:1163`);
     /// a rootless or chrooted session names the module by `path`.
     #[must_use]
     pub fn new(path: PathBuf, from_cwd: bool) -> Self {

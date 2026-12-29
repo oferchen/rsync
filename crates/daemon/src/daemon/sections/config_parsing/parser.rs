@@ -9,12 +9,12 @@
 /// comparison.
 ///
 /// Upstream compares a configuration parameter name against the `parm_table`
-/// labels with `strwiEQ` (loadparm.c:401), which walks both strings skipping
-/// every `isSpace()` character (itypes.h:37) and comparing the remaining
-/// characters case-insensitively via `toUpper()` (itypes.h:67). Two names are
+/// labels with `strwiEQ` (loadparm.c:405), which walks both strings skipping
+/// every `isSpace()` character (itypes.h:75) and comparing the remaining
+/// characters case-insensitively via `toUpper()` (itypes.h:105). Two names are
 /// therefore equal exactly when they are equal after removing all whitespace
 /// and lowercasing, so `read only`, `readonly`, `Read Only`, and `read<TAB>only`
-/// all resolve to the same parameter (loadparm.c:463 map_parameter).
+/// all resolve to the same parameter (loadparm.c:476 map_parameter).
 ///
 /// Note that the labels themselves are generated with underscores rewritten to
 /// spaces (daemon-parm.awk `gsub(/_/, " ", pubname)`), while `strwiEQ` skips
@@ -22,9 +22,9 @@
 /// `read_only` does NOT match the `read only` parameter upstream, and this
 /// helper preserves that by folding only whitespace.
 fn normalize_param_name(name: &str) -> String {
-    // upstream: itypes.h:37 isSpace() == C isspace(), which also matches the
+    // upstream: itypes.h:75 isSpace() == C isspace(), which also matches the
     // vertical tab that Rust's char::is_ascii_whitespace omits. toUpper()
-    // (itypes.h:67) is ASCII-only, so fold case with to_ascii_lowercase.
+    // (itypes.h:105) is ASCII-only, so fold case with to_ascii_lowercase.
     name.chars()
         .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r'))
         .collect::<String>()
@@ -61,10 +61,10 @@ pub(crate) fn parse_config_modules(path: &Path) -> Result<ParsedConfigModules, D
 /// Parses the `rsyncd.conf` at `path`, applying the daemon's `--dparam`
 /// overrides (`name=value`) where upstream applies them.
 ///
-/// upstream: loadparm.c:618-621 do_section() runs set_dparams(0) when the
+/// upstream: loadparm.c:636-639 do_section() runs set_dparams(0) when the
 /// first module section opens from the global section, so every module copies
 /// the overrides and later lines can still change them. A config with no such
-/// section gets them from clientserver.c:1765-1766 daemon_main(), after the
+/// section gets them from clientserver.c:1915-1916 daemon_main(), after the
 /// global section has been read.
 pub(crate) fn parse_config_modules_with_dparams(
     path: &Path,
@@ -75,14 +75,14 @@ pub(crate) fn parse_config_modules_with_dparams(
 
 /// Parses only the global parameters a listening daemon reads at startup.
 ///
-/// upstream: clientserver.c:1826 daemon_main() calls load_config(1), which is
+/// upstream: clientserver.c:1912 daemon_main() calls load_config(1), which is
 /// lp_load() without a section function: params.c Parse() stops at the first
 /// `[`, whether it is in this file or in one an `&include` or `&merge` pulls
 /// in, and an `&include` then has no `]push`/`]pop` around it
 /// (params.c:include_config tests `the_sfunc`). So `port`, `address`,
 /// `pid file`, `socket options` and `listen backlog` set only after the first
 /// module header are not seen at startup. The `--dparam` overrides follow at
-/// clientserver.c:1766.
+/// clientserver.c:1916.
 pub(crate) fn parse_config_globals_only(
     path: &Path,
     dparams: &[String],
@@ -107,7 +107,7 @@ fn parse_config(
 
 /// Applies `--dparam` overrides as global-section parameters.
 ///
-/// upstream: loadparm.c:667-688 set_dparams() - the value starts after the
+/// upstream: loadparm.c:685-706 set_dparams() - the value starts after the
 /// `=` and any leading whitespace, and do_parameter() stores it.
 fn apply_dparams(vars: &mut GlobalParseState, dparams: &[String]) -> Result<(), DaemonError> {
     let origin = Path::new("--dparam");
@@ -163,7 +163,7 @@ impl<'a> ConfigParse<'a> {
 ///
 /// Sections are not finalized here: a string-typed P_LOCAL parameter a section
 /// never set falls back to the global value left standing at the end of the
-/// whole parse (upstream: loadparm.c:347-348), so only the top-level
+/// whole parse (upstream: loadparm.c:350-351), so only the top-level
 /// `parse_config` finalizes them.
 fn parse_config_file(
     path: &Path,
@@ -182,7 +182,7 @@ fn parse_config_file(
         ));
     }
 
-    // upstream: params.c:586 opens the config file with
+    // upstream: params.c:603 opens the config file with
     // `open_no_attacker_symlinks()` - the path as *given*, walked component by
     // component. Read `path`, not `canonical`: `canonicalize()` follows every
     // symlink, so reading the resolved path is precisely the redirect this
@@ -225,7 +225,7 @@ fn parse_config_file(
                 // section is accepted, EatComment() discards the rest of the
                 // line, so `[mod] junk` defines `mod`.
 
-                // upstream: loadparm.c:do_section:616-629 - a section named
+                // upstream: loadparm.c:do_section:634-647 - a section named
                 // "global" (whitespace/case-insensitive via strwiEQ) returns to
                 // the daemon-wide global scope instead of defining a module:
                 // bInGlobalSection = True and no module is added, so directives
@@ -233,7 +233,7 @@ fn parse_config_file(
                 parse.current = if normalize_param_name(name) == "global" {
                     None
                 } else {
-                    // upstream: loadparm.c:618-621 - the global section ends at
+                    // upstream: loadparm.c:636-639 - the global section ends at
                     // the first module header, and the `--dparam` overrides are
                     // applied there, before that section copies `Vars`.
                     if parse.current.is_none() && parse.sections.is_empty() {
@@ -320,7 +320,7 @@ fn parse_config_file(
 /// Reports a parameter name that is not a daemon parameter; the line is
 /// ignored.
 ///
-/// upstream: loadparm.c:463-477 map_parameter() logs `Unknown Parameter encountered:
+/// upstream: loadparm.c:476-490 map_parameter() logs `Unknown Parameter encountered:
 /// "<name>"` (silently for a name starting with `-`), and do_parameter() then
 /// logs `IGNORING unknown parameter "<name>"` and carries on. The name is the
 /// one params.c scanned: trimmed, with each whitespace run made one space.
@@ -346,12 +346,12 @@ fn warn_badly_formed_line(line: &str, path: &Path, line_number: usize) {
 /// A module section, together with the values it copied from `Vars` when its
 /// `[name]` header was first seen.
 ///
-/// upstream: loadparm.c:init_section:394-398 - a new section is a copy of
+/// upstream: loadparm.c:init_section:397-401 - a new section is a copy of
 /// `Vars.l` at the moment it is created. Bool-, integer- and enum-typed P_LOCAL
 /// values are read from that copy only (FN_LOCAL_BOOL/INTEGER,
-/// loadparm.c:351-356). A string-typed one is read from the copy when it is
+/// loadparm.c:354-359). A string-typed one is read from the copy when it is
 /// non-NULL and from the final `Vars.l` otherwise (FN_LOCAL_STRING,
-/// loadparm.c:347-348) - see `GlobalModuleDefaults::resolve`.
+/// loadparm.c:350-351) - see `GlobalModuleDefaults::resolve`.
 struct PendingModule {
     builder: ModuleDefinitionBuilder,
     /// The config file the `[name]` header was read from, so a validation
@@ -384,7 +384,7 @@ impl CapturedModuleDefaults {
 /// Returns the index of the module section named `name`, creating it when no
 /// earlier header in any file of the parse named it.
 ///
-/// upstream: loadparm.c:add_a_section:439-459 - "it might already exist":
+/// upstream: loadparm.c:add_a_section:452-472 - "it might already exist":
 /// getsectionbyname() searches the whole `section_list` with the
 /// whitespace- and case-insensitive `strwiEQ`, and a match is returned as-is,
 /// so a repeated header re-opens that section instead of adding a second one.
@@ -471,12 +471,12 @@ fn continuation_offset(line: &str) -> Option<usize> {
 /// that string as given, so a relative value is resolved against the daemon's
 /// working directory - never against the config file's directory:
 ///
-/// - `log file`: log.c:217 `log_init()` takes `logfile_name` from
-///   `lp_log_file(module_id)`, and log.c:169 `logfile_open()` hands it straight
+/// - `log file`: log.c:316 `log_init()` takes `logfile_name` from
+///   `lp_log_file(module_id)`, and log.c:259 `logfile_open()` hands it straight
 ///   to `open_no_attacker_symlinks()`.
-/// - `pid file`: clientserver.c:1584 `create_pid_file()` opens
+/// - `pid file`: clientserver.c:1683 `create_pid_file()` opens
 ///   `lp_pid_file()`'s value directly.
-/// - `exclude from` / `include from`: clientserver.c:934-951
+/// - `exclude from` / `include from`: clientserver.c:974-991
 ///   `parse_filter_file()` opens the stored value before change_dir runs, so
 ///   a relative path resolves against the daemon's launch cwd.
 ///

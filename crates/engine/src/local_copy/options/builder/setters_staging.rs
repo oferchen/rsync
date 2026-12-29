@@ -59,8 +59,8 @@ impl LocalCopyOptionsBuilder {
     /// Allows an existing device destination to be written through instead of
     /// replaced.
     ///
-    /// upstream: `options.c:685` `--write-devices`; the decision itself is
-    /// `generator.c:2148`'s `write_devices && stype == FT_DEVICE`.
+    /// upstream: `options.c:717` `--write-devices`; the decision itself is
+    /// `generator.c:2595`'s `write_devices && stype == FT_DEVICE`.
     #[must_use]
     pub fn write_devices(mut self, enabled: bool) -> Self {
         self.write_devices = enabled;
@@ -98,7 +98,7 @@ impl LocalCopyOptionsBuilder {
 
     /// Enables `--list-only` listing semantics.
     ///
-    /// upstream: generator.c:1355 `list_file_entry()`.
+    /// upstream: generator.c:1633 `list_file_entry()`.
     #[must_use]
     pub fn list_only(mut self, enabled: bool) -> Self {
         self.list_only = enabled;

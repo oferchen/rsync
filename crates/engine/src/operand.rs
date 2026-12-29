@@ -9,7 +9,7 @@
 //!
 //! # Upstream Reference
 //!
-//! Mirrors `options.c:3311 check_for_hostspec()` / `options.c:3254
+//! Mirrors `options.c:3886 check_for_hostspec()` / `options.c:3829
 //! parse_hostspec()` in upstream rsync 3.5.1. The canonical rule: scanning
 //! left to right, a `:` reached
 //! before any `/` marks a host spec (`host:path`); a following `:` marks a
@@ -159,7 +159,7 @@ fn classify_hostspec(bytes: &[u8]) -> OperandKind {
                 host_start = i;
             }
             // '[ipv6]': the inner ':' are address bytes, not host terminators.
-            // upstream: options.c:3354-3360 - the '[' must open the host, the
+            // upstream: options.c:3861-3867 - the '[' must open the host, the
             // brackets must hold something, and only ':' or '/' (or the end)
             // may follow the ']'; anything else is a local path.
             b'[' => {
@@ -200,12 +200,12 @@ pub fn operand_is_remote(path: &OsStr) -> bool {
 /// cleaned, as the message prints it.
 ///
 /// A `--files-from` line has its `..` components removed before it gets this
-/// far (flist.c:2822), so callers check command-line operands only.
+/// far (flist.c:2899), so callers check command-line operands only.
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2874-2896` - the split at the first `/./`, and `clean_fname()`
-/// - `flist.c:2909-2918` - `found ".." dir in relative path: %s`, then
+/// - `flist.c:2951-2973` - the split at the first `/./`, and `clean_fname()`
+/// - `flist.c:2986-2995` - `found ".." dir in relative path: %s`, then
 ///   `exit_cleanup(RERR_SYNTAX)`
 #[must_use]
 pub fn refused_relative_name(operand: &OsStr) -> Option<PathBuf> {
@@ -230,7 +230,7 @@ pub fn refused_relative_name(operand: &OsStr) -> Option<PathBuf> {
 /// `/./`, with the separators at its start skipped, or the whole operand, which
 /// keeps a leading separator.
 ///
-/// upstream: flist.c:2874-2888
+/// upstream: flist.c:2951-2965
 pub(crate) fn split_at_dot_dir(operand: &OsStr) -> (Option<&[u8]>, &[u8]) {
     let bytes = operand.as_encoded_bytes();
     let is_separator = |byte: u8| std::path::is_separator(char::from(byte));
@@ -388,7 +388,7 @@ mod tests {
         assert!(!operand_is_remote(OsStr::new("/foo:bar")));
     }
 
-    /// upstream: flist.c:2874-2918, each name as rsync 3.5.2 prints it.
+    /// upstream: flist.c:2951-2995, each name as rsync 3.5.2 prints it.
     #[test]
     fn a_parent_dir_is_refused_in_the_active_part_of_a_relative_operand_only() {
         for (operand, name) in [

@@ -1,6 +1,6 @@
 //! Round-trip coverage for the `--atimes` / `--crtimes` flags.
 //!
-//! Mirrors the upstream `testsuite/atimes_test.py` and `testsuite/crtimes_test.py`
+//! Mirrors the upstream `testsuite/tests/metadata/atimes.py` and `testsuite/tests/metadata/crtimes.py`
 //! scenarios end-to-end through the metadata application layer that wires
 //! the IFX-8 (access time) and IFX-9 (creation time) flist fields into the
 //! receiver. The upstream scripts stamp known timestamps on a source tree

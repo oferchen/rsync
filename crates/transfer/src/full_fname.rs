@@ -11,8 +11,8 @@
 //!
 //! Only the message sites that upstream routes through `full_fname()` carry the
 //! suffix. Sites that hard-code the quotes around a plain `%s` (for example
-//! `copying unsafe symlink "%s" -> "%s"` at `flist.c:494`, or
-//! `not creating new %s "%s"` at `generator.c:1769`) never gain it, so they must
+//! `copying unsafe symlink "%s" -> "%s"` at `flist.c:516`, or
+//! `not creating new %s "%s"` at `generator.c:2183`) never gain it, so they must
 //! keep formatting their own quotes.
 //!
 //! # The two independent axes
@@ -37,7 +37,7 @@
 //!
 //! The **prefix** `p1 + p2` is computed unconditionally: every process has a
 //! `curr_dir`, and `module_dirlen` is simply `0` when there is no module to
-//! strip (`clientserver.c:106` initialises it to `0`). Only the **suffix** is
+//! strip (`clientserver.c:110` initialises it to `0`). Only the **suffix** is
 //! conditional on `module_id >= 0`. So a plain local or SSH run still prefixes
 //! its working directory, which is why upstream reports an absolute name for a
 //! relative operand:
@@ -54,7 +54,7 @@
 //!
 //! # Module-relative rendering
 //!
-//! A daemon server `chdir()`s into the module root (`clientserver.c:1059`
+//! A daemon server `chdir()`s into the module root (`clientserver.c:1099`
 //! `change_dir(module_chdir, CD_NORMAL)`), so every path it later handles is
 //! *relative* to that root and the absolute server-side location never reaches
 //! the client. With `curr_dir` at the module root `p1` is empty and the
@@ -65,12 +65,12 @@
 //! filesystem prefix.
 //!
 //! A module whose `path` is `/` is the exception, and it is upstream's own:
-//! `clientserver.c:922-923` forces `module_dirlen` back to `0`, so nothing is
+//! `clientserver.c:962-963` forces `module_dirlen` back to `0`, so nothing is
 //! stripped and the absolute name is what upstream prints.
 //!
 //! oc-rsync keeps no `curr_dir` global. Only a privileged daemon session enters
 //! its module root, before its privilege drop as upstream does
-//! (`clientserver.c:1063` before `:1102`, `:1127`); every other process never
+//! (`clientserver.c:1099` before `:1138`, `:1163`); every other process never
 //! `chdir()`s and carries the operand spelling it was given. Either way
 //! [`FullFnamePaths`] supplies the directories upstream keeps in globals - the
 //! module root always as its absolute path, and the working directory as the
@@ -80,23 +80,23 @@
 //!
 //! # Upstream Reference
 //!
-//! - `util1.c:1528` - `full_fname()`; the `module_id >= 0` branch selects
+//! - `util1.c:1650` - `full_fname()`; the `module_id >= 0` branch selects
 //!   `" (in "`, `lp_name(module_id)`, `")"`.
-//! - `util1.c:1540-1547` - the `*fn == '/'` test and `p1 = curr_dir +
-//!   module_dirlen` (`util1.c:1543`), computed with no reference to
+//! - `util1.c:1662-1669` - the `*fn == '/'` test and `p1 = curr_dir +
+//!   module_dirlen` (`util1.c:1665`), computed with no reference to
 //!   `module_id`.
-//! - `clientserver.c:821` - `module_id = i` is the only assignment that makes
+//! - `clientserver.c:861` - `module_id = i` is the only assignment that makes
 //!   `module_id >= 0`, so the suffix appears exactly when the process is a
 //!   daemon server that has selected a module.
-//! - `clientserver.c:106` - `unsigned int module_dirlen = 0;` - the strip
+//! - `clientserver.c:110` - `unsigned int module_dirlen = 0;` - the strip
 //!   length outside a daemon module.
-//! - `clientserver.c:903,916` - inside a module `module_dirlen` is the length
+//! - `clientserver.c:943,956` - inside a module `module_dirlen` is the length
 //!   of the normalized module path, and the server `chdir()`s there before
 //!   serving.
-//! - `clientserver.c:922-923` - `if (module_dirlen == 1) module_dirlen = 0;` -
+//! - `clientserver.c:962-963` - `if (module_dirlen == 1) module_dirlen = 0;` -
 //!   a module rooted at `/` strips nothing, so `p1` keeps `curr_dir`'s leading
 //!   slash and the rendered name stays absolute.
-//! - `util1.c:1321` - `getcwd(curr_dir, ...)` seeds the working directory once.
+//! - `util1.c:1443` - `getcwd(curr_dir, ...)` seeds the working directory once.
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -125,13 +125,13 @@ pub(crate) struct FullFnamePaths<'a> {
     /// `module_dir` / `module_dirlen`.
     ///
     /// `None` is upstream's `module_dirlen == 0`, which covers three cases:
-    /// a process serving no module at all (`clientserver.c:106`), a module
-    /// whose `path` is `/` (`clientserver.c:922-923`), and a chrooted module,
-    /// whose root becomes `/` inside the jail (`clientserver.c:912-913`).
+    /// a process serving no module at all (`clientserver.c:110`), a module
+    /// whose `path` is `/` (`clientserver.c:962-963`), and a chrooted module,
+    /// whose root becomes `/` inside the jail (`clientserver.c:952-953`).
     pub module_root: Option<&'a Path>,
     /// Absolute directory names are rendered against. upstream: `curr_dir` -
     /// the receiver's destination, the sender's per-arg `dir` from the
-    /// `flist.c:2853-2868` split, or the process working directory.
+    /// `flist.c:2941-2956` split, or the process working directory.
     pub curr_dir: &'a Path,
     /// The directory a relative spelling is rooted at: the module root while a
     /// privileged daemon session serves it from its working directory.
@@ -172,7 +172,7 @@ impl<'a> FullFnamePaths<'a> {
     /// The context a daemon server renders against.
     ///
     /// `module_root` is dropped when it is `/`, because upstream forces
-    /// `module_dirlen` to `0` for that module (`clientserver.c:922-923`) and
+    /// `module_dirlen` to `0` for that module (`clientserver.c:962-963`) and
     /// then prints the absolute name.
     #[must_use]
     pub(crate) fn daemon(module: &'a str, served: &'a ServedRoot, curr_dir: &'a Path) -> Self {
@@ -239,7 +239,7 @@ impl<'a> FullFnamePaths<'a> {
             slash_path(&path)
         };
         // A DOTDIR source arg leaves `fn` as ".", never empty
-        // (`flist.c:2912-2913`).
+        // (`flist.c:3000-3001`).
         let tail = if tail.is_empty() {
             ".".to_owned()
         } else {
@@ -298,7 +298,7 @@ impl<'a> FullFnamePaths<'a> {
 
 /// Upstream's `*fn == '/'` test, on the leading byte.
 ///
-/// upstream: `util1.c:1540` - `if (*fn == '/') p1 = p2 = "";`. The names that
+/// upstream: `util1.c:1662` - `if (*fn == '/') p1 = p2 = "";`. The names that
 /// reach this module are rsync's own `/`-separated wire names, never
 /// host-native paths, so the question is literally "does this name begin with
 /// a slash" and the answer must not depend on the platform.
@@ -322,7 +322,7 @@ fn is_rooted(path: &Path) -> bool {
 
 /// Upstream's `curr_dir[]` for a process that never selected a module.
 ///
-/// Upstream seeds the global once with `getcwd()` (`util1.c:1321`) and moves it
+/// Upstream seeds the global once with `getcwd()` (`util1.c:1443`) and moves it
 /// with `change_dir()`. An oc-rsync process that selected no module never
 /// `chdir()`s, so the process working directory is that value for the whole
 /// run.
@@ -340,7 +340,7 @@ fn process_curr_dir() -> &'static Path {
 
 /// Maps a module root of `/` to "strip nothing".
 ///
-/// upstream: `clientserver.c:926-927` - `if (module_dirlen == 1)
+/// upstream: `clientserver.c:962-963` - `if (module_dirlen == 1)
 /// module_dirlen = 0;`. A module rooted at `/` has `module_dir == "/"`, whose
 /// length is 1, so upstream deliberately consumes no byte of `curr_dir` and the
 /// rendered name stays absolute.
@@ -361,13 +361,13 @@ fn strip_prefix_root(module_root: &Path) -> Option<&Path> {
 ///
 /// `.` components are dropped because upstream never carries one into a
 /// diagnostic: the sender cleans every flist name with `clean_fname(thisname,
-/// 0)` (`flist.c:1649`), and with `CFN_KEEP_DOT_DIRS` unset that discards
-/// interior `"."` dirs (`util1.c:1165-1168`). An operand of `./sub/` therefore
+/// 0)` (`flist.c:1707`), and with `CFN_KEEP_DOT_DIRS` unset that discards
+/// interior `"."` dirs (`util1.c:1287-1290`). An operand of `./sub/` therefore
 /// prints as `<curr_dir>/sub/...`, not `<curr_dir>/./sub/...`.
 ///
 /// A path that is nothing but `.` components renders empty; [`FullFnamePaths::render`]
 /// turns that back into `"."`, which is upstream's DOTDIR name
-/// (`flist.c:2912-2913`).
+/// (`flist.c:3000-3001`).
 fn slash_path(path: &Path) -> String {
     let mut out = String::new();
     for component in path.components() {
@@ -392,7 +392,7 @@ fn slash_path(path: &Path) -> String {
 ///
 /// # Upstream Reference
 ///
-/// - `util1.c:1555` - `asprintf(&result, "\"%s%s%s\"%s%s%s", ...)`
+/// - `util1.c:1677` - `asprintf(&result, "\"%s%s%s\"%s%s%s", ...)`
 pub(crate) fn full_fname(fname: &str, paths: FullFnamePaths<'_>) -> String {
     match paths.render(Path::new(fname)) {
         Some(rendered) => quote(&rendered, paths.module),
@@ -419,8 +419,8 @@ pub(crate) fn full_fname_path(path: &Path, paths: FullFnamePaths<'_>) -> String 
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2912-2913` - a DOTDIR source arg is sent as `.`
-/// - `util1.c:1555` - `"%s%s%s"` of `curr_dir`, `/` and `fn`
+/// - `flist.c:3000-3001` - a DOTDIR source arg is sent as `.`
+/// - `util1.c:1677` - `"%s%s%s"` of `curr_dir`, `/` and `fn`
 pub(crate) fn full_fname_dot_entry(dir: &Path, paths: FullFnamePaths<'_>) -> String {
     let mut rendered = paths
         .render(dir)
@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn path_at_curr_dir_renders_as_dot() {
         // upstream's DOTDIR_NAME arg leaves `fn` as ".", never the empty
-        // string (flist.c:2912-2913).
+        // string (flist.c:3000-3001).
         assert_eq!(
             full_fname_path(Path::new("/srv/mod"), paths("/srv/mod", "/srv/mod")),
             "\".\" (in mymod)"
@@ -544,7 +544,7 @@ mod tests {
     ///
     /// The `--relative` walk base is the module root, so `curr_dir` is `/` and
     /// upstream's `p1 = curr_dir + module_dirlen` is `/` - `module_dirlen` is
-    /// forced to 0, not 1, at `clientserver.c:922-923`. Treating `/` as a path
+    /// forced to 0, not 1, at `clientserver.c:962-963`. Treating `/` as a path
     /// prefix instead of a byte count drops that slash and renders the name
     /// relative, which is what oc emitted before this pin.
     #[test]
@@ -649,7 +649,7 @@ mod tests {
     /// so the sender spells both the walk's `curr_dir` and the path it opens
     /// from the cwd. Both are rooted at the module before the strip, and the
     /// name renders as upstream's `curr_dir + module_dirlen` does
-    /// (util1.c:1540-1547): once below the root, never twice.
+    /// (util1.c:1662-1669): once below the root, never twice.
     #[test]
     fn a_session_served_from_its_cwd_renders_the_sender_path_once_below_the_root() {
         let root = served("/srv/mod", true);
@@ -712,8 +712,8 @@ mod tests {
     /// A `./` in the operand must not survive into the rendered name.
     ///
     /// Upstream cleans every flist name with `clean_fname(thisname, 0)`
-    /// (`flist.c:1649`); with `CFN_KEEP_DOT_DIRS` unset that discards interior
-    /// `"."` dirs (`util1.c:1165-1168`). Ground truth captured from rsync
+    /// (`flist.c:1707`); with `CFN_KEEP_DOT_DIRS` unset that discards interior
+    /// `"."` dirs (`util1.c:1287-1290`). Ground truth captured from rsync
     /// 3.5.0 pushing `./sub/` from `/tmp/t1141P/work` over a local remote
     /// shell: `send_files failed to open "/tmp/t1141P/work/sub/denied.txt"` -
     /// no `/./` anywhere in the name.

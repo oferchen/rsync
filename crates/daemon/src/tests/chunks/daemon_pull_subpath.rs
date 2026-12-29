@@ -1,7 +1,7 @@
 // End-to-end tests for daemon module sub-path pull resolution.
 //
-// Mirrors upstream `clientserver.c:1158 read_args()` + `util1.c:884
-// glob_expand_module()` + `flist.c:2850-2861` sender per-positional split:
+// Mirrors upstream `clientserver.c:1194 read_args()` + `util1.c:1017
+// glob_expand_module()` + `flist.c:2938-2949` sender per-positional split:
 // when a client requests `rsync://h/mod/d1/d2/f2`, the wire emits a single
 // file-list entry whose name is the basename (`f2`), so the receiver writes
 // it directly under the destination directory instead of recreating the
@@ -14,9 +14,9 @@
 // is recreated under the destination), and a deeply nested file.
 //
 // Upstream reference:
-// - `clientserver.c:1154` - `read_args()` with `mod_name` triggers `glob_expand_module`
-// - `util1.c:884`         - `glob_expand_module()` strips the module prefix
-// - `flist.c:2850-2861`   - per-positional `dir/fn` split before `link_stat`
+// - `clientserver.c:1194` - `read_args()` with `mod_name` triggers `glob_expand_module`
+// - `util1.c:1017`         - `glob_expand_module()` strips the module prefix
+// - `flist.c:2938-2949`   - per-positional `dir/fn` split before `link_stat`
 
 #[cfg(unix)]
 fn write_subpath_daemon_config(temp: &Path, module_dir: &Path) -> PathBuf {
@@ -87,7 +87,7 @@ fn daemon_pull_subpath_single_file_emits_basename() {
     let (probe, handle) = launch_subpath_daemon(&config_file, port, held);
     drop(probe);
 
-    // upstream: clientserver.c:1158 - the wire arg `sub/d1/d2/f2` is the
+    // upstream: clientserver.c:1194 - the wire arg `sub/d1/d2/f2` is the
     // module name plus the sub-path; glob_expand_module strips `sub` before
     // the sender walks the single positional.
     let url = format!("rsync://127.0.0.1:{port}/sub/d1/d2/f2");
@@ -100,7 +100,7 @@ fn daemon_pull_subpath_single_file_emits_basename() {
         panic!("sub-path pull failed: {e}");
     }
 
-    // upstream: flist.c:2861-2872 - dir=d1/d2, fn=f2; receiver writes <dest>/f2.
+    // upstream: flist.c:2938-2949 - dir=d1/d2, fn=f2; receiver writes <dest>/f2.
     assert_eq!(
         fs::read(dest.join("f2")).expect("read pulled f2"),
         b"sub-path leaf content\n",
@@ -141,7 +141,7 @@ fn daemon_pull_subpath_directory_trailing_slash_flattens_contents() {
     let (probe, handle) = launch_subpath_daemon(&config_file, port, held);
     drop(probe);
 
-    // upstream: flist.c:2835-2845 - trailing slash promotes the source to
+    // upstream: flist.c:2912-2922 - trailing slash promotes the source to
     // DOTDIR_NAME, walking the directory's contents as `.`/children.
     let url = format!("rsync://127.0.0.1:{port}/sub/d1/d2/");
     let client_config = core::client::ClientConfig::builder()
@@ -193,8 +193,8 @@ fn daemon_pull_subpath_directory_no_trailing_slash_walks_subtree() {
     let (probe, handle) = launch_subpath_daemon(&config_file, port, held);
     drop(probe);
 
-    // upstream: flist.c:2861-2871 - without a trailing slash the operand
-    // splits into dir=d1, fn=d2 and stays a NORMAL_NAME (flist.c:2835-2857
+    // upstream: flist.c:2938-2948 - without a trailing slash the operand
+    // splits into dir=d1, fn=d2 and stays a NORMAL_NAME (flist.c:2912-2934
     // promote only a trailing slash or dot to DOTDIR_NAME). The file list
     // therefore carries `d2` itself and `-r` adds `d2/f2` and
     // `d2/sibling.txt`, so the destination gains a `d2/` directory. The
@@ -262,7 +262,7 @@ fn daemon_pull_subpath_deeply_nested_file_emits_basename() {
     let (probe, handle) = launch_subpath_daemon(&config_file, port, held);
     drop(probe);
 
-    // upstream: flist.c:2861-2872 - the per-positional dir/fn split walks the
+    // upstream: flist.c:2938-2949 - the per-positional dir/fn split walks the
     // last `/` regardless of nesting depth, so the wire entry is just `leaf.bin`.
     let url = format!("rsync://127.0.0.1:{port}/sub/a/b/c/d/e/leaf.bin");
     let client_config = core::client::ClientConfig::builder()
@@ -296,10 +296,10 @@ fn daemon_pull_subpath_rejects_parent_dir_traversal() {
     // request: it clamps the leading `..` at the module root, so the request
     // names `<module>/secret.txt`.
     //
-    // upstream: clientserver.c:1071-1072 sets `sanitize_paths` for an
-    // unchrooted module; util1.c:848-849 glob_expand() then runs each request
+    // upstream: clientserver.c:1107-1108 sets `sanitize_paths` for an
+    // unchrooted module; util1.c:981-982 glob_expand() then runs each request
     // arg through sanitize_path(NULL, arg, "", 0, ...), whose depth of 0 drops
-    // every `..` that would climb past the top dir (util1.c:1281-1291).
+    // every `..` that would climb past the top dir (util1.c:1403-1413).
     let _lock = ENV_LOCK.lock().expect("env lock");
     let _primary = EnvGuard::set(DAEMON_FALLBACK_ENV, OsStr::new("0"));
     let _secondary = EnvGuard::set(CLIENT_FALLBACK_ENV, OsStr::new("0"));
@@ -329,10 +329,10 @@ fn daemon_pull_subpath_rejects_parent_dir_traversal() {
     };
 
     // The module holds no `secret.txt`, so the clamped name is missing.
-    // upstream: flist.c:2948-2957 - the sender reports `link_stat "secret.txt"
+    // upstream: flist.c:3030-3039 - the sender reports `link_stat "secret.txt"
     // (in sub) failed: No such file or directory (2)` as FERROR_XFER and
     // carries on, so the run completes and the client exits RERR_PARTIAL
-    // (main.c:1714-1715).
+    // (main.c:1904-1905).
     let summary = match pull() {
         Ok(summary) => summary,
         Err(e) => {

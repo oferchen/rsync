@@ -72,7 +72,7 @@ impl CopyContext<'_> {
 
     /// Whether any filter rule could keep a destination entry from deletion,
     /// so an extraneous directory must be emptied one checked child at a time
-    /// (delete.c:91-183 delete_dir_contents) rather than removed wholesale.
+    /// (delete.c:151-265 delete_dir_contents) rather than removed wholesale.
     pub(crate) fn deletion_filters_active(&self) -> bool {
         match &self.receiver_filter_program {
             Some(program) => !program.is_empty(),

@@ -11,7 +11,7 @@
 /// `IORING_OP_ACCEPT`, kqueue `EVFILT_READ`, IOCP `AcceptEx`) plug into without
 /// touching the shared loop body.
 ///
-/// upstream: socket.c:743-754 `start_accept_loop()` runs a single `poll(2)`
+/// upstream: socket.c:744-755 `start_accept_loop()` runs a single `poll(2)`
 /// over all listener descriptors; the engine abstraction preserves that "one loop over
 /// N listeners" shape while letting the readiness mechanism vary.
 ///
@@ -35,7 +35,7 @@ trait AcceptEngine {
     /// serves. Borrowed, never transferred: the engine keeps accepting on
     /// these in the parent.
     ///
-    /// upstream: `socket.c:761-768` `start_accept_loop()` closes `fds[i]` for
+    /// upstream: `socket.c:762-769` `start_accept_loop()` closes `fds[i]` for
     /// every listener in the child.
     #[cfg(unix)]
     fn listener_fds(&self) -> Vec<std::os::fd::RawFd>;
@@ -76,8 +76,8 @@ const READINESS_WAIT: Duration = Duration::from_millis(50);
 /// kernel wait rather than one wait per family. That is what lets the accept
 /// path stay single-threaded; see [`PollAcceptEngine`].
 ///
-/// upstream: socket.c:746 `start_accept_loop()` parks in `poll(2)` over all
-/// listener fds before calling `accept(2)` (socket.c:749-754).
+/// upstream: socket.c:747 `start_accept_loop()` parks in `poll(2)` over all
+/// listener fds before calling `accept(2)` (socket.c:750-755).
 ///
 /// `relay` is the QUIC front channel, when one exists; it is reported ready as
 /// index `listeners.len()`.
@@ -135,7 +135,7 @@ fn poll_ready(
 /// the child, so an engine that kept one acceptor thread per family would make
 /// that fork illegal on exactly the dual-stack topology daemons default to.
 ///
-/// upstream: socket.c:746 `start_accept_loop()` - a single `poll(2)` over all
+/// upstream: socket.c:747 `start_accept_loop()` - a single `poll(2)` over all
 /// listener fds in one process, with no per-family threads.
 ///
 /// # One connection per poll (admission correctness)
@@ -156,7 +156,7 @@ fn poll_ready(
 ///
 /// # Accept errors are transient
 ///
-/// upstream: socket.c:756 `if (fd < 0) continue;` - the accept loop ignores
+/// upstream: socket.c:757 `if (fd < 0) continue;` - the accept loop ignores
 /// every `accept(2)` failure and keeps serving. A transient per-connection
 /// error (ECONNABORTED when a client resets between handshake and accept, or
 /// EMFILE/ENFILE under a burst) must never tear the daemon down, and a failure
@@ -289,7 +289,7 @@ impl PollAcceptEngine {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => AcceptOutcome::Idle,
             Err(error) => {
                 warn_transient_accept_failure(self.log_sink.as_ref(), local_addr, &error);
-                // Deliberate deviation from socket.c:745-757: back off so EMFILE cannot busy-spin.
+                // Deliberate deviation from socket.c:746-758: back off so EMFILE cannot busy-spin.
                 thread::sleep(Duration::from_millis(50));
                 AcceptOutcome::Idle
             }
@@ -323,7 +323,7 @@ impl AcceptEngine for PollAcceptEngine {
                 if let Some((_, local_addr)) = self.listeners.first() {
                     warn_transient_accept_failure(self.log_sink.as_ref(), *local_addr, &error);
                 }
-                // Deliberate deviation from socket.c:745-757: back off so EMFILE cannot busy-spin.
+                // Deliberate deviation from socket.c:746-758: back off so EMFILE cannot busy-spin.
                 thread::sleep(Duration::from_millis(50));
                 return Ok(AcceptOutcome::Idle);
             }
@@ -468,7 +468,7 @@ impl KqueueAcceptEngine {
     /// `O_NONBLOCK` to the accepted socket, which would otherwise break the
     /// synchronous handshake reader.
     ///
-    /// upstream: socket.c:756 `if (fd < 0) continue;`
+    /// upstream: socket.c:757 `if (fd < 0) continue;`
     fn accepted(
         &self,
         local_addr: SocketAddr,
@@ -496,7 +496,7 @@ impl KqueueAcceptEngine {
             }
             Err(error) => {
                 warn_transient_accept_failure(self.log_sink.as_ref(), local_addr, &error);
-                // Deliberate deviation from socket.c:745-757: back off so EMFILE cannot busy-spin.
+                // Deliberate deviation from socket.c:746-758: back off so EMFILE cannot busy-spin.
                 thread::sleep(Duration::from_millis(50));
                 None
             }
@@ -510,13 +510,13 @@ impl KqueueAcceptEngine {
     /// taken, so every admission is preceded by the loop body's worker-reap
     /// step.
     ///
-    /// upstream: socket.c:746 `if (poll(pfds, nsp, -1) < 1) continue;`
+    /// upstream: socket.c:747 `if (poll(pfds, nsp, -1) < 1) continue;`
     fn serve_events(&self, waited: io::Result<Vec<fast_io::KEvent>>) -> AcceptOutcome {
         let events = match waited {
             Ok(events) => events,
             Err(error) => {
                 warn_transient_accept_failure(self.log_sink.as_ref(), self.listeners[0].1, &error);
-                // Deliberate deviation from socket.c:745-757: back off so EMFILE cannot busy-spin.
+                // Deliberate deviation from socket.c:746-758: back off so EMFILE cannot busy-spin.
                 thread::sleep(Duration::from_millis(50));
                 return AcceptOutcome::Idle;
             }

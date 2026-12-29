@@ -154,7 +154,7 @@ impl CompressionStrategy for ZstdStrategy {
 ///
 /// # Upstream Reference
 ///
-/// upstream: token.c:928 `send_compressed_token()` - LZ4 wire format; the
+/// upstream: token.c:931 `send_compressed_token()` - LZ4 wire format; the
 /// `DEFLATED_DATA` header layout is shared with `send_deflated_token()`.
 #[cfg(feature = "lz4")]
 #[derive(Clone, Copy, Debug)]

@@ -2,30 +2,30 @@
 //!
 //! Upstream gets this for free on a local transfer because "local" is just a
 //! client and a server exchanging the ordinary protocol over a socketpair
-//! (main.c:1524 sets `local_server`, main.c:672 forks `local_child`, and
-//! main.c:1016-1181 forks again so `recv_files()` and `generate_files()` run
+//! (main.c:1656 sets `local_server`, main.c:693 forks `local_child`, and
+//! main.c:1073-1291 forks again so `recv_files()` and `generate_files()` run
 //! concurrently). The local executor is a separate implementation of that
 //! transfer, so it has to reproduce the semantics explicitly:
 //!
 //! 1. **Append first.** The sender jumps `last_match` to the destination's
-//!    length and zeroes the block count (match.c:405-428), and the generator
-//!    writes a sum header with no block sums (generator.c:790), so pass one is
+//!    length and zeroes the block count (match.c:460-483), and the generator
+//!    writes a sum header with no block sums (generator.c:2915), so pass one is
 //!    always a pure append.
 //! 2. **Verify the whole file.** `receive_data()` compares the sender's
-//!    whole-file checksum with the receiver's (receiver.c:534-535). With
+//!    whole-file checksum with the receiver's (receiver.c:561-562). With
 //!    `--append-verify` both sides fold the pre-existing prefix into that sum
-//!    (match.c:414-428, receiver.c:529-543) and then the identical appended
+//!    (match.c:469-483, receiver.c:556-570) and then the identical appended
 //!    tail, so the comparison is exactly "do the two prefixes agree".
 //! 3. **Retain the result.** `--append` implies `--inplace`
-//!    (options.c:2551-2562), so `finish_transfer()` runs even for `recv_ok == 0`
-//!    (receiver.c:1352-1357) and the appended bytes stay on disk.
-//! 4. **Warn and request the redo** (receiver.c:1342-1381).
+//!    (options.c:3031-3042), so `finish_transfer()` runs even for `recv_ok == 0`
+//!    (receiver.c:1514-1519) and the appended bytes stay on disk.
+//! 4. **Warn and request the redo** (receiver.c:1502-1543).
 //! 5. **Redo as an ordinary delta.** The generator re-enters `recv_generator()`
 //!    with `append_mode` negated and `ignore_times` bumped
-//!    (generator.c:2655-2690), and `whole_file` was already forced to 0 for the
-//!    whole session because append mode is active (generator.c:2761-2762), so
+//!    (generator.c:3145-3182), and `whole_file` was already forced to 0 for the
+//!    whole session because append mode is active (generator.c:3298-3299), so
 //!    the retained partial is described as the delta basis
-//!    (generator.c:2405 -> generate_and_send_sums).
+//!    (generator.c:2906 -> generate_and_send_sums).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -108,7 +108,7 @@ pub(in crate::local_copy) fn execute_transfer(
                 Some(&retained),
                 // The destination existed before this pass: upstream counts
                 // `stats.created_files++` only on the non-redo leg
-                // (receiver.c:961-970 recv_files()).
+                // (receiver.c:1035-1044 recv_files()).
                 true,
                 file_type,
                 relative,
@@ -125,10 +125,10 @@ pub(in crate::local_copy) fn execute_transfer(
             // the first pass was reading it, so it carried a stale tail, or a
             // block the short strong sum matched was not the basis block. Warn
             // the way upstream's receiver does when the whole-file checksum
-            // fails (receiver.c:1342-1371), then rerun the file once with
+            // fails (receiver.c:1502-1533), then rerun the file once with
             // full-width sums. The retry re-opens the source and sizes itself
             // from a fresh `fstat`, exactly as upstream's phase-2 resend does
-            // (sender.c:730-762), so it lands bytes consistent with the file
+            // (sender.c:790-859), so it lands bytes consistent with the file
             // as it is now. `metadata` is deliberately NOT refreshed: upstream
             // stamps the redone destination with the attributes the file list
             // recorded (`set_file_attrs` reads the flist entry), not with a
@@ -157,8 +157,8 @@ pub(in crate::local_copy) fn execute_transfer(
 
     // Upstream bounds the redo to ONE retry: the resend arrives with
     // `FLAG_FILE_SENT` already set, so the receiver runs it with `redoing = 1`
-    // (receiver.c:949-958) and a second failure logs `FERROR_XFER` with no
-    // further `MSG_REDO` (receiver.c:1350,1372-1375 - the request is guarded
+    // (receiver.c:1023-1032) and a second failure logs `FERROR_XFER` with no
+    // further `MSG_REDO` (receiver.c:1512,1534-1537 - the request is guarded
     // by `if (!redoing)`). Mirror that: report the discarded update and stop.
     // The exit-23 flags from `note_short_source_read` are already recorded.
     if redo_outcome != TransferOutcome::Complete {
@@ -171,7 +171,7 @@ pub(in crate::local_copy) fn execute_transfer(
 
 /// The flag set for the shrink redo pass.
 ///
-/// upstream: generator.c:2691-2733 - the redo dispatch in
+/// upstream: generator.c:3137-3181 - the redo dispatch in
 /// `check_for_finished_files` negates `append_mode` and bumps `ignore_times`
 /// around `recv_generator()`, so the resend can never resume-append and can
 /// never be quick-check skipped (the discarded pass may have left a
@@ -192,11 +192,11 @@ fn source_changed_redo_flags(flags: TransferFlags) -> TransferFlags {
 /// `redoing` selects the phase-2 `ERROR` form over the first-pass `WARNING`.
 /// `in_place` says the failed update is still where it was written. A
 /// discarded pass has no surviving `partialptr` by the time upstream reports
-/// it - receiver.c:1318-1333 nulls it once `finish_transfer()` saves the temp
+/// it - receiver.c:1478-1493 nulls it once `finish_transfer()` saves the temp
 /// as the partial file, and a plain temp is simply unlinked - so it always
 /// reads "discarded", partial modes included.
 ///
-/// upstream: receiver.c:1350-1371, via the shared `logging::verification_failure`.
+/// upstream: receiver.c:1512-1533, via the shared `logging::verification_failure`.
 fn report_verification_failure(
     context: &CopyContext,
     record_path: &Path,
@@ -220,11 +220,11 @@ fn report_verification_failure(
 
 /// The flag set upstream's generator installs around the phase-2 redo.
 ///
-/// upstream: generator.c:2699-2704 negates `append_mode` and bumps
-/// `ignore_times`; generator.c:2761-2762 already forced `whole_file = 0` for the
+/// upstream: generator.c:3145-3150 negates `append_mode` and bumps
+/// `ignore_times`; generator.c:3298-3299 already forced `whole_file = 0` for the
 /// session because append mode is active, which is what overrides the
 /// `whole_file = 1` default a local transfer would otherwise carry
-/// (main.c:666); receiver.c:953-954,963-964 negates `sparse_files` alongside
+/// (main.c:688); receiver.c:1027-1028,1037-1038 negates `sparse_files` alongside
 /// `append_mode`, restoring whatever `--sparse` asked for.
 fn redo_flags(flags: TransferFlags, sparse_enabled: bool) -> TransferFlags {
     TransferFlags {
@@ -243,13 +243,13 @@ fn redo_flags(flags: TransferFlags, sparse_enabled: bool) -> TransferFlags {
 
 /// Emits upstream's retained-update warning for a failed verification.
 ///
-/// upstream: receiver.c:1350-1371. The line is gated behind
-/// `INFO_GTE(NAME, 1) || stdout_format_has_i` (receiver.c:1351) and carries the
+/// upstream: receiver.c:1512-1533. The line is gated behind
+/// `INFO_GTE(NAME, 1) || stdout_format_has_i` (receiver.c:1513) and carries the
 /// transfer-relative name, never an absolute path.
 ///
 /// `keptstr` is unconditionally `"retained"`. Upstream reaches that string
-/// because `--append` implies `--inplace` (options.c:2551-2562), which takes
-/// receiver.c:1089-1094 past both the `"discarded"` and the
+/// because `--append` implies `--inplace` (options.c:3031-3042), which takes
+/// receiver.c:1227-1231 past both the `"discarded"` and the
 /// `"put into partial-dir"` leg. The local executor arrives at the same place by
 /// a different route: this warning is reachable only when `append_offset > 0`,
 /// which pins `select_write_strategy` to `WriteStrategy::Append`, and that
@@ -261,7 +261,7 @@ fn redo_flags(flags: TransferFlags, sparse_enabled: bool) -> TransferFlags {
 /// this warning announces has not run yet (upstream's `redoing` is still 0).
 ///
 /// The line goes to stderr because upstream emits it as `FWARNING`
-/// (rsync.h:284, routed by log.c:337-339), matching the other stderr notices
+/// (rsync.h:289, routed by log.c:606-608), matching the other stderr notices
 /// this executor writes.
 fn warn_verification_failed(context: &CopyContext, record_path: &Path) {
     if !logging::info_gte(logging::InfoFlag::Name, 1) && !context.options().is_itemize_active() {
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn redo_restores_sparse_writes_from_the_session_setting() {
-        // upstream: receiver.c:953-954,963-964 negates sparse_files alongside
+        // upstream: receiver.c:1027-1028,1037-1038 negates sparse_files alongside
         // append_mode, so --sparse suppressed during the append comes back for
         // the redo. Without --sparse it must stay off.
         assert!(redo_flags(flags(), true).use_sparse_writes);

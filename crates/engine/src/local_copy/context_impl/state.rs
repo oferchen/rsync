@@ -262,7 +262,7 @@ impl<'a> CopyContext<'a> {
     /// `true` when this run has not yet produced that destination (the entry
     /// should be processed) and `false` when an earlier operand already
     /// claimed it - upstream's merged-flist dedup keeps the FIRST operand's
-    /// entry (flist.c:3607-3625), so the later duplicate is skipped silently.
+    /// entry (flist.c:3710-3728), so the later duplicate is skipped silently.
     /// Only multi-source runs can collide, so single-source runs skip the
     /// bookkeeping.
     pub(super) fn claim_destination(&mut self, destination: &Path) -> bool {
@@ -359,7 +359,7 @@ impl<'a> CopyContext<'a> {
     /// `SetNamedSecurityInfoW`) O(1) per cohort instead of O(N) per follower.
     ///
     /// upstream: hlink.c:307 `hard_link_check()` returns 1 for followers so
-    /// generator.c:1944 exits before `set_file_attrs()` and therefore never
+    /// generator.c:2384 exits before `set_file_attrs()` and therefore never
     /// calls `set_acl()` on a follower alias.
     #[cfg(all(any(unix, windows), feature = "acl"))]
     pub(super) fn register_acl_cohort_leader(&mut self, reference: &Path) -> bool {
@@ -394,7 +394,7 @@ impl<'a> CopyContext<'a> {
     /// A later open, scan or removal beneath a `root` that has become another
     /// directory is refused; the first identity recorded for a path stays.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:285-307` `remember_sender_source_arg()`.
+    /// upstream: `flist.c:291-313` `remember_sender_source_arg()`.
     pub(in crate::local_copy) fn remember_source_anchor(&self, root: &Path) {
         #[cfg(unix)]
         if let Ok(metadata) = fs::metadata(root)
@@ -413,12 +413,12 @@ impl<'a> CopyContext<'a> {
     /// Sets the source-tree confinement anchor for the operand about to be
     /// walked.
     ///
-    /// upstream: `rsync-3.5.2/sender.c:700-714` - the sender's content opens are
+    /// upstream: `sender.c:769-783` - the sender's content opens are
     /// confined beneath the transfer root, which is per source argument.
     pub(in crate::local_copy) fn set_source_anchor(&mut self, anchor: Option<PathBuf>) {
         if let Some(root) = anchor.as_deref() {
             self.remember_source_anchor(root);
-            // upstream: flist.c:2929-2937 - the operand is entered here, so a
+            // upstream: flist.c:3006-3014 - the operand is entered here, so a
             // removal acts in it even when no content was opened before it.
             #[cfg(unix)]
             if self.remove_source_files_enabled() {
@@ -441,8 +441,8 @@ impl<'a> CopyContext<'a> {
     /// Opens `path` beneath the pinned anchor that holds it, or `None` when no
     /// recorded anchor prefixes it.
     ///
-    /// upstream: `rsync-3.5.2/sender.c:703` opens through
-    /// `open_sender_source_path()`, and `flist.c:328-329` refuses a root whose
+    /// upstream: `sender.c:772` opens through
+    /// `open_sender_source_path()`, and `flist.c:337-338` refuses a root whose
     /// identity changed since the scan with `ELOOP`.
     pub(in crate::local_copy) fn open_beneath_pinned_anchor(
         &self,
@@ -454,11 +454,11 @@ impl<'a> CopyContext<'a> {
     /// The error a scan of `path` must fail with because the pinned anchor
     /// holding it no longer has the identity recorded for it.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:326-330` `sender_source_root_fd_for()`
+    /// upstream: `flist.c:334-338` `sender_source_root_fd_for()`
     /// refuses a changed root with `ELOOP`. Only source arguments are recorded
-    /// there (`flist.c:2978`, `!use_ff_fd`): a `--files-from` directory is
+    /// there (`flist.c:3065`, `!use_ff_fd`): a `--files-from` directory is
     /// opened through the ownership walk whatever it was when it was listed
-    /// (`flist.c:2273-2276`).
+    /// (`flist.c:2346-2349`).
     pub(in crate::local_copy) fn pinned_anchor_error(&self, path: &Path) -> Option<io::Error> {
         #[cfg(unix)]
         if self.files_from_base().is_some() {
@@ -470,7 +470,7 @@ impl<'a> CopyContext<'a> {
     /// held operand directory, or beneath the working directory (`/` for an
     /// absolute path) when the operand has none.
     ///
-    /// upstream: `rsync-3.5.2/sender.c:83-204` `secure_sender_parent_fd()`.
+    /// upstream: `sender.c:86-207` `secure_sender_parent_fd()`.
     #[cfg(unix)]
     pub(in crate::local_copy) fn source_removal_parent(
         &self,
@@ -500,7 +500,7 @@ impl<'a> CopyContext<'a> {
     /// `--copy-unsafe-links`, `--copy-dirlinks`, `--insecure-links` or
     /// `--copy-links`; each of those restores the path-following sender.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:149-154` `filesfrom_owner_walk_active()`.
+    /// upstream: `syscall.c:168-173` `filesfrom_owner_walk_active()`.
     #[cfg(unix)]
     fn filesfrom_owner_walk_active(&self) -> bool {
         self.options.sender_half().files_from_enabled()
@@ -543,7 +543,7 @@ impl<'a> CopyContext<'a> {
 
     /// Non-Unix: upstream's walk needs `openat`/`O_NOFOLLOW`, and without them
     /// `filesfrom_link_stat()` degrades to the plain `link_stat()`
-    /// (`rsync-3.5.2/flist.c:433-435`).
+    /// (`flist.c:452-454`).
     #[cfg(not(unix))]
     pub(in crate::local_copy) fn set_files_from_base(
         &mut self,
@@ -649,16 +649,16 @@ impl<'a> CopyContext<'a> {
             destination_previously_existed,
         );
 
-        // upstream: receiver.c:1208 - when `-p`/`--chmod` are off, the
+        // upstream: receiver.c:1350 - when `-p`/`--chmod` are off, the
         // receiver rewrites `file->mode` via `dest_mode()` BEFORE the
         // transfer; `set_file_attrs()` then chmods the freshly-renamed
         // temp file to that mode. Reproduce that chmod here so a re-
         // transferred regular file holds its pre-transfer permission bits
         // and a new regular file lands at `source_mode & dflt_perms`. A
         // `--chmod` without `--perms` rides this call too (the tweak feeds
-        // the exists split, per flist.c:1966-1967 + rsync.c:464-486); only
+        // the exists split, per flist.c:2039-2040 + rsync.c:469-491); only
         // `-p` short-circuits, since that path owns the chmod outright.
-        // upstream: rsync.c:907-913 finish_transfer() runs set_file_attrs() in
+        // upstream: rsync.c:967-975 finish_transfer() runs set_file_attrs() in
         // the receiver; its first refused step ends it (`goto cleanup`), so
         // the steps below share one result.
         #[cfg(unix)]
@@ -855,12 +855,12 @@ impl<'a> CopyContext<'a> {
     ///
     /// `--insecure-links` withholds it too: upstream picks the legacy
     /// `opendir()` whenever `symlink_optout_allowed()` holds
-    /// (`rsync-3.5.2/flist.c:2368-2372`, `syscall.c:139-144`).
+    /// (`flist.c:2410-2412`, `syscall.c:158-163`).
     ///
     /// [`follow_source_symlinks`]: Self::follow_source_symlinks
     /// A `--files-from` scan takes the ownership walk ahead of the anchor, as
     /// upstream's `secure_opendir()` tests `filesfrom_owner_walk_active()`
-    /// first (`rsync-3.5.2/flist.c:2273-2276`).
+    /// first (`flist.c:2346-2349`).
     pub(super) fn readdir_buf_with_confined_anchor(
         &mut self,
     ) -> (&mut Vec<(OsString, PathBuf)>, ScanRoot<'_>) {
@@ -932,7 +932,7 @@ impl<'a> CopyContext<'a> {
     /// destination (a directory chmod), which suppresses deletes like a walk
     /// error but is not part of the sender's file-list `io_error`.
     ///
-    /// upstream: generator.c:1944-1947 sets the generator's own `io_error`;
+    /// upstream: generator.c:2344-2350 sets the generator's own `io_error`;
     /// the sender never sees it, so a batch does not carry it.
     #[cfg(unix)]
     pub(super) fn record_generator_io_error(&mut self) {
@@ -942,7 +942,7 @@ impl<'a> CopyContext<'a> {
     /// Records a destination directory the delete pass could not list. Like
     /// a walk error it suppresses every later delete pass.
     ///
-    /// upstream: flist.c:2376-2385 send_directory() sets the generator's
+    /// upstream: flist.c:2453-2462 send_directory() sets the generator's
     /// `io_error |= IOERR_GENERAL` when the delete pass's get_dirlist() fails.
     pub(super) fn record_delete_listing_error(&mut self) {
         self.walk_io_error = true;
@@ -974,7 +974,7 @@ impl<'a> CopyContext<'a> {
     ///
     /// Also suppresses deletions like any other general I/O error, matching
     /// upstream where `io_error |= IOERR_GENERAL` gates the delete pass.
-    /// upstream: flist.c:2021-2023 send_file_name() and flist.c:1696-1699 make_file()
+    /// upstream: flist.c:2090-2092 send_file_name() and flist.c:1755-1758 make_file()
     /// set io_error |= IOERR_GENERAL.
     pub(super) fn record_flist_io_error(&mut self) {
         self.flist_io_error = true;
@@ -1002,7 +1002,7 @@ impl<'a> CopyContext<'a> {
     /// but finishes `RERR_PARTIAL` (exit 23).
     ///
     /// upstream: `sender.c:successful_send()` sets `got_xfer_error` via
-    /// `FERROR_XFER` and returns without aborting; `cleanup.c:217-218` then
+    /// `FERROR_XFER` and returns without aborting; `cleanup.c:236-237` then
     /// exits `RERR_PARTIAL`.
     pub(super) fn record_sender_remove_error(&mut self) {
         self.sender_remove_error = true;
@@ -1020,9 +1020,9 @@ impl<'a> CopyContext<'a> {
     /// skipped, the rest of the transfer continues, and the run finishes
     /// `RERR_PARTIAL` (23).
     ///
-    /// upstream: `delete.c:283-285` emits `could not make way for %s %s` at
-    /// `FERROR_XFER`, `log.c:337-338` sets `got_xfer_error`, and
-    /// `cleanup.c:217-218` lifts a zero exit to `RERR_PARTIAL`.
+    /// upstream: `delete.c:394-396` emits `could not make way for %s %s` at
+    /// `FERROR_XFER`, `log.c:606-607` sets `got_xfer_error`, and
+    /// `cleanup.c:236-237` lifts a zero exit to `RERR_PARTIAL`.
     pub(crate) fn record_make_way_error(&mut self) {
         self.make_way_error = true;
     }
@@ -1037,8 +1037,8 @@ impl<'a> CopyContext<'a> {
     /// Records that a requested abbreviated xattr value could not be re-read
     /// and went out empty; the run finishes `RERR_PARTIAL` (exit 23).
     ///
-    /// upstream: `xattrs.c:690-691` prints `failed to re-read xattr` at
-    /// `FERROR_XFER`, which sets `got_xfer_error` (`log.c:337-338`).
+    /// upstream: `xattrs.c:693-694` prints `failed to re-read xattr` at
+    /// `FERROR_XFER`, which sets `got_xfer_error` (`log.c:606-607`).
     #[cfg(all(unix, feature = "xattr"))]
     pub(crate) fn record_xattr_reread_error(&mut self) {
         self.xattr_reread_error = true;
@@ -1050,7 +1050,7 @@ impl<'a> CopyContext<'a> {
     }
     /// Adds deletions `--max-delete` refused to the run's tally.
     ///
-    /// upstream: `delete.c:217-218` - `skipped_deletes++` for every capped
+    /// upstream: `delete.c:307-308` - `skipped_deletes++` for every capped
     /// entry, whether a delete-pass victim or a make-room obstacle's child.
     pub(crate) const fn record_skipped_deletes(&mut self, skipped: u64) {
         self.skipped_deletes = self.skipped_deletes.saturating_add(skipped);
@@ -1064,8 +1064,8 @@ impl<'a> CopyContext<'a> {
     /// or a `set_file_attrs()` step. The rest of the transfer continues and
     /// the run finishes `RERR_PARTIAL` (23).
     ///
-    /// upstream: `generator.c:2533-2565` and `hlink.c:500` report the failure
-    /// at `FERROR_XFER`, which sets `got_xfer_error` (`log.c:337-338`).
+    /// upstream: `generator.c:2972-2999` and `hlink.c:500` report the failure
+    /// at `FERROR_XFER`, which sets `got_xfer_error` (`log.c:606-607`).
     pub(crate) fn record_create_error(&mut self) {
         self.create_error = true;
     }
@@ -1101,9 +1101,9 @@ impl<'a> CopyContext<'a> {
     /// site): the run goes on and finishes `RERR_PARTIAL` (23). Any other
     /// failure still stops the copy.
     ///
-    /// upstream: rsync.c:685-688 (chown/chgrp), rsync.c:784-785 (times) and
-    /// rsync.c:814-817 (chmod) - `rsyserr(FERROR_XFER, ...)` then
-    /// `goto cleanup`; log.c:337-338 sets `got_xfer_error`
+    /// upstream: rsync.c:697-700 (chown/chgrp), rsync.c:812-813 (times) and
+    /// rsync.c:845-848 (chmod) - `rsyserr(FERROR_XFER, ...)` then
+    /// `goto cleanup`; log.c:606-607 sets `got_xfer_error`
     pub(crate) fn settle_set_file_attrs(
         &mut self,
         role: &str,
@@ -1141,10 +1141,10 @@ impl<'a> CopyContext<'a> {
     ///
     /// Upstream reaches the same state through `map_ptr()`: a `read()` that
     /// returns 0 with the window unfilled stores `ENODATA` in `map->status`
-    /// (fileio.c:401-407), `unmap_file()` hands that status back
-    /// (fileio.c:427), and the sender turns it into `io_error |=
+    /// (fileio.c:525-531), `unmap_file()` hands that status back
+    /// (fileio.c:551), and the sender turns it into `io_error |=
     /// IOERR_GENERAL` plus one `read errors mapping %s` line at `FERROR_XFER`
-    /// before moving on to the next entry (sender.c:789-797).
+    /// before moving on to the next entry (sender.c:886-894).
     pub(super) fn record_source_read_error(&mut self) {
         self.source_read_error = true;
         self.transfer_io_error = true;
@@ -1162,7 +1162,7 @@ impl<'a> CopyContext<'a> {
     }
 
     /// Starts a copy pass whose temp earns `promotion` once literal data
-    /// lands. upstream: receiver.c:978 clears `cleanup_got_literal` per file.
+    /// lands. upstream: receiver.c:1052 clears `cleanup_got_literal` per file.
     pub(in crate::local_copy) fn arm_literal_latch(
         &mut self,
         promotion: Option<crate::local_copy::PartialPromotion>,
@@ -1171,7 +1171,7 @@ impl<'a> CopyContext<'a> {
     }
 
     /// Records that literal data is about to reach the destination.
-    /// upstream: receiver.c:575 `cleanup_got_literal = 1`.
+    /// upstream: receiver.c:602 `cleanup_got_literal = 1`.
     #[inline]
     pub(super) fn note_literal(&mut self) {
         self.literal_latch.note();
@@ -1197,9 +1197,9 @@ impl<'a> CopyContext<'a> {
     /// tree; this flag only forces the final `RERR_PARTIAL` (exit 23) exit
     /// code.
     ///
-    /// upstream: `delete.c:264-267` - `delete_item()` logs each un-removable
+    /// upstream: `delete.c:373-376` - `delete_item()` logs each un-removable
     /// entry via `rsyserr(FERROR_XFER, ...)`, which sets `got_xfer_error`
-    /// (`log.c:337-338`); `cleanup.c:217-218` then exits `RERR_PARTIAL`.
+    /// (`log.c:606-607`); `cleanup.c:236-237` then exits `RERR_PARTIAL`.
     pub(super) fn record_delete_io_error(&mut self) {
         self.delete_io_error = true;
     }
@@ -1208,7 +1208,7 @@ impl<'a> CopyContext<'a> {
     /// `RERR_PARTIAL` (exit 23). `--ignore-errors` suppresses it.
     ///
     /// Deviation from upstream: `got_xfer_error` lifts the exit to
-    /// `RERR_PARTIAL` at `cleanup.c:217-218` whether or not `--ignore-errors`
+    /// `RERR_PARTIAL` at `cleanup.c:236-237` whether or not `--ignore-errors`
     /// is set.
     pub(super) const fn io_error_requires_partial_exit(&self) -> bool {
         self.delete_io_error && !self.options.ignore_errors_enabled()
@@ -1249,7 +1249,7 @@ impl<'a> CopyContext<'a> {
     /// file could not be read, so neither the warning nor the skip fires in
     /// that case - matching upstream, where the flag both suppresses the notice
     /// and lets the delete pass run.
-    /// upstream: generator.c:339-346 delete_in_dir() prints "IO error
+    /// upstream: generator.c:365-372 delete_in_dir() prints "IO error
     /// encountered -- skipping file deletion" once (guarded by a static
     /// `already_warned`) and returns without deleting whenever
     /// `io_error & IOERR_GENERAL && !ignore_errors`.

@@ -3,7 +3,7 @@
 //! client's own, or on a push the server's. Every other run enters the
 //! destination first and looks there.
 //!
-//! upstream: main.c:725-726 - `get_local_name()` returns early; main.c:1036-1075
+//! upstream: main.c:754-755 - `get_local_name()` returns early; main.c:1094-1134
 //! - `do_recv()` then checks both options.
 
 #![cfg(unix)]
@@ -159,7 +159,7 @@ fn a_daemon_push_listing_stays_in_the_module_root() {
     check_modes(&["RSH", "DAEMON", "src/", "h::m/dst/"]);
 }
 
-/// One operand is a source, never a destination (options.c:2376).
+/// One operand is a source, never a destination (options.c:2772).
 #[test]
 fn a_listing_of_one_operand_stays_in_the_working_directory() {
     check(&["src/"], &[], false);

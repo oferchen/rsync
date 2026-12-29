@@ -15,8 +15,8 @@
 //! in `sigint_temp_cleanup.rs`.
 //!
 //! Upstream reference:
-//! - `rsync.c:684 sig_int()` - records the signal, `exit_cleanup(RERR_SIGNAL)`
-//! - `cleanup.c:159-183` - `cleanup_got_literal && keep_partial` retention,
+//! - `rsync.c:895 sig_int()` - records the signal, `exit_cleanup(RERR_SIGNAL)`
+//! - `cleanup.c:177-202` - `cleanup_got_literal && keep_partial` retention,
 //!   `handle_partial_dir(PDIR_CREATE)` for `--partial-dir`, modtime 0 stamp
 //!   for plain `--partial`
 //! - `errcode.h` - `RERR_SIGNAL` is 20
@@ -32,7 +32,7 @@ use std::fs;
 
 /// `--partial` must leave the received prefix at the final destination path.
 ///
-/// upstream: `cleanup.c:168-183` renames the temp onto `cleanup_new_fname`
+/// upstream: `cleanup.c:186-201` renames the temp onto `cleanup_new_fname`
 /// when `keep_partial` is set and literal data arrived.
 #[cfg(unix)]
 #[test]
@@ -92,7 +92,7 @@ fn assert_retains_prefix(options: [&str; 2], kept: &str) {
 
 /// `--no-progress` takes only the progress half of `-P` back.
 ///
-/// upstream: options.c:787-791.
+/// upstream: options.c:834-838.
 #[cfg(unix)]
 #[test]
 fn no_progress_leaves_the_partial_half_of_big_p() {
@@ -102,7 +102,7 @@ fn no_progress_leaves_the_partial_half_of_big_p() {
 /// The partial directory `.` keeps the file at its final path, whatever
 /// `--no-partial` says.
 ///
-/// upstream: options.c:1765-1773, :2658-2667.
+/// upstream: options.c:1997-2005, :3083-3092.
 #[cfg(unix)]
 #[test]
 fn partial_dir_dot_retains_the_file_despite_no_partial() {
@@ -111,7 +111,7 @@ fn partial_dir_dot_retains_the_file_despite_no_partial() {
 
 /// A partial directory keeps the file, whatever `--no-partial` says.
 ///
-/// upstream: options.c:1765-1773, :2658-2667.
+/// upstream: options.c:1997-2005, :3083-3092.
 #[cfg(unix)]
 #[test]
 fn partial_dir_retains_the_file_despite_no_partial() {
@@ -121,7 +121,7 @@ fn partial_dir_retains_the_file_despite_no_partial() {
 /// Without `--partial` nothing may survive - neither the destination file nor
 /// the `.name.XXXXXX` temp the receiver was writing.
 ///
-/// upstream: `cleanup.c:195-198` unlinks `cleanup_fname` when `keep_partial`
+/// upstream: `cleanup.c:213-216` unlinks `cleanup_fname` when `keep_partial`
 /// is unset.
 #[cfg(unix)]
 #[test]
@@ -149,7 +149,7 @@ fn no_partial_flag_cleans_up_on_mid_transfer_kill() {
 /// `--partial-dir=DIR` must put the prefix in `DIR` and leave the final path
 /// untouched.
 ///
-/// upstream: `cleanup.c:168` routes the temp through
+/// upstream: `cleanup.c:186` routes the temp through
 /// `handle_partial_dir(PDIR_CREATE)`, and unlike plain `--partial` it does not
 /// stamp the modtime.
 #[cfg(unix)]

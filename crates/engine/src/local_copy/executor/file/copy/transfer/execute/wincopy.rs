@@ -135,7 +135,7 @@ pub(super) fn try_copy(
         // consulted, so nothing was matched.
         .record_file(file_size, file_size, crate::local_copy::MATCHED_NONE, None);
     // upstream writes the same bytes through write_file(), crediting every
-    // block from offset 0 (fileio.c:251-252).
+    // block from offset 0 (fileio.c:269-270).
     context.summary_mut().record_touched_blocks(
         crate::block_touch::BlockTouchTracker::blocks_spanned(0, file_size),
     );

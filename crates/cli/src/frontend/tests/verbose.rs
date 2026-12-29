@@ -138,7 +138,7 @@ fn level_1_lists_multiple_transferred_files() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); a trailing-slash directory
+        // recurse defaults to 0 (options.c:122); a trailing-slash directory
         // without -r is "skipping directory ." and lists nothing. Pass -r so
         // the files transfer and -v lists them, mirroring upstream.
         OsString::from("--recursive"),
@@ -211,7 +211,7 @@ fn verbose_transfer_reports_skipped_specials() {
     assert_eq!(code, 0);
     assert!(std::fs::symlink_metadata(&destination).is_err());
 
-    // The upstream-format NONREG notice (generator.c:2154) must appear on
+    // The upstream-format NONREG notice (generator.c:2557) must appear on
     // either stream: emit_verbose renders it to stdout at -v, and the
     // default-on `--info=NONREG` emission feeds the diagnostic queue.
     let stdout_text = String::from_utf8(stdout).expect("verbose stdout is UTF-8");
@@ -226,7 +226,7 @@ fn verbose_transfer_reports_skipped_specials() {
 /// Facet (b): a control byte in a skipped file's name must be octal-escaped
 /// (`\#001`) at the notice render boundary, never written raw. Raw control
 /// bytes on a terminal are a log-injection vector (CWE-117); upstream escapes
-/// the whole output line in `filtered_fwrite` (log.c:242). Reverting the
+/// the whole output line in `filtered_fwrite` (log.c:490). Reverting the
 /// `escape_for_output` call at the boundary restores the raw 0x01 and reddens
 /// the "no raw control byte" assertion, so the escape is load-bearing here.
 #[cfg(unix)]
@@ -371,7 +371,7 @@ fn verbose_human_readable_combined_formats_sizes() {
 
 /// Verifies that -vv lists files using upstream's bare `%n%L` format
 /// (no `copied:`/`symlink:` descriptor prefix, no byte-count wrapper).
-/// Upstream: options.c:2578 sets `stdout_format = "%n%L"`; log.c:750-775
+/// Upstream: options.c:2994 sets `stdout_format = "%n%L"`; log.c:945-970
 /// expands `%n` to the filename and `%L` to ` -> target` for symlinks.
 /// The upstream testsuite `duplicates.test` greps `^name1$` to detect
 /// duplicate copies, so the per-file line must be bare.
@@ -448,8 +448,8 @@ fn level_2_includes_summary_totals() {
 /// sent ... bytes  received ... bytes  ...
 /// ```
 ///
-/// upstream: generator.c:2848-2853 prints the delta-transmission notice at
-/// `DEBUG_GTE(FLIST, 1)` before the generate loop; match.c:480-489
+/// upstream: generator.c:3299-3304 prints the delta-transmission notice at
+/// `DEBUG_GTE(FLIST, 1)` before the generate loop; match.c:539-548
 /// `match_report()` prints the `total:` line at `DEBUG_GTE(DELTASUM, 1)` after
 /// `send_files()` and before `output_summary()`. Both first activate at `-vv`.
 /// Fails before the fix, which emitted the notice dead-last (after the summary)
@@ -504,7 +504,7 @@ fn level_2_local_brackets_name_list_with_delta_and_total() {
     // A single well-placed emitter: the match_report total: line must appear
     // exactly once. Guards against a second emitter (e.g. an engine-side
     // debug_log flushed dead-last) re-introducing a duplicate or mispositioned
-    // total: line. upstream: match.c:516 match_report() prints it once.
+    // total: line. upstream: match.c:539 match_report() prints it once.
     assert_eq!(
         rendered.matches("total: matches=").count(),
         1,
@@ -515,7 +515,7 @@ fn level_2_local_brackets_name_list_with_delta_and_total() {
 /// A local `--no-whole-file` transfer must print the same single `total:` line,
 /// carrying the delta matcher's REAL counters rather than hardcoded zeros.
 ///
-/// upstream: `match_report()` (match.c:516-525) is gated on
+/// upstream: `match_report()` (match.c:539-548) is gated on
 /// `DEBUG_GTE(DELTASUM, 1)` alone - `--whole-file` does not suppress the line,
 /// it merely leaves the counters at zero. Two regressions this pins, both of
 /// which oc has actually shipped:
@@ -533,7 +533,7 @@ fn level_2_local_brackets_name_list_with_delta_and_total() {
 /// ```
 ///
 /// The exactly-once assertion is the guard against a second emitter: upstream
-/// prints the line from one place (sender.c:818), so any additional oc-side
+/// prints the line from one place (sender.c:916), so any additional oc-side
 /// emitter - for example an engine `debug_log!` flushed dead-last - must fail
 /// here rather than silently duplicate or displace the line.
 #[test]
@@ -654,7 +654,7 @@ fn verbose_with_dry_run_lists_files() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); a trailing-slash directory
+        // recurse defaults to 0 (options.c:122); a trailing-slash directory
         // without -r is "skipping directory ." and lists nothing. Pass -r so
         // the files transfer and -v lists them, mirroring upstream.
         OsString::from("--recursive"),
@@ -1048,7 +1048,7 @@ fn quiet_flag_produces_no_output() {
     assert_eq!(std::fs::read(destination).expect("read"), b"quiet mode");
 }
 
-/// upstream: log.c:424-425 - the `--stats` summary and the `-i` itemize rows
+/// upstream: log.c:613-614 - the `--stats` summary and the `-i` itemize rows
 /// are FINFO/FCLIENT writes, which rwrite() drops under `--quiet`.
 #[test]
 fn quiet_suppresses_stats_and_itemize_output() {
@@ -1081,7 +1081,7 @@ fn quiet_suppresses_stats_and_itemize_output() {
 /// Verifies that higher verbosity levels never drop output.
 ///
 /// Level 0 emits nothing per upstream; Level 1 begins per-file `%n%L`
-/// (upstream `log.c::log_formatted` lines 633-659, triggered when
+/// (upstream `log.c::log_formatted` lines 945-971, triggered when
 /// `INFO_GTE(NAME, 1)` per `options.c::set_output_verbosity`). Level 2
 /// only adds further output for events that fire conditionally - it does
 /// NOT extend the per-file line with a descriptor prefix or rate-display
@@ -1278,7 +1278,7 @@ fn verbose_dry_run_with_stats_shows_statistics() {
 /// bare `name1` line and exactly one `name2 -> target` line on -vv stdout.
 /// The test greps `^name1$` / `^name2 -> ` to detect duplicate copies, so
 /// any prefix (`copied:`, `symlink:`) or byte-count wrapper breaks interop.
-/// Upstream: `testsuite/duplicates.test`, options.c:2578 (`stdout_format = "%n%L"`).
+/// Upstream: `testsuite/duplicates.test`, options.c:2994 (`stdout_format = "%n%L"`).
 #[cfg(unix)]
 #[test]
 fn duplicates_testsuite_emits_bare_name_lines() {
@@ -1325,11 +1325,11 @@ fn duplicates_testsuite_emits_bare_name_lines() {
 
 /// Verifies that `-vv` on an all-uptodate tree mirrors upstream rsync 3.4.4:
 ///
-/// 1. The first stdout line is `sending incremental file list` (flist.c:2764).
-/// 2. Unchanged files emit `<name> is uptodate` (rsync.c:828) at NAME>=2.
+/// 1. The first stdout line is `sending incremental file list` (flist.c:2852).
+/// 2. Unchanged files emit `<name> is uptodate` (rsync.c:872) at NAME>=2.
 /// 3. Files are NOT pre-listed as bare names before the uptodate notice -
 ///    upstream gates the bare per-file emission on `INFO_EQ(PROGRESS, 1)`
-///    (receiver.c:1266, sender.c:776), and no `--progress` was requested here.
+///    (receiver.c:1412, sender.c:873), and no `--progress` was requested here.
 #[test]
 fn level_2_all_uptodate_matches_upstream_banner_and_uptodate_lines() {
     let tmp = test_support::create_tempdir();
@@ -1373,10 +1373,10 @@ fn level_2_all_uptodate_matches_upstream_banner_and_uptodate_lines() {
     );
     assert_eq!(
         lines[0], "sending incremental file list",
-        "first line must be the FCLIENT banner (flist.c:2488), got: {rendered:?}"
+        "first line must be the FCLIENT banner (flist.c:2576), got: {rendered:?}"
     );
 
-    // Per upstream rsync.c:828 + sender.c:784, no bare `<name>` lines should
+    // Per upstream rsync.c:872 + sender.c:873, no bare `<name>` lines should
     // precede the `is uptodate` notice when --progress is absent. A regression
     // would surface as e.g. `foo/a.txt` on its own line right after the banner.
     let uptodate_count = lines.iter().filter(|l| l.ends_with(" is uptodate")).count();
@@ -1512,7 +1512,7 @@ fn level_2_hardlink_uptodate_emits_is_uptodate_notice() {
     );
     assert!(
         rendered.contains("follower.txt is uptodate"),
-        "hardlink follower must emit `is uptodate` under -vv (upstream hlink.c:218-224), got: {rendered:?}"
+        "hardlink follower must emit `is uptodate` under -vv (upstream hlink.c:232-238), got: {rendered:?}"
     );
     assert!(
         !rendered.lines().any(|line| line == "follower.txt"),
@@ -1525,7 +1525,7 @@ fn level_2_hardlink_uptodate_emits_is_uptodate_notice() {
 /// `testsuite/itemize.test` `v_filt` helper (`sed -e '/^$/,$d'`) can strip the
 /// trailer before diffing.
 ///
-/// upstream: main.c:467 - `output_summary()` emits `rprintf(FCLIENT, "\n")`
+/// upstream: main.c:489 - `output_summary()` emits `rprintf(FCLIENT, "\n")`
 /// before the `INFO_GTE(STATS, 1)` totals block.
 #[test]
 fn level_2_blank_line_precedes_totals_trailer() {
@@ -1568,7 +1568,7 @@ fn level_2_blank_line_precedes_totals_trailer() {
 /// upstream's pipelined generator-first / receiver-second emission.
 ///
 /// upstream: generator.c emits `"is uptodate"` synchronously while the
-/// receiver emits the bare-name notice from `set_file_attrs` (rsync.c:824-828)
+/// receiver emits the bare-name notice from `set_file_attrs` (rsync.c:868-872)
 /// only after the transfer completes. Mirrors `testsuite/itemize.test`
 /// lines 102-109 which expect uptodate notices to precede the transferred
 /// `foo/config2` line even though `foo/config2` precedes `foo/extra` and
@@ -1633,7 +1633,7 @@ fn level_2_uptodate_lines_precede_transferred_lines() {
 /// upstream: hlink.c:230-236 - when the destination already shares the source
 /// group leader's inode, `maybe_hard_link()` calls
 /// `itemize(..., ITEM_LOCAL_CHANGE | ITEM_XNAME_FOLLOWS, 0, "")` with an
-/// empty xname. `log.c:675-690` skips the `%L` ` => %s` suffix when the
+/// empty xname. `log.c:955-970` skips the `%L` ` => %s` suffix when the
 /// xname is empty. Mirrors `testsuite/itemize.test` at line 122
 /// (`hf$allspace foo/extra`) which has no `=>` suffix because the dest
 /// alias is already linked to `foo/config1`.
@@ -1674,13 +1674,13 @@ fn itemize_hardlink_already_linked_omits_arrow_suffix() {
     let rendered = String::from_utf8(stdout).expect("utf8");
     assert!(
         !rendered.contains("=> leader.bin"),
-        "already-linked hardlink row must omit `=> leader.bin` (upstream hlink.c:218-222 passes empty xname to itemize), got: {rendered:?}"
+        "already-linked hardlink row must omit `=> leader.bin` (upstream hlink.c:232-236 passes empty xname to itemize), got: {rendered:?}"
     );
 }
 
 /// Verifies that `-rv` lists directories with a trailing `/` and emits a `./`
 /// root row for the transfer root, matching upstream rsync's `f_name()`
-/// formatting (flist.c / log.c:671-672, where `%n` appends `/` for S_ISDIR and
+/// formatting (flist.c / log.c:951-952, where `%n` appends `/` for S_ISDIR and
 /// the root is shown as `./`). The destination is created fresh so every
 /// directory is freshly created and reaches the bare-name emission path.
 #[test]
@@ -1727,7 +1727,7 @@ fn verbose_directory_listing_has_trailing_slash_and_root_row() {
 /// summary (misordered) - so the output showed both a bare name and a trailing
 /// duplicate. Encodes the ordering + text contract, not merely presence.
 ///
-/// upstream: delete.c:180 log_delete() -> log.c:1005 fmt "deleting %n".
+/// upstream: delete.c:352 log_delete() -> log.c:1200 fmt "deleting %n".
 #[test]
 fn verbose_delete_renders_deleting_before_summary_no_bare_leak() {
     use std::fs;
@@ -1839,9 +1839,9 @@ fn verbose_delete_renders_deleting_before_summary_no_bare_leak() {
 /// `--quiet` suppresses info output no matter where `-v` sits on the command
 /// line, and `-v` alone still produces output.
 ///
-/// upstream: `-q` and `-v` are independent - `options.c:1737-1738` just does
+/// upstream: `-q` and `-v` are independent - `options.c:1969-1970` just does
 /// `quiet++`, and the suppression happens once at the output funnel
-/// (`log.c:344-346` `case FINFO: if (quiet) return;`). Neither flag overrides
+/// (`log.c:613-615` `case FINFO: if (quiet) return;`). Neither flag overrides
 /// the other during parsing, so the result does not depend on their order.
 ///
 /// oc previously declared the two clap args as mutually `overrides_with` each
@@ -1936,7 +1936,7 @@ fn banner_stdout(flags: &[&str]) -> String {
 }
 
 /// Pins the FIRST of upstream's two banner writes: `start_filelist_progress()`
-/// emits `"%s ... "` on `FCLIENT` with no trailing newline (flist.c:179), so a
+/// emits `"%s ... "` on `FCLIENT` with no trailing newline (flist.c:183), so a
 /// non-recursive `-dv` run opens with that exact prefix.
 ///
 /// Kept separate from [`dirs_verbose_banner_terminates_with_done`] on purpose:
@@ -1947,12 +1947,12 @@ fn dirs_verbose_banner_starts_with_flist_progress_prefix() {
     let rendered = banner_stdout(&["-dv"]);
     assert!(
         rendered.starts_with("building file list ... "),
-        "stdout must open with the flist.c:179 FCLIENT prefix, got: {rendered:?}"
+        "stdout must open with the flist.c:183 FCLIENT prefix, got: {rendered:?}"
     );
 }
 
 /// Pins the SECOND banner write: `finish_filelist_progress()` emits `"done\n"`
-/// on `FINFO` (flist.c:208) once the list is complete, terminating the line the
+/// on `FINFO` (flist.c:213) once the list is complete, terminating the line the
 /// first write left open.
 #[test]
 fn dirs_verbose_banner_terminates_with_done() {
@@ -1960,12 +1960,12 @@ fn dirs_verbose_banner_terminates_with_done() {
     let first = rendered.lines().next().unwrap_or_default();
     assert!(
         first.ends_with("done"),
-        "the banner line must be terminated by the flist.c:208 FINFO write, got: {rendered:?}"
+        "the banner line must be terminated by the flist.c:213 FINFO write, got: {rendered:?}"
     );
 }
 
 /// The two writes concatenate into one line, emitted exactly once and ahead of
-/// the per-file names - upstream: flist.c:2772-2773, which runs at the top of
+/// the per-file names - upstream: flist.c:2849-2850, which runs at the top of
 /// `send_file_list()` before any entry is listed.
 #[test]
 fn dirs_verbose_prints_building_banner_once_and_first() {
@@ -1988,12 +1988,12 @@ fn dirs_verbose_prints_building_banner_once_and_first() {
     assert!(
         !rendered.contains("sending incremental file list"),
         "the incremental banner is the mutually exclusive `else if` arm \
-         (flist.c:2763-2764) and must not also appear, got: {rendered:?}"
+         (flist.c:2851-2852) and must not also appear, got: {rendered:?}"
     );
 }
 
 /// `--list-only` resolves `xfer_dirs` to 1 without enabling `inc_recurse`
-/// (options.c:2326-2329), so it selects the same non-incremental banner. This
+/// (options.c:2777-2780), so it selects the same non-incremental banner. This
 /// is the cell a fix placed at the incremental banner's own emission site would
 /// miss entirely, because the listing renderer returns before reaching it.
 #[test]
@@ -2022,8 +2022,8 @@ fn list_only_verbose_prints_building_banner_before_the_listing() {
 }
 
 /// Recursion keeps the *incremental* banner: `inc_recurse` clears
-/// `show_filelist_progress` (flist.c:172), routing `send_file_list()` to the
-/// `else if` arm at flist.c:2763-2764.
+/// `show_filelist_progress` (flist.c:176), routing `send_file_list()` to the
+/// `else if` arm at flist.c:2851-2852.
 ///
 /// This is the cell that catches an unconditional or wrongly-negated banner: a
 /// fix that ignores `!inc_recurse` prints the `building` text here, or prints
@@ -2045,11 +2045,11 @@ fn recursive_verbose_keeps_incremental_banner() {
 }
 
 /// Recursion alone does not select the incremental banner: `inc_recurse` is
-/// the negotiated CF_INC_RECURSE bit (compat.c:757), which a local copy's
-/// receiving half grants only at protocol >= 30 (compat.c:722-724) and when
-/// set_allow_inc_recurse() leaves it allowed (compat.c:172-179). Every cell
+/// the negotiated CF_INC_RECURSE bit (compat.c:782), which a local copy's
+/// receiving half grants only at protocol >= 30 (compat.c:747-749) and when
+/// set_allow_inc_recurse() leaves it allowed (compat.c:177-184). Every cell
 /// here clears it, so `send_file_list()` takes the `show_filelist_progress`
-/// arm (flist.c:2761-2762) instead.
+/// arm (flist.c:2849-2850) instead.
 #[test]
 fn recursive_verbose_without_inc_recurse_prints_building_banner() {
     for extra in [
@@ -2074,7 +2074,7 @@ fn recursive_verbose_without_inc_recurse_prints_building_banner() {
     }
 }
 /// A bare `--delete` does not clear INC_RECURSE: upstream resolves it to
-/// `delete_during` only after the capability is decided (compat.c:683-688), so
+/// `delete_during` only after the capability is decided (compat.c:699-704), so
 /// the incremental banner stays.
 #[test]
 fn recursive_verbose_delete_keeps_incremental_banner() {
@@ -2085,7 +2085,7 @@ fn recursive_verbose_delete_keeps_incremental_banner() {
         "got: {rendered:?}"
     );
 }
-/// Without `-v` the `INFO_GTE(FLIST, 1)` term of flist.c:172 is false, so no
+/// Without `-v` the `INFO_GTE(FLIST, 1)` term of flist.c:176 is false, so no
 /// banner is printed - and nothing else is either.
 #[test]
 fn dirs_without_verbose_prints_no_banner() {
@@ -2094,7 +2094,7 @@ fn dirs_without_verbose_prints_no_banner() {
 }
 
 /// `--info=flist0` clears the FLIST category while leaving verbosity at 1,
-/// proving the gate is the info category (flist.c:172) rather than raw `-v`.
+/// proving the gate is the info category (flist.c:176) rather than raw `-v`.
 #[test]
 fn dirs_verbose_info_flist0_suppresses_banner() {
     let rendered = banner_stdout(&["-dv", "--info=flist0"]);
@@ -2108,7 +2108,7 @@ fn dirs_verbose_info_flist0_suppresses_banner() {
     );
 }
 
-/// `start_filelist_progress()` returns early under `quiet` (flist.c:177) - a
+/// `start_filelist_progress()` returns early under `quiet` (flist.c:181) - a
 /// term the info-level gate does not model, so it needs its own check now that
 /// `-q` and `-v` are independent.
 #[test]

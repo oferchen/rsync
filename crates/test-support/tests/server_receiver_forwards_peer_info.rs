@@ -2,9 +2,9 @@
 //! framed, to the client - never write it to its own stdout, which IS the protocol
 //! stream.
 //!
-//! upstream: main.c:1085 `send_msgs_to_gen = am_server` - the server
-//! receiver hands the frame to its generator (log.c:292-301), whose
-//! `rwrite()` sends it to the client as `MSG_INFO` (log.c:357-366).
+//! upstream: main.c:1158 `send_msgs_to_gen = am_server` - the server
+//! receiver hands the frame to its generator (log.c:568-577), whose
+//! `rwrite()` sends it to the client as `MSG_INFO` (log.c:626-635).
 //!
 //! The scripted peer is a recorded oc transfer with one `MSG_INFO` frame
 //! spliced in ahead of its first multiplexed frame, replayed into a fresh
@@ -14,7 +14,7 @@
 //! frame: anything else (the raw text on stdout, a missing frame, a
 //! desynchronised tail) fails the cell. Frame boundaries are compared only
 //! through what the frames carry: a server writes its buffered output when
-//! it waits for input (io.c:766-768), and a replay that hands it the whole
+//! it waits for input (io.c:805-807), and a replay that hands it the whole
 //! script up front waits less often than the live transfer did.
 
 #![cfg(unix)]
@@ -33,13 +33,13 @@ use test_support::transcript::{FIXED_CHECKSUM_LIST, TranscriptRecorder};
 /// The peer text the scripted sender injects.
 const PEER_TEXT: &[u8] = b"PEER-INFO-0195\n";
 
-/// upstream: rsync.h:211 `MPLEX_BASE`; rsync.h:289 `MSG_INFO = FINFO = 2`.
+/// upstream: rsync.h:213 `MPLEX_BASE`; rsync.h:293 `MSG_INFO = FINFO = 2`.
 const MPLEX_BASE: u8 = 7;
 const MSG_INFO: u8 = 2;
 const MSG_DATA: u8 = 0;
 
 /// A multiplex frame: the 4-byte little-endian `(MPLEX_BASE + tag) << 24 |
-/// len` header, then the payload (upstream: io.c:1180 send_msg()).
+/// len` header, then the payload (upstream: io.c:1259 send_msg()).
 fn frame(tag: u8, payload: &[u8]) -> Vec<u8> {
     let len = u32::try_from(payload.len()).expect("payload fits a frame");
     let header = (u32::from(MPLEX_BASE + tag) << 24) | len;
@@ -172,7 +172,7 @@ fn demux_from(stream: &[u8], start: usize) -> Option<Demuxed> {
 /// one-byte `NDX_DONE` goodbye.
 ///
 /// The stats are `total_read`, `total_written`, `total_size` and the flist
-/// timings (upstream: main.c:345-358 handle_stats()). The timings are wall
+/// timings (upstream: main.c:367-380 handle_stats()). The timings are wall
 /// clock, `total_written` grows by the forwarded frame, and `total_read`
 /// counts bytes read ahead from the socket, which a replay that delivers the
 /// whole script at once inflates - so they are excluded from the comparison
@@ -326,8 +326,8 @@ fn assert_server_frames_peer_info(side: ServerSide) {
 
 /// WHY: on an rsh server, stdout is the stream. A peer's `MSG_INFO` written
 /// there raw corrupts the client's demultiplexer; upstream's receiver hands
-/// it to its generator, which frames it to the client (main.c:1085,
-/// log.c:292-301, 357-366).
+/// it to its generator, which frames it to the client (main.c:1158,
+/// log.c:568-577, 626-635).
 #[test]
 fn rsh_server_receiver_frames_a_peer_msg_info_to_the_client() {
     assert_server_frames_peer_info(ServerSide::Receiver);
@@ -335,7 +335,7 @@ fn rsh_server_receiver_frames_a_peer_msg_info_to_the_client() {
 
 /// WHY: the same holds for an rsh server sender: its `rwrite()` is
 /// `am_server`, so a peer `MSG_INFO` goes back to the client as a frame
-/// (log.c:357-366), not to the stream raw.
+/// (log.c:626-635), not to the stream raw.
 #[test]
 fn rsh_server_sender_frames_a_peer_msg_info_to_the_client() {
     assert_server_frames_peer_info(ServerSide::Sender);

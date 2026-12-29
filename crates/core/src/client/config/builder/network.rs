@@ -22,8 +22,8 @@ impl ClientConfigBuilder {
 
     /// Sets the `--port=PORT` default used when a daemon target names no port.
     ///
-    /// upstream: `options.c:855` stores `--port` in `rsync_port`, which
-    /// `main.c:1609-1612` keeps unless the operand carried its own `:port`.
+    /// upstream: `options.c:904` stores `--port` in `rsync_port`, which
+    /// `main.c:1803-1806` keeps unless the operand carried its own `:port`.
     #[must_use]
     #[doc(alias = "--port")]
     pub const fn daemon_port(mut self, port: Option<u16>) -> Self {
@@ -184,7 +184,7 @@ impl ClientConfigBuilder {
         /// (`--no-old-args`); `None` uses the default (disabled unless
         /// `RSYNC_OLD_ARGS` is set).
         ///
-        /// upstream: options.c:1791 OPT_OLD_ARGS, options.c:2758 safe_arg().
+        /// upstream: options.c:2023 OPT_OLD_ARGS, options.c:3246 safe_arg().
         #[doc(alias = "--old-args")]
         #[doc(alias = "--no-old-args")]
         old_args: Option<u8>,
@@ -285,8 +285,8 @@ impl ClientConfigBuilder {
     /// A default shell is used when a remote shell is spawned, but it does not
     /// route a daemon operand (`host::module`, `rsync://`) through one.
     ///
-    /// upstream: main.c:540-542 reads `RSYNC_RSH` only inside `do_cmd()`;
-    /// main.c:1505 picks daemon-over-remote-shell from `shell_cmd` (`-e`) alone.
+    /// upstream: main.c:562-564 reads `RSYNC_RSH` only inside `do_cmd()`;
+    /// main.c:1633 picks daemon-over-remote-shell from `shell_cmd` (`-e`) alone.
     #[must_use]
     pub const fn remote_shell_from_env(mut self, from_env: bool) -> Self {
         self.remote_shell_from_env = from_env;

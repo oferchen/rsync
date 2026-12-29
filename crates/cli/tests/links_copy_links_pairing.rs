@@ -1,13 +1,13 @@
 //! Oracle cells: `-l`, `--no-links` and `-L` combine the way rsync 3.5.2
 //! combines them.
 //!
-//! upstream: options.c:692-695 - `--links` and `--no-links` are a
+//! upstream: options.c:724-727 - `--links` and `--no-links` are a
 //! POPT_ARG_VAL pair on `preserve_links`, so the last one wins, while
 //! `--copy-links` is a separate POPT_ARG_NONE that nothing in parse_arguments()
 //! refuses alongside either. A sender with `copy_links` stats through every
-//! symlink (flist.c:517, :541), so `-L` wins over `-l` and the receiver gets a
+//! symlink (flist.c:536, :560), so `-L` wins over `-l` and the receiver gets a
 //! file. server_options() forwards `l` whenever `preserve_links` is set
-//! (options.c:2877-2878) but `L` only to a remote sender (options.c:2896-2898).
+//! (options.c:3366-3367) but `L` only to a remote sender (options.c:3385-3387).
 #![cfg(unix)]
 
 use std::fs;
@@ -115,7 +115,7 @@ fn link_letters(argv: &str) -> String {
         .collect()
 }
 
-/// upstream: generator.c:2154 reports a skipped symlink through FINFO, so the line
+/// upstream: generator.c:2557 reports a skipped symlink through FINFO, so the line
 /// lands on stdout and stderr stays empty.
 fn outcome(code: i32, entry: &'static str, stdout: &[&str], letters: Option<&str>) -> Outcome {
     Outcome {

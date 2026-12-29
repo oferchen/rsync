@@ -143,7 +143,7 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
         // The worker's working directory is the module root (it enters it
         // before the privilege drop, as upstream does), and the confined
         // ownership walk reads it to track where a relative name resolves
-        // (`owner_walk`, upstream syscall.c:442-444 `module_dir`). Reading the
+        // (`owner_walk`, upstream syscall.c:513-515 `module_dir`). Reading the
         // cwd grants no reach: it names a directory the process is already in.
         libc::SYS_getcwd,
         libc::SYS_futex,
@@ -158,7 +158,7 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
         libc::SYS_getgid,
         libc::SYS_getegid,
         // The receiver's group gate lists the process groups to decide whether
-        // a non-root worker may set a file's group (upstream uidlist.c:195-239
+        // a non-root worker may set a file's group (upstream uidlist.c:236-280
         // `is_in_group`). Denied, it reports every supplementary group as
         // foreign and each such chown is skipped while the transfer exits 0.
         // MEASURED on aarch64: UTS `daemon-groupmap-wild` over TCP. Read-only:
@@ -232,7 +232,7 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
     // And `readlink()` into the legacy `readlink` syscall rather than
     // `readlinkat`: the receiver reads a symlink in a `--link-dest` /
     // `--compare-dest` directory through `std::fs::read_link` to compare its
-    // target (upstream: generator.c:1272 try_dests_non() -> generator.c:696
+    // target (upstream: generator.c:1549 try_dests_non() -> generator.c:742
     // quick_check_ok() `do_readlink()`). MEASURED on x86_64:
     // `readlink("<mod>/alt/link") = -1 EPERM` with `readlinkat` admitted, so
     // the identical link never matched, was made again and was confirmed to a
@@ -244,7 +244,7 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
 
     // glibc 2.39+ lowers `fchmodat(..., AT_SYMLINK_NOFOLLOW)` to `fchmodat2`.
     // The confined chmod falls back to that call when the leaf cannot be
-    // opened (an unreadable directory, upstream syscall.c:1924-1940
+    // opened (an unreadable directory, upstream syscall.c:2245-2262
     // do_fchmodat_nofollow()), and the generator raises a 0000 directory to
     // owner rwx through it before the delete sweep lists it. Refused, the
     // sweep reported `opendir "a" failed: Permission denied` and exited 23

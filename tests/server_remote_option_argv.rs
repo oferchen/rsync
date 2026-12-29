@@ -1,9 +1,9 @@
 //! A server whose own argv carries `-M`/`--remote-option` or a stray `-s`.
 //!
-//! upstream: a server only records a `-M` value (options.c:1798-1813); a value
-//! without a leading dash is a syntax error (options.c:1764-1767). A server
+//! upstream: a server only records a `-M` value (options.c:2030-2052); a value
+//! without a leading dash is a syntax error (options.c:2032-2035). A server
 //! told `-s` reads its argument list from the stream and, finding no
-//! operands there, prints its usage and exits RERR_SYNTAX (main.c:1956-1969).
+//! operands there, prints its usage and exits RERR_SYNTAX (main.c:2173-2186).
 //! oc used to read the `-M` value as its flag string, and an `s` in it turned
 //! on secluded args, which swallowed the client's protocol version and hung
 //! both sides. Every run here is deadlined so a hang fails as a TIMEOUT.

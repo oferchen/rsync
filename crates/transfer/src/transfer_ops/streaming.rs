@@ -106,7 +106,7 @@ pub fn process_file_response_streaming<R: Read>(
     let is_inplace = header.use_inplace;
     let data_read_start = header.data_read_start;
 
-    // upstream: xattrs.c:765-781 - apply abbreviated values from sender to xattr list
+    // upstream: xattrs.c:768-784 - apply abbreviated values from sender to xattr list
     let xattr_list = if header.xattr_values.is_empty() {
         xattr_list
     } else {
@@ -117,7 +117,7 @@ pub fn process_file_response_streaming<R: Read>(
     // Move the checksum verifier to the disk thread so hashing overlaps with
     // I/O and the network thread can focus solely on reading the wire.
     let algo = checksum_verifier.algorithm();
-    // upstream: checksum.c:624-628 sum_init() prepends the seed only for the
+    // upstream: checksum.c:712-716 sum_init() prepends the seed only for the
     // legacy MD4 variants (proto < 30). The replacement verifier must match the
     // protocol-gated seeding of the next file.
     let disk_verifier = std::mem::replace(
@@ -130,7 +130,7 @@ pub fn process_file_response_streaming<R: Read>(
         .as_deref()
         .and_then(|path| ctx.open_delta_basis(&header.file_path, path))
     {
-        // upstream: receiver.c:515-517 - `receive_data()` names the basis it
+        // upstream: receiver.c:542-544 - `receive_data()` names the basis it
         // mapped, and its size, before consuming the first token. Upstream's
         // `fname_r` is the flist-relative name (it chdir'd into the destination
         // root), so print that spelling rather than the absolute path. The size
@@ -147,7 +147,7 @@ pub fn process_file_response_streaming<R: Read>(
         None
     };
 
-    // upstream: receiver.c:1109-1123 - a partial-dir basis that did not open
+    // upstream: receiver.c:1250-1264 - a partial-dir basis that did not open
     // leaves the destination name as the basis name, with no basis open.
     let basis_path = if header.partial_dir_basis && basis_map.is_none() {
         Some(super::unopened_partial_basis_fallback(
@@ -159,7 +159,7 @@ pub fn process_file_response_streaming<R: Read>(
         header.basis_path
     };
 
-    // upstream: receiver.c:1153-1155 - one_inplace also needs the basis open
+    // upstream: receiver.c:1294-1296 - one_inplace also needs the basis open
     // (fd1 != -1); the file it rewrites is that basis.
     let one_inplace_target = basis_path
         .as_ref()
@@ -173,7 +173,7 @@ pub fn process_file_response_streaming<R: Read>(
         &header.file_path,
     );
 
-    // upstream: receiver.c:1158-1208 - without --perms, dest_mode() reads the
+    // upstream: receiver.c:1299-1350 - without --perms, dest_mode() reads the
     // fstat of the basis the receiver opened (fnamecmp: a --partial-dir,
     // --fuzzy or alt-dest file, else the destination itself). Captured here,
     // before any byte is written, so an --inplace write cannot destroy it.
@@ -195,7 +195,7 @@ pub fn process_file_response_streaming<R: Read>(
         one_inplace_target,
         append_offset: header.append_offset,
         xattr_list,
-        // upstream: xattrs.c:1175 rsync_xal_set(fname, ..., fnamecmp, ...) - the
+        // upstream: xattrs.c:1222 rsync_xal_set(fname, ..., fnamecmp, ...) - the
         // abbreviated-value resolution re-reads the basis actually used, which
         // for a --fuzzy / --link-dest / --compare-dest / --partial-dir transfer
         // is not the primary destination. Carry that basis so an entry the
@@ -233,13 +233,13 @@ pub fn process_file_response_streaming<R: Read>(
 
             if matches!(next_delta, DeltaToken::End) {
                 total_bytes = len as u64;
-                // upstream: receiver.c:563-569 - the coalesced single-literal
+                // upstream: receiver.c:590-596 - the coalesced single-literal
                 // file is still one literal token arriving at offset 0.
                 matching::trace_deltasum::trace_data_recv(len, 0);
                 let checksum_len = checksum_verifier.digest_len();
                 let mut expected_checksum = [0u8; ChecksumVerifier::MAX_DIGEST_LEN];
                 reader.read_exact(&mut expected_checksum[..checksum_len])?;
-                // upstream: receiver.c:687-689
+                // upstream: receiver.c:722-724
                 matching::trace_deltasum::trace_got_file_sum();
 
                 file_tx
@@ -268,7 +268,7 @@ pub fn process_file_response_streaming<R: Read>(
 
             // Not a single-chunk file - send Begin + first Chunk,
             // then continue the regular loop starting with the peeked token.
-            // upstream: receiver.c:563-569 - this first literal lands at 0.
+            // upstream: receiver.c:590-596 - this first literal lands at 0.
             matching::trace_deltasum::trace_data_recv(len, 0);
             file_tx.send(FileMessage::Begin(begin_msg)).map_err(|_| {
                 io::Error::new(io::ErrorKind::BrokenPipe, "disk commit thread disconnected")
@@ -333,7 +333,7 @@ pub fn process_file_response_streaming<R: Read>(
 /// before `dest_mode()`, so a symlink, fifo or device obstacle never lends its
 /// permission bits to the received file.
 ///
-/// upstream: receiver.c:1158-1208
+/// upstream: receiver.c:1299-1350
 fn dest_mode_basis(
     basis_map: Option<&crate::map_file::MapFile>,
     file_path: &std::path::Path,
@@ -359,7 +359,7 @@ mod dest_mode_basis_tests {
         meta.mode() & 0o7777
     }
 
-    // WHY: upstream feeds dest_mode() the basis it opened (receiver.c:1158),
+    // WHY: upstream feeds dest_mode() the basis it opened (receiver.c:1299),
     // so a --partial-dir, --fuzzy or alt-dest basis lends its bits even when
     // the destination name holds something else; the destination must not
     // be consulted once a basis is mapped.
@@ -378,7 +378,7 @@ mod dest_mode_basis_tests {
     }
 
     // WHY: with no basis map upstream's fnamecmp is the destination name, so
-    // an existing regular destination keeps its own bits (rsync.c:470-480)
+    // an existing regular destination keeps its own bits (rsync.c:475-485)
     // and a missing one is a new file (exists == 0).
     #[test]
     fn without_a_map_the_destination_is_the_basis() {
@@ -391,7 +391,7 @@ mod dest_mode_basis_tests {
     }
 
     // WHY: upstream closes a non-regular fd1 before dest_mode()
-    // (receiver.c:1191-1194), so a symlink obstacle's lstat bits (0o777 on
+    // (receiver.c:1332-1335), so a symlink obstacle's lstat bits (0o777 on
     // Linux) must never become the received file's permissions.
     #[test]
     fn a_non_regular_destination_is_no_basis() {

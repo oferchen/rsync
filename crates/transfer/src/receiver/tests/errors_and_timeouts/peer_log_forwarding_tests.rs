@@ -1,8 +1,8 @@
 //! Which receivers forward a peer's log frames instead of rendering them.
 //!
-//! upstream: main.c:1085 `send_msgs_to_gen = am_server` - every server
+//! upstream: main.c:1158 `send_msgs_to_gen = am_server` - every server
 //! receiver child passes a peer `MSG_INFO`/`MSG_ERROR` to its generator
-//! (log.c:292-301), whose `rwrite()` frames it to the client (log.c:357-366).
+//! (log.c:568-577), whose `rwrite()` frames it to the client (log.c:626-635).
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -55,7 +55,7 @@ fn daemon_receiver_forwards_peer_log_frames() {
 
 /// WHY: an rsh `--server` receiver's stdout IS the protocol stream, so a
 /// peer's `MSG_INFO` rendered there would interleave raw bytes with frames.
-/// upstream: main.c:1085 `send_msgs_to_gen = am_server`.
+/// upstream: main.c:1158 `send_msgs_to_gen = am_server`.
 #[test]
 fn ssh_server_receiver_forwards_peer_log_frames() {
     assert_eq!(

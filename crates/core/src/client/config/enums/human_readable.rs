@@ -5,11 +5,11 @@ use thiserror::Error;
 /// Controls how byte counters are rendered for user-facing output.
 ///
 /// Upstream `rsync` tracks `human_readable` as an integer with four distinct
-/// levels (`options.c:116` defaults it to `1`; `-h`/`--human-readable`
-/// increment it at `options.c:1686`; `--no-human-readable`/`--no-h` reset it to
-/// `0` at `options.c:627`). Each level changes both the digit grouping and the
+/// levels (`options.c:121` defaults it to `1`; `-h`/`--human-readable`
+/// increment it at `options.c:1945`; `--no-human-readable`/`--no-h` reset it to
+/// `0` at `options.c:658`). Each level changes both the digit grouping and the
 /// `--list-only` size-column width in `lib/compat.c:do_big_num` and
-/// `generator.c:1322`:
+/// `generator.c:1637`:
 ///
 /// | Level | Variant | Rendering | Size width |
 /// |-------|---------|-----------|------------|
@@ -28,14 +28,14 @@ pub enum HumanReadableMode {
     /// Level 0 (`--no-human-readable`/`--no-h`): raw decimal digits with no
     /// thousands separators, rendered in an 11-wide `--list-only` size column.
     ///
-    /// upstream: `options.c:628` sets `human_readable = 0`; `lib/compat.c:241`
-    /// skips separator insertion when `human_flag == 0`; `generator.c:1322`
+    /// upstream: `options.c:658` sets `human_readable = 0`; `lib/compat.c:256`
+    /// skips separator insertion when `human_flag == 0`; `generator.c:1637`
     /// selects `size_width = 11` when `human_readable` is falsy.
     Raw,
     /// Level 1 (default): thousands-separated decimal digits (`1,234,567`) in a
     /// 14-wide size column, with no unit suffix.
     ///
-    /// upstream: `options.c:116` initialises `human_readable = 1`.
+    /// upstream: `options.c:121` initialises `human_readable = 1`.
     Grouped,
     /// Level 2 (`-h`): base-1000 suffix formatting (e.g. `1.23K`, `4.56M`).
     DecimalUnits,
@@ -71,7 +71,7 @@ impl HumanReadableMode {
     ///
     /// Only levels 2 (`-h`) and 3 (`-hh`) apply a suffix; levels 0 and 1 emit
     /// plain digits (differing only in separator grouping). Mirrors upstream's
-    /// `human_flag > 1` gate in `lib/compat.c:182`.
+    /// `human_flag > 1` gate in `lib/compat.c:184`.
     #[must_use]
     pub const fn is_enabled(self) -> bool {
         matches!(self, Self::DecimalUnits | Self::BinaryUnits)
@@ -81,7 +81,7 @@ impl HumanReadableMode {
     ///
     /// Only the default level 1 ([`Self::Grouped`]) groups digits with the
     /// locale separator; level 0 ([`Self::Raw`]) emits raw digits. Mirrors
-    /// upstream `lib/compat.c:241`, where the separator is inserted only when
+    /// upstream `lib/compat.c:256`, where the separator is inserted only when
     /// `human_flag` is non-zero and no unit suffix applies.
     #[must_use]
     pub const fn uses_separators(self) -> bool {
@@ -103,7 +103,7 @@ impl HumanReadableMode {
 
     /// The `--list-only` size-column width for this level.
     ///
-    /// Mirrors `generator.c:1322`: `size_width = human_readable ? 14 : 11`, so
+    /// Mirrors `generator.c:1637`: `size_width = human_readable ? 14 : 11`, so
     /// only level 0 ([`Self::Raw`]) uses the 11-wide field.
     #[must_use]
     pub const fn size_width(self) -> usize {
@@ -115,7 +115,7 @@ impl HumanReadableMode {
 
     /// The unit multiplier upstream `do_big_num` applies for K/M/G/T units.
     ///
-    /// Mirrors `lib/compat.c:183`: `mult = human_flag == 2 ? 1000 : 1024`.
+    /// Mirrors `lib/compat.c:185`: `mult = human_flag == 2 ? 1000 : 1024`.
     /// A single `-h` (level 2, [`Self::DecimalUnits`]) uses base 1000; `-hh`
     /// (level 3, [`Self::BinaryUnits`]) uses base 1024. The value is only
     /// meaningful when [`Self::is_enabled`] is true.
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn uses_separators_only_default_level() {
-        // upstream: lib/compat.c:241 - separators only when human_flag != 0 and
+        // upstream: lib/compat.c:256 - separators only when human_flag != 0 and
         // no suffix applies, i.e. exactly level 1.
         assert!(!HumanReadableMode::Raw.uses_separators());
         assert!(HumanReadableMode::Grouped.uses_separators());
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn size_width_only_raw_is_eleven() {
-        // upstream: generator.c:1359 - size_width = human_readable ? 14 : 11.
+        // upstream: generator.c:1637 - size_width = human_readable ? 14 : 11.
         assert_eq!(HumanReadableMode::Raw.size_width(), 11);
         assert_eq!(HumanReadableMode::Grouped.size_width(), 14);
         assert_eq!(HumanReadableMode::DecimalUnits.size_width(), 14);

@@ -1,8 +1,8 @@
 // The sender-side `io_error` a `--write-batch` file list carries.
 //
 // upstream: a local copy forks its sender, so the file list's io_error holds
-// only the sender's walk errors (flist.c:2205 opendir, flist.c:1676 readlink);
-// a destination chmod the generator fails (generator.c:1907-1910) sets the
+// only the sender's walk errors (flist.c:2282 opendir, flist.c:1739 readlink);
+// a destination chmod the generator fails (generator.c:2344-2350) sets the
 // generator's own io_error, which never reaches the batch.
 
 fn batch_recording_context(dir: &Path, options: LocalCopyOptions) -> CopyContext<'static> {
@@ -57,6 +57,6 @@ fn batch_flist_io_error_is_zero_under_ignore_errors() {
     let options = LocalCopyOptions::new().ignore_errors(true);
     let mut context = batch_recording_context(temp.path(), options);
     context.record_io_error();
-    // upstream: flist.c:3077 - `write_int(f, ignore_errors ? 0 : io_error)`.
+    // upstream: flist.c:3169 - `write_int(f, ignore_errors ? 0 : io_error)`.
     assert_eq!(context.batch_flist_io_error(), 0);
 }

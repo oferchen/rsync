@@ -6,7 +6,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `receiver.c:584-593` - `receive_data()` bounds the index by `sum.count`
+//! - `receiver.c:611-620` - `receive_data()` bounds the index by `sum.count`
 //!   and derives the block's offset and length from the same head.
 use std::io;
 
@@ -20,7 +20,7 @@ use signature::SignatureLayout;
 /// whole-file head is refused here with upstream's `Invalid block index`
 /// rather than as a missing basis.
 ///
-/// upstream: `receiver.c:584-593`
+/// upstream: `receiver.c:611-620`
 ///
 /// ```text
 /// if (i < 0 || i >= sum.count) { ...Invalid block index... }

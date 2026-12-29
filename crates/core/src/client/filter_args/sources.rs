@@ -35,7 +35,7 @@ pub(crate) fn append_filter_rules_from_files(
         return Err(message);
     }
 
-    // upstream: options.c:1662-1684 - --exclude-from and --include-from
+    // upstream: options.c:1894-1916 - --exclude-from and --include-from
     // feed parse_filter_file with XFLG_OLD_PREFIXES so per-line `- pat`,
     // `+ pat`, and `!` prefixes flip the rule kind or clear the list. Kinds
     // other than Include/Exclude have no upstream OLD_PREFIXES analogue, so
@@ -57,7 +57,7 @@ pub(crate) fn append_filter_rules_from_files(
         )?;
         for (pattern, line) in patterns {
             if honor_old_prefixes {
-                // upstream: exclude.c:1749-1761 - these are the CONTENTS of a
+                // upstream: exclude.c:1767-1779 - these are the CONTENTS of a
                 // file, so `rule_src_file` is set for the whole read and a bad
                 // record is reported as `<rule from FILE line N>`, never echoed
                 // (exclude.c:71-86).
@@ -90,7 +90,7 @@ pub(crate) fn append_filter_rules_from_files(
 /// Reports a filter file that could not be opened the way upstream's
 /// `parse_filter_file` does, under upstream's exit code.
 ///
-/// upstream: exclude.c:1703-1720 is ONE `if (!fp)` block with TWO arms selected
+/// upstream: exclude.c:1721-1738 is ONE `if (!fp)` block with TWO arms selected
 /// by `TEXT_FROM_FILE(template)`:
 ///
 /// ```c
@@ -120,7 +120,7 @@ pub(crate) fn append_filter_rules_from_files(
 ///
 /// This rule is deliberately NOT shared with `--files-from`, whose own open
 /// failure upstream reports from a different site and exits 1, not 11
-/// (main.c:1913) - measured on 3.5.1.
+/// (main.c:2130) - measured on 3.5.1.
 fn filter_file_open_error(
     path: &Path,
     include: bool,
@@ -181,7 +181,7 @@ pub(super) fn read_merge_file(
         .open(path, FilterFileKind::MergeFile, list)
         .map_err(|error| filter_file_open_error(path, include, &error, source))?;
     let mut contents = Vec::new();
-    // upstream: exclude.c:1764-1769 - the getc() loop retries only EINTR and
+    // upstream: exclude.c:1782-1785 - the getc() loop retries only EINTR and
     // ends the file on any other read error, so a merge file naming a directory
     // contributes no rules. `read_to_end` likewise retries EINTR and keeps the
     // bytes read before the error.
@@ -211,11 +211,11 @@ fn non_utf8_contents(path: &Path) -> Message {
 /// (`--from0`), in which case embedded newlines are literal pattern bytes.
 ///
 /// Each pattern is paired with its 1-based record number: upstream's
-/// `rule_src_line` counts every record read (exclude.c:1759-1761), before the
+/// `rule_src_line` counts every record read (exclude.c:1777-1779), before the
 /// comment and empty-record test, so a bad rule is reported at the line an
 /// editor shows.
 ///
-/// A read error ends the records like end of file (exclude.c:1764-1769).
+/// A read error ends the records like end of file (exclude.c:1782-1785).
 pub(super) fn read_filter_patterns<R: BufRead>(
     reader: &mut R,
     eol_nulls: bool,
@@ -224,7 +224,7 @@ pub(super) fn read_filter_patterns<R: BufRead>(
     let mut patterns = Vec::new();
     let mut line = 0;
 
-    // upstream: exclude.c:1774 parse_filter_file - `if (eol_nulls? !ch : (ch ==
+    // upstream: exclude.c:1788 parse_filter_file - `if (eol_nulls? !ch : (ch ==
     // '\n' || ch == '\r'))` splits records on NUL when --from0/-0 is set, so an
     // exclude-from/include-from file becomes NUL-delimited and embedded newlines
     // are literal pattern bytes (never stripped).
@@ -238,7 +238,7 @@ pub(super) fn read_filter_patterns<R: BufRead>(
             Ok(_) => {}
         }
 
-        // upstream: exclude.c:1806. `filters::filter_file_line_is_rule` is the
+        // upstream: exclude.c:1826. `filters::filter_file_line_is_rule` is the
         // single owner of that test; it looks at the FIRST BYTE and does not
         // trim. `--*clude-from` files are always line-parsed, never word-split.
         // MEASURED against rsync 3.5.1: an `--exclude-from` line of `   ` (three
@@ -258,7 +258,7 @@ pub(super) fn read_filter_patterns<R: BufRead>(
         }
 
         // `read_until(b'\n')` is only a buffering boundary: a lone `\r` also
-        // ends a record (exclude.c:1774-1793), so the chunk is re-split by the
+        // ends a record (exclude.c:1788-1805), so the chunk is re-split by the
         // single owner `filters::filter_file_records`, terminator and all.
         for record in filters::filter_file_records(&chunk) {
             line += 1;
@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn read_filter_patterns_keeps_whitespace_only_lines() {
-        // upstream: exclude.c:1806 tests `*line`, the first BYTE, so a
+        // upstream: exclude.c:1826 tests `*line`, the first BYTE, so a
         // whitespace-only record is not empty and becomes a literal pattern.
         // MEASURED against rsync 3.5.1: an `--exclude-from` file holding only
         // `   ` excludes a file literally named `   `.
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn read_filter_patterns_keeps_an_indented_comment_marker() {
-        // upstream: exclude.c:1806 - only a `;`/`#` in COLUMN ZERO is a
+        // upstream: exclude.c:1826 - only a `;`/`#` in COLUMN ZERO is a
         // comment. MEASURED against rsync 3.5.1: an `--exclude-from` file
         // holding only `  #a` excludes a file literally named `  #a`.
         let input = b"  #a\n  ;b\n";
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(result, vec!["pattern1", "pattern2"]);
     }
 
-    /// upstream: exclude.c:1703-1719 - a missing --exclude-from/--include-from
+    /// upstream: exclude.c:1721-1737 - a missing --exclude-from/--include-from
     /// file is fatal with RERR_FILEIO (11) and upstream's own wording.
     #[test]
     fn load_filter_file_patterns_reports_a_missing_file_like_upstream() {
@@ -426,7 +426,7 @@ mod tests {
     /// (upstream: exclude.c:1587 passes XFLG_FATAL_ERRORS for `merge`/`.`).
     ///
     /// This is the OPERATOR-named arm: the path they typed and `strerror` are
-    /// both theirs to see (upstream's `rsyserr` branch, exclude.c:1714-1717).
+    /// both theirs to see (upstream's `rsyserr` branch, exclude.c:1732-1735).
     /// MEASURED on rsync 3.5.1: `--include-from=/definitely/missing` prints
     /// `failed to open include file /definitely/missing: No such file or
     /// directory (2)` and exits 11.
@@ -451,7 +451,7 @@ mod tests {
 
     /// The FILE-named arm withholds BOTH channels: the path AND errno.
     ///
-    /// upstream: exclude.c:1703-1720 is one `if (!fp)` block whose arms are
+    /// upstream: exclude.c:1721-1738 is one `if (!fp)` block whose arms are
     /// selected by `TEXT_FROM_FILE(template)`. When the name came out of a
     /// file's contents it uses `rprintf` + `rule_text()` - no `strerror`,
     /// because errno answers "does this path exist, and may this process read
@@ -594,7 +594,7 @@ mod tests {
 
     #[test]
     fn read_filter_patterns_splits_on_nul_when_eol_nulls() {
-        // upstream: exclude.c:1774 parse_filter_file - with eol_nulls (set by
+        // upstream: exclude.c:1788 parse_filter_file - with eol_nulls (set by
         // --from0/-0) records are split on NUL, so embedded newlines are literal
         // pattern bytes and a NUL-delimited --exclude-from parses one rule per
         // NUL-separated record rather than one per line.
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn read_filter_patterns_nul_mode_handles_no_trailing_nul() {
-        // upstream: exclude.c:1806-1810 - the final record before EOF is parsed
+        // upstream: exclude.c:1826-1830 - the final record before EOF is parsed
         // even without a trailing delimiter.
         let input = b"only\0last";
         let mut reader = Cursor::new(input.to_vec());
@@ -616,7 +616,7 @@ mod tests {
 
     #[test]
     fn append_filter_rules_from_files_honors_from0_nul_split() {
-        // upstream: exclude.c:1774 parse_filter_file - --exclude-from with
+        // upstream: exclude.c:1788 parse_filter_file - --exclude-from with
         // --from0 reads NUL-delimited records; "a\nb" is one literal pattern.
         let temp = test_support::create_tempdir();
         let path = temp.path().join("exclude0.txt");
@@ -639,7 +639,7 @@ mod tests {
     /// The ownership walk must still FOLLOW a symlink whose components we own.
     ///
     /// Upstream refuses only a component owned by a uid that is neither root
-    /// nor our euid (`syscall.c:499`), so a filter file reached through a
+    /// nor our euid (`syscall.c:665`), so a filter file reached through a
     /// symlink the operator created is read normally. This is the
     /// over-refusal direction: it is what a walk that simply refused every
     /// symlink would break, and unlike the cross-uid refusal it needs no root
@@ -670,7 +670,7 @@ mod tests {
         }
     }
 
-    /// upstream: exclude.c:1764-1769 - the getc() loop ends the file on a read
+    /// upstream: exclude.c:1782-1785 - the getc() loop ends the file on a read
     /// error other than EINTR, keeping the rules read so far. oc used to turn
     /// the error into an exit-1 refusal upstream never prints.
     #[test]

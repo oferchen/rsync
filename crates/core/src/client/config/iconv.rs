@@ -100,7 +100,7 @@ impl IconvSetting {
     ///
     /// Upstream performs this check once at startup: `setup_iconv()` opens
     /// both directions and calls `exit_cleanup(RERR_UNSUPPORTED)` if either
-    /// `iconv_open` fails (`rsync.c:131-141`), so an unusable charset stops
+    /// `iconv_open` fails (`rsync.c:136-146`), so an unusable charset stops
     /// the run before a single file is examined. Running this gate at option
     /// resolution means `resolve_converter` and `resolve_local_copy_converter`
     /// never meet an unknown charset mid-transfer.
@@ -112,21 +112,21 @@ impl IconvSetting {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:131-141` - `iconv_open` failure is fatal with
+    /// - `rsync.c:136-146` - `iconv_open` failure is fatal with
     ///   `RERR_UNSUPPORTED`, message `iconv_open("%s", "%s") failed`.
     pub fn validate_charsets(&self) -> Result<(), String> {
         let Self::Explicit { local, remote } = self else {
             return Ok(());
         };
 
-        // upstream: rsync.c:131 - `ic_send = iconv_open(UTF8_CHARSET,
+        // upstream: rsync.c:136 - `ic_send = iconv_open(UTF8_CHARSET,
         // charset)` is attempted first, so its message is the one an
         // operator sees for a charset that cannot be opened at all.
         Self::check_charset(local)?;
 
         // The post-comma half names the PEER's charset. Upstream validates
         // it in the peer process, which reaches the same `exit_cleanup`
-        // (clientserver.c:168/762, main.c:664-679 all call setup_iconv);
+        // (clientserver.c:169/802, main.c:686-700 all call setup_iconv);
         // a local copy runs both halves here, so check it here too.
         if let Some(remote) = remote {
             Self::check_charset(remote)?;
@@ -144,7 +144,7 @@ impl IconvSetting {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2233` - `-` turns conversion off only `if (!am_server)`
+    /// - `options.c:2517` - `-` turns conversion off only `if (!am_server)`
     pub fn validate_server_charsets(&self) -> Result<(), String> {
         match self {
             Self::Disabled => Self::check_charset("-"),
@@ -156,7 +156,7 @@ impl IconvSetting {
     /// against the UTF-8 wire charset.
     fn check_charset(charset: &str) -> Result<(), String> {
         if FilenameConverter::new(charset, "UTF-8").is_err() {
-            // upstream: rsync.c:132-133 - `iconv_open("%s", "%s") failed`
+            // upstream: rsync.c:137-138 - `iconv_open("%s", "%s") failed`
             // with UTF8_CHARSET as the destination.
             return Err(format!(r#"iconv_open("UTF-8", "{charset}") failed"#));
         }
@@ -183,11 +183,11 @@ impl IconvSetting {
     /// - [`IconvSetting::LocaleDefault`] (`--iconv=.`) resolves to
     ///   [`converter_from_locale`], mirroring upstream `setup_iconv()`, which
     ///   opens the locale's `default_charset()` (`nl_langinfo(CODESET)`,
-    ///   `rsync.c:82`) against the UTF-8 wire (`rsync.c:126-127`).
+    ///   `rsync.c:81`) against the UTF-8 wire (`rsync.c:131-132`).
     /// - [`IconvSetting::Explicit`] resolves via
     ///   [`FilenameConverter::new`] with the local charset paired against
     ///   the literal wire charset `"UTF-8"`. Upstream rsync always uses
-    ///   UTF-8 on the wire (`rsync.c:131-141` opens
+    ///   UTF-8 on the wire (`rsync.c:136-146` opens
     ///   `ic_send = iconv_open(UTF8_CHARSET, charset)` and
     ///   `ic_recv = iconv_open(charset, UTF8_CHARSET)` where `charset` is
     ///   each peer's local charset); the post-comma half of
@@ -205,17 +205,17 @@ impl IconvSetting {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:88-148` `setup_iconv()` - wire is always UTF-8; it also
-    ///   splits `--iconv=LOCAL,REMOTE` (`rsync.c:119-124`).
-    /// - `flist.c:1059-1075` `recv_file_entry()` and `flist.c:2002-2040`
+    /// - `rsync.c:93-153` `setup_iconv()` - wire is always UTF-8; it also
+    ///   splits `--iconv=LOCAL,REMOTE` (`rsync.c:124-129`).
+    /// - `flist.c:1080-1096` `recv_file_entry()` and `flist.c:2075-2113`
     ///   `send_file_list()` - file-list name transcoding.
-    /// - `compat.c:728-730` - `CF_SYMLINK_ICONV` is set whenever the build has
+    /// - `compat.c:753-755` - `CF_SYMLINK_ICONV` is set whenever the build has
     ///   `ICONV_OPTION`, independent of `--iconv`.
     pub fn resolve_converter(&self) -> Option<FilenameConverter> {
         match self {
             Self::Unspecified | Self::Disabled => None,
             Self::LocaleDefault => {
-                // upstream: rsync.c:143-146 - the level-1 emission fires
+                // upstream: rsync.c:148-151 - the level-1 emission fires
                 // after the iconv contexts open. For --iconv=. the local
                 // charset is locale-default, rendered as "[LOCALE]" via
                 // None.
@@ -223,14 +223,14 @@ impl IconvSetting {
                 Some(converter_from_locale())
             }
             Self::Explicit { local, .. } => {
-                // upstream: rsync.c:131-141 - wire is always UTF-8; only the
+                // upstream: rsync.c:136-146 - wire is always UTF-8; only the
                 // local-side charset matters for this peer's transcoding. The
                 // remote half of --iconv=LOCAL,REMOTE is forwarded to the
                 // remote CLI by remote::invocation::builder so the peer opens
                 // its own iconv context.
                 match FilenameConverter::new(local, "UTF-8") {
                     Ok(converter) => {
-                        // upstream: rsync.c:143-146 - `[%s] charset: %s`
+                        // upstream: rsync.c:149-152 - `[%s] charset: %s`
                         // emits once after both ic_send/ic_recv succeed.
                         trace_peer_charset(IconvRole::Client, Some(local));
                         Some(converter)
@@ -257,7 +257,7 @@ impl IconvSetting {
     ///
     /// In upstream rsync's local-copy mode, both sender and receiver run
     /// in the same address space but each opens its own iconv context.
-    /// The split at the comma is described in `rsync.c:119-124`:
+    /// The split at the comma is described in `rsync.c:124-129`:
     ///
     /// ```text
     /// if ((cp = strchr(iconv_opt, ',')) != NULL) {
@@ -268,7 +268,7 @@ impl IconvSetting {
     ///
     /// The sender then opens `ic_send = iconv_open(UTF8, LOCAL)` and the
     /// receiver opens `ic_recv = iconv_open(REMOTE, UTF8)`
-    /// (`rsync.c:131-141`). A filename therefore travels through both
+    /// (`rsync.c:136-146`). A filename therefore travels through both
     /// converters: LOCAL -> UTF-8 wire -> REMOTE. Composing those is
     /// equivalent to a single `FilenameConverter` whose local charset is
     /// LOCAL and whose remote charset is REMOTE, used in
@@ -281,10 +281,10 @@ impl IconvSetting {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:119-124` - LOCAL/REMOTE split between client and server.
-    /// - `rsync.c:131-141` - `ic_send`/`ic_recv` `iconv_open` calls.
-    /// - `flist.c:2002-2040` - sender applies `ic_send` to filenames.
-    /// - `flist.c:1059-1075` - receiver applies `ic_recv` to filenames.
+    /// - `rsync.c:124-129` - LOCAL/REMOTE split between client and server.
+    /// - `rsync.c:136-146` - `ic_send`/`ic_recv` `iconv_open` calls.
+    /// - `flist.c:2075-2113` - sender applies `ic_send` to filenames.
+    /// - `flist.c:1080-1096` - receiver applies `ic_recv` to filenames.
     pub fn resolve_local_copy_converter(&self) -> Option<FilenameConverter> {
         match self {
             Self::Unspecified | Self::Disabled => None,
@@ -421,7 +421,7 @@ mod tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn resolve_converter_explicit_pair_local_utf8_is_identity() {
-        // upstream: rsync.c:131-141 - wire is always UTF-8. When the local
+        // upstream: rsync.c:136-146 - wire is always UTF-8. When the local
         // charset matches the wire charset, no transcoding is needed on
         // this peer (the remote half of LOCAL,REMOTE is the *peer's* local
         // charset, forwarded to the remote CLI separately).
@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn resolve_converter_explicit_single_uses_local_charset() {
         // A single charset means "local only"; the wire is always UTF-8
-        // (upstream rsync.c:131-141), so a Latin-1 local charset still
+        // (upstream rsync.c:136-146), so a Latin-1 local charset still
         // requires transcoding to and from the UTF-8 wire.
         let setting = IconvSetting::Explicit {
             local: "ISO-8859-1".to_owned(),
@@ -510,7 +510,7 @@ mod tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn resolve_local_copy_converter_explicit_pair_uses_both_sides() {
-        // upstream: rsync.c:119-141 - in local-copy mode the sender opens
+        // upstream: rsync.c:124-146 - in local-copy mode the sender opens
         // ic_send=iconv_open(UTF8, LOCAL) and the receiver opens
         // ic_recv=iconv_open(REMOTE, UTF8). Composing both is equivalent
         // to a single LOCAL->REMOTE converter.
@@ -586,7 +586,7 @@ mod tests {
 
         #[test]
         fn locale_default_emits_locale_placeholder() {
-            // upstream: rsync.c:143-146 - `--iconv=.` renders charset as
+            // upstream: rsync.c:148-151 - `--iconv=.` renders charset as
             // "[LOCALE]" because *charset evaluates to NUL after
             // setup_iconv resolves the default.
             init_iconv(1);
@@ -601,7 +601,7 @@ mod tests {
         #[cfg(feature = "iconv")]
         #[test]
         fn explicit_charset_emits_charset_name() {
-            // upstream: rsync.c:143-146 - explicit `--iconv=LOCAL` (or
+            // upstream: rsync.c:148-151 - explicit `--iconv=LOCAL` (or
             // LOCAL,REMOTE) names the charset directly.
             init_iconv(1);
             let setting = IconvSetting::Explicit {
@@ -619,7 +619,7 @@ mod tests {
         #[test]
         fn unspecified_and_disabled_do_not_emit() {
             // upstream: setup_iconv early-returns when iconv_opt is unset
-            // (rsync.c:116-117); no DEBUG_GTE(ICONV, 1) fires.
+            // (rsync.c:121-122); no DEBUG_GTE(ICONV, 1) fires.
             init_iconv(2);
             let _ = IconvSetting::Unspecified.resolve_converter();
             let _ = IconvSetting::Disabled.resolve_converter();
@@ -642,7 +642,7 @@ mod tests {
 
         #[test]
         fn malformed_charset_does_not_emit() {
-            // upstream: rsync.c:131-135 - iconv_open failure aborts via
+            // upstream: rsync.c:136-140 - iconv_open failure aborts via
             // exit_cleanup before the DEBUG_GTE(ICONV, 1) emission. We
             // mirror the same ordering by skipping the trace when
             // FilenameConverter::new errors out.

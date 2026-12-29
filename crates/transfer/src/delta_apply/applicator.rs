@@ -2,7 +2,7 @@
 //!
 //! Contains the `DeltaApplicator` that applies delta data received from a sender
 //! to reconstruct files. Mirrors upstream rsync's `receive_data()` function from
-//! `receiver.c:474`.
+//! `receiver.c:495`.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -87,7 +87,7 @@ type BasisMapStrategy = BufferedMap;
 ///    synchronous fault and stalling other in-flight SQEs on the same poller.
 ///
 /// Upstream rsync deliberately avoids `mmap(2)` for basis files for the same
-/// truncation reason - see `fileio.c:316-319` + `map_ptr()` in upstream rsync.
+/// truncation reason - see `fileio.c:334-337` + `map_ptr()` in upstream rsync.
 ///
 /// See `docs/design/basis-file-io-policy.md` and audit
 /// `docs/audits/mmap-iouring-co-usage.md` finding F1. The variant is retained
@@ -149,7 +149,7 @@ pub struct DeltaApplyResult {
     pub block_tokens: u64,
     /// Distinct 4 KiB logical blocks written, excluding blocks upstream would
     /// seek past when updating the basis in place.
-    /// upstream: fileio.c:218-243 `track_block_touches()`.
+    /// upstream: fileio.c:236-261 `track_block_touches()`.
     pub touched_blocks_4k: u64,
     /// Final output position after [`DeltaApplicator::finish`].
     ///
@@ -169,7 +169,7 @@ pub struct DeltaApplyResult {
 ///
 /// The tokens and the file sum have been consumed, so the stream is
 /// positioned at the next record and the caller can discard the update and
-/// go on, as upstream's `recv_files()` does (`receiver.c:1342-1376`). The
+/// go on, as upstream's `recv_files()` does (`receiver.c:1502-1538`). The
 /// counts still feed `--stats`: upstream tallies literal and matched data as
 /// `receive_data()` reads them, before the verdict.
 #[derive(Debug)]
@@ -194,7 +194,7 @@ impl std::error::Error for VerificationFailure {}
 /// `transfer_ops::block_match_without_basis`, exactly as the network receiver
 /// does.
 ///
-/// upstream: receiver.c:616-620 receive_data() - `got a block match with no
+/// upstream: receiver.c:643-647 receive_data() - `got a block match with no
 /// basis file for %s [%s]`, then `exit_cleanup(RERR_PROTOCOL)`.
 #[derive(Debug)]
 pub struct BlockMatchWithoutBasis;
@@ -236,7 +236,7 @@ impl std::error::Error for BlockMatchWithoutBasis {}
 ///   `io::Error`. Windowed reads also keep mmap-backed pointers out of any
 ///   io_uring SQE, whose cold-page faults would stall the SQPOLL kernel
 ///   thread. Mirrors upstream rsync's deliberate use of `read(2)` for basis
-///   files (`fileio.c:316-319` + `map_ptr()`). See
+///   files (`fileio.c:334-337` + `map_ptr()`). See
 ///   `docs/design/basis-file-io-policy.md`.
 /// - Uses `TokenBuffer` for literal data, reusing the same allocation across
 ///   all tokens to avoid per-token heap allocations.
@@ -264,7 +264,7 @@ pub struct DeltaApplicator<'a> {
     /// Upstream's `updating_basis_or_equiv`: the basis is the destination being
     /// rewritten in place, so a matched block landing at its own offset is
     /// seeked past rather than written and credits no touched blocks.
-    /// upstream: receiver.c:640-645, fileio.c:294-313 skip_matched().
+    /// upstream: receiver.c:667-672, fileio.c:312-331 skip_matched().
     updating_basis: bool,
     /// Dense-mode touched blocks; sparse mode credits its own data spans.
     touched: BlockTouchTracker,
@@ -284,7 +284,7 @@ impl<'a> DeltaApplicator<'a> {
     /// surfaces as an ordinary short-read `io::Error` instead of a `SIGBUS`
     /// the kernel raises while faulting an unmapped page on our behalf. This
     /// also keeps mmap-backed pointers out of any io_uring SQE. Mirrors
-    /// upstream rsync's `fileio.c:316-319` rationale for using `read(2)`
+    /// upstream rsync's `fileio.c:334-337` rationale for using `read(2)`
     /// instead of `mmap(2)` on basis files. See
     /// `docs/design/basis-file-io-policy.md`.
     pub fn new(
@@ -305,7 +305,7 @@ impl<'a> DeltaApplicator<'a> {
             // reports as a transfer failure. Buffered reads also keep
             // mmap-backed pointers out of any io_uring SQE, whose cold-page
             // faults would otherwise stall the SQPOLL kernel thread.
-            // upstream: fileio.c:316-319 comment + map_ptr() deliberately use
+            // upstream: fileio.c:334-337 comment + map_ptr() deliberately use
             // read(2) instead of mmap(2) on basis files for this exact reason.
             let _ = config.writer_kind;
             #[cfg(unix)]
@@ -332,9 +332,9 @@ impl<'a> DeltaApplicator<'a> {
     /// none. The receiver opens a basis inside the destination beneath its
     /// sandbox, so the applicator must not reopen it by path.
     ///
-    /// upstream: receiver.c:1080-1108 opens `fnamecmp` (via `held_dfd_for()` +
+    /// upstream: receiver.c:1186-1249 opens `fnamecmp` (via `held_dfd_for()` +
     /// `do_open_atfd()` or `secure_relative_open()`) and hands `fd1` to
-    /// `receive_data()`; receiver.c:1158-1160 runs with no basis when it is -1.
+    /// `receive_data()`; receiver.c:1299-1301 runs with no basis when it is -1.
     ///
     /// # Errors
     ///
@@ -389,7 +389,7 @@ impl<'a> DeltaApplicator<'a> {
     /// `updating_basis_or_equiv`), so matched blocks at their own offset are
     /// not credited as touched blocks.
     ///
-    /// upstream: receiver.c:640-645 - `if (updating_basis_or_equiv) { if
+    /// upstream: receiver.c:667-672 - `if (updating_basis_or_equiv) { if
     /// (offset == offset2 && fd != -1) { skip_matched(...); continue; } }`
     #[must_use]
     pub const fn with_updating_basis(mut self, updating_basis: bool) -> Self {
@@ -403,7 +403,7 @@ impl<'a> DeltaApplicator<'a> {
     /// whole-file checksum first, so a prefix that differs from the sender's
     /// fails verification.
     ///
-    /// upstream: receiver.c:524-545 receive_data() - `sum.flength` prefix,
+    /// upstream: receiver.c:551-572 receive_data() - `sum.flength` prefix,
     /// `sum_update()` over it in `CHUNK_SIZE` steps when `append_mode == 2 &&
     /// mapbuf`, then `offset = sum.flength` and `lseek(fd, offset)`.
     ///
@@ -486,13 +486,13 @@ impl<'a> DeltaApplicator<'a> {
     /// (`BufferedMap`) on every platform. The basis is never memory-mapped so
     /// a concurrent truncation cannot raise `SIGBUS`, and no mmap pointer can
     /// reach an io_uring SQE (audit `docs/audits/mmap-iouring-co-usage.md`
-    /// finding F1; upstream `fileio.c:316-319` + `map_ptr()`).
+    /// finding F1; upstream `fileio.c:334-337` + `map_ptr()`).
     ///
     /// # Errors
     ///
     /// Returns an error if:
     /// - The block index is out of bounds (>= block count), checked first as
-    ///   upstream does (`receiver.c:585-589`)
+    ///   upstream does (`receiver.c:612-616`)
     /// - No basis file is available
     pub fn apply_block_ref(&mut self, block_idx: usize) -> io::Result<()> {
         let (offset, bytes_to_copy) =
@@ -501,7 +501,7 @@ impl<'a> DeltaApplicator<'a> {
         let Some(basis_map) = self.basis_map.as_mut() else {
             return Err(BlockMatchWithoutBasis::error());
         };
-        // upstream: receiver.c:640-645 - an in-place update seeks past a block
+        // upstream: receiver.c:667-672 - an in-place update seeks past a block
         // already at its own offset, so it credits no touched blocks.
         let seek_matched = self.updating_basis && offset == out_offset;
 
@@ -920,7 +920,7 @@ impl<'a> DeltaApplicator<'a> {
             .map_or(self.touched.total(), SparseWriteState::touched_blocks);
         if let Some(ref mut sparse) = self.sparse_state {
             let final_pos = sparse.finish(&mut self.output)?;
-            // upstream: fileio.c:47 sparse_end() - ftruncate to the logical
+            // upstream: fileio.c:50 sparse_end() - ftruncate to the logical
             // length (leaving the trailing region a hole) and punch any
             // in-basis zero runs, instead of materializing a trailing byte.
             self.output.set_len(final_pos)?;
@@ -946,7 +946,7 @@ impl<'a> DeltaApplicator<'a> {
         let expected_len = self.checksum_verifier.digest_len();
         let mut expected = [0u8; ChecksumVerifier::MAX_DIGEST_LEN];
         reader.read_exact(&mut expected[..expected_len])?;
-        // upstream: receiver.c:688-689 DEBUG_GTE(DELTASUM, 2)
+        // upstream: receiver.c:723-724 DEBUG_GTE(DELTASUM, 2)
         debug_log!(Deltasum, 2, "got file_sum");
 
         let mut computed = [0u8; ChecksumVerifier::MAX_DIGEST_LEN];
@@ -975,7 +975,7 @@ impl<'a> DeltaApplicator<'a> {
         }
 
         // Deviation from upstream: oc-only summary trace; `receive_data()`
-        // (receiver.c:474) emits no per-file token summary.
+        // (receiver.c:495) emits no per-file token summary.
         debug_log!(
             Deltasum,
             1,
@@ -1003,7 +1003,7 @@ pub fn apply_delta_stream<R: Read>(
     applicator: &mut DeltaApplicator<'_>,
     token_reader: &mut TokenReader,
 ) -> io::Result<()> {
-    // Deviation from upstream: oc-only trace; `receive_data()` (receiver.c:474)
+    // Deviation from upstream: oc-only trace; `receive_data()` (receiver.c:495)
     // logs no start marker.
     debug_log!(Deltasum, 2, "recv delta stream start");
 
@@ -1032,18 +1032,18 @@ static ZERO_HISTORY: [u8; INFLATE_WINDOW] = [0; INFLATE_WINDOW];
 /// `mapbuf == NULL`:
 ///
 /// - Literal tokens: the data bytes are read off the wire and dropped without
-///   writing (`receiver.c:579` `write_file` is guarded by `fd != -1`). On the
+///   writing (`receiver.c:606` `write_file` is guarded by `fd != -1`). On the
 ///   compressed path the decoder returns the already-decompressed payload, so
 ///   reading the token keeps the inflate stream in sync.
 /// - Block-match tokens: bounded by `layout`, the echoed `sum_head`, exactly as
-///   on the write path (`receiver.c:585-589` runs before the `fd`/`mapbuf`
+///   on the write path (`receiver.c:612-616` runs before the `fd`/`mapbuf`
 ///   tests), then absorbed with NO basis read, like the
 ///   `if (!mapbuf) { ...; offset += len; continue; }` branch at
-///   `receiver.c:616-624`.
+///   `receiver.c:643-651`.
 /// - Deliberate deviation from rsync 3.5.2: each matched block's length is
 ///   still fed into the inflate history, from a static zero buffer. Upstream's
-///   discard (`receiver.c:696-699`) passes no basis, so the `if (mapbuf)`
-///   `see_token` call (`receiver.c:633-636`) never runs, and under `-z` (zlib)
+///   discard (`receiver.c:731-734`) passes no basis, so the `if (mapbuf)`
+///   `see_token` call (`receiver.c:660-663`) never runs, and under `-z` (zlib)
 ///   the inflater's history no longer matches the sender's deflate history. A
 ///   later literal of the same file that refers back into a matched block then
 ///   fails with `Z_DATA_ERROR` and 3.5.2 aborts the whole transfer
@@ -1058,22 +1058,22 @@ static ZERO_HISTORY: [u8; INFLATE_WINDOW] = [0; INFLATE_WINDOW];
 ///
 /// After the `End` token, the sender always writes the whole-file checksum
 /// (`xfer_sum_len` bytes); upstream's `receive_data()` reads it unconditionally
-/// at `receiver.c:687` regardless of `fd`. `checksum_len` MUST equal the
+/// at `receiver.c:722` regardless of `fd`. `checksum_len` MUST equal the
 /// negotiated digest length ([`ChecksumVerifier::digest_len`]).
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c:696-699` - `discard_receive_data()` calls
+/// - `receiver.c:731-734` - `discard_receive_data()` calls
 ///   `receive_data(f_in, NULL, -1, 0, NULL, -1, file, 0)`.
-/// - `receiver.c:1254-1261` - `open_tmpfile` failure -> `discard_receive_data`
+/// - `receiver.c:1398-1407` - `open_tmpfile` failure -> `discard_receive_data`
 ///   + `continue` (no propagation out of the receive loop).
-/// - `receiver.c:616-624` - block-match-with-no-basis absorb (`offset += len`).
-/// - `receiver.c:633-636` - the `see_token` call the discard skips upstream.
-/// - `receiver.c:687` - trailing `read_buf(f_in, sender_file_sum, xfer_sum_len)`.
+/// - `receiver.c:643-651` - block-match-with-no-basis absorb (`offset += len`).
+/// - `receiver.c:660-663` - the `see_token` call the discard skips upstream.
+/// - `receiver.c:722` - trailing `read_buf(f_in, sender_file_sum, xfer_sum_len)`.
 ///
 /// The returned tally is what the discarded delta described: upstream counts
 /// `stats.literal_data` and `stats.matched_data` for it all the same
-/// (`receiver.c:574`, `:596`).
+/// (`receiver.c:601`, `:623`).
 pub fn discard_delta_stream<R: Read>(
     reader: &mut R,
     token_reader: &mut TokenReader,
@@ -1133,7 +1133,7 @@ fn discard_delta<R: Read>(
                 discarded.literal_bytes += data.len() as u64;
             }
             // Plain literal: read the raw bytes off the wire and drop them.
-            // upstream: receiver.c:579 write_file is skipped when fd == -1.
+            // upstream: receiver.c:606 write_file is skipped when fd == -1.
             DeltaToken::Literal(LiteralData::Pending(len)) => {
                 // The length is the peer's; read it in pieces, as upstream's
                 // simple_recv_token() (token.c) does, so that a damaged one
@@ -1148,7 +1148,7 @@ fn discard_delta<R: Read>(
                 discarded.literal_bytes += len as u64;
             }
             // Block match with no basis: absorb without reading a basis
-            // block (upstream: receiver.c:616-624), but keep the inflate
+            // block (upstream: receiver.c:643-651), but keep the inflate
             // history the length the sender's deflate history has - the
             // deliberate deviation documented above.
             DeltaToken::BlockRef(index) => {
@@ -1159,12 +1159,12 @@ fn discard_delta<R: Read>(
         }
     }
 
-    // upstream: receiver.c:687 - the sender always trails the delta with the
+    // upstream: receiver.c:722 - the sender always trails the delta with the
     // whole-file checksum; consume it so the stream stays aligned for the next
     // NDX / goodbye. On the discard path there is nothing to verify against.
     let mut sink = [0u8; ChecksumVerifier::MAX_DIGEST_LEN];
     reader.read_exact(&mut sink[..checksum_len])?;
-    // upstream: receiver.c:688-689 DEBUG_GTE(DELTASUM, 2)
+    // upstream: receiver.c:723-724 DEBUG_GTE(DELTASUM, 2)
     debug_log!(Deltasum, 2, "got file_sum");
 
     debug_log!(Deltasum, 2, "recv delta stream discard complete");
@@ -1263,7 +1263,7 @@ mod tests {
         // the windowed read() reader, never mmap. Memory-mapping the basis
         // would raise SIGBUS if another process truncates it mid-transfer;
         // read(2) past the shrunk EOF surfaces as an ordinary io::Error
-        // instead (upstream fileio.c:316-319 + map_ptr()).
+        // instead (upstream fileio.c:334-337 + map_ptr()).
         assert!(
             !applicator.basis_uses_mmap(),
             "standard writer must read the basis via windowed read(), never mmap"
@@ -1287,11 +1287,11 @@ mod tests {
         // The load-bearing invariant: io_uring writer => never mmap basis.
         // Submitting an mmap-backed pointer to an io_uring SQE either
         // stalls the SQPOLL kernel thread on cold-page faults or raises
-        // SIGBUS on concurrent truncation (upstream fileio.c:316-319).
+        // SIGBUS on concurrent truncation (upstream fileio.c:334-337).
         assert!(
             !applicator.basis_uses_mmap(),
             "io_uring writer must force BufferedMap to keep mmap pointers \
-             out of any io_uring SQE (audit F1, fileio.c:256-259)"
+             out of any io_uring SQE (audit F1, fileio.c:274-277)"
         );
     }
 
@@ -1398,7 +1398,7 @@ mod tests {
         );
     }
 
-    /// receiver.c:616-620 - a block reference with a signed layout but no
+    /// receiver.c:643-647 - a block reference with a signed layout but no
     /// basis file is the typed refusal the caller names the file in, not a
     /// generic I/O error.
     #[test]
@@ -1492,7 +1492,7 @@ mod tests {
     /// already at its own offset is seeked past upstream (skip_matched) and is
     /// not a touched block - only the literal's block counts. A temp-file
     /// rebuild writes the matched blocks too, so they count.
-    /// upstream: receiver.c:640-645, fileio.c:294-313.
+    /// upstream: receiver.c:667-672, fileio.c:312-331.
     #[test]
     fn in_place_matched_blocks_are_not_touched() {
         assert_eq!(touched_blocks_for(true), 1);
@@ -1557,7 +1557,7 @@ mod tests {
     /// receiver's kept prefix, so the reconstruction must write them after
     /// it; writing at offset 0 would overwrite the prefix and lose data while
     /// the plain `--append` sum (tail only) still verifies.
-    /// upstream: receiver.c:544-545 - `offset = sum.flength`, then lseek.
+    /// upstream: receiver.c:571-572 - `offset = sum.flength`, then lseek.
     #[test]
     fn append_writes_the_tail_after_the_kept_prefix() {
         let (kept, tail) = append_fixture();
@@ -1570,7 +1570,7 @@ mod tests {
     /// receiver must feed its kept prefix into the sum first; a prefix that
     /// differs from the sender's must then fail verification so the file is
     /// redone instead of silently kept.
-    /// upstream: receiver.c:529-541 - `sum_update()` over `[0, flength)`.
+    /// upstream: receiver.c:556-568 - `sum_update()` over `[0, flength)`.
     #[test]
     fn append_verify_checks_the_kept_prefix() {
         let (kept, tail) = append_fixture();
@@ -1801,11 +1801,11 @@ mod tests {
     /// token AND the trailing checksum. If a single byte is left behind, the
     /// next NDX read parses leftover delta bytes as a frame header and the
     /// whole session desyncs (upstream: `discard_receive_data` at
-    /// receiver.c:696 exists precisely to keep the stream aligned when the
+    /// receiver.c:731 exists precisely to keep the stream aligned when the
     /// receiver never writes the file). This test pins that WHY: after a
     /// discard the reader is positioned exactly at end-of-frame, with no
     /// trailing bytes and no error - even when the delta contains a
-    /// block-match token with no basis (receiver.c:616-624).
+    /// block-match token with no basis (receiver.c:643-651).
     #[test]
     fn discard_drains_plain_delta_with_match_token_to_exact_end() {
         let digest_len = 16;
@@ -1821,7 +1821,7 @@ mod tests {
         let discarded =
             discard_delta_stream(&mut cursor, &mut token_reader, one_block_head(), digest_len)
                 .expect("drains cleanly");
-        // upstream: receiver.c:574, :596 - discarded data still counts.
+        // upstream: receiver.c:601, :623 - discarded data still counts.
         assert_eq!(
             discarded,
             DiscardedDelta {
@@ -1867,7 +1867,7 @@ mod tests {
 
     /// Discarding is not a licence to accept any index: upstream bounds the
     /// token by the echoed `sum_head` before it tests `fd` or `mapbuf`
-    /// (receiver.c:585-589), so a match past that count ends the run with
+    /// (receiver.c:612-616), so a match past that count ends the run with
     /// RERR_PROTOCOL even though no basis byte would have been read.
     #[test]
     fn discard_refuses_a_match_past_the_echoed_count() {
@@ -1914,8 +1914,8 @@ mod tests {
     /// End-to-end intent of the temp-create-fail path: after the receiver
     /// drains a discarded delta it records IOERR_GENERAL, which MUST map to
     /// exit 23 (RERR_PARTIAL) - matching upstream's
-    /// FERROR_XFER -> got_xfer_error -> _exit(RERR_PARTIAL) (log.c:338,
-    /// main.c:1710-1711). This pins WHY the receiver sets the flag rather than
+    /// FERROR_XFER -> got_xfer_error -> _exit(RERR_PARTIAL) (log.c:607,
+    /// main.c:1904-1905). This pins WHY the receiver sets the flag rather than
     /// aborting: the transfer is partial, not fatal (exit 12), and the drained
     /// stream keeps every subsequent file intact.
     #[test]

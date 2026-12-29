@@ -1,21 +1,21 @@
 //! A negative daemon `max verbosity` caps every output level to 0.
 //!
 //! ```c
-//! /* options.c:547-573 limit_output_verbosity() - the limit rows come from
+//! /* options.c:575-601 limit_output_verbosity() - the limit rows come from
 //!    for (j = 0; j <= level; j++), which runs zero times when level < 0. */
 //! ```
 //!
-//! clientserver.c:1232 calls `limit_output_verbosity(lp_max_verbosity(module_id))`
+//! clientserver.c:1268 calls `limit_output_verbosity(lp_max_verbosity(module_id))`
 //! and `max verbosity` is an `INTEGER` parameter (daemon-parm.txt:51), so
 //! `max verbosity = -1` leaves every limit at its `memset` 0. A cap of 0 still
-//! runs row 0, whose only word is `NONREG` (options.c:257), so the
+//! runs row 0, whose only word is `NONREG` (options.c:281), so the
 //! `skipping non-regular file` notice survives `max verbosity = 0` and is
 //! dropped only below it. oc skipped the clamp for a value that did not fit a
 //! `u8`, so a negative cap left `NONREG` at 1.
 //!
 //! The cell pushes `/dev/null` with `-D` to a non-root daemon: the receiver
-//! cannot `mknod` (generator.c:2073 needs `am_root`), so it reaches the
-//! `INFO_GTE(NONREG, 1)` notice at generator.c:2150-2155 and sends it to the
+//! cannot `mknod` (generator.c:2476 needs `am_root`), so it reaches the
+//! `INFO_GTE(NONREG, 1)` notice at generator.c:2553-2558 and sends it to the
 //! client. The client is the same binary for every row, so only the daemon's
 //! cap can change what it prints.
 //!

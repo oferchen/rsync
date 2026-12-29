@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 /// Configuration describing which capabilities the current build exposes.
 ///
 /// The structure mirrors the feature toggles used by upstream
-/// `print_info_flags()` (usage.c:38-239) when it prints the capabilities and
+/// `print_info_flags()` (usage.c:38-258) when it prints the capabilities and
 /// optimisation sections. Higher layers populate the fields based on actual runtime
 /// support so [`VersionInfoReport`](super::VersionInfoReport) can render an accurate
 /// report.

@@ -10,7 +10,7 @@
 //!
 //! Which signal clears such an orphan depends on what it is still doing, and
 //! the distinction is easy to get backwards. `platform::signal::register_signal_handlers`
-//! converts `SIGTERM` into an atomic flag. Deviation from upstream: rsync.c:843
+//! converts `SIGTERM` into an atomic flag. Deviation from upstream: rsync.c:896
 //! sig_int() makes a daemon listener exit at once on `SIGTERM` and defers only
 //! for a server or receiver (`got_kill_signal`). A daemon still turning its accept loop *does*
 //! observe that flag - the loop bounds its `poll(2)` park precisely so it can -

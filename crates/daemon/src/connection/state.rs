@@ -103,7 +103,7 @@ impl ConnectionState {
     /// than a `Result` that can never be `Err`.
     ///
     /// Closing an already-closing connection is a no-op, matching upstream:
-    /// `_exit_cleanup()` (cleanup.c:103) is deliberately re-entrant, stepping
+    /// `_exit_cleanup()` (cleanup.c:119) is deliberately re-entrant, stepping
     /// through `switch_step` and preserving the first exit code when a cleanup
     /// action calls back into it.
     #[must_use]
@@ -306,7 +306,7 @@ mod tests {
     }
 
     /// The close edge is total: reachable from every state, including
-    /// `Closing` itself. upstream: cleanup.c:103 `_exit_cleanup()` is
+    /// `Closing` itself. upstream: cleanup.c:119 `_exit_cleanup()` is
     /// re-entrant, so a redundant close is a no-op rather than an error.
     #[test]
     fn close_is_total_from_every_state() {

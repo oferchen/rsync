@@ -19,7 +19,7 @@ use super::{MMAP_THRESHOLD, MapStrategy};
 /// - **Large files (>= 1 MB)**: Mmap provides zero-copy access
 ///
 /// Deviation from upstream: `map_file()` never uses `mmap(2)`
-/// (`fileio.c:316-319`); oc maps large files unless the caller forces the
+/// (`fileio.c:334-337`); oc maps large files unless the caller forces the
 /// buffered variant.
 #[derive(Debug)]
 pub enum AdaptiveMapStrategy {
@@ -66,7 +66,7 @@ impl AdaptiveMapStrategy {
     /// `docs/audits/mmap-iouring-co-usage.md` finding F1.
     ///
     /// Mirrors upstream rsync's deliberate avoidance of `mmap(2)` for basis
-    /// files (`fileio.c:316-319`).
+    /// files (`fileio.c:334-337`).
     ///
     /// # Errors
     ///

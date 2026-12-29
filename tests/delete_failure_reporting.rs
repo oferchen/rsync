@@ -4,10 +4,10 @@
 //! The shape is the one that made `daemon-delete-msg-overflow` fail: the
 //! `--backup-dir` is itself an extraneous, non-empty directory of the
 //! destination. 3.5.2 walks each directory's listing in reverse sorted order
-//! (generator.c:364-368), so `runs` goes before `history`. Deleting `history`
+//! (generator.c:390-394), so `runs` goes before `history`. Deleting `history`
 //! backs its own contents up into `history/history`, and the final `rmdir`
 //! fails with ENOTEMPTY. That is a `FINFO` notice, not an error
-//! (delete.c:260-263), and the run exits 0.
+//! (delete.c:369-372), and the run exits 0.
 //!
 //! Each cell runs the same tree through oc and, when the oracle resolves,
 //! through rsync 3.5.2, over a local copy, a remote-shell push and a daemon

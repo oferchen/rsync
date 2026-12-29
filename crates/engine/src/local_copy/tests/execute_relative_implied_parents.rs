@@ -1,6 +1,6 @@
 // Tests for --relative implied-parent creation across an in-the-way symlink.
 //
-// upstream: generator.c:1876-1879 recv_generator() receives each implied parent
+// upstream: generator.c:2275-2278 recv_generator() receives each implied parent
 // as its own file-list entry and decides that level on its own: a non-directory
 // found in its place is removed and a real directory created there. Resolving
 // the whole parent path in one step instead follows such a component, and the
@@ -137,8 +137,8 @@ fn relative_implied_parents_replace_a_symlinked_component_above_a_directory() {
 /// copy lists it as that directory and gives it that directory's mode, whether
 /// it is a parent of the operand or the anchor before `/././`.
 ///
-/// upstream: flist.c:2506 send_implied_dirs() sets `copy_links`, and
-/// flist.c:2929-2942 enters the anchor before it sends ".".
+/// upstream: flist.c:2583 send_implied_dirs() sets `copy_links`, and
+/// flist.c:3006-3019 enters the anchor before it sends ".".
 #[cfg(unix)]
 #[test]
 fn relative_parents_reached_through_a_symlink_keep_the_directory_mode() {

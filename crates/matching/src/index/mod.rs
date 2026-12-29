@@ -77,7 +77,7 @@ pub enum InplaceAlignment {
     Aligned(usize),
     /// An all-zero window `skip` bytes before the start of `block`, which
     /// holds the same bytes: match there instead when the source still
-    /// matches `block` at that boundary (match.c:309-329).
+    /// matches `block` at that boundary (match.c:328-348).
     Realign {
         /// The block at the next boundary.
         block: usize,
@@ -110,8 +110,8 @@ const NEXT_MATCH_NONE: u32 = u32::MAX;
 /// The two probe counters upstream reports on the `-vv` `total:` line, as
 /// [`UpstreamHashTable`] replays them.
 ///
-/// upstream: match.c:236 `hash_hits++` once per offset whose `hash_table`
-/// bucket is non-empty, and match.c:271 `false_alarms++` once per chain
+/// upstream: match.c:255 `hash_hits++` once per offset whose `hash_table`
+/// bucket is non-empty, and match.c:303 `false_alarms++` once per chain
 /// candidate whose weak sum matches but whose strong sum does not.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ProbeCounters {
@@ -354,7 +354,7 @@ impl DeltaSignatureIndex {
     ///
     /// The rolling-checksum prefilter is a cheap two-word compare against
     /// the linked block's stored digest, so a miss here costs the same as
-    /// the existing `want_i` hint check in `match.c:321-334`.
+    /// the existing `want_i` hint check in `match.c:355-368`.
     #[inline]
     pub fn try_next_match_bytes(
         &self,
@@ -524,7 +524,7 @@ impl DeltaSignatureIndex {
 
     /// Like [`Self::find_match_slices_with`], with upstream's `want_i` hint.
     ///
-    /// upstream: match.c:336-349 `check_want_i` - the hint is consulted only
+    /// upstream: match.c:355-368 `check_want_i` - the hint is consulted only
     /// after the capped chain walk confirmed a strong match, and replaces that
     /// match when the hinted block matches the same window. A walk that
     /// reaches `MAX_CHAIN_LEN` matches nothing, even where the hint would.
@@ -555,7 +555,7 @@ impl DeltaSignatureIndex {
     /// The probe after a confirmed match of `last_match`: the chain walk with
     /// its linked successor as the `want_i` hint.
     ///
-    /// upstream: match.c:349 `want_i = i + 1`, then the next offset runs the
+    /// upstream: match.c:368 `want_i = i + 1`, then the next offset runs the
     /// same capped walk as any other. The seq-match counters record one probe
     /// per call that has a successor, and a hit when the successor is chosen.
     #[inline]
@@ -632,7 +632,7 @@ impl DeltaSignatureIndex {
             });
             let target_strong = &target_strong[..strong_len];
             if target_strong == block.strong() {
-                // upstream: match.c:336-349 `check_want_i`, against the window's
+                // upstream: match.c:355-368 `check_want_i`, against the window's
                 // strong sum already computed for this walk.
                 let hinted = want.filter(|&want| {
                     want != index
@@ -656,10 +656,10 @@ impl DeltaSignatureIndex {
     /// so `unlinked` must persist across every offset of one file (all `false`
     /// at its start):
     /// - an entry whose basis offset the scan has passed, unless flagged
-    ///   `SUMFLG_SAME_OFFSET` (`same_offset`) - match.c:240-247;
+    ///   `SUMFLG_SAME_OFFSET` (`same_offset`) - match.c:259-266;
     /// - an entry whose strong sum equals the one that just failed at this
     ///   offset, unless it is flagged and the failed one is not -
-    ///   match.c:254-260.
+    ///   match.c:273-279.
     ///
     /// A block removed here can still be matched through the `want_i` hint or
     /// the aligned-offset rule, which address it directly. Returns the first
@@ -734,7 +734,7 @@ impl DeltaSignatureIndex {
     /// would always emit the source file's trailing partial block as literal
     /// data. Upstream rsync matches it: `hash_search()` shrinks its final
     /// window to `l = MIN(blength, len-offset)` and requires `l == s->sums[i].len`
-    /// (`match.c:254-256`), so a same-length short block still matches.
+    /// (`match.c:267-278`), so a same-length short block still matches.
     ///
     /// This method mirrors that tail case. The combined length of `first` and
     /// `second` must be shorter than `block_length` (a full-length window
@@ -809,7 +809,7 @@ impl DeltaSignatureIndex {
     /// checksum comparison (expensive) only on rolling match, bypassing the hash
     /// table entirely.
     ///
-    /// upstream: match.c:336-349 - `want_i` hint check before full hash search.
+    /// upstream: match.c:355-368 - `want_i` hint check before full hash search.
     #[inline]
     pub fn check_block_match_slices(
         &self,
@@ -837,11 +837,11 @@ impl DeltaSignatureIndex {
 
     /// What `--inplace` makes of a confirmed match at source `offset`.
     ///
-    /// upstream: match.c:290-308 `hash_search()` under `updating_basis_file`.
+    /// upstream: match.c:309-327 `hash_search()` under `updating_basis_file`.
     /// The basis block at the next block boundary (`aligned_i`) replaces the
     /// chain's choice when it matches the same window. At a boundary that is
     /// the block at this very offset; off a boundary upstream only looks when
-    /// the window's weak sum is zero (an all-zero run, match.c:300) and then
+    /// the window's weak sum is zero (an all-zero run, match.c:319) and then
     /// realigns the match onto the boundary. Anything else keeps the chain or
     /// `want_i` choice (`goto check_want_i`).
     #[must_use]
@@ -912,7 +912,7 @@ impl DeltaSignatureIndex {
     /// the local-copy delta matcher. `window` must be shorter than
     /// `block_length`; a full-length window belongs on
     /// [`Self::find_match_window`]. See [`Self::find_tail_match`] for the
-    /// upstream reference (`match.c:270-270`).
+    /// upstream reference (`match.c:289-289`).
     pub fn find_tail_match_window(
         &self,
         digest: RollingDigest,

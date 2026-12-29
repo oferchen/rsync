@@ -1,7 +1,7 @@
 // A source directory whose contents cannot be enumerated (mode 0300: write and
 // search, no read) is still a directory upstream sends: `send_file_entry()` and
-// `send_acl()` run before `opendir()` (flist.c:2072-2083), and a failed
-// `opendir()` only aborts the descent (flist.c:2365-2376). The receiver
+// `send_acl()` run before `opendir()` (flist.c:2145-2160), and a failed
+// `opendir()` only aborts the descent (flist.c:2453-2464). The receiver
 // therefore still creates the directory and applies its permissions and ACLs.
 // These tests pin that the enumeration failure stays enumeration-only.
 //
@@ -89,8 +89,8 @@ fn unreadable_source_directory_still_applies_its_own_metadata() {
     restore_fixture_modes(&[source.join("dropbox"), dest.join("dropbox")]);
 
     // 0o300 is applied, then the during-transfer raise lands 0o700
-    // (generator.c:1904-1912) and touch_up_dirs never restores it because
-    // fix_dir_perms requires `!(file->mode & S_IWUSR)` (generator.c:2594) and
+    // (generator.c:2341-2350) and touch_up_dirs never restores it because
+    // fix_dir_perms requires `!(file->mode & S_IWUSR)` (generator.c:3084) and
     // 0o300 has the owner-write bit. Measured against rsync 3.5.1: -rp with a
     // 0o300 source directory lands the destination directory at 0o700.
     assert_eq!(
@@ -159,7 +159,7 @@ fn prune_empty_dirs_keeps_a_directory_whose_contents_were_unreadable() {
     // not because it is empty, so pruning it would delete a directory on the
     // strength of a failed read - and would also return before the metadata
     // apply, silently defeating the fix. The same failure must suppress the
-    // delete pass (upstream: generator.c:339-346 delete_in_dir()).
+    // delete pass (upstream: generator.c:365-372 delete_in_dir()).
     use std::os::unix::fs::PermissionsExt;
 
     if running_as_root() {
@@ -203,7 +203,7 @@ fn prune_empty_dirs_keeps_a_directory_whose_contents_were_unreadable() {
     );
     assert!(
         dest.join("zsub/extra.txt").exists(),
-        "the enumeration failure must suppress the later delete pass (generator.c:304)"
+        "the enumeration failure must suppress the later delete pass (generator.c:365)"
     );
     assert_eq!(
         result
@@ -216,7 +216,7 @@ fn prune_empty_dirs_keeps_a_directory_whose_contents_were_unreadable() {
 #[cfg(all(target_os = "linux", feature = "acl"))]
 #[test]
 fn acls_reach_an_unreadable_source_directory_and_revoke_the_stale_entry() {
-    // testsuite/acls-unpinnable_test.py: a 0300 source directory's ACL must
+    // testsuite/tests/metadata/acls-unpinnable.py: a 0300 source directory's ACL must
     // still be applied to the destination, and a different (stale) grant
     // already on the destination must be revoked. Both were lost because the
     // frame died at the readdir, never reaching sync_acls().

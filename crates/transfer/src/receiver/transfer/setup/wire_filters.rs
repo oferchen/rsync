@@ -152,7 +152,7 @@ pub(in crate::receiver) fn dir_merge_self_exclude(
 /// `exclude.c:setup_merge_file()` derives the per-directory merge FILENAME from
 /// the basename after the last '/' in the rule pattern (`ex->pattern =
 /// strdup(y+1)` where `y = strrchr(x, '/')`). A client's `-F` reaches the
-/// receiver as `: /.rsync-filter` (exclude.c:1907), so the wire pattern is
+/// receiver as `: /.rsync-filter` (exclude.c:1927), so the wire pattern is
 /// `/.rsync-filter`. Using it verbatim as the merge filename makes
 /// `directory.join("/.rsync-filter")` resolve to the filesystem root (Rust's
 /// `Path::join` discards the base on an absolute component), so the
@@ -250,7 +250,7 @@ mod tests {
     /// A `:C` dir-merge decodes with CVS semantics on the RECEIVER too.
     ///
     /// upstream: exclude.c:1402-1409 - `C` implies NO_PREFIXES | WORD_SPLIT |
-    /// NO_INHERIT | CVS_IGNORE, and exclude.c:1852-1856 defaults the filename
+    /// NO_INHERIT | CVS_IGNORE, and exclude.c:1872-1876 defaults the filename
     /// to `.cvsignore`. This decoder serves both the daemon module's own
     /// `filter = :C` and a client-sent `:C`; dropping the flags read each
     /// merged `.cvsignore` with the standard one-rule-per-line grammar, so a
@@ -292,7 +292,7 @@ mod tests {
     /// means a converter that drops it leaves the pre-clear rules standing.
     ///
     /// This is reachable: a daemon module's `filter` directive
-    /// (clientserver.c:934) reaches the receiver's deletion chain through
+    /// (clientserver.c:974) reaches the receiver's deletion chain through
     /// `combine`d daemon rules, so a dropped clear keeps a `- keep.txt` alive
     /// and shields `keep.txt` from a `--delete` pass that upstream performs.
     /// Measured against rsync 3.5.1 as a daemon receiver with
@@ -389,7 +389,7 @@ mod tests {
     }
 
     /// A real upstream client transmits `-F` as the rule `: /.rsync-filter`
-    /// (options.c:1721), so the receiver decodes a `DirMerge` wire rule whose
+    /// (options.c:1989), so the receiver decodes a `DirMerge` wire rule whose
     /// pattern is `/.rsync-filter`. Upstream's `setup_merge_file()` splits at the
     /// last '/' to recover the per-directory filename `.rsync-filter`; keeping the
     /// leading slash makes `directory.join("/.rsync-filter")` escape to the

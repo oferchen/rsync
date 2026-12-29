@@ -833,7 +833,7 @@ fn count_entries_under(dir: &std::path::Path, skip_top: Option<&str>) -> usize {
 /// Before the fix the local-copy emitter removed a doomed subtree wholesale
 /// (`remove_dir_all`) and counted it as a single deletion, so `--max-delete=3`
 /// against a directory of five files plus two loose files silently deleted all
-/// eight entries. upstream `delete.c:217`/`:243` guards and counts each removed
+/// eight entries. upstream `delete.c:307`/`:352` guards and counts each removed
 /// leaf, deleting exactly three and reporting `RERR_DEL_LIMIT` (25). Verified
 /// byte-for-byte against rsync 3.4.3 (3 deleted, 4 skipped, exit 25).
 #[test]
@@ -891,12 +891,12 @@ fn max_delete_counts_leaves_inside_nonempty_directory() {
 /// per such directory, matching upstream.
 ///
 /// upstream `delete.c` reaches a nested subdir via
-/// `delete_item(..., DEL_DIR_IS_EMPTY)` (delete.c:126-127, 162). With `DEL_DIR_IS_EMPTY`
-/// set, delete.c:205 is skipped and control falls straight to the max_delete
-/// guard (delete.c:217), which does `skipped_deletes++` because the cap is
+/// `delete_item(..., DEL_DIR_IS_EMPTY)` (delete.c:186-187, 241). With `DEL_DIR_IS_EMPTY`
+/// set, delete.c:294 is skipped and control falls straight to the max_delete
+/// guard (delete.c:307), which does `skipped_deletes++` because the cap is
 /// saturated - even though the subdir is actually non-empty. The TOP-LEVEL
 /// directory instead enters `delete_item` WITHOUT `DEL_DIR_IS_EMPTY`, so its
-/// survived contents take the `goto check_ret` path (delete.c:212-213) and it
+/// survived contents take the `goto check_ret` path (delete.c:302-303) and it
 /// is never counted.
 ///
 /// Layout `a/{f4, b/{f3, c/{f1, f2}}}` plus loose `top`, all extraneous, with

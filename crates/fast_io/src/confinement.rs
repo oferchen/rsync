@@ -32,11 +32,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `syscall.c:117-131` - `secure_relpath_active()`
-//! - `syscall.c:139-144` - `symlink_optout_allowed()`
-//! - `syscall.c:163-171` - `confinement_root()`
-//! - `syscall.c:245-291` - `abspath_outside_confinement()`
-//! - `syscall.c:697` - `int operator_path_resolve = 0;`
+//! - `syscall.c:136-150` - `secure_relpath_active()`
+//! - `syscall.c:158-163` - `symlink_optout_allowed()`
+//! - `syscall.c:183-191` - `confinement_root()`
+//! - `syscall.c:289-335` - `abspath_outside_confinement()`
+//! - `syscall.c:933` - `int operator_path_resolve = 0;`
 
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
@@ -47,7 +47,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 ///
 /// Upstream asks the question *inside* the walk - `ona_open()` opens with
 /// `symlink_optout_allowed()` and returns a plain symlink-following `open()`
-/// when it holds (`syscall.c:380-382`) - so the answer reaches both
+/// when it holds (`syscall.c:505-507`) - so the answer reaches both
 /// `open_no_attacker_symlinks()` and `owner_walk_parent()` from one place. It
 /// can do that because `insecure_links` and `am_daemon` are process globals.
 ///
@@ -86,7 +86,7 @@ static SESSION_DAEMON: AtomicBool = AtomicBool::new(false);
 ///
 /// Call once, as early as the flag and the daemon/module state are both known.
 /// Not calling it leaves the confinement fully engaged, which is the safe
-/// default and upstream's own (`options.c:134` `int insecure_links = 0;`).
+/// default and upstream's own (`options.c:144` `int insecure_links = 0;`).
 ///
 /// Most callers want [`install_local_session`] or [`install_daemon_session`]:
 /// upstream's two arms read disjoint state, and those spell out which arm the
@@ -163,12 +163,12 @@ static SESSION_ROOT: RwLock<Option<PathBuf>> = RwLock::new(None);
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1059-1065` - `change_dir(module_chdir, CD_NORMAL)` then
+/// - `clientserver.c:1099-1105` - `change_dir(module_chdir, CD_NORMAL)` then
 ///   `module_dirfd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)`, both
-///   above the `setgid`/`setuid` at `clientserver.c:1093+`.
-/// - `flist.c:2271-2295` `secure_opendir()` - the scan anchors on it.
-/// - `sender.c:296-298` - the content open anchors on it.
-/// - `syscall.c:102-107` `open_anchor_dirfd()` - `dup(module_dirfd)` instead of
+///   above the `setgid`/`setuid` at `clientserver.c:1133+`.
+/// - `flist.c:2355-2379` `secure_opendir()` - the scan anchors on it.
+/// - `sender.c:307-309` - the content open anchors on it.
+/// - `syscall.c:121-126` `open_anchor_dirfd()` - `dup(module_dirfd)` instead of
 ///   re-resolving the absolute root.
 #[cfg(unix)]
 static SESSION_ROOT_FD: RwLock<Option<PinnedRoot>> = RwLock::new(None);
@@ -193,7 +193,7 @@ struct PinnedRoot {
     /// The confined parent directory the last leaf pin beneath this root
     /// resolved, held so a run of entries in one directory walks it once.
     /// Scoped to the pin, so a re-pin or clear can never answer with a
-    /// directory of an earlier root. upstream: `syscall.c:3770-3788`, the
+    /// directory of an earlier root. upstream: `syscall.c:4189-4207`, the
     /// `dpc_dir_fd()` held ancestor cache.
     parents: std::sync::Arc<crate::HeldDir>,
 }
@@ -220,7 +220,7 @@ struct PinnedRoot {
 /// confinement it can skip re-checking.
 #[cfg(unix)]
 pub fn pin_session_root_fd(root: &Path) -> std::io::Result<()> {
-    // upstream: clientserver.c:1069 - `open(".", O_RDONLY | O_DIRECTORY |
+    // upstream: clientserver.c:1105 - `open(".", O_RDONLY | O_DIRECTORY |
     // O_CLOEXEC)`. A working directory descriptor, not `O_PATH`: `openat`
     // anchoring, the `dup` in [`crate::open_trusted_dir`], and the Landlock
     // rule all take it as-is, and `O_PATH` cannot serve the first two.
@@ -229,7 +229,7 @@ pub fn pin_session_root_fd(root: &Path) -> std::io::Result<()> {
     // already the directory `change_dir()` entered and `change_dir()` enters a
     // non-chrooted daemon's module root with
     // `open_no_attacker_symlinks(dir, O_RDONLY | O_DIRECTORY, 0)`
-    // (`util1.c:1351-1360`). A plain open here would resolve a symlink an
+    // (`util1.c:1473-1482`). A plain open here would resolve a symlink an
     // attacker planted at a component of the configured `path =`, and the pin
     // would then answer `link_stat(".")` with the escape target's directory -
     // turning the ancestor-traversal fix into a module-root escape. The
@@ -258,7 +258,7 @@ pub fn clear_session_root_fd() {
 /// either spelling of it.
 ///
 /// This is the question [`crate::open_trusted_dir`] asks, and upstream asks it
-/// as `strcmp(path, module_dir)` (`syscall.c:104`).
+/// as `strcmp(path, module_dir)` (`syscall.c:123`).
 #[cfg(unix)]
 #[must_use]
 pub fn pinned_root_fd_for(path: &Path) -> Option<std::sync::Arc<std::os::fd::OwnedFd>> {
@@ -282,7 +282,7 @@ pub fn pinned_root_fd_for(path: &Path) -> Option<std::sync::Arc<std::os::fd::Own
 /// root, consulted by the sender's source scan and the Landlock rule, while
 /// this one is only ever the receiver's working directory.
 ///
-/// upstream: `rsync-3.5.2/util1.c:1363-1393` (absolute) and `:1450-1466`
+/// upstream: `util1.c:1485-1515` (absolute) and `:1572-1588`
 /// (relative) - `open_no_attacker_symlinks_dirfd()` then `fchdir()`.
 #[cfg(unix)]
 static DESTINATION_ROOT_FD: RwLock<Option<PinnedRoot>> = RwLock::new(None);
@@ -317,7 +317,7 @@ pub(crate) enum Placement {
 ///
 /// A link in `path` itself is the operator's own and is not judged.
 ///
-/// upstream: `rsync-3.5.2/main.c:865` `get_local_name()` - every later name is
+/// upstream: `main.c:919` `get_local_name()` - every later name is
 /// relative to the directory `change_dir()` entered.
 ///
 /// # Errors
@@ -514,7 +514,7 @@ pub fn session_root_is_pinned() -> bool {
 /// Returns `None` - meaning "resolve `path` the ordinary way" - when no root
 /// is pinned, or when `path` does not lie beneath the pinned root. A path
 /// equal to the root yields `.`, which is the name upstream's post-`change_dir`
-/// code uses for the same directory (`flist.c:2295`).
+/// code uses for the same directory (`flist.c:2379`).
 #[cfg(unix)]
 #[must_use]
 pub fn pinned_root_relative(
@@ -542,9 +542,9 @@ pub fn pinned_root_relative(
 /// Returns `None` - "resolve `path` the ordinary way" - when no destination is
 /// pinned or `path` does not lie beneath the pin's spelling.
 ///
-/// upstream: `rsync-3.5.2/main.c:865` `get_local_name()` enters the
+/// upstream: `main.c:919` `get_local_name()` enters the
 /// destination with `change_dir()`, which `fchdir()`s to the walked
-/// descriptor (`rsync-3.5.2/util1.c:1448-1466`); `rsync-3.5.2/receiver.c:413`
+/// descriptor (`util1.c:1570-1588`); `receiver.c:434`
 /// `open_tmpfile()` and every later per-entry call take names relative to it.
 #[cfg(unix)]
 #[must_use]
@@ -564,7 +564,7 @@ pub fn pinned_destination_relative(
 /// A single-file destination's confinement root is the file itself, so the
 /// file's siblings - its temp file, its final name - are not beneath that root.
 /// They are beneath the parent the receiver entered and pinned, and resolve
-/// from it as upstream's do from its cwd (`rsync-3.5.2/main.c:865-868`
+/// from it as upstream's do from its cwd (`main.c:919-922`
 /// `change_dir#3`).
 #[cfg(unix)]
 pub(crate) fn pinned_destination_spelling_above(path: &Path) -> Option<PathBuf> {
@@ -606,7 +606,7 @@ fn remainder_beneath(root: &Path, path: &Path) -> Option<PathBuf> {
 /// The session-scoped counterpart of [`Activation::outside_root`], for the
 /// ownership walk, which has no [`Activation`] in hand.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:245-294` `abspath_outside_confinement()`.
+/// upstream: `syscall.c:289-338` `abspath_outside_confinement()`.
 #[must_use]
 pub fn outside_session_root(abspath: &Path, kind: PathKind, arrival: Arrival) -> bool {
     SESSION_ROOT
@@ -624,7 +624,7 @@ pub fn outside_session_root(abspath: &Path, kind: PathKind, arrival: Arrival) ->
 /// ENDS on an ancestor has resolved to a directory above the root, which is
 /// outside it.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:245` - the `final` argument of
+/// upstream: `syscall.c:289` - the `final` argument of
 /// `abspath_outside_confinement()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrival {
@@ -639,7 +639,7 @@ pub enum Arrival {
 /// The walk needs the value itself, not just the verdict: a *relative*
 /// operator path has to be anchored somewhere before it can be judged.
 ///
-/// upstream: `syscall.c:145-171` `confinement_root()`.
+/// upstream: `syscall.c:164-191` `confinement_root()`.
 #[must_use]
 pub fn session_confinement_root() -> Option<PathBuf> {
     SESSION_ROOT
@@ -654,7 +654,7 @@ pub fn session_confinement_root() -> Option<PathBuf> {
 /// daemon, `confine_root` otherwise - and a few decisions read `confine_root`
 /// alone. This is that global.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:74` `extern char *confine_root;`
+/// upstream: `syscall.c:94` `extern char *confine_root;`
 #[must_use]
 pub fn session_local_confine_root() -> Option<PathBuf> {
     if SESSION_DAEMON.load(Ordering::Relaxed) {
@@ -673,7 +673,7 @@ fn path_outside_root(root: &Path, abspath: &Path, kind: PathKind, arrival: Arriv
     if abspath.starts_with(root) {
         return false;
     }
-    // upstream: rsync-3.5.2/syscall.c:287-290 - an empty path, or an ancestor of the root,
+    // upstream: syscall.c:331-334 - an empty path, or an ancestor of the root,
     // is valid only while descending.
     if abspath.as_os_str().is_empty() || root.starts_with(abspath) {
         return kind == PathKind::Confined && arrival == Arrival::Final;
@@ -693,9 +693,9 @@ fn path_outside_root(root: &Path, abspath: &Path, kind: PathKind, arrival: Arriv
 ///
 /// # Upstream Reference
 ///
-/// - `syscall.c:145-159` - the `am_daemon`-false arm of
+/// - `syscall.c:164-179` - the `am_daemon`-false arm of
 ///   `symlink_optout_allowed()` is `return insecure_links;`.
-/// - `syscall.c:169-170` - the `am_daemon`-false arm of `confinement_root()`
+/// - `syscall.c:189-190` - the `am_daemon`-false arm of `confinement_root()`
 ///   returns `confine_root`.
 pub fn install_local_session(insecure_links: LocalInsecureLinks, confine_root: Option<PathBuf>) {
     install_session(&Activation {
@@ -710,10 +710,10 @@ pub fn install_local_session(insecure_links: LocalInsecureLinks, confine_root: O
 
 /// Publish the opt-out for a daemon serving `module`.
 ///
-/// upstream: `syscall.c:142` - the `am_daemon`-true arm is
+/// upstream: `syscall.c:161` - the `am_daemon`-true arm is
 /// `module_id >= 0 && lp_insecure_links(module_id)`. A peer-supplied
 /// `--insecure-links` is deliberately unreachable from here: a client cannot
-/// switch off a daemon's confinement (`syscall.c:134-138`), which is why this
+/// switch off a daemon's confinement (`syscall.c:153-157`), which is why this
 /// takes a [`ModuleState`] and not a [`LocalInsecureLinks`].
 pub fn install_daemon_session(module: ModuleState) {
     install_session(&Activation {
@@ -726,7 +726,7 @@ pub fn install_daemon_session(module: ModuleState) {
 
 /// Whether this session opted out of the operator-path symlink confinement.
 ///
-/// upstream: `syscall.c:435` - the `symlink_optout_allowed()` test at the top
+/// upstream: `syscall.c:506` - the `symlink_optout_allowed()` test at the top
 /// of `ona_open()`.
 #[must_use]
 pub fn session_optout_allowed() -> bool {
@@ -735,8 +735,8 @@ pub fn session_optout_allowed() -> bool {
 
 /// Whether this session is a daemon module session.
 ///
-/// upstream: `am_daemon` as tested by `generator.c:1167` (`op = !am_daemon`)
-/// and `syscall.c:130` `secure_relpath_active()`.
+/// upstream: `am_daemon` as tested by `generator.c:1449` (`op = !am_daemon`)
+/// and `syscall.c:149` `secure_relpath_active()`.
 #[must_use]
 pub fn session_is_daemon() -> bool {
     SESSION_DAEMON.load(Ordering::Relaxed)
@@ -748,7 +748,7 @@ pub fn session_is_daemon() -> bool {
 /// the process's root directory, so it is a property of the process and not of
 /// the connection.
 ///
-/// upstream: `clientserver.c:1059` - the sole assignment of `am_chrooted`,
+/// upstream: `clientserver.c:1095` - the sole assignment of `am_chrooted`,
 /// inside `rsync_module()`'s per-module `use chroot` handling.
 #[must_use]
 pub fn session_is_chrooted() -> bool {
@@ -762,8 +762,8 @@ pub fn session_is_chrooted() -> bool {
 /// opens' module re-anchor off, and `secure_relpath_active()` is 0. A module
 /// path holding `/./` keeps an inner boundary and answers `false`.
 ///
-/// upstream: `clientserver.c:917` leaves `module_dirlen` 0 there;
-/// `syscall.c:3356` and `syscall.c:117-131` test `!am_chrooted || module_dirlen`.
+/// upstream: `clientserver.c:953` leaves `module_dirlen` 0 there;
+/// `syscall.c:3765` and `syscall.c:136-150` test `!am_chrooted || module_dirlen`.
 #[must_use]
 pub fn session_is_plain_chroot() -> bool {
     // The root is kept canonicalized, which on Windows is not spelled "/".
@@ -838,9 +838,9 @@ pub struct ModuleState {
     pub root: Option<PathBuf>,
     /// Upstream `am_chrooted`.
     ///
-    /// Assigned in exactly one place - `clientserver.c:1055`, inside
+    /// Assigned in exactly one place - `clientserver.c:1095`, inside
     /// `rsync_module()`'s per-module `use chroot` handling. The daemon-level
-    /// `daemon chroot` deliberately leaves it clear (`clientserver.c:1478-1489`)
+    /// `daemon chroot` deliberately leaves it clear (`clientserver.c:1575-1586`)
     /// because that chroot confines resolution to the daemon root rather than
     /// to a module boundary, so the per-module defences must keep firing.
     pub chrooted: bool,
@@ -913,7 +913,7 @@ impl Activation {
     ///
     /// # Upstream Reference
     ///
-    /// - `syscall.c:139-144` - `symlink_optout_allowed()`
+    /// - `syscall.c:158-163` - `symlink_optout_allowed()`
     pub fn optout_allowed(&self) -> bool {
         match &self.daemon {
             DaemonState::Daemon(module) => module.selected && module.insecure_links.get(),
@@ -937,7 +937,7 @@ impl Activation {
     ///
     /// # Upstream Reference
     ///
-    /// - `syscall.c:117-131` - `secure_relpath_active()`
+    /// - `syscall.c:136-150` - `secure_relpath_active()`
     pub fn hardened(&self) -> bool {
         if self.optout_allowed() {
             return false;
@@ -956,7 +956,7 @@ impl Activation {
     ///
     /// # Upstream Reference
     ///
-    /// - `syscall.c:163-171` - `confinement_root()`
+    /// - `syscall.c:183-191` - `confinement_root()`
     pub fn root(&self) -> Option<&Path> {
         match &self.daemon {
             DaemonState::Daemon(module) => module.root.as_deref(),
@@ -983,7 +983,7 @@ impl Activation {
     ///
     /// # Upstream Reference
     ///
-    /// - `syscall.c:245-291` - `abspath_outside_confinement()`
+    /// - `syscall.c:289-335` - `abspath_outside_confinement()`
     pub fn outside_root(&self, abspath: &Path, kind: PathKind) -> bool {
         self.root()
             .is_some_and(|root| path_outside_root(root, abspath, kind, Arrival::Descending))
@@ -995,7 +995,7 @@ impl Activation {
 
     /// Whether this session runs inside a per-module `chroot()` - upstream's
     /// `am_chrooted`. Always false off the daemon path, matching upstream's
-    /// single assignment site (`clientserver.c:1055`).
+    /// single assignment site (`clientserver.c:1095`).
     #[must_use]
     pub fn chrooted(&self) -> bool {
         match &self.daemon {
@@ -1070,7 +1070,7 @@ mod tests {
     /// otherwise, and a stale `false` silently applies a confinement upstream
     /// stands down for a chrooted daemon.
     ///
-    /// upstream: `clientserver.c:1059` - the sole assignment of `am_chrooted`.
+    /// upstream: `clientserver.c:1095` - the sole assignment of `am_chrooted`.
     #[test]
     fn install_session_publishes_the_chroot_state() {
         let mut chrooted_module = module_at("/srv/mod");

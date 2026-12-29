@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn word_split_file_reports_name_without_a_line() {
-        // upstream: rule_src_line = word_split ? -1 : 0 (exclude.c:1754). A
+        // upstream: rule_src_line = word_split ? -1 : 0 (exclude.c:1772). A
         // word-split merge file yields tokens, so counting them as lines would
         // report a number that means nothing.
         let src = RuleSource::FileWordSplit { name: "w.rules" };
@@ -435,7 +435,7 @@ mod tests {
     #[test]
     fn file_named_by_a_file_withholds_its_own_name() {
         // upstream: rule_src_file = named_by_file ? NULL : src_name
-        // (exclude.c:1753). The name is withheld entirely, not shortened.
+        // (exclude.c:1771). The name is withheld entirely, not shortened.
         let src = RuleSource::FileNamedAt {
             location: "outer.rules line 1",
         };

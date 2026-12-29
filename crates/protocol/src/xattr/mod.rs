@@ -63,7 +63,7 @@ pub use wire::{
 /// Maximum size for a full xattr value transmission.
 ///
 /// Values larger than this are abbreviated to checksums on the wire.
-/// Matches upstream rsync's `MAX_FULL_DATUM` (`xattrs.c:49`).
+/// Matches upstream rsync's `MAX_FULL_DATUM` (`xattrs.c:52`).
 pub const MAX_FULL_DATUM: usize = 32;
 
 /// Maximum length of the xattr checksum digest.
@@ -71,11 +71,11 @@ pub const MAX_FULL_DATUM: usize = 32;
 /// Derived from the output size of the very hasher [`compute_xattr_checksum`]
 /// runs, so the buffer and the digest can never disagree.
 ///
-/// upstream: `xattrs.c:48` defines this as `MAX_XATTR_DIGEST_LEN MD5_DIGEST_LEN`
+/// upstream: `xattrs.c:51` defines this as `MAX_XATTR_DIGEST_LEN MD5_DIGEST_LEN`
 /// rather than as a number, and `lib/md-defines.h:12` sets `MD5_DIGEST_LEN` to
 /// 16. Note that upstream pins the xattr digest to MD5's length specifically,
-/// *not* to `MAX_DIGEST_LEN` (`lib/md-defines.h:13-21`, up to SHA-512's 64):
-/// `compat.c:835-836` fixes `xattr_sum_nni` to the implied MD5 choice, above a
+/// *not* to `MAX_DIGEST_LEN` (`lib/md-defines.h:22-30`, up to SHA-512's 64):
+/// `compat.c:860-861` fixes `xattr_sum_nni` to the implied MD5 choice, above a
 /// comment reserving the right to make the algorithm negotiable later.
 pub const MAX_XATTR_DIGEST_LEN: usize = <Md5 as OutputSizeUser>::OutputSize::USIZE;
 
@@ -86,7 +86,7 @@ const _: () = assert!(MAX_XATTR_DIGEST_LEN == 16);
 
 /// Hard ceiling on a single peer-supplied xattr value.
 ///
-/// upstream: `xattrs.c:51` `MAX_XATTR_VALUE_BYTES`, enforced in
+/// upstream: `xattrs.c:56` `MAX_XATTR_VALUE_BYTES`, enforced in
 /// `receive_xattr()` and `recv_xattr_request()`, which abort with
 /// `exit_cleanup(RERR_PROTOCOL)` rather than truncating. This is independent
 /// of - and stricter than - the `--max-alloc` allocation guard: a peer that
@@ -95,7 +95,7 @@ pub const MAX_XATTR_VALUE_BYTES: usize = 128 * 1024 * 1024;
 
 /// Hard ceiling on the summed name and value bytes of one file's xattr list.
 ///
-/// upstream: `xattrs.c:50` `MAX_XATTR_LIST_BYTES`, accumulated into
+/// upstream: `xattrs.c:55` `MAX_XATTR_LIST_BYTES`, accumulated into
 /// `total_xattr_bytes` across the entry loop in `receive_xattr()`. Bounds the
 /// aggregate a peer can drive with many individually-legal entries, which no
 /// per-value cap can constrain on its own.
@@ -103,30 +103,30 @@ pub const MAX_XATTR_LIST_BYTES: usize = 512 * 1024 * 1024;
 
 /// Rsync xattr namespace prefix for special attributes.
 ///
-/// upstream: `xattrs.c:67` (`HAVE_LINUX_XATTRS`).
+/// upstream: `xattrs.c:70` (`HAVE_LINUX_XATTRS`).
 #[cfg(target_os = "linux")]
 pub const RSYNC_PREFIX: &str = "user.rsync.";
 
 /// Rsync xattr namespace prefix for special attributes (non-Linux).
 ///
-/// upstream: `xattrs.c:70`.
+/// upstream: `xattrs.c:73`.
 #[cfg(not(target_os = "linux"))]
 pub const RSYNC_PREFIX: &str = "rsync.";
 
 /// Upper bound on the number of xattr entries per file read from the wire.
 ///
-/// upstream: rsync.h:177 `MAX_WIRE_XATTR_COUNT`, enforced by
+/// upstream: rsync.h:180 `MAX_WIRE_XATTR_COUNT`, enforced by
 /// `read_varint_bounded(f, 0, MAX_WIRE_XATTR_COUNT, "xattr count")` at
-/// xattrs.c:826. A count outside `[0, 65536]` is a protocol error (exit 2);
+/// xattrs.c:829. A count outside `[0, 65536]` is a protocol error (exit 2);
 /// a lower cap would refuse lists upstream accepts.
 pub const MAX_WIRE_XATTR_COUNT: usize = 65536;
 
 /// Upper bound on a single xattr name length (including its trailing NUL)
 /// read from the wire.
 ///
-/// upstream: rsync.h:178 `MAX_WIRE_XATTR_NAMELEN`, enforced by
+/// upstream: rsync.h:181 `MAX_WIRE_XATTR_NAMELEN`, enforced by
 /// `read_varint_size(f, MAX_WIRE_XATTR_NAMELEN, "xattr name_len")` at
-/// xattrs.c:835. The bound is inclusive: a length above 4096 (or negative)
+/// xattrs.c:838. The bound is inclusive: a length above 4096 (or negative)
 /// is a protocol error (exit 2); a lower cap would refuse names upstream
 /// accepts.
 pub const MAX_WIRE_XATTR_NAME_LEN: usize = 4096;
@@ -138,13 +138,13 @@ pub const MAX_WIRE_XATTR_NAME_LEN: usize = 4096;
 /// and platforms (macOS resource forks, transferred as `com.apple.ResourceFork`)
 /// allow much larger values.
 ///
-/// upstream: xattrs.c:836 (`receive_xattr()`) and xattrs.c:780
+/// upstream: xattrs.c:839 (`receive_xattr()`) and xattrs.c:783
 /// (`recv_xattr_request()`) read the datum length via
 /// `read_varint_size(f, MAX_WIRE_XATTR_DATALEN, "xattr datum_len")`, where
-/// `MAX_WIRE_XATTR_DATALEN` is `0x7fffffff` (~2 GiB, rsync.h:179). Upstream
+/// `MAX_WIRE_XATTR_DATALEN` is `0x7fffffff` (~2 GiB, rsync.h:181). Upstream
 /// does not bound the datum by that wire ceiling directly; the real
 /// allocation guard is `--max-alloc` (default `DEFAULT_MAX_ALLOC` = 1 GiB,
-/// options.c:209) enforced inside `new_array()`/`my_alloc()`.
+/// options.c:233) enforced inside `new_array()`/`my_alloc()`.
 ///
 /// The decoders no longer compare against this fixed constant. They call
 /// [`crate::max_alloc::effective_max_alloc`], which returns this default until
@@ -154,10 +154,10 @@ pub const MAX_WIRE_XATTR_NAME_LEN: usize = 4096;
 /// (and the value the decoders enforce when `--max-alloc` is unset).
 pub const MAX_WIRE_XATTR_VALUE_LEN: usize = crate::max_alloc::DEFAULT_MAX_ALLOC;
 
-/// User namespace prefix for xattrs (`xattrs.c:60`).
+/// User namespace prefix for xattrs (`xattrs.c:63`).
 pub const USER_PREFIX: &str = "user.";
 
-/// System namespace prefix for xattrs (`xattrs.c:62`).
+/// System namespace prefix for xattrs (`xattrs.c:65`).
 pub const SYSTEM_PREFIX: &str = "system.";
 
 #[cfg(test)]
@@ -178,9 +178,9 @@ mod digest_len_tests {
         assert_eq!(compute_xattr_checksum(DATUM, 0).len(), hasher_output_len);
     }
 
-    /// upstream pins the xattr digest to MD5's length (`xattrs.c:48`,
+    /// upstream pins the xattr digest to MD5's length (`xattrs.c:51`,
     /// `lib/md-defines.h:12`), never to `MAX_DIGEST_LEN`, which reaches
-    /// SHA-512's 64 bytes (`lib/md-defines.h:13-21`). Deriving from the wrong
+    /// SHA-512's 64 bytes (`lib/md-defines.h:22-30`). Deriving from the wrong
     /// constant would still compile and still hold a digest, but would put the
     /// wrong number of bytes on the wire.
     #[test]

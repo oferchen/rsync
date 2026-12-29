@@ -5,7 +5,7 @@
 //! first surfaces. Upstream's receiver checks it and aborts:
 //!
 //! ```c
-//! /* receiver.c:1296-1300 - recv_files() */
+//! /* receiver.c:1454-1458 - recv_files() */
 //! if (close(fd2) < 0) {
 //!         rsyserr(FERROR, errno, "close failed on %s", full_fname(fnametmp));
 //!         exit_cleanup(RERR_FILEIO);

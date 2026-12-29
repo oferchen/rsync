@@ -65,7 +65,7 @@ fn after_access_line(messages: &[String]) -> &str {
 /// failed; the log names the directory and the errno. The absolute path must
 /// not reach the peer.
 ///
-/// upstream: clientserver.c:692-699 path_failure(), :1063-1064.
+/// upstream: clientserver.c:726-733 path_failure(), :1099-1100.
 #[test]
 fn missing_module_path_refuses_with_upstream_chdir_lines() {
     let dir = tempdir().expect("config dir");
@@ -90,7 +90,7 @@ fn missing_module_path_refuses_with_upstream_chdir_lines() {
 /// A lock file that cannot be opened is logged with its path and errno, after
 /// the access line, because upstream logs access before claiming the slot.
 ///
-/// upstream: clientserver.c:787-800.
+/// upstream: clientserver.c:823-836.
 #[test]
 fn unopenable_lock_file_refuses_with_upstream_lines() {
     let dir = tempdir().expect("config dir");
@@ -120,8 +120,8 @@ fn unopenable_lock_file_refuses_with_upstream_lines() {
 /// An early exec hook that fails logs upstream's one line and nothing oc
 /// adds; a hook that succeeds logs nothing at all.
 ///
-/// upstream: clientserver.c:998-1013 - finish_pre_exec()'s description is
-/// discarded and errno is the ECHILD left by wait_process() (main.c:152-166).
+/// upstream: clientserver.c:1034-1049 - finish_pre_exec()'s description is
+/// discarded and errno is the ECHILD left by wait_process() (main.c:174-188).
 #[cfg(unix)]
 #[test]
 fn failing_early_exec_refuses_with_the_upstream_line() {
@@ -152,7 +152,7 @@ fn failing_early_exec_refuses_with_the_upstream_line() {
 /// sent; the log has the parser's cause as is, then the trailer with the role
 /// upstream reports before the server arguments are parsed.
 ///
-/// upstream: exclude.c:136, cleanup.c:208-216, log.c:1025-1051.
+/// upstream: exclude.c:136, cleanup.c:226-234, log.c:1220-1246.
 #[test]
 fn unparsable_module_filter_logs_the_cause_and_a_receiver_trailer() {
     let dir = tempdir().expect("config dir");
@@ -183,7 +183,7 @@ fn unparsable_module_filter_logs_the_cause_and_a_receiver_trailer() {
 /// the chroot target. No privilege is needed, because the path is checked
 /// before the chroot is attempted.
 ///
-/// upstream: clientserver.c:1054-1058.
+/// upstream: clientserver.c:1088-1092.
 #[test]
 fn missing_chrooted_module_path_refuses_at_the_chroot() {
     let dir = tempdir().expect("config dir");
@@ -208,7 +208,7 @@ fn missing_chrooted_module_path_refuses_at_the_chroot() {
 /// With a `/./` split, the chroot target exists and the missing inner half is
 /// refused at the chdir, named as the jail sees it.
 ///
-/// upstream: clientserver.c:901-912, :1063-1064.
+/// upstream: clientserver.c:937-948, :1099-1100.
 #[test]
 fn missing_inner_half_of_a_split_module_path_refuses_at_the_chdir() {
     let dir = tempdir().expect("config dir");
@@ -229,7 +229,7 @@ fn missing_inner_half_of_a_split_module_path_refuses_at_the_chdir() {
 /// A module path that is a regular file is refused at the chdir with the
 /// errno chdir() would report, not accepted and failed later.
 ///
-/// upstream: clientserver.c:692-699, :1063-1064.
+/// upstream: clientserver.c:726-733, :1099-1100.
 #[test]
 fn module_path_that_is_a_file_refuses_at_the_chdir() {
     let dir = tempdir().expect("config dir");
@@ -254,7 +254,7 @@ fn module_path_that_is_a_file_refuses_at_the_chdir() {
 
 /// Under `use chroot = yes` the same file is refused at the chroot.
 ///
-/// upstream: clientserver.c:1054-1058.
+/// upstream: clientserver.c:1088-1092.
 #[test]
 fn chrooted_module_path_that_is_a_file_refuses_at_the_chroot() {
     let dir = tempdir().expect("config dir");

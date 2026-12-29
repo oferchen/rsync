@@ -7,7 +7,7 @@
 //!                     O_WRONLY|O_APPEND|O_CREAT, 0644), "a");
 //! ```
 //!
-//! (`log.c:169-170`, reached by `log_init()` for the client `--log-file` and by
+//! (`log.c:259-260`, reached by `log_init()` for the client `--log-file` and by
 //! the daemon for `log file =`). Two things are being pinned here, and one test
 //! shape settles both:
 //!
@@ -25,7 +25,7 @@
 //! control for that claim.
 //!
 //! Upstream reaches the same fixed point by a different route - it wraps the
-//! open in `umask(022 | orig_umask)` (`log.c:163`) so a permissive umask can
+//! open in `umask(022 | orig_umask)` (`log.c:252`) so a permissive umask can
 //! never yield a group- or world-writable log. Requesting `0644` needs no such
 //! dance, because `0644` holds no group or other write bit for a umask to have
 //! to clear.
@@ -41,7 +41,7 @@ use std::process::Command;
 use tempfile::TempDir;
 use test_support::oc_daemon::{OcDaemon, OcDaemonBuilder};
 
-/// upstream: log.c:177 - the literal mode argument at the single log-file open.
+/// upstream: log.c:260 - the literal mode argument at the single log-file open.
 const UPSTREAM_LOG_FILE_MODE: u32 = 0o644;
 
 fn oc_binary() -> PathBuf {
@@ -98,7 +98,7 @@ fn pinning_the_child_umask_takes_effect() {
     );
 }
 
-/// upstream: log.c:177 - the client `--log-file` is created `0644`.
+/// upstream: log.c:260 - the client `--log-file` is created `0644`.
 #[test]
 fn client_log_file_is_created_with_upstream_mode() {
     let tmp = TempDir::new().expect("tempdir");
@@ -123,7 +123,7 @@ fn client_log_file_is_created_with_upstream_mode() {
     );
 }
 
-/// upstream: log.c:177 - the daemon's log sink takes the same open, so it takes
+/// upstream: log.c:260 - the daemon's log sink takes the same open, so it takes
 /// the same mode. The two sinks are separate call sites in oc, and a correction
 /// applied to only one of them leaves the other on `0666`.
 ///

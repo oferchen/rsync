@@ -1,7 +1,7 @@
 //! A `--files-from` line is always a file name, never a remote host.
 //!
 //! rsync 3.5.2 looks for a host in the arguments and in the value of
-//! `--files-from`, but not in the lines of the list (flist.c:2820-2822). If a
+//! `--files-from`, but not in the lines of the list (flist.c:2897-2899). If a
 //! line such as `h:x` could name a host, whoever writes the list, or names a
 //! file in it, would choose where the client connects.
 //!

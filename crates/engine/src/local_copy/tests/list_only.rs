@@ -423,7 +423,7 @@ fn list_only_handles_empty_directory() {
     // executor may emit is a directory-metadata operation on the transfer root
     // ".": DirectoryCreated when the destination is freshly made, or
     // MetadataReused when it already exists (upstream itemizes the "." entry
-    // whether or not it changed - generator.c:1869-1872).
+    // whether or not it changed - generator.c:2305-2308).
     assert_eq!(summary.files_copied(), 0);
     assert!(collector.records.iter().all(|r| {
         r.relative_path() == std::path::Path::new(".")
@@ -525,7 +525,7 @@ fn top_level_fixture(root: &Path) -> PathBuf {
     source
 }
 
-/// upstream: options.c:2379-2384 sets `xfer_dirs = 1` for a bare `--list-only`,
+/// upstream: options.c:2775-2780 sets `xfer_dirs = 1` for a bare `--list-only`,
 /// so `source/` lists "." and its children exactly once and does not descend.
 #[test]
 fn list_only_without_recursive_shows_only_top_level() {
@@ -537,7 +537,7 @@ fn list_only_without_recursive_shows_only_top_level() {
     assert_eq!(list_top_level(&source, &dest), [".", "subdir", "top.txt"]);
 }
 
-/// upstream: main.c:725 get_local_name() returns NULL under list_only, so a
+/// upstream: main.c:754 get_local_name() returns NULL under list_only, so a
 /// destination inside the source is never created and cannot hide the entry
 /// it names.
 #[test]
@@ -551,7 +551,7 @@ fn list_only_destination_inside_source_does_not_hide_that_entry() {
     );
 }
 
-/// upstream: generator.c:1675-1680 prints the entry and returns before any
+/// upstream: generator.c:2016-2021 prints the entry and returns before any
 /// destination lookup, so a destination that is a regular file is never
 /// inspected and cannot fail the listing.
 #[test]
@@ -599,7 +599,7 @@ fn list_only_shows_device_nodes_when_enabled() {
     assert!(!collector.records.is_empty());
 }
 
-/// upstream: generator.c:1355 list_file_entry() lists every flist entry, so
+/// upstream: generator.c:1633 list_file_entry() lists every flist entry, so
 /// `--list-only` must record a symlink even without `--links`; a real transfer
 /// without `--links` skips it. This encodes WHY the two modes differ: listing
 /// enumerates the flist, transfer applies the generator's skip logic.
@@ -653,7 +653,7 @@ fn list_only_lists_symlink_without_links_flag() {
     );
 }
 
-/// upstream: generator.c:1355 list_file_entry() lists FIFOs regardless of
+/// upstream: generator.c:1633 list_file_entry() lists FIFOs regardless of
 /// `--specials`. `--list-only` records the FIFO; a real transfer without
 /// `--specials` skips it.
 #[cfg(unix)]

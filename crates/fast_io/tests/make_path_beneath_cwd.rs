@@ -1,5 +1,5 @@
 //! `make_path_beneath_cwd` mirrors rsync 3.5.2's `make_path()` through
-//! `do_mkdir_at()`'s confined relative arm (syscall.c:2306-2332): a relative
+//! `do_mkdir_at()`'s confined relative arm (syscall.c:2640-2666): a relative
 //! `--mkpath` destination follows an in-tree symlink and fails with `ELOOP`
 //! on one that leaves the tree, before anything is created beyond it.
 //!
@@ -83,7 +83,7 @@ fn an_absolute_path_is_refused_like_secure_relative_open() {
 }
 
 /// A regular file as the last component keeps mkdir's EEXIST, as 3.5.2's
-/// make_path() does: EEXIST is success only for a directory (util1.c:244-246).
+/// make_path() does: EEXIST is success only for a directory (util1.c:245-247).
 #[test]
 fn a_regular_file_as_the_last_component_is_an_error() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -101,7 +101,7 @@ fn a_regular_file_as_the_last_component_is_an_error() {
     assert!(tmp.path().join("dst/dstfile").is_file());
 }
 
-/// make_path() tries the deepest directory first (util1.c:231-247), so a file
+/// make_path() tries the deepest directory first (util1.c:232-248), so a file
 /// that is the parent of that directory fails the mkdir's parent walk with
 /// `ENOTDIR`, not the shallower mkdir's `EEXIST`.
 #[test]
@@ -121,7 +121,7 @@ fn a_regular_file_as_the_parent_of_the_deepest_directory_is_enotdir() {
     assert!(tmp.path().join("dst/dstfile").is_file());
 }
 
-/// syscall.c:3279-3281 - the relative walk to the deepest directory's parent
+/// syscall.c:3688-3690 - the relative walk to the deepest directory's parent
 /// reports a non-directory intermediate as `ELOOP`.
 #[test]
 fn a_regular_file_above_the_parent_of_the_deepest_directory_is_eloop() {

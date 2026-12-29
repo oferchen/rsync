@@ -12,8 +12,8 @@
 //! a refusal it never exercised. As root nothing is refused and there is
 //! nothing to test.
 //!
-//! upstream: `rsync-3.5.2/generator.c:1932-1949` (`set_file_attrs()`, then the
-//! `mode | S_IRWXU` raise, `FERROR_XFER`), `rsync-3.5.2/rsync.c:806-818`.
+//! upstream: `generator.c:2331-2350` (`set_file_attrs()`, then the
+//! `mode | S_IRWXU` raise, `FERROR_XFER`), `rsync.c:837-849`.
 #![cfg(unix)]
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -212,7 +212,7 @@ fn a_restrictive_target_mode_reports_both_refusals() {
 /// directory and reports the chmod. A directory without files is not in the list:
 /// nothing is tried there and nothing is reported.
 ///
-/// upstream: `rsync-3.5.2/flist.c:3677-3727`.
+/// upstream: `flist.c:3769-3819`.
 #[test]
 fn a_pruned_directory_is_reported_only_if_it_is_listed() {
     if nothing_is_refused() {
@@ -253,7 +253,7 @@ fn a_dry_run_reports_no_refused_chmod() {
 /// `--super` makes rsync act as root, so it tries no raise that could be
 /// refused: the contents are copied and the exit code is 0.
 ///
-/// upstream: `rsync-3.5.2/generator.c:1941`.
+/// upstream: `generator.c:2341`.
 #[test]
 fn super_reports_no_refused_raise() {
     if nothing_is_refused() {

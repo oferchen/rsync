@@ -30,16 +30,16 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/backup.c:443-449` `make_backup()` - `operator_path_resolve =
+//! - `backup.c:986-994` `make_backup()` - `operator_path_resolve =
 //!   1` around the entire backup.
-//! - `rsync-3.5.2/generator.c:2323-2343` (whole-file) and `:2371-2399`
+//! - `generator.c:2763-2768` (whole-file) and `:2806-2825`
 //!   (delta) - the in-place backup bypasses `make_backup()`; it unlinks the
 //!   backup name and creates it with `O_EXCL` (`unlink_and_reopen()`,
-//!   `util1.c:347-376`, on the whole-file path).
-//! - `rsync-3.5.2/syscall.c:232-291` `abspath_outside_confinement()` - refuses a
+//!   `util1.c:352-381`, on the whole-file path).
+//! - `syscall.c:289-335` `abspath_outside_confinement()` - refuses a
 //!   resolved path outside `confinement_root()`, but only while
 //!   `operator_path_resolve` is set.
-//! - `rsync-3.5.2/syscall.c:163-171` `confinement_root()` - a daemon's root is
+//! - `syscall.c:183-191` `confinement_root()` - a daemon's root is
 //!   `module_dir`.
 
 #![cfg(unix)]

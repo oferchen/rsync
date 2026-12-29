@@ -19,7 +19,7 @@ use protocol::xattr::{XattrList, xattr_diff};
 /// Which side of the transfer is collecting the attributes.
 ///
 /// Upstream reads this from the `am_sender` global in two places:
-/// `xattrs.c:249` (`user_only`) and `xattrs.c:273-279` (the `rsync.%FOO` strip).
+/// `xattrs.c:252` (`user_only`) and `xattrs.c:276-282` (the `rsync.%FOO` strip).
 /// Both consult the role, so it cannot be folded into another field.
 ///
 /// The enum deliberately has no `Default`: the two roles select different
@@ -39,7 +39,7 @@ pub enum XattrRole {
 impl XattrRole {
     /// Upstream's `user_only` for this role at the given privilege level.
     ///
-    /// upstream: `xattrs.c:249` - `int user_only = am_sender ? 0 : !am_root;`
+    /// upstream: `xattrs.c:252` - `int user_only = am_sender ? 0 : !am_root;`
     /// The sender never restricts to the `user.*` namespace; a generator
     /// does whenever `am_root` is zero (`--fake-super` and `--super` lift it).
     #[must_use]
@@ -64,10 +64,10 @@ impl XattrRole {
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:249` - `int user_only = am_sender ? 0 : !am_root;`
-/// - `xattrs.c:262-269` - the `x`-modifier filter branch and the namespace
+/// - `xattrs.c:252` - `int user_only = am_sender ? 0 : !am_root;`
+/// - `xattrs.c:265-272` - the `x`-modifier filter branch and the namespace
 ///   branch are mutually exclusive
-/// - `xattrs.c:273-279` - the `rsync.%FOO` internal-attribute gate
+/// - `xattrs.c:276-282` - the `rsync.%FOO` internal-attribute gate
 #[derive(Clone, Copy)]
 pub struct XattrSendOptions<'a> {
     /// Which side is reading (upstream's `am_sender`).
@@ -79,13 +79,13 @@ pub struct XattrSendOptions<'a> {
     /// `--no-super` and `--fake-super`.
     ///
     /// It decides whether a generator read is confined to the `user.*`
-    /// namespace (`xattrs.c:249`, non-zero lifts it), whether the `system.*`
+    /// namespace (`xattrs.c:252`, non-zero lifts it), whether the `system.*`
     /// namespace can reach the wire (`> 0`), and under `--fake-super` (`< 0`)
-    /// that a sender strips the `user.rsync.` disguise (`xattrs.c:537-545`)
+    /// that a sender strips the `user.rsync.` disguise (`xattrs.c:540-548`)
     /// and never sends the three fake-super store attributes
     /// (`rsync.%stat`, `rsync.%aacl`, `rsync.%dacl`) even at level 2, because
     /// those describe the local fake-super state rather than the file's own
-    /// metadata (`xattrs.c:277-279`).
+    /// metadata (`xattrs.c:280-282`).
     pub am_root: AmRoot,
     /// Xattr preservation level: 1 for `-X`, 2 for `-XX`.
     ///
@@ -96,7 +96,7 @@ pub struct XattrSendOptions<'a> {
     /// `false` is not collected.
     ///
     /// When this is `Some`, upstream skips the namespace test entirely
-    /// (`xattrs.c:262-269`: the namespace check is the `else` of the filter
+    /// (`xattrs.c:265-272`: the namespace check is the `else` of the filter
     /// check), so the filter alone decides.
     pub filter: Option<&'a dyn Fn(&str) -> bool>,
     /// Seed for the digest that abbreviates values over `MAX_FULL_DATUM`.
@@ -126,7 +126,7 @@ impl XattrSendOptions<'_> {
         }
     }
 
-    /// Upstream's `user_only` for these options (`xattrs.c:249`).
+    /// Upstream's `user_only` for these options (`xattrs.c:252`).
     #[must_use]
     pub const fn user_only(&self) -> bool {
         self.role.user_only(self.am_root)
@@ -136,11 +136,11 @@ impl XattrSendOptions<'_> {
 /// Whether `destination`'s extended attributes differ from the `sender` set,
 /// for the `ITEM_REPORT_XATTR` (`x`) column of `--itemize-changes`.
 ///
-/// Mirrors upstream `generator.c:608-614`: with `preserve_xattrs` the generator
+/// Mirrors upstream `generator.c:654-660`: with `preserve_xattrs` the generator
 /// reads the destination's current attributes (`get_xattr`) and compares them
 /// against the sender's list (`xattr_diff`). `dest_opts` must therefore describe
 /// a *generator* read - [`XattrRole::Generator`] - so `user_only`
-/// (`xattrs.c:249`) confines an unprivileged process to `user.*` and a
+/// (`xattrs.c:252`) confines an unprivileged process to `user.*` and a
 /// namespace it could never store cannot raise the column.
 ///
 /// Callers must invoke this before applying the sender's attributes, so the
@@ -284,16 +284,16 @@ mod macos_provenance_tests {
 
 /// The two xattr-name filters `sync_xattrs` consults, one per upstream side.
 ///
-/// `sync_xattrs` is oc's analogue of upstream `copy_xattrs` (xattrs.c:358),
+/// `sync_xattrs` is oc's analogue of upstream `copy_xattrs` (xattrs.c:361),
 /// whose two halves consult the filter chain for two different decisions:
 ///
-/// - reading the SOURCE names decides what is COPIED (xattrs.c:375);
+/// - reading the SOURCE names decides what is COPIED (xattrs.c:378);
 /// - the caller's prune of extraneous DESTINATION names, mirroring
-///   `rsync_xal_set` (xattrs.c:1078), decides what is DELETED.
+///   `rsync_xal_set` (xattrs.c:1104), decides what is DELETED.
 ///
 /// ⚠ Both run with the generator's `user_only` - `copy_xattrs` computes
-/// `am_sender ? 0 : am_root <= 0` (xattrs.c:364) and every live caller is
-/// generator-side (generator.c:1599, generator.c:2430, util1.c:516), so
+/// `am_sender ? 0 : am_root <= 0` (xattrs.c:367) and every live caller is
+/// generator-side (generator.c:1936, generator.c:2922, util1.c:633), so
 /// `am_sender == 0` throughout. The SIDE below is about which filter RULES
 /// participate, which is a separate axis from the namespace screen.
 ///
@@ -318,8 +318,8 @@ impl<'a> XattrSyncFilters<'a> {
     /// Whether an `x`-modifier filter governs the selection on either side.
     ///
     /// upstream: `saw_xattr_filter` (exclude.c:1440) is a process-wide latch set
-    /// by ANY `x` rule, and both `rsync_xal_get` (xattrs.c:262-269) and
-    /// `copy_xattrs` (xattrs.c:375-382) read it as
+    /// by ANY `x` rule, and both `rsync_xal_get` (xattrs.c:265-272) and
+    /// `copy_xattrs` (xattrs.c:378-385) read it as
     /// `if (saw_xattr_filter) { ...filter... } else if (namespace screen)`. The
     /// namespace screen is the ELSE, so a filter suppresses it entirely - "when
     /// you specify an xattr-affecting filter rule, rsync requires that you do
@@ -390,7 +390,7 @@ mod tests {
     /// `--fake-super` is `am_root == -1`, non-zero, so it lifts the
     /// generator's confinement exactly as root does.
     ///
-    /// upstream: xattrs.c:249 - `int user_only = am_sender ? 0 : !am_root;`
+    /// upstream: xattrs.c:252 - `int user_only = am_sender ? 0 : !am_root;`
     #[test]
     fn user_only_mirrors_the_upstream_ternary() {
         for am_root in [AmRoot::Unprivileged, AmRoot::FakeSuper, AmRoot::Privileged] {
@@ -421,7 +421,7 @@ mod tests {
     /// The role also drives the `rsync.%FOO` strip, which is why it is a field
     /// rather than something inferred from the preservation level.
     ///
-    /// upstream: xattrs.c:274 - `am_sender && preserve_xattrs < 2`
+    /// upstream: xattrs.c:277 - `am_sender && preserve_xattrs < 2`
     #[test]
     fn is_sender_reports_the_upstream_am_sender_global() {
         assert!(XattrRole::Sender.is_sender());

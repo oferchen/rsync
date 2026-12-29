@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// This is upstream's `template` argument to `parse_filter_file()`, reduced to
 /// the single bit `rule_src_where()` reads out of it. Upstream computes
 /// `named_by_file = TEXT_FROM_FILE(template)` and then chooses at
-/// exclude.c:1753:
+/// exclude.c:1771:
 ///
 /// ```c
 /// rule_src_file = named_by_file ? NULL : src_name;
@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 /// boundary, not a formatting preference: the second path's name is itself
 /// peer-controlled text.
 ///
-/// upstream: exclude.c:67-69 TEXT_FROM_FILE + exclude.c:1738-1754
+/// upstream: exclude.c:67-69 TEXT_FROM_FILE + exclude.c:1756-1772
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MergeFileOrigin {
     /// Named by an argument - `-F`, or a `--filter=': NAME'` rule. Upstream's
@@ -41,7 +41,7 @@ impl MergeFileOrigin {
     ///
     /// `line` is the 1-based physical line number, or `None` for a
     /// whitespace-split file - upstream sets `rule_src_line = -1` there
-    /// (exclude.c:1754) because a word has no line to name.
+    /// (exclude.c:1772) because a word has no line to name.
     fn rule_source(self, name: &str, line: Option<usize>) -> RuleSource<'_> {
         match self {
             Self::Argument => match line {
@@ -90,7 +90,7 @@ pub(crate) fn resolve_dir_merge_path(base: &Path, pattern: &Path) -> PathBuf {
 /// prepending the scanned directory (exclude.c:739-744). oc composes a
 /// `PathBuf` with no ceiling of its own, so the authority on "too long" is the
 /// platform - and `MAXPATHLEN` resolves to the same `PATH_MAX` the kernel
-/// enforces (rsync.h:761-763 only supplies 1024 when `<sys/param.h>` did not),
+/// enforces (rsync.h:805-807 only supplies 1024 when `<sys/param.h>` did not),
 /// so the two rules coincide on both supported platforms.
 ///
 /// This is not the errno-as-policy shape that keying a confinement fallback on
@@ -423,7 +423,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
     origin: MergeFileOrigin,
     cvs: &filters::CvsSession,
 ) -> Result<DirMergeEntries, LocalCopyError> {
-    // upstream: exclude.c:1619-1627 parse_filter_file() bounds the nesting
+    // upstream: exclude.c:1634-1642 parse_filter_file() bounds the nesting
     // DEPTH at MAX_MERGE_DEPTH (exclude.c:168) rather than detecting a cycle.
     // `visited` is the enclosing merge chain, so its length is that depth.
     //
@@ -432,7 +432,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
     // which no "have I seen this file?" test refuses - is bounded too.
     //
     // Upstream drops the rule rather than aborting here, because the per-dir
-    // merge is parsed without XFLG_FATAL_ERRORS (exclude.c:1623-1626 gates
+    // merge is parsed without XFLG_FATAL_ERRORS (exclude.c:1638-1641 gates
     // exit_cleanup on that flag). That is the same choice the failed-open arm
     // below already makes, so both refusals leave the transfer running.
     if visited.len() >= filters::MAX_MERGE_DEPTH {
@@ -458,8 +458,8 @@ pub(crate) fn load_dir_merge_rules_recursive(
     // component may be attacker-controlled. Refuse a symlink owned by neither
     // uid 0 nor our euid, exactly as upstream does for the same open.
     //
-    // upstream: exclude.c:1683 parse_filter_file() -> syscall.c:744
-    // open_no_attacker_symlinks(); trust rule at syscall.c:499.
+    // upstream: exclude.c:1698 parse_filter_file() -> syscall.c:861
+    // open_no_attacker_symlinks(); trust rule at syscall.c:665.
     let contents = match read_merge_file(path, per_directory) {
         Ok(Some(contents)) => contents,
         Ok(None) => return Ok(DirMergeEntries::default()),
@@ -478,7 +478,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
     // RERR_SYNTAX (1), not RERR_PARTIAL (23).
     let map_error = |error: FilterParseError| LocalCopyError::filter_syntax(error.to_string());
 
-    // upstream: exclude.c:1723-1727 - `strlcpy(src_name, fname, ...)` captures
+    // upstream: exclude.c:1741-1745 - `strlcpy(src_name, fname, ...)` captures
     // the name BEFORE dirbuf is cut back, so the reported location is the merge
     // file as given, not the directory it was found in; a per-directory file is
     // given by its absolute dirbuf path.
@@ -510,7 +510,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
                     continue;
                 }
 
-                // upstream: exclude.c:1772 - a word-split file ends every rule
+                // upstream: exclude.c:1786 - a word-split file ends every rule
                 // at whitespace, so `exclude foo` is a bare `exclude` (an
                 // unexpected end of filter rule) followed by `foo`.
                 let directive = token;
@@ -608,14 +608,14 @@ pub(crate) fn load_dir_merge_rules_recursive(
         } => {
             let enforce_kind = *enforce_kind;
             let allow_comments = *allow_comments;
-            // upstream: exclude.c:1759-1760 - rule_src_line counts EVERY
+            // upstream: exclude.c:1777-1778 - rule_src_line counts EVERY
             // physical line, so blanks and comments still advance it.
             // Records split via the single owner `filters::filter_file_records`
-            // (exclude.c:1774-1793): a lone `\r` ends a record, CRLF ends
+            // (exclude.c:1788-1805): a lone `\r` ends a record, CRLF ends
             // exactly one.
             for (index, line) in filters::filter_file_records(&contents).enumerate() {
                 let line_number = index + 1;
-                // upstream: exclude.c:1806. `filters::filter_file_line_is_rule`
+                // upstream: exclude.c:1826. `filters::filter_file_line_is_rule`
                 // is the single owner of that test - it does NOT trim, so
                 // trailing whitespace stays part of the pattern
                 // (exclude.c:1465, `len = strlen(s)`) and a leading-whitespace
@@ -759,7 +759,7 @@ fn read_merge_file(path: &Path, per_directory: bool) -> io::Result<Option<String
         // it - a non-chrooted daemon writes as root, so a planted backup
         // symlink is root-owned, which the walk trusts by design.
         //
-        // upstream: `rsync-3.5.2/exclude.c:1668-1684` `parse_filter_file()`.
+        // upstream: `exclude.c:1683-1699` `parse_filter_file()`.
         fast_io::operator_read_to_string_confined(path).map(Some)
     }
     #[cfg(not(unix))]
@@ -1068,7 +1068,7 @@ mod tests {
     }
 
     /// The full truth table of upstream's `rule_src_where` split
-    /// (exclude.c:1738-1754), which is the decision this type owns.
+    /// (exclude.c:1756-1772), which is the decision this type owns.
     ///
     /// It is a table rather than one case because each arm is separately
     /// load-bearing: the `Argument` rows are what tell the operator which file
@@ -1087,7 +1087,7 @@ mod tests {
         );
 
         // Same arm, whitespace-split file: upstream sets rule_src_line = -1,
-        // which renders the name with no line (exclude.c:1754).
+        // which renders the name with no line (exclude.c:1772).
         assert_eq!(
             MergeFileOrigin::Argument.rule_source("d/.rsync-filter", None),
             RuleSource::FileWordSplit {

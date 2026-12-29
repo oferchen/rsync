@@ -319,7 +319,7 @@ jobs:
             # How far did the failed connections get? The client only reports
             # ECONNRESET, which cannot distinguish a close before the greeting
             # from one after it: the client writes its own greeting first
-            # (upstream clientserver.c:157 output_daemon_greeting runs for both
+            # (upstream clientserver.c:197 output_daemon_greeting runs for both
             # sides), so any abortive close leaves unread input and yields RST,
             # and an incoming RST also discards data already buffered locally.
             # Counting how many connections reached each daemon-side milestone

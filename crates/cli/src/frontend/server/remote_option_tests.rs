@@ -1,8 +1,8 @@
 //! A server reads the long options a 3.5.2 client forwards with `-M`.
 //!
-//! upstream: options.c:3251-3258 appends each `--remote-option` after the
+//! upstream: options.c:3751-3758 appends each `--remote-option` after the
 //! other server arguments, and the server parses them with the same
-//! long_options[] table as the client (options.c:610-876, :1515).
+//! long_options[] table as the client (options.c:640-925, :1746).
 
 use std::ffi::OsString;
 

@@ -17,7 +17,7 @@
 //! match against, and whoever replays a body resolves every match token
 //! through [`SumHead::block_span`]. A head that does not describe the body it
 //! precedes therefore cannot be produced or accepted - which is what upstream
-//! enforces at `receiver.c:586-590` before it indexes the block table.
+//! enforces at `receiver.c:613-617` before it indexes the block table.
 
 use std::io::{self, Read, Write};
 
@@ -27,18 +27,18 @@ use crate::protocol_violation::protocol_violation;
 
 /// Largest block length a protocol >= 30 peer may advertise, in bytes.
 ///
-/// upstream: `rsync.h:162` `MAX_BLOCK_SIZE ((int32)1 << 17)`.
+/// upstream: `rsync.h:164` `MAX_BLOCK_SIZE ((int32)1 << 17)`.
 pub const MAX_BLOCK_SIZE: u32 = 1 << 17;
 
 /// Largest block length a protocol < 30 peer may advertise, in bytes.
 ///
-/// upstream: `rsync.h:165` `OLD_MAX_BLOCK_SIZE ((int32)1 << 29)`. This is the
+/// upstream: `rsync.h:167` `OLD_MAX_BLOCK_SIZE ((int32)1 << 29)`. This is the
 /// ceiling [`SumHead::decode`] applies when the protocol is not known.
 pub const OLD_MAX_BLOCK_SIZE: u32 = 1 << 29;
 
 /// The block-length ceiling `read_sum_head()` enforces at `protocol_version`.
 ///
-/// upstream: `io.c:2242` - `max_blength = protocol_version < 30 ?
+/// upstream: `io.c:2370` - `max_blength = protocol_version < 30 ?
 /// OLD_MAX_BLOCK_SIZE : MAX_BLOCK_SIZE`.
 #[inline]
 #[must_use]
@@ -52,7 +52,7 @@ pub const fn max_block_length(protocol_version: u8) -> u32 {
 
 /// Largest strong-sum width a `sum_head` may advertise, in bytes.
 ///
-/// upstream: `io.c:2286` bounds `s2length` by `xfer_sum_len`. SHA1 at 20
+/// upstream: `io.c:2414` bounds `s2length` by `xfer_sum_len`. SHA1 at 20
 /// bytes is the widest transfer digest oc-rsync negotiates.
 pub const MAX_STRONG_SUM_LEN: u32 = 20;
 
@@ -65,7 +65,7 @@ const MAX_BLOCK_ENTRY_LEN: usize = 4 + MAX_STRONG_SUM_LEN as usize;
 pub enum SumHeadError {
     /// A block-match token referenced a block the `sum_head` does not describe.
     ///
-    /// upstream: `receiver.c:587` - `Invalid block index %d (count=%ld)`,
+    /// upstream: `receiver.c:614` - `Invalid block index %d (count=%ld)`,
     /// which aborts the transfer with `RERR_PROTOCOL`.
     #[error("Invalid block index {index} (count={count})")]
     InvalidBlockIndex {
@@ -78,7 +78,7 @@ pub enum SumHeadError {
     /// The block count is negative, or large enough that sizing the block
     /// table from it would overflow.
     ///
-    /// upstream: `io.c:2244-2263`.
+    /// upstream: `io.c:2372-2391`.
     #[error("Invalid checksum count {count}")]
     InvalidCount {
         /// The rejected count.
@@ -88,7 +88,7 @@ pub enum SumHeadError {
     /// The block length is negative or past the protocol's ceiling
     /// (`max_block_length`).
     ///
-    /// upstream: `io.c:2265-2269` - `Invalid block length %ld`.
+    /// upstream: `io.c:2393-2397` - `Invalid block length %ld`.
     #[error("Invalid block length {blength}")]
     InvalidBlockLength {
         /// The rejected block length.
@@ -98,7 +98,7 @@ pub enum SumHeadError {
     /// Blocks are advertised while the block length is zero, which would make
     /// every block empty.
     ///
-    /// upstream: `io.c:2270-2274` - a SECOND, separately worded guard that
+    /// upstream: `io.c:2398-2402` - a SECOND, separately worded guard that
     /// runs only after the range check above has passed:
     ///
     /// ```c
@@ -117,7 +117,7 @@ pub enum SumHeadError {
 
     /// The strong-sum width is negative or past [`MAX_STRONG_SUM_LEN`].
     ///
-    /// upstream: `io.c:2286-2290`.
+    /// upstream: `io.c:2414-2418`.
     #[error("Invalid checksum length {s2length}")]
     InvalidStrongSumLength {
         /// The rejected strong-sum width.
@@ -126,7 +126,7 @@ pub enum SumHeadError {
 
     /// The trailing-block length is negative or wider than a whole block.
     ///
-    /// upstream: `io.c:2292-2296`.
+    /// upstream: `io.c:2420-2424`.
     #[error("Invalid remainder length {remainder}")]
     InvalidRemainder {
         /// The rejected remainder.
@@ -137,7 +137,7 @@ pub enum SumHeadError {
 impl From<SumHeadError> for io::Error {
     /// Maps a rejected `sum_head` onto the `RERR_PROTOCOL` (exit 2) path.
     ///
-    /// upstream: `io.c:2240-2297` `read_sum_head()` calls
+    /// upstream: `io.c:2368-2425` `read_sum_head()` calls
     /// `exit_cleanup(RERR_PROTOCOL)` on any out-of-range field.
     fn from(error: SumHeadError) -> Self {
         protocol_violation(error.to_string())
@@ -146,7 +146,7 @@ impl From<SumHeadError> for io::Error {
 
 /// Block geometry shared by a delta body and the `sum_head` that precedes it.
 ///
-/// upstream: `rsync.h:1023` `struct sum_struct`, serialised by
+/// upstream: `rsync.h:1056` `struct sum_struct`, serialised by
 /// `io.c:write_sum_head()` and parsed by `io.c:read_sum_head()`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SumHead {
@@ -209,10 +209,10 @@ impl SumHead {
     /// `vec![0u8; s2length]`), so an unbounded header from an authenticated
     /// but untrusted peer is a memory-exhaustion vector.
     const fn check(self, max_blength: u32) -> Result<(), SumHeadError> {
-        // upstream: io.c:2244-2248 - the field is signed on the wire, so a negative
+        // upstream: io.c:2372-2376 - the field is signed on the wire, so a negative
         // count arrives here as a u32 above `i32::MAX` and is rejected.
         //
-        // upstream: io.c:2249-2263 - the block table is sized `count *
+        // upstream: io.c:2377-2391 - the block table is sized `count *
         // (4 + s2length)`; bound the first factor so that product cannot
         // overflow on a 32-bit target either.
         if self.count > i32::MAX as u32 || self.count as usize > usize::MAX / MAX_BLOCK_ENTRY_LEN {
@@ -220,7 +220,7 @@ impl SumHead {
                 count: self.count as i32,
             });
         }
-        // upstream: io.c:2265-2269 - blength in [0, max_blength]. This is the
+        // upstream: io.c:2393-2397 - blength in [0, max_blength]. This is the
         // RANGE check only; upstream words the zero case separately below and
         // reaches it only once the range check has passed, so the two must
         // stay ordered and must not be folded into one condition.
@@ -229,19 +229,19 @@ impl SumHead {
                 blength: self.blength as i32,
             });
         }
-        // upstream: io.c:2270-2274 - `if (sum->count && sum->blength == 0)`,
+        // upstream: io.c:2398-2402 - `if (sum->count && sum->blength == 0)`,
         // reported as "Invalid zero block length". Blocks advertised over a
         // zero-length block would make every block empty.
         if self.count > 0 && self.blength == 0 {
             return Err(SumHeadError::ZeroBlockLength);
         }
-        // upstream: io.c:2286-2290 - s2length in [0, xfer_sum_len].
+        // upstream: io.c:2414-2418 - s2length in [0, xfer_sum_len].
         if self.s2length > MAX_STRONG_SUM_LEN {
             return Err(SumHeadError::InvalidStrongSumLength {
                 s2length: self.s2length as i32,
             });
         }
-        // upstream: io.c:2292-2296 - remainder in [0, blength].
+        // upstream: io.c:2420-2424 - remainder in [0, blength].
         if self.remainder > self.blength {
             return Err(SumHeadError::InvalidRemainder {
                 remainder: self.remainder as i32,
@@ -263,7 +263,7 @@ impl SumHead {
     /// well-behaved header - whose `s2length` never exceeds `xfer_sum_len` -
     /// untouched.
     ///
-    /// upstream: io.c:2286 read_sum_head() - `if (sum->s2length < 0 ||
+    /// upstream: io.c:2414 read_sum_head() - `if (sum->s2length < 0 ||
     /// sum->s2length > xfer_sum_len) exit_cleanup(RERR_PROTOCOL)`.
     ///
     /// # Errors
@@ -316,7 +316,7 @@ impl SumHead {
 
     /// Total basis length this geometry covers.
     ///
-    /// upstream: `receiver.c:526-528` - `sum.flength = count * blength;
+    /// upstream: `receiver.c:553-555` - `sum.flength = count * blength;
     /// if (remainder) flength -= blength - remainder`. Append mode starts
     /// writing at this offset.
     #[inline]
@@ -339,7 +339,7 @@ impl SumHead {
     /// that does not describe the body it precedes fails here instead of
     /// indexing a block table that has no such entry.
     ///
-    /// upstream: `receiver.c:585-594`
+    /// upstream: `receiver.c:612-621`
     ///
     /// ```text
     /// i = -(i+1);
@@ -548,7 +548,7 @@ mod tests {
     ///
     /// The rejection must be [`SumHeadError::ZeroBlockLength`], not the
     /// neighbouring range check: upstream words these two cases differently
-    /// (`io.c:2258-2267`) and the 3.5.1 `checksum-zero-blocklen` cell greps the
+    /// (`io.c:2393-2402`) and the 3.5.1 `checksum-zero-blocklen` cell greps the
     /// sender's output for `Invalid zero block length` specifically.
     #[test]
     fn blocks_without_a_block_length_are_malformed() {
@@ -565,10 +565,10 @@ mod tests {
     ///
     /// Pinning the geometry alone would not catch a reworded message, and the
     /// wording is the whole reason the testsuite cell can observe the guard:
-    /// `checksum-zero-blocklen_test.py` fails the sender if the refusal does
+    /// `checksum-zero-blocklen.py` fails the sender if the refusal does
     /// not carry this string, even when the header is correctly rejected.
     ///
-    /// upstream: `io.c:2271` - `rprintf(FERROR, "Invalid zero block length
+    /// upstream: `io.c:2399` - `rprintf(FERROR, "Invalid zero block length
     /// [%s]\n", who_am_i())`. oc carries no `who_am_i()` suffix; the cell
     /// tests containment, so the bare literal satisfies it.
     #[test]
@@ -596,7 +596,7 @@ mod tests {
         );
     }
 
-    /// upstream: io.c:2242 - the block-length ceiling depends on the protocol:
+    /// upstream: io.c:2370 - the block-length ceiling depends on the protocol:
     /// `OLD_MAX_BLOCK_SIZE` (1 << 29) below 30, `MAX_BLOCK_SIZE` (1 << 17) from
     /// 30 on. Both ceilings are inclusive. Checking one side of the split
     /// alone would pass a decoder that ignored the protocol version.

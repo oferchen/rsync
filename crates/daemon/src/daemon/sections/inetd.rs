@@ -1,6 +1,6 @@
 // Inetd stdin detection for standalone daemon mode.
 //
-// upstream: clientserver.c:1810-1824 - `daemon_main()` checks
+// upstream: clientserver.c:1892-1910 - `daemon_main()` checks
 // `is_inetd_socket(STDIN_FILENO)` before entering the TCP accept loop. When
 // stdin is a connected IP stream (inetd invocation, or `RSYNC_CONNECT_PROG`,
 // whose `sock_exec()` hands the program a loopback TCP pair), the daemon
@@ -19,7 +19,7 @@
 /// On non-Unix platforms this always returns `false` since inetd-style
 /// invocation does not apply.
 ///
-/// upstream: clientserver.c:1761-1780 - `is_inetd_socket()`.
+/// upstream: clientserver.c:1850-1869 - `is_inetd_socket()`.
 #[cfg(unix)]
 fn is_stdin_socket() -> bool {
     is_inetd_socket(&io::stdin())
@@ -58,7 +58,7 @@ fn is_inetd_socket(fd: &impl std::os::fd::AsFd) -> bool {
     if peer.as_socket().is_some() {
         return true;
     }
-    // upstream 3.5.2: clientserver.c:1783-1806 - socket activation may supply a
+    // upstream 3.5.2: clientserver.c:1872-1888 - socket activation may supply a
     // connected Unix stream whose local endpoint has a name (non-empty sun_path).
     if peer.is_unix() {
         return sock.local_addr().is_ok_and(|local| {
@@ -83,13 +83,13 @@ fn is_stdin_socket() -> bool {
 /// descriptors, then exits. No TCP binding, signal registration, or
 /// daemonization occurs.
 ///
-/// upstream: clientserver.c:1812-1823 - when `is_inetd_socket(STDIN_FILENO)`
+/// upstream: clientserver.c:1896-1909 - when `is_inetd_socket(STDIN_FILENO)`
 /// is true, `daemon_main()` redirects stdout/stderr to `/dev/null` and calls
 /// `start_daemon(STDIN_FILENO, STDIN_FILENO)`.
 fn serve_inetd_session(options: RuntimeOptions) -> Result<(), DaemonError> {
     #[cfg(unix)]
     SESSION_PROCESS.store(true, Ordering::Relaxed);
-    // upstream: clientserver.c:1823 - start_daemon(STDIN_FILENO, STDIN_FILENO)
+    // upstream: clientserver.c:1909 - start_daemon(STDIN_FILENO, STDIN_FILENO)
     // reads and writes the one inherited socket; stdout is not the client.
     let socket = inherited_stdin_socket().map_err(|err| {
         let code = ExitCode::SocketIo;
@@ -102,7 +102,7 @@ fn serve_inetd_session(options: RuntimeOptions) -> Result<(), DaemonError> {
             .with_role(Role::Daemon),
         )
     })?;
-    // upstream: clientserver.c:1823 - the session socket is STDIN_FILENO.
+    // upstream: clientserver.c:1909 - the session socket is STDIN_FILENO.
     serve_socket_session(options, socket, 0, "inetd daemon session failed")
 }
 
@@ -111,7 +111,7 @@ fn serve_inetd_session(options: RuntimeOptions) -> Result<(), DaemonError> {
 /// The inetd path and a Windows daemon's per-connection session child both
 /// end up here: each process serves exactly one connection after loading the
 /// configuration itself, as upstream's `start_daemon()` does
-/// (clientserver.c:1434).
+/// (clientserver.c:1527).
 fn serve_socket_session(
     options: RuntimeOptions,
     socket: TcpStream,
@@ -161,14 +161,14 @@ fn serve_socket_session(
 
     log_missing_chown_capability(&modules, log_sink.as_ref());
 
-    // upstream: clientserver.c:1823 - `start_daemon(STDIN_FILENO, STDIN_FILENO)`.
+    // upstream: clientserver.c:1909 - `start_daemon(STDIN_FILENO, STDIN_FILENO)`.
     // Under inetd, fd 0 IS the connected socket, so `client_addr()` skips the
     // environment arm entirely and `client_sockaddr()` reads the real peer via
-    // `getpeername` (clientname.c:319-327). A fabricated address here would
+    // `getpeername` (clientname.c:79-82). A fabricated address here would
     // evaluate every `hosts allow` / `hosts deny` rule against the wrong peer.
     let peer_addr = match socket.peer_addr() {
         Ok(addr) => addr,
-        // upstream: clientname.c:323-326 - `getpeername` failure is fatal
+        // upstream: clientname.c:79-81 - `getpeername` failure is fatal
         // (`exit_cleanup(RERR_SOCKETIO)`), never a fallback address. Serving a
         // session whose peer cannot be named would evaluate the ACL against
         // nothing.
@@ -206,9 +206,9 @@ fn serve_socket_session(
     };
     let mut stream = DaemonStream::plain(socket);
 
-    // upstream: clientserver.c:1452-1455 - the inetd child runs the same
+    // upstream: clientserver.c:1536-1539 - the inetd child runs the same
     // `proxy protocol` gate as a forked listener child: start_daemon() is the
-    // shared entry point (daemon_main() calls it for an inetd socket at :1759).
+    // shared entry point (daemon_main() calls it for an inetd socket at :1909).
     let proxy_policy = ProxyProtocolPolicy::new(proxy_protocol, proxy_protocol_hosts);
     let peer_addr =
         match admit_proxy_protocol_peer(&mut stream, peer_addr, &proxy_policy, log_sink.as_ref()) {
@@ -295,7 +295,7 @@ mod inetd_tests {
     /// A local socket on stdin (an ADB shell without a PTY) is the launcher's
     /// own I/O channel, not a client connection. Treating it as inetd leaves
     /// the daemon's port unbound and logs `connect from UNKNOWN`.
-    /// upstream: clientserver.c:1775-1779 accepts only AF_INET/AF_INET6.
+    /// upstream: clientserver.c:1864-1868 accepts only AF_INET/AF_INET6.
     #[cfg(unix)]
     #[test]
     fn unix_socketpair_is_not_an_inetd_socket() {
@@ -305,7 +305,7 @@ mod inetd_tests {
 
     /// An IP peer alone is not enough: inetd supplies a stream, and a
     /// connected datagram socket must not be served as one.
-    /// upstream: clientserver.c:1771 `type != SOCK_STREAM`.
+    /// upstream: clientserver.c:1860 `type != SOCK_STREAM`.
     #[cfg(unix)]
     #[test]
     fn connected_udp_socket_is_not_an_inetd_socket() {
@@ -320,8 +320,8 @@ mod inetd_tests {
     /// the process exits 255 without a trailer, and the daemon log holds the
     /// refusal line and no `connect from` line.
     ///
-    /// upstream: clientserver.c:1823 runs the inetd session through
-    /// `start_daemon()`, whose clientserver.c:1506-1532 checks log `Invalid
+    /// upstream: clientserver.c:1909 runs the inetd session through
+    /// `start_daemon()`, whose clientserver.c:1593-1619 checks log `Invalid
     /// daemon gid: %s` / `Invalid daemon uid: %s` and return -1.
     #[cfg(unix)]
     #[test]

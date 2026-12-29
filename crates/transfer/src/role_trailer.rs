@@ -49,13 +49,13 @@ pub(crate) use error_location;
 /// deletion, and `set_file_attrs()` step `recv_generator()` owns is tagged
 /// with this, whichever oc thread executes it.
 ///
-/// upstream: rsync.c:987-995 `who_am_i()`
+/// upstream: rsync.c:1074-1082 `who_am_i()`
 pub(crate) const GENERATOR: &str = "generator";
 
 /// Upstream's `who_am_i()` value in the receiver process, for the
 /// `set_file_attrs()` steps `recv_files()` owns.
 ///
-/// upstream: rsync.c:987-995 `who_am_i()`
+/// upstream: rsync.c:1074-1082 `who_am_i()`
 pub(crate) const RECEIVER: &str = "receiver";
 
 /// Returns the role trailer suffix for the sender role.

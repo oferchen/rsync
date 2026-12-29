@@ -1,6 +1,6 @@
 //! Receiver-side `munge symlinks` regression tests.
 //!
-//! Mirrors the on-disk transform upstream applies in `flist.c:1379-1383`:
+//! Mirrors the on-disk transform upstream applies in `flist.c:1398-1402`:
 //! when the daemon module has `munge symlinks = yes`, every symlink that the
 //! receiver materializes carries the `/rsyncd-munged/` prefix so that
 //! following the link cannot escape the module root. The complementary
@@ -8,10 +8,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `clientserver.c:1070-1082` - daemon resolves `munge_symlinks` from
+//! - `clientserver.c:1110-1122` - daemon resolves `munge_symlinks` from
 //!   `lp_munge_symlinks()` and aborts if `rsyncd-munged` already exists at
 //!   the module root.
-//! - `flist.c:1375-1379` - receiver prepends `SYMLINK_PREFIX` to the wire
+//! - `flist.c:1398-1402` - receiver prepends `SYMLINK_PREFIX` to the wire
 //!   target before the link is written to disk.
 
 use std::ffi::OsString;
@@ -77,7 +77,7 @@ fn plain_receiver_config() -> ServerConfig {
 
 #[test]
 fn receiver_prepends_munge_prefix_to_on_disk_symlink() {
-    // upstream: flist.c:1299-1301 - the receiver-side prepend is the only
+    // upstream: flist.c:1318-1320 - the receiver-side prepend is the only
     // signal that the daemon enabled `munge symlinks`. Verify the on-disk
     // link carries the `/rsyncd-munged/` prefix so following it lands inside
     // the module root.
@@ -102,7 +102,7 @@ fn receiver_prepends_munge_prefix_to_on_disk_symlink() {
         on_disk,
         std::path::Path::new("/rsyncd-munged//etc/passwd"),
         "receiver must prepend `/rsyncd-munged/` so following the link \
-         cannot escape the module root (upstream flist.c:1351-1355)",
+         cannot escape the module root (upstream flist.c:1370-1374)",
     );
 }
 
@@ -130,13 +130,13 @@ fn receiver_prepends_munge_prefix_to_on_disk_symlink() {
 /// on `symlinkat` returning EEXIST over it. That only worked because
 /// oc had no directory arm in its obstacle removal: upstream's
 /// `atomic_create` sets `dir_in_the_way` and `delete_item` `rmdir`s an
-/// empty directory (`generator.c:2469`, `delete.c:222-226`), so the
+/// empty directory (`generator.c:2951`, `delete.c:313-321`), so the
 /// symlink lands and there is no error to surface. The old fixture's
 /// closing assertion - "the planted directory must persist" - asserted
 /// the defect. A path COMPONENT is the right vehicle: `delete_item`
 /// only ever clears the leaf, so no removal can make way for this one.
 ///
-/// upstream: generator.c:2043 atomic_create -> do_symlink - EACCES is
+/// upstream: generator.c:2446 atomic_create -> do_symlink - EACCES is
 /// non-fatal (increment io_error and continue); every other class is
 /// a security boundary the receiver must surface.
 #[cfg(unix)]
@@ -203,7 +203,7 @@ fn create_symlinks_surfaces_non_eacces_error() {
 ///    the exact second. Upstream's diff drops nanoseconds; matching seconds is
 ///    the load-bearing invariant.
 ///
-/// upstream: generator.c:2044 `set_file_attrs(fname, file, NULL, NULL, 0)`
+/// upstream: generator.c:2447 `set_file_attrs(fname, file, NULL, NULL, 0)`
 /// upstream: rsync.c:set_times() uses `lutimes`/`utimensat(AT_SYMLINK_NOFOLLOW)`
 #[cfg(unix)]
 #[test]
@@ -282,10 +282,10 @@ fn receiver_writes_unmunged_target_when_disabled() {
 /// prefix is applied at decode time and the safety check reads the munged
 /// value, which is always absolute.
 ///
-/// upstream: flist.c:1299,1521-1524 - the receiver prepends `SYMLINK_PREFIX`
-/// while decoding the file list; generator.c:1951 then evaluates
+/// upstream: flist.c:1318,1544-1547 - the receiver prepends `SYMLINK_PREFIX`
+/// while decoding the file list; generator.c:2391 then evaluates
 /// `safe_symlinks && unsafe_symlink(sl, fname)` on that stored value, and
-/// util1.c:1664 rejects every absolute target. Measured against rsync 3.5.1:
+/// util1.c:1786 rejects every absolute target. Measured against rsync 3.5.1:
 /// a push into a `munge symlinks = yes` module with client `--safe-links`
 /// creates no symlinks at all, and each notice quotes the munged target.
 /// Checking the pre-munge wire target instead would create the safe ones -
@@ -314,7 +314,7 @@ fn munging_receiver_with_safe_links_skips_even_a_safe_relative_target() {
         std::fs::symlink_metadata(dest.join("rel_link")).is_err(),
         "the munged target `/rsyncd-munged/real_file.txt` is absolute, so \
          --safe-links must skip it exactly as upstream does \
-         (generator.c:1951 reads the post-munge target)",
+         (generator.c:2391 reads the post-munge target)",
     );
 }
 
@@ -345,7 +345,7 @@ fn munging_receiver_without_safe_links_still_creates_the_munged_link() {
         on_disk,
         std::path::Path::new("/rsyncd-munged/real_file.txt"),
         "without --safe-links the munged link is created \
-         (upstream flist.c:1299,1521-1524; measured against rsync 3.5.0)",
+         (upstream flist.c:1318,1544-1547; measured against rsync 3.5.0)",
     );
 }
 
@@ -377,6 +377,6 @@ fn plain_receiver_with_safe_links_creates_a_safe_relative_target() {
         on_disk,
         std::path::Path::new("real_file.txt"),
         "an in-tree relative target is safe and must be created \
-         (generator.c:1951 / util1.c:1664)",
+         (generator.c:2391 / util1.c:1786)",
     );
 }

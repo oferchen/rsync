@@ -3,7 +3,7 @@
 use super::super::filter_str::{Xflags, add_rule, rule_len};
 use crate::client::{DirMergeOptions, FilterRuleSpec};
 
-/// The flags every daemon module directive passes (clientserver.c:933-952).
+/// The flags every daemon module directive passes (clientserver.c:973-992).
 const MODULE: Xflags = Xflags {
     old_prefixes: false,
     abs_if_slash: true,

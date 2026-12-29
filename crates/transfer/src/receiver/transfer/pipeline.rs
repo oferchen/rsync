@@ -7,8 +7,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `receiver.c:736` - `recv_files()` main reception loop
-//! - `generator.c:2157-2163` - phase 1 vs phase 2 checksum length selection
+//! - `receiver.c:1002` - `recv_files()` main reception loop
+//! - `generator.c:3119-3125` - phase 1 vs phase 2 checksum length selection
 //! - `io.c:perform_io()` - upstream bidirectional I/O batching via `select()`
 
 use std::collections::VecDeque;
@@ -50,14 +50,14 @@ type InFlightFile = (usize, PathBuf, FileEntry, u32);
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c:1187` - `write_to_device = write_devices && IS_DEVICE(st.st_mode)`,
+/// - `receiver.c:1328` - `write_to_device = write_devices && IS_DEVICE(st.st_mode)`,
 ///   where `st` is the `do_fstat()` of the opened destination/basis descriptor
-///   (`receiver.c:1160-1162`), never the file-list entry.
-/// - `receiver.c:1092` - that descriptor is opened via `do_open_atfd()`, which
-///   forces `O_NOFOLLOW` (`syscall.c:4016`), so a symlinked destination is not
+///   (`receiver.c:1301-1303`), never the file-list entry.
+/// - `receiver.c:1229` - that descriptor is opened via `do_open_atfd()`, which
+///   forces `O_NOFOLLOW` (`syscall.c:4662`), so a symlinked destination is not
 ///   followed into a device; `symlink_metadata` is the same decision.
-/// - `rsync.h:1396` - `IS_DEVICE(mode)` is `S_ISCHR(mode) || S_ISBLK(mode)`. FIFOs
-///   and sockets are `IS_SPECIAL` (`rsync.h:1395`) and are NOT device targets.
+/// - `rsync.h:1459` - `IS_DEVICE(mode)` is `S_ISCHR(mode) || S_ISBLK(mode)`. FIFOs
+///   and sockets are `IS_SPECIAL` (`rsync.h:1458`) and are NOT device targets.
 #[cfg(unix)]
 fn destination_is_device(path: &std::path::Path) -> bool {
     use std::os::unix::fs::FileTypeExt;
@@ -81,7 +81,7 @@ fn destination_is_device(_path: &std::path::Path) -> bool {
 /// [`PipelineState`] tracks the outstanding wire requests, while the response
 /// handler additionally needs an [`InFlightFile`] per request. Upstream needs
 /// no such pairing: its receiver reads the index off the wire and then looks
-/// the file up by it (`rsync.c:322-431`), so the two can never disagree. Two
+/// the file up by it (`rsync.c:327-436`), so the two can never disagree. Two
 /// parallel queues can, because an entry is dropped out of band when the sender
 /// declines a file (`MSG_NO_SEND`). A single missed drop does not fail loudly;
 /// it silently pairs every later response with the wrong file.
@@ -118,7 +118,7 @@ impl InFlightRequests {
     /// Removes the request that a reply for `ndx` answers, with its file state.
     ///
     /// The sender works through the requests in the order it reads them
-    /// (sender.c:556 `send_files()`), so that is the oldest one.
+    /// (sender.c:605 `send_files()`), so that is the oldest one.
     ///
     /// # Errors
     ///
@@ -149,7 +149,7 @@ impl InFlightRequests {
     /// was found. The two parallel queues are pushed and popped in lockstep, so
     /// the position `wire` reports addresses the same entry in `files`.
     ///
-    /// upstream: io.c:1232-1281 `got_flist_entry_status(FES_NO_SEND, ndx)`
+    /// upstream: io.c:1319-1370 `got_flist_entry_status(FES_NO_SEND, ndx)`
     /// retires the declined entry by index, not by the receiver's window front.
     fn retire_by_ndx(&mut self, ndx: i32) -> bool {
         match self.wire.retire_ndx(ndx) {
@@ -163,7 +163,7 @@ impl InFlightRequests {
 
     /// Retires the request a sender declined (`MSG_NO_SEND`), wherever it sits
     /// in the window: the sender emits the message the moment an open fails
-    /// (sender.c:678,733,761), ahead of replies it has yet to write.
+    /// (sender.c:747,816,846), ahead of replies it has yet to write.
     ///
     /// The sender has already set its I/O error, which is what makes the run
     /// exit 23, so dropping the file is correct and not fatal.
@@ -173,7 +173,7 @@ impl InFlightRequests {
     /// A decline for an index that was never requested, see
     /// [`unrequested_decline`].
     ///
-    /// upstream: io.c:1854-1863 -> `got_flist_entry_status(FES_NO_SEND, ndx)`
+    /// upstream: io.c:1959-1975 -> `got_flist_entry_status(FES_NO_SEND, ndx)`
     /// retires the entry by index, not by any window front.
     fn retire_declined(&mut self, ndx: i32) -> io::Result<()> {
         if self.retire_by_ndx(ndx) {
@@ -197,7 +197,7 @@ impl InFlightRequests {
 
 /// The error for a decline that names no outstanding request: the two ends no
 /// longer agree on what was asked for. upstream aborts with `RERR_PROTOCOL`
-/// when `ndx < flist->ndx_start` (io.c:1228-1229).
+/// when `ndx < flist->ndx_start` (io.c:1322-1323).
 fn unrequested_decline(ndx: i32, awaited: i32) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -219,7 +219,7 @@ pub(super) fn sender_dropped_an_echo() -> io::Error {
 
 /// Result type for the pipelined transfer closure:
 /// `(files_transferred, transferred_file_size, bytes, literal, matched, redo_indices,
-/// delayed_updates)`. `transferred_file_size` mirrors upstream `receiver.c:800`
+/// delayed_updates)`. `transferred_file_size` mirrors upstream `receiver.c:847`
 /// `stats.total_transferred_size += F_LENGTH(file)`, summed at the same point as
 /// `files_transferred`.
 type PipelineResult = (usize, u64, u64, u64, u64, Vec<usize>, Vec<DelayedUpdate>);
@@ -229,7 +229,7 @@ type PipelineResult = (usize, u64, u64, u64, u64, Vec<usize>, Vec<DelayedUpdate>
 /// Mirrors upstream's sparse negation on the redo pass: on entering the redo
 /// after an append transfer, `recv_files` runs `if (append_mode) sparse_files =
 /// -sparse_files;`, and every downstream write path gates on `sparse_files > 0`
-/// (receiver.c:343,498; fileio.c:159,204). The redo rewrites the file from
+/// (receiver.c:364,524; fileio.c:165,227). The redo rewrites the file from
 /// scratch, so the append+sparse interaction no longer holds and sparse must be
 /// disabled for the resend. A non-redo pass, or a redo that was not append mode,
 /// keeps sparse as configured.
@@ -247,14 +247,14 @@ pub(in crate::receiver) enum Settled {
     /// Already in place, found in an alternate directory, or a device or
     /// special file made here: confirmed under `--remove-source-files` only.
     ///
-    /// upstream: generator.c:2011, :2101, :2144, :2199, :2295 -
+    /// upstream: generator.c:2414, :2504, :2547, :2634, :2735 -
     /// `remove_source_files == 1`.
     InPlace,
     /// A symlink made here: "one of the items that the old
     /// `--remove-sent-files` option would remove", so either spelling
     /// confirms it.
     ///
-    /// upstream: generator.c:2057-2061 - `if (remove_source_files)`.
+    /// upstream: generator.c:2460-2464 - `if (remove_source_files)`.
     SymlinkCreated,
 }
 
@@ -262,7 +262,7 @@ impl ReceiverContext {
     /// Sends `MSG_SUCCESS(ndx)` for each confirmed flat index when
     /// `--remove-source-files` is active; otherwise discards them.
     ///
-    /// upstream: receiver.c:1342-1343 and receiver.c:730-731 -
+    /// upstream: receiver.c:1502-1503 and receiver.c:777-778 -
     /// `if (remove_source_files || ...) send_msg_success(fname, ndx)`.
     pub(in crate::receiver) fn send_source_removals<W>(
         &self,
@@ -284,9 +284,9 @@ impl ReceiverContext {
     /// Sends `MSG_SUCCESS(ndx)` for an entry the generator settled without
     /// requesting it, so the sender removes its source.
     ///
-    /// upstream: generator.c:2297-2300 `return_with_success:` -
+    /// upstream: generator.c:2737-2740 `return_with_success:` -
     /// `if (!dry_run) send_msg_success(fname, ndx)`, reached from every
-    /// `goto return_with_success`; io.c:1207 keeps a batch-only generator
+    /// `goto return_with_success`; io.c:1286 keeps a batch-only generator
     /// silent.
     pub(in crate::receiver) fn send_generator_success<W>(
         &self,
@@ -326,9 +326,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:251-346` - `rwrite()`: `am_server` sends the frame and returns,
+    /// - `log.c:545-642` - `rwrite()`: `am_server` sends the frame and returns,
     ///   otherwise `FERROR_XFER`/`FWARNING` go to stderr and `FINFO` to stdout
-    /// - `receiver.c:1104-1107` - the `failed verification` warning/error text
+    /// - `receiver.c:1241-1244` - the `failed verification` warning/error text
     fn emit_pipeline_messages<W>(
         &self,
         writer: &mut W,
@@ -353,7 +353,7 @@ impl ReceiverContext {
     /// disk thread produced them, so a file's `MSG_SUCCESS` and the warnings
     /// of the files around it reach the peer in file order.
     ///
-    /// upstream: receiver.c:1345-1376 - each file's success or
+    /// upstream: receiver.c:1505-1538 - each file's success or
     /// failed-verification report is sent before the next file is received.
     fn emit_drain_events<W>(
         &self,
@@ -391,9 +391,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/cleanup.c:243-254` - `_exit_cleanup()` flushes queued
+    /// - `cleanup.c:263-274` - `_exit_cleanup()` flushes queued
     ///   messages on the fatal path.
-    /// - `rsync-3.5.2/rsync.c:897-900` - the backup failure that makes this
+    /// - `rsync.c:956-959` - the backup failure that makes this
     ///   path reachable.
     fn drain_or_report<W, F>(
         &self,
@@ -446,7 +446,7 @@ impl ReceiverContext {
         progress: &mut Option<&mut dyn crate::TransferProgressCallback>,
         // The connection-wide NDX diff-state codecs. Upstream io.c::write_ndx /
         // read_ndx keep a single static prev_positive/prev_negative for the whole
-        // connection; the phase-2 redo pass (generator.c:2178-2216) re-requests a
+        // connection; the phase-2 redo pass (generator.c:3140-3180) re-requests a
         // file through that SAME state. The caller therefore threads one codec
         // pair through both the phase-1 and the redo call so the redo request's
         // positive NDX diff-encodes against the last phase-1 index, not a reset
@@ -457,7 +457,7 @@ impl ReceiverContext {
         ndx_write_codec: &mut MonotonicNdxWriter,
         ndx_read_codec: &mut NdxCodecEnum,
         // Write the phase-ending NDX_DONE once the last request is out, as
-        // upstream's generator does without INC_RECURSE (generator.c:2917-2919),
+        // upstream's generator does without INC_RECURSE (generator.c:3368-3370),
         // instead of leaving it to `finalize_transfer`.
         end_phase_after_requests: bool,
     ) -> io::Result<PipelineResult> {
@@ -530,7 +530,7 @@ impl ReceiverContext {
                 && self.compat_flags.is_some_and(|f| {
                     !f.contains(protocol::CompatibilityFlags::AVOID_XATTR_OPTIMIZATION)
                 }),
-            // upstream: receiver.c:777-789 - a phase-2 redo negates append_mode
+            // upstream: receiver.c:824-836 - a phase-2 redo negates append_mode
             // (`append_mode = -append_mode`), so the re-request is a full
             // transfer that overwrites the file rather than appending to a
             // prefix the verify pass already rejected.
@@ -549,7 +549,7 @@ impl ReceiverContext {
         // holds a borrow into `self.file_list`.
         let mut pipeline = InFlightRequests::new(pipeline_config);
         let mut files_transferred = 0usize;
-        // upstream: receiver.c:800 stats.total_transferred_size += F_LENGTH(file),
+        // upstream: receiver.c:847 stats.total_transferred_size += F_LENGTH(file),
         // summed at the same point as files_transferred.
         let mut transferred_file_size = 0u64;
         let mut bytes_received = 0u64;
@@ -572,11 +572,11 @@ impl ReceiverContext {
         } else {
             None
         };
-        // upstream: generator.c:2371-2399 - with `--inplace --backup` the DELTA
+        // upstream: generator.c:2806-2825 - with `--inplace --backup` the DELTA
         // path's pre-image backup is made by the generator at basis-selection
         // time and selected as the basis (FNAMECMP_BACKUP), so thread the same
         // backup config into the basis search. The redo pass is excluded,
-        // mirroring generator.c:2659 `make_backups = -make_backups` ("avoid
+        // mirroring generator.c:3149 `make_backups = -make_backups` ("avoid
         // dup backup w/inplace") - the phase-1 backup must not be overwritten
         // with the now-partial destination.
         let inplace_backup_config = if self.config.write.inplace && !is_redo_pass {
@@ -588,13 +588,13 @@ impl ReceiverContext {
         //
         // `--delay-updates` with no explicit `--partial-dir` stages through the
         // implicit `.~tmp~` beside each destination file:
-        // upstream options.c:2627-2628 `if (delay_updates && !partial_dir)
+        // upstream options.c:3052-3053 `if (delay_updates && !partial_dir)
         // partial_dir = tmp_partialdir;` (`static char tmp_partialdir[] = ".~tmp~"`).
         //
         // The substitution belongs here, on the receiver, rather than on the
         // option value itself: upstream keeps the implicit directory off the wire
         // by comparing the pointer against `tmp_partialdir` before forwarding
-        // `--partial-dir` (options.c:3062-3065), sending only `--delay-updates`
+        // `--partial-dir` (options.c:3622-3625), sending only `--delay-updates`
         // so the peer re-derives `.~tmp~` for itself. oc builds its argv from
         // `ClientConfig`, which this never touches, so the same split holds
         // without threading provenance through the option value.
@@ -615,12 +615,12 @@ impl ReceiverContext {
             sandbox: setup.sandbox.clone(),
             temp_dir: self.config.temp_dir.as_ref().map(PathBuf::from),
             metadata_opts: Some(setup.metadata_opts.clone()),
-            // upstream: receiver.c:949-952 - the receiver negates make_backups
+            // upstream: receiver.c:1023-1026 - the receiver negates make_backups
             // for the redo pass only under `--partial` without a partial-dir
             // ("prevents double backup"): the failed first pass already backed
             // up the original when it kept the partial over the destination.
             // Any other redo commit backs up the destination like a first-pass
-            // one. The generator's own negation (generator.c:2703) is the
+            // one. The generator's own negation (generator.c:3149) is the
             // `inplace_backup_config` gate above.
             backup: if is_redo_pass && partial_mode == PartialMode::Partial {
                 None
@@ -640,7 +640,7 @@ impl ReceiverContext {
             served_root: self.config.connection.served_root.clone(),
             ..DiskCommitConfig::default()
         };
-        // upstream: receiver.c:1088,1101 - `stdout_format_has_i` and `read_batch`
+        // upstream: receiver.c:1227,1238 - `stdout_format_has_i` and `read_batch`
         // are globals in `recv_files()`; here they travel with the mediator that
         // owns the verification result.
         let mut pipelined_receiver =
@@ -684,7 +684,7 @@ impl ReceiverContext {
             let mut phase_ended = false;
 
             loop {
-                // upstream: io.c:768 - perform_io() acts on got_kill_signal at
+                // upstream: io.c:807 - perform_io() acts on got_kill_signal at
                 // its loop boundary, never mid-frame. Same here: a shutdown
                 // request between two file responses aborts the loop, and the
                 // `pipelined_receiver.shutdown()` below hands the disk thread
@@ -721,11 +721,11 @@ impl ReceiverContext {
 
                     // The phase-2 redo takes this same path: upstream re-enters
                     // the ordinary `recv_generator()` for a redo index
-                    // (generator.c:2200), so the redo re-stats the destination,
+                    // (generator.c:3163), so the redo re-stats the destination,
                     // re-runs the basis selection, and re-sends a block
-                    // signature via `generate_and_send_sums()` (generator.c:1967)
+                    // signature via `generate_and_send_sums()` (generator.c:2906)
                     // - only with `csum_length = SUM_LENGTH` and `append_mode`
-                    // negated (generator.c:2178,2186), both already applied by
+                    // negated (generator.c:3140,3148), both already applied by
                     // the caller and by `request_config` above. The retained
                     // in-place partial IS the redo's basis.
                     if !batch.is_empty() {
@@ -834,7 +834,7 @@ impl ReceiverContext {
                         for ((file_idx, file_entry, file_path, base_iflags), mut basis_result) in
                             batch.into_iter().zip(sig_results)
                         {
-                            // upstream: generator.c:2904-2913 - the keepalive
+                            // upstream: generator.c:3355-3364 - the keepalive
                             // checks of the entries since the last record, which
                             // wrote nothing (receiver::loopchk).
                             if !is_redo_pass {
@@ -856,15 +856,15 @@ impl ReceiverContext {
                                 }
                                 continue;
                             }
-                            // upstream: generator.c:2355-2357 - `rsyserr(FERROR,
+                            // upstream: generator.c:2789-2791 - `rsyserr(FERROR,
                             // errno, "failed to open %s, continuing",
                             // full_fname(fnamecmp))`. `FERROR` leaves
-                            // `got_xfer_error` clear (log.c:417-418), so the
+                            // `got_xfer_error` clear (log.c:606-607), so the
                             // exit code is unchanged. Emitted here, on the
                             // session thread and in request order, ahead of the
                             // whole-file request for the same entry.
                             if let Some(error) = basis_result.open_failure.take() {
-                                // upstream: syscall.c:2991-3002 - a confinement
+                                // upstream: syscall.c:3394-3405 - a confinement
                                 // refusal prints as ELOOP.
                                 let shown = fast_io::refusal_errno::reported_refusal(&error);
                                 // `fnamecmp` is the partial file when that was
@@ -883,14 +883,14 @@ impl ReceiverContext {
                                     ),
                                 );
                             }
-                            // upstream: generator.c:606,598 - before requesting
+                            // upstream: generator.c:652,687 - before requesting
                             // the file the generator diffs the sender's xattrs
                             // against the basis (fnamecmp) and requests every
                             // abbreviated value it cannot resolve locally. Use
                             // the same basis the delta selected so --fuzzy /
                             // --link-dest / --compare-dest / --partial-dir bases
                             // drive the resolution in upstream's priority order.
-                            // upstream: generator.c:2491-2493 - INFO_GTE(BACKUP, 1)
+                            // upstream: generator.c:2930-2932 - INFO_GTE(BACKUP, 1)
                             // "backed up X to Y" for the `--inplace --backup`
                             // delta-path pre-image copy made during basis
                             // selection. Emitted here, on the session thread,
@@ -926,7 +926,7 @@ impl ReceiverContext {
                             )?;
 
                             pipeline.push(pending, (file_idx, file_path, file_entry, base_iflags));
-                            // upstream: generator.c:2908 - the entry's own check,
+                            // upstream: generator.c:3359 - the entry's own check,
                             // now that its request is buffered.
                             if !is_redo_pass {
                                 self.keepalive_checks_before(file_idx + 1, writer)?;
@@ -949,7 +949,7 @@ impl ReceiverContext {
                     }
                     if candidates.is_finished() {
                         // upstream: generate_files() checks every entry before its NDX_DONE
-                        // (generator.c:2904-2919): those after the last record are checked here.
+                        // (generator.c:3355-3370): those after the last record are checked here.
                         self.keepalive_checks_before(self.file_list.len(), writer)?;
                         self.write_phase_end(writer)?;
                         phase_ended = true;
@@ -969,7 +969,7 @@ impl ReceiverContext {
                 // Process one answer to a previously flushed request. Read
                 // marker-aware: an INC_RECURSE sub-list segment can arrive just
                 // before any reply, and this receiver, as the sink, takes it in.
-                // upstream: rsync.c:322-431 read_ndx_and_attrs().
+                // upstream: rsync.c:328-451 read_ndx_and_attrs().
                 let reply = read_reply(
                     &mut *reader,
                     &mut *ndx_read_codec,
@@ -984,7 +984,7 @@ impl ReceiverContext {
                         flushed_pending = flushed_pending.saturating_sub(1);
                         continue;
                     }
-                    // upstream: receiver.c:852-876 - the sender ended the phase
+                    // upstream: receiver.c:917-950 - the sender ended the phase
                     // with requests unanswered. Upstream's receiver tracks no
                     // outstanding requests and takes the NDX_DONE as the phase
                     // advance, so the pass ends here and the rest of the window
@@ -998,7 +998,7 @@ impl ReceiverContext {
                     pipeline.take_answered(wire_ndx)?;
                 flushed_pending = flushed_pending.saturating_sub(1);
 
-                // upstream: sender.c:303-305 - a non-transfer item is logged by
+                // upstream: sender.c:306-308 - a non-transfer item is logged by
                 // the sender and echoed back via write_ndx_and_attrs(); nothing
                 // follows its attributes.
                 if base_iflags & crate::generator::ItemFlags::ITEM_TRANSFER == 0 {
@@ -1014,7 +1014,7 @@ impl ReceiverContext {
                     continue;
                 }
 
-                // upstream: receiver.c:724-725 DEBUG_GTE(RECV, 1)
+                // upstream: receiver.c:769-770 DEBUG_GTE(RECV, 1)
                 debug_log!(Recv, 1, "recv_files({})", file_entry.path().display());
 
                 let response_ctx = ResponseContext {
@@ -1051,7 +1051,7 @@ impl ReceiverContext {
                     &mut token_reader,
                 )?;
 
-                // upstream: receiver.c:687 - the sum read here stays in
+                // upstream: receiver.c:722 - the sum read here stays in
                 // `sender_file_sum` for the log_item() that follows.
                 if self.daemon_log_active {
                     self.sender_file_sum.set(crate::progress::file_sum_buf(
@@ -1064,7 +1064,7 @@ impl ReceiverContext {
                     result.expected_checksum,
                     result.checksum_len,
                     file_path,
-                    // upstream: receiver.c:1105 - the verification-failure line
+                    // upstream: receiver.c:1242 - the verification-failure line
                     // names `f_name(file, ..)`, not the joined destination path.
                     file_entry.path().clone(),
                     file_idx,
@@ -1079,13 +1079,13 @@ impl ReceiverContext {
                     })?;
                 metadata_errors.extend(disk_meta_errors);
 
-                // upstream: receiver.c:1079-1085 - a committed file (recv_ok == 1)
+                // upstream: receiver.c:1185-1224 - a committed file (recv_ok == 1)
                 // gets an immediate MSG_SUCCESS so the sender can unlink its
                 // --remove-source-files source. Emit for every file the drain
                 // just confirmed committed.
                 self.emit_drain_events(writer, &mut pipelined_receiver)?;
 
-                // upstream: io.c:838 stats.total_read only counts bytes read
+                // upstream: io.c:887 stats.total_read only counts bytes read
                 // off the wire. Matched-from-basis bytes never traverse the
                 // read fd, so exclude them from bytes_received.
                 bytes_received += result.literal_bytes;
@@ -1095,7 +1095,7 @@ impl ReceiverContext {
                 transferred_file_size += file_entry.size();
 
                 {
-                    // upstream: generator.c:1962-1974 - the transfer itemize is
+                    // upstream: generator.c:2363-2375 - the transfer itemize is
                     // emitted right after the file request. With
                     // log_before_transfer == 0 (`am_server`) the row is logged
                     // after the transfer, so a server-mode receiver emits it
@@ -1120,7 +1120,7 @@ impl ReceiverContext {
                         file_bytes: result.total_bytes,
                         total_file_bytes: Some(file_entry.size()),
                         files_done: files_done_offset + files_transferred,
-                        // upstream: progress.c:80-83 - `to-chk` counts down by
+                        // upstream: progress.c:87-90 - `to-chk` counts down by
                         // file-list position (set_current_file_index(), the
                         // flat index here) over every entry received so far.
                         total_files: self.file_list.len(),
@@ -1130,7 +1130,7 @@ impl ReceiverContext {
                         // streaming INC_RECURSE driver passes `flist_eof`, which
                         // is false until the last sub-list arrives - upstream
                         // renders `ir-chk` while the list is still growing and
-                        // `to-chk` once complete. upstream: progress.c:80-83
+                        // `to-chk` once complete. upstream: progress.c:87-90
                         // rprint_progress.
                         flist_eof: flist_complete,
                     };
@@ -1146,7 +1146,7 @@ impl ReceiverContext {
             )?;
             metadata_errors.extend(disk_meta_errors);
 
-            // upstream: receiver.c:1079-1085 - flush MSG_SUCCESS for the final
+            // upstream: receiver.c:1185-1224 - flush MSG_SUCCESS for the final
             // batch of files the blocking drain just confirmed committed, so the
             // sender unlinks their --remove-source-files sources.
             self.emit_drain_events(writer, &mut pipelined_receiver)?;
@@ -1158,7 +1158,7 @@ impl ReceiverContext {
                 self.note_hardlink_verified(update.file_index);
             }
 
-            // upstream: generator.c:2210 finish_hard_link() itemizes every
+            // upstream: generator.c:2645 finish_hard_link() itemizes every
             // follower once the leader completes, before the phase-1 NDX_DONE.
             // Emit through the request-phase NDX diff-state (never the redo
             // pass, which carries no new followers) so a pushing client's
@@ -1239,7 +1239,7 @@ impl ReceiverContext {
     /// Writes the xattr request that follows an `ITEM_REPORT_XATTR` row: the
     /// abbreviated values the destination entry does not hold.
     ///
-    /// upstream: generator.c:641 - `send_xattr_request(NULL, file, ...)`, under
+    /// upstream: generator.c:687 - `send_xattr_request(NULL, file, ...)`, under
     /// the `preserve_xattrs && do_xfers` gate four lines above it.
     fn write_item_xattr_request<W: Write + ?Sized>(
         &self,
@@ -1270,8 +1270,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:584-587` - `write_ndx()` + `write_shortint(iflags)`
-    /// - `sender.c:295-297` - the sender logs the row, then echoes the attrs
+    /// - `generator.c:673-676` - `write_ndx()` + `write_shortint(iflags)`
+    /// - `sender.c:306-308` - the sender logs the row, then echoes the attrs
     #[allow(clippy::too_many_arguments)]
     fn send_no_transfer_itemize<W: Write + ?Sized>(
         &self,
@@ -1287,7 +1287,7 @@ impl ReceiverContext {
         let wire_ndx = self.itemize_wire_ndx(file_idx);
         ndx_write_codec.write_ndx(&mut *writer, wire_ndx)?;
         writer.write_all(&((base_iflags & 0xFFFF) as u16).to_le_bytes())?;
-        // upstream: generator.c:633-639 - the request for the abbreviated
+        // upstream: generator.c:679-685 - the request for the abbreviated
         // values the destination entry (fnamecmp == fname) does not hold. A
         // row never carries ITEM_XNAME_FOLLOWS, so the `want_xattr_optim`
         // exception cannot apply.
@@ -1325,19 +1325,19 @@ impl ReceiverContext {
     /// The plan carries non-transfer items too - a new directory, a new symlink,
     /// an attribute-only regular-file change - because upstream's `itemize()`
     /// writes NDX + iflags for every entry with significant flags, not just the
-    /// ones with `ITEM_TRANSFER` (generator.c:581-600), and the peer's
-    /// `send_files()` echoes both kinds (sender.c:295-311 for non-transfer,
-    /// sender.c:348-351 for `!do_xfers` transfers).
+    /// ones with `ITEM_TRANSFER` (generator.c:670-689), and the peer's
+    /// `send_files()` echoes both kinds (sender.c:306-324 for non-transfer,
+    /// sender.c:361-364 for `!do_xfers` transfers).
     ///
     /// Returns `(transfer_items, transferred_size)` - upstream bumps
     /// `stats.xferred_files` and `stats.total_transferred_size` before the
-    /// `if (!do_xfers)` continue (receiver.c:797-800), so a dry run reports the
+    /// `if (!do_xfers)` continue (receiver.c:844-847), so a dry run reports the
     /// same "Number of regular files transferred" as the real run would.
     ///
-    /// upstream: generator.c:1895-1996 - `!do_xfers` path sends write_ndx() then
-    /// goto cleanup, skipping write_sum_head(). generator.c:2917-2919 - without
+    /// upstream: generator.c:2294-2399 - `!do_xfers` path sends write_ndx() then
+    /// goto cleanup, skipping write_sum_head(). generator.c:3368-3370 - without
     /// INC_RECURSE the phase's `NDX_DONE` follows the last row at once.
-    /// sender.c:469-486 - `!do_xfers` logs the item and echoes
+    /// sender.c:483-500 - `!do_xfers` logs the item and echoes
     /// write_ndx_and_attrs() without receive_sums().
     pub(in crate::receiver) fn run_plan_loop<
         R: Read,
@@ -1359,7 +1359,7 @@ impl ReceiverContext {
         let mut transfer_items = 0usize;
         let mut transferred_size = 0u64;
         let write_iflags = self.protocol.supports_iflags();
-        // upstream: generator.c:636, receiver.c:913 - without do_xfers no xattr
+        // upstream: generator.c:682, receiver.c:987 - without do_xfers no xattr
         // request is written and the echo carries no values.
         let preserve_xattrs = self.requests_xattr_values();
         let mut pacing = EchoPacing::default();
@@ -1371,26 +1371,26 @@ impl ReceiverContext {
                 if self.config.connection.dry_run_is_one_sided {
                     return Err(crate::OptionsRejected::OneSidedDryRun.into());
                 }
-                // upstream: receiver.c:799-800 - xferred_files and
+                // upstream: receiver.c:846-847 - xferred_files and
                 // total_transferred_size are summed before the `!do_xfers`
                 // continue, so a dry run reports what the real run would move.
                 transfer_items += 1;
                 transferred_size += self.file_list[file_idx].size();
             }
 
-            // upstream: generator.c:627,607-610 - below protocol 29 itemize()
+            // upstream: generator.c:673,690-693 - below protocol 29 itemize()
             // logs a non-transfer item locally and writes nothing; only the
-            // notify_others write_ndx() (generator.c:2376) crosses the wire.
+            // notify_others write_ndx() (generator.c:2872) crosses the wire.
             // The peer's sender implies ITEM_TRANSFER for every pre-29 NDX
-            // (rsync.c:384-385), so a directory NDX here is a protocol error.
+            // (rsync.c:389-390), so a directory NDX here is a protocol error.
             if !write_iflags && !needs_transfer {
                 continue;
             }
 
-            // upstream: generator.c:2904-2913 - see receiver::loopchk.
+            // upstream: generator.c:3355-3364 - see receiver::loopchk.
             pacing.wrote(FRAME_HEADER * self.keepalive_checks_before(file_idx, writer)?);
             let named = match batch.as_deref_mut() {
-                // upstream: generator.c:2433-2452 - with do_xfers set the
+                // upstream: generator.c:2886-2915 - with do_xfers set the
                 // request goes on to carry a real sum head.
                 Some(batch) if needs_transfer => batch.request(
                     self,
@@ -1403,11 +1403,11 @@ impl ReceiverContext {
                 )?,
                 _ => {
                     row.clear();
-                    // upstream: generator.c:1975 - write_ndx(f_out, ndx); a released
-                    // sub-list head goes out on its gap NDX (generator.c:2787).
+                    // upstream: generator.c:2376 - write_ndx(f_out, ndx); a released
+                    // sub-list head goes out on its gap NDX (generator.c:3324).
                     ndx_write_codec.write_ndx(&mut row, self.itemize_wire_ndx(file_idx))?;
 
-                    // upstream: generator.c:1974-1984 then itemize() at 581-600 - the
+                    // upstream: generator.c:2375-2387 then itemize() at 581-600 - the
                     // iflags shortint carries the full itemize bits computed against the
                     // pre-transfer destination (ITEM_IS_NEW for an absent one, the
                     // attribute diff for an existing one). Sending a bare ITEM_TRANSFER
@@ -1427,7 +1427,7 @@ impl ReceiverContext {
                     pacing.sent_row(row.len());
 
                     if let Some(batch) = batch.as_deref() {
-                        // upstream: generator.c:636-641 - `--only-write-batch`
+                        // upstream: generator.c:682-687 - `--only-write-batch`
                         // keeps do_xfers set, so the request follows the row.
                         if preserve_xattrs
                             && item_iflags & crate::generator::ItemFlags::ITEM_REPORT_XATTR != 0
@@ -1447,7 +1447,7 @@ impl ReceiverContext {
             };
             pacing.wrote(FRAME_HEADER * self.keepalive_checks_before(file_idx + 1, writer)?);
 
-            // upstream: rsync.c:672-676 set_file_attrs emits the bare-name
+            // upstream: rsync.c:868-872 set_file_attrs emits the bare-name
             // notice AFTER the transfer decision is known. A dry-run sender
             // cannot decline a row, so the row itself settles it. Under
             // `-i`/`-vi` the itemize row already carries the name, so the bare
@@ -1481,10 +1481,10 @@ impl ReceiverContext {
 
     /// Reads the echo of one row that asked for no data.
     ///
-    /// upstream: sender.c:589-591 - the sender echoes a record that is not a
+    /// upstream: sender.c:637-639 - the sender echoes a record that is not a
     /// transfer with write_ndx_and_attrs() and never opens a file for it, and a
     /// dry-run sender has do_xfers clear and echoes a transfer the same way
-    /// (sender.c:647-651), so no decline can answer such a row.
+    /// (sender.c:698-702), so no decline can answer such a row.
     fn read_row_echo<R: Read>(
         &mut self,
         reader: &mut crate::reader::ServerReader<R>,
@@ -1523,7 +1523,7 @@ impl ReceiverContext {
     /// NDX. Without INC_RECURSE no marker is ever sent, so the bytes consumed
     /// are exactly the plain NDX + attrs read.
     ///
-    /// upstream: rsync.c:322-431 - `read_ndx_and_attrs()`.
+    /// upstream: rsync.c:328-451 - `read_ndx_and_attrs()`.
     fn read_non_transfer_echo<R: Read>(
         &mut self,
         reader: &mut crate::reader::ServerReader<R>,
@@ -1543,7 +1543,7 @@ impl ReceiverContext {
                 Ok(None)
             }
             Reply::Declined(ndx) => Ok(Some(ndx)),
-            // upstream: rsync.c:334-335 - NDX_DONE ends the phase; an echo still
+            // upstream: rsync.c:339-340 - NDX_DONE ends the phase; an echo still
             // outstanding means the sender dropped it.
             Reply::PhaseEnd => Err(sender_dropped_an_echo()),
         }
@@ -1551,12 +1551,12 @@ impl ReceiverContext {
 
     /// Names the entry behind a wire NDX the receiver has just read.
     ///
-    /// upstream: receiver.c:900-901 - recv_files() prints this for every
+    /// upstream: receiver.c:974-975 - recv_files() prints this for every
     /// index it reads, before it knows whether the sender will transfer it,
     /// so an itemize-only echo (a directory, a symlink, an up-to-date file)
     /// is named as well as a transfer. Under INC_RECURSE a directory's row
     /// travels on the gap NDX just below its sub-list, which names that
-    /// sub-list's directory (receiver.c:880-886).
+    /// sub-list's directory (receiver.c:954-960).
     pub(in crate::receiver) fn trace_recv_files(&self, wire_ndx: i32) {
         if !logging::debug_gte(logging::DebugFlag::Recv, 1) {
             return;
@@ -1577,22 +1577,22 @@ impl ReceiverContext {
     /// generator sends REAL block checksums (a full sum head + signature per
     /// file), because
     /// upstream forces `dry_run = 1` only after `do_xfers` is computed
-    /// (main.c:1950), so `do_xfers` stays 1 and the sender needs the checksums
+    /// (main.c:2163), so `do_xfers` stays 1 and the sender needs the checksums
     /// to build its batch. Nothing is written to the destination either way -
     /// upstream's `write_batch < 0` arm logs the item and `continue`s
-    /// (receiver.c:827-833) - but where the sender's delta goes differs by
+    /// (receiver.c:874-884) - but where the sender's delta goes differs by
     /// direction, and so does what this loop must read back:
     ///
     /// - PUSH (this side is the remote server receiver, `am_server`): the
     ///   client sender diverted its token stream into its own batch fd
-    ///   (sender.c:510 `f_xfer = write_batch < 0 ? batch_fd : f_out`), so only
+    ///   (sender.c:557 `f_xfer = write_batch < 0 ? batch_fd : f_out`), so only
     ///   the bare NDX+attrs echo from `write_ndx_and_attrs(f_out, ...)`
-    ///   (sender.c:469-486) reaches the wire. Reading further would block forever.
+    ///   (sender.c:483-500) reaches the wire. Reading further would block forever.
     /// - PULL (this side is the local client receiver, `!am_server`): upstream
-    ///   never forwards the flag to the remote sender (options.c:2860 sits in
+    ///   never forwards the flag to the remote sender (options.c:3414 sits in
     ///   the `am_sender` block), so that sender is an ordinary one writing sum
     ///   head + delta + file checksum onto the wire. Upstream drains it with
-    ///   `discard_receive_data()` (receiver.c:829-830); skipping the read would
+    ///   `discard_receive_data()` (receiver.c:876-877); skipping the read would
     ///   desync the connection - the next NDX read would parse delta bytes as a
     ///   frame header. The batch is recorded by the local tee on the read side
     ///   (io.c `write_batch_monitor_in`), so the stream must actually flow.
@@ -1602,11 +1602,11 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1950` - `if (write_batch < 0) dry_run = 1` (do_xfers stays 1)
-    /// - `sender.c:768-769` - `write_ndx_and_attrs(f_out); write_sum_head(f_xfer)`
-    /// - `receiver.c:827-833` - `write_batch < 0`: log, `if (!am_server)`
+    /// - `main.c:2163` - `if (write_batch < 0) dry_run = 1` (do_xfers stays 1)
+    /// - `sender.c:865-866` - `write_ndx_and_attrs(f_out); write_sum_head(f_xfer)`
+    /// - `receiver.c:874-884` - `write_batch < 0`: log, `if (!am_server)`
     ///   `discard_receive_data()`, no dest write
-    /// - `receiver.c:540-543` - `discard_receive_data()`
+    /// - `receiver.c:567-570` - `discard_receive_data()`
     pub(in crate::receiver) fn run_only_write_batch_loop<
         R: Read,
         W: Write + crate::writer::MsgInfoSender + ?Sized,
@@ -1656,7 +1656,7 @@ impl ReceiverContext {
             append_verify: self.config.flags.append_verify,
         };
 
-        // upstream: receiver.c:829 `if (!am_server) discard_receive_data(...)`.
+        // upstream: receiver.c:876 `if (!am_server) discard_receive_data(...)`.
         // `client_mode` is oc's `!am_server`, so only a pull drains a delta.
         let discard_sender_data = self.config.connection.client_mode;
         // upstream: token.c keeps one decompression context for the whole
@@ -1667,7 +1667,7 @@ impl ReceiverContext {
         } else {
             None
         };
-        // upstream: receiver.c:531 - `receive_data()` always trails the token
+        // upstream: receiver.c:558 - `receive_data()` always trails the token
         // stream with `read_buf(f_in, sender_file_sum, xfer_sum_len)`, even on
         // the discard path where there is nothing to verify against.
         let discard_checksum_len = ChecksumVerifier::new(
@@ -1688,7 +1688,7 @@ impl ReceiverContext {
             token_reader,
             discard_checksum_len,
         };
-        // upstream: generator.c:625-630 - itemize() writes NDX + iflags for
+        // upstream: generator.c:671-676 - itemize() writes NDX + iflags for
         // every entry with significant flags whatever write_batch says, so the
         // wire is driven from the same plan a dry run uses.
         self.run_plan_loop(
@@ -1730,10 +1730,10 @@ impl OnlyWriteBatchRequests<'_> {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2410-2431` - `notify_others` writes the NDX and calls
+    /// - `generator.c:2836-2884` - `notify_others` writes the NDX and calls
     ///   `itemize()` with the real stat, so the iflags carry the attribute
     ///   diff and not a bare `ITEM_TRANSFER`
-    /// - `generator.c:2440-2452` - the sum head and block checksums follow
+    /// - `generator.c:2893-2915` - the sum head and block checksums follow
     #[allow(clippy::too_many_arguments)]
     fn request<R: Read, W: Write + crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
@@ -1753,7 +1753,7 @@ impl OnlyWriteBatchRequests<'_> {
         };
         let setup = self.setup;
         let file_entry = &ctx.file_list[file_idx];
-        // upstream: generator.c:1998-2006 - compute the basis signature and
+        // upstream: generator.c:2401-2409 - compute the basis signature and
         // send a real sum head so the sender can diff against the receiver's
         // basis (empty when no basis exists, driving a whole-file batch).
         let basis_config = BasisFileConfig {
@@ -1776,13 +1776,13 @@ impl OnlyWriteBatchRequests<'_> {
             block_size: ctx.config.block_size,
             // upstream: `--only-write-batch` clears do_xfers, so the
             // generator bails to notify_others before the delta-path
-            // backup branch (generator.c:2277 vs :2328) - no pre-image
+            // backup branch (generator.c:2759 vs :2806) - no pre-image
             // copy is made and the basis stays FNAMECMP_FNAME.
             inplace_backup: None,
         };
         let basis = find_basis_file_with_config(&basis_config);
 
-        // upstream: generator.c:1976 write_ndx + write_sum_head(f_out, s).
+        // upstream: generator.c:2377 write_ndx + write_sum_head(f_out, s).
         send_file_request(
             writer,
             &mut *ndx_write_codec,
@@ -1802,11 +1802,11 @@ impl OnlyWriteBatchRequests<'_> {
         // its own batch fd, and echoes only NDX+attrs back to us.
         writer.flush()?;
 
-        // upstream: sender.c:477-494 - write_ndx_and_attrs(f_out, ...) echo.
-        // This sender keeps do_xfers set (main.c:1950 forces dry_run only
+        // upstream: sender.c:483-500 - write_ndx_and_attrs(f_out, ...) echo.
+        // This sender keeps do_xfers set (main.c:2163 forces dry_run only
         // after do_xfers is computed), so it opens the file before the echo
         // and answers one it cannot send with MSG_NO_SEND instead
-        // (sender.c:678, 733, 761). No echo follows; the file is skipped.
+        // (sender.c:747, 816, 846). No echo follows; the file is skipped.
         // One request is outstanding at a time, so it is the only one a
         // decline can name.
         if let Some(declined) = ctx.read_non_transfer_echo(
@@ -1823,10 +1823,10 @@ impl OnlyWriteBatchRequests<'_> {
         }
 
         if let Some(token_reader) = self.token_reader.as_mut() {
-            // upstream: sender.c:452 write_sum_head(f_xfer, s) - on a pull
+            // upstream: sender.c:458 write_sum_head(f_xfer, s) - on a pull
             // `f_xfer == f_out`, so the sum head and the whole delta land
             // on the wire and must be consumed to keep the sender in
-            // lockstep (receiver.c:829-830 discard_receive_data()).
+            // lockstep (receiver.c:876-877 discard_receive_data()).
             let echoed_sum_head = crate::receiver::wire::SumHead::read(reader)?;
             token_reader.reset();
             crate::delta_apply::discard_delta_stream(

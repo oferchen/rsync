@@ -45,7 +45,7 @@ impl ClientConfigBuilder {
     /// Calling this method marks the choice as explicit, so the invocation
     /// builder will forward it to the remote peer via `--compress-choice`,
     /// `--new-compress`, or `--old-compress` - matching upstream
-    /// `options.c:2994-2999`.
+    /// `options.c:3548-3553`.
     #[must_use]
     #[doc(alias = "--compress-choice")]
     pub const fn compression_algorithm(mut self, value: CompressionAlgorithm) -> Self {
@@ -58,7 +58,7 @@ impl ClientConfigBuilder {
     ///
     /// [`CompressionAlgorithm`] collapses `zlibx` onto `Zlib` (shared deflate
     /// codec), so the enum cannot round-trip the exact name upstream prints in
-    /// its `--debug=NSTR` compress summary (`compat.c:206-220`). This retains
+    /// its `--debug=NSTR` compress summary (`compat.c:211-225`). This retains
     /// the verbatim string so the local-copy summary matches upstream.
     #[must_use]
     #[doc(alias = "--compress-choice")]
@@ -95,7 +95,7 @@ impl ClientConfigBuilder {
     /// The value is never parsed here: rsync 3.5.2 accepts any string
     /// (token.c:144 `add_nocompress_suffixes()` has no error path) and compiles
     /// the per-file suffix comparison out (token.c:246 `#if 0`), so the option
-    /// only reaches the peer's argv (options.c:3100-3101).
+    /// only reaches the peer's argv (options.c:3595-3596).
     #[must_use]
     #[doc(alias = "--skip-compress")]
     pub fn skip_compress_spec(mut self, spec: Option<OsString>) -> Self {
@@ -112,7 +112,7 @@ impl ClientConfigBuilder {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:783-784` - `--compress-threads` / `--zt` long options.
+    /// - `options.c:831-832` - `--compress-threads` / `--zt` long options.
     /// - `token.c:752` - `ZSTD_CCtx_setParameter(.., ZSTD_c_nbWorkers, ..)`.
     #[must_use]
     #[doc(alias = "--compress-threads")]
@@ -188,7 +188,7 @@ impl ClientConfigBuilder {
     ///
     /// Forwarded to the peer in place of the resolved byte count, so each
     /// side resolves `0` against its own address-space ceiling
-    /// (upstream: options.c:2114-2122).
+    /// (upstream: options.c:2404-2406).
     #[doc(alias = "--max-alloc")]
     #[must_use]
     pub fn max_alloc_arg(mut self, value: Option<String>) -> Self {
@@ -256,8 +256,8 @@ impl ClientConfigBuilder {
     ///
     /// # Upstream Reference
     ///
-    /// - `compat.c:162 set_allow_inc_recurse()` - capability gate.
-    /// - `options.c:3202-3246 maybe_add_e_option()` - capability string.
+    /// - `compat.c:167 set_allow_inc_recurse()` - capability gate.
+    /// - `options.c:3770-3821 maybe_add_e_option()` - capability string.
     #[must_use]
     #[doc(alias = "--inc-recursive")]
     #[doc(alias = "--no-inc-recursive")]

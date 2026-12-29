@@ -9,10 +9,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `sender.c:578-582` - `recv_xattr_request()` on the sender after iflags
-//! - `sender.c:469-486` - `send_xattr_request()` in `write_ndx_and_attrs()`
-//! - `xattrs.c:651-703` - sender path emits `rel_num + len + data + 0`
-//! - `generator.c:598-606` - generator emits at least the 0 terminator when
+//! - `sender.c:634-638` - `recv_xattr_request()` on the sender after iflags
+//! - `sender.c:483-500` - `send_xattr_request()` in `write_ndx_and_attrs()`
+//! - `xattrs.c:654-706` - sender path emits `rel_num + len + data + 0`
+//! - `generator.c:681-689` - generator emits at least the 0 terminator when
 //!   `ITEM_REPORT_XATTR` is set on a new file (count mismatch path).
 
 use std::io::Cursor;
@@ -102,8 +102,8 @@ fn sender_round_trips_request_into_response() {
     sender_list.push(e3);
 
     // The sender sent each long value as a checksum and marked it
-    // XSTATE_ABBREV (xattrs.c:294); only such an item may be requested
-    // (xattrs.c:767-771).
+    // XSTATE_ABBREV (xattrs.c:297); only such an item may be requested
+    // (xattrs.c:770-774).
     for entry in sender_list.entries_mut() {
         if entry.should_abbreviate() {
             entry.set_state(XattrState::Abbrev);
@@ -148,14 +148,14 @@ fn sender_round_trips_request_into_response() {
     assert_eq!(decoded[0], (1, value1));
     assert_eq!(decoded[1], (3, value3));
 
-    // States reset to Done after emission (upstream xattrs.c:679).
+    // States reset to Done after emission (upstream xattrs.c:682).
     assert_eq!(sender_list.entries()[0].state(), XattrState::Done);
     assert_eq!(sender_list.entries()[2].state(), XattrState::Done);
 }
 
 /// Confirms the wire byte sequence matches upstream exactly. Only a value
 /// longer than `MAX_FULL_DATUM` (32 bytes) is sent abbreviated and can be
-/// answered (xattrs.c:662-663), so both values are 33 bytes. The bytes
+/// answered (xattrs.c:665-666), so both values are 33 bytes. The bytes
 /// emitted for "two entries, nums 1 and 3" are:
 ///   rel_num=1, len=33, 33 x 'A', rel_num=2, len=33, 33 x 'B', 0
 /// All varints in this range are single bytes.

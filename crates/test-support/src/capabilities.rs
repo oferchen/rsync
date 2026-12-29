@@ -11,7 +11,7 @@
 //! to ask the binary what it supports and to record what was consequently not
 //! exercised. Upstream's own testsuite does exactly this - `acl-symlink-race`
 //! reads the `-VV` capability JSON and calls `test_skipped()` when ACLs are
-//! absent (`testsuite/acl-symlink-race_test.py:49-51`).
+//! absent (`testsuite/tests/metadata/acl-symlink-race.py:31-33`).
 //!
 //! A skipped row must stay visible. [`Capabilities::skip_reason`] returns the
 //! reason so the caller can print it, and callers are expected to assert that

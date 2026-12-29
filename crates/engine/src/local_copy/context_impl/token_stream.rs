@@ -9,9 +9,9 @@
 ///
 /// upstream: token.c:370 `send_deflated_token()` (and `send_zstd_token()`,
 /// `send_compressed_token()`) is the sender's single encoder; the batch file is
-/// a tee of what it writes (io.c:2511-2513 `write_buf()`), and the same bytes
+/// a tee of what it writes (io.c:2639-2641 `write_buf()`), and the same bytes
 /// are counted in `stats.total_written` and charged to the bandwidth limit
-/// (io.c:977-980), so nothing compresses the data a second time.
+/// (io.c:1047-1050), so nothing compresses the data a second time.
 pub(crate) struct TokenStream {
     encoder: protocol::wire::CompressedTokenEncoder,
     /// Bytes written for the current file so far.

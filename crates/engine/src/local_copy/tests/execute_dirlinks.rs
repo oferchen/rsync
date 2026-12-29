@@ -139,7 +139,7 @@ fn execute_with_keep_dirlinks_allows_destination_directory_symlink() {
 /// directory is entered as that directory even without `--keep-dirlinks`.
 /// rsync 3.5.2 (`-r src-dir dest-link`): exit 0, the link kept and
 /// `actual-destination/src-dir/file.txt` written.
-/// upstream: main.c:771 get_local_name() `do_stat(dest_path)`.
+/// upstream: main.c:803 get_local_name() `do_stat(dest_path)`.
 #[cfg(unix)]
 #[test]
 fn execute_without_keep_dirlinks_enters_a_destination_symlink_to_a_directory() {
@@ -192,7 +192,7 @@ fn keep_dirlinks_preserves_symlink_subdir_during_recursive_copy() {
 
     // Relative, in-tree target: the only shape upstream's confined walk
     // follows. `ds_descend` refuses any absolute target with ELOOP
-    // (rsync-3.5.2/syscall.c:3165), so an absolute one exits 23 and writes
+    // (syscall.c:3568), so an absolute one exits 23 and writes
     // nothing - the refusal is pinned separately below.
     let real_target = dest_root.join("real-target");
     fs::create_dir(&real_target).expect("create real target");
@@ -277,7 +277,7 @@ fn without_keep_dirlinks_force_replaces_symlink_subdir_with_real_directory() {
 /// `--keep-dirlinks` only spares a symlink whose target is a *directory*. A
 /// symlink to a regular file is an ordinary obstruction: it is removed and a
 /// real directory replaces it, leaving the link target untouched.
-/// upstream: `generator.c:1876-1879` `delete_item(.., DEL_FOR_DIR)`.
+/// upstream: `generator.c:2275-2278` `delete_item(.., DEL_FOR_DIR)`.
 #[cfg(unix)]
 #[test]
 fn keep_dirlinks_replaces_symlink_to_file_without_force() {
@@ -386,7 +386,7 @@ fn keep_dirlinks_deeply_nested_parent_symlink_to_dir() {
     // Make dest/a/b a symlink to a real directory. The target is relative and
     // in-tree because that is the only shape upstream's confined walk follows;
     // an absolute one exits 23 and transfers nothing (measured against rsync
-    // 3.5.0, refused at `ds_descend` rsync-3.5.2/syscall.c:3165).
+    // 3.5.0, refused at `ds_descend` syscall.c:3568).
     let real_b = dest_root.join("a/real-b");
     fs::create_dir_all(real_b.join("c")).expect("create real-b/c");
     symlink("real-b", dest_root.join("a/b")).expect("create symlink a/b -> real-b");
@@ -423,7 +423,7 @@ fn keep_dirlinks_deeply_nested_parent_symlink_to_dir() {
 /// refused stat and modifies nothing. rsync 3.5.2 under `-rKn` prints
 /// `recv_generator: failed to stat "dest/subdir/file.txt": Too many levels of
 /// symbolic links (40)` and exits 23: the secure walk is not gated on
-/// `--dry-run` (`rsync-3.5.2/syscall.c:2407` `do_xstat_at()`).
+/// `--dry-run` (`syscall.c:2743` `do_xstat_at()`).
 #[cfg(unix)]
 #[test]
 fn keep_dirlinks_dry_run_no_modifications() {
@@ -486,7 +486,7 @@ fn keep_dirlinks_delete_preserves_symlink_removes_extraneous() {
 
     // A real directory as the symlink target, with extraneous content. Relative
     // and in-tree: an absolute target is refused outright by upstream's confined
-    // walk (rsync-3.5.2/syscall.c:3165 `ds_descend`), so that shape exits 23 and
+    // walk (syscall.c:3568 `ds_descend`), so that shape exits 23 and
     // deletes nothing - the refusal is pinned separately.
     let real_target = dest_root.join("real-target");
     fs::create_dir(&real_target).expect("create real target");
@@ -547,7 +547,7 @@ fn keep_dirlinks_mixed_real_and_symlink_subdirs() {
 
     // link-sub at destination is a symlink to a real directory. The target is
     // relative and in-tree because upstream's confined walk refuses an absolute
-    // one outright (rsync-3.5.2/syscall.c:3165 ds_descend).
+    // one outright (syscall.c:3568 ds_descend).
     let link_target = dest_root.join("link-target");
     fs::create_dir(&link_target).expect("create link target");
     symlink("link-target", dest_root.join("link-sub")).expect("create symlink link-sub");
@@ -666,7 +666,7 @@ fn keep_dirlinks_does_not_apply_when_source_sends_file_over_symlink_to_dir() {
 /// the two together are the discriminating pair, since a fixture that merely
 /// failed to transfer anything would satisfy the refusal test alone.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:3173` `ds_descend()` - measured against the
+/// upstream: `syscall.c:3576` `ds_descend()` - measured against the
 /// real 3.5.0 binary: this shape exits 0 and updates through the link.
 #[cfg(unix)]
 #[test]
@@ -781,7 +781,7 @@ fn keep_dirlinks_delta_transfer_through_symlink_succeeds() {
 /// Linux: this shape exits 23 with "Too many levels of symbolic links" and
 /// leaves the out-of-tree target byte-for-byte untouched.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:3165` `ds_descend()` - "absolute target:
+/// upstream: `syscall.c:3568` `ds_descend()` - "absolute target:
 /// refuse".
 #[cfg(unix)]
 #[test]
@@ -879,8 +879,8 @@ fn a_refused_keep_dirlinks_commit_does_not_destroy_the_existing_target() {
 /// `delete_file: unlink(a/extra) failed`, `failed to stat "dst/a/top"` and
 /// `mkdir "dst/a/b" failed`, all `ELOOP`, and leaves `outside` untouched.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:866-905` `do_unlink_at()`,
-/// `syscall.c:2407` `do_xstat_at()`, `syscall.c:2276` `do_mkdir_at()` - each
+/// upstream: `syscall.c:1250-1289` `do_unlink_at()`,
+/// `syscall.c:2743` `do_xstat_at()`, `syscall.c:2610` `do_mkdir_at()` - each
 /// takes its parent from `secure_relative_dirfd()` on a receiver.
 #[cfg(unix)]
 #[test]
@@ -941,7 +941,7 @@ fn keep_dirlinks_delete_leaves_files_beyond_an_escaping_dirlink_alone() {
 /// keeps the `lstat` when the follow fails, so `a` is a non-directory to be
 /// replaced and the copy completes at exit 0.
 ///
-/// upstream: `rsync-3.5.2/flist.c:514-526` `link_stat()`.
+/// upstream: `flist.c:533-545` `link_stat()`.
 #[cfg(unix)]
 #[test]
 fn keep_dirlinks_replaces_a_dirlink_left_dangling_by_delete() {

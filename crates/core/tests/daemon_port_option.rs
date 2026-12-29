@@ -1,10 +1,10 @@
 //! `--port=PORT` must reach the daemon *transfer* path, not just the listing.
 //!
-//! Upstream stores `--port` in `rsync_port` (`options.c:855`) and keeps it
-//! through operand parsing: `check_for_hostspec()` (`options.c:3311-3337`)
+//! Upstream stores `--port` in `rsync_port` (`options.c:904`) and keeps it
+//! through operand parsing: `check_for_hostspec()` (`options.c:3886-3912`)
 //! substitutes the `-1` "use the default" sentinel only when `rsync_port` is
 //! still 0, so an operator-supplied port survives, and only a `:port` written
-//! into the operand itself overwrites it. `main.c:1609` then falls back to
+//! into the operand itself overwrites it. `main.c:1803` then falls back to
 //! `RSYNC_PORT` (873) for the sentinel alone.
 //!
 //! oc honoured that on the module-listing path only: the three daemon-transfer
@@ -81,7 +81,7 @@ fn rsync_url_without_a_port_uses_the_port_option() {
 }
 
 /// `host::module` carries no port syntax at all, so it always takes `--port`.
-/// upstream: `options.c:3396-3399` - the `path[0] == ':'` arm sets the same
+/// upstream: `options.c:3903-3906` - the `path[0] == ':'` arm sets the same
 /// sentinel the URL arm does.
 #[test]
 fn double_colon_operand_uses_the_port_option() {

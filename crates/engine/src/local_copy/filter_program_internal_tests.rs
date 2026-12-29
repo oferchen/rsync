@@ -124,7 +124,7 @@ fn perishable_rules_protect_top_level_deletion_context() {
     );
     assert!(!transfer.allows_transfer());
 
-    // upstream: exclude.c:1193 / delete.c:205-211 - the top-level delete scan runs
+    // upstream: exclude.c:1193 / delete.c:294-301 - the top-level delete scan runs
     // with `ignore_perishable` unset, so a perishable exclude protects a
     // matching candidate just like a plain exclude.
     let mut deletion = FilterOutcome::default();

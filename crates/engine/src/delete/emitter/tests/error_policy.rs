@@ -1,6 +1,6 @@
 //! Error-classification and continue-on-error tests for the delete emitter.
 //!
-//! Mirrors upstream `delete.c:141-164` continue-on-error semantics and the
+//! Mirrors upstream `delete.c:201-246` continue-on-error semantics and the
 //! `cleanup.c:_exit_cleanup()` exit-code mapping.
 
 use std::io;
@@ -18,7 +18,7 @@ use super::{ScriptedDeleteFs, entry, plan};
 fn non_empty_dir_is_emptied_before_its_rmdir() {
     // The directory `d/sub` has a published nested plan with two
     // entries. Upstream `delete_item` runs `delete_dir_contents` before
-    // it ever calls `rmdir` (`delete.c:205-226`), so the nested plan
+    // it ever calls `rmdir` (`delete.c:294-321`), so the nested plan
     // must drain (in plan order) and only then may the directory itself
     // be removed. The recording fake accepts any `rmdir`, so an emitter
     // that tried `rmdir` first would record `d/sub` alone and never
@@ -67,7 +67,7 @@ fn non_empty_dir_is_emptied_before_its_rmdir() {
 fn non_empty_dir_after_peel_reports_notice_without_error() {
     // The directory `d/sub` still holds filtered/perishable content after
     // its nested plan drains, so the retried `rmdir` reports ENOTEMPTY a
-    // second time. Upstream (delete.c:178-180 / :260-262) prints
+    // second time. Upstream (delete.c:260-262 / :369-371) prints
     // "cannot delete non-empty directory: <dir>" via FINFO and treats the
     // outcome as DR_NOT_EMPTY: the user must learn the directory survived,
     // but the run neither counts it as deleted nor records an I/O error, so
@@ -171,7 +171,7 @@ fn nonfatal_error_in_middle_keeps_draining_and_sets_io_error() {
 #[test]
 fn eperm_is_nonfatal_and_continues() {
     // EPERM on a destination entry is NOT fatal: upstream
-    // (delete.c:259-270) logs FERROR_XFER, sets io_error |= IOERR_GENERAL,
+    // (delete.c:368-379) logs FERROR_XFER, sets io_error |= IOERR_GENERAL,
     // and keeps deleting the remaining siblings. The drain must therefore
     // process `third`, record IOERR_GENERAL, and finish without surfacing
     // an aborting error.
@@ -301,7 +301,7 @@ fn continue_off_aborts_on_first_nonfatal_error() {
 
 #[test]
 fn dir_with_an_undeletable_child_is_reported_non_empty_without_an_rmdir() {
-    // upstream: delete.c:158-163, :210-213 - a child that cannot be
+    // upstream: delete.c:232-244, :300-303 - a child that cannot be
     // removed makes its directory DR_NOT_EMPTY: the notice is printed and
     // no rmdir is attempted. An rmdir here would add a second error line
     // for the directory (ELOOP below an escaping symlink) that rsync

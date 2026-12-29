@@ -791,7 +791,7 @@ fn twin_source_trees() -> tempfile::TempDir {
 }
 
 /// upstream: a local copy's sender is in the operand directory it listed
-/// (flist.c:2929-2937), so a symlink that takes its name does not redirect the
+/// (flist.c:3006-3014), so a symlink that takes its name does not redirect the
 /// removal to files that were never copied.
 #[cfg(unix)]
 #[test]
@@ -815,7 +815,7 @@ fn remove_source_files_keeps_to_the_operand_directory_it_listed() {
     assert_eq!(summary.sources_removed(), 3);
 }
 
-/// upstream: sender.c:83-204 - a directory below the operand that became a
+/// upstream: sender.c:86-207 - a directory below the operand that became a
 /// link out of it is not followed for a removal.
 #[cfg(unix)]
 #[test]
@@ -829,7 +829,7 @@ fn remove_source_files_does_not_follow_a_replaced_subdirectory() {
     assert!(root.join("other/sub/f").exists(), "never copied");
 }
 
-/// upstream: sender.c:435 - the re-check uses `do_stat()` under --copy-links,
+/// upstream: sender.c:441 - the re-check uses `do_stat()` under --copy-links,
 /// so a symlink copied as its file still matches, and the link is removed.
 #[cfg(unix)]
 #[test]
@@ -890,8 +890,8 @@ fn copy_with_second_operand_replaced(
 }
 
 /// upstream: every operand is listed before the first file is sent
-/// (flist.c:2929-2980), and a directory that became another one since is
-/// refused (flist.c:326-330), with or without a trailing slash: nothing of the
+/// (flist.c:3006-3067), and a directory that became another one since is
+/// refused (flist.c:334-338), with or without a trailing slash: nothing of the
 /// new directory is copied or removed, and neither is the link itself.
 #[cfg(unix)]
 #[test]
@@ -913,7 +913,7 @@ fn remove_source_files_refuses_a_second_operand_replaced_during_the_copy() {
     }
 }
 
-/// upstream: flist.c:2978-2980 - without `--relative` a file operand pins no
+/// upstream: flist.c:3065-3067 - without `--relative` a file operand pins no
 /// directory, so its parent is entered under the name it has by then. The file
 /// that is copied is the one that is removed.
 #[cfg(unix)]
@@ -938,7 +938,7 @@ fn rename_twin_over(root: &Path, name: &str) {
     fs::rename(&new, root.join("op").join(name)).expect("rename over");
 }
 
-/// 3.5.2 compares only size and time before the removal (sender.c:451-460) and
+/// 3.5.2 compares only size and time before the removal (sender.c:457-466) and
 /// would remove a file that was never copied. A deliberate difference: it is
 /// not the file that was opened, so it is kept and the run exits 23.
 /// `--delay-updates` puts the change between the copy and the removal.

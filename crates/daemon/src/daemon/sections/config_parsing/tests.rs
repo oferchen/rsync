@@ -113,7 +113,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_global_section_returns_to_global_scope() {
-        // upstream loadparm.c:do_section:616-629 - a "[global]" header (case-
+        // upstream loadparm.c:do_section:634-647 - a "[global]" header (case-
         // insensitive) returns to global scope instead of defining a module, so
         // only the real module is created and directives after it apply globally.
         let dir = TempDir::new().expect("create temp dir");
@@ -144,7 +144,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_path_strips_trailing_slash() {
-        // upstream loadparm.c:562-569 P_PATH strips trailing '/'.
+        // upstream loadparm.c:580-587 P_PATH strips trailing '/'.
         let dir = TempDir::new().expect("create temp dir");
         let mpath = dir.path().join("data");
         fs::create_dir(&mpath).expect("create module dir");
@@ -159,7 +159,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_syslog_facility_numeric_stored_raw() {
-        // upstream loadparm.c:575-586 P_ENUM - an unrecognised name that is a
+        // upstream loadparm.c:593-604 P_ENUM - an unrecognised name that is a
         // positive integer is stored as that raw numeric facility.
         let dir = TempDir::new().expect("create temp dir");
         let mpath = dir.path().join("data");
@@ -238,7 +238,7 @@ mod config_parsing_tests {
     /// A relative `pid file` is kept verbatim, so the daemon writes it against
     /// its own working directory.
     ///
-    /// upstream: clientserver.c:1594 `create_pid_file()` opens the string
+    /// upstream: clientserver.c:1683 `create_pid_file()` opens the string
     /// `lp_pid_file()` returns, with no config-directory rebase. Prefixing the
     /// config file's directory puts the pid file where nothing looks for it:
     /// the 3.5.0 `daemon-standalone-detach` cell waits on the pid file it named
@@ -581,9 +581,9 @@ mod config_parsing_tests {
 
     #[test]
     fn global_uid_declared_after_a_module_section_still_applies_to_it() {
-        // upstream: loadparm.c:347-348 - `uid` is P_LOCAL and reached through
+        // upstream: loadparm.c:350-351 - `uid` is P_LOCAL and reached through
         // FN_LOCAL_STRING, whose else-branch reads the live `Vars.l.uid`.
-        // clientserver.c:739 `rsync_module()` performs that read when a client selects the
+        // clientserver.c:777 `rsync_module()` performs that read when a client selects the
         // module, long after lp_load() returned, so a global declared *below*
         // the section still supplies its default. Resolving the default at the
         // `[name]` header instead left the module at `uid = None`, which
@@ -609,7 +609,7 @@ mod config_parsing_tests {
     fn global_uid_declared_after_a_merge_still_applies_to_the_merged_module() {
         // upstream: params.c:include_config(val, 0) - `&merge` shares the
         // caller's `Vars`, and the section it adds is looked up through the
-        // same FN_LOCAL_STRING fallback (loadparm.c:347-348) once the whole
+        // same FN_LOCAL_STRING fallback (loadparm.c:350-351) once the whole
         // file has been read. The upstream testsuite's write_daemon_conf()
         // emits `&merge` among the leading globals and appends the root-only
         // `uid = 0` last, so the merged module has nothing but this fallback.
@@ -635,7 +635,7 @@ mod config_parsing_tests {
 
     #[test]
     fn module_uid_wins_over_a_global_uid_declared_after_it() {
-        // upstream: loadparm.c:347 - the then-branch `if (LP_SNUM_OK(i) &&
+        // upstream: loadparm.c:350 - the then-branch `if (LP_SNUM_OK(i) &&
         // iSECTION(i).uid)` short-circuits before the `Vars.l` fallback is ever
         // consulted, so a value the section set itself is never reconsidered.
         // Guards the fallback above from inverting into an override.
@@ -658,7 +658,7 @@ mod config_parsing_tests {
 
     #[test]
     fn global_read_only_declared_after_a_module_section_does_not_apply_to_it() {
-        // upstream: loadparm.c:351 - `read only` is reached through
+        // upstream: loadparm.c:354 - `read only` is reached through
         // FN_LOCAL_BOOL, which returns `iSECTION(i).read_only` with no
         // `Vars.l` fallback. That field was filled by init_section() from
         // `Vars.l` when the `[name]` header created the section, so a bool- or
@@ -844,7 +844,7 @@ mod config_parsing_tests {
         assert!(result.modules.is_empty());
     }
 
-    /// upstream: loadparm.c:498-590 do_parameter() assigns the parameter slot
+    /// upstream: loadparm.c:516-608 do_parameter() assigns the parameter slot
     /// unconditionally, so a repeated global directive keeps its last value
     /// instead of aborting the load.
     #[test]
@@ -869,7 +869,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_invalid_boolean_keeps_default() {
-        // upstream: loadparm.c:537-543 - a badly formed boolean warns and
+        // upstream: loadparm.c:555-561 - a badly formed boolean warns and
         // retains the directive's default rather than aborting the load, so
         // `read only = maybe` leaves read_only at its default (true).
         let file = write_config("[mod]\npath = /tmp\nread only = maybe\n");
@@ -928,7 +928,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_module_munge_symlinks_invalid_boolean_keeps_default() {
-        // upstream: loadparm.c:537-543 - a badly formed boolean warns and keeps
+        // upstream: loadparm.c:555-561 - a badly formed boolean warns and keeps
         // the default; munge symlinks is unset (None) unless explicitly set.
         let file = write_config("[mod]\npath = /tmp\nmunge symlinks = maybe\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
@@ -937,7 +937,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_module_munge_symlinks_unset_tristate() {
-        // upstream: loadparm.c:488 - munge symlinks is a P_BOOL3 param, so the
+        // upstream: loadparm.c:505 - munge symlinks is a P_BOOL3 param, so the
         // `unset` tri-state is accepted and leaves the setting at its default.
         let file = write_config("[mod]\npath = /tmp\nmunge symlinks = unset\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
@@ -977,7 +977,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_module_max_verbosity_atoi_leniency() {
-        // upstream: loadparm.c:550-552 - P_INTEGER uses atoi(), so "abc" yields
+        // upstream: loadparm.c:568-570 - P_INTEGER uses atoi(), so "abc" yields
         // 0 and a trailing suffix like "5x" yields 5, never an error.
         let file = write_config("[mod]\npath = /tmp\nmax verbosity = abc\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
@@ -1232,7 +1232,7 @@ mod config_parsing_tests {
         let result = parse_config_modules(file.path()).expect("parse succeeds");
         assert!(
             !result.modules[0].insecure_links,
-            "upstream daemon-parm.h:208 defaults `insecure links` to false"
+            "upstream daemon-parm.txt:60 defaults `insecure links` to false"
         );
     }
     #[test]
@@ -1311,7 +1311,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_module_strict_modes_invalid_boolean_keeps_default() {
-        // upstream: loadparm.c:537-543 - a badly formed boolean warns and keeps
+        // upstream: loadparm.c:555-561 - a badly formed boolean warns and keeps
         // the default. `strict modes` defaults to True (daemon-parm.txt:64), so
         // the malformed value must leave it enabled, not clear it.
         let file = write_config("[mod]\npath = /tmp\nstrict modes = maybe\n");
@@ -1364,7 +1364,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_module_open_noatime_invalid_boolean_keeps_default() {
-        // upstream: loadparm.c:537-543 - a badly formed boolean warns and keeps
+        // upstream: loadparm.c:555-561 - a badly formed boolean warns and keeps
         // the default (open noatime defaults to Unset).
         let file = write_config("[mod]\npath = /tmp\nopen noatime = maybe\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
@@ -1619,7 +1619,7 @@ mod config_parsing_tests {
             vec!["delete", "compress"]
         );
 
-        // upstream: loadparm.c:394-398 init_section() - the module copies the
+        // upstream: loadparm.c:397-401 init_section() - the module copies the
         // global value in force when its header was read.
         assert_eq!(result.modules[0].refuse_options, vec!["delete", "compress"]);
     }
@@ -2000,7 +2000,7 @@ mod config_parsing_tests {
     }
 
     /// upstream: loadparm.c stores every parameter value verbatim, and
-    /// parse_filter_file() (clientserver.c:934-951) opens the stored string as
+    /// parse_filter_file() (clientserver.c:974-991) opens the stored string as
     /// given - so a relative value must survive parsing UNCHANGED, resolving
     /// against the daemon's cwd only at read time. Rebasing it onto the config
     /// file's directory here would point the later read at a file the
@@ -2212,7 +2212,7 @@ mod config_parsing_tests {
         assert_eq!(module.syslog_facility.as_deref(), Some("local0"));
     }
 
-    // upstream: loadparm.c:575 `case P_ENUM` leaves the inherited value unchanged
+    // upstream: loadparm.c:593 `case P_ENUM` leaves the inherited value unchanged
     // when the facility name matches no entry, so an unknown name is not a config
     // error - the module keeps inheriting the global/default facility. WHY: mirror
     // upstream's accept-and-continue instead of failing the daemon on a typo.
@@ -2419,7 +2419,7 @@ mod config_parsing_tests {
     }
 
     /// upstream: `address` is P_STRING - an unresolvable value loads and is
-    /// reported only when the listener binds (socket.c:574-578).
+    /// reported only when the listener binds (socket.c:575-579).
     #[test]
     fn parse_address_unresolvable_loads_and_holds_the_failure() {
         let file = write_config("address = not-an-ip.invalid\n");
@@ -2581,7 +2581,7 @@ mod config_parsing_tests {
 
     /// A repeated `filter` directive REPLACES the earlier one.
     ///
-    /// upstream: loadparm.c:498-590 do_parameter() assigns every P_STRING
+    /// upstream: loadparm.c:516-608 do_parameter() assigns every P_STRING
     /// through `string_set()`, which frees the old value first, so the last
     /// occurrence is the one that survives. Measured against the real 3.5.0
     /// daemon: with `filter = - foo` then `filter = - bar`, upstream serves
@@ -2767,7 +2767,7 @@ mod config_parsing_tests {
     /// Measured against the real 3.5.0 daemon, both orders and in the global
     /// section too: with `exclude = foo` and `filter = - bar` on one module,
     /// upstream hides BOTH and serves only the third file. `string_set()` keys
-    /// on the parameter (loadparm.c:498-590), so each name owns its own slot.
+    /// on the parameter (loadparm.c:516-608), so each name owns its own slot.
     #[test]
     fn parse_module_directives_of_different_names_keep_separate_slots() {
         let dir = TempDir::new().expect("create temp dir");
@@ -2867,7 +2867,7 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_global_rsync_port_atoi_leniency() {
-        // upstream: loadparm.c:550-552 - `port` is P_INTEGER, parsed with
+        // upstream: loadparm.c:568-570 - `port` is P_INTEGER, parsed with
         // atoi(), so "abc" yields 0 (the default port) rather than an error.
         let dir = TempDir::new().expect("create temp dir");
         let path = dir.path().join("data");
@@ -2916,8 +2916,8 @@ mod config_parsing_tests {
     /// A relative `log file` is kept verbatim, so the daemon opens it against
     /// its own working directory.
     ///
-    /// upstream: log.c:224 log_init() assigns `lp_log_file(module_id)` -
-    /// loadparm.c's stored string - to `logfile_name`, and log.c:169
+    /// upstream: log.c:316 log_init() assigns `lp_log_file(module_id)` -
+    /// loadparm.c's stored string - to `logfile_name`, and log.c:259
     /// logfile_open() opens that string unchanged. Rebasing it on the config
     /// file's directory prefixes a path that is already relative to the
     /// daemon's cwd, and the resulting open fails with ENOENT.
@@ -3155,7 +3155,7 @@ mod config_parsing_tests {
     }
 
     /// Parameter-name matching must fold whitespace and case exactly like
-    /// upstream `strwiEQ` (loadparm.c:401), so every spacing/case variant of a
+    /// upstream `strwiEQ` (loadparm.c:405), so every spacing/case variant of a
     /// label collapses to the same canonical form. This is why `read only`,
     /// `readonly`, and `Read Only` all address the same parameter.
     #[test]
@@ -3203,7 +3203,7 @@ mod config_parsing_tests {
 
     /// An underscore in a parameter name is significant. Upstream 3.4.4 logs
     /// `Unknown Parameter encountered: "read_only"` and ignores the line
-    /// (loadparm.c:475 map_parameter()), so `read_only` must NOT set the read only parameter,
+    /// (loadparm.c:488 map_parameter()), so `read_only` must NOT set the read only parameter,
     /// which retains its default of true.
     #[test]
     fn parse_module_read_only_underscore_is_not_a_synonym() {
@@ -3357,7 +3357,7 @@ mod config_parsing_tests {
 
     // WHY: upstream daemon-parm.txt marks `uid`/`gid` P_LOCAL, so a value in the
     // global section is the default `lp_uid(module_id)`/`lp_gid(module_id)` every
-    // module inherits (clientserver.c:833,844). A root daemon only drops a module
+    // module inherits (clientserver.c:873,884). A root daemon only drops a module
     // to `nobody` when that per-module value is unset (`am_root ? NOBODY_USER`).
     // Regression guard: mapping the global `uid`/`gid` to the process-wide daemon
     // drop instead made a root daemon silently run every uid-less module as
@@ -3389,7 +3389,7 @@ mod config_parsing_tests {
         );
     }
 
-    // WHY: upstream clientserver.c:839 - an explicit per-module `uid` overrides
+    // WHY: upstream clientserver.c:875 - an explicit per-module `uid` overrides
     // the inherited global default, exactly like every other P_LOCAL parameter.
     #[test]
     fn module_uid_overrides_global_uid_default() {
@@ -3413,7 +3413,7 @@ mod config_parsing_tests {
 
     // WHY: upstream daemon-parm.txt marks `daemon_uid`/`daemon_gid` P_GLOBAL;
     // `daemon uid` sets the process-wide drop oc's listener applies once before
-    // the accept loop (upstream applies it per connection, clientserver.c:1519),
+    // the accept loop (upstream applies it per connection, clientserver.c:1606),
     // and must NOT leak into per-module uid defaults. Keeps the two identity
     // mechanisms cleanly separated.
     #[test]
@@ -3443,7 +3443,7 @@ mod config_parsing_tests {
         );
     }
 
-    /// upstream: authenticate.c:297-298 - `if (!users || !*users) return "";`
+    /// upstream: authenticate.c:379-380 - `if (!users || !*users) return "";`
     /// An empty `auth users` loads and leaves the module open; it is not a
     /// configuration error.
     #[test]
@@ -3487,7 +3487,7 @@ mod config_parsing_tests {
 
     /// A global `auth users` is a P_LOCAL default (daemon-parm.txt:20): every
     /// module that omits its own `auth users` must inherit it and therefore
-    /// require authentication (authenticate.c:288 auth_server reads
+    /// require authentication (authenticate.c:352 auth_server reads
     /// lp_auth_users). Before this was wired, the global directive was silently
     /// dropped and such modules were left open - a fail-open security hole. A
     /// module that declares its own `auth users` still overrides the default.
@@ -3648,7 +3648,7 @@ mod config_parsing_tests {
     /// declared as `[my   module]`: requesting `my module` transfers (exit 0)
     /// while `mymodule`, `my   module`, `MY MODULE`, and `MyModule` each get
     /// `@ERROR: Unknown module '<name>'` (exit 5). `strwiEQ` governs parameter
-    /// name matching (loadparm.c:401), never module lookup, which compares with
+    /// name matching (loadparm.c:405), never module lookup, which compares with
     /// `strcmp` - mirrored by the `module.name == request` test in
     /// `module_access/request.rs`.
     #[test]
@@ -3675,7 +3675,7 @@ mod config_parsing_tests {
     /// A directive repeated inside one module section keeps its last value and
     /// the config still loads.
     ///
-    /// upstream: loadparm.c:498-590 do_parameter() has no seen-set and no
+    /// upstream: loadparm.c:516-608 do_parameter() has no seen-set and no
     /// duplicate check - it resolves the parameter pointer from parm_table and
     /// assigns unconditionally (`case P_STRING: string_set(parm_ptr,
     /// parmvalue)`). rsync 3.4.4 starts and serves the second `path` for a
@@ -3705,7 +3705,7 @@ mod config_parsing_tests {
     /// A repeated `[section]` header re-opens the module the first header
     /// created, so the two blocks merge into one module.
     ///
-    /// upstream: loadparm.c:add_a_section:439-459 - "it might already exist":
+    /// upstream: loadparm.c:add_a_section:452-472 - "it might already exist":
     /// `if (name) { i = getsectionbyname(name); if (i >= 0) return i; }` returns
     /// the existing section index instead of adding a second one. rsync 3.4.4
     /// starts and serves a single `data` module for a file that names `[data]`
@@ -3746,7 +3746,7 @@ mod config_parsing_tests {
     /// accumulating alongside it.
     ///
     /// upstream: `motd_file` is a P_STRING slot written by
-    /// loadparm.c:571-573 `string_set(parm_ptr, parmvalue)`, so the daemon
+    /// loadparm.c:589-591 `string_set(parm_ptr, parmvalue)`, so the daemon
     /// greets with the last file only. rsync 3.4.4 prints "two" for a config
     /// whose first `motd file` holds "one" and whose second holds "two";
     /// printing "one two" would send bytes upstream never sends.
@@ -3929,8 +3929,8 @@ mod config_parsing_tests {
 
     #[test]
     fn string_global_copied_at_section_creation_beats_a_later_global() {
-        // upstream: loadparm.c:394-398 init_section() copies `Vars.l` into the
-        // new section, and FN_LOCAL_STRING (loadparm.c:347-348) returns that
+        // upstream: loadparm.c:397-401 init_section() copies `Vars.l` into the
+        // new section, and FN_LOCAL_STRING (loadparm.c:350-351) returns that
         // copy whenever it is non-NULL. A `hosts allow` in force when `[early]`
         // was created is the one it enforces; a later global rewrite must not
         // widen or narrow its access list.
@@ -3987,7 +3987,7 @@ mod config_parsing_tests {
         // upstream: `secrets file` is a NULL-default P_LOCAL string. A module
         // created before any global `secrets file` has a NULL copy, so
         // FN_LOCAL_STRING reads the final global value when the client
-        // authenticates (authenticate.c:149). The config is valid upstream.
+        // authenticates (authenticate.c:216). The config is valid upstream.
         let dir = TempDir::new().expect("create temp dir");
         let data = section_model_data_dir(&dir);
         let secrets = dir.path().join("rsyncd.secrets");
@@ -4079,7 +4079,7 @@ mod config_parsing_tests {
     #[test]
     fn merge_inside_a_module_keeps_applying_to_that_module() {
         // upstream: &merge does not touch bInGlobalSection/iSectionIndex
-        // (params.c:include_config:424-429 only sends `]push` for &include), so
+        // (params.c:include_config:441-446 only sends `]push` for &include), so
         // the merged file's parameters and the includer's following lines keep
         // applying to `[mod]`, and never become globals for `[other]`.
         let dir = TempDir::new().expect("create temp dir");
@@ -4102,7 +4102,7 @@ mod config_parsing_tests {
 
     #[test]
     fn include_inside_a_module_resumes_in_the_global_section() {
-        // upstream: loadparm.c:do_section:598-599 - `]pop` sets
+        // upstream: loadparm.c:do_section:616-617 - `]pop` sets
         // bInGlobalSection, so after an `&include` inside `[mod]` the
         // includer's following lines are globals that later sections copy.
         let dir = TempDir::new().expect("create temp dir");
@@ -4229,8 +4229,8 @@ mod config_parsing_tests {
     #[test]
     fn empty_value_clears_an_earlier_global() {
         // upstream: string_set() overwrites the earlier value with "", which
-        // every consumer treats as unset (clientserver.c:1584 create_pid_file
-        // and :1786 `*lp_bind_address()`).
+        // every consumer treats as unset (clientserver.c:1683 create_pid_file
+        // and :1937 `*lp_bind_address()`).
         let file =
             write_config("pid file = /run/first.pid\npid file =\naddress = 127.0.0.1\naddress =\n");
 
@@ -4241,7 +4241,7 @@ mod config_parsing_tests {
 
     #[test]
     fn empty_chmod_in_a_module_clears_the_global_default() {
-        // upstream: clientserver.c:1303-1311 `if (*p && ...)` - an empty
+        // upstream: clientserver.c:1339-1347 `if (*p && ...)` - an empty
         // module `incoming chmod` overrides the global one with no chmod.
         let dir = TempDir::new().expect("create temp dir");
         let data = section_model_data_dir(&dir);
@@ -4255,7 +4255,7 @@ mod config_parsing_tests {
 
     #[test]
     fn missing_secrets_file_is_not_a_config_error() {
-        // upstream: authenticate.c:131-159 check_secret() opens the secrets
+        // upstream: authenticate.c:198-226 check_secret() opens the secrets
         // file per login, so a file that does not exist yet fails only that
         // login. The daemon must still start and serve its other modules.
         let dir = TempDir::new().expect("create temp dir");
@@ -4277,7 +4277,7 @@ mod config_parsing_tests {
 
     #[test]
     fn auth_users_without_any_secrets_file_is_not_a_config_error() {
-        // upstream: authenticate.c:149-150 - with no secrets file every login
+        // upstream: authenticate.c:216-217 - with no secrets file every login
         // fails with "no secrets file"; the config itself still loads.
         let dir = TempDir::new().expect("create temp dir");
         let data = section_model_data_dir(&dir);
@@ -4293,7 +4293,7 @@ mod config_parsing_tests {
     #[test]
     fn name_parameter_renames_the_module() {
         // upstream: daemon-parm.txt `STRING name` is P_LOCAL; lp_number() and
-        // the listing (clientserver.c:1381) use the section's `name` value.
+        // the listing (clientserver.c:1439) use the section's `name` value.
         let dir = TempDir::new().expect("create temp dir");
         let data = section_model_data_dir(&dir);
         let file = write_config(&format!(
@@ -4315,7 +4315,7 @@ mod config_parsing_tests {
 
     #[test]
     fn invalid_global_syslog_facility_keeps_the_earlier_value() {
-        // upstream: loadparm.c:575-586 `case P_ENUM` - a value that is neither
+        // upstream: loadparm.c:593-604 `case P_ENUM` - a value that is neither
         // a facility name nor a positive number leaves the setting unchanged,
         // and a positive number is stored as the raw facility.
         let file = write_config("syslog facility = local3\nsyslog facility = bogus\n");
@@ -4341,7 +4341,7 @@ mod config_parsing_tests {
 
     #[test]
     fn relative_motd_secrets_and_lock_files_are_stored_verbatim() {
-        // upstream: clientserver.c:187-192 (motd), authenticate.c:149
+        // upstream: clientserver.c:199-204 (motd), authenticate.c:216
         // (secrets) and connection.c claim_connection (lock) open the value as
         // given, so a relative path resolves against the daemon's cwd - never
         // against the directory the config file lives in.
@@ -4369,7 +4369,7 @@ mod config_parsing_tests {
 
     #[test]
     fn unresolvable_uid_and_gid_load_and_are_refused_per_module() {
-        // upstream: clientserver.c:837-874 resolves `uid`/`gid` when a client
+        // upstream: clientserver.c:873-910 resolves `uid`/`gid` when a client
         // selects the module, so a name the host does not know yet still
         // loads, refuses only that module, and `uid` is reported before `gid`.
         let dir = TempDir::new().expect("create temp dir");
@@ -4438,7 +4438,7 @@ mod config_parsing_tests {
     fn module_without_path_loads_and_a_global_path_is_its_default() {
         // upstream: `path` is P_LOCAL (a global value is copied into later
         // sections) and a section with no path still loads; rsync_module()
-        // refuses it with `@ERROR: no path setting.` (clientserver.c:877-881).
+        // refuses it with `@ERROR: no path setting.` (clientserver.c:917-921).
         let dir = TempDir::new().expect("create temp dir");
         let data = section_model_data_dir(&dir);
         let file = write_config("use chroot = no\n[nopath]\ncomment = none\n");
@@ -4446,7 +4446,7 @@ mod config_parsing_tests {
         assert!(result.modules[0].path.as_os_str().is_empty());
 
         // A path is a NULL-default string, so a global set after the section
-        // is still its fallback (FN_LOCAL_STRING, loadparm.c:347-348).
+        // is still its fallback (FN_LOCAL_STRING, loadparm.c:350-351).
         let file = write_config(&format!(
             "use chroot = no\n[early]\n[global]\npath = {data}\n[late]\n"
         ));
@@ -4455,7 +4455,7 @@ mod config_parsing_tests {
         assert_eq!(module_named(&result, "late").path, PathBuf::from(&data));
     }
 
-    // upstream: loadparm.c:347 FN_LOCAL_STRING returns the module's own value
+    // upstream: loadparm.c:350 FN_LOCAL_STRING returns the module's own value
     // whenever it is non-NULL, and `lock file =` / `syslog tag =` store "" -
     // so an empty module value must NOT fall back to the global one. With a
     // `max connections` limit, upstream then fails claim_connection("") and
@@ -4536,7 +4536,7 @@ mod config_parsing_tests {
     /// environment while the config loads, then parses the result: global
     /// and module bools, bool3s, integers and the enum.
     ///
-    /// upstream: loadparm.c:525-534 do_parameter() - `default: parmvalue =
+    /// upstream: loadparm.c:543-552 do_parameter() - `default: parmvalue =
     /// expand_vars(parmvalue, 0)` for every type but P_PATH and P_STRING.
     #[test]
     fn typed_parameters_expand_environment_variables_at_load() {
@@ -4579,8 +4579,8 @@ mod config_parsing_tests {
     /// config loads; a module inherits such a value from the global section
     /// unless it assigns the parameter itself.
     ///
-    /// upstream: loadparm.c:526-529 delays the expansion of every string, and
-    /// loadparm.c:347 FN_LOCAL_STRING falls back to the global value.
+    /// upstream: loadparm.c:544-547 delays the expansion of every string, and
+    /// loadparm.c:350 FN_LOCAL_STRING falls back to the global value.
     #[test]
     fn typed_parameters_naming_a_variable_wait_for_the_connection() {
         let file = write_config(
@@ -4643,8 +4643,8 @@ mod config_parsing_tests {
     /// An empty module `secrets file` is set, not unset: the module refuses
     /// every login with "no secrets file" instead of reading the global file.
     ///
-    /// upstream: loadparm.c:382-385 `string_set()` stores `""`; loadparm.c:348
-    /// `FN_LOCAL_STRING` returns the section's `""`; authenticate.c:149-150
+    /// upstream: loadparm.c:385-388 `string_set()` stores `""`; loadparm.c:351
+    /// `FN_LOCAL_STRING` returns the section's `""`; authenticate.c:216-217
     /// `if (!fname || !*fname) return "no secrets file";`.
     #[test]
     fn empty_module_secrets_file_overrides_the_global_one() {
@@ -4664,8 +4664,8 @@ mod config_parsing_tests {
     /// An empty module `uid`/`gid` drops the global one, so a root daemon
     /// runs the module as nobody and sets no gid.
     ///
-    /// upstream: clientserver.c:837 `p = *lp_uid(module_id) ? lp_uid(module_id)
-    /// : am_root ? NOBODY_USER : NULL;` and :848 `*lp_gid(module_id) ? ... : NULL`.
+    /// upstream: clientserver.c:873 `p = *lp_uid(module_id) ? lp_uid(module_id)
+    /// : am_root ? NOBODY_USER : NULL;` and :884 `*lp_gid(module_id) ? ... : NULL`.
     #[test]
     fn empty_module_uid_and_gid_override_the_global_ones() {
         let result = parse_with_data(
@@ -4684,7 +4684,7 @@ mod config_parsing_tests {
     /// An empty module `exclude`, `include` or `filter` adds no rules and
     /// replaces the global ones.
     ///
-    /// upstream: clientserver.c:937-956 parses `lp_filter`, `lp_include_from`,
+    /// upstream: clientserver.c:973-992 parses `lp_filter`, `lp_include_from`,
     /// `lp_include`, `lp_exclude_from`, `lp_exclude` of the module; an empty
     /// string yields no rule.
     #[test]
@@ -4705,7 +4705,7 @@ mod config_parsing_tests {
     }
 
     /// The remaining module string parameters with a NULL default: an empty
-    /// value overrides the global one (log.c:225-228 then opens no log file).
+    /// value overrides the global one (log.c:317-320 then opens no log file).
     #[test]
     fn empty_module_strings_override_the_global_ones() {
         let result = parse_with_data(&format!(
@@ -4740,8 +4740,8 @@ mod config_parsing_tests {
     }
 
     /// An empty `log format` is the empty format, not the built-in default:
-    /// it writes no per-file rows (log.c:871) but still `deleting` lines
-    /// (log.c:1012-1015). Both the module and the global arm store it.
+    /// it writes no per-file rows (log.c:1066) but still `deleting` lines
+    /// (log.c:1207-1210). Both the module and the global arm store it.
     #[test]
     fn empty_log_format_replaces_the_default_format() {
         let result = parse_with_data(
@@ -4769,8 +4769,8 @@ mod config_parsing_tests {
     /// empties `exclude` gives every module declared after it no rules, while
     /// a module declared before keeps the value it copied.
     ///
-    /// upstream: loadparm.c:394-398 `init_section()` copies `Vars.l`, `""`
-    /// included, and loadparm.c:348 prefers the copied value.
+    /// upstream: loadparm.c:397-401 `init_section()` copies `Vars.l`, `""`
+    /// included, and loadparm.c:351 prefers the copied value.
     #[test]
     fn empty_global_value_clears_an_earlier_global_value() {
         let result = parse_with_data(

@@ -35,7 +35,7 @@ fn user_xattrs_supported(dir: &std::path::Path) -> bool {
 ///
 /// The source is 0444 so the real mode, which gains owner rw, cannot carry
 /// it and the `%stat` must be present. A same-owner 0644 file carries none
-/// (xattrs.c:1325-1336), so it cannot show whether the xattr was written.
+/// (xattrs.c:1387-1397), so it cannot show whether the xattr was written.
 #[test]
 fn local_copy_writes_fake_super_xattr_for_regular_file() {
     use std::os::unix::fs::PermissionsExt;
@@ -144,7 +144,7 @@ fn local_copy_without_fake_super_does_not_write_stat_xattr() {
         "user.rsync.%stat must not appear when --fake-super is off; got {raw:?}"
     );
 }
-/// upstream: xattrs.c:1253-1258 - a source `%stat` that does not parse ends
+/// upstream: xattrs.c:1300-1305 - a source `%stat` that does not parse ends
 /// the run with `RERR_FILEIO` (11) and names the file and the value. oc used
 /// to ignore it and copy the placeholder as a plain file.
 #[test]
@@ -201,9 +201,9 @@ fn fake_super_archive_copy(
 /// so files whose mode the owner-writable placeholder cannot carry - 0444,
 /// setuid, setgid - itemize nothing on the second run, as upstream's do.
 ///
-/// upstream: generator.c:1782 gen_entry_stat() -> link_stat() ->
-/// xattrs.c:1372 x_lstat(), which folds the `%stat` record into the stat
-/// that itemize() (generator.c:553) and unchanged_attrs() compare. oc
+/// upstream: generator.c:2153 gen_entry_stat() -> link_stat() ->
+/// xattrs.c:1438 x_lstat(), which folds the `%stat` record into the stat
+/// that itemize() (generator.c:636) and unchanged_attrs() compare. oc
 /// compared the real mode and reported `.f...p.....` for each such file.
 #[test]
 fn fake_super_rerun_compares_the_recorded_mode_not_the_placeholder_mode() {
@@ -273,7 +273,7 @@ fn fake_super_rerun_compares_the_recorded_mode_not_the_placeholder_mode() {
 /// A destination `%stat` that does not parse ends the copy with
 /// `RERR_FILEIO` (11), raised by the generator, naming the file.
 ///
-/// upstream: xattrs.c:1253-1258 get_stat_xattr(), reached from the
+/// upstream: xattrs.c:1300-1305 get_stat_xattr(), reached from the
 /// generator's link_stat() of the destination. oc ignored the record and
 /// exited 0.
 #[test]

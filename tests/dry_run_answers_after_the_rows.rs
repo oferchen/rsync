@@ -6,7 +6,7 @@
 //! with it. The sender here holds its answers back too, at protocol 29 like
 //! openrsync, as the client of a push and as the daemon of a pull.
 //!
-//! upstream: generator.c:2917-2919 - generate_files() writes `NDX_DONE` right
+//! upstream: generator.c:3368-3370 - generate_files() writes `NDX_DONE` right
 //! after the last row.
 #![cfg(unix)]
 
@@ -32,7 +32,7 @@ const DONE: i32 = -1;
 /// The `NDX_DONE`s of a protocol 29 receiver: three phases and the goodbye.
 const DONES: usize = 4;
 
-/// upstream: rsync.h:245-260 `ITEM_*`.
+/// upstream: rsync.h:249-264 `ITEM_*`.
 const REPORT_TIME: u16 = 0x0008;
 const REPORT_SIZE: u16 = 0x0004;
 const IS_NEW: u16 = 0x2000;
@@ -118,7 +118,7 @@ impl<'a> Sender<'a> {
         Ok(())
     }
 
-    /// upstream: flist.c:704 send_file_entry(), flist.c:2750 send_file_list()
+    /// upstream: flist.c:721 send_file_entry(), flist.c:2827 send_file_list()
     fn send_list(&mut self, entries: &[Entry]) -> io::Result<()> {
         const LONG_NAME: u8 = 1 << 6;
         let mut list = Vec::new();
@@ -138,7 +138,7 @@ impl<'a> Sender<'a> {
 
     /// Answers the rows of a dry run to its end, and returns them.
     ///
-    /// upstream: sender.c:540-549 - an end mark for each one read; main.c:329
+    /// upstream: sender.c:589-598 - an end mark for each one read; main.c:351
     /// handle_stats() - a server then sends five totals
     fn answer(&mut self, hold: Hold) -> io::Result<Vec<(i32, u16)>> {
         let mut rows = Vec::new();

@@ -1,6 +1,6 @@
 //! Process resource limits and usage (Unix only).
 //!
-//! upstream: `main.c:1824-1839` `raise_fd_limit()` reads and writes
+//! upstream: `main.c:2036-2051` `raise_fd_limit()` reads and writes
 //! `RLIMIT_NOFILE` with `getrlimit`/`setrlimit`.
 
 use std::io;

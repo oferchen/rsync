@@ -7,7 +7,7 @@ use protocol::SUPPORTED_PROTOCOL_BOUNDS;
 /// rule is tagged with a CVS origin so the wire projection can honor upstream's
 /// local-only / protocol-gated forwarding.
 ///
-/// upstream: exclude.c:1951-1954 send_filter_list() parses `:C` before `-C`
+/// upstream: exclude.c:1971-1974 send_filter_list() parses `:C` before `-C`
 /// after every other rule, and `-C` goes through rule_template(0), so it is a
 /// plain `C` rule like any other (exclude.c:1595-1597).
 pub(crate) fn append_cvs_exclude_rules(destination: &mut Vec<FilterRuleSpec>, cvs: &CvsSession) {
@@ -20,7 +20,7 @@ pub(crate) fn append_cvs_exclude_rules(destination: &mut Vec<FilterRuleSpec>, cv
     let mut cvs_rules = vec![FilterRuleSpec::dir_merge(".cvsignore".to_owned(), options)];
     cvs_rules.extend(cvs_default_exclude_rules(CvsTemplate::default(), cvs));
 
-    // upstream: exclude.c:1944-1969 send_filter_list() - the `-C` built-in
+    // upstream: exclude.c:1964-1989 send_filter_list() - the `-C` built-in
     // excludes and the `:C` per-directory merge stay local on a receiving client
     // and (for `:C`) only cross the wire on protocol >= 29. Tag every rule this
     // path produces so the wire projection can honor that gating; the `-C` flag
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn append_cvs_exclude_rules_marks_every_rule_cvs_origin() {
-        // upstream: exclude.c:1944-1969 send_filter_list() - the `-C` built-in
+        // upstream: exclude.c:1964-1989 send_filter_list() - the `-C` built-in
         // excludes and the `:C` per-directory merge follow the CVS send gate
         // (local on a receiving client, `:C` only on protocol >= 29). Every rule
         // this path produces must carry the origin marker so build_wire_format_rules
@@ -92,16 +92,16 @@ mod tests {
             rules.iter().all(FilterRuleSpec::is_cvs_origin),
             "every -C rule must be tagged cvs_origin"
         );
-        // upstream: exclude.c:1951-1954 parses `:C` before `-C`, so the
+        // upstream: exclude.c:1971-1974 parses `:C` before `-C`, so the
         // per-directory merge leads the list.
         assert_eq!(rules[0].kind(), FilterRuleKind::DirMerge);
         assert_eq!(rules[0].pattern(), ".cvsignore");
     }
 
-    /// upstream: exclude.c:1951-1952 send_filter_list() parses a real `:C`, so
+    /// upstream: exclude.c:1971-1972 send_filter_list() parses a real `:C`, so
     /// the per-directory `.cvsignore` carries FILTRULE_CVS_IGNORE: a bare `!`
     /// in it clears the list (exclude.c:1273-1275) and the rule crosses the
-    /// wire as `:C` (exclude.c:1847-1848). Without the CVS mode a push sent a
+    /// wire as `:C` (exclude.c:1867-1868). Without the CVS mode a push sent a
     /// plain no-prefix dir-merge and the receiver excluded a file named `!`.
     #[test]
     fn append_cvs_exclude_rules_dir_merge_is_a_cvs_merge() {

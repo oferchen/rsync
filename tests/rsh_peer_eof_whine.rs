@@ -2,11 +2,11 @@
 //! stream with no bytes. Upstream reports that on two lines: the end-of-stream
 //! whine, then the exit trailer naming the winning code.
 //!
-//! upstream: io.c:298-303 whine_about_eof() - `rprintf(FERROR, RSYNC_NAME ":
+//! upstream: io.c:304-309 whine_about_eof() - `rprintf(FERROR, RSYNC_NAME ":
 //! connection unexpectedly closed (%s bytes received so far) [%s]\n", ...)`
-//! then `exit_cleanup(RERR_STREAMIO)`, whose log_exit() line (log.c:937-963)
+//! then `exit_cleanup(RERR_STREAMIO)`, whose log_exit() line (log.c:1220-1246)
 //! names the worse of RERR_STREAMIO and the remote shell's exit status
-//! (cleanup.c:150-152).
+//! (cleanup.c:169-170).
 #![cfg(unix)]
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -95,7 +95,7 @@ fn pull_from_a_peer_that_exits_prints_the_whine_then_the_trailer() {
 /// upstream whines before exit_cleanup() picks the code.
 ///
 /// The shell's exit closes the stream before it becomes reapable, and the
-/// client polls it with WNOHANG (cleanup.c:146-153) right after the EOF, so a
+/// client polls it with WNOHANG (cleanup.c:165-171) right after the EOF, so a
 /// loaded host can see RERR_STREAMIO stand. 3.5.1 (tarball build) exited 127
 /// in 20 of 20 unloaded runs; either code must name itself in the trailer.
 #[test]
@@ -175,7 +175,7 @@ fn pull_files_cut_after(
         .expect("run oc-rsync");
     // The cut server's own stderr reaches the terminal too, interleaved with
     // the client's; its lines carry its role, the sender, either trailing
-    // (whines, trailers) or leading (io.c:965 rsyserr() prefixes "[sender] ").
+    // (whines, trailers) or leading (io.c:1035 rsyserr() prefixes "[sender] ").
     let stderr = String::from_utf8_lossy(&output.stderr);
     let (server, client): (Vec<String>, Vec<String>) =
         stderr.lines().map(str::to_owned).partition(|line| {
@@ -201,17 +201,17 @@ fn whine_count(line: &str, role: &str) -> u64 {
 }
 
 /// A peer that dies mid-transfer gets the same two lines as one that never
-/// spoke, and N counts every byte read after setup (io.c:938 stats.total_read).
+/// spoke, and N counts every byte read after setup (io.c:1002 stats.total_read).
 /// Cutting the stream 40000 bytes later must report exactly 40000 more bytes;
 /// a constant or a frame-local count cannot pass that.
 ///
-/// The cut lands after upstream's fork (main.c:1077 do_recv()), so the
+/// The cut lands after upstream's fork (main.c:1141 do_recv()), so the
 /// generator follows the receiver with its own whine and trailer, naming the
 /// little it read before the fork.
 ///
 /// The server still has most of the file to send when the shim stops reading,
 /// so its next write fails: like rsync 3.5.2's sender it prints `[sender] write
-/// error: ...` with errno 32 and exits RERR_SOCKETIO (io.c:961-967). Those are
+/// error: ...` with errno 32 and exits RERR_SOCKETIO (io.c:1031-1037). Those are
 /// the server's lines, not the client's.
 #[test]
 fn pull_cut_mid_transfer_whines_with_the_bytes_read_since_setup() {
@@ -255,7 +255,7 @@ fn pull_cut_mid_transfer_whines_with_the_bytes_read_since_setup() {
 /// Returns (exit code, client stderr lines, server bytes actually forwarded).
 ///
 /// A failing client signals its remote shell and does not wait for it
-/// (cleanup.c:146-153, :202-203), so `dd` ignores SIGUSR1 and keeps a copy of
+/// (cleanup.c:165-171, :221-222), so `dd` ignores SIGUSR1 and keeps a copy of
 /// the client's stderr: the captured output then ends only once `dd` has
 /// exited and written its tally.
 fn push_cut_after(cut: usize) -> (Option<i32>, Vec<String>, u64) {
@@ -296,7 +296,7 @@ fn push_cut_after(cut: usize) -> (Option<i32>, Vec<String>, u64) {
     let lines = stderr
         .lines()
         // The server's own report reaches the same stderr when the client
-        // exits first (cleanup.c:146-153): an end-of-input or write-error line
+        // exits first (cleanup.c:165-171): an end-of-input or write-error line
         // and its trailer, all tagged with a server role. 3.5.1 at both ends
         // prints them too, in 22 of 72 runs under load. The client's lines
         // carry `[sender]` and stay under test.
@@ -315,7 +315,7 @@ fn push_cut_after(cut: usize) -> (Option<i32>, Vec<String>, u64) {
 
 /// A push whose server dies inside the goodbye exchange is not a clean run:
 /// upstream's sender reads the closing NDX_DONEs through read_ndx_and_attrs()
-/// and whines on EOF (main.c:921-948 read_final_goodbye, io.c:282-304), so
+/// and whines on EOF (main.c:978-1005 read_final_goodbye, io.c:288-310), so
 /// every cut short of the full server stream exits 12 with the whine, and the
 /// count tracks the cut byte for byte.
 #[test]

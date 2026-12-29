@@ -62,7 +62,7 @@ pub(crate) fn parse_rules_in(
     for (line_num, line) in crate::filter_file_records(content).enumerate() {
         let line_num = line_num + 1; // 1-indexed for error messages
 
-        // upstream: exclude.c:1806 parse_filter_file. `filter_file_line_is_rule`
+        // upstream: exclude.c:1826 parse_filter_file. `filter_file_line_is_rule`
         // is the single owner of that test; see `merge::skip` for why it must
         // not trim first.
         if !crate::filter_file_line_is_rule(line, true) {
@@ -116,8 +116,8 @@ pub fn no_prefixes_record_clears(record: &str, cvs_ignore: bool) -> bool {
 ///
 /// When `word_split` is true (the `w` modifier, e.g. `:w-`), the whole file is
 /// tokenised on C `isspace` instead of one pattern per line, mirroring
-/// upstream's `parse_filter_file()` token loop (`exclude.c:1772-1773`). Comments are
-/// not stripped in word-split mode (`exclude.c:1806`), so every token becomes a
+/// upstream's `parse_filter_file()` token loop (`exclude.c:1786-1787`). Comments are
+/// not stripped in word-split mode (`exclude.c:1826`), so every token becomes a
 /// literal pattern.
 pub(crate) fn parse_rules_no_prefixes(
     content: &str,
@@ -150,16 +150,16 @@ pub(crate) fn parse_rules_no_prefixes(
     };
 
     if word_split {
-        // upstream: exclude.c:1772-1773 - word_split splits on C isspace and
+        // upstream: exclude.c:1786-1787 - word_split splits on C isspace and
         // parses every non-empty token; comments are not skipped (line 1806).
         for token in split_c_whitespace(content) {
             push_token(token);
         }
     } else {
         // Records split via the single owner `filter_file_records`
-        // (exclude.c:1774-1793), so a lone `\r` ends a rule here too.
+        // (exclude.c:1788-1805), so a lone `\r` ends a rule here too.
         for line in crate::filter_file_records(content) {
-            // upstream: exclude.c:1806 parse_filter_file, via the single owner
+            // upstream: exclude.c:1826 parse_filter_file, via the single owner
             // `filter_file_line_is_rule`. The surviving line becomes a literal
             // pattern verbatim (FILTRULE_NO_PREFIXES takes strlen with no
             // trimming, exclude.c:1465), so leading/trailing whitespace is kept.
@@ -177,9 +177,9 @@ pub(crate) fn parse_rules_no_prefixes(
 /// `w` modifier) but not FILTRULE_NO_PREFIXES.
 ///
 /// Upstream `parse_filter_file()` tokenises the file on any whitespace when
-/// word-split is active (`exclude.c:1772-1773`) and runs each non-empty token
+/// word-split is active (`exclude.c:1786-1787`) and runs each non-empty token
 /// through the normal rule parser; comments are not stripped in this mode
-/// (`exclude.c:1806`). A token that is not a valid rule (for example a bare
+/// (`exclude.c:1826`). A token that is not a valid rule (for example a bare
 /// pattern with no `-`/`+` prefix) is an error, matching upstream's
 /// `parse_rule_tok()` "Unknown filter rule" / "unexpected end of filter rule".
 pub(crate) fn parse_rules_word_split(
@@ -208,7 +208,7 @@ pub(crate) fn parse_rules_word_split(
 /// Where a rule of a merge file came from: its line, or the file alone when
 /// the file is word-split and so counts no lines.
 ///
-/// upstream: exclude.c:1754 sets `rule_src_line = word_split ? -1 : 0`, and
+/// upstream: exclude.c:1772 sets `rule_src_line = word_split ? -1 : 0`, and
 /// rule_src_where() names the file alone for a negative line (exclude.c:82-83).
 /// Word-split tokens reach this module with line 0.
 fn rule_file_source(name: &str, line_num: usize) -> RuleSource<'_> {

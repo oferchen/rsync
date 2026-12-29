@@ -16,7 +16,7 @@ use crate::{
     perishable_rules_too_modern, receiver_wants_filter_list, send_client_filter_list,
     wire_rule_crosses_wire,
 };
-// -- receiver_wants_list truth table (exclude.c:1946-1947, 1975-1976) --
+// -- receiver_wants_list truth table (exclude.c:1966-1967, 1995-1996) --
 
 /// `--prune-empty-dirs` always needs the list, independent of delete flags and
 /// protocol, because the sender cannot prune empty dirs without the receiver's
@@ -59,7 +59,7 @@ fn push_client_wire(config: &ServerConfig) -> Vec<u8> {
 /// die with `buffer overflow: recv_rules` (code 22). The golden bytes are what
 /// an upstream 3.5.1 client sends for `-am --exclude='*.tmp'`, captured on the
 /// daemon socket: `write_int(7)`, `- *.tmp`, then the `write_int(0)`
-/// terminator. upstream: exclude.c:1930-1937 send_rules(), :1958-1959.
+/// terminator. upstream: exclude.c:1950-1957 send_rules(), :1978-1979.
 #[test]
 fn prune_empty_dirs_push_sends_upstream_filter_list_bytes() {
     assert_eq!(
@@ -76,7 +76,7 @@ fn plain_push_sends_no_filter_list_bytes() {
 }
 
 /// A receiving client always sends its list (the remote sender always reads
-/// one); a server never does. upstream: exclude.c:1948, main.c:1335.
+/// one); a server never does. upstream: exclude.c:1968, main.c:1449.
 #[test]
 fn client_sends_filter_list_by_role() {
     let mut pull = push_client(false);
@@ -142,7 +142,7 @@ fn delete_excluded_gates_on_protocol_29() {
     ));
 }
 
-// -- send_rules per-rule elision (exclude.c:1904-1914) --
+// -- send_rules per-rule elision (exclude.c:1924-1934) --
 
 fn dir_merge(no_prefixes: bool) -> FilterRuleWireFormat {
     FilterRuleWireFormat {
@@ -284,12 +284,12 @@ fn explicitly_sided_no_prefix_merge_uses_side_check() {
     ));
 }
 
-// -- CVS-origin send gate (exclude.c:1951-1967 send_filter_list) --
+// -- CVS-origin send gate (exclude.c:1971-1987 send_filter_list) --
 
 /// A built-in `-C` exclude (e.g. `- *.o`) carries no side flag, so before the
 /// CVS gate it crossed the wire on both directions. Upstream only adds the `-C`
 /// rules to the transmitted list on a sending client (`am_sender`); a receiving
-/// client appends them after `send_rules()` (exclude.c:1962-1967), so they must
+/// client appends them after `send_rules()` (exclude.c:1982-1987), so they must
 /// stay local on a pull. The `-C` flag is forwarded to the peer in argv, which
 /// regenerates the excludes itself, so transmitting them would be redundant and
 /// non-upstream bytes on the wire.
@@ -325,7 +325,7 @@ fn cvs_origin_exclude_local_on_pull_transmitted_on_push() {
 
 /// The `:C` per-directory merge is a protocol >= 29 wire feature: upstream adds
 /// it to the transmitted list only when `protocol_version >= 29`
-/// (exclude.c:1952), and keeps it local on a legacy peer (exclude.c:1963).
+/// (exclude.c:1972), and keeps it local on a legacy peer (exclude.c:1983).
 /// Emitting it on a pre-29 peer would abort with "filter rules are too modern"
 /// because `get_rule_prefix()` cannot encode a per-directory merge there.
 #[test]
@@ -395,7 +395,7 @@ fn manual_dir_merge_without_cvs_origin_not_gated() {
     ));
 }
 
-// -- perishable "too modern" abort (exclude.c:1922-1928) --
+// -- perishable "too modern" abort (exclude.c:1942-1948) --
 
 fn perishable_exclude() -> FilterRuleWireFormat {
     FilterRuleWireFormat::exclude("*.tmp".to_owned()).with_perishable(true)
@@ -471,7 +471,7 @@ fn non_perishable_rule_unaffected_pre_protocol_30() {
 
 /// The abort maps to upstream's exact observable outcome: the stderr diagnostic
 /// text is byte-for-byte `filter rules are too modern for remote rsync.`
-/// (exclude.c:1925) and it is tagged as a protocol violation, which the core
+/// (exclude.c:1945) and it is tagged as a protocol violation, which the core
 /// exit-code mapper renders as RERR_PROTOCOL (exit code 2) - the same class as
 /// upstream's `exit_cleanup(RERR_PROTOCOL)`.
 #[test]
@@ -490,7 +490,7 @@ fn too_modern_abort_message_and_exit_class() {
     );
 }
 
-// -- pre-29 legality on every client path (exclude.c:1888-1969) --
+// -- pre-29 legality on every client path (exclude.c:1908-1989) --
 
 /// Runs the client filter-list step and returns the bytes it wrote, or the
 /// error it aborted with. `send` is the `receiver_wants_list` decision.
@@ -528,8 +528,8 @@ fn assert_too_modern(result: Result<Vec<u8>, std::io::Error>, what: &str) {
 ///
 /// A plain push without `--delete` or `--prune-empty-dirs` sends no filter list
 /// (`receiver_wants_list` is false), yet upstream still aborts: send_filter_list()
-/// only sets `f_out = -1` (exclude.c:1949-1950) and send_rules() runs the
-/// get_rule_prefix() NULL check before its `f_out < 0` skip (exclude.c:1921-1929).
+/// only sets `f_out = -1` (exclude.c:1969-1970) and send_rules() runs the
+/// get_rule_prefix() NULL check before its `f_out < 0` skip (exclude.c:1941-1949).
 /// MEASURED: rsync 3.5.0 pushing to a 3.5.0 daemon at `--protocol=28` exits 2
 /// with `filter rules are too modern for remote rsync.` for `-FF`,
 /// `--filter='dir-merge .rsync-filter'`, `--filter='-! x'` and `--filter='-/ x'`.
@@ -613,7 +613,7 @@ fn pre29_anchored_pattern_is_sent_in_the_body() {
 
 /// A receiver-side rule is sendable at protocol 28 (no `r` is written) except
 /// from a `--delete-excluded` sender, where upstream writes `r` and overflows
-/// (exclude.c:1868-1871, then :1878-1879).
+/// (exclude.c:1888-1891, then :1898-1899).
 #[test]
 fn pre29_receiver_side_rule_refused_only_for_delete_excluded_sender() {
     let mut rule = FilterRuleWireFormat::exclude("foo".to_owned());
@@ -640,7 +640,7 @@ fn pre29_clear_rule_does_not_abort_a_push() {
         .expect("a clear rule is never refused");
 }
 
-// -- implied relative --partial-dir rule (compat.c:803-807) --
+// -- implied relative --partial-dir rule (compat.c:828-832) --
 
 fn implied_partial_dir() -> FilterRuleWireFormat {
     let mut rule = FilterRuleWireFormat::exclude(".rsync-partial".to_owned()).with_perishable(true);
@@ -657,7 +657,7 @@ fn one_record(payload: &[u8]) -> Vec<u8> {
 }
 
 /// Upstream sets FILTRULE_PERISHABLE on the implied partial-dir exclude only
-/// when `!am_sender || protocol_version >= 30` (compat.c:805-806). A pre-30
+/// when `!am_sender || protocol_version >= 30` (compat.c:830-831). A pre-30
 /// sender therefore holds a plain directory exclude, which is legal on the
 /// pre-29 wire, so `--partial-dir` must not abort a protocol 28 push - with
 /// or without a list on the wire. Treating it as a user `-p` rule made oc
@@ -679,7 +679,7 @@ fn pre30_push_sends_implied_partial_dir_as_plain_exclude() {
 }
 
 /// A receiving client keeps the flag (`!am_sender`); below protocol 30 the
-/// `p` byte is simply not written (exclude.c:1872-1874).
+/// `p` byte is simply not written (exclude.c:1892-1894).
 #[test]
 fn pre30_pull_keeps_implied_partial_dir_without_refusing() {
     let wire = client_filter_step(
@@ -708,7 +708,7 @@ fn protocol_30_push_marks_implied_partial_dir_perishable() {
 }
 
 /// Opposed control: a user's own `-p` rule is not the implied rule, and a
-/// pre-30 sender still refuses it (exclude.c:1875-1876).
+/// pre-30 sender still refuses it (exclude.c:1895-1896).
 #[test]
 fn pre30_push_still_refuses_a_user_perishable_rule() {
     let mut user = implied_partial_dir();

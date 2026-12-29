@@ -54,7 +54,7 @@ pub enum MessageCode {
     #[doc(alias = "MSG_BLOCK_STATS")]
     /// Receiver's count of distinct 4 KiB logical blocks written, destined for
     /// the sender (protocol >= 33). The payload is an 8-byte little-endian
-    /// `int64`. upstream: rsync.h:303, main.c:1112-1117, io.c:1728-1739.
+    /// `int64`. upstream: rsync.h:307, main.c:1204-1209, io.c:1833-1844.
     BlockStats = 11,
     #[doc(alias = "MSG_IO_ERROR")]
     /// Sender encountered an I/O error while accessing the source tree.
@@ -105,8 +105,8 @@ impl ParseMessageCodeError {
 impl MessageCode {
     /// Alias constant for the upstream `MSG_FLUSH` name, equal to [`MessageCode::Info`].
     ///
-    /// Upstream `MSG_FLUSH` (`rsync.h:229`) is not a message tag: it is an
-    /// `io_flush()` flush type ("flush iobuf.msg only", `io.c:2366`) that sits
+    /// Upstream `MSG_FLUSH` (`rsync.h:233`) is not a message tag: it is an
+    /// `io_flush()` flush type ("flush iobuf.msg only", `io.c:2501`) that sits
     /// beside `FULL_FLUSH` and `NORMAL_FLUSH` and happens to equal 2. The alias
     /// only lets callers parse or name that value; it never appears as a tag.
     pub const FLUSH: Self = Self::Info;
@@ -150,7 +150,7 @@ impl MessageCode {
     ///
     /// The variants are arranged by their numeric value so that callers can
     /// iterate deterministically when constructing golden multiplexed streams
-    /// or exhaustively testing round-trips (upstream: `rsync.h:294-311`
+    /// or exhaustively testing round-trips (upstream: `rsync.h:298-316`
     /// `enum msgcode`).
     pub const ALL: [Self; 19] = [
         Self::Data,
@@ -193,8 +193,8 @@ impl MessageCode {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:1088 send_msg()` - appends to `iobuf.msg` without flushing
-    /// - `io.c:647 perform_io()` - drains `iobuf.msg` whenever it waits for room or input
+    /// - `io.c:1167 send_msg()` - appends to `iobuf.msg` without flushing
+    /// - `io.c:1118 perform_io()` - drains `iobuf.msg` whenever it waits for room or input
     #[inline]
     #[must_use]
     pub const fn requires_immediate_flush(self) -> bool {
@@ -204,8 +204,8 @@ impl MessageCode {
     /// Reports whether this message is the legacy `MSG_NOOP` keepalive.
     ///
     /// Protocol-30 peers sent `MSG_NOOP` as a heartbeat. Current upstream sends
-    /// an empty `MSG_DATA` instead (`io.c:1632-1638`), but still accepts
-    /// `MSG_NOOP`: `io.c:1770 read_a_msg()` requires a zero-length payload and,
+    /// an empty `MSG_DATA` instead (`io.c:1740-1746`), but still accepts
+    /// `MSG_NOOP`: `io.c:1882 read_a_msg()` requires a zero-length payload and,
     /// on the sender, answers with its own keepalive.
     ///
     /// Returns `false` for the empty `MSG_DATA` keepalive, which has no
@@ -232,7 +232,7 @@ impl MessageCode {
     /// `ErrorSocket`, `ErrorUtf8`, and `ErrorExit`. Useful for counting remote
     /// errors received through the multiplex channel.
     ///
-    /// upstream: `rsync.h:283-311` - the `FERROR*` values of `enum logcode`
+    /// upstream: `rsync.h:287-316` - the `FERROR*` values of `enum logcode`
     /// reuse the same numbers in `enum msgcode`.
     #[inline]
     #[must_use]
@@ -398,7 +398,7 @@ mod tests {
         assert_eq!(MessageCode::all().len(), 19);
     }
 
-    /// WHY: tag 11 is upstream's `MSG_BLOCK_STATS` (rsync.h:303); a different
+    /// WHY: tag 11 is upstream's `MSG_BLOCK_STATS` (rsync.h:307); a different
     /// number would put the protocol-33 block count on a tag the peer rejects.
     #[test]
     fn block_stats_is_tag_11() {

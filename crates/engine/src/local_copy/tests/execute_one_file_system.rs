@@ -65,7 +65,7 @@ fn one_file_system_traverses_same_filesystem_directories() {
 
 #[test]
 fn one_file_system_copies_mount_point_directory_without_its_contents() {
-    // upstream: flist.c:1727-1730 - a single `-x` sends a mount point with
+    // upstream: flist.c:1786-1789 - a single `-x` sends a mount point with
     // FLAG_MOUNT_DIR and without FLAG_CONTENT_DIR: the directory is created
     // empty, nothing below it crosses, and nothing is reported as skipped.
     let temp = tempdir().expect("tempdir");
@@ -157,7 +157,7 @@ fn copy_with_pruned_mount_points(source: PathBuf, dest: &Path, options: LocalCop
 
 #[test]
 fn one_file_system_with_prune_empty_dirs_leaves_out_mount_points() {
-    // upstream: flist.c:3677-3741 - `-m` drops a directory with nothing below
+    // upstream: flist.c:3769-3833 - `-m` drops a directory with nothing below
     // it from the list. A `-x` mount point has no contents there, so neither it
     // nor a parent that holds nothing else is created.
     let temp = tempdir().expect("tempdir");
@@ -182,7 +182,7 @@ fn one_file_system_with_prune_empty_dirs_leaves_out_mount_points() {
 fn one_file_system_with_prune_empty_dirs_keeps_an_existing_directory_as_it_is() {
     use std::os::unix::fs::PermissionsExt;
 
-    // upstream: flist.c:3677-3741 - the pruned mount point is not in the list,
+    // upstream: flist.c:3769-3833 - the pruned mount point is not in the list,
     // so a directory of its name in the destination never gets its attributes.
     let temp = tempdir().expect("tempdir");
     let mount = temp.path().join("source/mount_point");
@@ -214,7 +214,7 @@ fn one_file_system_with_prune_empty_dirs_keeps_an_existing_directory_as_it_is() 
 
 #[test]
 fn one_file_system_with_prune_empty_dirs_keeps_a_file_at_the_name_of_a_mount_point() {
-    // upstream: flist.c:3677-3741 - a file is not in the way of a directory
+    // upstream: flist.c:3769-3833 - a file is not in the way of a directory
     // that never reaches the generator.
     let temp = tempdir().expect("tempdir");
     fs::create_dir_all(temp.path().join("source/mount_point")).expect("mkdir source");
@@ -235,7 +235,7 @@ fn one_file_system_with_prune_empty_dirs_keeps_a_file_at_the_name_of_a_mount_poi
 
 #[test]
 fn one_file_system_with_prune_empty_dirs_keeps_an_entry_without_recursion() {
-    // upstream: flist.c:3677-3741 - with `-d` the contents of a directory are
+    // upstream: flist.c:3769-3833 - with `-d` the contents of a directory are
     // not listed, so `-m` prunes the mount point there as well and an entry of
     // its name in the destination stays.
     for source in ["source/", "source/d/"] {
@@ -269,7 +269,7 @@ fn one_file_system_with_prune_empty_dirs_keeps_an_entry_without_recursion() {
 
 #[test]
 fn one_file_system_with_prune_empty_dirs_creates_no_implied_parent_for_a_mount_point() {
-    // upstream: flist.c:3677-3741 - `-R` parents that hold only a pruned mount
+    // upstream: flist.c:3769-3833 - `-R` parents that hold only a pruned mount
     // point are pruned with it.
     let temp = tempdir().expect("tempdir");
     fs::create_dir_all(temp.path().join("source/top/only/mount_point")).expect("mkdir");
@@ -446,7 +446,7 @@ fn one_file_system_respects_flag_during_directory_walking() {
             .exists()
     );
 
-    // Each nested mount point is created empty (flist.c:1727-1730).
+    // Each nested mount point is created empty (flist.c:1786-1789).
     for mount in [
         dest_root.join("source").join("dir_a").join("mount1"),
         dest_root.join("source").join("dir_b").join("mount2"),
@@ -733,7 +733,7 @@ fn double_one_file_system_dry_run_reports_would_skip_mount() {
 fn one_file_system_with_include_filter_sends_mount_point_without_contents() {
     // An include rule matching the mount point's files does not pull them
     // across under -x: the mount point is sent without FLAG_CONTENT_DIR
-    // (flist.c:1727-1730), so its contents are never listed.
+    // (flist.c:1786-1789), so its contents are never listed.
     let temp = tempdir().expect("tempdir");
     let source_root = temp.path().join("source");
     let mount = source_root.join("mount");
@@ -846,7 +846,7 @@ fn one_file_system_with_symlinks_follows_on_same_fs() {
 
 #[test]
 fn double_one_file_system_never_skips_an_operand_that_is_a_mount_point() {
-    // upstream: flist.c:3000-3001 makes each operand the reference device, and
+    // upstream: flist.c:3087-3088 makes each operand the reference device, and
     // make_file() skips its mount check for operands (`goto skip_filters`),
     // so `-xx` copies a mount-point operand whole. Its child `sub` shares the
     // operand's device and is kept.
@@ -912,8 +912,8 @@ fn double_one_file_system_never_skips_an_operand_that_is_a_mount_point() {
 /// check that asks for the parent's device drops the first and copies the
 /// second. rsync 3.5.2 never skips an operand, however it is spelled.
 ///
-/// upstream: flist.c:3000-3007 - the operand sets `filesystem_dev` and is sent
-/// with FLAG_TOP_DIR, which flist.c:1719-1731 exempts from the mount check
+/// upstream: flist.c:3087-3094 - the operand sets `filesystem_dev` and is sent
+/// with FLAG_TOP_DIR, which flist.c:1778-1790 exempts from the mount check
 #[test]
 fn double_one_file_system_copies_a_mounted_operand_in_every_spelling() {
     let temp = tempdir().expect("tempdir");
@@ -1091,7 +1091,7 @@ fn double_one_file_system_still_skips_subdirectory_mount_points() {
             .join("local.txt")
             .exists()
     );
-    // upstream: flist.c:1721-1726 - `-xx` drops the mount point itself.
+    // upstream: flist.c:1780-1785 - `-xx` drops the mount point itself.
     assert!(!dest_root.join("source").join("mount_point").exists());
 
     // Verify skip was recorded
@@ -1213,7 +1213,7 @@ fn mount_notices(level: u8, slash: bool) -> Vec<String> {
         .collect()
 }
 
-/// upstream: flist.c:1722-1724 - under `-xx` the dropped mount point is named
+/// upstream: flist.c:1781-1783 - under `-xx` the dropped mount point is named
 /// with `rprintf(FINFO, "[%s] skipping mount-point dir %s\n", who_am_i(),
 /// thisname)`, where `thisname` is the file-list name: `mount_point` for the
 /// operand `src/`, `src/mount_point` for `src`.
@@ -1230,7 +1230,7 @@ fn double_one_file_system_info_mount_notice_names_the_file_list_entry() {
 }
 
 /// A single `-x` sends the mount point without its contents and prints no
-/// notice: the FINFO line sits only on the `-xx` drop path (flist.c:1721-1725).
+/// notice: the FINFO line sits only on the `-xx` drop path (flist.c:1780-1784).
 #[test]
 fn single_x_prints_no_info_mount_notice() {
     assert!(mount_notices(1, true).is_empty());
@@ -1238,7 +1238,7 @@ fn single_x_prints_no_info_mount_notice() {
 
 /// Verifies that the default verbosity configuration (no `--info=MOUNT`)
 /// suppresses the notice, matching upstream's `INFO_GTE(MOUNT, 1)` gate
-/// (flist.c:1718). MOUNT is not in `info_verbosity[0]`, so it stays silent
+/// (flist.c:1781). MOUNT is not in `info_verbosity[0]`, so it stays silent
 /// unless explicitly enabled.
 #[test]
 fn one_file_system_default_verbosity_suppresses_info_mount_notice() {
@@ -1312,7 +1312,7 @@ fn one_file_system_default_verbosity_suppresses_info_mount_notice() {
 /// while same-device extraneous entries are still removed.
 ///
 /// upstream: generator.c:delete_in_dir() (FLAG_MOUNT_DIR skip) and
-/// delete.c:144-150 delete_dir_contents() (a mount point pins the parent).
+/// delete.c:206-212 delete_dir_contents() (a mount point pins the parent).
 ///
 /// Unix-only: the device-boundary skip is gated on `st_dev`, which has no
 /// Windows equivalent, so on Windows the boundary check is a no-op and the
@@ -1472,8 +1472,8 @@ fn one_file_system_windows_boundary_uses_volume_serial_identity() {
 /// `deleting obst/plain`, `cannot delete non-empty directory: obst`, `could not
 /// make way for new regular file: obst`, and the mount's file intact.
 ///
-/// upstream: delete.c:141-149 delete_dir_contents() skips a FLAG_MOUNT_DIR
-/// child (flist.c:1715) and returns DR_NOT_EMPTY, so delete.c:283-285 reports
+/// upstream: delete.c:201-211 delete_dir_contents() skips a FLAG_MOUNT_DIR
+/// child (flist.c:1778) and returns DR_NOT_EMPTY, so delete.c:394-396 reports
 /// the make-way failure.
 #[cfg(unix)]
 #[test]
@@ -1544,7 +1544,7 @@ fn one_file_system_make_room_keeps_a_mount_inside_the_obstacle() {
 
 /// A mount point at the very name of a new file cannot be removed, so emptying
 /// it would lose its files and still not deliver the new one. rsync 3.5.2 does
-/// that (delete.c:141-149 looks at the children only); here the refusal comes
+/// that (delete.c:201-211 looks at the children only); here the refusal comes
 /// before the first deletion, and the other files are copied.
 ///
 /// The directory is measured against its parent: one that is ordinary, but
@@ -1619,8 +1619,8 @@ fn one_file_system_refuses_a_mount_point_at_the_name_of_a_file() {
 
 #[test]
 fn double_one_file_system_does_not_apply_to_a_dirs_listing() {
-    // upstream: flist.c:1716-1718 checks the device only for an entry with
-    // FLAG_CONTENT_DIR, which a child gets only under `-r` (flist.c:2762).
+    // upstream: flist.c:1775-1777 checks the device only for an entry with
+    // FLAG_CONTENT_DIR, which a child gets only under `-r` (flist.c:2839).
     // `-d -xx src/` therefore lists a child on another device like any other
     // directory: created, without its contents, and never reported skipped.
     let temp = tempdir().expect("tempdir");

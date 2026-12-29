@@ -12,14 +12,14 @@ use super::perms::exacl_perms_to_rsync;
 
 /// Computes the default permission bits a child of `dir` should inherit.
 ///
-/// Mirrors upstream rsync's `default_perms_for_dir` (`acls.c:1453-1508`):
+/// Mirrors upstream rsync's `default_perms_for_dir` (`acls.c:1455-1513`):
 ///
 /// 1. Start from `ACCESSPERMS & ~umask` (the POSIX default).
 /// 2. Read the directory's default POSIX ACL.
 /// 3. When the ACL has a `user_obj` entry, fold its bits into the returned
 ///    permission mask via `rsync_acl_get_perms`.
 /// 4. When `--debug=ACL` is at level 1, emit `got ACL-based default perms %o
-///    for directory %s` (`acls.c:1502-1503`).
+///    for directory %s` (`acls.c:1507-1508`).
 ///
 /// Unsupported filesystems and missing default ACLs both fall back to the
 /// umask-derived default without emitting; only the successful ACL lookup
@@ -28,35 +28,35 @@ use super::perms::exacl_perms_to_rsync;
 /// A read error other than `EINVAL`, `ENOTSUP` or `ENOSYS` warns
 /// `default_perms_for_dir: sys_acl_get_file(DIR, ACL_TYPE_DEFAULT): STRERROR,
 /// falling back on umask` before the umask default applies, as upstream does
-/// (`acls.c:1466-1488`). Upstream's dry-run `ENOENT` exemption needs no
+/// (`acls.c:1468-1493`). Upstream's dry-run `ENOENT` exemption needs no
 /// counterpart: oc's callers never read a default ACL under `--dry-run`.
 ///
 /// An empty `dir` - the parent of a relative top-level name - is read as `.`,
-/// as upstream reads a NULL dirname (`acls.c:1460-1461`). Consecutive calls
+/// as upstream reads a NULL dirname (`acls.c:1462-1463`). Consecutive calls
 /// for one directory read its default ACL once (see `LastDirAcl`).
 ///
 /// On platforms that do not expose POSIX default ACLs (e.g. macOS), this
 /// function returns the umask-derived default and never emits, matching the
-/// `#ifdef SUPPORT_ACLS` gating at `generator.c:1738-1741`.
+/// `#ifdef SUPPORT_ACLS` gating at `generator.c:2123-2126`.
 ///
 /// # Upstream Reference
 ///
-/// - `acls.c:1453-1508` `default_perms_for_dir`
-/// - `generator.c:1738-1741` and `receiver.c:1200-1206` - the two call sites
+/// - `acls.c:1455-1513` `default_perms_for_dir`
+/// - `generator.c:2123-2126` and `receiver.c:1342-1348` - the two call sites
 ///   that fold the returned bits into `dest_mode()` when `--perms` is off.
 #[allow(clippy::module_name_repetitions)]
 #[must_use]
 pub fn default_perms_for_dir(dir: &Path, orig_umask: u32) -> u32 {
-    // upstream: acls.c:1460-1461 - a missing directory name means ".". The
-    // callers pass `file->dirname ? file->dirname : "."` (generator.c:1729,
-    // receiver.c:1201); oc's equivalent of a NULL dirname is the empty parent
+    // upstream: acls.c:1462-1463 - a missing directory name means ".". The
+    // callers pass `file->dirname ? file->dirname : "."` (generator.c:2070,
+    // receiver.c:1343); oc's equivalent of a NULL dirname is the empty parent
     // of a relative top-level name such as `dst`.
     let dir = if dir.as_os_str().is_empty() {
         Path::new(".")
     } else {
         dir
     };
-    // upstream: acls.c:1462 - perms = ACCESSPERMS & ~orig_umask
+    // upstream: acls.c:1464 - perms = ACCESSPERMS & ~orig_umask
     let default_perms = 0o777u32 & !(orig_umask & 0o777);
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -69,7 +69,7 @@ pub fn default_perms_for_dir(dir: &Path, orig_umask: u32) -> u32 {
         // macOS and other targets without POSIX default ACLs: no emission.
         // upstream: lib/sysacls.c:2763-2768 - the HAVE_OSX_ACLS
         // sys_acl_get_file() answers SMB_ACL_TYPE_DEFAULT with ENOTSUP, which
-        // acls.c:1471-1474 turns into the umask default without a warning.
+        // acls.c:1473-1479 turns into the umask default without a warning.
         let _ = dir;
         default_perms
     }
@@ -81,7 +81,7 @@ pub fn default_perms_for_dir(dir: &Path, orig_umask: u32) -> u32 {
 /// upstream: generator.c keeps one `dflt_perms` (:1398) for one last
 /// `parent_dirname`, recomputes it only when an entry's directory differs from
 /// that one (:1731), and then calls `default_perms_for_dir(dn)` (:1777);
-/// receiver.c:1201-1205 does the same. It is a single entry, not a map: memory
+/// receiver.c:1343-1347 does the same. It is a single entry, not a map: memory
 /// stays constant however many files there are, and children of two
 /// directories that alternate re-read at every switch. oc has no per-thread
 /// metadata context to own it, so it lives in a `thread_local`; concurrent
@@ -136,7 +136,7 @@ impl LastDirAcl {
 fn read_default_acl_perms(dir: &Path) -> Option<u32> {
     #[cfg(test)]
     DEFAULT_ACL_READS.set(DEFAULT_ACL_READS.get() + 1);
-    // upstream: acls.c:1460-1464 reads the default ACL of a name relative to
+    // upstream: acls.c:1462-1466 reads the default ACL of a name relative to
     // the cwd change_dir() entered, so the lookup resolves from the held
     // destination rather than re-resolving `dir` from `/`.
     let read = fast_io::destination_at::with_anchored_path(dir, |spelling| match spelling {
@@ -151,7 +151,7 @@ fn read_default_acl_perms(dir: &Path) -> Option<u32> {
         }
     };
     let perms = object.perms()?;
-    // upstream: acls.c:1502-1503 - DEBUG_GTE(ACL, 1) emission
+    // upstream: acls.c:1507-1508 - DEBUG_GTE(ACL, 1) emission
     if logging::debug_gte(logging::DebugFlag::Acl, 1) {
         trace_default_perms_for_dir(perms, &upstream_dir_name(dir));
     }
@@ -161,7 +161,7 @@ fn read_default_acl_perms(dir: &Path) -> Option<u32> {
 /// Warns that the default ACL of `dir` could not be read, unless the error
 /// only means the filesystem has no POSIX default ACLs.
 ///
-/// upstream: acls.c:1466-1488 - `EINVAL`, `ENOTSUP` and `ENOSYS` fall back
+/// upstream: acls.c:1468-1493 - `EINVAL`, `ENOTSUP` and `ENOSYS` fall back
 /// silently; any other errno prints the `FWARNING` line below.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(super) fn warn_unreadable_default_acl(dir: &Path, error: &std::io::Error) {
@@ -189,7 +189,7 @@ pub(super) fn warn_unreadable_default_acl(dir: &Path, error: &std::io::Error) {
 
 /// The name upstream prints for `dir`: `dn`, the file-list dirname relative
 /// to the destination it entered, or `.` for the destination itself
-/// (receiver.c:1201, generator.c:1777). Outside a pinned destination there is
+/// (receiver.c:1343, generator.c:2125). Outside a pinned destination there is
 /// no entered directory to be relative to, and `dir` is printed as given.
 ///
 /// Only the spelling comes from the pin; nothing is resolved by name.
@@ -255,8 +255,8 @@ impl ObjectPerms {
     /// The permission bits the default ACL implies, or `None` when it has no
     /// `user_obj` entry.
     ///
-    /// upstream: acls.c:1500 - the `racl.user_obj != NO_ENTRY` guard - and
-    /// acls.c:133-138 `rsync_acl_get_perms()`:
+    /// upstream: acls.c:1505 - the `racl.user_obj != NO_ENTRY` guard - and
+    /// acls.c:135-140 `rsync_acl_get_perms()`:
     ///   `(user_obj << 6) + ((mask_obj != NO_ENTRY ? mask_obj : group_obj) << 3) + other_obj`.
     /// The mask supersedes `group_obj` for the middle bits because it bounds
     /// named users, named groups and `group_obj` in POSIX ACL semantics.
@@ -310,7 +310,7 @@ pub(super) fn default_acl_beneath_pin(dir: &Path) -> std::io::Result<ObjectPerms
 /// (`acl_get_fd_np()`) is not reachable through `exacl` or any safe wrapper,
 /// so the default ACL is read by `dir` itself, as oc applies ACLs by path on
 /// FreeBSD. Upstream reads the same directory by a name relative to its cwd
-/// (acls.c:1464).
+/// (acls.c:1466).
 #[cfg(target_os = "freebsd")]
 fn default_acl_beneath_pin(dir: &Path) -> std::io::Result<ObjectPerms> {
     default_acl_at(dir)

@@ -52,8 +52,8 @@ fn role_lines(transcript: &str, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-/// upstream: receiver.c:1393-1394 prints `recv_files finished` as recv_files()
-/// returns and generator.c:3020 prints `generate_files finished` as
+/// upstream: receiver.c:1560-1561 prints `recv_files finished` as recv_files()
+/// returns and generator.c:3478 prints `generate_files finished` as
 /// generate_files() returns, both before the goodbye exchange. A server that
 /// queued them after the goodbye let the client close first and lost them.
 #[test]
@@ -92,7 +92,7 @@ fn receiver_lines(transcript: &str) -> Vec<String> {
         .collect()
 }
 
-/// upstream: main.c:1198-1199 - the forked receiver of a local copy runs
+/// upstream: main.c:1308-1309 - the forked receiver of a local copy runs
 /// do_server_recv(), whose first trace line names its argument count (`.` and
 /// the destination) and pid, before any `recv_files` line.
 #[test]
@@ -125,7 +125,7 @@ fn rename_lines(transcript: &str) -> Vec<String> {
         .collect()
 }
 
-/// upstream: rsync.c:916-917 finish_transfer() names each temp file and its
+/// upstream: rsync.c:987-988 finish_transfer() names each temp file and its
 /// destination, both relative to the destination directory, as it moves the
 /// received file into place.
 #[test]
@@ -202,9 +202,9 @@ fn startup_order(transcript: &str) -> Vec<&str> {
         .collect()
 }
 
-/// upstream: main.c:1248-1290 - the receiver reads the file list and resolves
+/// upstream: main.c:1362-1404 - the receiver reads the file list and resolves
 /// the destination before do_recv() forks the generator, whose
-/// generate_files() then prints its first two lines (generator.c:2836-2854).
+/// generate_files() then prints its first two lines (generator.c:3287-3305).
 #[test]
 fn generator_starts_after_the_destination_is_resolved() {
     let oc = run(&oc_rsync_bin(), "recv1,genr1,flist1");
@@ -229,7 +229,7 @@ fn received_names(transcript: &str) -> Vec<&str> {
         .collect()
 }
 
-/// upstream: receiver.c:900-901 - the receiver names every index it reads,
+/// upstream: receiver.c:974-975 - the receiver names every index it reads,
 /// including the itemize-only echoes of the directories and the symlink,
 /// which the sender never transfers.
 #[test]
@@ -251,7 +251,7 @@ fn receiver_names_every_entry_it_reads() {
     let reference = run_with(upstream.binary(), &["--debug=recv1", "--no-inc-recursive"]);
     assert_eq!(flat_names, received_names(&reference));
     // Under incremental recursion each directory's row comes back on the gap
-    // NDX below its sub-list, which names the directory (receiver.c:880-886).
+    // NDX below its sub-list, which names the directory (receiver.c:954-960).
     let reference = run(upstream.binary(), "recv1");
     assert_eq!(names, received_names(&reference));
 }

@@ -10,11 +10,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:597,607-610` - `itemize()` writes NDX + iflags only at
+//! - `generator.c:680,690-693` - `itemize()` writes NDX + iflags only at
 //!   protocol >= 29; below that it calls `log_item()`.
-//! - `generator.c:2376` - `notify_others` writes the NDX of a regular file
+//! - `generator.c:2872` - `notify_others` writes the NDX of a regular file
 //!   that needs a transfer, even when `!do_xfers`.
-//! - `rsync.c:384-385,436-443` - the sender implies `ITEM_TRANSFER` below
+//! - `rsync.c:389-390,441-448` - the sender implies `ITEM_TRANSFER` below
 //!   protocol 29 and rejects a non-regular index.
 
 use std::io::Cursor;

@@ -14,7 +14,7 @@
 ///
 /// # Upstream Reference
 ///
-/// - `io.c:1313-1332` - `unbackslash_arg(char *s)` in rsync 3.4.4.
+/// - `io.c:1409-1428` - `unbackslash_arg(char *s)` in rsync 3.4.4.
 fn unbackslash_arg(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -36,17 +36,17 @@ fn unbackslash_arg(s: &str) -> String {
 /// Merges secluded-args phase 1 (cmdline) and phase 2 (stdin) arg lists.
 ///
 /// In secluded-args mode upstream rsync splits the daemon argv at the
-/// `NULL` it injects at `options.c:2755`. Phase 1 (read from the cmdline,
-/// `clientserver.c:395-407`) carries the args that precede that NULL:
+/// `NULL` it injects at `options.c:3298`. Phase 1 (read from the cmdline,
+/// `clientserver.c:477-489`) carries the args that precede that NULL:
 /// `--server`, `--sender`, the compact flag string built by `argstr`
-/// (`options.c:2629-2741`), and `--iconv=...` if any. Phase 2 (read from
-/// stdin via `send_protected_args`, `rsync.c:283-320`) carries every arg
+/// (`options.c:3149-3284`), and `--iconv=...` if any. Phase 2 (read from
+/// stdin via `send_protected_args`, `rsync.c:289-326`) carries every arg
 /// that follows, beginning with the synthetic `"rsync"` arg0
-/// (`rsync.c:295`) and ending with the `.` separator plus the positional
+/// (`rsync.c:301`) and ending with the `.` separator plus the positional
 /// paths.
 ///
 /// Upstream feeds each phase through `parse_arguments()` in turn
-/// (`clientserver.c:1079, 1085`) so the popt globals carry the union
+/// (`clientserver.c:1200, 1206`) so the popt globals carry the union
 /// forward. We do not maintain popt globals, so the equivalent is to
 /// concatenate the two phases and re-run our single-pass option parser
 /// on the result. Without the prepend, the daemon never sees the compact
@@ -63,10 +63,10 @@ fn unbackslash_arg(s: &str) -> String {
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1059-1086` - two-phase `read_args()` + `parse_arguments()`
-/// - `options.c:2623-2755` - `server_options()` placement of `--server`,
+/// - `clientserver.c:1175-1207` - two-phase `read_args()` + `parse_arguments()`
+/// - `options.c:3350-3485` - `server_options()` placement of `--server`,
 ///   `--sender`, `argstr`, and the secluded-args NULL split point
-/// - `rsync.c:283-320` - `send_protected_args()` rewrites the NULL slot
+/// - `rsync.c:289-326` - `send_protected_args()` rewrites the NULL slot
 ///   with `"rsync"` and streams the rest as NUL-separated bytes
 fn merge_secluded_args(mut phase1: Vec<String>, mut phase2: Vec<String>) -> Vec<String> {
     if phase2.first().is_some_and(|a| a == "rsync") {
@@ -83,8 +83,8 @@ fn merge_secluded_args(mut phase1: Vec<String>, mut phase2: Vec<String>) -> Vec<
 ///
 /// Below protocol 30 phase 1 is the client's complete list, with the NULL
 /// printed as `(null)`, and phase 2 repeats what follows the NULL
-/// (clientserver.c:443-458). Upstream takes the paths from phase 2 only
-/// (clientserver.c:1165-1170); a second `.` would name the whole module. The
+/// (clientserver.c:477-492). Upstream takes the paths from phase 2 only
+/// (clientserver.c:1201-1206); a second `.` would name the whole module. The
 /// first `.` ends the list where a client prints the NULL in another way.
 fn first_list_end(phase1: &[String]) -> usize {
     let repeated = phase1.iter().position(|arg| arg == "(null)" || arg == ".");
@@ -92,7 +92,7 @@ fn first_list_end(phase1: &[String]) -> usize {
 }
 
 /// Applies [`unbackslash_arg`] to every option arg that precedes the `.`
-/// CWD marker, mirroring upstream `io.c:1369-1392`'s split between option
+/// CWD marker, mirroring upstream `io.c:1458-1481`'s split between option
 /// and file args. File args after the dot are left verbatim because upstream
 /// dispatches them through `glob_expand()` rather than `unbackslash_arg()`.
 fn unescape_phase1_option_args(args: Vec<String>) -> Vec<String> {
@@ -116,7 +116,7 @@ fn unescape_phase1_option_args(args: Vec<String>) -> Vec<String> {
 ///
 /// After the daemon sends "@RSYNCD: OK", the client sends its command-line
 /// arguments (e.g., "--server", "-r", "-a", "."). This mirrors upstream's
-/// `read_args()` function in io.c:1310.
+/// `read_args()` function in io.c:1406.
 ///
 /// For protocol >= 30: arguments are null-byte terminated
 /// For protocol < 30: arguments are newline terminated
@@ -124,7 +124,7 @@ fn unescape_phase1_option_args(args: Vec<String>) -> Vec<String> {
 ///
 /// The argument count is bounded by
 /// [`protocol::secluded_args::MAX_DAEMON_ARGS`]. Upstream applies that ceiling
-/// inside this same loop (`io.c:1502-1505`) under `if (mod_name && ...)`, and
+/// inside this same loop (`io.c:1610-1613`) under `if (mod_name && ...)`, and
 /// every caller of this function is serving a module, so the bound is
 /// unconditional here. Without it a client can make the daemon accumulate an
 /// unbounded argument vector before a single argument is parsed.
@@ -136,7 +136,7 @@ fn read_client_arguments<R: BufRead>(
     let mut arguments = Vec::new();
 
     loop {
-        // upstream: io.c:1509 - checked per read line, before the argument is
+        // upstream: io.c:1610 - checked per read line, before the argument is
         // appended, so the peer is cut off while it is still sending rather
         // than after the whole vector is resident.
         if arguments.len() >= protocol::secluded_args::MAX_DAEMON_ARGS - 1 {
@@ -164,9 +164,9 @@ fn read_client_arguments<R: BufRead>(
 /// Reads one client argument up to `terminator`, keeping at most
 /// `BIGPATHBUFLEN - 1` bytes of it.
 ///
-/// upstream: `io.c:1437-1448` `read_line()` - every byte up to the terminator
+/// upstream: `io.c:1538-1549` `read_line()` - every byte up to the terminator
 /// is consumed, but only `bufsiz - 1` are stored (`if (s < eob) *s++ = ch`), and
-/// the daemon's buffer is `BIGPATHBUFLEN` (`clientserver.c:743`). An oversized
+/// the daemon's buffer is `BIGPATHBUFLEN` (`clientserver.c:782`). An oversized
 /// argument is truncated rather than refused, and the reader stays aligned on
 /// the next one. Returns `None` at EOF before any byte, like `read_until`.
 fn read_capped_arg<R: BufRead>(reader: &mut R, terminator: u8) -> io::Result<Option<Vec<u8>>> {
@@ -206,7 +206,7 @@ fn read_capped_arg<R: BufRead>(reader: &mut R, terminator: u8) -> io::Result<Opt
 /// capability string, e.g. `.iLsfxCIvu`). Characters after `e` must NOT be
 /// treated as flags - the `s` in `sfxCIvu` is SYMLINK_ICONV, not secluded-args.
 ///
-/// upstream: options.c:807 - `{secluded-args, 's', POPT_ARG_VAL, &protect_args, 1}`
+/// upstream: options.c:856 - `{secluded-args, 's', POPT_ARG_VAL, &protect_args, 1}`
 fn has_secluded_args_flag(args: &[String]) -> bool {
     args.iter().any(|a| {
         if a == "-s" || a == "--protect-args" || a == "--secluded-args" {
@@ -237,11 +237,11 @@ fn has_secluded_args_flag(args: &[String]) -> bool {
 
 /// Ends the session after a failed argv read, telling only the daemon log.
 ///
-/// upstream: the argv is read before `am_server` is set (clientserver.c:1158
-/// vs :1197), so `read_args()`'s FERROR diagnostics are logged and never sent
-/// (log.c:331), and the child exits: `RERR_TIMEOUT` for an elapsed handshake
-/// deadline (io.c:160-163), `RERR_PROTOCOL` for `too many daemon arguments`
-/// (io.c:1504-1505). Nothing may be written raw here anyway: the peer has
+/// upstream: the argv is read before `am_server` is set (clientserver.c:1194
+/// vs :1237), so `read_args()`'s FERROR diagnostics are logged and never sent
+/// (log.c:600), and the child exits: `RERR_TIMEOUT` for an elapsed handshake
+/// deadline (io.c:166-169), `RERR_PROTOCOL` for `too many daemon arguments`
+/// (io.c:1612-1613). Nothing may be written raw here anyway: the peer has
 /// switched to multiplexed input at `@RSYNCD: OK`. Measured on 3.5.1: an
 /// oversized argv gets no reply at all.
 fn abandon_client_args(
@@ -273,7 +273,7 @@ struct ClientArguments {
     /// The complete first list of a client that used `-s`, for the hooks.
     early: Vec<String>,
     /// Whether the first list asked for `--iconv`, which alone decides how files
-    /// are numbered (options.c:2232-2237); the second one can only change the
+    /// are numbered (options.c:2516-2521); the second one can only change the
     /// conversion.
     unsorted_flist: bool,
 }
@@ -290,13 +290,13 @@ struct ClientArguments {
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1073-1087` - two-phase `read_args()` for protect_args
+/// - `clientserver.c:1194-1208` - two-phase `read_args()` for protect_args
 fn read_and_log_client_args(
     ctx: &mut ModuleRequestContext<'_>,
     negotiated_protocol: Option<ProtocolVersion>,
     module_timeout: Option<NonZeroU64>,
 ) -> io::Result<Option<ClientArguments>> {
-    // upstream: clientserver.c:1153-1155 - the module's own `timeout` bounds the
+    // upstream: clientserver.c:1189-1191 - the module's own `timeout` bounds the
     // argv read, armed ONCE before `@RSYNCD: OK` and spanning BOTH `read_args()`
     // calls, then disarmed at :1169:
     //
@@ -327,20 +327,20 @@ fn read_and_log_client_args(
     let unsorted_flist = client_requests_iconv(&phase1_args);
 
     // Detect secluded-args flag in phase-1 args.
-    // upstream: clientserver.c:1084 - if (protect_args && ret)
-    // upstream: options.c:807 - `-s` is a short option for `--secluded-args`
+    // upstream: clientserver.c:1120 - if (protect_args && ret)
+    // upstream: options.c:856 - `-s` is a short option for `--secluded-args`
     // Protocol 28/29 clients may bundle `-s` into compact flag strings like `-logDtprs`.
     let has_secluded = has_secluded_args_flag(&phase1_args);
 
     let (words, last_list, early) = if has_secluded {
         // Phase 2: read the real args via secluded-args wire format.
-        // upstream: clientserver.c:1086-1089 - read_args with rl_nulls=1.
+        // upstream: clientserver.c:1122-1125 - read_args with rl_nulls=1.
         //
         // The two phases carry disjoint slices of the original argv:
         // - Phase 1 (cmdline): `--server`, `--sender`, the compact flag
         //   string (`-slogDtprIzxe.iLsfxCIvu`), and `--iconv=...` if any.
         //   These appear before the `NULL` upstream inserts at
-        //   `options.c:2755` and must reach the daemon's option parser
+        //   `options.c:3298` and must reach the daemon's option parser
         //   or the negotiated compact flags (`-r`, `-l`, `-z`, ...) and
         //   the role marker `--sender` are silently dropped.
         // - Phase 2 (stdin): every long-form option emitted after that
@@ -348,14 +348,14 @@ fn read_and_log_client_args(
         //   ...), the `.` separator, and the positional paths.
         //
         // Upstream feeds each phase through `parse_arguments()` in turn
-        // (`clientserver.c:1079, 1085`) so the popt globals carry the
+        // (`clientserver.c:1200, 1206`) so the popt globals carry the
         // union forward. We mirror that by concatenating phase 1 ahead
         // of phase 2 so a single pass over the merged list sees both the
         // compact flag string and the long options that fix the
         // `daemon-groupmap-wild` test (`--groupmap=*:GID`).
         //
         // Phase 2 args are emitted verbatim by upstream `safe_arg()` -
-        // the `if (!protect_args ...)` guard at `options.c:2560` skips
+        // the `if (!protect_args ...)` guard at `options.c:3040` skips
         // the WILD_CHARS escape when `protect_args` is set - so no
         // `unbackslash_arg()` pass is needed on either phase.
         match protocol::secluded_args::recv_secluded_args(
@@ -374,7 +374,7 @@ fn read_and_log_client_args(
             }
         }
     } else {
-        // upstream: clientserver.c:1077 - first `read_args()` call passes
+        // upstream: clientserver.c:1113 - first `read_args()` call passes
         // `unescape=1` so option args that the client escaped with
         // `safe_arg()` are restored before parsing. File args after the `.`
         // separator are NOT unescaped here because upstream funnels them
@@ -382,7 +382,7 @@ fn read_and_log_client_args(
         (unescape_phase1_option_args(phase1_args), 0, Vec::new())
     };
 
-    // upstream: clientserver.c:1173 - `set_daemon_handshake_timeout(0)` once the
+    // upstream: clientserver.c:1209 - `set_daemon_handshake_timeout(0)` once the
     // argv is in hand. The handshake is over at this point and the transfer
     // itself is governed by the negotiated `--timeout`, not by this bound, so
     // leaving the clamp on the fd would silently cap every later read.
@@ -391,7 +391,7 @@ fn read_and_log_client_args(
     }
 
     // upstream emits no line here: the one per-request line it writes is the
-    // `rsync {on|to} <request> from ...` of `clientserver.c:1207-1220`, which
+    // `rsync {on|to} <request> from ...` of `clientserver.c:1247-1260`, which
     // runs later, once the argv is parsed and the hooks have fired. See
     // `log_daemon_request`.
 

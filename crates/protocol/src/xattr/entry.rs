@@ -8,7 +8,7 @@ use crate::xattr::MAX_FULL_DATUM;
 ///
 /// Used to track which xattr values need to be requested from the sender
 /// after the initial abbreviated transmission. Discriminants match upstream's
-/// `XSTATE_ABBREV` / `XSTATE_DONE` / `XSTATE_TODO` (`xattrs.c:57-59`), which
+/// `XSTATE_ABBREV` / `XSTATE_DONE` / `XSTATE_TODO` (`xattrs.c:60-62`), which
 /// upstream keeps in `rxa->datum[0]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
@@ -50,8 +50,8 @@ pub struct XattrEntry {
     /// 1-based entry number within its xattr list.
     ///
     /// Used by the abbreviation request protocol to identify specific entries.
-    /// Mirrors upstream rsync's `rsync_xa.num` field (`xattrs.c:85`), assigned in
-    /// `receive_xattr()` (`xattrs.c:914`).
+    /// Mirrors upstream rsync's `rsync_xa.num` field (`xattrs.c:88`), assigned in
+    /// `receive_xattr()` (`xattrs.c:917`).
     num: u32,
     /// The sender's local name when it differs from `name` (a non-Linux
     /// `user.` prefix, a `--fake-super` disguise), so a re-read and its

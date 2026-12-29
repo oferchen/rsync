@@ -2,20 +2,20 @@
 //! and ends the run with exit 23, never a silent exit 0.
 //!
 //! ```c
-//! /* generator.c:2490-2493 - atomic_create(), symlink arm */
+//! /* generator.c:2972-2975 - atomic_create(), symlink arm */
 //!         if (gen_entry_symlink(slnk, create_name, file) < 0) {
 //!                 rsyserr(FERROR_XFER, errno, "symlink %s -> \"%s\" failed",
 //!                         full_fname(create_name), slnk);
-//! /* generator.c:2506-2522 - atomic_create(), mknod arm */
+//! /* generator.c:2988-2999 - atomic_create(), mknod arm */
 //!         if (S_ISSOCK(file->mode) && (e == EOPNOTSUPP || e == ENOSYS)) {
 //!                 rprintf(FWARNING, "skipping socket (creation unsupported here): %s\n", ...);
 //!                 return 0;
 //!         }
 //!         rsyserr(FERROR_XFER, e, "mknod %s failed", full_fname(create_name));
-//! /* log.c:337-338 - rwrite() */
+//! /* log.c:606-607 - rwrite() */
 //!         case FERROR_XFER:
 //!                 got_xfer_error = 1;
-//! /* cleanup.c:217-218 - exit_cleanup() lifts a zero exit to RERR_PARTIAL */
+//! /* cleanup.c:236-237 - exit_cleanup() lifts a zero exit to RERR_PARTIAL */
 //! ```
 //!
 //! Measured against rsync 3.5.1 with a single-entry operand pushed or pulled
@@ -241,7 +241,7 @@ fn symlink_create_failure_on_pull_exits_23() {
 
 /// Control: a nested socket that cannot be created race-safely (no `bindat()`)
 /// stays a WARNING with exit 0. Upstream skips it before the `rsyserr` arm
-/// (generator.c:2506-2519), so the exit-23 fix must not reach it.
+/// (generator.c:2988-2996), so the exit-23 fix must not reach it.
 ///
 /// The cell is a pull so the receiver is the client and writes the warning to
 /// the stderr observed here.

@@ -5,9 +5,9 @@
 //!
 //! ```c
 //! batch_sh_fd = open_no_attacker_symlinks(filename, O_WRONLY|O_CREAT|O_TRUNC|O_BINARY,
-//!                                         S_IRUSR | S_IWUSR | S_IXUSR);   /* batch.c:254 */
+//!                                         S_IRUSR | S_IWUSR | S_IXUSR);   /* batch.c:255 */
 //! batch_fd    = open_no_attacker_symlinks(batch_name, O_WRONLY|O_CREAT|O_TRUNC|O_BINARY,
-//!                                         S_IRUSR | S_IWUSR);             /* batch.c:263 */
+//!                                         S_IRUSR | S_IWUSR);             /* batch.c:264 */
 //! ```
 //!
 //! Owner-only on the batch file is load-bearing rather than incidental: the
@@ -42,10 +42,10 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
-/// upstream: batch.c:263 - `S_IRUSR | S_IWUSR` on the batch file itself.
+/// upstream: batch.c:264 - `S_IRUSR | S_IWUSR` on the batch file itself.
 const UPSTREAM_BATCH_FILE_MODE: u32 = 0o600;
 
-/// upstream: batch.c:254 - `S_IRUSR | S_IWUSR | S_IXUSR` on the `.sh` companion.
+/// upstream: batch.c:255 - `S_IRUSR | S_IWUSR | S_IXUSR` on the `.sh` companion.
 const UPSTREAM_BATCH_SCRIPT_MODE: u32 = 0o700;
 
 /// A mode with group and other bits set, used to seed the pre-existing-file
@@ -137,13 +137,13 @@ fn write_batch_creates_its_files_with_upstream_modes() {
     assert_eq!(
         mode_of(&batch),
         UPSTREAM_BATCH_FILE_MODE,
-        "batch file must be owner-only (upstream batch.c:263); it carries the \
+        "batch file must be owner-only (upstream batch.c:264); it carries the \
          transferred file contents",
     );
     assert_eq!(
         mode_of(&script),
         UPSTREAM_BATCH_SCRIPT_MODE,
-        "batch .sh must be owner-only plus execute (upstream batch.c:254)",
+        "batch .sh must be owner-only plus execute (upstream batch.c:255)",
     );
 }
 

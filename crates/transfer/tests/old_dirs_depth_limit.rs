@@ -1,7 +1,7 @@
 //! Regression test for the deprecated `--old-dirs` / `--old-d` flags.
 //!
-//! upstream: options.c:641-642 declare `--old-dirs`/`--old-d` as
-//! `POPT_ARG_VAL` setting `xfer_dirs = 4`, and options.c:2323-2326 resolves
+//! upstream: options.c:671-672 declare `--old-dirs`/`--old-d` as
+//! `POPT_ARG_VAL` setting `xfer_dirs = 4`, and options.c:2774-2777 resolves
 //! that after the argv scan:
 //!
 //! ```c

@@ -14,14 +14,14 @@
 //!
 //! # Upstream Reference
 //!
-//! `main.c:1854-1855` (SIGUSR1/SIGUSR2), `main.c:1919-1921` (SIGINT/SIGHUP/SIGTERM)
-//! and `main.c:1928` (SIGPIPE ignored).
+//! `main.c:2071-2072` (SIGUSR1/SIGUSR2), `main.c:2136-2138` (SIGINT/SIGHUP/SIGTERM)
+//! and `main.c:2145` (SIGPIPE ignored).
 
 use std::io;
 
 /// Signal numbers the client installs its shutdown handlers for.
 ///
-/// upstream: `main.c:1923-1925` - `SIGACTMASK(SIGINT, sig_int)`,
+/// upstream: `main.c:2136-2138` - `SIGACTMASK(SIGINT, sig_int)`,
 /// `SIGACTMASK(SIGHUP, sig_int)`, `SIGACTMASK(SIGTERM, sig_int)`.
 #[cfg(unix)]
 pub use libc::{SIGHUP, SIGINT, SIGTERM};
@@ -37,14 +37,14 @@ use std::sync::atomic::AtomicBool;
 /// On Unix, signal handlers set these via `signal_hook`. On Windows,
 /// `SetConsoleCtrlHandler` sets them from a console control callback.
 ///
-/// upstream: main.c:1858-1932 - signal handler setup for SIGPIPE, SIGHUP,
+/// upstream: main.c:2071-2145 - signal handler setup for SIGPIPE, SIGHUP,
 /// SIGTERM, SIGUSR1, SIGUSR2.
 #[derive(Clone, Debug, Default)]
 pub struct SignalFlags {
     /// Reload configuration (SIGHUP on Unix).
     ///
     /// Deviation from upstream: upstream treats SIGHUP like SIGINT/SIGTERM and
-    /// exits with `RERR_SIGNAL` (main.c:1920 `sig_int`).
+    /// exits with `RERR_SIGNAL` (main.c:2137 `sig_int`).
     pub reload_config: Arc<AtomicBool>,
     /// Stop accepting connections and drain workers (SIGTERM/SIGINT on Unix,
     /// CTRL_C/CTRL_CLOSE on Windows).
@@ -52,12 +52,12 @@ pub struct SignalFlags {
     /// Finish current transfers then exit with code 19 (`RERR_SIGNAL1`).
     /// Unlike `shutdown`, allows in-progress transfers to complete.
     ///
-    /// Deviation from upstream: upstream's `sigusr1_handler()` (main.c:1688)
+    /// Deviation from upstream: upstream's `sigusr1_handler()` (main.c:1878)
     /// exits immediately via `exit_cleanup(RERR_SIGNAL1)`.
     pub graceful_exit: Arc<AtomicBool>,
     /// Log a progress summary of active connections (SIGUSR2 on Unix).
     ///
-    /// Deviation from upstream: upstream's `sigusr2_handler()` (main.c:1699)
+    /// Deviation from upstream: upstream's `sigusr2_handler()` (main.c:1889)
     /// tells the receiver child to wrap up and exit.
     /// Consumed (reset to `false`) after each dump.
     pub progress_dump: Arc<AtomicBool>,
@@ -83,7 +83,7 @@ impl SignalFlags {
 /// On Windows, registers a console control handler mapping CTRL_C/CTRL_CLOSE
 /// to shutdown and CTRL_BREAK to graceful exit.
 ///
-/// upstream: main.c:1858-1932 - `SIGACTMASK()`/`SIGACTION()` calls for SIGPIPE,
+/// upstream: main.c:2071-2145 - `SIGACTMASK()`/`SIGACTION()` calls for SIGPIPE,
 /// SIGHUP, SIGTERM, SIGUSR1, SIGUSR2.
 #[cfg(unix)]
 pub fn register_signal_handlers() -> io::Result<SignalFlags> {
@@ -91,7 +91,7 @@ pub fn register_signal_handlers() -> io::Result<SignalFlags> {
 
     let flags = SignalFlags::new();
 
-    // upstream: main.c:1932 SIGACTION(SIGPIPE, SIG_IGN) - prevent daemon termination
+    // upstream: main.c:2145 SIGACTION(SIGPIPE, SIG_IGN) - prevent daemon termination
     // on broken client sockets; errors surface as EPIPE io::Error instead.
     let sigpipe_sink = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(SIGPIPE, Arc::clone(&sigpipe_sink))?;
@@ -234,8 +234,8 @@ where
 
 /// Sends `SIGUSR1` to the process `pid`.
 ///
-/// upstream: cleanup.c:203-204 - an exiting process with a nonzero code calls
-/// kill_all(SIGUSR1) (util1.c:692-709), which signals every child it forked,
+/// upstream: cleanup.c:221-222 - an exiting process with a nonzero code calls
+/// kill_all(SIGUSR1) (util1.c:825-842), which signals every child it forked,
 /// the remote shell included, and never waits for them.
 ///
 /// # Errors

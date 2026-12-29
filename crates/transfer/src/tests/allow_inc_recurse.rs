@@ -1,7 +1,7 @@
 //! Regression coverage for the server's INC_RECURSE grant and the upstream
 //! option predicate `ServerConfig::allows_inc_recurse` it rests on.
 //!
-//! upstream: compat.c:163-179 set_allow_inc_recurse, compat.c:733 (the server
+//! upstream: compat.c:167-183 set_allow_inc_recurse, compat.c:749 (the server
 //! writes `CF_INC_RECURSE` whenever `allow_inc_recurse` survives).
 
 use crate::{ServerConfig, ServerRole};
@@ -37,7 +37,7 @@ mod server_receiver_grant {
 
     /// Runs a server receiver against a client that sent `flag_string` and
     /// returns the compat flags it wrote. They are the first bytes a server
-    /// writes (compat.c:724, sent at :745-749); the empty input ends the session right after.
+    /// writes (compat.c:749, sent at :770-774); the empty input ends the session right after.
     fn written_compat_flags(flag_string: &str) -> CompatibilityFlags {
         let mut server = config(ServerRole::Receiver, true, false);
         server.flag_string = flag_string.to_owned();
@@ -68,7 +68,7 @@ mod server_receiver_grant {
     }
 
     /// Opposed control: without the client's `i` the server withholds it
-    /// (compat.c:177-178).
+    /// (compat.c:182-183).
     #[test]
     fn server_receiver_withholds_inc_recurse_the_client_did_not_offer() {
         let flags = written_compat_flags("-re.LsfxCIvu");
@@ -86,14 +86,14 @@ mod server_receiver_grant {
 fn plain_recursive_receiver_options_allow_inc_recurse() {
     let mut receiver = config(ServerRole::Receiver, true, false);
     assert!(receiver.allows_inc_recurse());
-    // upstream: compat.c:684-689 - `--delete` and `--delete-delay` are
+    // upstream: compat.c:699-704 - `--delete` and `--delete-delay` are
     // during-deletes and stay compatible with inc-recursion.
     receiver.flags.delete = true;
     receiver.deletion.late_delete = true;
     assert!(receiver.allows_inc_recurse());
 }
 
-/// Each of upstream's four receiver clauses (compat.c:174-177) needs the full
+/// Each of upstream's four receiver clauses (compat.c:178-181) needs the full
 /// file list before the transfer walk, so each alone must refuse inc-recursion.
 #[test]
 fn receiver_options_needing_the_whole_list_refuse_inc_recurse() {
@@ -118,7 +118,7 @@ fn receiver_options_needing_the_whole_list_refuse_inc_recurse() {
 
 /// Drives the real client entry point against a scripted peer that sets
 /// CF_INC_RECURSE unasked, so the wiring from `ServerConfig` into protocol
-/// setup is under test, not just the predicate. upstream: compat.c:789-794.
+/// setup is under test, not just the predicate. upstream: compat.c:805-810.
 mod unasked_inc_recurse_from_peer {
     use super::config;
     use crate::handshake::HandshakeResult;
@@ -182,7 +182,7 @@ mod unasked_inc_recurse_from_peer {
     }
 
     /// Opposed control: a plain `--delete` receiver keeps accepting it
-    /// (compat.c:683-688 makes it a during-delete).
+    /// (compat.c:699-704 makes it a during-delete).
     #[test]
     fn plain_delete_receiver_accepts_a_peer_set_inc_recurse() {
         let err = run(

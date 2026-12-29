@@ -16,10 +16,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `main.c:921-950` - `read_final_goodbye()`
-//! - `main.c:929-930` - protocol < 29 uses `read_int(f_in)` for goodbye
-//! - `main.c:931-932` - protocol >= 29 uses `read_ndx_and_attrs()`
-//! - `io.c:2541-2585` - `write_ndx()` (modern encoding)
+//! - `main.c:978-1007` - `read_final_goodbye()`
+//! - `main.c:986-987` - protocol < 29 uses `read_int(f_in)` for goodbye
+//! - `main.c:988-989` - protocol >= 29 uses `read_ndx_and_attrs()`
+//! - `io.c:2676-2720` - `write_ndx()` (modern encoding)
 //! - `io.c` - `write_int()` / `read_int()` (legacy encoding)
 
 use protocol::ProtocolVersion;

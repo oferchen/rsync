@@ -55,10 +55,10 @@ STAT_KEYS = (
     "Matched data",
 )
 STAT_NUM_RE = re.compile(r"^\s*([\d,]+)")
-# upstream: main.c:446 prints this line only when protocol_version >= 33, so
+# upstream: main.c:468 prints this line only when protocol_version >= 33, so
 # its presence is compared too, not only its count.
 TOUCHED_KEY = "Number of 4 KiB logical blocks touched"
-# upstream: compat.c:618 under --debug=proto.
+# upstream: compat.c:624 under --debug=proto.
 PROTO_RE = re.compile(r"^\((Client|Server)\) Protocol versions: remote=\d+, negotiated=(\d+)",
                       re.M)
 
@@ -215,10 +215,10 @@ def decode_handshake(c2s: bytes, s2c: bytes) -> tuple[int | None, bool | None]:
     """The negotiated protocol and INC_RECURSE state read from the first bytes of a session.
 
     Both ends announce a protocol and run the lower one: over a remote shell
-    as a 4-byte little-endian int (compat.c:602-609), over a daemon socket as
+    as a 4-byte little-endian int (compat.c:608-615), over a daemon socket as
     the `@RSYNCD:` greeting (clientserver.c exchange_protocols). From 30 on
     the server then sends compat_flags as a varint, and the client adopts its
-    CF_INC_RECURSE bit (compat.c:724, compat.c:757); a daemon sends them after
+    CF_INC_RECURSE bit (compat.c:749, compat.c:782); a daemon sends them after
     `@RSYNCD: OK`.
     """
     if s2c.startswith(b"@RSYNCD:"):
@@ -558,7 +558,7 @@ def _execute_batch(cell, writer, reader, workdir, rsh, args, env) -> Outcome:
     protos = [] if proto is None else [proto]
     if cell.expect_proto and cell.role == "oc-client":
         # An upstream reader reports the protocol it took from the header
-        # of the batch oc wrote (compat.c:611-618).
+        # of the batch oc wrote (compat.c:617-624).
         protos += parse_negotiated(out + err, "Client")
     return Outcome(rc, items, stats, snapshot(workdir / "dst"), err[-2000:], " ".join(read),
                    parse_touched(out), protos, inc)

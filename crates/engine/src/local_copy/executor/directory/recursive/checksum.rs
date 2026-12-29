@@ -126,7 +126,7 @@ pub(crate) fn collect_file_pairs_for_checksum(
 /// comparison uses the same sums. Under `--list-only` the destination is never
 /// looked at, but a batch still gets its sums.
 ///
-/// upstream: flist.c:1819-1820 make_file() hashes every regular file it lists
+/// upstream: flist.c:1884-1885 make_file() hashes every regular file it lists
 /// under `always_checksum`.
 ///
 /// # Arguments

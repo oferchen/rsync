@@ -6,7 +6,7 @@
 //! started anyway and died mid-stream with RERR_STREAMIO (12), while upstream
 //! refuses up front with RERR_PROTOCOL (2).
 //!
-//! upstream: compat.c:665-683 (protocol < 30), compat.c:691-730 (protocol < 29).
+//! upstream: compat.c:672-698 (protocol < 30), compat.c:706-746 (protocol < 29).
 use crate::handshake::HandshakeResult;
 use crate::{ServerConfig, ServerRole, run_server_with_handshake};
 use engine::{ReferenceDirectory, ReferenceDirectoryKind};
@@ -16,7 +16,7 @@ type Set = fn(&mut ServerConfig);
 
 /// Each refused option, the newest protocol that still refuses it, and
 /// upstream's exact refusal line for that protocol. A basis dir refusal names
-/// the alt-dest option that was given (options.c:1468 `alt_dest_opt()`), which
+/// the alt-dest option that was given (options.c:1557 `alt_dest_opt()`), which
 /// is what tells the user which option to drop.
 const REFUSALS: [(Set, u8, &str); 11] = [
     (
@@ -143,7 +143,7 @@ fn every_role_refuses_an_option_the_protocol_cannot_carry() {
             assert_eq!(err.to_string(), message, "{cell}");
             assert_eq!(crate::error::rerr_for_io_error(&err), 2, "{cell}");
             // The refusal precedes the checksum-seed exchange, so a server
-            // writes nothing at all (compat.c:664-720 runs before compat.c:822).
+            // writes nothing at all (compat.c:672-737 runs before compat.c:847).
             assert!(written.is_empty(), "{cell}: wrote {written:?}");
         }
     }

@@ -5,9 +5,9 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:886-899` - an unset `use_chroot` probes `chroot("/")` and
+/// - `clientserver.c:922-935` - an unset `use_chroot` probes `chroot("/")` and
 ///   switches to false on failure.
-/// - `clientserver.c:1074-1075` - `munge_symlinks = !use_chroot ||
+/// - `clientserver.c:1110-1111` - `munge_symlinks = !use_chroot ||
 ///   module_dirlen` reads the switched value.
 #[cfg(unix)]
 #[test]
@@ -26,7 +26,7 @@ fn daemon_munge_symlinks_default_follows_the_probed_use_chroot() {
     let dest_dir = temp.path().join("dest");
     fs::create_dir(&dest_dir).expect("create dest");
 
-    // A root daemon would drop to `nobody` (clientserver.c:837) and could
+    // A root daemon would drop to `nobody` (clientserver.c:873) and could
     // not write the root-owned tempdir; pin it to root so both privilege
     // levels run the same push. A non-root daemon never drops.
     let identity = if platform::privilege::is_effective_root() {

@@ -7,7 +7,7 @@
 //! # Upstream Reference
 //!
 //! Corresponds to the parsed result of `recv_rsync_acl()` in
-//! `acls.c` lines 961-1014.
+//! `acls.c` lines 963-1016.
 
 use super::types::{AclEntry, AclPerms, AclTag};
 use crate::acl::entry::RsyncAcl;
@@ -22,7 +22,7 @@ use crate::acl::entry::RsyncAcl;
 /// # Upstream Reference
 ///
 /// Corresponds to the literal data branch of `recv_rsync_acl()` in
-/// `acls.c` lines 961-1014.
+/// `acls.c` lines 963-1016.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AclDefinition {
     /// All entries in the ACL, in wire order.

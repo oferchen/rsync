@@ -19,7 +19,7 @@
 //!
 //! - `util1.c` - `clean_fname()`, the `CFN_COLLAPSE_DOT_DOT_DIRS` branch.
 //! - `t_clean_fname.c` - upstream's unit harness; this table is its `cases[]`.
-//! - `testsuite/clean-fname-collapse_test.py` - the testsuite entry that runs it.
+//! - `rsync-3.5.2/testsuite/clean-fname-collapse_test.py` - the testsuite entry that runs it.
 
 /// Input / expected-output pairs for upstream
 /// `clean_fname(name, CFN_COLLAPSE_DOT_DOT_DIRS)`.

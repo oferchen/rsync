@@ -1,12 +1,12 @@
 //! A destination file that exists but cannot be opened is sent whole.
 //!
-//! upstream: generator.c:2355-2368 - when the open of the delta basis fails,
+//! upstream: generator.c:2789-2803 - when the open of the delta basis fails,
 //! `recv_generator()` prints `failed to open %s, continuing` with the errno
 //! and pretends the file is missing, so an empty sum head goes to the sender
-//! (generator.c:2443-2444). The line is `FERROR`, not `FERROR_XFER`, so the
-//! exit code is untouched (log.c:417-418). The `--link-dest` and `--fuzzy`
+//! (generator.c:2905-2915). The line is `FERROR`, not `FERROR_XFER`, so the
+//! exit code is untouched (log.c:606-607). The `--link-dest` and `--fuzzy`
 //! lookups ran earlier and only for a missing destination
-//! (generator.c:2196,2222), so neither supplies another basis. Measured on
+//! (generator.c:2629,2657), so neither supplies another basis. Measured on
 //! 3.5.2 for a local copy, a pull and a push, alone and with `--link-dest`,
 //! `--compare-dest` and `--fuzzy`: one line, exit 0, `Matched data: 0 bytes`.
 #![cfg(unix)]
@@ -98,7 +98,7 @@ fn run(root: &Path, mode: Mode, basis: Basis) -> CliOutput {
 #[test]
 fn an_unopenable_destination_is_reported_and_sent_whole() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);
-    // upstream: log.c:584-585 rsyserr() - the libc's strerror and errno.
+    // upstream: log.c:779-780 rsyserr() - the libc's strerror and errno.
     let eacces = std::io::Error::from_raw_os_error(Errno::ACCESS.raw_os_error());
     let tail = format!(
         "/dest/data.bin\", continuing: {}",

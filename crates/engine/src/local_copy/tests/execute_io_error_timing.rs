@@ -1,10 +1,10 @@
 // Which I/O errors gate which delete pass, and when.
 //
-// upstream: generator.c:339 `delete_in_dir()` is the only gate, testing
+// upstream: generator.c:365 `delete_in_dir()` is the only gate, testing
 // `io_error & IOERR_GENERAL && !ignore_errors`. The generator's `io_error`
-// carries file-list errors as each list arrives (flist.c:2736, flist.c:3070),
+// carries file-list errors as each list arrives (flist.c:2824, flist.c:3173),
 // but a sender open or read failure reaches it only once the whole send loop
-// has finished (sender.c:811-812 `send_msg_int(MSG_IO_ERROR, io_error)`).
+// has finished (sender.c:909-910 `send_msg_int(MSG_IO_ERROR, io_error)`).
 // So a transfer-time failure never suppresses a `--delete-during` or
 // `--delete-delay` decision taken during the walk; only the `--delete-after`
 // pass, which runs after the transfer, sees it. `IOERR_VANISHED` is a separate

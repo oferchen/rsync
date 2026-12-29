@@ -4,7 +4,7 @@
 //! upstream: exclude.c:1516-1598 parse_filter_str(), exclude.c:256-317
 //! add_rule(). Every caller parses through here - the client's argv options
 //! with no flags, and a daemon module's directives with `XFLG_ABS_IF_SLASH |
-//! XFLG_DIR2WILD3` (clientserver.c:933-952) - so the rule grammar has one owner.
+//! XFLG_DIR2WILD3` (clientserver.c:973-992) - so the rule grammar has one owner.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -145,7 +145,7 @@ fn parse_rule(
             let options = merge_directive_options(&DirMergeOptions::default(), &directive);
             // The operator wrote this merge rule, so the file's name is theirs
             // to see: upstream's non-redacted open-failure arm
-            // (exclude.c:1713-1717, errno included).
+            // (exclude.c:1731-1735, errno included).
             apply_merge_directive(
                 directive.with_options(options),
                 ctx.base_dir,

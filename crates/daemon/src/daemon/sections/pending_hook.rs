@@ -1,6 +1,6 @@
 /// Bytes that `start_pre_exec()` keeps of the request and of each argument.
 ///
-/// upstream: clientserver.c:553 - a `BIGPATHBUFLEN` buffer, one byte of which
+/// upstream: clientserver.c:587 - a `BIGPATHBUFLEN` buffer, one byte of which
 /// is the terminator.
 #[cfg(unix)]
 const PRE_EXEC_ARGUMENT_LIMIT: usize = 5120 - 1;
@@ -64,7 +64,7 @@ impl PreparedHook {
 /// it keeps the daemon's root directory and identity. If it is dropped first,
 /// the process sees the end of its input and exits without running the hook.
 ///
-/// upstream: clientserver.c:548-611 `start_pre_exec()`
+/// upstream: clientserver.c:582-645 `start_pre_exec()`
 #[cfg(unix)]
 struct PendingHook {
     // The pipes are dropped before the process is waited for.
@@ -127,7 +127,7 @@ impl PendingHook {
     /// input cannot block this. A write fails only if that process is gone,
     /// and then its status or the end of its output says so.
     ///
-    /// upstream: clientserver.c:615-639 `write_pre_exec_args()`
+    /// upstream: clientserver.c:649-673 `write_pre_exec_args()`
     fn release(
         self,
         request: &HookRequest,
@@ -150,7 +150,7 @@ impl PendingHook {
     /// Runs `pre-xfer exec` and returns why it refuses the transfer, if it
     /// does.
     ///
-    /// upstream: clientserver.c:641-690 `finish_pre_exec()`
+    /// upstream: clientserver.c:675-724 `finish_pre_exec()`
     fn finish(self, request: &HookRequest) -> io::Result<Option<String>> {
         use std::os::unix::process::ExitStatusExt;
 
@@ -171,7 +171,7 @@ impl PendingHook {
 /// The pipes replace standard input and output first. Under inetd or a remote
 /// shell those are the client's connection.
 ///
-/// upstream: clientserver.c:555-598, main.c:176-195 `shell_exec()`
+/// upstream: clientserver.c:589-632, main.c:198-217 `shell_exec()`
 #[cfg(unix)]
 fn run_pending_hook(
     mut command: ProcessCommand,
@@ -207,7 +207,7 @@ fn run_pending_hook(
 /// Reads up to the next NUL, byte by byte: what follows the arguments is the
 /// hook's own input. What exceeds the limit is dropped.
 ///
-/// upstream: clientserver.c:471-490 `read_arg_from_pipe()`
+/// upstream: clientserver.c:505-524 `read_arg_from_pipe()`
 #[cfg(unix)]
 fn read_pre_exec_argument(input: &mut io::PipeReader) -> io::Result<OsString> {
     use std::os::unix::ffi::OsStringExt;

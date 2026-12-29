@@ -2,9 +2,9 @@
 /// reverse-DNS name whose A/AAAA records exclude the peer is a spoofed PTR
 /// and must not satisfy a hostname `hosts allow` rule.
 ///
-/// upstream: clientname.c:147-153 `client_name()` calls `check_name()`
+/// upstream: clientname.c:149-155 `client_name()` calls `check_name()`
 /// unconditionally after a successful `getnameinfo`; `forward lookup` only
-/// feeds access.c:60 `allow_forward_dns`, which gates resolving the
+/// feeds access.c:64 `allow_forward_dns`, which gates resolving the
 /// CONFIG token, never the peer's own name.
 #[test]
 fn module_peer_hostname_forward_lookup_off_still_confirms_the_ptr() {

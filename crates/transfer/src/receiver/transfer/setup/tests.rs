@@ -303,7 +303,7 @@ mod daemon_incoming_chmod_tests {
         let dest = tmp.path().join("bar.dest");
         fs::write(&source, b"payload").expect("write source");
         fs::write(&dest, b"payload").expect("write dest");
-        // upstream: rsync.c:466-470 dest_mode() - for a fresh transfer under
+        // upstream: rsync.c:486-490 dest_mode() - for a fresh transfer under
         // `--no-perms` the chmod baseline is `source_mode & (~CHMOD_BITS |
         // dflt_perms)`, where `dflt_perms = ACCESSPERMS & ~orig_umask`. Pin
         // the source mode at 0o600 so the baseline collapses to 0o600 under

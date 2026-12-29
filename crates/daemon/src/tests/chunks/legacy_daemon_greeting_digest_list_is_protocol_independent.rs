@@ -1,8 +1,8 @@
 /// The advertised digest list is the same at every protocol version.
 ///
-/// upstream: compat.c:853-862 `output_daemon_greeting()` renders
+/// upstream: compat.c:869-878 `output_daemon_greeting()` renders
 /// `get_default_nno_list(&valid_auth_checksums, tmpbuf, ...)` and prints it
-/// straight into `@RSYNCD: %d.%d %s\n`. `get_default_nno_list()` (compat.c:462)
+/// straight into `@RSYNCD: %d.%d %s\n`. `get_default_nno_list()` (compat.c:468)
 /// walks `valid_auth_checksums_items[]` in table order and never consults
 /// `protocol_version`, so a real daemon greets with the full list even when
 /// forced down to an ancient protocol. Verified against rsync 3.4.4:

@@ -12,7 +12,7 @@ mod daemon_chmod_spec_tests {
 
     #[test]
     fn a_bad_spec_for_the_other_direction_is_never_parsed() {
-        // upstream: clientserver.c:1303-1306 reads only the directive for the
+        // upstream: clientserver.c:1339-1342 reads only the directive for the
         // session's direction, so a bad `incoming chmod` cannot break a pull.
         let module = chmod_module(Some("bogus"), Some("F600"));
         let parsed = daemon_chmod_for_session(&module, true).expect("outgoing parses");
@@ -21,7 +21,7 @@ mod daemon_chmod_spec_tests {
 
     #[test]
     fn a_bad_spec_for_this_direction_is_reported_with_upstreams_log_text() {
-        // upstream: clientserver.c:1307-1310 logs the spec and still calls
+        // upstream: clientserver.c:1343-1346 logs the spec and still calls
         // start_server(); the caller serves the session without a chmod.
         let module = chmod_module(Some("bogus"), None);
         let text = daemon_chmod_for_session(&module, false).expect_err("bad incoming spec");
@@ -66,8 +66,8 @@ mod iconv_charset_converter_tests {
 
     #[test]
     fn the_clients_last_iconv_option_decides_whether_names_are_converted() {
-        // upstream: clientserver.c:1280 closes the module's converter when the
-        // parsed argv leaves iconv_opt NULL (options.c:843, :1833).
+        // upstream: clientserver.c:1316 closes the module's converter when the
+        // parsed argv leaves iconv_opt NULL (options.c:892, :2072).
         for (args, expected) in [
             (&["--server", "-logDtpre.iLsfxCIvu"][..], false),
             (&["--server", "--iconv=utf-8"], true),
@@ -120,8 +120,8 @@ mod iconv_charset_converter_tests {
 
     #[test]
     fn iconv_charset_comma_with_dot_resolves_to_identity() {
-        // upstream: rsync.c:118-120 - server side honours the post-comma value.
-        // upstream: rsync.c:125-126 - "." means "use locale default".
+        // upstream: rsync.c:124-126 - server side honours the post-comma value.
+        // upstream: rsync.c:131-132 - "." means "use locale default".
         let converter = resolve_module_charset_converter(Some("UTF-8,."))
             .expect("dot remote should resolve")
             .expect("directive is set");
@@ -142,7 +142,7 @@ mod iconv_charset_converter_tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn iconv_charset_uses_segment_after_comma() {
-        // upstream: rsync.c:118-120 - server side honours the post-comma value.
+        // upstream: rsync.c:124-126 - server side honours the post-comma value.
         let converter = resolve_module_charset_converter(Some("UTF-8,ISO-8859-1"))
             .expect("charset should resolve")
             .expect("directive is set");
@@ -153,7 +153,7 @@ mod iconv_charset_converter_tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn iconv_charset_that_cannot_be_opened_is_an_error_with_upstreams_text() {
-        // upstream: rsync.c:131-135. UTF-16 can be decoded but not encoded,
+        // upstream: rsync.c:136-140. UTF-16 can be decoded but not encoded,
         // so names received from the client could not be stored in it.
         for charset in ["not-a-real-charset", "utf-16le"] {
             assert_eq!(
@@ -204,15 +204,15 @@ mod output_verbosity_limit_tests {
 
     // WHY: upstream gates per-connection log floods with
     // `limit_output_verbosity(lp_max_verbosity(module_id))`
-    // (clientserver.c:1223), which lowers the `info_levels[]`/`debug_levels[]`
-    // OUTPUT arrays (options.c:546-572) and leaves the client's option string
+    // (clientserver.c:1268), which lowers the `info_levels[]`/`debug_levels[]`
+    // OUTPUT arrays (options.c:575-601) and leaves the client's option string
     // untouched. Two separate invariants ride on that shape and both are
     // pinned here:
     //
     //   1. The `v` inside the `-e.<caps>` payload is NOT a `-v`. It is the
     //      client's `CF_VARINT_FLIST_FLAGS` / negotiated-strings advertisement
-    //      (compat.c:750-753), and upstream's popt gives everything after `-e`
-    //      to `shell_cmd` (options.c:837) rather than treating it as option
+    //      (compat.c:766-769), and upstream's popt gives everything after `-e`
+    //      to `shell_cmd` (options.c:889) rather than treating it as option
     //      letters. Counting it inflates every connection's verbosity by one.
     //   2. Limiting must not rewrite the option string. A rewrite that dropped
     //      that `v` would silently strip the peer's capability advertisement -
@@ -252,7 +252,7 @@ mod output_verbosity_limit_tests {
         // `max verbosity = 0` is the strongest limit an operator can set; it
         // must still leave the `-e` payload byte-identical, because that payload
         // is what the capability decoder turns into the compat flags written on
-        // the wire (compat.c:722-750).
+        // the wire (compat.c:747-775).
         // `1` is the shipped default (upstream daemon-parm.txt:51), `0` the
         // strongest limit an operator can set, `-1` the below-zero arm.
         for max_verbosity in [-1, 0, 1, 2, 5, 9] {
@@ -270,7 +270,7 @@ mod output_verbosity_limit_tests {
                 );
                 // Spelled out rather than left implicit in the equality above:
                 // every capability letter the peer advertised has to survive,
-                // because each one is a compat-flag bit (compat.c:731-747).
+                // because each one is a compat-flag bit (compat.c:756-772).
                 let payload = cfg
                     .flag_string
                     .split_once('e')
@@ -331,7 +331,7 @@ mod output_verbosity_limit_tests {
 
     #[test]
     fn permissive_max_verbosity_passes_the_request_through() {
-        // upstream: options.c:552-553 - `limit_output_verbosity` returns without
+        // upstream: options.c:580-581 - `limit_output_verbosity` returns without
         // applying any limit once the module's cap exceeds MAX_VERBOSITY, so the
         // client's own level survives intact.
         let mut cfg = parse("-vlogDtpre.iLsfxCIvu");
@@ -344,15 +344,15 @@ mod output_verbosity_limit_tests {
     #[test]
     fn negative_max_verbosity_silences_the_connection() {
         // A negative `max verbosity` makes upstream's `for (j = 0; j <= level;)`
-        // loop body never run (options.c:558), leaving every limit at zero.
+        // loop body never run (options.c:587), leaving every limit at zero.
         let mut cfg = parse("-vvlogDtpre.iLsfxCIvu");
         assert_eq!(apply_output_verbosity_limit(&mut cfg, -1), 0);
     }
 
     #[test]
     fn negative_max_verbosity_caps_the_nonreg_notice_a_zero_cap_keeps() {
-        // upstream: options.c:558 - a cap of 0 runs row 0, whose only word is
-        // `NONREG` (options.c:257), so `skipping non-regular file` survives
+        // upstream: options.c:586 - a cap of 0 runs row 0, whose only word is
+        // `NONREG` (options.c:281), so `skipping non-regular file` survives
         // `max verbosity = 0`. A negative cap runs no row, so it does not.
         std::thread::spawn(|| {
             for (max_verbosity, nonreg) in [(0, true), (-1, false)] {
@@ -381,7 +381,7 @@ mod daemon_module_suffix_tests {
     /// daemon-side `send_files failed to open` / `mkstemp failed` line name the
     /// module the client asked for, exactly as upstream does.
     ///
-    /// upstream: clientserver.c:825 `module_id = i`; util1.c:1548
+    /// upstream: clientserver.c:861 `module_id = i`; util1.c:1670
     /// `if (module_id >= 0)`.
     #[test]
     fn module_selection_records_name_for_full_fname() {
@@ -466,13 +466,13 @@ mod daemon_clean_fname_collapse_tests {
     /// A `..` with nothing left to pop is DISCARDED, not preserved.
     ///
     /// That is upstream's rule, not a shortcut: an absolute value is sanitized
-    /// at depth 0 (`util1.c:1242-1249` forces it), so `util1.c:1280`'s
+    /// at depth 0 (`util1.c:1364-1371` forces it), so `util1.c:1402`'s
     /// `if (depth <= 0 || sanp != start)` arm always wins and there is no arm
     /// that refuses. Discarding is what keeps the output under `module_dir` by
     /// construction - and it is why a client's `--link-dest=/../sibling`
     /// becomes an in-module `sibling` that then draws upstream's
     /// `arg does not exist` warning instead of being dropped in silence.
-    // upstream: util1.c:1280-1288 sanitize_path(), depth 0
+    // upstream: util1.c:1402-1410 sanitize_path(), depth 0
     #[test]
     fn unpoppable_leading_dot_dot_is_discarded_at_the_root() {
         let module_dir = Path::new("/srv/mod");
@@ -500,7 +500,7 @@ mod daemon_clean_fname_collapse_tests {
     /// reaches the in-module sibling. Comparing the relative spelling with
     /// `module_dir` instead found no common prefix, spent a depth of 0 and
     /// rewrote the basis to `<module>/01` - the `link-dest-pathroot` failure.
-    // upstream: main.c:1255 sanitize_path(NULL, *dir_p, NULL, curr_dir_depth, ..)
+    // upstream: main.c:1369 sanitize_path(NULL, *dir_p, NULL, curr_dir_depth, ..)
     #[test]
     fn a_served_relative_destination_keeps_its_depth_budget() {
         for module_dir in ["/", "/srv/mod"] {
@@ -535,7 +535,7 @@ mod daemon_partial_dir_arg_tests {
 
     /// The spelling upstream actually puts on the wire.
     ///
-    /// upstream: `options.c:3127-3131` - `server_options()` emits
+    /// upstream: `options.c:3622-3626` - `server_options()` emits
     /// `--partial-dir` and its value as TWO argv entries via
     /// `safe_arg("", partial_dir)`, exactly as it does for `--temp-dir` and
     /// `--backup-dir`. Without this arm the value fell through to the
@@ -586,7 +586,7 @@ mod daemon_partial_dir_sanitize_tests {
         filters::sanitize_path::sanitize_path_rooted(given, Path::new("/srv/mod"), depth)
     }
 
-    /// upstream: `util1.c:1281-1294` `sanitize_path()` - the `..` arms.
+    /// upstream: `util1.c:1403-1416` `sanitize_path()` - the `..` arms.
     ///
     /// `depth` budgets LEADING `..` only. Upstream keeps a virtual start that
     /// advances past each allowed `../`, so consecutive leading `..` each
@@ -634,7 +634,7 @@ mod daemon_partial_dir_sanitize_tests {
             PathBuf::from("../../pdir")
         );
 
-        // upstream: util1.c:1300-1303 - an empty result becomes ".".
+        // upstream: util1.c:1422-1425 - an empty result becomes ".".
         assert_eq!(relative(Path::new("a/.."), 0), PathBuf::from("."));
     }
 
@@ -643,7 +643,7 @@ mod daemon_partial_dir_sanitize_tests {
     /// `partial_dir_fname()` re-anchors the value at `dirname(fname)` for every
     /// entry, so an absolute result pins every entry's staging directory at the
     /// transfer root. Upstream leaves a relative value relative
-    /// (`util1.c:1242-1248` applies the rootdir only inside `if (*p == '/')`),
+    /// (`util1.c:1364-1370` applies the rootdir only inside `if (*p == '/')`),
     /// and a nested entry then stages at `<dest>/sub/pdir`.
     ///
     /// Measured against real rsync 3.5.0 over a daemon push with
@@ -702,7 +702,7 @@ mod daemon_partial_dir_sanitize_tests {
     }
 
     /// `has_root()`, NOT `is_absolute()`: upstream's test is the literal byte
-    /// `*p == '/'` (`util1.c:1242`) applied to a PEER-SUPPLIED path.
+    /// `*p == '/'` (`util1.c:1364`) applied to a PEER-SUPPLIED path.
     ///
     /// On Windows `Path::is_absolute()` is FALSE for `/pdir` because there is
     /// no drive prefix, so an `is_absolute()` gate routes a peer-sent absolute
@@ -753,7 +753,7 @@ mod daemon_partial_dir_sanitize_tests {
 /// A peer-forwarded `--max-alloc` must be parsed, resolved and refused exactly
 /// as upstream's own `parse_arguments()` does when the daemon runs it.
 ///
-/// upstream: `options.c:2103-2122`. The daemon executes the same block as the
+/// upstream: `options.c:2395-2406`. The daemon executes the same block as the
 /// client, so a forwarded `--max-alloc=0` resolves against the SERVER's own
 /// SIZE_MAX rather than disabling its `my_alloc()` ceiling.
 #[cfg(test)]
@@ -809,7 +809,7 @@ mod daemon_max_alloc_arg_tests {
         );
     }
 
-    /// upstream: options.c:1239-1245 - the ceiling still binds a forwarded
+    /// upstream: options.c:1338-1340 - the ceiling still binds a forwarded
     /// value, so accepting 0 does not let a peer name a larger one.
     #[test]
     fn a_value_at_the_ceiling_is_refused() {
@@ -819,7 +819,7 @@ mod daemon_max_alloc_arg_tests {
         );
     }
 
-    /// upstream: options.c:2109 - the 1 MiB minimum is enforced on the daemon
+    /// upstream: options.c:2401 - the 1 MiB minimum is enforced on the daemon
     /// side too, so a too-small forwarded value cannot shrink the ceiling below
     /// what upstream permits.
     #[test]
@@ -853,8 +853,8 @@ mod daemon_max_alloc_arg_tests {
 /// A client-requested server-local `--files-from` list resolves inside the
 /// module, whatever its spelling.
 ///
-/// upstream: `options.c:2696-2697` sanitizes the value and the open runs with
-/// the module root as cwd (`clientserver.c:1059`).
+/// upstream: `options.c:3161-3162` sanitizes the value and the open runs with
+/// the module root as cwd (`clientserver.c:1099`).
 #[cfg(test)]
 mod daemon_files_from_sanitize_tests {
     use super::sanitize_files_from;
@@ -896,7 +896,7 @@ mod message_route_tests {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    /// clientserver.c:1177-1178 - a listener or inetd daemon frames every
+    /// clientserver.c:1217-1218 - a listener or inetd daemon frames every
     /// line, whatever the client asked for: it has no stderr the client sees.
     #[test]
     fn a_socket_daemon_always_frames() {
@@ -909,7 +909,7 @@ mod message_route_tests {
     }
 
     /// A remote-shell daemon keeps the client's last forwarded choice, or
-    /// leaves the default to the protocol (options.c:619-620, 2059-2060).
+    /// leaves the default to the protocol (options.c:650-651, 2387-2388).
     #[test]
     fn a_remote_shell_daemon_keeps_the_clients_choice() {
         assert_eq!(daemon_message_route(true, &args(&["-r"])), None);

@@ -100,7 +100,7 @@ use Applicability::{AllReceivers, DaemonOnly};
 pub const CATALOG: &[OptionSpec] = &[
     OptionSpec {
         upstream_name: "--link-dest",
-        options_c: "options.c:3114",
+        options_c: "options.c:3682",
         getter: "reference_directories",
         server_field: Some("reference_directories"),
         applicability: AllReceivers,
@@ -108,7 +108,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--backup-dir",
-        options_c: "options.c:2983",
+        options_c: "options.c:3537",
         getter: "backup_directory",
         server_field: Some("backup_dir"),
         applicability: AllReceivers,
@@ -116,7 +116,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--suffix",
-        options_c: "options.c:2989",
+        options_c: "options.c:3543",
         getter: "backup_suffix",
         server_field: Some("backup_suffix"),
         applicability: AllReceivers,
@@ -124,7 +124,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--chmod",
-        options_c: "options.c:1881",
+        options_c: "options.c:2202",
         getter: "chmod",
         server_field: Some("chmod"),
         applicability: AllReceivers,
@@ -132,15 +132,15 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--ignore-existing",
-        options_c: "options.c:3100",
+        options_c: "options.c:3663",
         getter: "ignore_existing",
         server_field: Some("ignore_existing"),
         applicability: AllReceivers,
-        note: "receiver skips files already present (generator.c:1395)",
+        note: "receiver skips files already present (generator.c:2198)",
     },
     OptionSpec {
         upstream_name: "--existing",
-        options_c: "options.c:3104",
+        options_c: "options.c:3667",
         getter: "existing_only",
         server_field: Some("existing_only"),
         applicability: AllReceivers,
@@ -148,7 +148,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--prune-empty-dirs",
-        options_c: "options.c:2821",
+        options_c: "options.c:3375",
         getter: "prune_empty_dirs",
         server_field: Some("prune_empty_dirs"),
         applicability: AllReceivers,
@@ -156,7 +156,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--delay-updates",
-        options_c: "options.c:3068",
+        options_c: "options.c:3628",
         getter: "delay_updates",
         server_field: Some("delay_updates"),
         applicability: AllReceivers,
@@ -164,7 +164,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--size-only",
-        options_c: "options.c:3031",
+        options_c: "options.c:3591",
         getter: "size_only",
         server_field: Some("size_only"),
         applicability: AllReceivers,
@@ -172,7 +172,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--numeric-ids",
-        options_c: "options.c:3087",
+        options_c: "options.c:3650",
         getter: "numeric_ids",
         server_field: Some("numeric_ids"),
         applicability: AllReceivers,
@@ -180,7 +180,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--delete",
-        options_c: "options.c:3021",
+        options_c: "options.c:3581",
         getter: "delete_mode",
         server_field: Some("delete"),
         applicability: AllReceivers,
@@ -188,7 +188,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--partial",
-        options_c: "options.c:3070",
+        options_c: "options.c:3630",
         getter: "partial",
         server_field: Some("partial"),
         applicability: AllReceivers,
@@ -196,7 +196,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--devices",
-        options_c: "options.c:2938",
+        options_c: "options.c:3492",
         getter: "preserve_devices",
         server_field: Some("devices"),
         applicability: AllReceivers,
@@ -204,7 +204,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--specials",
-        options_c: "options.c:2942",
+        options_c: "options.c:3496",
         getter: "preserve_specials",
         server_field: Some("specials"),
         applicability: AllReceivers,
@@ -212,7 +212,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--list-only",
-        options_c: "options.c:2924",
+        options_c: "options.c:3478",
         getter: "list_only",
         server_field: Some("list_only"),
         applicability: AllReceivers,
@@ -220,7 +220,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--fsync",
-        options_c: "options.c:3112",
+        options_c: "options.c:3680",
         getter: "fsync",
         server_field: Some("fsync"),
         applicability: DaemonOnly,
@@ -228,7 +228,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--usermap",
-        options_c: "options.c:3094",
+        options_c: "options.c:3657",
         getter: "user_mapping",
         server_field: None,
         applicability: AllReceivers,
@@ -236,7 +236,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--groupmap",
-        options_c: "options.c:3097",
+        options_c: "options.c:3660",
         getter: "group_mapping",
         server_field: None,
         applicability: AllReceivers,
@@ -244,7 +244,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--temp-dir",
-        options_c: "options.c:3107",
+        options_c: "options.c:3675",
         getter: "temp_directory",
         server_field: None,
         applicability: AllReceivers,
@@ -252,7 +252,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--mkpath",
-        options_c: "options.c:3178",
+        options_c: "options.c:3746",
         getter: "mkpath",
         server_field: None,
         applicability: AllReceivers,
@@ -260,7 +260,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--omit-dir-times",
-        options_c: "options.c:2823",
+        options_c: "options.c:3377",
         getter: "omit_dir_times",
         server_field: None,
         applicability: AllReceivers,
@@ -268,7 +268,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--omit-link-times",
-        options_c: "options.c:2825",
+        options_c: "options.c:3379",
         getter: "omit_link_times",
         server_field: None,
         applicability: AllReceivers,
@@ -276,7 +276,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--write-devices",
-        options_c: "options.c:3161",
+        options_c: "options.c:3729",
         getter: "write_devices",
         server_field: None,
         applicability: AllReceivers,
@@ -284,7 +284,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--keep-dirlinks",
-        options_c: "options.c:2819",
+        options_c: "options.c:3373",
         getter: "keep_dirlinks",
         server_field: None,
         applicability: AllReceivers,
@@ -292,7 +292,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--fuzzy",
-        options_c: "options.c:2827",
+        options_c: "options.c:3381",
         getter: "fuzzy",
         server_field: None,
         applicability: AllReceivers,
@@ -300,7 +300,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--force",
-        options_c: "options.c:3025",
+        options_c: "options.c:3585",
         getter: "force_replacements",
         server_field: None,
         applicability: AllReceivers,
@@ -308,7 +308,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--preserve-executability",
-        options_c: "options.c:2869",
+        options_c: "options.c:3423",
         getter: "preserve_executability",
         server_field: None,
         applicability: AllReceivers,
@@ -316,7 +316,7 @@ pub const CATALOG: &[OptionSpec] = &[
     },
     OptionSpec {
         upstream_name: "--super",
-        options_c: "options.c:3029",
+        options_c: "options.c:3589",
         getter: "super_user",
         server_field: None,
         applicability: AllReceivers,

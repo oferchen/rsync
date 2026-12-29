@@ -57,19 +57,19 @@ pub fn format_legacy_daemon_greeting(version: ProtocolVersion) -> String {
 
 /// Daemon-auth digest names this build advertises, in upstream table order.
 ///
-/// upstream: checksum.c:71-84 `valid_auth_checksums_items[]`. This is the wire
+/// upstream: checksum.c:89-102 `valid_auth_checksums_items[]`. This is the wire
 /// spelling of the set, and the only place it is written down; `core::auth` maps
 /// its `DaemonAuthDigest` preference order onto this table and a lockstep test
 /// keeps the two from drifting.
 ///
 /// The seeded `CSUM_MD4_OLD` variant is deliberately absent. It shares the `md4`
 /// token with plain MD4 and exists only as the sub-protocol-30 substitute for an
-/// *absent* list (compat.c:868-873), so advertising it would emit `md4` twice.
+/// *absent* list (compat.c:893-898), so advertising it would emit `md4` twice.
 pub const DAEMON_AUTH_DIGEST_NAMES: [&str; 5] = ["sha512", "sha256", "sha1", "md5", "md4"];
 
 /// Writes the advertised daemon-auth digest names, space separated, with no newline.
 ///
-/// upstream: compat.c:463 `get_default_nno_list()` walks the table in order and
+/// upstream: compat.c:468 `get_default_nno_list()` walks the table in order and
 /// joins the names with a single space.
 ///
 /// # Errors
@@ -90,9 +90,9 @@ pub fn write_daemon_auth_digest_list<W: FmtWrite>(writer: &mut W) -> fmt::Result
 ///
 /// The list states *our own* capabilities and is never derived from the peer's
 /// greeting, on either side of the connection: `output_daemon_greeting()`
-/// (compat.c:844-857) renders `get_default_nno_list()` and is called before the
-/// peer's greeting has even been read (clientserver.c:181 precedes the
-/// `read_line_old()` at clientserver.c:201).
+/// (compat.c:869-882) renders `get_default_nno_list()` and is called before the
+/// peer's greeting has even been read (clientserver.c:197 precedes the
+/// `read_line_old()` at clientserver.c:228).
 ///
 /// It is likewise never filtered by protocol version. Verified against rsync
 /// 3.4.4: a client forced to `--protocol=28` still greets with
@@ -160,7 +160,7 @@ mod tests {
         assert!(greeting.contains(".0"));
     }
 
-    // upstream: checksum.c:71-84 joined by compat.c:463 `get_default_nno_list()`.
+    // upstream: checksum.c:89-102 joined by compat.c:468 `get_default_nno_list()`.
     // Measured against rsync 3.4.4 driven at a stub daemon: every greeting it
     // sends carries exactly this list, so the bytes are load-bearing.
     #[test]

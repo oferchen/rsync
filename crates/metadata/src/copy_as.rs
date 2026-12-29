@@ -1,6 +1,6 @@
 //! Privilege switching for `--copy-as=USER[:GROUP]`.
 //!
-//! [`become_copy_as_user`] is upstream's `become_copy_as_user()` (main.c:253-318):
+//! [`become_copy_as_user`] is upstream's `become_copy_as_user()` (main.c:275-340):
 //! the spec is resolved the way `user_to_uid()` / `group_to_gid()` resolve
 //! it, then the process drops permanently to that identity. The drop sets the
 //! real, effective and saved uid and replaces root's supplementary groups, so
@@ -33,14 +33,14 @@ use std::io;
 /// the reporter whether to prefix it.
 #[derive(Debug)]
 pub enum CopyAsError {
-    /// The user part names no user: `Invalid copy-as user: %s` (main.c:269).
+    /// The user part names no user: `Invalid copy-as user: %s` (main.c:292).
     InvalidUser(String),
-    /// The group part names no group: `Invalid copy-as group: %s` (main.c:275).
+    /// The group part names no group: `Invalid copy-as group: %s` (main.c:298).
     InvalidGroup(String),
-    /// An all-digit id that overflows: `Invalid ID number: %s` (uidlist.c:84).
+    /// An all-digit id that overflows: `Invalid ID number: %s` (uidlist.c:102).
     InvalidIdNumber(String),
     /// A failed call, reported with rsyserr as `[who] <call> failed`
-    /// (main.c:281, :288, :293, :299, :309).
+    /// (main.c:303, :310, :315, :321, :331).
     Syscall {
         /// Upstream's `who_am_i()` for the side that failed.
         who: &'static str,
@@ -91,14 +91,14 @@ impl std::error::Error for CopyAsError {}
 ///
 /// # Upstream Reference
 ///
-/// `main.c:253-318` `become_copy_as_user()`.
+/// `main.c:275-340` `become_copy_as_user()`.
 #[cfg(unix)]
 pub fn become_copy_as_user(spec: &OsStr, who: &'static str) -> Result<(), CopyAsError> {
     use std::os::unix::ffi::OsStrExt;
 
     logging::debug_log!(Cmd, 2, "[{}] copy_as={}", who, spec.to_string_lossy());
 
-    // upstream: main.c:265-266 - the group follows the first ':'.
+    // upstream: main.c:288-289 - the group follows the first ':'.
     let bytes = spec.as_bytes();
     let (user, group) = match bytes.iter().position(|&b| b == b':') {
         Some(colon) => (&bytes[..colon], Some(&bytes[colon + 1..])),
@@ -110,7 +110,7 @@ pub fn become_copy_as_user(spec: &OsStr, who: &'static str) -> Result<(), CopyAs
         let gid = group_to_gid(group)?.ok_or_else(|| CopyAsError::InvalidGroup(lossy(group)))?;
         (gid, None)
     } else {
-        // upstream: main.c:279-284 - the user's login gid; errno is whatever
+        // upstream: main.c:278-306 - the user's login gid; errno is whatever
         // getpwuid() left, 0 for a uid with no entry.
         let entry = platform::user_db::passwd_entry(uid)
             .map_err(|err| syscall(who, "getpwuid", &err))?
@@ -119,7 +119,7 @@ pub fn become_copy_as_user(spec: &OsStr, who: &'static str) -> Result<(), CopyAs
                 call: "getpwuid",
                 errno: 0,
             })?;
-        // upstream: main.c:298 - initgroups() is given the spec's user
+        // upstream: main.c:320 - initgroups() is given the spec's user
         // text, not the passwd name, so a numeric spec matches no group
         // member list and keeps only the login gid.
         let login =
@@ -130,7 +130,7 @@ pub fn become_copy_as_user(spec: &OsStr, who: &'static str) -> Result<(), CopyAs
     platform::user_switch::become_user(uid, gid, login.as_deref())
         .map_err(|err| syscall(who, err.call, &err.source))?;
 
-    // upstream: main.c:313-315 - our_uid, our_gid and am_root follow the new
+    // upstream: main.c:335-337 - our_uid, our_gid and am_root follow the new
     // identity.
     crate::identity::set_process_identity(uid, gid);
     Ok(())
@@ -171,13 +171,13 @@ pub fn become_copy_as_user(_spec: &OsStr, _who: &'static str) -> Result<(), Copy
     )))
 }
 
-/// upstream: uidlist.c:144-166 `user_to_uid(name, &uid, True)`.
+/// upstream: uidlist.c:156-178 `user_to_uid(name, &uid, True)`.
 #[cfg(unix)]
 fn user_to_uid(name: &[u8]) -> Result<Option<u32>, CopyAsError> {
     name_or_number(name, crate::id_lookup::lookup_user_by_name)
 }
 
-/// upstream: uidlist.c:170-192 `group_to_gid(name, &gid, True)`.
+/// upstream: uidlist.c:182-204 `group_to_gid(name, &gid, True)`.
 #[cfg(unix)]
 fn group_to_gid(name: &[u8]) -> Result<Option<u32>, CopyAsError> {
     name_or_number(name, crate::id_lookup::lookup_group_by_name)
@@ -201,7 +201,7 @@ fn name_or_number(
 }
 
 #[cfg(unix)]
-/// upstream: uidlist.c:76-94 `id_parse()` - decimal digits accumulated in
+/// upstream: uidlist.c:98-106 `id_parse()` - decimal digits accumulated in
 /// `id_t`, refusing a step whose wrapped result falls below the running value.
 fn id_parse(digits: &[u8]) -> Result<u32, CopyAsError> {
     digits.iter().try_fold(0u32, |num, &digit| {

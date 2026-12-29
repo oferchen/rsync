@@ -1,6 +1,6 @@
 //! Transfer candidates for the pipelined receive loop.
 //!
-//! upstream: generator.c:2889-2904 - generate_files() decides each file in
+//! upstream: generator.c:3340-3355 - generate_files() decides each file in
 //! flist order while the receiver works through earlier ones, so the
 //! generator never holds per-file decisions for the whole list. The batch
 //! driver gets the same bound by deciding the list a chunk at a time, only
@@ -24,7 +24,7 @@ pub(in crate::receiver) type Candidate = (usize, PathBuf, u32);
 /// parallel-stat threshold (`DEFAULT_STAT_THRESHOLD`, 64). Measured at about
 /// 365 B of candidate state per entry, a chunk holds about 3 MB where the
 /// whole-list pass held 365 MB for 1M entries. upstream has no equivalent:
-/// recv_generator() stats one file at a time (generator.c:1608).
+/// recv_generator() stats one file at a time (generator.c:1965).
 pub(in crate::receiver) const CANDIDATE_CHUNK: usize = 8192;
 
 /// Where the pipelined receive loop takes its transfer candidates from.
@@ -50,10 +50,10 @@ pub(in crate::receiver) struct ChunkedFeed<'a> {
 
 /// Merges candidates with the recorded no-transfer itemize rows.
 ///
-/// upstream: generator.c:619-630 - itemize() writes NDX + iflags for an entry
+/// upstream: generator.c:665-676 - itemize() writes NDX + iflags for an entry
 /// with significant attribute changes but no ITEM_TRANSFER, interleaved with
 /// the transfer requests in flist order; the peer's sender prints each row and
-/// echoes the attrs back (sender.c:295-297). A row travels as a candidate with
+/// echoes the attrs back (sender.c:306-308). A row travels as a candidate with
 /// an empty path and its iflags.
 pub(in crate::receiver) struct CandidateQueue {
     /// Candidates and rows in request order, not yet requested.
@@ -177,7 +177,7 @@ impl ReceiverContext {
 
     /// Moves newly recorded no-transfer itemize rows into `rows`, keeping it in
     /// generator walk order. A released INC_RECURSE sub-list head sorts ahead
-    /// of its sub-list (generator.c:2780-2787), not at its own place in the
+    /// of its sub-list (generator.c:3317-3324), not at its own place in the
     /// parent's list.
     fn absorb_no_transfer_rows(&self, rows: &mut VecDeque<(usize, u16)>) {
         let recorded = std::mem::take(&mut *self.no_transfer_itemize.borrow_mut());

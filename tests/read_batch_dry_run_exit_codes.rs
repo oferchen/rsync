@@ -2,10 +2,10 @@
 //! messages of rsync 3.5.2, including the runs 3.5.2 fails.
 //!
 //! Under `--dry-run` 3.5.2 does not read the xattr values recorded behind a row
-//! (receiver.c:913-915 tests `do_xfers`), so the bytes left over are taken for
+//! (receiver.c:987-989 tests `do_xfers`), so the bytes left over are taken for
 //! the next row. Under `--list-only` it reads them and then tries to set the
 //! entry's attributes in the working directory, where every write is refused
-//! (receiver.c:921-923, syscall.c:841). Which code follows depends on the bytes
+//! (receiver.c:995-997, syscall.c:1233). Which code follows depends on the bytes
 //! and on what the working directory holds; no cell here names a code of its own.
 #![cfg(target_os = "linux")]
 
@@ -164,7 +164,7 @@ fn tree(root: &Path) -> Vec<String> {
 ///
 /// At protocol 30 the receiver of 3.5.2 refuses leftover bytes at the end of the
 /// batch while its generator is already telling it to stop: `kill(pid, SIGUSR2)`,
-/// main.c:1178. 2 is the code of the receiver's own exit. When the signal wins,
+/// main.c:1288. 2 is the code of the receiver's own exit. When the signal wins,
 /// 3.5.2 ends with 0 and prints nothing. oc-rsync has no such race, so only 2 is
 /// accepted from it, and 2 or 0 from 3.5.2, at this protocol alone.
 fn compare(
@@ -238,7 +238,7 @@ fn crafted_values() -> Vec<Crafted> {
             TRANSFER_ROW,
             after_update(b"\xfe\x7f\xff\x00\x80"),
         ),
-        // The index is refused before the name is looked at (rsync.c:394).
+        // The index is refused before the name is looked at (rsync.c:399).
         (
             "index above the list, long name",
             TRANSFER_ROW,
@@ -268,7 +268,7 @@ fn crafted_values() -> Vec<Crafted> {
             [b"\x90".to_vec(), ints(&[-6])].concat(),
         ),
         ("early end", TRANSFER_ROW, empty_update()),
-        // cleanup.c:243 keeps code 12 from the generator, which then finds the
+        // cleanup.c:263 keeps code 12 from the generator, which then finds the
         // pipe closed and says so.
         (
             COMPRESSED,
@@ -707,7 +707,7 @@ fn attribute_cells(
 ) {
     let protocol = protocol.map(protocol_flag);
     let protocol: Vec<&str> = protocol.as_deref().into_iter().collect();
-    // Protocol 28 and 29 have no ACLs on the wire (compat.c:717-729).
+    // Protocol 28 and 29 have no ACLs on the wire (compat.c:733-745).
     let kept = if protocol.first().is_some_and(|flag| *flag < "--protocol=30") {
         "-rlptgX"
     } else {
@@ -824,7 +824,7 @@ fn a_listing_follows_the_sub_lists_like_upstream() {
 
 /// Owner, group and access time as `--list-only` compares them. `--super` and a
 /// map to another id make an owner differ without the super-user: the write is
-/// refused before the system could be asked for it (syscall.c:841).
+/// refused before the system could be asked for it (syscall.c:1233).
 #[test]
 fn owner_and_access_time_rows_end_a_list_only_replay_like_upstream() {
     let Some(upstream) = upstream_rsync() else {
@@ -917,7 +917,7 @@ fn a_list_only_replay_reports_the_attribute_step_it_cannot_take() {
         assert_eq!(before, tree(&dest), "{operand}");
         assert_eq!(out.code, Some(23), "{operand}: {out:?}");
         assert!(out.stderr.contains(&line), "{operand}: {out:?}");
-        // A dry run leaves the step out (rsync.c:524).
+        // A dry run leaves the step out (rsync.c:532).
         let dry = run(
             &oc_rsync(),
             dir,
@@ -928,7 +928,7 @@ fn a_list_only_replay_reports_the_attribute_step_it_cannot_take() {
 }
 
 /// A `--temp-dir` that does not exist ends the run before anything is read,
-/// also when nothing would be written (main.c:1064-1070).
+/// also when nothing would be written (main.c:1123-1129).
 ///
 /// Only the code is compared. oc-rsync names the directory with the destination
 /// in front and folds the cause into the trailer, in every kind of run.
@@ -963,7 +963,7 @@ fn a_missing_temp_dir_is_an_error_when_nothing_is_written() {
 
 /// A directory where the batch has a file: a dry run says whether the real run
 /// could clear it, and does not ask for the file when it could not
-/// (generator.c:2189-2194).
+/// (generator.c:2595-2623).
 #[test]
 fn a_directory_in_the_way_of_a_file_is_reported_by_a_dry_run() {
     let root = tempfile::TempDir::new().expect("temp dir");
@@ -1013,7 +1013,7 @@ fn a_directory_in_the_way_of_a_file_is_reported_by_a_dry_run() {
 
 /// Deletions that `--max-delete` refuses are reported once and end a replay
 /// with 25, in a dry run and in a real one, whether a sweep or a directory in a
-/// file's way asked for them (generator.c:2996-3001). The file that stays
+/// file's way asked for them (generator.c:3454-3459). The file that stays
 /// blocked makes that run exit 23.
 #[test]
 fn a_replay_reports_the_deletions_max_delete_refused() {
@@ -1090,7 +1090,7 @@ fn a_replay_reports_the_deletions_max_delete_refused() {
                     .map(|n| format!("Deletions stopped due to --max-delete limit ({n} skipped)"));
                 assert_eq!(notices, expected.iter().collect::<Vec<_>>(), "{what}");
                 // --delete-after turns incremental recursion off, so a batch
-                // recorded with it is refused (compat.c:175-178, :789-794).
+                // recorded with it is refused (compat.c:179-182, :805-810).
                 let refused = code == 1;
                 assert_eq!(
                     refused,

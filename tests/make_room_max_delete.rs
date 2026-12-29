@@ -6,7 +6,7 @@
 //! from the cap:
 //!
 //! ```text
-//! delete.c:217
+//! delete.c:307
 //! if (!(flags & DEL_MAKE_ROOM) && max_delete >= 0 && stats.deleted_files >= max_delete) {
 //!         skipped_deletes++;
 //!         return DR_AT_LIMIT;
@@ -14,12 +14,12 @@
 //! ```
 //!
 //! but `delete_dir_contents()` strips that flag before it recurses
-//! (`delete.c:126`, `flags & ~(DEL_RECURSE|DEL_MAKE_ROOM|DEL_NO_UID_WRITE)`), so
+//! (`delete.c:186`, `flags & ~(DEL_RECURSE|DEL_MAKE_ROOM|DEL_NO_UID_WRITE)`), so
 //! every child of a populated obstacle is an ordinary, counted, capped deletion.
 //! A child the cap refuses leaves the directory non-empty, and the make-room
 //! then fails out loud at `RERR_PARTIAL` (23), with the generator's
 //! `Deletions stopped due to --max-delete limit (%d skipped)` warning
-//! (`generator.c:2904-2908`). `cleanup.c:213-218` ranks `got_xfer_error` above
+//! (`generator.c:3454-3458`). `cleanup.c:232-237` ranks `got_xfer_error` above
 //! `IOERR_DEL_LIMIT`, so the run exits 23 and not 25.
 //!
 //! Measured against rsync 3.5.1 (protocol 33), local and over a `--server`
@@ -40,9 +40,9 @@
 //! `zextra` (25, `(1 skipped)`).
 //!
 //! Over the remote shell oc failed earlier still: for `--max-delete=0` the
-//! client forwards `--max-delete=-1` (`options.c:3002-3006`), and the oc server
+//! client forwards `--max-delete=-1` (`options.c:3562-3566`), and the oc server
 //! rejected the negative value outright with exit 12 instead of clamping it to
-//! 0 the way `options.c:2308-2311` does.
+//! 0 the way `options.c:2759-2762` does.
 #![cfg(unix)]
 
 use std::fs;
@@ -178,18 +178,18 @@ fn assert_refused(fx: &Fixture, mode: Mode, out: &Outcome, survivors: &[&str], s
     assert!(
         out.stderr
             .contains("could not make way for new regular file: obstacle"),
-        "delete.c:283-285 names the make-room failure. {context}"
+        "delete.c:394-396 names the make-room failure. {context}"
     );
     assert!(
         out.stderr.contains(&format!(
             "Deletions stopped due to --max-delete limit ({skipped} skipped)"
         )),
-        "generator.c:2904-2907 reports the capped children. {context}"
+        "generator.c:3454-3457 reports the capped children. {context}"
     );
     assert!(
         out.stdout
             .contains("cannot delete non-empty directory: obstacle"),
-        "delete.c:178-181 explains why the obstacle survived. {context}"
+        "delete.c:260-263 explains why the obstacle survived. {context}"
     );
     assert!(
         sibling_landed(fx),
@@ -220,7 +220,7 @@ fn a_zero_cap_refuses_to_clear_a_populated_obstacle_under_delete() {
 }
 
 /// `--force` reaches the same `DEL_RECURSE` peel as `--delete`
-/// (`generator.c:2477`, `del_opts = delete_mode || force_delete`).
+/// (`generator.c:2959`, `del_opts = delete_mode || force_delete`).
 #[test]
 fn a_zero_cap_refuses_to_clear_a_populated_obstacle_under_force() {
     for mode in MODES {
@@ -231,7 +231,7 @@ fn a_zero_cap_refuses_to_clear_a_populated_obstacle_under_force() {
 }
 
 /// The cap is checked per child in upstream's reverse dirlist order
-/// (`delete.c:141`), so `b` is deleted and `a` is the one skipped.
+/// (`delete.c:201`), so `b` is deleted and `a` is the one skipped.
 #[test]
 fn a_partial_cap_deletes_children_until_it_trips() {
     for mode in MODES {
@@ -264,7 +264,7 @@ fn a_cap_covering_every_child_clears_the_obstacle() {
 }
 
 /// Control: a single-entry make-room is exempt from the cap even at zero
-/// (`delete.c:217`'s `!(flags & DEL_MAKE_ROOM)`).
+/// (`delete.c:307`'s `!(flags & DEL_MAKE_ROOM)`).
 #[test]
 fn a_zero_cap_still_replaces_a_single_entry_obstacle() {
     for mode in MODES {

@@ -97,7 +97,7 @@ pub(super) fn eligible(
 /// filesystem (`EOPNOTSUPP`), permission, etc. - are mapped to `Ok(false)` so
 /// the caller falls through to the generic read/write loop.
 ///
-/// upstream: `receiver.c:413-451` `open_tmpfile()` creates through the held
+/// upstream: `receiver.c:434-472` `open_tmpfile()` creates through the held
 /// directory descriptor (`do_mkstemp_atfd`); upstream has no reflink path.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_clone(
@@ -137,7 +137,7 @@ pub(super) fn try_clone(
     }
 
     // The clone reads the source, so it takes the same confined open as the
-    // standard copy path. upstream: sender.c:223-260 sender_open_confined().
+    // standard copy path. upstream: sender.c:226-263 sender_open_confined().
     let reader = match context.open_source_content(source) {
         Ok(reader) => reader,
         Err(error) => {
@@ -163,7 +163,7 @@ pub(super) fn try_clone(
         }
         // Any other create failure falls through: the standard path stages a
         // temp beside the destination and reports its failure per file, as
-        // upstream's mkstemp does (receiver.c:465-468).
+        // upstream's mkstemp does (receiver.c:486-489).
         Err(_) => return Ok(false),
     }
 
@@ -184,7 +184,7 @@ pub(super) fn try_clone(
         // consulted, so nothing was matched.
         .record_file(file_size, file_size, crate::local_copy::MATCHED_NONE, None);
     // upstream writes the same bytes through write_file(), crediting every
-    // block from offset 0 (fileio.c:251-252).
+    // block from offset 0 (fileio.c:269-270).
     context.summary_mut().record_touched_blocks(
         crate::block_touch::BlockTouchTracker::blocks_spanned(0, file_size),
     );

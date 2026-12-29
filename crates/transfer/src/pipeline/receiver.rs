@@ -8,9 +8,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `receiver.c:1375` - `send_msg_int(MSG_REDO, ndx)` on checksum failure
-//! - `generator.c:2620` - `check_for_finished_files()` processes redo queue
-//! - `receiver.c:852-871` - phase transition on `NDX_DONE`
+//! - `receiver.c:1537` - `send_msg_int(MSG_REDO, ndx)` on checksum failure
+//! - `generator.c:3110` - `check_for_finished_files()` processes redo queue
+//! - `receiver.c:917-945` - phase transition on `NDX_DONE`
 
 use std::collections::VecDeque;
 use std::io;
@@ -35,8 +35,8 @@ use engine::commit_failure::CommitDisposition;
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c:1325-1327` - `bitbag_set_bit(delayed_bits, ndx)`, `recv_ok = 2`.
-/// - `receiver.c:723-733` - `handle_delayed_updates()` renames, then sends
+/// - `receiver.c:1489-1491` - `bitbag_set_bit(delayed_bits, ndx)`, `recv_ok = 2`.
+/// - `receiver.c:768-780` - `handle_delayed_updates()` renames, then sends
 ///   `MSG_SUCCESS`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DelayedUpdate {
@@ -67,8 +67,8 @@ struct PendingChecksum {
     /// receiver does - relative to the destination root it `change_dir()`ed
     /// into, never as an absolute path.
     ///
-    /// upstream: receiver.c:898 - `fname = local_name ? local_name : f_name(file, fbuf)`
-    /// upstream: receiver.c:1369 - `local_name ? f_name(file, NULL) : fname`, so
+    /// upstream: receiver.c:972 - `fname = local_name ? local_name : f_name(file, fbuf)`
+    /// upstream: receiver.c:1531 - `local_name ? f_name(file, NULL) : fname`, so
     /// the flist name is printed in both the `local_name` and the plain case.
     flist_name: PathBuf,
     /// File list index for this file, used to identify which file to redo.
@@ -79,7 +79,7 @@ struct PendingChecksum {
     /// in-place update is "retained" rather than "discarded", because the
     /// destination inode was overwritten and cannot be rolled back.
     ///
-    /// upstream: receiver.c:1353-1358 - `!inplace` gates the "discarded" word.
+    /// upstream: receiver.c:1515-1520 - `!inplace` gates the "discarded" word.
     is_inplace: bool,
 }
 
@@ -114,7 +114,7 @@ pub struct PipelinedReceiver {
     /// processes files in the same order they are submitted.
     expected_checksums: VecDeque<PendingChecksum>,
     /// File indices that failed checksum verification and should be retried.
-    /// Mirrors upstream `redo_list` in `io.c:223`.
+    /// Mirrors upstream `redo_list` in `io.c:229`.
     redo_indices: Vec<usize>,
     /// Whether the redo mechanism is active (phase 1). When false (phase 2),
     /// checksum mismatches are hard errors.
@@ -123,7 +123,7 @@ pub struct PipelinedReceiver {
     /// renamed into place. Each one is an `FERROR_XFER`, so the run exits 23.
     skipped_file_count: u32,
     /// Distinct 4 KiB logical blocks written across every committed file.
-    /// upstream: fileio.c:218-243 `stats.touched_blocks_4k`.
+    /// upstream: fileio.c:236-261 `stats.touched_blocks_4k`.
     touched_blocks_4k: u64,
     /// Per-file outcomes for the peer - diagnostics from checksum
     /// verification and commit failures, and `MSG_SUCCESS` confirmations - in
@@ -136,27 +136,27 @@ pub struct PipelinedReceiver {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:837`: `delayed_bits = bitbag_create()`
-    /// - `receiver.c:875`: `handle_delayed_updates()` sweep
+    /// - `receiver.c:888`: `delayed_bits = bitbag_create()`
+    /// - `receiver.c:949`: `handle_delayed_updates()` sweep
     delayed_updates: Vec<DelayedUpdate>,
     /// Partial-retention mode for the session, captured from the disk-commit
     /// config before it is moved into the disk thread. Selects the upstream
     /// `keptstr` wording on a verification failure.
     ///
-    /// upstream: receiver.c:1353-1358 - `keep_partial`/`partial_dir` gating.
+    /// upstream: receiver.c:1515-1520 - `keep_partial`/`partial_dir` gating.
     partial_mode: PartialMode,
     /// Daemon module served by this process, captured from the disk-commit
     /// config. Gates the ` (in MODULE)` suffix that `full_fname()` appends to
     /// the quoted path in the `mkstemp` failure line.
     ///
-    /// upstream: util1.c:1548 - `if (module_id >= 0)` in `full_fname()`.
+    /// upstream: util1.c:1670 - `if (module_id >= 0)` in `full_fname()`.
     daemon_module: Option<String>,
     /// Module root and destination directory, i.e. upstream's `module_dir` and
-    /// the `curr_dir` the receiver `chdir()`ed into (`main.c:836`
+    /// the `curr_dir` the receiver `chdir()`ed into (`main.c:890`
     /// `change_dir(dest_path, ..)`). Together they make the `mkstemp` failure
     /// name its temp file relative to the module root.
     ///
-    /// upstream: util1.c:1543 - `p1 = curr_dir + module_dirlen`.
+    /// upstream: util1.c:1665 - `p1 = curr_dir + module_dirlen`.
     served_root: Option<crate::config::ServedRoot>,
     dest_dir: Option<PathBuf>,
     /// Session state behind the verification-failure report, seeded by
@@ -171,27 +171,27 @@ pub struct PipelinedReceiver {
 /// there, so [`Default`] reproduces a plain, non-batch run with no `%i` in the
 /// per-file format.
 ///
-/// upstream: receiver.c:1351,1101 - the two globals read by `case 0:`.
+/// upstream: receiver.c:1513,1238 - the two globals read by `case 0:`.
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
 pub struct VerifyReport {
     /// The resolved per-file output format carries `%i`, i.e. upstream's
     /// `stdout_format_has_i`. Together with `INFO_GTE(NAME, 1)` it is what
     /// lets the `FWARNING` form print at all.
     ///
-    /// upstream: receiver.c:1351 - `msgtype == FERROR_XFER || INFO_GTE(NAME, 1)
+    /// upstream: receiver.c:1513 - `msgtype == FERROR_XFER || INFO_GTE(NAME, 1)
     /// || stdout_format_has_i`.
     pub out_format_forwards_i: bool,
     /// This receiver is replaying a recorded batch (`--read-batch`), i.e.
     /// upstream's `read_batch`. Selects the retry wording: a batch replay may
     /// only *try* the redo, because the recorded stream may not carry it.
     ///
-    /// upstream: receiver.c:1364 - `redostr = read_batch ? " (may try again)"
+    /// upstream: receiver.c:1526 - `redostr = read_batch ? " (may try again)"
     /// : " (will try again)"`.
     pub read_batch: bool,
 }
 
 /// Projects this receiver's partial-retention mode onto the three upstream
-/// variables `receiver.c:1353-1357` reads.
+/// variables `receiver.c:1515-1519` reads.
 ///
 /// Upstream keeps `keep_partial`, `partialptr` and `partial_dir` separately;
 /// oc collapses them into one session-wide [`PartialMode`], so a mode other
@@ -214,7 +214,7 @@ fn partial_state(partial_mode: &PartialMode) -> (bool, bool, bool) {
 /// wording, the severity or the emission gate away from the other.
 ///
 /// `name` is the file's *file list* name. Upstream's receiver has already
-/// `change_dir()`ed into the destination root (`main.c:836`), so `fname` - and
+/// `change_dir()`ed into the destination root (`main.c:890`), so `fname` - and
 /// `f_name(file, NULL)` in the `local_name` case - renders relative to it; the
 /// joined absolute destination path is never what a user sees here.
 ///
@@ -222,7 +222,7 @@ fn partial_state(partial_mode: &PartialMode) -> (bool, bool, bool) {
 /// failure is a retryable `FWARNING`, and true in the phase-2 redo, where the
 /// same failure is a fatal `FERROR_XFER` with no retry left to promise.
 ///
-/// upstream: receiver.c:1349-1378.
+/// upstream: receiver.c:1511-1540.
 fn verification_failure_report(
     name: &std::path::Path,
     partial_mode: &PartialMode,
@@ -243,7 +243,7 @@ fn verification_failure_report(
             inplace: is_inplace,
         },
     )?;
-    // upstream: log.c:439-444 - the receiver's rprintf(msgtype, ..) travels to
+    // upstream: log.c:628-633 - the receiver's rprintf(msgtype, ..) travels to
     // the client as the multiplexed message for that log code.
     let code = MessageCode::from_log_code(code)
         .expect("FERROR_XFER and FWARNING both have multiplexed equivalents");
@@ -320,7 +320,7 @@ impl PipelinedReceiver {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:465-466` - `rsyserr(FERROR_XFER, errno, "mkstemp %s failed",
+    /// - `receiver.c:486-487` - `rsyserr(FERROR_XFER, errno, "mkstemp %s failed",
     ///   full_fname(fnametmp))`
     ///
     /// `None` when upstream prints nothing for the failure (see
@@ -333,8 +333,8 @@ impl PipelinedReceiver {
         let name = full_fname_path(named, self.full_fname_paths());
         let reason = logging::upstream_errno_text(error);
         let op = op.unwrap_or(crate::temp_guard::CommitOp::Mkstemp);
-        // upstream: rsync-3.5.2/rsync.c:919-921 names the rename/copy target
-        // relative to the receiver's destination root; backup.c:402-403 names
+        // upstream: rsync.c:1000-1002 names the rename/copy target
+        // relative to the receiver's destination root; backup.c:945-946 names
         // the backup as chosen.
         let target = match op {
             crate::temp_guard::CommitOp::Rename
@@ -377,10 +377,10 @@ impl PipelinedReceiver {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:814-816` - `rsyserr(FERROR_XFER, errno, "failed to set
+    /// - `rsync.c:845-847` - `rsyserr(FERROR_XFER, errno, "failed to set
     ///   permissions on %s", full_fname(fname))` in `set_file_attrs()`.
-    /// - `rsync.c:784` - the sibling `"failed to set times on %s"` arm.
-    /// - `log.c:338` - receipt of `FERROR_XFER` sets `got_xfer_error = 1`.
+    /// - `rsync.c:812` - the sibling `"failed to set times on %s"` arm.
+    /// - `log.c:607` - receipt of `FERROR_XFER` sets `got_xfer_error = 1`.
     fn metadata_failure(message: &str) -> String {
         format!("rsync: [receiver] {message}")
     }
@@ -437,7 +437,7 @@ impl PipelinedReceiver {
     /// the errno - see [`CommitDisposition`]:
     ///
     /// - a failed temp create, in-place open or rename into place is per-file.
-    ///   `receiver.c:465-468`, `receiver.c:1242-1261` and `rsync.c:918-927`
+    ///   `receiver.c:486-489`, `receiver.c:1386-1407` and `rsync.c:999-1008`
     ///   report it as `FERROR_XFER` and `recv_files()` moves to the next file,
     ///   so the run ends at `RERR_PARTIAL` (23).
     /// - a failed backup is fatal. `finish_transfer()` answers
@@ -448,19 +448,19 @@ impl PipelinedReceiver {
     ///   `make_backup()` already printed is kept, matching upstream's two-line
     ///   output (the per-file reason, then the fatal exit line).
     /// - a failed `close()` of the received file is fatal for the same reason
-    ///   and with the same exit: `receiver.c:1296-1300` reports
+    ///   and with the same exit: `receiver.c:1454-1458` reports
     ///   `close failed on %s` and calls `exit_cleanup(RERR_FILEIO)`.
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/rsync.c:897-900` - `finish_transfer()`:
+    /// - `rsync.c:956-959` - `finish_transfer()`:
     ///   `if (!ok) exit_cleanup(RERR_FILEIO);`
-    /// - `rsync-3.5.2/cleanup.c:103` - `_exit_cleanup()` is `NORETURN`.
-    /// - `rsync-3.5.2/cleanup.c:113-117` - the first code in wins, and
-    ///   `cleanup.c:210-218` only reaches for `RERR_PARTIAL` when no code has
+    /// - `cleanup.c:119` - `_exit_cleanup()` is `NORETURN`.
+    /// - `cleanup.c:129-134` - the first code in wins, and
+    ///   `cleanup.c:229-237` only reaches for `RERR_PARTIAL` when no code has
     ///   been claimed, so `RERR_FILEIO` (11) outranks the 23 the accumulated
     ///   `got_xfer_error` would otherwise produce.
-    /// - `rsync-3.5.2/receiver.c:465-468` - the contrasting per-file `mkstemp`
+    /// - `receiver.c:486-489` - the contrasting per-file `mkstemp`
     ///   failure that does continue.
     fn absorb_commit_error(
         &mut self,
@@ -484,7 +484,7 @@ impl PipelinedReceiver {
                 None
             }
             CommitDisposition::Abort(code) => {
-                // upstream: fileio.c:307-310 - an in-place skip whose lseek
+                // upstream: fileio.c:325-328 - an in-place skip whose lseek
                 // failed prints its own line before the write-failed one.
                 if let Some((crate::temp_guard::CommitOp::Write, _)) =
                     crate::temp_guard::commit_op_failure(&error)
@@ -504,7 +504,7 @@ impl PipelinedReceiver {
             CommitDisposition::Discard => {
                 // Plain FERROR: the peer prints the line without setting
                 // got_xfer_error, so the file is dropped and the exit code is
-                // left alone (receiver.c:1319-1325).
+                // left alone (receiver.c:1479-1485).
                 self.queue_commit_failure(MessageCode::Error, &path, &error);
                 None
             }
@@ -535,7 +535,7 @@ impl PipelinedReceiver {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1242-1260` - `recv_files()` reports the open failure and continues
+    /// - `receiver.c:1386-1406` - `recv_files()` reports the open failure and continues
     pub fn drain_ready_results(&mut self) -> io::Result<(u64, Vec<(PathBuf, String)>)> {
         let mut bytes = 0u64;
         let mut meta_errors = Vec::new();
@@ -589,7 +589,7 @@ impl PipelinedReceiver {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1242-1260` - `recv_files()` reports the open failure and continues
+    /// - `receiver.c:1386-1406` - `recv_files()` reports the open failure and continues
     pub fn drain_all_results(&mut self) -> io::Result<(u64, Vec<(PathBuf, String)>)> {
         let mut bytes = 0u64;
         let mut meta_errors = Vec::new();
@@ -643,9 +643,9 @@ impl PipelinedReceiver {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/receiver.c:658-660` - a failed write is
+    /// - `receiver.c:690-692` - a failed write is
     ///   `exit_cleanup(RERR_FILEIO)` before the next token is read.
-    /// - `rsync-3.5.2/cleanup.c:113-117` - the first exit code is kept.
+    /// - `cleanup.c:129-134` - the first exit code is kept.
     pub fn settle_after_failure(
         &mut self,
         network_error: io::Error,
@@ -665,7 +665,7 @@ impl PipelinedReceiver {
     }
 
     /// Adds a committed file's touched blocks, saturating at `INT64_MAX` like
-    /// upstream's `int64` counter (fileio.c:236-237).
+    /// upstream's `int64` counter (fileio.c:254-255).
     fn record_touched_blocks(&mut self, blocks: u64) {
         self.touched_blocks_4k = self
             .touched_blocks_4k
@@ -674,7 +674,7 @@ impl PipelinedReceiver {
     }
 
     /// Returns the distinct 4 KiB logical blocks written by every commit
-    /// collected so far. upstream: fileio.c:218-243.
+    /// collected so far. upstream: fileio.c:236-261.
     pub fn touched_blocks_4k(&self) -> u64 {
         self.touched_blocks_4k
     }
@@ -694,11 +694,11 @@ impl PipelinedReceiver {
     ///
     /// When `redo_enabled` is true (phase 1), checksum mismatches queue the file
     /// index into `redo_indices` and log a warning - mirroring upstream
-    /// `receiver.c:1372-1376` which sends `MSG_REDO` and continues.
+    /// `receiver.c:1534-1538` which sends `MSG_REDO` and continues.
     ///
     /// When `redo_enabled` is false (phase 2), checksum mismatches are logged
     /// as errors but do not abort the transfer - mirroring upstream
-    /// `receiver.c:1349-1371` where `redoing=1` uses `FERROR_XFER`.
+    /// `receiver.c:1511-1533` where `redoing=1` uses `FERROR_XFER`.
     fn verify_checksum(&mut self, result: &CommitResult) -> io::Result<()> {
         let pending = match self.expected_checksums.pop_front() {
             Some(p) => p,
@@ -721,7 +721,7 @@ impl PipelinedReceiver {
                 .map(|(code, text)| PeerEvent::Message(code, text)),
             );
             if self.redo_enabled {
-                // upstream: receiver.c:1375 - `send_msg_int(MSG_REDO,
+                // upstream: receiver.c:1537 - `send_msg_int(MSG_REDO,
                 // ndx)` sits OUTSIDE the emit `if`, so a suppressed
                 // diagnostic never costs the retry that corrects the file.
                 self.redo_indices.push(pending.file_index);
@@ -730,9 +730,9 @@ impl PipelinedReceiver {
             return Ok(());
         }
 
-        // upstream: receiver.c:1325-1344 - a file staged by --delay-updates is
+        // upstream: receiver.c:1489-1504 - a file staged by --delay-updates is
         // `recv_ok == 2`, which sends nothing yet. Its MSG_SUCCESS waits for
-        // handle_delayed_updates() to rename it into place (receiver.c:723-733);
+        // handle_delayed_updates() to rename it into place (receiver.c:768-780);
         // confirming it now would let the sender unlink a source whose only
         // copy is still in the partial dir, and lose it if that rename fails.
         if let Some(ref staged) = result.delayed_path {
@@ -743,7 +743,7 @@ impl PipelinedReceiver {
             });
             return Ok(());
         }
-        // upstream: receiver.c:1345-1347 - the file committed cleanly
+        // upstream: receiver.c:1505-1509 - the file committed cleanly
         // (finish_transfer succeeded and any wire checksum verified), i.e.
         // `recv_ok == 1`. Record it as a confirmed success so the receiver can
         // emit MSG_SUCCESS(ndx) to the sender, which drives the deferred
@@ -756,7 +756,7 @@ impl PipelinedReceiver {
     /// `--backup` rename produced by the disk thread, in its file's place
     /// among the other per-file outcomes.
     ///
-    /// upstream: backup.c:433 - `rprintf(FINFO, "backed up %s to %s\n",
+    /// upstream: backup.c:976 - `rprintf(FINFO, "backed up %s to %s\n",
     /// fname, buf)` on the `success:` label of `make_backup()`.
     fn queue_backup_notice(&mut self, result: &CommitResult) {
         if let Some(ref notice) = result.backup_notice
@@ -780,7 +780,7 @@ impl PipelinedReceiver {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:875`: `handle_delayed_updates()` at phase 2
+    /// - `receiver.c:949`: `handle_delayed_updates()` at phase 2
     pub fn take_delayed_updates(&mut self) -> Vec<DelayedUpdate> {
         std::mem::take(&mut self.delayed_updates)
     }
@@ -795,9 +795,9 @@ impl PipelinedReceiver {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1345-1347`: `send_msg_success(fname, ndx)` on `recv_ok == 1`.
-    /// - `receiver.c:1349-1376`: the failed-verification report for that file.
-    /// - `io.c:1831-1846`: sender-side `MSG_SUCCESS` handler -> `successful_send`.
+    /// - `receiver.c:1505-1509`: `send_msg_success(fname, ndx)` on `recv_ok == 1`.
+    /// - `receiver.c:1511-1538`: the failed-verification report for that file.
+    /// - `io.c:1943-1958`: sender-side `MSG_SUCCESS` handler -> `successful_send`.
     pub fn drain_peer_events(&mut self) -> Vec<PeerEvent> {
         std::mem::take(&mut self.events)
     }
@@ -845,7 +845,7 @@ impl PipelinedReceiver {
 /// second; a failure raised before a destination was chosen has only the one
 /// operand to name, so it renders without the arrow.
 ///
-/// upstream: `rsync-3.5.2/backup.c:402-403` - `rsyserr(FERROR, errno,
+/// upstream: `backup.c:945-946` - `rsyserr(FERROR, errno,
 /// "keep_backup failed: %s -> \"%s\"", full_fname(fname), buf)`.
 pub(crate) fn keep_backup_failed_line(name: &str, error: &io::Error, reason: &str) -> String {
     // `Backup` always renders a line; only `BackupDir` is silent.
@@ -906,7 +906,7 @@ mod tests {
     ///
     /// `--delay-updates` always stages through a partial directory: upstream
     /// substitutes the implicit `.~tmp~` when the operator named none
-    /// (options.c:2572-2573), and oc mirrors that where the receiver derives
+    /// (options.c:3052-3053), and oc mirrors that where the receiver derives
     /// its `PartialMode`. A `delay_updates` config carrying no partial mode is
     /// a state the production path cannot produce.
     fn delay_updates_config() -> DiskCommitConfig {
@@ -1161,7 +1161,7 @@ mod tests {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1345-1347` - `send_msg_success(fname, ndx)` on `recv_ok == 1`.
+    /// - `receiver.c:1505-1509` - `send_msg_success(fname, ndx)` on `recv_ok == 1`.
     #[test]
     fn clean_commit_records_msg_success_once() {
         use crate::pipeline::messages::ComputedChecksum;
@@ -1225,8 +1225,8 @@ mod tests {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1349-1378` - checksum failure discards the update and redoes it.
-    /// - `receiver.c:1345-1347` - `send_msg_success` runs only on `recv_ok == 1`.
+    /// - `receiver.c:1511-1540` - checksum failure discards the update and redoes it.
+    /// - `receiver.c:1505-1509` - `send_msg_success` runs only on `recv_ok == 1`.
     #[test]
     fn checksum_mismatch_withholds_msg_success() {
         use crate::pipeline::messages::ComputedChecksum;
@@ -1278,15 +1278,15 @@ mod tests {
     /// must reach the peer in that order. Queuing confirmations apart from
     /// diagnostics sent every `MSG_SUCCESS` of a drain ahead of the warning
     /// between them, and a live backup notice jumped ahead of both.
-    /// upstream: receiver.c:1345-1376 reports each file before the next;
-    /// backup.c:433 prints the notice from that file's finish_transfer().
+    /// upstream: receiver.c:1505-1538 reports each file before the next;
+    /// backup.c:976 prints the notice from that file's finish_transfer().
     #[test]
     fn peer_events_keep_file_order_across_success_and_warning() {
         use crate::pipeline::messages::{BackupNotice, ComputedChecksum};
 
         let context = logging::LogContext::new();
         let _session = logging::enter(std::sync::Arc::clone(&context));
-        // upstream: receiver.c:1351 prints the FWARNING form only at NAME >= 1.
+        // upstream: receiver.c:1513 prints the FWARNING form only at NAME >= 1.
         logging::apply_info_flag("backup1").unwrap();
         logging::apply_info_flag("name1").unwrap();
         let mut pr = PipelinedReceiver::new(DiskCommitConfig::default()).unwrap();
@@ -1412,7 +1412,7 @@ mod tests {
     /// lifted the whole delta off the wire and enqueued it as `Begin` + several
     /// `Chunk`s + `Commit`; when `open_tmpfile()` fails, the disk thread must
     /// drain those queued messages (the channel analog of upstream
-    /// `discard_receive_data`, receiver.c:1015-1022) rather than returning
+    /// `discard_receive_data`, receiver.c:1093-1100) rather than returning
     /// immediately and mis-parsing the next `Chunk` as a "message without
     /// Begin". The file is marked failed and folded to a per-file partial
     /// (IOERR_GENERAL -> RERR_PARTIAL, exit 23), never a fatal desync (exit 12).
@@ -1578,7 +1578,7 @@ mod tests {
     /// drain regardless of whether the emission is present, so removing the
     /// push makes this cell FAIL rather than hang.
     ///
-    /// upstream: rsync.c:814-816 `set_file_attrs()`.
+    /// upstream: rsync.c:845-847 `set_file_attrs()`.
     #[cfg(unix)]
     #[test]
     fn metadata_apply_failure_drains_as_error_xfer_warning_when_polled() {
@@ -1683,7 +1683,7 @@ mod tests {
     ///
     /// Upstream's `set_file_attrs()` never swallows one: every arm calls
     /// `rsyserr(FERROR_XFER, errno, "failed to set ... on %s", ...)` before
-    /// giving up (`rsync.c:784` for times, `rsync.c:814-816` for permissions).
+    /// giving up (`rsync.c:812` for times, `rsync.c:845-847` for permissions).
     /// The diagnostic is not verbosity-gated, so it prints at a plain `-a`.
     ///
     /// oc collected the failure into `metadata_errors`, which sets
@@ -1702,7 +1702,7 @@ mod tests {
     /// The data still lands - only the metadata apply fails - which is exactly
     /// the case that used to be invisible.
     ///
-    /// upstream: rsync.c:814-816 `set_file_attrs()`; log.c:418 - `FERROR_XFER`
+    /// upstream: rsync.c:845-847 `set_file_attrs()`; log.c:607 - `FERROR_XFER`
     /// receipt sets `got_xfer_error = 1`, the exit-23 half this pairs with.
     #[cfg(unix)]
     #[test]
@@ -1796,9 +1796,9 @@ mod tests {
     /// The commit path runs mkstemp, backup, rename and metadata behind one
     /// `Result`, so a `PermissionDenied` from any of them reaches the same
     /// reporting arm. Upstream gives each site its own text - `mkstemp %s
-    /// failed` (`rsync-3.5.2/receiver.c:465-466`), `rename %s -> "%s"`
-    /// (`rsync-3.5.2/rsync.c:919-921`), `keep_backup failed`
-    /// (`rsync-3.5.2/backup.c:402-403`) -
+    /// failed` (`receiver.c:486-487`), `rename %s -> "%s"`
+    /// (`rsync.c:1000-1002`), `keep_backup failed`
+    /// (`backup.c:945-946`) -
     /// and oc must not label all three `mkstemp`.
     ///
     /// The untagged arm is the one that matters for regressions: an error
@@ -1873,7 +1873,7 @@ mod tests {
 
     /// upstream prints BOTH operands of the failing copy: `keep_backup failed:
     /// %s -> "%s"` over `full_fname(fname)` and the backup destination `buf`
-    /// (`rsync-3.5.2/backup.c:402-403`). Naming only the pre-image loses the
+    /// (`backup.c:945-946`). Naming only the pre-image loses the
     /// path the backup was going TO, which is the half that identifies WHERE
     /// the failure happened - under a restricted shell that path is the pinned
     /// `/proc/self/fd/N/...` handle, and without it the message cannot be told
@@ -2059,7 +2059,7 @@ mod tests {
             1,
             "one warning queued for the failed rename"
         );
-        // upstream: rsync.c:919-921 names the temp file, then the target
+        // upstream: rsync.c:1000-1002 names the temp file, then the target
         // relative to the destination root.
         let line = &warnings[0].1;
         let temp_prefix = format!(
@@ -2082,7 +2082,7 @@ mod tests {
     }
 
     /// only sets `got_xfer_error` (yielding exit 23, `RERR_PARTIAL`) on
-    /// `FERROR_XFER` receipt (upstream log.c:418). Routing this as `MSG_INFO`
+    /// `FERROR_XFER` receipt (upstream log.c:607). Routing this as `MSG_INFO`
     /// would let a client-sender push against a read-only destination exit 0,
     /// silently masking that no file was transferred.
     #[cfg(unix)]
@@ -2146,7 +2146,7 @@ mod tests {
         // Outside a daemon module upstream's module_id is -1 and module_dirlen
         // is 0, so full_fname() neither strips a prefix nor appends a suffix:
         // the absolute temp path stays exactly as a local or SSH run prints it
-        // (util1.c:1543-1548).
+        // (util1.c:1665-1670).
         let expected_prefix = format!(
             "rsync: [receiver] mkstemp \"{}/.denied.dat.",
             readonly_dir.display()
@@ -2154,7 +2154,7 @@ mod tests {
         assert!(
             warnings[0].1.starts_with(&expected_prefix)
                 && warnings[0].1.ends_with("\" failed: Permission denied (13)"),
-            "message should mirror upstream receiver.c:465-466 \"mkstemp %s failed\" \
+            "message should mirror upstream receiver.c:486-487 \"mkstemp %s failed\" \
              with the absolute temp name: {}",
             warnings[0].1
         );
@@ -2236,8 +2236,8 @@ mod tests {
     /// rsync: [receiver] mkstemp ".new.txt.a2dBeL" (in romod) failed: Permission denied (13)
     /// ```
     ///
-    /// upstream: util1.c:1543-1548 inside `full_fname()`, reached from
-    /// receiver.c:465-466 `rsyserr(..., "mkstemp %s failed", full_fname(fnametmp))`.
+    /// upstream: util1.c:1665-1670 inside `full_fname()`, reached from
+    /// receiver.c:486-487 `rsyserr(..., "mkstemp %s failed", full_fname(fnametmp))`.
     #[cfg(unix)]
     #[test]
     fn output_open_failure_names_daemon_module() {
@@ -2345,11 +2345,11 @@ mod tests {
     /// as the file list does.
     ///
     /// The flist name is what upstream renders: its receiver has already
-    /// `change_dir()`ed into the destination root (`main.c:836`), so `fname` -
+    /// `change_dir()`ed into the destination root (`main.c:890`), so `fname` -
     /// and `f_name(file, NULL)` in the `local_name` case - is destination
     /// relative. An absolute path here is a real divergence a user sees.
     ///
-    /// upstream: receiver.c:1366-1370.
+    /// upstream: receiver.c:1528-1532.
     #[test]
     fn verbose_phase1_warning_matches_upstream_verbatim() {
         let msgs = queued_verification_messages(1, VerifyReport::default(), true);
@@ -2369,8 +2369,8 @@ mod tests {
     /// Both halves matter: suppressing the line must not suppress the retry, or
     /// the destination is left wrong without any diagnostic at all.
     ///
-    /// upstream: receiver.c:1351 gates only the `rprintf`; the
-    /// `send_msg_int(MSG_REDO, ndx)` at receiver.c:1375 sits outside it.
+    /// upstream: receiver.c:1513 gates only the `rprintf`; the
+    /// `send_msg_int(MSG_REDO, ndx)` at receiver.c:1537 sits outside it.
     #[test]
     fn default_verbosity_suppresses_the_phase1_warning_but_not_the_redo() {
         use crate::pipeline::messages::ComputedChecksum;
@@ -2418,7 +2418,7 @@ mod tests {
     /// `-i` (or any `--out-format` carrying `%i`) satisfies the gate on its own,
     /// with no `-v`: upstream ORs `stdout_format_has_i` with `INFO_GTE(NAME, 1)`.
     ///
-    /// upstream: receiver.c:1351.
+    /// upstream: receiver.c:1513.
     #[test]
     fn out_format_i_alone_reports_the_phase1_warning() {
         let report = VerifyReport {
@@ -2433,7 +2433,7 @@ mod tests {
     /// A `--read-batch` replay says "may try again": the recorded stream is not
     /// guaranteed to carry the redo the way a live sender does.
     ///
-    /// upstream: receiver.c:1364 - `redostr = read_batch ? " (may try again)"
+    /// upstream: receiver.c:1526 - `redostr = read_batch ? " (may try again)"
     /// : " (will try again)"`.
     #[test]
     fn read_batch_replay_says_may_try_again() {
@@ -2455,7 +2455,7 @@ mod tests {
     /// The phase-2 form is a `FERROR_XFER`, which short-circuits the emit gate,
     /// so it prints at default verbosity and carries no retry suffix.
     ///
-    /// upstream: receiver.c:1351-1352,1099-1100 - `msgtype == FERROR_XFER` is the
+    /// upstream: receiver.c:1513-1514,1236-1237 - `msgtype == FERROR_XFER` is the
     /// first disjunct, and `redostr = ""` on that branch.
     #[test]
     fn phase2_error_is_ungated_and_has_no_retry_suffix() {
@@ -2470,7 +2470,7 @@ mod tests {
     }
 
     /// Each [`PartialMode`] must project onto the three upstream variables
-    /// `receiver.c:1353-1357` reads. The `keptstr` chain those variables drive
+    /// `receiver.c:1515-1519` reads. The `keptstr` chain those variables drive
     /// is pinned by the table in `logging::verify_failure`; what this test owns
     /// is the projection, the only part of the rule that is oc-specific.
     ///
@@ -2498,7 +2498,7 @@ mod tests {
     /// The projection and the shared rule together must still produce every
     /// upstream `keptstr`, reached through this receiver's own types.
     ///
-    /// upstream: receiver.c:1353-1358.
+    /// upstream: receiver.c:1515-1520.
     #[test]
     fn every_kept_str_is_reachable_through_partial_mode() {
         for (partial_mode, is_inplace, expected) in [
@@ -2534,8 +2534,8 @@ mod tests {
     /// while the only copy still sits in the partial dir, so a failed final
     /// rename leaves the file nowhere.
     ///
-    /// upstream: receiver.c:1325-1344 - `recv_ok = 2` sends nothing;
-    /// receiver.c:730-731 - `send_msg_success()` only after the rename.
+    /// upstream: receiver.c:1489-1504 - `recv_ok = 2` sends nothing;
+    /// receiver.c:777-778 - `send_msg_success()` only after the rename.
     #[test]
     fn a_staged_file_is_deferred_to_the_sweep_not_confirmed() {
         let mut pr = PipelinedReceiver::new(DiskCommitConfig::default()).unwrap();
@@ -2592,7 +2592,7 @@ mod tests {
     /// renamed. The caller never calls `handle_delayed_updates()`, so files
     /// persist as valid partials for resume.
     ///
-    /// upstream: receiver.c:875 - handle_delayed_updates() only after
+    /// upstream: receiver.c:949 - handle_delayed_updates() only after
     /// successful transfer; interruption leaves staged files intact.
     #[test]
     fn delay_updates_drop_without_sweep_preserves_staged_files() {
@@ -2844,7 +2844,7 @@ mod tests {
     /// place. On NFS-like filesystems close is where a failed write surfaces,
     /// so treating it as success would install a file whose bytes never landed.
     ///
-    /// upstream: receiver.c:1296-1300 - `rsyserr(FERROR, errno, "close failed
+    /// upstream: receiver.c:1454-1458 - `rsyserr(FERROR, errno, "close failed
     /// on %s", full_fname(fnametmp)); exit_cleanup(RERR_FILEIO);`
     #[cfg(unix)]
     #[test]
@@ -2947,8 +2947,8 @@ mod tests {
     /// so it touches no later file. The run still ends on the first error,
     /// with that error's single line, and no temp file is left behind.
     ///
-    /// upstream: receiver.c:1296-1300 `close failed on` + exit_cleanup(RERR_FILEIO);
-    /// cleanup.c:103 `_exit_cleanup()` is NORETURN.
+    /// upstream: receiver.c:1454-1458 `close failed on` + exit_cleanup(RERR_FILEIO);
+    /// cleanup.c:119 `_exit_cleanup()` is NORETURN.
     #[cfg(unix)]
     #[test]
     fn a_fatal_commit_error_stops_every_file_queued_behind_it() {
@@ -2981,7 +2981,7 @@ mod tests {
     /// error as the exit, and still reports the skipped file's line: upstream
     /// printed it, then went on to read the bytes that failed.
     ///
-    /// upstream: receiver.c:1242-1261 (FERROR_XFER, continue).
+    /// upstream: receiver.c:1386-1407 (FERROR_XFER, continue).
     #[cfg(unix)]
     #[test]
     fn settling_a_network_failure_reports_queued_skips_and_keeps_its_error() {
@@ -3009,7 +3009,7 @@ mod tests {
     /// A fatal commit error still queued when the network side fails was the
     /// first failure in upstream's sequential order, so it decides the exit.
     ///
-    /// upstream: cleanup.c:113-117 - the first exit code is kept.
+    /// upstream: cleanup.c:129-134 - the first exit code is kept.
     #[cfg(unix)]
     #[test]
     fn settling_a_network_failure_lets_a_queued_fatal_commit_win() {
@@ -3030,7 +3030,7 @@ mod tests {
     /// failure: it carries no commit result, so upstream, which has no disk
     /// thread, would report the network cause.
     ///
-    /// upstream: cleanup.c:113-117 - only a code actually raised first wins.
+    /// upstream: cleanup.c:129-134 - only a code actually raised first wins.
     #[test]
     fn settling_a_network_failure_keeps_it_when_the_disk_thread_is_gone() {
         let mut pr = PipelinedReceiver::new(DiskCommitConfig::default()).unwrap();
@@ -3057,8 +3057,8 @@ mod tests {
     /// creating, opening or renaming the output skips that one file, as
     /// upstream's per-site `FERROR_XFER` + `continue` does.
     ///
-    /// upstream: receiver.c:465-468, receiver.c:1242-1261, rsync.c:918-927
-    /// (per-file); rsync.c:897-900 and receiver.c:1296-1300 (RERR_FILEIO).
+    /// upstream: receiver.c:486-489, receiver.c:1386-1407, rsync.c:999-1008
+    /// (per-file); rsync.c:956-959 and receiver.c:1454-1458 (RERR_FILEIO).
     #[cfg(unix)]
     #[test]
     fn commit_disposition_is_decided_by_the_operation_not_the_errno() {
@@ -3116,7 +3116,7 @@ mod tests {
     /// `rsync: [receiver] open "<dir>/a" failed: No such file or directory (2)`.
     /// Treating that non-`EACCES` errno as fatal was the defect: oc exited 3.
     ///
-    /// upstream: receiver.c:1221-1244, receiver.c:1255-1261 (`continue`).
+    /// upstream: receiver.c:1365-1388, receiver.c:1401-1407 (`continue`).
     #[cfg(target_os = "linux")]
     #[test]
     fn an_inplace_open_failure_skips_the_file_with_the_open_wording() {
@@ -3187,7 +3187,7 @@ mod tests {
     /// The copy fallback's failure reads `copy`, not `rename`, and the outer
     /// rename tag does not overwrite the inner copy tag.
     ///
-    /// upstream: rsync.c:919-921 - `ret == -2 ? "copy" : "rename"`.
+    /// upstream: rsync.c:1000-1002 - `ret == -2 ? "copy" : "rename"`.
     #[cfg(unix)]
     #[test]
     fn a_failed_copy_fallback_is_reported_as_copy() {
@@ -3222,8 +3222,8 @@ mod tests {
     /// The fatal receive-path sites each print upstream's own line at upstream's
     /// level, and every one exits RERR_FILEIO.
     ///
-    /// upstream: receiver.c:545-548 (lseek of), 658-660 (write failed on),
-    /// 679-681 (fsync failed on), fileio.c:307-310 (lseek returned).
+    /// upstream: receiver.c:572-575 (lseek of), 658-660 (write failed on),
+    /// 679-681 (fsync failed on), fileio.c:325-328 (lseek returned).
     #[test]
     fn fatal_receive_sites_print_upstream_lines_at_upstream_levels() {
         use crate::temp_guard::{CommitOp, attach_commit_op, attach_commit_op_at};

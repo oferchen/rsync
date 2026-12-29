@@ -8,18 +8,18 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:2005-2026` `atomic_create()` - for a symlink/device/special
+//! - `generator.c:2946-2967` `atomic_create()` - for a symlink/device/special
 //!   replacing an existing item (`del_for_flag`), calls `make_backup(fname, ...)`
 //!   before creating the new node; only when `--backup` is off does it fall
 //!   through to `delete_item()`.
-//! - `backup.c:187-221` `link_or_rename()` - hard-links the existing item into
+//! - `backup.c:757-791` `link_or_rename()` - hard-links the existing item into
 //!   the backup area (the `DEBUG_GTE(BACKUP, 1)` "HLINK" success line), falling
 //!   back to `rename(2)` ("RENAME") when the link cannot be made (cross-device
 //!   or a filesystem/type that cannot be hard-linked). Upstream's default
 //!   `atomic_create` (no `--temp-dir`) passes `prefer_rename = 0`, so the
 //!   hard-link path is tried first for symlinks and specials on platforms that
 //!   define `CAN_HARDLINK_SYMLINK` / `CAN_HARDLINK_SPECIAL`.
-//! - `backup.c:352-353` - `INFO_GTE(BACKUP, 1)` "backed up %s to %s".
+//! - `backup.c:975-976` - `INFO_GTE(BACKUP, 1)` "backed up %s to %s".
 
 #[cfg(any(unix, windows))]
 use std::ffi::OsStr;
@@ -48,7 +48,7 @@ enum BackupPlacement {
     Renamed,
     /// Recreated as a symlink on a different filesystem after both the
     /// hard-link and the rename failed cross-device (upstream copy tier
-    /// "SYMLINK" branch, `backup.c:296-300`). The original was already
+    /// "SYMLINK" branch, `backup.c:919-923`). The original was already
     /// unlinked while recreating, so the path is free.
     // Only the `#[cfg(unix)]` cross-device copy tier constructs this; the
     // variant stays visible so `report_backup`/placement matches compile on
@@ -57,7 +57,7 @@ enum BackupPlacement {
     CopiedSymlink,
     /// Recreated as a FIFO, socket, or device node on a different filesystem
     /// after both the hard-link and the rename failed cross-device (upstream
-    /// copy tier "DEVICE" branch, `backup.c:288-291`). The original was
+    /// copy tier "DEVICE" branch, `backup.c:911-914`). The original was
     /// already unlinked while recreating, so the path is free.
     #[cfg_attr(not(unix), allow(dead_code))]
     CopiedNode,
@@ -69,21 +69,21 @@ enum BackupPlacement {
 /// the fallback; with `prefer_rename = true` the whole link tier is skipped and
 /// the entry is renamed straight into the backup area.
 ///
-/// upstream: `backup.c:230` - `if (!prefer_rename)` gates the entire
+/// upstream: `backup.c:761` - `if (!prefer_rename)` gates the entire
 /// `do_link_at` tier, so `make_backup(fbuf, True)` (the `--delete` caller,
-/// `delete.c:167`) goes directly to `do_rename_at` and reports RENAME.
-/// upstream: `backup.c:200-219` - `do_link_at` then `do_rename_at`. A
+/// `delete.c:325`) goes directly to `do_rename_at` and reports RENAME.
+/// upstream: `backup.c:770-789` - `do_link_at` then `do_rename_at`. A
 /// pre-existing backup (`EEXIST`) is removed and the link retried
-/// (`backup.c:247-256`).
+/// (`backup.c:857-870`).
 ///
 /// Backup parents are created through upstream's `copy_valid_path`
-/// (backup.c:157-184 `get_backup_name` -> :61-154 `copy_valid_path`): under
+/// (backup.c:518-528 `get_backup_name` -> :360-481 `copy_valid_path`): under
 /// `--backup-dir` (`backup_dir` is `Some`) each freshly-created subdirectory
 /// inherits its source directory's attributes and any non-directory obstruction
 /// is cleared before it is recreated as a directory, via the shared
 /// [`engine::create_backup_dir_parents`] helper. Without `--backup-dir`
 /// (`backup_dir` is `None`) the backup lands alongside the destination whose
-/// parent already exists, so upstream runs no `copy_valid_path` (backup.c:159)
+/// parent already exists, so upstream runs no `copy_valid_path` (backup.c:487)
 /// and a plain `create_dir_all` suffices - byte-identical to the prior path.
 #[cfg(any(unix, windows))]
 #[allow(clippy::too_many_arguments)]
@@ -99,7 +99,7 @@ fn place_existing_backup(
 ) -> io::Result<BackupPlacement> {
     if let Some(parent) = backup_path.parent() {
         match backup_dir {
-            // upstream: backup.c:157-184 get_backup_name -> copy_valid_path -
+            // upstream: backup.c:518-528 get_backup_name -> copy_valid_path -
             // with --backup-dir every new subdirectory inherits its source
             // dir's attrs and any non-directory obstruction is cleared before
             // it is recreated as a directory.
@@ -114,7 +114,7 @@ fn place_existing_backup(
                     confined_create_dir_all,
                 )?;
             }
-            // upstream: backup.c:159 - without --backup-dir the parent already
+            // upstream: backup.c:487 - without --backup-dir the parent already
             // exists next to the destination and no copy_valid_path runs.
             None if parent.exists() => {}
             None => confined_create_dir_all(parent)?,
@@ -138,19 +138,19 @@ fn place_by_tiers(
     backup_path: &Path,
     prefer_rename: bool,
 ) -> io::Result<BackupPlacement> {
-    // upstream: backup.c:191 - the caller's `prefer_rename` suppresses the
+    // upstream: backup.c:761 - the caller's `prefer_rename` suppresses the
     // hard-link tier entirely. Renaming is atomic, so the victim never exists
     // under two names the way a link+unlink pair would leave it.
     if prefer_rename {
         return rename_or_copy_existing(existing, backup_path);
     }
 
-    // upstream: backup.c:245 - a failed link sends a non-regular entry
+    // upstream: backup.c:776 - a failed link sends a non-regular entry
     // straight to the copy tier; only a regular file is renamed instead.
     let is_regular = fs::symlink_metadata(existing).is_ok_and(|m| m.is_file());
     match confined_hard_link(existing, backup_path) {
         Ok(()) => Ok(BackupPlacement::Hardlinked),
-        // upstream: backup.c:318-327 - remove a stale backup and retry.
+        // upstream: backup.c:857-870 - remove a stale backup and retry.
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             let _ = confined_remove_backup(backup_path);
             match confined_hard_link(existing, backup_path) {
@@ -164,7 +164,7 @@ fn place_by_tiers(
 
 /// Continues the backup ladder after the hard-link tier failed.
 ///
-/// upstream: `backup.c:245` `link_or_rename()` - `if (!S_ISREG(...))
+/// upstream: `backup.c:776` `link_or_rename()` - `if (!S_ISREG(...))
 /// return 0`, so only a regular file reaches `do_rename_at`; symlinks and
 /// specials fall through to the copy tier in `make_backup_inner()`.
 #[cfg(unix)]
@@ -191,7 +191,7 @@ fn after_failed_link(
     rename_or_copy_existing(existing, backup_path)
 }
 
-// upstream: backup.c:437-449 `make_backup()` runs the whole ladder under
+// upstream: backup.c:980-994 `make_backup()` runs the whole ladder under
 // `operator_path_resolve = 1`, so every syscall below resolves the backup
 // path with the ownership walk: a foreign-owned symlink component (or, in a
 // non-chrooted daemon, a leaf outside the module) is refused with `ELOOP`.
@@ -222,7 +222,7 @@ fn confined_remove_backup(backup_path: &Path) -> io::Result<()> {
 
 #[cfg(unix)]
 fn confined_create_dir_all(path: &Path) -> io::Result<()> {
-    // upstream: backup.c:128 copy_valid_path() and util1.c:241 make_path()
+    // upstream: backup.c:412 copy_valid_path() and util1.c:242 make_path()
     // both `do_mkdir_at(..., ACCESSPERMS)` - 0777 less the umask.
     fast_io::operator_create_dir_all_confined(path, 0o777)
 }
@@ -235,11 +235,11 @@ fn confined_create_dir_all(path: &Path) -> io::Result<()> {
 /// Renames `existing` to `backup_path`, falling back to recreating the node
 /// when the rename fails.
 ///
-/// upstream: `backup.c:316-329` `make_backup_inner()` - once
+/// upstream: `backup.c:847-872` `make_backup_inner()` - once
 /// `link_or_rename()` returns 0, for any errno, rsync makes a copy:
 /// `copy_file()` for regular files, or recreates the node via
 /// `do_symlink_at`/`do_mknod_at` for symlinks and specials
-/// (`backup.c:288-300`), then `keep_backup` unlinks the source.
+/// (`backup.c:911-923`), then `keep_backup` unlinks the source.
 #[cfg(any(unix, windows))]
 fn rename_or_copy_existing(existing: &Path, backup_path: &Path) -> io::Result<BackupPlacement> {
     match rename_existing(existing, backup_path) {
@@ -332,7 +332,7 @@ impl Drop for ForceRenameErrno {
 /// Copy tier for a non-regular entry: recreates the symlink, FIFO, socket,
 /// or device node at `backup_path`, then unlinks the original.
 ///
-/// upstream: `backup.c:288-300` `make_backup()` copy tier - `do_mknod_at` for
+/// upstream: `backup.c:911-923` `make_backup()` copy tier - `do_mknod_at` for
 /// devices/specials (SYMLINK/DEVICE traces) and `do_symlink_at` for symlinks.
 /// Each node is created through the ownership walk, so a swapped
 /// attacker-symlink parent is refused rather than written through.
@@ -343,7 +343,7 @@ fn copy_existing_cross_device(existing: &Path, backup_path: &Path) -> io::Result
     let meta = fs::symlink_metadata(existing)?;
     let file_type = meta.file_type();
     let placement = if file_type.is_symlink() {
-        // upstream: backup.c:296-300 - do_symlink_at recreates the link target.
+        // upstream: backup.c:919-923 - do_symlink_at recreates the link target.
         let target = fs::read_link(existing)?;
         fast_io::operator_symlink_confined(&target, backup_path)?;
         BackupPlacement::CopiedSymlink
@@ -352,7 +352,7 @@ fn copy_existing_cross_device(existing: &Path, backup_path: &Path) -> io::Result
         || file_type.is_block_device()
         || file_type.is_char_device()
     {
-        // upstream: backup.c:288-291 - IS_SPECIAL/IS_DEVICE -> do_mknod_at.
+        // upstream: backup.c:819-822 - IS_SPECIAL/IS_DEVICE -> do_mknod_at.
         fast_io::operator_mknod_confined(backup_path, meta.mode(), meta.rdev(), false)?;
         BackupPlacement::CopiedNode
     } else {
@@ -378,16 +378,16 @@ fn report_backup(
 ) {
     let existing_display = fast_io::plain_path(existing).display().to_string();
     match placement {
-        // upstream: backup.c:201-202 - DEBUG_GTE(BACKUP, 1) HLINK success.
+        // upstream: backup.c:771-772 - DEBUG_GTE(BACKUP, 1) HLINK success.
         BackupPlacement::Hardlinked => engine::trace_make_backup_hlink(&existing_display),
-        // upstream: backup.c:216-217 - DEBUG_GTE(BACKUP, 1) RENAME success.
+        // upstream: backup.c:786-787 - DEBUG_GTE(BACKUP, 1) RENAME success.
         BackupPlacement::Renamed => engine::trace_make_backup_rename(&existing_display),
-        // upstream: backup.c:299-300 - DEBUG_GTE(BACKUP, 1) SYMLINK success.
+        // upstream: backup.c:922-923 - DEBUG_GTE(BACKUP, 1) SYMLINK success.
         BackupPlacement::CopiedSymlink => engine::trace_make_backup_symlink(&existing_display),
-        // upstream: backup.c:290-291 - DEBUG_GTE(BACKUP, 1) DEVICE success.
+        // upstream: backup.c:913-914 - DEBUG_GTE(BACKUP, 1) DEVICE success.
         BackupPlacement::CopiedNode => engine::trace_make_backup_device(&existing_display),
     }
-    // upstream: backup.c:433-434 - INFO_GTE(BACKUP, 1) "backed up %s to %s".
+    // upstream: backup.c:976-977 - INFO_GTE(BACKUP, 1) "backed up %s to %s".
     let file_rel = existing.strip_prefix(dest_dir).unwrap_or(existing);
     let backup_plain = fast_io::plain_path(backup_path);
     let backup_rel = backup_path.strip_prefix(dest_dir).unwrap_or(&backup_plain);
@@ -402,7 +402,7 @@ fn report_backup(
 
 /// Reports whether `name` already ends with the backup `suffix`.
 ///
-/// upstream: `delete.c:37-41` `is_backup_file()` - a non-empty suffix that
+/// upstream: `delete.c:103-107` `is_backup_file()` - a non-empty suffix that
 /// matches the trailing bytes of the name, with at least one byte preceding it
 /// (`k = strlen(fn) - backup_suffix_len; k > 0 && strcmp(fn+k, suffix) == 0`).
 #[cfg(any(unix, windows))]
@@ -419,12 +419,12 @@ pub(in crate::receiver::directory) fn is_backup_file(name: &OsStr, suffix: &str)
 /// clears the original path so the caller need not unlink again.
 ///
 /// Shared by the pre-replace and pre-delete backup callers, which differ only
-/// in `prefer_rename`: `generator.c:2018` passes `False` (hard-link first)
-/// while `delete.c:167` passes `True` (rename only). Only the hard-link
+/// in `prefer_rename`: `generator.c:2959` passes `False` (hard-link first)
+/// while `delete.c:325` passes `True` (rename only). Only the hard-link
 /// placement leaves the original behind (upstream's copy tier, `ok == 2`); the
 /// rename and cross-device copy tiers already free the path.
 ///
-/// upstream: `delete.c:230-233` - `make_backup(fbuf, True)` then, when the copy
+/// upstream: `delete.c:325-342` - `make_backup(fbuf, True)` then, when the copy
 /// tier left the original in place (`ok == 2`), `robust_unlink(fbuf)`.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
@@ -440,7 +440,7 @@ fn place_report_and_clear(
     backup_dir_cache: &engine::BackupDirCache,
 ) -> io::Result<()> {
     let backup_path = engine::compute_backup_path(dest_dir, existing, None, backup_dir, suffix);
-    // upstream: backup.c:402-403 reports BOTH operands - `keep_backup failed:
+    // upstream: backup.c:945-946 reports BOTH operands - `keep_backup failed:
     // %s -> "%s"` over `full_fname(fname)` and the backup destination `buf`.
     // `backup_path` is chosen here and nowhere else, so the failure is tagged
     // with it at the raising site; the reporter cannot recompute it.
@@ -464,7 +464,7 @@ fn place_report_and_clear(
     })?;
     report_backup(&placement, existing, &backup_path, dest_dir);
     if matches!(placement, BackupPlacement::Hardlinked) {
-        // upstream: delete.c:169-170 - the hard-link tier is upstream's `ok == 2`
+        // upstream: delete.c:341-342 - the hard-link tier is upstream's `ok == 2`
         // here: the original survives as a second link and must be unlinked.
         // SEC-1.g: route through the sandbox dirfd when the parent is the root.
         let _ = fast_io::unlink_via_sandbox_or_fallback(
@@ -491,7 +491,7 @@ fn place_report_and_clear(
     backup_dir_cache: &engine::BackupDirCache,
 ) -> io::Result<()> {
     let backup_path = engine::compute_backup_path(dest_dir, existing, None, backup_dir, suffix);
-    // upstream: backup.c:402-403 reports BOTH operands - `keep_backup failed:
+    // upstream: backup.c:945-946 reports BOTH operands - `keep_backup failed:
     // %s -> "%s"` over `full_fname(fname)` and the backup destination `buf`.
     // `backup_path` is chosen here and nowhere else, so the failure is tagged
     // with it at the raising site; the reporter cannot recompute it.
@@ -529,7 +529,7 @@ fn place_report_and_clear(
 /// `--backup-dir`, or nothing at `existing`); `Err` when the backup mechanism
 /// failed, which the caller treats as a failed deletion (upstream `DR_FAILURE`).
 ///
-/// upstream: `delete.c:165-170` - `make_backups > 0 && !(flags & DEL_FOR_BACKUP)
+/// upstream: `delete.c:323-342` - `make_backups > 0 && !(flags & DEL_FOR_BACKUP)
 /// && (backup_dir || !is_backup_file(fbuf))` guards `make_backup(fbuf, True)`.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
@@ -547,7 +547,7 @@ pub(in crate::receiver::directory) fn backup_victim(
     if !backup {
         return Ok(false);
     }
-    // upstream: delete.c:165 - DEL_FOR_BACKUP is never set on this delete path,
+    // upstream: delete.c:323 - DEL_FOR_BACKUP is never set on this delete path,
     // so the guard reduces to `backup_dir || !is_backup_file(name)`: a file
     // already ending in the suffix is unlinked directly unless a --backup-dir
     // sends it to the separate directory (no `<name><suffix><suffix>`).
@@ -558,11 +558,11 @@ pub(in crate::receiver::directory) fn backup_victim(
     {
         return Ok(false);
     }
-    // upstream: backup.c:236 - a vanished source (x_lstat != 0) needs no backup.
+    // upstream: backup.c:806 - a vanished source (x_lstat != 0) needs no backup.
     if super::dest_lstat(sandbox, dest_dir, existing, false).is_err() {
         return Ok(false);
     }
-    // upstream: delete.c:230 - `make_backup(fbuf, True)`. The delete pass is the
+    // upstream: delete.c:325 - `make_backup(fbuf, True)`. The delete pass is the
     // `prefer_rename` caller: the victim is renamed into the backup area, so the
     // RENAME trace is emitted and no second link ever exists.
     place_report_and_clear(
@@ -603,7 +603,7 @@ pub(in crate::receiver::directory) fn backup_victim(
     if fs::symlink_metadata(existing).is_err() {
         return Ok(false);
     }
-    // upstream: delete.c:230 - `make_backup(fbuf, True)`, the rename-only caller.
+    // upstream: delete.c:325 - `make_backup(fbuf, True)`, the rename-only caller.
     place_report_and_clear(
         existing,
         dest_dir,
@@ -645,7 +645,7 @@ fn failed_backup(error: io::Error, victim: Option<io::Error>) -> DeleteFailure {
 /// A failure names the step that returned it, so the caller can print
 /// upstream's `delete_file: make_backup(...)` or `delete_file: unlink(...)`.
 ///
-/// upstream: `delete.c:228-237` - back up under the guard, otherwise unlink.
+/// upstream: `delete.c:323-346` - back up under the guard, otherwise unlink.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::receiver::directory) fn remove_file_victim(
@@ -737,13 +737,13 @@ impl ReceiverContext {
     /// This is the backup ARM of the obstacle decision, not the decision
     /// itself: it is reached only from
     /// [`ReceiverContext::make_way_for_replacement`], which has already ruled
-    /// out a directory. Upstream's `dir_in_the_way` (`generator.c:2512`) makes
+    /// out a directory. Upstream's `dir_in_the_way` (`generator.c:2951`) makes
     /// `make_backup` unreachable for a directory in both modes, so calling this
     /// with one would back up something upstream removes.
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2476-2478` - `if (make_backups > 0 && !dir_in_the_way) { if (!make_backup(fname, skip_atomic)) return 0; }`
+    /// - `generator.c:2958-2960` - `if (make_backups > 0 && !dir_in_the_way) { if (!make_backup(fname, skip_atomic)) return 0; }`
     #[cfg(unix)]
     pub(in crate::receiver) fn backup_existing_before_replace(
         &self,
@@ -755,13 +755,13 @@ impl ReceiverContext {
         if !self.config.flags.backup {
             return Ok(false);
         }
-        // upstream: backup.c:236 - x_lstat returns 3 (nothing to keep) when the
+        // upstream: backup.c:806 - x_lstat returns 3 (nothing to keep) when the
         // path is absent; a fresh create needs no backup.
         if fs::symlink_metadata(existing).is_err() {
             return Ok(false);
         }
 
-        // upstream: generator.c:2059 - `make_backup(fname, False)`, so the
+        // upstream: generator.c:2462 - `make_backup(fname, False)`, so the
         // hard-link tier runs first for a symlink/special replacement.
         let metadata_opts = self.build_metadata_options();
         place_report_and_clear(
@@ -794,7 +794,7 @@ impl ReceiverContext {
             return Ok(false);
         }
 
-        // upstream: generator.c:2059 - `make_backup(fname, False)`.
+        // upstream: generator.c:2462 - `make_backup(fname, False)`.
         let metadata_opts = self.build_metadata_options();
         place_report_and_clear(
             existing,
@@ -890,7 +890,7 @@ mod tests {
             "place_existing_backup must not trace"
         );
 
-        // upstream: backup.c:201-202 / :216-217 - report_backup emits exactly
+        // upstream: backup.c:771-772 / :786-787 - report_backup emits exactly
         // one mechanism trace, HLINK when the symlink was hard-linked.
         report_backup(&placement, &link, &backup, dir.path());
         let expected = match placement {
@@ -920,8 +920,8 @@ mod tests {
     /// before the confined ladder the hard-link/rename/symlink tiers used plain
     /// path syscalls and followed the swapped parent out of the module.
     ///
-    /// upstream: `backup.c:437-449` `make_backup()` under `operator_path_resolve`
-    /// -> `syscall.c:245-294` `abspath_outside_confinement()` returns the
+    /// upstream: `backup.c:980-994` `make_backup()` under `operator_path_resolve`
+    /// -> `syscall.c:289-338` `abspath_outside_confinement()` returns the
     /// resolved leaf as outside the root, so every tier fails `ELOOP`.
     #[test]
     fn confined_backup_refuses_parent_symlink_escaping_the_root() {
@@ -1035,7 +1035,7 @@ mod tests {
     /// A backup whose missing parent sits beneath the escaping symlink must not
     /// have that parent created outside the module.
     ///
-    /// upstream: `backup.c:157-184` `get_backup_name` -> `make_path` runs
+    /// upstream: `backup.c:443-475` `get_backup_name` -> `make_path` runs
     /// under the same `operator_path_resolve` window.
     #[test]
     fn confined_backup_does_not_create_parents_outside_the_root() {
@@ -1093,7 +1093,7 @@ mod tests {
     /// When the hard link fails, a symlink is recreated by the copy tier and
     /// never renamed, even though the rename would succeed.
     ///
-    /// upstream: `backup.c:245` - `if (!S_ISREG(stp->st_mode) || ...)
+    /// upstream: `backup.c:776` - `if (!S_ISREG(stp->st_mode) || ...)
     /// return 0;` skips `do_rename_at` for every non-regular entry.
     #[test]
     fn failed_link_sends_symlink_to_copy_tier_not_rename() {
@@ -1123,7 +1123,7 @@ mod tests {
     /// A non-EXDEV rename failure must still recreate the victim at the backup
     /// name through the copy tier, not abort the backup.
     ///
-    /// upstream: `backup.c:316-329` - `make_backup_inner()` falls back to the
+    /// upstream: `backup.c:847-872` - `make_backup_inner()` falls back to the
     /// copy tier whenever `link_or_rename()` returns 0, whatever the errno.
     #[test]
     fn non_exdev_rename_failure_recreates_symlink_via_copy_tier() {
@@ -1187,9 +1187,9 @@ mod tests {
     /// assertion is on the emitted mechanism, which is the observable upstream
     /// difference (`make_backup: RENAME` vs `make_backup: HLINK`).
     ///
-    /// upstream: delete.c:230 `make_backup(fbuf, True)` -> backup.c:191
+    /// upstream: delete.c:325 `make_backup(fbuf, True)` -> backup.c:761
     /// `if (!prefer_rename)` skips `do_link_at`, so `do_rename_at` reports
-    /// "make_backup: RENAME %s successful." (backup.c:216-217).
+    /// "make_backup: RENAME %s successful." (backup.c:786-787).
     #[test]
     fn prefer_rename_skips_hard_link_tier() {
         let mut cfg = VerbosityConfig::default();
@@ -1235,11 +1235,11 @@ mod tests {
     }
 
     /// Control for [`prefer_rename_skips_hard_link_tier`]: the same fixture with
-    /// `prefer_rename = false` (the `generator.c:2018` pre-replace caller) takes
+    /// `prefer_rename = false` (the `generator.c:2959` pre-replace caller) takes
     /// the hard-link tier instead, proving the flag - not the file type or the
     /// filesystem - is what selects the mechanism.
     ///
-    /// upstream: backup.c:201-202 - `do_link_at` success emits
+    /// upstream: backup.c:771-772 - `do_link_at` success emits
     /// "make_backup: HLINK %s successful." and returns 2, leaving the original
     /// in place for the caller to replace.
     #[test]
@@ -1290,7 +1290,7 @@ mod tests {
     /// and the original is unlinked, mirroring upstream's `do_symlink_at`
     /// fallback when neither hard-link nor rename can cross the filesystem.
     ///
-    /// upstream: backup.c:296-300 make_backup() SYMLINK copy tier.
+    /// upstream: backup.c:919-923 make_backup() SYMLINK copy tier.
     #[test]
     fn cross_device_symlink_recreated_at_backup() {
         let dir = tempfile::tempdir().unwrap();
@@ -1316,7 +1316,7 @@ mod tests {
     /// tier: the node is recreated at the backup path as a FIFO and the
     /// original is unlinked (upstream `do_mknod_at` IS_SPECIAL branch).
     ///
-    /// upstream: backup.c:288-291 make_backup() DEVICE copy tier.
+    /// upstream: backup.c:911-914 make_backup() DEVICE copy tier.
     #[test]
     fn cross_device_fifo_recreated_at_backup() {
         let dir = tempfile::tempdir().unwrap();
@@ -1370,14 +1370,14 @@ mod tests {
 
     /// Under `--backup-dir`, a non-regular (symlink) victim whose backup
     /// subdirectory does not yet exist in the backup tree routes through
-    /// upstream's `copy_valid_path` (backup.c:157-184 `get_backup_name` ->
-    /// :61-154 `copy_valid_path`), so the freshly-created subdirectory inherits
+    /// upstream's `copy_valid_path` (backup.c:518-528 `get_backup_name` ->
+    /// :360-481 `copy_valid_path`), so the freshly-created subdirectory inherits
     /// the corresponding destination directory's mode rather than the umask
     /// default. Before the fix, `place_existing_backup` created the parent with
     /// a bare `create_dir_all`, leaving it at umask perms; this test pins the
     /// attribute-inheritance contract.
     ///
-    /// upstream: backup.c:115-138 - after `do_mkdir_at` each new subdir gets
+    /// upstream: backup.c:426-460 - after `do_mkdir_at` each new subdir gets
     /// `x_stat(rel) + make_file + set_file_attrs`, copying the source dir mode.
     #[test]
     fn backup_dir_new_subdir_inherits_dest_dir_mode() {
@@ -1394,10 +1394,10 @@ mod tests {
         let victim = sub.join("link");
         std::os::unix::fs::symlink("target", &victim).unwrap();
 
-        // upstream: backup.c:137 set_file_attrs honours the transfer's
+        // upstream: backup.c:459 set_file_attrs honours the transfer's
         // preserve-* policy; here only permissions are preserved.
         let opts = MetadataOptions::new().preserve_permissions(true);
-        // With --backup-dir the suffix is empty (backup.c:159 vs :179).
+        // With --backup-dir the suffix is empty (backup.c:487 vs :510).
         let backup_path = engine::compute_backup_path(
             &dest,
             &victim,
@@ -1442,11 +1442,11 @@ mod tests {
 
     /// Under `--backup-dir`, a non-directory obstruction sitting where a backup
     /// subdirectory must go is cleared and recreated as a directory, mirroring
-    /// upstream `validate_backup_dir` (backup.c:48-53), where a non-directory
+    /// upstream `validate_backup_dir` (backup.c:329-348), where a non-directory
     /// triggers `delete_item(...DEL_FOR_BACKUP|DEL_RECURSE)`. Before the fix the
     /// bare `create_dir_all` surfaced `NotADirectory` and aborted the backup.
     ///
-    /// upstream: backup.c:48-53 / :101-113 - the obstruction is removed so the
+    /// upstream: backup.c:329-348 / :412-424 - the obstruction is removed so the
     /// element can be recreated via `do_mkdir_at`.
     #[test]
     fn backup_dir_nondir_obstruction_is_cleared() {
@@ -1499,14 +1499,14 @@ mod tests {
     }
 
     /// The `--delete` pre-delete backup path (`backup_victim` ->
-    /// `place_report_and_clear`, upstream delete.c:230 `make_backup(fbuf, True)`)
+    /// `place_report_and_clear`, upstream delete.c:325 `make_backup(fbuf, True)`)
     /// routes a non-regular victim's `--backup-dir` parents through the same
     /// `copy_valid_path` attribute inheritance: a freshly-created backup
     /// subdirectory inherits the destination directory's mode, and the victim is
     /// renamed into it (prefer_rename), freeing the original path.
     ///
-    /// upstream: delete.c:167 -> backup.c:157-184 get_backup_name ->
-    /// copy_valid_path (backup.c:115-138 set_file_attrs).
+    /// upstream: delete.c:325 -> backup.c:518-528 get_backup_name ->
+    /// copy_valid_path (backup.c:426-460 set_file_attrs).
     #[test]
     fn delete_backup_dir_new_subdir_inherits_dest_dir_mode() {
         let dir = tempfile::tempdir().unwrap();
@@ -1559,7 +1559,7 @@ mod tests {
             "the --delete --backup-dir subdir must inherit the dest dir mode"
         );
     }
-    /// upstream: backup.c:236 - the vanished-source probe is `x_lstat` beneath
+    /// upstream: backup.c:767 - the vanished-source probe is `x_lstat` beneath
     /// the destination. A victim that exists in the pinned tree must never be
     /// reported as vanished just because the destination path string now
     /// resolves through a swapped root to a directory where it is absent: the

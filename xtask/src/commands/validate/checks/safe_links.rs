@@ -16,7 +16,7 @@
 //! or non-zero exit on the adversarial fixture is a failure, not a pass.
 //!
 //! upstream: util1.c `unsafe_symlink()` - a symlink is unsafe when its target is
-//! absolute or uses enough `../` to leave the transfer root; generator.c:2010
+//! absolute or uses enough `../` to leave the transfer root; generator.c:2951
 //! `keep_dirlinks`/`safe_symlinks` drops unsafe links before writing them.
 
 use std::path::Path;

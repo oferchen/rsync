@@ -17,7 +17,7 @@ use crate::local_copy::{CopyContext, DeleteTiming, LocalCopyError, delete_extran
 ///
 /// upstream: generator.c shares a single flist across sources so
 /// `delete_during` never unlinks an entry that a later source will recreate
-/// (generator.c:1924-1927 sweeps each merged-flist directory as the generator
+/// (generator.c:2362-2365 sweeps each merged-flist directory as the generator
 /// reaches it). oc-rsync reads each source directory live; when the sources
 /// orchestrator has installed the cross-source keep map
 /// (`CopyContext::during_sweep_immediate`), a multi-source `--delete-during`
@@ -56,7 +56,7 @@ fn delay_decides_during(context: &CopyContext) -> bool {
 /// Deletes extraneous destination entries for `--delete-during` before the
 /// directory's own children are transferred.
 ///
-/// upstream: generator.c:1961-1964 - for a non-INC_RECURSE `delete_during`
+/// upstream: generator.c:2362-2365 - for a non-INC_RECURSE `delete_during`
 /// run, the generator calls `delete_in_dir()` while itemizing the directory
 /// entry itself, i.e. immediately before it recurses into and processes that
 /// directory's children. The extraneous-entry `*deleting` rows therefore
@@ -77,7 +77,7 @@ pub(super) fn apply_during_transfer_deletions(
     if !deletion_enabled {
         return Ok(());
     }
-    // upstream: generator.c:339-346 - delete_in_dir() suppresses its sweep
+    // upstream: generator.c:365-372 - delete_in_dir() suppresses its sweep
     // after an I/O error unless --ignore-errors, printing the one-shot skip
     // notice; a timing that sweeps nothing here never reaches that check.
     let timing = effective_delete_timing(context, delete_timing);
@@ -109,7 +109,7 @@ pub(super) fn apply_during_transfer_deletions(
                 delete_extraneous_entries(context, destination, relative, keep_names)?;
             }
         }
-        // upstream: generator.c:386 `delete_during == 2` decides the delete set
+        // upstream: generator.c:412 `delete_during == 2` decides the delete set
         // during the walk (via `delete_in_dir`/`change_local_filter_dir`, while
         // the destination merge files are still absent) and only postpones the
         // unlink. Decide here and defer the concrete plan; the flush executes it
@@ -142,7 +142,7 @@ pub(super) fn handle_post_transfer_deletions(
     if !deletion_enabled {
         return Ok(());
     }
-    // upstream: generator.c:339-346 - delete_in_dir() suppresses its sweep
+    // upstream: generator.c:365-372 - delete_in_dir() suppresses its sweep
     // after an I/O error unless --ignore-errors, printing the one-shot skip
     // notice; only a timing that still sweeps here reaches that check.
     let timing = effective_delete_timing(context, delete_timing);

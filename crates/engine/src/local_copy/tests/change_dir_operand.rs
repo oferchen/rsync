@@ -1,6 +1,6 @@
 // A non-`--relative` operand that ends in a DOTDIR marker (`dir/`, `dir/.`,
 // `dir/..`) names a directory upstream must `chdir` into before it stats
-// anything (flist.c:2850-2861, 2916-2926). When that fails it reports
+// anything (flist.c:2938-2949, 3004-3014). When that fails it reports
 // `change_dir "<dir>" failed`, sets IOERR_GENERAL and skips the operand - the
 // `--missing-args` handling never runs, because it only follows a failed
 // `link_stat` of the `.` half.
@@ -21,7 +21,7 @@ fn change_dir_failure_names_the_dir_half_as_upstream_spells_it() {
     assert_eq!(
         dir_of(base.join("nope/")),
         Some(base.join("nope")),
-        "`nope/` becomes `nope/.`, split at the last `/` (flist.c:2829-2834)"
+        "`nope/` becomes `nope/.`, split at the last `/` (flist.c:2917-2922)"
     );
     assert_eq!(
         dir_of(base.join("nope/.")),
@@ -34,7 +34,7 @@ fn change_dir_failure_names_the_dir_half_as_upstream_spells_it() {
     assert_eq!(
         dir_of(base.join("nope/..")).map(PathBuf::into_os_string),
         Some(base.join("nope/..").into_os_string()),
-        "`nope/..` gains `/.` and keeps `..` in its dir half (flist.c:2835-2842)"
+        "`nope/..` gains `/.` and keeps `..` in its dir half (flist.c:2923-2930)"
     );
     assert_eq!(
         dir_of(base.join("dir/")),
@@ -127,8 +127,8 @@ fn delete_missing_args_does_not_reach_a_trailing_slash_operand() {
     );
 }
 
-// An operand `dir/name` is stat'd from inside `dir` (flist.c:2860-2871,
-// 2926-2936), so a `dir` that cannot be entered is the reported failure.
+// An operand `dir/name` is stat'd from inside `dir` (flist.c:2937-2948,
+// 3003-3013), so a `dir` that cannot be entered is the reported failure.
 //
 // Measured against rsync 3.5.2 (`-r src/nodir/f out/`, `src/plain/f`,
 // `src/noperm/f`): exit 23 and

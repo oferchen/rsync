@@ -82,9 +82,9 @@ pub struct MplexWriter<W> {
 }
 
 impl<W> MplexWriter<W> {
-    /// Default buffer size, equal to upstream `IO_BUFFER_SIZE` (32 KiB, `rsync.h:161`).
+    /// Default buffer size, equal to upstream `IO_BUFFER_SIZE` (32 KiB, `rsync.h:163`).
     ///
-    /// Upstream allocates its output buffer at twice that size (`io.c:1574`
+    /// Upstream allocates its output buffer at twice that size (`io.c:1675`
     /// `io_start_buffering_out()`).
     pub const DEFAULT_BUFFER_SIZE: usize = 32 * 1024;
 
@@ -242,7 +242,7 @@ impl<W: Write> MplexWriter<W> {
         // before data the caller has already written.
         self.flush_buffer()?;
         send_msg(&mut self.inner, code, payload)?;
-        // upstream: io.c:1088 send_msg() appends to iobuf.msg without flushing.
+        // upstream: io.c:1167 send_msg() appends to iobuf.msg without flushing.
         // Only latency-sensitive codes need an immediate flush.
         if code.requires_immediate_flush() {
             self.inner.flush()?;
@@ -327,8 +327,8 @@ impl<W: Write> MplexWriter<W> {
     /// the peer, so it needs no forwarding and works with every rsync version.
     /// Any buffered DATA is flushed first to maintain proper message ordering.
     ///
-    /// upstream: `io.c:maybe_send_keepalive()` (io.c:1646-1674) sends
-    /// `send_msg(MSG_DATA, "", 0, 0)`; see the comment at io.c:1632-1638.
+    /// upstream: `io.c:maybe_send_keepalive()` (io.c:1747-1779) sends
+    /// `send_msg(MSG_DATA, "", 0, 0)`; see the comment at io.c:1771-1776.
     ///
     /// # Examples
     ///

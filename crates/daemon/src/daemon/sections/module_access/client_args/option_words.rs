@@ -9,7 +9,7 @@
 ///
 /// The `refuse options` check must see the words as sent, so it runs first.
 ///
-/// upstream: options.c:1526 - one `poptGetNextOpt()` loop reads every word.
+/// upstream: options.c:1757 - one `poptGetNextOpt()` loop reads every word.
 ///
 /// # Errors
 ///
@@ -67,8 +67,8 @@ fn letters_of(word: &str) -> &str {
 ///
 /// `--bwlimit=0` and `--no-bwlimit` lift an earlier limit of the client.
 ///
-/// upstream: options.c:807 and :1862-1868 - each option writes the one
-/// variable. options.c:2598-2599 - the daemon's limit caps it.
+/// upstream: options.c:856 and :2111-2123 - each option writes the one
+/// variable. options.c:3023-3024 - the daemon's limit caps it.
 fn bandwidth_limit_in_force(
     client_args: &[String],
     daemon_cap: Option<NonZeroU64>,
@@ -97,7 +97,7 @@ fn bandwidth_limit_in_force(
 /// (`e.LsfxCIvu`); the words from `-M` come behind it. Without that word the
 /// two cannot be told apart, and the dry run is taken for the client's own.
 ///
-/// upstream: options.c:2875 and :2969 in server_options(), :3251-3258 for `-M`.
+/// upstream: options.c:3364 and :3458 in server_options(), :3751-3758 for `-M`.
 fn dry_run_is_one_sided(client_args: &[String], folded: &[String]) -> bool {
     let own_word = split_at_operands(client_args).0.iter().find(|word| {
         !word.starts_with("--")

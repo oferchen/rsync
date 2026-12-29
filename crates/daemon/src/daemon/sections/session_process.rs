@@ -1,6 +1,6 @@
 /// What a Windows daemon needs to start one session process per connection.
 ///
-/// upstream: socket.c:755-780 - `start_accept_loop()` forks a child for every
+/// upstream: socket.c:756-781 - `start_accept_loop()` forks a child for every
 /// accepted connection. Windows has no `fork`, so the daemon starts
 /// `PROGRAM --daemon-session` instead and hands it the connection.
 #[cfg(windows)]
@@ -83,7 +83,7 @@ impl SessionSpawn {
 /// This is the body of `oc-rsync --daemon-session`: it reads the hand-off
 /// frame from standard input, re-parses the daemon's arguments (re-reading
 /// the configuration, as upstream's `start_daemon()` does for every connection
-/// at clientserver.c:1434), rebuilds the socket and serves the session.
+/// at clientserver.c:1527), rebuilds the socket and serves the session.
 ///
 /// # Errors
 ///
@@ -113,7 +113,7 @@ pub fn run_daemon_session_child(brand: Brand) -> Result<(), DaemonError> {
 /// that was never created: under Cygwin `fork()` carries the socket into the
 /// child itself, and its failure is reported as below.
 ///
-/// upstream: socket.c:773-779 `rsyserr(FERROR, errno, "could not create child
+/// upstream: socket.c:774-780 `rsyserr(FERROR, errno, "could not create child
 /// server process")`.
 #[cfg(windows)]
 fn child_not_created(error: io::Error) -> DaemonError {

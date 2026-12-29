@@ -35,8 +35,8 @@ pub use engine::operand::operand_is_remote;
 /// `option_port` is the `--port` value (0 when unset): upstream's `rsync_port`
 /// starts there, so a daemon spelling without its own port keeps it.
 ///
-/// upstream: main.c:1480 parses the first source into `shell_machine` and
-/// `rsync_port`, and main.c:1586-1610 requires each later one to be a hostspec
+/// upstream: main.c:1608 parses the first source into `shell_machine` and
+/// `rsync_port`, and main.c:1776-1800 requires each later one to be a hostspec
 /// (`Unexpected local arg`), to name the same host or none, and to use the
 /// same hostspec format and port. `dummy_port` is carried from one source to
 /// the next, so a source without an explicit port inherits the previous one.
@@ -69,7 +69,7 @@ fn validate_remote_sources(sources: &[OsString], option_port: i32) -> Result<(),
     Ok(())
 }
 
-/// upstream: main.c:1591-1592 - two `rprintf(FERROR, ...)` calls, so two
+/// upstream: main.c:1781-1782 - two `rprintf(FERROR, ...)` calls, so two
 /// lines; a newline in the operand itself is escaped as `\#012`.
 fn unexpected_local_arg(source: &OsString) -> ClientError {
     cause_lines_error(
@@ -112,10 +112,10 @@ pub fn determine_transfer_role(
 /// [`determine_transfer_role`] with the `--port` value a pull's sources are
 /// checked against.
 ///
-/// upstream: main.c:1474-1610 - the first source decides the direction. A
+/// upstream: main.c:1596-1800 - the first source decides the direction. A
 /// remote first source makes a pull, and every later source must match it
 /// ([`validate_remote_sources`]); a local first source makes a push (or a
-/// local copy), and every later source must be local (main.c:1569-1578).
+/// local copy), and every later source must be local (main.c:1759-1768).
 ///
 /// # Errors
 ///
@@ -132,7 +132,7 @@ pub(crate) fn determine_transfer_role_with_port(
         .is_some_and(|first| operand_is_remote(first))
     {
         if let Some(remote) = sources.iter().skip(1).find(|s| operand_is_remote(s)) {
-            // upstream: main.c:1575-1577.
+            // upstream: main.c:1765-1767.
             return Err(syntax_refusal(
                 &format!("Unexpected remote arg: {}", remote.to_string_lossy()),
                 Role::Sender,
@@ -147,7 +147,7 @@ pub(crate) fn determine_transfer_role_with_port(
         });
     }
 
-    // upstream: main.c:1490-1493 refuses before any connection is made.
+    // upstream: main.c:1618-1621 refuses before any connection is made.
     if dest_is_remote {
         return Err(invalid_argument_error(
             "The source and destination cannot both be remote.",

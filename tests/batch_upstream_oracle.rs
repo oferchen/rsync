@@ -127,7 +127,7 @@ fn assert_script_matches_upstream(args: &[&str], pinned: &[u8]) {
 }
 
 /// upstream: batch.c:213-240 write_filter_rules() lists every filter_list
-/// entry through get_rule_prefix(for_xfer = 0) (exclude.c:1824-1885). `P` and
+/// entry through get_rule_prefix(for_xfer = 0) (exclude.c:1844-1905). `P` and
 /// `R` are `-r`/`+r`, and dir-merge, side, negate and directory modifiers all
 /// survive; a here-doc that drops one replays a different rule set than the
 /// recording run used.
@@ -201,7 +201,7 @@ ${1:-'dst/'} <<'#E#'\n- x\0-r keep\0;\n#E#\n",
     );
 }
 
-/// upstream: options.c:2319-2322 - `--dry-run` zeroes `write_batch` for both
+/// upstream: options.c:2702-2705 - `--dry-run` zeroes `write_batch` for both
 /// write forms, so rsync 3.5.1 leaves neither the batch nor its `.sh` behind.
 /// A batch written under `-n` would also be a lie: no update was applied, yet
 /// the replay script claims to reproduce one.
@@ -240,7 +240,7 @@ fn implementations() -> Vec<(&'static str, PathBuf)> {
 /// output, so `--info=misc1` prints it without `-v` and `--info=misc0`
 /// silences it under `-v`. A `-v`-only gate gets both wrong. (`-r` stays on
 /// the replay: an inc-recursive batch refuses a replay without it,
-/// compat.c:780-785.)
+/// compat.c:805-810.)
 #[test]
 fn read_batch_reconcile_notice_follows_info_misc() {
     const NOTICE: &str = "Setting the --checksum (-c) option to match the batchfile.";
@@ -275,7 +275,7 @@ fn read_batch_reconcile_notice_follows_info_misc() {
     }
 }
 
-/// upstream: main.c:1542-1550 - `--read-batch` checks only the destination
+/// upstream: main.c:1670-1678 - `--read-batch` checks only the destination
 /// (`argv[argc-1]`) for a host spec; earlier operands are discarded, so a
 /// remote-looking source is not an error.
 #[test]
@@ -311,7 +311,7 @@ fn read_batch_ignores_remote_looking_source_operand() {
     }
 }
 
-/// upstream: options.c:1816-1828, 2265-2269 - the two write forms share one
+/// upstream: options.c:2055-2067, 2687-2691 - the two write forms share one
 /// `write_batch` mode, so combining them is legal and the later one decides;
 /// only a write form with `--read-batch` is refused, with upstream's text.
 #[test]
@@ -430,7 +430,7 @@ fn script_keeps_non_utf8_arguments_byte_exact() {
     );
 }
 
-/// upstream: batch.c:305-311 elides `cooked_argv` - the operands as typed -
+/// upstream: batch.c:306-312 elides `cooked_argv` - the operands as typed -
 /// from the replay command. Under `--files-from` the source directory is one
 /// of them even though the transfer list comes from the file, so it must not
 /// survive into the script either.
@@ -455,7 +455,7 @@ fn script_elides_operands_under_files_from() {
     );
 }
 
-/// upstream: batch.c:247-258 opens the `.sh` at startup and compat.c:847-848
+/// upstream: batch.c:247-259 opens the `.sh` at startup and compat.c:863-864
 /// writes it during protocol setup, so a run that fails afterwards (here: the
 /// destination's parent is a regular file) still leaves a complete script.
 #[test]
@@ -478,7 +478,7 @@ fn script_survives_a_run_that_fails_after_setup() {
     );
 }
 
-/// upstream: batch.c:255-258 - the `.sh` is created first and its open
+/// upstream: batch.c:256-259 - the `.sh` is created first and its open
 /// failure exits RERR_FILESELECT (3) before any batch file exists.
 #[test]
 fn script_open_failure_exits_rerr_fileselect() {
@@ -542,7 +542,7 @@ fn remote_batch_header_records_iconv() {
 /// upstream: batch.c:217-229 write_filter_rules() refuses a pattern holding
 /// a newline only after writing the here-doc opener and the rules before it,
 /// then exits RERR_SYNTAX; start_write_batch() never runs, so the batch file
-/// holds just the stream flags written at open (main.c:1944). A NUL-separated
+/// holds just the stream flags written at open (main.c:2161). A NUL-separated
 /// `--exclude-from` is how a newline reaches a pattern.
 #[test]
 fn newline_rule_leaves_upstreams_partial_script() {
@@ -584,7 +584,7 @@ fn newline_rule_leaves_upstreams_partial_script() {
     assert_scripts(&oc, upstream.as_ref(), pinned, "newline rule");
 }
 
-/// upstream: batch.c:255-258 - the `.sh` open error names the file through
+/// upstream: batch.c:256-259 - the `.sh` open error names the file through
 /// full_fname(), which prefixes a relative name with the working directory.
 #[test]
 fn script_open_error_names_the_full_path() {
@@ -602,10 +602,10 @@ fn script_open_error_names_the_full_path() {
     }
 }
 
-/// upstream: compat.c:748-749 sets CF_ID0_NAMES for a local transfer (its
+/// upstream: compat.c:764-765 sets CF_ID0_NAMES for a local transfer (its
 /// child advertises 'u'), and with no INC_RECURSE (no `-r`) the header's
 /// compat varint is `81 fe`.
-/// The id lists then end with the name of id 0 (uidlist.c:398-405), so each
+/// The id lists then end with the name of id 0 (uidlist.c:431-438), so each
 /// implementation must also replay the other's batch.
 #[test]
 fn local_batch_compat_flags_match_upstream() {
@@ -642,8 +642,8 @@ fn local_batch_compat_flags_match_upstream() {
     }
 }
 
-/// upstream: receiver.c:1212-1241 - `--inplace` opens the destination itself,
-/// and receiver.c:664-671 truncates it to the reconstructed length, so a
+/// upstream: receiver.c:1356-1385 - `--inplace` opens the destination itself,
+/// and receiver.c:696-704 truncates it to the reconstructed length, so a
 /// replay keeps the destination's inode; a temp-file replay would rename a
 /// new inode over it.
 #[test]
@@ -689,7 +689,7 @@ fn read_batch_inplace_rewrites_the_destination_inode() {
 /// upstream: exclude.c:1478-1481 parse_rule_tok() adds the implicit
 /// FILTRULE_SENDER_SIDE only while `delete_excluded` is already set, so the
 /// here-doc lists `s` on the rules after `--delete-excluded` and not on those
-/// before it (get_rule_prefix(for_xfer = 0), exclude.c:1864-1866).
+/// before it (get_rule_prefix(for_xfer = 0), exclude.c:1884-1886).
 #[test]
 fn delete_excluded_marks_only_later_rules_in_heredoc() {
     assert_script_matches_upstream(
@@ -713,7 +713,7 @@ fn running_as_root() -> bool {
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
 }
 
-/// upstream: receiver.c:1015-1022 - a failed temp-file open drains that
+/// upstream: receiver.c:1093-1100 - a failed temp-file open drains that
 /// file's compressed delta off the stream (`discard_receive_data()`) and moves
 /// on, so a `-z` replay whose every `mkstemp` fails still reads each file's
 /// tokens and checksum in step and ends on the code-23 trailer with nothing
@@ -768,7 +768,7 @@ fn deepen(fx: &Fixture) {
     fs::write(fx.root.join("src/sub/deep/d.txt"), b"delta\n").unwrap();
 }
 
-/// upstream: compat.c:163-181 set_allow_inc_recurse() keeps CF_INC_RECURSE
+/// upstream: compat.c:167-185 set_allow_inc_recurse() keeps CF_INC_RECURSE
 /// for a recursive local recording, so 3.5.1 writes `81 ff` and lays the file
 /// list out incrementally: the top level first, then one sub-list per
 /// directory (flist.c send_extra_file_list()). Each implementation must
@@ -806,10 +806,10 @@ fn recursive_local_batch_is_inc_recurse_like_upstream() {
     }
 }
 
-/// upstream: compat.c:163-181 set_allow_inc_recurse() - recursion without
+/// upstream: compat.c:167-185 set_allow_inc_recurse() - recursion without
 /// `--qsort` records CF_INC_RECURSE unless the receiving side deletes before or
 /// after the transfer, delays updates or prunes empty directories, and
-/// `--no-inc-recursive` (options.c:634) clears it. The header's last compat
+/// `--no-inc-recursive` (options.c:665) clears it. The header's last compat
 /// byte is `ff` with the bit and `fe` without it; every row is checked against
 /// 3.5.1 too, so the table cannot drift from upstream.
 #[test]
@@ -852,9 +852,9 @@ fn local_batch_inc_recurse_bit_follows_set_allow_inc_recurse() {
     }
 }
 
-/// upstream: flist.c:828-854 - under INC_RECURSE a hard-link follower names
+/// upstream: flist.c:845-871 - under INC_RECURSE a hard-link follower names
 /// its leader by the leader's NDX, which counts the one-slot gap before every
-/// sub-list (flist.c:3511). A follower in a later sub-list than its leader
+/// sub-list (flist.c:3614). A follower in a later sub-list than its leader
 /// therefore carries an NDX that a flat numbering would get wrong, and the
 /// replay would link it to the wrong file or reject it.
 #[test]
@@ -1005,7 +1005,7 @@ fn inc_recurse_batch_round_trips(dirs: usize, files: usize) {
         replay_trace(&fx, &upstream, "bf-upstream", "trace-upstream/"),
         "sub-list placement between file data"
     );
-    // upstream: receiver.c:919 maybe_log_item / :1290 log_item - a replay
+    // upstream: receiver.c:993 maybe_log_item / :1424 log_item - a replay
     // itemizes from the recorded rows alone, in stream order, so both
     // replayers print the same rows for the same batch.
     for batch in ["bf-oc", "bf-upstream"] {
@@ -1027,12 +1027,12 @@ fn inc_recurse_batch_round_trips(dirs: usize, files: usize) {
     }
 }
 
-/// upstream: sender.c:523-555 - past the 1000-entry lookahead (rsync.h:152)
+/// upstream: sender.c:572-604 - past the 1000-entry lookahead (rsync.h:154)
 /// 3.5.1 sends sub-lists between file-data records: the first lists up to
 /// the lookahead, then one more each time the records reach the next list
-/// (rsync.c:396-401, flist.c:2651). The replaying receiver must take them
-/// as they come (receiver.c:1012 read_ndx_and_attrs). Its NDX_DONE echoes
-/// are timing-bound in 3.5.1 (generator.c:2691-2698), so the bytes as a whole
+/// (rsync.c:401-406, flist.c:2739). The replaying receiver must take them
+/// as they come (receiver.c:1090 read_ndx_and_attrs). Its NDX_DONE echoes
+/// are timing-bound in 3.5.1 (generator.c:3183-3190), so the bytes as a whole
 /// are not compared.
 #[test]
 fn large_inc_recurse_batch_places_sub_lists_like_upstream() {
@@ -1046,7 +1046,7 @@ fn small_inc_recurse_batch_round_trips_like_upstream() {
     inc_recurse_batch_round_trips(4, 50);
 }
 
-/// upstream: generator.c:2866-2887 - with --delete under INC_RECURSE the
+/// upstream: generator.c:3317-3338 - with --delete under INC_RECURSE the
 /// replaying generator deletes in each list's directory as that list
 /// arrives, mid-stream once the lists interleave with the file data. The
 /// extraneous entries sit in early, middle and late lists, and in the last.
@@ -1144,9 +1144,9 @@ fn itemize_rows(out: &Output) -> Vec<String> {
         .collect()
 }
 
-/// upstream: flist.c:3076-3078 - below protocol 30 the file list is followed
-/// by the id lists and `write_int(io_error)`; checksum.c:142-144 sums each
-/// file with seeded MD4; generator.c:517-548 itemize() fills the iflags the
+/// upstream: flist.c:3168-3170 - below protocol 30 the file list is followed
+/// by the id lists and `write_int(io_error)`; checksum.c:160-162 sums each
+/// file with seeded MD4; generator.c:595-631 itemize() fills the iflags the
 /// batch replays (protocol 29), the transfer root's `.d..t......` included.
 /// A batch missing the io_error word misaligns every later read ("File-list
 /// index ... not in -1 - N"), so 3.5.1 must replay oc's batch into the tree
@@ -1217,15 +1217,15 @@ fn id_name(flag: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-/// upstream: flist.c:791-801 add_uid()/add_gid() collect each owner the file
-/// list carries, and uidlist.c:388-406 send_one_list() names them after a
+/// upstream: flist.c:808-818 add_uid()/add_gid() collect each owner the file
+/// list carries, and uidlist.c:421-439 send_one_list() names them after a
 /// non-incremental list; inline names exist only under INC_RECURSE
-/// (flist.c:791). Below protocol 30 the id lists are the batch's only copy of
+/// (flist.c:812). Below protocol 30 the id lists are the batch's only copy of
 /// the names, so a replay as root could not map the owners without them.
 #[test]
 fn pre30_local_batch_names_owners_like_upstream() {
     if running_as_root() {
-        eprintln!("skip: id 0 is never named below protocol 30 (uidlist.c:391)");
+        eprintln!("skip: id 0 is never named below protocol 30 (uidlist.c:424)");
         return;
     }
     let names = [id_name("-un"), id_name("-gn")];
@@ -1248,9 +1248,9 @@ fn pre30_local_batch_names_owners_like_upstream() {
     }
 }
 
-/// upstream: flist.c:2209-2214 send_directory() sets IOERR_GENERAL when a
+/// upstream: flist.c:2282-2287 send_directory() sets IOERR_GENERAL when a
 /// listing fails, and the end marker of the list being built carries it
-/// (flist.c:2683-2690, :3024-3031; below 30 the write_int after the id
+/// (flist.c:2771-2778, :3127-3134; below 30 the write_int after the id
 /// lists). The replaying generator then refuses deletions from that list on
 /// (generator.c delete_in_dir), so a batch that drops the error lets a replay
 /// delete inside a directory the recording could not read.
@@ -1338,8 +1338,8 @@ fn batch_carries_an_unreadable_directory_io_error_like_upstream() {
     }
 }
 
-/// upstream: main.c:808-810 creates a missing destination root and
-/// generator.c:1869-1871 itemizes it, so a 3.5.1 batch recorded into a new
+/// upstream: main.c:857-864 creates a missing destination root and
+/// generator.c:2305-2307 itemizes it, so a 3.5.1 batch recorded into a new
 /// directory carries `cd+++++++++ ./` and every replay prints it, whatever
 /// already exists at the replay target.
 #[test]
@@ -1361,7 +1361,7 @@ fn batch_into_a_new_root_itemizes_the_created_root_like_upstream() {
     }
 }
 
-/// upstream: generator.c:1941-1947 - `--chmod=Du-x` self-locks a new root,
+/// upstream: generator.c:2341-2350 - `--chmod=Du-x` self-locks a new root,
 /// and the failed chmod sets the generator's io_error. The forked sender
 /// never sees it, so the batch reports no error and a `--delete` replay
 /// still deletes.
@@ -1433,11 +1433,11 @@ fn acl_snapshot(dir: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
     acls
 }
 
-/// upstream: flist.c:2054-2070 send_file_entry() reads each file's ACL with
+/// upstream: flist.c:2123-2139 send_file_entry() reads each file's ACL with
 /// get_acl() and send_acl() writes it into the file list, so a batch carries
-/// every named entry; acls.c:821-826 send_ida_entries() adds each named id to
+/// every named entry; acls.c:823-828 send_ida_entries() adds each named id to
 /// the id lists (non-incremental lists) or names it inline (inc_recurse,
-/// acls.c:827). A batch that falls back to the mode-only ACL replays every
+/// acls.c:829). A batch that falls back to the mode-only ACL replays every
 /// file without its named user and group entries and without a directory's
 /// default ACL.
 #[test]
@@ -1547,11 +1547,11 @@ fn xattr_snapshot(dir: &Path) -> std::collections::BTreeMap<String, Vec<String>>
     xattrs
 }
 
-/// upstream: io.c:2754 start_write_batch() tees the sender's stream, so a
-/// batch carries each entry's xattrs in the file list (flist.c:2058-2068
+/// upstream: io.c:2882 start_write_batch() tees the sender's stream, so a
+/// batch carries each entry's xattrs in the file list (flist.c:2131-2141
 /// get_xattr(), send_xattr()) and, for a value longer than MAX_FULL_DATUM
-/// (xattrs.c:49), only its digest there: the full value follows the entry's
-/// iflags under ITEM_REPORT_XATTR (sender.c:482-484 send_xattr_request()).
+/// (xattrs.c:52), only its digest there: the full value follows the entry's
+/// iflags under ITEM_REPORT_XATTR (sender.c:496-498 send_xattr_request()).
 /// A batch without them replays every file, directory and nested entry with
 /// no xattrs at all.
 ///

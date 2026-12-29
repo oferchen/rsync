@@ -11,7 +11,7 @@ See CONTRIBUTING.md for the full workflow.
 
 ## Upstream reference
 
-For a behaviour change: the rsync 3.5.2 source (`file.c:line`) it mirrors, or why it
+For a behaviour change: the rsync 3.5.3 source (`file.c:line`) it mirrors, or why it
 deliberately differs. Otherwise delete this section.
 
 ## Test plan

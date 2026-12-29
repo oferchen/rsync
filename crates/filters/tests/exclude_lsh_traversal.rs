@@ -56,7 +56,7 @@ fn chain_with_exclude_lsh_rules() -> FilterChain {
 /// then descends, and per-entry checks for children of `bar/` must NOT
 /// trigger the synthetic `bar/**` descendant matcher attached to `- /bar`.
 /// Mirrors upstream sender output for the failing 3rd sub-transfer of the
-/// `exclude-lsh` test (see testsuite/exclude-lsh_test.py).
+/// `exclude-lsh` test (see rsync-3.5.2/testsuite/exclude-lsh_test.py).
 #[test]
 fn traversal_keeps_children_of_included_bar_directory() {
     let chain = chain_with_exclude_lsh_rules();

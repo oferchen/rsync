@@ -22,7 +22,7 @@ upstream wraps across two lines is skipped silently and never counted. The 3.4.4
 sweep found three wrong citations in crates/filters/src/rule.rs this way: only
 the one quoting the short `case '/'` was flagged; its two siblings quoting
 `case '/': rule->rflags |= FILTRULE_ABS_PATH;` were invisible because upstream
-splits that across exclude.c:1238-1239. Nor does the tool check the *claim* - a
+splits that across exclude.c:1392-1393. Nor does the tool check the *claim* - a
 citation can land on a real line that says something else entirely. Both classes
 need eyes on the comment and the upstream context.
 
@@ -33,7 +33,7 @@ there too - but it is the population a version bump must be read against, becaus
 that is where "the code this cites no longer exists" hides.
 
 TWO POPULATIONS, ONE OF THEM GATING. The line filter used to be "does this line
-contain the word `upstream`", which sees `// upstream: flist.c:125 "..."` and
+contain the word `upstream`", which sees `// upstream: flist.c:129 "..."` and
 misses every citation written as a bullet under a `/// # Upstream Reference`
 heading - the word is on the heading, never on the bullets. That is 5,240 of the
 tree's 12,596 `file.c:NNN` citations, 42%, across 748 files: an entire
@@ -55,7 +55,7 @@ Usage:
 """
 import re, os, sys, glob
 
-VER = "3.5.2"
+VER = "3.5.3"
 S = f"target/interop/upstream-src/rsync-{VER}"
 HIGH = {"flist","generator","receiver","io","token","sender","clientserver","options","main",
         "exclude","delete","backup","acls","rsync","batch","compat","log","socket","util1","util2","xattrs","checksum","match"}
@@ -82,7 +82,7 @@ class Tally:
     The tool scans two populations and must never let a reader confuse them:
 
       * BLOCKING - the citation's line carries the word "upstream" somewhere on
-        it (`// upstream: flist.c:125 "..."`). This is the population the tool
+        it (`// upstream: flist.c:129 "..."`). This is the population the tool
         has always seen, and the only one `--ratchet` and the backwards-range
         hard failure act on.
       * EXTENDED - the line carries a `file.c:NNN` citation but NOT the word

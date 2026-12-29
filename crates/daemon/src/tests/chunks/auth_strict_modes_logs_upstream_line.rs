@@ -1,7 +1,7 @@
 /// An other-accessible secrets file under `strict modes` logs upstream's rule
 /// line, then the auth failure naming "ignoring secrets file".
 ///
-/// upstream: authenticate.c:162-177, :428.
+/// upstream: authenticate.c:229-244, :524.
 #[cfg(unix)]
 #[test]
 fn other_accessible_secrets_file_logs_the_strict_modes_line() {

@@ -101,7 +101,7 @@ mod create_directory_incremental_tests {
         assert_eq!(failed.count(), 0);
     }
 
-    /// Regression (exclude-lsh / upstream generator.c:1794-1809): with
+    /// Regression (exclude-lsh / upstream generator.c:2165-2186): with
     /// `--existing` (`ignore_non_existing`), a directory that is missing at
     /// the destination must NOT be created, and it must be marked missing so
     /// its descendants are skipped too. Before the fix, the remote-pull
@@ -146,8 +146,8 @@ mod create_directory_incremental_tests {
         assert_eq!(failed.count(), 0);
     }
     /// An `--existing` skip is not an error, and neither is the skip of its
-    /// subtree. upstream: generator.c:1792-1798 sets `skip_dir` without
-    /// touching `io_error`, and generator.c:1646-1656 drops every entry below
+    /// subtree. upstream: generator.c:2163-2175 sets `skip_dir` without
+    /// touching `io_error`, and generator.c:2024-2034 drops every entry below
     /// it silently. A receiver that recorded the skip as a failed mkdir made
     /// the incremental driver count each descendant in `directories_failed`,
     /// so an INC_RECURSE pull exited 23 where upstream exits 0.
@@ -280,8 +280,8 @@ mod create_directory_incremental_tests {
     /// entry must report `ITEM_REPORT_TIME`, so the transfer root `.` (and any
     /// existing directory) emits a `.d..t......` itemize row.
     ///
-    /// WHY: upstream's `itemize()` (`generator.c:555-616`, reached from
-    /// `generator.c:1869-1872` with `statret == 0`) sets `ITEM_REPORT_TIME`
+    /// WHY: upstream's `itemize()` (`generator.c:596-662`, reached from
+    /// `generator.c:2305-2308` with `statret == 0`) sets `ITEM_REPORT_TIME`
     /// whenever `mtime_differs(&sxp->st, file)` for a directory under `--times`
     /// (`keep_time` true). This is independent of `--checksum`: a quick-check
     /// hunt surfaced it under `-c` because content-identical files are skipped
@@ -423,11 +423,11 @@ mod create_directory_incremental_tests {
     /// by a real directory, mirroring upstream `generator.c`.
     ///
     /// Upstream lstat-classifies the destination with `link_stat(fname,
-    /// &sx.st, keep_dirlinks && is_dir)` (`generator.c:1356`). With
+    /// &sx.st, keep_dirlinks && is_dir)` (`generator.c:2153`). With
     /// `--keep-dirlinks` off, a symlink at the target (even a dangling one)
     /// lstats as `FT_SYMLINK != FT_DIR`, so upstream removes it via
     /// `delete_item(fname, ..., del_opts | DEL_FOR_DIR)` and then
-    /// `do_mkdir_at()` (`generator.c:1840-1844`). The receiver's
+    /// `do_mkdir_at()` (`generator.c:2276-2280`). The receiver's
     /// `classify_dir_destination` reproduces this: it removes the conflicting
     /// symlink and reports `ReplacedNonDirectory`, which drives a fresh `mkdir`.
     ///
@@ -487,7 +487,7 @@ mod create_directory_incremental_tests {
 
     /// Every mkdir failure, not only EACCES, is reported and skipped.
     ///
-    /// upstream: generator.c:1910-1924 handles every errno but EEXIST the same
+    /// upstream: generator.c:2309-2323 handles every errno but EEXIST the same
     /// way: `rsyserr(FERROR_XFER, ... "recv_generator: mkdir %s failed")`, then
     /// `skip_dir` so the directory's contents are never attempted. The fixture
     /// puts a regular file where a parent belongs, so `afile/sub` fails
@@ -563,7 +563,7 @@ mod create_directory_incremental_tests {
         );
     }
 
-    /// Upstream-parity guard for `receiver.c:709-716`: a
+    /// Upstream-parity guard for `receiver.c:754-761`: a
     /// `PermissionDenied` error on mkdir is non-fatal. The receiver
     /// must mark the directory as failed and return `Ok(None)` so the
     /// rest of the transfer can proceed (mirrors upstream's
@@ -620,7 +620,7 @@ mod create_directory_incremental_tests {
             return;
         }
 
-        let value = result.expect("EACCES must remain non-fatal per upstream receiver.c:709-716");
+        let value = result.expect("EACCES must remain non-fatal per upstream receiver.c:754-761");
         assert_eq!(
             value, None,
             "EACCES must produce Ok(None) so the receiver continues with the rest of the transfer"
@@ -834,7 +834,7 @@ mod incremental_mode_tests {
     /// A name the file list has as a directory holds a regular file: the pass
     /// goes over it without an error, so later directories are still swept.
     ///
-    /// upstream: generator.c:425-427 `do_delete_pass()`.
+    /// upstream: generator.c:451-453 `do_delete_pass()`.
     #[cfg(unix)]
     #[test]
     fn delete_extraneous_files_passes_over_a_file_at_a_directory_name() {

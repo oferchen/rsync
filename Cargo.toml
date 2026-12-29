@@ -656,7 +656,7 @@ strip = false
 
 [workspace.metadata.oc_rsync]
 brand = "oc"
-upstream_version = "3.5.2"
+upstream_version = "3.5.3"
 rust_version = "0.6.4"
 protocol = 33
 client_bin = "oc-rsync"

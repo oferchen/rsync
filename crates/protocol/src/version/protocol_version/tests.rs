@@ -129,7 +129,7 @@ fn supports_flist_times_boundary_at_29() {
 }
 
 /// WHY: MSG_BLOCK_STATS and its --stats line exist only from protocol 33
-/// (main.c:446,1113; io.c:1724). Every older version must stay silent so a
+/// (main.c:468,1205; io.c:1836). Every older version must stay silent so a
 /// protocol-32 session with a 3.5.0 peer is byte-identical to before.
 #[test]
 fn supports_block_stats_boundary_at_33() {
@@ -615,7 +615,7 @@ fn capabilities_preferred_compression() {
     use super::ProtocolCapabilities;
 
     // Protocol < 30 has no vstring negotiation; preferred codec is always
-    // zlib regardless of any feature flag. upstream: compat.c:561-568.
+    // zlib regardless of any feature flag. upstream: compat.c:566-573.
     let caps_28 = ProtocolCapabilities::new(ProtocolVersion::V28);
     assert_eq!(caps_28.preferred_compression(), "zlib");
 
@@ -625,7 +625,7 @@ fn capabilities_preferred_compression() {
     // made by `compress::ProtocolCompressionProfile::preferred_codec_name`
     // against the compress crate's own cfg state. Asserting set membership
     // catches drift in the negotiation table without coupling the test to
-    // either crate's feature graph. upstream: compat.c:101-113
+    // either crate's feature graph. upstream: compat.c:105-117
     // `valid_compressions_items[]`.
     const MODERN_FIRST_PREFERENCES: &[&str] = &["zstd", "zlibx"];
     for version in [

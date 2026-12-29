@@ -13,10 +13,10 @@ fn parse_checksum_seed_argument_accepts_max_i32() {
     assert_eq!(seed, i32::MAX);
 }
 
-/// upstream: options.c:864 uses `POPT_ARG_INT`, which popt bounds to
+/// upstream: options.c:913 uses `POPT_ARG_INT`, which popt bounds to
 /// `INT_MIN..=INT_MAX` (popt/popt.c poptSaveArg returns `POPT_ERROR_OVERFLOW`
 /// otherwise). Accepting a larger value would have us forward
-/// `--checksum-seed=4294967295` (options.c:3057) to a peer that answers
+/// `--checksum-seed=4294967295` (options.c:3617) to a peer that answers
 /// "number too large or too small" and exits 1.
 #[test]
 fn parse_checksum_seed_argument_rejects_above_i32_max() {
@@ -29,7 +29,7 @@ fn parse_checksum_seed_argument_rejects_above_i32_max() {
     );
 }
 
-/// upstream: options.c:151 declares `int checksum_seed`, so `-1` is a legal
+/// upstream: options.c:170 declares `int checksum_seed`, so `-1` is a legal
 /// seed. Refusing it makes oc-rsync unable to express a value upstream accepts,
 /// and - on the `--server` side - unable to serve an upstream client that used
 /// it.

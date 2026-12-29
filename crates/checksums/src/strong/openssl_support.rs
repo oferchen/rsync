@@ -33,7 +33,7 @@ fn detect() -> Result<(), ()> {
 /// implementation instead of retrying OpenSSL, and draining its error queue,
 /// for every block.
 ///
-/// upstream: checksum.c:175-186 csum_evp_md() - a failed EVP_DigestInit_ex
+/// upstream: checksum.c:193-204 csum_evp_md() - a failed EVP_DigestInit_ex
 /// clears NNI_EVP for the process and falls back to the built-in MD4.
 fn probe_md4() -> Option<MessageDigest> {
     #[cfg(test)]

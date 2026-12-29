@@ -3,8 +3,8 @@
 //! Upstream rsync forks a child for every accepted connection so that
 //! per-session state - most importantly `chroot()` and the working directory,
 //! which are process-wide - cannot leak into the next connection.
-//! upstream: `socket.c:695` `start_accept_loop()`, which forks per connection
-//! at socket.c:761.
+//! upstream: `socket.c:696` `start_accept_loop()`, which forks per connection
+//! at socket.c:762.
 //!
 //! This module owns the `fork`/`waitpid` calls so that `crates/daemon`, which
 //! is `#![deny(unsafe_code)]`, can split connections through a safe API.
@@ -88,7 +88,7 @@ pub fn exit_child(code: i32) -> ! {
 /// the port stays bound for as long as any child lives, so a daemon restart
 /// races its own outgoing sessions for the address.
 ///
-/// upstream: `socket.c:761-768` `start_accept_loop()` closes each listener in
+/// upstream: `socket.c:762-769` `start_accept_loop()` closes each listener in
 /// the child, immediately after the fork and before serving.
 ///
 /// # Which descriptors this must NOT be given
@@ -170,7 +170,7 @@ pub fn lead_process_group(pid: i32) -> io::Result<()> {
 
 /// Sends `SIGTERM` to process `pid`, asking it to shut down.
 ///
-/// upstream: main.c:1923-1925 routes SIGTERM to `sig_int()`, the daemon's
+/// upstream: main.c:2136-2138 routes SIGTERM to `sig_int()`, the daemon's
 /// orderly-exit path; this is how a supervisor asks a forked daemon to stop
 /// rather than killing it.
 pub fn terminate_process(pid: i32) -> io::Result<()> {
@@ -318,7 +318,7 @@ impl ChildEnd {
 /// Taking the pid as a parameter makes that impossible to get wrong: this
 /// call can only ever collect the child the caller already owns.
 ///
-/// upstream: `socket.c:684-692` `sigchld_handler()` does use
+/// upstream: `socket.c:685-693` `sigchld_handler()` does use
 /// `waitpid(-1, NULL, WNOHANG)`, but it can afford to - it discards the status
 /// (a NULL status pointer) and upstream's helper children are waited for in
 /// contexts that tolerate it. oc reports session outcomes, so it needs the

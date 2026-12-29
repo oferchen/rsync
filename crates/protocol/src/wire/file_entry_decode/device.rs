@@ -24,7 +24,7 @@ use super::super::file_entry::{
 ///
 /// # Upstream Reference
 ///
-/// See `flist.c:recv_file_entry()` lines 1251-1263
+/// See `flist.c:recv_file_entry()` lines 1274-1286
 pub fn decode_rdev<R: Read>(
     reader: &mut R,
     flags: u32,

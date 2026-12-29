@@ -129,7 +129,7 @@ fn execute_with_relative_preserves_parent_directories() {
 
 /// `-R src/./dir/file.txt` lists the implied directory `dir` too, so the file
 /// list holds two entries and an existing file cannot receive it.
-/// upstream: main.c:785-790 get_local_name(), flist.c:2994-2997.
+/// upstream: main.c:834-839 get_local_name(), flist.c:3081-3084.
 #[test]
 fn execute_with_relative_requires_directory_destination() {
     let temp = create_tempdir();
@@ -816,7 +816,7 @@ fn execute_copies_file_to_nonexistent_destination() {
     assert_eq!(fs::read(&destination).expect("read dest"), b"content");
 }
 
-// upstream: main.c:759 make_path(dest_path, MKP_DROP_NAME) - creating a missing
+// upstream: main.c:791 make_path(dest_path, MKP_DROP_NAME) - creating a missing
 // intermediate prefix of the destination ARGUMENT requires --mkpath. Under
 // default options the transfer fails (see the negative control in
 // execute_no_implied_dirs.rs); with --mkpath the leading dirs are materialised.
@@ -1088,8 +1088,8 @@ fn execute_does_not_preserve_permissions_by_default() {
     );
 }
 
-// upstream: generator.c:2189-2194 deletes a non-regular obstacle and sets
-// statret = -1, and receiver.c:1074-1107/1190-1193 opens the basis O_NOFOLLOW and drops
+// upstream: generator.c:2595-2623 deletes a non-regular obstacle and sets
+// statret = -1, and receiver.c:1156-1244/1190-1193 opens the basis O_NOFOLLOW and drops
 // any non-regular fd, so a symlink obstacle takes the exists == 0 dest_mode()
 // rule: the new file lands `source_mode & ~umask`, never the symlink's own
 // lstat mode (0o755/0o777 depending on platform).

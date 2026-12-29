@@ -1010,7 +1010,7 @@ fn a_new_name_for_one_file_keeps_its_last_dot() {
                     args.push("--mkpath");
                 }
                 // The relay renames the only file the client asked for, which
-                // a receiver refuses (upstream: flist.c:1371-1375).
+                // a receiver refuses (upstream: flist.c:1390-1394).
                 if route == Route::Pull {
                     args.push("--trust-sender");
                 }

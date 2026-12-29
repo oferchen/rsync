@@ -79,9 +79,9 @@ fn negotiate_protected_module(
 /// exchange by listing a weak digest first. Measured against rsync 3.5.2, whose
 /// daemon answers this greeting with an 86-character challenge.
 ///
-/// upstream: compat.c:334-366 `parse_negotiate_str()` walks the client's list to
-/// the server's own best preference. authenticate.c:97 (`gen_challenge()`) and
-/// :121 (`generate_hash()`) both hash with `valid_auth_checksums.negotiated_nni`.
+/// upstream: compat.c:338-370 `parse_negotiate_str()` walks the client's list to
+/// the server's own best preference. authenticate.c:164 (`gen_challenge()`) and
+/// :188 (`generate_hash()`) both hash with `valid_auth_checksums.negotiated_nni`.
 #[test]
 fn daemon_auth_uses_its_strongest_mutually_supported_digest() {
     let _lock = ENV_LOCK.lock().expect("env lock");
@@ -134,7 +134,7 @@ fn daemon_auth_uses_its_strongest_mutually_supported_digest() {
 /// response *length*, so an 86-character SHA-512 response was checked as SHA-512
 /// no matter what the greeting had negotiated - letting the client choose.
 ///
-/// upstream: authenticate.c:121 `generate_hash()` only ever hashes with
+/// upstream: authenticate.c:188 `generate_hash()` only ever hashes with
 /// `valid_auth_checksums.negotiated_nni`.
 #[test]
 fn daemon_auth_rejects_a_response_computed_with_a_non_negotiated_digest() {
@@ -186,7 +186,7 @@ fn daemon_auth_rejects_a_response_computed_with_a_non_negotiated_digest() {
 /// with upstream's exact wording - echoing its *own* list - and never sends a
 /// challenge.
 ///
-/// upstream: compat.c:891-895 - `@ERROR: your client does not support one of our
+/// upstream: compat.c:907-911 - `@ERROR: your client does not support one of our
 /// daemon-auth checksums: %s\n` followed by `exit_cleanup(RERR_UNSUPPORTED)`.
 /// Verified against rsync 3.4.4, which answers exactly this line and exits 4.
 #[test]
@@ -230,7 +230,7 @@ fn daemon_auth_refuses_a_client_with_no_mutual_digest() {
 /// An unprotected module never negotiates, so a foreign digest list is harmless
 /// there.
 ///
-/// upstream: authenticate.c:297-300 - `if (!users || !*users) return "";` returns
+/// upstream: authenticate.c:379-382 - `if (!users || !*users) return "";` returns
 /// before `negotiate_daemon_auth()` is ever called.
 #[test]
 fn daemon_skips_digest_negotiation_when_the_module_needs_no_auth() {
@@ -285,7 +285,7 @@ fn daemon_skips_digest_negotiation_when_the_module_needs_no_auth() {
 /// A protocol > 31 greeting that carries no digest list at all is refused before
 /// any module is looked up.
 ///
-/// upstream: clientserver.c:232-244 - `daemon_auth_choices` is NULL and
+/// upstream: clientserver.c:255-267 - `daemon_auth_choices` is NULL and
 /// `remote_protocol > 31`, so `exchange_protocols()` answers
 /// `@ERROR: your client omitted the digest name list: %s` echoing the raw line and
 /// returns -1. Verified against rsync 3.4.4.
@@ -360,7 +360,7 @@ fn assert_empty_digest_list_refused(greeting: &str) {
 /// A protocol-31 greeting whose only trailing byte is the separating space
 /// advertises an EMPTY digest list, and upstream refuses it.
 ///
-/// upstream: clientserver.c:232-236 - `daemon_auth_choices = strchr(buf + 9, ' ')`
+/// upstream: clientserver.c:255-259 - `daemon_auth_choices = strchr(buf + 9, ' ')`
 /// finds that trailing space, so `strdup(daemon_auth_choices + 1)` is a
 /// **non-NULL empty string**. `negotiate_daemon_auth()` therefore takes the
 /// `if (daemon_auth_choices)` branch, never sets `md4_is_old`, and
@@ -392,7 +392,7 @@ fn daemon_auth_refuses_a_protocol_32_client_advertising_an_empty_digest_list() {
 /// The contrast case: a greeting with no space at all advertises no list, and
 /// upstream's no-list fallback authenticates it.
 ///
-/// upstream: compat.c:877-882 - `daemon_auth_choices` is NULL, so the substitute
+/// upstream: compat.c:893-898 - `daemon_auth_choices` is NULL, so the substitute
 /// `protocol_version >= 30 ? "md5" : "md4"` is negotiated instead. Protocol 31
 /// is the newest version that can reach this: `remote_protocol > 31` without a
 /// list is refused earlier by `exchange_protocols()`. Verified against rsync
@@ -429,7 +429,7 @@ fn daemon_auth_falls_back_when_the_client_advertised_no_digest_list() {
 /// The single-session entry points (stdio, inetd) surface a session-fatal refusal
 /// as the process exit status, the way upstream's forked child does.
 ///
-/// upstream: compat.c:895 `exit_cleanup(RERR_UNSUPPORTED)`. Confirmed against
+/// upstream: compat.c:911 `exit_cleanup(RERR_UNSUPPORTED)`. Confirmed against
 /// rsync 3.4.4 driven as `rsync --server --daemon`: it prints the refusal and
 /// exits 4.
 #[test]
@@ -450,7 +450,7 @@ fn single_session_exit_maps_a_refusal_to_upstream_exit_code_4() {
 
 /// A refusal prints its trailer; a transfer that ran exits with its status and
 /// prints nothing, because upstream's trailer for it is queued behind the
-/// final goodbye (log.c:1047-1048, :372-380) and no client reads it.
+/// final goodbye (log.c:1242-1243, :568-576) and no client reads it.
 #[test]
 fn single_session_exit_prints_a_trailer_only_for_a_refusal() {
     let refused = single_session_exit(
@@ -471,8 +471,8 @@ fn single_session_exit_prints_a_trailer_only_for_a_refusal() {
 }
 
 /// A session that ended before any transfer, as upstream's `start_daemon()`
-/// returning -1, exits 255 with nothing printed (main.c:1978,
-/// socket.c:770-773).
+/// returning -1, exits 255 with nothing printed (main.c:2191,
+/// socket.c:771-774).
 #[test]
 fn single_session_exit_maps_an_aborted_session_to_a_silent_255() {
     let aborted = single_session_exit(
@@ -487,7 +487,7 @@ fn single_session_exit_maps_an_aborted_session_to_a_silent_255() {
 /// A refusal before the server arguments are parsed prints its FERROR cause
 /// line, then the trailer with who_am_i()'s pre-fork `Receiver` role.
 ///
-/// upstream: exclude.c:136, log.c:1025-1051, rsync.c who_am_i().
+/// upstream: exclude.c:136, log.c:1220-1246, rsync.c who_am_i().
 #[test]
 fn single_session_exit_prints_the_cause_before_a_receiver_trailer() {
     let refused = single_session_exit(

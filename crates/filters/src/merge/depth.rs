@@ -1,7 +1,7 @@
 //! The merge-file include depth cap.
 //!
 //! upstream: exclude.c:168 `#define MAX_MERGE_DEPTH 32`, enforced in
-//! `parse_filter_file()` at exclude.c:1619-1627.
+//! `parse_filter_file()` at exclude.c:1634-1642.
 //!
 //! A merge directive inside a filter file re-enters the parser on the named
 //! file, so a file that merges itself - or a long chain that eventually does -
@@ -13,13 +13,13 @@
 /// Maximum nesting depth for merge-file includes.
 ///
 /// upstream: exclude.c:168 `#define MAX_MERGE_DEPTH 32`. Checked with `>=`
-/// *before* the depth is incremented (exclude.c:1619), so 32 nested files are
+/// *before* the depth is incremented (exclude.c:1634), so 32 nested files are
 /// parsed and the 33rd entry is refused.
 pub const MAX_MERGE_DEPTH: usize = 32;
 
 /// Renders upstream's depth-limit diagnostic.
 ///
-/// upstream: exclude.c:1620-1622
+/// upstream: exclude.c:1635-1637
 /// ```text
 /// rprintf(FERROR, "[%s] merge-file include depth limit (%d) exceeded at %s\n",
 ///         who_am_i(), MAX_MERGE_DEPTH, rule_text(template, fname));

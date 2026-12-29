@@ -59,9 +59,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:736` - `recv_files()` main reception loop
-    /// - `main.c:1178-1218` - `do_recv()` orchestration
-    /// - `compat.c:740` - `inc_recurse` is read from the negotiated compat flags,
+    /// - `receiver.c:1002` - `recv_files()` main reception loop
+    /// - `main.c:1288-1328` - `do_recv()` orchestration
+    /// - `compat.c:765` - `inc_recurse` is read from the negotiated compat flags,
     ///   the same runtime signal gated on here.
     pub fn run<R: Read, W: Write + crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
@@ -94,12 +94,12 @@ impl ReceiverContext {
     ///
     /// Upstream opens the batch file and hands its descriptor to the ordinary
     /// receiving client as `f_in`, pointing the generator's `f_out` at one end
-    /// of a self-pipe whose read end is never drained (`main.c:648-664`). The
+    /// of a self-pipe whose read end is never drained (`main.c:670-686`). The
     /// receiver then reads the recorded file list and delta stream exactly as
     /// it would off a socket - `do_recv()` is unchanged - while its outbound
     /// requests and signatures fall into the dead-end pipe. Because the batch
     /// file was never framed, upstream also skips `io_start_multiplex_in()` for
-    /// it (`main.c:1377-1384`, gated on `!read_batch`).
+    /// it (`main.c:1499-1506`, gated on `!read_batch`).
     ///
     /// This is the enabling mechanism for routing `--read-batch` through the
     /// real receiver rather than the native replay fork. It reproduces both
@@ -121,18 +121,18 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:648-664` - `read_batch` sets `f_in = batch_fd` and points
+    /// - `main.c:670-686` - `read_batch` sets `f_in = batch_fd` and points
     ///   `f_out` at a self-pipe with no live consumer.
-    /// - `main.c:1377-1384` - the `!read_batch` gate that leaves the batch
+    /// - `main.c:1499-1506` - the `!read_batch` gate that leaves the batch
     ///   `f_in` unmultiplexed.
-    /// - `main.c:1405` - `do_recv(f_in, f_out, local_name)` drives the real
+    /// - `main.c:1527` - `do_recv(f_in, f_out, local_name)` drives the real
     ///   receiver over that batch `f_in`.
     pub fn run_local_replay<R: Read>(
         &mut self,
         batch_input: R,
         progress: Option<&mut dyn crate::TransferProgressCallback>,
     ) -> io::Result<TransferStats> {
-        // upstream: main.c:1381 `!read_batch` keeps the batch f_in unmultiplexed.
+        // upstream: main.c:1499 `!read_batch` keeps the batch f_in unmultiplexed.
         self.local_replay = true;
         // The sender-driven replay drive reports no per-file progress
         // (upstream's replay generator writes progress into a dead pipe);
@@ -161,17 +161,17 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1401-1410` - `client_run()` gates the entire receive on
+    /// - `main.c:1523-1532` - `client_run()` gates the entire receive on
     ///   `if (flist && flist->used > 0)`. With no entries it takes the `else`
     ///   arm (`handle_stats(-1); output_summary();`) and returns without ever
     ///   calling `do_recv()`.
-    /// - `main.c:981-987` - the peer sender bailed out at
+    /// - `main.c:1038-1044` - the peer sender bailed out at
     ///   `if (!flist || flist->used == 0) exit_cleanup(0)` (mirrored in
     ///   `generator::transfer::orchestrator`), so it never reads an ndx, never
     ///   writes its stats trailer, and never joins the goodbye handshake.
     ///
     /// Client-side only, exactly as upstream: `do_server_recv()` has no such
-    /// gate and calls `do_recv()` unconditionally (`main.c:1219-1263`).
+    /// gate and calls `do_recv()` unconditionally (`main.c:1329-1377`).
     pub(in crate::receiver) const fn is_empty_client_flist(&self, file_count: usize) -> bool {
         file_count == 0 && self.config.connection.client_mode
     }
@@ -179,7 +179,7 @@ impl ReceiverContext {
     /// Ends a client receive that was handed an empty file list, without
     /// entering the transfer loop or the finalization exchange.
     ///
-    /// Mirrors the `else` arm of `main.c:1407-1410`: no ndx is written, no
+    /// Mirrors the `else` arm of `main.c:1529-1532`: no ndx is written, no
     /// stats trailer is read, and the goodbye handshake is skipped, because the
     /// peer sender already exited. Reading for any of them would block until
     /// the connection died, which is how this surfaced - the client reported
@@ -189,16 +189,16 @@ impl ReceiverContext {
     /// deliver before it exited, from both wire encodings upstream uses:
     ///
     /// - the file-list end marker, when the peer negotiated a safe incremental
-    ///   file list (`flist.c:2748-2757` -> `write_end_of_flist(f, 1)`), and
-    /// - a `MSG_IO_ERROR` frame otherwise (`flist.c:2793-2795`), which arrives
+    ///   file list (`flist.c:2836-2845` -> `write_end_of_flist(f, 1)`), and
+    /// - a `MSG_IO_ERROR` frame otherwise (`flist.c:2881-2883`), which arrives
     ///   interleaved with the list itself and has therefore already been folded
     ///   into the reader by the time the list ends - exactly how upstream's
     ///   global `io_error` picks it up before `client_run()` tests the list.
     ///
-    /// `cleanup.c:217-218` turns `IOERR_GENERAL` into exit 23 (`RERR_PARTIAL`),
+    /// `cleanup.c:236-237` turns `IOERR_GENERAL` into exit 23 (`RERR_PARTIAL`),
     /// while a genuinely empty-but-clean list still exits 0. Byte counters stay
     /// at whatever this process itself observed, matching `handle_stats(-1)`,
-    /// which skips the wire read for `f < 0 && !am_sender` (`main.c:362-363`).
+    /// which skips the wire read for `f < 0 && !am_sender` (`main.c:388-389`).
     pub(in crate::receiver) fn finish_empty_client_flist<R: Read, W: Write + ?Sized>(
         &mut self,
         reader: &mut crate::reader::ServerReader<R>,
@@ -217,8 +217,8 @@ impl ReceiverContext {
 
         Ok(TransferStats {
             io_error: self.flist_reader_io_error() | self.flist_io_error | reader.take_io_error(),
-            // upstream: log.c:390-391 - an empty list is exactly what a missing
-            // source argument produces, and `flist.c:2671` leaves io_error clear
+            // upstream: log.c:586-587 - an empty list is exactly what a missing
+            // source argument produces, and `flist.c:2759` leaves io_error clear
             // for it, so the MSG_ERROR_XFER frames read while draining the list
             // are the only evidence the run must exit 23.
             got_xfer_error: reader.xfer_error_count() > 0 || logging::xfer_error_reported(),
@@ -242,10 +242,10 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:710-711` - `handle_delayed_updates()` at `phase == 2`.
-    /// - `receiver.c:567-568` - only after the delayed rename does
-    ///   `send_msg_success()` drive `finish_hard_link()` (`hlink.c:475`,
-    ///   `generator.c:2169`) to link the leader's followers.
+    /// - `receiver.c:755-756` - `handle_delayed_updates()` at `phase == 2`.
+    /// - `receiver.c:594-595` - only after the delayed rename does
+    ///   `send_msg_success()` drive `finish_hard_link()` (`hlink.c:510`,
+    ///   `generator.c:3131`) to link the leader's followers.
     pub(in crate::receiver) fn finalize_delayed_updates_and_hardlinks<W>(
         &mut self,
         dest_dir: &Path,
@@ -275,7 +275,7 @@ impl ReceiverContext {
             // on, and the metadata options applied to a `--backup-dir` parent
             // created on demand - the same three the disk-commit path supplies.
             // Upstream reaches them as file-scope globals that `make_backup()`
-            // (backup.c:437) consults directly; [`BackupEnv`] is oc's explicit
+            // (backup.c:980) consults directly; [`BackupEnv`] is oc's explicit
             // spelling of that ambient state.
             let metadata_opts = self.build_metadata_options();
             let env = BackupEnv {
@@ -305,7 +305,7 @@ impl ReceiverContext {
                 );
             }
             self.flist_io_error |= sweep.io_error();
-            // upstream: receiver.c:730-731 - the confirmation a staged file
+            // upstream: receiver.c:777-778 - the confirmation a staged file
             // withheld at commit time goes out only for the renames that landed.
             for &renamed in &sweep.renamed {
                 self.note_hardlink_verified(renamed);
@@ -328,7 +328,7 @@ impl ReceiverContext {
     /// as `partial_dir_fname()` returns it, relative to the destination root
     /// for the default `.~tmp~` and verbatim for an absolute `--partial-dir`.
     ///
-    /// upstream: receiver.c:725-727 - `rsyserr(FERROR_XFER, errno, "rename
+    /// upstream: receiver.c:770-772 - `rsyserr(FERROR_XFER, errno, "rename
     /// failed for %s (from %s)", full_fname(fname), partialptr)`.
     fn delayed_rename_failure_line(
         &self,
@@ -362,7 +362,7 @@ impl ReceiverContext {
     /// # Upstream Reference
     ///
     /// - `backup.c:make_backup()` - the hardlink/rename/copy backup tier.
-    /// - `generator.c:2280-2288` - `read_batch` with `make_backups > 0` still
+    /// - `generator.c:2762-2768` - `read_batch` with `make_backups > 0` still
     ///   resolves the backup name and preserves the pre-image before overwrite.
     pub(in crate::receiver) fn backup_existing_dest(
         &self,
@@ -381,7 +381,7 @@ impl ReceiverContext {
             sandbox,
         );
         if let Some(notice) = make_backup(file_path, &backup_config, env)? {
-            // upstream: backup.c:432-433 - INFO_GTE(BACKUP, 1) "backed up X to Y".
+            // upstream: backup.c:975-976 - INFO_GTE(BACKUP, 1) "backed up X to Y".
             info_log!(
                 Backup,
                 1,
@@ -421,9 +421,9 @@ impl ReceiverContext {
     /// backup name before the first write, so the destination inode itself is
     /// rewritten.
     ///
-    /// upstream: generator.c:2323-2343 - with `--inplace` the backup is a
+    /// upstream: generator.c:2763-2768 - with `--inplace` the backup is a
     /// copy (`make_backup(fname, True)`), not the rename the temp-file path
-    /// uses; backup.c:432-433 prints "backed up X to Y" under INFO(BACKUP).
+    /// uses; backup.c:975-976 prints "backed up X to Y" under INFO(BACKUP).
     pub(in crate::receiver) fn backup_existing_dest_by_copy(
         &self,
         dest_dir: &Path,
@@ -457,15 +457,15 @@ impl ReceiverContext {
     ///
     /// Covers `--delete-before` and `--delete-during` (each an immediate sweep
     /// here) and `--delete-delay` (which *decides* its victim set here, deferring
-    /// the unlink to the late site - upstream generator.c:2357-2370 calls
+    /// the unlink to the late site - upstream generator.c:2791-2805 calls
     /// `delete_in_dir()` during the walk, and `delete_during == 2` records the
     /// victim via `remember_delete()` rather than unlinking). `--delete-after`
     /// alone does nothing early. The phase dispatch in
     /// [`run_receiver_delete_pass`](Self::run_receiver_delete_pass) picks
     /// immediate-vs-collect per mode.
     ///
-    /// upstream: generator.c:2322-2323 (`delete_before` -> `do_delete_pass()` up
-    /// front), generator.c:2315-2327 (`delete_during` / `delete_during == 2`
+    /// upstream: generator.c:2762-2763 (`delete_before` -> `do_delete_pass()` up
+    /// front), generator.c:3326-3338 (`delete_during` / `delete_during == 2`
     /// decide as each directory is entered during the loop).
     pub(in crate::receiver) fn delete_pass_is_early(&self) -> bool {
         self.config.flags.delete && !self.config.deletion.delete_after
@@ -485,7 +485,7 @@ impl ReceiverContext {
     /// yet the unlink and `*deleting` output happen after the whole transfer -
     /// so a mid-transfer abort leaves the stale file in place.
     ///
-    /// upstream: generator.c:2468-2471 - `do_delayed_deletions()` (delay) and
+    /// upstream: generator.c:2922-2924 - `do_delayed_deletions()` (delay) and
     /// `do_delete_pass()` (after) both run after `generate_files()` finishes.
     pub(in crate::receiver) fn delete_pass_is_late(&self) -> bool {
         self.config.flags.delete && self.config.deletion.late_delete
@@ -503,21 +503,21 @@ impl ReceiverContext {
     /// extraneous and unlink them. Upstream never tests this at delete time;
     /// its call sites make it true by construction:
     ///
-    /// - `compat.c:171-177` `set_allow_inc_recurse()` - `--delete-before` and
+    /// - `compat.c:176-182` `set_allow_inc_recurse()` - `--delete-before` and
     ///   `--delete-after` on the receiving side disable INC_RECURSE outright,
-    ///   so both `do_delete_pass()` sites (`generator.c:2753-2754` before the
-    ///   walk, `generator.c:2901-2902` after it) only ever sweep against an
+    ///   so both `do_delete_pass()` sites (`generator.c:3290-3291` before the
+    ///   walk, `generator.c:3451-3452` after it) only ever sweep against an
     ///   eagerly built, complete list.
-    /// - `generator.c:2780-2801` - the per-directory `delete_in_dir()` under
+    /// - `generator.c:3317-3338` - the per-directory `delete_in_dir()` under
     ///   INC_RECURSE runs exactly when `cur_flist` IS that directory's fully
     ///   received segment, and its keep-set probe is scoped to that segment
-    ///   (`generator.c:347` `flist_find_ignore_dirness(cur_flist, fp)`).
-    /// - `generator.c:2836-2845` + `generator.c:2899-2900` - the closing
+    ///   (`generator.c:408` `flist_find_ignore_dirness(cur_flist, fp)`).
+    /// - `generator.c:3373-3382` + `generator.c:3449-3450` - the closing
     ///   `delete_in_dir(NULL, ..)` and `do_delayed_deletions()` run only after
     ///   the `do {..} while (cur_flist->next)` loop consumed every list; its
     ///   inner wait breaks on `cur_flist->next || flist_eof`
-    ///   (`generator.c:2838`), so both sites are downstream of `flist_eof`
-    ///   (`flist.c:114` - "all the file-lists are now known").
+    ///   (`generator.c:3375`), so both sites are downstream of `flist_eof`
+    ///   (`flist.c:118` - "all the file-lists are now known").
     ///
     /// The oc translation of that invariant: without INC_RECURSE the single
     /// list arrives whole and is complete by construction (`receive.rs` sets
@@ -546,19 +546,19 @@ impl ReceiverContext {
     ///
     /// `--delete-delay` defers whatever else is set: a `--max-delete` cap or a
     /// `--one-file-system` boundary is applied as each remembered entry is
-    /// removed (delete.c:217, delete.c:144), not while it is remembered.
+    /// removed (delete.c:307, delete.c:206), not while it is remembered.
     ///
     /// Under `--list-only` no phase does anything: listing never changes the
     /// destination.
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:405-407` - `do_delete_pass()` returns under `list_only`
-    /// - `generator.c:358` - `do_delete_pass()` tree sweep (before/after)
-    /// - `generator.c:279` - `delete_in_dir()` per-directory candidate check
-    /// - `generator.c:157` - `remember_delete()` records a delay victim
-    /// - `generator.c:2419` - `do_delayed_deletions()` unlinks delay victims
-    /// - `exclude.c:875` - `change_local_filter_dir()` reloads dest `.rsync-filter`
+    /// - `generator.c:431-433` - `do_delete_pass()` returns under `list_only`
+    /// - `generator.c:425` - `do_delete_pass()` tree sweep (before/after)
+    /// - `generator.c:346` - `delete_in_dir()` per-directory candidate check
+    /// - `generator.c:226` - `remember_delete()` records a delay victim
+    /// - `generator.c:3443` - `do_delayed_deletions()` unlinks delay victims
+    /// - `exclude.c:974` - `change_local_filter_dir()` reloads dest `.rsync-filter`
     pub(in crate::receiver) fn run_receiver_delete_pass<W>(
         &mut self,
         phase: DeletePassPhase,
@@ -570,7 +570,7 @@ impl ReceiverContext {
     where
         W: Write + crate::writer::MsgInfoSender + ?Sized,
     {
-        // upstream: generator.c:405-407 do_delete_pass() returns at once under
+        // upstream: generator.c:431-433 do_delete_pass() returns at once under
         // list_only - a listing only prints the file list, and the one-operand
         // form lists into the current directory, which a sweep would empty.
         if self.config.flags.list_only {
@@ -583,7 +583,7 @@ impl ReceiverContext {
         // freed segment still lists. That is a driver bug, not a peer or
         // filesystem condition, so it aborts the transfer rather than risking
         // the unlink. The delay execution only replays victims decided earlier
-        // (upstream generator.c:2991-2992 `do_delayed_deletions()` reads the
+        // (upstream generator.c:3449-3450 `do_delayed_deletions()` reads the
         // deldelay buffer, never the file list), so it needs no complete list.
         let scans_whole_list = phase == DeletePassPhase::Early || self.config.deletion.delete_after;
         if scans_whole_list && !self.delete_pass_flist_complete() {
@@ -598,8 +598,8 @@ impl ReceiverContext {
         }
 
         // The I/O-error guard withholds decisions, not replays: upstream tests
-        // it in delete_in_dir() (generator.c:304-311), where a delay victim is
-        // recorded, while do_delayed_deletions() (generator.c:265-278) unlinks
+        // it in delete_in_dir() (generator.c:365-372), where a delay victim is
+        // recorded, while do_delayed_deletions() (generator.c:317-339) unlinks
         // every record unconditionally.
         if scans_whole_list && self.io_error_blocks_deletion(stats.io_error, writer) {
             return Ok(());
@@ -612,7 +612,7 @@ impl ReceiverContext {
         match phase {
             DeletePassPhase::Early => {
                 if delay {
-                    // upstream: generator.c:380 remember_delete() records each
+                    // upstream: generator.c:406 remember_delete() records each
                     // victim during the walk; the unlink is deferred.
                     let (victims, io_bits) = self.collect_delayed_deletions(
                         dest_dir,
@@ -633,7 +633,7 @@ impl ReceiverContext {
                 }
             }
             DeletePassPhase::Late => {
-                // upstream: generator.c:2991-2994 - the late sweep follows the
+                // upstream: generator.c:3449-3452 - the late sweep follows the
                 // generate loop, so its deletion rows print after every name
                 // and itemize row; release the deferred client rows first.
                 self.flush_names_all()?;
@@ -647,7 +647,7 @@ impl ReceiverContext {
                         stats,
                     )?;
                 } else if delay {
-                    // upstream: generator.c:2991-2992 do_delayed_deletions()
+                    // upstream: generator.c:3449-3450 do_delayed_deletions()
                     // unlinks the remembered victims after the whole transfer
                     // has completed.
                     let (delete_stats, io_bits) = if self.delete_pass_uses_serial_executor() {
@@ -673,7 +673,7 @@ impl ReceiverContext {
                     stats.delete_stats = delete_stats;
                     // Carry the per-type counters into the receiver context so the
                     // goodbye handshake can emit NDX_DEL_STATS to the peer sender.
-                    // upstream: generator.c:2480-2483 - late write_del_stats().
+                    // upstream: generator.c:3461-3464 - late write_del_stats().
                     self.pending_del_stats = delete_stats;
                 }
             }
@@ -686,15 +686,15 @@ impl ReceiverContext {
     /// Must run after the sender's final `NDX_DONE` has been read (see
     /// `finalize_transfer`): `sender_io_error` carries the sender's
     /// `MSG_IO_ERROR` bits, which it writes just before that `NDX_DONE`
-    /// (sender.c:811-820) and which the receiver folds into `io_error`
-    /// (io.c:1740-1747) before the generator's late sweep consults
-    /// `delete_in_dir()`'s guard (generator.c:304-311).
+    /// (sender.c:909-918) and which the receiver folds into `io_error`
+    /// (io.c:1852-1859) before the generator's late sweep consults
+    /// `delete_in_dir()`'s guard (generator.c:365-372).
     ///
     /// The sweep runs only after every file (including each destination
     /// `.rsync-filter` and any `--delay-updates` staged file) has landed, so
     /// per-directory merge protect rules apply at delete time
-    /// (generator.c:2899-2902). `touch_up_dirs` follows so parent mtimes the
-    /// deletions changed are re-applied (generator.c:2922-2924).
+    /// (generator.c:3449-3452). `touch_up_dirs` follows so parent mtimes the
+    /// deletions changed are re-applied (generator.c:3472-3474).
     pub(in crate::receiver) fn run_late_delete_and_touch_up<W>(
         &mut self,
         sender_io_error: i32,
@@ -732,7 +732,7 @@ impl ReceiverContext {
     /// Reports the run's `--max-delete` refusals once and folds the outcome
     /// into `stats`.
     ///
-    /// upstream: generator.c:2996-3001 - after the `--delete-after` sweep and
+    /// upstream: generator.c:3454-3459 - after the `--delete-after` sweep and
     /// before `touch_up_dirs()`, one warning carries every sweep's and every
     /// make-room's `skipped_deletes`.
     fn settle_delete_limit<W>(&self, writer: &mut W, stats: &mut TransferStats)
@@ -747,7 +747,7 @@ impl ReceiverContext {
     /// True when a general I/O error withholds deletion, printing the notice
     /// the first time.
     ///
-    /// upstream: generator.c:339-346 delete_in_dir() - if the sender hit a
+    /// upstream: generator.c:365-372 delete_in_dir() - if the sender hit a
     /// general I/O error while scanning the source, its file list may be
     /// incomplete, so deleting dest files that merely never got listed would
     /// lose data. Every later deletion is skipped and the notice printed once
@@ -783,7 +783,7 @@ impl ReceiverContext {
     /// `--delete-during` (plain `--delete` at protocol 30+) and
     /// `--delete-delay`. Upstream's `delete_during` (1 or 2).
     ///
-    /// upstream: compat.c:173-178 keeps `--delete-before` / `--delete-after`
+    /// upstream: compat.c:177-182 keeps `--delete-before` / `--delete-after`
     /// off an INC_RECURSE receiver, so these are the only modes such a walk
     /// sees.
     fn deletes_during_walk(&self) -> bool {
@@ -820,8 +820,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2780-2798` - `delete_in_dir()` for `cur_flist`'s parent.
-    /// - `generator.c:285-356` - `delete_in_dir()`.
+    /// - `generator.c:3317-3335` - `delete_in_dir()` for `cur_flist`'s parent.
+    /// - `generator.c:346-417` - `delete_in_dir()`.
     pub(in crate::receiver) fn delete_in_segment<W>(
         &mut self,
         segment_idx: usize,
@@ -837,7 +837,7 @@ impl ReceiverContext {
         use crate::receiver::directory::deletion::DeleteScope;
         use crate::receiver::file_list::DirSlot;
 
-        // upstream: generator.c:2877 `delete_during && dry_run < 2 && !list_only`.
+        // upstream: generator.c:3328 `delete_during && dry_run < 2 && !list_only`.
         if !self.deletes_during_walk() || self.config.flags.list_only {
             return Ok(());
         }
@@ -851,7 +851,7 @@ impl ReceiverContext {
                 crate::role_trailer::receiver()
             )));
         }
-        // upstream: generator.c:2866-2867 - only a list with a parent.
+        // upstream: generator.c:3317-3318 - only a list with a parent.
         let Some(dir_ndx) = self.segment_parent_dir_ndx[segment_idx] else {
             return Ok(());
         };
@@ -865,17 +865,17 @@ impl ReceiverContext {
         };
         let (content_dir, top_dir) = (*content_dir, *top_dir);
         let dir = crate::receiver::file_list::strip_leading_slashes(name).to_path_buf();
-        // upstream: generator.c:2877 `!(fp->flags & FLAG_MISSING_DIR)` - the
+        // upstream: generator.c:3328 `!(fp->flags & FLAG_MISSING_DIR)` - the
         // parent could not be created, so there is nothing to scan.
         if failed_dirs.failed_ancestor(&dir).is_some() {
             return Ok(());
         }
-        // upstream: generator.c:2878-2886 - a non-content parent only gets
+        // upstream: generator.c:3329-3337 - a non-content parent only gets
         // change_local_filter_dir(); the scan reloads merge files per directory.
         if !content_dir {
             return Ok(());
         }
-        // upstream: generator.c:336-337 - the keepalive precedes the io_error test.
+        // upstream: generator.c:362-363 - the keepalive precedes the io_error test.
         writer.maybe_send_keepalive_once_written()?;
         if self.io_error_blocks_deletion(stats.io_error, writer) {
             return Ok(());
@@ -899,11 +899,11 @@ impl ReceiverContext {
         )?;
         stats.io_error |= io_bits;
         if collect_only {
-            // upstream: generator.c:387-388 remember_delete() for --delete-delay.
+            // upstream: generator.c:413-414 remember_delete() for --delete-delay.
             self.delayed_delete_victims.extend(victims);
         }
-        // upstream: delete.c:241-256 - one global stats.deleted_* tally feeds
-        // the single NDX_DEL_STATS frame (main.c:228-240).
+        // upstream: delete.c:350-365 - one global stats.deleted_* tally feeds
+        // the single NDX_DEL_STATS frame (main.c:250-262).
         self.pending_del_stats.merge(&delete_stats);
         self.add_skipped_deletes(skipped);
         Ok(())
@@ -931,7 +931,7 @@ impl ReceiverContext {
         stats.delete_stats = delete_stats;
         // Carry the per-type counters into the receiver context so the goodbye
         // handshake can emit NDX_DEL_STATS to the peer sender.
-        // upstream: generator.c:2436-2441 - write_del_stats() emission.
+        // upstream: generator.c:2889-2894 - write_del_stats() emission.
         self.pending_del_stats = delete_stats;
         Ok(())
     }
@@ -968,7 +968,7 @@ fn sweep_rename(old_path: &Path, new_path: &Path) -> io::Result<()> {
 /// Renames all delayed-update files from their staging paths to their final
 /// destinations, removing each emptied staging directory as it goes.
 ///
-/// Mirrors upstream `receiver.c:704-733 handle_delayed_updates()` which
+/// Mirrors upstream `receiver.c:749-780 handle_delayed_updates()` which
 /// iterates `delayed_bits`, renames each file from its `partial_dir_fname()`
 /// path to the final destination, and calls `handle_partial_dir(PDIR_DELETE)`.
 ///
@@ -977,23 +977,23 @@ fn sweep_rename(old_path: &Path, new_path: &Path) -> io::Result<()> {
 /// absolute value. [`engine::remove_partial_dir`] owns the rule.
 ///
 /// When `backup_config` is `Some`, backs up the existing destination file
-/// before the rename (upstream: `receiver.c:554 make_backup(fname, False)`).
+/// before the rename (upstream: `receiver.c:581 make_backup(fname, False)`).
 ///
 /// A failure does not abort the sweep - remaining files are still renamed -
 /// but the two failure kinds part company, exactly as upstream's do:
 ///
 /// - A failed BACKUP skips the staged rename for that file
-///   (`receiver.c:710` - `if (make_backups > 0 && !make_backup(fname, False))
+///   (`receiver.c:755` - `if (make_backups > 0 && !make_backup(fname, False))
 ///   continue;`). Renaming anyway would overwrite the very pre-image the
 ///   backup was meant to preserve, leaving no copy of it anywhere. The
 ///   diagnostic `make_backup()` prints is `FERROR`, which carries no
-///   exit-code bit (log.c:336-341), so the run's status is unchanged -
+///   exit-code bit (log.c:605-610), so the run's status is unchanged -
 ///   measured against rsync 3.5.1.
-/// - A failed RENAME is `rsyserr(FERROR_XFER, ...)` (`receiver.c:725-728`),
+/// - A failed RENAME is `rsyserr(FERROR_XFER, ...)` (`receiver.c:770-773`),
 ///   which sets `got_xfer_error` and forces exit 23 (`RERR_PARTIAL`). The
 ///   failure is returned in [`DelayedSweep::failed`] for the caller to report
 ///   to the peer, and [`DelayedSweep::io_error`] carries the bit
-///   (log.c:309-316, cleanup.c:210-218, main.c:1648-1649).
+///   (log.c:585-591, cleanup.c:229-237, main.c:1842-1843).
 ///
 /// The rename half matters on Linux kernels 5.13-5.18: those have Landlock but
 /// lack `LANDLOCK_ACCESS_FS_REFER` (added in 5.19), so the cross-directory
@@ -1003,7 +1003,7 @@ fn sweep_rename(old_path: &Path, new_path: &Path) -> io::Result<()> {
 ///
 /// Only a file whose rename landed is listed in [`DelayedSweep::renamed`]:
 /// that is the `MSG_SUCCESS` upstream sends from inside the loop
-/// (`receiver.c:730-731`), and withholding it for a skipped or failed entry is
+/// (`receiver.c:777-778`), and withholding it for a skipped or failed entry is
 /// what keeps `--remove-source-files` from unlinking the only copy.
 pub(in crate::receiver) fn handle_delayed_updates(
     delayed: &[DelayedUpdate],
@@ -1018,13 +1018,13 @@ pub(in crate::receiver) fn handle_delayed_updates(
 
     for update in delayed {
         let (staging_path, final_path) = (&update.staging, &update.final_path);
-        // upstream: receiver.c:710 - `if (make_backups > 0 && !make_backup(fname,
+        // upstream: receiver.c:755 - `if (make_backups > 0 && !make_backup(fname,
         // False)) continue;`. This is the SAME `make_backup(fname, False)` that
-        // `finish_transfer()` calls (rsync.c:739), so the sweep is a second
+        // `finish_transfer()` calls (rsync.c:766), so the sweep is a second
         // CALLER of the ladder, never a second implementation of it. Routing it
         // here inherits every tier upstream has: the hard-link tier
-        // (backup.c:200-207), the confined rename, and the cross-device
-        // `copy_file()` fallback (backup.c:414 `make_backup: COPY`).
+        // (backup.c:492-499), the confined rename, and the cross-device
+        // `copy_file()` fallback (backup.c:957 `make_backup: COPY`).
         //
         // A rename-only backup here fails on exactly the shape the copy tier
         // exists for - a `--backup-dir` on another filesystem. The `EXDEV`
@@ -1033,13 +1033,13 @@ pub(in crate::receiver) fn handle_delayed_updates(
         // keeps its pre-transfer contents. Measured against rsync 3.5.0 over a
         // daemon push with the backup dir on a separate mount.
         if let Some(ref bc) = backup_config {
-            // upstream: backup.c:276 - `x_lstat(fname, ...) < 0` returns 3
+            // upstream: backup.c:807 - `x_lstat(fname, ...) < 0` returns 3
             // ("nothing to keep"), which is truthy, so an absent destination is
             // a success that still renames. `make_backup` mirrors that as
             // `Ok(None)`.
             match make_backup(final_path, bc, env) {
                 Ok(Some(notice)) => {
-                    // upstream: backup.c:352-353 - INFO_GTE(BACKUP, 1)
+                    // upstream: backup.c:975-976 - INFO_GTE(BACKUP, 1)
                     // `rprintf(FINFO, "backed up %s to %s\n", fname, buf)` on the
                     // `success:` label, whichever mechanism ran. The ladder
                     // already emitted the matching DEBUG_GTE(BACKUP, 1)
@@ -1066,14 +1066,14 @@ pub(in crate::receiver) fn handle_delayed_updates(
                     continue;
                 }
                 Err(e) => {
-                    // upstream: receiver.c:710 - `!make_backup(...)` skips
+                    // upstream: receiver.c:755 - `!make_backup(...)` skips
                     // straight to the next delayed entry. The staged file stays
                     // in the partial dir and the destination keeps its
                     // pre-transfer contents, so the pre-image the backup could
                     // not preserve is not destroyed instead.
                     //
                     // No io_error bit: make_backup() reports through FERROR,
-                    // which log.c:336-341 routes to stderr without setting
+                    // which log.c:605-610 routes to stderr without setting
                     // got_xfer_error, so upstream still exits 0 here.
                     eprintln!(
                         "rsync: backup failed for {}: {}",
@@ -1085,7 +1085,7 @@ pub(in crate::receiver) fn handle_delayed_updates(
             }
         }
 
-        // upstream: receiver.c:556-558 - DEBUG_GTE(RECV, 1) rename notice
+        // upstream: receiver.c:583-585 - DEBUG_GTE(RECV, 1) rename notice
         debug_log!(
             Recv,
             1,
@@ -1094,7 +1094,7 @@ pub(in crate::receiver) fn handle_delayed_updates(
             fast_io::plain_path(final_path).display()
         );
 
-        // upstream: receiver.c:562 - do_rename(partialptr, fname)
+        // upstream: receiver.c:589 - do_rename(partialptr, fname)
         if let Err(e) = sweep_rename(staging_path, final_path) {
             // upstream: rsyserr(FERROR_XFER, ...) sets got_xfer_error ->
             // RERR_PARTIAL (exit 23). On kernels 5.13-5.18 the Landlock
@@ -1105,11 +1105,11 @@ pub(in crate::receiver) fn handle_delayed_updates(
             continue;
         }
 
-        // upstream: receiver.c:730-731 - send_msg_success(fname, ndx), on the
+        // upstream: receiver.c:777-778 - send_msg_success(fname, ndx), on the
         // rename's success branch only.
         sweep.renamed.push(update.file_index);
 
-        // upstream: receiver.c:732 - handle_partial_dir(partialptr, PDIR_DELETE)
+        // upstream: receiver.c:779 - handle_partial_dir(partialptr, PDIR_DELETE)
         // fires per file on the rename's success branch rather than as a
         // deferred sweep over the distinct parents. That ordering is what makes
         // the unchecked rmdir correct when two entries stage in one directory:
@@ -1191,7 +1191,7 @@ mod tests {
             ..Default::default()
         };
         // upstream: the batch is applied by the receiving *client*, so the
-        // empty-list short-circuit (main.c:1407-1410) is reachable.
+        // empty-list short-circuit (main.c:1529-1532) is reachable.
         config.connection.client_mode = true;
         ReceiverContext::new_for_test(&handshake, config)
     }
@@ -1233,7 +1233,7 @@ mod tests {
             "no delta data is applied for an empty recorded batch"
         );
         // The mechanism must have kept the batch f_in unmultiplexed the whole
-        // way through (upstream main.c:1381 `!read_batch`).
+        // way through (upstream main.c:1499 `!read_batch`).
         assert!(!ctx.should_activate_input_multiplex());
     }
 
@@ -1242,7 +1242,7 @@ mod tests {
     /// untouched.
     ///
     /// WHY: upstream gates every `io_start_multiplex_in(f_in)` on `!read_batch`
-    /// (main.c:1377-1384) because the batch file was never framed. Without the
+    /// (main.c:1499-1506) because the batch file was never framed. Without the
     /// gate the receiver would try to demux raw batch bytes as `MSG_DATA`
     /// frames and desync immediately.
     #[test]
@@ -1278,7 +1278,7 @@ mod tests {
     /// WHY: this is the A2 seam. Upstream's `--read-batch` skips negotiation and
     /// reads the recorded protocol/compat/seed back from the batch fd
     /// (`compat.c` `setup_protocol()` under `read_batch`; the values
-    /// `io.c:2559-2562` teed at capture). The replay receiver must run against
+    /// `io.c:2694-2697` teed at capture). The replay receiver must run against
     /// the SAME protocol/seed/compat the batch was recorded under or its
     /// file-list decode and basis checksums desync. The header is round-tripped
     /// through the batch reader's own [`BatchHeader::read_from`] so the parse is
@@ -1329,7 +1329,7 @@ mod tests {
     /// replay receiver's compat state is absent - never a phantom zero.
     ///
     /// WHY: upstream writes the compat varint only for protocol >= 30
-    /// (`io.c:2560-2561`), and [`BatchHeader::read_from`] mirrors that by
+    /// (`io.c:2695-2696`), and [`BatchHeader::read_from`] mirrors that by
     /// reading it only then. `for_batch_replay` must carry that `None` through
     /// (leaving `compat_flags()` `None`, exactly as a legacy live negotiation
     /// would) while still pinning the recorded protocol and seed.
@@ -1415,8 +1415,8 @@ mod tests {
     /// the replaying destination lacks must replay to a clean no-op finish.
     ///
     /// WHY: upstream's `--read-batch` receiver obeys the stream
-    /// (`receiver.c:844-878` reads each recorded row; the replaying
-    /// generator's own requests fall into a dead-end pipe, `main.c:652-664`).
+    /// (`receiver.c:895-952` reads each recorded row; the replaying
+    /// generator's own requests fall into a dead-end pipe, `main.c:674-686`).
     /// The record-time generator saw an up-to-date destination and requested
     /// nothing, so the batch body is just the phase `NDX_DONE`s, the stats
     /// trailer, and the goodbye. A lockstep request/echo drive would plan a
@@ -1453,8 +1453,8 @@ mod tests {
         let mut ctx = ReceiverContext::new_for_test(&handshake, config);
 
         // Recorded body: a one-file flist, then no transfer rows at all -
-        // three phase NDX_DONEs (receiver.c:825 max_phase = 2), the sender's
-        // five varlong30 stats (main.c:362-373), and the goodbye NDX_DONE.
+        // three phase NDX_DONEs (receiver.c:872 max_phase = 2), the sender's
+        // five varlong30 stats (main.c:384-395), and the goodbye NDX_DONE.
         let mut recorded = Vec::new();
         let mut flist_writer = FileListWriter::new(proto);
         let entry = FileEntry::new_file("absent.txt".into(), 42, 0o644);
@@ -1488,10 +1488,10 @@ mod tests {
     ///
     /// WHY: this is how `--read-batch` of an upstream multi-directory batch
     /// regressed. The recording sender echoes an `NDX_DONE` for every
-    /// remaining flist segment (`sender.c:249-257`) before its phase-end
+    /// remaining flist segment (`sender.c:260-268`) before its phase-end
     /// markers, and upstream's receiver consumes each by freeing
     /// `first_flist` and continuing WITHOUT a phase advance
-    /// (`receiver.c:695-705`). A replay loop that counts every `NDX_DONE` as
+    /// (`receiver.c:730-750`). A replay loop that counts every `NDX_DONE` as
     /// a phase transition leaves the loop early, decodes the segment echoes
     /// as the head of the stats trailer, and dies with an unexpected EOF
     /// ("failed to fill whole buffer") on the trailer's final varlong. Two
@@ -1533,7 +1533,7 @@ mod tests {
         let mut ctx = ReceiverContext::new_for_test(&handshake, config);
         // Stand in for an initial flist that carried the segment's parent
         // directory, so the sub-list's dir_ndx 0 passes the fail-closed
-        // range check (flist.c:3149-3152).
+        // range check (flist.c:3252-3255).
         ctx.dir_flist = DirFlist::with_active(["sub"]);
 
         // Recorded body: initial flist (one file), one sub-list segment
@@ -1593,9 +1593,9 @@ mod tests {
     ///
     /// WHY: under INC_RECURSE the record-time generator itemizes a directory
     /// only as the parent of its list, on `ndx = cur_flist->ndx_start - 1`
-    /// (generator.c:2780-2787); for the first list rooted at `.` that is NDX 0
-    /// (flist.c:3325-3337). Upstream's replaying receiver resolves it to
-    /// `dir_flist->files[cur_flist->parent_ndx]` (receiver.c:880-887). The gap
+    /// (generator.c:3317-3324); for the first list rooted at `.` that is NDX 0
+    /// (flist.c:3417-3429). Upstream's replaying receiver resolves it to
+    /// `dir_flist->files[cur_flist->parent_ndx]` (receiver.c:954-961). The gap
     /// NDX lies outside every segment, so a replay that only maps in-segment
     /// NDXs drops the row: `--read-batch` of an upstream push into an
     /// INC_RECURSE receiver lost the root's `.d..t...... ./` line.
@@ -1679,7 +1679,7 @@ mod tests {
     }
 
     /// Verifies the delayed rename sweep moves files from staging paths to
-    /// final destinations, matching upstream `receiver.c:435-463`.
+    /// final destinations, matching upstream `receiver.c:456-484`.
     #[test]
     fn handle_delayed_updates_renames_staged_files() {
         let dir = test_support::create_tempdir();
@@ -1753,8 +1753,8 @@ mod tests {
 
     /// An ABSOLUTE `--partial-dir` must survive the sweep.
     ///
-    /// upstream: `util1.c:1601-1602` - `handle_partial_dir(fname, PDIR_DELETE)`
-    /// returns immediately when `*partial_dir == '/'`, so `receiver.c:732` never
+    /// upstream: `util1.c:1723-1724` - `handle_partial_dir(fname, PDIR_DELETE)`
+    /// returns immediately when `*partial_dir == '/'`, so `receiver.c:779` never
     /// rmdir's an operator-named absolute staging directory. Measured against
     /// real rsync 3.5.0 over a daemon push with `-a --delay-updates
     /// --partial-dir=/pdir`: upstream leaves a pre-existing `/pdir` in place,
@@ -1781,7 +1781,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&final_path).unwrap(), "payload");
         assert!(
             partial_dir.is_dir(),
-            "an absolute --partial-dir must outlive the transfer (util1.c:1602)"
+            "an absolute --partial-dir must outlive the transfer (util1.c:1724)"
         );
     }
     /// Non-vacuity companion for
@@ -1810,7 +1810,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&final_path).unwrap(), "payload");
         assert!(
             !partial_dir.exists(),
-            "an emptied relative --partial-dir is rmdir'd (util1.c:1626)"
+            "an emptied relative --partial-dir is rmdir'd (util1.c:1748)"
         );
     }
     /// Verifies the sweep continues past a rename failure (matching upstream
@@ -1902,7 +1902,7 @@ mod tests {
     /// of a file that never reached the destination. The failed entry stays
     /// staged and the run is flagged for exit 23, as upstream's.
     ///
-    /// upstream: receiver.c:723-733 - `rsyserr(FERROR_XFER, ...)` on a failed
+    /// upstream: receiver.c:768-780 - `rsyserr(FERROR_XFER, ...)` on a failed
     /// `do_rename_at()`, `send_msg_success(fname, ndx)` only on its else branch.
     #[test]
     fn a_failed_delayed_rename_withholds_its_source_removal() {
@@ -1946,7 +1946,7 @@ mod tests {
     /// destination through `full_fname()`, the staged name relative to the
     /// destination root, then the errno text.
     ///
-    /// upstream: receiver.c:725-727; oracle `rsync 3.5.1` push into an
+    /// upstream: receiver.c:770-772; oracle `rsync 3.5.1` push into an
     /// immutable destination file printed
     /// `rsync: [receiver] rename failed for "/w/dst/a" (from .~tmp~/a):
     /// Operation not permitted (1)`.
@@ -2004,9 +2004,9 @@ mod tests {
     /// batch-only run changed nothing on the receiving side, so neither may
     /// confirm anything: the sender would delete the only copy.
     ///
-    /// upstream: generator.c:2295-2300 (`remove_source_files != 1`, then
-    /// `if (!dry_run) send_msg_success()`), generator.c:2057-2061 (a made
-    /// symlink, either spelling), io.c:1207 (`write_batch < 0`).
+    /// upstream: generator.c:2735-2740 (`remove_source_files != 1`, then
+    /// `if (!dry_run) send_msg_success()`), generator.c:2460-2464 (a made
+    /// symlink, either spelling), io.c:1286 (`write_batch < 0`).
     #[test]
     fn the_generator_confirms_a_settled_entry_as_upstream_does() {
         #[derive(Clone, Copy, Default)]
@@ -2128,10 +2128,10 @@ mod tests {
     /// `BackupConfig` is supplied.
     ///
     /// This is the receiver-side equivalent of upstream
-    /// `receiver.c:554-555 make_backup(fname, False)` -> `backup.c:make_backup`
+    /// `receiver.c:581-582 make_backup(fname, False)` -> `backup.c:make_backup`
     /// which renames the existing file out of the way and emits the
     /// `backed up X to Y` info_log via `INFO_GTE(BACKUP, 1)` at
-    /// `backup.c:352-353`. Upstream `testsuite/backup.test:43,56` greps for
+    /// `backup.c:975-976`. Upstream `testsuite/backup.test:43,56` greps for
     /// that exact line under `--info=BACKUP --delay-updates` so the rename
     /// must fire before the staged file replaces the destination.
     #[test]
@@ -2340,10 +2340,10 @@ mod tests {
     /// The `--delay-updates` sweep must reach the cross-device tier of the
     /// backup ladder, not just its rename tier.
     ///
-    /// upstream: `receiver.c:710` `handle_delayed_updates()` calls the same
-    /// `make_backup(fname, False)` as `finish_transfer()` (rsync.c:739), so a
+    /// upstream: `receiver.c:755` `handle_delayed_updates()` calls the same
+    /// `make_backup(fname, False)` as `finish_transfer()` (rsync.c:956), so a
     /// `--backup-dir` on another mount takes `copy_file()` + unlink
-    /// (`backup.c:414` `make_backup: COPY`) exactly as it does on the ordinary
+    /// (`backup.c:957` `make_backup: COPY`) exactly as it does on the ordinary
     /// commit path.
     ///
     /// Measured against rsync 3.5.0 over a daemon push with the backup dir on a
@@ -2414,7 +2414,7 @@ mod tests {
     /// Witnesses that the sweep enters the shared ladder at all.
     ///
     /// A non-directory standing where a `--backup-dir` subdirectory must go is
-    /// cleared by upstream's `copy_valid_path()` (`backup.c:61-154`), which
+    /// cleared by upstream's `copy_valid_path()` (`backup.c:63-440`), which
     /// `get_backup_name()` runs inside `make_backup()` - so it applies to the
     /// `--delay-updates` sweep exactly as it does to `finish_transfer()`. oc
     /// reaches it through `create_backup_path_parents`.
@@ -2599,7 +2599,7 @@ mod tests {
     /// propagates the error before reaching the sweep call in `pipelined.rs`),
     /// leaving staged files intact for the next resume attempt.
     ///
-    /// upstream: receiver.c:710-711 - handle_delayed_updates() only after
+    /// upstream: receiver.c:755-756 - handle_delayed_updates() only after
     /// successful completion of both transfer phases.
     #[test]
     fn interrupt_skips_sweep_files_persist_in_staging() {
@@ -2704,9 +2704,9 @@ mod tests {
     /// directory; unanchored, the path-based resolver follows the swap and the
     /// pre-image leaves the tree.
     ///
-    /// upstream: `receiver.c:710` - `if (make_backups > 0 && !make_backup(fname,
+    /// upstream: `receiver.c:755` - `if (make_backups > 0 && !make_backup(fname,
     /// False)) continue;`. This is the same `make_backup()` `finish_transfer()`
-    /// calls, and `make_backup()` (`backup.c:437-448`) raises
+    /// calls, and `make_backup()` (`backup.c:980-993`) raises
     /// `operator_path_resolve` for its whole body whichever caller entered it.
     #[cfg(unix)]
     #[test]
@@ -2798,10 +2798,10 @@ mod tests {
     /// its own arguments instead of a default. Both are needed - either half
     /// alone can be dropped without the other cell noticing.
     ///
-    /// upstream: `receiver.c:710-711` - `handle_delayed_updates()` runs at
+    /// upstream: `receiver.c:755-756` - `handle_delayed_updates()` runs at
     /// `phase == 2` inside the receiver, with the same ambient
     /// `operator_path_resolve` state `make_backup()` sets for itself
-    /// (`backup.c:437-448`).
+    /// (`backup.c:980-993`).
     #[cfg(unix)]
     #[test]
     fn delayed_update_finalizer_builds_the_backup_env_from_its_anchor() {

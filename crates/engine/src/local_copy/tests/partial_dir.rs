@@ -1528,7 +1528,7 @@ fn partial_dir_idempotent_transfer_with_existing_dest() {
 
 // upstream's `one_inplace`: an existing --partial-dir entry is the file the
 // reconstruction is written into, and it is renamed onto the destination on
-// commit (receiver.c:1212-1213, :1305-1316).
+// commit (receiver.c:1356-1357, :1465-1476).
 
 /// Sets up `dest/pdir/<name>` holding `old`, and `source` holding `new`.
 fn one_inplace_fixture(
@@ -1597,8 +1597,8 @@ fn copy_through_partial_dir_symlink(
     (destination, outside.join("source.bin"))
 }
 
-/// upstream: generator.c:2214-2220 - `link_stat()` resolves a relative
-/// `--partial-dir` with the secure walk (syscall.c:2471, :3103-3177), which
+/// upstream: generator.c:2649-2655 - `link_stat()` resolves a relative
+/// `--partial-dir` with the secure walk (syscall.c:2807, :3506-3580), which
 /// refuses a symlink to an absolute path. There is no `partialptr`, so the
 /// file is copied whole and the partial outside the destination is neither
 /// read nor written.
@@ -1619,7 +1619,7 @@ fn partial_dir_symlinked_to_an_absolute_path_is_not_staged_into() {
 }
 
 /// The same for a relative target that climbs above the destination; the walk
-/// refuses a `..` above its anchor (syscall.c:3108-3111).
+/// refuses a `..` above its anchor (syscall.c:3511-3514).
 #[cfg(unix)]
 #[test]
 fn partial_dir_symlinked_above_the_destination_is_not_staged_into() {
@@ -1656,7 +1656,7 @@ fn partial_dir_one_inplace_staging_is_byte_correct() {
     run_one_inplace_copy(&source, &destination, true);
 
     assert_eq!(fs::read(&destination).expect("read dest"), new);
-    // upstream: receiver.c:1316 - handle_partial_dir(partialptr, PDIR_DELETE)
+    // upstream: receiver.c:1476 - handle_partial_dir(partialptr, PDIR_DELETE)
     // still runs under one_inplace, so the emptied relative dir goes away.
     assert!(
         !partial_dir.exists(),
@@ -1684,7 +1684,7 @@ fn partial_dir_one_inplace_staging_is_byte_correct_with_delta() {
 /// partial-dir entry rather than through a temp beside the destination.
 ///
 /// `finish_transfer(fname, fnametmp, ...)` with `fnametmp == partialptr`
-/// (receiver.c:1305) is a rename, so the destination must end up wearing the
+/// (receiver.c:1465) is a rename, so the destination must end up wearing the
 /// inode the partial entry had. Before this staging existed the destination was
 /// a freshly created temp inode and the partial entry was unlinked, so this
 /// assertion fails on the old behaviour.
@@ -1711,7 +1711,7 @@ fn partial_dir_one_inplace_renames_the_partial_entry_onto_the_destination() {
 
 /// A partial-dir leaf that is a symlink is not upstream's `partialptr`:
 /// `link_stat(partialptr, &st, 0)` is an lstat and `S_ISREG` refuses it
-/// (generator.c:2173-2179), so the transfer stays on the temp+rename path and
+/// (generator.c:2649-2655), so the transfer stays on the temp+rename path and
 /// the symlink target is never written through.
 #[cfg(unix)]
 #[test]
@@ -1738,9 +1738,9 @@ fn partial_dir_symlink_leaf_is_not_a_one_inplace_target() {
     );
 }
 
-/// upstream: receiver.c:1307-1316 unlinks the partial-dir entry only when it
+/// upstream: receiver.c:1467-1476 unlinks the partial-dir entry only when it
 /// was the basis (`fnamecmp == partialptr`). A symlink there is never a
-/// `partialptr` (generator.c:2214-2216 needs `S_ISREG`), so rsync 3.5.2 leaves
+/// `partialptr` (generator.c:2649-2651 needs `S_ISREG`), so rsync 3.5.2 leaves
 /// it in place after the copy.
 #[cfg(unix)]
 #[test]

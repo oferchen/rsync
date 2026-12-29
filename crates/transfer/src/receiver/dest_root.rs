@@ -1,7 +1,7 @@
 //! Destination-root pre-flight for the receiver.
 //!
 //! Vets the destination operand the way upstream's get_local_name() does
-//! (main.c:753-870) and creates the destination root directory when the
+//! (main.c:782-924) and creates the destination root directory when the
 //! transfer needs one.
 
 use std::ffi::OsStr;
@@ -13,7 +13,7 @@ use logging::{ChangeDirFailed, ChangeDirStep};
 
 /// The failed pre-flight `mkdir` of the destination root.
 ///
-/// upstream: main.c:817-821 get_local_name() - `rsyserr(FERROR, errno,
+/// upstream: main.c:871-875 get_local_name() - `rsyserr(FERROR, errno,
 /// "mkdir %s failed", full_fname(dest_path))`, then `exit_cleanup(RERR_FILEIO)`.
 /// The make_path() failure under `--mkpath` takes the same `mkdir_error` label.
 #[derive(Debug)]
@@ -69,25 +69,25 @@ impl std::error::Error for DestRootMkdirError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectStep {
     /// The destination could not be stat()ed for a reason other than its
-    /// absence. upstream: main.c:798-803 - `ERROR: cannot stat destination %s`.
+    /// absence. upstream: main.c:847-852 - `ERROR: cannot stat destination %s`.
     Stat,
     /// The destination directory exists but cannot be entered.
-    /// upstream: main.c:776-781 - `change_dir#1 %s failed`.
+    /// upstream: main.c:808-813 - `change_dir#1 %s failed`.
     ChangeDir1,
     /// The destination directory this run creates could not be entered.
-    /// upstream: main.c:836-840 - `change_dir#2 %s failed`.
+    /// upstream: main.c:890-894 - `change_dir#2 %s failed`.
     ChangeDir2,
     /// A lone non-directory's destination parent could not be entered.
-    /// upstream: main.c:865-869 - `change_dir#3 %s failed`.
+    /// upstream: main.c:919-923 - `change_dir#3 %s failed`.
     ChangeDir3,
 }
 
 /// A destination get_local_name() refuses with `RERR_FILESELECT`.
 ///
-/// upstream: main.c:798-803 and :865-869 - `rsyserr(FERROR, errno, ...)`, then
+/// upstream: main.c:847-852 and :919-923 - `rsyserr(FERROR, errno, ...)`, then
 /// `exit_cleanup(RERR_FILESELECT)`. full_fname() keeps the operand's trailing
 /// slash in the stat refusal: it is lopped only later, before the mkdir
-/// (main.c:809-810).
+/// (main.c:863-864).
 #[derive(Debug)]
 pub struct DestRootSelectError {
     step: SelectStep,
@@ -165,7 +165,7 @@ pub(in crate::receiver) enum DestRootFailure {
     Stat(io::Error),
     /// `mkdir` failed. `slash_kept` is true for the make_path() failure under
     /// `--mkpath`, which upstream reports before it lops the trailing slash
-    /// (main.c:757-762 vs :809-821).
+    /// (main.c:789-794 vs :863-875).
     Mkdir { cause: io::Error, slash_kept: bool },
     /// The existing destination directory could not be entered.
     ChangeDir1(io::Error),
@@ -227,7 +227,7 @@ pub(in crate::receiver) fn dest_root_failure(
 /// Reports whether a destination operand was written with a trailing path
 /// separator.
 ///
-/// Upstream rsync inspects the raw `dest_path` argument (`main.c:754-755`)
+/// Upstream rsync inspects the raw `dest_path` argument (`main.c:783-784`)
 /// after a final `strrchr('/')` to decide whether the operand ends with a
 /// directory marker. The detection is byte-level on Unix and matches either
 /// `'/'` or `'\\'` on Windows so paths produced by either separator convention
@@ -252,21 +252,21 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 /// Vets the destination operand and creates the destination root directory
 /// when the transfer needs one.
 ///
-/// Mirrors upstream `get_local_name()` (`main.c:753-870`) in its order:
+/// Mirrors upstream `get_local_name()` (`main.c:782-924`) in its order:
 ///
-/// 1. stat the operand (`main.c:753`);
+/// 1. stat the operand (`main.c:782`);
 /// 2. under `--mkpath`, make_path() the missing chain first, so its failure is
 ///    `mkdir %s failed` even where the stat would also have refused
-///    (`main.c:757-773`);
-/// 3. accept an existing directory (`main.c:775-785`);
-/// 4. refuse a stat failure other than `ENOENT` (`main.c:798-803`);
+///    (`main.c:789-805`);
+/// 3. accept an existing directory (`main.c:807-834`);
+/// 4. refuse a stat failure other than `ENOENT` (`main.c:847-852`);
 /// 5. for more than one entry or a trailing slash, mkdir the root
-///    (`main.c:808-822`);
+///    (`main.c:857-876`);
 /// 6. otherwise the operand names a lone file: enter its parent, refusing one
-///    that cannot be entered (`main.c:845-870`).
+///    that cannot be entered (`main.c:899-924`).
 ///
 /// A dry run takes every step but the mkdirs, as upstream's `do_mkdir()` and
-/// make_path() do nothing under `dry_run` (syscall.c:2256, util1.c:233).
+/// make_path() do nothing under `dry_run` (syscall.c:2590, util1.c:234).
 ///
 /// `dest_root` is the operand as given, before a lone file's name is split off
 /// it. Returns `Ok(true)` when a directory was created, `Ok(false)` when the
@@ -276,7 +276,7 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 ///
 /// The existence check uses `metadata()` (stat) rather than
 /// `symlink_metadata()` (lstat) so a symlink at `dest_root` pointing at a
-/// real directory is accepted, matching upstream `main.c:775-785`
+/// real directory is accepted, matching upstream `main.c:807-834`
 /// `get_local_name()` which calls `do_stat()` (follows symlinks) and
 /// proceeds when `S_ISDIR(st.st_mode)` is true. A symlinked dest root is
 /// the upstream `symlink-dirlink-basis` interop scenario.
@@ -304,16 +304,16 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 ///
 /// ⚠ Containment alone is *not* sufficient on a `path = /` module: upstream's
 /// `abspath_outside_confinement` short-circuits when the confinement root is
-/// `/` (`rootlen <= 1`, `syscall.c:254`), so nothing about `module.path`
+/// `/` (`rootlen <= 1`, `syscall.c:298`), so nothing about `module.path`
 /// constrains a peer-supplied `..` traversal there. What upstream relies on in
 /// that configuration is the module's NAME-based `exclude`, applied to the
-/// destination argument in `get_local_name()` (`main.c:731-750`). oc mirrors
+/// destination argument in `get_local_name()` (`main.c:760-779`). oc mirrors
 /// that in `ReceiverContext::reject_daemon_excluded_destination`, which runs
 /// before this helper.
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:824-826` - sets `FLAG_DIR_CREATED` on the first flist entry when
+/// - `main.c:878-880` - sets `FLAG_DIR_CREATED` on the first flist entry when
 ///   its basename is `.`. Deviation from upstream: this helper does not set
 ///   that flag, and oc's delete path does not consume it.
 pub fn ensure_dest_root_exists(
@@ -341,7 +341,7 @@ pub(in crate::receiver) enum Entry {
     /// Through the ownership walk, which refuses a symlink owned by neither
     /// root nor the euid and yields the directory's descriptor.
     ///
-    /// upstream: util1.c:1363-1392 change_dir() - the `!am_chrooted &&
+    /// upstream: util1.c:1485-1514 change_dir() - the `!am_chrooted &&
     /// !am_sender && !insecure_links` arm, `open_no_attacker_symlinks_dirfd()`
     /// then `fchdir()`.
     #[cfg(unix)]
@@ -349,7 +349,7 @@ pub(in crate::receiver) enum Entry {
     /// A search-permission check on `<dir>/.`, which fails with the errno a
     /// plain `chdir()` would. oc never chdirs, so nothing is entered.
     ///
-    /// upstream: util1.c:1393-1402 change_dir() - the plain `chdir()` arm
+    /// upstream: util1.c:1515-1524 change_dir() - the plain `chdir()` arm
     /// (`--insecure-links`, `insecure links = yes`, a chrooted module).
     Searched,
     /// Through the confined walk beneath a daemon module root no chroot
@@ -358,7 +358,7 @@ pub(in crate::receiver) enum Entry {
     /// followed, one that leaves the module is refused with `ELOOP`, and no
     /// owner is judged.
     ///
-    /// upstream: util1.c:1430-1446 change_dir() - the `am_daemon &&
+    /// upstream: util1.c:1552-1568 change_dir() - the `am_daemon &&
     /// (!am_chrooted || module_dirlen) && !symlink_optout_allowed()` arm,
     /// `secure_relative_dirfd()` then `fchdir()`.
     #[cfg(unix)]
@@ -444,7 +444,7 @@ impl EnteredRoot {
 
 /// Enters `dir` the way `entry` says.
 ///
-/// upstream: util1.c:1385-1389 - after the walk, `fchdir()` needs search
+/// upstream: util1.c:1507-1511 - after the walk, `fchdir()` needs search
 /// permission, which the walk's `O_PATH` open does not; the stat of `<dir>/.`
 /// checks it.
 fn enter(dir: &Path, entry: &Entry) -> io::Result<Option<Anchor>> {
@@ -476,7 +476,7 @@ fn searchable(dir: &Path) -> io::Result<()> {
 ///
 /// The ownership walk prints upstream's refusal line and fails with `ELOOP`;
 /// the confined walk prints nothing and fails with `ELOOP`
-/// (syscall.c:3279-3281). Upstream reports either from the `change_dir()`
+/// (syscall.c:3688-3690). Upstream reports either from the `change_dir()`
 /// that follows its mkdir.
 fn is_refusal(entry: &Entry, error: &io::Error) -> bool {
     #[cfg(not(unix))]
@@ -494,9 +494,9 @@ fn is_refusal(entry: &Entry, error: &io::Error) -> bool {
 /// leading directories, or one that leaves a daemon module, before anything is
 /// created.
 ///
-/// Deliberate deviation: upstream's `do_mkdir()` (main.c:817) follows such a
+/// Deliberate deviation: upstream's `do_mkdir()` (main.c:871) follows such a
 /// symlink, creates the directory wherever it points, and only the
-/// `change_dir#2` that follows (main.c:836-840) refuses it. Here the parent is
+/// `change_dir#2` that follows (main.c:890-894) refuses it. Here the parent is
 /// reached through the ownership or the confined walk first, so nothing is
 /// left behind; the refusal keeps upstream's `change_dir#2` line and exit
 /// code.
@@ -524,7 +524,7 @@ pub(in crate::receiver) enum DestRoot {
     /// The pre-flight mkdir created the root (`FLAG_DIR_CREATED`).
     Created,
     /// A dry run would have created the root or its `--mkpath` parent, so it
-    /// is not there: upstream bumps `dry_run` past 1 (main.c:833, :863).
+    /// is not there: upstream bumps `dry_run` past 1 (main.c:887, :917).
     DryRunAbsent,
 }
 
@@ -547,21 +547,21 @@ pub(in crate::receiver) fn ensure_dest_root(
     };
     let dest_root = dest.open();
     let mut stat = dest_root.metadata();
-    // upstream: main.c:754 - `cp = strrchr(dest_path, '/')`.
+    // upstream: main.c:783 - `cp = strrchr(dest_path, '/')`.
     let has_separator = trailing_slash || parent_of(dest.given()).is_some();
     let mut made = 0;
     if mkpath && stat.is_err() && (has_separator || file_total > 1) {
         let drop_name = file_total <= 1 || trailing_slash;
         made = make_path(dest_root, drop_name && !trailing_slash, dry_run, &entry).map_err(
             |cause| {
-                // upstream: main.c:757-781 - make_path() follows a foreign
+                // upstream: main.c:789-813 - make_path() follows a foreign
                 // symlink and change_dir#1 then refuses the directory it made.
                 // An absolute chain is walked before anything is made, so the
                 // refusal comes first and keeps that line; a relative one is
                 // made beneath the cwd, whose ELOOP is make_path()'s own
-                // failure (syscall.c:2306-2332). A daemon module's destination
+                // failure (syscall.c:2640-2666). A daemon module's destination
                 // is the client's relative path beneath the module root
-                // (clientserver.c:1063), so it is made that way too.
+                // (clientserver.c:1099), so it is made that way too.
                 if is_refusal(&entry, &cause) && dest_root.is_absolute() && !entry.is_confined() {
                     DestRootFailure::ChangeDir1(cause).into_io()
                 } else {
@@ -580,7 +580,7 @@ pub(in crate::receiver) fn ensure_dest_root(
     let created = made > 0 && !dry_run;
     match stat {
         Ok(meta) if meta.is_dir() => {
-            // upstream: main.c:776-781 - change_dir#1 into the existing
+            // upstream: main.c:808-813 - change_dir#1 into the existing
             // directory, RERR_FILESELECT when it fails, even under --dry-run.
             let anchor = enter(dest_root, &entry)
                 .map_err(|cause| DestRootFailure::ChangeDir1(cause).into_io())?;
@@ -626,7 +626,7 @@ pub(in crate::receiver) fn ensure_dest_root(
                 ),
             ));
         }
-        // upstream: main.c:817 - a single do_mkdir(); an ancestor that is
+        // upstream: main.c:871 - a single do_mkdir(); an ancestor that is
         // missing fails it with ENOENT unless --mkpath made it above.
         create_root(dest_root, &entry).map_err(|cause| {
             if is_refusal(&entry, &cause) {
@@ -639,7 +639,7 @@ pub(in crate::receiver) fn ensure_dest_root(
                 .into_io()
             }
         })?;
-        // upstream: main.c:836-840 - change_dir#2 into the directory made.
+        // upstream: main.c:890-894 - change_dir#2 into the directory made.
         let anchor = enter(dest_root, &entry)
             .map_err(|cause| DestRootFailure::ChangeDir2(cause).into_io())?;
         return Ok(EnteredRoot {
@@ -651,12 +651,12 @@ pub(in crate::receiver) fn ensure_dest_root(
     let Some(parent) = parent_of(dest_root) else {
         return Ok(EnteredRoot::unentered(made_root(created)));
     };
-    // upstream: main.c:856-864 - a dry run under --mkpath does not enter the
+    // upstream: main.c:910-918 - a dry run under --mkpath does not enter the
     // parent it would have made.
     if dry_run && mkpath && parent.metadata().is_err() {
         return Ok(EnteredRoot::unentered(DestRoot::DryRunAbsent));
     }
-    // upstream: main.c:865-869 - change_dir#3 into the lone file's parent.
+    // upstream: main.c:919-923 - change_dir#3 into the lone file's parent.
     let anchor = enter(parent, &entry).map_err(|cause| {
         DestRootFailure::ChangeDir3 {
             cause,
@@ -673,7 +673,7 @@ pub(in crate::receiver) fn ensure_dest_root(
 
 /// The directory part of `path`, or `None` when it has none.
 ///
-/// upstream: main.c:852-853 - a leading `/` alone leaves the root, `"/"`.
+/// upstream: main.c:906-907 - a leading `/` alone leaves the root, `"/"`.
 fn parent_of(path: &Path) -> Option<&Path> {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -682,7 +682,7 @@ fn parent_of(path: &Path) -> Option<&Path> {
 /// Creates every missing directory of `path` (of its parent when `drop_name`)
 /// and returns how many it created, or would create under `dry_run`.
 ///
-/// upstream: util1.c:210-290 make_path() - find the deepest existing
+/// upstream: util1.c:211-291 make_path() - find the deepest existing
 /// directory, then make each one below it. An ancestor that exists but is not
 /// a directory fails with that step's errno.
 ///
@@ -691,10 +691,10 @@ fn parent_of(path: &Path) -> Option<&Path> {
 /// existing ancestors is refused before anything is made (the deviation of
 /// [`create_root`]). A relative chain takes upstream's own confined arm:
 /// each component is made beneath the cwd, following in-tree symlinks and
-/// failing with `ELOOP` on one that leaves (syscall.c:2306-2332 do_mkdir_at()).
+/// failing with `ELOOP` on one that leaves (syscall.c:2640-2666 do_mkdir_at()).
 fn make_path(path: &Path, drop_name: bool, dry_run: bool, entry: &Entry) -> io::Result<usize> {
     let target = if drop_name {
-        // upstream: util1.c:223-227 - no separator, or only the leading one.
+        // upstream: util1.c:224-228 - no separator, or only the leading one.
         match parent_of(path) {
             Some(parent) if parent.parent().is_some() => parent,
             _ => return Ok(0),
@@ -733,7 +733,7 @@ fn count_missing(target: &Path) -> io::Result<usize> {
 /// What [`count_or_make`] does with each missing directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pass {
-    /// upstream's `dry_run` arm (util1.c:233-239): stat only.
+    /// upstream's `dry_run` arm (util1.c:234-240): stat only.
     DryRun,
     /// Count for a real run whose directories another walk then makes.
     #[cfg(unix)]
@@ -755,7 +755,7 @@ fn count_or_make(target: &Path, pass: Pass) -> io::Result<usize> {
         } else {
             match dir.metadata() {
                 Ok(meta) if meta.is_dir() => break,
-                // upstream: util1.c:234-239 - a dry run sets ENOTDIR for any
+                // upstream: util1.c:235-240 - a dry run sets ENOTDIR for any
                 // non-directory; this is the real ENOTDIR, from asking the
                 // file for a directory entry.
                 Ok(_) if pass == Pass::DryRun => Err(dir
@@ -763,7 +763,7 @@ fn count_or_make(target: &Path, pass: Pass) -> io::Result<usize> {
                     .metadata()
                     .err()
                     .unwrap_or_else(|| io::Error::from(io::ErrorKind::NotADirectory))),
-                // upstream: util1.c:241-246 - a real run's mkdir of an existing
+                // upstream: util1.c:242-247 - a real run's mkdir of an existing
                 // non-directory fails with EEXIST. Only the deepest directory
                 // can be one here: below a non-directory the stat already
                 // failed with ENOTDIR. The walk that makes the chain issues
@@ -774,7 +774,7 @@ fn count_or_make(target: &Path, pass: Pass) -> io::Result<usize> {
                 }
                 // A non-directory above `dir`: the deepest mkdir is what fails,
                 // and its errno depends on the walk (ELOOP for a relative path
-                // whose non-directory sits above the parent, syscall.c:3279-3281),
+                // whose non-directory sits above the parent, syscall.c:3688-3690),
                 // so the making walk reports it rather than this stat.
                 #[cfg(unix)]
                 Err(err) if pass == Pass::Count && err.kind() == io::ErrorKind::NotADirectory => {
@@ -799,7 +799,7 @@ fn count_or_make(target: &Path, pass: Pass) -> io::Result<usize> {
             Err(err) => return Err(err),
         }
         missing.push(dir);
-        // upstream: util1.c:252-266 - a relative path with nothing existing
+        // upstream: util1.c:253-267 - a relative path with nothing existing
         // assumes `.`, and an absolute one assumes `/`.
         match parent_of(dir) {
             Some(parent) if parent.parent().is_some() => dir = parent,
@@ -823,7 +823,7 @@ mod tests {
 
     /// The error a plain mkdir of `deepest` gives: the errno 3.5.2's
     /// make_path() reports, since it tries the deepest directory first
-    /// (util1.c:231-247).
+    /// (util1.c:232-248).
     fn mkdir_errno(deepest: &Path) -> Option<i32> {
         fs::create_dir(deepest)
             .expect_err("mkdir must fail")

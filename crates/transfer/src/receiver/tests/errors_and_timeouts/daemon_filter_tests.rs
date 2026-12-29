@@ -136,7 +136,7 @@ fn daemon_filter_rules_prepended_to_receiver_deletion_chain() {
 
 /// Upstream reports a refused directory once and then sets `skip_dir`, so every
 /// entry below it leaves `recv_generator()` before the filter check is reached
-/// (`generator.c:1647-1655`). The ancestor probe reproduces that: it is what
+/// (`generator.c:2025-2033`). The ancestor probe reproduces that: it is what
 /// keeps oc from emitting a second "daemon refused" line - one upstream never
 /// prints - for each file inside an already-refused directory.
 #[test]
@@ -239,10 +239,10 @@ fn refusal(ctx: &ReceiverContext, dest: &str) -> Option<String> {
 /// THE ESCAPE: on a `path = /` module the daemon `exclude` is the
 /// only thing stopping a peer-supplied `..` traversal, because upstream's
 /// `abspath_outside_confinement` short-circuits at `rootlen <= 1`
-/// (`syscall.c:255-257`). The name check must therefore run on the collapsed
+/// (`syscall.c:299-301`). The name check must therefore run on the collapsed
 /// path, so `pub/../secret` is refused exactly as a bare `secret` is.
 ///
-/// upstream: `main.c:731-750` `get_local_name()`.
+/// upstream: `main.c:760-779` `get_local_name()`.
 #[test]
 fn daemon_excluded_destination_is_refused_after_dot_dot_collapse() {
     let ctx = ctx_excluding("secret");
@@ -307,8 +307,8 @@ fn daemon_excluded_destination_honours_dir_only_rules() {
 /// the given `--temp-dir` / `--backup-dir` values.
 ///
 /// Both are given as the module-rooted paths oc stores, because that is what
-/// upstream matches: `options.c:2473-2480` sanitises both options IN PLACE
-/// (rootdir `NULL` = `module_dir`) BEFORE the filter block at `:2409-2436`
+/// upstream matches: `options.c:2889-2896` sanitises both options IN PLACE
+/// (rootdir `NULL` = `module_dir`) BEFORE the filter block at `:2889-2916`
 /// re-cleans them for the check. Unlike a basis directory there is no
 /// "requested" form to preserve.
 fn ctx_with_staging(temp_dir: Option<&str>, backup_dir: Option<&str>) -> ReceiverContext {
@@ -332,7 +332,7 @@ fn assert_options_rejected(err: std::io::Error) {
     assert_eq!(
         err.to_string(),
         "Your options have been rejected by the server.",
-        "upstream's exact refusal text (clientserver.c:1276)"
+        "upstream's exact refusal text (clientserver.c:1312)"
     );
     assert!(
         err.get_ref().is_some_and(
@@ -345,7 +345,7 @@ fn assert_options_rejected(err: std::io::Error) {
     );
 }
 
-/// upstream: `options.c:2491-2499` - a peer-supplied `--backup-dir` naming a
+/// upstream: `options.c:2907-2915` - a peer-supplied `--backup-dir` naming a
 /// directory the module excludes refuses the whole session.
 ///
 /// Measured against a real 3.5.0 daemon before the fix: oc wrote the
@@ -360,7 +360,7 @@ fn daemon_excluded_backup_dir_is_refused() {
     );
 }
 
-/// upstream: `options.c:2483-2489` - the SAME block applies the identical rule
+/// upstream: `options.c:2899-2905` - the SAME block applies the identical rule
 /// to `tmpdir`. Pinned separately because a fix that covered only `backup_dir`
 /// would leave this operand live, and both tests share one implementation.
 #[test]
@@ -372,7 +372,7 @@ fn daemon_excluded_temp_dir_is_refused() {
     );
 }
 
-/// upstream: `options.c:2485` / `:2429` - `if (!*tmpdir)` / `if (!*backup_dir)`
+/// upstream: `options.c:2901` / `:2900` - `if (!*tmpdir)` / `if (!*backup_dir)`
 /// jumps straight to `options_rejected`. An empty value is refused OUTRIGHT,
 /// before any filter match, so it cannot slip through on a module whose rules
 /// happen not to match the empty name.
@@ -398,7 +398,7 @@ fn daemon_allows_staging_dirs_the_module_does_not_exclude() {
 }
 
 /// upstream gates the whole block on `daemon_filter_list.head`
-/// (`options.c:2418`), so a receiver with no module filter list - every client
+/// (`options.c:2889`), so a receiver with no module filter list - every client
 /// and SSH-server receiver - must never refuse, even on a name that would
 /// otherwise match.
 #[test]
@@ -435,7 +435,7 @@ fn ctx_with_basis(root: &str, hidden: &str, path: &str) -> ReceiverContext {
     ReceiverContext::new_for_test(&handshake, config)
 }
 
-/// upstream: `main.c:1261-1288` - a daemon receiver runs every `basis_dir[]`
+/// upstream: `main.c:1375-1402` - a daemon receiver runs every `basis_dir[]`
 /// entry through the module filter list and refuses the whole session when one
 /// matches, with `"Your options have been rejected by the server."` and
 /// `RERR_SYNTAX`.
@@ -453,7 +453,7 @@ fn a_hidden_basis_dir_is_refused_with_code_1() {
     assert_eq!(
         err.to_string(),
         "Your options have been rejected by the server.",
-        "upstream's exact refusal text (main.c:1285)"
+        "upstream's exact refusal text (main.c:1399)"
     );
     // `crates/transfer` sits below `crates/core`, so the ExitCode mapping
     // itself is pinned in `core::exit_code`. What is observable here is the
@@ -468,8 +468,8 @@ fn a_hidden_basis_dir_is_refused_with_code_1() {
 
 /// The rules see the directory that is opened, by its name below the module.
 ///
-/// upstream: main.c:1254 puts an absolute value below `module_dir`, and
-/// main.c:1272 cuts the module's path off again.
+/// upstream: main.c:1368 puts an absolute value below `module_dir`, and
+/// main.c:1386 cuts the module's path off again.
 #[test]
 fn a_basis_dir_is_judged_by_its_name_below_the_module() {
     for (root, hidden, path, refused) in [
@@ -493,7 +493,7 @@ fn a_basis_dir_is_judged_by_its_name_below_the_module() {
     }
 }
 
-/// upstream: main.c:1276-1284 - only an absolute `--partial-dir` is refused
+/// upstream: main.c:1390-1398 - only an absolute `--partial-dir` is refused
 /// here. A relative one is checked with each file.
 #[test]
 fn a_hidden_absolute_partial_dir_is_refused_like_a_basis_dir() {
@@ -521,7 +521,7 @@ fn daemon_allows_a_basis_dir_the_module_does_not_exclude() {
 }
 
 /// A receiver with no daemon filter list at all must never refuse: upstream
-/// gates the whole block on `daemon_filter_list.head` (`main.c:1261`), so the
+/// gates the whole block on `daemon_filter_list.head` (`main.c:1375`), so the
 /// client and SSH-server receivers keep passing basis dirs through untouched.
 #[test]
 fn no_daemon_filter_list_never_refuses_a_basis_dir() {
@@ -542,7 +542,7 @@ fn no_daemon_filter_list_never_refuses_a_basis_dir() {
 
 /// A module rule must refuse a pushed name that is not valid UTF-8 exactly as
 /// it refuses any other. Upstream matches the raw name bytes
-/// (`generator.c:1662` `check_filter(&daemon_filter_list, ..., fname, ...)`,
+/// (`generator.c:2040` `check_filter(&daemon_filter_list, ..., fname, ...)`,
 /// `exclude.c` `wildmatch` on the bytes). Probing the gate with a lossy name
 /// hands it an empty string, which no rule matches, so the module's exclude is
 /// silently bypassed: the file is accepted and the directory is created.
@@ -619,7 +619,7 @@ fn daemon_rules_refuse_non_utf8_names() {
 }
 
 /// The refusal carries the name's raw bytes, as upstream's `rprintf` of `fname`
-/// does (generator.c:1670-1672); the pushing client escapes it for display.
+/// does (generator.c:2048-2050); the pushing client escapes it for display.
 /// A lossy rendering would show the user a different name than the one sent.
 #[test]
 fn daemon_refusal_line_keeps_the_raw_name_bytes() {

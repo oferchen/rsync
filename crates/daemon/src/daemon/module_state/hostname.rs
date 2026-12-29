@@ -14,8 +14,8 @@ use std::collections::HashMap;
 /// Host string reported when reverse lookup is switched off, so no name was
 /// ever sought.
 ///
-/// upstream: clientserver.c:130 `const char undetermined_hostname[] =
-/// "UNDETERMINED";`, selected at clientserver.c:1525 when
+/// upstream: clientserver.c:126 `const char undetermined_hostname[] =
+/// "UNDETERMINED";`, selected at clientserver.c:1622 when
 /// `lp_reverse_lookup(-1)` is false.
 pub(in crate::daemon) const UNDETERMINED_HOSTNAME: &str = "UNDETERMINED";
 
@@ -24,8 +24,8 @@ pub(in crate::daemon) const UNDETERMINED_HOSTNAME: &str = "UNDETERMINED";
 /// forward confirmation rejected the result.
 ///
 /// upstream: clientname.c:34 `static const char default_name[] = "UNKNOWN";`,
-/// returned by `client_name()` on the `0.0.0.0` short-circuit (clientname.c:114)
-/// and on every lookup failure (clientname.c:127, :150).
+/// returned by `client_name()` on the `0.0.0.0` short-circuit (clientname.c:116)
+/// and on every lookup failure (clientname.c:129, :152).
 pub(in crate::daemon) const UNKNOWN_HOSTNAME: &str = "UNKNOWN";
 
 /// Renders the peer host the way every upstream daemon log escape and
@@ -39,7 +39,7 @@ pub(in crate::daemon) const UNKNOWN_HOSTNAME: &str = "UNKNOWN";
 /// Access control consumes the same string through [`PeerHost`], which keeps
 /// the resolved/sentinel distinction the ACL rules need.
 ///
-/// upstream: clientserver.c:1535 `host = lp_reverse_lookup(-1) ?
+/// upstream: clientserver.c:1622 `host = lp_reverse_lookup(-1) ?
 /// client_name(addr) : undetermined_hostname;`
 pub(in crate::daemon) fn peer_host_display(resolved: Option<&str>, reverse_lookup: bool) -> &str {
     match resolved {
@@ -54,7 +54,7 @@ pub(in crate::daemon) fn peer_host_display(resolved: Option<&str>, reverse_looku
 ///
 /// Upstream passes a never-empty string into `allow_access()`, so a sentinel is
 /// matched like any other name - `match_hostname` bails only on `!host ||
-/// !*host` (access.c:40-41), and clientname.c:93-95 documents `UNKNOWN` as
+/// !*host` (access.c:44-45), and clientname.c:95-97 documents `UNKNOWN` as
 /// deliberately usable in a `hosts allow` line. Modelling the host as a bare
 /// `Option<&str>` made both sentinels unmatchable, so `hosts allow =
 /// UNDETERMINED` refused every peer.
@@ -112,7 +112,7 @@ impl<'a> PeerHost<'a> {
 /// upstream: clientserver.c - reverse DNS is performed when `hosts allow` or
 /// `hosts deny` patterns contain hostnames. The `reverse lookup` parameter
 /// controls whether reverse DNS is attempted at all; `forward lookup`
-/// (access.c:60 `allow_forward_dns`) gates only the config-token lookup.
+/// (access.c:64 `allow_forward_dns`) gates only the config-token lookup.
 pub(crate) fn module_peer_hostname<'a>(
     module: &ModuleDefinition,
     cache: &'a mut Option<Result<String, NameLookupFailure>>,
@@ -142,8 +142,8 @@ pub(crate) fn module_peer_hostname<'a>(
 /// hostname allow-rules fail closed and a forged PTR cannot satisfy a
 /// `hosts allow = <name>` rule.
 ///
-/// upstream: clientname.c:147-153 `client_name()` calls `check_name()`
-/// (clientname.c:425) unconditionally, which replaces an unconfirmed name with
+/// upstream: clientname.c:149-155 `client_name()` calls `check_name()`
+/// (clientname.c:417) unconditionally, which replaces an unconfirmed name with
 /// the "UNKNOWN" placeholder. No daemon parameter disables it.
 pub(in crate::daemon) fn resolve_peer_hostname(
     peer_ip: IpAddr,
@@ -180,27 +180,27 @@ pub(crate) enum NameLookupFailure {
     /// The peer address is the `0.0.0.0` placeholder a daemon over a remote
     /// shell uses when no environment variable names the client.
     ///
-    /// upstream: clientname.c:113-114 - returned without a lookup or a log line.
+    /// upstream: clientname.c:115-116 - returned without a lookup or a log line.
     Unaddressed,
     /// The peer string is not a numeric address.
     ///
-    /// upstream: clientname.c:120-123 `malformed address %s: %s`.
+    /// upstream: clientname.c:122-125 `malformed address %s: %s`.
     Malformed { text: String, reason: String },
     /// The PTR lookup failed.
     ///
-    /// upstream: clientname.c:149-151 `name lookup failed for %s: %s`.
+    /// upstream: clientname.c:151-153 `name lookup failed for %s: %s`.
     Reverse { addr: IpAddr, reason: String },
     /// The forward lookup of the PTR name failed.
     ///
-    /// upstream: clientname.c:436-440 `forward name lookup for %s failed: %s`.
+    /// upstream: clientname.c:428-432 `forward name lookup for %s failed: %s`.
     Forward { name: String, reason: String },
     /// The forward lookup succeeded with no addresses.
     ///
-    /// upstream: clientname.c:450-454 `no known address for "%s": spoofed address?`.
+    /// upstream: clientname.c:442-446 `no known address for "%s": spoofed address?`.
     NoAddress { name: String },
     /// The forward lookup does not include the peer's address.
     ///
-    /// upstream: clientname.c:455-460 `%s is not a known address for "%s": spoofed address?`.
+    /// upstream: clientname.c:447-452 `%s is not a known address for "%s": spoofed address?`.
     NotKnown { addr: IpAddr, name: String },
 }
 
@@ -229,7 +229,7 @@ impl NameLookupFailure {
 /// The failure `client_name()` reports for a peer string that does not parse
 /// as a numeric address, or `None` when it parses.
 ///
-/// upstream: clientname.c:116-123 - `getaddrinfo(ipaddr, NULL, &hint, ...)`
+/// upstream: clientname.c:118-125 - `getaddrinfo(ipaddr, NULL, &hint, ...)`
 /// with `AI_NUMERICHOST` and `SOCK_STREAM`; on failure it logs `malformed
 /// address %s: %s` with `gai_strerror()`.
 pub(in crate::daemon) fn malformed_peer_address(text: &str) -> Option<NameLookupFailure> {
@@ -248,7 +248,7 @@ pub(in crate::daemon) fn malformed_peer_address(text: &str) -> Option<NameLookup
 
 /// Performs the PTR (reverse) lookup and returns the resolver's name as is.
 ///
-/// upstream: clientname.c:147-153 - `client_name()` uses `getnameinfo()`'s
+/// upstream: clientname.c:149-155 - `client_name()` uses `getnameinfo()`'s
 /// buffer unchanged, so a name a hosts file spells `host.example.` keeps its
 /// root dot in the log, in `%h` and against `hosts allow`/`hosts deny`.
 ///
@@ -289,14 +289,14 @@ const TEST_LOOKUP_FAILURE: &str = "Name or service not known";
 /// forward-confirmation (`forward_confirms`) and the forward resolution of
 /// config-specified `hosts allow`/`hosts deny` hostname tokens
 /// (`HostPattern::forward_resolve_matches`). The name goes to the resolver as
-/// given, root dot included, as upstream passes it (clientname.c:434,
+/// given, root dot included, as upstream passes it (clientname.c:426,
 /// access.c:77).
 ///
 /// `None` means the LOOKUP FAILED; `Some(addrs)` means it succeeded, possibly
 /// with an empty or non-matching set. Upstream draws exactly this line and the
 /// two sides differ: a NULL `gethostbyname` returns the caller's `deny` flag
-/// (access.c:68-74), while a successful lookup whose records do not include the
-/// peer falls out of the loop and returns 0 (access.c:77-87). Collapsing both
+/// (access.c:75-82), while a successful lookup whose records do not include the
+/// peer falls out of the loop and returns 0 (access.c:110-151). Collapsing both
 /// into "no records" - as an empty `Vec` did - makes an unresolvable `hosts
 /// deny` token fail OPEN.
 ///

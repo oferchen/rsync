@@ -924,7 +924,7 @@ fn size_filter_incremental_transfer() {
 /// WHY: upstream `recv_generator()` prints `"%s is over max-size"` via
 /// `rprintf(FINFO, ...)` and then `goto cleanup`, so the notice lands in the
 /// generator phase before `output_summary()` emits the stats block
-/// (generator.c:1704-1711). A drop-in tool parsing the client stream in order
+/// (generator.c:2562-2569). A drop-in tool parsing the client stream in order
 /// depends on that sequence; emitting the notice after the stats block (the old
 /// `info_log!` diagnostic-drain behaviour) breaks compatibility.
 #[test]
@@ -964,7 +964,7 @@ fn max_size_skip_notice_precedes_stats_block() {
 /// the final statistics block.
 ///
 /// WHY: upstream `recv_generator()` prints `"%s is under min-size"` before the
-/// stats block (generator.c:1712-1719); the ordering is part of the observable
+/// stats block (generator.c:2570-2577); the ordering is part of the observable
 /// output contract a drop-in tool relies on.
 #[test]
 fn min_size_skip_notice_precedes_stats_block() {
@@ -1004,7 +1004,7 @@ fn min_size_skip_notice_precedes_stats_block() {
 /// `"is over max-size"` nor the `"is under min-size"` notice.
 ///
 /// WHY: upstream gates both notices on INFO_GTE(SKIP, 1), which the info
-/// verbosity table raises only at `-vv` (options.c:252). Surfacing them at
+/// verbosity table raises only at `-vv` (options.c:283). Surfacing them at
 /// plain `-v` would print phantom lines upstream never emits.
 #[test]
 fn size_skip_notices_suppressed_at_plain_v() {

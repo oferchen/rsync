@@ -1,5 +1,5 @@
-name: Difference from rsync 3.5.2
-description: oc-rsync output, exit code, wire bytes or final tree differ from upstream rsync 3.5.2.
+name: Difference from rsync 3.5.3
+description: oc-rsync output, exit code, wire bytes or final tree differ from upstream rsync 3.5.3.
 labels: [divergence]
 body:
   - type: textarea
@@ -13,11 +13,11 @@ body:
     id: measured
     attributes:
       label: Measured
-      description: The same command against both programs, with the commit measured. A table of rsync 3.5.2 vs oc works well.
+      description: The same command against both programs, with the commit measured. A table of rsync 3.5.3 vs oc works well.
       value: |
-        Measured on master <commit> with rsync 3.5.2.
+        Measured on master <commit> with rsync 3.5.3.
 
-        | | rsync 3.5.2 | oc |
+        | | rsync 3.5.3 | oc |
         |---|---|---|
         | | | |
     validations:
@@ -33,7 +33,7 @@ body:
     id: upstream
     attributes:
       label: Upstream source
-      description: The rsync 3.5.2 file and line that produce the upstream behaviour, e.g. `generator.c:2196-2205`.
+      description: The rsync 3.5.3 file and line that produce the upstream behaviour, e.g. `generator.c:2629-2640`.
     validations:
       required: true
   - type: textarea

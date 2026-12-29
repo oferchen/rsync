@@ -5,13 +5,13 @@
 //! directory pass, and reports it there:
 //!
 //! ```c
-//! /* generator.c:1869-1873 - itemize() then the mkdir, in that order */
+//! /* generator.c:2305-2309 - itemize() then the mkdir, in that order */
 //! if (itemizing && f_out != -1)
 //!     itemize(fnamecmp, file, ndx, statret, &sx,
 //!             statret ? ITEM_LOCAL_CHANGE : 0, 0, NULL);
 //! if (real_ret != 0 && gen_entry_mkdir(fname, file, file->mode|added_perms) < 0 ...)
 //!
-//! /* generator.c:1718-1725 - and a *second* creator that fires only when the
+//! /* generator.c:2096-2110 - and a *second* creator that fires only when the
 //!  * parent is STILL absent by the time an entry under it is reached */
 //! if (relative_paths && !implied_dirs && file->mode != 0
 //!  && do_stat_at(dn, &sx.st) < 0) {

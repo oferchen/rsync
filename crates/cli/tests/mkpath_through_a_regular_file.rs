@@ -1,9 +1,9 @@
 //! `--mkpath` into a destination whose chain holds a regular file.
 //!
-//! upstream: main.c:757-761 get_local_name() runs make_path() when the
+//! upstream: main.c:789-793 get_local_name() runs make_path() when the
 //! destination does not stat, and a failure jumps to `mkdir_error`
-//! (main.c:818-821): `mkdir %s failed` with make_path()'s own errno, then
-//! `exit_cleanup(RERR_FILEIO)`. make_path() (util1.c:231-247) tries the
+//! (main.c:872-875): `mkdir %s failed` with make_path()'s own errno, then
+//! `exit_cleanup(RERR_FILEIO)`. make_path() (util1.c:232-248) tries the
 //! deepest directory first and climbs only on `ENOENT`, so the errno is that
 //! deepest mkdir's:
 //!
@@ -12,8 +12,8 @@
 //! - for a relative destination, `ELOOP` when it sits higher still: the
 //!   receiver's do_mkdir_at() opens the parent with secure_relative_dirfd(),
 //!   which reports a non-directory intermediate as `ELOOP`
-//!   (syscall.c:3279-3281). An absolute destination takes plain mkdir()
-//!   (syscall.c:2309-2310) and keeps `ENOTDIR`.
+//!   (syscall.c:3688-3690). An absolute destination takes plain mkdir()
+//!   (syscall.c:2643-2644) and keeps `ENOTDIR`.
 //!
 //! Every cell asserts the rsync 3.5.2 result. When the 3.5.2 oracle resolves
 //! (`OC_RSYNC_UPSTREAM_BIN_3_5_2`), each remote cell also runs 3.5.2 at both
@@ -135,8 +135,8 @@ impl Fixture {
 
     /// `mkdir "<the destination as the receiver names it>" failed: <strerror> (<n>)`.
     ///
-    /// upstream: util1.c:1540-1547 full_fname() prefixes a relative name with
-    /// curr_dir, which util1.c:1321 fills from getcwd() and so is the canonical
+    /// upstream: util1.c:1662-1669 full_fname() prefixes a relative name with
+    /// curr_dir, which util1.c:1443 fills from getcwd() and so is the canonical
     /// directory (on macOS /var is a symlink to /private/var). An absolute name
     /// is printed as given.
     fn expected_line(&self, destination: &str, errno: Errno, spelling: Spelling) -> String {

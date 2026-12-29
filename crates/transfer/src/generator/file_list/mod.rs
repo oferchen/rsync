@@ -15,8 +15,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:2739` - `send_file_list()` main file list builder
-//! - `flist.c:1681` - `send_file_entry()` per-file encoding
+//! - `flist.c:2827` - `send_file_list()` main file list builder
+//! - `flist.c:1744` - `send_file_entry()` per-file encoding
 //! - `hlink.c:match_hard_links()` - post-sort hardlink index assignment
 
 mod batch_stat;
@@ -54,14 +54,14 @@ pub(super) use self::entry::rdev_to_major_minor;
 
 /// Marks a directory entry as an implied parent directory on the wire.
 ///
-/// upstream: flist.c:2467 - `send_implied_dirs()` sets each implied parent's
+/// upstream: flist.c:2544 - `send_implied_dirs()` sets each implied parent's
 /// flags to `(flags | FLAG_IMPLIED_DIR) & ~(FLAG_TOP_DIR | FLAG_CONTENT_DIR)`,
 /// clearing CONTENT_DIR so the receiver does NOT scan the dir for `--delete`.
-/// upstream: flist.c:2670 - the `--files-from`/`--relative` transfer-root `.`
-/// is sent the same way (`& ~FLAG_CONTENT_DIR`). At encode time (flist.c:735)
+/// upstream: flist.c:2747 - the `--files-from`/`--relative` transfer-root `.`
+/// is sent the same way (`& ~FLAG_CONTENT_DIR`). At encode time (flist.c:756)
 /// a dir with FLAG_IMPLIED_DIR and no FLAG_CONTENT_DIR serializes as
 /// `XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR`, which the receiver decodes back to
-/// FLAG_IMPLIED_DIR (flist.c:1481-1484) - never FLAG_CONTENT_DIR. In oc's flat
+/// FLAG_IMPLIED_DIR (flist.c:1504-1507) - never FLAG_CONTENT_DIR. In oc's flat
 /// encoding that wire pair is `top_dir = true` + `content_dir = false`. Below
 /// protocol 30 the writer sends neither bit for it (`calculate_basic_flags()`
 /// in write/xflags.rs). A real content dir keeps `content_dir = true`.
@@ -102,8 +102,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2739` - `send_file_list()` - Main file list builder
-    /// - `flist.c:1681` - `send_file_entry()` - Per-file encoding
+    /// - `flist.c:2827` - `send_file_list()` - Main file list builder
+    /// - `flist.c:1744` - `send_file_entry()` - Per-file encoding
     ///
     /// Mirrors upstream recursive directory scanning and file list construction behavior.
     pub fn build_file_list(&mut self, base_paths: &[PathBuf]) -> io::Result<usize> {
@@ -121,16 +121,16 @@ impl GeneratorContext {
         // stays `false` and the walk fully recurses exactly as before.
         self.lazy_producer_active = self.lazy_producer_eligible(base_paths.len());
 
-        // upstream: flist.c:2439 - pre-allocate FLIST_START pointer slots
+        // upstream: flist.c:2516 - pre-allocate FLIST_START pointer slots
         const FLIST_START: usize = 4096;
         self.file_list.reserve(FLIST_START);
         self.source_bases.reserve(FLIST_START);
 
         let relative_paths = self.config.flags.relative;
-        // upstream: clientserver.c:1063 - `change_dir(module_chdir, CD_NORMAL)`
+        // upstream: clientserver.c:1099 - `change_dir(module_chdir, CD_NORMAL)`
         // puts a daemon server's `curr_dir` at the module root before a single
-        // positional is read, and `glob_expand_module()` (util1.c:884) plus
-        // `sanitize_path(NULL, argv[i], "", 0, ..)` (options.c:2414) hand the
+        // positional is read, and `glob_expand_module()` (util1.c:1017) plus
+        // `sanitize_path(NULL, argv[i], "", 0, ..)` (options.c:2885) hand the
         // sender module-RELATIVE positionals. oc-rsync never `chdir()`s and
         // resolves each positional to an absolute on-disk path instead, so the
         // module root is the base `--relative` must name against. Without it the
@@ -143,15 +143,15 @@ impl GeneratorContext {
             .map(|root| fast_io::plain_path(root).into_owned());
         // upstream: flist.c:send_implied_dirs() - every parent directory of a
         // --relative source must be present in the file list so the receiver
-        // can find it via flist_find_name() (generator.c:1702). We track
+        // can find it via flist_find_name() (generator.c:2080). We track
         // emitted ancestors across sources to avoid duplicate entries.
         let mut implied_ancestors: HashSet<PathBuf> = HashSet::new();
-        // upstream: flist.c:2891 - a positional operand whose transmitted name
+        // upstream: flist.c:2968 - a positional operand whose transmitted name
         // begins with a bare `./` sets `implied_dot_dir`, which fires the
         // synthetic `.` transfer-root emission below (once per build).
         let mut implied_dot_dir = false;
         for base_path in base_paths {
-            // upstream: flist.c:2925-2932 - a non-relative DOTDIR operand's
+            // upstream: flist.c:3002-3009 - a non-relative DOTDIR operand's
             // `dir` half is entered before anything is stat'd, so a failure
             // here preempts `link_stat` and the `--missing-args` handling.
             if !relative_paths
@@ -161,7 +161,7 @@ impl GeneratorContext {
                 self.report_change_dir_failure(&dir, &error);
                 continue;
             }
-            // upstream: flist.c:2861-2872 - non-relative mode splits each
+            // upstream: flist.c:2938-2949 - non-relative mode splits each
             // positional on the LAST `/`: `dir = strrchr(fbuf, '/')` becomes
             // the parent and `fn` becomes the basename, then `chdir(dir)`
             // walks `fn`. This makes the wire-side relative names carry the
@@ -170,7 +170,7 @@ impl GeneratorContext {
             // would be empty for the source dir and `one` for its child,
             // mismatching upstream's wire output and tripping the
             // receiver's `rejecting unrequested file-list name` check).
-            // upstream: flist.c:2874 - --relative additionally honours the
+            // upstream: flist.c:2951 - --relative additionally honours the
             // `/./` anchor and emits implied parent directories.
             let (base, path) = if relative_paths {
                 self.rooted_names =
@@ -180,14 +180,14 @@ impl GeneratorContext {
                 non_relative_walk_base(base_path)
             };
             let (base, path) = self.open_literally(base, path)?;
-            // upstream: flist.c:2840-2908 - `name_type` is a SEPARATE local
+            // upstream: flist.c:2917-2985 - `name_type` is a SEPARATE local
             // from `fbuf`. It is decided from the operand as typed and then
             // survives the normalisation that strips the marker out of the
-            // transmitted name, which is why the follow at flist.c:2937 still
+            // transmitted name, which is why the follow at flist.c:3030 still
             // fires for a `--relative` operand whose name is now marker-free.
             // Read it from the raw operand for exactly that reason.
             //
-            // The trailing-`..` DOTDIR spelling (flist.c:2835-2842) is
+            // The trailing-`..` DOTDIR spelling (flist.c:2923-2930) is
             // deliberately NOT folded in here. `name_type` feeds exactly one
             // thing, `resolve_symlink_metadata`'s follow disjunct, and that
             // disjunct only fires when the operand itself lstat()s as a
@@ -199,34 +199,34 @@ impl GeneratorContext {
             // carried as a second, unexercised spelling of the same rule.
             // `non_relative_walk_base` is where the spelling does its work.
             let name_type = NameType::from_operand(base_path);
-            // upstream: flist.c:2939-2943 - the first operand whose relative
+            // upstream: flist.c:3016-3020 - the first operand whose relative
             // name begins with a bare `./` sends the synthetic `.` once its
             // containing directory is entered, ahead of the operand's own
             // link_stat. It is dropped when directories are not transferred
-            // (send_file1(), flist.c:2931 "skipping directory .").
+            // (send_file1(), flist.c:3019 "skipping directory .").
             if relative_paths && !implied_dot_dir && operand_sets_implied_dot(base_path) {
                 implied_dot_dir = true;
                 self.emit_implied_dot_dir()?;
             }
             let operand_start = self.file_list.len();
-            // upstream: flist.c:2502-2522 - pre-stat each top-level source and
+            // upstream: flist.c:2579-2599 - pre-stat each top-level source and
             // apply missing_args handling. Separates "source never existed" from
             // "source vanished during recursive walk".
             if !self.try_walk_source_entry(&base, &path, name_type)? {
                 continue;
             }
             let walked = self.file_list.len() - operand_start;
-            // upstream: flist.c:2780 - `if (relative_paths &&
+            // upstream: flist.c:2857 - `if (relative_paths &&
             // protocol_version >= 30) implied_dirs = 1;` forces the sender to
             // emit flagged implied parent dirs at protocol >= 30 regardless of
             // --no-implied-dirs. At protocol < 30 the flag is honoured
-            // (flist.c:2983 `else if (implied_dirs && ...)`), so
+            // (flist.c:3081 `else if (implied_dirs && ...)`), so
             // --no-implied-dirs omits the implied parents from the flist and the
-            // receiver recreates them via make_path (generator.c:1718) without
+            // receiver recreates them via make_path (generator.c:2096) without
             // their source metadata. Mirror both: emit when implied dirs are on
             // OR the protocol forces them.
             //
-            // upstream: flist.c:2983-2998 - send_implied_dirs() runs before the
+            // upstream: flist.c:3070-3085 - send_implied_dirs() runs before the
             // operand's send_file_name(), so the parents go out first. The
             // operand is stat'd before them, which is why they are emitted after
             // the walk and rotated ahead of its entries.
@@ -238,14 +238,14 @@ impl GeneratorContext {
         }
         self.rooted_names = false;
 
-        // upstream: flist.c:1843-1867 send_file1() - drop entries whose names
+        // upstream: flist.c:1908-1932 send_file1() - drop entries whose names
         // cannot be strictly transcoded under --iconv before ndx assignment and
         // INC_RECURSE segmentation, so sender/receiver ndx values stay aligned.
         self.drop_unconvertible_entries();
 
         self.sort_and_clean_file_list();
 
-        // upstream: flist.c:828-835 - numbered in send order. Under INC_RECURSE
+        // upstream: flist.c:845-852 - numbered in send order. Under INC_RECURSE
         // the send order only exists once the list is partitioned, so
         // `reorder_and_build_segments` numbers it instead.
         #[cfg(any(unix, windows))]
@@ -267,15 +267,15 @@ impl GeneratorContext {
     /// `split_files_from_entry`.
     /// Each entry's wire-side relative name is computed by stripping its own
     /// `base`, matching upstream rsync's `chdir(dir)` + transmit-`fn` split
-    /// (`flist.c:2863-2876`). The `base_dir` argument is the source argument
+    /// (`flist.c:2951-2964`). The `base_dir` argument is the source argument
     /// shared by entries without a `/./` anchor and, in `--relative` mode with
     /// a leading `./` anchor, roots the implied transfer-root `.` entry.
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2754-2779` - `change_dir(argv[0])` then read relative filenames
-    /// - `flist.c:2863-2876` - per-entry `/./` anchor split
-    /// - `flist.c:2848-2899` - `implied_dot_dir` gates the transfer-root `.`
+    /// - `flist.c:2842-2867` - `change_dir(argv[0])` then read relative filenames
+    /// - `flist.c:2951-2964` - per-entry `/./` anchor split
+    /// - `flist.c:2936-2987` - `implied_dot_dir` gates the transfer-root `.`
     ///   emission via `send_file_name(".", ..., FLAG_IMPLIED_DIR & ~FLAG_CONTENT_DIR, ...)`
     pub fn build_file_list_with_base(
         &mut self,
@@ -287,7 +287,7 @@ impl GeneratorContext {
         self.clear_file_list();
         let (base_dir, entries, outside) = self.open_list_literally(base_dir, entries)?;
         let (base_dir, entries) = (&*base_dir, &*entries);
-        // upstream: flist.c:2799-2803 - the source argument is entered even
+        // upstream: flist.c:2876-2880 - the source argument is entered even
         // when the list names nothing.
         if let Err(error) = self.enter_files_from_base(base_dir) {
             let dir = slashed(self.shown(base_dir));
@@ -306,23 +306,23 @@ impl GeneratorContext {
         let (dir_failures, mut entered_dirs) =
             self.enter_files_from_dirs(base_dir, entries, &outside);
 
-        // upstream: flist.c:2982-2998 - send_implied_dirs() runs once the line
-        // has passed every check at :2948-2977 and been remembered at
-        // :2978-2980, so a line that is missing, hidden by the daemon or
+        // upstream: flist.c:3069-3085 - send_implied_dirs() runs once the line
+        // has passed every check at :3030-3064 and been remembered at
+        // :3065-3067, so a line that is missing, hidden by the daemon or
         // excluded sends no parent. The line is stat'd before its parents,
         // which is why they are emitted after its walk and rotated ahead of
         // it.
         //
-        // upstream: flist.c:2468 - `filter_list.head = filter_list.tail = NULL;
+        // upstream: flist.c:2545 - `filter_list.head = filter_list.tail = NULL;
         // /* Don't filter implied dirs. */`. The parents are stat'd and pushed
         // here directly, never through the filter chain, so an `--exclude`
         // matching one cannot drop it and orphan its child (a real upstream
         // receiver aborts with "ABORTING due to invalid path from sender",
-        // flist.c:3228 exit 4 under inc-recurse, generator.c:1715 exit 2
+        // flist.c:3331 exit 4 under inc-recurse, generator.c:2093 exit 2
         // without it).
         //
-        // upstream: options.c:2252-2253 - `if (!relative_paths) implied_dirs
-        // = 0;`, and flist.c:2780 forces implied dirs at protocol >= 30, so
+        // upstream: options.c:2584-2585 - `if (!relative_paths) implied_dirs
+        // = 0;`, and flist.c:2857 forces implied dirs at protocol >= 30, so
         // this is the same gate as the positional path's.
         let send_implied_dirs = self.config.flags.relative
             && (!self.config.flags.no_implied_dirs || self.protocol.as_u8() >= 30);
@@ -340,14 +340,14 @@ impl GeneratorContext {
                 self.report_files_from_refusal(&entry.path, &missing);
                 continue;
             }
-            // upstream: flist.c:2927-2932 - a line whose directory part
+            // upstream: flist.c:3004-3009 - a line whose directory part
             // cannot be entered goes to bad_path before its name is stat'd.
             if let Some(error) = dir_failures.get(&index) {
                 let dir = slashed(self.shown(&entry.base)).into_owned();
                 self.report_change_dir_failure(&dir, error);
                 continue;
             }
-            // upstream: flist.c:2891-2892, :2940-2943 - the first
+            // upstream: flist.c:2968-2969, :3017-3020 - the first
             // `--relative` name with a leading `./` whose directory can be
             // entered sends the transfer-root `.`, with that directory's
             // attributes and ahead of its own entry. A `.` an earlier line
@@ -356,19 +356,19 @@ impl GeneratorContext {
                 implied_dot_dir = true;
                 self.emit_files_from_implied_dot(&entry.base, entered_dirs.get(&index))?;
             }
-            // upstream: flist.c:3003-3018 - every line that passes is sent,
+            // upstream: flist.c:3090-3105 - every line that passes is sent,
             // with its contents when it asks for them, whether or not an
             // earlier line already sent the same directory. The receiver
             // merges the duplicates in `flist_sort_and_clean()`
-            // (flist.c:3559-3562, oc: `flist::sort::resolve_duplicate`).
+            // (flist.c:3662-3665, oc: `flist::sort::resolve_duplicate`).
             if entry.path == entry.base {
                 self.files_from_dir_metadata = entered_dirs.remove(&index);
             }
             let line_start = self.file_list.len();
-            // upstream: flist.c:2948-2977 - stat, daemon hide, missing_args,
-            // exclusion. options.c:2371-2372 - `if (files_from) { ... if
+            // upstream: flist.c:3030-3064 - stat, daemon hide, missing_args,
+            // exclusion. options.c:2767-2768 - `if (files_from) { ... if
             // (xfer_dirs < 0) xfer_dirs = 1; }`: a --files-from run always
-            // transfers directories, so the flist.c:2974-2977 skip is inert
+            // transfers directories, so the flist.c:3061-3064 skip is inert
             // here.
             if !self.walk_source_entry(&entry.base, &entry.path, true, entry.name_type, false)? {
                 continue;
@@ -378,7 +378,7 @@ impl GeneratorContext {
             }
         }
 
-        // upstream: flist.c:2068-2092 send_file1() - drop entries whose names
+        // upstream: flist.c:2137-2165 send_file1() - drop entries whose names
         // cannot be strictly transcoded under --iconv before ndx assignment and
         // INC_RECURSE segmentation, so sender/receiver ndx values stay aligned.
         // The --files-from build path runs send_file_name() per source exactly
@@ -387,7 +387,7 @@ impl GeneratorContext {
 
         self.sort_and_clean_file_list();
 
-        // upstream: flist.c:828-835 - numbered in send order. Under INC_RECURSE
+        // upstream: flist.c:845-852 - numbered in send order. Under INC_RECURSE
         // the send order only exists once the list is partitioned, so
         // `reorder_and_build_segments` numbers it instead.
         #[cfg(any(unix, windows))]
@@ -414,7 +414,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2940-2943` - `send_file_name(f, flist, ".", NULL, (flags |
+    /// - `flist.c:3017-3020` - `send_file_name(f, flist, ".", NULL, (flags |
     ///   FLAG_IMPLIED_DIR) & ~FLAG_CONTENT_DIR, ALL_FILTERS)`
     fn emit_files_from_implied_dot(
         &mut self,
@@ -431,7 +431,7 @@ impl GeneratorContext {
         };
         #[cfg(not(unix))]
         let held: Option<io::Result<EntryMetadata>> = None;
-        // upstream: flist.c:1697 - make_file()'s own stat of `.`.
+        // upstream: flist.c:1756 - make_file()'s own stat of `.`.
         if let Some(Err(error)) = entered.or(held.as_ref()) {
             self.report_dot_stat_error("readlink_stat(", dir, error);
             return Ok(());
@@ -467,9 +467,9 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2927-2932` - `change_pathname(NULL, dir, -dirlen)` unless
+    /// - `flist.c:3004-3009` - `change_pathname(NULL, dir, -dirlen)` unless
     ///   `dir` equals `lastdir`; failure goes to `bad_path`
-    /// - `flist.c:661-702` `change_pathname()`
+    /// - `flist.c:678-719` `change_pathname()`
     fn enter_files_from_dirs(
         &self,
         base_dir: &Path,
@@ -512,11 +512,11 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3059` - `flist_sort_and_clean(flist, 0)` runs after the
+    /// - `flist.c:3162` - `flist_sort_and_clean(flist, 0)` runs after the
     ///   entries are written.
-    /// - `flist.c:3803` - `--qsort` sorts unstably; below protocol 29 a
+    /// - `flist.c:3906` - `--qsort` sorts unstably; below protocol 29 a
     ///   directory sorts as a plain item.
-    /// - `flist.c:3274-3285` - a non-incremental sender skips the clean pass and
+    /// - `flist.c:3377-3388` - a non-incremental sender skips the clean pass and
     ///   transmits every entry, so the receiver's tombstones keep both sides'
     ///   NDX numbering aligned. Only under INC_RECURSE does the sender clean.
     fn sort_and_clean_file_list(&mut self) {
@@ -547,13 +547,13 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2536-2537`, `:2990-2991` - under INC_RECURSE the line is sent
+    /// - `flist.c:2613-2614`, `:3077-3078` - under INC_RECURSE the line is sent
     ///   from its parent's list, so without that parent it is not sent
-    /// - `flist.c:1672-1697` `make_file()` - without INC_RECURSE a file is
+    /// - `flist.c:1731-1756` `make_file()` - without INC_RECURSE a file is
     ///   looked at once more after its parents, which is where the second
-    ///   message comes from. A directory is not (`:1656-1660`).
+    ///   message comes from. A directory is not (`:1710-1719`).
     ///
-    /// - `flist.c:2962-2966`, `:1656-1660`, `generator.c:1746-1751` - without
+    /// - `flist.c:3044-3048`, `:1710-1719`, `generator.c:2087-2092` - without
     ///   INC_RECURSE a name to delete (`--delete-missing-args`) is sent whether
     ///   its parents are there or not, and the receiver accepts it
     ///
@@ -625,11 +625,11 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2455-2540` `send_implied_dirs()` - sets FLAG_IMPLIED_DIR
-    ///   and clears FLAG_TOP_DIR and FLAG_CONTENT_DIR (:2467), clears the
-    ///   filter list (:2468), sets `copy_links = xfer_dirs = 1` (:2506) so each
+    /// - `flist.c:2532-2617` `send_implied_dirs()` - sets FLAG_IMPLIED_DIR
+    ///   and clears FLAG_TOP_DIR and FLAG_CONTENT_DIR (:2544), clears the
+    ///   filter list (:2545), sets `copy_links = xfer_dirs = 1` (:2583) so each
     ///   component is stat'd following symlinks, and sends each component with
-    ///   ALL_FILTERS (:2512, :2519)
+    ///   ALL_FILTERS (:2589, :2596)
     pub(in crate::generator) fn emit_files_from_parents(
         &mut self,
         entry: &super::filters::FilesFromEntry,
@@ -665,10 +665,10 @@ impl GeneratorContext {
                 continue;
             }
             let full = entry.base.join(&ancestor);
-            // upstream: flist.c:2506 - the stat follows symlinks, so a
+            // upstream: flist.c:2583 - the stat follows symlinks, so a
             // symlinked ancestor is sent as the directory it points to; an
-            // upstream receiver rejects `link/file` without `link` (flist.c:3228,
-            // exit 4). flist.c:2501-2505 keeps the ownership walk on for it, so
+            // upstream receiver rejects `link/file` without `link` (flist.c:3320,
+            // exit 4). flist.c:2578-2582 keeps the ownership walk on for it, so
             // a parent outside the confinement root is not sent.
             #[cfg(unix)]
             let stat = match self.files_from_base.as_deref() {
@@ -679,7 +679,7 @@ impl GeneratorContext {
             let stat = std::fs::metadata(&full).map(EntryMetadata::from);
             let meta = match stat {
                 Ok(m) if m.is_dir() => m,
-                // upstream: flist.c:2520-2522 - under INC_RECURSE a parent that
+                // upstream: flist.c:2597-2599 - under INC_RECURSE a parent that
                 // is no directory drops the line. rsync 3.5.2 sends the entry in
                 // its place, which nobody listed: a pull then ends with exit 4.
                 // That is not copied; the caller reports the line instead.
@@ -699,7 +699,7 @@ impl GeneratorContext {
             if parents != LineParents::Sent {
                 continue;
             }
-            // upstream: flist.c:2512 - implied dirs are sent with ALL_FILTERS (2).
+            // upstream: flist.c:2589 - implied dirs are sent with ALL_FILTERS (2).
             let name = name_below(&entry.base, &full).into_owned();
             let mut file_entry = match self.create_entry(&full, name, &meta, 2) {
                 Ok(file_entry) => file_entry,
@@ -712,7 +712,7 @@ impl GeneratorContext {
                     continue;
                 }
             };
-            // upstream: flist.c:2467 - implied parents clear FLAG_CONTENT_DIR so
+            // upstream: flist.c:2544 - implied parents clear FLAG_CONTENT_DIR so
             // a real upstream receiver does not scan them for --delete.
             mark_implied_dir(&mut file_entry);
             self.push_file_item(file_entry, full);
@@ -735,9 +735,9 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2470-2476` - under INC_RECURSE a parent is reused only from
+    /// - `flist.c:2547-2553` - under INC_RECURSE a parent is reused only from
     ///   the same `pathname`
-    /// - `flist.c:2477-2494` - otherwise names alone are compared, and a
+    /// - `flist.c:2554-2571` - otherwise names alone are compared, and a
     ///   component counts as shared only when both paths go on below it, so
     ///   `d/sub` after `d` sends `d` again
     fn shared_parent_depth(
@@ -793,7 +793,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2929-2931` - `send_file_name(".", ..., (flags |
+    /// - `flist.c:3017-3019` - `send_file_name(".", ..., (flags |
     ///   FLAG_IMPLIED_DIR) & ~FLAG_CONTENT_DIR, ...)`. It goes through
     ///   send_file1(), which drops a directory when `xfer_dirs` is off
     ///   ("skipping directory ."), so the `.` rides the wire only with `-r`,
@@ -809,7 +809,7 @@ impl GeneratorContext {
         if let Ok(meta) = std::fs::symlink_metadata(dot_root).map(EntryMetadata::from)
             && meta.is_dir()
         {
-            // upstream: flist.c:3007 - the implied dot dir is sent with
+            // upstream: flist.c:3094 - the implied dot dir is sent with
             // NO_FILTERS (0).
             match self.create_entry(dot_root, PathBuf::from("."), &meta, 0) {
                 Ok(mut dot_entry) => {
@@ -828,15 +828,15 @@ impl GeneratorContext {
     ///
     /// Without inc-recurse, upstream rsync requires every parent directory of
     /// a relative source to be present in the file list so the receiver's
-    /// `flist_find_name()` lookup at `generator.c:1702` succeeds. This walks
+    /// `flist_find_name()` lookup at `generator.c:2080` succeeds. This walks
     /// from the path closest to `base` down to the source itself (exclusive),
     /// stat-ing each ancestor and recording it once via `implied_seen` to
     /// deduplicate across multiple source arguments.
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2398-2477` - `send_implied_dirs()`
-    /// - `generator.c:1689-1704` - parent dir presence check
+    /// - `flist.c:2486-2565` - `send_implied_dirs()`
+    /// - `generator.c:2067-2082` - parent dir presence check
     fn emit_implied_parents(
         &mut self,
         base: &Path,
@@ -866,7 +866,7 @@ impl GeneratorContext {
                 continue;
             }
             let full = join_source_path(base, &relative_ancestor);
-            // upstream: flist.c:2214 - `copy_links = 1` is set before
+            // upstream: flist.c:2287 - `copy_links = 1` is set before
             // emitting implied parents, so stat() follows symlinks. On
             // macOS /var is a symlink to /private/var; using
             // symlink_metadata would skip it (is_dir() false for a
@@ -874,20 +874,20 @@ impl GeneratorContext {
             let meta = match std::fs::metadata(&full).map(EntryMetadata::from) {
                 Ok(m) if m.is_dir() => m,
                 Ok(_) => continue,
-                // upstream: flist.c:2507-2516 send_implied_dirs() sends each
+                // upstream: flist.c:2584-2593 send_implied_dirs() sends each
                 // parent through send_file_name() -> make_file(), which reports
-                // a failed stat (flist.c:1672-1697) with copy_links forced on
-                // (flist.c:2504): `file has vanished` and IOERR_VANISHED for
+                // a failed stat (flist.c:1731-1756) with copy_links forced on
+                // (flist.c:2581): `file has vanished` and IOERR_VANISHED for
                 // ENOENT.
                 Err(e) => {
                     self.report_child_stat_error(&full, &e, true);
                     continue;
                 }
             };
-            // upstream: flist.c:2627 - implied dirs are sent with ALL_FILTERS (2).
+            // upstream: flist.c:2704 - implied dirs are sent with ALL_FILTERS (2).
             match self.create_entry(&full, relative_ancestor, &meta, 2) {
                 Ok(mut entry) => {
-                    // upstream: flist.c:2467 - implied parents clear
+                    // upstream: flist.c:2544 - implied parents clear
                     // FLAG_CONTENT_DIR so a real upstream receiver does not
                     // scan them for --delete.
                     mark_implied_dir(&mut entry);
@@ -915,9 +915,9 @@ impl GeneratorContext {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/flist.c:2840-2845` - a trailing slash sets `DOTDIR_NAME`.
-/// - `rsync-3.5.2/flist.c:2855` - a trailing `/.` sets it too.
-/// - `rsync-3.5.2/flist.c:2948` - `link_stat(fbuf, &st, copy_dirlinks ||
+/// - `flist.c:2917-2922` - a trailing slash sets `DOTDIR_NAME`.
+/// - `flist.c:2932` - a trailing `/.` sets it too.
+/// - `flist.c:3030` - `link_stat(fbuf, &st, copy_dirlinks ||
 ///   name_type != NORMAL_NAME)`; the second disjunct is this marker.
 pub(super) fn operand_has_dotdir_marker(path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
@@ -925,7 +925,7 @@ pub(super) fn operand_has_dotdir_marker(path: &Path) -> bool {
 }
 
 /// Upstream's `name_type` for a source operand or `--files-from` line
-/// (`flist.c:117-119`).
+/// (`flist.c:121-123`).
 ///
 /// It is decided once from the name as given and kept after the transmitted
 /// name has lost its marker, so the walk never re-derives it from a path.
@@ -934,10 +934,10 @@ pub enum NameType {
     /// `NORMAL_NAME`.
     Normal,
     /// `SLASH_ENDING_NAME`: a `--relative` name that ended in `/`
-    /// (`flist.c:2903-2908`).
+    /// (`flist.c:2980-2985`).
     SlashEnding,
     /// `DOTDIR_NAME`: `.`, or a name ending in `/` or `/.`
-    /// (`flist.c:2835-2856`, `:2896-2906`).
+    /// (`flist.c:2912-2933`, `:2973-2983`).
     DotDir,
 }
 
@@ -953,19 +953,19 @@ impl NameType {
     }
 
     /// Whether a leaf symlink is followed when the name is stat'd: upstream's
-    /// `copy_dirlinks || name_type != NORMAL_NAME` (`flist.c:2948`).
+    /// `copy_dirlinks || name_type != NORMAL_NAME` (`flist.c:3030`).
     pub fn follows_symlink(self) -> bool {
         self != Self::Normal
     }
 
     /// Whether a directory is listed with its contents without `-r`:
-    /// upstream's `xfer_dirs && name_type != NORMAL_NAME` (`flist.c:3003`).
+    /// upstream's `xfer_dirs && name_type != NORMAL_NAME` (`flist.c:3090`).
     pub fn lists_contents(self) -> bool {
         self != Self::Normal
     }
 
     /// Whether the name is exempt from the exclude checks: upstream's
-    /// `name_type != DOTDIR_NAME` guards at `flist.c:2949` and `:2969-2972`
+    /// `name_type != DOTDIR_NAME` guards at `flist.c:3031` and `:3051-3054`
     /// ("A dot-dir should not be excluded!").
     pub fn is_dotdir(self) -> bool {
         self == Self::DotDir
@@ -986,7 +986,7 @@ impl NameType {
 ///         name_type = DOTDIR_NAME;
 /// ```
 ///
-/// so the last-`/` split at `flist.c:2850-2861` cuts `src/../.` into
+/// so the last-`/` split at `flist.c:2938-2949` cuts `src/../.` into
 /// `dir = "src/.."` and `fn = "."`. The parent directory becomes the walk root
 /// and its CONTENTS ride the wire under their own names - identical to the
 /// trailing-slash spelling, which is why this feeds
@@ -999,17 +999,17 @@ impl NameType {
 ///
 /// # Scope: NOT under `--relative`
 ///
-/// `flist.c:2821-2823` short-circuits the whole marker chain to `NORMAL_NAME`
+/// `flist.c:2909-2911` short-circuits the whole marker chain to `NORMAL_NAME`
 /// when `relative_paths` is set; a `..` in the ACTIVE part of a `--relative`
-/// operand is rejected instead, at `flist.c:2898-2907`. The scoping is
+/// operand is rejected instead, at `flist.c:2986-2995`. The scoping is
 /// structural: the sole caller is [`non_relative_walk_base`], which IS the
-/// `else` arm of that same test (`flist.c:2850` `if (!relative_paths)`).
+/// `else` arm of that same test (`flist.c:2938` `if (!relative_paths)`).
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/flist.c:2846-2853` - the append and `DOTDIR_NAME`.
-/// - `rsync-3.5.2/flist.c:2832-2834` - the `--relative` short-circuit above it.
-/// - `rsync-3.5.2/flist.c:2909-2918` - the `--relative` `..` rejection.
+/// - `flist.c:2923-2930` - the append and `DOTDIR_NAME`.
+/// - `flist.c:2909-2911` - the `--relative` short-circuit above it.
+/// - `flist.c:2986-2995` - the `--relative` `..` rejection.
 pub(super) fn operand_ends_in_parent_dir(path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
     let len = bytes.len();
@@ -1038,7 +1038,7 @@ pub(super) fn operand_ends_in_parent_dir(path: &Path) -> bool {
 /// `Path::components()` performs exactly the cleaning upstream's flags select:
 /// interior `.` components and redundant separators are dropped, a trailing `/`
 /// or `/.` disappears, and `..` is preserved verbatim (upstream rejects `..` in
-/// the active part of a relative path at `flist.c:2898-2908`). It is also the
+/// the active part of a relative path at `flist.c:2986-2996`). It is also the
 /// only spelling that parses a Windows path PREFIX (`C:\`, `\\?\`, UNC)
 /// correctly; a hand-rolled byte scan for separators would corrupt those.
 ///
@@ -1065,9 +1065,9 @@ pub(super) fn operand_ends_in_parent_dir(path: &Path) -> bool {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/flist.c:2893` - `len = clean_fname(fn, CFN_KEEP_TRAILING_SLASH
+/// - `flist.c:2970` - `len = clean_fname(fn, CFN_KEEP_TRAILING_SLASH
 ///   | CFN_DROP_TRAILING_DOT_DIR);`
-/// - `rsync-3.5.2/flist.c:2902-2908` - `else if (fn[len-1] == '/') { fn[--len] =
+/// - `flist.c:2979-2985` - `else if (fn[len-1] == '/') { fn[--len] =
 ///   '\0'; ... name_type = SLASH_ENDING_NAME; }`
 fn clean_relative_name(path: &Path) -> PathBuf {
     let cleaned: PathBuf = path.components().collect();
@@ -1080,14 +1080,14 @@ fn clean_relative_name(path: &Path) -> PathBuf {
 
 /// Splits a source path for `--relative` mode into (base, full path).
 ///
-/// Mirrors upstream rsync's `--relative` handling in `flist.c:2874-2907`:
+/// Mirrors upstream rsync's `--relative` handling in `flist.c:2951-2984`:
 ///
 /// - When the path contains `/./`, everything before the anchor becomes the
 ///   base (treated as `dir` upstream) and everything after becomes the
 ///   transmitted relative name.
 /// - Without an anchor, the entire path is the relative name. Absolute paths
 ///   keep their root; the receiver strips the leading `/` post-sort
-///   (`flist.c:3314-3327`). Relative paths use `.` as the base so
+///   (`flist.c:3417-3430`). Relative paths use `.` as the base so
 ///   `strip_prefix` yields the original path verbatim.
 ///
 /// The returned `base` is what `walk_path` strips from each child path to
@@ -1097,25 +1097,25 @@ fn clean_relative_name(path: &Path) -> PathBuf {
 ///
 /// `module_root` is upstream's `module_dir`, present only in a daemon server
 /// process that has selected a module. Upstream's sender never sees an
-/// absolute operand there: `glob_expand_module()` (`util1.c:884`) strips the
+/// absolute operand there: `glob_expand_module()` (`util1.c:1017`) strips the
 /// `MODULE/` prefix the client sent and `sanitize_path(NULL, argv[i], "", 0,
-/// SP_KEEP_DOT_DIRS)` (`options.c:2414`) re-roots whatever is left at the
-/// module, so the positional reaching `flist.c:3395` is already
+/// SP_KEEP_DOT_DIRS)` (`options.c:2885`) re-roots whatever is left at the
+/// module, so the positional reaching `flist.c:3498` is already
 /// module-relative and the `curr_dir` it is named against is the module root
-/// the server `chdir()`ed into (`clientserver.c:1059`).
+/// the server `chdir()`ed into (`clientserver.c:1099`).
 ///
 /// oc-rsync resolves each positional to an absolute on-disk path instead of
 /// `chdir()`ing, so the module root has to be re-supplied here. Without it the
 /// no-anchor branch below falls to `base = "/"`, the transmitted name becomes
 /// the daemon's own filesystem path, and every `--relative` daemon pull either
 /// materialises that path at the client or is refused by the receiver's
-/// `rejecting unrequested file-list name` check (`flist.c:1369-1370`).
+/// `rejecting unrequested file-list name` check (`flist.c:1392-1393`).
 ///
 /// The anchor branch needs no such treatment: a `/./` operand already carries
 /// its own base, which is upstream's `dir` half and the directory upstream
-/// `change_pathname()`s into (`flist.c:2918`).
+/// `change_pathname()`s into (`flist.c:3006`).
 fn relative_walk_base(path: &Path, module_root: Option<&Path>) -> (PathBuf, PathBuf) {
-    // upstream: flist.c:2874 - `if ((p = strstr(fbuf, "/./")) != NULL)`
+    // upstream: flist.c:2951 - `if ((p = strstr(fbuf, "/./")) != NULL)`
     if let Some(anchor) = find_dot_dir_anchor(path) {
         let path_str = path.as_os_str().to_string_lossy();
         let (head, tail) = path_str.split_at(anchor);
@@ -1126,7 +1126,7 @@ fn relative_walk_base(path: &Path, module_root: Option<&Path>) -> (PathBuf, Path
         } else {
             PathBuf::from(head)
         };
-        // upstream: flist.c:2921-2924 - an empty remainder is forced to `.`,
+        // upstream: flist.c:2998-3001 - an empty remainder is forced to `.`,
         // which after the `chdir(dir)` IS the base directory. The DOTDIR
         // marker that made it so does not travel in the name; it travels in
         // `name_type`, which the caller reads off the raw operand.
@@ -1138,7 +1138,7 @@ fn relative_walk_base(path: &Path, module_root: Option<&Path>) -> (PathBuf, Path
         return (base, full);
     }
 
-    // upstream: clientserver.c:1063 - a daemon server serves from the module
+    // upstream: clientserver.c:1099 - a daemon server serves from the module
     // root, so that root is the `curr_dir` the operand is named against and the
     // transmitted name is the module-relative tail, never the server's path.
     if let Some(root) = module_root
@@ -1147,9 +1147,9 @@ fn relative_walk_base(path: &Path, module_root: Option<&Path>) -> (PathBuf, Path
         return (root.to_path_buf(), path.to_path_buf());
     }
 
-    // upstream: flist.c:2834 - no "/./" anchor: the entire path is the
+    // upstream: flist.c:2911 - no "/./" anchor: the entire path is the
     // relative name. Use "/" as base for absolute paths (the leading slash is
-    // stripped by the receiver per flist.c:3314) and "." for relative paths.
+    // stripped by the receiver per flist.c:3417) and "." for relative paths.
     let base = if path.has_root() {
         PathBuf::from("/")
     } else {
@@ -1163,14 +1163,14 @@ fn relative_walk_base(path: &Path, module_root: Option<&Path>) -> (PathBuf, Path
 ///
 /// Upstream computes the operand's transmitted name `fn` - everything after the
 /// first `/./` split, with any leading slashes skipped - and fires when
-/// `*fn == '.' && fn[1] == '/' && fn[2]` (`flist.c:2604-2609`). A bare `.` or
+/// `*fn == '.' && fn[1] == '/' && fn[2]` (`flist.c:2692-2697`). A bare `.` or
 /// `./` (no third byte) does not qualify, matching `has_leading_dot_anchor` on
 /// the `--files-from` path.
 fn operand_sets_implied_dot(path: &Path) -> bool {
     let Some(s) = path.as_os_str().to_str() else {
         return false;
     };
-    // upstream: flist.c:2602 - split on the first `/./`; the transmitted name is
+    // upstream: flist.c:2679 - split on the first `/./`; the transmitted name is
     // everything after it (leading slashes skipped). Without a `/./` the whole
     // operand is the name.
     let fn_part = match s.find("/./") {
@@ -1184,11 +1184,11 @@ fn operand_sets_implied_dot(path: &Path) -> bool {
 /// Whether a `--relative` operand's names are sent with a leading `/`.
 ///
 /// Follows the branch order of [`relative_walk_base`]. A `/./` pivot moves the
-/// name past the marker (upstream: flist.c:2874-2884) and a daemon's
+/// name past the marker (upstream: flist.c:2951-2961) and a daemon's
 /// positional is named against its module root, so neither is rooted. What is
-/// left is upstream's `fn = fbuf` (flist.c:2887-2888): the whole operand is
+/// left is upstream's `fn = fbuf` (flist.c:2964-2965): the whole operand is
 /// the name, and an absolute one keeps its slash. The sender never strips it
-/// (flist.c:3070); the receiver does, after its sort (flist.c:3316-3319).
+/// (flist.c:3162); the receiver does, after its sort (flist.c:3408-3411).
 fn relative_name_is_rooted(path: &Path, module_root: Option<&Path>) -> bool {
     path.has_root()
         && find_dot_dir_anchor(path).is_none()
@@ -1203,7 +1203,7 @@ fn find_dot_dir_anchor(path: &Path) -> Option<usize> {
 }
 
 /// Picks the `(base, path)` pair for a non-`--relative` positional, matching
-/// upstream `flist.c:2861-2872`: split the path on its LAST `/`, take the
+/// upstream `flist.c:2938-2949`: split the path on its LAST `/`, take the
 /// prefix as the base directory and the suffix as the file name. The full
 /// path is preserved so callers can pass it to `link_stat`, but `base` is
 /// what `walk_path_with_metadata` strips to compute the wire-side relative
@@ -1218,16 +1218,16 @@ fn find_dot_dir_anchor(path: &Path) -> Option<usize> {
 ///   * `/`             -> base=`/`,         path=`/`             (dotdir)
 ///   * `foo`           -> base=`.`,         path=`foo`
 fn non_relative_walk_base(path: &Path) -> (PathBuf, PathBuf) {
-    // Upstream's DOTDIR_NAME branch (flist.c:2834-2856) preserves the marker
+    // Upstream's DOTDIR_NAME branch (flist.c:2911-2933) preserves the marker
     // to signal "transfer the contents only". Preserve base == path so
     // `walk_path_with_metadata`'s `relative.is_empty()` branch still emits `.`
     // for the source root. Both spellings of the marker take this branch: a
     // trailing `/.` is DOTDIR just as much as a trailing `/`, and routing it
     // through `Path::parent()` instead would name the entries under the
     // operand's own basename rather than transferring its contents.
-    // A trailing `..` is the third DOTDIR spelling (flist.c:2835-2842 appends
+    // A trailing `..` is the third DOTDIR spelling (flist.c:2923-2930 appends
     // `/.` to reach exactly this branch). Ungated here because this function IS
-    // the `!relative_paths` arm - flist.c:2850 `if (!relative_paths)`.
+    // the `!relative_paths` arm - flist.c:2938 `if (!relative_paths)`.
     if operand_has_dotdir_marker(path) || operand_ends_in_parent_dir(path) {
         return (path.to_path_buf(), path.to_path_buf());
     }
@@ -1271,7 +1271,7 @@ mod relative_operand_name_tests {
         String::from_utf8_lossy(&entry.name_bytes()).into_owned()
     }
 
-    /// upstream: flist.c:2893-2908 - the `--relative` transmitted name is
+    /// upstream: flist.c:2970-2985 - the `--relative` transmitted name is
     /// `clean_fname(fn, CFN_KEEP_TRAILING_SLASH | CFN_DROP_TRAILING_DOT_DIR)`
     /// with the trailing `/` then stripped. The marker never travels in the
     /// name; it travels in `name_type`.
@@ -1305,12 +1305,12 @@ mod relative_operand_name_tests {
             ("src/d/.", ".", "src/d"),
             ("/abs/d/", "/", "/abs/d"),
             ("/abs/d/.", "/", "/abs/d"),
-            // A `/./` anchor splits first (flist.c:2863); the remainder is then
+            // A `/./` anchor splits first (flist.c:2951); the remainder is then
             // normalised the same way.
             ("src/./d/", "src", "src/d"),
             ("src/./d/.", "src", "src/d"),
             // An empty remainder is upstream's `fn = "."` after `chdir(dir)`,
-            // which IS the base directory (flist.c:2910-2913).
+            // which IS the base directory (flist.c:2998-3001).
             ("src/./", "src", "src"),
         ];
 
@@ -1329,7 +1329,7 @@ mod relative_operand_name_tests {
 
     /// The marker survives the normalisation as a separate fact, read off the
     /// operand as typed. This is upstream's `name_type != NORMAL_NAME`, the
-    /// second disjunct of the `link_stat` follow at flist.c:2937 - without it
+    /// second disjunct of the `link_stat` follow at flist.c:3030 - without it
     /// the normalisation above would silently disarm the follow.
     #[test]
     fn the_marker_survives_the_normalisation_as_name_type() {
@@ -1353,7 +1353,7 @@ mod implied_dot_tests {
     use super::operand_sets_implied_dot;
     use std::path::Path;
 
-    /// upstream: flist.c:2619-2620 - `implied_dot_dir` fires for a bare leading
+    /// upstream: flist.c:2696-2697 - `implied_dot_dir` fires for a bare leading
     /// `./` with content after it, whether the operand is bare or the remainder
     /// of a `/./` split; it never fires for `.`/`./`, a plain relative name, an
     /// absolute path, or a `/./` anchor whose remainder is a plain name.

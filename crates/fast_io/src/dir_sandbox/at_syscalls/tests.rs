@@ -1207,7 +1207,7 @@ fn openat_via_sandbox_fast_path_succeeds_on_leaf() {
 /// a symlink). This complements the negative
 /// `sandbox_anchored_guard_resists_symlink_swap_on_parent` and the
 /// upstream `bare-do-open-symlink-race.test` (which assert only the
-/// rejection side). Mirrors upstream `syscall.c:do_open_at` line 750,
+/// rejection side). Mirrors upstream `syscall.c:do_open_at` line 2059,
 /// where `O_NOFOLLOW` is a no-op on a real leaf and the create succeeds.
 #[test]
 fn openat_via_sandbox_nofollow_create_lands_payload_at_real_path() {
@@ -1581,8 +1581,8 @@ fn running_as_root() -> bool {
     euid == 0
 }
 
-// DEL_NO_UID_WRITE chmod-before-delete tests (upstream delete.c:100-101 /
-// 141-142): a directory we own but cannot write to must still be emptied
+// DEL_NO_UID_WRITE chmod-before-delete tests (upstream delete.c:229-230 /
+// 291-292): a directory we own but cannot write to must still be emptied
 // and removed under --delete rather than failing with EACCES.
 
 #[test]
@@ -1664,7 +1664,7 @@ fn recursive_unlinkat_fallback_removes_owned_read_only_directory() {
 }
 
 /// Under a non-zero am_root (`--super` or `--fake-super` as non-root)
-/// rsync 3.5.2 withholds the owner-write grant (delete.c:155 `!am_root`),
+/// rsync 3.5.2 withholds the owner-write grant (delete.c:229 `!am_root`),
 /// so the read-only directory and its entry survive and the delete fails.
 fn assert_am_root_keeps_owned_read_only_directory(use_sandbox: bool) {
     if running_as_root() {
@@ -1799,7 +1799,7 @@ fn read_dir_via_sandbox_anchors_a_multi_component_path() {
     assert_eq!(names[0], OsStr::new("leaf"));
 }
 
-// upstream: flist.c:2373 - get_dirlist() lists through a plain opendir(), so
+// upstream: flist.c:2413 - get_dirlist() lists through a plain opendir(), so
 // a symlinked parent is followed. Listing is not the confinement boundary:
 // the removal of each listed name is what the secure walk refuses.
 #[test]
@@ -1851,7 +1851,7 @@ fn read_dir_via_sandbox_falls_back_when_sandbox_absent() {
     assert_eq!(names[0], OsStr::new("file"));
 }
 
-// upstream: flist.c:2373 - a directory symlink that leaves the destination
+// upstream: flist.c:2413 - a directory symlink that leaves the destination
 // is still listed (plain opendir()); only removals below it are refused.
 #[test]
 fn read_dir_via_sandbox_lists_through_an_escaping_symlink_leaf() {
@@ -1876,7 +1876,7 @@ fn read_dir_via_sandbox_lists_through_an_escaping_symlink_leaf() {
     assert_eq!(collect_names(outcome), ["sentinel"]);
 }
 
-// upstream: flist.c:2373 - get_dirlist() opens with a following opendir(),
+// upstream: flist.c:2413 - get_dirlist() opens with a following opendir(),
 // so `--keep-dirlinks --delete` sweeps the directory an in-tree symlink names.
 // A refused listing here leaves that directory's extraneous files in place.
 #[test]
@@ -1908,7 +1908,7 @@ fn read_dir_via_sandbox_lists_through_an_in_tree_symlink_leaf() {
 /// that belong to another name, or to no part of the destination. The caller
 /// has no sandbox under `--insecure-links`, so that arm must refuse as well.
 ///
-/// upstream: generator.c:425-427 `do_delete_pass()`.
+/// upstream: generator.c:451-453 `do_delete_pass()`.
 #[test]
 fn read_dir_refuses_what_is_not_a_directory_with_and_without_a_sandbox() {
     let (_keep, root) = test_support::create_canonical_tempdir();
@@ -2192,7 +2192,7 @@ fn nested_fifo_via_sandbox_creates_under_interior_dir() {
 /// The keystone FIFO-confinement pin: an interior directory component swapped
 /// for a symlink pointing OUTSIDE the sandbox root must not let the node
 /// creation escape. This is the structural TOCTOU `do_mknod_at()`'s
-/// secure_relpath arm closes (`syscall.c:1453-1467`); reverting the wrapper's
+/// secure_relpath arm closes (`syscall.c:1914-1931`); reverting the wrapper's
 /// anchored create to a path-based `mknod` on the full path lets the symlink be
 /// followed and the node appear at the outside target, reddening this test.
 #[test]
@@ -2278,7 +2278,7 @@ fn socket_via_sandbox_is_created_at_every_depth() {
 }
 
 /// An entry that is in the way is never removed here. A top-level socket keeps
-/// the kernel's error, a nested one is `EOPNOTSUPP` (syscall.c:1577-1586).
+/// the kernel's error, a nested one is `EOPNOTSUPP` (syscall.c:4851-4865).
 #[test]
 fn failed_socket_via_sandbox_keeps_the_entry_in_the_way() {
     let (_keep, root) = test_support::create_canonical_tempdir();
@@ -2379,8 +2379,8 @@ fn single_component_symlinkat_unchanged_by_nested_path() {
 /// upstream 3.5.1 suite (`temp-dir-symlink-injection`); what is pinned here is
 /// that the ownership walk is *selected* at all.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:2136` (absolute -> `owner_walk_parent`),
-/// `:1945` (relative-with-slash -> `secure_relative_open`), `:1949` (slashless
+/// upstream: `syscall.c:2470` (absolute -> `owner_walk_parent`),
+/// `:2489` (relative-with-slash -> `secure_relative_open`), `:2493` (slashless
 /// -> `AT_FDCWD`).
 mod endpoint_provenance {
     use super::super::rename::{ConfinedEndpoint, anchor_confined_endpoint};
@@ -2567,7 +2567,7 @@ mod no_sandbox_tail {
     /// symlink. Without that pair, a broken fixture would satisfy the refusal
     /// cell for the wrong reason.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:1727` - `openat(dfd, bname,
+    /// upstream: `syscall.c:2023` - `openat(dfd, bname,
     /// flags | O_NOFOLLOW, mode)`.
     #[test]
     fn open_tail_honours_o_nofollow_on_the_leaf() {
@@ -2600,7 +2600,7 @@ mod no_sandbox_tail {
     ///
     /// This is the companion rather than "the same leaf without `O_NOFOLLOW`":
     /// arm 2 adds `O_NOFOLLOW` on the caller's behalf whatever the caller
-    /// asked for (`rsync-3.5.2/syscall.c:1727`), so a follow could not be
+    /// asked for (`syscall.c:2023`), so a follow could not be
     /// observed here without contradicting upstream. `O_DIRECTORY` is not
     /// added by either side, so it isolates the flag word itself.
     #[test]
@@ -2700,7 +2700,7 @@ mod no_sandbox_tail {
 
 /// The held parent directory the receiver reuses across a run of files.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:3781-3784` - a held ancestor "raced/
+/// upstream: `syscall.c:4200-4203` - a held ancestor "raced/
 /// replaced ... resolves to the original inode the fd holds -- the held-dirfd
 /// race-safety property". A symlink swapped in for a directory AFTER it was
 /// resolved must therefore never be followed: operations keep landing in the
@@ -2854,7 +2854,7 @@ mod held_parent {
     }
 }
 
-// upstream: receiver.c:1212-1241 - the `EACCES` recovery arms reopen through
+// upstream: receiver.c:1356-1385 - the `EACCES` recovery arms reopen through
 // the same resolver as the first arm. A read-only destination in the pinned
 // tree makes the first anchored open fail with `EACCES`; the recovery must
 // open that pinned file, never the decoy a path retry would reach through the
@@ -2904,7 +2904,7 @@ fn inplace_eacces_recovery_stays_beneath_the_pinned_destination() {
     );
 }
 
-// The held parent's `ENOENT` is authoritative (upstream: syscall.c:3926-3939
+// The held parent's `ENOENT` is authoritative (upstream: syscall.c:4416-4433
 // held_dfd_for): a missing leaf under the held parent is answered by the one
 // `*at` call against the held dirfd, never by re-resolving the parent. The
 // held `a/b` is renamed away and a fresh `a/b` holding the leaf takes its
@@ -2942,7 +2942,7 @@ fn missing_leaf_under_a_held_parent_is_not_re_resolved() {
 /// the ordinary missing-entry answer. The parents need not exist, so the
 /// refusal is the ceiling's alone - a walk that tried them would say ENOENT.
 ///
-/// upstream: rsync-3.5.2/syscall.c:3075-3081 `ds_push()`
+/// upstream: syscall.c:3478-3484 `ds_push()`
 #[test]
 fn a_leaf_below_1024_parents_is_refused_with_enomem() {
     let (_keep, root) = test_support::create_canonical_tempdir();
@@ -2986,7 +2986,7 @@ fn a_leaf_below_1024_parents_is_refused_with_enomem() {
 /// The sandbox-anchored in-place create uses upstream's 0600 too, so the
 /// anchored and path arms leave the same mode on a fresh target.
 ///
-/// upstream: receiver.c:1221-1226 - `O_WRONLY|O_CREAT, 0600`.
+/// upstream: receiver.c:1365-1370 - `O_WRONLY|O_CREAT, 0600`.
 #[test]
 fn inplace_create_beneath_the_sandbox_is_owner_only() {
     let (_keep, root) = test_support::create_canonical_tempdir();
@@ -3170,7 +3170,7 @@ fn linkat_via_sandbox_held_parent_is_not_redirected_by_a_symlink_swap() {
 /// resolver only, not the confinement: a removal that went by the plain path
 /// deleted the outside file (#9493).
 ///
-/// upstream: rsync-3.5.2/syscall.c:3032-3106 `ds_descend()`
+/// upstream: syscall.c:3506-3580 `ds_descend()`
 #[cfg(target_os = "linux")]
 #[test]
 fn nested_names_stay_beneath_the_destination_without_openat2() {
@@ -3315,7 +3315,7 @@ fn no_nested_operation_follows_an_escaping_parent_without_openat2() {
 }
 
 /// The walk that stands in for `openat2` still follows a symlink that stays
-/// inside the destination, as rsync 3.5.2 does (syscall.c:3103-3177).
+/// inside the destination, as rsync 3.5.2 does (syscall.c:3506-3580).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_nested_name_behind_an_inner_symlink_works_without_openat2() {
@@ -3335,7 +3335,7 @@ fn a_nested_name_behind_an_inner_symlink_works_without_openat2() {
 /// A `--fake-super` file is created with a plain open, so the open itself must
 /// not follow a symlink out of the sandbox, not even the user's own.
 ///
-/// upstream: syscall.c:1007-1053 do_symlink_at()
+/// upstream: syscall.c:1408-1454 do_symlink_at()
 #[test]
 fn openat_via_sandbox_stays_below_the_sandbox_root() {
     let temp = tempfile::tempdir().expect("tempdir");

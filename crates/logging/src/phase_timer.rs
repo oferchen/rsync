@@ -4,7 +4,7 @@
 //! oc-only `--debug=PIPELINE` category, which no `-v` count implies.
 //!
 //! Upstream has no phase-duration output, so the timer stays off upstream's
-//! `TIME` category (modified-time handling, options.c:329) and out of `-vvv`.
+//! `TIME` category (modified-time handling, options.c:354) and out of `-vvv`.
 
 use std::time::Instant;
 

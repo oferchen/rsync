@@ -9,7 +9,7 @@
 //! daemon-copylinks-parent-escape, daemon-copylinks-parent-target-regression
 //! and daemon-scan-cwd-desync cells failed 30-38 runs in 50 under a rename
 //! load, and never against upstream, whose resolver is the per-component walk
-//! (`syscall.c:3032-3115`) with no such race.
+//! (`syscall.c:3506-3589`) with no such race.
 //!
 //! Each cell below runs a cross-directory rename storm - cross-directory
 //! renames take the global `rename_lock` the scoped lookup samples - while it

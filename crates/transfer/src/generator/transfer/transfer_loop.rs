@@ -36,7 +36,7 @@ use crate::writer::{BatchRoute, MsgInfoSender};
 
 /// Scoped view of the sender's transfer stream, upstream's `f_xfer`.
 ///
-/// upstream `sender.c:513` picks the destination of a file's sum head, tokens
+/// upstream `sender.c:560` picks the destination of a file's sum head, tokens
 /// and trailing file checksum once per `send_files()` run:
 ///
 /// ```c
@@ -45,10 +45,10 @@ use crate::writer::{BatchRoute, MsgInfoSender};
 ///
 /// Under `--only-write-batch` that stream goes into the batch file *instead of*
 /// the wire, which is what lets the remote receiver run with `dry_run = 1`
-/// (`main.c:1866`) and never read a byte of delta. The NDX+attrs header
-/// (`sender.c:768`) always stays on the wire, so the divert is scoped to the
+/// (`main.c:2083`) and never read a byte of delta. The NDX+attrs header
+/// (`sender.c:865`) always stays on the wire, so the divert is scoped to the
 /// payload and reverted on drop. Under `--write-batch` (or with no batch at
-/// all) the route is unchanged and the recorder keeps teeing (`io.c:2320`).
+/// all) the route is unchanged and the recorder keeps teeing (`io.c:2455`).
 struct XferSink<'w, W: Write + MsgInfoSender + ?Sized> {
     writer: &'w mut W,
     diverted: bool,
@@ -91,7 +91,7 @@ impl<W: Write + MsgInfoSender + ?Sized> Drop for XferSink<'_, W> {
 
 /// Narrows a payload byte count to the part that actually reached the wire.
 ///
-/// upstream: `io.c:2523-2526` - a `write_buf()` aimed at `batch_fd` takes the
+/// upstream: `io.c:2651-2654` - a `write_buf()` aimed at `batch_fd` takes the
 /// `safe_write()` shortcut and returns before `total_data_written += len`, so
 /// bytes diverted into the batch never count towards "sent N bytes".
 const fn sent_bytes(counted: u64, diverted: bool) -> u64 {
@@ -102,7 +102,7 @@ const fn sent_bytes(counted: u64, diverted: bool) -> u64 {
 /// upstream maps to `exit_cleanup(RERR_PROTOCOL)` - rather than an ordinary
 /// per-file open failure that the sender records with `MSG_NO_SEND` and skips.
 ///
-/// Used to route the device-guard abort (`sender.c:408-410`) surfaced by
+/// Used to route the device-guard abort (`sender.c:422-424`) surfaced by
 /// [`GeneratorContext::open_source_unbuffered`] to a fatal return instead of
 /// [`GeneratorContext::record_open_failure`].
 fn is_protocol_violation(error: &io::Error) -> bool {
@@ -169,7 +169,7 @@ fn should_parallel_delta(file_size: u64, block_length: u32, cores: usize) -> boo
 
 /// Formats the sender-side re-lstat/remove failure diagnostic.
 ///
-/// Mirrors upstream `sender.c:468`
+/// Mirrors upstream `sender.c:474`
 /// `rsyserr(FERROR_XFER, errno, "sender failed to %s %s", failed_op, fname)`:
 /// the path is emitted with a bare `%s`, never `full_fname()`, so it carries no
 /// surrounding quotes.
@@ -201,10 +201,10 @@ fn sender_op_failure(op: &str, path: &Path, error: &io::Error) -> String {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/sender.c:464-471` - the shared `failed:` label
-/// - `rsync-3.5.2/log.c:417-418` - `case FERROR_XFER: got_xfer_error = 1;`
-/// - `rsync-3.5.2/log.c:437-447` - `am_server` forwards it as `MSG_ERROR_XFER`
-/// - `rsync-3.5.2/cleanup.c:218-219` - `got_xfer_error` -> `RERR_PARTIAL`
+/// - `sender.c:470-477` - the shared `failed:` label
+/// - `log.c:606-607` - `case FERROR_XFER: got_xfer_error = 1;`
+/// - `log.c:626-636` - `am_server` forwards it as `MSG_ERROR_XFER`
+/// - `cleanup.c:236-237` - `got_xfer_error` -> `RERR_PARTIAL`
 #[must_use]
 pub(crate) struct SourceRemovalOutcome {
     /// `io_error` bits to OR into the transfer's accumulated state.
@@ -247,16 +247,16 @@ impl GeneratorContext {
     /// sum head that follows it.
     ///
     /// The two go to different destinations under `--only-write-batch`: the
-    /// header is what the receiver still reads (`receiver.c:827-833` logs the
+    /// header is what the receiver still reads (`receiver.c:874-884` logs the
     /// item and moves on), while the sum head opens the payload stream and
     /// therefore belongs to the batch. `divert` selects that split; when it is
     /// `false` both land on the wire exactly as before.
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:477-494` - `write_ndx_and_attrs()` body (calls
+    /// - `sender.c:483-500` - `write_ndx_and_attrs()` body (calls
     ///   `send_xattr_request(fname, file, f_out)` when ITEM_REPORT_XATTR set)
-    /// - `sender.c:776-777` - `write_ndx_and_attrs(f_out, ...)` followed by
+    /// - `sender.c:865-866` - `write_ndx_and_attrs(f_out, ...)` followed by
     ///   `write_sum_head(f_xfer, s)`
     fn write_ndx_attrs_and_sum_head<W: Write>(
         &mut self,
@@ -277,7 +277,7 @@ impl GeneratorContext {
     /// through.
     ///
     /// Upstream calls `send_extra_file_list(f_out, MIN_FILECNT_LOOKAHEAD)` from
-    /// two points in the send loop (`sender.c:516` and `sender.c:550`); this is
+    /// two points in the send loop (`sender.c:573` and `sender.c:607`); this is
     /// that one function, so both call sites share a single expression of the
     /// rule. The loop condition lives in [`SegmentScheduler::next_to_send`],
     /// which folds each dispatch into the backlog before returning - so, like
@@ -287,8 +287,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2651-2664` - `send_extra_file_list()` loop head
-    /// - `sender.c:516,550` - the two call sites this method serves
+    /// - `flist.c:2739-2752` - `send_extra_file_list()` loop head
+    /// - `sender.c:573,607` - the two call sites this method serves
     fn send_extra_file_lists<W: Write>(
         &mut self,
         writer: &mut super::super::super::writer::ServerWriter<W>,
@@ -297,7 +297,7 @@ impl GeneratorContext {
         ndx_codec: &mut MonotonicNdxWriter,
         flist_done_remaining: &mut usize,
     ) -> io::Result<()> {
-        // upstream: flist.c:2652 - each send_extra_file_list() call takes a
+        // upstream: flist.c:2729 - each send_extra_file_list() call takes a
         // fresh io_error baseline for its sub-list trailers.
         self.incremental.sublist_io_error_base = self.io_error;
         loop {
@@ -322,12 +322,12 @@ impl GeneratorContext {
     /// segment already awaits dispatch or the backlog has reached `ceiling`, so
     /// exactly one directory is scanned per sub-list the throttle admits -
     /// upstream's `send1extra()` producing one directory per loop turn
-    /// (`flist.c:2667`).
+    /// (`flist.c:2755`).
     ///
     /// A refusal the scan queued (an `opendir` failure, a vanished
     /// directory) goes out before the sub-list it belongs to: upstream's
     /// `send_directory()` reports it through `rsyserr()` as it scans
-    /// (`flist.c:2385`), ahead of the sub-list `send1extra()` then writes.
+    /// (`flist.c:2462`), ahead of the sub-list `send1extra()` then writes.
     fn refill_lazy_scheduler<W: Write>(
         &mut self,
         writer: &mut super::super::super::writer::ServerWriter<W>,
@@ -355,7 +355,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3091-3092` - `write_ndx(f, NDX_FLIST_EOF); flist_eof = 1`
+    /// - `flist.c:3194-3195` - `write_ndx(f, NDX_FLIST_EOF); flist_eof = 1`
     fn send_flist_eof_if_exhausted<W: Write>(
         &mut self,
         writer: &mut W,
@@ -383,9 +383,9 @@ impl GeneratorContext {
     /// [`Self::send_extra_file_lists`] only tops the backlog *up to* the floor,
     /// which leaves the window pinned there for the whole transfer. Upstream
     /// does not stop at the floor: while the backlog is under the ceiling it
-    /// polls with a zero timeout (`io.c:854-861`), and on a poll that finds no
-    /// input ready it sends exactly one more sub-list (`io.c:873`,
-    /// `at_least = -1` resolving to `backlog + 1` at `flist.c:2647`). oc has no
+    /// polls with a zero timeout (`io.c:903-910`), and on a poll that finds no
+    /// input ready it sends exactly one more sub-list (`io.c:931`,
+    /// `at_least = -1` resolving to `backlog + 1` at `flist.c:2735`). oc has no
     /// poll loop, but `has_buffered_input()` marks the same instant - the read
     /// that is genuinely about to block - so the top-up hangs off that instead.
     ///
@@ -396,8 +396,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:854-861` - the `MAX_FILECNT_LOOKAHEAD` ceiling on this path
-    /// - `io.c:869-875` - the idle poll result that triggers the top-up
+    /// - `io.c:903-910` - the `MAX_FILECNT_LOOKAHEAD` ceiling on this path
+    /// - `io.c:927-933` - the idle poll result that triggers the top-up
     fn grow_lookahead_while_idle<W: Write>(
         &mut self,
         writer: &mut super::super::super::writer::ServerWriter<W>,
@@ -406,7 +406,7 @@ impl GeneratorContext {
         ndx_codec: &mut MonotonicNdxWriter,
         flist_done_remaining: &mut usize,
     ) -> io::Result<()> {
-        // upstream: flist.c:2652 - the idle call is its own round.
+        // upstream: flist.c:2729 - the idle call is its own round.
         self.incremental.sublist_io_error_base = self.io_error;
         // Scan one directory ahead of the ceiling before growing, so the
         // idle-time top-up has a queued segment to dispatch. Bounded by
@@ -429,10 +429,10 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `match.c:480-488` - `match_report()`: the `DEBUG_GTE(DELTASUM, 1)`
+    /// - `match.c:539-547` - `match_report()`: the `DEBUG_GTE(DELTASUM, 1)`
     ///   gate and the format text
-    /// - `sender.c:818` - called once after `send_files()` finishes
-    /// - `log.c:330-346` - `rwrite()` under `am_server` frames FINFO as
+    /// - `sender.c:916` - called once after `send_files()` finishes
+    /// - `log.c:599-615` - `rwrite()` under `am_server` frames FINFO as
     ///   `MSG_INFO` instead of writing it locally
     pub(in crate::generator) fn emit_match_totals_report<
         W: crate::writer::MsgInfoSender + ?Sized,
@@ -480,16 +480,16 @@ impl GeneratorContext {
         use super::super::delta_context::SenderDeltaContext;
         use super::super::protocol_io::{refuse_sum_allocation, signature_read_lull_mod};
 
-        // upstream: sender.c:515-516 - rprintf(FINFO, "send_files starting\n")
+        // upstream: sender.c:562-563 - rprintf(FINFO, "send_files starting\n")
         debug_log!(Send, 1, "send_files starting");
 
-        // upstream: sender.c:514 - int save_io_error = io_error;
+        // upstream: sender.c:561 - int save_io_error = io_error;
         // Baseline io_error already conveyed with the file list. Any bits set
         // beyond this during the send loop (vanished/unreadable source files)
         // must be reported to the receiver so its exit code reflects them.
         let save_io_error = self.io_error;
 
-        // Phase handling: upstream sender.c line 213: max_phase = protocol_version >= 29 ? 2 : 1
+        // Phase handling: upstream sender.c line 224: max_phase = protocol_version >= 29 ? 2 : 1
         let mut phase: i32 = 0;
         let max_phase: i32 = if self.protocol.supports_iflags() {
             2
@@ -500,25 +500,25 @@ impl GeneratorContext {
         let deadline = self.config.stop_at.map(TransferDeadline::from_system_time);
 
         let mut files_transferred = 0;
-        // upstream: sender.c:644 - stats.total_transferred_size += F_LENGTH(file),
+        // upstream: sender.c:695 - stats.total_transferred_size += F_LENGTH(file),
         // accumulated at the same point as xferred_files (dry-run included, since
-        // the increment precedes the `if (!do_xfers)` continue at sender.c:639).
+        // the increment precedes the `if (!do_xfers)` continue at sender.c:698).
         let mut transferred_file_size = 0u64;
-        // upstream: sender.c:620-636,481 - FLAG_FILE_SENT per file. A resend of
+        // upstream: sender.c:671-687,495 - FLAG_FILE_SENT per file. A resend of
         // an already-sent entry (the redo pass) is a full-content transfer, not
         // another append delta, so track which entries have been sent once.
         let mut sent_files = SentFileTracker::default();
         let mut bytes_sent = 0u64;
-        // upstream: match.c:508-511 - total_matches / total_hash_hits /
+        // upstream: match.c:531-534 - total_matches / total_hash_hits /
         // total_false_alarms accumulate across every file, and match_report()
-        // (match.c:479-487) prints them once after send_files() returns
-        // (sender.c:818).
+        // (match.c:538-546) prints them once after send_files() returns
+        // (sender.c:916).
         let mut run_scan_counters = matching::ScanCounters::default();
         // upstream: match.c stats.matched_data / stats.literal_data accumulated
         // per token as the sender emits the delta stream.
         let mut matched_data = 0u64;
         let mut literal_data = 0u64;
-        // upstream: sender.c:595-608,625-626 - the sender reconstructs
+        // upstream: sender.c:646-659,684-685 - the sender reconstructs
         // stats.created_* from the ITEM_IS_NEW iflags the receiver's generator
         // sends per file, keyed by the entry's mode. Never crosses the wire.
         let mut created_stats = protocol::stats::CreatedStats::new();
@@ -541,7 +541,7 @@ impl GeneratorContext {
             .connection
             .compression_level
             .unwrap_or(compress::zlib::CompressionLevel::Default);
-        // upstream: token.c:206-211 - a daemon module's `dont compress = *`
+        // upstream: token.c:213-218 - a daemon module's `dont compress = *`
         // stores the whole zlib stream (level 0); zstd/lz4 are unaffected.
         let dont_compress_match_all = self.config.connection.dont_compress_match_all;
         let mut token_encoder = negotiated_compression
@@ -558,7 +558,7 @@ impl GeneratorContext {
             .transpose()?
             .flatten();
 
-        // upstream: token.c:1068 send_token() / token.c:1100 recv_token() dispatch
+        // upstream: token.c:1067 send_token() / token.c:1099 recv_token() dispatch
         // purely on the global `do_compression` codec, and token.c:232
         // set_compression()'s per-file suffix lookup is compiled out under `#if 0`
         // ("No compression algorithms currently allow mid-stream changing of the
@@ -570,22 +570,22 @@ impl GeneratorContext {
         // therefore one session-level constant, not a per-file boolean.
         let use_compression = token_encoder.is_some();
 
-        // upstream: sender.c:513 - `int f_xfer = write_batch < 0 ? batch_fd :
+        // upstream: sender.c:560 - `int f_xfer = write_batch < 0 ? batch_fd :
         // f_out`. Under `--only-write-batch` the sum head, tokens and file
         // checksum are recorded into the batch INSTEAD of being sent, so the
         // remote receiver - which server_options() put into `dry_run` via the
-        // `--only-write-batch=X` placeholder (options.c:2860, main.c:1866) and
-        // which therefore reads no payload (receiver.c:827-833) - never has an
+        // `--only-write-batch=X` placeholder (options.c:3414, main.c:2083) and
+        // which therefore reads no payload (receiver.c:874-884) - never has an
         // unread stream backing up behind it. Constant for the whole run,
         // exactly like upstream's single `f_xfer` binding.
         let divert_xfer = self.config.flags.only_write_batch;
 
-        // upstream: io.c:2289-2290 - separate read/write NDX state
+        // upstream: io.c:2417-2418 - separate read/write NDX state
         let mut ndx_read_codec = create_ndx_codec(self.protocol.as_u8());
         let mut ndx_write_codec = MonotonicNdxWriter::new(self.protocol.as_u8());
 
         // INC_RECURSE: create scheduler and wire encoding state for lazy sub-list sending.
-        // upstream: sender.c:524,550 - interleaves sub-list sending with file transfers.
+        // upstream: sender.c:573,607 - interleaves sub-list sending with file transfers.
         let inc_recurse = self.inc_recurse();
         let mut scheduler =
             SegmentScheduler::new(std::mem::take(&mut self.incremental.pending_segments));
@@ -601,7 +601,7 @@ impl GeneratorContext {
         // instance for sub-lists would diff-encode negative offsets against an
         // independent prev_negative, desyncing the receiver's unified read
         // state. Route sub-list writes through ndx_write_codec.inner_mut().
-        // upstream: sender.c:538-546 - tracks remaining flist-free NDX_DONEs.
+        // upstream: sender.c:587-595 - tracks remaining flist-free NDX_DONEs.
         // With INC_RECURSE, the client sends one NDX_DONE per completed flist
         // (initial + sub-lists). The sender echoes these without phase change
         // until all flists are freed, then falls through to the normal phase
@@ -630,13 +630,13 @@ impl GeneratorContext {
         };
 
         loop {
-            // upstream: io.c:768 - the sender's I/O loop acts on
+            // upstream: io.c:807 - the sender's I/O loop acts on
             // got_kill_signal only at a frame boundary. Checking before the
             // next NDX read means a shutdown never truncates a delta already
             // being written to the wire.
             crate::shared::check_shutdown()?;
             self.remove_confirmed_sources(io)?;
-            // upstream: sender.c:524 - send extra file lists at top of loop
+            // upstream: sender.c:573 - send extra file lists at top of loop
             if inc_recurse {
                 self.send_extra_file_lists(
                     io.output(),
@@ -653,9 +653,9 @@ impl GeneratorContext {
                 )?;
             }
 
-            // upstream: io.c:658-742 perform_io() flushes buffered output only
+            // upstream: io.c:697-781 perform_io() flushes buffered output only
             // while genuinely waiting for input via select(); when the next
-            // request is already buffered (iobuf.in.len >= needed, io.c:661) it
+            // request is already buffered (iobuf.in.len >= needed, io.c:700) it
             // returns immediately without draining output. Our Read/Write traits
             // are independent, so we mirror that: flush before a read that would
             // actually block (no demuxed request buffered), but skip it while
@@ -665,7 +665,7 @@ impl GeneratorContext {
             // - ~24 files per socket write, matching upstream's iobuf.out
             // batching instead of one write() per file.
             if !io.input_buffered() {
-                // upstream: io.c:869-875 - a poll that finds nothing to read is
+                // upstream: io.c:927-933 - a poll that finds nothing to read is
                 // the sender's cue to queue one more sub-list before it parks,
                 // which is what grows the lookahead past the floor. Emitting it
                 // here rather than after the flush keeps it in the same socket
@@ -687,37 +687,37 @@ impl GeneratorContext {
                 io.output().drain_outbox()?;
             }
 
-            // upstream: generator.c:2654-2660 - during the send loop, emit a
+            // upstream: generator.c:3100-3106 - during the send loop, emit a
             // keepalive once the I/O lull has elapsed so the receiver's timeout
             // does not fire while the sender is sifting files without writing.
             // A no-op unless --timeout is set (maybe_send_keepalive gates on the
             // configured allowed_lull), keeping the default path wire-identical.
             io.output().maybe_send_keepalive()?;
 
-            // upstream: sender.c:529 - read_ndx_and_attrs() has no EOF
+            // upstream: sender.c:578 - read_ndx_and_attrs() has no EOF
             // tolerance; a receiver that vanishes in any phase ends the run
             // through io.c:whine_about_eof() with RERR_STREAMIO.
             let ndx = ndx_read_codec.read_ndx(io.input())?;
             self.remove_confirmed_sources(io)?;
 
-            // upstream: io.c:1781-1795, sender.c:532-554 - handle control NDX values
+            // upstream: io.c:1886-1900, sender.c:581-603 - handle control NDX values
             if ndx < 0 {
                 match ndx {
                     NDX_DONE => {
-                        // upstream: sender.c:542-557 - INC_RECURSE flist-free path.
+                        // upstream: sender.c:591-606 - INC_RECURSE flist-free path.
                         // With INC_RECURSE, the client sends one NDX_DONE per
                         // completed sub-file-list before the actual phase transitions.
                         // Echo these without incrementing phase, matching upstream's
                         // flist_free(first_flist) loop.
                         if inc_recurse && flist_done_remaining > 0 {
                             flist_done_remaining -= 1;
-                            // upstream: sender.c:543-544 -
+                            // upstream: sender.c:592-593 -
                             // file_old_total -= first_flist->used; flist_free(first_flist).
                             // Reclaim heap data from the oldest completed segment to
                             // reduce RSS. Entries stay in place for NDX indexing but
                             // their PathBuf/extras allocations are freed.
                             self.reclaim_oldest_segment();
-                            // upstream: sender.c:547 - `file_old_total =
+                            // upstream: sender.c:596 - `file_old_total =
                             // cur_flist->used`. The freed list drops out of the
                             // lookahead backlog and the next sub-list becomes
                             // the one the receiver is working through, so the
@@ -725,7 +725,7 @@ impl GeneratorContext {
                             // the throttle admits another segment.
                             scheduler.retire_current_flist();
 
-                            // upstream: sender.c:545-549 - after freeing the oldest
+                            // upstream: sender.c:594-598 - after freeing the oldest
                             // flist, `if (first_flist)` is still true (another flist
                             // remains in the list), so it writes NDX_DONE and continues
                             // WITHOUT advancing phase. Reaching this branch at all means
@@ -755,14 +755,14 @@ impl GeneratorContext {
                             continue;
                         }
 
-                        // upstream: sender.c:552-557 - phase transition.
+                        // upstream: sender.c:601-606 - phase transition.
                         // Increment phase first, break without echo if past max_phase.
                         phase += 1;
                         prefetcher.clear();
                         if phase > max_phase {
                             break;
                         }
-                        // upstream: sender.c:554-555
+                        // upstream: sender.c:603-604
                         // rprintf(FINFO, "send_files phase=%d\n", phase)
                         debug_log!(Send, 1, "send_files phase={}", phase);
                         if let Err(e) = ndx_write_codec.write_ndx_done(io.output()) {
@@ -774,7 +774,7 @@ impl GeneratorContext {
                         continue;
                     }
                     NDX_DEL_STATS => {
-                        // Deletion statistics (upstream main.c:238-247).
+                        // Deletion statistics (upstream main.c:264-273).
                         let stats = DeleteStats::read_from(io.input())?;
                         self.accumulate_delete_stats(&stats);
                         debug_log!(
@@ -783,7 +783,7 @@ impl GeneratorContext {
                             "received NDX_DEL_STATS: {} deletions",
                             stats.total()
                         );
-                        // upstream: rsync.c:339-341 - a server sender echoes the
+                        // upstream: rsync.c:344-346 - a server sender echoes the
                         // counters so the client's receiver can report them.
                         if !self.config.connection.client_mode
                             && let Err(e) = ndx_write_codec
@@ -797,12 +797,12 @@ impl GeneratorContext {
                         }
                         continue;
                     }
-                    // upstream: rsync.c:343-353 - `if (!inc_recurse || am_sender)`
+                    // upstream: rsync.c:349-359 - `if (!inc_recurse || am_sender)`
                     // rejects EVERY remaining negative index with
                     // "Invalid file index: %d (%d - %d) [%s]" and
                     // exit_cleanup(RERR_PROTOCOL). The gate sits ABOVE the
-                    // NDX_FLIST_EOF branch (:354) and the sub-list branch
-                    // (:360), so for a sender those are protocol violations
+                    // NDX_FLIST_EOF branch (:359) and the sub-list branch
+                    // (:365), so for a sender those are protocol violations
                     // too, not markers to skip: only a receiver inside the
                     // INC_RECURSE window may grow its list from the stream.
                     // Continuing here instead would let a peer desync this
@@ -811,7 +811,7 @@ impl GeneratorContext {
                         return Err(crate::receiver::ndx_stream::invalid_file_index(
                             ndx,
                             // Mirrors GoodbyeNdxSink::last_file_ndx (goodbye.rs),
-                            // upstream rsync.c:345-348.
+                            // upstream rsync.c:350-353.
                             self.file_list().len() as i32 - 1,
                             crate::receiver::ndx_stream::StreamRole::Sender,
                         ));
@@ -819,7 +819,7 @@ impl GeneratorContext {
                 }
             }
 
-            // upstream: sender.c:560-566 - preserve the original wire NDX for
+            // upstream: sender.c:609-615 - preserve the original wire NDX for
             // echo-back. When INC_RECURSE is active, the receiver sends "gap
             // NDX" values (ndx_start - 1 per sub-list) that fall below
             // cur_flist->ndx_start. Upstream echoes the original NDX unchanged;
@@ -827,19 +827,19 @@ impl GeneratorContext {
             // corrupts these gap values (the subtraction wraps to usize::MAX).
             let wire_ndx = ndx;
 
-            // upstream: rsync.c:227 - read_ndx_and_attrs() reads iflags
+            // upstream: rsync.c:233 - read_ndx_and_attrs() reads iflags
             let iflags = ItemFlags::read(io.input(), self.protocol.as_u8())?;
             if self.protocol.supports_iflags() {
                 self.timing.total_bytes_read += 2;
             }
 
-            // upstream: rsync.c:387-391 - the protocol-29 keep-alive frame. A
+            // upstream: rsync.c:392-396 - the protocol-29 keep-alive frame. A
             // <=3.0.x generator running --timeout writes `NDX ==
             // cur_flist->used` followed by `iflags == ITEM_IS_NEW` as its
             // keep-alive (3.0.9 io.c:971-986); rsync >= 3.1.0 sends an empty
             // MSG_DATA instead, so only old peers emit this frame. It names no
             // entry: consume it, answer with our own keepalive (`if (am_sender)
-            // maybe_send_keepalive(time(NULL), MSK_ALLOW_FLUSH)`, rsync.c:389-390)
+            // maybe_send_keepalive(time(NULL), MSK_ALLOW_FLUSH)`, rsync.c:394-395)
             // and re-enter the read loop. Its index is one past the list, so
             // the check precedes the index validation below, as upstream's
             // does. Protocol < 30 has no INC_RECURSE, so the wire NDX compares
@@ -852,23 +852,23 @@ impl GeneratorContext {
                 continue;
             }
 
-            // upstream: rsync.c:394 - flist_for_ndx(ndx, "read_ndx_and_attrs")
+            // upstream: rsync.c:399 - flist_for_ndx(ndx, "read_ndx_and_attrs")
             // refuses an index no live list owns before any attribute past the
             // iflags is read; the INC_RECURSE gap NDX resolves to its owning
-            // directory (sender.c:552-558).
+            // directory (sender.c:609-615).
             let ndx = self.flist_for_ndx(wire_ndx)?;
             let (fnamecmp_type, xname, trailing_bytes) = iflags.read_trailing(io.input())?;
-            // upstream: rsync.c:403-418 - the basis-type byte plus the xname
+            // upstream: rsync.c:409-438 - the basis-type byte plus the xname
             // vstring (1- or 2-byte prefix + payload). read_trailing reports the
             // exact wire bytes consumed so this count never drifts from the wire.
             self.timing.total_bytes_read += trailing_bytes;
-            // upstream: sender.c:645 remember_initial_stats() - `%b`/`%c`
+            // upstream: sender.c:696 remember_initial_stats() - `%b`/`%c`
             // count from here, so the echoed attributes are included.
             let initial_written = io.output().data_written();
             let initial_read = self.timing.total_bytes_read;
             self.daemon_log_byte_counts.set((0, 0));
 
-            // upstream: rsync.c:436-444 - read_ndx_and_attrs() refuses an
+            // upstream: rsync.c:441-449 - read_ndx_and_attrs() refuses an
             // ITEM_TRANSFER frame whose index does not name a regular file
             // ("received request to transfer non-regular file") with
             // exit_cleanup(RERR_PROTOCOL), on the sender as much as on the
@@ -883,13 +883,13 @@ impl GeneratorContext {
                 ));
             }
 
-            // upstream: sender.c:579 - ahead of the request.
+            // upstream: sender.c:628 - ahead of the request.
             #[cfg(unix)]
             let operand_entered = self.enter_entry_operand(io.output(), ndx)?;
             #[cfg(not(unix))]
             let operand_entered = true;
 
-            // upstream: sender.c:586-589 - drain the generator's xattr request
+            // upstream: sender.c:634-637 - drain the generator's xattr request
             // when preserve_xattrs && ITEM_REPORT_XATTR is set. The generator
             // always emits at least a 0 terminator (varint) under this gate, so
             // skipping it desyncs the subsequent sum_head read and aborts the
@@ -918,7 +918,7 @@ impl GeneratorContext {
             // one without an xattr change. An oc-rsync receiver waits for an
             // answer to every item, so staying silent would end its run. The
             // request stays marked in the shared list and is answered with
-            // the next entry that has the same xattrs (xattrs.c:709-798).
+            // the next entry that has the same xattrs (xattrs.c:712-801).
             let (iflags, pending_xattr) =
                 if !operand_entered && !iflags.needs_transfer() && pending_xattr.is_some() {
                     (iflags.without_xattr_report(), None)
@@ -926,7 +926,7 @@ impl GeneratorContext {
                     (iflags, pending_xattr)
                 };
 
-            // upstream: sender.c:583-584
+            // upstream: sender.c:631-632
             debug_log!(
                 Send,
                 1,
@@ -936,7 +936,7 @@ impl GeneratorContext {
             );
 
             if !iflags.needs_transfer() {
-                // upstream: sender.c:595-608 - a non-transfer item that is new
+                // upstream: sender.c:646-659 - a non-transfer item that is new
                 // (ITEM_IS_NEW) bumps stats.created_files plus the per-type
                 // counter for its mode. This is how a pushed new directory,
                 // symlink, device, or FIFO reaches the "Number of created files"
@@ -944,14 +944,14 @@ impl GeneratorContext {
                 if iflags.raw() & ItemFlags::ITEM_IS_NEW != 0 {
                     created_stats.record(self.file_list[ndx].mode());
                 }
-                // upstream: sender.c:592-594 - non-transfer items still echo
+                // upstream: sender.c:643-645 - non-transfer items still echo
                 // NDX + iflags + (optional xattr response) via write_ndx_and_attrs
                 // so the receiver can pair the response with its outstanding
                 // request and apply xattr-only updates. Without this echo the
                 // wire stream stalls when ITEM_REPORT_XATTR is the only delta.
                 self.emit_client_item(io.output(), &iflags, ndx, xname.as_deref(), itemize, false)?;
-                // upstream: sender.c:594 - write_ndx_and_attrs() re-reads each
-                // requested value with nothing open (xattrs.c:686-697).
+                // upstream: sender.c:645 - write_ndx_and_attrs() re-reads each
+                // requested value with nothing open (xattrs.c:689-700).
                 self.write_ndx_and_iflags(
                     io.output(),
                     &mut ndx_write_codec,
@@ -966,7 +966,7 @@ impl GeneratorContext {
                 continue;
             }
 
-            // upstream: sender.c:613-618 - a valid in-range transfer request must
+            // upstream: sender.c:664-669 - a valid in-range transfer request must
             // never arrive once the sender has advanced into phase 2, the terminal
             // phase where the sender has already emitted its own "phase done" and
             // is only draining the receiver's end-of-phase NDX_DONE acknowledgements.
@@ -981,10 +981,10 @@ impl GeneratorContext {
                 ));
             }
 
-            // upstream: sender.c:356-359 - dry_run (!do_xfers) logs the item and
+            // upstream: sender.c:361-364 - dry_run (!do_xfers) logs the item and
             // echoes write_ndx_and_attrs() without calling receive_sums(). No
             // xattr request was read, so the echo carries no response
-            // (sender.c:490, `do_xfers` gates send_xattr_request()).
+            // (sender.c:496, `do_xfers` gates send_xattr_request()).
             if self.config.flags.dry_run {
                 if self.config.connection.dry_run_is_one_sided {
                     return Err(crate::OptionsRejected::OneSidedDryRun.into());
@@ -1000,7 +1000,7 @@ impl GeneratorContext {
                     },
                 )?;
                 let file_entry = &self.file_list[ndx];
-                // upstream: sender.c:633-635 - the created_files++ for a new
+                // upstream: sender.c:684-686 - the created_files++ for a new
                 // transfer item sits in the else (first-send) branch BEFORE the
                 // `if (!do_xfers)` dry-run continue, so a dry run counts created
                 // files too. A dry run never redoes a file, so every entry here
@@ -1008,7 +1008,7 @@ impl GeneratorContext {
                 if iflags.raw() & ItemFlags::ITEM_IS_NEW != 0 {
                     created_stats.record(file_entry.mode());
                 }
-                // upstream: sender.c:648-651 - a dry run logs the transfer item
+                // upstream: sender.c:699-702 - a dry run logs the transfer item
                 // via log_item(FCLIENT) without sending data: the `-i` itemize
                 // row or, under plain `-v`, the bare `%n%L` name line.
                 self.emit_client_item(io.output(), &iflags, ndx, xname.as_deref(), itemize, true)?;
@@ -1017,15 +1017,15 @@ impl GeneratorContext {
                 continue;
             }
 
-            // upstream: sender.c:397 - receive_sums(), which calls
+            // upstream: sender.c:403 - receive_sums(), which calls
             // io.c:read_sum_head(). That reader bounds blength by the
-            // protocol's ceiling (io.c:2235) and rejects an s2length wider than
+            // protocol's ceiling (io.c:2370) and rejects an s2length wider than
             // the negotiated transfer digest (`xfer_sum_len`): the block loop
             // below consumes `4 + s2length` bytes per block, so a strong sum
             // wider than the checksum the generator wrote would desync the
             // stream. get_checksum_algorithm() yields the negotiated (or
             // protocol-default) transfer checksum, whose digest_len is upstream's
-            // xfer_sum_len (checksum.c:232 csum_len_for_type()).
+            // xfer_sum_len (checksum.c:250 csum_len_for_type()).
             let xfer_sum_len = self.get_checksum_algorithm().digest_len() as u32;
             let sum_head =
                 SumHead::read_negotiated(io.input(), self.protocol.as_u8(), xfer_sum_len)?;
@@ -1039,17 +1039,17 @@ impl GeneratorContext {
             );
             let source_path = self.reconstruct_source_path(ndx);
 
-            // upstream: sender.c:626-642 - when a file arrives again on the redo
+            // upstream: sender.c:677-693 - when a file arrives again on the redo
             // pass (`file->flags & FLAG_FILE_SENT`), the sender negates
             // append_mode and make_backups so the resend is a full-content
             // transfer. The receiver's generator has already restored
             // `csum_length = SUM_LENGTH` and negated append_mode for that redo
-            // (generator.c:2647-2662), so it now sends a full block signature.
+            // (generator.c:3137-3152), so it now sends a full block signature.
             // Honouring append here would skip reading those block sums and
             // desync the wire.
             let is_resend = sent_files.is_resend(ndx);
 
-            // upstream: sender.c:628-635 - the created_files++ lives in the
+            // upstream: sender.c:679-686 - the created_files++ lives in the
             // `else` (first-send, not FLAG_FILE_SENT) branch, so a redo-pass
             // resend never double-counts. A transferred file is always a
             // regular file, so `record` classifies it as the derived reg count.
@@ -1057,16 +1057,16 @@ impl GeneratorContext {
                 created_stats.record(file_entry.mode());
             }
 
-            // upstream: sender.c:363-372 receive_sums() - in append mode the
+            // upstream: sender.c:368-377 receive_sums() - in append mode the
             // receiver's generator writes only the sum_head, not the block
-            // checksums (generator.c:791 `if (append_mode > 0 && f_copy < 0)
+            // checksums (generator.c:881 `if (append_mode > 0 && f_copy < 0)
             // return 0`). Reading blocks here would block forever, so derive
             // flength from the header and take the append literal path. A resend
-            // (redo pass) clears append_mode (sender.c:617), so the signature
+            // (redo pass) clears append_mode (sender.c:676), so the signature
             // blocks are present and must be read like any full transfer.
             let is_append = self.config.flags.append && !is_resend;
             if !is_append {
-                // upstream: sender.c:349 receive_sums() - on protocols below 31 the
+                // upstream: sender.c:354 receive_sums() - on protocols below 31 the
                 // sender pokes a keepalive every `allowed_lull * 5` blocks so a
                 // large/slow checksum read does not trip the peer's --timeout.
                 // Newer protocols multiplex the stream and set lull_mod = 0.
@@ -1095,7 +1095,7 @@ impl GeneratorContext {
 
             let file_size = file_entry.size();
 
-            // upstream: sender.c:756-764 - in append mode, refuse to send a
+            // upstream: sender.c:841-849 - in append mode, refuse to send a
             // source that has shrunk below the length recorded when the file
             // list was built (`st.st_size < F_LENGTH(file)`). Appending only
             // ever extends a file, so a now-shorter source would corrupt the
@@ -1112,21 +1112,21 @@ impl GeneratorContext {
                 continue;
             }
 
-            // upstream: sender.c:797-806 - a source read error during
+            // upstream: sender.c:886-895 - a source read error during
             // match_sums() is not fatal. map_ptr() zeroed the unreadable window
             // and the token stream ran to completion; the file checksum is
-            // poisoned (match.c:414-423) so the receiver redoes the file, and
+            // poisoned (match.c:510-523) so the receiver redoes the file, and
             // unmap_file()'s saved status is reported here, after log_item().
             let mut read_error: Option<io::Error>;
 
             if is_append && has_basis {
-                // upstream: match.c:407-426 - append mode streams only the tail
+                // upstream: match.c:426-445 - append mode streams only the tail
                 // past the existing prefix; the sum_head's count/blength encode
                 // that flength. No block matching, no signature blocks.
                 let (source, _src_fd, opened): (Box<dyn Read>, Option<_>, _) =
                     match self.open_source_unbuffered(&source_path, file_size) {
                         Ok(triple) => triple,
-                        // upstream: sender.c:416-418 - a device source without
+                        // upstream: sender.c:422-424 - a device source without
                         // --copy-devices aborts with exit_cleanup(RERR_PROTOCOL).
                         Err(e) if is_protocol_violation(&e) => return Err(e),
                         // upstream: sender.c do_fstat - a failed fstat on the opened
@@ -1146,8 +1146,8 @@ impl GeneratorContext {
                 note_opened_source(&mut self.source_inodes, ndx, opened.inode);
                 let file_size = opened.size;
 
-                // upstream: sender.c:776 - write_ndx_and_attrs() re-reads each
-                // requested value after the transfer's open (xattrs.c:686-697).
+                // upstream: sender.c:865 - write_ndx_and_attrs() re-reads each
+                // requested value after the transfer's open (xattrs.c:689-700).
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1204,7 +1204,7 @@ impl GeneratorContext {
                     if read_error.is_some() {
                         poison_file_checksum(&mut checksum_buf, result.checksum_len);
                     }
-                    // upstream: match.c:501-507 - a whole-file send still runs
+                    // upstream: match.c:524-530 - a whole-file send still runs
                     // match_sums() over zero blocks, so the trailer is announced
                     // and the (all-zero) counters follow it.
                     matching::trace_deltasum::trace_sending_file_sum();
@@ -1216,16 +1216,16 @@ impl GeneratorContext {
                 bytes_sent += wire_bytes;
                 literal_data += file_size.saturating_sub(flength);
             } else if has_basis {
-                // upstream: sender.c:664-753 - one open per file, fstat'd for the
+                // upstream: sender.c:733-838 - one open per file, fstat'd for the
                 // device guard and the send length; map_file() over that fd
-                // (sender.c:759) then serves the scan, the matched-block reads
+                // (sender.c:852) then serves the scan, the matched-block reads
                 // and the file checksum alike.
                 let (source, opened) = match self.open_delta_source(&source_path) {
                     Ok(opened) => opened,
-                    // upstream: sender.c:746-750 - a device source without
+                    // upstream: sender.c:831-835 - a device source without
                     // --copy-devices aborts with exit_cleanup(RERR_PROTOCOL).
                     Err(e) if is_protocol_violation(&e) => return Err(e),
-                    // upstream: sender.c:738-744 - a failed fstat on the opened
+                    // upstream: sender.c:790-829 - a failed fstat on the opened
                     // fd aborts with exit_cleanup(RERR_FILEIO).
                     Err(e) if is_sender_fstat_error(&e) => return Err(e),
                     Err(e) => {
@@ -1262,9 +1262,9 @@ impl GeneratorContext {
                     None
                 };
 
-                // upstream: sender.c:637-638 - the per-file updating_basis_file flag
-                // gates match.c:235's backward-Copy suppression. On a redo-pass
-                // resend upstream negates make_backups (sender.c:624,330) so the
+                // upstream: sender.c:688-689 - the per-file updating_basis_file flag
+                // gates match.c:262's backward-Copy suppression. On a redo-pass
+                // resend upstream negates make_backups (sender.c:675,343) so the
                 // inplace send skips the duplicate backup; mirror that by
                 // clearing the backup flag for a resend (proto < 29 path).
                 let updating_basis_file = updating_basis_file(
@@ -1283,16 +1283,16 @@ impl GeneratorContext {
                     compat_flags: self.compat_flags.as_ref(),
                     checksum_seed: self.checksum_seed,
                     updating_basis_file,
-                    // upstream: sender.c:382-383 - receive_sums() gives the
+                    // upstream: sender.c:388-389 - receive_sums() gives the
                     // LAST basis block this length instead of blength, and only
                     // when it is non-zero. The field is read and range-checked
-                    // at io.c:2284-2288, so it is always available here.
+                    // at io.c:2419-2423, so it is always available here.
                     remainder: sum_head.remainder,
                 };
                 // Upstream scans and emits tokens over the same map_ptr()
                 // window, so a read error is absorbed by the scan too. oc scans
                 // in a separate pass, so ScanSource gives that pass the same
-                // zero-fill-and-continue behaviour (fileio.c:403-410). The mmap
+                // zero-fill-and-continue behaviour (fileio.c:527-534). The mmap
                 // path has no io::Error to catch - a bad page raises SIGBUS -
                 // so it is left alone.
                 let mut scan_source = source_mmap.is_none().then(|| {
@@ -1301,7 +1301,7 @@ impl GeneratorContext {
                         file_size,
                     )
                 });
-                // upstream: sender.c:770-773 then :768-769 - the source map and
+                // upstream: sender.c:859-862 then :867-868 - the source map and
                 // the match_sums() entry are announced per file, before the
                 // scan runs.
                 self.trace_send_files_mapped(ndx, file_size);
@@ -1336,15 +1336,15 @@ impl GeneratorContext {
                         file_size,
                     )?,
                 };
-                // upstream: match.c:508-511 - the per-file counters fold into
+                // upstream: match.c:531-534 - the per-file counters fold into
                 // the run totals that match_report() prints once at the end.
                 run_scan_counters.matches += scan_counters.matches;
                 run_scan_counters.hash_hits += scan_counters.hash_hits;
                 run_scan_counters.false_alarms += scan_counters.false_alarms;
                 read_error = scan_source.and_then(ScanSource::into_read_error);
 
-                // upstream: sender.c:776 - write_ndx_and_attrs() re-reads each
-                // requested value after the transfer's open (xattrs.c:686-697).
+                // upstream: sender.c:865 - write_ndx_and_attrs() re-reads each
+                // requested value after the transfer's open (xattrs.c:689-700).
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1374,7 +1374,7 @@ impl GeneratorContext {
                 // compute_file_checksum() call that re-opened and re-read the
                 // source file.
                 //
-                // upstream: io.c:977 - stats.total_written counts actual wire
+                // upstream: io.c:1047 - stats.total_written counts actual wire
                 // bytes after each write() syscall, not the reconstructed file
                 // size. Wrap the delta+checksum write call in a CountingWriter
                 // so summary "sent N bytes" reflects the wire stream the
@@ -1406,9 +1406,9 @@ impl GeneratorContext {
                     if read_error.is_some() {
                         poison_file_checksum(&mut checksum_buf, result.checksum_len);
                     }
-                    // upstream: match.c:501-502 - announced immediately before
+                    // upstream: match.c:524-525 - announced immediately before
                     // the whole-file checksum trailer goes on the wire, and
-                    // match.c:468-471 - the per-file counters follow it. This
+                    // match.c:527-530 - the per-file counters follow it. This
                     // ordering is why the scan hands its counters back instead
                     // of printing them itself.
                     matching::trace_deltasum::trace_sending_file_sum();
@@ -1425,7 +1425,7 @@ impl GeneratorContext {
                 };
                 bytes_sent += wire_bytes;
             } else {
-                // upstream: sender.c:720-735 - whole-file path; MSG_NO_SEND on open failure
+                // upstream: sender.c:803-818 - whole-file path; MSG_NO_SEND on open failure
                 // Use unbuffered reader: stream_whole_file_transfer manages its
                 // own 256 KB staging buffer with read_exact, so a BufReader would
                 // only add an extra memcpy per byte through its internal buffer.
@@ -1457,7 +1457,7 @@ impl GeneratorContext {
                 };
                 let (source, src_fd, opened): (Box<dyn Read>, Option<_>, _) = match opened {
                     Ok(triple) => triple,
-                    // upstream: sender.c:416-418 - a device source without
+                    // upstream: sender.c:422-424 - a device source without
                     // --copy-devices aborts with exit_cleanup(RERR_PROTOCOL).
                     Err(e) if is_protocol_violation(&e) => return Err(e),
                     // upstream: sender.c do_fstat - a failed fstat on the opened
@@ -1477,8 +1477,8 @@ impl GeneratorContext {
                 note_opened_source(&mut self.source_inodes, ndx, opened.inode);
                 let file_size = opened.size;
 
-                // upstream: sender.c:776 - write_ndx_and_attrs() re-reads each
-                // requested value after the transfer's open (xattrs.c:686-697).
+                // upstream: sender.c:865 - write_ndx_and_attrs() re-reads each
+                // requested value after the transfer's open (xattrs.c:689-700).
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1509,7 +1509,7 @@ impl GeneratorContext {
                     )?;
                 }
                 let checksum_algorithm = self.get_checksum_algorithm();
-                // upstream: io.c:977 - stats.total_written counts actual wire
+                // upstream: io.c:1047 - stats.total_written counts actual wire
                 // bytes after each write() syscall, not the source file size.
                 // Wrap the whole-file stream in a CountingWriter so the summary
                 // "sent N bytes" reflects the post-compression wire stream the
@@ -1557,7 +1557,7 @@ impl GeneratorContext {
                     if read_error.is_some() {
                         poison_file_checksum(&mut checksum_buf, result.checksum_len);
                     }
-                    // upstream: match.c:501-507 - a whole-file send still runs
+                    // upstream: match.c:524-530 - a whole-file send still runs
                     // match_sums() over zero blocks, so the trailer is announced
                     // and the (all-zero) counters follow it.
                     matching::trace_deltasum::trace_sending_file_sum();
@@ -1574,18 +1574,18 @@ impl GeneratorContext {
             }
             files_transferred += 1;
             transferred_file_size += file_size;
-            // upstream: sender.c:814 - `file->flags |= FLAG_FILE_SENT` once the
+            // upstream: sender.c:903 - `file->flags |= FLAG_FILE_SENT` once the
             // entry has actually been transferred, so a later redo request for
             // it clears append_mode/make_backups above. Skipped items
             // (diminished, open failure, non-regular) `continue` before here,
             // matching upstream which sets the flag only after a real send.
             sent_files.mark_sent(ndx);
 
-            // upstream: sender.c:809-810
+            // upstream: sender.c:898-899
             // rprintf(FINFO, "sender finished %s%s%s\n", path,slash,fname)
             debug_log!(Send, 1, "sender finished {}", self.send_trace_name(ndx));
 
-            // upstream: sender.c:795 - log_item(log_code, file, iflags, xname)
+            // upstream: sender.c:884 - log_item(log_code, file, iflags, xname)
             self.daemon_log_byte_counts.set((
                 io.output().data_written() - initial_written,
                 self.timing.total_bytes_read - initial_read,
@@ -1595,10 +1595,10 @@ impl GeneratorContext {
             }
 
             if let Some(cb) = progress.as_mut() {
-                // upstream: progress.c:81 - "to" once the final sub-list has been
+                // upstream: progress.c:88 - "to" once the final sub-list has been
                 // sent, "ir" while more sub-lists are still pending.
                 let flist_eof = !inc_recurse || self.incremental.flist_eof_sent;
-                // upstream: sender.c:791 `end_progress(st.st_size)` - the final
+                // upstream: sender.c:880 `end_progress(st.st_size)` - the final
                 // line reports the file's size, not the bytes that crossed
                 // the wire for it (and never the run's running wire total).
                 let file_entry = &self.file_list[ndx];
@@ -1614,7 +1614,7 @@ impl GeneratorContext {
                 cb.on_file_transferred(&event);
             }
 
-            // upstream: sender.c:797-806 - once the file has been sent, logged
+            // upstream: sender.c:886-895 - once the file has been sent, logged
             // and its progress ended, unmap_file() surfaces the saved read
             // errno: set IOERR_GENERAL (exit 23), report it, and move on to the
             // next file rather than aborting the run.
@@ -1626,7 +1626,7 @@ impl GeneratorContext {
                 )?;
             }
 
-            // upstream: sender.c:558 - send extra file lists at bottom of loop
+            // upstream: sender.c:607 - send extra file lists at bottom of loop
             if inc_recurse {
                 self.send_extra_file_lists(
                     io.output(),
@@ -1638,7 +1638,7 @@ impl GeneratorContext {
             }
 
             // Check deadline at file boundary after sending each file.
-            // Upstream rsync (io.c:843) hard-exits via exit_cleanup(RERR_TIMEOUT).
+            // Upstream rsync (io.c:892) hard-exits via exit_cleanup(RERR_TIMEOUT).
             // We return an error to match: the sender cannot gracefully stop because
             // the receiver has already sent pending file requests that expect responses.
             // The error propagates up, causing the connection to close and the remote
@@ -1683,7 +1683,7 @@ impl GeneratorContext {
         // Cache flist_writer back for potential reuse (e.g., phase 2).
         self.incremental.flist_writer_cache = Some(flist_writer);
 
-        // upstream: sender.c:819-820 - if (io_error != save_io_error &&
+        // upstream: sender.c:909-910 - if (io_error != save_io_error &&
         // protocol_version >= 30) send_msg_int(MSG_IO_ERROR, io_error); - the
         // first frame of the closing sequence, so a remote receiver learns of
         // vanished/unreadable source files and reports exit 24/23. MSG_NO_SEND
@@ -1696,16 +1696,16 @@ impl GeneratorContext {
                 return Err(e);
             }
         }
-        // upstream: sender.c:822-823
+        // upstream: sender.c:912-913
         // rprintf(FINFO, "send files finished\n")
         debug_log!(Send, 1, "send files finished");
-        // upstream: sender.c:826 match_report() - the once-per-run delta totals,
+        // upstream: sender.c:916 match_report() - the once-per-run delta totals,
         // printed after the send loop has finished every file. `data` is
-        // `stats.literal_data` (match.c:486), the cumulative literal-byte count.
+        // `stats.literal_data` (match.c:545), the cumulative literal-byte count.
         // Upstream prints it whether or not any delta ran, leaving the counters
         // at zero for a whole-file transfer.
         self.emit_match_totals_report(io.output(), &run_scan_counters, literal_data);
-        // upstream: sender.c:828 - the final NDX_DONE is the "goodbye" that
+        // upstream: sender.c:918 - the final NDX_DONE is the "goodbye" that
         // tells the client's generator to proceed with its own goodbye
         // handshake. Without it, the client hangs waiting for this marker.
         if let Err(e) = ndx_write_codec.write_ndx_done(io.output())
@@ -1740,10 +1740,10 @@ impl GeneratorContext {
     ///
     /// This is the sender-side reaction to a received `MSG_SUCCESS`, mirroring
     /// upstream's `successful_send()` being invoked from the message handler
-    /// (`io.c:1663`). The wire index is mapped back to its flat file-list entry
+    /// (`io.c:1775`). The wire index is mapped back to its flat file-list entry
     /// and that source is unlinked whether or not this sender transmitted it:
     /// the peer's generator also confirms the entries it settled without a
-    /// transfer (generator.c:2297-2300 `return_with_success`), and upstream
+    /// transfer (generator.c:2737-2740 `return_with_success`), and upstream
     /// keeps no record of what it sent. The re-stat and changed-file guards in
     /// [`remove_confirmed_source`] still gate the unlink, so a source that
     /// vanished or changed since it entered the file list is never removed.
@@ -1759,25 +1759,25 @@ impl GeneratorContext {
     /// An operand that cannot be entered removes nothing; its `change_dir`
     /// line is queued for `flush_flist_diagnostics`.
     ///
-    /// The dev/ino "destination file" guard (sender.c:443-448) needs
+    /// The dev/ino "destination file" guard (sender.c:449-454) needs
     /// `local_server`, which this sender never is; the local copy has it.
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:1831-1846` - `MSG_SUCCESS` receipt drives `successful_send(val)`.
-    /// - `sender.c:396` - `successful_send()` unlink + guards.
-    /// - `sender.c:413-415` - `change_pathname(file, NULL, 0)` then
+    /// - `io.c:1943-1958` - `MSG_SUCCESS` receipt drives `successful_send(val)`.
+    /// - `sender.c:410` - `successful_send()` unlink + guards.
+    /// - `sender.c:427-429` - `change_pathname(file, NULL, 0)` then
     ///   `f_name(file, fname)` is the name every diagnostic below prints.
     ///
     /// # Errors
     ///
     /// A `RERR_PROTOCOL`-tagged error when the index names no live entry
-    /// (out of range, freed, or a gap slot), as `sender.c:409-411` refuses it.
+    /// (out of range, freed, or a gap slot), as `sender.c:423-425` refuses it.
     pub(crate) fn confirm_source_removal(
         &mut self,
         wire_ndx: i32,
     ) -> io::Result<SourceRemovalOutcome> {
-        // upstream: sender.c:414-415 - without --remove-source-files the index
+        // upstream: sender.c:420-421 - without --remove-source-files the index
         // is never examined. A dry run changes nothing.
         if !self.config.flags.remove_source_files || self.config.flags.dry_run {
             return Ok(SourceRemovalOutcome::clean());
@@ -1813,7 +1813,7 @@ impl GeneratorContext {
     /// Removes the sources confirmed so far, while the operand directory they
     /// were read from is still the one entered and before their list is freed.
     ///
-    /// upstream: `io.c:1831-1845` - `successful_send()` runs as each
+    /// upstream: `io.c:1943-1957` - `successful_send()` runs as each
     /// `MSG_SUCCESS` is read.
     fn remove_confirmed_sources<R: Read + BufferedInputHint, W: Write>(
         &mut self,
@@ -1835,7 +1835,7 @@ impl GeneratorContext {
     ///
     /// Upstream has no batched drain to mirror: `read_a_msg()` calls
     /// `successful_send(val)` the instant a `MSG_SUCCESS` frame is demultiplexed
-    /// (`io.c:1831-1845`), so the unlink and its `FERROR_XFER` happen wherever
+    /// (`io.c:1943-1957`), so the unlink and its `FERROR_XFER` happen wherever
     /// the sender happened to be doing I/O - during `send_files()` and again
     /// inside `read_final_goodbye()`. Our reader accumulates the indices instead
     /// of dispatching them, so the eagerness upstream gets for free has to be
@@ -1843,9 +1843,9 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:1831-1845` - `MSG_SUCCESS` dispatches `successful_send(val)` inline
-    /// - `sender.c:396` - `successful_send()` performs the guarded unlink
-    /// - `log.c:337-338`, `log.c:357-367` - `FERROR_XFER` sets `got_xfer_error`
+    /// - `io.c:1943-1957` - `MSG_SUCCESS` dispatches `successful_send(val)` inline
+    /// - `sender.c:410` - `successful_send()` performs the guarded unlink
+    /// - `log.c:606-607`, `log.c:626-636` - `FERROR_XFER` sets `got_xfer_error`
     ///   and, on a server, forwards the text as `MSG_ERROR_XFER`
     pub(crate) fn drain_confirmed_source_removals<W: Write>(
         &mut self,
@@ -1876,9 +1876,9 @@ impl GeneratorContext {
 /// consumed, this time sending a full-length block signature instead of the
 /// append short-circuit: `check_for_finished_files()` restores
 /// `csum_length = SUM_LENGTH` and negates `append_mode`/`make_backups` around
-/// the redo `recv_generator` call (generator.c:2647-2662). The sender mirrors
+/// the redo `recv_generator` call (generator.c:3137-3152). The sender mirrors
 /// this from its side by keying off `FLAG_FILE_SENT`: a resend is a
-/// full-content transfer, not another append delta (sender.c:612-628,483-484).
+/// full-content transfer, not another append delta (sender.c:671-687,497-498).
 /// Without it the sender would take the no-signature append path and leave the
 /// block sums the receiver just sent unread on the wire, desyncing the stream
 /// against a real upstream peer.
@@ -1892,13 +1892,13 @@ struct SentFileTracker {
 
 impl SentFileTracker {
     /// Returns true when `ndx` was already transferred, i.e. this request is a
-    /// redo-pass resend (upstream `file->flags & FLAG_FILE_SENT`, sender.c:619).
+    /// redo-pass resend (upstream `file->flags & FLAG_FILE_SENT`, sender.c:670).
     fn is_resend(&self, ndx: usize) -> bool {
         self.sent.get(ndx).copied().unwrap_or(false)
     }
 
     /// Records that `ndx` has now been transferred, so any later request for it
-    /// is a resend (upstream `file->flags |= FLAG_FILE_SENT`, sender.c:814).
+    /// is a resend (upstream `file->flags |= FLAG_FILE_SENT`, sender.c:903).
     fn mark_sent(&mut self, ndx: usize) {
         if ndx >= self.sent.len() {
             self.sent.resize(ndx + 1, false);
@@ -1910,7 +1910,7 @@ impl SentFileTracker {
 /// Source-file identity recorded in the file list, compared against a fresh
 /// re-stat before `--remove-source-files` unlinks the source.
 ///
-/// upstream: `sender.c:451` compares `st.st_size` / `st.st_mtime` /
+/// upstream: `sender.c:457` compares `st.st_size` / `st.st_mtime` /
 /// `ST_MTIME_NSEC` against the file-list `F_LENGTH` / `modtime` / `F_MOD_NSEC`.
 #[derive(Clone, Copy)]
 struct RecordedSourceIdentity {
@@ -1925,7 +1925,7 @@ struct RecordedSourceIdentity {
 /// only when the recorded timestamp carried nanoseconds (upstream gates the
 /// nsec compare on `NSEC_BUMP`, i.e. a transmitted `FLAG_MOD_NSEC`).
 ///
-/// upstream: sender.c:451-460
+/// upstream: sender.c:457-466
 const fn source_changed_since_flist(
     recorded: RecordedSourceIdentity,
     current_size: u64,
@@ -1950,7 +1950,7 @@ const fn source_changed_since_flist(
 /// vanished/general distinction, exactly as upstream reaches `map_file` only
 /// after a successful `fstat`.
 ///
-/// upstream: sender.c:755 - `if (append_mode > 0 && st.st_size < F_LENGTH(file))`
+/// upstream: sender.c:840 - `if (append_mode > 0 && st.st_size < F_LENGTH(file))`
 fn source_diminished_below_flist(source_path: &Path, flist_len: u64) -> bool {
     std::fs::metadata(source_path).is_ok_and(|meta| meta.len() < flist_len)
 }
@@ -1972,11 +1972,11 @@ fn source_diminished_below_flist(source_path: &Path, flist_len: u64) -> bool {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/sender.c:430-434` - the `secure-open-parent` failure arm
-/// - `rsync-3.5.2/sender.c:435-437` - `do_stat_atfd` / `do_lstat_atfd` on `dfd`
-/// - `rsync-3.5.2/sender.c:451-460` - the size/mtime changed-file guard
-/// - `rsync-3.5.2/sender.c:462` - `secure_remove_source_file(dfd, bname)`
-/// - `rsync-3.5.2/sender.c:464-468` - the shared `failed:` label, where `ENOENT`
+/// - `sender.c:436-440` - the `secure-open-parent` failure arm
+/// - `sender.c:441-443` - `do_stat_atfd` / `do_lstat_atfd` on `dfd`
+/// - `sender.c:457-466` - the size/mtime changed-file guard
+/// - `sender.c:468` - `secure_remove_source_file(dfd, bname)`
+/// - `sender.c:470-474` - the shared `failed:` label, where `ENOENT`
 ///   from ANY of the three operations is the benign "already removed" notice
 #[cfg(unix)]
 fn remove_confirmed_source(
@@ -2025,7 +2025,7 @@ fn remove_confirmed_source(
     }
     match fast_io::unlinkat(dirfd.as_fd(), &leaf, fast_io::UnlinkFlags::File) {
         Ok(()) => {
-            // upstream: sender.c:470-471 - INFO_GTE(REMOVE,1) success notice.
+            // upstream: sender.c:476-477 - INFO_GTE(REMOVE,1) success notice.
             info_log!(Remove, 1, "removing source {}", display_name.display());
             SourceRemovalOutcome::clean()
         }
@@ -2074,7 +2074,7 @@ fn remove_confirmed_source(
 /// error bit; anything else is `rsyserr(FERROR_XFER, ...)`, which upstream
 /// turns into `got_xfer_error` -> exit 23.
 ///
-/// upstream: `rsync-3.5.2/sender.c:464-468`
+/// upstream: `sender.c:470-474`
 fn report_removal_failure(
     op: &str,
     display_name: &Path,
@@ -2263,7 +2263,7 @@ mod sender_remove_guard_tests {
 
     #[test]
     fn re_lstat_failure_leaves_the_path_unquoted() {
-        // Output fidelity: upstream sender.c:468 emits the path with a bare
+        // Output fidelity: upstream sender.c:474 emits the path with a bare
         // %s, never full_fname(), so the diagnostic carries no surrounding
         // quotes. This fails on the pre-fix code that wrapped the path in `"`.
         let error = io::Error::from_raw_os_error(13);
@@ -2307,7 +2307,7 @@ mod sender_remove_guard_tests {
     #[test]
     fn grown_source_is_not_removed() {
         // Data safety: the user appended to the file after it entered the flist;
-        // removing it now would destroy data we never sent (sender.c:443).
+        // removing it now would destroy data we never sent (sender.c:457).
         let r = recorded(1024, 1_700_000_000, 0);
         assert!(source_changed_since_flist(r, 2048, 1_700_000_000, 0));
     }
@@ -2315,7 +2315,7 @@ mod sender_remove_guard_tests {
     #[test]
     fn retouched_source_is_not_removed() {
         // Data safety: same size but a newer mtime means the file was rewritten
-        // in place; upstream refuses the remove (sender.c:451 st_mtime compare).
+        // in place; upstream refuses the remove (sender.c:457 st_mtime compare).
         let r = recorded(1024, 1_700_000_000, 0);
         assert!(source_changed_since_flist(r, 1024, 1_700_000_500, 0));
     }
@@ -2371,7 +2371,7 @@ mod sender_remove_guard_tests {
 /// `module_dir` so a parent flipped to point outside the module cannot be
 /// walked through.
 ///
-/// upstream: `rsync-3.5.2/sender.c:404` `successful_send()`
+/// upstream: `sender.c:410` `successful_send()`
 #[cfg(all(test, unix))]
 mod sender_remove_confinement_tests {
     use super::{RecordedSourceIdentity, remove_confirmed_source, stat_identity};
@@ -2462,7 +2462,7 @@ mod sender_remove_confinement_tests {
                 .as_deref()
                 .is_some_and(|text| text.contains("secure-open-parent")),
             "the refusal must carry upstream's failed_op text so the caller can \
-             emit it at FERROR_XFER (sender.c:422-426,456-460)"
+             emit it at FERROR_XFER (sender.c:436-440,470-474)"
         );
     }
 
@@ -2501,7 +2501,7 @@ mod sender_remove_confinement_tests {
 
     /// The fd-relative re-stat must still be a re-stat: a source rewritten
     /// since it entered the file list is kept, exactly as on the path-based
-    /// arm (sender.c:443-452). A stat that compared nothing would delete it.
+    /// arm (sender.c:457-466). A stat that compared nothing would delete it.
     #[test]
     fn a_source_that_changed_since_the_flist_is_kept() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -2530,7 +2530,7 @@ mod sender_remove_confinement_tests {
                 .as_deref()
                 .is_some_and(|text| text.contains("Skipping sender remove for changed file")),
             "upstream reports the changed-file refusal at FERROR_XFER, not on \
-             local stderr (sender.c:443-452)"
+             local stderr (sender.c:457-466)"
         );
         assert!(source.exists(), "a changed source must not be removed");
     }
@@ -2586,7 +2586,7 @@ mod sender_remove_confinement_tests {
     /// A source that vanished before the confirmation arrived is upstream's
     /// benign "already removed" notice, not an error bit - the shared `failed:`
     /// label folds `ENOENT` from the parent resolve and the re-stat alike into
-    /// the same `FINFO` (sender.c:456-459).
+    /// the same `FINFO` (sender.c:470-473).
     #[test]
     fn a_vanished_source_is_not_an_error() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -2622,7 +2622,7 @@ mod sender_diminished_guard_tests {
     /// A source that shrank below the length recorded in the file list must be
     /// skipped: appending only extends a file, so re-sending a now-shorter
     /// source would corrupt the destination's preserved prefix
-    /// (sender.c:748 `st.st_size < F_LENGTH(file)`).
+    /// (sender.c:841 `st.st_size < F_LENGTH(file)`).
     #[test]
     fn shrunk_source_is_skipped() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2669,7 +2669,7 @@ mod sender_diminished_guard_tests {
 mod phase2_guard_tests {
     //! Terminal-phase abort guard for the sender loop.
     //!
-    //! upstream: sender.c:613-618 - once `send_files()` has advanced into phase
+    //! upstream: sender.c:664-669 - once `send_files()` has advanced into phase
     //! 2 (the final phase, where the sender has already emitted its own phase
     //! done and only drains the receiver's end-of-phase `NDX_DONE`
     //! acknowledgements), a valid in-range transfer request is a protocol
@@ -2749,9 +2749,9 @@ mod phase2_guard_tests {
     /// Every negative NDX the sender does not itself define is a protocol
     /// violation, not a marker to skip.
     ///
-    /// upstream: rsync.c:343-353 - the `if (!inc_recurse || am_sender)` gate
-    /// runs BEFORE the NDX_FLIST_EOF branch (:354) and the sub-list branch
-    /// (:360), so a sender rejects all three with
+    /// upstream: rsync.c:349-359 - the `if (!inc_recurse || am_sender)` gate
+    /// runs BEFORE the NDX_FLIST_EOF branch (:359) and the sub-list branch
+    /// (:365), so a sender rejects all three with
     /// `exit_cleanup(RERR_PROTOCOL)`. Only a receiver inside the INC_RECURSE
     /// window may grow its file list from the stream.
     ///
@@ -2797,7 +2797,7 @@ mod phase2_guard_tests {
     }
 
     /// Non-vacuity companion: the rejection must not swallow the one negative
-    /// marker upstream DOES handle above the gate (rsync.c:337-342), or the
+    /// marker upstream DOES handle above the gate (rsync.c:342-347), or the
     /// fix would turn a legitimate frame into a fatal.
     #[test]
     fn sender_still_accepts_del_stats_then_done() {
@@ -2826,7 +2826,7 @@ mod phase2_guard_tests {
     /// Feeds one item frame (`ndx` + 2-byte iflags) and asserts the sender
     /// ends on upstream's `flist_for_ndx()` refusal:
     /// `File-list index %d not in %d - %d (read_ndx_and_attrs)`, tagged for
-    /// RERR_PROTOCOL (rsync.c:394, rsync.c:977-981).
+    /// RERR_PROTOCOL (rsync.c:399, rsync.c:1064-1068).
     fn assert_sender_refuses_index(ndx: i32, iflags: [u8; 2]) {
         let (_dir, mut ctx) = generator_with_one_file();
         let last = ctx.file_list().len() as i32 - 1;
@@ -2925,7 +2925,7 @@ mod phase2_guard_tests {
         (frame, out)
     }
 
-    /// upstream: rsync.c:339-341 - `if (am_sender && am_server)
+    /// upstream: rsync.c:344-346 - `if (am_sender && am_server)
     /// write_del_stats(f_out)`. In a pull the client's generator does the
     /// deleting and its counters reach the client's receiver only through
     /// this echo, so without it the client reports "Number of deleted files:
@@ -2961,7 +2961,7 @@ mod phase2_guard_tests {
         wire.extend_from_slice(&ITEM_TRANSFER_LE);
 
         let err = drive(&mut ctx, wire).expect_err("phase-2 request must abort");
-        // upstream sender.c:617 exit_cleanup(RERR_PROTOCOL) (exit 2). oc tags the
+        // upstream sender.c:668 exit_cleanup(RERR_PROTOCOL) (exit 2). oc tags the
         // InvalidData error as a ProtocolViolation so the core exit-code mapper
         // yields RERR_PROTOCOL(2), not RERR_STREAMIO(12). The wire kind and text
         // stay identical to the receiver's goodbye NDX_DONE guard.
@@ -2980,7 +2980,7 @@ mod phase2_guard_tests {
         );
     }
 
-    /// upstream: sender.c:529 - read_ndx_and_attrs() has no EOF tolerance in
+    /// upstream: sender.c:578 - read_ndx_and_attrs() has no EOF tolerance in
     /// any phase or under --dry-run; io.c:whine_about_eof() ends the run.
     #[test]
     fn receiver_eof_after_phase_0_is_an_error() {
@@ -2999,7 +2999,7 @@ mod phase2_guard_tests {
             );
         }
     }
-    /// upstream: rsync.c:339 calls main.c:244 read_del_stats(), whose varint
+    /// upstream: rsync.c:344 calls main.c:266 read_del_stats(), whose varint
     /// reads make a frame cut short by the peer fatal under --dry-run too.
     #[test]
     fn receiver_eof_inside_del_stats_is_an_error_under_dry_run() {
@@ -3033,7 +3033,7 @@ mod phase2_guard_tests {
 mod non_regular_request_guard_tests {
     //! The sender's half of upstream's `ITEM_TRANSFER` non-regular guard.
     //!
-    //! upstream: rsync.c:436-444 - inside `read_ndx_and_attrs()`, once the
+    //! upstream: rsync.c:441-449 - inside `read_ndx_and_attrs()`, once the
     //! attribute tail has decoded `ITEM_TRANSFER`, an index that does not name
     //! a regular file (`i < 0 || !S_ISREG(cur_flist->files[i]->mode)`) prints
     //! `received request to transfer non-regular file: %d [%s]` and aborts with
@@ -3168,13 +3168,13 @@ mod non_regular_request_guard_tests {
 
 #[cfg(test)]
 mod proto29_keepalive_tests {
-    //! The sender's protocol-29 keep-alive branch (rsync.c:387-391).
+    //! The sender's protocol-29 keep-alive branch (rsync.c:392-396).
     //!
     //! A <=3.0.x generator running `--timeout` writes `NDX == cur_flist->used`
     //! followed by `iflags == ITEM_IS_NEW` as its keep-alive (3.0.9
-    //! io.c:971-986). The sender consumes the frame, answers with its own
+    //! io.c:1041-1056). The sender consumes the frame, answers with its own
     //! keepalive (`if (am_sender) maybe_send_keepalive(time(NULL),
-    //! MSK_ALLOW_FLUSH)`, rsync.c:389-390) and re-enters the read loop.
+    //! MSK_ALLOW_FLUSH)`, rsync.c:394-395) and re-enters the read loop.
 
     use std::ffi::OsString;
     use std::io::{self, Cursor, Write};
@@ -3194,7 +3194,7 @@ mod proto29_keepalive_tests {
 
     /// The empty `MSG_DATA` keepalive on the wire: a 4-byte multiplex header
     /// with payload length 0 and tag `MPLEX_BASE + MSG_DATA` (7). This is the
-    /// exact frame upstream's `maybe_send_keepalive` emits (io.c:1666).
+    /// exact frame upstream's `maybe_send_keepalive` emits (io.c:1771).
     const EMPTY_MSG_DATA_FRAME: [u8; 4] = [0x00, 0x00, 0x00, 0x07];
 
     /// Builds a sender at `protocol` over a single source file, so the
@@ -3292,8 +3292,8 @@ mod proto29_keepalive_tests {
 
     /// PROTOCOL CONTROL: at protocol 30 the identically shaped frame is NOT a
     /// keep-alive. Its index is one past the list, so it reaches
-    /// flist_for_ndx() and is refused there (rsync.c:387 gates the keep-alive
-    /// on protocol < 30; rsync.c:394 then validates the index).
+    /// flist_for_ndx() and is refused there (rsync.c:392 gates the keep-alive
+    /// on protocol < 30; rsync.c:399 then validates the index).
     #[test]
     fn proto30_sender_does_not_treat_the_frame_as_a_keepalive() {
         let mut ndx = MonotonicNdxWriter::new(30);
@@ -3317,7 +3317,7 @@ mod proto29_keepalive_tests {
 mod end_of_send_order_tests {
     //! The closing frames of `send_files()`, in upstream's order.
     //!
-    //! upstream: sender.c:819-828 - `MSG_IO_ERROR` (when the run's io_error
+    //! upstream: sender.c:909-918 - `MSG_IO_ERROR` (when the run's io_error
     //! changed), then the `send files finished` debug line, then
     //! `match_report()`'s `total:` line, then the final `NDX_DONE`.
     use protocol::codec::{MonotonicNdxWriter, NdxCodec};
@@ -3387,14 +3387,14 @@ mod end_of_send_order_tests {
 mod append_redo_tests {
     //! Redo-pass append desync guard for the sender loop.
     //!
-    //! upstream: sender.c:620-639,483-484 - the sender tracks `FLAG_FILE_SENT`
+    //! upstream: sender.c:671-690,497-498 - the sender tracks `FLAG_FILE_SENT`
     //! per file. The first request for an entry is sent as an append delta
     //! (`append_mode > 0`, no block signature - receive_sums returns early at
-    //! generator.c:786). On a redo request the receiver's generator has already
+    //! generator.c:881). On a redo request the receiver's generator has already
     //! restored `csum_length = SUM_LENGTH` and negated `append_mode`
-    //! (check_for_finished_files, generator.c:2647-2662) and now transmits a
+    //! (check_for_finished_files, generator.c:3137-3152) and now transmits a
     //! full block signature. The sender must negate `append_mode` too
-    //! (sender.c:617) so it reads those block sums and does a full-content
+    //! (sender.c:676) so it reads those block sums and does a full-content
     //! transfer. A static append branch would skip the block-sum read and leave
     //! them on the wire, desyncing every subsequent NDX against a real upstream
     //! peer.
@@ -3474,11 +3474,11 @@ mod append_redo_tests {
     /// A file first sent as an append delta and then re-requested on the redo
     /// pass must, on the resend, read the receiver's full block signature and
     /// perform a full-content transfer - never a second append that skips the
-    /// block sums (sender.c:320-336,483-484).
+    /// block sums (sender.c:333-349,497-498).
     ///
     /// The redo request carries 5 block sums (100 wire bytes) the receiver's
     /// generator produced after negating `append_mode` for the redo
-    /// (generator.c:2647-2662). With the static append branch the sender skips
+    /// (generator.c:3137-3152). With the static append branch the sender skips
     /// those 100 bytes; they then remain on the wire and are misread as the
     /// following NDX values, so the reader is left with 100 bytes unconsumed -
     /// the block-sum desync. Honouring `FLAG_FILE_SENT` clears append for the
@@ -3491,7 +3491,7 @@ mod append_redo_tests {
         let mut wire = Vec::new();
 
         // Phase 1 append request for NDX 0. In append mode the receiver's
-        // generator writes only the sum_head (generator.c:786), here describing
+        // generator writes only the sum_head (generator.c:881), here describing
         // a 40-byte existing prefix, and NO block sums.
         rx.write_ndx(&mut wire, 0).unwrap();
         wire.extend_from_slice(&ITEM_TRANSFER_LE);
@@ -3500,7 +3500,7 @@ mod append_redo_tests {
         rx.write_ndx_done(&mut wire).unwrap();
 
         // Redo pass: the SAME NDX 0 is re-requested, this time with a full block
-        // signature (generator.c:2647-2662 restored csum_length = SUM_LENGTH and
+        // signature (generator.c:3137-3152 restored csum_length = SUM_LENGTH and
         // negated append_mode for the redo). 5 blocks of a 16-byte strong sum
         // describe the whole 100-byte file: 5 * (4 rolling + 16 strong) = 100
         // wire bytes the sender MUST consume to stay in sync.
@@ -3524,7 +3524,7 @@ mod append_redo_tests {
             "append send + redo resend both count as transfers"
         );
         // total_transferred_size accumulates F_LENGTH at each transfer
-        // point (sender.c:636), in lockstep with files_transferred. Both sends
+        // point (sender.c:695), in lockstep with files_transferred. Both sends
         // of the 100-byte file count, so the sender-side total is 2 * 100 = 200.
         // A generator that never summed the length reports 0 here, which is what
         // made every remote push print `Total transferred file size: 0`.
@@ -3546,7 +3546,7 @@ mod append_redo_tests {
 mod delta_single_open_tests {
     //! The sender's single source open, on the delta and whole-file paths.
     //!
-    //! upstream: sender.c:664-808 - `send_files()` opens each source once,
+    //! upstream: sender.c:733-897 - `send_files()` opens each source once,
     //! fstats that fd, refuses a device without `--copy-devices`, then
     //! `map_file()`s the same fd, so the token scan and the whole-file checksum
     //! read one inode. Each test swaps the source between the file-list stat
@@ -3732,7 +3732,7 @@ mod delta_single_open_tests {
         buf[..len].to_vec()
     }
 
-    // WHY: upstream maps the one fd it opened (sender.c:767), so a source
+    // WHY: upstream maps the one fd it opened (sender.c:852), so a source
     // renamed over between the file-list stat and the open is sent whole as
     // the inode that was opened, with its fstat length - no refusal, exit 0.
     // A second open (the matched-block re-read) would land on the NEXT
@@ -3770,7 +3770,7 @@ mod delta_single_open_tests {
     }
 
     // WHY: upstream fstats the opened fd and aborts with RERR_PROTOCOL on a
-    // device without --copy-devices (sender.c:738-742). -L follows a leaf
+    // device without --copy-devices (sender.c:831-835). -L follows a leaf
     // symlink, so a source swapped for a link to /dev/null opens a char
     // device; without the guard the sender streams it as an empty file.
     #[cfg(unix)]
@@ -3802,7 +3802,7 @@ mod delta_single_open_tests {
     }
 
     // WHY: a source gone before the open is upstream's "file has vanished"
-    // (sender.c:711-726): IOERR_VANISHED, MSG_NO_SEND, and the run goes on.
+    // (sender.c:802-817): IOERR_VANISHED, MSG_NO_SEND, and the run goes on.
     // The single open must keep that per-file skip, not turn it into an abort.
     #[test]
     fn a_source_removed_before_the_open_is_skipped_as_vanished() {
@@ -3841,7 +3841,7 @@ mod delta_single_open_tests {
     // WHY: the whole-file path read sources of 1 MiB or more under -L through
     // a reader that reopened the path itself, outside the sender's open and
     // its fstat, so a source swapped for a device streamed as nothing and the
-    // transfer exited 0; 3.5.1 refuses it with RERR_PROTOCOL (sender.c:738-742).
+    // transfer exited 0; 3.5.1 refuses it with RERR_PROTOCOL (sender.c:831-835).
     // The file is above the io_uring threshold and the read-ahead limit, and
     // io_uring is left on, so the request reaches that path.
     #[cfg(unix)]
@@ -3877,9 +3877,9 @@ mod delta_single_open_tests {
 mod inc_recurse_lookahead_tests {
     //! Sub-list pacing guard for the INC_RECURSE sender.
     //!
-    //! upstream: `sender.c:524,550` call `send_extra_file_list(f_out,
+    //! upstream: `sender.c:573,607` call `send_extra_file_list(f_out,
     //! MIN_FILECNT_LOOKAHEAD)`, whose loop head
-    //! (`flist.c:2375 while (file_total - file_old_total < at_least)`) is
+    //! (`flist.c:2463 while (file_total - file_old_total < at_least)`) is
     //! re-tested on every iteration. The sender therefore keeps roughly 1000
     //! entries queued ahead of the sub-list the receiver is working through and
     //! stops - it never pushes the whole tree up front.
@@ -3928,7 +3928,7 @@ mod inc_recurse_lookahead_tests {
         /// sender believes its next read can be served without blocking.
         ///
         /// This is the signal the sender reads as "am I idle?" (upstream's
-        /// `poll()` returning 0, io.c:869). Setting it decides which of the two
+        /// `poll()` returning 0, io.c:927). Setting it decides which of the two
         /// lookahead mechanisms the fixture exercises: `true` models a receiver
         /// keeping pace, so only the `MIN_FILECNT_LOOKAHEAD` floor runs and the
         /// burst is the floor's alone; `false` models a sender with time on its
@@ -4072,9 +4072,9 @@ mod inc_recurse_lookahead_tests {
 
     #[test]
     fn an_idle_sender_grows_the_lookahead_past_the_floor() {
-        // upstream io.c:869-875 - when the poll ahead of a read finds nothing
+        // upstream io.c:927-933 - when the poll ahead of a read finds nothing
         // ready, the sender spends the wait queueing one more sub-list
-        // (`at_least = -1` resolves to `backlog + 1` at flist.c:2647) instead of
+        // (`at_least = -1` resolves to `backlog + 1` at flist.c:2735) instead of
         // parking with the window pinned at the floor.
         //
         // The WHY: the floor is a floor, not a target. Stopping at it leaves the
@@ -4107,8 +4107,8 @@ mod inc_recurse_lookahead_tests {
 mod sender_batch_flush_tests {
     //! Daemon-sender write-batching guard.
     //!
-    //! upstream: io.c:658-742 `perform_io()` drains `iobuf.out` only while
-    //! blocking on input; a request already buffered (io.c:679
+    //! upstream: io.c:697-781 `perform_io()` drains `iobuf.out` only while
+    //! blocking on input; a request already buffered (io.c:718
     //! `iobuf.in.len >= needed`) returns without a flush, so the sender
     //! coalesces many per-file deltas into one socket write (~24 files/write)
     //! rather than forcing a flush per file. This pins that contract: with every
@@ -4268,9 +4268,9 @@ mod sender_batch_flush_tests {
 mod sum_head_block_length_tests {
     //! The sender's protocol-dependent `sum_head` block-length ceiling.
     //!
-    //! upstream: io.c:2242,2257-2262 `read_sum_head()` - `max_blength =
-    //! protocol_version < 30 ? OLD_MAX_BLOCK_SIZE : MAX_BLOCK_SIZE` (rsync.h:161,
-    //! 164: `1 << 29` and `1 << 17`). A larger `blength` prints `Invalid block
+    //! upstream: io.c:2370,2392-2397 `read_sum_head()` - `max_blength =
+    //! protocol_version < 30 ? OLD_MAX_BLOCK_SIZE : MAX_BLOCK_SIZE` (rsync.h:164,
+    //! 167: `1 << 29` and `1 << 17`). A larger `blength` prints `Invalid block
     //! length %ld [%s]` and exits `RERR_PROTOCOL`. The sender sizes its block
     //! table and match buffers from this field, so a protocol >= 30 peer that
     //! advertises up to 512 MiB blocks must be refused exactly where upstream
@@ -4283,7 +4283,7 @@ mod sum_head_block_length_tests {
     /// `ITEM_TRANSFER` (0x8000) as its 2-byte little-endian wire encoding.
     const ITEM_TRANSFER_LE: [u8; 2] = [0x00, 0x80];
 
-    /// upstream: rsync.h:162 `MAX_BLOCK_SIZE ((int32)1 << 17)`.
+    /// upstream: rsync.h:164 `MAX_BLOCK_SIZE ((int32)1 << 17)`.
     const MAX_BLOCK_SIZE: i32 = 1 << 17;
 
     /// A transfer request for entry 0 whose `sum_head` advertises one block
@@ -4540,10 +4540,10 @@ mod io_uring_read_ahead_tests {
 mod lazy_lookahead_scan_tests {
     //! Lookahead pacing of the lazy INC_RECURSE producer's directory SCANS.
     //!
-    //! upstream: `flist.c:2662` `send_extra_file_list()` scans one directory per
+    //! upstream: `flist.c:2739` `send_extra_file_list()` scans one directory per
     //! loop turn (`send1extra()`), and the loop head bounds the turns by the
-    //! backlog: `MIN_FILECNT_LOOKAHEAD` from the send loop (`sender.c:516,550`)
-    //! and `MAX_FILECNT_LOOKAHEAD` from the idle path (`io.c:854-862`). The
+    //! backlog: `MIN_FILECNT_LOOKAHEAD` from the send loop (`sender.c:573,607`)
+    //! and `MAX_FILECNT_LOOKAHEAD` from the idle path (`io.c:903-911`). The
     //! bound therefore caps how much of the tree has been READ, not only how
     //! much has been sent - which is the whole point of the lazy producer.
     //!
@@ -4701,8 +4701,8 @@ mod lazy_lookahead_scan_tests {
 mod xattr_request_reread_wiring_tests {
     //! The send loop answers an abbreviated-xattr request with the value the
     //! file holds when the request arrives, on both paths upstream's
-    //! `write_ndx_and_attrs()` serves: a transfer (sender.c:776) and an
-    //! itemize-only item (sender.c:594). upstream: xattrs.c:686-697.
+    //! `write_ndx_and_attrs()` serves: a transfer (sender.c:865) and an
+    //! itemize-only item (sender.c:645). upstream: xattrs.c:689-700.
     use crate::config::ServerConfig;
     use crate::generator::GeneratorContext;
     use crate::handshake::HandshakeResult;

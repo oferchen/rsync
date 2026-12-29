@@ -1,7 +1,7 @@
 use super::common::*;
 use super::*;
 
-/// upstream: options.c:2658-2667 - the partial directory turns `keep_partial`
+/// upstream: options.c:3083-3092 - the partial directory turns `keep_partial`
 /// back on after the whole command line is read, so `--no-partial` does not
 /// clear it.
 #[test]

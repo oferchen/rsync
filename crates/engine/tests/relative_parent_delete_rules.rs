@@ -3,8 +3,8 @@
 //! Such a directory is listed without its contents. The delete pass reads its
 //! rules, which protect what lies below, and deletes nothing in it.
 //!
-//! upstream: generator.c:417-420 `do_delete_pass()`, generator.c:1965-1966
-//! `recv_generator()`, generator.c:2885-2886 `generate_files()`.
+//! upstream: generator.c:443-446 `do_delete_pass()`, generator.c:2366-2367
+//! `recv_generator()`, generator.c:3336-3337 `generate_files()`.
 
 use std::ffi::OsString;
 use std::fs;

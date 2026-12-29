@@ -1,7 +1,7 @@
 //! `--delete -x` leaves a destination directory on a foreign filesystem
 //! unscanned, on a local copy and on a pull.
 //!
-//! upstream: generator.c:351-361 delete_in_dir() records each top directory's
+//! upstream: generator.c:377-387 delete_in_dir() records each top directory's
 //! device and returns before get_dirlist() for any other directory whose
 //! device is not one of them. A destination subdirectory that is a mount point
 //! therefore keeps its extraneous files, even though its source counterpart is
@@ -148,9 +148,9 @@ fn run_mount_script(root: &Path, script: &str) -> String {
 /// destination has, is a mount of the filesystem of `a/c`. The delayed
 /// deletions must leave the files inside that mount alone.
 ///
-/// rsync 3.5.2 deletes them: do_delayed_deletions() (generator.c:300-313) runs
+/// rsync 3.5.2 deletes them: do_delayed_deletions() (generator.c:317-339) runs
 /// with the device of the last directory that delete_in_dir() entered
-/// (generator.c:351-362), here that of `a/c`.
+/// (generator.c:377-388), here that of `a/c`.
 #[test]
 fn delayed_deletions_leave_a_mount_of_a_later_source_filesystem_alone() {
     require_binaries!("oc-rsync");
@@ -189,8 +189,8 @@ fn delayed_deletions_leave_a_mount_of_a_later_source_filesystem_alone() {
 /// leave the files inside that mount alone.
 ///
 /// rsync 3.5.2 deletes them: with --delete-after no delete pass has yet replaced
-/// the destination root's device (main.c:783) when the missing source is
-/// deleted (generator.c:1786-1793).
+/// the destination root's device (main.c:832) when the missing source is
+/// deleted (generator.c:2157-2164).
 #[test]
 fn a_missing_source_leaves_a_mount_of_the_root_filesystem_alone() {
     require_binaries!("oc-rsync");

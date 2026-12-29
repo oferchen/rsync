@@ -2,14 +2,14 @@
 //! wherever the unreadable ones sit and however large their neighbours are.
 //!
 //! The sender reports a file it cannot open as a message (`MSG_NO_SEND`,
-//! sender.c:733), and messages leave ahead of file data that is still buffered
-//! (io.c:628-636). Behind a file of 64 KiB or more, the message therefore
+//! sender.c:816), and messages leave ahead of file data that is still buffered
+//! (io.c:667-675). Behind a file of 64 KiB or more, the message therefore
 //! arrives in the middle of that file's data. rsync 3.5.2 handles it and reads
-//! on (io.c:1854-1863); an oc receiver took it for the end of the read, exited
+//! on (io.c:1959-1975); an oc receiver took it for the end of the read, exited
 //! with code 11 and left the destination without that file and all after it.
 //!
 //! Protocols 28 and 29 are not covered: below protocol 30 the sender skips such
-//! a file without a message (sender.c:732), which is another defect (#9274).
+//! a file without a message (sender.c:815), which is another defect (#9274).
 //!
 //! Every cell puts oc on the receiving side, with an oc sender and, when a
 //! 3.5.2 binary is available, with that as the sender. MEASURED with rsync
@@ -401,7 +401,7 @@ pump(p.stdout.fileno(), 1, 'down')
 sys.exit(p.wait())
 ";
 
-/// upstream: sender.c:720-724 - a file that is gone is reported as vanished and
+/// upstream: sender.c:803-807 - a file that is gone is reported as vanished and
 /// declined, so the transfer goes on and exits 24. MEASURED with rsync 3.5.2 on
 /// both ends at protocols 30 and 33, push and pull.
 #[cfg(target_os = "linux")]

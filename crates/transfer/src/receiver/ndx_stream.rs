@@ -1,29 +1,29 @@
 //! One marker-aware NDX reader shared by every role, mirroring upstream
-//! `read_ndx_and_attrs()` (`rsync.c:323-448`).
+//! `read_ndx_and_attrs()` (`rsync.c:328-453`).
 //!
 //! Upstream funnels every NDX read on a live transfer stream through a single
 //! function whose loop classifies the value before any attribute byte is
 //! touched. The branch order is load-bearing:
 //!
-//! 1. `ndx >= 0` - a real per-file index; leave the loop (`rsync.c:334-335`).
+//! 1. `ndx >= 0` - a real per-file index; leave the loop (`rsync.c:339-340`).
 //! 2. `NDX_DONE` - return immediately, reading **no** attributes
-//!    (`rsync.c:336-337`).
+//!    (`rsync.c:341-342`).
 //! 3. `NDX_DEL_STATS` - drain the five deletion varints and continue
-//!    (`rsync.c:338-343`). This sits *before* the `inc_recurse` gate, so a peer
+//!    (`rsync.c:343-348`). This sits *before* the `inc_recurse` gate, so a peer
 //!    that never negotiated INC_RECURSE still drains them.
 //! 4. `!inc_recurse || am_sender` - any other negative value is a protocol
-//!    violation (`rsync.c:344-354`).
+//!    violation (`rsync.c:349-359`).
 //! 5. `NDX_FLIST_EOF` - the sub-list stream ended; set `flist_eof` and continue
-//!    (`rsync.c:355-361`).
+//!    (`rsync.c:360-366`).
 //! 6. otherwise - `dir_ndx = NDX_FLIST_OFFSET - ndx`, receive that sub-list
-//!    segment and continue (`rsync.c:362-381`). A sub-list arriving after the
+//!    segment and continue (`rsync.c:367-386`). A sub-list arriving after the
 //!    sender's `NDX_DONE`s have freed every received flist is refused first
-//!    (`flist.c:3137-3148`); see [`FlistMarkerSink::all_flists_freed`].
+//!    (`flist.c:3240-3251`); see [`FlistMarkerSink::all_flists_freed`].
 //!
 //! After the loop the attribute tail is decoded: `iflags` via `read_shortint`
-//! for protocol >= 29 (`rsync.c:384-385`), the basis-type byte on
-//! `ITEM_BASIS_TYPE_FOLLOWS` (`rsync.c:404-405`) and the xname vstring on
-//! `ITEM_XNAME_FOLLOWS` (`rsync.c:408-410`). That tail lives in
+//! for protocol >= 29 (`rsync.c:389-390`), the basis-type byte on
+//! `ITEM_BASIS_TYPE_FOLLOWS` (`rsync.c:409-410`) and the xname vstring on
+//! `ITEM_XNAME_FOLLOWS` (`rsync.c:413-415`). That tail lives in
 //! [`SenderAttrs::read_iflags`] and [`SenderAttrs::read_names`].
 //!
 //! # Why a sink trait
@@ -37,34 +37,34 @@
 //! # Deliberate omissions
 //!
 //! - **Nothing is written on the `NDX_FLIST_EOF` branch.** Upstream's
-//!   `write_int(f_out, NDX_FLIST_EOF)` (`rsync.c:359`) never reaches a socket:
-//!   the sender is rejected by the `rsync.c:344` gate before it can get there,
+//!   `write_int(f_out, NDX_FLIST_EOF)` (`rsync.c:364`) never reaches a socket:
+//!   the sender is rejected by the `rsync.c:349` gate before it can get there,
 //!   and the receiver child runs with `sock_f_out = -1; f_out = error_pipe[1]`
-//!   (`main.c:1093-1094`), so the marker goes down the error pipe to its own
+//!   (`main.c:1173-1174`), so the marker goes down the error pipe to its own
 //!   generator. oc runs the generator and the receiver in one process over one
 //!   `file_list`, so there is no peer to forward to.
-//! - **No `start_flist_forward()` / `stop_flist_forward()`** (`io.c:1669-1678`).
+//! - **No `start_flist_forward()` / `stop_flist_forward()`** (`io.c:1781-1790`).
 //!   That teeing exists only because upstream's generator and receiver are
 //!   separate processes that each parse their own copy of the sub-list bytes.
-//! - **The `dir_ndx` range check** (`rsync.c:363-371`) is not duplicated here;
+//! - **The `dir_ndx` range check** (`rsync.c:368-376`) is not duplicated here;
 //!   [`ReceiverContext::receive_one_extra_segment`] already performs it
-//!   (mirroring `flist.c:3149-3150`) before appending anything.
-//! - **The protocol-29 keep-alive reply** (`rsync.c:389-390`, `if (am_sender)
+//!   (mirroring `flist.c:3252-3253`) before appending anything.
+//! - **The protocol-29 keep-alive reply** (`rsync.c:394-395`, `if (am_sender)
 //!   maybe_send_keepalive(...)`) is not emitted from here. The tolerance half
 //!   *is* implemented: [`read_ndx_and_attrs`] consumes the frame and re-enters
 //!   its loop. The frame is not dead code: rsync 3.0.9 emits the raw form at
 //!   exactly protocol 29 (3.0.9 `io.c:971-986` - `write_int(sock_f_out,
 //!   cur_flist->used)` followed by `write_shortint(sock_f_out, ITEM_IS_NEW)`),
 //!   and current upstream sends an empty `MSG_DATA` instead
-//!   (3.5.1 `io.c:1658-1659`), so the cutoff is rsync 3.1.0 and the reader branch
+//!   (3.5.3 `io.c:1771`), so the cutoff is rsync 3.1.0 and the reader branch
 //!   exists solely for peers <= 3.0.x. oc negotiates down to protocol 28, so
 //!   the frame is reachable. Every sink routed here reads as the receiving
 //!   side, which upstream answers with silence; the `am_sender` reply lives at
 //!   the sender's open-coded request loop
 //!   (`generator/transfer/transfer_loop.rs`), which owns a writer.
-//! - **The xname `sanitize_path()` pass** (`rsync.c:426-429`) stays with its
+//! - **The xname `sanitize_path()` pass** (`rsync.c:431-434`) stays with its
 //!   current owner, [`SenderAttrs::read_names`]'s basis-xname
-//!   sanitizer. The non-regular-file guard (`rsync.c:436-444`) is **not** an
+//!   sanitizer. The non-regular-file guard (`rsync.c:441-449`) is **not** an
 //!   omission: it lives in [`read_ndx_and_attrs`] via
 //!   [`FlistMarkerSink::ndx_is_regular_file`], and the sender's open-coded
 //!   request loop applies the same guard at its own attrs read
@@ -93,14 +93,14 @@ pub(crate) enum StreamRole {
 }
 
 impl StreamRole {
-    /// Upstream's `am_sender` term in the `rsync.c:344` gate.
+    /// Upstream's `am_sender` term in the `rsync.c:349` gate.
     const fn am_sender(self) -> bool {
         matches!(self, Self::Sender)
     }
 
     /// Upstream's `who_am_i()` for the process reading this stream.
     ///
-    /// upstream: rsync.c:987-995
+    /// upstream: rsync.c:1074-1082
     const fn who(self) -> &'static str {
         match self {
             Self::Sender => "sender",
@@ -119,15 +119,15 @@ pub(crate) trait FlistMarkerSink {
     ///
     /// The receiver uses it to snapshot the raw read counter so a sub-list
     /// header or the EOF marker is billed to `flist_size`, exactly as upstream
-    /// brackets `recv_file_list()` with `stats.total_read` (`flist.c:3130`,
-    /// `flist.c:3334`).
+    /// brackets `recv_file_list()` with `stats.total_read` (`flist.c:3233`,
+    /// `flist.c:3437`).
     type FrameMark: Copy;
 
     /// Which side is reading (upstream `am_sender` / `who_am_i()`).
     fn role(&self) -> StreamRole;
 
     /// The highest valid file index, for the `(%d - %d)` span upstream prints
-    /// on rejection (`rsync.c:345-352`).
+    /// on rejection (`rsync.c:350-357`).
     fn last_file_ndx(&self) -> i32;
 
     /// The lowest index a live file list still owns: the oldest live list's
@@ -140,7 +140,7 @@ pub(crate) trait FlistMarkerSink {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:972-975` - `flist_for_ndx()` computes `first` this way.
+    /// - `rsync.c:1059-1062` - `flist_for_ndx()` computes `first` this way.
     fn first_file_ndx(&self) -> i32;
 
     /// Whether `ndx` names a *live* entry - upstream's `F_IS_ACTIVE(file)`
@@ -159,8 +159,8 @@ pub(crate) trait FlistMarkerSink {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:887-897` - `recv_files()` refuses the inactive entry.
-    /// - `sender.c:559-564` - `send_files()` refuses it identically.
+    /// - `receiver.c:961-971` - `recv_files()` refuses the inactive entry.
+    /// - `sender.c:616-621` - `send_files()` refuses it identically.
     fn ndx_is_active(&self, ndx: i32) -> bool;
 
     /// Whether `ndx` names a *regular file* - upstream's `S_ISREG` term in the
@@ -177,7 +177,7 @@ pub(crate) trait FlistMarkerSink {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:436-444` - `if (iflags & ITEM_TRANSFER)` refuses
+    /// - `rsync.c:441-449` - `if (iflags & ITEM_TRANSFER)` refuses
     ///   `i < 0 || !S_ISREG(cur_flist->files[i]->mode)`.
     fn ndx_is_regular_file(&self, ndx: i32) -> bool;
 
@@ -190,8 +190,8 @@ pub(crate) trait FlistMarkerSink {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1069-1078` - a failed conversion empties only the name.
-    /// - `receiver.c:887-897` - the refusal such an entry reaches.
+    /// - `flist.c:1086-1095` - a failed conversion empties only the name.
+    /// - `receiver.c:961-971` - the refusal such an entry reaches.
     fn ndx_is_unnamed_file(&self, _ndx: i32) -> bool {
         false
     }
@@ -201,14 +201,14 @@ pub(crate) trait FlistMarkerSink {
 
     /// Consumes the deletion counters of an `NDX_DEL_STATS` frame.
     ///
-    /// upstream: `rsync.c:339-341` - `read_del_stats(f_in)`, plus
+    /// upstream: `rsync.c:344-346` - `read_del_stats(f_in)`, plus
     /// `write_del_stats(f_out)` when `am_sender && am_server`. oc's server
     /// sender emits its counters from its own goodbye sequence rather than from
     /// inside this loop, so the echo is the implementor's business.
     fn on_del_stats(&mut self, stats: &DeleteStats) -> io::Result<()>;
 
     /// Upstream `inc_recurse`: whether this reader may grow its file list from
-    /// the stream at all (`rsync.c:344`).
+    /// the stream at all (`rsync.c:349`).
     ///
     /// Defaults to `false`, which makes every sub-list marker a protocol
     /// violation - the correct answer for a call site outside the lazy
@@ -217,17 +217,17 @@ pub(crate) trait FlistMarkerSink {
         false
     }
 
-    /// Records that the sub-list stream has ended (`rsync.c:356`).
+    /// Records that the sub-list stream has ended (`rsync.c:361`).
     ///
     /// Unreachable unless [`Self::inc_recurse`] is true and the role is the
-    /// receiver, because the `rsync.c:344` gate runs first; the default is the
+    /// receiver, because the `rsync.c:349` gate runs first; the default is the
     /// no-lazy-file-list case, which tracks no such flag.
     fn set_flist_eof(&mut self, _mark: Self::FrameMark) {}
 
     /// Records that the peer's `NDX_DONE` was consumed.
     ///
     /// On an INC_RECURSE receiver each one frees the oldest received flist
-    /// (`receiver.c:858-864`), which is what [`Self::all_flists_freed`]
+    /// (`receiver.c:923-932`), which is what [`Self::all_flists_freed`]
     /// counts. The default is the no-lazy-file-list case, which frees nothing.
     fn on_ndx_done(&mut self) {}
 
@@ -235,7 +235,7 @@ pub(crate) trait FlistMarkerSink {
     /// this side wrote mid-walk, freeing the oldest list, when one is owed.
     ///
     /// Upstream's receiver frees `first_flist` on such an `NDX_DONE` and keeps
-    /// reading while lists remain (`receiver.c:858-864`), so the generator never
+    /// reading while lists remain (`receiver.c:923-932`), so the generator never
     /// waits for the echo. The default owes none.
     fn absorb_segment_echo(&mut self) -> bool {
         false
@@ -243,7 +243,7 @@ pub(crate) trait FlistMarkerSink {
 
     /// Upstream `inc_recurse && !first_flist`: the sender's `NDX_DONE`s have
     /// freed every received flist, so a further sub-list marker is a protocol
-    /// violation (`flist.c:3137-3148`).
+    /// violation (`flist.c:3240-3251`).
     ///
     /// Defaults to `false`; only a receiver that negotiated INC_RECURSE tracks
     /// the frees.
@@ -252,10 +252,10 @@ pub(crate) trait FlistMarkerSink {
     }
 
     /// Receives one INC_RECURSE sub-list segment framed by the raw marker
-    /// `raw_ndx` (`rsync.c:379` - `recv_file_list(f_in, ndx)`).
+    /// `raw_ndx` (`rsync.c:384` - `recv_file_list(f_in, ndx)`).
     ///
     /// Unreachable unless [`Self::inc_recurse`] is true and the role is the
-    /// receiver; the default restates the `rsync.c:344` rejection so no call
+    /// receiver; the default restates the `rsync.c:349` rejection so no call
     /// site can silently grow a list it does not own.
     fn receive_segment<R: Read + ?Sized>(
         &mut self,
@@ -274,8 +274,8 @@ pub(crate) trait FlistMarkerSink {
 /// A sink for call sites that must never grow a file list.
 ///
 /// Upstream reaches `read_ndx_and_attrs()` from places where `inc_recurse` is
-/// off or `am_sender` is set (`main.c:921` `read_final_goodbye()` on the sender
-/// being the clearest); there every marker trips the `rsync.c:344` gate. This
+/// off or `am_sender` is set (`main.c:978` `read_final_goodbye()` on the sender
+/// being the clearest); there every marker trips the `rsync.c:349` gate. This
 /// is that peer expressed as a value.
 ///
 /// Deletion counters are read off the wire (upstream drains them before the
@@ -310,7 +310,7 @@ impl NoLazyFlist {
 
     /// Carries the reader's [`FlistMarkerSink::all_flists_freed`] state, so a
     /// sub-list marker after the final flist was freed gets upstream's
-    /// `flist.c:3138` refusal rather than the generic `rsync.c:344` one.
+    /// `flist.c:3241` refusal rather than the generic `rsync.c:349` one.
     pub(crate) const fn with_all_flists_freed(mut self, freed: bool) -> Self {
         self.all_flists_freed = freed;
         self
@@ -356,26 +356,26 @@ impl FlistMarkerSink for NoLazyFlist {
     }
 }
 
-/// One iteration of upstream's `read_loop` (`rsync.c:330-382`).
+/// One iteration of upstream's `read_loop` (`rsync.c:335-387`).
 ///
 /// Every variant names the branch that produced it so a reordering of
 /// [`read_ndx_step`] is observable in tests, not just a behaviour change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NdxStep {
-    /// `ndx >= 0`: a per-file index; the loop ends here (`rsync.c:334-335`).
+    /// `ndx >= 0`: a per-file index; the loop ends here (`rsync.c:339-340`).
     File(i32),
     /// `NDX_DONE`: phase complete, no attribute tail follows
-    /// (`rsync.c:336-337`).
+    /// (`rsync.c:341-342`).
     Done,
     /// `NDX_DONE` echoing a per-segment `NDX_DONE` this receiver wrote mid-walk:
     /// the oldest list was freed and the read loop goes on
-    /// (`receiver.c:858-864`).
+    /// (`receiver.c:923-932`).
     SegmentEcho,
-    /// `NDX_DEL_STATS`: five deletion varints were drained (`rsync.c:338-343`).
+    /// `NDX_DEL_STATS`: five deletion varints were drained (`rsync.c:343-348`).
     DelStats,
-    /// `NDX_FLIST_EOF`: the sub-list stream ended (`rsync.c:355-361`).
+    /// `NDX_FLIST_EOF`: the sub-list stream ended (`rsync.c:360-366`).
     FlistEof,
-    /// A sub-list segment for `dir_ndx` was received (`rsync.c:362-381`).
+    /// A sub-list segment for `dir_ndx` was received (`rsync.c:367-386`).
     Segment(i32),
 }
 
@@ -388,12 +388,12 @@ pub(crate) enum NdxFrame {
     Done,
 }
 
-/// Builds upstream's `rsync.c:350-352` rejection.
+/// Builds upstream's `rsync.c:355-357` rejection.
 ///
 /// Upstream's line, `Invalid file index: %d (%d - %d) [%s]`, with `who_am_i()`
 /// in the brackets. Tagged as a protocol violation so the exit-code mapper
 /// yields `RERR_PROTOCOL` (2), matching `exit_cleanup(RERR_PROTOCOL)` at
-/// `rsync.c:353`.
+/// `rsync.c:358`.
 pub(crate) fn invalid_file_index(ndx: i32, last: i32, role: StreamRole) -> io::Error {
     protocol::protocol_violation(format!(
         "Invalid file index: {ndx} ({NDX_DONE} - {last}) [{}]",
@@ -410,7 +410,7 @@ pub(crate) fn invalid_file_index(ndx: i32, last: i32, role: StreamRole) -> io::E
 ///
 /// # Upstream Reference
 ///
-/// - `rsync.c:976-981` - `flist_for_ndx(ndx, "read_ndx_and_attrs")`.
+/// - `rsync.c:1063-1068` - `flist_for_ndx(ndx, "read_ndx_and_attrs")`.
 pub(crate) fn file_list_index_not_live(
     ndx: i32,
     first: i32,
@@ -432,21 +432,21 @@ pub(crate) fn file_list_index_not_live(
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c:887-897` - `recv_files()`.
-/// - `sender.c:559-564` - `send_files()`.
+/// - `receiver.c:961-971` - `recv_files()`.
+/// - `sender.c:616-621` - `send_files()`.
 pub(crate) fn cleared_file_index(ndx: i32) -> io::Error {
     protocol::protocol_violation(format!(
         "rsync: refusing transfer of cleared file index {ndx}"
     ))
 }
 
-/// Builds upstream's `rsync.c:439-441` rejection of an `ITEM_TRANSFER` frame
+/// Builds upstream's `rsync.c:444-446` rejection of an `ITEM_TRANSFER` frame
 /// that does not name a regular file.
 ///
 /// Upstream's line, `received request to transfer non-regular file: %d [%s]`,
 /// with `who_am_i()` in the brackets. Tagged as a protocol violation so the
 /// exit-code mapper yields `RERR_PROTOCOL` (2), matching
-/// `exit_cleanup(RERR_PROTOCOL)` at `rsync.c:442`.
+/// `exit_cleanup(RERR_PROTOCOL)` at `rsync.c:447`.
 ///
 /// Shared by [`read_ndx_and_attrs`] and the sender's open-coded request read
 /// (`generator/transfer/transfer_loop.rs`) so the message has a single owner.
@@ -465,7 +465,7 @@ pub(crate) fn non_regular_transfer_request(ndx: i32, role: StreamRole) -> io::Er
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:3137-3148` - `recv_file_list()` refuses `dir_ndx >= 0` while
+/// - `flist.c:3240-3251` - `recv_file_list()` refuses `dir_ndx >= 0` while
 ///   `first_flist` is NULL, before touching the stale `dir_flist`.
 pub(crate) fn subflist_after_final_flist_freed() -> io::Error {
     protocol::protocol_violation("rsync: refusing sub-flist after final flist was freed")
@@ -482,7 +482,7 @@ pub(crate) fn subflist_after_final_flist_freed() -> io::Error {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync.c:330-382` - `read_loop`
+/// - `rsync.c:335-387` - `read_loop`
 pub(crate) fn read_ndx_step<R, C, S>(
     reader: &mut R,
     ndx_codec: &mut C,
@@ -496,14 +496,14 @@ where
     let mark = sink.begin_frame();
     let ndx = ndx_codec.read_ndx(reader)?;
 
-    // upstream: rsync.c:334-335 - a real file index leaves the loop.
+    // upstream: rsync.c:339-340 - a real file index leaves the loop.
     if ndx >= 0 {
         return Ok(NdxStep::File(ndx));
     }
 
-    // upstream: rsync.c:336-337 - NDX_DONE returns before any attribute byte.
+    // upstream: rsync.c:341-342 - NDX_DONE returns before any attribute byte.
     if ndx == NDX_DONE {
-        // upstream: receiver.c:858-864 - an echo of a segment release frees
+        // upstream: receiver.c:923-932 - an echo of a segment release frees
         // that list and the loop continues.
         if sink.absorb_segment_echo() {
             return Ok(NdxStep::SegmentEcho);
@@ -512,7 +512,7 @@ where
         return Ok(NdxStep::Done);
     }
 
-    // upstream: rsync.c:338-343 - drained ahead of the inc_recurse gate below,
+    // upstream: rsync.c:343-348 - drained ahead of the inc_recurse gate below,
     // so a peer without INC_RECURSE still consumes the counters instead of
     // desyncing on them.
     if ndx == NDX_DEL_STATS {
@@ -521,29 +521,29 @@ where
         return Ok(NdxStep::DelStats);
     }
 
-    // upstream: flist.c:3149 recv_file_list() - `inc_recurse && dir_ndx >= 0`
-    // with `first_flist` already NULL. Checked ahead of the rsync.c:344 gate
+    // upstream: flist.c:3241 recv_file_list() - `inc_recurse && dir_ndx >= 0`
+    // with `first_flist` already NULL. Checked ahead of the rsync.c:349 gate
     // because a phase-boundary sink reports no lazy file list of its own.
     if ndx <= NDX_FLIST_OFFSET && sink.all_flists_freed() {
         return Err(subflist_after_final_flist_freed());
     }
 
-    // upstream: rsync.c:344-354 - every remaining negative value is a file-list
+    // upstream: rsync.c:349-359 - every remaining negative value is a file-list
     // marker, which only a receiver inside the INC_RECURSE window may consume.
     if !sink.inc_recurse() || sink.role().am_sender() {
         return Err(invalid_file_index(ndx, sink.last_file_ndx(), sink.role()));
     }
 
-    // upstream: rsync.c:355-361 - flist_eof = 1. See the module docs for why
+    // upstream: rsync.c:360-366 - flist_eof = 1. See the module docs for why
     // nothing is written back here.
     if ndx == NDX_FLIST_EOF {
         sink.set_flist_eof(mark);
         return Ok(NdxStep::FlistEof);
     }
 
-    // upstream: rsync.c:362-381 - dir_ndx = NDX_FLIST_OFFSET - ndx, then
+    // upstream: rsync.c:367-386 - dir_ndx = NDX_FLIST_OFFSET - ndx, then
     // recv_file_list(f_in, ndx). The range check against dir_flist->used
-    // (rsync.c:363-371) lives in the sink's segment receiver.
+    // (rsync.c:368-376) lives in the sink's segment receiver.
     sink.receive_segment(reader, ndx, mark)?;
     Ok(NdxStep::Segment(NDX_FLIST_OFFSET - ndx))
 }
@@ -554,12 +554,12 @@ where
 /// oc's phase-boundary and goodbye reads accept only `NDX_DONE`; a per-file
 /// index there is a protocol violation the caller reports without ever needing
 /// its attributes. Because no `iflags` is decoded, the protocol-29 keep-alive
-/// re-entry (`rsync.c:387-392`, predicated on `iflags == ITEM_IS_NEW`) cannot
+/// re-entry (`rsync.c:393-398`, predicated on `iflags == ITEM_IS_NEW`) cannot
 /// apply to this entry point - that seam belongs to [`read_ndx_and_attrs`].
 ///
 /// # Upstream Reference
 ///
-/// - `rsync.c:330-382` - `read_loop`
+/// - `rsync.c:335-387` - `read_loop`
 pub(crate) fn read_marker_aware_ndx<R, C, S>(
     reader: &mut R,
     ndx_codec: &mut C,
@@ -584,17 +584,17 @@ where
 ///
 /// `None` is `NDX_DONE`. Returning the attributes only alongside a per-file
 /// index is what makes it impossible to consume the two phantom `iflags` bytes
-/// that upstream never sends after `NDX_DONE` (`rsync.c:336-337`).
+/// that upstream never sends after `NDX_DONE` (`rsync.c:341-342`).
 ///
 /// The attribute read sits **inside** the loop on purpose. Upstream's
 /// `read_loop` has a second entry point *after* `iflags` is decoded: the
-/// protocol-29 keep-alive branch (`rsync.c:387-392`) `goto`s back into it, and
+/// protocol-29 keep-alive branch (`rsync.c:392-397`) `goto`s back into it, and
 /// [`NdxAttrsStep::Marker`] is that re-entry.
 ///
 /// # Upstream Reference
 ///
-/// - `rsync.c:323-448` - `read_ndx_and_attrs()`
-/// - `rsync.c:330` - the `read_loop:` label this `loop` stands for
+/// - `rsync.c:328-453` - `read_ndx_and_attrs()`
+/// - `rsync.c:335` - the `read_loop:` label this `loop` stands for
 pub(crate) fn read_ndx_and_attrs<R, C, S>(
     reader: &mut R,
     ndx_codec: &mut C,
@@ -636,9 +636,9 @@ pub(crate) enum Reply {
 ///
 /// # Upstream Reference
 ///
-/// - `io.c:1854-1863` - `MSG_NO_SEND` goes to the generator, which retires the
-///   entry by index (`got_flist_entry_status()`, io.c:1232-1281).
-/// - `receiver.c:887-897` - `recv_files()` refuses an index whose entry is not
+/// - `io.c:1959-1975` - `MSG_NO_SEND` goes to the generator, which retires the
+///   entry by index (`got_flist_entry_status()`, io.c:1319-1370).
+/// - `receiver.c:961-971` - `recv_files()` refuses an index whose entry is not
 ///   `F_IS_ACTIVE` before doing anything else with it.
 pub(crate) fn read_reply<R, C, S>(
     reader: &mut ServerReader<R>,
@@ -695,7 +695,7 @@ where
 {
     let protocol_version = ndx_codec.protocol_version();
 
-    // upstream: rsync.c:330-382 - the marker loop.
+    // upstream: rsync.c:335-387 - the marker loop.
     let ndx = match read_ndx_step(reader, ndx_codec, sink)? {
         NdxStep::File(ndx) => ndx,
         NdxStep::Done => return Ok(NdxAttrsStep::Done),
@@ -704,20 +704,20 @@ where
         }
     };
 
-    // upstream: rsync.c:384-385 - the index is checked before the fields the
+    // upstream: rsync.c:389-390 - the index is checked before the fields the
     // flags announce are read.
     let iflags = SenderAttrs::read_iflags(reader, protocol_version)?;
 
-    // upstream: rsync.c:387-392 - the protocol-29 keep-alive frame:
+    // upstream: rsync.c:392-397 - the protocol-29 keep-alive frame:
     //   if (protocol_version < 30 && ndx == cur_flist->used && iflags == ITEM_IS_NEW)
     //       goto read_loop;
     // A <=3.0.x peer running --timeout writes `NDX == cur_flist->used`
     // followed by `iflags == ITEM_IS_NEW` as its keep-alive (3.0.9
-    // io.c:971-986); the frame names no entry and is consumed by
+    // io.c:1041-1056); the frame names no entry and is consumed by
     // re-entering the loop. `last_file_ndx() + 1` is `cur_flist->used`:
     // at protocol < 30 there is no INC_RECURSE, so `ndx_start` is 0 and
     // the highest valid index is `used - 1`. The `if (am_sender)
-    // maybe_send_keepalive(...)` reply half (rsync.c:389-390) lives with
+    // maybe_send_keepalive(...)` reply half (rsync.c:394-395) lives with
     // the sender's open-coded request loop
     // (`generator/transfer/transfer_loop.rs`), the only `am_sender`
     // reader; every sink routed here reads as the receiving side, which
@@ -729,18 +729,18 @@ where
         return Ok(NdxAttrsStep::Marker);
     }
 
-    // upstream: rsync.c:394 - flist_for_ndx(ndx, "read_ndx_and_attrs")
+    // upstream: rsync.c:399 - flist_for_ndx(ndx, "read_ndx_and_attrs")
     // refuses an index outside every live list, including one the
-    // receiver's NDX_DONEs have already freed (receiver.c:858-864).
+    // receiver's NDX_DONEs have already freed (receiver.c:923-932).
     let (first, last) = (sink.first_file_ndx(), sink.last_file_ndx());
     if ndx < first || ndx > last {
         return Err(file_list_index_not_live(ndx, first, last, sink.role()));
     }
 
-    // upstream: rsync.c:404-431 - the optional basis-type byte and xname.
+    // upstream: rsync.c:409-436 - the optional basis-type byte and xname.
     let mut attrs = SenderAttrs::read_names(reader, iflags)?;
 
-    // upstream: rsync.c:436-444 - an ITEM_TRANSFER frame must name a
+    // upstream: rsync.c:441-449 - an ITEM_TRANSFER frame must name a
     // regular file: `i = ndx - cur_flist->ndx_start; if (i < 0 ||
     // !S_ISREG(cur_flist->files[i]->mode))` is a hard protocol error on
     // whichever end read the frame, never a skip. The `i < 0` half is a
@@ -755,7 +755,7 @@ where
         });
     }
 
-    // upstream: receiver.c:913-915 - read by the caller of
+    // upstream: receiver.c:987-989 - read by the caller of
     // read_ndx_and_attrs(), once the row itself is accepted.
     attrs.read_xattr_values(reader, preserve_xattrs, want_xattr_optim)?;
 
@@ -767,7 +767,7 @@ where
 /// straight to [`ReceiverContext::receive_one_extra_segment`] rather than
 /// reimplementing segment reception.
 impl FlistMarkerSink for ReceiverContext {
-    /// The raw-read snapshot bracketing a flist span (`flist.c:3130`).
+    /// The raw-read snapshot bracketing a flist span (`flist.c:3233`).
     type FrameMark = u64;
 
     fn role(&self) -> StreamRole {
@@ -775,7 +775,7 @@ impl FlistMarkerSink for ReceiverContext {
     }
 
     fn last_file_ndx(&self) -> i32 {
-        // upstream: rsync.c:346-349 - `first_flist->prev->ndx_start +
+        // upstream: rsync.c:351-354 - `first_flist->prev->ndx_start +
         // first_flist->prev->used - 1`, i.e. the last index of the newest
         // segment, or -1 when no list has been received yet or all are freed.
         if self.replay_freed_lists >= self.ndx_segments.len() {
@@ -790,7 +790,7 @@ impl FlistMarkerSink for ReceiverContext {
     }
 
     fn first_file_ndx(&self) -> i32 {
-        // upstream: rsync.c:972-975 - `first_flist->ndx_start - 1`. Segments
+        // upstream: rsync.c:1059-1062 - `first_flist->ndx_start - 1`. Segments
         // below `first_segment_idx` were freed in lockstep with the sender.
         self.ndx_segments
             .get(self.first_segment_idx.max(self.replay_freed_lists))
@@ -798,7 +798,7 @@ impl FlistMarkerSink for ReceiverContext {
     }
 
     fn ndx_is_active(&self, ndx: i32) -> bool {
-        // upstream: receiver.c:887-897 - `recv_files()` tests F_IS_ACTIVE on
+        // upstream: receiver.c:961-971 - `recv_files()` tests F_IS_ACTIVE on
         // the entry the peer's index resolves to. An NDX outside every segment
         // is a range fault, not a cleared entry, so it is deferred to the guard
         // that owns that diagnostic rather than reported as cleared here.
@@ -808,7 +808,7 @@ impl FlistMarkerSink for ReceiverContext {
     }
 
     fn ndx_is_regular_file(&self, ndx: i32) -> bool {
-        // upstream: rsync.c:436-444 - the receiver's half of the ITEM_TRANSFER
+        // upstream: rsync.c:441-449 - the receiver's half of the ITEM_TRANSFER
         // guard. An index outside every segment is a range fault owned by the
         // caller's echo-ordering check, so only an entry that resolves and is
         // not S_ISREG is reported through the non-regular diagnostic.
@@ -824,7 +824,7 @@ impl FlistMarkerSink for ReceiverContext {
 
     fn begin_frame(&mut self) -> u64 {
         // Snapshot before the ndx read: upstream's raw counter ticks on arrival
-        // (io.c:938), so a segment header or the EOF marker is attributed to an
+        // (io.c:1002), so a segment header or the EOF marker is attributed to an
         // adjacent recv_file_list span on any real link. The span is kept only
         // when the frame turns out to be flist traffic; NDX_DONE and per-file
         // replies are transfer-phase frames upstream never counts.
@@ -832,7 +832,7 @@ impl FlistMarkerSink for ReceiverContext {
     }
 
     fn on_del_stats(&mut self, _stats: &DeleteStats) -> io::Result<()> {
-        // upstream: rsync.c:339 read_del_stats() folds the peer's counters into
+        // upstream: rsync.c:344 read_del_stats() folds the peer's counters into
         // the global stats. oc's receiver performs its delete pass inline and
         // reports from `pending_del_stats`, so the echoed copy is redundant; it
         // is drained purely to keep the stream aligned.
@@ -845,14 +845,14 @@ impl FlistMarkerSink for ReceiverContext {
     }
 
     fn set_flist_eof(&mut self, mark: u64) {
-        // upstream: rsync.c:357-358 - `[%s] flist_eof=1` at DEBUG_GTE(FLIST, 3)
+        // upstream: rsync.c:363-364 - `[%s] flist_eof=1` at DEBUG_GTE(FLIST, 3)
         // when the marker-aware read consumes NDX_FLIST_EOF. Upstream's forked
         // receiver and generator each print a copy (the generator's from
-        // io.c:1970); oc reads the stream once, so one line appears.
+        // io.c:2109); oc reads the stream once, so one line appears.
         protocol::flist::trace_flist_eof(protocol::flist::ProcessRole::Receiver);
         self.flist_eof = true;
         self.flist_span_end(mark);
-        // upstream: rsync.c:359 - the receiver writes NDX_FLIST_EOF on to its
+        // upstream: rsync.c:364 - the receiver writes NDX_FLIST_EOF on to its
         // generator.
         if let Some(point) = self.fork_point() {
             point.forward_data(4);
@@ -875,7 +875,7 @@ impl FlistMarkerSink for ReceiverContext {
     }
 
     fn all_flists_freed(&self) -> bool {
-        // upstream: receiver.c:858-864 frees one flist per sender NDX_DONE, so
+        // upstream: receiver.c:923-932 frees one flist per sender NDX_DONE, so
         // `first_flist` is NULL once the frees catch up with the lists received.
         self.inc_recurse() && self.sender_ndx_dones.get() >= self.ndx_segments.len()
     }
@@ -890,9 +890,9 @@ impl FlistMarkerSink for ReceiverContext {
         let Some(point) = self.fork_point().map(Arc::clone) else {
             self.receive_one_extra_segment(reader, raw_ndx, mark)?;
             // upstream: a dry run's generator keeps no file in progress
-            // (generator.c:2413), so past NDX_FLIST_EOF it has freed every
+            // (generator.c:2866), so past NDX_FLIST_EOF it has freed every
             // list. The receiver still holds one and takes the sub-list; the
-            // copy it forwards is refused by the generator (flist.c:3149).
+            // copy it forwards is refused by the generator (flist.c:3241).
             if after_flist_eof
                 && self.config.flags.dry_run
                 && self.replay_stage == ReplayStage::Rows
@@ -902,9 +902,9 @@ impl FlistMarkerSink for ReceiverContext {
             }
             return Ok(());
         };
-        // upstream: rsync.c:377-381 - start_flist_forward() writes the dir
+        // upstream: rsync.c:382-386 - start_flist_forward() writes the dir
         // index as a 4-byte int, then read_buf() copies every byte the
-        // sub-list decoder consumes to the generator (io.c:2167-2188).
+        // sub-list decoder consumes to the generator (io.c:2302-2323).
         let mut counted = CountedRead {
             inner: reader,
             count: 0,

@@ -69,7 +69,7 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:872` - `get_local_name()` returns `cp + 1` (the
+    /// - `main.c:926` - `get_local_name()` returns `cp + 1` (the
     ///   basename of `dest_path`) as `local_name`; receiver.c then uses
     ///   `local_name ? local_name : f_name(file)` to compute the on-disk
     ///   path.
@@ -107,7 +107,7 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3651-3667`: `if (strip_root)` block in `flist_sort_and_clean()`
+    /// - `flist.c:3754-3770`: `if (strip_root)` block in `flist_sort_and_clean()`
     pub fn strip_leading_slashes(&mut self) {
         #[cfg(unix)]
         {
@@ -172,8 +172,8 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:854-890` `send_file_entry()` filename emission.
-    /// - `util1.c:1146-1152` `clean_fname()` - upstream's only `__CYGWIN__`
+    /// - `flist.c:875-911` `send_file_entry()` filename emission.
+    /// - `util1.c:1268-1274` `clean_fname()` - upstream's only `__CYGWIN__`
     ///   path code; upstream never translates `\`.
     #[inline]
     #[must_use]
@@ -203,7 +203,7 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1368-1374` `recv_file_entry()` - `check_server_filter()` and
+    /// - `flist.c:1387-1393` `recv_file_entry()` - `check_server_filter()` and
     ///   the implied-include `check_filter()` both run on the raw `thisname`.
     #[inline]
     #[must_use]
@@ -238,7 +238,7 @@ impl FileEntry {
     /// Returns the Unix mode bits (type + permissions) as `u32`.
     ///
     /// Internally stored as `u16` (matching upstream rsync's `uint16 mode`,
-    /// rsync.h:848). Widened to `u32` on return for API compatibility.
+    /// rsync.h:894). Widened to `u32` on return for API compatibility.
     #[inline]
     #[must_use]
     pub const fn mode(&self) -> u32 {
@@ -255,7 +255,7 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2951-2955` - a zeroed `st` (mode 0) is sent as the delete-missing-args sentinel
+    /// - `flist.c:3044-3048` - a zeroed `st` (mode 0) is sent as the delete-missing-args sentinel
     #[inline]
     pub fn set_mode(&mut self, mode: u32) {
         self.mode = mode as u16;
@@ -570,7 +570,7 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3618` - `file->flags |= FLAG_DUPLICATE` (am_sender branch).
+    /// - `flist.c:3721` - `file->flags |= FLAG_DUPLICATE` (am_sender branch).
     #[inline]
     #[must_use]
     pub const fn duplicate(&self) -> bool {
@@ -581,7 +581,7 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3618` - `file->flags |= FLAG_DUPLICATE` (am_sender branch).
+    /// - `flist.c:3721` - `file->flags |= FLAG_DUPLICATE` (am_sender branch).
     pub const fn set_duplicate(&mut self, dup: bool) {
         if dup {
             self.present |= super::core::PRESENT_DUPLICATE;
@@ -598,8 +598,8 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2887-2888` - `fn = fbuf`: the whole operand is the name.
-    /// - `flist.c:3070` - the sender sorts without stripping the root.
+    /// - `flist.c:2964-2965` - `fn = fbuf`: the whole operand is the name.
+    /// - `flist.c:3162` - the sender sorts without stripping the root.
     #[inline]
     #[must_use]
     pub const fn is_rooted(&self) -> bool {
@@ -613,7 +613,7 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3662-3674` - `flist_sort_and_clean()` strips the leading
+    /// - `flist.c:3754-3766` - `flist_sort_and_clean()` strips the leading
     ///   slashes after the sort.
     pub const fn set_rooted(&mut self, rooted: bool) {
         if rooted {
@@ -797,7 +797,7 @@ impl FileEntry {
     /// Returns `true` when this entry is a live file-list slot (not a tombstone).
     ///
     /// Mirrors upstream rsync's `F_IS_ACTIVE(f)` macro, which tests
-    /// `basename[0]` (rsync.h:945): a real entry always has a non-empty name,
+    /// `basename[0]` (rsync.h:994): a real entry always has a non-empty name,
     /// while a slot cleared by `clear_file()` (a dropped duplicate) or
     /// `flist_free()` (a reclaimed INC_RECURSE segment) has an empty name and
     /// is therefore inactive. Inactive slots keep their array position so NDX
@@ -820,11 +820,11 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3475 clear_file()` - `memset(file, 0, FILE_STRUCT_LEN + 1)`
+    /// - `flist.c:3578 clear_file()` - `memset(file, 0, FILE_STRUCT_LEN + 1)`
     ///   zeroes the struct (including `basename[0]`, making `F_IS_ACTIVE` false) while
     ///   leaving the slot in `flist->files[]` so following NDX values are
     ///   unaffected.
-    /// - `flist.c:3634` - the receiver's dedup pass calls `clear_file()` on
+    /// - `flist.c:3737` - the receiver's dedup pass calls `clear_file()` on
     ///   the dropped duplicate.
     pub fn tombstone(&mut self) {
         self.reclaim_heap_data();
@@ -844,9 +844,9 @@ impl FileEntry {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3525 flist_free()` - frees completed file list segments
-    /// - `sender.c:533` - sender calls `flist_free(first_flist)` on NDX_DONE
-    /// - `receiver.c:863` - receiver calls `flist_free(first_flist)` on NDX_DONE
+    /// - `flist.c:3628 flist_free()` - frees completed file list segments
+    /// - `sender.c:590` - sender calls `flist_free(first_flist)` on NDX_DONE
+    /// - `receiver.c:931` - receiver calls `flist_free(first_flist)` on NDX_DONE
     pub fn reclaim_heap_data(&mut self) {
         self.name = PathBuf::new();
         self.dirname = empty_dirname();

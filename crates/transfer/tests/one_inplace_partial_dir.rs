@@ -25,15 +25,15 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/compat.c:747`, `:798-799` - the `I` capability sets
+//! - `compat.c:763`, `:814-815` - the `I` capability sets
 //!   `inplace_partial`.
-//! - `rsync-3.5.2/receiver.c:1153-1155` - `one_inplace`.
-//! - `rsync-3.5.2/receiver.c:1212-1244` - the output is `partialptr`, opened with
+//! - `receiver.c:1294-1296` - `one_inplace`.
+//! - `receiver.c:1356-1388` - the output is `partialptr`, opened with
 //!   `secure_recv_open(..., one_inplace)`; a failure prints `open %s failed`.
-//! - `rsync-3.5.2/receiver.c:202-210` - `secure_recv_open()` turns on the
+//! - `receiver.c:223-231` - `secure_recv_open()` turns on the
 //!   ownership walk.
-//! - `rsync-3.5.2/syscall.c:560-565` - the walk's refusal and its diagnostic.
-//! - `rsync-3.5.2/receiver.c:1302-1316` - `finish_transfer()` renames the
+//! - `syscall.c:665-670` - the walk's refusal and its diagnostic.
+//! - `receiver.c:1462-1476` - `finish_transfer()` renames the
 //!   partial file onto the destination.
 
 #![cfg(unix)]
@@ -110,7 +110,7 @@ fn daemon_config(root: &Path) -> std::path::PathBuf {
             "pid file = {pid}\nuse chroot = false\n{ids}\n[data]\npath = {path}\nread only = false\n",
             pid = root.join("rsyncd.pid").display(),
             path = root.join("dst").display(),
-            // A root daemon would otherwise drop to `nobody` (clientserver.c:837),
+            // A root daemon would otherwise drop to `nobody` (clientserver.c:873),
             // whose euid then owns - and trusts - the planted symlink.
             ids = if rustix::process::geteuid().is_root() {
                 "uid = 0\ngid = 0\n"
@@ -236,7 +236,7 @@ fn refuses_untrusted_partial_dir(leg: Leg) {
 }
 
 /// CONTROL. `--insecure-links` opts a pull's receiver out of the walk, so
-/// 3.5.2 follows the same symlink and transfers (`syscall.c:126-127`); the
+/// 3.5.2 follows the same symlink and transfers (`syscall.c:145-146`); the
 /// refusal above is the walk, not an unconditional block.
 #[test]
 fn pull_follows_an_untrusted_partial_dir_symlink_under_insecure_links() {

@@ -66,7 +66,7 @@ use std::io::{self, Write};
 pub mod arguments;
 mod command_builder;
 // The escaper lives in `logging-sink` so the log-file sink can apply it
-// without depending on the CLI: upstream escapes inside `log.c:132 logit()`,
+// without depending on the CLI: upstream escapes inside `log.c:179 logit()`,
 // the single writer to `logfile_fp`, which is what makes it unbypassable.
 pub(crate) use logging_sink::escape;
 mod execution;
@@ -194,7 +194,7 @@ fn daemon_mode_arguments_for_alias(args: &[OsString], brand: Brand) -> Option<Ve
 /// [`core::message`] utilities to preserve formatting and trailers.
 ///
 /// `stderr` is written one whole line per `write` call, as upstream `rwrite()`
-/// does (log.c:269-427): the remote shell inherits the same descriptor, so a
+/// does (log.c:545-695): the remote shell inherits the same descriptor, so a
 /// line split across several writes could be torn by the remote's output.
 #[allow(clippy::module_name_repetitions)]
 pub fn run<I, S, Out, Err>(arguments: I, stdout: &mut Out, stderr: &mut Err) -> i32
@@ -220,7 +220,7 @@ where
     // non-allowlisted syscall is answered with EPERM, so a first read taken
     // later - inside a sandboxed worker - would cache -1 and collapse
     // `dest_mode()`'s new-file result to mode 000.
-    // upstream: main.c:1908 `umask(orig_umask = umask(0));` runs in main()
+    // upstream: main.c:2121 `umask(orig_umask = umask(0));` runs in main()
     // before any privilege drop or sandbox setup.
     #[cfg(unix)]
     metadata::init_orig_umask();
@@ -236,7 +236,7 @@ where
     let daemon_alias_requested = daemon_invoked_via_program_name(&args, brand);
 
     // Check for --server --daemon (remote-shell daemon mode) BEFORE plain
-    // --server. upstream: main.c:1975-1979 dispatches start_daemon() when both
+    // --server. upstream: main.c:2188-2192 dispatches start_daemon() when both
     // am_server and am_daemon are set, before the normal server path.
     if server::daemon_session_requested(&args) {
         return server::run_daemon_session(&args, stderr);
@@ -247,18 +247,18 @@ where
     }
 
     if server::server_mode_requested(&args) {
-        // upstream: main.c:1923-1925 installs sig_int for every role, the
+        // upstream: main.c:2136-2138 installs sig_int for every role, the
         // server included.
         core::exit_code::process_latch().reset();
         install_signal_handling();
         // The server's code goes through the latch like the client's, so an
-        // abort the watcher sees afterwards defers to it (cleanup.c:113-117).
+        // abort the watcher sees afterwards defers to it (cleanup.c:129-134).
         let code = latched_run_exit(
             core::exit_code::process_latch(),
             server::run_server_mode(&args, stdout, stderr),
             None,
         );
-        // upstream: cleanup.c:264-265 - a server leaving with a nonzero code
+        // upstream: cleanup.c:284-285 - a server leaving with a nonzero code
         // lingers before close_all() and exit().
         if code != 0 {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -284,13 +284,13 @@ where
     //
     // Each top-level client invocation opens a fresh latch epoch. Upstream
     // gets this for free because `_exit_cleanup`'s statics live and die with
-    // the process (cleanup.c:105-108); `run` is a reentrant library entry
+    // the process (cleanup.c:121-124); `run` is a reentrant library entry
     // point, so the epoch must be reset explicitly.
     core::exit_code::process_latch().reset();
     install_signal_handling();
 
     let mut stderr_sink = MessageSink::with_brand(stderr, brand);
-    // upstream: log.c:463-499 rwrite() escapes every client diagnostic line
+    // upstream: log.c:653-691 rwrite() escapes every client diagnostic line
     // before it reaches the terminal.
     stderr_sink.set_terminal_escaping(true);
     // Raw command-line token count (including argv[0]); `== 2` means a single
@@ -298,7 +298,7 @@ where
     let raw_token_count = args.len();
     let exit_code = match parse_args(args) {
         Ok(parsed) => {
-            // upstream: options.c:2161 - `human_readable > 1 && argc == 2 &&
+            // upstream: options.c:2447 - `human_readable > 1 && argc == 2 &&
             // !am_server` preserves the historic meaning of a lone `-h` as
             // `--help`. When the only command-line token increments the
             // human-readable counter (`-h`, `-hh`, `-avh`, `--human-readable`),
@@ -369,8 +369,8 @@ where
         }
         Err(error) => {
             let code = clap_parse_error_exit_code(&error);
-            // upstream: main.c:1916-1917 - option_error() prints the cause
-            // with rprintf(FERROR, ...) (options.c:933), then
+            // upstream: main.c:2129-2130 - option_error() prints the cause
+            // with rprintf(FERROR, ...) (options.c:982), then
             // exit_cleanup(RERR_SYNTAX) has log_exit() print the trailer on a
             // line of its own. Each cause line is written as its own escaped
             // terminal line, so a control byte in the user's argument is
@@ -409,10 +409,10 @@ where
 /// The signal's code is recorded before the transfer's code because the
 /// signal fired earlier in time: upstream's signal path enters
 /// `_exit_cleanup(RERR_SIGNAL)` before the interrupted transfer's own exit
-/// call, so RERR_SIGNAL is the first writer (upstream: cleanup.c:113-117).
+/// call, so RERR_SIGNAL is the first writer (upstream: cleanup.c:129-134).
 /// Claiming the exit tells the signal watcher to stand down - once the run
 /// has produced its final code, an abort must not `process::exit` mid-way
-/// through the remaining output (upstream: cleanup.c:105 - the cleanup body
+/// through the remaining output (upstream: cleanup.c:121 - the cleanup body
 /// is single-entrant).
 fn latched_run_exit(
     latch: &core::exit_code::ExitCodeLatch,
@@ -431,7 +431,7 @@ fn latched_run_exit(
 /// exit trailer, stripping clap's own leading `error: ` header.
 ///
 /// `clap::Error`'s `Display` prepends a stock `error: ` prefix to every
-/// message. Upstream's option_error() (options.c:933) prints the cause with
+/// message. Upstream's option_error() (options.c:982) prints the cause with
 /// no such header, so it is removed here at the single rendering site. The
 /// match is intentionally exact and case-sensitive: clap is built without the
 /// `color` feature, so the header is always the literal `error: ` with no ANSI
@@ -447,7 +447,7 @@ fn clap_error_detail(error: &clap::Error) -> String {
 /// Maps a `clap` argument-parse failure to an rsync exit code.
 ///
 /// Most usage errors map to `RERR_SYNTAX` (1). An unusable `--checksum-choice`
-/// name is the exception: upstream `checksum.c:parse_csum_name()` (line 156-157,
+/// name is the exception: upstream `checksum.c:parse_csum_name()` (line 174-175,
 /// reached from `parse_checksum_choice()`) exits with `RERR_UNSUPPORTED` (4,
 /// errcode.h:28). `--checksum-choice` is
 /// validated inside the `clap` value flow (unlike `--compress-choice`, which is
@@ -480,8 +480,8 @@ const SIGNAL_WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_mil
 /// second (abort) interrupt it finalises the partial registry directly and
 /// exits with the rsync signal code, because no unwinding is going to happen.
 ///
-/// upstream: `rsync.c:843 sig_int()` only records the signal and lets the
-/// normal I/O path shut the transfer down (`io.c:849 got_kill_signal` ->
+/// upstream: `rsync.c:896 sig_int()` only records the signal and lets the
+/// normal I/O path shut the transfer down (`io.c:898 got_kill_signal` ->
 /// `handle_kill_signal` -> `cleanup.c:_exit_cleanup(RERR_SIGNAL)`).
 fn install_signal_handling() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -534,7 +534,7 @@ pub fn exit_code_from(status: i32) -> std::process::ExitCode {
 /// path. Both arms call the exact functions the live sites call
 /// (`core::exit_code::abort` for the watcher, [`latched_run_exit`] for `run`'s
 /// tail), and each ordering is forced with a channel handoff - no sleeps, no
-/// timing luck. upstream: cleanup.c:113-117 + cleanup.c:105.
+/// timing luck. upstream: cleanup.c:129-134 + cleanup.c:121.
 #[cfg(test)]
 mod exit_latch_race_tests {
     use super::latched_run_exit;
@@ -612,7 +612,7 @@ mod exit_latch_race_tests {
     /// abort the watcher acts on afterwards stands down instead of replacing
     /// the decided code with RERR_SIGNAL.
     ///
-    /// upstream: cleanup.c:113-117 keeps the first exit code; cleanup.c:105
+    /// upstream: cleanup.c:129-134 keeps the first exit code; cleanup.c:121
     /// lets only one caller run the exit path.
     #[test]
     fn a_server_run_latches_its_code_before_a_late_abort() {

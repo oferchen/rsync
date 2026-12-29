@@ -14,7 +14,7 @@ use super::FileListReader;
 ///
 /// # Upstream Reference
 ///
-/// `flist.c:1023-1024` - the `del_hier_name_len` and `in_del_hier` statics of
+/// `flist.c:1040-1041` - the `del_hier_name_len` and `in_del_hier` statics of
 /// `recv_file_entry()`, which outlive one entry and one list.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct DeletionHierarchy {
@@ -32,7 +32,7 @@ impl FileListReader {
     ///
     /// # Upstream Reference
     ///
-    /// `flist.c:1486-1505` - the pre-30 arm of `recv_file_entry()`. Its
+    /// `flist.c:1505-1524` - the pre-30 arm of `recv_file_entry()`. Its
     /// `is_implied_parent_dir()` test belongs to the receiver, which owns the
     /// requested names and clears the flag afterwards.
     pub(super) fn pre30_content_dir(

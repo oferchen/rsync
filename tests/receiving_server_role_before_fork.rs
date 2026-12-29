@@ -1,14 +1,14 @@
 //! A `--server` that fails before its transfer starts names the process
 //! upstream would in its exit trailer.
 //!
-//! upstream: rsync.c:987-995 who_am_i() - once parse_arguments() has cleared
-//! `am_starting_up` (options.c:2735) a sending server is `sender` and a
+//! upstream: rsync.c:1074-1082 who_am_i() - once parse_arguments() has cleared
+//! `am_starting_up` (options.c:3223) a sending server is `sender` and a
 //! receiving one is the capitalised `Receiver`, the single process it stays
-//! until do_recv() forks (main.c:1077) into `generator` (main.c:1142) and
-//! `receiver` (main.c:1084). setup_protocol() runs long before that
-//! (main.c:1308), so its refusals are never the generator's.
+//! until do_recv() forks (main.c:1141) into `generator` (main.c:1236) and
+//! `receiver` (main.c:1157). setup_protocol() runs long before that
+//! (main.c:1422), so its refusals are never the generator's.
 //!
-//! The refusal used is compat.c:691-697: `--fuzzy` needs protocol 29, and the
+//! The refusal used is compat.c:706-713: `--fuzzy` needs protocol 29, and the
 //! peer here offers 28. Measured with rsync 3.5.2, the server run alone on
 //! the same four input bytes:
 //!
@@ -46,7 +46,7 @@ fn refused_server(sender: bool) -> (Option<i32>, Vec<String>) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn the server");
-    // upstream: compat.c:608 - `remote_protocol = read_int(f_in)`, 4 bytes LE.
+    // upstream: compat.c:613 - `remote_protocol = read_int(f_in)`, 4 bytes LE.
     child
         .stdin
         .take()
@@ -81,7 +81,7 @@ fn a_receiving_server_refused_in_setup_protocol_is_the_unforked_receiver() {
     assert_refusal_names(false, "Receiver");
 }
 
-/// The same refusal on the server of a pull is the sender's (rsync.c:991):
+/// The same refusal on the server of a pull is the sender's (rsync.c:1078):
 /// the tag follows the side, so the cell above cannot pass on a constant.
 #[test]
 fn a_sending_server_refused_in_setup_protocol_is_the_sender() {

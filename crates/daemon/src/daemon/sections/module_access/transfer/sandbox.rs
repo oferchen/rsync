@@ -4,10 +4,10 @@
 /// `@ERROR` messages on failure.
 ///
 /// Upstream sends distinct error strings for each failure type:
-/// - `@ERROR: chroot failed` (clientserver.c:1052)
-/// - `@ERROR: setgid failed` (clientserver.c:1100)
-/// - `@ERROR: setgroups failed` (clientserver.c:1107)
-/// - `@ERROR: setuid failed` (clientserver.c:1129)
+/// - `@ERROR: chroot failed` (clientserver.c:1090)
+/// - `@ERROR: setgid failed` (clientserver.c:1140)
+/// - `@ERROR: setgroups failed` (clientserver.c:1147)
+/// - `@ERROR: setuid failed` (clientserver.c:1169)
 ///
 /// Returns `Ok(Some(outcome))` when restrictions applied successfully or were
 /// not configured; `outcome.chroot_applied` records whether the process is
@@ -15,15 +15,15 @@
 /// after sending an error to the client.
 ///
 /// A `chroot()`/`setgid()`/`setuid()` syscall failure runs the module's post-xfer
-/// exec hook before returning: upstream: clientserver.c:1044-1139 -
+/// exec hook before returning: upstream: clientserver.c:1080-1175 -
 /// these syscalls execute after the post-xfer-exec fork point (964-992), so
 /// the waiting parent still observes the child's exit and still fires the
 /// hook. A `resolve_drop_target` uid/gid *name* resolution failure does not:
-/// upstream: clientserver.c:839-842/701-703 - that lookup runs before the
+/// upstream: clientserver.c:875-878/739-741 - that lookup runs before the
 /// fork point, so the waiting parent never sees a child at all.
 /// Publishes this module's `insecure links` opt-out for the ownership walk.
 ///
-/// upstream: `syscall.c:139-144` `symlink_optout_allowed()` - a daemon reads
+/// upstream: `syscall.c:158-163` `symlink_optout_allowed()` - a daemon reads
 /// ONLY `lp_insecure_links(module_id)`. A client that sends `--insecure-links`
 /// cannot relax a daemon's confinement, which is why this takes the served
 /// module and never a peer-supplied flag.
@@ -68,7 +68,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
     auth_user: Option<&str>,
     client_args: &[String],
 ) -> io::Result<Option<PrivilegeOutcome>> {
-    // upstream: clientserver.c:834-835 - `uid = MY_UID(); am_root = (uid ==
+    // upstream: clientserver.c:870-871 - `uid = MY_UID(); am_root = (uid ==
     // ROOT_UID)`. A root daemon drops to `nobody:nobody` by default even when
     // the module sets no explicit uid/gid.
     let am_root = daemon_is_root();
@@ -77,7 +77,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
 
     if !needs_chroot && !needs_privdrop {
         publish_module_confinement(module, &module.path, false);
-        // upstream: clientserver.c:1063 - `change_dir(module_chdir)` runs for
+        // upstream: clientserver.c:1099 - `change_dir(module_chdir)` runs for
         // every module session, privileged or not.
         #[cfg(unix)]
         {
@@ -147,10 +147,10 @@ fn apply_privilege_restrictions_with_upstream_errors(
     // Resolve the identity BEFORE the chroot, because resolving it is a name
     // lookup and the chroot is what makes names unresolvable.
     //
-    // upstream: clientserver.c:834-879 resolves the uid (`user_to_uid`, :835)
-    // and the whole group set (`want_all_groups` :849, `add_a_group` :698-707,
-    // the `NOBODY_GROUP` default :873) while still outside any jail; the
-    // `chroot()` does not happen until :1050. Every impure arm of
+    // upstream: clientserver.c:870-915 resolves the uid (`user_to_uid`, :875)
+    // and the whole group set (`want_all_groups` :889, `add_a_group` :736-745,
+    // the `NOBODY_GROUP` default :913) while still outside any jail; the
+    // `chroot()` does not happen until :1088. Every impure arm of
     // `resolve_drop_target` goes through NSS - the `nobody` user, the
     // `nobody`/`nogroup` group, and the `gid = *` supplementary-group
     // enumeration - so a jail that does not contain `/etc/passwd`, `/etc/group`
@@ -161,7 +161,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
     //
     // Only the `setgid`/`setgroups`/`setuid` SYSCALLS need to run after the
     // chroot (they need the root privileges the chroot also needs); those stay
-    // below. upstream: clientserver.c:1104/1107/1129.
+    // below. upstream: clientserver.c:1140/1147/1169.
     let drop_target = if needs_privdrop {
         match resolve_drop_target(module, am_root) {
             Ok(target) => Some(target),
@@ -171,7 +171,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
                 // SYSCALL failures handled below: it yields `@ERROR: invalid
                 // uid <name>` / `@ERROR: invalid gid <name>` with a matching
                 // FLOG `Invalid uid/gid <name>`.
-                // upstream: clientserver.c:840-842 (uid) / 702-703 (gid). This
+                // upstream: clientserver.c:876-878 (uid) / 702-703 (gid). This
                 // lookup runs before the post-xfer-exec fork point (967), so
                 // no `post-xfer exec` hook fires here.
                 let (flog, error) = err.upstream_reply();
@@ -191,7 +191,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
         None
     };
 
-    // upstream: clientserver.c:1044-1061 - chroot, then chdir into the served
+    // upstream: clientserver.c:1080-1097 - chroot, then chdir into the served
     // root. Only the privilege-drop SYSCALLS follow it; the identity they drop
     // to was resolved above.
     // A rootless auto-fallback (unset `use chroot` + failing probe) yields
@@ -211,8 +211,8 @@ fn apply_privilege_restrictions_with_upstream_errors(
             Ok(ChrootDecision::Anchored { root }) => anchored_root = Some(root),
             Err(err) => {
                 // Operator demanded chroot explicitly: a failure is fatal.
-                // upstream: clientserver.c:1056 - `@ERROR: chroot failed\n`
-                // upstream: clientserver.c:698 - `@ERROR: chdir failed\n`
+                // upstream: clientserver.c:1090 - `@ERROR: chroot failed\n`
+                // upstream: clientserver.c:732 - `@ERROR: chdir failed\n`
                 let text = err.to_string();
                 let error = if text.contains("chdir") {
                     AtError::ChdirFailed
@@ -240,9 +240,9 @@ fn apply_privilege_restrictions_with_upstream_errors(
         }
     }
 
-    // upstream: clientserver.c:1063-1069 - `change_dir(module_chdir, CD_NORMAL)`
+    // upstream: clientserver.c:1099-1105 - `change_dir(module_chdir, CD_NORMAL)`
     // and `module_dirfd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)` both
-    // run here, ABOVE the setgid/setuid at clientserver.c:1096+. The ordering
+    // run here, ABOVE the setgid/setuid at clientserver.c:1136+. The ordering
     // is the whole mechanism: after the drop, every lookup that names the
     // module by its absolute path re-traverses the module's ancestors as the
     // module uid, so a module under a directory that uid cannot search (the
@@ -265,7 +265,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
     let (served_root, root_fd) = if chroot_applied {
         if let Err(err) = fast_io::confinement::pin_session_root_fd(module_root) {
             // Upstream leaves `module_dirfd` at -1 and carries on with the
-            // absolute path (`clientserver.c:1064-1066` has no error arm), so a
+            // absolute path (`clientserver.c:1104-1106` has no error arm), so a
             // failed pin is not fatal here either - it only means the lookups
             // below fall back to the absolute form they used before. Say so, since
             // it is the difference between the module being sandboxed and not.
@@ -276,7 +276,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
             let message = rsync_warning!(text).with_role(Role::Daemon);
             log_message(log_sink, &message);
         }
-        // upstream: util1.c:1430 - change_dir() takes the secure walk for
+        // upstream: util1.c:1552 - change_dir() takes the secure walk for
         // `am_chrooted && module_dirlen` too: the chroot guards the outer
         // path, not the inner module, so the client's destination is entered
         // beneath the inner root's descriptor.
@@ -286,7 +286,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
         (None, inner_root_fd)
     } else {
         // Entered before the privilege drop below, as upstream does
-        // (clientserver.c:1063 before :1102/:1127): the dropped identity may
+        // (clientserver.c:1099 before :1138/:1163): the dropped identity may
         // not be able to search the root's ancestors, so the transfer is then
         // served from the working directory as `.`.
         let Some(root_fd) = enter_unchrooted_module_root(
@@ -343,7 +343,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
 /// Whether a chroot onto the module's outer path leaves an inner boundary it
 /// does not guard, upstream's non-zero `module_dirlen` under `use chroot`.
 ///
-/// upstream: clientserver.c:907-927 - the inner path after a `/./` split is
+/// upstream: clientserver.c:943-963 - the inner path after a `/./` split is
 /// `module_dir`; one that normalizes to `/` resets `module_dirlen` to 0.
 #[cfg(unix)]
 fn chroot_leaves_inner_boundary(inner_root: &Path) -> bool {
@@ -359,8 +359,8 @@ fn chroot_leaves_inner_boundary(inner_root: &Path) -> bool {
 /// session keeps the process working directory untouched, so concurrent
 /// sessions of one process cannot see each other's root.
 ///
-/// upstream: clientserver.c:1063 - `change_dir(module_chdir, CD_NORMAL)`, then
-/// `path_failure()` (clientserver.c:692-699) when it fails.
+/// upstream: clientserver.c:1099 - `change_dir(module_chdir, CD_NORMAL)`, then
+/// `path_failure()` (clientserver.c:726-733) when it fails.
 #[cfg(unix)]
 fn enter_unchrooted_module_root(
     ctx: &mut ModuleRequestContext<'_>,
@@ -373,11 +373,11 @@ fn enter_unchrooted_module_root(
 ) -> io::Result<Option<std::sync::Arc<std::os::fd::OwnedFd>>> {
     // An unchrooted module is entered through the ownership walk, the arm
     // upstream's `change_dir()` takes for `am_daemon && !am_chrooted`
-    // (util1.c:1351-1360): the operator's own symlinks are followed, any
+    // (util1.c:1473-1482): the operator's own symlinks are followed, any
     // other uid's is refused. A refusal is upstream's `path_failure()` -
     // the module is not served at all - never a fall back to the absolute
     // path, which would reach the module through the very link the walk
-    // refused. upstream: clientserver.c:1063-1064, :688-695
+    // refused. upstream: clientserver.c:1099-1100, :726-733
     let entered = if chdir {
         fast_io::confinement::pin_session_root_fd(module_root)
             .and_then(|()| enter_pinned_module_root(module_root))
@@ -387,10 +387,10 @@ fn enter_unchrooted_module_root(
     let root_fd = match entered {
         Ok(fd) => fd,
         Err(err) => {
-            // upstream: clientserver.c:695 - `rsyserr(FLOG, errno, "chdir %s
+            // upstream: clientserver.c:729 - `rsyserr(FLOG, errno, "chdir %s
             // failed", dir)`. who_am_i() is still "Receiver" here, before
-            // am_sender is known, for a push and a pull alike (rsync.c:987-995).
-            // The walk's own refusal notice (syscall.c:560-565) is logged first.
+            // am_sender is known, for a push and a pull alike (rsync.c:1074-1082).
+            // The walk's own refusal notice (syscall.c:665-670) is logged first.
             log_pending_diagnostics(log_sink);
             let flog = format!(
                 "{}: [{}] chdir {} failed: {}",
@@ -440,8 +440,8 @@ fn enter_unchrooted_module_root(
 /// A failure is upstream's failed `change_dir()`, which the caller refuses the
 /// module over.
 ///
-/// upstream: clientserver.c:1063-1069 `change_dir(module_chdir)` and
-/// `module_dirfd = open(".")`, above the setgid/setuid at :1098/:1123.
+/// upstream: clientserver.c:1099-1105 `change_dir(module_chdir)` and
+/// `module_dirfd = open(".")`, above the setgid/setuid at :1138/:1163.
 #[cfg(unix)]
 fn enter_pinned_module_root(
     module_root: &Path,
@@ -460,7 +460,7 @@ struct PrivilegeOutcome {
     /// failed (rootless fallback) - downstream path handling must then treat
     /// the module as non-chrooted.
     ///
-    /// upstream: clientserver.c:887-900 - the effective `use_chroot` decides
+    /// upstream: clientserver.c:923-936 - the effective `use_chroot` decides
     /// whether the module path is rewritten to the post-chroot inner path.
     chroot_applied: bool,
     /// The post-chroot working directory to serve from, when `chroot_applied`
@@ -468,7 +468,7 @@ struct PrivilegeOutcome {
     /// marker, in which case it is the normalized remainder after the
     /// marker (e.g. `/module` for `path = /var/data/./module`).
     ///
-    /// upstream: clientserver.c:901-918 - `module_dir` after the `/./` split.
+    /// upstream: clientserver.c:937-954 - `module_dir` after the `/./` split.
     inner_module_path: Option<PathBuf>,
     /// Windows: the host directory the session is served from when `use
     /// chroot` resolved true. There is no jail - Cygwin's chroot is a path
@@ -481,14 +481,14 @@ struct PrivilegeOutcome {
     /// working directory (`.`), or `None` when the transfer keeps naming the
     /// module by the path above.
     ///
-    /// upstream: clientserver.c:1063 - after `change_dir(module_chdir)` the
+    /// upstream: clientserver.c:1099 - after `change_dir(module_chdir)` the
     /// receiver works with names relative to the module root.
     served_root: Option<PathBuf>,
     /// The descriptor of a module root no chroot guards - an unchrooted
     /// module's, or the inner path of a `/./` chroot; the receiver walks the
     /// destination beneath it.
     ///
-    /// upstream: util1.c:1430 - `am_daemon && (!am_chrooted || module_dirlen)`.
+    /// upstream: util1.c:1552 - `am_daemon && (!am_chrooted || module_dirlen)`.
     #[cfg(unix)]
     root_fd: Option<std::sync::Arc<std::os::fd::OwnedFd>>,
 }
@@ -528,9 +528,9 @@ impl PrivilegeOutcome {
 /// chrooted module reaches its path in two steps, and the refusal names the
 /// step that would fail.
 ///
-/// upstream: clientserver.c:901-922 split the path at `/./`; :1054-1058
-/// chroot into the outer half, then :1063-1064 change_dir() into the inner
-/// half, which path_failure() (:692-699) reports.
+/// upstream: clientserver.c:937-958 split the path at `/./`; :1088-1092
+/// chroot into the outer half, then :1099-1100 change_dir() into the inner
+/// half, which path_failure() (:726-733) reports.
 fn validate_module_path(
     ctx: &mut ModuleRequestContext<'_>,
     module: &ModuleRuntime,
@@ -588,7 +588,7 @@ fn validate_module_path(
     Ok(None)
 }
 
-/// upstream: clientserver.c:692-699 path_failure() - `chdir %s failed`.
+/// upstream: clientserver.c:726-733 path_failure() - `chdir %s failed`.
 fn chdir_failure(dir: &Path, cause: &io::Error) -> String {
     logging::rsyserr_io(
         "rsync",
@@ -658,8 +658,8 @@ fn classify_client_path_against_module(
 /// access, so they must reach the Landlock allowlist or a default-on flip
 /// would EACCES legitimate writes (URV-5.b.REOPEN).
 ///
-/// upstream: util1.c:1235 `sanitize_path` collapses `..` against the
-/// module root depth; main.c:880 `check_alt_basis_dirs` warns but does not
+/// upstream: util1.c:1357 `sanitize_path` collapses `..` against the
+/// module root depth; main.c:934 `check_alt_basis_dirs` warns but does not
 /// abort when the sanitised basis is missing or out-of-tree.
 ///
 /// Returns `Ok(Some(ValidatedClientPaths))` carrying only the in-module
@@ -769,7 +769,7 @@ fn validate_client_paths_in_module(
 ///   (`fast_io::confinement::session_optout_allowed`), so this keeps the two
 ///   confinement layers agreeing on one operator decision.
 ///
-/// upstream: rsync has no Landlock layer; `syscall.c:139-144`
+/// upstream: rsync has no Landlock layer; `syscall.c:158-163`
 /// `symlink_optout_allowed()` is the whole of its daemon-side rule, and it is
 /// read as `module_id >= 0 && lp_insecure_links(module_id)`.
 fn landlock_skip_reason(module: &ModuleRuntime) -> Option<&'static str> {
@@ -808,9 +808,9 @@ enum LandlockRoot<'a> {
 ///   confine to the real module path, as before.
 /// - **Chrooted at the module root** (no `/./` marker): upstream sets
 ///   `module_dir = "/"` and `module_dirlen = 1`, then immediately zeroes that
-///   length - clientserver.c:912-925 - so its own
+///   length - clientserver.c:952-965 - so its own
 ///   `use_secure_symlinks = am_daemon && (!am_chrooted || module_dirlen)`
-///   (clientserver.c:1093) evaluates false: with no inner boundary the chroot
+///   (clientserver.c:1133) evaluates false: with no inner boundary the chroot
 ///   is the whole confinement. Landlock over the post-chroot `/` would deny
 ///   nothing extra, and it would actively *narrow* the module: the
 ///   `READONLY_SYSTEM_PATHS` rules (`/etc`, `/usr`, `/var`, ...) are resolved
@@ -819,7 +819,7 @@ enum LandlockRoot<'a> {
 ///   (a system backup, say) would become read-only. Stand aside.
 /// - **Chrooted with a `/./` inner boundary**: the chroot lands on the OUTER
 ///   path, leaving the inner module boundary unguarded - upstream keeps its
-///   secure-symlink path active for exactly this shape (clientserver.c:1084-1093
+///   secure-symlink path active for exactly this shape (clientserver.c:1124-1133
 ///   `the kernel chroot confines the outer path but not the inner module`).
 ///   Confine to the post-chroot inner directory, which is the one root that is
 ///   both resolvable now and narrower than the jail.
@@ -953,7 +953,7 @@ fn engage_landlock_sandbox(
             );
             if let Some(log) = ctx.log_sink {
                 let text = format!(
-                    "module '{}': landlock=skipped reason=chroot root is the module root (the kernel chroot already confines this module; see clientserver.c:1093)",
+                    "module '{}': landlock=skipped reason=chroot root is the module root (the kernel chroot already confines this module; see clientserver.c:1133)",
                     ctx.request,
                 );
                 let message = rsync_info!(text).with_role(Role::Daemon);
@@ -1259,9 +1259,9 @@ mod inner_boundary_tests {
     use super::chroot_leaves_inner_boundary;
     use std::path::Path;
 
-    /// upstream: clientserver.c:907-927 - only a non-root inner path keeps
+    /// upstream: clientserver.c:943-963 - only a non-root inner path keeps
     /// `module_dirlen` non-zero, and only then does change_dir() still need
-    /// the secure walk inside the jail (util1.c:1430): a symlink in the inner
+    /// the secure walk inside the jail (util1.c:1552): a symlink in the inner
     /// module can otherwise lead the receiver into the rest of the jail.
     #[test]
     fn only_an_inner_path_below_the_jail_root_needs_the_confined_walk() {

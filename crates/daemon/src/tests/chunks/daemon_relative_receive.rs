@@ -6,10 +6,10 @@
 ///
 /// The client runs `-r -R <source>/./ <module>/`. `-R` alone does not
 /// recurse: without `-r` both rsync 3.5.2 and oc-rsync print
-/// `skipping directory <source>` and transfer nothing (`flist.c:2974-2976`).
+/// `skipping directory <source>` and transfer nothing (`flist.c:3061-3063`).
 /// The `/./` marker makes the names relative to `<source>`; without it `-R`
 /// recreates the whole absolute source path below the module
-/// (`flist.c:2873-2886`).
+/// (`flist.c:2950-2963`).
 ///
 /// # Scenario
 ///
@@ -28,8 +28,8 @@
 /// # Upstream Reference
 ///
 /// - `options.c` - `--relative` sets `relative_paths`
-/// - `flist.c:2873-2886` - `/./` marker split in `send_file_list()`
-/// - `flist.c:2455 send_implied_dirs()` - implied parent directories
+/// - `flist.c:2950-2963` - `/./` marker split in `send_file_list()`
+/// - `flist.c:2532 send_implied_dirs()` - implied parent directories
 #[cfg(unix)]
 #[test]
 fn daemon_relative_receive_preserves_nested_paths() {
@@ -83,7 +83,7 @@ fn daemon_relative_receive_preserves_nested_paths() {
     // Drop the probe connection so the daemon worker finishes quickly
     drop(probe_stream);
 
-    // upstream: flist.c:2873-2886 - the `/./` marker splits the operand into
+    // upstream: flist.c:2950-2963 - the `/./` marker splits the operand into
     // the directory to enter and the relative name to send.
     let mut source_arg = source_dir.into_os_string();
     source_arg.push("/./");

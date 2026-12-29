@@ -1,10 +1,10 @@
 //! The sender transmits its file list in upstream's send order.
 //!
 //! upstream: `flist.c:send_directory()` writes each child as readdir returns
-//! it (flist.c:2397-2421) and recurses into the child directories only after
-//! the scan (flist.c:2434-2439). `send_file_list()` sorts the list only once it
-//! is on the wire (flist.c:3059), and each INC_RECURSE sub-list likewise
-//! (flist.c:2702). The wire order is therefore readdir order, not sorted
+//! it (flist.c:2485-2509) and recurses into the child directories only after
+//! the scan (flist.c:2522-2527). `send_file_list()` sorts the list only once it
+//! is on the wire (flist.c:3162), and each INC_RECURSE sub-list likewise
+//! (flist.c:2790). The wire order is therefore readdir order, not sorted
 //! order, and every byte after a reordered entry depends on it: the
 //! name-prefix compression against the previous name, and the number a
 //! hard-link follower names its leader by.
@@ -179,7 +179,7 @@ fn file_lists(stream: &SenderStream, inc_recurse: bool) -> (usize, Vec<Vec<FileE
         .with_preserve_links(true)
         .with_preserve_hard_links(true);
     let mut cur = Cursor::new(stream.data.as_slice());
-    // upstream: flist.c:2788 - an incremental list numbers from 1.
+    // upstream: flist.c:2865 - an incremental list numbers from 1.
     let mut ndx_start = i32::from(inc_recurse);
     let mut lists = vec![read_list(&mut reader, &mut cur, ndx_start).expect("initial list")];
     if inc_recurse {
@@ -190,7 +190,7 @@ fn file_lists(stream: &SenderStream, inc_recurse: bool) -> (usize, Vec<Vec<FileE
                 break;
             }
             assert!(ndx <= NDX_FLIST_OFFSET, "a sub-list header, got NDX {ndx}");
-            // upstream: flist.c:3522 - each sub-list opens one past the last.
+            // upstream: flist.c:3614 - each sub-list opens one past the last.
             ndx_start += lists.last().map_or(0, Vec::len) as i32 + 1;
             lists.push(read_list(&mut reader, &mut cur, ndx_start).expect("sub-list"));
         }
@@ -262,7 +262,7 @@ fn incremental_sub_lists_go_out_in_readdir_order() {
 }
 
 /// A `--files-from` sender sends each name's implied parents just before the
-/// name (flist.c:2983-2986), not every name's parents ahead of the first name.
+/// name (flist.c:3081-3084), not every name's parents ahead of the first name.
 #[test]
 fn files_from_names_follow_their_own_implied_parents() {
     assert_send_order_matches_upstream(&["--files-from=files", "--no-inc-recursive"], false, false);

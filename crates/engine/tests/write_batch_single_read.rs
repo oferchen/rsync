@@ -9,9 +9,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `main.c:666-670` - a local transfer forces `whole_file = 1` only without
+//! - `main.c:688-691` - a local transfer forces `whole_file = 1` only without
 //!   `--write-batch`.
-//! - `match.c:480-486` `match_sums()` - with no block sums the sender sends the
+//! - `match.c:499-505` `match_sums()` - with no block sums the sender sends the
 //!   file as literal data from its one read.
 //! - `token.c:317-327` `simple_send_token()` - literal runs go out in
 //!   `CHUNK_SIZE` (32 KiB) tokens.
@@ -173,7 +173,7 @@ fn write_batch_literal_tokens_are_chunk_sized() {
 
 /// `--bwlimit` makes the copy read in pieces smaller than a token (200 KiB/s
 /// reads 25,600 bytes at a time); the tokens still follow `CHUNK_SIZE`, as
-/// the limit only paces rsync 3.5.2's writes (io.c:2330-2364 `sleep_for_bwlimit()`).
+/// the limit only paces rsync 3.5.2's writes (io.c:2458-2492 `sleep_for_bwlimit()`).
 #[test]
 fn write_batch_literal_tokens_ignore_the_read_size() {
     let content = noise(70_000);

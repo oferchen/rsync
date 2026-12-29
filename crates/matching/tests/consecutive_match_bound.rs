@@ -2,7 +2,7 @@
 //! rule the expected number of falsely trusted blocks per file never exceeds
 //! upstream's.
 //!
-//! Upstream's model (`generator.c:733` `sum_sizes_sqroot`, which picks
+//! Upstream's model (`generator.c:787` `sum_sizes_sqroot`, which picks
 //! `s2length` from it): every source offset is tried against every basis block,
 //! `len * nb` trials, and a trial is falsely accepted when the 32-bit rolling
 //! sum and the `s2`-byte strong sum both collide, so

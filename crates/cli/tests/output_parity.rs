@@ -67,7 +67,7 @@ fn stats_number_formatting_large_values() {
     );
 }
 
-/// upstream: main.c:473-476 prints the speedup with comma_dnum(_, 2): two
+/// upstream: main.c:495-498 prints the speedup with comma_dnum(_, 2): two
 /// fraction digits, grouped unless `--no-h`.
 #[test]
 fn stats_speedup_formatting_decimal_places() {
@@ -95,7 +95,7 @@ fn itemize_new_file_format() {
 
 #[test]
 fn itemize_unchanged_file_format() {
-    // upstream: log.c:858-868 - all-dots collapse to spaces for '.', 'h', 'c' update types
+    // upstream: log.c:1053-1063 - all-dots collapse to spaces for '.', 'h', 'c' update types
     let change = ItemizeChange::new()
         .with_update_type(UpdateType::NotUpdated)
         .with_file_type(FileType::RegularFile);

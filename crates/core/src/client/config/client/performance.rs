@@ -32,7 +32,7 @@ impl ClientConfig {
     /// Preserves the verbatim string (e.g. `"zlibx"`) that
     /// [`CompressionAlgorithm`] cannot round-trip, so the local-copy
     /// `--debug=NSTR` compress summary can reproduce upstream's output
-    /// byte-for-byte (`compat.c:206-220`).
+    /// byte-for-byte (`compat.c:211-225`).
     #[must_use]
     #[doc(alias = "--compress-choice")]
     pub fn compress_choice_name(&self) -> Option<&str> {
@@ -46,7 +46,7 @@ impl ClientConfig {
     /// is the build-time default (zstd > lz4 > zlib).
     ///
     /// This distinction is required for correct argument forwarding to
-    /// the remote peer - upstream `options.c:3059-3064` only sends
+    /// the remote peer - upstream `options.c:3548-3553` only sends
     /// `--compress-choice` / `--new-compress` / `--old-compress` when
     /// the user explicitly selected an algorithm.
     #[must_use]
@@ -82,7 +82,7 @@ impl ClientConfig {
     /// Returns the `--skip-compress` value to forward to the remote sender.
     ///
     /// `Some` only when the option was given, matching upstream's NULL
-    /// `skip_compress` global (options.c:157, forwarded at options.c:3100-3101).
+    /// `skip_compress` global (options.c:176, forwarded at options.c:3595-3596).
     #[must_use]
     #[doc(alias = "--skip-compress")]
     pub fn skip_compress_spec(&self) -> Option<&OsStr> {
@@ -210,7 +210,7 @@ impl ClientConfig {
     /// resolves it to its own ceiling instead of refusing a number above it.
     /// A limit set without a spelling (a library caller) forwards the number.
     ///
-    /// upstream: options.c:3104-3105 - `if (max_alloc_arg && max_alloc !=
+    /// upstream: options.c:3599-3600 - `if (max_alloc_arg && max_alloc !=
     /// DEFAULT_MAX_ALLOC) args[ac++] = safe_arg("--max-alloc", max_alloc_arg);`
     #[must_use]
     pub fn max_alloc_forward_arg(&self) -> Option<String> {
@@ -247,9 +247,9 @@ impl ClientConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `compat.c:162 set_allow_inc_recurse()` - capability negotiation
+    /// - `compat.c:167 set_allow_inc_recurse()` - capability negotiation
     ///   gate that clears `allow_inc_recurse`.
-    /// - `options.c:3202-3246 maybe_add_e_option()` - capability string
+    /// - `options.c:3770-3821 maybe_add_e_option()` - capability string
     ///   construction.
     #[must_use]
     #[doc(alias = "--inc-recursive")]
@@ -277,11 +277,11 @@ impl ClientConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `compat.c:172 set_allow_inc_recurse()` - `!recurse || use_qsort`.
-    /// - `compat.c:174-177` - the receiver clause.
-    /// - `compat.c:683-688` - the later `delete_mode` -> `delete_during` default.
-    /// - `options.c:2901` - the call site inside `server_options()`.
-    /// - `options.c:3220 maybe_add_e_option()` - `if (allow_inc_recurse)`.
+    /// - `compat.c:177 set_allow_inc_recurse()` - `!recurse || use_qsort`.
+    /// - `compat.c:179-182` - the receiver clause.
+    /// - `compat.c:699-704` - the later `delete_mode` -> `delete_during` default.
+    /// - `options.c:3455` - the call site inside `server_options()`.
+    /// - `options.c:3788 maybe_add_e_option()` - `if (allow_inc_recurse)`.
     #[must_use]
     pub const fn allow_inc_recurse(&self, am_sender: bool) -> bool {
         if !(self.inc_recursive_send && self.recursive && !self.qsort) {
@@ -297,8 +297,8 @@ impl ClientConfig {
     /// Whether a local copy recurses incrementally: the local receiver's
     /// [`allow_inc_recurse`](Self::allow_inc_recurse) at the copy's protocol.
     ///
-    /// upstream: compat.c:173-178 `set_allow_inc_recurse()` on the receiving
-    /// child, and compat.c:722 - INC_RECURSE needs protocol 30.
+    /// upstream: compat.c:177-182 `set_allow_inc_recurse()` on the receiving
+    /// child, and compat.c:747 - INC_RECURSE needs protocol 30.
     #[must_use]
     pub fn local_inc_recurse(&self) -> bool {
         self.allow_inc_recurse(false)
@@ -403,7 +403,7 @@ mod tests {
 
     #[test]
     fn allow_inc_recurse_requires_recursion() {
-        // upstream: compat.c:173 - `if (!recurse || use_qsort)
+        // upstream: compat.c:177 - `if (!recurse || use_qsort)
         // allow_inc_recurse = 0;`. `--inc-recursive` does not survive it.
         assert!(!default_config().allow_inc_recurse(true));
         assert!(
@@ -430,10 +430,10 @@ mod tests {
 
     #[test]
     fn allow_inc_recurse_receiver_refuses_options_needing_the_whole_flist() {
-        // upstream: compat.c:175-178 - a receiver clears allow_inc_recurse for
+        // upstream: compat.c:179-182 - a receiver clears allow_inc_recurse for
         // --delete-before/--delete-after/--delay-updates/--prune-empty-dirs,
         // because each needs the complete file list before acting on it. A
-        // plain --delete resolves to delete_during only later (compat.c:683),
+        // plain --delete resolves to delete_during only later (compat.c:699),
         // after 'i' is decided, so it must not suppress incremental recursion.
         let base = || ClientConfig::builder().recursive(true);
         let cases: [(&str, ClientConfig, bool); 7] = [

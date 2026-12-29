@@ -82,7 +82,7 @@ pub(crate) fn sync_xattrs_if_requested(
 /// Whether the destination's extended attributes differ from the sender's
 /// list, for the itemize `x` column.
 ///
-/// Mirrors upstream `generator.c:608-614`, which calls `xattr_diff()` for every
+/// Mirrors upstream `generator.c:654-660`, which calls `xattr_diff()` for every
 /// itemized entry under `preserve_xattrs`. In a local copy upstream still forks
 /// a sender and a generator, so the two sides collect their lists with
 /// different `rsync_xal_get()` globals: the sender with `am_sender = 1`
@@ -121,7 +121,7 @@ pub(crate) fn xattrs_differ(
             preserve_xattrs: 1,
             filter: receiver_filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
             // Both lists hold full values, so the abbreviation digest is never
-            // consulted. upstream: xattrs.c:612-622.
+            // consulted. upstream: xattrs.c:615-625.
             checksum_seed: 0,
         },
     )
@@ -166,7 +166,7 @@ pub(crate) const fn xattrs_differ(
 /// # Upstream Reference
 ///
 /// Mirrors the `am_root < 0` branches of `get_rsync_acl()`/`set_rsync_acl()`
-/// in `acls.c` lines 472-509 and 933-971.
+/// in `acls.c` lines 588-761 and 1165-1246.
 #[cfg(all(any(unix, windows), feature = "acl"))]
 pub(crate) fn sync_acls_if_requested(
     preserve_acls: bool,
@@ -182,7 +182,7 @@ pub(crate) fn sync_acls_if_requested(
             sync_acls_via_fake_super(source, destination, follow_symlinks, fake_super.sender)
                 .map_err(map_metadata_error)?;
         } else {
-            // upstream: rsync.c:555-599,800 - the receiver half of a local copy
+            // upstream: rsync.c:558-602,828 - the receiver half of a local copy
             // applies the ACL through the confined leaf pin.
             sync_acls_confined(source, destination, follow_symlinks, confine_root)
                 .map_err(map_metadata_error)?;
@@ -272,7 +272,7 @@ pub(crate) fn apply_source_acls_if_requested(
 /// descriptors have nothing to change; any other failure to read counts as
 /// different.
 ///
-/// upstream: `acls.c:1376-1421` `set_acl_fdat()` sets an ACL only when
+/// upstream: `acls.c:1378-1423` `set_acl_fdat()` sets an ACL only when
 /// `rsync_acl_equal_enough()` finds a difference.
 #[cfg(all(windows, feature = "acl"))]
 pub(crate) fn windows_acl_differs(source: &Path, destination: &Path) -> bool {
@@ -359,7 +359,7 @@ pub(crate) fn store_effective_fake_super_if_requested(
     }
     (stat.uid, stat.gid) = ::metadata::fake_super_ids(options, Some(stat.uid), Some(stat.gid));
     let _ = metadata;
-    // upstream: xattrs.c:1304-1356 set_stat_xattr() with the x_lstat() stat.
+    // upstream: xattrs.c:1354-1420 set_stat_xattr() with the x_lstat() stat.
     ::metadata::apply_fake_super_stat(destination, &stat, options, None).map_err(map_metadata_error)
 }
 
@@ -369,7 +369,7 @@ pub(crate) fn store_effective_fake_super_if_requested(
 /// Upstream reads the `%stat` of every entry while it builds the file list and
 /// exits `RERR_FILEIO` on a value it cannot parse. Any other read failure
 /// reads as no record.
-/// upstream: flist.c make_file() -> x_lstat() -> xattrs.c:1253-1258
+/// upstream: flist.c make_file() -> x_lstat() -> xattrs.c:1300-1305
 /// get_stat_xattr() exit_cleanup(RERR_FILEIO).
 #[cfg(all(unix, feature = "xattr"))]
 pub(crate) fn ensure_fake_super_source_stat(
@@ -395,7 +395,7 @@ pub(crate) fn ensure_fake_super_source_stat(
 ///
 /// A record that does not parse ends the copy with `RERR_FILEIO`, raised by
 /// the sender.
-/// upstream: flist.c make_file() -> x_lstat() -> xattrs.c:1216-1265
+/// upstream: flist.c make_file() -> x_lstat() -> xattrs.c:1263-1312
 /// get_stat_xattr().
 pub(crate) fn fake_super_source_stat(
     source: &std::path::Path,
@@ -420,8 +420,8 @@ pub(crate) fn fake_super_source_stat(
 ///
 /// A record that does not parse ends the copy with `RERR_FILEIO`, raised by
 /// the generator as upstream's is.
-/// upstream: generator.c:1782 gen_entry_stat() -> link_stat() ->
-/// xattrs.c:1372 x_lstat() -> xattrs.c:1253-1258 get_stat_xattr().
+/// upstream: generator.c:2153 gen_entry_stat() -> link_stat() ->
+/// xattrs.c:1438 x_lstat() -> xattrs.c:1300-1305 get_stat_xattr().
 pub(crate) fn fake_super_destination_stat(
     destination: &std::path::Path,
     stat: fast_io::EntryMetadata,

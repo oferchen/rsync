@@ -1,13 +1,13 @@
 //! Under `--inplace` the sender picks the same basis block for every match as
 //! rsync 3.5.2 does.
 //!
-//! upstream: match.c:290-334 `hash_search()` - when updating the basis file in
+//! upstream: match.c:309-353 `hash_search()` - when updating the basis file in
 //! place, a match whose source offset is a block boundary is redirected to the
 //! basis block at that same offset (`aligned_i`) and flagged
 //! `SUMFLG_SAME_OFFSET`; an all-zero window that matches a zero block at the
 //! next boundary is realigned onto that boundary, sending the bytes before it
-//! as literal data. match.c:243-247 keeps a flagged block usable after the scan
-//! passes its offset, and match.c:338-345 lets the `want_i` hint override only
+//! as literal data. match.c:262-266 keeps a flagged block usable after the scan
+//! passes its offset, and match.c:357-364 lets the `want_i` hint override only
 //! a non-aligned choice.
 //!
 //! Each cell runs one `--inplace --no-whole-file -B700` transfer with rsync
@@ -154,7 +154,7 @@ fn assert_matches_upstream(basis: &[u8], source: &[u8]) {
 
 /// A source block at a boundary whose content also sits at a later basis
 /// block: the chain offers the later block first, upstream takes the one at
-/// the same offset (match.c:293-308, 331).
+/// the same offset (match.c:312-327, 350).
 #[test]
 fn a_boundary_match_prefers_the_block_at_the_same_offset() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);
@@ -165,7 +165,7 @@ fn a_boundary_match_prefers_the_block_at_the_same_offset() {
 }
 
 /// An all-zero window off a boundary is realigned onto the next boundary's
-/// zero block, sending the bytes before it as literals (match.c:300, 309-329).
+/// zero block, sending the bytes before it as literals (match.c:319, 328-348).
 #[test]
 fn an_unaligned_zero_run_is_realigned_onto_the_next_boundary() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);
@@ -176,7 +176,7 @@ fn an_unaligned_zero_run_is_realigned_onto_the_next_boundary() {
 }
 
 /// A block matched at its own offset stays usable after the scan passes that
-/// offset (match.c:243-247, 331).
+/// offset (match.c:262-266, 350).
 #[test]
 fn a_block_matched_in_place_is_reused_after_the_scan_passes_it() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);
@@ -187,8 +187,8 @@ fn a_block_matched_in_place_is_reused_after_the_scan_passes_it() {
 }
 
 /// A strong-sum miss unlinks every later chain entry with the same strong sum
-/// for the rest of the file (match.c:254-260), and a passed entry stays
-/// unlinked (match.c:240-247): once matched through the aligned rule, the
+/// for the rest of the file (match.c:273-279), and a passed entry stays
+/// unlinked (match.c:259-266): once matched through the aligned rule, the
 /// duplicate block is never offered by the chain again.
 #[test]
 fn a_chain_entry_unlinked_once_stays_out_for_the_rest_of_the_file() {
@@ -205,7 +205,7 @@ fn a_chain_entry_unlinked_once_stays_out_for_the_rest_of_the_file() {
 }
 
 /// The short final block obeys the same passed-offset rule as every other
-/// block (match.c:240-247): behind the cursor it stays literal.
+/// block (match.c:259-266): behind the cursor it stays literal.
 #[test]
 fn a_passed_short_final_block_is_not_matched_in_place() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);

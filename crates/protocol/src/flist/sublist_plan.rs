@@ -25,8 +25,8 @@ use super::{DirectoryTree, FileEntry};
 /// The lookahead a sender keeps: it sends further sub-lists while fewer than
 /// this many entries are queued beyond the list it is working on.
 ///
-/// upstream: rsync.h:152 `#define MIN_FILECNT_LOOKAHEAD 1000`, used by
-/// sender.c:516,550 `send_extra_file_list(f_out, MIN_FILECNT_LOOKAHEAD)`
+/// upstream: rsync.h:154 `#define MIN_FILECNT_LOOKAHEAD 1000`, used by
+/// sender.c:573,607 `send_extra_file_list(f_out, MIN_FILECNT_LOOKAHEAD)`
 pub const MIN_FILECNT_LOOKAHEAD: usize = 1000;
 
 /// One directory's sub-list.
@@ -50,7 +50,7 @@ pub struct SubListPlan {
     /// Entries whose parent directory is not in the slice.
     ///
     /// Upstream cannot produce one (`send_implied_dirs()` emits every ancestor),
-    /// and a conformant receiver aborts on it (`flist.c:3491-3506`). They are
+    /// and a conformant receiver aborts on it (`flist.c:3594-3609`). They are
     /// placed in the initial list so the stream stays in step, and listed here
     /// so the caller can report them.
     pub orphans: Vec<usize>,
@@ -72,10 +72,10 @@ impl SubListPlan {
         for (i, entry) in entries.iter().enumerate() {
             let name = entry.path().as_path();
             let parent = entry.dirname().as_ref();
-            // upstream: flist.c:2683-2697 - directories with one name (two
+            // upstream: flist.c:2760-2774 - directories with one name (two
             // operands that both hold it) share one sub-list, sent under the
             // first; a later one keeps only its dir_flist slot, which the
-            // receiver clears (flist.c:3168-3174).
+            // receiver clears (flist.c:3260-3266).
             let owns_list = entry.is_dir() && name != Path::new(".") && !dirs.contains_key(name);
             if parent.as_os_str().is_empty() || parent == Path::new(".") {
                 if owns_list {
@@ -135,8 +135,8 @@ impl SubListPlan {
 
     /// The wire `ndx_start` of each list, initial list first.
     ///
-    /// upstream: flist.c:3514 - the first list starts at 1 under
-    /// `inc_recurse`; flist.c:3511 - each later one at
+    /// upstream: flist.c:3606 - the first list starts at 1 under
+    /// `inc_recurse`; flist.c:3614 - each later one at
     /// `prev->ndx_start + prev->used + 1`.
     #[must_use]
     pub fn ndx_starts(&self) -> Vec<i32> {
@@ -160,9 +160,9 @@ impl SubListPlan {
     /// request belongs to; a request for a list not yet sent waits until it is.
     /// Sub-lists left over after the last record go out after it.
     ///
-    /// upstream: sender.c:523-555 (`send_extra_file_list()` around each
-    /// `read_ndx_and_attrs()`), flist.c:2651 (`file_total - file_old_total`),
-    /// rsync.c:396-401 (`file_old_total` recounted through the request's list)
+    /// upstream: sender.c:572-604 (`send_extra_file_list()` around each
+    /// `read_ndx_and_attrs()`), flist.c:2739 (`file_total - file_old_total`),
+    /// rsync.c:401-406 (`file_old_total` recounted through the request's list)
     #[must_use]
     pub fn lookahead_schedule(&self, record_ndxs: &[i32]) -> Vec<usize> {
         let starts = self.ndx_starts();
@@ -189,8 +189,8 @@ impl SubListPlan {
     /// below that list (`ndx_start - 1`), and `.` under the initial list's:
     /// at its own NDX the generator only pre-creates it.
     ///
-    /// upstream: generator.c:1669 (`ndx != cur_flist->ndx_start - 1 ? -1`: `is_dir` is -1 off the gap),
-    /// generator.c:2780-2788 (the gap itemize), rsync.c:flist_for_ndx() (the
+    /// upstream: generator.c:1998 (`ndx != cur_flist->ndx_start - 1 ? -1`: `is_dir` is -1 off the gap),
+    /// generator.c:3317-3325 (the gap itemize), rsync.c:flist_for_ndx() (the
     /// receiver maps a gap NDX back to the owning directory).
     #[must_use]
     pub fn wire_ndx(&self, entries: &[FileEntry]) -> Vec<i32> {
@@ -218,9 +218,9 @@ impl SubListPlan {
 /// [`MIN_FILECNT_LOOKAHEAD`] entries are queued beyond the list the request
 /// belongs to; a request for a list not yet sent waits until it is.
 ///
-/// upstream: sender.c:523-555 (`send_extra_file_list()` around each
-/// `read_ndx_and_attrs()`), flist.c:2651 (`file_total - file_old_total`),
-/// rsync.c:396-401 (`file_old_total` recounted through the request's list)
+/// upstream: sender.c:572-604 (`send_extra_file_list()` around each
+/// `read_ndx_and_attrs()`), flist.c:2739 (`file_total - file_old_total`),
+/// rsync.c:401-406 (`file_old_total` recounted through the request's list)
 #[derive(Clone, Debug)]
 pub struct SubListLookahead {
     used: Vec<usize>,
@@ -331,7 +331,7 @@ mod tests {
         assert!(plan.orphans.is_empty());
     }
 
-    /// flist.c:3503, 3511 - 4 initial entries at 1..=4, then the empty `e`
+    /// flist.c:3606, 3614 - 4 initial entries at 1..=4, then the empty `e`
     /// list at 6, `sub` at 7, `sub/deep` at 10.
     #[test]
     fn ndx_starts_leave_one_gap_per_list() {

@@ -2,8 +2,8 @@
 //!
 //! Upstream runs every local copy as a forked client sender and a server
 //! receiver joined by a socketpair, and the totals it prints are the client's
-//! raw socket counters (`io.c:938` `stats.total_read`, `io.c:977`
-//! `stats.total_written`, cached by `main.c:334-335 handle_stats()`). oc-rsync
+//! raw socket counters (`io.c:1002` `stats.total_read`, `io.c:1047`
+//! `stats.total_written`, cached by `main.c:356-357 handle_stats()`). oc-rsync
 //! copies in one process, so this module replays the stream the two processes
 //! would have exchanged through the protocol crate's own encoders, writing into
 //! byte counters instead of a socket.
@@ -14,8 +14,8 @@
 //! the client writes the file list, an echo of every itemized entry, each
 //! transfer (NDX, iflags, sum head, tokens, whole-file sum) and its NDX_DONEs,
 //! all in `MSG_DATA` frames with a 4-byte header each. `client_run()`
-//! (`main.c:1398-1403`) caches the counters before `read_final_goodbye()`, so
-//! the goodbye echo (`main.c:932-935`) is excluded. The client reads the
+//! (`main.c:1520-1525`) caches the counters before `read_final_goodbye()`, so
+//! the goodbye echo (`main.c:989-992`) is excluded. The client reads the
 //! generator's items, sum requests and NDX_DONEs; the server's
 //! `MSG_BLOCK_STATS` and its last goodbye NDX_DONE arrive after the cache and
 //! are excluded too.
@@ -82,9 +82,9 @@ impl WireTotals {
 
     /// Records whether the server half reports each deletion to the client.
     ///
-    /// upstream: log.c:997-1006 `log_delete()` sends a deleted name as
+    /// upstream: log.c:1192-1201 `log_delete()` sends a deleted name as
     /// `MSG_DELETED` only under `INFO_GTE(DEL, 1) || stdout_format`, and
-    /// options.c:2576-2579 sets `stdout_format` from `INFO_GTE(NAME, 1)`.
+    /// options.c:2992-2995 sets `stdout_format` from `INFO_GTE(NAME, 1)`.
     #[must_use]
     pub const fn with_deletion_reports(mut self, reports: bool) -> Self {
         self.reports_deletions = reports;
@@ -94,7 +94,7 @@ impl WireTotals {
     /// Records whether the receiver announces the destination root it
     /// creates.
     ///
-    /// upstream: main.c:828-829 `get_local_name()` prints `created directory
+    /// upstream: main.c:882-883 `get_local_name()` prints `created directory
     /// %s` under `INFO_GTE(NAME, 1) || stdout_format_has_i`; the server half
     /// sends it to the client as one `MSG_INFO` frame.
     #[must_use]
@@ -105,7 +105,7 @@ impl WireTotals {
 
     /// Records whether the generator itemizes entries that did not change.
     ///
-    /// upstream: generator.c:624-625 `itemize()` sends an NDX and iflags for
+    /// upstream: generator.c:670-671 `itemize()` sends an NDX and iflags for
     /// an unchanged entry when `INFO_GTE(NAME, 2)` (`-vv`) or
     /// `stdout_format_has_i > 1` (`-ii`).
     #[must_use]
@@ -156,12 +156,12 @@ impl io::Write for ByteCounter {
 #[derive(Clone, Copy, Debug)]
 enum Exchange {
     /// `itemize()` reported the entry without moving data: NDX and iflags in
-    /// both directions (generator.c:588-592, sender.c:584-586).
+    /// both directions (generator.c:671-675, sender.c:643-645).
     Item,
     /// A data transfer: the generator's request carries the sum head and the
-    /// block sums (generator.c:793 `write_sum_head()` plus 4 + `s2length`
+    /// block sums (generator.c:883 `write_sum_head()` plus 4 + `s2length`
     /// bytes per block), the sender's reply echoes the head and appends the
-    /// token stream and whole-file sum (sender.c:768-781).
+    /// token stream and whole-file sum (sender.c:865-878).
     Transfer { head: SumHead, tokens: u64 },
 }
 
@@ -175,7 +175,7 @@ struct PendingTransfer {
 }
 
 /// Whether `-X` puts xattrs in the file list; a build without xattr support
-/// sends none (flist.c:2058-2068 is `#ifdef SUPPORT_XATTRS`).
+/// sends none (flist.c:2131-2141 is `#ifdef SUPPORT_XATTRS`).
 fn xattrs_in_flist(options: &LocalCopyOptions) -> bool {
     #[cfg(all(any(unix, windows), feature = "xattr"))]
     {
@@ -215,7 +215,7 @@ pub(crate) struct WireTally {
     /// Each entry's position in its directory's `readdir()` order.
     readdir: Vec<u32>,
     /// `(generator, sender)` bytes of each entry's xattr report, by
-    /// traversal index (ITEM_REPORT_XATTR, generator.c:571-582).
+    /// traversal index (ITEM_REPORT_XATTR, generator.c:654-665).
     xattr_reports: HashMap<u32, (u64, u64)>,
     /// Relative paths of the entries itemized without a transfer, resolved
     /// to entries once the walk is complete.
@@ -238,7 +238,7 @@ pub(crate) struct WireTally {
     preserve_crtimes: bool,
     preserve_xattrs: bool,
     numeric_ids: bool,
-    /// `--dry-run`: the sender only echoes the request (sender.c:639-642).
+    /// `--dry-run`: the sender only echoes the request (sender.c:698-701).
     dry_run: bool,
     /// `MSG_DELETED` frames the generator sends the client.
     deleted: u64,
@@ -283,7 +283,7 @@ impl WireTally {
             dry_run,
             deleted: 0,
             delete_mode: options.delete_extraneous(),
-            // upstream: generator.c:158 EARLY_DELETE_DONE_MSG() is false for
+            // upstream: generator.c:173 EARLY_DELETE_DONE_MSG() is false for
             // `--delete-after` and `--delete-delay` (delete_during == 2).
             late_delete: options.delete_after_enabled() || options.delete_delay_enabled(),
             external_tokens: false,
@@ -342,7 +342,7 @@ impl WireTally {
 
     /// Records a deletion the generator reports to the client.
     ///
-    /// upstream: log.c:997-1006 `log_delete()` - a server half sends a deleted
+    /// upstream: log.c:1192-1201 `log_delete()` - a server half sends a deleted
     /// name as `MSG_DELETED`, a directory with its trailing NUL, only when the
     /// client asked for per-item output (see [`WireTotals::with_deletion_reports`]).
     pub(crate) fn deleted(&mut self, relative: &Path, is_dir: bool) {
@@ -385,7 +385,7 @@ impl WireTally {
 
     /// Adds `bytes` of `-z` token stream to the current transfer.
     ///
-    /// upstream: io.c:977 counts every byte `send_deflated_token()` writes in
+    /// upstream: io.c:1047 counts every byte `send_deflated_token()` writes in
     /// `stats.total_written`.
     pub(crate) fn compressed_tokens(&mut self, bytes: u64) {
         if let Some(pending) = self.pending.as_mut() {
@@ -501,7 +501,7 @@ impl WireTally {
         (sent, received)
     }
 
-    /// upstream: main.c:229-242 `write_del_stats()` - `NDX_DEL_STATS` and one
+    /// upstream: main.c:251-264 `write_del_stats()` - `NDX_DEL_STATS` and one
     /// varint per deleted-entry type.
     fn del_stats(&self, codec: &mut NdxCodecEnum, counts: DeleteCounts) -> u64 {
         let mut out = ByteCounter::default();
@@ -527,11 +527,11 @@ impl WireTally {
         request: bool,
     ) {
         codec.write_ndx(out, ndx).expect("counting never fails");
-        // upstream: rsync.c:384 / sender.c:484 - write_shortint(iflags).
+        // upstream: rsync.c:389 / sender.c:490 - write_shortint(iflags).
         if self.totals.protocol().as_u8() >= 29 {
             out.0 += 2;
         }
-        // upstream: generator.c:635-642 and sender.c:490-492 - with
+        // upstream: generator.c:681-688 and sender.c:496-498 - with
         // ITEM_REPORT_XATTR each side follows the iflags with its xattr
         // block, unless nothing is transferred (do_xfers).
         if !self.dry_run
@@ -547,7 +547,7 @@ impl WireTally {
         }
         head.write(out).expect("counting never fails");
         if request {
-            // upstream: generator.c:830-843 - each block's rolling sum (4)
+            // upstream: generator.c:883-892 - each block's rolling sum (4)
             // and its `s2length`-byte strong sum.
             out.0 += u64::from(head.count()) * (4 + u64::from(head.s2length()));
         } else {
@@ -566,7 +566,7 @@ impl WireTally {
                 .with_preserve_atimes(self.preserve_atimes)
                 .with_preserve_crtimes(self.preserve_crtimes)
                 .with_preserve_xattrs(self.preserve_xattrs)
-                // upstream: flist.c:793-794,799-800 - inline owner names ride in
+                // upstream: flist.c:810-811,820-821 - inline owner names ride in
                 // the entries only under incremental recursion.
                 .with_name_follows(self.totals.inc_recurse() && !self.numeric_ids);
         match self.flist_sum_len {
@@ -595,11 +595,11 @@ impl WireTally {
     /// Encodes the file list as incremental lists and plans which lists
     /// travel in which protocol round.
     ///
-    /// upstream: flist.c:3093-3112 - the initial list goes out with
+    /// upstream: flist.c:3185-3204 - the initial list goes out with
     /// `NDX_FLIST_EOF` when it has no directories to expand; a one-entry
     /// initial list is followed by sub-lists until one adds an entry
-    /// (`send_extra_file_list(f, 1)`); `main.c:1398` flushes; the rest go out
-    /// in `send_files()`' first `send_extra_file_list()` (sender.c:516).
+    /// (`send_extra_file_list(f, 1)`); `main.c:1520` flushes; the rest go out
+    /// in `send_files()`' first `send_extra_file_list()` (sender.c:573).
     fn incremental_layout(
         &self,
         sorted: &mut [FileEntry],
@@ -658,7 +658,7 @@ impl WireTally {
     /// Writes one incremental list's members in wire order, then its end
     /// marker.
     ///
-    /// upstream: flist.c:793-804 - an inline owner name follows only an entry
+    /// upstream: flist.c:810-821 - an inline owner name follows only an entry
     /// whose uid or gid differs from the previous entry's (no `XMIT_SAME_UID`
     /// or `XMIT_SAME_GID`), so names are looked up for the list's first entry
     /// and wherever an id changes; the writer still decides each flag.
@@ -716,7 +716,7 @@ impl WireTally {
 
     /// Encodes the file list as one flat list followed by the id lists.
     ///
-    /// upstream: flist.c:send_file_list() then flist.c:3074 `send_id_lists()`
+    /// upstream: flist.c:send_file_list() then flist.c:3166 `send_id_lists()`
     /// when `numeric_ids <= 0 && !inc_recurse`.
     fn flat_layout(
         &self,
@@ -789,7 +789,7 @@ impl WireTally {
         out
     }
 
-    /// upstream: uidlist.c:410-424 `send_id_lists()` - one list per preserved
+    /// upstream: uidlist.c:443-457 `send_id_lists()` - one list per preserved
     /// owner kind, each `(id, name)` pair in first-sighting order.
     fn write_id_lists(&self, out: &mut ByteCounter, sorted: &[FileEntry]) {
         let id0_names = self
@@ -809,7 +809,7 @@ impl WireTally {
             }
             let mut list = IdList::new();
             if id0_names {
-                // upstream: uidlist.c:398-405 - CF_ID0_NAMES sends id 0's name.
+                // upstream: uidlist.c:431-438 - CF_ID0_NAMES sends id 0's name.
                 list.add_id(0, lookup(0).ok().flatten());
             }
             for id in sorted.iter().filter_map(id_of) {
@@ -851,7 +851,7 @@ fn is_dot(entry: &FileEntry) -> bool {
 /// Wire size of the receiver's `created directory` notice: one `MSG_INFO`
 /// frame carrying the destination with its trailing slashes removed.
 ///
-/// upstream: main.c:812-829 - `*cp = '\0'` lops the trailing slash before
+/// upstream: main.c:866-883 - `*cp = '\0'` lops the trailing slash before
 /// `rprintf(FINFO, "created directory %s\n", dest_path)`.
 fn created_directory_notice_len(root: &Path) -> u64 {
     let bytes = root.as_os_str().as_encoded_bytes();

@@ -8,16 +8,16 @@
 //! directory in its place:
 //!
 //! ```c
-//! /* generator.c:1840-1842 */
+//! /* generator.c:2276-2278 */
 //! delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_DIR);
-//! /* generator.c:1873 */
+//! /* generator.c:2309 */
 //! gen_entry_mkdir(fname, file, file->mode|added_perms)
 //! ```
 //!
-//! and the `relative_paths` fallback at `generator.c:1718-1725` uses
+//! and the `relative_paths` fallback at `generator.c:2096-2110` uses
 //! `make_path()`, whose every component goes through `do_mkdir_at()`
-//! (`util1.c:241`, `util1.c:280`) - the ownership walk plus `mkdirat()`, not a
-//! bare `mkdir(2)` (`syscall.c:2205` `do_mkdir_at()`).
+//! (`util1.c:242`, `util1.c:281`) - the ownership walk plus `mkdirat()`, not a
+//! bare `mkdir(2)` (`syscall.c:2610` `do_mkdir_at()`).
 //!
 //! oc had a third, unconfined creator: `ensure_relative_parents` ran as a
 //! PRE-pass over the file list and built every implied parent with a
@@ -270,8 +270,8 @@ fn relative_implied_parents_must_not_be_built_outside_the_module() {
 /// THE SAME PIN where `ensure_relative_parents` is the SOLE creator.
 ///
 /// From protocol 30 the sender lists the implied parents flagged
-/// `FLAG_IMPLIED_DIR` (flist.c:2779-2780), and a `--no-implied-dirs`
-/// receiver skips them in its directory pass (generator.c:1848-1849), so the
+/// `FLAG_IMPLIED_DIR` (flist.c:2856-2857), and a `--no-implied-dirs`
+/// receiver skips them in its directory pass (generator.c:2238-2239), so the
 /// `make_path()` equivalent is the only thing that builds `a/b`. rsync 3.5.2
 /// refuses that mkdir through the planted symlink and exits 23; so does oc.
 /// Without this cell the ordering fix alone would keep the pin above green and
@@ -280,7 +280,7 @@ fn relative_implied_parents_must_not_be_built_outside_the_module() {
 /// passing and fails only this one.
 ///
 /// Not protocol 29: below 30 the implied parents are not listed at all, and
-/// the receiver aborts on the list (generator.c:1750-1752) before any parent
+/// the receiver aborts on the list (generator.c:2091-2093) before any parent
 /// is made, so the cell would pass without reaching the mkdir it pins.
 #[test]
 fn a_sole_creator_relative_parent_must_not_escape_the_module() {
@@ -298,7 +298,7 @@ fn a_sole_creator_relative_parent_must_not_escape_the_module() {
 /// must not turn a working transfer into a failure: the module still receives
 /// the whole `-R` path. Measured identical to rsync 3.5.1, which likewise
 /// replaces the conflicting symlink with a real directory
-/// (`generator.c:1840-1842`).
+/// (`generator.c:2276-2278`).
 #[test]
 fn a_confined_relative_push_still_delivers_the_whole_path() {
     let Some(outcome) = push_relative(Plant::DirSymlinkOutsideModule, &[], Sandbox::OptedOut)

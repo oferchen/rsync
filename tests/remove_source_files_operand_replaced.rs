@@ -2,8 +2,8 @@
 //! run.
 //!
 //! upstream: 3.5.2 enters an operand's directory with `change_dir()`
-//! (flist.c:2929-2937, sender.c:421) and removes relative to it
-//! (sender.c:404-470), so the files it removes are the files it listed. A
+//! (flist.c:3006-3014, sender.c:427) and removes relative to it
+//! (sender.c:410-476), so the files it removes are the files it listed. A
 //! sender that rebuilds the path instead removes files of the replacement
 //! that were never copied.
 //!
@@ -98,7 +98,7 @@ struct Fixture {
 
 impl Fixture {
     /// `op` and `other` hold `b` and `sub/f` with the same sizes and times, so
-    /// the re-check before a removal (sender.c:451-459) cannot tell them apart.
+    /// the re-check before a removal (sender.c:457-465) cannot tell them apart.
     fn new(shape: Shape, before_sending: bool) -> Self {
         let python = Command::new("python3")
             .arg("--version")
@@ -343,7 +343,7 @@ fn a_repointed_operand_symlink_loses_only_the_copied_files() {
 }
 
 /// A client that pushes to a daemon is not the daemon (`am_daemon`,
-/// flist.c:2978, syscall.c:149-154): it reads from the directory it listed, so
+/// flist.c:3065, syscall.c:168-173): it reads from the directory it listed, so
 /// the file it removes there is the file it copied.
 #[test]
 fn a_push_to_a_daemon_copies_and_removes_in_the_same_directory() {
@@ -365,7 +365,7 @@ fn a_push_to_a_daemon_copies_and_removes_in_the_same_directory() {
 
 /// A guard, not a proof: a directory below the operand is resolved again for
 /// each file, beneath the operand, and one that leaves it is refused
-/// (sender.c:83-204). A removal by path was confined in the same way.
+/// (sender.c:86-207). A removal by path was confined in the same way.
 #[test]
 fn guard_a_directory_replaced_below_the_operand_is_not_followed() {
     for push in [true, false] {
@@ -429,9 +429,9 @@ fn guard_a_second_operand_replaced_before_it_is_sent_is_refused() {
 
 /// Asserts that a replaced source lost nothing and that the run says so.
 ///
-/// 3.5.2 enters these sources again by name for the removal (sender.c:421), or
+/// 3.5.2 enters these sources again by name for the removal (sender.c:427), or
 /// resolves them below the module, and compares only size and time
-/// (sender.c:451-460): it removes `other/b` and `other/sub/f`, which it never
+/// (sender.c:457-466): it removes `other/b` and `other/sub/f`, which it never
 /// copied, and exits 0. This is a deliberate difference.
 fn assert_replacement_kept(fixture: &Fixture, cell: &str, copy: &str, code: i32, stderr: &str) {
     fixture.assert_no_file_is_lost(cell, copy);

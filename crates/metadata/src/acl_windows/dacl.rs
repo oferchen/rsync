@@ -119,13 +119,13 @@ pub(super) fn dacl_to_rsync_acl(entries: &[Option<DaclEntry>]) -> (RsyncAcl, Dro
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `get_rsync_acl()` (`acls.c:586-759`). The fall-back to
+/// Mirrors `get_rsync_acl()` (`acls.c:588-761`). The fall-back to
 /// `RsyncAcl::from_mode()` matches upstream's behaviour when no extended
 /// ACL is available.
 pub fn get_rsync_acl(path: &Path, mode: u32, is_default: bool) -> RsyncAcl {
     if is_default {
         // upstream: acls.c:send_acl() sends a default ACL only for
-        // directories (acls.c:892-897), and only POSIX systems have one.
+        // directories (acls.c:894-899), and only POSIX systems have one.
         // NTFS has inherited ACEs but no separate "default ACL" wire entry.
         return RsyncAcl::new();
     }
@@ -157,7 +157,7 @@ pub fn get_rsync_acl(path: &Path, mode: u32, is_default: bool) -> RsyncAcl {
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `set_acl()` (`acls.c:1423-1426`) and the receiver flow
+/// Mirrors `set_acl()` (`acls.c:1425-1428`) and the receiver flow
 /// that consumes the ACL cache populated during file-list reception.
 #[allow(clippy::module_name_repetitions)]
 pub fn apply_acls_from_cache(
@@ -194,8 +194,8 @@ pub fn apply_acls_from_cache(
 /// has no Windows equivalent). Windows ACLs are already persisted via their
 /// own SDDL xattr (`WINDOWS_SDDL_XATTR_NAME`), so this falls straight through
 /// to the normal apply path unchanged - `mode` included, since the sender
-/// strips mode-derivable entries before transmitting (`acls.c:142`
-/// `rsync_acl_strip_perms()`, called from `send_acl()` at `acls.c:888`) and
+/// strips mode-derivable entries before transmitting (`acls.c:144`
+/// `rsync_acl_strip_perms()`, called from `send_acl()` at `acls.c:890`) and
 /// `reconstruct_acl` needs it to put them back.
 ///
 /// # Errors
@@ -226,7 +226,7 @@ pub fn store_acls_via_fake_super(
 ///
 /// Windows lacks POSIX default ACLs, so this returns `ACCESSPERMS & ~umask`
 /// without emitting `--debug=ACL` output. Mirrors upstream's `#ifdef
-/// SUPPORT_ACLS` guard at `generator.c:1738-1741`, which only consults the
+/// SUPPORT_ACLS` guard at `generator.c:2123-2126`, which only consults the
 /// directory's default ACL on POSIX targets.
 #[allow(clippy::module_name_repetitions)]
 #[must_use]
@@ -240,7 +240,7 @@ pub fn default_perms_for_dir(dir: &Path, orig_umask: u32) -> u32 {
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `change_sacl_perms()` (`acls.c:1087-1162`).
+/// Mirrors `change_sacl_perms()` (`acls.c:1089-1164`).
 pub(super) fn reconstruct_acl(acl: &RsyncAcl, mode: Option<u32>) -> RsyncAcl {
     let mut result = acl.clone();
     if let Some(mode) = mode {
@@ -343,7 +343,7 @@ pub(super) fn resolve_acl_aces(acl: &RsyncAcl) -> (Vec<Vec<u8>>, Vec<u32>, Dropp
 /// diagnostic naming each lost principal (see [`resolve_acl_aces`]); when no
 /// entry survives the mapping, no DACL is written so the destination retains
 /// its inherited permissions. Deviation from upstream: upstream applies every
-/// named entry, keeping an unmapped id verbatim (`uidlist.c:281-282`).
+/// named entry, keeping an unmapped id verbatim (`uidlist.c:315-315`).
 pub(super) fn apply_rsync_acl_to_path(path: &Path, acl: &RsyncAcl) -> Result<(), MetadataError> {
     if acl.names.is_empty() {
         return Ok(());

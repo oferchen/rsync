@@ -9,7 +9,7 @@
 //! mode is active, diagnostics are sent to syslog with the configured facility
 //! and tag.
 //!
-//! upstream: log.c:146 - `logit()` calls `syslog(priority, "%s", buf)`
+//! upstream: log.c:189 - `logit()` calls `syslog(priority, "%s", buf)`
 //! whenever no log file is open.
 
 use std::fmt;
@@ -37,7 +37,7 @@ fn logger_slot() -> &'static Mutex<Option<BsdLogger>> {
 /// daemon configuration maps string names (e.g., `"daemon"`, `"local0"`) to
 /// these constants via [`SyslogFacility::from_name`].
 ///
-/// upstream: loadparm.c:575-586 `case P_ENUM` - `lp_syslog_facility()` returns
+/// upstream: loadparm.c:593-604 `case P_ENUM` - `lp_syslog_facility()` returns
 /// the integer facility code parsed from the `syslog facility` directive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SyslogFacility {
@@ -121,7 +121,7 @@ impl SyslogFacility {
     /// # }
     /// ```
     pub fn from_name(name: &str) -> Option<Self> {
-        // upstream: loadparm.c:98 enum_syslog_facility[] lookup table
+        // upstream: loadparm.c:97 enum_syslog_facility[] lookup table
         match name.to_ascii_lowercase().as_str() {
             "kern" => Some(Self::Kern),
             "user" => Some(Self::User),
@@ -147,7 +147,7 @@ impl SyslogFacility {
             "local5" => Some(Self::Local5),
             "local6" => Some(Self::Local6),
             "local7" => Some(Self::Local7),
-            // upstream: loadparm.c:575-586 `case P_ENUM` - openlog() receives
+            // upstream: loadparm.c:593-604 `case P_ENUM` - openlog() receives
             // the raw number, and syslog(3) keeps only its facility bits.
             _ => name
                 .parse::<i32>()
@@ -321,8 +321,8 @@ impl SyslogConfig {
     /// sink, restoring the previously-active logger when the returned
     /// [`SyslogReconfigGuard`] is dropped.
     ///
-    /// upstream: log.c:193 `log_init` reopens syslog for the selected module
-    /// (`closelog()` then log.c:152 `openlog(lp_syslog_tag(module_id),
+    /// upstream: log.c:285 `log_init` reopens syslog for the selected module
+    /// (`closelog()` then log.c:215 `openlog(lp_syslog_tag(module_id),
     /// options, lp_syslog_facility(module_id))`) when the module's tag or
     /// facility differ from the global (`-1`) values. Upstream serves each
     /// connection in a forked child that never restores the global handle
@@ -353,7 +353,7 @@ impl SyslogConfig {
 
     /// Builds the RFC 3164 formatter carrying this configuration's ident.
     ///
-    /// upstream: log.c:159 `openlog(lp_syslog_tag(module_id), options, ...)`
+    /// upstream: log.c:215 `openlog(lp_syslog_tag(module_id), options, ...)`
     /// passes the tag as given, so an empty `syslog tag` is an empty ident.
     /// Callers substitute [`DEFAULT_SYSLOG_TAG`] only when no tag is set.
     fn formatter(&self) -> Formatter3164 {
@@ -401,7 +401,7 @@ pub enum SyslogPriority {
 /// successful [`SyslogConfig::open`] call. If syslog has not been opened, or
 /// if the previous `open` failed to connect, the call is silently dropped.
 ///
-/// upstream: log.c:146 - `syslog(priority, "%s", buf)`. The safe `syslog` crate
+/// upstream: log.c:189 - `syslog(priority, "%s", buf)`. The safe `syslog` crate
 /// formats the message according to RFC 3164 before writing to the socket, so
 /// `%` characters in `message` are not interpreted as format specifiers.
 pub fn syslog_message(priority: SyslogPriority, message: &str) {
@@ -465,7 +465,7 @@ impl Drop for SyslogGuard {
 /// Dropping the guard reinstates whichever logger was active before the
 /// reconfiguration - typically the daemon-global logger opened at startup.
 ///
-/// upstream: log.c:193 `log_init` reopens syslog per selected module; the guard
+/// upstream: log.c:285 `log_init` reopens syslog per selected module; the guard
 /// models the "restore to global" transition that upstream gets for free by
 /// serving each connection in a short-lived forked child.
 pub struct SyslogReconfigGuard {
@@ -569,7 +569,7 @@ mod tests {
 
     #[test]
     fn from_name_maps_a_positive_number_through_its_facility_bits() {
-        // upstream: loadparm.c:575-586 stores atoi(value) for a value that
+        // upstream: loadparm.c:593-604 stores atoi(value) for a value that
         // names no facility, and openlog() uses it as the raw LOG_* value, so
         // `syslog facility = 152` (LOG_LOCAL3) must not fall back to daemon.
         assert_eq!(
@@ -714,7 +714,7 @@ mod tests {
         let _guard = config.open();
     }
 
-    // upstream: log.c:159 hands lp_syslog_tag() to openlog() unchanged, so a
+    // upstream: log.c:215 hands lp_syslog_tag() to openlog() unchanged, so a
     // configured `syslog tag =` logs with an empty ident, not the default.
     #[test]
     fn empty_tag_is_sent_as_an_empty_ident() {

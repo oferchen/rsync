@@ -1,10 +1,10 @@
 //! The `--server --sender` output is framed exactly as rsync 3.5.1 frames it.
 //!
-//! Upstream buffers data in `iobuf.out` (io.c:1574) and messages in
-//! `iobuf.msg` (io.c:2688), writes the messages first (io.c:628-636), and
-//! writes anything only when a write does not fit (io.c:2487-2488), when
-//! perform_io() is about to wait for input (io.c:766-768), or at an explicit
-//! io_flush() (main.c:1007, main.c:1011). Where the frame boundaries fall is
+//! Upstream buffers data in `iobuf.out` (io.c:1675) and messages in
+//! `iobuf.msg` (io.c:2823), writes the messages first (io.c:667-675), and
+//! writes anything only when a write does not fit (io.c:2622-2623), when
+//! perform_io() is about to wait for input (io.c:805-807), or at an explicit
+//! io_flush() (main.c:1064, main.c:1068). Where the frame boundaries fall is
 //! therefore a function of the client's input alone - provided that input is
 //! all available up front and never ends early. This test replays a recorded
 //! client stream that way and compares the server's frame lengths with the
@@ -49,9 +49,9 @@ const VALID_FIRST_FRAME_LENS: [usize; 3] = [63056, 63064, 63065];
 const UPSTREAM_TAIL_FRAMES: [(u32, usize); 2] = [(0, 37259), (0, 16)];
 
 /// The same reply from a `-vv` server, which queues the `match_report()`
-/// line (match.c:480-488) as `MSG_INFO` (tag 2) after the last file. 3.5.1
+/// line (match.c:539-547) as `MSG_INFO` (tag 2) after the last file. 3.5.1
 /// writes it ahead of the data it buffered before the line, because the
-/// message queue leaves first (io.c:628-636), and the client stream is
+/// message queue leaves first (io.c:667-675), and the client stream is
 /// byte-for-byte the same as without `-vv`.
 const UPSTREAM_TAIL_FRAMES_VV: [(u32, usize); 3] = [(2, 58), (0, 37259), (0, 16)];
 
@@ -63,7 +63,7 @@ const FILES: [(&str, usize); 4] = [("f1", 5000), ("f2", 10000), ("f3", 15000), (
 const MTIME: i64 = 1_767_225_600;
 
 /// One multiplex frame header: `(MPLEX_BASE + tag) << 24 | len`, little-endian
-/// (upstream: io.c:1180 send_msg()).
+/// (upstream: io.c:1259 send_msg()).
 const MPLEX_BASE: u32 = 7;
 
 fn decode_hex(hex: &str) -> Vec<u8> {

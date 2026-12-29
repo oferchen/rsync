@@ -17,16 +17,16 @@ use protocol::MessageCode;
 /// names that operation instead of labelling every failure `mkstemp`.
 ///
 /// Upstream emits one message per site, each naming its own operation:
-/// `mkstemp %s failed` (`rsync-3.5.2/receiver.c:465-466`),
-/// `open %s failed` (`rsync-3.5.2/receiver.c:1242-1244`),
-/// `rename %s -> "%s"` and `copy %s -> "%s"` (`rsync-3.5.2/rsync.c:919-921`),
-/// `keep_backup failed: %s -> "%s"` (`rsync-3.5.2/backup.c:402-403`),
-/// `close failed on %s` (`rsync-3.5.2/receiver.c:1297-1298`),
-/// `write failed on %s` (`rsync-3.5.2/receiver.c:658-660`),
-/// `fsync failed on %s` (`rsync-3.5.2/receiver.c:679-681`),
-/// `lseek of %s returned %s, not %s` (`rsync-3.5.2/receiver.c:545-548`) and
+/// `mkstemp %s failed` (`receiver.c:486-487`),
+/// `open %s failed` (`receiver.c:1386-1388`),
+/// `rename %s -> "%s"` and `copy %s -> "%s"` (`rsync.c:1000-1002`),
+/// `keep_backup failed: %s -> "%s"` (`backup.c:945-946`),
+/// `close failed on %s` (`receiver.c:1455-1456`),
+/// `write failed on %s` (`receiver.c:690-692`),
+/// `fsync failed on %s` (`receiver.c:714-716`),
+/// `lseek of %s returned %s, not %s` (`receiver.c:572-575`) and
 /// `Unable to create partial-dir for %s -- discarding %s.`
-/// (`rsync-3.5.2/receiver.c:1319-1323`). oc runs
+/// (`receiver.c:1479-1483`). oc runs
 /// these stages behind one `Result`, so the operation identity has to ride on
 /// the error to survive the trip back to the reporting thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,8 +41,8 @@ pub enum CommitOp {
     /// Creating the `--backup-dir` itself, the first time a file is backed
     /// up. The operand is the backup directory. Upstream prints nothing for
     /// it: `get_backup_name()` returns NULL when `make_path()` fails
-    /// (`rsync-3.5.2/backup.c:206-208`) and `finish_transfer()` ends the run
-    /// on its exit line alone (`rsync-3.5.2/rsync.c:897-900`).
+    /// (`backup.c:498-500`) and `finish_transfer()` ends the run
+    /// on its exit line alone (`rsync.c:956-959`).
     BackupDir,
     /// Refusing a backup because its name, or the name of a directory above
     /// it, is wanted both for a directory and for a suffixed backup file:
@@ -67,17 +67,17 @@ pub enum CommitOp {
     /// Writing received data: a literal, a flush of the write buffer, the
     /// sparse tail, or the in-place skip of a matched block. The operand is
     /// the destination name, which upstream reports even when the bytes went
-    /// to a temp file (`rsync-3.5.2/receiver.c:658-660`). An in-place skip
+    /// to a temp file (`receiver.c:690-692`). An in-place skip
     /// whose seek failed also carries the offset it sought from, for the
     /// `lseek returned` line `skip_matched()` prints first
-    /// (`rsync-3.5.2/fileio.c:307-310`).
+    /// (`fileio.c:325-328`).
     Write,
     /// Syncing the received file under `--fsync`. The operand is the
-    /// destination name (`rsync-3.5.2/receiver.c:679-681`).
+    /// destination name (`receiver.c:714-716`).
     Fsync,
     /// Seeking to the `--append` offset before the received tail is written.
     /// The operand is the destination name and the offset is the one sought
-    /// (`rsync-3.5.2/receiver.c:545-548`).
+    /// (`receiver.c:572-575`).
     Seek,
 }
 
@@ -94,16 +94,16 @@ impl CommitOp {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:465-466` - `mkstemp %s failed`.
-    /// - `receiver.c:1243-1244` - `open %s failed`.
-    /// - `rsync.c:919-921` - `"%s %s -> \"%s\""` with `copy` or `rename`.
-    /// - `backup.c:402-403` - `keep_backup failed: %s -> "%s"`.
-    /// - `receiver.c:1297-1298` - `close failed on %s`.
-    /// - `receiver.c:659` - `write failed on %s`.
-    /// - `receiver.c:680` - `fsync failed on %s`.
-    /// - `receiver.c:546-547` - `lseek of %s returned %s, not %s`, with
+    /// - `receiver.c:486-487` - `mkstemp %s failed`.
+    /// - `receiver.c:1387-1388` - `open %s failed`.
+    /// - `rsync.c:1000-1002` - `"%s %s -> \"%s\""` with `copy` or `rename`.
+    /// - `backup.c:945-946` - `keep_backup failed: %s -> "%s"`.
+    /// - `receiver.c:1455-1456` - `close failed on %s`.
+    /// - `receiver.c:691` - `write failed on %s`.
+    /// - `receiver.c:715` - `fsync failed on %s`.
+    /// - `receiver.c:573-574` - `lseek of %s returned %s, not %s`, with
     ///   `big_num()` of the failed lseek's -1, then the offset sought.
-    /// - `receiver.c:1319-1323` - `Unable to create partial-dir for %s --
+    /// - `receiver.c:1479-1483` - `Unable to create partial-dir for %s --
     ///   discarding %s.`, a plain `rprintf(FERROR)` naming the file by its
     ///   transfer name (`target`) with no errno. oc stages only a completed
     ///   file, the `--delay-updates` arm, so the second `%s` is always
@@ -159,7 +159,7 @@ impl CommitOp {
 ///
 /// Upstream reports the operand of the failing call, not the final
 /// destination: `rsyserr(FERROR_XFER, errno, "mkstemp %s failed",
-/// full_fname(fnametmp))` (`rsync-3.5.2/receiver.c:465-466`). Both receivers
+/// full_fname(fnametmp))` (`receiver.c:486-487`). Both receivers
 /// hand failures back as a plain [`io::Error`], so the operation and its
 /// operand ride along inside it and are recovered with [`commit_op_failure`].
 ///
@@ -201,7 +201,7 @@ pub fn commit_op_failure(error: &io::Error) -> Option<(CommitOp, &Path)> {
 /// Returns the second path the failing operation named, for the operations
 /// whose upstream diagnostic prints two operands.
 ///
-/// upstream `backup.c:402-403` reports `keep_backup failed: %s -> "%s"` -
+/// upstream `backup.c:945-946` reports `keep_backup failed: %s -> "%s"` -
 /// `full_fname(fname)` and the backup destination `buf`. Only the code that
 /// chose that destination knows it, so it is attached at the raising site
 /// rather than reconstructed by the reporter. `None` whenever the operation
@@ -297,19 +297,19 @@ impl CommitDisposition {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:465-468` - `mkstemp %s failed`, `return -1`: per-file.
-    /// - `receiver.c:1242-1261` - `open %s failed`, then
+    /// - `receiver.c:486-489` - `mkstemp %s failed`, `return -1`: per-file.
+    /// - `receiver.c:1386-1407` - `open %s failed`, then
     ///   `discard_receive_data()` and `continue`: per-file.
-    /// - `rsync.c:918-927` - `rename %s -> "%s"`, `finish_transfer()` returns
+    /// - `rsync.c:999-1008` - `rename %s -> "%s"`, `finish_transfer()` returns
     ///   0 and `recv_files()` moves on: per-file.
-    /// - `rsync.c:897-900` - a failed backup is `exit_cleanup(RERR_FILEIO)`,
-    ///   also when the backup directory could not be made (`backup.c:206-208`).
-    /// - `receiver.c:1296-1300` - a failed `close()` is
+    /// - `rsync.c:956-959` - a failed backup is `exit_cleanup(RERR_FILEIO)`,
+    ///   also when the backup directory could not be made (`backup.c:498-500`).
+    /// - `receiver.c:1454-1458` - a failed `close()` is
     ///   `rsyserr(FERROR, ...)` then `exit_cleanup(RERR_FILEIO)`, and so is a
-    ///   failed `--fsync` (`receiver.c:679-681`).
-    /// - `receiver.c:545-548` (append seek) and `receiver.c:658-660` (write)
+    ///   failed `--fsync` (`receiver.c:714-716`).
+    /// - `receiver.c:572-575` (append seek) and `receiver.c:690-692` (write)
     ///   are `rsyserr(FERROR_XFER, ...)` then `exit_cleanup(RERR_FILEIO)`.
-    /// - `receiver.c:1319-1325` - a failed staging-dir create is
+    /// - `receiver.c:1479-1485` - a failed staging-dir create is
     ///   `rprintf(FERROR, ...)`, `do_unlink_at(fnametmp)` and `recv_ok = -1`;
     ///   plain FERROR never sets `got_xfer_error`, so the run can still exit 0.
     #[must_use]
@@ -335,7 +335,7 @@ impl CommitDisposition {
     /// Whether the receiver ends the whole run on this disposition rather than
     /// moving on to the next file.
     ///
-    /// upstream: `cleanup.c:103` - `_exit_cleanup()` is `NORETURN`, so no file
+    /// upstream: `cleanup.c:119` - `_exit_cleanup()` is `NORETURN`, so no file
     /// after the failing one is touched.
     #[must_use]
     pub const fn stops_run(self) -> bool {
@@ -348,7 +348,7 @@ mod tests {
     use super::*;
 
     /// Each operation renders upstream's own wording; a copy fallback says
-    /// `copy`, not `rename` (rsync.c:919-921, `ret == -2`).
+    /// `copy`, not `rename` (rsync.c:1000-1002, `ret == -2`).
     #[test]
     fn failure_line_mirrors_each_upstream_rsyserr() {
         let name = "\"/d/.a.XXXXXX\"";
@@ -396,7 +396,7 @@ mod tests {
                 "backup path \"/d/bak/a.d\" is both a directory and a suffixed backup name".into()
             )
         );
-        // upstream: backup.c:206-208 - a backup dir that cannot be made ends
+        // upstream: backup.c:498-500 - a backup dir that cannot be made ends
         // the run with no line of its own.
         assert_eq!(
             CommitOp::BackupDir.failure_line(name, target, reason, None),
@@ -407,7 +407,7 @@ mod tests {
     /// A staging-dir failure discards the file without a transfer error; every
     /// other commit stage is skip-or-abort.
     ///
-    /// upstream: receiver.c:1319-1325.
+    /// upstream: receiver.c:1479-1485.
     #[test]
     fn a_partial_dir_failure_discards_without_a_transfer_error() {
         let tagged = |op| {
@@ -430,8 +430,8 @@ mod tests {
     /// Only a skipped or discarded file lets the run go on; an abort, and any
     /// error that is not a commit-path failure, ends it at that file.
     ///
-    /// upstream: rsync.c:897-900 and receiver.c:658-660 `exit_cleanup()`,
-    /// against receiver.c:1319-1325 and rsync.c:918-927, which continue.
+    /// upstream: rsync.c:956-959 and receiver.c:690-692 `exit_cleanup()`,
+    /// against receiver.c:1479-1485 and rsync.c:999-1008, which continue.
     #[test]
     fn only_skip_and_discard_let_the_run_continue() {
         assert!(!CommitDisposition::SkipFile.stops_run());

@@ -663,7 +663,7 @@ fn golden_test_all_ff() {
     let data = [0xFFu8; 16];
     let mut checksum = RollingChecksum::new();
     checksum.update(&data);
-    // upstream: checksum.c:307 reads bytes via `schar *buf`, so 0xFF == -1.
+    // upstream: checksum.c:346 reads bytes via `schar *buf`, so 0xFF == -1.
     // s1 = 16 * (-1) = -16, masked to u16 = 0xfff0
     // s2 = (-1)*16 + (-1)*15 + ... + (-1)*1 = -136, masked to u16 = 0xff78
     // value = (s2 << 16) | s1 = 0xff78_fff0
@@ -697,7 +697,7 @@ fn golden_test_block_length_700() {
     checksum.update(&data);
     // Pre-computed golden value (architecture-independent), verified against
     // a signed-Adler reference matching upstream `schar *buf` semantics
-    // (see upstream `checksum.c:307`).
+    // (see upstream `checksum.c:346`).
     assert_eq!(checksum.value(), 0x01ea_fe96);
     assert_eq!(checksum.len(), 700);
 }
@@ -713,7 +713,7 @@ fn golden_test_block_length_4096() {
     checksum.update(&data);
     // Pre-computed golden value (architecture-independent), reverified against
     // a signed-Adler reference after the signed-byte fix
-    // (upstream `checksum.c:307` interprets bytes as `schar`).
+    // (upstream `checksum.c:346` interprets bytes as `schar`).
     assert_eq!(checksum.value(), 0x2000_f800);
     assert_eq!(checksum.len(), 4096);
 }

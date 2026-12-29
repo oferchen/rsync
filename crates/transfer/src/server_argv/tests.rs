@@ -24,7 +24,7 @@ fn normalized(tokens: &[&str]) -> Vec<String> {
 /// string placed right after `--server`, as popt's single pass reads them.
 #[test]
 fn clusters_anywhere_join_one_flag_string() {
-    // Ahead of `--server` a letter is parsed twice (options.c:1517-1524).
+    // Ahead of `--server` a letter is parsed twice (options.c:1766-1773).
     assert_eq!(
         normalized(&["rsync", "-v", "--server", "-re.iLsfxCIvu", ".", "d/"]),
         ["rsync", "--server", "-vvre.iLsfxCIvu", ".", "d/"]
@@ -73,7 +73,7 @@ fn value_options_take_the_rest_or_the_next_token() {
 }
 
 /// Filter options join their values behind the flag string in argv order;
-/// those ahead of `--server` count twice (options.c:1517-1524 restarts the
+/// those ahead of `--server` count twice (options.c:1766-1773 restarts the
 /// pass without clearing `filter_list` or `F_option_cnt`).
 #[test]
 fn filter_options_are_joined_and_doubled_ahead_of_server() {
@@ -159,7 +159,7 @@ fn refusals_follow_upstream_text_and_side() {
 /// WHY: a server that takes `-N` where it cannot read a creation time sends 0
 /// for each file, and the client would set 1970.
 ///
-/// upstream: options.c:1108-1125, :1433-1448 `create_refuse_error()`
+/// upstream: options.c:1158-1175, :1522-1537 `create_refuse_error()`
 #[test]
 fn an_option_the_platform_lacks_is_refused_in_every_spelling() {
     for option in UNSUPPORTED_OPTIONS {
@@ -256,7 +256,7 @@ fn every_negation_clears_its_letter() {
     }
 }
 
-/// upstream: options.c:1686-1702 - `-a` sets each of its variables, so a
+/// upstream: options.c:1918-1934 - `-a` sets each of its variables, so a
 /// negation of one leaves the others set.
 #[test]
 fn a_negation_after_archive_keeps_the_rest_of_it() {
@@ -270,7 +270,7 @@ fn a_negation_after_archive_keeps_the_rest_of_it() {
     );
 }
 
-/// upstream: options.c:631-633, :707-709 and :759-761 - each pair writes one
+/// upstream: options.c:661-663, :739-741 and :799-801 - each pair writes one
 /// variable. The negation stays a token, so an earlier one must go when a
 /// later option sets the letter again.
 #[test]
@@ -333,7 +333,7 @@ fn value_letters_are_read_as_their_short_options() {
     );
 }
 
-/// upstream: options.c:1961-2000 - `--chown` is `--usermap` / `--groupmap`
+/// upstream: options.c:2246-2285 - `--chown` is `--usermap` / `--groupmap`
 /// of `*` plus `-o` / `-g` for each non-empty half.
 #[test]
 fn chown_becomes_the_maps_it_implies() {
@@ -408,7 +408,7 @@ fn long_option_rewrite_is_idempotent() {
     assert_eq!(normalize_server_argv(&once).unwrap(), once);
 }
 
-/// upstream: options.c:1929-2000 - a second user or group map is refused,
+/// upstream: options.c:2214-2285 - a second user or group map is refused,
 /// with the wording naming which option set the first.
 #[test]
 fn id_map_conflicts_follow_upstream() {
@@ -495,7 +495,7 @@ const OMITTED: [&str; 10] = [
 /// Rows whose kind the generic rule below does not give: switches the
 /// long-option pass already reads, and the `OPT_NO_D` / `OPT_NO_COMPRESS`
 /// negations, which clear a letter through a `case` rather than a variable
-/// (options.c:1708-1710, :1786-1789). `--temp-dir`, `--modify-window`,
+/// (options.c:1940-1942, :2018-2021). `--temp-dir`, `--modify-window`,
 /// `--filter` and `--remote-option` keep the long spellings the rewrite
 /// already reads.
 const SPECIAL: [(&str, LongOption); 16] = [
@@ -644,6 +644,6 @@ fn table_is_derived_from_upstream_options_c() {
                 let _ = writeln!(rows, "    (\"{name}\", LongOption::{kind:?}),");
                 rows
             });
-        panic!("LONG_OPTIONS differs from options.c:610-876; derived rows:\n{rows}");
+        panic!("LONG_OPTIONS differs from options.c:640-925; derived rows:\n{rows}");
     }
 }

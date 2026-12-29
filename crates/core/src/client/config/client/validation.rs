@@ -20,7 +20,7 @@ impl ClientConfig {
     #[must_use]
     pub const fn checksum_signature_algorithm(&self) -> SignatureAlgorithm {
         let algorithm = self.checksum_choice.file_signature_algorithm();
-        // upstream: checksum.c:342 `XXH64(buf, len, checksum_seed)` - and the
+        // upstream: checksum.c:413 `XXH64(buf, len, checksum_seed)` - and the
         // XXH3 siblings just below it - pass the signed seed straight into an
         // unsigned 64-bit parameter, so C sign-extends and `as u64` must too.
         match (algorithm, self.checksum_seed) {
@@ -45,9 +45,9 @@ impl ClientConfig {
     /// component. The child sends the `C` capability, so MD5 hashes the seed
     /// first; the seed is `--checksum-seed` or the server's generated one.
     ///
-    /// upstream: compat.c:539-575 `negotiate_the_strings()`, checksum.c:192-207
-    /// `parse_checksum_choice()`, checksum.c:322-412 `get_checksum2()`,
-    /// options.c:3228 the `C` flag, compat.c:823-824 the seed.
+    /// upstream: compat.c:544-580 `negotiate_the_strings()`, checksum.c:210-225
+    /// `parse_checksum_choice()`, checksum.c:393-483 `get_checksum2()`,
+    /// options.c:3799 the `C` flag, compat.c:848-849 the seed.
     #[must_use]
     pub fn transfer_signature_algorithm(&self) -> SignatureAlgorithm {
         let algorithm = self
@@ -59,8 +59,8 @@ impl ClientConfig {
 
     /// Returns the checksum seed configured via `--checksum-seed`, if any.
     ///
-    /// upstream: options.c:151 declares `int checksum_seed`, a signed global.
-    /// It is forwarded to the remote at options.c:3057 as
+    /// upstream: options.c:170 declares `int checksum_seed`, a signed global.
+    /// It is forwarded to the remote at options.c:3617 as
     /// `"--checksum-seed=%d"`.
     #[doc(alias = "--checksum-seed")]
     pub const fn checksum_seed(&self) -> Option<i32> {
@@ -95,9 +95,9 @@ mod tests {
             .transfer_signature_algorithm()
     }
 
-    /// upstream: compat.c:539 negotiates xxh128 for an unforced local copy and
-    /// checksum.c:192-207 forces the first `--checksum-choice` component, with
-    /// a lone `auto` meaning md5 (checksum.c:136-141). get_checksum2 seeds
+    /// upstream: compat.c:544 negotiates xxh128 for an unforced local copy and
+    /// checksum.c:210-225 forces the first `--checksum-choice` component, with
+    /// a lone `auto` meaning md5 (checksum.c:154-159). get_checksum2 seeds
     /// every sum with `checksum_seed`, MD5 seed-first under the `C` flag.
     #[test]
     fn transfer_signature_algorithm_mirrors_local_negotiation() {

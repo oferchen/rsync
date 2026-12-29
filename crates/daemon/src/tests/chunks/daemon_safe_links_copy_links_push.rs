@@ -23,12 +23,12 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1074-1075` - `munge_symlinks` defaults to `!use_chroot`.
-/// - `flist.c:1525-1528` - the receiver prepends `SYMLINK_PREFIX` while
+/// - `clientserver.c:1110-1111` - `munge_symlinks` defaults to `!use_chroot`.
+/// - `flist.c:1544-1547` - the receiver prepends `SYMLINK_PREFIX` while
 ///   decoding the file list.
-/// - `generator.c:1988` - `safe_symlinks && unsafe_symlink(sl, fname)` reads
+/// - `generator.c:2391` - `safe_symlinks && unsafe_symlink(sl, fname)` reads
 ///   the munged target.
-/// - `util1.c:1670` - every absolute target is unsafe.
+/// - `util1.c:1792` - every absolute target is unsafe.
 #[cfg(unix)]
 #[test]
 fn daemon_safe_links_push_to_munging_module_skips_every_symlink() {
@@ -164,7 +164,7 @@ fn daemon_safe_links_push_to_munging_module_skips_every_symlink() {
 /// # Upstream Reference
 ///
 /// - `flist.c:readlink_stat()` - uses stat() instead of lstat() when copy_links
-/// - `options.c:2832-2833` - 'L' = copy_links flag in the server flag string
+/// - `options.c:3386-3387` - 'L' = copy_links flag in the server flag string
 #[cfg(unix)]
 #[test]
 fn daemon_copy_links_push_replaces_symlinks_with_file_contents() {

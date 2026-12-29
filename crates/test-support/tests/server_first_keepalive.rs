@@ -1,28 +1,28 @@
 //! A sender run with `--timeout` puts one empty `MSG_DATA` keepalive ahead of
 //! everything it sends when its first act is to read, as rsync 3.5.2 does.
 //!
-//! upstream: `last_io_out` starts at 0 (io.c:113) and only perform_io()'s
-//! write path sets it (io.c:975-976). After every read that needed input,
-//! perform_io() calls `maybe_send_keepalive(last_io_in, 0)` (io.c:933-936),
+//! upstream: `last_io_out` starts at 0 (io.c:116) and only perform_io()'s
+//! write path sets it (io.c:1045-1046). After every read that needed input,
+//! perform_io() calls `maybe_send_keepalive(last_io_in, 0)` (io.c:997-1000),
 //! which queues `send_msg(MSG_DATA, "", 0, 0)` once `now - last_io_out >=
-//! allowed_lull` and nothing else is queued (io.c:1659-1666). A pull's
+//! allowed_lull` and nothing else is queued (io.c:1765-1771). A pull's
 //! server is the sender, and it reads the client's filter list before it
 //! writes anything, so the frame goes out first.
 //!
 //! The same rule says where the frame is absent, and each cell asserts that
 //! layout for both implementations:
 //!
-//! - no `--timeout`: the call is skipped (io.c:933);
+//! - no `--timeout`: the call is skipped (io.c:997);
 //! - a daemon at protocol 31 or later queues `MSG_IO_TIMEOUT` first
-//!   (main.c:1315-1316), so a message is queued when the read comes;
+//!   (main.c:1429-1430), so a message is queued when the read comes;
 //! - a push: the server is the receiver, whose reads before the fork are
-//!   dropped by io.c:1656 and whose forked child writes to its generator, not
+//!   dropped by io.c:1762 and whose forked child writes to its generator, not
 //!   the client. The generator's first poke is its per-entry check after the
-//!   first entry (generator.c:2802, :2904-2913): with the clock still at 0 it
+//!   first entry (generator.c:3248, :3355-3364): with the clock still at 0 it
 //!   flushes that entry's 3-byte itemize record on its own instead of sending
-//!   a frame (io.c:1670-1672). That early flush is pinned per receiver driver
+//!   a frame (io.c:1775-1777). That early flush is pinned per receiver driver
 //!   below. A tree whose generator reads before its first entry (the `-H`
-//!   lookahead, generator.c:2859-2862) makes 3.5.2 send the frame on a push
+//!   lookahead, generator.c:3310-3313) makes 3.5.2 send the frame on a push
 //!   too; that read has no counterpart here yet.
 //!
 //! The cells compare decoded frame layouts, not `--stats` byte totals: flush
@@ -208,7 +208,7 @@ fn push_keepalive_layout(frames: &[(u8, usize)]) -> (bool, Vec<usize>) {
 /// 3-byte record flushed on its own. Whole frame lists are deliberately not
 /// compared: the incremental and dry-run drivers break frames differently
 /// from rsync even without `--timeout` (rsync's `maybe_flush_socket(0)`
-/// cadence, generator.c:2912, io.c:1632-1637, is not ported, and the dry run
+/// cadence, generator.c:3363, io.c:1733-1738, is not ported, and the dry run
 /// flushes after every record), so a whole-list comparison would fail for
 /// reasons that are not the keepalive. For the same reason the early flush is
 /// compared only on `--timeout` rows; without it rsync's early flush comes
@@ -235,10 +235,10 @@ fn a_push_server_with_timeout_flushes_its_first_entry_like_rsync() {
                     let dry_run = driver.contains(&"-n");
                     // upstream: with --timeout the check after the first entry
                     // flushes it early unless the daemon's MSG_IO_TIMEOUT write
-                    // already stamped the clock (io.c:1659, :1670-1672).
+                    // already stamped the clock (io.c:1765, :1775-1777).
                     // Without --timeout the same spot calls maybe_flush_socket(0)
-                    // instead (generator.c:2912), which flushes once the whole
-                    // file list is in (io.c:1632-1637), so 3.5.2 flushes early
+                    // instead (generator.c:3363), which flushes once the whole
+                    // file list is in (io.c:1733-1738), so 3.5.2 flushes early
                     // under --no-inc-recursive too. That second path is not
                     // ported, so only the --timeout rows compare the early flush.
                     let reference_early = if timeout {
@@ -288,9 +288,9 @@ fn a_push_server_with_timeout_flushes_its_first_entry_like_rsync() {
 
 /// Known difference, pinned on both sides: with `-H` and incremental
 /// recursion, rsync's generator reads its receiver pipe before its first
-/// entry, filling the hard-link lookahead (generator.c:2859-2862), and that
+/// entry, filling the hard-link lookahead (generator.c:3310-3313), and that
 /// read queues an empty `MSG_DATA` while nothing has been written
-/// (io.c:933-936), so rsync 3.5.2 leads with the frame. This implementation
+/// (io.c:997-1000), so rsync 3.5.2 leads with the frame. This implementation
 /// has no lookahead read before its first entry, so it leads with the first
 /// entry's early flush instead. Porting the lookahead makes this test fail,
 /// and it must then become an equality row.
@@ -327,10 +327,10 @@ fn a_hard_link_push_server_lacks_rsyncs_lookahead_keepalive() {
 /// A push with `--timeout` and a delete pass, against rsync 3.5.2.
 ///
 /// upstream: `--delete-before` runs do_delete_pass() before the generator's
-/// first entry (generator.c:2840); its first delete_in_dir() pokes
-/// `maybe_send_keepalive(time(NULL), MSK_ALLOW_FLUSH)` (generator.c:336-337)
+/// first entry (generator.c:3291); its first delete_in_dir() pokes
+/// `maybe_send_keepalive(time(NULL), MSK_ALLOW_FLUSH)` (generator.c:362-363)
 /// while `last_io_out` is still 0 and nothing is buffered, so it sends an
-/// empty `MSG_DATA` first (io.c:1665-1666) and the check after the first
+/// empty `MSG_DATA` first (io.c:1771-1771) and the check after the first
 /// entry then finds the lull not yet passed: no early flush. A daemon at
 /// protocol 31 or later has already written `MSG_IO_TIMEOUT`, so neither
 /// happens. `--delete-during` is the control: its first poke comes after the
@@ -390,8 +390,8 @@ fn a_push_server_with_timeout_and_a_delete_pass_keeps_alive_like_rsync() {
 /// that exists and into one that does not, against rsync 3.5.2.
 ///
 /// upstream: get_local_name() does not create a missing destination under a
-/// dry run but bumps `dry_run` (main.c:831-834), and do_delete_pass() returns
-/// at once when `dry_run > 1` (generator.c:406), so no delete_in_dir() pokes
+/// dry run but bumps `dry_run` (main.c:885-888), and do_delete_pass() returns
+/// at once when `dry_run > 1` (generator.c:432), so no delete_in_dir() pokes
 /// and no empty `MSG_DATA` leads the stream. Into an existing destination the
 /// pass runs and the frame leads, as on a real run (unless the daemon's
 /// `MSG_IO_TIMEOUT` has stamped the clock).

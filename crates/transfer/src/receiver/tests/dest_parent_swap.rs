@@ -2,8 +2,8 @@
 //!
 //! Upstream resolves every per-entry operation against the destination it
 //! entered once (`main.c` `get_local_name()` -> `change_dir()`), through the
-//! held parent descriptor or a beneath-only walk (`syscall.c:3858`
-//! `held_dfd_for()`, `util1.c:189-240` `make_path()`). A directory inside the
+//! held parent descriptor or a beneath-only walk (`syscall.c:4416`
+//! `held_dfd_for()`, `util1.c:214-265` `make_path()`). A directory inside the
 //! destination replaced by a symlink to a path outside it must therefore never
 //! carry a create, chmod or utimes out of the tree.
 //!

@@ -1,11 +1,11 @@
 //! A receiving server sends a deleted name to the client only when the
 //! client asked for per-item output.
 //!
-//! upstream: log.c:997-1006 `log_delete()` - a server queues `MSG_DELETED`
+//! upstream: log.c:1192-1201 `log_delete()` - a server queues `MSG_DELETED`
 //! only under `INFO_GTE(DEL, 1) || stdout_format`. `stdout_format` comes from
-//! a forwarded `--log-format` (options.c:3009-3021) or from `INFO_GTE(NAME, 1)`
-//! (options.c:2576-2579), and a daemon fixes it before `max verbosity` clamps
-//! the levels (clientserver.c:1226-1232). A pull is not covered here: its
+//! a forwarded `--log-format` (options.c:3498-3510) or from `INFO_GTE(NAME, 1)`
+//! (options.c:2992-2995), and a daemon fixes it before `max verbosity` clamps
+//! the levels (clientserver.c:1262-1268). A pull is not covered here: its
 //! receiver is the client, which prints the row itself and sends nothing.
 //!
 //! Each cell deletes one extraneous file twice, named `e` and then a name 19
@@ -175,7 +175,7 @@ fn daemon_push_reports_deletions_only_on_request() {
 }
 
 /// `max verbosity = 0` clamps the levels after `stdout_format` is fixed
-/// (clientserver.c:1226-1232), so `-v` and `--info=name` still ask for names.
+/// (clientserver.c:1262-1268), so `-v` and `--info=name` still ask for names.
 #[test]
 fn daemon_max_verbosity_does_not_drop_requested_deletions() {
     check_leg(

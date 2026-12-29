@@ -16,9 +16,9 @@
 //!   into one or more `FILTRULE_INCLUDE` rules (basename/relative handling,
 //!   parent-dir implication for `--relative`, a trailing `/**` (`--recursive`)
 //!   or `/*` (`--dirs`) rule, wildcard args producing `FILTRULE_WILD` rules).
-//! - `flist.c:1368-1369` `recv_file_entry()` - rejects any received name for which
+//! - `flist.c:1391-1392` `recv_file_entry()` - rejects any received name for which
 //!   `check_filter(&implied_filter_list, ...) <= 0` (no include match).
-//! - `options.c:2675-2678` - `trust_sender_args` disables the mechanism for
+//! - `options.c:3218-3221` - `trust_sender_args` disables the mechanism for
 //!   local/`--trust-sender`/server/old-style/`files-from-host` transfers; the
 //!   caller reflects that by not building the list at all in those cases.
 
@@ -295,7 +295,7 @@ impl ImpliedIncludes {
     /// [`Self::covers`] for a name held as raw bytes - a received file-list
     /// name. The bytes are matched exactly as given on every platform:
     /// upstream runs this check on the received `thisname` before any path
-    /// translation (flist.c:1368-1374), so a `\` in a wire name is a name
+    /// translation (flist.c:1387-1393), so a `\` in a wire name is a name
     /// byte, never a separator.
     #[must_use]
     pub fn covers_name(&self, name: &[u8], is_dir: bool) -> bool {
@@ -662,7 +662,7 @@ mod tests {
     #[test]
     fn files_from_relative_entries_admit_requested_tree() {
         // --files-from implies --relative and disables recursion in favour of
-        // --dirs (options.c:2313-2318, 2331-2332). `from/./` reduces to `/*`,
+        // --dirs (options.c:2764-2769, 2782-2783). `from/./` reduces to `/*`,
         // admitting every top-level name the whole-dir entry requested.
         let opts = ImpliedIncludeOptions {
             relative: true,
@@ -769,7 +769,7 @@ mod tests {
     }
 
     /// A received name is matched as its bytes on every platform: rsync 3.5.2
-    /// checks `thisname` before any path translation (flist.c:1368-1374), so a
+    /// checks `thisname` before any path translation (flist.c:1387-1393), so a
     /// `\` in it is a name byte even where the local path syntax would read a
     /// separator. `a\` builds `/a\` and `/a\\/**` (exclude.c:640-646).
     #[test]

@@ -32,10 +32,10 @@ enum PartialKind {
     /// `--partial-dir=DIR`: on failure the temp is moved onto the partial-dir
     /// entry `file`. On success, when that entry was the transfer's basis
     /// (`basis`), it is removed and, for a relative dir, the now-empty
-    /// `remove_dir` is rmdir'd. upstream: `receiver.c:1307-1316` gates both on
+    /// `remove_dir` is rmdir'd. upstream: `receiver.c:1467-1476` gates both on
     /// `fnamecmp == partialptr`, then `handle_partial_dir()`. `refuse_move` is
     /// `refuse_partial_dir_move()`'s verdict: the dir is made, the move into
-    /// it fails `EINVAL` (syscall.c:2090-2091, :3377-3381).
+    /// it fails `EINVAL` (syscall.c:2424-2425, :3786-3790).
     Dir {
         file: PathBuf,
         remove_dir: Option<PathBuf>,
@@ -51,9 +51,9 @@ enum PartialKind {
     /// self-rename and leaves it untouched. On success the commit rename moves
     /// it onto the destination and only the now-empty relative dir is removed:
     /// upstream skips its `do_unlink_at(partialptr)` under `!one_inplace`
-    /// (`receiver.c:1308`) precisely because `finish_transfer()` has already
+    /// (`receiver.c:1468`) precisely because `finish_transfer()` has already
     /// renamed that entry away, and then still calls
-    /// `handle_partial_dir(partialptr, PDIR_DELETE)` (`receiver.c:1316`) to
+    /// `handle_partial_dir(partialptr, PDIR_DELETE)` (`receiver.c:1476`) to
     /// remove the directory.
     OneInplace {
         file: PathBuf,
@@ -91,9 +91,9 @@ impl PartialKind {
 /// The abort-path registration a `--partial`/`--partial-dir` temp earns once
 /// literal data reaches it.
 ///
-/// upstream: `cleanup.c:159` - `_exit_cleanup()` promotes the temp onto its
+/// upstream: `cleanup.c:177` - `_exit_cleanup()` promotes the temp onto its
 /// partial destination only under `cleanup_got_literal`; until then
-/// `cleanup.c:200-201` unlinks it, leaving the destination untouched.
+/// `cleanup.c:219-220` unlinks it, leaving the destination untouched.
 #[derive(Debug)]
 pub(crate) struct PartialPromotion {
     temp: PathBuf,
@@ -118,8 +118,8 @@ impl PartialPromotion {
 ///
 /// It carries the pending [`PartialPromotion`] so that the process-wide abort
 /// path learns about the literal data the moment it lands, not when the copy
-/// returns. upstream: `receiver.c:575` sets the flag in `receive_data()`'s
-/// literal branch, and `receiver.c:978` clears it for each new file.
+/// returns. upstream: `receiver.c:602` sets the flag in `receive_data()`'s
+/// literal branch, and `receiver.c:1052` clears it for each new file.
 #[derive(Debug, Default)]
 pub(crate) struct LiteralLatch {
     got_literal: bool,
@@ -221,7 +221,7 @@ pub fn remove_incomplete_destination(destination: &Path) {
 /// Exclusively creates the staging temp, resolving through the ownership walk
 /// when the operator named a `--temp-dir`.
 ///
-/// upstream: `receiver.c:439-447` `open_tmpfile()` - for any non-chrooted
+/// upstream: `receiver.c:460-468` `open_tmpfile()` - for any non-chrooted
 /// receiver upstream calls `secure_mkstemp(fnametmp, mode, tmpdir != NULL)`,
 /// whose third argument selects the ownership-walk resolver for an
 /// operator-supplied `--temp-dir` and the strict transfer-path one otherwise.
@@ -254,7 +254,7 @@ fn create_new_temp(path: &Path, operator_path: bool) -> io::Result<fs::File> {
         }
         // Beside the destination the temp is named relative to the entered
         // directory, as upstream's `open_tmpfile()` names it relative to the
-        // cwd `change_dir()` entered (`rsync-3.5.2/receiver.c:413`).
+        // cwd `change_dir()` entered (`receiver.c:434`).
         fast_io::destination_at::create_new(path, 0o666)
     }
 }
@@ -283,7 +283,7 @@ fn create_new_temp(path: &Path, operator_path: bool) -> io::Result<fs::File> {
 /// which an absolute `--temp-dir` makes reachable because the source endpoint
 /// then lives outside the tree.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:2076` `do_rename_at()` - "Confine each side
+/// upstream: `syscall.c:2410` `do_rename_at()` - "Confine each side
 /// independently. [...] Doing each side independently means an absolute source
 /// never disables confinement of a relative destination."
 fn hardened_rename(
@@ -324,7 +324,7 @@ fn hardened_rename(
 /// `dest_root` either. `--fsync` needs no sync here: the committed destination
 /// is registered with the deferred sync after the commit.
 ///
-/// upstream: `util1.c:636-663` `robust_rename()` - the `EXDEV` arm runs
+/// upstream: `util1.c:769-796` `robust_rename()` - the `EXDEV` arm runs
 /// `copy_file()`, whose `unlink_and_reopen()` clears the destination first,
 /// then `do_unlink_at(from)`.
 #[cfg(unix)]
@@ -533,7 +533,7 @@ pub struct DestinationWriteGuard {
     committed: bool,
     /// Whether an aborted transfer may still promote the temp onto its
     /// partial destination: set once literal data was written, or once the
-    /// temp stopped being a scratch file. upstream: `cleanup.c:159`
+    /// temp stopped being a scratch file. upstream: `cleanup.c:177`
     /// `cleanup_got_literal`.
     keep_on_abort: bool,
     /// Root of the destination tree, when the caller knows one. Confines the
@@ -616,9 +616,9 @@ impl DestinationWriteGuard {
             match create_new_temp(&temp_path, temp_dir.is_some()) {
                 Ok(file) => {
                     let final_path = destination.to_path_buf();
-                    // upstream: receiver.c:1251 `cleanup_set()` names every
+                    // upstream: receiver.c:1395 `cleanup_set()` names every
                     // temp, partial or not, so the abort path that cannot wait
-                    // for this guard still unlinks it (cleanup.c:200-201). The
+                    // for this guard still unlinks it (cleanup.c:219-220). The
                     // temp holds no literal data yet, so the abort path may only
                     // unlink it; the `LiteralLatch` upgrades the entry once data
                     // lands.
@@ -647,7 +647,7 @@ impl DestinationWriteGuard {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     continue;
                 }
-                // upstream: receiver.c:465-468 - `mkstemp %s failed`, per file.
+                // upstream: receiver.c:486-489 - `mkstemp %s failed`, per file.
                 Err(error) => {
                     let error = attach_commit_op(CommitOp::Mkstemp, &temp_path, error);
                     return Err(LocalCopyError::io("copy file", temp_path, error));
@@ -673,13 +673,13 @@ impl DestinationWriteGuard {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/receiver.c:1212-1213` - `if (inplace || one_inplace) {
+    /// - `receiver.c:1356-1357` - `if (inplace || one_inplace) {
     ///   fnametmp = one_inplace ? partialptr : fname; }`. The in-place target of
     ///   a `one_inplace` update is the file in the partial dir, **not** the live
     ///   destination.
-    /// - `rsync-3.5.2/receiver.c:1221-1241` - the three-arm open chain, each arm
+    /// - `receiver.c:1365-1385` - the three-arm open chain, each arm
     ///   handed `one_inplace`.
-    /// - `rsync-3.5.2/receiver.c:1305` - `finish_transfer(fname, fnametmp, ...)`
+    /// - `receiver.c:1465` - `finish_transfer(fname, fnametmp, ...)`
     ///   with `fnametmp == partialptr` renames the grown partial onto the
     ///   destination.
     ///
@@ -700,7 +700,7 @@ impl DestinationWriteGuard {
             false,
             fast_io::InplaceResolution::OperatorWalk,
         )
-        // upstream: receiver.c:1242-1244 - the `one_inplace` target is
+        // upstream: receiver.c:1386-1388 - the `one_inplace` target is
         // `partialptr`, reported as `open %s failed`.
         .map_err(|error| {
             let error = attach_commit_op(CommitOp::Open, partial_file, error);
@@ -733,7 +733,7 @@ impl DestinationWriteGuard {
                     },
                 },
                 committed: false,
-                // upstream: receiver.c:1246 - `cleanup_set(NULL, NULL, ...)`
+                // upstream: receiver.c:1390 - `cleanup_set(NULL, NULL, ...)`
                 // gives the in-place partial-dir entry no `cleanup_fname`, so
                 // no abort ever unlinks it.
                 keep_on_abort: true,
@@ -753,7 +753,7 @@ impl DestinationWriteGuard {
     /// was entered. Below any other directory nothing changes, and a directory
     /// swapped for a link during the run is still refused.
     ///
-    /// upstream: main.c:775-781 - the root is entered through its link and is
+    /// upstream: main.c:807-813 - the root is entered through its link and is
     /// `.` from then on.
     #[cfg(windows)]
     pub(crate) fn resolve_parent(&mut self, link: &Path, resolved: &Path) {
@@ -840,11 +840,11 @@ impl DestinationWriteGuard {
     /// guard is then untouched and its ordinary commit still renames the temp
     /// straight onto the destination.
     ///
-    /// upstream: `receiver.c:1318-1331` - under `--delay-updates` the receiver
+    /// upstream: `receiver.c:1478-1491` - under `--delay-updates` the receiver
     /// calls `handle_partial_dir(partialptr, PDIR_CREATE)` and then
     /// `finish_transfer(partialptr, fnametmp, ...)`, so the completed file lands
     /// in the partial dir under its real name and only
-    /// `handle_delayed_updates()` (`receiver.c:701-736`) renames it onto the
+    /// `handle_delayed_updates()` (`receiver.c:746-783`) renames it onto the
     /// destination after the walk. Deferring this guard's own
     /// temp-to-destination rename instead reaches the same end state but never
     /// creates the operator-named `--partial-dir` at all.
@@ -862,7 +862,7 @@ impl DestinationWriteGuard {
         let GuardStrategy::NamedTempFile { temp_path, partial } = &mut self.strategy else {
             return Ok(None);
         };
-        // upstream: receiver.c:1318 - `keep_partial && partialptr && (!one_inplace
+        // upstream: receiver.c:1478 - `keep_partial && partialptr && (!one_inplace
         // || delay_updates)`. A `one_inplace` update wrote INTO the partial-dir
         // entry, so under `--delay-updates` it is already staged there and
         // upstream's `finish_transfer(partialptr, fnametmp, ...)` is a
@@ -878,7 +878,7 @@ impl DestinationWriteGuard {
         };
         let staged = file.clone();
         if let Some(parent) = staged.parent() {
-            // upstream: receiver.c:1319-1325 - the file is discarded and the
+            // upstream: receiver.c:1479-1485 - the file is discarded and the
             // walk goes on, so the failure is tagged for the per-entry report.
             crate::create_partial_dir(parent).map_err(|error| {
                 let error = attach_commit_op_between(
@@ -890,10 +890,10 @@ impl DestinationWriteGuard {
                 LocalCopyError::io("create partial dir", parent, error)
             })?;
         }
-        // upstream: receiver.c:1328 finish_transfer(partialptr, ...) renames
+        // upstream: receiver.c:1488 finish_transfer(partialptr, ...) renames
         // through do_rename_at(), which refuses a `..` partial dir after the
-        // mkdir above (syscall.c:2090-2091, :3377-3381); the temp is unlinked
-        // (rsync.c:919-925) when this guard drops.
+        // mkdir above (syscall.c:2424-2425, :3786-3790); the temp is unlinked
+        // (rsync.c:1000-1006) when this guard drops.
         if *refuse_move {
             let error = crate::refused_partial_dir_rename(temp_path);
             let error = attach_commit_op_between(CommitOp::Rename, temp_path, Some(&staged), error);
@@ -905,7 +905,7 @@ impl DestinationWriteGuard {
         // The pending commit now renames the staged entry onto the destination,
         // and `partial_dest()` still points at that same entry, so a drop before
         // the commit is a self-rename that leaves the staged file in place.
-        // upstream: receiver.c:1337 `cleanup_disable()` - the completed entry
+        // upstream: receiver.c:1497 `cleanup_disable()` - the completed entry
         // is no longer a scratch temp an abort may unlink.
         temp_path.clone_from(&staged);
         self.keep_on_abort = true;
@@ -914,7 +914,7 @@ impl DestinationWriteGuard {
 
     /// Records that the `--partial-dir` entry is this transfer's basis, so a
     /// successful commit removes it (upstream's `fnamecmp == partialptr`,
-    /// `receiver.c:1307`). Without it the commit leaves the partial dir alone.
+    /// `receiver.c:1467`). Without it the commit leaves the partial dir alone.
     pub fn set_partial_dir_basis(&mut self) {
         if let GuardStrategy::NamedTempFile {
             partial: PartialKind::Dir { basis, .. },
@@ -990,7 +990,7 @@ impl DestinationWriteGuard {
                     Some(PartialKind::Keep) => {
                         CleanupManager::global().unregister_partial(&temp_path);
                     }
-                    // upstream: receiver.c:1307-1316 - only when the partial-dir
+                    // upstream: receiver.c:1467-1476 - only when the partial-dir
                     // entry was the basis (`fnamecmp == partialptr`) does a
                     // successful finish_transfer unlink it and
                     // handle_partial_dir(partialptr, PDIR_DELETE) rmdir a
@@ -1017,7 +1017,7 @@ impl DestinationWriteGuard {
                             let _ = fs::remove_dir(dir);
                         }
                     }
-                    // upstream: receiver.c:1308-1316 - under `one_inplace`
+                    // upstream: receiver.c:1468-1476 - under `one_inplace`
                     // the `do_unlink_at(partialptr)` is skipped (the commit
                     // rename already moved that entry onto the destination) but
                     // `handle_partial_dir(partialptr, PDIR_DELETE)` still runs,
@@ -1083,7 +1083,7 @@ impl DestinationWriteGuard {
                 Err(error) if fast_io::is_cross_device(&error) => {
                     cross_device_move(&temp_path, self.rename_target(), self.dest_root.as_deref())
                         .map_err(|copy_error| {
-                            // upstream: rsync.c:919-921 - `copy %s -> "%s"`
+                            // upstream: rsync.c:1000-1002 - `copy %s -> "%s"`
                             // when robust_rename() fell back to a copy.
                             let copy_error = attach_commit_op_between(
                                 CommitOp::Copy,
@@ -1120,7 +1120,7 @@ impl DestinationWriteGuard {
     /// Wraps a failed rename of `temp_path` onto the destination, tagged so the
     /// receiver reports it as upstream's per-file `rename %s -> "%s"` line.
     ///
-    /// upstream: rsync.c:918-927 - `finish_transfer()` reports the rename and
+    /// upstream: rsync.c:999-1008 - `finish_transfer()` reports the rename and
     /// returns 0; `recv_files()` moves on to the next file.
     fn rename_failure(&self, temp_path: &Path, error: io::Error) -> LocalCopyError {
         let error =
@@ -1247,7 +1247,7 @@ impl DestinationWriteGuard {
     /// This method consumes the guard, preventing accidental use after discard.
     ///
     /// This is upstream's completed-but-failed transfer (`recv_ok == 0`,
-    /// `receiver.c:1318-1333`), which keeps the partial whatever it holds. An
+    /// `receiver.c:1478-1493`), which keeps the partial whatever it holds. An
     /// interrupted or erroring transfer uses [`abort`](Self::abort) instead.
     pub fn discard(mut self) {
         self.finalize_partial_on_failure(true);
@@ -1261,8 +1261,8 @@ impl DestinationWriteGuard {
     /// unlinked and an existing destination is left intact. [`Drop`] applies
     /// the same rule.
     ///
-    /// upstream: `cleanup.c:159-184` gates the promotion on
-    /// `cleanup_got_literal`; `cleanup.c:200-201` unlinks the temp otherwise.
+    /// upstream: `cleanup.c:177-202` gates the promotion on
+    /// `cleanup_got_literal`; `cleanup.c:219-220` unlinks the temp otherwise.
     pub fn abort(mut self) {
         self.finalize_partial_on_failure(self.keep_on_abort);
         self.committed = true;
@@ -1289,7 +1289,7 @@ impl DestinationWriteGuard {
 
     /// Records that literal data was written, so an abort keeps the partial.
     ///
-    /// upstream: `receiver.c:575` - `cleanup_got_literal = 1`.
+    /// upstream: `receiver.c:602` - `cleanup_got_literal = 1`.
     pub(crate) fn note_literal(&mut self) {
         self.keep_on_abort = true;
     }
@@ -1338,7 +1338,7 @@ impl Drop for DestinationWriteGuard {
         }
         // An uncommitted guard means the transfer failed or was interrupted:
         // preserve the partial (--partial/--partial-dir) or unlink the temp.
-        // upstream: cleanup.c:159-202 moves the temp onto its partial
+        // upstream: cleanup.c:177-220 moves the temp onto its partial
         // destination when keep_partial and cleanup_got_literal, otherwise
         // do_unlink_at() removes it.
         self.finalize_partial_on_failure(self.keep_on_abort);
@@ -1361,7 +1361,7 @@ mod tests {
     /// so a destination parent swapped for a symlink out of the root after
     /// the temp was staged is refused rather than followed.
     ///
-    /// upstream: `util1.c:636-663` `robust_rename()` - the `EXDEV` arm's
+    /// upstream: `util1.c:769-796` `robust_rename()` - the `EXDEV` arm's
     /// `copy_file()` resolves through the same confinement as the rename.
     #[cfg(unix)]
     #[test]
@@ -1394,8 +1394,8 @@ mod tests {
         );
     }
 
-    // upstream: cleanup.c:159 - no `cleanup_got_literal`, no promotion; the
-    // temp is unlinked (cleanup.c:200-201) and the destination survives.
+    // upstream: cleanup.c:177 - no `cleanup_got_literal`, no promotion; the
+    // temp is unlinked (cleanup.c:219-220) and the destination survives.
     #[test]
     fn abort_without_literal_unlinks_temp_and_keeps_destination() {
         let temp = tempdir().expect("tempdir");
@@ -1436,7 +1436,7 @@ mod tests {
         assert_eq!(fs::read(&dest).expect("read"), b"partial");
     }
 
-    // upstream: receiver.c:1318-1333 - a completed-but-failed transfer keeps
+    // upstream: receiver.c:1478-1493 - a completed-but-failed transfer keeps
     // its partial whether or not literal data arrived.
     #[test]
     fn discard_keeps_partial_regardless_of_literal() {
@@ -1451,7 +1451,7 @@ mod tests {
         assert_eq!(fs::read(&dest).expect("read"), b"partial");
     }
 
-    // upstream: cleanup.c:201-202 - the abort path (a second signal, which
+    // upstream: cleanup.c:219-220 - the abort path (a second signal, which
     // cannot wait for the copy thread) unlinks the in-flight temp of a plain
     // transfer too, not only a --partial one.
     #[test]
@@ -1515,7 +1515,7 @@ mod tests {
         assert!(latch.take());
     }
 
-    // upstream: cleanup.c:183-184, rsync.c:919-925 - the abort path refuses a
+    // upstream: cleanup.c:201-202, rsync.c:1000-1006 - the abort path refuses a
     // `..` partial dir as the copy itself does, so the unrelated file that
     // stands there is not replaced.
     #[test]

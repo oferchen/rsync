@@ -4,11 +4,11 @@
 //! `mknodat(2)` makes no socket on Apple systems, so a nested one is skipped
 //! there with a notice and exit 0. A file that stood at the name was removed
 //! first and was then lost. rsync 3.5.2 tries the node under a temporary name
-//! before it replaces a file (generator.c:2512-2571), so the file stays.
+//! before it replaces a file (generator.c:2951-3005), so the file stays.
 //! On Linux the socket takes its place.
 //!
 //! A directory is removed before the node is tried, and one that is not empty
-//! is refused with exit 23 on every system (delete.c:272-285).
+//! is refused with exit 23 on every system (delete.c:381-396).
 #![cfg(unix)]
 
 use std::fs;

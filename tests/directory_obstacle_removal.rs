@@ -2,7 +2,7 @@
 //! be written is removed, never backed up - and a populated one is refused out
 //! loud.
 //!
-//! upstream `generator.c:2507-2528` `atomic_create()`:
+//! upstream `generator.c:2946-2967` `atomic_create()`:
 //!
 //! ```text
 //! int skip_atomic, dir_in_the_way = del_for_flag && S_ISDIR(sxp->st.st_mode);
@@ -22,8 +22,8 @@
 //! `dir_in_the_way` forces `skip_atomic`, so a directory obstacle reaches
 //! `delete_item()` in BOTH modes: the `make_backup` arm is unreachable for it
 //! whether or not `--backup` is set. `delete_item()` then splits the same way
-//! one level down - the `rmdir` arm at `delete.c:222-226`, the
-//! `make_backup`/`unlink` arm in the `else` at `delete.c:227-238`.
+//! one level down - the `rmdir` arm at `delete.c:313-321`, the
+//! `make_backup`/`unlink` arm in the `else` at `delete.c:322-347`.
 //!
 //! That is why the removal and the reporting are one change and not two. oc
 //! had no directory arm at all, so:
@@ -39,7 +39,7 @@
 //! site rather than through `atomic_create()`:
 //!
 //! ```text
-//! generator.c:2148-2153
+//! generator.c:2595-2623
 //! if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
 //!         if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
 //!                 goto cleanup;
@@ -199,7 +199,7 @@ fn obstacle(fx: &Fixture) -> PathBuf {
 /// The headline for `--backup` off: an EMPTY directory is `rmdir`'d and the
 /// symlink takes its place, at exit 0.
 ///
-/// upstream: `delete.c:222-226` - the `rmdir` arm of `delete_item()`.
+/// upstream: `delete.c:313-321` - the `rmdir` arm of `delete_item()`.
 #[test]
 fn an_empty_directory_obstacle_is_removed_for_a_symlink() {
     let fx = fixture(Source::Symlink, false);
@@ -233,7 +233,7 @@ fn an_empty_directory_obstacle_is_removed_for_a_symlink() {
 /// removal now fails loudly instead of silently" - every other cell here would
 /// pass under a change that only added diagnostics.
 ///
-/// upstream: `generator.c:2132` `atomic_create(file, fname, NULL, NULL, rdev,
+/// upstream: `generator.c:2535` `atomic_create(file, fname, NULL, NULL, rdev,
 /// &sx, dest_existed ? del_for_flag : 0)`.
 #[test]
 fn an_empty_directory_obstacle_is_removed_for_a_fifo() {
@@ -260,10 +260,10 @@ fn an_empty_directory_obstacle_is_removed_for_a_fifo() {
 /// or 12 (symlink) and printed nothing an operator could act on, because the
 /// failure went to a verbosity-gated `debug_log!`.
 ///
-/// upstream: `delete.c:178-181` `cannot delete non-empty directory: %s` at
-/// `FINFO`, then `delete.c:283-285` `could not make way for %s %s: %s` at
+/// upstream: `delete.c:260-263` `cannot delete non-empty directory: %s` at
+/// `FINFO`, then `delete.c:394-396` `could not make way for %s %s: %s` at
 /// `FERROR_XFER`, whose `got_xfer_error` lifts the exit to 23
-/// (`log.c:310-311`, `cleanup.c:217-218`).
+/// (`log.c:586-587`, `cleanup.c:236-237`).
 #[test]
 fn a_populated_directory_obstacle_is_refused_at_23() {
     let fx = fixture(Source::Symlink, true);
@@ -301,8 +301,8 @@ fn a_populated_directory_obstacle_is_refused_at_23() {
 
 /// The noun in the refusal comes from the NEW entry's type, not the obstacle's.
 ///
-/// upstream: `generator.c:2082-2088` picks `DEL_FOR_DEVICE` or
-/// `DEL_FOR_SPECIAL`; `delete.c:275-282` turns it into the printed noun.
+/// upstream: `generator.c:2485-2491` picks `DEL_FOR_DEVICE` or
+/// `DEL_FOR_SPECIAL`; `delete.c:386-393` turns it into the printed noun.
 #[test]
 fn the_refusal_names_the_new_entrys_kind() {
     let fx = fixture(Source::Fifo, true);
@@ -330,7 +330,7 @@ fn the_refusal_names_the_new_entrys_kind() {
 /// cell from a wrong-data pass into a hard failure on a shape upstream
 /// completes at 0. That is what makes the halves inseparable.
 ///
-/// upstream: `generator.c:2519` - `if (make_backups > 0 && !dir_in_the_way)`.
+/// upstream: `generator.c:2958` - `if (make_backups > 0 && !dir_in_the_way)`.
 #[test]
 fn a_directory_obstacle_is_removed_not_backed_up_under_backup() {
     let fx = fixture(Source::Symlink, false);
@@ -389,7 +389,7 @@ fn a_populated_directory_obstacle_under_backup_is_refused_not_backed_up() {
 /// entry `ITEM_IS_NEW`, so 3.5.0 prints `<f+++++++++ a` for a cleared
 /// obstacle. Measured against 3.5.1, not read off the source.
 ///
-/// upstream: `generator.c:2190` - `delete_item(fname, sx.st.st_mode,
+/// upstream: `generator.c:2610` - `delete_item(fname, sx.st.st_mode,
 /// del_opts | DEL_FOR_FILE)`, then `statret = -1`.
 #[test]
 fn an_empty_directory_obstacle_is_removed_for_a_regular_file() {
@@ -428,7 +428,7 @@ fn an_empty_directory_obstacle_is_removed_for_a_regular_file() {
 /// `DEL_FOR_FILE` arm of the same switch that says `symlink` and `special
 /// file` above.
 ///
-/// upstream: `delete.c:276` - `case DEL_FOR_FILE: desc = "regular file";`.
+/// upstream: `delete.c:387` - `case DEL_FOR_FILE: desc = "regular file";`.
 #[test]
 fn a_populated_directory_obstacle_is_refused_for_a_regular_file() {
     let fx = fixture(Source::Regular, true);
@@ -516,9 +516,9 @@ fn a_regular_file_destination_with_no_obstacle_still_transfers() {
 /// `deleting obstacle/occupant` on the wire; the bare run gives 23. oc gave 23
 /// in all four cells.
 ///
-/// upstream: `generator.c:2524` - `int del_opts = delete_mode || force_delete ?
+/// upstream: `generator.c:2963` - `int del_opts = delete_mode || force_delete ?
 /// DEL_RECURSE : 0;`, handed to `delete_item()` and on to
-/// `delete_dir_contents()` (`delete.c:205-211`).
+/// `delete_dir_contents()` (`delete.c:294-301`).
 #[test]
 fn force_clears_a_populated_directory_obstacle() {
     let fx = fixture(Source::Symlink, true);
@@ -556,7 +556,7 @@ fn force_clears_a_populated_directory_obstacle() {
 /// new flag would leave this one red, and a fix that only read `flags.delete`
 /// would leave the other one red.
 ///
-/// upstream: `generator.c:2524` - `delete_mode || force_delete`.
+/// upstream: `generator.c:2963` - `delete_mode || force_delete`.
 #[test]
 fn delete_clears_a_populated_directory_obstacle() {
     let fx = fixture(Source::Symlink, true);
@@ -579,8 +579,8 @@ fn delete_clears_a_populated_directory_obstacle() {
 /// while the obstacle directory itself stays silent and uncounted.
 ///
 /// `delete_dir_contents()` strips `DEL_MAKE_ROOM` before recursing
-/// (`delete.c:126-127`), so each child reaches the `log_delete()` /
-/// `stats.deleted_*` block at `delete.c:241-256`; the directory node keeps the
+/// (`delete.c:186-187`), so each child reaches the `log_delete()` /
+/// `stats.deleted_*` block at `delete.c:350-365`; the directory node keeps the
 /// flag and skips it. Upstream prints exactly one `deleting obstacle/occupant`
 /// and reports `Number of deleted files: 1 (reg: 1)` - not 2, and not 0.
 ///
@@ -601,7 +601,7 @@ fn the_cleared_contents_are_itemized_and_counted_but_the_directory_is_not() {
     );
     assert!(
         !output.contains("deleting obstacle\n"),
-        "the obstacle directory itself keeps DEL_MAKE_ROOM, so delete.c:241 \
+        "the obstacle directory itself keeps DEL_MAKE_ROOM, so delete.c:350 \
          skips its log_delete(). output was: {output}"
     );
     assert!(
@@ -611,7 +611,7 @@ fn the_cleared_contents_are_itemized_and_counted_but_the_directory_is_not() {
     );
 }
 
-/// The `DEL_FOR_FILE` site (`generator.c:2148-2153`) computes the SAME
+/// The `DEL_FOR_FILE` site (`generator.c:2595-2623`) computes the SAME
 /// `del_opts`, so a regular-file source clears a populated obstacle too.
 ///
 /// The two sites reach `delete_item()` independently - one through
@@ -633,7 +633,7 @@ fn force_clears_a_populated_directory_obstacle_for_a_regular_file() {
 /// The non-vacuity control: with NEITHER flag the same fixture still refuses.
 ///
 /// `delete_dir_contents()` without `DEL_RECURSE` only probes emptiness
-/// (`delete.c:115-118`), so the contents survive and the `rmdir` fails. A
+/// (`delete.c:175-178`), so the contents survive and the `rmdir` fails. A
 /// change that recursed unconditionally would turn this cell red, which is what
 /// separates "reads the flag" from "always removes the subtree".
 #[test]

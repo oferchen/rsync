@@ -20,7 +20,7 @@ fn target_description() -> String {
 
 /// Static metadata describing the standard version banner rendered by `oc-rsync`.
 ///
-/// The structure follows upstream `print_rsync_version()` (usage.c:275) so higher
+/// The structure follows upstream `print_rsync_version()` (usage.c:295) so higher
 /// layers can render the banner without hard-coding strings at the call site.
 ///
 /// Deviation from upstream: the banner is oc-rsync branded. It adds a revision,

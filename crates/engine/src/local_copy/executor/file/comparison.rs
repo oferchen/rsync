@@ -26,7 +26,7 @@ use protocol::wire::SumHead;
 /// Returns `true` when a source and destination are the same rsync file type
 /// for the purposes of the `--update` skip decision.
 ///
-/// Mirrors upstream `generator.c:651 get_file_type()`, which buckets modes into
+/// Mirrors upstream `generator.c:697 get_file_type()`, which buckets modes into
 /// regular / symlink / directory / special / device / unsupported. The
 /// `--update` skip only fires when both sides land in the same bucket
 /// (`stype == ftype`), so e.g. a regular-file source over a symlink destination
@@ -59,7 +59,7 @@ fn same_file_type(source: &fs::Metadata, destination: &fast_io::EntryMetadata) -
 /// Returns `true` when `--update` should skip this file because the
 /// destination is not older than the source by more than `modify_window`.
 ///
-/// Mirrors upstream `generator.c:2177`:
+/// Mirrors upstream `generator.c:2580`:
 /// ```c
 /// if (update_only > 0 && statret == 0 && stype == ftype
 ///     && file->modtime - sx.st.st_mtime < modify_window)
@@ -89,14 +89,14 @@ pub(crate) fn destination_is_newer(
     destination: &fast_io::EntryMetadata,
     modify_window: ModifyWindow,
 ) -> bool {
-    // upstream: generator.c:2176 - the `stype == ftype` guard means a
+    // upstream: generator.c:2579 - the `stype == ftype` guard means a
     // type-mismatched destination is never skipped by `--update`.
     if !same_file_type(source, destination) {
         return false;
     }
     match (source.modified(), destination.modified()) {
         (Ok(src), Ok(dst)) => {
-            // upstream: generator.c:2177
+            // upstream: generator.c:2580
             //   file->modtime - sx.st.st_mtime < modify_window
             // Both operands are whole-second `time_t` values and the signed
             // `int modify_window` is used directly, so the destination counts as
@@ -115,9 +115,9 @@ pub(crate) fn destination_is_newer(
 
 /// The strong-sum length a pass starts `sum_sizes_sqroot()` from.
 ///
-/// upstream: io.c:82 starts `csum_length` at `SHORT_SUM_LENGTH`; the phase-2
-/// resend switches it to `SUM_LENGTH` (generator.c:2650, receiver.c:955) and
-/// the first pass after it switches back (generator.c:2677, receiver.c:965).
+/// upstream: io.c:83 starts `csum_length` at `SHORT_SUM_LENGTH`; the phase-2
+/// resend switches it to `SUM_LENGTH` (generator.c:3140, receiver.c:1029) and
+/// the first pass after it switches back (generator.c:3169, receiver.c:1039).
 pub(crate) fn block_sum_length(redoing: bool) -> NonZeroU8 {
     let length = if redoing {
         MAX_SUM_LENGTH
@@ -163,7 +163,7 @@ fn basis_layout(
     algorithm: SignatureAlgorithm,
     csum_length: NonZeroU8,
 ) -> Result<SignatureLayout, SignatureLayoutError> {
-    // upstream: generator.c:748 `max_s2length = MIN(SUM_LENGTH, xfer_sum_len)`
+    // upstream: generator.c:802 `max_s2length = MIN(SUM_LENGTH, xfer_sum_len)`
     let digest_len = NonZeroU8::new(algorithm.digest_len().min(usize::from(MAX_SUM_LENGTH)) as u8)
         .expect("strong checksum digest length must be non-zero");
     let params = SignatureLayoutParams::new(
@@ -184,8 +184,8 @@ fn basis_layout(
 /// of the kept prefix, so the head is what tells a batch replay where the
 /// recorded tail starts.
 ///
-/// upstream: generator.c:824-830 generate_and_send_sums() writes the head and
-/// returns before the sums under `append_mode > 0`; sender.c:362-366
+/// upstream: generator.c:2904-2915 generate_and_send_sums() writes the head and
+/// returns before the sums under `append_mode > 0`; sender.c:367-371
 /// receive_sums() derives `flength` from it.
 pub(crate) fn append_sum_head(
     length: u64,
@@ -235,9 +235,9 @@ pub(crate) fn build_basis_signature(
         return Ok(None);
     };
 
-    // upstream: generator.c:2355-2368 - a basis that does not open is reported
+    // upstream: generator.c:2789-2803 - a basis that does not open is reported
     // with `rsyserr(FERROR, ...)`, which leaves the exit code alone
-    // (log.c:417-418), and the file is then sent whole as if it were missing.
+    // (log.c:606-607), and the file is then sent whole as if it were missing.
     let basis = match role.open(destination) {
         Ok(basis) => basis,
         Err(error) => {
@@ -278,9 +278,9 @@ pub(crate) fn build_basis_signature(
     // generator's DELTASUM lines for the basis it just checksummed. This is the
     // local counterpart of `receiver::basis::generate_basis_signature`.
     //
-    // upstream: generator.c:2401-2404 `gen mapped`, :765-770 the geometry
-    // `sum_sizes_sqroot()` chose, :817-822 one line per generated chunk. The
-    // `generating and sending sums for %d` line (generator.c:2363) has NO local
+    // upstream: generator.c:2827-2830 `gen mapped`, :856-861 the geometry
+    // `sum_sizes_sqroot()` chose, :897-902 one line per generated chunk. The
+    // `generating and sending sums for %d` line (generator.c:2832) has NO local
     // analogue: nothing is sent, and the local executor carries no wire file
     // index to name - upstream's local run has one only because it really does
     // drive a generator over a socketpair. Naming a fabricated index here would
@@ -348,7 +348,7 @@ pub(crate) struct CopyComparison<'a> {
 /// # Upstream Reference
 ///
 /// - `generator.c:quick_check_ok()` - compares `st_rdev` for `IS_DEVICE`.
-/// - `xattrs.c:1216 get_stat_xattr()` - source of the virtualised stat.
+/// - `xattrs.c:1263 get_stat_xattr()` - source of the virtualised stat.
 #[cfg(all(unix, feature = "xattr"))]
 pub(crate) fn fake_super_stat_differs(
     source: Option<&::metadata::FakeSuperStat>,
@@ -465,9 +465,9 @@ fn unix_sec_nsec(time: SystemTime) -> (i64, u32) {
 ///   modify_window` -- i.e. `|a_sec - b_sec| <= window_secs`. Nanoseconds do not
 ///   figure into the window check ("time windows don't care about that").
 /// - `window < 0`: a nanosecond-exact comparison applies - the seconds AND the
-///   nanoseconds must match (upstream `modify_window < 0`, util1.c:1748).
+///   nanoseconds must match (upstream `modify_window < 0`, util1.c:1871).
 ///
-/// upstream: util1.c:1744 same_time() (via generator.c quick_check_ok()).
+/// upstream: util1.c:1867 same_time() (via generator.c quick_check_ok()).
 pub(crate) fn system_time_within_window(
     a: SystemTime,
     b: SystemTime,
@@ -559,7 +559,7 @@ mod tests {
 
     /// The local copy's delta basis opens beneath the pinned destination, as
     /// upstream's receiver opens it by a relative name
-    /// (receiver.c:1086-1093). After the destination is swapped for a symlink
+    /// (receiver.c:1225-1230). After the destination is swapped for a symlink
     /// to a directory without the file, a by-path open finds nothing.
     #[cfg(unix)]
     #[test]
@@ -761,7 +761,7 @@ mod tests {
 
     #[test]
     fn system_time_window_is_symmetric_on_whole_seconds() {
-        // WHY: upstream util1.c:1744 same_time() treats two mtimes as equal when
+        // WHY: upstream util1.c:1867 same_time() treats two mtimes as equal when
         // their whole-second delta is within `--modify-window`, and the window is
         // SYMMETRIC (|a_sec - b_sec| <= window) regardless of which side is newer.
         // A window of 2 must treat mtimes exactly 2s apart as the same file in
@@ -781,7 +781,7 @@ mod tests {
         assert!(system_time_within_window(minus_two, base, window));
 
         // Sub-second parts must not tip a within-window pair over the edge:
-        // upstream ignores nanoseconds for the window check (util1.c:1750). Source
+        // upstream ignores nanoseconds for the window check (util1.c:1873). Source
         // at .0s vs destination at +2.9s is a whole-second delta of 2 -> same.
         let base_frac = base + Duration::from_millis(0);
         let plus_two_frac = base + Duration::new(2, 900_000_000);
@@ -824,7 +824,7 @@ mod tests {
 
     #[test]
     fn system_time_negative_window_requires_nanosecond_exactness() {
-        // WHY: upstream util1.c:1748-1749 - a negative `modify_window` compares the
+        // WHY: upstream util1.c:1871-1872 - a negative `modify_window` compares the
         // nanosecond component too (`f1_sec == f2_sec && f1_nsec == f2_nsec`).
         // Two mtimes in the same second but a different fraction are therefore
         // DIFFERENT and the local copy must proceed, whereas any non-negative
@@ -871,7 +871,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn destination_is_not_newer_when_dest_is_symlink_over_regular_source() {
-        // upstream: generator.c:2176 requires `stype == ftype` for the --update
+        // upstream: generator.c:2579 requires `stype == ftype` for the --update
         // skip. A newer destination SYMLINK must never cause a regular-file
         // source to be skipped, because a file-format difference is always
         // important enough to update. This is the exact `update` testsuite
@@ -904,13 +904,13 @@ mod tests {
 
     #[test]
     fn destination_is_not_newer_when_dest_subsecond_newer_same_second() {
-        // WHY: upstream generator.c:2177 gates the `--update` skip on
+        // WHY: upstream generator.c:2580 gates the `--update` skip on
         // `file->modtime - sx.st.st_mtime < modify_window`, where both operands
         // are whole-second `time_t` values. A destination that is newer only in
         // its fractional second (same whole second as the source) collapses to a
         // zero-second delta, so at the default zero window it is NOT "newer" and
         // `--update` must not skip it. The generator then falls through to the
-        // quick check, whose same_time() (util1.c:1744) also compares seconds and
+        // quick check, whose same_time() (util1.c:1867) also compares seconds and
         // reports the file unchanged -> itemized `.f`.
         //
         // This is the exclude testsuite `same-newness` case: up1/up2 are touched

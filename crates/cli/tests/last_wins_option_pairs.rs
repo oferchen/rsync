@@ -1,15 +1,15 @@
 //! Oracle cells: `--sparse`, `-4`/`-6`, `--iconv` and the `--stop-*` options
 //! combine the way rsync 3.5.2 combines them.
 //!
-//! upstream: options.c:727-729 (`sparse_files`) and :845-846 (`default_af_hint`)
+//! upstream: options.c:767-769 (`sparse_files`) and :894-895 (`default_af_hint`)
 //! are POPT_ARG_VAL pairs, so the last one wins. `--iconv` stores a string that
-//! OPT_NO_ICONV clears (options.c:843-844, :1831-1834), each at its own
+//! OPT_NO_ICONV clears (options.c:892-893, :2070-2073), each at its own
 //! position. `--stop-after`, `--time-limit` and `--stop-at` all assign
-//! `stop_at_utime` after validating their own value (options.c:837-839,
-//! :2035-2058), so any invalid value is refused and the last valid one wins.
-//! What reaches the peer: `S` in the option cluster (options.c:2961-2962), the
-//! remote charset as `--iconv=` (options.c:2975-2983), and `-4`/`-6` before the
-//! host when the remote shell is `ssh` (main.c:604-611).
+//! `stop_at_utime` after validating their own value (options.c:886-888,
+//! :2320-2350), so any invalid value is refused and the last valid one wins.
+//! What reaches the peer: `S` in the option cluster (options.c:3450-3451), the
+//! remote charset as `--iconv=` (options.c:3464-3472), and `-4`/`-6` before the
+//! host when the remote shell is `ssh` (main.c:626-633).
 #![cfg(unix)]
 
 use std::fs;

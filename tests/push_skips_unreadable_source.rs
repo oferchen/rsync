@@ -2,8 +2,8 @@
 //! finishes with exit 23, whatever the receiving server is waiting for.
 //!
 //! The sender answers a request it cannot serve with `MSG_NO_SEND` and moves
-//! on (sender.c:725). rsync's generator retires the entry by index
-//! (io.c:1854-1863 -> `got_flist_entry_status(FES_NO_SEND, ndx)`) and the run
+//! on (sender.c:808). rsync's generator retires the entry by index
+//! (io.c:1959-1975 -> `got_flist_entry_status(FES_NO_SEND, ndx)`) and the run
 //! ends with `RERR_PARTIAL`.
 //!
 //! An oc server receiver handled that message while it awaited a file's
@@ -18,7 +18,7 @@
 //! readable file arrives.
 //!
 //! `--only-write-batch` reaches the same decline through a different loop. Its
-//! sender keeps `do_xfers` set (main.c:1950 forces `dry_run` only after
+//! sender keeps `do_xfers` set (main.c:2163 forces `dry_run` only after
 //! `do_xfers` is computed), so it opens every file and declines the one it
 //! cannot read, on a push and on a pull, while the receiver waits for that
 //! file's echo. MEASURED against rsync 3.5.2 on both ends: exit 23, nothing

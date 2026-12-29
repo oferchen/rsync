@@ -16,7 +16,7 @@ enum RequestedCodec {
 /// The compression request the client forwards to the remote server.
 ///
 /// Mirrors upstream's `do_compression`, `compress_choice` and
-/// `do_compression_level` once `options.c:2131-2140` ran, before any
+/// `do_compression_level` once `options.c:2453-2462` ran, before any
 /// negotiation. `server_options()` derives the compact `z` and the long-form
 /// compression arguments from exactly this state.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -38,7 +38,7 @@ impl CompressRequest {
     /// Returns `None` when `choice` names no known codec.
     #[must_use]
     pub fn resolve(z_given: bool, choice: Option<&str>, level: Option<i32>) -> Option<Self> {
-        // upstream: compat.c:183-213 parse_compress_choice(0) - the lookup is
+        // upstream: compat.c:187-217 parse_compress_choice(0) - the lookup is
         // case-insensitive and a `none` choice is renamed to "none".
         let (codec, choice) = match choice {
             Some(name) => match CompressionAlgorithm::parse(&name.to_ascii_lowercase()).ok()? {
@@ -48,7 +48,7 @@ impl CompressRequest {
             None if z_given => (RequestedCodec::Fixed(CompressionAlgorithm::Zlib), None),
             None => (RequestedCodec::Off, None),
         };
-        // upstream: options.c:2174-2176 - a level alone turns compression on.
+        // upstream: options.c:2460-2462 - a level alone turns compression on.
         let codec = match codec {
             RequestedCodec::Off if level.is_some() => RequestedCodec::Auto,
             codec => codec,
@@ -62,7 +62,7 @@ impl CompressRequest {
 
     /// Reports whether the compact server flag string carries `z`.
     ///
-    /// upstream: options.c:2963 - only for `do_compression == CPRES_ZLIB`.
+    /// upstream: options.c:3452 - only for `do_compression == CPRES_ZLIB`.
     #[must_use]
     pub fn packs_z(&self) -> bool {
         self.codec == RequestedCodec::Fixed(CompressionAlgorithm::Zlib)
@@ -70,7 +70,7 @@ impl CompressRequest {
 
     /// Returns the forwarded `--compress-level=N` argument, if any.
     ///
-    /// upstream: options.c:2996-2999 - sent unclamped whenever compression is
+    /// upstream: options.c:3485-3488 - sent unclamped whenever compression is
     /// on, `CPRES_AUTO` included, and a level was given.
     #[must_use]
     pub fn level_arg(&self) -> Option<String> {
@@ -92,7 +92,7 @@ impl CompressRequest {
 
     /// Returns the forwarded codec-selection argument, if any.
     ///
-    /// upstream: options.c:3059-3064 - zlibx travels as `--new-compress`, an
+    /// upstream: options.c:3548-3553 - zlibx travels as `--new-compress`, an
     /// explicit zlib as `--old-compress`, anything else (`none` included) as
     /// the verbatim `--compress-choice=NAME`.
     #[must_use]
@@ -107,7 +107,7 @@ impl CompressRequest {
 
     /// Returns the effective `compress_choice` as upstream prints it, if any.
     ///
-    /// upstream: compat.c:183-213 parse_compress_choice(0) - the user's spelling,
+    /// upstream: compat.c:187-217 parse_compress_choice(0) - the user's spelling,
     /// `zlibx` for a repeated `-z`, and "none" for any `none` spelling.
     #[must_use]
     pub fn choice(&self) -> Option<&str> {
@@ -116,8 +116,8 @@ impl CompressRequest {
 
     /// Returns the codec an explicit `compress_choice` pins on both peers.
     ///
-    /// upstream: compat.c:548 - a set `compress_choice` skips the vstring
-    /// negotiation, and a `none` choice stays set (compat.c:209-211) even when
+    /// upstream: compat.c:553 - a set `compress_choice` skips the vstring
+    /// negotiation, and a `none` choice stays set (compat.c:214-216) even when
     /// a level re-enables `do_compression`. `None` when no choice was given.
     #[must_use]
     pub fn pinned_codec(&self) -> Option<CompressionAlgorithm> {

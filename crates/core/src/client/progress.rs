@@ -119,7 +119,7 @@ impl ClientProgressUpdate {
     /// per-file progress line ends with `to-chk=...` (complete) or
     /// `ir-chk=...` (incremental-recursive still in flight).
     ///
-    /// upstream: progress.c:80-83 rprint_progress
+    /// upstream: progress.c:87-90 rprint_progress
     #[must_use]
     pub const fn flist_eof(&self) -> bool {
         self.flist_eof
@@ -129,7 +129,7 @@ impl ClientProgressUpdate {
     /// summary rather than a per-file tick.
     ///
     /// Mirrors upstream's `end_progress(0)` call at `NDX_DONE`
-    /// (receiver.c:852-857), which prints one final
+    /// (receiver.c:917-922), which prints one final
     /// `(xfr#N, to-chk=0/total)` line under `--info=progress2` even when the
     /// transfer moved no file data (a lone special/symlink, or a no-change
     /// run). It fires only in overall/progress2 rendering; per-file progress
@@ -150,8 +150,8 @@ pub trait ClientProgressObserver {
     /// `created_destination_root` carries the destination root when the copy
     /// creates it. upstream prints its session header at these points, ahead of
     /// every per-entry line: the sender's file-list banner at the top of
-    /// `send_file_list()` (flist.c:2760-2764) and the receiver's
-    /// `created directory %s` in `get_local_name()` (main.c:828-829).
+    /// `send_file_list()` (flist.c:2848-2852) and the receiver's
+    /// `created directory %s` in `get_local_name()` (main.c:882-883).
     fn on_start(&mut self, created_destination_root: Option<&Path>) {
         let _ = created_destination_root;
     }
@@ -181,7 +181,7 @@ impl ClientProgressUpdate {
     ///
     /// `files_done` is the `xfr#` counter; `files_remaining` and `total_files`
     /// are the `to-chk=M/N` pair, counted by file-list position like upstream
-    /// (progress.c:79-82), so they are passed through rather than derived from
+    /// (progress.c:87-90), so they are passed through rather than derived from
     /// `files_done`.
     #[allow(clippy::too_many_arguments)]
     pub fn from_transfer_event(
@@ -267,10 +267,10 @@ pub(crate) struct ClientProgressForwarder<'a> {
     // FIFOs, hard links or up-to-date matches.
     transferred: usize,
     // Running count of file-list entries walked so far, in emission (flist)
-    // order. Mirrors upstream's `current_file_index` (progress.c:143): the
+    // order. Mirrors upstream's `current_file_index` (progress.c:191): the
     // `to-chk` numerator is `total - checked`, so it counts down over *every*
     // entry the generator checks - directories and symlinks included - not just
-    // the transfers. upstream: progress.c:80-82.
+    // the transfers. upstream: progress.c:87-89.
     //
     // The walk order is upstream's file-list order only without INC_RECURSE
     // (`--no-inc-recursive`). A local upstream copy recurses incrementally:
@@ -286,7 +286,7 @@ pub(crate) struct ClientProgressForwarder<'a> {
     destination_root: Arc<Path>,
     destination_root_created: bool,
     // A dry run checks every entry but moves no data, so no entry opens a
-    // progress block. upstream: sender.c:647-651 - under `!do_xfers` the
+    // progress block. upstream: sender.c:698-702 - under `!do_xfers` the
     // sender logs the item, counts it, and skips the transfer.
     dry_run: bool,
     // The preview's record of each file that will transfer, so a file whose
@@ -318,7 +318,7 @@ impl<'a> ClientProgressForwarder<'a> {
         });
         // A preview that processed every entry but owes an exit code (e.g. a
         // missing source operand) still sizes the copy: upstream reports the
-        // operand and transfers the rest (flist.c:2950-2957), so the real run
+        // operand and transfers the rest (flist.c:3032-3039), so the real run
         // has to happen and is the one that returns the exit code.
         let preview_report = match preview {
             Ok(report) => report,
@@ -401,7 +401,7 @@ impl<'a> ClientProgressForwarder<'a> {
     /// Emits the progress2 end-of-transfer summary line when no regular-file
     /// transfer produced one.
     ///
-    /// upstream: receiver.c:852-857 - at `NDX_DONE` the receiver calls
+    /// upstream: receiver.c:917-922 - at `NDX_DONE` the receiver calls
     /// `end_progress(0)` under `--info=progress2`, printing one
     /// `<bytes> <pct>% <rate> <time> (xfr#<n>, to-chk=0/<total>)` line even
     /// when the transfer moved no file data (a lone special/symlink, or a
@@ -417,7 +417,7 @@ impl<'a> ClientProgressForwarder<'a> {
             return;
         }
 
-        // upstream: progress.c:119 - the final line's percent is
+        // upstream: progress.c:133 - the final line's percent is
         // `total_transferred_size / total_size`, so an empty flist (size 0,
         // e.g. a lone fifo) renders 100% while a no-change run over sized
         // files renders 0%. Pass `Some(flist_total)` (never `None`) so the
@@ -469,12 +469,12 @@ impl LocalCopyRecordHandler for ClientProgressForwarder<'_> {
             return;
         }
 
-        // upstream: progress.c:143 set_current_file_index - every checked flist
+        // upstream: progress.c:191 set_current_file_index - every checked flist
         // entry advances the file index, so `to-chk` counts down over
         // directories and symlinks too, even though they print nothing.
         self.checked = self.checked.saturating_add(1);
 
-        // upstream: receiver.c:918-976 - only ITEM_TRANSFER (regular file data)
+        // upstream: receiver.c:992-1050 - only ITEM_TRANSFER (regular file data)
         // entries print a per-file block and bump `xfr#`. Directories, symlinks,
         // devices, FIFOs and hard links are walked (counted above) but return
         // here. An up-to-date match is likewise silent under `--progress`/`-P`
@@ -759,7 +759,7 @@ mod tests {
         assert_eq!(updates, vec![5]);
     }
 
-    /// upstream: progress.c:80-83 - `flist_eof ? "to" : "ir"` switches the
+    /// upstream: progress.c:88-91 - `flist_eof ? "to" : "ir"` switches the
     /// chk-prefix on the trailing per-file summary. Verify the flag is
     /// surfaced through the public accessor.
     #[test]
@@ -790,7 +790,7 @@ mod tests {
         assert!(!update.flist_eof());
     }
 
-    /// upstream: progress.c:80-83 - `to-chk` counts down by file-list
+    /// upstream: progress.c:87-90 - `to-chk` counts down by file-list
     /// position, not by transferred files: 3.5.1 prints `xfr#3, to-chk=2/7`
     /// when the third transfer sits at index 4 of a 7-entry list.
     #[test]

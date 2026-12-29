@@ -72,10 +72,10 @@ impl HostPattern {
         // upstream: access.c:48-49 - a token of the form `@name` tests the
         // client's resolved hostname for membership in the netgroup `name`
         // (`innetgr(tok + 1, host, NULL, NULL)`). A bare `@` (no name) is not a
-        // netgroup (`tok[1]` is required, access.c:44) and falls through to be
+        // netgroup (`tok[1]` is required, access.c:48) and falls through to be
         // treated as an ordinary hostname token. The name is lowercased to
         // match upstream's `strlower(list2)` over the whole host list
-        // (access.c:268 access_match()).
+        // (access.c:335 access_match()).
         if let Some(name) = token.strip_prefix('@')
             && !name.is_empty()
         {
@@ -172,7 +172,7 @@ impl HostPattern {
     /// `hostname` is never empty - it is either a resolved name or one of
     /// upstream's `UNKNOWN`/`UNDETERMINED` sentinels - which is why the
     /// hostname and netgroup arms match it unconditionally. upstream:
-    /// access.c:44-45 refuses only a NULL or empty `host`, a state upstream
+    /// access.c:48-49 refuses only a NULL or empty `host`, a state upstream
     /// never reaches either.
     fn matches(&self, addr: IpAddr, hostname: &str) -> bool {
         match (self, addr) {
@@ -199,7 +199,7 @@ impl HostPattern {
             // upstream: access.c:48-49 `innetgr(tok + 1, host, NULL, NULL)` -
             // the client's resolved hostname is tested for netgroup membership.
             // Like the reverse-DNS name match, this needs a resolved hostname;
-            // without one (access.c:40-41 `if (!host || !*host) return 0`) it
+            // without one (access.c:44-45 `if (!host || !*host) return 0`) it
             // never matches. Resolution goes through the `module_state`
             // netgroup seam, a no-op returning false on musl/Windows.
             (Self::Netgroup(name), _) => module_state::netgroup_contains(name, hostname),
@@ -232,7 +232,7 @@ impl HostPattern {
     /// Returns whether this pattern requires a resolved hostname.
     ///
     /// Both hostname-pattern and `@netgroup` tokens are evaluated against the
-    /// client's resolved hostname (upstream access.c:44-45, 57), so a deny rule
+    /// client's resolved hostname (upstream access.c:48-49, 61), so a deny rule
     /// of either kind must fail closed when no hostname is available
     /// (GHSA-rjfm-3w2m-jf4f).
     const fn requires_hostname(&self) -> bool {
@@ -243,7 +243,7 @@ impl HostPattern {
     /// connecting `addr` against the token's A/AAAA records.
     ///
     /// This mirrors the forward-DNS branch of upstream `access.c:match_hostname()`
-    /// (access.c:60-87): when `forward lookup` is enabled and the token is a
+    /// (access.c:64-151): when `forward lookup` is enabled and the token is a
     /// simple hostname (not an address or wildcarded entry), rsync resolves the
     /// token via name lookup and compares the connecting address against the
     /// returned records. It complements the reverse-DNS name-pattern match in
@@ -252,14 +252,14 @@ impl HostPattern {
     /// rule's hostname forward-resolves to the peer's address.
     ///
     /// Resolution is gated on `forward_lookup` (upstream `allow_forward_dns`,
-    /// set from `lp_forward_lookup()` at access.c:291 and tested at
-    /// access.c:60) and applies only to the
+    /// set from `lp_forward_lookup()` at access.c:366 and tested at
+    /// access.c:64) and applies only to the
     /// [`HostPattern::Hostname`] variant; address and CIDR variants are matched
     /// numerically by [`HostPattern::matches`] and never forward-resolved.
     ///
     /// `deny` says which list is being scanned, and it is the whole of the
     /// CVE-2026-70452 fix (a sibling of CVE-2026-43617): a token the resolver cannot resolve
-    /// returns `deny` (access.c:68-74), so an unresolvable **deny** token
+    /// returns `deny` (access.c:75-82), so an unresolvable **deny** token
     /// matches - we cannot prove the peer is not the denied host - while an
     /// unresolvable **allow** token still does not. Both gates above return 0
     /// regardless of `deny`, exactly as upstream does at access.c:64-69.
@@ -302,7 +302,7 @@ fn resolved_record_is_peer(record: SocketAddr, ip: IpAddr, scope_id: u32) -> boo
 /// `hosts deny` and none in `hosts allow`.
 ///
 /// Deliberate deviation from rsync 3.5.2 (task 754). Upstream keeps such a
-/// string (clientname.c:76 `valid_ipaddr` accepts `08.1.2.3`), but
+/// string (clientname.c:75 `valid_ipaddr` accepts `08.1.2.3`), but
 /// access.c:219 `match_address()` returns 0 when `getaddrinfo` cannot parse
 /// it, so on glibc `hosts deny = 8.1.2.3` never refuses `08.1.2.3`. oc fails
 /// closed instead: a deny rule naming an address cannot be proved not to name
@@ -341,13 +341,13 @@ fn token_is_forward_resolvable(token: &str) -> bool {
         return false;
     }
 
-    // access.c:64 `!tok[strspn(tok, ".0123456789")]` - a token made up entirely
+    // access.c:68 `!tok[strspn(tok, ".0123456789")]` - a token made up entirely
     // of dots and digits is an address, not a hostname.
     if token.bytes().all(|b| b == b'.' || b.is_ascii_digit()) {
         return false;
     }
 
-    // access.c:64 `tok[strcspn(tok, ":/*?[")]` - address/wildcard
+    // access.c:68 `tok[strcspn(tok, ":/*?[")]` - address/wildcard
     // metacharacters disqualify the token from forward resolution.
     !token
         .bytes()
@@ -362,7 +362,7 @@ fn token_is_forward_resolvable(token: &str) -> bool {
 /// the end of the token or of the name is an ordinary character.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct HostnamePattern {
-    /// The token, lowercased as access.c:332 `strlower(list2)` lowercases the
+    /// The token, lowercased as access.c:335 `strlower(list2)` lowercases the
     /// whole host list, and otherwise as written.
     token: String,
 }
@@ -387,7 +387,7 @@ impl HostnamePattern {
     ///
     /// upstream: access.c:67-88 - forward DNS applies only to simple hostname
     /// tokens; the token is resolved and each returned address is compared to
-    /// the connecting address (access.c:77-78). The eligibility gate is
+    /// the connecting address (access.c:110-140). The eligibility gate is
     /// [`token_is_forward_resolvable`]; resolution goes through the shared
     /// [`module_state::forward_resolve`] seam so failures fail closed.
     fn forward_resolve_matches(&self, peer: &PeerAddress, deny: bool) -> bool {
@@ -414,7 +414,7 @@ impl HostnamePattern {
     ///
     /// upstream: access.c:61 `iwildmatch(tok, host)` - the full shell-glob
     /// matcher, case-insensitive on both sides, so the resolver's case and the
-    /// uppercase `UNKNOWN`/`UNDETERMINED` placeholders (clientname.c:93-95)
+    /// uppercase `UNKNOWN`/`UNDETERMINED` placeholders (clientname.c:95-97)
     /// match a lowercased token.
     fn matches(&self, hostname: &str) -> bool {
         filters::iwildmatch(self.token.as_bytes(), hostname.as_bytes())
@@ -424,7 +424,7 @@ impl HostnamePattern {
 /// Warns the operator that `proxy protocol = true` with no trusted-proxy list
 /// rejects every connection.
 ///
-/// upstream: clientserver.c:1833-1842
+/// upstream: clientserver.c:1919-1928
 ///
 /// ```c
 /// /* "proxy protocol = true" with no trusted-proxy list rejects every
@@ -471,8 +471,8 @@ pub(in crate::daemon) enum ProxyHeaderDecision {
     /// The peer is a listed trusted proxy; believe the header it sends.
     Trusted,
     /// A header is required but this peer may not supply one. Upstream logs
-    /// the refusal and drops the connection (clientserver.c:1393-1396,
-    /// 1443-1446).
+    /// the refusal and drops the connection (clientserver.c:1474-1477,
+    /// 1537-1542).
     Untrusted,
 }
 
@@ -481,7 +481,7 @@ pub(in crate::daemon) enum ProxyHeaderDecision {
 /// upstream keeps `proxy protocol` and `proxy protocol hosts` as two
 /// directives (daemon-parm.txt) but reads them at one site: `rsync_module()`
 /// consults `lp_proxy_protocol()` and, if set, calls `proxy_peer_allowed()`,
-/// which consults `lp_proxy_protocol_hosts()` (clientserver.c:1443-1446). The
+/// which consults `lp_proxy_protocol_hosts()` (clientserver.c:1537-1542). The
 /// two are only ever meaningful together - a trusted-proxy list with the
 /// feature off decides nothing, and the feature on without a list rejects
 /// everyone - so oc carries them as one value rather than as a bool and a
@@ -520,7 +520,7 @@ impl ProxyProtocolPolicy {
     /// Returns whether `proxy protocol = true` was set with no trusted-proxy
     /// list - the fail-closed combination upstream warns about at startup.
     ///
-    /// upstream: clientserver.c:1836-1837.
+    /// upstream: clientserver.c:1922-1923.
     pub(in crate::daemon) fn rejects_every_peer(&self) -> bool {
         matches!(self, Self::Enabled(trusted) if trusted.is_empty())
     }
@@ -529,7 +529,7 @@ impl ProxyProtocolPolicy {
 /// Returns whether `addr` is a trusted proxy allowed to supply a PROXY
 /// protocol header.
 ///
-/// upstream: access.c:375-381
+/// upstream: access.c:386-393
 ///
 /// ```c
 /// int allow_proxy_protocol_peer(const char *list, const char *addr, const char **host_ptr)
@@ -546,10 +546,10 @@ impl ProxyProtocolPolicy {
 /// 1. **An empty list rejects every peer.** It is not "unset means allow" -
 ///    `proxy protocol = true` with no trusted-proxy list fail-closes, which is
 ///    why upstream warns about that combination at startup
-///    (clientserver.c:1771-1776).
+///    (clientserver.c:1922-1927).
 /// 2. **No DNS is consulted.** `allow_forward_dns = 0` disables the
 ///    forward-resolve half, and the caller passes the `UNDETERMINED` sentinel
-///    rather than a resolved name (clientserver.c:1390-1393), so
+///    rather than a resolved name (clientserver.c:1469-1474), so
 ///    `match_hostname` can only compare a token against that sentinel. In
 ///    practice the list is matched numerically - a name-based trusted-proxy
 ///    token cannot match a real peer. Passing the sentinel here reproduces that
@@ -565,11 +565,11 @@ fn allow_proxy_protocol_peer(list: &[HostPattern], addr: IpAddr) -> bool {
 /// [`HostPattern`]. A token that cannot be parsed becomes
 /// [`HostPattern::Unmatchable`], and an *empty* value is an empty list.
 ///
-/// upstream: access.c:350-353 - `allow_access()` normalises an empty list
+/// upstream: access.c:361-364 - `allow_access()` normalises an empty list
 /// string to `NULL` (`if (allow_list && !*allow_list) allow_list = NULL;`)
 /// before it decides anything, so `hosts allow =` is legal config meaning
 /// "no list", indistinguishable from the directive being absent.
-/// `allow_proxy_protocol_peer` (access.c:313-314) reads its own list through
+/// `allow_proxy_protocol_peer` (access.c:388-389) reads its own list through
 /// the same `!list || !*list` guard, where it means "trust nobody".
 ///
 /// The empty list is what carries that meaning here, because both oc

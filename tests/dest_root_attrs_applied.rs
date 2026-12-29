@@ -2,7 +2,7 @@
 //! them is never manufactured by the receiver's kernel sandbox.
 //!
 //! Upstream enters the destination with a plain `change_dir()` and applies the
-//! root's attributes to `"."` (main.c:778, rsync.c `set_file_attrs()`), so it
+//! root's attributes to `"."` (main.c:810, rsync.c `set_file_attrs()`), so it
 //! never opens the root's parent. oc resolved every entry's parent from the
 //! absolute path, and for the root that parent lies outside the tree Landlock
 //! grants the receiver: the open failed with `EACCES`, so the root's owner,

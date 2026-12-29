@@ -5,7 +5,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:2917-2919` - the rows and the `NDX_DONE` after them go out
+//! - `generator.c:3368-3370` - the rows and the `NDX_DONE` after them go out
 //!   without a wait.
 
 use std::cell::RefCell;
@@ -71,7 +71,7 @@ impl Read for End {
         if peer.answers.is_empty() {
             assert!(peer.held.is_empty(), "waits with rows still held back");
             peer.round_trips += 1;
-            // An echo repeats the row (sender.c:351 write_ndx_and_attrs()).
+            // An echo repeats the row (sender.c:356 write_ndx_and_attrs()).
             // The newest row stays unanswered, as with openrsync.
             let newest = peer.received.len() - ROW;
             assert!(newest > 0, "waits for the answer to the newest row");
@@ -214,7 +214,7 @@ fn the_answer_to_the_newest_row_is_left_to_the_end_mark() {
 
 /// WHY: with `--timeout` the sender gives up when it hears nothing. The checks
 /// are due at the first entry and then every five lulls' worth of entries
-/// (generator.c:2829, :2904-2913).
+/// (generator.c:3280, :3355-3364).
 #[test]
 fn keepalive_checks_keep_their_rows() {
     let (end, _) = dry_run_with_lull(25, Some(Duration::from_secs(2)));

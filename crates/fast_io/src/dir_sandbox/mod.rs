@@ -167,10 +167,10 @@ impl DirSandbox {
     ///
     /// # Upstream Reference
     ///
-    /// - `syscall.c:102-107` `open_anchor_dirfd()` - plain `openat` for an
+    /// - `syscall.c:121-126` `open_anchor_dirfd()` - plain `openat` for an
     ///   operator anchor.
-    /// - `syscall.c:3336-3340` - "Absolute basedir: operator-trusted."
-    /// - `syscall.c:3032` `ds_descend()` - the per-component walk that
+    /// - `syscall.c:3816-3820` - "Absolute basedir: operator-trusted."
+    /// - `syscall.c:3506` `ds_descend()` - the per-component walk that
     ///   confines the peer-supplied remainder.
     ///
     /// # Errors
@@ -424,9 +424,9 @@ impl DirSandbox {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/syscall.c:3926-3939` `held_dfd_for()` - the receiver's
+    /// - `syscall.c:4416-4433` `held_dfd_for()` - the receiver's
     ///   per-entry parent comes from the held-dirfd cache.
-    /// - `rsync-3.5.2/syscall.c:3812-3884` `dpc_dir_fd()`.
+    /// - `syscall.c:4238-4325` `dpc_dir_fd()`.
     #[must_use]
     pub fn held_parent(&self, relative: &Path) -> Option<Arc<OwnedFd>> {
         if !self.stack.is_empty()
@@ -456,7 +456,7 @@ impl DirSandbox {
     /// that resolves the same root-relative directories beneath the same
     /// root, so the two share one open per parent instead of one each.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:3926-3939` `held_dfd_for()` - the
+    /// upstream: `syscall.c:4416-4433` `held_dfd_for()` - the
     /// receiver keeps a single held parent for every per-entry operation.
     #[must_use]
     pub fn held_dir(&self) -> Arc<HeldDir> {
@@ -469,11 +469,11 @@ static FD_EXHAUSTION_WARNED: AtomicBool = AtomicBool::new(false);
 
 /// The hint text, byte-for-byte as upstream prints it.
 ///
-/// upstream: syscall.c:3142-3143 - a bare `rprintf(FWARNING, ...)`, which
-/// `rwrite()` routes to stderr verbatim (log.c:341). The
+/// upstream: syscall.c:3545-3546 - a bare `rprintf(FWARNING, ...)`, which
+/// `rwrite()` routes to stderr verbatim (log.c:610). The
 /// `rsync warning: ... (code N) at FILE(LINE) [role=version]` envelope is
 /// **not** applied here; that wording is spelled out literally at its own
-/// call site (log.c:1044) and adding it would print text upstream does not.
+/// call site (log.c:1239) and adding it would print text upstream does not.
 const FD_EXHAUSTION_HINT: &str =
     "out of file descriptors resolving a deep path; raise the open-file limit (e.g. `ulimit -n`)";
 
@@ -504,7 +504,7 @@ fn should_warn_fd_exhaustion(err: &io::Error, warned: &AtomicBool) -> bool {
 /// descent and the peer-tail walk under an operator anchor go through it, so
 /// there is one implementation of one upstream rule.
 ///
-/// The policy is upstream's `ds_descend()` (`syscall.c:3103`): a relative
+/// The policy is upstream's `ds_descend()` (`syscall.c:3506`): a relative
 /// in-tree symlink target is spliced back into the walk, while an absolute
 /// target or a climb above the anchor is refused. `RESOLVE_BENEATH` gives
 /// exactly that, and `RESOLVE_NO_MAGICLINKS` blocks the `/proc` magic-link
@@ -537,7 +537,7 @@ fn should_warn_fd_exhaustion(err: &io::Error, warned: &AtomicBool) -> bool {
 ///   (`the_anchor_walk_cannot_exhaust_but_the_entered_walk_can`).
 ///
 /// Upstream prints a one-shot hint on `EMFILE`/`ENFILE` for exactly the
-/// accumulating shape (upstream: syscall.c:3136-3148); without it the bare
+/// accumulating shape (upstream: syscall.c:3539-3551); without it the bare
 /// "Too many open files" is opaque about which limit to raise.
 /// [`warn_once_on_fd_exhaustion`] owns that decision for both accumulating
 /// walks - this one and `ConfinedWalk::descend`.
@@ -598,7 +598,7 @@ fn openat_dir_strict(parent_fd: BorrowedFd<'_>, child_name: &OsStr) -> io::Resul
 /// Issued through `rustix::fs::openat`, which is a thin, safe wrapper
 /// over the raw syscall.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:3117` - `directory_traverse_flags() |
+/// upstream: `syscall.c:3520` - `directory_traverse_flags() |
 /// O_NOFOLLOW`.
 fn openat_nofollow(parent_fd: BorrowedFd<'_>, child_name: &OsStr) -> io::Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags};
@@ -629,7 +629,7 @@ mod linux {
     ///   anywhere on the system races the resolution of a `..` (see
     ///   openat2(2)). It is not a verdict on the path, and a busy host turns
     ///   it into an intermittent failure. Upstream never sees it: its
-    ///   resolver is the per-component walk (`syscall.c:3032-3115`), which
+    ///   resolver is the per-component walk (`syscall.c:3506-3589`), which
     ///   pops a pinned parent descriptor for `..` and so has no race to report.
     ///
     /// `Err` covers every other failure - including the deliberate
@@ -716,7 +716,7 @@ mod linux {
 ///
 /// # Upstream Reference
 ///
-/// - `syscall.c:3032-3106` `ds_descend()` - extends `ds.abspath` per component
+/// - `syscall.c:3506-3580` `ds_descend()` - extends `ds.abspath` per component
 ///   and refuses when `abspath_outside_confinement()` says the resolved path
 ///   left the module.
 pub trait ConfinementOracle {
@@ -729,7 +729,7 @@ pub trait ConfinementOracle {
 /// Zero-sized, so a `ConfinePolicy<NoExclude>` carries no state and the
 /// exclude check compiles out entirely. This mirrors upstream leaving
 /// `ds.abspath` unseeded for a non-daemon caller, where the comment at
-/// `syscall.c:3130-3132` notes such callers "pay nothing".
+/// `syscall.c:3619-3621` notes such callers "pay nothing".
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoExclude;
 
@@ -767,8 +767,8 @@ impl ConfinePolicy<NoExclude> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:3004` `SECURE_OPEN_MAXSYMLINKS`
-/// - `rsync-3.5.2/syscall.c:3178` `ds_walk_path()` takes `hops` by pointer,
+/// - `syscall.c:3407` `SECURE_OPEN_MAXSYMLINKS`
+/// - `syscall.c:3581` `ds_walk_path()` takes `hops` by pointer,
 ///   which is what makes one budget span the whole walk.
 const SECURE_OPEN_MAXSYMLINKS: u32 = 40;
 
@@ -776,7 +776,7 @@ const SECURE_OPEN_MAXSYMLINKS: u32 = 40;
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:3011` `DS_MAXDEPTH`
+/// - `syscall.c:3414` `DS_MAXDEPTH`
 #[cfg(test)]
 const DS_MAXDEPTH: usize = crate::walk_depth::SECURE_WALK_MAX_DEPTH;
 
@@ -802,7 +802,7 @@ impl<O: ConfinementOracle> ConfinePolicy<O> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/rsync.h:455-458` `NOFOLLOW_HIT_SYMLINK()`
+/// - `rsync.h:483-486` `NOFOLLOW_HIT_SYMLINK()`
 #[cfg(unix)]
 fn nofollow_hit_symlink(err: &io::Error) -> bool {
     let Some(code) = err.raw_os_error() else {
@@ -828,7 +828,7 @@ fn nofollow_hit_symlink(err: &io::Error) -> bool {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:3135` `ds_descend()` - `if (errno != ENOTDIR &&
+/// - `syscall.c:3538` `ds_descend()` - `if (errno != ENOTDIR &&
 ///   !NOFOLLOW_HIT_SYMLINK(errno))` fails, anything else goes to the probe.
 #[cfg(unix)]
 #[must_use]
@@ -845,7 +845,7 @@ pub fn nofollow_open_may_be_symlink(err: &io::Error) -> bool {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:3013-3021` `struct dirstack`
+/// - `syscall.c:3416-3424` `struct dirstack`
 #[cfg(unix)]
 struct ConfinedWalk<'a, O: ConfinementOracle> {
     anchor: BorrowedFd<'a>,
@@ -886,7 +886,7 @@ impl<O: ConfinementOracle> ConfinedWalk<'_, O> {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/syscall.c:3108-3113`
+    /// - `syscall.c:3511-3516`
     fn pop(&mut self) -> io::Result<()> {
         if self.pushed.pop().is_none() {
             return Err(io::Error::from_raw_os_error(libc::ELOOP));
@@ -914,8 +914,8 @@ impl<O: ConfinementOracle> ConfinedWalk<'_, O> {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/syscall.c:3103-3177` `ds_descend()`
-    /// - `rsync-3.5.2/syscall.c:3136-3148` - the hint itself
+    /// - `syscall.c:3506-3580` `ds_descend()`
+    /// - `syscall.c:3539-3551` - the hint itself
     fn descend(&mut self, part: &std::ffi::OsStr) -> io::Result<()> {
         if part == "." {
             return Ok(());
@@ -924,7 +924,7 @@ impl<O: ConfinementOracle> ConfinedWalk<'_, O> {
             return self.pop();
         }
 
-        // upstream: rsync-3.5.2/syscall.c:3117 - the held fd is traversal
+        // upstream: syscall.c:3520 - the held fd is traversal
         // authority only.
         let flags = crate::owner_walk::traversal_dir_raw_flags() | libc::O_NOFOLLOW;
         match crate::dir_sandbox::at_syscalls::openat(self.cur(), part, flags, 0) {
@@ -953,7 +953,7 @@ impl<O: ConfinementOracle> ConfinedWalk<'_, O> {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/syscall.c:3149-3173`
+    /// - `syscall.c:3552-3576`
     fn follow_symlink(&mut self, part: &std::ffi::OsStr, open_err: io::Error) -> io::Result<()> {
         let target = match crate::dir_sandbox::at_syscalls::readlinkat(self.cur(), part) {
             Ok(target) => target,
@@ -986,7 +986,7 @@ impl<O: ConfinementOracle> ConfinedWalk<'_, O> {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/syscall.c:3178-3189` `ds_walk_path()`
+    /// - `syscall.c:3581-3607` `ds_walk_path()`
     fn walk_relative(&mut self, path: &Path) -> io::Result<()> {
         use std::os::unix::ffi::OsStrExt;
 
@@ -1041,7 +1041,7 @@ impl DirSandbox {
             // Seeded only for an absolute anchor. A relative one leaves the
             // tracker empty and the exclude check inert, mirroring upstream's
             // note that non-daemon callers "pay nothing"
-            // (rsync-3.5.2/syscall.c:3201-3203).
+            // (syscall.c:3619-3621).
             abspath: if anchor.is_absolute() {
                 anchor.to_path_buf()
             } else {
@@ -1067,17 +1067,17 @@ impl DirSandbox {
     ///
     /// This is the portable sibling of `openat2(RESOLVE_BENEATH)`: same
     /// admissions, same refusals, no kernel support required. A relative
-    /// in-tree directory symlink is FOLLOWED (upstream `syscall.c:3173`), an
-    /// absolute symlink target is REFUSED (`syscall.c:3094-3097`), and a `..`
-    /// that would rise above the anchor is refused (`syscall.c:3037-3040`).
+    /// in-tree directory symlink is FOLLOWED (upstream `syscall.c:3576`), an
+    /// absolute symlink target is REFUSED (`syscall.c:3568-3571`), and a `..`
+    /// that would rise above the anchor is refused (`syscall.c:3511-3514`).
     ///
     /// No confinement root is consulted and none is needed: the anchor
     /// descriptor IS the confinement, exactly as upstream's
     /// `secure_relative_open(NULL, ...)` anchors on `AT_FDCWD` for a receiver
     /// that has already `change_dir()`d onto its destination
-    /// (`receiver.c:1081-1087`). `abspath` is left unseeded, which makes the
+    /// (`receiver.c:1220-1226`). `abspath` is left unseeded, which makes the
     /// exclude oracle inert - upstream's own note that a non-daemon caller
-    /// "pays nothing" (`syscall.c:3130-3132`).
+    /// "pays nothing" (`syscall.c:3619-3621`).
     ///
     /// # Errors
     ///
@@ -1089,8 +1089,8 @@ impl DirSandbox {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/syscall.c:3103-3177` `ds_descend()`
-    /// - `rsync-3.5.2/syscall.c:3178-3189` `ds_walk_path()`
+    /// - `syscall.c:3506-3580` `ds_descend()`
+    /// - `syscall.c:3581-3607` `ds_walk_path()`
     #[cfg(unix)]
     pub fn open_subdir_confined(&self, relative: &Path) -> io::Result<OwnedFd> {
         walk_beneath(self.current_dirfd(), relative)
@@ -1103,7 +1103,7 @@ impl DirSandbox {
 ///
 /// # Upstream Reference
 ///
-/// - `syscall.c:3107-3115` `ds_walk_path()`
+/// - `syscall.c:3581-3589` `ds_walk_path()`
 #[cfg(unix)]
 pub(crate) fn walk_beneath(anchor: BorrowedFd<'_>, relative: &Path) -> io::Result<OwnedFd> {
     let exclude = NoExclude;
@@ -1144,7 +1144,7 @@ pub(crate) fn walk_beneath(anchor: BorrowedFd<'_>, relative: &Path) -> io::Resul
 ///
 /// - `rsync-3.5.1/main.c` `get_local_name()` -> `change_dir(dest_path,
 ///   CD_NORMAL)` - the operator's destination is entered once.
-/// - `rsync-3.5.2/syscall.c:1314` `do_lchown_at()` (and `do_chmod_at()`, the
+/// - `syscall.c:1740` `do_lchown_at()` (and `do_chmod_at()`, the
 ///   utimes wrapper) - the entry's parent is resolved relative to that cwd
 ///   through `secure_relative_open(NULL, dirpath, ...)`.
 ///

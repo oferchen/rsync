@@ -27,13 +27,13 @@ struct ConnectionContext {
     proxy_policy: ProxyProtocolPolicy,
     /// Daemon-wide `timeout`, bounding the pre-module handshake phase.
     ///
-    /// upstream: clientserver.c:1451 arms the handshake deadline from
+    /// upstream: clientserver.c:1535 arms the handshake deadline from
     /// `daemon_handshake_timeout(-1)` - the GLOBAL value, read before any
     /// module is selected.
     daemon_timeout: Option<NonZeroU64>,
     /// The `daemon gid` / `daemon uid` value that did not resolve.
     ///
-    /// upstream: clientserver.c:1506-1532 - `start_daemon()` refuses every
+    /// upstream: clientserver.c:1593-1619 - `start_daemon()` refuses every
     /// connection when either names no group or user.
     unresolved_daemon_id: Option<UnresolvedId>,
 }
@@ -79,8 +79,8 @@ impl ConnectionContext {
     /// session is caught, logged, and swallowed so the daemon stays alive,
     /// matching upstream's fork-per-connection crash isolation.
     ///
-    /// upstream: socket.c:761-773 forks a child per connection, which runs
-    /// clientserver.c:1414 `start_daemon()` and then `rsync_module()`.
+    /// upstream: socket.c:762-774 forks a child per connection, which runs
+    /// clientserver.c:1676 `start_daemon()` and then `rsync_module()`.
     fn serve_session(
         &self,
         stream: DaemonStream,
@@ -138,7 +138,7 @@ impl ConnectionContext {
         raw_peer_addr: SocketAddr,
     ) -> io::Result<()> {
         apply_accepted_stream_tcp_notsent_lowat(&tcp_stream);
-        // upstream: clientserver.c:1539 - the daemon enables SO_KEEPALIVE on
+        // upstream: clientserver.c:1626 - the daemon enables SO_KEEPALIVE on
         // the accepted client socket.
         enable_accepted_stream_keepalive(&tcp_stream, self.log_sink.as_ref());
         let stream = DaemonStream::plain(tcp_stream);

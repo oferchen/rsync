@@ -526,7 +526,7 @@ impl NameConverterCallbacks for DisclaimingConverter {
 
 /// A converter whose request/answer stream has broken.
 ///
-/// upstream: clientserver.c:1338-1343 - a converter that cannot be written to
+/// upstream: clientserver.c:1383-1388 - a converter that cannot be written to
 /// ends the session; it never reports a name as merely absent.
 #[cfg(unix)]
 struct DeadConverter;
@@ -606,7 +606,7 @@ fn a_converter_that_cannot_answer_is_not_a_name_that_does_not_resolve() {
 /// An installed converter REPLACES the host user database; it is not merely
 /// consulted ahead of it.
 ///
-/// upstream: uidlist.c:114-121, :131-138, :154-163, :180-189 - each lookup is
+/// upstream: uidlist.c:126-133, :143-150, :166-175, :192-201 - each lookup is
 /// `if (namecvt_pid) { namecvt_call(...) } else { getpw*()/getgr*() }`. The
 /// directive exists to isolate a session from the host database, so answering
 /// "unknown" must mean unknown, not "now go ask /etc/passwd".
@@ -652,7 +652,7 @@ fn installed_converter_replaces_the_host_database() {
     clear_name_converter();
 }
 
-/// upstream: uidlist.c:146-147 `user_to_uid()` / :172-173 `group_to_gid()` -
+/// upstream: uidlist.c:158-159 `user_to_uid()` / :184-185 `group_to_gid()` -
 /// `if (!name || !*name) return 0;`. An empty name is decided before either the
 /// converter or the host database is consulted, so no request is framed for it.
 ///

@@ -198,7 +198,7 @@ pub fn run_module_list_with_password_and_options(
     // `host::` listing reaches the daemon through the remote shell
     // (daemon-over-rsh); otherwise RSYNC_CONNECT_PROG, otherwise plain TCP.
     let mut stream = if let Some(shell_args) = options.remote_shell() {
-        // upstream: main.c:615-630 + main.c:1652-1674 - spawn the remote shell
+        // upstream: main.c:637-652 + main.c:1842-1864 - spawn the remote shell
         // with `rsync --server --daemon .` and speak the `@RSYNCD:` listing
         // handshake over its pipes instead of opening a TCP socket. Matches
         // `clientserver.c:start_inband_exchange` carried over the shell.
@@ -302,12 +302,12 @@ pub fn run_module_list_with_password_and_options(
                     continue;
                 }
                 Ok(LegacyDaemonMessage::Exit) => {
-                    // upstream: clientserver.c:1383-1393 send_listing() - a
+                    // upstream: clientserver.c:1412-1442 send_listing() - a
                     // listing has no @RSYNCD: OK; the MOTD comes first, then one
                     // "%-15s\t%s" row per module, then @RSYNCD: EXIT. The rows
                     // are the trailing run of tab-carrying lines; everything
                     // before it stays MOTD, so each line is reported once in
-                    // arrival order, as clientserver.c:432-435 prints it.
+                    // arrival order, as clientserver.c:470-473 prints it.
                     if !acknowledged {
                         let first_row = pre_ack_messages
                             .iter()
@@ -353,7 +353,7 @@ pub fn run_module_list_with_password_and_options(
                             })?
                     };
 
-                    // upstream: authenticate.c:448 `auth_client()` calls
+                    // upstream: authenticate.c:544 `auth_client()` calls
                     // `negotiate_daemon_auth(-1, 1)` only once the daemon has
                     // asked for credentials, so a server list we cannot match is
                     // fatal here and nowhere earlier - an unauthenticated
@@ -437,7 +437,7 @@ pub fn run_module_list_with_password_and_options(
 
     if !acknowledged {
         if pre_ack_messages.iter().any(|line| !line.is_empty()) {
-            // upstream: clientserver.c:428-429 and 438-439 print each line the
+            // upstream: clientserver.c:462-463 and 438-439 print each line the
             // daemon sent with its own rprintf(), so each stays its own
             // escaped terminal line ahead of the refusal.
             return Err(daemon_listing_unavailable_error("").with_cause_lines(pre_ack_messages));
@@ -458,7 +458,7 @@ pub fn run_module_list_with_password_and_options(
 
 /// Enforces upstream's greeting-completeness gate on the daemon's banner.
 ///
-/// upstream: clientserver.c:207-244 `exchange_protocols()` (am_client == 1) -
+/// upstream: clientserver.c:230-267 `exchange_protocols()` (am_client == 1) -
 /// after parsing the `@RSYNCD:` greeting the client rejects a banner that omits
 /// the subprotocol value (`remote_protocol >= 30`) or the digest name list
 /// (`remote_protocol > 31`), printing `rsync: the server omitted the <token>:
@@ -515,7 +515,7 @@ fn configure_daemon_stream(
 ) -> Result<(), ClientError> {
     if let super::connect::DaemonStream::Tcp(socket) = stream {
         // --sockopts is applied pre-connect inside open_daemon_stream (upstream:
-        // socket.c:434-435 - set_socket_options() must run before connect(2)).
+        // socket.c:435-436 - set_socket_options() must run before connect(2)).
 
         // Module listing has no transfer, so no bwlimit pacing applies.
         super::tcp_perf::apply_client_tcp_perf_options(socket, options.tcp_fastopen(), None);
@@ -611,7 +611,7 @@ mod tests {
         assert_eq!(result, Some(Duration::from_secs(60)));
     }
 
-    // upstream: socket.c:429-432, options.c:130 - connect(2) is alarm-guarded
+    // upstream: socket.c:430-433, options.c:140 - connect(2) is alarm-guarded
     // only when --contimeout > 0; the default connect_timeout is 0. --timeout
     // governs per-read I/O on an established stream and must never bound the
     // connect phase. Without --contimeout, a slow connect must NOT be capped.
@@ -670,7 +670,7 @@ mod tests {
         );
     }
 
-    /// upstream: clientserver.c:222 - a `remote_protocol >= 30` banner that omits
+    /// upstream: clientserver.c:245 - a `remote_protocol >= 30` banner that omits
     /// the subprotocol value is fatal for the client with `RERR_STARTCLIENT`.
     /// The message and exit code must match so a listing sees the same failure a
     /// transfer would.
@@ -687,7 +687,7 @@ mod tests {
         );
     }
 
-    /// upstream: clientserver.c:238 - a `remote_protocol > 31` banner that omits
+    /// upstream: clientserver.c:261 - a `remote_protocol > 31` banner that omits
     /// the digest name list is fatal for the client with `RERR_STARTCLIENT`.
     #[test]
     fn listing_rejects_missing_digest_list() {
