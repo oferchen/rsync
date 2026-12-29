@@ -14,6 +14,8 @@ pub(crate) struct ParentDir {
     pub(crate) path: PathBuf,
     /// The directory below the module root (or `/`): `/a/b`, empty at the root.
     pub(crate) prefix: Vec<u8>,
+    /// How many levels it lies above `first_dir`.
+    pub(crate) levels: usize,
 }
 
 /// The directories, outermost first, whose merge file the rule `name` reads
@@ -84,6 +86,7 @@ pub(crate) fn parent_scan_dirs(
             let mut dir = ParentDir {
                 path: root.clone(),
                 prefix: Vec::new(),
+                levels: below.len() - depth,
             };
             for part in &below[..depth] {
                 dir.path.push(part);

@@ -84,7 +84,7 @@ fn run_post_xfer_finalizer(
         host_name,
         user_name,
         request: ctx.request,
-        // upstream: clientserver.c:1014-1031 - `post-xfer exec` sees no arguments.
+        // upstream: clientserver.c:1004-1031 - `post-xfer exec` sees no arguments.
         client_args: &[],
     };
     run_post_xfer_exec(command, &xfer_ctx, exit_status, ctx.log_sink);

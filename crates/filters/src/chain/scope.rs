@@ -100,6 +100,8 @@ pub(super) fn scope_has_deletion_match(filter_set: &FilterSet, path: &Path, is_d
 pub struct DirFilterGuard {
     pub(super) depth: usize,
     pub(super) pushed_count: usize,
+    /// Merge files that were registered before the directory was entered.
+    pub(super) config_count: usize,
 }
 
 impl DirFilterGuard {

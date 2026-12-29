@@ -84,9 +84,10 @@ impl DaemonFilterGate {
         // merge file is re-anchored to that file's directory relative to the
         // module root, which is what the transfer root records here.
         prototype.set_transfer_root(dest_dir.to_path_buf());
+        // A push into an in-module symlink is judged by the symlink's name,
+        // not its target: the chain takes both directories as spelled.
         if let Some(root) = module_root {
             prototype.set_module_root(root);
-            anchor_at_module_root(&mut prototype, dest_dir, root);
             // upstream: exclude.c:1654-1680 - the module's list gates every
             // merge file, its own ones too.
             if let Some(globals) = globals {
@@ -219,28 +220,6 @@ pub(in crate::receiver) fn parent_rules_error(error: FilterChainError) -> io::Er
         FilterChainError::Io { source, .. } if PerDirMergeStop::of(&source).is_some() => source,
         other => io::Error::other(other.to_string()),
     }
-}
-
-/// Anchors the chain's absolute-path rules at the module root, judging the
-/// destination by the path as spelled.
-///
-/// upstream: util1.c change_dir() builds `curr_dir` by appending the
-/// destination string to the module directory, which is itself only cleaned
-/// (clientserver.c:956-958); no symlink is resolved. rule_matches() then skips
-/// `module_dirlen + 1` bytes of that string (exclude.c:1022-1027). So a push
-/// into an in-module symlink is judged by the alias name, not its target. The
-/// receiver's destination is the module `path` joined with the client's
-/// path, so the spelled destination is always below the spelled root.
-fn anchor_at_module_root(chain: &mut FilterChain, dest_dir: &Path, module_root: &Path) {
-    let spelled = |path: &Path| {
-        filters::collapse_dot_dot_dirs(
-            &std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
-        )
-    };
-    chain.set_abs_root(filters::abs_rule_root(
-        &spelled(dest_dir),
-        Some(&spelled(module_root)),
-    ));
 }
 
 #[cfg(test)]

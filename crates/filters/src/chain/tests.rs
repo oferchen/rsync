@@ -1324,7 +1324,12 @@ fn daemon_hides_operand_matches_the_module_relative_name() {
     );
 
     chain.set_daemon_filter_gate(
-        FilterSet::from_rules([FilterRule::exclude("/a1"), FilterRule::exclude("/d")]).unwrap(),
+        FilterSet::from_rules([
+            FilterRule::exclude("/a1"),
+            FilterRule::exclude("/d"),
+            FilterRule::exclude("/s/x"),
+        ])
+        .unwrap(),
     );
     assert!(
         !chain.daemon_hides_operand(&root.join("a1"), false, false),
@@ -1351,6 +1356,104 @@ fn daemon_hides_operand_matches_the_module_relative_name() {
         chain.daemon_hides_operand(&root.join("d/x"), false, true),
         "under --relative a hidden parent hides the operand"
     );
+    for spelling in ["d//x", "d/./x", "./d/x", "d/x/"] {
+        assert!(
+            chain.daemon_hides_operand(&root.join(spelling), false, true),
+            "`{spelling}` names the same hidden entry"
+        );
+    }
+    // No rule hides `s`, so only the operand's own name can be refused here.
+    for spelling in ["s//x", "s/./x", "./s/x", "s/x/"] {
+        assert!(
+            chain.daemon_hides_operand(&root.join(spelling), false, false),
+            "`{spelling}` names the entry the rule `/s/x` hides"
+        );
+    }
+}
+
+/// Every spelling of a hidden name is hidden, below an absolute module root and
+/// below `.`, and the answers kept from the previous name never change the
+/// answer for the next one, in whatever order the names come.
+#[test]
+fn daemon_hides_operand_judges_each_name_by_itself() {
+    // The name, whether it is hidden as a file, and whether as a directory.
+    let names = [
+        ("a", false, false),
+        ("a/c", false, true),
+        ("a/c/d", true, true),
+        ("a/c/d/f", true, true),
+        ("a/c2", true, true),
+        ("a/c2/d/f", true, true),
+        ("a/c3/d/f", false, false),
+        ("a//c/d", true, true),
+        ("a/./c/d", true, true),
+        ("a/./x/d", false, false),
+        ("./a/c", false, true),
+        ("./a/c/d", true, true),
+        ("././a/c2", true, true),
+        ("b", false, false),
+        ("b/hid", false, false),
+        ("b/hid/d/f", false, false),
+        ("./b/hid/d", false, false),
+        ("b/c/d/f", false, false),
+        ("c/hid/d", true, true),
+        ("c/d/hid", true, true),
+        ("c/d/x", false, false),
+        ("hid", true, true),
+        ("hid/c", true, true),
+        ("./hid", true, true),
+        (".", false, false),
+        ("./", false, false),
+    ];
+    for root in [Path::new("/m"), Path::new(".")] {
+        let mut fresh = FilterChain::empty();
+        fresh.set_daemon_filter_gate(
+            FilterSet::from_rules([
+                FilterRule::include("/b/hid"),
+                FilterRule::exclude("hid"),
+                FilterRule::exclude("/a/c/"),
+                FilterRule::exclude("/a/c2"),
+            ])
+            .unwrap(),
+        );
+        fresh.set_daemon_gate_root(root);
+        for first in names {
+            for second in names {
+                let mut chain = fresh.clone();
+                for (name, as_file, as_dir) in [first, second, first] {
+                    for path in [root.join(name), PathBuf::from(name)] {
+                        let context = format!("{path:?} below {root:?}, {first:?}, {second:?}");
+                        let operand = chain.daemon_hides_operand(&path, false, true);
+                        assert_eq!(operand, as_file, "as a file: {context}");
+                        let operand = chain.daemon_hides_operand(&path, true, true);
+                        assert_eq!(operand, as_dir, "as a directory: {context}");
+                        assert_eq!(chain.daemon_hides_dir(&path), as_dir, "{context}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// New rules, or another module root, are asked anew.
+#[test]
+fn daemon_hides_dir_forgets_its_answers_with_the_rules() {
+    let gate = |pattern: &str| FilterSet::from_rules([FilterRule::exclude(pattern)]).unwrap();
+    let mut chain = FilterChain::empty();
+    chain.set_daemon_gate_root("/m");
+    chain.set_daemon_filter_gate(gate("/a/b"));
+    assert!(chain.daemon_hides_dir(Path::new("/m/a/b/c")));
+    chain.set_daemon_filter_gate(gate("/other"));
+    assert!(!chain.daemon_hides_dir(Path::new("/m/a/b/c")));
+    chain.set_daemon_filter_gate(gate("/b"));
+    assert!(!chain.daemon_hides_dir(Path::new("/m/a/b/c")));
+    chain.set_daemon_gate_root("/m/a");
+    assert!(chain.daemon_hides_dir(Path::new("/m/a/b/c")));
+    assert!(
+        !chain.daemon_hides_dir(Path::new("/b/c")),
+        "outside the module"
+    );
+    assert!(!chain.daemon_hides_operand(Path::new("/b"), true, true));
 }
 
 /// #226: a rule that names a side inside a `:s`/`:r` file is upstream's
@@ -1513,4 +1616,42 @@ fn a_socket_or_a_missing_merge_file_adds_no_rules() {
     }
     let _guard = chain.enter_directory(dir.path()).unwrap();
     assert!(!chain.allows(Path::new("secret"), false));
+}
+
+/// An absolute-path rule is matched under the directory as it was named, not
+/// as its symlinks resolve; `..` is collapsed in the text (util1.c:1520-1530,
+/// :1604, exclude.c:1022-1027).
+#[cfg(unix)]
+#[test]
+fn absolute_rule_matches_the_directory_as_it_was_named() {
+    let temp = test_support::create_tempdir();
+    let module = temp.path().join("m");
+    fs::create_dir_all(module.join("s")).unwrap();
+    std::os::unix::fs::symlink("s", module.join("alias")).unwrap();
+    std::os::unix::fs::symlink("m", temp.path().join("ml")).unwrap();
+    for root in [&module, &temp.path().join("ml")] {
+        for (dir, named) in [
+            ("s", "s"),
+            ("alias", "alias"),
+            (".//alias/", "alias"),
+            ("alias/../s", "s"),
+            ("s/../alias", "alias"),
+        ] {
+            for rule in ["s", "alias"] {
+                let hidden = |pattern: String, in_module: bool| {
+                    let rules = [FilterRule::exclude(pattern).with_abs_path(true)];
+                    let mut chain = FilterChain::new(FilterSet::from_rules(rules).unwrap());
+                    if in_module {
+                        chain.set_module_root(root);
+                    }
+                    chain.set_transfer_root(root.join(dir));
+                    !chain.allows(Path::new("x"), false)
+                };
+                let label = format!("rule for {rule}/x in {root:?} from {dir}");
+                assert_eq!(hidden(format!("/{rule}/x"), true), rule == named, "{label}");
+                let absolute = format!("{}/{rule}/x", root.display());
+                assert_eq!(hidden(absolute, false), rule == named, "client {label}");
+            }
+        }
+    }
 }

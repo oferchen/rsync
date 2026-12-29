@@ -11,7 +11,7 @@
 //! - `flist.c:readlink_stat()` - symlink resolution modes
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use logging::{debug_log, info_log};
 use protocol::flist::ProcessRole;
@@ -205,6 +205,24 @@ impl<'a> WalkScope<'a> {
     }
 }
 
+/// What became of one source argument or `--files-from` line.
+///
+/// Match it without a catch-all arm: the contents of a directory may be listed
+/// for [`Walked`](Self::Walked) only, because a daemon module's rules turn a
+/// hidden directory that exists into [`Missing`](Self::Missing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub(in crate::generator) enum SourceOutcome {
+    /// Nothing is sent for it, not even its implied parents.
+    Skipped,
+    /// Handled as a missing argument under `--delete-missing-args`. Its implied
+    /// parents go out, its contents never do: upstream clears its `stat`, so
+    /// `S_ISDIR()` is false (flist.c:3043-3048, :3079-3090).
+    Missing,
+    /// The name is in the list, and a directory may be listed further.
+    Walked,
+}
+
 impl GeneratorContext {
     /// Reports a list entry that is refused without being opened, as the
     /// entry's own stat failure.
@@ -327,8 +345,7 @@ impl GeneratorContext {
 
     /// Pre-checks a top-level source entry and walks it if it exists.
     ///
-    /// Returns `true` if the entry was processed (exists or was handled as a
-    /// mode-0 sentinel), `false` if the caller should skip to the next entry.
+    /// The caller acts on every [`SourceOutcome`] by name.
     ///
     /// This method applies `--ignore-missing-args` and `--delete-missing-args`
     /// semantics for top-level source paths and `--files-from` entries. The
@@ -352,7 +369,7 @@ impl GeneratorContext {
         base: &Path,
         path: &Path,
         name_type: NameType,
-    ) -> io::Result<bool> {
+    ) -> io::Result<SourceOutcome> {
         // upstream: options.c:2774-2780 - `xfer_dirs` resolves to `-d`, or `-r`
         // (`else if (recurse) xfer_dirs = 1`), or `list_only` when neither was
         // given. `--files-from` forces it on (options.c:2767-2768), which is
@@ -368,8 +385,10 @@ impl GeneratorContext {
 
     /// Reports a source operand whose DOTDIR `dir` half cannot be entered.
     ///
-    /// `change_pathname()` first resets `curr_dir` to the starting (module)
-    /// directory, so the name renders against that, not the previous operand.
+    /// `change_pathname()` first resets `curr_dir` to the starting directory,
+    /// so the name renders against that, not the previous operand. `start` is
+    /// that directory when it is not the module root: the base of a
+    /// `--files-from` list.
     ///
     /// # Upstream Reference
     ///
@@ -381,8 +400,9 @@ impl GeneratorContext {
         &mut self,
         dir: &Path,
         error: &io::Error,
+        start: Option<&Path>,
     ) {
-        self.curr_dir = None;
+        self.curr_dir = start.map(Path::to_path_buf);
         let text = format!(
             "rsync: [sender] change_dir {} failed: {}\n",
             full_fname_path(dir, self.full_fname_paths()),
@@ -390,6 +410,53 @@ impl GeneratorContext {
         );
         self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
         self.add_io_error(io_error_flags::IOERR_GENERAL);
+    }
+
+    /// Whether the daemon module's rules hide `dir` or a directory above it.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:575-599` `path_is_daemon_excluded(path, 0)` - checks each
+    ///   leading directory, then the whole path, all as directories
+    pub(in crate::generator) fn module_hides_dir(&mut self, dir: &Path) -> bool {
+        self.config.connection.served_module_root().is_some()
+            && self.filter_chain.daemon_hides_dir(dir)
+    }
+
+    /// Refuses a source whose directory half the daemon module hides, before
+    /// anything in that directory is looked at. Returns `true` when refused.
+    ///
+    /// The client learns no more than it would about a missing directory: the
+    /// real error of a hidden name that is no directory is never reported.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:3004-3015` - every source's `dir` is entered first, and a
+    ///   failure skips the source in every missing-arguments mode
+    /// - `flist.c:678-711` `change_pathname()` - `ENOENT` for a hidden `dir`,
+    ///   without a `chdir()`
+    pub(in crate::generator) fn refuses_hidden_operand_dir(&mut self, dir: &Path) -> bool {
+        let hidden = self.module_hides_dir(dir);
+        if hidden {
+            // ENOENT is 2 on every Unix this builds for, and raw 2 is
+            // ERROR_FILE_NOT_FOUND on Windows; both render as upstream's text.
+            self.report_change_dir_failure(dir, &io::Error::from_raw_os_error(2), None);
+        }
+        hidden
+    }
+
+    /// Reports a source operand that does not exist.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:3036-3037` - `rsyserr(FERROR_XFER, errno, "link_stat %s failed", ...)`
+    fn report_link_stat_failure(&mut self, path: &Path, error: &io::Error) {
+        let text = format!(
+            "rsync: [sender] link_stat {} failed: {}\n",
+            full_fname_path(path, self.full_fname_paths()),
+            engine::local_copy::upstream_io_error(error),
+        );
+        self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
     }
 
     /// Enters the directory part of a `--files-from` line.
@@ -411,8 +478,8 @@ impl GeneratorContext {
     ///   calls plain `chdir()` (`util1.c:1516`)
     /// - `syscall.c:520-533` `ona_open()` - the later stat of `.` judges
     ///   `getcwd()`
-    pub(in crate::generator) fn enter_files_from_dir(&self, dir: &Path) -> io::Result<LineDir> {
-        if self.filter_chain.daemon_hides_operand(dir, true, true) {
+    pub(in crate::generator) fn enter_files_from_dir(&mut self, dir: &Path) -> io::Result<LineDir> {
+        if self.module_hides_dir(dir) {
             // ENOENT is 2 on every Unix this builds for, and raw 2 is
             // ERROR_FILE_NOT_FOUND on Windows; both map to `NotFound`.
             return Err(io::Error::from_raw_os_error(2));
@@ -523,8 +590,8 @@ impl GeneratorContext {
     /// The body of [`Self::try_walk_source_entry`] with the per-list facts
     /// supplied by the caller. A `--files-from` line calls it directly.
     ///
-    /// Returns whether the operand passed its checks, so its implied parents
-    /// go out with it.
+    /// Implied parents go out with the operand unless it is
+    /// [`Skipped`](SourceOutcome::Skipped).
     ///
     /// `remember_root` pins the operand's source root for the content open;
     /// it is false for a `--files-from` entry and for a daemon sender.
@@ -545,7 +612,7 @@ impl GeneratorContext {
         xfer_dirs: bool,
         name_type: NameType,
         remember_root: bool,
-    ) -> io::Result<bool> {
+    ) -> io::Result<SourceOutcome> {
         // Record the transfer root so per-directory merge files re-anchor their
         // leading-`/` rules to the merge file's own directory (upstream
         // exclude.c add_rule XFLG_ANCHORED2ABS). Idempotent across source
@@ -562,8 +629,12 @@ impl GeneratorContext {
         // upstream: flist.c:3030-3032 - after the stat, an operand the daemon
         // module hides fails with `errno = ENOENT` (exclude.c:1112-1114), so it
         // takes the missing-operand path below: `link_stat ... failed`, or the
-        // --ignore/--delete-missing-args handling. A DOTDIR operand is exempt
-        // (`name_type != DOTDIR_NAME`).
+        // --ignore/--delete-missing-args handling. Only an operand whose name
+        // is `.` is exempt (`name_type != DOTDIR_NAME`): `--relative` strips the
+        // marker off `d/` and `d/.` and judges `d` (flist.c:2970-2982).
+        let is_dot_name = path
+            .strip_prefix(base)
+            .is_ok_and(|name| name.components().all(|part| part == Component::CurDir));
         // upstream: flist.c:3017-3030 - a dot-dir line is stat'd as `.` inside
         // the directory change_pathname() just entered, so the attributes
         // taken while entering it are the answer.
@@ -580,7 +651,7 @@ impl GeneratorContext {
                 self.resolve_symlink_metadata(path, base, name_type.follows_symlink())
             })
             .and_then(|metadata| {
-                if !name_type.is_dotdir()
+                if !is_dot_name
                     && self.filter_chain.daemon_hides_operand(
                         path,
                         metadata.is_dir(),
@@ -602,8 +673,8 @@ impl GeneratorContext {
             && !self.config.flags.relative
             && let Some((dir, error)) = engine::local_copy::operand_parent_change_dir_failure(path)
         {
-            self.report_change_dir_failure(&dir, &error);
-            return Ok(false);
+            self.report_change_dir_failure(&dir, &error, None);
+            return Ok(SourceOutcome::Skipped);
         }
         match resolved {
             Ok(metadata) => {
@@ -611,7 +682,7 @@ impl GeneratorContext {
                 // before any implied parent is emitted when `xfer_dirs` is off.
                 if metadata.is_dir() && !xfer_dirs {
                     self.report_skipped_directory_arg(base, path);
-                    return Ok(false);
+                    return Ok(SourceOutcome::Skipped);
                 }
                 // upstream: flist.c:3065-3067 - the operand's root is pinned by
                 // identity: a directory is its own root, and under --relative
@@ -636,7 +707,7 @@ impl GeneratorContext {
                     true,
                     !self.filter_chain.allows(&relative, metadata.is_dir()),
                 ) {
-                    return Ok(false);
+                    return Ok(SourceOutcome::Skipped);
                 }
                 // upstream: flist.c:3087-3088 - each operand sets the device
                 // that -x compares its recursed directories against.
@@ -648,16 +719,22 @@ impl GeneratorContext {
                 let content_dir = self.config.flags.recursive || name_type.lists_contents();
                 // Path exists - pass pre-resolved metadata directly.
                 self.walk_path_with_metadata(base, path.to_path_buf(), metadata, content_dir)?;
-                Ok(true)
+                Ok(SourceOutcome::Walked)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 match self.missing_args_mode() {
                     // upstream: flist.c:2588 - missing_args == 1: silently skip
-                    1 => Ok(false),
+                    1 => Ok(SourceOutcome::Skipped),
                     // upstream: flist.c:2579-2585 - missing_args == 2: emit mode-0 sentinel
                     2 => {
+                        if self.config.flags.relative
+                            && self.inc_recurse()
+                            && self.drops_missing_name_with_parent(base, path)
+                        {
+                            return Ok(SourceOutcome::Missing);
+                        }
                         self.emit_delete_sentinel(base, path)?;
-                        Ok(true)
+                        Ok(SourceOutcome::Missing)
                     }
                     // upstream: flist.c:3033-3037 - default: link_stat failed.
                     _ => {
@@ -669,14 +746,8 @@ impl GeneratorContext {
                         // be omitting an existing file". The exit code comes
                         // from got_xfer_error instead, set by the FERROR_XFER
                         // below on both this side and the peer (log.c:606-607).
-                        // upstream: flist.c:3038 - rsyserr(FERROR_XFER, ...)
-                        let text = format!(
-                            "rsync: [sender] link_stat {} failed: {}\n",
-                            full_fname_path(path, self.full_fname_paths()),
-                            engine::local_copy::upstream_io_error(&e),
-                        );
-                        self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
-                        Ok(false)
+                        self.report_link_stat_failure(path, &e);
+                        Ok(SourceOutcome::Skipped)
                     }
                 }
             }
@@ -684,15 +755,37 @@ impl GeneratorContext {
             // inside the directory it entered.
             Err(e) if names_dot => {
                 self.report_dot_stat_error("link_stat ", path, &e);
-                Ok(false)
+                Ok(SourceOutcome::Skipped)
             }
             Err(e) => {
                 // Non-ENOENT error: log as link_stat failure and record.
                 self.log_stat_error(path, &e);
                 self.record_io_error(&e);
-                Ok(false)
+                Ok(SourceOutcome::Skipped)
             }
         }
+    }
+
+    /// Whether a missing name below a parent directory stays out of the list
+    /// under INC_RECURSE, so the receiver keeps its copy.
+    ///
+    /// Its parents still go out, down to the first one the module hides. A
+    /// hidden parent is never sent, and a name without its parent makes the
+    /// receiver abort. The name itself is filtered when the parent's list is
+    /// built, as a non-directory, by the module's rules and by the client's;
+    /// `allows()` holds both.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:3069-3080` - the name is queued on its parent as `MISSING_NAME`
+    /// - `flist.c:2695-2705` `send1extra()` - sends it with `ALL_FILTERS`
+    /// - `flist.c:1794` `make_file()` - an excluded name yields no entry
+    fn drops_missing_name_with_parent(&mut self, base: &Path, path: &Path) -> bool {
+        path.parent().is_some_and(|dir| {
+            dir != base
+                && (self.module_hides_dir(dir)
+                    || !self.filter_chain.allows(&name_below(base, path), false))
+        })
     }
 
     /// Emits a mode-0 sentinel file entry for `--delete-missing-args`.

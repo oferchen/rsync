@@ -152,7 +152,7 @@ pub(in crate::receiver) fn dir_merge_self_exclude(
 /// `exclude.c:setup_merge_file()` derives the per-directory merge FILENAME from
 /// the basename after the last '/' in the rule pattern (`ex->pattern =
 /// strdup(y+1)` where `y = strrchr(x, '/')`). A client's `-F` reaches the
-/// receiver as `: /.rsync-filter` (exclude.c:1927), so the wire pattern is
+/// receiver as `: /.rsync-filter` (options.c:1989), so the wire pattern is
 /// `/.rsync-filter`. Using it verbatim as the merge filename makes
 /// `directory.join("/.rsync-filter")` resolve to the filesystem root (Rust's
 /// `Path::join` discards the base on an absolute component), so the
@@ -165,6 +165,12 @@ pub(in crate::receiver) fn dir_merge_config_from_wire(
     wire_rule: &FilterRuleWireFormat,
 ) -> DirMergeConfig {
     let mut config = DirMergeConfig::from_rule_name(&dir_merge_name(wire_rule));
+    // upstream: exclude.c:1392-1394, :1229-1231 - the `/` modifier
+    // (FILTRULE_ABS_PATH) passes to every rule of the file. The wire form
+    // carries it in `anchored`, as the sender's decoder reads it.
+    if wire_rule.anchored {
+        config = config.with_anchor_root(true);
+    }
     if wire_rule.no_inherit {
         config = config.with_inherit(false);
     }
@@ -281,6 +287,22 @@ mod tests {
             dir_merge_self_exclude(&wire).is_none(),
             "only `e` hides the merge file itself"
         );
+    }
+
+    /// The `/` modifier of a dir-merge rule reaches the receiver's delete
+    /// rules. Without it `- /full/path` in the file was anchored at the file's
+    /// own directory, matched nothing, and `--delete` removed the file.
+    #[test]
+    fn the_absolute_path_modifier_of_a_dir_merge_wire_rule_is_kept() {
+        for anchored in [false, true] {
+            let wire = FilterRuleWireFormat {
+                rule_type: RuleType::DirMerge,
+                pattern: ".f".into(),
+                anchored,
+                ..FilterRuleWireFormat::default()
+            };
+            assert_eq!(dir_merge_config_from_wire(&wire).is_anchor_root(), anchored);
+        }
     }
 
     /// An unsided `!` must pop every rule that precedes it.
@@ -418,10 +440,8 @@ mod tests {
         );
     }
 
-    /// oc's own encoder emits the anchor as a `/` modifier with a bare pattern,
-    /// so an oc<->oc dir-merge arrives with pattern `.rsync-filter` (no slash).
-    /// The basename split must leave that untouched so the oc<->oc wire path is
-    /// unchanged.
+    /// `:/ .rsync-filter` arrives with the `/` as a modifier and a name without a
+    /// slash, which the basename split must leave untouched.
     #[test]
     fn dir_merge_bare_pattern_is_unchanged() {
         let wire = vec![FilterRuleWireFormat {
