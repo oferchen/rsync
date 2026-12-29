@@ -38,6 +38,8 @@ use dir_metadata::{
 };
 use entry::process_planned_entry;
 
+pub(crate) use dir_metadata::{ParentVisit, open_listed_parent};
+
 use super::planner::{
     apply_pre_transfer_deletions, plan_directory_entries, reorder_hardlink_group_holders,
     report_unstatable_entry,

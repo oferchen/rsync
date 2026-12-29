@@ -32,6 +32,7 @@ pub(crate) use directory::{
     EntryOrigin, capture_batch_file_entry, copy_directory_recursive, copy_directory_walk_one_level,
     is_device, is_fifo, prefetch_operand_checksum, wire_order_key,
 };
+pub(crate) use directory::{ParentVisit, open_listed_parent};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use file::take_fsync_call_count;

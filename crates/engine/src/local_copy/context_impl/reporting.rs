@@ -397,7 +397,7 @@ impl CopyContext<'_> {
             // do_chmod_at(fname, file->mode) before the mtime repair.
             #[cfg(unix)]
             if let Some(mode) = dir.restore_mode {
-                let _ = fast_io::destination_at::set_permissions(&dir.path, mode);
+                let _ = self.set_directory_mode(&dir.path, mode);
             }
 
             if !do_times {
@@ -415,6 +415,18 @@ impl CopyContext<'_> {
             if needs_update {
                 let _ = fast_io::destination_at::set_mtime(&dir.path, mtime);
             }
+        }
+    }
+
+    /// Changes the mode of a directory that may have been replaced since it was
+    /// seen. A symlink in its place is refused, except with `--keep-dirlinks`,
+    /// where the directory may lie behind one.
+    #[cfg(unix)]
+    pub(super) fn set_directory_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
+        if self.keep_dirlinks_enabled() {
+            fast_io::destination_at::set_permissions(path, mode)
+        } else {
+            fast_io::destination_at::set_permissions_secure(path, mode)
         }
     }
 
