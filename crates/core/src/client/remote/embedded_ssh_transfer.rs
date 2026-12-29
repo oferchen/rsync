@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use tracing::instrument;
 
 use engine::batch::BatchWriter;
-use rsync_io::ssh::embedded::{PUSH_UNREAD_LIMIT, SshConfig, UnreadInput};
+use rsync_io::ssh::embedded::{ChannelTransport, PUSH_UNREAD_LIMIT, SshConfig, UnreadInput};
 
 use super::super::config::ClientConfig;
 #[allow(unused_imports)] // REASON: used in tests
@@ -124,6 +124,7 @@ fn run_embedded_push(
 
     let mut server_config = build_server_config_for_generator(config, local_sources)?;
     server_config.connection.client_mode = true;
+    server_config.connection.io_timeout = io_timeout_secs(config);
     server_config.connection.cvs_session = config.cvs_session().clone();
     server_config.connection.filter_rules =
         flags::build_wire_format_rules(config.filter_rules(), config.delete_excluded()).map_err(
@@ -159,6 +160,7 @@ fn run_embedded_pull(
 
     let mut server_config = build_server_config_for_receiver(config, &[local_dest.to_owned()])?;
     server_config.connection.client_mode = true;
+    server_config.connection.io_timeout = io_timeout_secs(config);
     server_config.connection.cvs_session = config.cvs_session().clone();
     server_config.connection.filter_rules =
         flags::build_wire_format_rules(config.filter_rules(), config.delete_excluded()).map_err(
@@ -206,6 +208,12 @@ fn run_embedded_pull(
         observer,
         batch_ctx,
     )
+}
+
+/// `--timeout` in seconds, `None` without one.
+fn io_timeout_secs(config: &ClientConfig) -> Option<u32> {
+    let secs = config.timeout().as_seconds()?.get();
+    Some(u32::try_from(secs).unwrap_or(u32::MAX))
 }
 
 /// Parses an `ssh://` URL and applies CLI overrides from `EmbeddedSshOptions`.
@@ -396,8 +404,14 @@ fn run_transfer_over_embedded_ssh(
         )
     })?;
 
+    let waker = reader.waker();
+    let _wake_guard = crate::signal::register_io_waker(Arc::new(move || waker.interrupt()));
+    let io_timeout = server_config.connection.io_timeout.map(u64::from);
+
     // upstream: io.c read_buf() uses 32KB read-ahead buffering.
     let mut reader = BufReader::with_capacity(32768, reader);
+    let read_timeout = io_timeout.map(Duration::from_secs);
+    reader.get_mut().set_read_timeout(read_timeout);
 
     let start = Instant::now();
     let batch_recording = batch_ctx.as_ref().map(|ctx| {
@@ -405,12 +419,20 @@ fn run_transfer_over_embedded_ssh(
         build_batch_recording(ctx, is_sender)
     });
 
-    let handshake =
+    // upstream: who_am_i() (rsync.c:1074) tags the final error with the local
+    // role, as the subprocess transport does.
+    let local_role = local_client_role(server_config.role);
+    let mut handshake =
         crate::server::perform_handshake_with_max(&mut reader, &mut writer, server_config.protocol)
-            .map_err(|e| {
-                version_exchange_failure(&e, None, local_client_role(server_config.role), None)
-            })?;
+            .map_err(|e| version_exchange_failure(&e, None, local_role, io_timeout))?;
     let negotiated_protocol = handshake.protocol.as_u8();
+    // The transfer has its own input buffer; what this one still holds comes
+    // first.
+    handshake.buffered.extend_from_slice(reader.buffer());
+    let mut channel_reader = reader.into_inner();
+    // upstream: options.c parse_arguments() - `set_io_timeout(io_timeout)`. The
+    // transfer checks the timeout and sends keepalives.
+    handshake.io_timeout = io_timeout;
 
     let mut adapter = observer.map(|obs| ServerProgressAdapter::new(obs, start));
     let progress: Option<&mut dyn TransferProgressCallback> = adapter
@@ -434,19 +456,15 @@ fn run_transfer_over_embedded_ssh(
         ServerRole::Receiver => render_out_format_locally,
     };
     let mut itemize_sink = ItemizeEventSink::new(render_out_format_locally);
-    // upstream: who_am_i() (rsync.c:1074) tags the final error with the local
-    // role, as the subprocess transport does.
-    let local_role = local_client_role(server_config.role);
     // upstream: io.c:305-307 whine_about_eof() names stats.total_read, the raw
     // bytes read once buffered input started (io.c:1002).
     let bytes_read = Arc::new(AtomicU64::new(0));
     let fork_point = Arc::new(crate::server::ForkPoint::default());
 
-    let transfer_result = crate::server::run_server_with_handshake_adopting(
+    let transfer_result = crate::server::run_server_over_transport(
         server_config,
         handshake,
-        &mut reader,
-        &mut writer,
+        Box::new(ChannelTransport::new(&mut channel_reader, &mut writer)),
         crate::server::ServerTransferHooks {
             progress,
             batch: batch_recording,
@@ -471,13 +489,22 @@ fn run_transfer_over_embedded_ssh(
     // diagnostic and should not be masked by a shutdown-phase error.
     drop(writer);
     let collected_events = itemize_sink.take_events();
-    let mut channel_reader = reader.into_inner();
     // A bridge that ended the connection itself knows the reason; the transfer
     // only met a closed stream.
     let transfer_result =
         transfer_result.map_err(|error| channel_reader.limit_error().unwrap_or(error));
-    let goodbye_outcome =
-        channel_reader.wait_for_eof_with_timeout(rsync_io::ssh::embedded::SSH_GOODBYE_TIMEOUT);
+    // A server that has just been silent for the whole --timeout is not waited for
+    // again. upstream: cleanup.c _exit_cleanup() polls the child and never waits.
+    let timed_out = matches!(
+        &transfer_result,
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut
+    );
+    let goodbye_budget = if timed_out {
+        Duration::ZERO
+    } else {
+        rsync_io::ssh::embedded::SSH_GOODBYE_TIMEOUT
+    };
+    let goodbye_outcome = channel_reader.wait_for_eof_with_timeout(goodbye_budget);
     // upstream: main.c:220-248 wait_process_with_flush() reaps the ssh child;
     // here the server's exit report stands in for its status. After a goodbye
     // timeout the bridge may still be stuck, so its report is not awaited.
@@ -503,6 +530,7 @@ fn run_transfer_over_embedded_ssh(
         remote_exit,
         side,
         bytes_read.load(Ordering::Relaxed),
+        io_timeout,
     )
 }
 
@@ -520,6 +548,7 @@ fn resolve_embedded_outcome(
     remote_exit: Option<ExitCode>,
     side: ReportingSide,
     bytes_received: u64,
+    io_timeout: Option<u64>,
 ) -> Result<ClientSummary, ClientError> {
     match transfer {
         Ok(summary) => match goodbye {
@@ -542,9 +571,9 @@ fn resolve_embedded_outcome(
                 Some(code),
                 side,
                 bytes_received,
-                None,
+                io_timeout,
             )),
-            None => Err(local_failure_error(&e, None, side, bytes_received, None)),
+            None => Err(local_failure_error(&e, None, side, bytes_received, io_timeout)),
         },
     }
 }
@@ -1786,6 +1815,7 @@ mod outcome_tests {
             remote.map(map_remote_exit),
             ReportingSide::Sender,
             0,
+            None,
         )
     }
 

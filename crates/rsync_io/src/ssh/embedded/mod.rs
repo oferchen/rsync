@@ -22,7 +22,7 @@ mod error;
 #[cfg(feature = "embedded-ssh")]
 mod handler;
 #[cfg(feature = "embedded-ssh")]
-mod inbound;
+mod link;
 #[cfg(feature = "embedded-ssh")]
 mod proxy;
 #[cfg(feature = "embedded-ssh")]
@@ -37,6 +37,8 @@ mod ssh_config_differential;
 pub mod sync_bridge;
 #[cfg(feature = "embedded-ssh")]
 mod token_expand;
+#[cfg(feature = "embedded-ssh")]
+mod transport;
 #[cfg(feature = "embedded-ssh")]
 mod types;
 
@@ -53,10 +55,12 @@ pub use error::SshError;
 #[cfg(feature = "embedded-ssh")]
 pub use handler::SshClientHandler;
 #[cfg(feature = "embedded-ssh")]
-pub use inbound::{PUSH_UNREAD_LIMIT, UnreadInput};
+pub use link::{LinkWaker, PUSH_UNREAD_LIMIT, UnreadInput};
 #[cfg(feature = "embedded-ssh")]
 pub use resolve::resolve_host;
 #[cfg(feature = "embedded-ssh")]
 pub use sync_bridge::{DEFAULT_CHANNEL_CAPACITY, SyncAsyncBridge};
+#[cfg(feature = "embedded-ssh")]
+pub use transport::ChannelTransport;
 #[cfg(feature = "embedded-ssh")]
 pub use types::{IpPreference, StrictHostKeyChecking};

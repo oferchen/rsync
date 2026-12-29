@@ -18,7 +18,7 @@ use russh::keys::{Algorithm, PrivateKey, PublicKey};
 
 use super::config::SshConfig;
 use super::connect::connect_and_exec;
-use super::inbound::UnreadInput;
+use super::link::UnreadInput;
 use super::types::StrictHostKeyChecking;
 
 /// Environment switch that turns a missing oracle `ssh` into a failure.

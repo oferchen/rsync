@@ -7,10 +7,10 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use tokio::sync::mpsc::error::TrySendError;
 
 use super::algorithms::{AlgorithmList, fill_default_lists, negotiable, offered};
 use super::auth::authenticate;
@@ -18,7 +18,9 @@ use super::cipher;
 use super::config::SshConfig;
 use super::error::SshError;
 use super::handler::{HostKeyOptions, SshClientHandler};
-use super::inbound::{InputReceiver, InputSender, Refused, UnreadInput, input_queue};
+use super::link::{
+    Input, InputReceiver, InputSender, LinkWaker, Refused, UnreadInput, input_queue,
+};
 use super::proxy::{ProxyDial, expand_proxy_tokens, spawn_proxy_command};
 use super::resolve::resolve_host;
 use super::sync_bridge::{ChunkPool, DEFAULT_CHANNEL_CAPACITY, drain_into};
@@ -84,11 +86,16 @@ pub enum RemoteExit {
 /// presents them through `std::io::Read`. Each chunk is the `Bytes` russh decoded,
 /// moved across the queue without a copy; partial reads keep the unread tail
 /// for the next call.
+///
+/// `Read` waits and serves the version exchange. The transfer reads through a
+/// [`ChannelTransport`](super::ChannelTransport).
 pub struct ChannelReader {
     input: InputReceiver,
     /// Unread tail of the current chunk; empty when the next read must
     /// receive a fresh chunk.
     pending: Bytes,
+    /// How long `Read` waits for the server.
+    read_timeout: Option<Duration>,
     /// Receives the remote command's exit report once the bridge finishes.
     exit_rx: std::sync::mpsc::Receiver<Option<RemoteExit>>,
 }
@@ -98,6 +105,7 @@ impl ChannelReader {
         Self {
             input,
             pending: Bytes::new(),
+            read_timeout: None,
             exit_rx,
         }
     }
@@ -105,17 +113,62 @@ impl ChannelReader {
 
 impl std::io::Read for ChannelReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.pending.is_empty() {
-            match self.input.take() {
-                Some(data) => self.pending = data,
-                None => return Ok(0), // Channel closed = EOF
+        loop {
+            if let Some(n) = self.try_read(buf) {
+                return Ok(n);
+            }
+            match self.wait(true, || false, self.read_timeout) {
+                Ok(true) => {}
+                Ok(false) => return Err(std::io::ErrorKind::TimedOut.into()),
+                Err(_) if fast_io::signal::shutdown_requested() => {
+                    return Err(fast_io::signal::shutdown_error());
+                }
+                Err(_) => {}
             }
         }
-        Ok(drain_into(&mut self.pending, buf))
     }
 }
 
 impl ChannelReader {
+    /// Limits each wait of `Read` to `timeout`; it then fails with
+    /// [`std::io::ErrorKind::TimedOut`].
+    ///
+    /// upstream: io.c `safe_read()` checks `--timeout` before buffered input starts.
+    pub const fn set_read_timeout(&mut self, timeout: Option<Duration>) {
+        self.read_timeout = timeout;
+    }
+
+    /// A handle that ends a wait of this connection from another thread.
+    #[must_use]
+    pub fn waker(&self) -> LinkWaker {
+        self.input.waker()
+    }
+
+    /// Reads what has arrived: `None` when there is nothing yet, 0 at the end.
+    pub(super) fn try_read(&mut self, buf: &mut [u8]) -> Option<usize> {
+        while self.pending.is_empty() {
+            match self.input.try_take() {
+                Input::Packet(data) => self.pending = data,
+                Input::Pending => return None,
+                Input::End => return Some(0),
+            }
+        }
+        Some(drain_into(&mut self.pending, buf))
+    }
+
+    /// Waits as [`InputReceiver::wait`] does. The unread tail counts as input.
+    pub(super) fn wait(
+        &self,
+        input: bool,
+        room: impl Fn() -> bool,
+        budget: Option<Duration>,
+    ) -> std::io::Result<bool> {
+        if input && !self.pending.is_empty() {
+            return Ok(true);
+        }
+        self.input.wait(input, room, budget)
+    }
+
     /// Waits for the remote SSH channel to signal EOF within
     /// [`SSH_GOODBYE_TIMEOUT`].
     ///
@@ -128,7 +181,7 @@ impl ChannelReader {
     /// # Returns
     ///
     /// - `Ok(())` when the underlying bridge task exits cleanly (the
-    ///   sender drop is observed as `RecvTimeoutError::Disconnected`).
+    ///   sender drop is observed as the end of the input).
     /// - `Err(SshError::GoodbyePhaseTimeout)` when the budget elapses
     ///   without the bridge having exited, signalling a deadlock on the
     ///   remote channel close.
@@ -136,7 +189,7 @@ impl ChannelReader {
     /// # Determinism
     ///
     /// The implementation tracks elapsed time against [`Instant::now`]
-    /// rather than against the per-`recv_timeout` slice, so a sequence of
+    /// rather than against each single wait, so a sequence of
     /// short-lived chunks before the remote stalls still surfaces as a
     /// timeout error within the configured budget.
     ///
@@ -152,10 +205,10 @@ impl ChannelReader {
             } else {
                 deadline - now
             };
-            match self.input.take_within(remaining) {
-                Ok(_chunk) => {}
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
-                Err(RecvTimeoutError::Timeout) => {
+            match self.input.take(remaining) {
+                Input::Packet(_) => {}
+                Input::End => return Ok(()),
+                Input::Pending => {
                     return Err(SshError::GoodbyePhaseTimeout { elapsed: budget });
                 }
             }
@@ -205,6 +258,23 @@ impl ChannelWriter {
         let pool = ChunkPool::new(tx.max_capacity());
         Self { tx, pool }
     }
+
+    /// Hands `buf` to the bridge as one chunk; `None` while it takes no more.
+    pub(super) fn try_write(&self, buf: &[u8]) -> std::io::Result<Option<usize>> {
+        match self.tx.try_reserve() {
+            Ok(permit) => {
+                permit.send(self.pool.chunk(buf));
+                Ok(Some(buf.len()))
+            }
+            Err(TrySendError::Full(())) => Ok(None),
+            Err(error) => Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, error)),
+        }
+    }
+
+    /// Whether [`Self::try_write`] would do something: take a chunk, or fail.
+    pub(super) fn has_room(&self) -> bool {
+        self.tx.capacity() > 0 || self.tx.is_closed()
+    }
 }
 
 impl std::io::Write for ChannelWriter {
@@ -217,6 +287,15 @@ impl std::io::Write for ChannelWriter {
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+/// Makes the transfer look again when the bridge thread has ended, however it did.
+struct EndOfBridge(LinkWaker);
+
+impl Drop for EndOfBridge {
+    fn drop(&mut self) {
+        self.0.look_again();
     }
 }
 
@@ -258,6 +337,7 @@ pub fn connect_and_exec(
     unread_input: UnreadInput,
 ) -> Result<(ChannelReader, ChannelWriter), SshError> {
     let (input_tx, input_rx) = input_queue(unread_input);
+    let end_of_bridge = EndOfBridge(input_tx.waker());
     let (write_tx, write_rx) = tokio::sync::mpsc::channel::<Bytes>(DEFAULT_CHANNEL_CAPACITY);
     let (setup_tx, setup_rx) = std::sync::mpsc::sync_channel::<Result<(), SshError>>(1);
     let (exit_tx, exit_rx) = std::sync::mpsc::sync_channel::<Option<RemoteExit>>(1);
@@ -269,6 +349,9 @@ pub fn connect_and_exec(
     std::thread::Builder::new()
         .name("ssh-bridge".to_owned())
         .spawn(move || {
+            // Dropped behind the bridge's end of the output queue, which a blocked
+            // write then finds closed.
+            let _end_of_bridge = end_of_bridge;
             let rt = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -377,7 +460,9 @@ async fn bridge_main(
 ///
 /// Both directions run side by side. russh takes no output while the server has
 /// closed its window, and reads nothing more, a new window included, once 100
-/// packets wait here. So this must go on taking input while output waits.
+/// packets wait here. So this must go on taking input while output waits. It never
+/// waits for the transfer: on a pull it leaves packets to russh while the input
+/// queue is full.
 ///
 /// Remote EOF ends the protocol stream at once (`input` is dropped, so the
 /// reader sees EOF exactly as before), but the loop keeps reading: OpenSSH
@@ -394,9 +479,11 @@ async fn bridge_loop(
     stderr: &mut dyn std::io::Write,
 ) -> Option<RemoteExit> {
     let (mut incoming, outgoing) = channel.split();
+    let waker = input.waker();
     // Ends with whether the session took everything.
     let sending = async move {
         while let Some(data) = write_rx.recv().await {
+            waker.look_again();
             if handle.data(channel_id, data).await.is_err() {
                 return false;
             }
@@ -416,8 +503,16 @@ async fn bridge_loop(
                 None => std::future::pending().await,
             }
         };
+        let has_room = input.as_ref().is_none_or(InputSender::has_room);
+        let room_again = async {
+            match &input {
+                Some(input) if !has_room => input.taken().await,
+                _ => std::future::pending().await,
+            }
+        };
         tokio::select! {
-            msg = incoming.wait() => {
+            () = room_again => {}
+            msg = incoming.wait(), if has_room => {
                 match msg {
                     Some(russh::ChannelMsg::Data { data }) => {
                         match input.as_ref().map_or(Ok(()), |input| input.put(data)) {
@@ -1955,5 +2050,77 @@ mod remote_exit_tests {
         assert!(written.is_err(), "the connection has ended");
         let reason = reason.expect("the limit is the reason");
         assert_eq!(reason.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    /// WHY: --timeout counts from the last byte in either direction, and a wait for
+    /// the version of a silent server must end as well.
+    #[test]
+    fn a_read_from_a_silent_server_ends_after_its_timeout() {
+        let silent = Script {
+            reads: usize::MAX,
+            ..Script::default()
+        };
+        let error = with_client(silent, UnreadInput::Wait, |mut reader, _writer| {
+            reader.set_read_timeout(Some(Duration::from_millis(1)));
+            reader.read(&mut [0; 4]).expect_err("nothing arrives")
+        });
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    /// WHY: on a pull the queue has a bound, and a receiver that writes its requests
+    /// may not read for a while. Its requests must leave all the same, or the server
+    /// has nothing to answer.
+    #[test]
+    fn a_pull_sends_while_its_input_queue_is_full() {
+        let script = Script {
+            packets: DEFAULT_CHANNEL_CAPACITY + 50,
+            reads: 8 << 20,
+            exit: Some(RemoteExit::Status(0)),
+            ..Script::default()
+        };
+        let (sent, unread) = (script.reads, script.packets * PACKET_LEN);
+        let received = with_client(script, UnreadInput::Wait, move |mut reader, mut writer| {
+            for _ in 0..sent / PACKET_LEN {
+                writer.write_all(&[0; PACKET_LEN]).expect("the requests");
+            }
+            let mut data = Vec::new();
+            reader.read_to_end(&mut data).expect("the file data");
+            data.len()
+        });
+        assert_eq!(received, unread);
+    }
+
+    /// WHY: the transfer drives both directions from one thread. Whatever is ready
+    /// must end its wait, or one full direction would stop the other for good.
+    #[test]
+    fn a_transport_moves_both_directions_at_once() {
+        use fast_io::transport::Transport;
+
+        let script = Script {
+            packets: 2_000,
+            reads: 8 << 20,
+            exit: Some(RemoteExit::Status(0)),
+            ..Script::default()
+        };
+        let (mut to_send, expected) = (script.reads, script.packets * PACKET_LEN);
+        let received = with_client(script, UnreadInput::Wait, move |mut reader, mut writer| {
+            let mut transport = super::super::ChannelTransport::new(&mut reader, &mut writer);
+            let mut received = 0;
+            let mut buf = [0; 4 * PACKET_LEN];
+            loop {
+                let ready = transport.wait(true, to_send > 0, None).expect("a wait");
+                if ready.writable
+                    && let Some(n) = transport.try_write(&[0; PACKET_LEN]).expect("a write")
+                {
+                    to_send -= n;
+                }
+                match transport.try_read(&mut buf).expect("a read") {
+                    Some(0) => return received,
+                    Some(n) => received += n,
+                    None => assert!(!ready.readable, "a wait reported input"),
+                }
+            }
+        });
+        assert_eq!(received, expected);
     }
 }
