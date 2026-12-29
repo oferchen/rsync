@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -196,6 +197,12 @@ pub struct ReceiverContext {
     /// - `exclude.c:858-925` - `push_local_filters()` fills that mergelist from
     ///   the directory being processed
     pub(in crate::receiver) daemon_merge_configs: Vec<filters::DirMergeConfig>,
+    /// The last gate [`Self::daemon_filter_gate`] built, so that the passes
+    /// share one reading of the merge files above the destination.
+    pub(in crate::receiver) daemon_gate: RefCell<Option<DaemonFilterGate>>,
+    /// The deletion rules with those of the merge files above the destination,
+    /// once a pass has asked for them.
+    pub(in crate::receiver) delete_chain: std::cell::OnceCell<FilterChain>,
     /// Per-directory scoped filter chain for deletion protection.
     ///
     /// Used by `delete_extraneous_files()` to check `allows_deletion()` before
@@ -888,6 +895,8 @@ impl ReceiverContext {
             gid_list: IdList::new(),
             daemon_filter_set,
             daemon_merge_configs,
+            daemon_gate: RefCell::default(),
+            delete_chain: std::cell::OnceCell::new(),
             filter_chain: FilterChain::empty(),
             deletion_filter_chain: FilterChain::empty(),
             hardlink_tracker,
@@ -1606,21 +1615,38 @@ impl ReceiverContext {
     /// against a real rsync 3.5.0 daemon; see `receiver/daemon_filter.rs`.
     ///
     /// The module's plain rules always apply, with or without `--delete`.
+    ///
+    /// # Errors
+    ///
+    /// A merge file above the destination whose rules cannot be known.
     pub(in crate::receiver) fn daemon_filter_gate(
         &self,
         dest_dir: &std::path::Path,
-    ) -> Option<DaemonFilterGate> {
+    ) -> io::Result<Option<DaemonFilterGate>> {
+        if let Some(gate) = self
+            .daemon_gate
+            .borrow()
+            .as_ref()
+            .filter(|gate| gate.is_for(dest_dir))
+        {
+            return Ok(Some(gate.clone()));
+        }
         let merge_configs: &[filters::DirMergeConfig] = if self.config.flags.delete {
             &self.daemon_merge_configs
         } else {
             &[]
         };
-        DaemonFilterGate::new(
+        let mut gate = DaemonFilterGate::new(
             self.daemon_filter_set.as_ref(),
             merge_configs,
             dest_dir,
             self.config.connection.served_module_root(),
-        )
+        );
+        if let Some(gate) = &mut gate {
+            gate.read_parent_rules()?;
+        }
+        self.daemon_gate.borrow_mut().clone_from(&gate);
+        Ok(gate)
     }
 
     /// Reclaims heap data from the oldest unreclaimed INC_RECURSE segment.

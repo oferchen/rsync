@@ -1959,6 +1959,27 @@ pub fn operator_read_to_string_confined(path: &Path) -> io::Result<String> {
     Ok(contents)
 }
 
+/// Reports whether the permissions of `path` let this process read it.
+///
+/// Asked after an open that failed with `EACCES`: the kernel answers from the
+/// modes and ACLs of the file and the directories to it, without the Landlock
+/// rules this process may have put on itself. Only `EACCES` means that they
+/// forbid it: any other error, such as the `EPERM` of a seccomp filter, says
+/// nothing about the permissions and counts as "not forbidden".
+#[must_use]
+pub fn may_read_by_mode(path: &Path) -> bool {
+    not_forbidden_by_mode(rustix::fs::accessat(
+        rustix::fs::CWD,
+        path,
+        rustix::fs::Access::READ_OK,
+        rustix::fs::AtFlags::EACCESS,
+    ))
+}
+
+fn not_forbidden_by_mode(answer: rustix::io::Result<()>) -> bool {
+    answer != Err(Errno::ACCESS)
+}
+
 /// Reads the text of a file found under a fixed name in a scanned directory,
 /// opened as by [`operator_open_read_confined`]. `None` means that a FIFO
 /// stands there.
@@ -2218,7 +2239,20 @@ mod tests {
         operator_read_to_string, symlink_owner_is_trusted, trusted_uid,
     };
     use crate::confinement::PathKind;
+    use rustix::io::Errno;
     use std::ffi::OsStr;
+
+    /// A filter file is passed over when the modes forbid reading it. An error
+    /// that does not say so must end the run, or a sandbox that also refuses
+    /// the question would make every filter file it denies look unreadable.
+    #[test]
+    fn only_eacces_means_that_the_modes_forbid_reading() {
+        assert!(!super::not_forbidden_by_mode(Err(Errno::ACCESS)));
+        assert!(super::not_forbidden_by_mode(Ok(())));
+        for error in [Errno::PERM, Errno::NOSYS, Errno::LOOP, Errno::NOENT] {
+            assert!(super::not_forbidden_by_mode(Err(error)), "{error:?}");
+        }
+    }
 
     /// upstream: `syscall.c:550-559` - only the exact entry links of an fd pin,
     /// reached by an anchored walk, skip the ownership test.

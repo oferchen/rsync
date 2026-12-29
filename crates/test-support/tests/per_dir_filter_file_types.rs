@@ -233,6 +233,64 @@ fn a_fifo_at_the_name_in_a_modules_rule_stops_a_push() {
     check_fifo(Route::ModuleRule);
 }
 
+/// The side that stops says so under its own role, also when it is the client:
+/// the sender for a file in the source, the generator for one in the
+/// destination, before and after the receiving side forks.
+///
+/// upstream: exclude.c:1711-1716 - rsyserr() names the program, the role, the
+/// file and the reason, and exit_cleanup(RERR_FILEIO) ends the run. 3.5.2 waits
+/// at a FIFO, so its exit code and role come from a filter file that names a
+/// missing file.
+#[test]
+fn the_clients_own_stop_is_reported_under_its_role() {
+    let oc = oc_rsync_bin();
+    let oracle = require_upstream_rsync(UpstreamVersion::V3_5_2);
+    for (route, side, role) in [
+        (Route::Push, "src", "sender"),
+        (Route::DaemonPush, "src", "sender"),
+        (Route::Pull, "dst", "generator"),
+    ] {
+        for protocol in ["--protocol=29", "--protocol=30", "--protocol=32"] {
+            let options = ["--delete", "--filter=: .rules", protocol];
+            let cell = format!("{route:?}, {side}, {protocol}");
+            let trailer = |printed: &str, name: &str| {
+                printed.lines().any(|line| {
+                    line.starts_with(&format!("{name} error: error in file IO (code 11) at "))
+                        && line.contains(&format!(" [{role}="))
+                })
+            };
+
+            let dir = fixture();
+            let root = dir.path();
+            let fifo = root.join(side).join("m/.rules");
+            fast_io::mkfifo(&fifo, 0o600_u32).expect("mkfifo");
+            let (output, hung) = unblocking(fifo, || copy(&oc, root, route, &options));
+            assert!(!hung, "{cell}: hangs");
+            let printed = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(11), "{cell}: {printed}");
+            let start = format!("oc-rsync: [{role}] failed to open exclude file ");
+            let end = format!("/{side}/m/.rules: it is a FIFO");
+            assert!(
+                printed
+                    .lines()
+                    .any(|line| line.starts_with(&start) && line.ends_with(&end)),
+                "{cell}: {printed}"
+            );
+            assert!(trailer(&printed, "oc-rsync"), "{cell}: {printed}");
+
+            if let Some(rsync) = &oracle {
+                let dir = fixture();
+                let root = dir.path();
+                write(&root.join(side).join("m/.rules"), ". missing\n");
+                let output = copy(rsync.binary(), root, route, &options);
+                let printed = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(output.status.code(), Some(11), "3.5.2, {cell}: {printed}");
+                assert!(trailer(&printed, "rsync"), "3.5.2, {cell}: {printed}");
+            }
+        }
+    }
+}
+
 /// The daemon closes a session it stops, also where the client is not told to
 /// exit and would wait for it.
 ///

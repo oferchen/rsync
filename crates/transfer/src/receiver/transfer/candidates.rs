@@ -291,7 +291,7 @@ impl ReceiverContext {
         // Phase A: Filter candidates (cheap, in-memory checks only).
         // Pre-extract config values to avoid repeated field access in the
         // filter closures at 100K scale.
-        let mut daemon_filters = self.daemon_filter_gate(dest_dir);
+        let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
         let min_size = self.config.file_selection.min_file_size;
         let max_size = self.config.file_selection.max_file_size;
         let has_size_bounds = min_size.is_some() || max_size.is_some();

@@ -279,13 +279,37 @@ fn wire_receiver_side(spec: &FilterRuleSpec) -> bool {
 
 /// Converts client filter rules to the wire form the filter list carries.
 ///
-/// A remote-shell server reuses it for the rules on its own argv, which
-/// upstream parses with the client's code (options.c:1647-1683).
+/// A per-directory merge rule goes out under the last component of its name.
 ///
 /// # Errors
 ///
 /// A rule the negotiated wire form cannot carry.
 pub fn build_wire_format_rules(
+    client_rules: &[FilterRuleSpec],
+    delete_excluded: bool,
+) -> Result<Vec<FilterRuleWireFormat>, ClientError> {
+    let mut rules = build_server_rules(client_rules, delete_excluded)?;
+    for rule in &mut rules {
+        if rule.rule_type == RuleType::DirMerge
+            && let Some(name) = rule.pattern.to_str()
+        {
+            rule.pattern = filters::merge_file_basename(name).into();
+        }
+    }
+    Ok(rules)
+}
+
+/// Converts the rules a server holds itself - a daemon module's and those on
+/// its own argv, which upstream parses with the client's code
+/// (options.c:1647-1683) - to the form the transfer matches.
+///
+/// A per-directory merge rule keeps its name as written: a `/` in it asks for
+/// the files in the directories above the transfer too (exclude.c:785-847).
+///
+/// # Errors
+///
+/// As [`build_wire_format_rules`].
+pub(crate) fn build_server_rules(
     client_rules: &[FilterRuleSpec],
     delete_excluded: bool,
 ) -> Result<Vec<FilterRuleWireFormat>, ClientError> {
@@ -1413,6 +1437,19 @@ mod tests {
         assert_eq!(rules[2].rule_type, RuleType::Protect);
         assert_eq!(rules[3].rule_type, RuleType::Risk);
         assert_eq!(rules[4].rule_type, RuleType::DirMerge);
+    }
+
+    /// A client sends the last component of a merge name; a server keeps the
+    /// path, which names the directories above the transfer to read.
+    #[test]
+    fn only_a_servers_own_merge_rule_keeps_its_path() {
+        use engine::local_copy::DirMergeOptions;
+
+        let spec = FilterRuleSpec::dir_merge("/d/.rules".to_owned(), DirMergeOptions::default());
+        let sent = build_wire_format_rules(std::slice::from_ref(&spec), false).expect("convert");
+        assert_eq!(sent[0].pattern, ".rules");
+        let held = build_server_rules(&[spec], false).expect("convert");
+        assert_eq!(held[0].pattern, "/d/.rules");
     }
 
     #[test]

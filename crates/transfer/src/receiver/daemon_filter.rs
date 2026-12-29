@@ -27,7 +27,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use filters::{DirMergeConfig, FilterChain, FilterSet};
+use filters::{DirMergeConfig, FilterChain, FilterChainError, FilterSet, PerDirMergeStop};
 
 /// A module's filter list, evaluated in the directory each name lives in.
 ///
@@ -37,6 +37,7 @@ use filters::{DirMergeConfig, FilterChain, FilterSet};
 /// [`refuses_ancestor`](Self::refuses_ancestor). Probing takes `&mut self`
 /// because a name in a new directory reloads that directory's merge files, the
 /// way `change_local_filter_dir` reloads upstream's mergelists.
+#[derive(Clone, Debug)]
 pub(in crate::receiver) struct DaemonFilterGate {
     /// The module's rules with no directory loaded: the base every
     /// per-directory reload starts from.
@@ -84,7 +85,14 @@ impl DaemonFilterGate {
         // module root, which is what the transfer root records here.
         prototype.set_transfer_root(dest_dir.to_path_buf());
         if let Some(root) = module_root {
+            prototype.set_module_root(root);
             anchor_at_module_root(&mut prototype, dest_dir, root);
+            // upstream: exclude.c:1639-1665 - the module's list gates every
+            // merge file, its own ones too.
+            if let Some(globals) = globals {
+                prototype.set_daemon_filter_gate(globals.clone());
+                prototype.set_daemon_gate_root(root);
+            }
         }
         Some(Self {
             prototype,
@@ -92,6 +100,23 @@ impl DaemonFilterGate {
             per_dir: !merge_configs.is_empty(),
             loaded: None,
         })
+    }
+
+    /// Reads the module's merge files in the directories above the
+    /// destination, for the rules that name one with a `/`.
+    ///
+    /// # Errors
+    ///
+    /// As [`parent_rules_error`].
+    pub(in crate::receiver) fn read_parent_rules(&mut self) -> io::Result<()> {
+        self.prototype
+            .finish_merge_setup(&self.dest_dir)
+            .map_err(parent_rules_error)
+    }
+
+    /// Whether this gate was built for `dest_dir`.
+    pub(in crate::receiver) fn is_for(&self, dest_dir: &Path) -> bool {
+        self.dest_dir == dest_dir
     }
 
     /// Reports whether the module's filter list admits `name`.
@@ -181,6 +206,18 @@ impl DaemonFilterGate {
             .as_ref()
             .expect("the directory was just loaded")
             .1)
+    }
+}
+
+/// The error that ends a run whose rules above the destination are not known.
+///
+/// A bad rule ends it as on the sending side (exclude.c:1518-1526,
+/// `RERR_SYNTAX`): going on would delete what the file protects.
+pub(in crate::receiver) fn parent_rules_error(error: FilterChainError) -> io::Error {
+    match error {
+        FilterChainError::Parse { message, .. } => protocol::syntax_violation(message),
+        FilterChainError::Io { source, .. } if PerDirMergeStop::of(&source).is_some() => source,
+        other => io::Error::other(other.to_string()),
     }
 }
 

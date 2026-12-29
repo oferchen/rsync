@@ -74,6 +74,18 @@ pub struct DirMergeConfig {
     /// the historical "per-directory scope always overrides global" behaviour
     /// for callers that do not record a position.
     directive_order: usize,
+    /// The rule's name as written, while a name with a `/` still has to be
+    /// read in the directories above the transfer.
+    ///
+    /// upstream: exclude.c:1334-1335 - FILTRULE_FINISH_SETUP, taken off by the
+    /// first push_local_filters() (exclude.c:904-908).
+    parent_scan: Option<String>,
+    /// Whether those directories are read for each source of the transfer
+    /// instead of for the first one only.
+    scans_every_source: bool,
+    /// Whether a file above the transfer named this one, so that it goes with
+    /// the rules of that file.
+    named_above: bool,
 }
 
 impl DirMergeConfig {
@@ -95,7 +107,64 @@ impl DirMergeConfig {
             no_prefixes_include: false,
             word_split: false,
             directive_order: 0,
+            parent_scan: None,
+            scans_every_source: false,
+            named_above: false,
         }
+    }
+
+    /// Creates the configuration for a per-directory merge rule whose name is
+    /// given as written.
+    ///
+    /// Each directory is searched for the last component. A name with a `/` is
+    /// also read once in the directories above the transfer, from the one it
+    /// names down.
+    ///
+    /// upstream: exclude.c:785-847 setup_merge_file()
+    #[must_use]
+    pub fn from_rule_name(name: &str) -> Self {
+        Self {
+            parent_scan: name.contains('/').then(|| name.to_owned()),
+            ..Self::new(crate::merge_file_basename(name))
+        }
+    }
+
+    /// Reads the directories above the transfer again for each of its sources.
+    ///
+    /// For a daemon module's own rules: what they hide must not depend on the
+    /// order in which a client names its sources.
+    #[must_use]
+    pub const fn with_scan_for_every_source(mut self, every_source: bool) -> Self {
+        self.scans_every_source = every_source;
+        self
+    }
+
+    /// The name whose directories above the transfer are still to be read.
+    pub(super) fn parent_scan(&self) -> Option<&str> {
+        self.parent_scan.as_deref()
+    }
+
+    /// Whether [`with_scan_for_every_source`](Self::with_scan_for_every_source)
+    /// is in effect.
+    pub(super) const fn scans_every_source(&self) -> bool {
+        self.scans_every_source
+    }
+
+    /// Marks a merge file that a file above the transfer named.
+    #[must_use]
+    pub(super) const fn with_named_above(mut self) -> Self {
+        self.named_above = true;
+        self
+    }
+
+    /// Whether [`with_named_above`](Self::with_named_above) is in effect.
+    pub(super) const fn is_named_above(&self) -> bool {
+        self.named_above
+    }
+
+    /// Marks the directories above the transfer as read for good.
+    pub(super) fn finish_parent_scan(&mut self) {
+        self.parent_scan = None;
     }
 
     /// Records the source-stream position of this `dir-merge` directive.

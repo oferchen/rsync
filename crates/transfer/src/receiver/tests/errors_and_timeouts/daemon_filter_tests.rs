@@ -155,6 +155,7 @@ fn refused_directory_swallows_its_contents_without_a_second_report() {
     // destination and the path it is rooted at is immaterial.
     let mut filters = ctx
         .daemon_filter_gate(std::path::Path::new("/nonexistent"))
+        .expect("no merge file to read")
         .expect("the module declares a rule");
 
     assert!(
@@ -179,6 +180,39 @@ fn refused_directory_swallows_its_contents_without_a_second_report() {
         !filters.refuses_ancestor("sub/fine.txt").unwrap(),
         "an allowed tree must not be swallowed"
     );
+}
+
+/// The files above the destination are read once, before the first name is
+/// judged: a file removed during the run must not uncover what it hid at the
+/// start.
+///
+/// upstream: exclude.c:904-908 push_local_filters() - once per rule.
+#[test]
+fn rules_above_the_destination_are_read_once() {
+    use protocol::filters::{FilterRuleWireFormat, RuleType};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dest = temp.path().join("d");
+    let rules = temp.path().join(".rules");
+    std::fs::create_dir(&dest).expect("destination");
+    std::fs::write(&rules, "- secret\n").expect("rules");
+    let mut config = test_config();
+    config.flags.delete = true;
+    config.connection.is_daemon_connection = true;
+    config.connection.daemon_module_root = Some(temp.path().into());
+    config.daemon_filter_rules = vec![FilterRuleWireFormat {
+        rule_type: RuleType::DirMerge,
+        pattern: "/.rules".into(),
+        ..FilterRuleWireFormat::default()
+    }];
+    let ctx = ReceiverContext::new_for_test(&test_handshake(), config);
+
+    let mut gate = ctx
+        .daemon_filter_gate(&dest)
+        .expect("readable rules")
+        .expect("the module declares a rule");
+    std::fs::remove_file(&rules).expect("remove");
+    assert!(!gate.allows("secret", false).expect("rules are known"));
 }
 
 /// Builds a receiver whose daemon module excludes `secret`, the shape the

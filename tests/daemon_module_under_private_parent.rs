@@ -280,6 +280,79 @@ fn an_absolute_link_dest_is_re_rooted_at_the_real_module_dir() {
     run_cell(Cell::AbsoluteLinkDest);
 }
 
+/// A module's `filter = : /.rules` is read above the requested directory by the
+/// path the module is served under. The module's full path leads through a
+/// directory `nobody` cannot search: opened that way the file would be passed
+/// over as unreadable, the files it hides sent, and those it protects deleted.
+///
+/// upstream: exclude.c:785-847 setup_merge_file(), clientserver.c:1059
+#[test]
+fn rules_above_the_request_are_read_under_a_parent_nobody_cannot_search() {
+    let Some(prefix) = as_root() else {
+        eprintln!("skip: needs root or passwordless sudo to run a root daemon");
+        return;
+    };
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = fs::canonicalize(temp.path()).expect("canonicalize tempdir");
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("chmod parent");
+    let (module, out, src) = (root.join("mod"), root.join("out"), root.join("src"));
+    fs::create_dir_all(module.join("d/e")).expect("create module");
+    fs::create_dir(&src).expect("create src");
+    fs::write(module.join(".rules"), "- /d/secret\n- hidden\n").expect("write rules");
+    for name in ["secret", "hidden", "open", "e/hidden", "e/open"] {
+        fs::write(module.join("d").join(name), "old\n").expect("write module file");
+    }
+    let _cleanup = Cleanup {
+        prefix: prefix.clone(),
+        module: module.clone(),
+    };
+    run_as_root(
+        &prefix,
+        "chown",
+        &["-R", "nobody:", module.to_str().expect("utf-8 path")],
+    );
+    let port = test_support::inetd_server::reserve_port().expect("reserve port");
+    let conf = std::env::temp_dir().join(format!("oc-rules-above-{port}.conf"));
+    fs::write(
+        &conf,
+        format!(
+            "use chroot = no\nuid = nobody\n[m]\n\tpath = {}\n\tread only = no\n\tfilter = : /.rules\n",
+            module.display()
+        ),
+    )
+    .expect("write config");
+    let binary = oc_binary();
+    let command = test_support::inetd_server::InetdCommand::discarding_stderr(&binary)
+        .expect("open /dev/null")
+        .wrapped_by(prefix.iter().copied())
+        .arg(format!("--config={}", conf.display()));
+    let daemon = test_support::inetd_server::InetdServer::start_reserved(port, command)
+        .expect("start root daemon");
+    let url = format!("rsync://127.0.0.1:{port}/m/d/");
+    let copy = |options: &[&str], from: &str, to: &str| {
+        Command::new(&binary)
+            .arg("--timeout=20")
+            .args(options)
+            .args([from, to])
+            .output()
+            .expect("run client")
+    };
+    let pull = copy(&["-r"], &url, &format!("{}/", out.display()));
+    let push = copy(&["-r", "--delete"], &format!("{}/", src.display()), &url);
+    daemon.finish().expect("daemon sessions end");
+    let present = |dir: &Path| {
+        ["secret", "hidden", "open", "e/hidden", "e/open"]
+            .into_iter()
+            .filter(|name| dir.join(name).exists())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pull.status.code(), Some(0), "{pull:?}");
+    assert_eq!(present(&out), ["open", "e/open"], "{pull:?}");
+    assert_eq!(push.status.code(), Some(0), "{push:?}");
+    let kept = ["secret", "hidden", "e/hidden"];
+    assert_eq!(present(&module.join("d")), kept, "{push:?}");
+}
+
 /// The other half of upstream's module entry: a symlink in the module path
 /// owned by neither root nor the daemon is refused, and the module is not
 /// served at all (`@ERROR: chdir failed`). Falling back to the absolute path

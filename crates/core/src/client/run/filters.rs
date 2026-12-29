@@ -65,7 +65,7 @@ pub(crate) fn compile_filter_program(
             // (exclude.c:1558-1571).
             FilterRuleKind::DirMerge => {
                 entries.push(FilterProgramEntry::DirMerge(DirMergeRule::new(
-                    rule.pattern().to_owned(),
+                    filters::merge_file_basename(rule.pattern()).to_owned(),
                     rule.dir_merge_options().cloned().unwrap_or_default(),
                 )));
             }

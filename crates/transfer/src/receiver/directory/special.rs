@@ -147,7 +147,7 @@ impl ReceiverContext {
             return Ok(());
         }
 
-        let mut daemon_filters = self.daemon_filter_gate(dest_dir);
+        let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
         let start = range.start;
         for (i, entry) in self.file_list[range].iter().enumerate() {
             let flist_idx = start + i;
@@ -470,7 +470,7 @@ impl ReceiverContext {
             return Ok(());
         }
 
-        let mut daemon_filters = self.daemon_filter_gate(dest_dir);
+        let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
         for entry in &self.file_list[range] {
             let gated = (entry.is_device() && self.config.flags.devices)
                 || (entry.is_special() && self.config.flags.specials);

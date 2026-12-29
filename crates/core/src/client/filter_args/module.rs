@@ -14,7 +14,7 @@ use super::FilterFileSource;
 use super::filter_str::{ParseContext, Template, Xflags, parse_filter_str};
 use super::server_argv::side_blind;
 use super::sources::append_filter_rules_from_files;
-use crate::client::remote::build_wire_format_rules;
+use crate::client::remote::flags::build_server_rules;
 use crate::client::{FilterRuleKind, FilterRuleSpec};
 use crate::message::Message;
 
@@ -143,6 +143,6 @@ pub fn module_filter_rules(
 ///
 /// A rule the wire form cannot carry.
 pub fn daemon_list_rules(list: &[FilterRuleSpec]) -> Result<Vec<FilterRuleWireFormat>, Message> {
-    let rules = build_wire_format_rules(list, false).map_err(|error| error.message().clone())?;
+    let rules = build_server_rules(list, false).map_err(|error| error.message().clone())?;
     Ok(rules.into_iter().map(side_blind).collect())
 }
