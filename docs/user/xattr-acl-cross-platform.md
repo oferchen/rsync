@@ -227,7 +227,7 @@ at `MAX_PATH` (260 characters) and reject longer inputs with
 `ERROR_PATH_NOT_FOUND`. oc-rsync routes every ACL boundary
 (`GetNamedSecurityInfoW`, `SetNamedSecurityInfoW`) and ADS-backed xattr
 boundary (`FindFirstStreamW`, `CreateFileW`, `DeleteFileW`) through the
-`fast_io::to_extended_path` helper (added in PR #5575), which prepends the
+`fast_io::literal_path` helper (added in PR #5575), which prepends the
 `\\?\` (or `\\?\UNC\`) extended-length prefix on absolute drive and UNC
 inputs. This keeps deeply nested directory trees - common with mirrored
 build artefacts or backup workloads - round-tripping byte-for-byte without

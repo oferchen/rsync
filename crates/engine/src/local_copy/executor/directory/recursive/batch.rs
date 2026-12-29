@@ -14,19 +14,34 @@ use crate::local_copy::{CopyContext, LocalCopyError};
 #[cfg(unix)]
 use metadata::id_lookup::{lookup_group_name_cached, lookup_user_name_cached};
 
+/// How an entry came into the file list. It decides a directory's flags, which
+/// scope a replay's `--delete`; other entries ignore it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EntryOrigin {
+    /// Found by a directory walk that also lists its contents.
+    Walked,
+    /// Named by an operand, contents included.
+    Operand,
+    /// A parent directory a `--relative` operand implies, without its contents.
+    ImpliedParent,
+    /// Any other directory listed without its contents: one that `--dirs` does
+    /// not enter, or a mount point under `--one-file-system`.
+    WithoutContents,
+}
+
 /// Builds a protocol [`FileEntry`](protocol::flist::FileEntry) from filesystem metadata.
 ///
 /// Converts the local `fs::Metadata` and relative path into the protocol crate's
 /// `FileEntry` type, which can then be encoded using the protocol wire format
 /// for upstream-compatible batch files.
 ///
-/// When `is_top_dir` is true, sets `XMIT_TOP_DIR` on the entry flags to match
-/// upstream `flist.c:send_file_entry()` behavior for root source entries.
+/// A directory's flags follow `origin`, as upstream `flist.c:733-743
+/// send_file_entry()` sets them at protocol 30 and above.
 fn build_protocol_file_entry(
     source_path: &Path,
     relative_path: &Path,
     metadata: &fs::Metadata,
-    is_top_dir: bool,
+    origin: EntryOrigin,
     numeric_ids: bool,
 ) -> protocol::flist::FileEntry {
     #[cfg(unix)]
@@ -148,9 +163,16 @@ fn build_protocol_file_entry(
     }
 
     // upstream: flist.c:send_file_entry() - FLAG_TOP_DIR marks root source
-    // entries so --delete knows which directories are transfer roots.
-    if is_top_dir && file_type.is_dir() {
-        entry.set_top_dir(true);
+    // entries so --delete knows which directories are transfer roots. An
+    // implied parent goes out as XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR and any
+    // other directory without contents as XMIT_NO_CONTENT_DIR, which keeps
+    // --delete away from what it holds (flist.c:735-741, generator.c:417).
+    if file_type.is_dir() {
+        entry.set_top_dir(matches!(
+            origin,
+            EntryOrigin::Operand | EntryOrigin::ImpliedParent
+        ));
+        entry.set_content_dir(matches!(origin, EntryOrigin::Operand | EntryOrigin::Walked));
     }
 
     entry
@@ -220,7 +242,7 @@ pub(crate) fn capture_batch_file_entry(
     destination: &Path,
     relative_path: &Path,
     metadata: &fs::Metadata,
-    is_top_dir: bool,
+    origin: EntryOrigin,
     readdir_index: u32,
 ) -> Result<(), LocalCopyError> {
     let batch = context.batch_writer().is_some();
@@ -238,8 +260,8 @@ pub(crate) fn capture_batch_file_entry(
         // them, so the entry it keeps is built without any. Its xattrs ride
         // in the file list (flist.c:2058-2068 send_file_name()).
         let mut entry =
-            build_protocol_file_entry(source_path, relative_path, metadata, is_top_dir, true);
-        let report = capture_batch_xattrs(context, destination, &mut entry, false);
+            build_protocol_file_entry(source_path, relative_path, metadata, origin, true);
+        let report = capture_batch_xattrs(context, source_path, destination, &mut entry, false);
         let wire = report.as_ref().map(XattrReport::wire_lengths);
         context.tally_flist_entry(entry, readdir_index, wire);
         return Ok(());
@@ -253,15 +275,20 @@ pub(crate) fn capture_batch_file_entry(
     // numbers it records are indexed by traversal position.
     let hlink_group = context.assign_batch_hlink_group(metadata, preserve_hard_links);
 
-    let mut entry = build_protocol_file_entry(
-        source_path,
-        relative_path,
-        metadata,
-        is_top_dir,
-        numeric_ids,
-    );
+    let mut entry =
+        build_protocol_file_entry(source_path, relative_path, metadata, origin, numeric_ids);
+    // upstream: flist.c:742-743 - below protocol 30 an implied parent is sent
+    // without a flag.
+    if origin == EntryOrigin::ImpliedParent && protocol_version < 30 {
+        entry.set_top_dir(false);
+    }
     apply_hardlink_fields(&mut entry, metadata, hlink_group, protocol_version);
-    let xattr_report = capture_batch_xattrs(context, destination, &mut entry, true);
+    // upstream: flist.c:986-994 send_file_entry() writes the sum make_file()
+    // took; a file that did not open keeps the zero sum (checksum.c:427-430).
+    if let Some(checksum) = context.entry_attrs().checksum {
+        entry.set_checksum(checksum.as_bytes().to_vec());
+    }
+    let xattr_report = capture_batch_xattrs(context, source_path, destination, &mut entry, true);
     if context.wire_tally_active() {
         let wire = xattr_report.as_ref().map(XattrReport::wire_lengths);
         context.tally_flist_entry(entry.clone(), readdir_index, wire);
@@ -328,7 +355,8 @@ pub(crate) fn capture_batch_file_entry(
 /// batch writer records, the options' for one only the wire model counts.
 #[cfg(all(any(unix, windows), feature = "xattr"))]
 fn capture_batch_xattrs(
-    context: &CopyContext,
+    context: &mut CopyContext,
+    source: &Path,
     destination: &Path,
     entry: &mut protocol::flist::FileEntry,
     batch: bool,
@@ -387,21 +415,87 @@ fn capture_batch_xattrs(
         let mut generator = Vec::new();
         protocol::xattr::send_xattr_request(&mut generator, &todo)
             .expect("writing to a Vec cannot fail");
+        // upstream: xattrs.c:686-697 - the sender re-reads each requested
+        // value from the entry rather than answering from its list.
         let mut sender = Vec::new();
-        protocol::xattr::send_sender_xattr_response(&mut sender, &mut request)
-            .expect("writing to a Vec cannot fail");
-        XattrReport { generator, sender }
+        let mut failed = false;
+        protocol::xattr::send_sender_xattr_response(&mut sender, &mut request, |_, item| {
+            Ok(answer_xattr_request(
+                source,
+                entry.name(),
+                item,
+                &mut failed,
+            ))
+        })
+        .expect("writing to a Vec cannot fail");
+        (XattrReport { generator, sender }, failed)
     });
     if !list.is_empty() {
         entry.set_xattr_list(list);
     }
+    let (report, failed) = report.unzip();
+    if failed == Some(true) {
+        #[cfg(unix)]
+        context.record_xattr_reread_error();
+    }
     report
+}
+
+/// The sender's answer to one requested value, re-read from the entry.
+///
+/// The read is by path without following a final symlink, as upstream's
+/// `get_xattr_data(fname, -1, ...)` does; a failure prints upstream's lines
+/// and answers with nothing.
+///
+/// upstream: xattrs.c:686-697 `send_xattr_request()`.
+#[cfg(all(unix, feature = "xattr"))]
+fn answer_xattr_request<'e>(
+    source: &Path,
+    fname: &str,
+    item: &'e protocol::xattr::XattrEntry,
+    failed: &mut bool,
+) -> Option<std::borrow::Cow<'e, [u8]>> {
+    use crate::local_copy::xattr_reread::{reread_failed_line, reread_failure_line};
+    let local = item.local_name();
+    let read = ::metadata::reread_xattr(source, local, item.datum_len());
+    if let ::metadata::StagedRead::Value(value) = read {
+        return Some(value.into());
+    }
+    // upstream: util1.c:1528-1559 full_fname() - the sender's working
+    // directory joined with the name, in double quotes.
+    let full = format!(
+        "\"{}\"",
+        std::path::absolute(source)
+            .unwrap_or_else(|_| source.to_path_buf())
+            .display()
+    );
+    if let Some(line) = reread_failure_line(&read, &full, local) {
+        logging::escape::eprint_terminal_fmt(format_args!("{}", line.trim_end_matches('\n')));
+    }
+    let line = reread_failed_line(local, fname);
+    logging::escape::eprint_terminal_fmt(format_args!("{}", line.trim_end_matches('\n')));
+    *failed = true;
+    None
+}
+
+/// A Windows source has no path read of one attribute value outside the
+/// list read, so a request is answered with the list's value.
+#[cfg(all(windows, feature = "xattr"))]
+#[allow(clippy::unnecessary_wraps)]
+fn answer_xattr_request<'e>(
+    _source: &Path,
+    _fname: &str,
+    item: &'e protocol::xattr::XattrEntry,
+    _failed: &mut bool,
+) -> Option<std::borrow::Cow<'e, [u8]>> {
+    Some(item.datum().into())
 }
 
 /// No xattrs are captured in a build without xattr support.
 #[cfg(not(all(any(unix, windows), feature = "xattr")))]
 fn capture_batch_xattrs(
-    _context: &CopyContext,
+    _context: &mut CopyContext,
+    _source: &Path,
     _destination: &Path,
     _entry: &mut protocol::flist::FileEntry,
     _batch: bool,
@@ -545,7 +639,7 @@ fn rdev_minor(rdev: u64) -> u32 {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::build_protocol_file_entry;
+    use super::{EntryOrigin, build_protocol_file_entry};
     use std::os::unix::fs::symlink;
     use std::path::PathBuf;
     use tempfile::TempDir;
@@ -562,7 +656,13 @@ mod tests {
         symlink(target, &link).expect("create symlink");
         let meta = std::fs::symlink_metadata(&link).expect("metadata");
 
-        let entry = build_protocol_file_entry(&link, &PathBuf::from("link"), &meta, false, true);
+        let entry = build_protocol_file_entry(
+            &link,
+            &PathBuf::from("link"),
+            &meta,
+            EntryOrigin::Walked,
+            true,
+        );
 
         assert!(entry.is_symlink());
         assert_eq!(
@@ -593,7 +693,13 @@ mod tests {
         symlink("target", &link).expect("create symlink");
         let meta = std::fs::symlink_metadata(&link).expect("metadata");
 
-        let entry = build_protocol_file_entry(&link, &PathBuf::from("link"), &meta, false, true);
+        let entry = build_protocol_file_entry(
+            &link,
+            &PathBuf::from("link"),
+            &meta,
+            EntryOrigin::Walked,
+            true,
+        );
 
         assert!(entry.is_symlink());
         assert_eq!(
@@ -601,5 +707,54 @@ mod tests {
             meta.mode() & 0o7777,
             "batch symlink mode must mirror lstat st_mode, not a constant",
         );
+    }
+}
+
+#[cfg(all(test, unix, feature = "xattr"))]
+mod answer_tests {
+    use super::answer_xattr_request;
+    use protocol::xattr::XattrEntry;
+    use tempfile::TempDir;
+
+    const NAME: &str = "user.oc_batch_reread";
+
+    /// A file carrying a 40-byte `NAME` and the item the list read for it.
+    /// A temp filesystem that refuses user xattrs fails the test instead of
+    /// letting it report a pass unrun.
+    fn fixture() -> (TempDir, std::path::PathBuf, XattrEntry) {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("f");
+        std::fs::write(&path, b"data").expect("write");
+        xattr::set(&path, NAME, &[b'a'; 40]).expect("the temp filesystem must store user xattrs");
+        (
+            dir,
+            path,
+            XattrEntry::new(NAME.as_bytes().to_vec(), vec![b'a'; 40]),
+        )
+    }
+
+    /// The batch records the value the entry holds when it is answered, not
+    /// the one the list read kept: upstream's sender re-reads by path
+    /// (xattrs.c:686-697), and the batch is a copy of that stream.
+    #[test]
+    fn the_answer_is_reread_from_the_entry() {
+        let (_dir, path, item) = fixture();
+        xattr::set(&path, NAME, &[b'b'; 50]).expect("change the value");
+        let mut failed = false;
+        let answer = answer_xattr_request(&path, "f", &item, &mut failed);
+        assert_eq!(answer.as_deref(), Some([b'b'; 50].as_slice()));
+        assert!(!failed);
+    }
+
+    /// A value gone at answer time is answered with nothing and marks the
+    /// run failed, which ends it with exit 23 (log.c:337-338).
+    #[test]
+    fn a_removed_value_answers_nothing_and_fails_the_run() {
+        let (_dir, path, item) = fixture();
+        xattr::remove(&path, NAME).expect("remove");
+        let mut failed = false;
+        let answer = answer_xattr_request(&path, "f", &item, &mut failed);
+        assert_eq!(answer, None);
+        assert!(failed);
     }
 }

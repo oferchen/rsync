@@ -1102,3 +1102,66 @@ fn archive_options_enable_devices() {
         "archive mode should enable devices (as -D implies --devices --specials)"
     );
 }
+
+/// A nested socket that cannot be created, for each kind of old entry. It is
+/// skipped with a notice and exit 0, so a lost file must not go with it.
+///
+/// upstream: generator.c:2512-2571 atomic_create() makes the node under a
+/// temporary name first, so without `--temp-dir` a file that stood there stays.
+/// A directory is removed before that, and one that is not empty is an error
+/// (delete.c:272-285).
+#[cfg(unix)]
+#[test]
+fn a_nested_socket_that_fails_never_loses_a_file_with_exit_0() {
+    for old in ["nothing", "file", "empty directory", "full directory"] {
+        let temp = tempdir().expect("tempdir");
+        let base = fs::canonicalize(temp.path()).expect("canonicalize");
+        let (source, dest) = (base.join("src"), base.join("dst"));
+        let path = dest.join("sub/e");
+        fs::create_dir_all(source.join("sub")).expect("source");
+        fs::create_dir_all(dest.join("sub")).expect("destination");
+        drop(std::os::unix::net::UnixListener::bind(source.join("sub/e")).expect("socket"));
+        match old {
+            "nothing" => {}
+            "file" => fs::write(&path, "old").expect("old file"),
+            _ => fs::create_dir(&path).expect("old directory"),
+        }
+        if old == "full directory" {
+            fs::write(path.join("k"), "old").expect("old content");
+        }
+        let mut operand = source.into_os_string();
+        operand.push("/");
+        let plan = LocalCopyPlan::from_operands(&[operand, dest.into_os_string()]).expect("plan");
+
+        logging::init(logging::VerbosityConfig::default());
+        logging::drain_events();
+        let full = fast_io::test_seams::fail_mknodat(fast_io::errno::ENOSPC);
+        let result = plan.execute_with_options(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().recursive(true).specials(true),
+        );
+        drop(full);
+
+        let notices = logging::drain_events()
+            .iter()
+            .filter(|event| format!("{event:?}").contains("skipping socket"))
+            .count();
+        let exit = result.as_ref().err().map(LocalCopyError::exit_code);
+        let cell = format!("{old}: exit {exit:?}, {notices} notices");
+        match old {
+            "nothing" => assert_eq!((exit, notices), (None, 1), "{cell}"),
+            "file" => {
+                let kept = fs::read(&path).is_ok_and(|data| data == b"old");
+                assert!(kept || exit == Some(23), "{cell}");
+            }
+            "empty directory" => {
+                assert!(fs::symlink_metadata(&path).is_err(), "{cell}");
+                assert_eq!(exit.is_none(), notices == 1, "{cell}");
+            }
+            _ => {
+                assert_eq!(fs::read(path.join("k")).expect(&cell), b"old");
+                assert_eq!((exit, notices), (Some(23), 0), "{cell}");
+            }
+        }
+    }
+}

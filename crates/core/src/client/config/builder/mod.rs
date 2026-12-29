@@ -107,7 +107,7 @@ macro_rules! builder_setter {
 
 use super::{
     AddressMode, BandwidthLimit, BindAddress, ClientConfig, CompressRequest, CompressionSetting,
-    DeleteMode, FilesFromSource, FilterRuleSpec, IconvSetting, ReferenceDirectory,
+    DeleteMode, FilesFromSource, FilterRuleSpec, IconvSetting, ListedNames, ReferenceDirectory,
     ReferenceDirectoryKind, StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
 };
 use ::metadata::{ChmodModifiers, GroupMapping, UserMapping};
@@ -322,6 +322,7 @@ pub struct ClientConfigBuilder {
     files_from: FilesFromSource,
     from0: bool,
     empty_file_list: bool,
+    listed_names: Option<ListedNames>,
     no_motd: bool,
     password_override: Option<Vec<u8>>,
     remote_options: Vec<OsString>,
@@ -663,6 +664,7 @@ impl ClientConfigBuilder {
             files_from: self.files_from,
             from0: self.from0,
             empty_file_list: self.empty_file_list,
+            listed_names: self.listed_names,
             no_motd: self.no_motd,
             password_override: self.password_override,
             remote_options: self.remote_options,

@@ -406,7 +406,9 @@ impl GeneratorContext {
             .cloned()
             .unwrap_or_else(|| PathBuf::from("."));
 
-        let filenames = if self.config.file_selection.files_from_stdin {
+        let filenames = if let Some(names) = &self.config.file_selection.files_from_names {
+            names.clone()
+        } else if self.config.file_selection.files_from_stdin {
             // upstream: options.c:2678-2679 - the pushing client's own stdin,
             // read with the local-file rules (flist.c:2790 leaves
             // `reading_remotely` false).
@@ -461,6 +463,16 @@ impl GeneratorContext {
                 crate::sanitize_path::sanitize_path_keep_dot_dirs_bytes(name)
             } else {
                 crate::sanitize_path::sanitize_path_bytes_default(name, 0)
+            };
+            // A daemon opens the line as this platform stores the name: on
+            // Windows `f::$DATA` would read `f` past the rule that hides it.
+            #[cfg(windows)]
+            let sanitized = if self.config.connection.served_module_root().is_some() {
+                protocol::flist::stored_name(&String::from_utf8_lossy(&sanitized))
+                    .into_owned()
+                    .into_bytes()
+            } else {
+                sanitized
             };
             resolved.push(split_files_from_entry(&base_dir, &sanitized, relative));
         }

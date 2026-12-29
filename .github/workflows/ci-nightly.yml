@@ -53,13 +53,13 @@ jobs:
         shared-key: ci-${{ runner.os }}-${{ matrix.toolchain }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
         key: test
     - name: Install cargo-nextest
-      uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+      uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87
       with:
         tool: cargo-nextest
     - name: Regenerate Cargo.lock
       # A cold cache (new toolchain, new lockfile hash) leaves the registry
       # empty and the offline update cannot resolve anything; fetch the
-      # locked crates first, as cargo-lockfile-sync.yml does.
+      # locked crates first.
       run: |
         cargo fetch
         cargo update --workspace --offline
@@ -270,7 +270,7 @@ jobs:
       with:
         shared-key: ci-musl-x86_64-${{ matrix.toolchain }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
     - name: Install cargo-nextest
-      uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+      uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87
       with:
         tool: cargo-nextest
     - name: Build

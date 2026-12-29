@@ -14,6 +14,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 
 use super::lstat::single_component_leaf;
+use super::nested::{ParentAnchor, anchor_parent};
 
 /// Issue `openat(dirfd, name, flags, mode)` and return the resulting
 /// [`File`].
@@ -54,9 +55,13 @@ pub fn openat(dirfd: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> io:
 ///   component, the helper resolves the leaf through the sandbox dirfd
 ///   so a mid-syscall symlink swap on the leaf cannot redirect the
 ///   open to an attacker-chosen inode.
-/// - In every other case the helper applies upstream's three-arm
-///   `do_open_at()` contract to `link_path` through
-///   [`ConfinedFallback`](crate::ConfinedFallback).
+/// - For a longer `relative_path` the parent is resolved beneath the sandbox
+///   dirfd. A symlink that stays inside is followed; one that leaves is
+///   refused, whoever owns it.
+/// - Without a sandbox the parent is resolved beneath the pinned destination
+///   ([`ConfinedFallback::transfer_relative`](crate::ConfinedFallback::transfer_relative)),
+///   with the same refusals. Under the `--insecure-links` opt-out it is a
+///   plain open.
 ///
 /// That tail used to translate the flag word onto [`std::fs::OpenOptions`],
 /// which cannot express `O_NOFOLLOW` or `O_DIRECTORY` and dropped them
@@ -76,8 +81,11 @@ pub fn openat(dirfd: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> io:
 ///
 /// Surfaces either the [`openat`] error or, on the
 /// [`ConfinedFallback`](crate::ConfinedFallback) tail, that op's error
-/// verbatim - including the ownership walk's refusal, and `ELOOP` when the
-/// caller asked for `O_NOFOLLOW` and the leaf is a symlink.
+/// verbatim: `ELOOP` when the parent lies behind a symlink that leaves the
+/// destination, and when the leaf is a symlink.
+///
+/// upstream: syscall.c:1007-1053 `do_symlink_at()` - the `--fake-super` file is
+/// opened in the directory `secure_relative_dirfd()` returned.
 pub fn openat_via_sandbox_or_fallback(
     sandbox: Option<&crate::dir_sandbox::DirSandbox>,
     dest_dir: &Path,
@@ -105,7 +113,12 @@ pub fn openat_via_sandbox_or_fallback(
             Err(_) => sandbox.release_held_parent(),
         }
     }
-    crate::ConfinedFallback::confined().open_at(link_path, flags, mode)
+    if let ParentAnchor::Anchored { dirfd, name } =
+        anchor_parent(sandbox, dest_dir, relative_path, link_path)?
+    {
+        return openat(dirfd.as_fd(), name, flags | libc::O_NOFOLLOW, mode);
+    }
+    crate::ConfinedFallback::transfer_relative().open_at(link_path, flags, mode)
 }
 
 /// Open a delta basis beneath the destination sandbox and require it to be

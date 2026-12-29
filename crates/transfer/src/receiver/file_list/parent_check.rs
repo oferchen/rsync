@@ -159,9 +159,8 @@ impl ReceiverContext {
             if found.is_some_and(|f| f.is_dir() || (missing_arg && f.mode() == 0)) {
                 continue;
             }
-            if daemon_filters
-                .as_mut()
-                .is_some_and(|filters| daemon_skips(filters, entry, &find))
+            if let Some(filters) = daemon_filters.as_mut()
+                && daemon_skips(filters, entry, &find)?
             {
                 continue;
             }
@@ -261,14 +260,21 @@ fn daemon_skips<'a>(
     filters: &mut DaemonFilterGate,
     entry: &FileEntry,
     find: &impl Fn(&Path) -> Option<&'a FileEntry>,
-) -> bool {
+) -> io::Result<bool> {
     let name = entry.path();
-    !filters.allows(name, entry.is_dir())
-        || name
-            .ancestors()
-            .skip(1)
-            .take_while(|a| !a.as_os_str().is_empty())
-            .any(|a| find(a).is_some_and(FileEntry::is_dir) && !filters.allows(a, true))
+    if !filters.allows(name, entry.is_dir())? {
+        return Ok(true);
+    }
+    for ancestor in name
+        .ancestors()
+        .skip(1)
+        .take_while(|a| !a.as_os_str().is_empty())
+    {
+        if find(ancestor).is_some_and(FileEntry::is_dir) && !filters.allows(ancestor, true)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// upstream: generator.c:1403 `is_below()` - deeper than `dir`, and when

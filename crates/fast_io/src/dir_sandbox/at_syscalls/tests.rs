@@ -3232,3 +3232,39 @@ fn a_nested_name_behind_an_inner_symlink_works_without_openat2() {
 
     assert!(root.join("a/b/new").is_dir());
 }
+
+/// A `--fake-super` file is created with a plain open, so the open itself must
+/// not follow a symlink out of the sandbox, not even the user's own.
+///
+/// upstream: syscall.c:1007-1053 do_symlink_at()
+#[test]
+fn openat_via_sandbox_stays_below_the_sandbox_root() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base = std::fs::canonicalize(temp.path()).expect("canonicalize");
+    let (dest, outside) = (base.join("dst"), base.join("out"));
+    std::fs::create_dir_all(dest.join("real")).expect("create dst");
+    std::fs::create_dir(&outside).expect("create out");
+    std::fs::write(outside.join("e"), "kept").expect("outside file");
+    std::os::unix::fs::symlink("../out", dest.join("leaves")).expect("leaving link");
+    std::os::unix::fs::symlink("real", dest.join("stays")).expect("inner link");
+    let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
+    let create = |relative: &str| {
+        openat_via_sandbox_or_fallback(
+            Some(&sandbox),
+            &dest,
+            Path::new(relative),
+            &dest.join(relative),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+            0o600,
+        )
+    };
+
+    for relative in ["leaves/e", "leaves/new"] {
+        let error = create(relative).expect_err("the link leaves the root");
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{relative}");
+    }
+    assert_eq!(std::fs::read(outside.join("e")).expect("outside"), b"kept");
+    assert!(!outside.join("new").exists());
+    create("stays/new").expect("a link that stays inside is followed");
+    assert!(dest.join("real/new").is_file());
+}

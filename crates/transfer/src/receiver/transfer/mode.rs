@@ -19,7 +19,7 @@ use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::PathBuf;
 
-use protocol::codec::{MonotonicNdxWriter, NdxCodecEnum, create_ndx_codec};
+use protocol::codec::{MonotonicNdxWriter, NdxCodecEnum};
 
 use crate::receiver::list_line::ListLineStyle;
 use crate::receiver::stats::TransferStats;
@@ -105,9 +105,9 @@ impl ReceiverContext {
         setup: &PipelineSetup,
         files_to_transfer: &[(usize, PathBuf, u32)],
         stats: &mut TransferStats,
+        ndx_read_codec: &mut NdxCodecEnum,
     ) -> io::Result<(usize, u64)> {
         let mut ndx_write_codec = MonotonicNdxWriter::new(self.protocol.as_u8());
-        let mut ndx_read_codec = create_ndx_codec(self.protocol.as_u8());
         self.run_non_transfer_segment(
             mode,
             0..self.file_list.len(),
@@ -118,7 +118,7 @@ impl ReceiverContext {
             files_to_transfer,
             stats,
             &mut ndx_write_codec,
-            &mut ndx_read_codec,
+            ndx_read_codec,
         )
     }
 

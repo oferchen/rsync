@@ -58,6 +58,7 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
             }
             Err(error)
                 if context.delete_missing_args_enabled()
+                    && !source.leaves_base()
                     && error.kind() == io::ErrorKind::NotFound
                     && operand_dir_failure(context, source).is_none() =>
             {

@@ -5,6 +5,8 @@ use std::num::NonZeroU8;
 use flate2::Compression;
 use thiserror::Error;
 
+use crate::algorithm::clamp_zlib_level;
+
 /// Compression levels recognised by the zlib encoder.
 ///
 /// upstream: token.c:55 `init_compression_level()` clamps zlib levels into
@@ -21,7 +23,8 @@ pub enum CompressionLevel {
     Default,
     /// Favour the best possible compression ratio.
     Best,
-    /// Use an explicit zlib compression level in the range `1..=9`.
+    /// Use an explicit codec level. Values above 9 are for zstd; zlib takes
+    /// them as 9.
     Precise(NonZeroU8),
     /// Use an explicit signed codec level that a [`NonZeroU8`] cannot express.
     ///
@@ -29,7 +32,8 @@ pub enum CompressionLevel {
     /// zero down to `ZSTD_minCLevel()`. Upstream passes those negative "fast"
     /// levels straight to `ZSTD_c_compressionLevel` (token.c:73,751), so they
     /// must survive end to end rather than being collapsed into the unsigned
-    /// [`Precise`](Self::Precise) range. Never produced for zlib.
+    /// [`Precise`](Self::Precise) range. The level is parsed before the codec is
+    /// known, so zlib can get one too and brings it into its own range.
     PreciseSigned(i32),
 }
 
@@ -79,17 +83,22 @@ impl CompressionLevel {
     }
 }
 
+/// The only way from a requested level to one that zlib accepts. flate2 panics
+/// on a level above 9, so every zlib stream takes its level from here.
+///
+/// upstream: token.c:55-104 `init_compression_level()`
 impl From<CompressionLevel> for Compression {
     fn from(level: CompressionLevel) -> Self {
+        let requested = |level| {
+            clamp_zlib_level(level).map_or(Self::none(), |level| Self::new(u32::from(level.get())))
+        };
         match level {
             CompressionLevel::None => Self::none(),
             CompressionLevel::Fast => Self::fast(),
             CompressionLevel::Default => Self::default(),
             CompressionLevel::Best => Self::best(),
-            CompressionLevel::Precise(value) => Self::new(u32::from(value.get())),
-            // zlib never yields a signed level; clamp defensively into zlib's
-            // valid 0..=9 range so this arm can never panic in flate2.
-            CompressionLevel::PreciseSigned(value) => Self::new(value.clamp(0, 9) as u32),
+            CompressionLevel::Precise(value) => requested(i32::from(value.get())),
+            CompressionLevel::PreciseSigned(value) => requested(value),
         }
     }
 }

@@ -65,5 +65,10 @@ pub fn run_local_child_transfer(
     let mut niceness = *config.niceness();
     niceness.apply_local(crate::niceness::ProcessRole::Client);
 
+    // upstream: main.c:672 - the sender keeps the plain source argument. The
+    // operands of a listed copy are the names below it.
+    let sources = config
+        .listed_names()
+        .map_or(sources, |listed| std::slice::from_ref(&listed.base));
     run_push_transfer(&config, connection, sources, observer, batch_writer)
 }

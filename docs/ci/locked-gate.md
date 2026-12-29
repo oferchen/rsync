@@ -41,7 +41,7 @@ inspect them:
 | `cargo fmt` | Does not consume the workspace lockfile. |
 | `cargo doc` | Already lock-aware where it matters (see `pages.yml`); semantically a docs build. |
 | `cargo bench` | Benchmarks run against the workspace as resolved; lock state is incidental. |
-| `cargo update` | The lockfile-mutation entry point itself (used by `cargo-lockfile-sync.yml`). |
+| `cargo update` | The lockfile-mutation entry point itself. |
 | `cargo tree`, `cargo metadata`, `cargo fetch` | Read-only inspection. |
 | `cargo install` | Installs a third-party CLI; carries `--locked` where the upstream supports it, but the gate does not enforce. |
 | `cargo xtask` | Workspace task runner; the underlying build is already gated. |

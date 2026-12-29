@@ -14,7 +14,7 @@ use crate::local_copy::{
 use super::super::super::non_empty_path;
 use super::super::super::transcode_filename_component;
 use super::super::planner::{EntryAction, PlannedEntry};
-use super::batch::capture_batch_file_entry;
+use super::batch::{EntryOrigin, capture_batch_file_entry};
 use super::{copy_directory_recursive, copy_mount_point_directory};
 
 /// Processes a single planned entry during directory recursion.
@@ -137,13 +137,22 @@ fn dispatch_copy_action(
     ensure_directory(context)?;
     let source = planned.entry.path.as_path();
     if let Some(rel_path) = record_relative {
+        // upstream: flist.c:2762 - FLAG_CONTENT_DIR is set only with `-r`;
+        // flist.c:1729-1730 - and not for a `-x` mount point.
+        let origin = match planned.action {
+            EntryAction::CopyMountPoint => EntryOrigin::WithoutContents,
+            EntryAction::CopyDirectory if !context.recursive_enabled() => {
+                EntryOrigin::WithoutContents
+            }
+            _ => EntryOrigin::Walked,
+        };
         capture_batch_file_entry(
             context,
             source,
             target_buf,
             rel_path,
             entry_metadata,
-            false,
+            origin,
             planned.entry.readdir_index,
         )?;
     }

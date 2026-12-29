@@ -805,7 +805,10 @@ NEON) are used where available, with automatic scalar fallbacks.
 
 **-M**, **--remote-option**=*OPTION*
 :   Forward *OPTION* to the remote rsync command. Can be specified multiple
-    times.
+    times. For a dry run use **-n**, which reaches both sides. With **-M-n**
+    only the remote side does one, and no file can be sent: the client waits
+    for data that a dry run does not send. An oc-rsync daemon then ends with
+    `Your options have been rejected by the server.`
 
 **-s**, **--protect-args**
 :   Protect remote shell arguments from expansion. Also available as

@@ -141,3 +141,28 @@ fn auth_users_refusals_name_the_user_and_the_rule() {
         "the two rule outcomes must stay distinguishable for the same user"
     );
 }
+
+/// A login that rsync 3.5.3 refuses because the user's groups cannot be used
+/// carries upstream's reason (authenticate.c `auth_server()`, uidlist.c
+/// `getallgroups_for_user()`), so an operator can tell a broken user database
+/// from a policy decision.
+#[test]
+fn unusable_groups_are_logged_with_upstreams_reasons() {
+    let suffix_for = |error: metadata::id_lookup::UserGroupsError| {
+        AuthDenial::UserRule {
+            user: "CAROL".to_owned(),
+            rule: AuthUserRule::from(&error),
+        }
+        .log_suffix()
+    };
+    assert_eq!(
+        suffix_for(metadata::id_lookup::UserGroupsError::NameDiffers),
+        " for CAROL: username differs from system account name"
+    );
+    assert_eq!(
+        suffix_for(metadata::id_lookup::UserGroupsError::Lookup(
+            std::io::Error::other("no answer")
+        )),
+        " for CAROL: getgrouplist failed"
+    );
+}

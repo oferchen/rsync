@@ -306,6 +306,7 @@ impl ReceiverContext {
                     &setup,
                     &files_to_transfer,
                     &mut stats,
+                    &mut ndx_read_codec,
                 )?;
             }
             ReceiverMode::Transfer => {

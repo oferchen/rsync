@@ -83,7 +83,7 @@ jobs:
 YAML
 run_case "cargo fmt without --locked is lenient" 0 "${tmp}/case3"
 
-# -------- Case 4: cargo update without --locked is lenient (lockfile-sync).
+# -------- Case 4: cargo update without --locked is lenient.
 mkdir -p "${tmp}/case4"
 cat >"${tmp}/case4/sync.yml" <<'YAML'
 name: sync

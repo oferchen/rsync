@@ -832,6 +832,27 @@ mod tests {
         assert_eq!(fs::read(&path).expect("file kept"), b"kept");
     }
 
+    // These errors stand for the name or its directory. A second call by path
+    // could only succeed in another place, so none is made.
+    #[cfg(unix)]
+    #[test]
+    fn no_second_call_follows_an_error_about_the_name() {
+        use fast_io::errno::{EACCES, EEXIST, ELOOP};
+
+        let temp = test_support::create_tempdir();
+        let path = temp.path().join("node");
+        for errno in [EACCES, EEXIST, ELOOP] {
+            for is_socket in [false, true] {
+                let error = create_special_node(&path, 0o600, is_socket, |_, _| {
+                    Err(io::Error::from_raw_os_error(errno))
+                })
+                .expect_err("the first error is final");
+                assert_eq!(error.source_error().raw_os_error(), Some(errno));
+                assert!(fs::symlink_metadata(&path).is_err(), "{errno} {is_socket}");
+            }
+        }
+    }
+
     // upstream returns the fallback's errno, not mknod's: mkfifo over an
     // existing name reports EEXIST although mknod said EPERM.
     #[cfg(unix)]
@@ -1080,6 +1101,32 @@ mod tests {
         let kind = |path: &Path| fs::symlink_metadata(path).expect("node").file_type();
         assert!(kind(&fifo).is_fifo());
         assert!(kind(&sock).is_socket());
+    }
+
+    // upstream: syscall.c:1525-1572 do_mknod_at() - the parent directory is
+    // resolved below the destination, so a directory swapped for a symlink
+    // during a local copy does not lead the placeholder outside.
+    #[cfg(unix)]
+    #[test]
+    fn fake_super_placeholder_does_not_follow_a_swapped_directory() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = fs::canonicalize(temp.path()).expect("canonicalize");
+        let (dest, outside) = (base.join("dst"), base.join("out"));
+        fs::create_dir(&dest).expect("create dst");
+        fs::create_dir(&outside).expect("create out");
+        fs::write(outside.join("null"), "kept").expect("outside file");
+        let anchor = fast_io::operator_open_destination(&dest).expect("open dst");
+        fast_io::confinement::pin_destination_root(&dest, anchor).expect("pin dst");
+        std::os::unix::fs::symlink("../out", dest.join("dev")).expect("swap directory");
+        let device = fs::metadata("/dev/null").expect("stat device");
+
+        let error = create_device_node_with_fake_super(&dest.join("dev/null"), &device, true)
+            .expect_err("the link leaves the destination");
+        fast_io::confinement::clear_destination_root();
+
+        let cause = error.into_parts().2;
+        assert_eq!(cause.raw_os_error(), Some(fast_io::errno::ELOOP), "{cause}");
+        assert_eq!(fs::read(outside.join("null")).expect("outside"), b"kept");
     }
 
     // upstream: syscall.c:1484-1496 do_mknod_at() - the fake-super placeholder

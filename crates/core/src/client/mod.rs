@@ -106,8 +106,8 @@ pub use self::config::{
     AddressMode, BandwidthLimit, BindAddress, ClientConfig, ClientConfigBuilder, CompressRequest,
     CompressionSetting, ConfigConflict, DeleteMode, FilesFromPlan, FilesFromSource, FilterRuleKind,
     FilterRuleSpec, HumanReadableMode, HumanReadableModeParseError, IconvParseError, IconvSetting,
-    ParseTcpFastOpenModeError, ReferenceDirectory, ReferenceDirectoryKind, StrongChecksumAlgorithm,
-    StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
+    ListedNames, ParseTcpFastOpenModeError, ReferenceDirectory, ReferenceDirectoryKind,
+    StrongChecksumAlgorithm, StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
 };
 pub use self::error::{
     CLIENT_SERVER_PROTOCOL_EXIT_CODE, ClientError, FEATURE_UNAVAILABLE_EXIT_CODE,
@@ -122,7 +122,10 @@ pub use self::module_list::{
 };
 pub use self::outcome::ClientOutcome;
 pub use self::progress::{ClientProgressObserver, ClientProgressUpdate};
-pub use self::run::{local_copy_uses_server_child, run_client, run_client_with_observer};
+pub use self::run::{
+    local_copy_options_use_server_child, local_copy_uses_server_child, run_client,
+    run_client_with_observer,
+};
 pub use self::summary::{
     ClientEntryKind, ClientEntryMetadata, ClientEvent, ClientEventKind, ClientSummary,
     ListOnlyEntryFields, RemoteItemizeFields, listing_order,

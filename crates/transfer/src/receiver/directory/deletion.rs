@@ -27,6 +27,16 @@ use super::delete_failure::{DeleteFailure, DeleteNotice, DeleteStep, DeleteVerdi
 use super::normalize_filename_for_compare;
 use crate::receiver::ReceiverContext;
 
+/// What the sweep of one directory did. A sweep that was stopped still reports
+/// the entries it had deleted by then.
+struct SweptDir {
+    stats: DeleteStats,
+    entries: Vec<DeletedEntry>,
+    notices: Vec<DeleteNotice>,
+    /// Why the sweep ended before its last victim, which ends the run.
+    stop: Option<io::Error>,
+}
+
 /// Upstream `MAXPATHLEN` (`rsync.h`): a deleted name is only sent as a
 /// `MSG_DELETED` frame when `len < MAXPATHLEN` (`log.c:866`); longer names fall
 /// back to the local render path.
@@ -476,6 +486,10 @@ impl DirPlan {
 ///
 /// Returns whether the subtree holds nothing the filters keep and could be
 /// listed in full, so it may be removed wholesale.
+///
+/// # Errors
+///
+/// As [`DeletionFilter::enter`].
 #[allow(clippy::too_many_arguments)]
 fn record_doomed_dir_descendants(
     #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
@@ -486,7 +500,7 @@ fn record_doomed_dir_descendants(
     filter: &mut DeletionFilter<'_>,
     notices: &mut Vec<DeleteNotice>,
     out: &mut Vec<DeletedEntry>,
-) -> bool {
+) -> io::Result<bool> {
     let children = match read_dir_children(
         #[cfg(unix)]
         sandbox,
@@ -498,12 +512,12 @@ fn record_doomed_dir_descendants(
         Err(error) => match DeleteNotice::list_failed(path, error) {
             Some(notice) => {
                 notices.push(notice);
-                return false;
+                return Ok(false);
             }
-            None => return true,
+            None => return Ok(true),
         },
     };
-    let guard = filter.enter(path);
+    let guard = filter.enter(path)?;
     let mut emptied = true;
     for (name, is_dir, is_symlink) in children {
         let child_rel = rel.join(&name);
@@ -524,7 +538,7 @@ fn record_doomed_dir_descendants(
                 filter,
                 notices,
                 out,
-            )
+            )?
         {
             // upstream: delete.c:178-180 - named in the walk's own order,
             // after the victims below it and before the ones after it.
@@ -557,7 +571,7 @@ fn record_doomed_dir_descendants(
         });
     }
     filter.leave(guard);
-    emptied
+    Ok(emptied)
 }
 
 /// The deletion filter a doomed subtree is judged by.
@@ -581,10 +595,14 @@ impl DeletionFilter<'_> {
 
     /// Loads `path`'s merge files. A merge file that cannot be read is
     /// skipped, as the transfer-side walk skips it.
-    fn enter(&mut self, path: &Path) -> Option<filters::DirFilterGuard> {
+    ///
+    /// # Errors
+    ///
+    /// An error carrying a [`filters::PerDirMergeStop`], which ends the run.
+    fn enter(&mut self, path: &Path) -> io::Result<Option<filters::DirFilterGuard>> {
         match self {
-            Self::PerDir(chain) => chain.enter_directory(path).ok(),
-            Self::Flat(_) => None,
+            Self::PerDir(chain) => chain.enter_unless_stopped(path),
+            Self::Flat(_) => Ok(None),
         }
     }
 
@@ -916,17 +934,17 @@ impl ReceiverContext {
     /// end of the generator reports through
     /// [`finish_delete_limit`](Self::finish_delete_limit).
     ///
-    /// Returns `(stats, io_error_bits, victims)`.
+    /// Returns `(stats, io_error_bits)`.
     pub(in crate::receiver) fn delete_extraneous_files<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         dest_dir: &Path,
         #[cfg(unix)] sandbox: Option<&std::sync::Arc<fast_io::DirSandbox>>,
         writer: &mut W,
-    ) -> io::Result<(DeleteStats, i32, Vec<DeletedEntry>)> {
+    ) -> io::Result<(DeleteStats, i32)> {
         // upstream: delete.c:217 - one global `stats.deleted_files`, so the
         // entries already cleared to make room count against the cap.
         let budget_used = u64::from(self.make_room_delete_stats.get().total());
-        let (stats, skipped, io_bits, victims) = self.run_delete_scan(
+        let (stats, skipped, io_bits, _) = self.run_delete_scan(
             dest_dir,
             #[cfg(unix)]
             sandbox,
@@ -936,7 +954,7 @@ impl ReceiverContext {
             budget_used,
         )?;
         self.add_skipped_deletes(skipped);
-        Ok((stats, io_bits, victims))
+        Ok((stats, io_bits))
     }
 
     /// Adds deletions the cap refused to the run-wide `skipped_deletes`.
@@ -1064,11 +1082,11 @@ impl ReceiverContext {
                     &mut filter,
                     &mut notices,
                     &mut subtree,
-                );
+                )?;
                 io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
                 let backup = VictimBackupPolicy {
                     enabled: true,
-                    backup_dir: self.config.backup_dir.as_deref().map(Path::new),
+                    backup_dir: self.config.backup_dir.as_deref(),
                     suffix: self.config.effective_backup_suffix(),
                     metadata_opts: &metadata_opts,
                     backup_dir_cache: &self.backup_dir_cache,
@@ -1118,7 +1136,7 @@ impl ReceiverContext {
                 #[cfg(unix)]
                 let result = super::backup::remove_file_victim(
                     self.config.flags.backup,
-                    self.config.backup_dir.as_deref().map(Path::new),
+                    self.config.backup_dir.as_deref(),
                     self.config.effective_backup_suffix(),
                     &path,
                     &entry.rel,
@@ -1130,7 +1148,7 @@ impl ReceiverContext {
                 #[cfg(not(unix))]
                 let result = super::backup::remove_file_victim(
                     self.config.flags.backup,
-                    self.config.backup_dir.as_deref().map(Path::new),
+                    self.config.backup_dir.as_deref(),
                     self.config.effective_backup_suffix(),
                     &path,
                     dest_dir,
@@ -1168,7 +1186,7 @@ impl ReceiverContext {
     /// The cap continues from the entries the transfer cleared to make room,
     /// and the candidates it refuses join the run-wide `skipped_deletes`.
     ///
-    /// Returns `(stats, io_error_bits, victims)`.
+    /// Returns `(stats, io_error_bits)`.
     ///
     /// # Upstream Reference
     ///
@@ -1185,7 +1203,7 @@ impl ReceiverContext {
         dest_dir: &Path,
         #[cfg(unix)] sandbox: Option<&std::sync::Arc<fast_io::DirSandbox>>,
         writer: &mut W,
-    ) -> io::Result<(DeleteStats, i32, Vec<DeletedEntry>)> {
+    ) -> io::Result<(DeleteStats, i32)> {
         let remembered = self.delayed_capped_deletions.take();
         let deletion_chain = self.delete_pass_chain();
         #[cfg(unix)]
@@ -1234,11 +1252,10 @@ impl ReceiverContext {
             combined,
             skipped,
             io_err_bits,
-            logged,
             ..
         } = state;
         self.add_skipped_deletes(skipped);
-        Ok((combined, io_err_bits, logged.unwrap_or_default()))
+        Ok((combined, io_err_bits))
     }
 
     /// Removes the destination entries named in `names`, each through
@@ -1302,15 +1319,9 @@ impl ReceiverContext {
             )?;
         }
         let CappedDeleteState {
-            combined,
-            skipped,
-            logged,
-            ..
+            combined, skipped, ..
         } = state;
         self.add_skipped_deletes(skipped);
-        if let Some(logged) = logged {
-            self.record_daemon_log_deletions(&logged);
-        }
         let mut total = self.make_room_delete_stats.get();
         total.merge(&combined);
         self.make_room_delete_stats.set(total);
@@ -1502,12 +1513,11 @@ impl ReceiverContext {
             server_mode: !self.config.connection.client_mode,
             protocol: self.protocol.as_u8(),
             backup: self.config.flags.backup,
-            backup_dir: self.config.backup_dir.as_deref().map(PathBuf::from),
+            backup_dir: self.config.backup_dir.clone(),
             backup_suffix: self.config.effective_backup_suffix().to_owned(),
             metadata_opts: self.build_metadata_options(),
             backup_dir_cache: Arc::clone(&self.backup_dir_cache),
             dry_run: self.config.flags.dry_run,
-            logged: self.captures_victim_modes().then(Vec::new),
             receiver: self,
             writer,
         }
@@ -1561,10 +1571,11 @@ impl ReceiverContext {
     /// way upstream's single `stats.deleted_files` counter does
     /// (`delete.c:217`).
     ///
-    /// Returns `(stats, skipped, io_error_bits, ordered_victims)`, where
-    /// `skipped` counts the deletions the cap refused (upstream
-    /// `skipped_deletes`). Nothing is reported for them here: the caller
-    /// settles the run's total once through
+    /// Returns `(stats, skipped, io_error_bits, remembered)`. `remembered` is
+    /// empty unless `collect_only` is set: an immediate pass writes its own
+    /// daemon-log rows. `skipped` counts the deletions the cap refused
+    /// (upstream `skipped_deletes`). Nothing is reported for them here: the
+    /// caller settles the run's total once through
     /// [`finish_delete_limit`](Self::finish_delete_limit).
     ///
     /// # Upstream Reference
@@ -1644,7 +1655,7 @@ impl ReceiverContext {
             // unreachable u64::MAX sentinel keeps the executor's guard-before-
             // delete logic intact without ever tripping the limit warning.
             let limit = max_delete.unwrap_or(u64::MAX);
-            return self.delete_extraneous_files_capped(
+            let (stats, skipped, io_err_bits) = self.delete_extraneous_files_capped(
                 dest_dir,
                 &dir_children,
                 dirs_to_scan,
@@ -1658,7 +1669,8 @@ impl ReceiverContext {
                 limit,
                 budget_used,
                 collect_only,
-            );
+            )?;
+            return Ok((stats, skipped, io_err_bits, Vec::new()));
         }
 
         // Atomic counter for max_delete enforcement across parallel workers.
@@ -1710,8 +1722,7 @@ impl ReceiverContext {
         // upstream: syscall.c:848-850 / :1529-1531 - under dry_run the unlink
         // and rmdir are no-ops, but the victim is still logged and counted.
         let dry_run = self.config.flags.dry_run;
-        let backup_dir_owned: Option<PathBuf> =
-            self.config.backup_dir.as_deref().map(PathBuf::from);
+        let backup_dir_owned: Option<PathBuf> = self.config.backup_dir.clone();
         let backup_suffix: String = self.config.effective_backup_suffix().to_owned();
         // upstream: backup.c:copy_valid_path - the --backup-dir parent tree
         // inherits attrs from the source dir. Workers hold no `self`, so carry
@@ -1739,14 +1750,12 @@ impl ReceiverContext {
         // when delete_item() reaches it. A --backup-dir inside the
         // destination gains entries from earlier victims' backups, so a
         // doomed directory's planned listing is taken again just before it
-        // is removed.
-        let relist_doomed = backup_enabled
-            && backup_dir_owned
-                .as_deref()
-                .is_some_and(|dir| dir.is_relative() || dir.starts_with(&dest_dir_owned));
+        // is removed. Whether an absolute one lies inside cannot be told from
+        // its spelling: either path may lead through a symlink.
+        let relist_doomed = backup_enabled && backup_dir_owned.is_some();
         let apply_flat_chain = Arc::clone(&flat_chain);
         let apply_merge_chain = Arc::clone(&merge_chain);
-        let mut plans: Vec<DirPlan> =
+        let mut plans: Vec<io::Result<DirPlan>> =
             crate::parallel_io::map_blocking(dirs_to_scan, threshold, move |dir_relative| {
                 let dest_dir_owned = &plan_dest_dir;
                 let dest_path = if dir_relative.as_os_str() == "." {
@@ -1757,7 +1766,7 @@ impl ReceiverContext {
                 let mut plan = DirPlan::default();
 
                 let Some(keep) = dir_children.get(&dir_relative) else {
-                    return plan;
+                    return Ok(plan);
                 };
 
                 #[cfg(unix)]
@@ -1783,7 +1792,7 @@ impl ReceiverContext {
                         Ok(iter) => iter,
                         Err(error) => {
                             plan.unlisted = DeleteNotice::list_failed(&dest_path, error);
-                            return plan;
+                            return Ok(plan);
                         }
                     }
                 };
@@ -1792,7 +1801,7 @@ impl ReceiverContext {
                     Ok(iter) => iter,
                     Err(error) => {
                         plan.unlisted = DeleteNotice::list_failed(&dest_path, error);
-                        return plan;
+                        return Ok(plan);
                     }
                 };
 
@@ -1806,7 +1815,7 @@ impl ReceiverContext {
                 // reloads onto its own clone of the merge chain.
                 let mut local_chain = if needs_perdir_merge {
                     let mut chain = (*merge_chain).clone();
-                    chain.reload_for_directory(dest_dir_owned, &dir_relative);
+                    chain.reload_for_directory(dest_dir_owned, &dir_relative)?;
                     Some(chain)
                 } else {
                     None
@@ -1815,7 +1824,12 @@ impl ReceiverContext {
                 // upstream: generator.c:delete_in_dir() emits this at
                 // `DEBUG_GTE(DEL, 2)` for every destination directory whose
                 // contents are scanned for deletion.
-                debug_log!(Del, 2, "delete_in_dir({})", dest_path.display());
+                debug_log!(
+                    Del,
+                    2,
+                    "delete_in_dir({})",
+                    fast_io::plain_path(&dest_path).display()
+                );
 
                 #[cfg(unix)]
                 let mut listed: Vec<(std::ffi::OsString, bool, bool)> = read_dir_iter
@@ -1939,7 +1953,7 @@ impl ReceiverContext {
                             &mut filter,
                             &mut plan.notices,
                             &mut subtree,
-                        );
+                        )?;
                     let mode = victim_mode(
                         capture_mode,
                         #[cfg(unix)]
@@ -1952,7 +1966,13 @@ impl ReceiverContext {
                     );
                     // upstream: delete.c:delete_item() emits this at
                     // `DEBUG_GTE(DEL, 2)` just before removing the entry.
-                    debug_log!(Del, 2, "delete_item({}) mode={:o}", path.display(), mode);
+                    debug_log!(
+                        Del,
+                        2,
+                        "delete_item({}) mode={:o}",
+                        fast_io::plain_path(&path).display(),
+                        mode
+                    );
 
                     plan.victims.push(PlannedVictim {
                         rel: entry_rel,
@@ -1964,7 +1984,7 @@ impl ReceiverContext {
                         subtree,
                     });
                 }
-                plan
+                Ok(plan)
             });
 
         // upstream: generator.c:339-346 - the directory whose listing failed
@@ -1981,11 +2001,13 @@ impl ReceiverContext {
             plans
                 .iter()
                 .position(|plan| {
-                    if collect_only {
-                        plan.unlisted.is_some()
-                    } else {
-                        plan.list_failed()
-                    }
+                    plan.as_ref().is_ok_and(|plan| {
+                        if collect_only {
+                            plan.unlisted.is_some()
+                        } else {
+                            plan.list_failed()
+                        }
+                    })
                 })
                 .map(|failed| failed + 1)
         };
@@ -1993,7 +2015,11 @@ impl ReceiverContext {
         if let Some(end) = blocked_from {
             plans.truncate(end);
         }
-        for plan in &mut plans {
+        let mut ready = Vec::with_capacity(plans.len());
+        for plan in plans {
+            // A directory whose rules cannot be known ends the run here: the
+            // directories before it are reported, and none has lost an entry.
+            let mut plan = plan?;
             let unlisted = plan.unlisted.take().into_iter().collect();
             io_err_bits |= self.report_delete_notices(writer, dest_dir, unlisted);
             let notices = std::mem::take(&mut plan.notices);
@@ -2002,18 +2028,20 @@ impl ReceiverContext {
             } else {
                 io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
             }
+            ready.push(plan);
         }
 
         #[cfg(unix)]
         let exec_sandbox = sandbox_for_workers;
         let am_root = self.config.am_root().is_set();
-        let per_dir_results: Vec<(DeleteStats, Vec<DeletedEntry>, Vec<DeleteNotice>)> =
-            crate::parallel_io::map_blocking(plans, threshold, move |plan| {
+        let per_dir_results: Vec<SweptDir> =
+            crate::parallel_io::map_blocking(ready, threshold, move |plan| {
                 #[cfg(unix)]
                 let sandbox_ref = exec_sandbox.as_deref();
                 let mut stats = DeleteStats::new();
                 let mut deleted_paths = Vec::new();
                 let mut notices = Vec::new();
+                let mut stop = None;
                 for victim in plan.victims {
                     let PlannedVictim {
                         rel: entry_rel,
@@ -2059,26 +2087,38 @@ impl ReceiverContext {
                                 .parent()
                                 .filter(|parent| !parent.as_os_str().is_empty())
                                 .unwrap_or(Path::new("."));
-                            let mut chain = needs_perdir_merge.then(|| {
-                                let mut chain = (*apply_merge_chain).clone();
-                                chain.reload_for_directory(&dest_dir_owned, parent);
-                                chain
-                            });
-                            let mut filter = match chain.as_mut() {
-                                Some(chain) => DeletionFilter::PerDir(chain),
-                                None => DeletionFilter::Flat(&apply_flat_chain),
+                            let mut relist = || {
+                                let mut chain = if needs_perdir_merge {
+                                    let mut chain = (*apply_merge_chain).clone();
+                                    chain.reload_for_directory(&dest_dir_owned, parent)?;
+                                    Some(chain)
+                                } else {
+                                    None
+                                };
+                                let mut filter = match chain.as_mut() {
+                                    Some(chain) => DeletionFilter::PerDir(chain),
+                                    None => DeletionFilter::Flat(&apply_flat_chain),
+                                };
+                                record_doomed_dir_descendants(
+                                    #[cfg(unix)]
+                                    sandbox_ref,
+                                    &dest_dir_owned,
+                                    &entry_rel,
+                                    &path,
+                                    capture_mode,
+                                    &mut filter,
+                                    &mut notices,
+                                    &mut subtree,
+                                )
                             };
-                            record_doomed_dir_descendants(
-                                #[cfg(unix)]
-                                sandbox_ref,
-                                &dest_dir_owned,
-                                &entry_rel,
-                                &path,
-                                capture_mode,
-                                &mut filter,
-                                &mut notices,
-                                &mut subtree,
-                            )
+                            match relist() {
+                                Ok(emptied) => emptied,
+                                // This victim and the ones after it stay.
+                                Err(error) => {
+                                    stop = Some(error);
+                                    break;
+                                }
+                            }
                         } else {
                             emptied
                         };
@@ -2158,7 +2198,12 @@ impl ReceiverContext {
                         }
                     }
                 }
-                (stats, deleted_paths, notices)
+                SweptDir {
+                    stats,
+                    entries: deleted_paths,
+                    notices,
+                    stop,
+                }
             });
 
         // upstream: generator.c:330-331 - the parallel scan above ran the
@@ -2170,15 +2215,18 @@ impl ReceiverContext {
         let mut combined = DeleteStats::new();
         let mut all_deleted: Vec<DeletedEntry> = Vec::new();
         // (populated below; reordered post-loop by order_deletions_upstream)
-        for (s, deleted_paths, notices) in per_dir_results {
-            io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
+        let mut stop = None;
+        for swept in per_dir_results {
+            let s = swept.stats;
+            io_err_bits |= self.report_delete_notices(writer, dest_dir, swept.notices);
             combined.files = combined.files.saturating_add(s.files);
             combined.dirs = combined.dirs.saturating_add(s.dirs);
             combined.symlinks = combined.symlinks.saturating_add(s.symlinks);
             combined.devices = combined.devices.saturating_add(s.devices);
             combined.specials = combined.specials.saturating_add(s.specials);
 
-            all_deleted.extend(deleted_paths);
+            all_deleted.extend(swept.entries);
+            stop = stop.or(swept.stop);
         }
 
         // Emit the `deleting`/`*deleting` lines in upstream's deterministic
@@ -2223,10 +2271,18 @@ impl ReceiverContext {
         }
         // A remembered plan keeps its kept directories so the replay names
         // them in order; nothing was removed or failed yet.
-        let all_deleted = all_deleted
-            .into_iter()
-            .filter(|entry| collect_only || entry.is_removed())
-            .collect();
+        let remembered = if collect_only {
+            all_deleted
+        } else {
+            self.record_daemon_log_deletions(all_deleted.iter().filter(|entry| entry.is_removed()));
+            Vec::new()
+        };
+
+        // The stop ends the run only now: the workers had already deleted
+        // entries, and each of them has been reported.
+        if let Some(stop) = stop {
+            return Err(stop);
+        }
 
         if blocked {
             self.io_error_blocks_deletion(io_err_bits, writer);
@@ -2234,7 +2290,7 @@ impl ReceiverContext {
 
         // Only the serial executor above enforces a cap, so nothing is skipped
         // on this path.
-        Ok((combined, 0, io_err_bits, all_deleted))
+        Ok((combined, 0, io_err_bits, remembered))
     }
 
     /// Records a directory this run just created, for a delete pass that runs
@@ -2539,7 +2595,7 @@ impl ReceiverContext {
         limit: u64,
         budget_used: u64,
         remember: bool,
-    ) -> io::Result<(DeleteStats, u64, i32, Vec<DeletedEntry>)> {
+    ) -> io::Result<(DeleteStats, u64, i32)> {
         let mut state = self.capped_delete_state(
             dest_dir,
             #[cfg(unix)]
@@ -2615,7 +2671,7 @@ impl ReceiverContext {
             let mut local_chain = if needs_perdir_merge {
                 let mut chain = deletion_chain.clone();
                 chain.set_transfer_root(dest_dir.to_path_buf());
-                chain.reload_for_directory(dest_dir, dir_relative);
+                chain.reload_for_directory(dest_dir, dir_relative)?;
                 Some(chain)
             } else {
                 None
@@ -2726,10 +2782,9 @@ impl ReceiverContext {
             combined,
             skipped,
             io_err_bits,
-            logged,
             ..
         } = state;
-        Ok((combined, skipped, io_err_bits, logged.unwrap_or_default()))
+        Ok((combined, skipped, io_err_bits))
     }
 
     /// The receiver's complete deletion tally: the `--delete` sweep plus the
@@ -2814,12 +2869,11 @@ impl ReceiverContext {
             server_mode: !self.config.connection.client_mode,
             protocol: self.protocol.as_u8(),
             backup: self.config.flags.backup,
-            backup_dir: self.config.backup_dir.as_deref().map(PathBuf::from),
+            backup_dir: self.config.backup_dir.clone(),
             backup_suffix: self.config.effective_backup_suffix().to_owned(),
             metadata_opts: self.build_metadata_options(),
             backup_dir_cache: Arc::clone(&self.backup_dir_cache),
             dry_run: self.config.flags.dry_run,
-            logged: self.captures_victim_modes().then(Vec::new),
             receiver: self,
             writer,
         };
@@ -2831,9 +2885,6 @@ impl ReceiverContext {
         // upstream: delete.c:217-218 - a capped child bumps the same
         // `skipped_deletes` the delete sweeps do.
         self.add_skipped_deletes(state.skipped);
-        if let Some(logged) = state.logged.take() {
-            self.record_daemon_log_make_room_deletions(&logged);
-        }
         let removed = state.combined;
         // upstream: `stats.deleted_files` is one global counter, so the entries
         // cleared to make room land in the same `--stats` breakdown and the same
@@ -2923,9 +2974,6 @@ struct CappedDeleteState<'w, W: ?Sized> {
     backup_dir_cache: Arc<engine::BackupDirCache>,
     /// `--dry-run`: report and count each victim without removing it.
     dry_run: bool,
-    /// Entries removed so far, recorded only when a daemon log will render
-    /// them (see [`ReceiverContext::captures_victim_modes`]).
-    logged: Option<Vec<DeletedEntry>>,
     /// Routes the pass's notices the way every other receiver notice goes.
     receiver: &'w ReceiverContext,
     writer: &'w mut W,
@@ -3079,7 +3127,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         };
         sort_reverse_dirlist_by(&mut children, |child| (Path::new(&child.0), child.1));
 
-        let guard = filter.enter(path);
+        let guard = filter.enter(path)?;
         let mut all_removed = true;
         for (child_name, child_is_dir, child_is_symlink) in children {
             let child_rel = rel.join(&child_name);
@@ -3275,7 +3323,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         is_dir: bool,
         is_symlink: bool,
     ) -> io::Result<bool> {
-        let mode = self.logged.is_some().then(|| {
+        let mode = self.receiver.captures_victim_modes().then(|| {
             victim_mode(
                 true,
                 #[cfg(unix)]
@@ -3290,14 +3338,20 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         let result = self.raw_unlink(rel, path, is_dir);
         match result {
             Ok(()) => {
-                if let (Some(logged), Some(mode)) = (self.logged.as_mut(), mode) {
-                    logged.push(DeletedEntry {
+                // upstream: log.c:1012-1016 log_delete() - written as each entry
+                // goes, so a run that ends early has logged what it deleted.
+                // The contents of a directory cleared to make room are logged
+                // too, as delete.c:126 strips DEL_MAKE_ROOM before it recurses.
+                // The directory itself (delete.c:242) is removed by the caller
+                // and never gets here.
+                if let Some(mode) = mode {
+                    self.receiver.record_daemon_log_deletions([&DeletedEntry {
                         rel: rel.to_path_buf(),
                         is_dir,
                         is_symlink,
                         mode,
                         removal: Removal::Removed,
-                    });
+                    }]);
                 }
                 self.deleted = self.deleted.saturating_add(1);
                 if is_dir {
@@ -3773,7 +3827,8 @@ mod tests {
             &mut DeletionFilter::Flat(&filters::FilterChain::empty()),
             &mut Vec::new(),
             &mut out,
-        );
+        )
+        .unwrap();
 
         let mut got: Vec<String> = out
             .iter()

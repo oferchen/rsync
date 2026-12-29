@@ -60,7 +60,8 @@ struct HookRequest {
 }
 
 impl HookRequest {
-    /// Builds both values from the client's argument vector.
+    /// Builds both values from the last list that the client sent, and
+    /// `arguments` also from the `early` list of a client that used `-s`.
     ///
     /// `module_root` is where the session finds the module now. `sanitize`
     /// says whether paths are taken relative to it, as opposed to a module
@@ -69,24 +70,28 @@ impl HookRequest {
     /// upstream: io.c:1500-1532 `read_args()` puts `rsyncd` first and passes
     /// each line after the `.` through `glob_expand_module()`
     /// (util1.c:884-917), which removes the module's name.
-    /// clientserver.c:619-620 names a missing request.
+    /// clientserver.c:619-620 names a missing request, and :623-631 writes the
+    /// words of both lists.
     fn new(
+        early: &[String],
         client_args: &[String],
         module_name: &str,
         module_root: &std::path::Path,
         sanitize: bool,
     ) -> Self {
-        let options = client_args.iter().position(|arg| arg == ".");
-        let options = options.map_or(client_args.len(), |dot| dot + 1);
         let mut arguments = vec!["rsyncd".to_owned()];
-        arguments.extend_from_slice(&client_args[..options]);
-        for tail in extract_module_relative_paths(client_args, module_name) {
-            for path in expand_hook_path(module_root, &tail) {
-                arguments.push(match path.as_str() {
-                    _ if sanitize => path,
-                    "." => "/".to_owned(),
-                    _ => format!("/{path}"),
-                });
+        for list in [early, client_args] {
+            let options = list.iter().position(|arg| arg == ".");
+            let options = options.map_or(list.len(), |dot| dot + 1);
+            arguments.extend_from_slice(&list[..options]);
+            for tail in extract_module_relative_paths(list, module_name) {
+                for path in expand_hook_path(module_root, &tail) {
+                    arguments.push(match path.as_str() {
+                        _ if sanitize => path,
+                        "." => "/".to_owned(),
+                        _ => format!("/{path}"),
+                    });
+                }
             }
         }
         Self {
@@ -220,7 +225,7 @@ mod daemon_request_line_tests {
             let options = ["--server", "--sender", "-r", "."];
             let argv = args(&[&options, operands].concat());
             for (sanitize, paths) in [(true, plain), (false, chrooted)] {
-                let seen = HookRequest::new(&argv, "m", dir.path(), sanitize);
+                let seen = HookRequest::new(&[], &argv, "m", dir.path(), sanitize);
                 assert_eq!(seen.request, operands.join(" "));
                 let expected = [&["rsyncd"], &options[..], paths].concat();
                 assert_eq!(seen.arguments, expected, "{operands:?} {sanitize}");
@@ -231,10 +236,10 @@ mod daemon_request_line_tests {
         {
             std::fs::write(dir.path().join("a/n\\b"), "").expect("file");
             let argv = args(&["--server", ".", "m/a/n*"]);
-            let seen = HookRequest::new(&argv, "m", dir.path(), true);
+            let seen = HookRequest::new(&[], &argv, "m", dir.path(), true);
             assert_eq!(seen.arguments[3..], ["a/n\\b"]);
         }
-        let seen = HookRequest::new(&args(&["--server", "."]), "m", dir.path(), true);
+        let seen = HookRequest::new(&[], &args(&["--server", "."]), "m", dir.path(), true);
         assert_eq!(seen.request, "(NONE)");
         assert_eq!(seen.arguments, ["rsyncd", "--server", "."]);
     }

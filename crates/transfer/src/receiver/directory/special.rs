@@ -157,7 +157,7 @@ impl ReceiverContext {
             }
             // upstream: generator.c:1699-1713 - the daemon filter is checked
             // before the existence gate and the device/special branch.
-            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry) {
+            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                 continue;
             }
             // upstream: generator.c:1794-1843 - the existence gate precedes
@@ -283,6 +283,19 @@ impl ReceiverContext {
                     }
                 }
 
+                // Apple's mknodat(2) makes no socket, so a nested one is known
+                // to fail. A --fake-super placeholder is a regular file.
+                let skips_socket = entry.file_type() == FileType::Socket
+                    && !self.config.fake_super
+                    && metadata::socket_creation_unsupported(relative_path);
+                // What stands at the name stays then, except a directory.
+                // upstream: generator.c:2512-2526 - only `dir_in_the_way` is
+                // deleted before the node is tried
+                if skips_socket && existing.as_ref().is_some_and(|old| !old.is_dir()) {
+                    self.warn_socket_skipped(writer, dest_dir, &node_path);
+                    continue;
+                }
+
                 // upstream: generator.c:2132 atomic_create(..., del_for_flag) -
                 // one decision for the obstacle: rmdir a directory, back up or
                 // unlink anything else. The refusal is reported inside, so a
@@ -310,12 +323,7 @@ impl ReceiverContext {
                     continue;
                 }
 
-                // Apple's mknodat(2) makes no socket, so a nested one is known
-                // to fail. A --fake-super placeholder is a regular file.
-                if entry.file_type() == FileType::Socket
-                    && !self.config.fake_super
-                    && metadata::socket_creation_unsupported(relative_path)
-                {
+                if skips_socket {
                     self.warn_socket_skipped(writer, dest_dir, &node_path);
                     continue;
                 }
@@ -476,7 +484,7 @@ impl ReceiverContext {
                 continue;
             }
             if !self.skips_as_non_regular(entry)
-                || self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)
+                || self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)?
                 || self.skip_non_regular_by_existence_gate(
                     &mut *writer,
                     entry,

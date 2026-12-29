@@ -97,7 +97,8 @@ impl Fixture {
     }
 
     fn run(&self, way: Way, options: &[&str]) -> (Option<i32>, String) {
-        let binary = env!("CARGO_BIN_EXE_oc-rsync");
+        let binary = test_support::oc_rsync_bin();
+        let binary = binary.to_str().expect("UTF-8 path");
         let root = self.root.display();
         let (source, destination) = match way {
             Way::Push => ("src/".to_owned(), format!("h:{root}/dst/")),

@@ -185,7 +185,7 @@ impl ReceiverContext {
             }
             // upstream: generator.c:1699-1713 - the daemon filter is checked
             // before the symlink branch.
-            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry) {
+            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                 continue;
             }
 
@@ -397,21 +397,23 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "failed to create symlink {} -> {}: {}",
-                    link_path.display(),
+                    self.shown(&link_path).display(),
                     target.display(),
                     e
                 );
-                // Discriminate by error class. EACCES is
-                // the upstream-parity non-fatal class (matches
-                // `generator.c:atomic_create -> do_symlink` where a
-                // permission failure leaves the link missing and the
-                // io_error bit drives the non-zero exit). ELOOP from a
-                // TOCTOU swap on a mid-path component, EOPNOTSUPP from
-                // a sandbox-anchored refusal, and EEXIST on a planted
-                // non-symlink leaf are security boundaries: propagate
-                // so the receiver surfaces a non-zero exit instead of
-                // silently skipping the symlink.
-                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                // Two errors are reported and skipped: a refused permission, and
+                // a parent behind a symlink that leaves the destination. The old
+                // entry behind such a symlink is refused as well, so nothing was
+                // removed for it.
+                //
+                // Any other error ends the run. Upstream goes on after those
+                // too (generator.c:2532-2577), because the old entry is still
+                // in place. Here it is removed first, so a cause that lasts,
+                // such as a full disk, would cost the old entry of every later
+                // symlink.
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    || fast_io::is_symlink_refusal(&e)
+                {
                     // upstream: generator.c:2535-2536 - rsyserr(FERROR_XFER,
                     // errno, "symlink %s -> \"%s\" failed", full_fname(...),
                     // slnk). FERROR_XFER lifts the exit to RERR_PARTIAL (23).
@@ -540,7 +542,7 @@ impl ReceiverContext {
                 continue;
             }
             // upstream: generator.c:1699-1713 - see the unix arm above.
-            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry) {
+            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                 continue;
             }
 
@@ -603,7 +605,7 @@ impl ReceiverContext {
             let mut pre_replace_meta: Option<fast_io::EntryMetadata> = None;
 
             // upstream: generator.c:2002 - quick_check_ok(FT_SYMLINK, ...)
-            if let Ok(existing_target) = std::fs::read_link(&link_path) {
+            if let Ok(existing_target) = fast_io::read_link_target(&link_path) {
                 if existing_target == *target {
                     // upstream: generator.c:2002-2006 - the up-to-date branch
                     // still calls `itemize(fname, file, ndx, 0, &sx, 0, 0, NULL)`.
@@ -722,7 +724,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "failed to create symlink {} -> {}: {}",
-                    link_path.display(),
+                    self.shown(&link_path).display(),
                     target.display(),
                     e
                 );
@@ -993,7 +995,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "failed to resolve deferred hardlink {}: {}",
-                    path.display(),
+                    self.shown(&path).display(),
                     err
                 );
             }
@@ -1131,7 +1133,7 @@ impl ReceiverContext {
                 }
                 // upstream: generator.c:1699-1713 - a follower is refused by
                 // the daemon filter before hard_link_check() links it.
-                if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry) {
+                if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                     continue;
                 }
                 if self.existing_only_skips_follower(entry, dest_dir) {
@@ -1212,7 +1214,7 @@ impl ReceiverContext {
                     &entry_name,
                     leader_idx as i32,
                     leader_idx as i32,
-                    &leader_path.display().to_string(),
+                    &self.shown(&leader_path).display().to_string(),
                 );
 
                 if linked_at_once.is_none() {
@@ -1434,7 +1436,7 @@ impl ReceiverContext {
                     1,
                     "{} => {}",
                     relative_path.display(),
-                    leader_path.display()
+                    self.shown(&leader_path).display()
                 );
             }
 
@@ -1539,6 +1541,7 @@ fn create_windows_symlink(target: &Path, link_path: &Path) -> std::io::Result<()
         Some(parent) => parent.join(target),
         None => target.to_path_buf(),
     };
+    let resolved = fast_io::literal_path(&resolved)?;
     let is_dir = matches!(fs::metadata(&resolved), Ok(meta) if meta.file_type().is_dir());
     if is_dir {
         fast_io::create_directory_symlink_or_junction(target, link_path).map(|_| ())

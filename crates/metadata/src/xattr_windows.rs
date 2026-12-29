@@ -41,7 +41,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use fast_io::to_extended_path;
+use fast_io::literal_path;
 
 /// Suffix NTFS appends to the name of every named data stream.
 const STREAM_SUFFIX: &str = ":$DATA";
@@ -82,7 +82,7 @@ fn stream_path(path: &Path, name: &[u8]) -> io::Result<PathBuf> {
     }
     // Prefix the base path with `\\?\` so the assembled stream path retains
     // long-path support when it reaches `CreateFileW` / `DeleteFileW`.
-    let mut stream = to_extended_path(path).into_owned().into_os_string();
+    let mut stream = literal_path(path)?.into_owned().into_os_string();
     stream.push(":");
     stream.push(name_str);
     stream.push(STREAM_SUFFIX);

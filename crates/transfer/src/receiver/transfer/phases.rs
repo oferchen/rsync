@@ -20,10 +20,11 @@ use protocol::codec::{
 
 use crate::receiver::ReceiverContext;
 use crate::receiver::ndx_stream::{
-    FlistMarkerSink, NdxFrame, NdxStep, NoLazyFlist, StreamRole, read_marker_aware_ndx,
-    read_ndx_and_attrs, read_ndx_step,
+    FlistMarkerSink, NdxFrame, NdxStep, NoLazyFlist, StreamRole, cleared_file_index,
+    read_marker_aware_ndx, read_ndx_and_attrs, read_ndx_step,
 };
 use crate::receiver::stats::SenderStats;
+use crate::receiver::transfer::pipeline::sender_dropped_an_echo;
 use crate::transfer_state::TransferPhase;
 
 /// One generator write that ends a transfer phase.
@@ -114,6 +115,7 @@ impl ReceiverContext {
             loop {
                 self.write_phase_end(writer)?;
                 writer.flush()?;
+                self.read_dry_run_echoes(reader, ndx_read_codec)?;
                 phase += 1;
                 // upstream: receiver.c:708-709 DEBUG_GTE(RECV, 1)
                 debug_log!(Recv, 1, "recv_files phase={}", phase);
@@ -132,6 +134,31 @@ impl ReceiverContext {
 
         self.read_phase_end_ndx_done(ndx_read_codec, reader, "sender final")?;
 
+        Ok(())
+    }
+
+    /// Reads the echoes a dry run left unread, now that the `NDX_DONE` after
+    /// its rows is out. They precede the sender's answer to it
+    /// (sender.c:540-549).
+    ///
+    /// Reads nothing once they are read, so every phase may call it.
+    fn read_dry_run_echoes<R: Read>(
+        &mut self,
+        reader: &mut R,
+        ndx_read_codec: &mut NdxCodecEnum,
+    ) -> io::Result<()> {
+        for _ in 0..std::mem::take(&mut self.dry_run_echoes) {
+            // upstream: rsync.c:417-433 - without do_xfers an echo carries no
+            // xattr values.
+            let Some((ndx, _)) = read_ndx_and_attrs(reader, ndx_read_codec, self, false, false)?
+            else {
+                return Err(sender_dropped_an_echo());
+            };
+            if !self.ndx_is_active(ndx) {
+                return Err(cleared_file_index(ndx));
+            }
+            self.trace_recv_files(ndx);
+        }
         Ok(())
     }
 

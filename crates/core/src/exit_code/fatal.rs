@@ -4,6 +4,7 @@
 use std::io;
 
 use engine::local_copy::upstream_io_error;
+use filters::PerDirMergeStop;
 use transfer::{
     DestRootMkdirError, DestRootSelectError, FilesFromBaseError, ForkPoint, OptionsRejected,
     PeerWriteError, ServerRole,
@@ -50,12 +51,15 @@ pub fn server_who(role: ServerRole, fork_point: &ForkPoint, error: &io::Error) -
 /// and every RERR_PROTOCOL refusal, e.g. exclude.c:1924-1926
 #[must_use]
 pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
-    if metadata::is_corrupt_fake_super(error) || DestRootMkdirError::of(error).is_some() {
+    if metadata::is_corrupt_fake_super(error)
+        || DestRootMkdirError::of(error).is_some()
+        || PerDirMergeStop::of(error).is_some()
+    {
         Some(ExitCode::FileIo)
     } else if DestRootSelectError::of(error).is_some() || FilesFromBaseError::of(error).is_some() {
         Some(ExitCode::FileSelect)
-    } else if OptionsRejected::of(error).is_some() {
-        Some(ExitCode::Syntax)
+    } else if let Some(refusal) = OptionsRejected::of(error) {
+        ExitCode::from_i32(refusal.exit_code())
     } else if PeerWriteError::of(error).is_some() {
         Some(ExitCode::SocketIo)
     } else if error.get_ref().is_some_and(
@@ -123,6 +127,10 @@ pub fn fatal_report_lines(
         // upstream: flist.c:2799-2803 send_file_list() - rsyserr() in the
         // sender, before the first file-list byte.
         lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
+    } else if let Some(stop) = PerDirMergeStop::of(error) {
+        // upstream: exclude.c:1711-1716 - rsyserr() for a filter file that
+        // cannot be opened.
+        lines.push(format!("{}: [{role}] {stop}\n", brand.client_program_name()).into_bytes());
     } else if let Some(failed) = PeerWriteError::of(error) {
         // upstream: io.c:961-967 perform_io() - `rsyserr(FERROR_SOCKET, errno,
         // "write error")` with `msgs2stderr = 1`, so the server's own stderr
@@ -264,6 +272,26 @@ mod tests {
         );
     }
 
+    /// The operator has to learn which file ended the run.
+    #[cfg(unix)]
+    #[test]
+    fn a_per_directory_fifo_is_named_before_the_trailer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fifo = dir.path().join(".rules");
+        fast_io::mkfifo(&fifo, 0o600_u32).expect("mkfifo");
+        let error = filters::read_per_dir_merge_file(&fifo).expect_err("a FIFO");
+        assert_eq!(cause_line_exit_code(&error), Some(ExitCode::FileIo));
+        let lines = fatal_report_lines(&error, ExitCode::FileIo, Role::Generator, Brand::Upstream);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            String::from_utf8_lossy(&lines[0]),
+            format!(
+                "rsync: [generator] failed to open exclude file {}: it is a FIFO\n",
+                fifo.display()
+            )
+        );
+    }
+
     /// A failure upstream prints a cause for is reported with that cause
     /// before the trailer; any other failure gets the trailer alone.
     #[test]
@@ -281,7 +309,7 @@ mod tests {
         assert!(trailer.ends_with('\n'));
 
         let lines = fatal_report_lines(
-            &OptionsRejected.into(),
+            &OptionsRejected::HiddenDirectory.into(),
             ExitCode::Syntax,
             Role::PreForkReceiver,
             Brand::Upstream,
@@ -291,6 +319,15 @@ mod tests {
             lines[0],
             b"Your options have been rejected by the server.\n"
         );
+
+        for (refusal, code) in [
+            (OptionsRejected::HiddenDirectory, ExitCode::Syntax),
+            (OptionsRejected::OneSidedDryRun, ExitCode::Protocol),
+        ] {
+            let error = refusal.into();
+            assert_eq!(cause_line_exit_code(&error), Some(code), "{refusal:?}");
+            assert_eq!(ExitCode::from_io_error(&error), code, "{refusal:?}");
+        }
 
         let plain = io::Error::other("boom");
         let lines = fatal_report_lines(

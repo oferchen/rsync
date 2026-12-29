@@ -34,7 +34,7 @@ impl std::fmt::Display for FilterChainError {
                 write!(
                     f,
                     "failed to read merge file {}: {}",
-                    path.display(),
+                    fast_io::plain_path(path).display(),
                     source
                 )
             }
@@ -42,7 +42,7 @@ impl std::fmt::Display for FilterChainError {
                 write!(
                     f,
                     "failed to parse merge file {}: {}",
-                    path.display(),
+                    fast_io::plain_path(path).display(),
                     message
                 )
             }

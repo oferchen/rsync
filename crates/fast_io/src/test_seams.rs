@@ -9,12 +9,16 @@
 //! A shipped build cannot reach it: the release and packaging builds name
 //! their features explicitly and never include `test-seams`. Even in a test
 //! build that compiles it in (for example `--all-features`), the only way to
-//! arm it is to call `judge_symlink_owner` from Rust. There is no
-//! environment variable, command-line flag, configuration key or file that
-//! does it, so no external input can change what the walk decides.
+//! arm it is to call `judge_symlink_owner` or `fail_mknodat` from Rust. There
+//! is no environment variable, command-line flag, configuration key or file
+//! that does it, so no external input can change what the walk decides or which
+//! system call fails.
 
 use std::ffi::{OsStr, OsString};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Fast path for the walk: false whenever no override is armed, so an
@@ -85,6 +89,63 @@ pub(crate) fn judged_owner(name: &OsStr) -> Option<u32> {
         .as_ref()
         .filter(|(component, _)| component.as_os_str() == name)
         .map(|(_, uid)| *uid)
+}
+
+/// Size queries and reads made by `fast_io::xattr`'s staged re-reads.
+#[cfg(target_os = "linux")]
+static XATTR_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many size queries and reads `fast_io::xattr`'s staged re-reads have
+/// made in this process, for a test to compare before and after one read.
+#[cfg(target_os = "linux")]
+pub fn xattr_calls() -> usize {
+    XATTR_CALLS.load(Ordering::Relaxed)
+}
+
+/// Counts one size query or read for [`xattr_calls`].
+#[cfg(target_os = "linux")]
+pub(crate) fn count_xattr_call() {
+    XATTR_CALLS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The errno that `mknodat(2)` reports, or `0` for the real call.
+static MKNODAT_ERRNO: AtomicI32 = AtomicI32::new(0);
+
+/// Keeps `mknodat(2)` failing; dropping it restores the real call.
+///
+/// Test-only. See the module documentation for why it is inert in shipped
+/// builds.
+#[must_use = "the call works again as soon as the guard is dropped"]
+#[derive(Debug)]
+pub struct MknodatFailureGuard {
+    _private: (),
+}
+
+impl Drop for MknodatFailureGuard {
+    fn drop(&mut self) {
+        MKNODAT_ERRNO.store(0, Ordering::Release);
+    }
+}
+
+/// Makes every `mknodat(2)` of this process fail with `errno`, until the
+/// returned guard is dropped.
+///
+/// A full disk is the usual cause: the old entry could still be removed, and
+/// the new node cannot be made. Nothing is created.
+///
+/// Test-only. See the module documentation for why it is inert in shipped
+/// builds.
+pub fn fail_mknodat(errno: i32) -> MknodatFailureGuard {
+    MKNODAT_ERRNO.store(errno, Ordering::Release);
+    MknodatFailureGuard { _private: () }
+}
+
+/// The armed `mknodat(2)` failure, if any.
+pub(crate) fn mknodat_failure() -> Option<io::Error> {
+    match MKNODAT_ERRNO.load(Ordering::Acquire) {
+        0 => None,
+        errno => Some(io::Error::from_raw_os_error(errno)),
+    }
 }
 
 #[cfg(test)]

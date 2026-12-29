@@ -105,12 +105,12 @@ pub(super) fn try_copy(
                     // StandardCopy (std::fs::copy fallback) does not exercise the
                     // Windows-optimal kernel path; let the executor's normal write
                     // strategy own the bytes so behaviour matches non-Windows.
-                    let _ = std::fs::remove_file(destination);
+                    super::remove_failed_copy(source, destination);
                     None
                 }
             },
             Err(_) => {
-                let _ = std::fs::remove_file(destination);
+                super::remove_failed_copy(source, destination);
                 None
             }
         };
