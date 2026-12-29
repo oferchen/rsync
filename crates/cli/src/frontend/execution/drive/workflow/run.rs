@@ -1,6 +1,6 @@
 #![deny(unsafe_code)]
 
-use super::operands::ensure_transfer_operands_present;
+use super::operands::{ensure_transfer_operands_present, refuse_operand_count};
 use super::preflight::{
     maybe_print_help_or_version, refuse_unsafe_munge_links, resolve_bind_address,
     resolve_desired_protocol, resolve_timeout, validate_feature_support,
@@ -630,7 +630,7 @@ where
 
     let stop_request = match resolve_stop_options(&stop_options) {
         Ok(request) => request,
-        Err(message) => return Err(fail_with_message(message, stderr)),
+        Err(message) => return Err(fail_with_option_error(message, stderr)),
     };
 
     if let Some(code) = maybe_print_help_or_version(
@@ -652,7 +652,7 @@ where
         return Err(refuse_local_remote_option(&refusal, stderr));
     }
 
-    let remainder = match extract_operands(raw_remainder) {
+    let mut remainder = match extract_operands(raw_remainder) {
         Ok(operands) => operands,
         Err(unsupported) => {
             // upstream: options.c:933 option_error() prints the token through
@@ -671,20 +671,28 @@ where
     // A POSIX shell expands wildcards before upstream rsync sees its argv;
     // cmd.exe and PowerShell do not, so the client does it here instead.
     #[cfg(windows)]
-    let remainder = crate::frontend::execution::expand_source_operands(remainder);
+    {
+        remainder = crate::frontend::execution::expand_source_operands(remainder);
+    }
 
-    // upstream: options.c:2673-2676 - with `--files-from` the transferred file
-    // set comes from the list, so a client may name exactly one source root and
-    // one destination. More than two operands, or a lone operand (a missing
-    // destination), is a syntax error (`usage(FERROR); exit RERR_SYNTAX`, exit
-    // 1).
-    if !files_from.is_empty() && (remainder.len() > 2 || remainder.len() == 1) {
-        let message = rsync_error!(
-            1,
-            "--files-from requires a single source and a single destination argument"
-        )
-        .with_role(Role::Client);
-        return Err(fail_with_message(message, stderr));
+    // upstream: rsync 3.5.3 options.c parse_arguments() - with `--files-from`
+    // the list names the files, so there is one source and at most one
+    // destination. Without any operand, main.c start_client() prints the usage.
+    if !files_from.is_empty() && (remainder.is_empty() || remainder.len() > 2) {
+        return Err(refuse_operand_count(program_name, stderr));
+    }
+
+    // upstream: options.c parse_arguments() - `if (argc < 2 && !read_batch &&
+    // !am_server) list_only |= 1;`. A single source with no destination implies
+    // list-only mode regardless of transport: a local path (`rsync src/`), an
+    // SSH source (`rsync host:path`), or a daemon module (`host::module`,
+    // `rsync://host/module`) all list their contents instead of erroring "need
+    // source and destination".
+    let lists_only_operand = remainder.len() == 1 && read_batch.is_none();
+    // The names of a list replace a local source, so the operands need a
+    // destination to stay apart from it. A listing never uses it.
+    if lists_only_operand && !files_from.is_empty() && !operand_is_remote(&remainder[0]) {
+        remainder.push(std::ffi::OsString::from("."));
     }
 
     // `--protocol` is resolved once operands are known: upstream accepts it on a
@@ -850,7 +858,7 @@ where
         && core::client::local_copy_options_use_server_child(
             &niceness,
             &remote_options,
-            list_only,
+            list_only || lists_only_operand,
             write_batch.is_some() || only_write_batch.is_some() || read_batch.is_some(),
         ))
     .then(|| remainder.first().cloned())
@@ -1146,17 +1154,10 @@ where
 
     // upstream: options.c:812 - `--list-only` sets `list_only = 2`, the explicit
     // form that server_options() forwards as `--list-only` (options.c:2923
-    // `list_only > 1`). The implicit `list_only |= 1` below never reaches 2, so
+    // `list_only > 1`). The implicit `list_only |= 1` never reaches 2, so
     // it is never forwarded. Capture the explicit bit before the OR.
     let list_only_arg = list_only;
-    // upstream: options.c:2375-2376 - `if (argc < 2 && !read_batch && !am_server)
-    // list_only |= 1;`. A single source with no destination implies list-only
-    // mode regardless of transport: a local path (`rsync src/`), an SSH source
-    // (`rsync host:path`), or a daemon module (`host::module`,
-    // `rsync://host/module`) all list their contents instead of erroring "need
-    // source and destination". The rule is transport-agnostic; `am_server` never
-    // applies on the client path.
-    let list_only = list_only || (transfer_operands.len() == 1 && read_batch.is_none());
+    let list_only = list_only || lists_only_operand;
 
     // upstream: options.c:2386-2387 - relative_paths defaults to 1 when files_from
     let effective_relative = if files_from_active && relative.is_none() {

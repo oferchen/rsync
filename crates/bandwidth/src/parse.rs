@@ -17,6 +17,23 @@ pub use components::BandwidthLimitComponents;
 
 use crate::size_arg::{SizeArgError, parse_size_arg};
 
+/// Largest byte rate `--bwlimit` accepts.
+///
+/// Peers keep the rate as an `int` in KiB, so nothing larger can be forwarded.
+/// Where a pointer has 32 bits, the largest size is the lower bound.
+///
+/// upstream: rsync 3.5.3 options.c parse_arguments(), `OPT_BWLIMIT` -
+/// `bytes_max` is `INT_MAX * 1024 + 511`, or `SIZE_ARG_MAX` when that is less.
+pub const MAX_BANDWIDTH_BYTES: u64 = {
+    let int_kib = i32::MAX as u64 * 1024 + 511;
+    let size_arg_max = (usize::MAX / 2) as u64;
+    if int_kib < size_arg_max {
+        int_kib
+    } else {
+        size_arg_max
+    }
+};
+
 /// Errors returned when parsing a bandwidth limit fails.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
 pub enum BandwidthParseError {
@@ -26,7 +43,7 @@ pub enum BandwidthParseError {
     /// The requested rate was too small (less than 512 bytes per second).
     #[error("bandwidth limit is below the minimum of 512 bytes per second")]
     TooSmall,
-    /// The requested rate overflowed the supported range.
+    /// The requested rate is above [`MAX_BANDWIDTH_BYTES`].
     #[error("bandwidth limit exceeds the supported range")]
     TooLarge,
 }
@@ -89,6 +106,9 @@ pub fn parse_bandwidth_argument(text: &str) -> Result<Option<NonZeroU64>, Bandwi
 
     if bytes < 512 {
         return Err(BandwidthParseError::TooSmall);
+    }
+    if bytes > u128::from(MAX_BANDWIDTH_BYTES) {
+        return Err(BandwidthParseError::TooLarge);
     }
 
     // upstream: options.c:1867 `bwlimit = (size + 512) / 1024` rounds the parsed

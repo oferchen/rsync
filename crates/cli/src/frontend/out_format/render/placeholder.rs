@@ -5,10 +5,9 @@
 //! Maps each `OutFormatPlaceholder` variant to its rendered string value
 //! by inspecting the event, its metadata, and the rendering context.
 
-use std::path::Path;
 use std::time::SystemTime;
 
-use crate::frontend::escape::{EscapeStyle, escape_path};
+use crate::frontend::escape::{EscapeStyle, escape_name, escape_path};
 use crate::{LIST_TIMESTAMP_FORMAT, format_list_permissions};
 use core::client::{ClientEntryKind, ClientEntryMetadata, ClientEvent, ClientEventKind};
 
@@ -97,7 +96,7 @@ pub(super) fn render_placeholder_value(
             // `symlink_target_connector` in the else-branch).
             if let Some(leader) = event.hardlink_leader() {
                 let mut rendered = b" => ".to_vec();
-                rendered.extend_from_slice(&escape_path(leader, escape));
+                rendered.extend_from_slice(&escape_name(leader, escape));
                 Some(rendered)
             } else {
                 match event
@@ -221,71 +220,11 @@ fn transfer_byte_count(
     }
 }
 
-/// Rewrites Windows path separators (`\`) to POSIX `/` in already-escaped
-/// render bytes, leaving `\#ooo` octal escape sequences intact.
-///
-/// Pure and platform-independent so it is unit-testable on every host;
-/// [`escape_render_path`] invokes it only under `cfg(windows)`, where `\` is the
-/// native separator. A naive rewrite of every backslash would corrupt the
-/// leading `\` of a `\#ooo` escape (a non-ASCII name such as `café`, escaped to
-/// `caf\#303\#251` in the default non-`-8` mode, would become `caf/#303/#251`),
-/// so the leading backslash of a `\#` + three-digit sequence is preserved.
-///
-/// upstream: rsync stores filenames with `/` separators before logging
-/// (flist.c), so `filtered_fwrite` never sees a `\` separator; oc-rsync retains
-/// the platform-native separator in storage and normalizes only here, at the
-/// render boundary.
-#[cfg(any(windows, test))]
-fn normalize_render_separators(escaped: &[u8]) -> Vec<u8> {
-    let len = escaped.len();
-    let mut out = Vec::with_capacity(len);
-    let mut i = 0;
-    while i < len {
-        let byte = escaped[i];
-        if byte == b'\\' {
-            // A `\#ddd` escape sequence keeps its backslash; a bare separator
-            // backslash becomes `/`. Mirrors the escape guard in escape.rs.
-            if i + 4 < len
-                && escaped[i + 1] == b'#'
-                && escaped[i + 2].is_ascii_digit()
-                && escaped[i + 3].is_ascii_digit()
-                && escaped[i + 4].is_ascii_digit()
-            {
-                out.extend_from_slice(&escaped[i..i + 5]);
-                i += 5;
-                continue;
-            }
-            out.push(b'/');
-        } else {
-            out.push(byte);
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Escapes a path to raw output bytes, normalizing Windows separators.
-///
-/// upstream: flist.c / log.c - itemize and out-format paths use POSIX
-/// forward-slash separators regardless of host OS. Storage retains the
-/// platform-native form; this normalizes only at the rendering boundary.
-fn escape_render_path(path: &Path, escape: EscapeStyle) -> Vec<u8> {
-    let rendered = escape_path(path, escape);
-    #[cfg(windows)]
-    {
-        normalize_render_separators(&rendered)
-    }
-    #[cfg(not(windows))]
-    {
-        rendered
-    }
-}
-
 /// Renders `%n`: the transfer-relative name, with a trailing slash for a
 /// directory (upstream `log.c:756-757`). It is the sender's name, which keeps
 /// the leading `/` of an absolute `--relative` operand (`flist.c:2887-2888`).
 fn render_name(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
-    let mut rendered = escape_render_path(&event.sender_name(), escape);
+    let mut rendered = escape_name(&event.sender_name(), escape);
     if rendered.last() != Some(&b'/')
         && event.metadata().map(ClientEntryMetadata::kind).map_or_else(
             // `EntryDeleted` rows carry no metadata snapshot, so fall back to the
@@ -309,7 +248,7 @@ fn render_full_path(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
         Some(prefix) => prefix,
         None => event.relative_path(),
     };
-    let mut rendered = escape_render_path(path, escape);
+    let mut rendered = escape_name(path, escape);
     // upstream: log.c:747-748 - `%f` strips a single leading '/' from the joined path.
     if rendered.first() == Some(&b'/') {
         rendered.remove(0);
@@ -408,49 +347,5 @@ mod tests {
     #[test]
     fn format_out_format_mtime_none() {
         assert_eq!(format_out_format_mtime(None), "1970/01/01-00:00:00");
-    }
-
-    // -- normalize_render_separators (pure, tested on all platforms) --
-
-    #[test]
-    fn normalize_render_separators_rewrites_backslashes() {
-        // WHY: upstream logs POSIX `/` separators regardless of host (flist.c
-        // stores `/` before logging); the Windows render path must present
-        // `a\b\c` as `a/b/c`.
-        assert_eq!(normalize_render_separators(b"a\\b\\c"), b"a/b/c".to_vec());
-    }
-
-    #[test]
-    fn normalize_render_separators_preserves_octal_escapes() {
-        // WHY: `café` in the default (non-`-8`) mode escapes to `caf\#303\#251`.
-        // A naive backslash rewrite would corrupt it to `caf/#303/#251`; the
-        // `\#ooo` escape backslash is not a separator and must survive so `%n`
-        // stays byte-faithful to upstream `filtered_fwrite`.
-        assert_eq!(
-            normalize_render_separators(b"caf\\#303\\#251"),
-            b"caf\\#303\\#251".to_vec()
-        );
-    }
-
-    #[test]
-    fn normalize_render_separators_mixed_sep_and_escape() {
-        // Real separators become `/` while an embedded octal escape is kept.
-        assert_eq!(
-            normalize_render_separators(b"dir\\caf\\#303\\#251"),
-            b"dir/caf\\#303\\#251".to_vec()
-        );
-    }
-
-    #[test]
-    fn normalize_render_separators_trailing_backslash_is_separator() {
-        // A backslash with fewer than the 4 trailing bytes of an escape
-        // sequence is a bare separator and is rewritten.
-        assert_eq!(normalize_render_separators(b"a\\"), b"a/".to_vec());
-        assert_eq!(normalize_render_separators(b"a\\#12"), b"a/#12".to_vec());
-    }
-
-    #[test]
-    fn normalize_render_separators_noop_without_backslash() {
-        assert_eq!(normalize_render_separators(b"a/b/c"), b"a/b/c".to_vec());
     }
 }

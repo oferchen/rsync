@@ -44,10 +44,10 @@ pub(crate) use operands::{
     extract_operands, parse_bind_address_argument,
 };
 pub(crate) use options::{
-    ProtocolArg, ProtocolArgError, empty_size_means_zero, legacy_remote_rejection,
-    parse_block_size_argument, parse_checksum_seed_argument, parse_max_alloc_argument,
-    parse_max_delete_argument, parse_modify_window_argument, parse_protocol_version_arg,
-    parse_size_limit_argument, parse_timeout_argument, resolve_iconv_setting,
+    ProtocolArg, ProtocolArgError, legacy_remote_rejection, parse_block_size_argument,
+    parse_checksum_seed_argument, parse_max_alloc_argument, parse_max_delete_argument,
+    parse_modify_window_argument, parse_protocol_version_arg, parse_size_limit_argument,
+    parse_timeout_argument, resolve_iconv_setting,
 };
 #[cfg(windows)]
 pub(crate) use source_glob::expand_source_operands;

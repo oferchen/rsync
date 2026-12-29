@@ -60,8 +60,8 @@ fn parse_bandwidth_argument_terabytes() {
 
 #[test]
 fn parse_bandwidth_argument_petabytes() {
-    let result = parse_bandwidth_argument("1p").unwrap();
-    assert_eq!(result, Some(nz(1024u64 * 1024 * 1024 * 1024 * 1024)));
+    let result = parse_bandwidth_argument("0.001p").unwrap();
+    assert_eq!(result, Some(nz(1_125_899_907_072)));
 }
 
 #[test]

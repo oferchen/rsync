@@ -1188,6 +1188,17 @@ pin_hashsearch_seed() {
     [[ -f "$test_file" ]] || return 0
     python3 "${workspace_root}/tools/ci/pin_upstream_test_seed.py" "$test_file"
 }
+
+# link-dest-symlink-enotsup writes the source and the basis one after the
+# other and expects a hard link. When a second passes in between, their times
+# differ and rsync 3.5.2 copies the file, as oc does. Equal times keep every
+# assertion of the cell and remove the race.
+pin_link_dest_times() {
+    local test_file="${upstream_src_dir}/testsuite/link-dest-symlink-enotsup_test.py"
+    [[ -f "$test_file" ]] || return 0
+    python3 "${workspace_root}/tools/ci/pin_upstream_test_times.py" "$test_file"
+}
+
 # Drive upstream's own runtests.py against oc-rsync.
 #
 # Used for any tree shipping the Python suite - the 3.5.0 release tarball and
@@ -1201,6 +1212,7 @@ run_python_suite_mode() {
     ensure_upstream_src
     skip_rsync_ssl_cell
     pin_hashsearch_seed
+    pin_link_dest_times
 
     echo "==> Building upstream (${upstream_label}) + testsuite helpers..." >&2
     (

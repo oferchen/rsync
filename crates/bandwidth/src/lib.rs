@@ -21,7 +21,8 @@ pub use crate::limiter::{BandwidthLimiter, LimiterChange, LimiterSleep, apply_ef
 #[cfg_attr(docsrs, doc(cfg(feature = "test-support")))]
 pub use crate::limiter::{RecordedSleepIter, RecordedSleepSession, recorded_sleep_session};
 pub use crate::parse::{
-    BandwidthLimitComponents, BandwidthParseError, parse_bandwidth_argument, parse_bandwidth_limit,
+    BandwidthLimitComponents, BandwidthParseError, MAX_BANDWIDTH_BYTES, parse_bandwidth_argument,
+    parse_bandwidth_limit,
 };
 pub use crate::size_arg::{ParsedSize, SizeArgError, parse_size_arg};
 pub use crate::throttle::ThrottlingWriter;

@@ -940,13 +940,12 @@ fn reload_config_sighup_flag_triggers_reload() {
 /// set - proving the enablement is unconditional and not a side effect of
 /// parsing a `SO_KEEPALIVE` directive.
 /// The daemon's socket options follow upstream's set_socket_options(): exact
-/// option names, `IP_TOS` is not one of them, a value on an `OPT_ON` option
-/// is reported, and nothing is fatal - the valid option still reaches the
+/// option names, `IP_TOS` is not one of them, a value that an option cannot
+/// take is reported, and nothing is fatal - the valid option still reaches the
 /// socket.
 ///
-/// upstream: socket.c:799-896 - the `socket_options[]` table and its
-/// `strcmp()` lookup, "Unknown socket option %s" and "syntax error -- %s
-/// does not take a value".
+/// upstream: rsync 3.5.3 socket.c set_socket_options() - the
+/// `socket_options[]` table and its `strcmp()` lookup.
 #[cfg(unix)]
 #[test]
 fn daemon_socket_options_follow_upstream_names_and_warnings() {
@@ -959,7 +958,7 @@ fn daemon_socket_options_follow_upstream_names_and_warnings() {
 
     apply_daemon_socket_options(
         &socket,
-        "tcp_nodelay IP_TOS=16,IPTOS_LOWDELAY=5\tSO_SNDBUF=65536",
+        "tcp_nodelay IP_TOS=16,IPTOS_LOWDELAY=5\tSO_KEEPALIVE=yes SO_SNDBUF=65536",
         log_sink.as_ref(),
     );
 
@@ -969,7 +968,8 @@ fn daemon_socket_options_follow_upstream_names_and_warnings() {
     for expected in [
         "Unknown socket option tcp_nodelay",
         "Unknown socket option IP_TOS",
-        "syntax error -- IPTOS_LOWDELAY does not take a value",
+        "Socket option IPTOS_LOWDELAY does not take a value",
+        "Invalid integer value for socket option SO_KEEPALIVE",
     ] {
         assert!(
             contents.contains(expected),

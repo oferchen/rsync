@@ -781,18 +781,12 @@ mod daemon_max_alloc_arg_tests {
         }
     }
 
-    /// Every spelling of zero, including the empty value upstream's parser
-    /// reads as 0 (options.c:1178-1181), resolves to the daemon's own
-    /// SIZE_ARG_MAX: bounded, never the unlimited ceiling a literal 0 would be.
+    /// Every spelling of zero resolves to the daemon's own SIZE_ARG_MAX:
+    /// bounded, never the unlimited ceiling a literal 0 would be.
     #[test]
     fn a_wire_supplied_zero_resolves_to_the_ceiling() {
         let restore = ::protocol::effective_max_alloc();
-        for value in [
-            "--max-alloc=0",
-            "--max-alloc=0B",
-            "--max-alloc=0.0M",
-            "--max-alloc=",
-        ] {
+        for value in ["--max-alloc=0", "--max-alloc=0B", "--max-alloc=0.0M"] {
             ::protocol::set_max_alloc(restore);
             assert_eq!(rejection(&[value]), None, "{value} must be accepted");
             assert_eq!(
@@ -802,6 +796,17 @@ mod daemon_max_alloc_arg_tests {
             );
         }
         ::protocol::set_max_alloc(restore);
+    }
+
+    /// An empty value is no way to lift the limit.
+    ///
+    /// upstream: rsync 3.5.3 options.c parse_size_arg() - a size needs a digit.
+    #[test]
+    fn a_wire_supplied_empty_value_is_refused() {
+        assert_eq!(
+            invalid_value_text(&["--max-alloc="]),
+            "--max-alloc= is invalid",
+        );
     }
 
     /// upstream: options.c:1239-1245 - the ceiling still binds a forwarded

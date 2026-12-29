@@ -85,11 +85,11 @@ fn parse_bandwidth_accepts_large_unit_suffixes() {
     let gibibytes = parse_bandwidth_argument("1G").expect("parse succeeds");
     assert_eq!(gibibytes, NonZeroU64::new(1_024u64.pow(3)));
 
-    let tebibytes = parse_bandwidth_argument("2TiB").expect("parse succeeds");
-    assert_eq!(tebibytes, NonZeroU64::new(2 * 1_024u64.pow(4)));
+    let tebibytes = parse_bandwidth_argument("1.5TiB").expect("parse succeeds");
+    assert_eq!(tebibytes, NonZeroU64::new(3 * 1_024u64.pow(4) / 2));
 
-    let pebibytes = parse_bandwidth_argument("3P").expect("parse succeeds");
-    assert_eq!(pebibytes, NonZeroU64::new(3 * 1_024u64.pow(5)));
+    let pebibytes = parse_bandwidth_argument("0.001P").expect("parse succeeds");
+    assert_eq!(pebibytes, NonZeroU64::new(1_125_899_907_072));
 }
 
 #[test]
@@ -323,15 +323,25 @@ fn parse_bandwidth_boundary_minimum_value() {
     assert_eq!(below_minimum, BandwidthParseError::TooSmall);
 }
 
+/// The rate travels to the peer as an `int` in KiB. A larger one was accepted
+/// here and could only fail there.
+///
+/// Measured with rsync 3.5.3: 2147483647 is accepted, and so is every byte
+/// count that rounds to it.
+#[cfg(target_pointer_width = "64")]
 #[test]
-fn parse_bandwidth_boundary_maximum_u64() {
-    // Values near u64::MAX should work or fail gracefully
-    let large = parse_bandwidth_argument("16383P").expect("parse succeeds");
-    assert!(large.is_some());
-
-    // Values that overflow u64 should be rejected
-    let overflow = parse_bandwidth_argument("16384P").unwrap_err();
-    assert_eq!(overflow, BandwidthParseError::TooLarge);
+fn parse_bandwidth_stops_at_the_largest_int_of_kib() {
+    let largest = NonZeroU64::new(i32::MAX as u64 * 1024);
+    for text in ["2147483647", "2147483647K", "2199023255039b"] {
+        assert_eq!(parse_bandwidth_argument(text), Ok(largest), "{text}");
+    }
+    for text in ["2199023255040b", "2147483648K", "2T-1", "2T", "9999P"] {
+        assert_eq!(
+            parse_bandwidth_argument(text),
+            Err(BandwidthParseError::TooLarge),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -571,14 +581,6 @@ fn parse_bandwidth_handles_adjustment_boundary_at_minimum() {
     // rate (options.c:1831).
     let result = parse_bandwidth_argument("513b-1").expect("parse succeeds");
     assert_eq!(result, NonZeroU64::new(1024));
-}
-
-#[test]
-fn parse_bandwidth_adjustment_overflow_at_max() {
-    // Very large value + adjustment could overflow
-    // 16383P is near max, +1 should still work
-    let result = parse_bandwidth_argument("16383P");
-    assert!(result.is_ok());
 }
 
 #[test]

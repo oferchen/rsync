@@ -60,6 +60,42 @@ pub fn comma_num(num: u64) -> String {
     grouped
 }
 
+/// Renders `num` in units of `mult` (1000, or 1024 for `Ki`, `Mi`, ...) with
+/// three significant digits, or returns `None` when `num` is below `mult`.
+///
+/// The digits are counted after rounding: 9,999 is `10.0K`, and a value that
+/// rounds up to `mult` takes the next unit, so 999,999 is `1.00M`.
+///
+/// upstream: rsync 3.5.3 lib/compat.c `do_big_num()` with `human_flag > 1`.
+#[must_use]
+pub fn unit_num(num: u64, mult: u64) -> Option<String> {
+    const UNITS: [&str; 6] = ["K", "M", "G", "T", "P", "E"];
+
+    let mut scale = 1;
+    let mut steps = 0;
+    while steps < UNITS.len() && num / mult >= scale {
+        scale *= mult;
+        steps += 1;
+    }
+    if steps == 0 {
+        return None;
+    }
+    if steps < UNITS.len() && num as f64 / scale as f64 >= mult as f64 - 0.5 {
+        scale *= mult;
+        steps += 1;
+    }
+
+    let value = num as f64 / scale as f64;
+    // Three digits and the point.
+    let number = [2_usize, 1]
+        .into_iter()
+        .map(|precision| format!("{value:.precision$}"))
+        .find(|text| text.len() <= 4)
+        .unwrap_or_else(|| format!("{value:.0}"));
+    let binary = if mult == 1024 { "i" } else { "" };
+    Some(format!("{number}{}{binary}", UNITS[steps - 1]))
+}
+
 /// Renders `dnum` with `decimal_digits` fraction digits and, from 1000 up in
 /// magnitude, a comma between every group of three integer digits.
 ///
@@ -167,6 +203,53 @@ mod tests {
         assert_eq!(comma_num(4_096), "4,096");
         assert_eq!(comma_num(123_456_789), "123,456,789");
         assert_eq!(comma_num(u64::MAX), "18,446,744,073,709,551,615");
+    }
+
+    /// The column of a listing holds three digits and a unit. Choosing the
+    /// precision before rounding gave `10.00K` and `1000K`, one digit too many.
+    /// Each value is measured with rsync 3.5.3 `-h --list-only`.
+    #[test]
+    fn unit_num_keeps_three_digits_after_rounding() {
+        for (num, expected) in [
+            (1_000, "1.00K"),
+            (9_994, "9.99K"),
+            (9_995, "9.99K"),
+            (9_996, "10.0K"),
+            (9_999, "10.0K"),
+            (99_949, "99.9K"),
+            (99_950, "100K"),
+            (999_499, "999K"),
+            (999_500, "1.00M"),
+            (999_999, "1.00M"),
+            (1_048_575, "1.05M"),
+        ] {
+            assert_eq!(unit_num(num, 1000).as_deref(), Some(expected), "{num}");
+        }
+    }
+
+    /// Measured with rsync 3.5.3 `-hh --list-only`.
+    #[test]
+    fn unit_num_counts_in_1024_steps_for_binary_units() {
+        for (num, expected) in [
+            (1_024, "1.00Ki"),
+            (10_230, "9.99Ki"),
+            (10_239, "10.0Ki"),
+            (102_349, "100Ki"),
+            (1_048_063, "1023Ki"),
+            (1_048_064, "1.00Mi"),
+        ] {
+            assert_eq!(unit_num(num, 1024).as_deref(), Some(expected), "{num}");
+        }
+    }
+
+    /// Below the first unit the caller prints plain digits, and the largest
+    /// value stops at the last unit instead of overflowing the scale.
+    #[test]
+    fn unit_num_covers_the_whole_range() {
+        assert_eq!(unit_num(999, 1000), None);
+        assert_eq!(unit_num(1_023, 1024), None);
+        assert_eq!(unit_num(u64::MAX, 1000).as_deref(), Some("18.4E"));
+        assert_eq!(unit_num(u64::MAX, 1024).as_deref(), Some("16.0Ei"));
     }
 
     /// upstream: lib/compat.c:262-282 `do_big_dnum()` - grouping starts at a

@@ -163,7 +163,12 @@ fn parse_stop_at_internal(input: &str, now: OffsetDateTime) -> Result<SystemTime
         }
         let mut n: i32 = 0;
         while idx < len && bytes[idx].is_ascii_digit() {
-            n = n.checked_mul(10).ok_or(StopAtError::InvalidFormat)? + i32::from(bytes[idx] - b'0');
+            // upstream: rsync 3.5.3 options.c parse_time() - a field that does
+            // not fit an int makes the whole value invalid.
+            n = n
+                .checked_mul(10)
+                .and_then(|tens| tens.checked_add(i32::from(bytes[idx] - b'0')))
+                .ok_or(StopAtError::InvalidFormat)?;
             idx += 1;
         }
         if idx < len && bytes[idx] == b':' {
@@ -579,6 +584,28 @@ mod tests {
     fn stop_at_internal_day_32() {
         let result = parse_with_now("2030-06-32", fixed_local_now());
         assert!(matches!(result, Err(StopAtError::InvalidFormat)));
+    }
+
+    /// The last digit can overflow as well as the multiplication. Unchecked, it
+    /// wrapped to a negative year in a release build, which was then moved into
+    /// this century, so the run stopped at a time nobody asked for; a debug
+    /// build panicked.
+    #[test]
+    fn stop_at_internal_rejects_a_field_above_int_max() {
+        for input in [
+            "2147483648/1/1",
+            "2147483649/1/1",
+            "99999999999/1/1",
+            "2030/2147483649/1",
+            "2030/1/2147483649",
+            "T2147483649:00",
+        ] {
+            let result = parse_with_now(input, fixed_local_now());
+            assert!(
+                matches!(result, Err(StopAtError::InvalidFormat)),
+                "{input}: {result:?}"
+            );
+        }
     }
 
     #[test]

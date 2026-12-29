@@ -200,8 +200,8 @@ fn max_alloc_rejects_negative() {
         .expect_err("negative should fail");
     let rendered = error.to_string();
     assert!(
-        rendered.contains("--max-alloc=-1M is too large"),
-        "expected too-large error, got: {rendered}"
+        rendered.contains("--max-alloc=-1M is invalid"),
+        "expected invalid error, got: {rendered}"
     );
 }
 
@@ -241,12 +241,10 @@ fn max_alloc_rejects_non_numeric() {
 #[test]
 fn max_alloc_argument_resolution_resolves_zero_to_the_ceiling() {
     // upstream: options.c:2121-2122 - `--max-alloc=0` means the largest limit
-    // this build supports, SIZE_MAX/2: bounded, never unlimited. An empty
-    // value is 0 to upstream's parser (strtod("") == 0), so it resolves the
-    // same way.
+    // this build supports, SIZE_MAX/2: bounded, never unlimited.
     use crate::frontend::execution::parse_max_alloc_argument;
     use ::protocol::max_alloc::SIZE_ARG_MAX;
-    for value in ["0", "0K", "0.0", ""] {
+    for value in ["0", "0K", "0.0"] {
         assert_eq!(
             parse_max_alloc_argument(OsStr::new(value)).expect("zero accepted"),
             SIZE_ARG_MAX,
@@ -450,10 +448,10 @@ fn max_alloc_negative_value_produces_error_exit() {
     ]);
     let stderr_text = String::from_utf8_lossy(&stderr);
     assert_ne!(code, 0, "should exit with error for negative --max-alloc");
-    // upstream: options.c:1238-1245 - strtod gives a negative value, which
-    // parse_size_arg() reports as "too large".
+    // upstream: rsync 3.5.3 options.c parse_size_arg() - a size starts with a
+    // digit; 3.5.2 called a negative one "too large".
     assert!(
-        stderr_text.starts_with("rsync: --max-alloc=-512M is too large\n"),
+        stderr_text.starts_with("rsync: --max-alloc=-512M is invalid\n"),
         "cause line, got: {stderr_text}"
     );
 }

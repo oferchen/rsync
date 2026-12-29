@@ -25,8 +25,7 @@ pub(crate) use protocol::{
     ProtocolArg, ProtocolArgError, legacy_remote_rejection, parse_protocol_version_arg,
 };
 pub(crate) use size::{
-    empty_size_means_zero, parse_block_size_argument, parse_max_alloc_argument,
-    parse_size_limit_argument,
+    parse_block_size_argument, parse_max_alloc_argument, parse_size_limit_argument,
 };
 
 #[cfg(test)]

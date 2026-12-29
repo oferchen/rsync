@@ -1867,16 +1867,19 @@ mod module_access_tests {
         assert_eq!(config.checksum_seed, Some(-5));
     }
 
-    // upstream: options.c:1196-1199 - the digit scan leaves the cursor on the
-    // terminator, so an empty value parses as 0. For `--max-size` that means
-    // "exclude every non-empty file", NOT "no limit"; treating it as absent
-    // would ship the files upstream withholds.
+    // upstream: rsync 3.5.3 options.c parse_size_arg() - a size needs a digit.
+    // Taken as 0, an empty `--max-size` left out every non-empty file.
     #[test]
-    fn apply_long_form_args_treats_an_empty_max_size_as_zero() {
+    fn apply_long_form_args_refuses_an_empty_max_size() {
         let args = vec!["--server".to_owned(), "--max-size=".to_owned()];
         let mut config = ServerConfig::default();
-        assert!(apply_long_form_args(&args, &mut config).is_none());
-        assert_eq!(config.file_selection.max_file_size, Some(0));
+        assert_eq!(
+            apply_long_form_args(&args, &mut config),
+            Some(ClientArgRejection::InvalidValue(
+                "--max-size= is invalid".to_owned()
+            ))
+        );
+        assert_eq!(config.file_selection.max_file_size, None);
     }
 
     // upstream: options.c:1850-1859 - a `parse_size_arg` failure aborts option

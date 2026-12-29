@@ -288,12 +288,9 @@ fn parse_tb_decimal() {
 
 #[test]
 fn parse_pb_decimal() {
-    // 1PB = 1,000,000,000,000,000 bytes
-    let result = parse_bandwidth_argument("1PB").unwrap();
-    assert_eq!(
-        result,
-        Some(NonZeroU64::new(1_000_000_000_000_000).unwrap())
-    );
+    // 0.001PB = 1,000,000,000,000 bytes
+    let result = parse_bandwidth_argument("0.001PB").unwrap();
+    assert_eq!(result, Some(NonZeroU64::new(1_000_000_000_000).unwrap()));
 }
 
 #[test]
@@ -442,7 +439,7 @@ fn parse_lowercase_suffixes() {
     assert!(parse_bandwidth_argument("1m").is_ok());
     assert!(parse_bandwidth_argument("1g").is_ok());
     assert!(parse_bandwidth_argument("1t").is_ok());
-    assert!(parse_bandwidth_argument("1p").is_ok());
+    assert!(parse_bandwidth_argument("0.001p").is_ok());
 }
 
 #[test]
@@ -451,7 +448,7 @@ fn parse_uppercase_suffixes() {
     assert!(parse_bandwidth_argument("1M").is_ok());
     assert!(parse_bandwidth_argument("1G").is_ok());
     assert!(parse_bandwidth_argument("1T").is_ok());
-    assert!(parse_bandwidth_argument("1P").is_ok());
+    assert!(parse_bandwidth_argument("0.001P").is_ok());
 }
 
 #[test]

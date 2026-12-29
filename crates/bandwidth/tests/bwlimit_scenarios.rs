@@ -616,7 +616,7 @@ mod parsing_edge_cases {
             ("1m", 1024 * 1024),
             ("1g", 1024 * 1024 * 1024),
             ("1t", 1024u64.pow(4)),
-            ("1p", 1024u64.pow(5)),
+            ("0.001p", 1_125_899_907_072),
         ];
 
         for (input, expected) in cases {

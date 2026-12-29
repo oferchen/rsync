@@ -71,11 +71,11 @@ pub fn pow_u128(base: u32, exponent: u32) -> Result<u128, SizeArgError> {
 /// suffix, and [`SizeArgError::TooLarge`] on overflow or a negative result.
 ///
 /// Deviation from upstream: `,` is always accepted as the separator, whereas
-/// upstream accepts `.` plus the `LC_NUMERIC` decimal point; and a mantissa
-/// with no digits (`K`, `.`) is rejected, whereas upstream's `strtod()` reads
-/// it as zero. Range limits (`min_value`/`max_value`) are left to callers.
+/// upstream accepts `.` plus the `LC_NUMERIC` decimal point. Range limits
+/// (`min_value`/`max_value`) are left to callers.
 ///
-/// upstream: options.c:1187 parse_size_arg()
+/// upstream: rsync 3.5.3 options.c parse_size_arg() - a value without a digit
+/// (empty, `K`, `.`) is invalid; 3.5.2 read it as zero.
 pub fn parse_size_arg(text: &str, def_suf: u8) -> Result<ParsedSize, SizeArgError> {
     // upstream: for (arg = size_arg; isDigit(arg); arg++); one '.'/',' fraction.
     let bytes = text.as_bytes();

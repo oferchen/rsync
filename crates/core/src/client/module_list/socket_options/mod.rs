@@ -17,60 +17,44 @@ mod tests {
     use super::consts;
     #[cfg(not(target_family = "windows"))]
     use super::consts::{IPTOS_LOWDELAY, IPTOS_THROUGHPUT};
-    use super::lookup::{intern_name, lookup_socket_option, parse_socket_option_value};
+    use super::lookup::{intern_name, lookup_socket_option, parse_socket_integer};
     use super::types::SocketOptionKind;
 
+    /// upstream: rsync 3.5.3 socket.c `parse_socket_integer()` - a sign, digits
+    /// and nothing else, up to the limits of an `int`.
     #[test]
-    fn parse_socket_option_value_parses_positive_integers() {
-        assert_eq!(parse_socket_option_value("123"), 123);
-        assert_eq!(parse_socket_option_value("65536"), 65536);
-        assert_eq!(parse_socket_option_value("1"), 1);
-        assert_eq!(parse_socket_option_value("0"), 0);
+    fn parse_socket_integer_accepts_a_whole_int() {
+        for (text, value) in [
+            ("0", 0),
+            ("65536", 65536),
+            ("+70000", 70000),
+            ("-1", -1),
+            ("2147483647", i32::MAX),
+            ("-2147483648", i32::MIN),
+        ] {
+            assert_eq!(parse_socket_integer(text), Some(value), "{text}");
+        }
     }
 
+    /// Read as `atoi()` does, each of these became a number nobody typed.
     #[test]
-    fn parse_socket_option_value_parses_negative_integers() {
-        assert_eq!(parse_socket_option_value("-1"), -1);
-        assert_eq!(parse_socket_option_value("-100"), -100);
-        assert_eq!(parse_socket_option_value("-65536"), -65536);
-    }
-
-    #[test]
-    fn parse_socket_option_value_handles_plus_sign() {
-        assert_eq!(parse_socket_option_value("+123"), 123);
-        assert_eq!(parse_socket_option_value("+0"), 0);
-    }
-
-    #[test]
-    fn parse_socket_option_value_strips_leading_whitespace() {
-        assert_eq!(parse_socket_option_value("  123"), 123);
-        assert_eq!(parse_socket_option_value("\t456"), 456);
-    }
-
-    #[test]
-    fn parse_socket_option_value_handles_trailing_garbage() {
-        assert_eq!(parse_socket_option_value("123abc"), 123);
-        assert_eq!(parse_socket_option_value("456 extra"), 456);
-    }
-
-    #[test]
-    fn parse_socket_option_value_returns_zero_for_empty() {
-        assert_eq!(parse_socket_option_value(""), 0);
-        assert_eq!(parse_socket_option_value("   "), 0);
-    }
-
-    #[test]
-    fn parse_socket_option_value_returns_zero_for_invalid() {
-        assert_eq!(parse_socket_option_value("abc"), 0);
-        assert_eq!(parse_socket_option_value("-"), 0);
-        assert_eq!(parse_socket_option_value("+"), 0);
-        assert_eq!(parse_socket_option_value("-abc"), 0);
-    }
-
-    #[test]
-    fn parse_socket_option_value_clamps_overflow() {
-        assert_eq!(parse_socket_option_value("9999999999999"), i32::MAX);
-        assert_eq!(parse_socket_option_value("-9999999999999"), i32::MIN);
+    fn parse_socket_integer_refuses_everything_else() {
+        for text in [
+            "",
+            "+",
+            "-",
+            "+-1",
+            "12x",
+            "0x10",
+            "yes",
+            " 1",
+            "1 ",
+            "1.5",
+            "2147483648",
+            "9999999999",
+        ] {
+            assert_eq!(parse_socket_integer(text), None, "{text:?}");
+        }
     }
 
     #[test]

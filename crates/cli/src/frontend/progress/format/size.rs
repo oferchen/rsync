@@ -50,39 +50,13 @@ pub(crate) fn format_decimal_bytes(bytes: u64) -> String {
 }
 
 /// Formats a byte count with `K`/`M`/`G`/`T`/`P`/`E` (or `Ki`/`Mi`/... for
-/// base 1024) and upstream 3.5.2 `do_big_num` dynamic precision (`<10` => 2,
-/// `<100` => 1, `>=100` => 0). Values below `base` fall back to
+/// base 1024) and three significant digits. Values below `base` fall back to
 /// comma-grouped decimal digits.
+///
+/// upstream: rsync 3.5.3 lib/compat.c `do_big_num()`.
 pub(crate) fn format_human_bytes(bytes: u64, base: f64) -> String {
-    let mult: u64 = if base >= 1024.0 { 1024 } else { 1000 };
-    let units = ["", "K", "M", "G", "T", "P", "E"];
-    let mut unit_idx = 0usize;
-    let mut powi = 1u64;
-
-    loop {
-        if bytes / mult < powi {
-            break;
-        }
-        if unit_idx + 1 >= units.len() {
-            break;
-        }
-        powi *= mult;
-        unit_idx += 1;
-    }
-
-    if powi > 1 {
-        let whole = bytes / powi;
-        let precision = if whole < 10 {
-            2
-        } else {
-            usize::from(whole < 100)
-        };
-        let value = bytes as f64 / powi as f64;
-        let binary_i = if mult == 1024 { "i" } else { "" };
-        return format!("{value:.precision$}{}{binary_i}", units[unit_idx]);
-    }
-
-    format_decimal_bytes(bytes)
+    let mult = if base >= 1024.0 { 1024 } else { 1000 };
+    logging::unit_num(bytes, mult).unwrap_or_else(|| format_decimal_bytes(bytes))
 }
 
 /// Formats a file size for `--list-only` output, right-aligned to the level's
@@ -192,6 +166,15 @@ mod tests {
         assert_eq!(format_human_bytes(2_201_503, BASE_1024), "2.10Mi");
         assert_eq!(format_human_bytes(1_024, BASE_1024), "1.00Ki");
         assert_eq!(format_human_bytes(1_048_576, BASE_1024), "1.00Mi");
+    }
+
+    /// `-h --list-only` of a 9,999-byte file: rsync 3.5.3 prints `10.0K` where
+    /// 3.5.2 printed `10.00K`.
+    #[test]
+    fn format_list_size_keeps_three_digits_after_rounding() {
+        let size = |bytes, level| format_list_size(bytes, level).trim_start().to_owned();
+        assert_eq!(size(9_999, HumanReadableMode::DecimalUnits), "10.0K");
+        assert_eq!(size(10_239, HumanReadableMode::BinaryUnits), "10.0Ki");
     }
 
     #[test]

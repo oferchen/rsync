@@ -445,6 +445,29 @@ pub fn escape_path(path: &Path, style: EscapeStyle) -> Vec<u8> {
     }
 }
 
+/// Escapes the name of an entry in the transfer, as [`escape_path`] does, with
+/// `/` between its components on every host.
+///
+/// upstream: flist.c `f_name()` holds names with `/`, so no line that rsync
+/// prints about an entry shows the separator of the host.
+pub fn escape_name(name: &Path, style: EscapeStyle) -> Vec<u8> {
+    #[cfg(windows)]
+    {
+        escape_with_slashes(&name.to_string_lossy(), style)
+    }
+    #[cfg(not(windows))]
+    {
+        escape_path(name, style)
+    }
+}
+
+/// Escapes a Windows name. The separators are replaced first: afterwards one
+/// could not be told from the start of a `\#ooo` sequence.
+#[cfg(any(windows, test))]
+fn escape_with_slashes(name: &str, style: EscapeStyle) -> Vec<u8> {
+    escape_for_output(name.replace('\\', "/").as_bytes(), style)
+}
+
 /// Writes `line` and a newline to `out` as one terminal line, escaped with the
 /// process [`terminal_style`].
 ///
@@ -777,6 +800,16 @@ mod tests {
     fn escape_path_ascii() {
         let path = Path::new("src/main.rs");
         assert_eq!(escape_path(path, TERMINAL), b"src/main.rs".to_vec());
+    }
+
+    /// `caf\\#303\\#251` must keep its backslashes when `dir\\` loses its own.
+    #[test]
+    fn a_windows_name_has_slashes_and_whole_escapes() {
+        assert_eq!(
+            escape_with_slashes("dir\\caf\u{e9}", TERMINAL),
+            b"dir/caf\\#303\\#251".to_vec()
+        );
+        assert_eq!(escape_with_slashes("a/b", TERMINAL), b"a/b".to_vec());
     }
 
     #[test]

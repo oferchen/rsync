@@ -14,65 +14,14 @@ use core::{
     rsync_error,
 };
 
-/// Error variants for size specification parsing.
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub(crate) enum SizeParseError {
-    /// Input string is empty or contains only a sign character.
-    Empty,
-    /// Input is a negative number.
-    Negative,
-    /// Input has invalid format or unrecognized suffix.
-    Invalid,
-    /// Parsed value exceeds representable range.
-    TooLarge,
-}
-
-impl From<SizeArgError> for SizeParseError {
-    fn from(error: SizeArgError) -> Self {
-        match error {
-            SizeArgError::Invalid => Self::Invalid,
-            SizeArgError::TooLarge => Self::TooLarge,
-        }
-    }
-}
-
-/// Maps an empty value to `0`, mirroring what upstream's `parse_size_arg` does
-/// with an empty string.
-///
-/// upstream: options.c:1196-1199 - the digit scan leaves `arg` on the string
-/// terminator, so the suffix switch takes `def_suf` and `strtod("")` yields 0.
-///
-/// Applied PER OPTION rather than inside the shared string parser, because
-/// whether the resulting 0 is legal is decided by that option's own
-/// `min_value`: legal for `--block-size`, `--min-size` and `--max-size`
-/// (min 0 - options.c:1808, :1815, :1821), and for `--bwlimit` and
-/// `--max-alloc` (`unlimited_0`, :1827, :2073). Folding the rule into
-/// `parse_size_spec` would silently start accepting an empty value for an
-/// option whose minimum excludes 0.
-///
-/// Measured against rsync 3.5.1: an empty value behaves exactly like `=0` on
-/// each option - and for `--max-size` that EXCLUDES every non-empty file
-/// rather than meaning "no limit", so this is not a "fall back to the
-/// default" rule.
-pub(crate) fn empty_size_means_zero(value: &OsStr) -> &OsStr {
-    if value
-        .to_string_lossy()
-        .trim_matches(|ch: char| ch.is_ascii_whitespace())
-        .is_empty()
-    {
-        return OsStr::new("0");
-    }
-    value
-}
-
 /// Parses a size argument with an optional K/M/G/T/P unit suffix.
 ///
 /// `flag` names the option in error messages (e.g. `"--max-size"`).
 ///
 /// # Errors
 ///
-/// Returns a client-role `Message` with exit code 1 when the value is empty,
-/// negative, malformed, or too large.
+/// Returns a client-role `Message` with exit code 1 when the value has no
+/// digits, is negative, malformed, or too large.
 pub(crate) fn parse_size_limit_argument(value: &OsStr, flag: &str) -> Result<u64, Message> {
     parse_bounded_size(value, flag, None)
 }
@@ -93,19 +42,14 @@ fn parse_bounded_size(value: &OsStr, flag: &str, max: Option<&str>) -> Result<u6
 
 /// Renders a size parse failure as the client diagnostic for `flag`.
 ///
-/// upstream: options.c:1277-1282 parse_size_arg() failure - `"--%s=%s is %s"`
-/// with `err` defaulting to "invalid"; a negative value fails the `strtod`
-/// range check and is "too large" (:1238-1245). `max` is the option's
+/// upstream: rsync 3.5.3 options.c parse_size_arg() - `"--%s=%s is %s"` with
+/// `err` defaulting to "invalid", also for a value that does not start with a
+/// digit: empty, a lone suffix, or negative. `max` is the option's
 /// `(max: ...)` text, present only when upstream passes a `max_value`.
-fn size_parse_error(
-    flag: &str,
-    display: &str,
-    error: SizeParseError,
-    max: Option<&str>,
-) -> Message {
+fn size_parse_error(flag: &str, display: &str, error: SizeArgError, max: Option<&str>) -> Message {
     let text = match error {
-        SizeParseError::Empty | SizeParseError::Invalid => format!("{flag}={display} is invalid"),
-        SizeParseError::Negative | SizeParseError::TooLarge => match max {
+        SizeArgError::Invalid => format!("{flag}={display} is invalid"),
+        SizeArgError::TooLarge => match max {
             Some(max) => format!("{flag}={display} is too large (max: {max})"),
             None => format!("{flag}={display} is too large"),
         },
@@ -149,7 +93,6 @@ const MAX_BLOCK_SIZE_TEXT: &str = "128Ki";
 /// Returns a `Message` with role [`Role::Client`] and exit code 1 on any
 /// rejection, matching upstream's diagnostic style.
 pub(crate) fn parse_max_alloc_argument(value: &OsStr) -> Result<u64, Message> {
-    let value = empty_size_means_zero(value);
     let text = value.to_string_lossy();
     let trimmed = text.trim_matches(|ch: char| ch.is_ascii_whitespace());
     let display = if trimmed.is_empty() {
@@ -163,7 +106,7 @@ pub(crate) fn parse_max_alloc_argument(value: &OsStr) -> Result<u64, Message> {
         // upstream: options.c:1229-1234 - a value that overflows while being
         // scaled is "too large", the same verdict as one past the ceiling, so
         // hand the shared rule a value it rejects on that ground.
-        Err(SizeParseError::TooLarge) => u64::MAX,
+        Err(SizeArgError::TooLarge) => u64::MAX,
         Err(error) => return Err(size_parse_error("--max-alloc", display, error, None)),
     };
 
@@ -196,11 +139,7 @@ pub(crate) fn parse_block_size_argument(value: &OsStr) -> Result<Option<NonZeroU
         trimmed
     };
 
-    let limit = parse_bounded_size(
-        empty_size_means_zero(value),
-        "--block-size",
-        Some(MAX_BLOCK_SIZE_TEXT),
-    )?;
+    let limit = parse_bounded_size(value, "--block-size", Some(MAX_BLOCK_SIZE_TEXT))?;
 
     // upstream: options.c:1837-1847 - min_value 0 accepts `--block-size=0`,
     // which stores block_size = 0 and later falls back to the default.
@@ -214,7 +153,7 @@ pub(crate) fn parse_block_size_argument(value: &OsStr) -> Result<Option<NonZeroU
         return Err(size_parse_error(
             "--block-size",
             display,
-            SizeParseError::TooLarge,
+            SizeArgError::TooLarge,
             Some(MAX_BLOCK_SIZE_TEXT),
         ));
     }
@@ -229,28 +168,15 @@ pub(crate) fn parse_block_size_argument(value: &OsStr) -> Result<Option<NonZeroU
 ///
 /// Delegates the numeric-and-suffix grammar to the shared
 /// [`bandwidth::parse_size_arg`] (upstream's single `options.c:parse_size_arg()`)
-/// with the byte default suffix used by the size limits, and layers the CLI's
-/// sign diagnostics and 64-bit narrowing on top. Supports plain integers,
-/// fractional values (`.`/`,`), binary suffixes (K/M/G/T/P), decimal suffixes
-/// (KB/MB/...), explicit binary suffixes (KiB/...), the byte suffix `B`, and a
-/// single trailing `+1`/`-1` adjustment. A leading `+` is rejected and there is
-/// no exa (`E`) suffix, matching upstream's suffix switch which stops at `P`.
-fn parse_size_spec(text: &str) -> Result<u64, SizeParseError> {
-    if text.is_empty() {
-        return Err(SizeParseError::Empty);
-    }
-
-    // upstream: options.c:parse_size_arg() never strips a leading '+', so
-    // "+100" is rejected. A leading '-' is a negative size, which we reject
-    // with a dedicated diagnostic rather than a generic parse error.
-    let unsigned = match text.strip_prefix('-') {
-        Some("") => return Err(SizeParseError::Empty),
-        Some(_) => return Err(SizeParseError::Negative),
-        None => text,
-    };
-
-    let parsed = parse_size_arg(unsigned, b'b').map_err(SizeParseError::from)?;
-    u64::try_from(parsed.bytes).map_err(|_| SizeParseError::TooLarge)
+/// with the byte default suffix used by the size limits, and layers the 64-bit
+/// narrowing on top. Supports plain integers, fractional values (`.`/`,`),
+/// binary suffixes (K/M/G/T/P), decimal suffixes (KB/MB/...), explicit binary
+/// suffixes (KiB/...), the byte suffix `B`, and a single trailing `+1`/`-1`
+/// adjustment. A leading sign is rejected and there is no exa (`E`) suffix,
+/// matching upstream's suffix switch which stops at `P`.
+fn parse_size_spec(text: &str) -> Result<u64, SizeArgError> {
+    let parsed = parse_size_arg(text, b'b')?;
+    u64::try_from(parsed.bytes).map_err(|_| SizeArgError::TooLarge)
 }
 
 #[cfg(test)]
@@ -267,20 +193,20 @@ mod tests {
 
     #[test]
     fn parse_size_spec_empty() {
-        assert_eq!(parse_size_spec(""), Err(SizeParseError::Empty));
+        assert_eq!(parse_size_spec(""), Err(SizeArgError::Invalid));
     }
 
     #[test]
     fn parse_size_spec_just_sign() {
         // upstream: options.c:parse_size_arg() rejects a bare leading '+'.
-        assert_eq!(parse_size_spec("+"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("-"), Err(SizeParseError::Empty));
+        assert_eq!(parse_size_spec("+"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("-"), Err(SizeArgError::Invalid));
     }
 
     #[test]
     fn parse_size_spec_negative() {
-        assert_eq!(parse_size_spec("-100"), Err(SizeParseError::Negative));
-        assert_eq!(parse_size_spec("-1K"), Err(SizeParseError::Negative));
+        assert_eq!(parse_size_spec("-100"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("-1K"), Err(SizeArgError::Invalid));
     }
 
     #[test]
@@ -295,8 +221,8 @@ mod tests {
     fn parse_size_spec_leading_plus_rejected() {
         // upstream rsync rejects a leading '+' for size args: `--max-size=+100
         // is invalid`. Only bare digits (optionally with a suffix) are valid.
-        assert_eq!(parse_size_spec("+100"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("+1K"), Err(SizeParseError::Invalid));
+        assert_eq!(parse_size_spec("+100"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("+1K"), Err(SizeArgError::Invalid));
     }
 
     #[test]
@@ -314,13 +240,13 @@ mod tests {
     fn parse_size_spec_rejects_non_unit_adjustment() {
         // Only exactly "+1"/"-1" is accepted; anything else is invalid, and a
         // "-1" that would drive the size negative is rejected too.
-        assert_eq!(parse_size_spec("1K-2"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("1K+2"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("1K-10"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("1K-0"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("1K+0"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("1K-1x"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("0-1"), Err(SizeParseError::TooLarge));
+        assert_eq!(parse_size_spec("1K-2"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("1K+2"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("1K-10"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("1K-0"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("1K+0"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("1K-1x"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("0-1"), Err(SizeArgError::TooLarge));
     }
 
     #[test]
@@ -378,8 +304,8 @@ mod tests {
     #[test]
     fn parse_size_spec_exa_suffix_rejected() {
         // upstream's suffix switch stops at 'p'/'P'; there is no exa suffix.
-        assert_eq!(parse_size_spec("1E"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("1e"), Err(SizeParseError::Invalid));
+        assert_eq!(parse_size_spec("1E"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("1e"), Err(SizeArgError::Invalid));
     }
 
     #[test]
@@ -401,41 +327,20 @@ mod tests {
 
     #[test]
     fn parse_size_spec_invalid_suffix() {
-        assert_eq!(parse_size_spec("100X"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("100Q"), Err(SizeParseError::Invalid));
+        assert_eq!(parse_size_spec("100X"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("100Q"), Err(SizeArgError::Invalid));
     }
 
     #[test]
     fn parse_size_spec_invalid_format() {
-        assert_eq!(parse_size_spec("abc"), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec("."), Err(SizeParseError::Invalid));
-        assert_eq!(parse_size_spec(","), Err(SizeParseError::Invalid));
+        assert_eq!(parse_size_spec("abc"), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec("."), Err(SizeArgError::Invalid));
+        assert_eq!(parse_size_spec(","), Err(SizeArgError::Invalid));
     }
 
     #[test]
     fn parse_size_spec_incomplete_binary_suffix() {
-        assert_eq!(parse_size_spec("1Ki"), Err(SizeParseError::Invalid));
-    }
-
-    #[test]
-    fn size_parse_error_eq() {
-        assert_eq!(SizeParseError::Empty, SizeParseError::Empty);
-        assert_eq!(SizeParseError::Negative, SizeParseError::Negative);
-        assert_eq!(SizeParseError::Invalid, SizeParseError::Invalid);
-        assert_eq!(SizeParseError::TooLarge, SizeParseError::TooLarge);
-    }
-
-    #[test]
-    fn size_parse_error_ne() {
-        assert_ne!(SizeParseError::Empty, SizeParseError::Negative);
-        assert_ne!(SizeParseError::Invalid, SizeParseError::TooLarge);
-    }
-
-    #[test]
-    fn size_parse_error_clone() {
-        let err = SizeParseError::Empty;
-        let cloned = err;
-        assert_eq!(err, cloned);
+        assert_eq!(parse_size_spec("1Ki"), Err(SizeArgError::Invalid));
     }
 
     #[test]
@@ -668,22 +573,21 @@ mod tests {
         );
     }
 
-    /// An empty value resolves to 0, which for `--block-size` means "no
-    /// override, use the default" - the same `Ok(None)` that `=0` yields.
+    /// `--block-size=$SIZE` with an unset variable is a mistake, not a request
+    /// for the default size.
     ///
-    /// This previously asserted a rejection, pinning oc's divergence: upstream
-    /// accepts the empty spelling (options.c:1178-1181 + :1808, min 0).
+    /// upstream: rsync 3.5.3 options.c parse_size_arg() - a size needs a digit.
     #[test]
-    fn parse_block_size_argument_empty_resolves_like_zero() {
-        assert_eq!(
-            parse_block_size_argument(&os("")).expect("empty is accepted"),
-            parse_block_size_argument(&os("0")).expect("zero is accepted"),
-        );
-        assert!(
-            parse_block_size_argument(&os(""))
-                .expect("empty is accepted")
-                .is_none()
-        );
+    fn a_size_without_a_digit_is_invalid_for_block_size_and_max_alloc() {
+        for value in ["", "K", ".", "-1"] {
+            let block = parse_block_size_argument(&os(value)).unwrap_err();
+            let expected = format!("--block-size={value} is invalid");
+            assert_eq!(block.text(), expected);
+
+            let alloc = parse_max_alloc_argument(&os(value)).unwrap_err();
+            let expected = format!("--max-alloc={value} is invalid");
+            assert_eq!(alloc.text(), expected);
+        }
     }
 
     #[test]

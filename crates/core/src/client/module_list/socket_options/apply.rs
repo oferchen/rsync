@@ -6,10 +6,8 @@
 
 use std::ffi::OsStr;
 
-use super::lookup::{intern_name, lookup_socket_option, parse_socket_option_value};
-use super::types::ParsedSocketOption;
-#[cfg(not(target_family = "windows"))]
-use super::types::SocketOptionKind;
+use super::lookup::{intern_name, lookup_socket_option, parse_socket_integer};
+use super::types::{ParsedSocketOption, SocketOptionKind};
 
 /// Applies caller-provided socket options to the supplied socket.
 ///
@@ -42,7 +40,7 @@ pub(crate) fn apply_socket_options(socket: &socket2::Socket, options: &OsStr) {
 /// `socket options` / `--sockopts`: upstream uses the single
 /// socket.c:set_socket_options() for all of them, and its `rprintf(FERROR)`
 /// lands wherever the calling process sends errors - the terminal for a
-/// client, the log for a daemon.
+/// client, the log for a daemon. An option whose value is refused is left out.
 pub fn apply_socket_options_reporting(
     socket: &socket2::Socket,
     options: &OsStr,
@@ -72,42 +70,30 @@ pub fn apply_socket_options_reporting(
             continue;
         };
 
-        #[cfg(not(target_family = "windows"))]
-        {
-            match kind {
-                SocketOptionKind::On { .. } => {
-                    // upstream: socket.c:876-879 - an OPT_ON option given a
-                    // value warns (`syntax error -- %s does not take a value`)
-                    // but still applies its fixed value.
-                    if value_str.is_some() {
-                        report(format!("syntax error -- {name} does not take a value"));
-                    }
-                    parsed.push(ParsedSocketOption {
-                        kind,
-                        explicit_value: None,
-                        name: intern_name(name),
-                    });
+        let explicit_value = match kind {
+            // upstream: SOCKOPT_FIXED - the option is left out, not applied
+            // with its fixed value.
+            #[cfg(not(target_family = "windows"))]
+            SocketOptionKind::On { .. } => {
+                if value_str.is_some() {
+                    report(format!("Socket option {name} does not take a value"));
+                    continue;
                 }
-                SocketOptionKind::Bool { .. } | SocketOptionKind::Int { .. } => {
-                    let parsed_value = value_str.map_or(1, parse_socket_option_value);
-                    parsed.push(ParsedSocketOption {
-                        kind,
-                        explicit_value: Some(parsed_value),
-                        name: intern_name(name),
-                    });
-                }
+                None
             }
-        }
-
-        #[cfg(target_family = "windows")]
-        {
-            let parsed_value = value_str.map_or(1, parse_socket_option_value);
-            parsed.push(ParsedSocketOption {
-                kind,
-                explicit_value: Some(parsed_value),
-                name: intern_name(name),
-            });
-        }
+            SocketOptionKind::Bool { .. } | SocketOptionKind::Int { .. } => {
+                let Some(value) = value_str.map_or(Some(1), parse_socket_integer) else {
+                    report(format!("Invalid integer value for socket option {name}"));
+                    continue;
+                };
+                Some(value)
+            }
+        };
+        parsed.push(ParsedSocketOption {
+            kind,
+            explicit_value,
+            name: intern_name(name),
+        });
     }
 
     for option in parsed {
@@ -126,7 +112,7 @@ pub fn apply_socket_options_reporting(
 
 #[cfg(test)]
 mod tests {
-    use super::apply_socket_options;
+    use super::{apply_socket_options, apply_socket_options_reporting};
 
     /// Builds a connected `socket2::Socket`, mirroring the pre-connect socket
     /// `apply_socket_options` runs against (upstream: socket.c:434-435 -
@@ -182,18 +168,54 @@ mod tests {
         handle.join().expect("accept thread completes");
     }
 
-    /// upstream: socket.c:876-879 - an OPT_ON option (e.g. `IPTOS_LOWDELAY`) given
-    /// a value warns (`syntax error -- %s does not take a value`) but still applies
-    /// its fixed value. The value must not turn the option into a fatal error.
+    /// Applies `options` and returns the reported lines.
+    fn reported(socket: &socket2::Socket, options: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+        apply_socket_options_reporting(socket, std::ffi::OsStr::new(options), &mut |line| {
+            lines.push(line);
+        });
+        lines
+    }
+
+    /// `SO_SNDBUF=12x` was applied as 12 without a word: a typo set a tiny
+    /// buffer. The value is refused, the option left alone, and the rest of the
+    /// list still applies.
+    ///
+    /// upstream: rsync 3.5.3 socket.c set_socket_options(), `SOCKOPT_INTEGER`.
+    #[test]
+    fn an_invalid_integer_leaves_the_option_alone() {
+        let (socket, handle) = connected_socket();
+        socket.set_send_buffer_size(65536).expect("set send buffer");
+        let before = socket.send_buffer_size().expect("query send buffer");
+
+        assert_eq!(
+            reported(&socket, "SO_SNDBUF=12x,SO_KEEPALIVE"),
+            ["Invalid integer value for socket option SO_SNDBUF"]
+        );
+        assert_eq!(socket.send_buffer_size().expect("query"), before);
+        assert!(socket.keepalive().expect("query keepalive"));
+
+        drop(socket);
+        handle.join().expect("accept thread completes");
+    }
+
+    /// upstream: rsync 3.5.3 socket.c set_socket_options(), `SOCKOPT_FIXED` -
+    /// an option with a fixed value is refused when it is given one, also an
+    /// empty one. 3.5.2 warned with other words and applied it.
     #[cfg(not(target_family = "windows"))]
     #[test]
-    fn apply_socket_options_opt_on_with_value_still_applies() {
+    fn a_fixed_option_with_a_value_is_refused() {
         let (socket, handle) = connected_socket();
 
-        // IPTOS_LOWDELAY is an IPv4 IP_TOS preset; supplying `=5` is a user error
-        // upstream warns about but still applies the 0x10 preset on an AF_INET
-        // socket. This must return normally (no panic / no fatal error).
-        apply_socket_options(&socket, std::ffi::OsStr::new("IPTOS_LOWDELAY=5"));
+        for options in ["IPTOS_LOWDELAY=5", "IPTOS_LOWDELAY="] {
+            assert_eq!(
+                reported(&socket, options),
+                ["Socket option IPTOS_LOWDELAY does not take a value"]
+            );
+            assert_eq!(socket.tos_v4().expect("query the type of service"), 0);
+        }
+        assert!(reported(&socket, "IPTOS_LOWDELAY").is_empty());
+        assert_ne!(socket.tos_v4().expect("query the type of service"), 0);
 
         drop(socket);
         handle.join().expect("accept thread completes");

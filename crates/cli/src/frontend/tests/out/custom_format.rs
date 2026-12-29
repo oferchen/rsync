@@ -590,7 +590,7 @@ fn out_format_humanizes_with_binary_units() {
         .expect("render binary format");
 
     let rendered = String::from_utf8(output).expect("utf8");
-    assert_eq!(rendered, "2.00K\n");
+    assert_eq!(rendered, "2.00Ki\n");
 }
 
 #[test]

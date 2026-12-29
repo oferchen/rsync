@@ -22,35 +22,15 @@ pub(super) fn format_numeric_value(value: i64, format: &PlaceholderFormat) -> St
     }
 }
 
-/// Formats a value with SI or binary unit suffixes (K, M, G, T, P).
+/// Formats a value with unit suffixes, `K` or `Ki` and up.
 ///
 /// Returns `None` when the absolute value is below the base threshold.
-fn format_with_units(value: i64, base: i64) -> Option<String> {
-    if value.abs() < base {
-        return None;
-    }
-
-    let mut magnitude = value as f64 / base as f64;
-    let negative = magnitude.is_sign_negative();
-    if negative {
-        magnitude = -magnitude;
-    }
-
-    const UNITS: [char; 5] = ['K', 'M', 'G', 'T', 'P'];
-    let mut units = 'P';
-    for (index, candidate) in UNITS.iter().enumerate() {
-        units = *candidate;
-        if magnitude < base as f64 || index == UNITS.len() - 1 {
-            break;
-        }
-        magnitude /= base as f64;
-    }
-
-    if negative {
-        magnitude = -magnitude;
-    }
-
-    Some(format!("{magnitude:.2}{units}"))
+///
+/// upstream: rsync 3.5.3 lib/compat.c `do_big_num()` - the sign goes in front
+/// of the digits of the absolute value.
+fn format_with_units(value: i64, base: u64) -> Option<String> {
+    let text = logging::unit_num(value.unsigned_abs(), base)?;
+    Some(if value < 0 { format!("-{text}") } else { text })
 }
 
 /// Formats a number with comma separators between groups of three digits.
@@ -170,16 +150,14 @@ mod tests {
     fn format_with_units_decimal_kilo() {
         assert_eq!(format_with_units(1000, 1000), Some("1.00K".to_owned()));
         assert_eq!(format_with_units(1500, 1000), Some("1.50K".to_owned()));
-        assert_eq!(
-            format_with_units(999_999, 1000),
-            Some("1000.00K".to_owned())
-        );
+        assert_eq!(format_with_units(9_999, 1000), Some("10.0K".to_owned()));
+        assert_eq!(format_with_units(999_999, 1000), Some("1.00M".to_owned()));
     }
 
     #[test]
     fn format_with_units_binary_kilo() {
-        assert_eq!(format_with_units(1024, 1024), Some("1.00K".to_owned()));
-        assert_eq!(format_with_units(1536, 1024), Some("1.50K".to_owned()));
+        assert_eq!(format_with_units(1024, 1024), Some("1.00Ki".to_owned()));
+        assert_eq!(format_with_units(1536, 1024), Some("1.50Ki".to_owned()));
     }
 
     #[test]
@@ -190,7 +168,10 @@ mod tests {
 
     #[test]
     fn format_with_units_binary_mega() {
-        assert_eq!(format_with_units(1_048_576, 1024), Some("1.00M".to_owned()));
+        assert_eq!(
+            format_with_units(1_048_576, 1024),
+            Some("1.00Mi".to_owned())
+        );
     }
 
     #[test]
@@ -201,7 +182,7 @@ mod tests {
         );
         assert_eq!(
             format_with_units(1_073_741_824, 1024),
-            Some("1.00G".to_owned())
+            Some("1.00Gi".to_owned())
         );
     }
 
@@ -323,7 +304,7 @@ mod tests {
     fn format_numeric_value_binary_units() {
         let format =
             PlaceholderFormat::new(None, PlaceholderAlignment::Right, HumanizeMode::BinaryUnits);
-        assert_eq!(format_numeric_value(1024, &format), "1.00K");
+        assert_eq!(format_numeric_value(1024, &format), "1.00Ki");
         assert_eq!(format_numeric_value(1023, &format), "1,023");
     }
 }

@@ -14,9 +14,9 @@ fn parse_size_limit_argument_rejects_negative() {
         parse_size_limit_argument(OsStr::new("-2"), "--min-size").expect_err("negative rejected");
     let rendered = error.to_string();
     assert!(
-        // upstream: options.c:1238-1245 - strtod gives a negative value,
-        // which parse_size_arg() reports as "too large".
-        rendered.contains("--min-size=-2 is too large"),
+        // upstream: rsync 3.5.3 options.c parse_size_arg() - a size starts
+        // with a digit; 3.5.2 called a negative one "too large".
+        rendered.contains("--min-size=-2 is invalid"),
         "missing detail: {rendered}"
     );
 }

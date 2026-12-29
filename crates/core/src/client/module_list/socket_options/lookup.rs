@@ -1,7 +1,7 @@
 //! Option name resolution and value parsing.
 //!
 //! Maps user-facing option name strings (e.g. `"SO_KEEPALIVE"`) to their
-//! corresponding `SocketOptionKind`, and provides a minimal numeric parser
+//! corresponding `SocketOptionKind`, and provides the integer parser
 //! for option values.
 
 use super::consts;
@@ -108,69 +108,12 @@ pub(super) fn lookup_socket_option(name: &str) -> Option<SocketOptionKind> {
     }
 }
 
-/// Minimal, allocation-free numeric parser for socket option values.
+/// Parses a socket option value: an optional sign, then only digits, within
+/// the range of a C `int`. Anything else is `None`.
 ///
-/// Stricter than `libc::atoi`-style parsing. Clamps into `i32` range.
-pub(super) fn parse_socket_option_value(raw: &str) -> std::ffi::c_int {
-    let mut bytes = raw.trim_start().as_bytes().iter().copied();
-
-    let mut sign = 1i64;
-    let mut value: i64 = 0;
-    let mut digits_consumed = false;
-
-    if let Some(first) = bytes.next() {
-        match first {
-            b'+' => {}
-            b'-' => sign = -1,
-            b'0'..=b'9' => {
-                digits_consumed = true;
-                value = i64::from(first - b'0');
-            }
-            _ => return 0,
-        }
-    } else {
-        return 0;
-    }
-
-    if !digits_consumed {
-        if let Some(byte) = bytes.by_ref().next() {
-            match byte {
-                b'0'..=b'9' => {
-                    digits_consumed = true;
-                    value = i64::from(byte - b'0');
-                }
-                _ => return 0,
-            }
-        } else {
-            return 0;
-        }
-    }
-
-    if digits_consumed {
-        for byte in bytes {
-            match byte {
-                b'0'..=b'9' => {
-                    value = value
-                        .saturating_mul(10)
-                        .saturating_add(i64::from(byte - b'0'));
-                }
-                _ => break,
-            }
-        }
-    }
-
-    let signed = value.saturating_mul(sign);
-    let clamped = signed
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-        .try_into()
-        .unwrap_or_else(|_| {
-            if signed.is_negative() {
-                i32::MIN
-            } else {
-                i32::MAX
-            }
-        });
-    clamped as std::ffi::c_int
+/// upstream: rsync 3.5.3 socket.c `parse_socket_integer()`.
+pub(super) fn parse_socket_integer(raw: &str) -> Option<std::ffi::c_int> {
+    raw.parse().ok()
 }
 
 /// Interns well-known option names into static string slices so error paths
