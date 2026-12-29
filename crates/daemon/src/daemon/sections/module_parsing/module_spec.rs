@@ -197,6 +197,7 @@ fn parse_module_definition(
     default_secrets: Option<&Path>,
     default_incoming_chmod: Option<&str>,
     default_outgoing_chmod: Option<&str>,
+    default_refuse_options: Option<&[String]>,
 ) -> Result<ModuleDefinition, DaemonError> {
     let text = value.to_string_lossy();
     let (name_part, remainder) = text.split_once('=').ok_or_else(|| {
@@ -228,8 +229,8 @@ fn parse_module_definition(
         hosts_deny: Vec::new(),
         auth_users: Vec::new(),
         auth_digest: None,
-        secrets_file: None,
-        refuse_options: Vec::new(),
+        secrets_file: default_secrets.map(Path::to_path_buf),
+        refuse_options: default_refuse_options.unwrap_or_default().to_vec(),
         read_only: true,
         write_only: false,
         numeric_ids: None,
@@ -241,8 +242,8 @@ fn parse_module_definition(
         use_chroot: true,
         use_chroot_explicit: false,
         max_connections: MaxConnections::Unlimited,
-        incoming_chmod: None,
-        outgoing_chmod: None,
+        incoming_chmod: default_incoming_chmod.map(str::to_owned),
+        outgoing_chmod: default_outgoing_chmod.map(str::to_owned),
         fake_super: false,
         insecure_links: false,
         parallel_delta_scan: false,
@@ -310,36 +311,10 @@ fn parse_module_definition(
         module.path = filters::collapse_dot_dot_dirs(&current_dir.join(&module.path));
     }
 
-    if module.auth_users.is_empty() {
-        if module.secrets_file.is_none()
-            && let Some(path) = default_secrets
-        {
-            module.secrets_file = Some(path.to_path_buf());
-        }
-        if module.incoming_chmod.is_none() {
-            module.incoming_chmod = default_incoming_chmod.map(str::to_string);
-        }
-        if module.outgoing_chmod.is_none() {
-            module.outgoing_chmod = default_outgoing_chmod.map(str::to_string);
-        }
-        return Ok(module);
-    }
-
-    if module.secrets_file.is_none() {
-        if let Some(path) = default_secrets {
-            module.secrets_file = Some(path.to_path_buf());
-        } else {
-            return Err(config_error(
-                "module specified 'auth users' but did not supply a secrets file".to_owned(),
-            ));
-        }
-    }
-
-    if module.incoming_chmod.is_none() {
-        module.incoming_chmod = default_incoming_chmod.map(str::to_string);
-    }
-    if module.outgoing_chmod.is_none() {
-        module.outgoing_chmod = default_outgoing_chmod.map(str::to_string);
+    if !module.auth_users.is_empty() && module.secrets_file.is_none() {
+        return Err(config_error(
+            "module specified 'auth users' but did not supply a secrets file".to_owned(),
+        ));
     }
 
     Ok(module)

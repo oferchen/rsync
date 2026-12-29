@@ -106,9 +106,13 @@ fn apply_global_directive(
         // upstream: loadparm.c:do_parameter - every P_STRING/P_PATH parameter
         // accepts an empty value and stores "", which each consumer treats as
         // unset. The empty arms below clear the slot instead of failing the load.
-        "refuseoptions" if value.is_empty() => state.global_refuse_directives.clear(),
+        "refuseoptions" if value.is_empty() => {
+            state.global_refuse_directives.clear();
+            state.module_defaults.refuse_options = Some(Vec::new());
+        }
         "refuseoptions" => {
             let options = parse_refuse_option_list(value);
+            state.module_defaults.refuse_options = Some(options.clone());
 
             // The list is not additive: a second `refuse options` directive
             // replaces the first, leaving exactly one global entry for the
@@ -176,20 +180,24 @@ fn apply_global_directive(
             // daemon template read as `lp_reverse_lookup(-1)`.
             state.module_defaults.reverse_lookup = Some(parsed);
         }
-        "secretsfile" if value.is_empty() => state.global_secrets_file = None,
+        "secretsfile" if value.is_empty() => {
+            state.global_secrets_file = None;
+            state.module_defaults.secrets_file = Some(None);
+        }
         // upstream: authenticate.c:131-159 check_secret() opens the value as
         // given when a client authenticates, so a missing or unusable file
         // fails only that authentication, never the config load.
         "secretsfile" => {
-            store_global_directive(
-                &mut state.global_secrets_file,
-                daemon_parameter_path(value.trim()),
-                canonical,
-                line_number,
-            );
+            let path = daemon_parameter_path(value.trim());
+            state.module_defaults.secrets_file = Some(Some(path.clone()));
+            store_global_directive(&mut state.global_secrets_file, path, canonical, line_number);
         }
-        "incomingchmod" if value.is_empty() => state.global_incoming_chmod = None,
+        "incomingchmod" if value.is_empty() => {
+            state.global_incoming_chmod = None;
+            state.module_defaults.incoming_chmod = Some(None);
+        }
         "incomingchmod" => {
+            state.module_defaults.incoming_chmod = Some(Some(value.to_owned()));
             store_global_directive(
                 &mut state.global_incoming_chmod,
                 value.to_owned(),
@@ -197,8 +205,12 @@ fn apply_global_directive(
                 line_number,
             );
         }
-        "outgoingchmod" if value.is_empty() => state.global_outgoing_chmod = None,
+        "outgoingchmod" if value.is_empty() => {
+            state.global_outgoing_chmod = None;
+            state.module_defaults.outgoing_chmod = Some(None);
+        }
         "outgoingchmod" => {
+            state.module_defaults.outgoing_chmod = Some(Some(value.to_owned()));
             store_global_directive(
                 &mut state.global_outgoing_chmod,
                 value.to_owned(),
@@ -693,7 +705,7 @@ fn apply_global_directive(
         // upstream: daemon-parm.txt:19 - `auth digest` is P_LOCAL, so a global
         // value becomes the floor every module inherits unless it sets its own.
         "authdigest" => {
-            state.module_defaults.auth_digest = normalize_auth_digest(value);
+            state.module_defaults.auth_digest = Some(normalize_auth_digest(value));
         }
         // upstream: `path` is P_LOCAL, so a global value is the path every
         // later module copies unless it sets its own (loadparm.c:394-398).

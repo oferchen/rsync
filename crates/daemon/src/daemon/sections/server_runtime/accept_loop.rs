@@ -160,22 +160,7 @@ fn serve_connections(
     let modules: Arc<Vec<ModuleRuntime>> = Arc::new(modules);
     let motd_lines = Arc::new(motd_lines);
 
-    // Verify required Linux capabilities are present before binding
-    // the listener. A module configured with `uid = root` cannot honour
-    // ownership-changing transfers (`--chown`, `--owner`, `--group`) without
-    // CAP_CHOWN; exiting here with an explicit operator-facing message is
-    // better than failing per-transfer once the daemon is already serving.
-    // On non-Linux targets this is a no-op.
-    if let Err(reason) = preflight_required_capabilities(&modules) {
-        return Err(DaemonError::new(
-            FEATURE_UNAVAILABLE_EXIT_CODE,
-            rsync_error!(
-                FEATURE_UNAVAILABLE_EXIT_CODE,
-                format!("oc-rsyncd: error: {reason}")
-            )
-            .with_role(Role::Daemon),
-        ));
-    }
+    log_missing_chown_capability(&modules, log_sink.as_ref());
 
     // Determine bind addresses from address_family, dual_stack, the explicit
     // `address =` override, and the `OC_RSYNC_DAEMON_ADDRESS_FAMILY` runtime

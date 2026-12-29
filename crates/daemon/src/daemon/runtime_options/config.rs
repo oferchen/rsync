@@ -23,7 +23,7 @@ impl RuntimeOptions {
         }
 
         for (options, origin) in parsed.global_refuse_options {
-            self.inherit_global_refuse_options(options, &origin)?;
+            self.set_global_refuse_options(options, &origin)?;
         }
 
         if let Some((pid_file, origin)) = startup.pid_file {
@@ -173,26 +173,7 @@ impl RuntimeOptions {
             self.motd_lines.extend(parsed.motd_lines);
         }
 
-        let mut modules = parsed.modules;
-        if let Some(global) = &self.global_refuse_options {
-            for module in &mut modules {
-                module.inherit_refuse_options(global);
-            }
-        }
-
-        if let Some(incoming) = self.global_incoming_chmod.as_deref() {
-            for module in &mut modules {
-                module.inherit_incoming_chmod(Some(incoming));
-            }
-        }
-
-        if let Some(outgoing) = self.global_outgoing_chmod.as_deref() {
-            for module in &mut modules {
-                module.inherit_outgoing_chmod(Some(outgoing));
-            }
-        }
-
-        for module in modules {
+        for module in parsed.modules {
             if !seen_modules.insert(module.name.clone()) {
                 return Err(duplicate_module(&module.name));
             }
@@ -202,7 +183,7 @@ impl RuntimeOptions {
         Ok(())
     }
 
-    fn inherit_global_refuse_options(
+    fn set_global_refuse_options(
         &mut self,
         options: Vec<String>,
         origin: &ConfigDirectiveOrigin,
@@ -216,10 +197,6 @@ impl RuntimeOptions {
                 ));
             }
             return Ok(());
-        }
-
-        for module in &mut self.modules {
-            module.inherit_refuse_options(&options);
         }
 
         self.global_refuse_options = Some(options);
@@ -242,10 +219,6 @@ impl RuntimeOptions {
             return Ok(());
         }
 
-        for module in &mut self.modules {
-            module.inherit_incoming_chmod(Some(&value));
-        }
-
         self.global_incoming_chmod = Some(value);
         Ok(())
     }
@@ -264,10 +237,6 @@ impl RuntimeOptions {
                 ));
             }
             return Ok(());
-        }
-
-        for module in &mut self.modules {
-            module.inherit_outgoing_chmod(Some(&value));
         }
 
         self.global_outgoing_chmod = Some(value);

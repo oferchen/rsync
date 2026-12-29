@@ -78,7 +78,11 @@ struct GlobalModuleDefaults {
     /// upstream: daemon-parm.txt:19 marks `auth digest` P_LOCAL, so a global
     /// value is every module's default by the same init_section()/copy_section()
     /// route as `auth users` above.
-    auth_digest: Option<String>,
+    auth_digest: Option<Option<String>>,
+    secrets_file: Option<Option<PathBuf>>,
+    incoming_chmod: Option<Option<String>>,
+    outgoing_chmod: Option<Option<String>>,
+    refuse_options: Option<Vec<String>>,
     /// Global-section assignments of the typed parameters whose value waits
     /// for a connection.
     deferred: DeferredAssignments,
@@ -148,6 +152,22 @@ impl GlobalModuleDefaults {
             auth_digest: copied_or_latest(
                 snapshot.auth_digest.as_ref(),
                 latest.auth_digest.as_ref(),
+            ),
+            secrets_file: copied_or_latest(
+                snapshot.secrets_file.as_ref(),
+                latest.secrets_file.as_ref(),
+            ),
+            incoming_chmod: copied_or_latest(
+                snapshot.incoming_chmod.as_ref(),
+                latest.incoming_chmod.as_ref(),
+            ),
+            outgoing_chmod: copied_or_latest(
+                snapshot.outgoing_chmod.as_ref(),
+                latest.outgoing_chmod.as_ref(),
+            ),
+            refuse_options: copied_or_latest(
+                snapshot.refuse_options.as_ref(),
+                latest.refuse_options.as_ref(),
             ),
             deferred: snapshot.deferred.clone().or(&latest.deferred),
             // `lock file` has a non-NULL built-in default, so a section keeps

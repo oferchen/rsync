@@ -1344,4 +1344,286 @@ mod runtime_options_tests {
             assert_eq!(options.daemon_uid, None, "{text}");
         }
     }
+
+    /// What a module ends up with for one string parameter.
+    type Probe = fn(&ModuleDefinition) -> String;
+
+    /// Every string parameter a module copies from the global section: its
+    /// folded name, two values, whether its built-in default is NULL, and the
+    /// value the module ends up with.
+    ///
+    /// upstream: daemon-parm.txt `Locals:` - the `STRING` and `PATH` entries.
+    const LOCAL_STRINGS: &[(&str, [&str; 2], bool, Probe)] = &[
+        ("authdigest", ["sha512", "sha256"], true, |m| {
+            format!("{:?}", m.auth_digest)
+        }),
+        ("authusers", ["alice", "bob"], true, |m| {
+            format!("{:?}", m.auth_users)
+        }),
+        ("charset", ["utf-8", "latin1"], true, |m| {
+            format!("{:?}", m.charset)
+        }),
+        ("comment", ["one", "two"], true, |m| {
+            format!("{:?}", m.comment)
+        }),
+        ("dontcompress", ["*.a", "*.b"], false, |m| {
+            format!("{:?}", m.dont_compress)
+        }),
+        ("earlyexec", ["one", "two"], true, |m| {
+            format!("{:?}", m.early_exec)
+        }),
+        ("exclude", ["*.a", "*.b"], true, |m| {
+            format!("{:?}", m.exclude)
+        }),
+        ("excludefrom", ["/a", "/b"], true, |m| {
+            format!("{:?}", m.exclude_from)
+        }),
+        ("filter", ["- *.a", "- *.b"], true, |m| {
+            format!("{:?}", m.filter)
+        }),
+        ("gid", ["1", "2"], true, |m| format!("{:?}", m.gid)),
+        ("hostsallow", ["10.0.0.1", "10.0.0.2"], true, |m| {
+            format!("{:?}", m.hosts_allow)
+        }),
+        ("hostsdeny", ["10.0.0.1", "10.0.0.2"], true, |m| {
+            format!("{:?}", m.hosts_deny)
+        }),
+        ("include", ["*.a", "*.b"], true, |m| {
+            format!("{:?}", m.include)
+        }),
+        ("includefrom", ["/a", "/b"], true, |m| {
+            format!("{:?}", m.include_from)
+        }),
+        ("incomingchmod", ["F600", "F640"], true, |m| {
+            format!("{:?}", m.incoming_chmod)
+        }),
+        ("logfile", ["/a", "/b"], true, |m| {
+            format!("{:?}", m.log_file)
+        }),
+        ("logformat", ["%f", "%l"], false, |m| {
+            format!("{:?}", m.log_format)
+        }),
+        ("nameconverter", ["one", "two"], true, |m| {
+            format!("{:?}", m.name_converter)
+        }),
+        ("outgoingchmod", ["F600", "F640"], true, |m| {
+            format!("{:?}", m.outgoing_chmod)
+        }),
+        ("path", ["/srv/a", "/srv/b"], true, |m| {
+            format!("{:?}", m.path)
+        }),
+        ("post-xferexec", ["one", "two"], true, |m| {
+            format!("{:?}", m.post_xfer_exec)
+        }),
+        ("pre-xferexec", ["one", "two"], true, |m| {
+            format!("{:?}", m.pre_xfer_exec)
+        }),
+        ("refuseoptions", ["delete", "compress"], true, |m| {
+            format!("{:?}", m.refuse_options)
+        }),
+        ("secretsfile", ["/a", "/b"], true, |m| {
+            format!("{:?}", m.secrets_file)
+        }),
+        ("syslogtag", ["one", "two"], false, |m| {
+            format!("{:?}", m.syslog_tag)
+        }),
+        ("tempdir", ["/a", "/b"], true, |m| {
+            format!("{:?}", m.temp_dir)
+        }),
+        ("uid", ["1", "2"], true, |m| format!("{:?}", m.uid)),
+    ];
+
+    /// The parameters that need no row in `LOCAL_STRINGS`: every section sets
+    /// its own `name`, the global `lock file` is resolved when the daemon
+    /// starts, and the others are global or hold no string.
+    const NOT_LOCAL_STRINGS: &[&str] = &[
+        "name",
+        "lockfile",
+        "address",
+        "daemonchroot",
+        "daemongid",
+        "daemonuid",
+        "motdfile",
+        "pidfile",
+        "proxyprotocolhosts",
+        "socketoptions",
+        "listenbacklog",
+        "port",
+        "proxyprotocol",
+        "maxconnections",
+        "maxverbosity",
+        "timeout",
+        "syslogfacility",
+        "fakesuper",
+        "forwardlookup",
+        "ignoreerrors",
+        "ignorenonreadable",
+        "insecurelinks",
+        "list",
+        "readonly",
+        "reverselookup",
+        "strictmodes",
+        "transferlogging",
+        "writeonly",
+        "mungesymlinks",
+        "numericids",
+        "opennoatime",
+        "usechroot",
+        "usepam",
+        "paralleldeltascan",
+    ];
+
+    /// Returns `probe` of a module that sets `own`, in a config whose global
+    /// section says `before` above it and `after` below it.
+    fn probe_module(before: &str, own: &str, after: &str, probe: Probe) -> String {
+        let dir = TempDir::new().expect("config dir");
+        let config = dir.path().join("rsyncd.conf");
+        // A secrets file only reaches a module that authenticates.
+        let auth = if [before, own, after].concat().contains("secretsfile") {
+            "auth users = alice"
+        } else {
+            ""
+        };
+        fs::write(
+            &config,
+            format!("{before}\n[m]\n{auth}\n{own}\n[global]\n{after}\n"),
+        )
+        .expect("write config");
+        let options = RuntimeOptions::parse(&[OsString::from("--config"), config.into_os_string()])
+            .expect("the config loads");
+        probe(&options.modules()[0])
+    }
+
+    /// A string parameter that is set to nothing is set: a module's empty value
+    /// switches the global one off, and an empty global value a module copied
+    /// is not replaced by a later one. Losing that distinction applied a global
+    /// `incoming chmod` or `refuse options` the module had switched off.
+    ///
+    /// upstream: loadparm.c:347-348 FN_LOCAL_STRING takes the section's value
+    /// whenever it is not NULL; loadparm.c:394-398 init_section() copies the
+    /// global value when the section starts.
+    #[test]
+    fn an_empty_string_parameter_is_a_set_value() {
+        for &(key, [first, second], default_is_null, probe) in LOCAL_STRINGS {
+            let set = |value: &str| format!("{key} = {value}");
+            let nothing = probe_module("", &set(""), "", probe);
+            let one = probe_module("", &set(first), "", probe);
+            let two = probe_module("", &set(second), "", probe);
+            let unset = probe_module("", "", "", probe);
+            assert_ne!(one, nothing, "{key}: the probe tells the values apart");
+            assert_ne!(one, two, "{key}: the probe tells the values apart");
+
+            let late = if default_is_null { &one } else { &unset };
+            let cases = [
+                (
+                    "the module's empty value",
+                    set(first),
+                    set(""),
+                    String::new(),
+                    &nothing,
+                ),
+                (
+                    "an empty value, global below",
+                    String::new(),
+                    set(""),
+                    set(first),
+                    &nothing,
+                ),
+                (
+                    "the module's own value",
+                    set(first),
+                    set(second),
+                    String::new(),
+                    &two,
+                ),
+                (
+                    "the global value above",
+                    set(first),
+                    String::new(),
+                    String::new(),
+                    &one,
+                ),
+                (
+                    "the first global value",
+                    set(first),
+                    String::new(),
+                    set(second),
+                    &one,
+                ),
+                (
+                    "an empty global value",
+                    set(""),
+                    String::new(),
+                    set(first),
+                    &nothing,
+                ),
+                (
+                    "the global value below",
+                    String::new(),
+                    String::new(),
+                    set(first),
+                    late,
+                ),
+            ];
+            for (rule, before, own, after, expected) in cases {
+                assert_eq!(
+                    &probe_module(&before, &own, &after, probe),
+                    expected,
+                    "{key}: {rule} wins"
+                );
+            }
+        }
+    }
+
+    /// A new daemon parameter must either join the table above or be named as
+    /// one that does not belong there.
+    #[test]
+    fn every_parameter_is_covered_by_the_string_table_or_exempt() {
+        let mut listed: Vec<&str> = LOCAL_STRINGS.iter().map(|row| row.0).collect();
+        listed.extend(NOT_LOCAL_STRINGS);
+        listed.sort_unstable();
+        let mut known: Vec<&str> = PARAMETER_NAMES
+            .iter()
+            .copied()
+            .filter(|name| !name.starts_with("quic"))
+            .collect();
+        known.sort_unstable();
+        assert_eq!(listed, known);
+    }
+
+    /// A `--module` takes the config's global values wherever it stands on the
+    /// command line, keeps its own empty `refuse options`, and stays in its
+    /// place among the modules.
+    #[test]
+    fn a_command_line_module_starts_from_the_global_values() {
+        let dir = TempDir::new().expect("config dir");
+        let config = dir.path().join("rsyncd.conf");
+        fs::write(
+            &config,
+            "refuse options = delete\nincoming chmod = F600\n[c]\npath = /srv/c\n",
+        )
+        .expect("write config");
+        let options = RuntimeOptions::parse(&[
+            OsString::from("--module"),
+            OsString::from("a=/srv/a"),
+            OsString::from("--config"),
+            config.into_os_string(),
+            OsString::from("--module"),
+            OsString::from("z=/srv/z;refuse options="),
+        ])
+        .expect("parse");
+        let seen: Vec<_> = options
+            .modules()
+            .iter()
+            .map(|m| (m.name.as_str(), m.refuse_options.len(), m.incoming_chmod()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("a", 1, Some("F600")),
+                ("c", 1, Some("F600")),
+                ("z", 0, Some("F600")),
+            ]
+        );
+    }
 }
