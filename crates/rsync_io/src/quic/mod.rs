@@ -242,7 +242,7 @@ struct HubState {
     /// Server connections whose stream is ready, awaiting
     /// [`QuicAcceptor::accept`].
     queue: VecDeque<Arc<Shared>>,
-    /// The acceptor was dropped: no further connection will be accepted.
+    /// The acceptor was stopped: no further connection will be accepted.
     accept_closed: bool,
     /// The driver thread has exited.
     driver_exited: bool,
@@ -841,7 +841,8 @@ impl QuicAcceptor {
     ///
     /// May be called any number of times: each call yields the next
     /// connection, in the order their streams became ready. Fails once the
-    /// driver thread has exited (a socket failure).
+    /// driver thread has exited: after a socket failure, or when the last
+    /// connection has ended after [`QuicAcceptor::stop_accepting`].
     ///
     /// # Errors
     ///
@@ -872,10 +873,13 @@ impl QuicAcceptor {
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }
-}
 
-impl Drop for QuicAcceptor {
-    fn drop(&mut self) {
+    /// Stops taking connections; the accepted ones go on.
+    ///
+    /// New clients are refused, and a connection that no
+    /// [`QuicAcceptor::accept`] has returned is closed. Dropping the acceptor
+    /// does the same.
+    pub fn stop_accepting(&self) {
         let queued = {
             let mut hub = self.hub.lock();
             hub.accept_closed = true;
@@ -885,6 +889,18 @@ impl Drop for QuicAcceptor {
         // because nobody accepted them.
         drop(queued);
         self.hub.signal();
+    }
+
+    /// Whether [`QuicAcceptor::stop_accepting`] has not been called.
+    #[must_use]
+    pub fn is_accepting(&self) -> bool {
+        !self.hub.lock().accept_closed
+    }
+}
+
+impl Drop for QuicAcceptor {
+    fn drop(&mut self) {
+        self.stop_accepting();
     }
 }
 
@@ -2223,6 +2239,35 @@ mod tests {
         connector_offering(&acceptor, &[b"later"])
             .connect_server_first(addr, "localhost")
             .expect_err("without a common name there is no connection");
+    }
+
+    /// The sessions of a killed daemon go on over TCP, and nobody new gets one.
+    /// The listener must do the same, and end with the last of them.
+    #[test]
+    fn a_stopped_acceptor_serves_only_what_it_accepted() {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let acceptor =
+            QuicAcceptor::from_socket_server_first(socket, &QuicServerIdentity::Ephemeral)
+                .expect("bind acceptor");
+        let connector = QuicConnector::new(acceptor.certificate()).expect("connector");
+        let (mut server, mut client) = greet(&acceptor, &connector, b"hello");
+        acceptor.stop_accepting();
+        assert!(!acceptor.is_accepting());
+
+        let addr = acceptor.local_addr().expect("local addr");
+        let error = connector
+            .connect_server_first(addr, "localhost")
+            .expect_err("the listener has stopped");
+        assert_ne!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+
+        server.write_all(b"more").expect("write");
+        let mut got = [0u8; 4];
+        client.read_exact(&mut got).expect("read");
+        assert_eq!(&got, b"more");
+
+        drop(server);
+        drop(client);
+        acceptor.accept().expect_err("every connection has ended");
     }
 
     /// The other half: a later daemon may prefer a new name, and this client

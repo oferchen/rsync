@@ -315,6 +315,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - The first Ctrl-C ends a QUIC transfer that waits for the daemon, as over TCP: exit 20, and `--partial` keeps its file. It took effect only when the daemon sent something. The end of a QUIC connection waits at most a minute for a peer that takes no more data
 - A QUIC client cannot use memory of the daemon that nobody counts. The daemon accepts no stream but its own, no datagrams, no change of the client's address and only QUIC version 1. The relay of a connection ends with its session, and one connection that cannot be served no longer ends the QUIC listener (#8663)
 - A QUIC transfer survives silence. 30 seconds without data, for example while the daemon read a large file, ended it with exit 30. It is given up after 15 minutes without an answer, as TCP does, exit 10. `--timeout`, the daemon's `timeout` and `--contimeout` work over QUIC, exit 30 and 35; they had no effect (#8668, #8669)
+- On Linux, running QUIC transfers survive `kill -9` of the daemon, as over TCP. New clients are refused, and the process that holds the port ends with the last transfer. A new daemon on the same port still cuts them off
 - Daemon settings `auth digest`, `insecure links` and `proxy protocol hosts` (#7350, #7484, #7648)
 - The daemon honours `open noatime` in a module and accepts `--log-file-format` (#6850, #8047)
 - The daemon finds out whether it may use chroot, and splits a module path at `/./` (#6862)

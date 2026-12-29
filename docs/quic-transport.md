@@ -433,10 +433,18 @@ answer for 15 minutes ends it. `--timeout` counts the data of rsync, not these
 packets: a daemon that hangs is noticed although its host answers. A handshake
 may take 30 seconds without `--contimeout`.
 
-A client or daemon host that vanishes without a close, for example after
-`kill -9`, is noticed only by these limits. The kernel would close a TCP
-connection at once. Set `timeout` in `oc-rsyncd.conf` if such sessions must not
+A client that vanishes without a close, for example after `kill -9`, is noticed
+only by these limits, and so is a daemon that dies with all its processes. The
+kernel would close a TCP connection at once. Set `timeout` in `oc-rsyncd.conf` if such sessions must not
 hold a `max connections` slot for 15 minutes.
+
+**A killed daemon.** After `kill -9` of the daemon alone, on Linux, running QUIC
+transfers go on to their end, as over TCP, and new clients are refused. A new
+daemon can start on the same port at once, but it then receives the packets of
+the old transfers too. These stop and end with exit 10 after 15 minutes, or 30
+after `--timeout`. Over TCP they would go on. On other systems a killed daemon
+takes its QUIC transfers with it. A normal stop waits for running transfers, as
+over TCP. systemd ends all processes of a service that it stops or restarts.
 
 Where the table says 10, a pull that has begun to receive files ends with 12,
 as over TCP and as in rsync: its receiving side is two processes, and the

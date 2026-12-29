@@ -2797,8 +2797,7 @@ fn quic_session_reaches_rsyncd_greeting_parity_with_tcp() {
             local: acceptor.local_addr().expect("quic local"),
             client_identity: None,
         };
-        let handed_off = hand_off_quic_stream(stream, &record, &front_end);
-        assert!(matches!(handed_off, HandOff::Relayed), "{handed_off:?}");
+        hand_off_quic_stream(stream, &record, &front_end).expect("hand off");
         // Keep the acceptor, and so the endpoint driver, alive until the
         // session is done with the connection.
         acceptor
@@ -2895,8 +2894,7 @@ fn relayed_connection() -> RelayedConnection {
     let (acceptor, stream, dial) = waiting_quic_client();
     let record = relay_record(&acceptor, &stream);
     let (daemon_end, front_end) = platform::fd_pass::fd_channel_pair().expect("fd channel");
-    let handed_off = hand_off_quic_stream(stream, &record, &front_end);
-    assert!(matches!(handed_off, HandOff::Relayed), "{handed_off:?}");
+    hand_off_quic_stream(stream, &record, &front_end).expect("hand off");
     let mut buf = [0u8; platform::fd_pass::MAX_RECORD];
     let (_, fds) = daemon_end
         .recv(&mut buf)
@@ -2937,19 +2935,20 @@ fn a_relay_ends_with_its_session() {
     assert_eq!(read.expect("end of file"), 0);
 }
 
-/// The front process serves many connections. Only the loss of its parent may
-/// end it.
+/// A connection that nobody will serve must end. Its client would wait for a
+/// greeting that never comes.
 #[cfg(all(unix, feature = "quic"))]
 #[test]
-fn a_hand_off_reports_a_lost_parent() {
+fn a_connection_ends_when_the_parent_is_gone() {
     let (acceptor, mut stream, dial) = waiting_quic_client();
     stream.write_all(b"hello\n").expect("greeting");
-    let _client = dial.join().expect("client thread");
+    let mut client = dial.join().expect("client thread");
     let record = relay_record(&acceptor, &stream);
     let (daemon_end, front_end) = platform::fd_pass::fd_channel_pair().expect("fd channel");
     drop(daemon_end);
-    let handed_off = hand_off_quic_stream(stream, &record, &front_end);
-    assert!(matches!(handed_off, HandOff::ParentGone), "{handed_off:?}");
+    hand_off_quic_stream(stream, &record, &front_end).expect_err("no parent");
+    let error = client.read(&mut [0u8; 1]).expect_err("a cut connection");
+    assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
 }
 
 /// The session must tell an upload that ended from one that was cut, as it
