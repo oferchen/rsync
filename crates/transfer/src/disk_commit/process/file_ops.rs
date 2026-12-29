@@ -1167,7 +1167,7 @@ fn maybe_preallocate(
                 Io,
                 1,
                 "preallocate {}: {err}; continuing without preallocation",
-                begin.file_path.display()
+                fast_io::plain_path(&begin.file_path).display()
             );
             fallback_preallocated_len
         }

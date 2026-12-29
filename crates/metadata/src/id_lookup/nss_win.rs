@@ -9,7 +9,8 @@
 //! upstream `authenticate.c auth_server()`, which admits a client that is a
 //! member of the named group.
 
-use std::io;
+use super::error::UserGroupsError;
+use platform::{group, name_resolution};
 
 /// Returns the names of every local group the named user belongs to, including
 /// membership inherited through global groups.
@@ -24,8 +25,47 @@ use std::io;
 /// The username is passed to the API verbatim; both a bare `user` and a
 /// qualified `DOMAIN\user` form are accepted by the local lookup.
 ///
-/// upstream: authenticate.c:379-391 `auth_server()` resolves the user's groups
-/// and `wildmatch`es each against the `@group` token.
-pub fn groups_for_user(username: &str) -> Result<Vec<String>, io::Error> {
-    platform::group::local_groups_of_user(username)
+/// # Errors
+///
+/// Windows matches account names without regard to case, so a login name that
+/// is not spelled like the account gives [`UserGroupsError::NameDiffers`].
+/// [`UserGroupsError::Lookup`] reports a failed group query.
+///
+/// upstream: rsync 3.5.3 authenticate.c `auth_server()` compares the
+/// names, resolves the user's groups and `wildmatch`es each against the
+/// `@group` token.
+pub fn groups_for_user(username: &str) -> Result<Vec<String>, UserGroupsError> {
+    let account = name_resolution::account_sid(username)
+        .and_then(|sid| name_resolution::sid_account(&sid))
+        .map(|(_, _, name)| name);
+    let login = username.rsplit('\\').next().unwrap_or(username);
+    if account.is_some_and(|name| name != login) {
+        return Err(UserGroupsError::NameDiffers);
+    }
+    group::local_groups_of_user(username).map_err(UserGroupsError::Lookup)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The built-in account has the fixed id 500 but any name, as on CI where
+    /// it is not called Administrator. Windows also resolves the name in upper
+    /// case, which must not count as the same login name.
+    #[test]
+    fn a_differently_spelled_account_name_is_refused() {
+        let name = name_resolution::rid_to_account_name(500).expect("built-in account");
+        let upper = name.to_uppercase();
+        assert_ne!(name, upper);
+        assert!(groups_for_user(&name).is_ok());
+        assert!(matches!(
+            groups_for_user(&upper),
+            Err(UserGroupsError::NameDiffers)
+        ));
+    }
+
+    #[test]
+    fn an_unknown_user_has_no_groups() {
+        assert!(groups_for_user("no-such-account-zz").unwrap().is_empty());
+    }
 }

@@ -21,12 +21,13 @@
 /// then `change_dir(module_chdir, CD_NORMAL)` after sanitising the module
 /// path; `@ERROR: chroot failed` returned to the client when chroot fails.
 fn apply_chroot(module_path: &Path, log_sink: &SharedLogSink) -> io::Result<()> {
+    let shown = fast_io::plain_path(module_path);
     if let Err(err) = enter_chroot(module_path) {
         // upstream: clientserver.c:1055 rsyserr(FLOG, errno, "chroot(\"%s\") failed", ...)
         let text = logging::rsyserr_io(
             "rsync",
             "Receiver",
-            format_args!("chroot(\"{}\") failed", module_path.display()),
+            format_args!("chroot(\"{}\") failed", shown.display()),
             &err,
         );
         log_message(log_sink, &rsync_info!(text).with_role(Role::Daemon));
@@ -35,7 +36,7 @@ fn apply_chroot(module_path: &Path, log_sink: &SharedLogSink) -> io::Result<()> 
 
     protocol::chdir::trace_change_dir(protocol::chdir::ChdirRole::PreForkReceiver, "/");
 
-    let text = format!("chroot applied: '{}'", module_path.display());
+    let text = format!("chroot applied: '{}'", shown.display());
     let message = rsync_info!(text).with_role(Role::Daemon);
     log_message(log_sink, &message);
 

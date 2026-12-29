@@ -324,7 +324,7 @@ pub fn ensure_dest_root_exists(
     mkpath: bool,
 ) -> io::Result<bool> {
     ensure_dest_root(
-        dest_root,
+        &fast_io::LiteralRoot::new(dest_root.to_path_buf())?,
         file_total,
         trailing_slash,
         dry_run,
@@ -531,7 +531,7 @@ pub(in crate::receiver) enum DestRoot {
 /// [`ensure_dest_root_exists`], also telling a root a dry run left absent
 /// from one that is present.
 pub(in crate::receiver) fn ensure_dest_root(
-    dest_root: &Path,
+    dest: &fast_io::LiteralRoot,
     file_total: usize,
     trailing_slash: bool,
     dry_run: bool,
@@ -545,9 +545,10 @@ pub(in crate::receiver) fn ensure_dest_root(
             DestRoot::Present
         }
     };
+    let dest_root = dest.open();
     let mut stat = dest_root.metadata();
     // upstream: main.c:754 - `cp = strrchr(dest_path, '/')`.
-    let has_separator = trailing_slash || parent_of(dest_root).is_some();
+    let has_separator = trailing_slash || parent_of(dest.given()).is_some();
     let mut made = 0;
     if mkpath && stat.is_err() && (has_separator || file_total > 1) {
         let drop_name = file_total <= 1 || trailing_slash;
@@ -594,7 +595,7 @@ pub(in crate::receiver) fn ensure_dest_root(
                 io::ErrorKind::InvalidInput,
                 format!(
                     "destination root '{}' exists but is not a directory",
-                    dest_root.display(),
+                    dest.given().display(),
                 ),
             ));
         }
@@ -621,7 +622,7 @@ pub(in crate::receiver) fn ensure_dest_root(
                 io::ErrorKind::NotFound,
                 format!(
                     "destination root '{}' is a dangling symlink",
-                    dest_root.display(),
+                    dest.given().display(),
                 ),
             ));
         }

@@ -181,6 +181,55 @@ impl ConfinedSourceRoot {
         imp::open_source_confined(&self.root, relative, leaf, noatime)
     }
 
+    /// Resolves directory `relative` beneath the root as it stands now and
+    /// drops the result: `Ok` when it is still reached without leaving the
+    /// root. The root itself needs no walk. The held directory is not
+    /// consulted, since it would hide a directory replaced after it was
+    /// opened.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for an absolute `relative` or a `..` component, `ELOOP` for a
+    /// symlink leaving the root, and any error opening a component.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/util1.c:1430-1452` `change_dir()` - a daemon enters a
+    ///   directory below the module through `secure_relative_dirfd()`.
+    #[cfg(unix)]
+    pub fn check_dir(&self, relative: &Path) -> io::Result<()> {
+        if relative.as_os_str().is_empty() {
+            return Ok(());
+        }
+        self.walk_dir(relative).map(drop)
+    }
+
+    /// Enters directory `relative` beneath the root and holds it: the walk of
+    /// [`Self::check_dir`], keeping the descriptor. An empty `relative` is the
+    /// root itself.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::check_dir`], and `EACCES` for a directory that may not be
+    /// searched.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/util1.c:1430-1450` `change_dir()` -
+    ///   `secure_relative_dirfd()`, then `fchdir()`
+    #[cfg(unix)]
+    pub fn enter_dir(&self, relative: &Path) -> io::Result<crate::EnteredDir> {
+        crate::EnteredDir::from_descriptor(self.walk_dir(relative)?)
+    }
+
+    /// Resolves directory `relative` beneath the root as it stands now.
+    #[cfg(unix)]
+    fn walk_dir(&self, relative: &Path) -> io::Result<std::os::fd::OwnedFd> {
+        use std::os::fd::AsFd;
+        validate_relative(relative)?;
+        crate::dir_sandbox::walk_beneath(self.anchor()?.as_fd(), relative)
+    }
+
     /// The root's descriptor, opened on first use.
     #[cfg(unix)]
     fn anchor(&self) -> io::Result<&std::os::fd::OwnedFd> {
@@ -189,28 +238,6 @@ impl ConfinedSourceRoot {
         }
         let opened = crate::secure_dir::open_trusted_dir(&self.root)?;
         Ok(self.anchor.get_or_init(|| opened))
-    }
-
-    /// Enters directory `relative` beneath the root and holds it. An empty
-    /// `relative` is the root itself.
-    ///
-    /// # Errors
-    ///
-    /// `ELOOP` for a symlink that leaves the root, `EACCES` for a directory
-    /// that may not be searched, otherwise the errno of the failing component.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `rsync-3.5.2/util1.c:1430-1450` `change_dir()` -
-    ///   `secure_relative_dirfd()`, then `fchdir()`
-    #[cfg(unix)]
-    pub fn enter_dir(&self, relative: &Path) -> io::Result<crate::EnteredDir> {
-        use std::os::fd::AsFd;
-        validate_relative(relative)?;
-        crate::EnteredDir::from_descriptor(crate::dir_sandbox::walk_beneath(
-            self.anchor()?.as_fd(),
-            relative,
-        )?)
     }
 
     /// The held-directory fast path; `None` sends the caller to the full open.
@@ -1186,6 +1213,59 @@ mod tests {
         assert!(
             code == Some(libc::EXDEV) || code == Some(libc::ELOOP),
             "expected EXDEV or ELOOP for an escape, got: {err}"
+        );
+    }
+
+    /// A directory check answers for the tree as it is now: a directory that
+    /// was already resolved for an open and then replaced by a symlink
+    /// leaving the root is refused, while one pointing inside it passes.
+    ///
+    /// WHY: rsync 3.5.2's daemon re-enters an operand's directory through its
+    /// secure resolver (util1.c:1430-1452); answering from the held directory
+    /// would miss the replacement.
+    #[cfg(unix)]
+    #[test]
+    fn check_dir_refuses_a_directory_replaced_by_an_escaping_symlink() {
+        let tmp = test_support::create_tempdir();
+        let base = std::fs::canonicalize(tmp.path()).expect("canonicalize");
+        let root = base.join("module");
+        std::fs::create_dir_all(root.join("sub")).expect("mkdir sub");
+        std::fs::write(root.join("sub/data"), b"x").expect("write data");
+        std::fs::create_dir(base.join("outside")).expect("mkdir outside");
+
+        let held = ConfinedSourceRoot::new(root.clone());
+        held.open(Path::new("sub/data"), LeafPolicy::Nofollow, false)
+            .expect("open holds sub");
+        held.check_dir(Path::new("sub")).expect("a real directory");
+        held.check_dir(Path::new("")).expect("the root itself");
+        held.enter_dir(Path::new("")).expect("enter the root");
+        #[cfg(target_os = "linux")]
+        let entered = held.enter_dir(Path::new("sub")).expect("enter sub");
+
+        std::fs::rename(root.join("sub"), root.join("moved")).expect("move sub away");
+        symlink("moved", root.join("sub")).expect("in-tree symlink");
+        held.check_dir(Path::new("sub"))
+            .expect("an in-tree symlink");
+
+        std::fs::remove_file(root.join("sub")).expect("remove the link");
+        symlink(base.join("outside"), root.join("sub")).expect("escaping symlink");
+        let error = held
+            .check_dir(Path::new("sub"))
+            .expect_err("an escaping symlink");
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+        let error = held
+            .enter_dir(Path::new("sub"))
+            .expect_err("an escaping symlink is not entered");
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            std::fs::read(
+                entered
+                    .path_of(Path::new("data"))
+                    .expect("/proc is mounted")
+            )
+            .expect("read through the directory entered before"),
+            b"x"
         );
     }
 

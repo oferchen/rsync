@@ -251,12 +251,7 @@ impl<'a> RemoteInvocationBuilder<'a> {
                 );
             flags.push_str(&build_capability_string_suffix(advertise_inc_recurse));
         }
-        // upstream: options.c:2971-2972 - `if (x > 1) args[ac++] = argstr;`. A bare
-        // `-` is never emitted; below protocol 30 the capability suffix no
-        // longer guarantees a non-empty letter set, so the guard matters.
-        if flags.len() > 1 {
-            args.push(OsString::from(flags));
-        }
+        args.extend(flags::short_option_word(flags).map(OsString::from));
 
         if let Some(arg) = self.iconv_arg() {
             args.push(arg);

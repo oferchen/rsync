@@ -30,7 +30,7 @@ pub(in crate::receiver) use pipeline::Settled;
 pub(in crate::receiver) use setup::{dir_merge_config_from_wire, parse_wire_filters_for_receiver};
 
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use logging::{debug_log, info_log};
 
@@ -261,7 +261,7 @@ impl ReceiverContext {
                 Some(crate::disk_commit::BackupConfig {
                     dir_cache: std::sync::Arc::clone(&self.backup_dir_cache),
                     dest_dir: dest_dir.to_path_buf(),
-                    backup_dir: self.config.backup_dir.as_ref().map(PathBuf::from),
+                    backup_dir: self.config.backup_dir.clone(),
                     suffix: self.config.effective_backup_suffix().into(),
                 })
             } else {
@@ -339,7 +339,7 @@ impl ReceiverContext {
         format!(
             "rsync: [receiver] rename failed for {} (from {}): {}\n",
             self.full_fname(&relative(&update.final_path), Some(dest_dir)),
-            relative(&update.staging).display(),
+            fast_io::plain_path(&relative(&update.staging)).display(),
             logging::upstream_errno_text(error)
         )
     }
@@ -399,7 +399,7 @@ impl ReceiverContext {
         let backup_config = BackupConfig {
             dir_cache: std::sync::Arc::clone(&self.backup_dir_cache),
             dest_dir: dest_dir.to_path_buf(),
-            backup_dir: self.config.backup_dir.as_ref().map(PathBuf::from),
+            backup_dir: self.config.backup_dir.clone(),
             suffix: self.config.effective_backup_suffix().into(),
         };
         let env = BackupEnv {
@@ -1056,7 +1056,7 @@ pub(in crate::receiver) fn handle_delayed_updates(
                     // got_xfer_error, so upstream still exits 0 here.
                     eprintln!(
                         "rsync: backup failed for {}: {}",
-                        final_path.display(),
+                        fast_io::plain_path(final_path).display(),
                         logging::upstream_errno_text(&e)
                     );
                     continue;
@@ -1069,8 +1069,8 @@ pub(in crate::receiver) fn handle_delayed_updates(
             Recv,
             1,
             "renaming {} to {}",
-            staging_path.display(),
-            final_path.display()
+            fast_io::plain_path(staging_path).display(),
+            fast_io::plain_path(final_path).display()
         );
 
         // upstream: receiver.c:562 - do_rename(partialptr, fname)

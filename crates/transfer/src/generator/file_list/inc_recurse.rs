@@ -364,6 +364,8 @@ impl GeneratorContext {
         let dir_path = super::super::context::join_source_path(&base, &dir_rel);
 
         self.enter_lazy_filter_scope(dir_rel.components().count(), &dir_path)?;
+        // The children share the base of their directory.
+        self.last_source_base = Some(std::sync::Arc::clone(&base));
         let segment = self.scan_extra_segment(&base, &dir_path, parent_dir_ndx, parent_flat_idx)?;
 
         // Collect the child directories in the freshly-sorted segment run, in
