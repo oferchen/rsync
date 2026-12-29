@@ -258,8 +258,9 @@ pub(crate) fn build_io_timeout_reapply(
 /// returns at once and unwinds through the same path a dropped connection
 /// takes - which is what makes `--partial` / `--partial-dir` retention and
 /// temp-file cleanup identical on the signal path and the connection-loss
-/// path. Returns `None` for connect-program (pipe) transports, which own no
-/// socket to shut down.
+/// path. A QUIC stream is interrupted, which has the same effect. Returns
+/// `None` for connect-program (pipe) transports, which own no socket to shut
+/// down.
 ///
 /// upstream: io.c:898-899 polls `got_kill_signal` from `perform_io()` once its
 /// `poll()` returns; a multi-threaded process cannot rely on the signal
@@ -268,12 +269,22 @@ pub(crate) fn build_io_timeout_reapply(
 pub(crate) fn register_shutdown_wake(
     reader: &DaemonStreamReader,
 ) -> Option<crate::signal::IoWakerGuard> {
+    #[cfg(feature = "quic")]
+    if let DaemonStreamReader::Quic(stream) = reader {
+        return register_quic_wake(stream.try_clone());
+    }
     let socket = reader.try_clone_tcp()?;
     crate::signal::register_io_waker(std::sync::Arc::new(move || {
         // Best-effort: the peer may already have closed the connection, in
         // which case shutdown(2) reports ENOTCONN and there is nothing to wake.
         let _ = socket.shutdown(std::net::Shutdown::Both);
     }))
+}
+
+/// Lets a signal interrupt every blocked call on `stream`.
+#[cfg(feature = "quic")]
+fn register_quic_wake(stream: rsync_io::quic::QuicStream) -> Option<crate::signal::IoWakerGuard> {
+    crate::signal::register_io_waker(std::sync::Arc::new(move || stream.interrupt()))
 }
 
 /// The connect-phase and per-I/O timeouts for a daemon connection.
@@ -703,9 +714,18 @@ impl DaemonStreamGuard {
     ///
     /// Returns the child's wait result, or `None` when the guard owns no child.
     ///
+    /// A QUIC connection ends here: the peer acknowledges the last bytes. A
+    /// signal also ends that wait.
+    ///
     /// upstream: socket.c:1117-1147 `sock_exec()` forks the connect program and
     /// never signals it; the child ends when the socket closes.
     pub(crate) fn finish(mut self) -> Option<io::Result<std::process::ExitStatus>> {
+        #[cfg(feature = "quic")]
+        if let Self::Quic(shutdown) = &self {
+            let _wake = register_quic_wake(shutdown.stream());
+            drop(self);
+            return None;
+        }
         let Self::Child(child) = &mut self else {
             return None;
         };
@@ -854,6 +874,35 @@ mod quic_connect_tests {
             &quic,
             Role::PreForkReceiver,
         )
+    }
+
+    /// The first Ctrl-C only sets a flag; the blocked read must be released
+    /// for the transfer to see it. Without the hook the client waited until
+    /// the peer sent something or the connection timed out.
+    #[test]
+    fn a_signal_releases_a_blocked_quic_read() {
+        let acceptor = bind_server_first("127.0.0.1:0");
+        let port = acceptor.local_addr().expect("local addr").port();
+        let (_dir, ca_path) = write_ca_pem(acceptor.certificate().as_ref());
+        let server = thread::spawn(move || {
+            let mut stream = acceptor.accept().expect("accept");
+            stream.write_all(b"x").expect("server write");
+            stream
+        });
+        let stream = dial(&quic_addr(port), Some(ca_path)).expect("dial");
+        let _silent = server.join().expect("server thread");
+        let (mut reader, writer, guard) = stream.split().expect("split");
+        let mut buf = [0u8; 1];
+        reader.read_exact(&mut buf).expect("first byte");
+
+        let wake = register_shutdown_wake(&reader).expect("a QUIC stream can be woken");
+        let blocked = thread::spawn(move || reader.read(&mut buf));
+        crate::signal::wake_blocked_io();
+        let read = blocked.join().expect("reader thread");
+        assert_eq!(read.expect("end of file"), 0);
+        drop(wake);
+        drop(writer);
+        assert!(guard.finish().is_none(), "no child to wait for");
     }
 
     /// End to end over the loopback fixture: `--quic-ca` (the acceptor's

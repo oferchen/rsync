@@ -133,6 +133,8 @@ enum Terminal {
     /// Close with code 0, by the peer or by us. The peer sends it once its
     /// stream is finished; the FIN, never the close, ends the stream.
     Closed,
+    /// A signal ended the session; see [`QuicStream::interrupt`].
+    Interrupted,
     /// Any other connection loss, classified so the surfaced `io::Error`
     /// carries the `ErrorKind`/tag `core::ExitCode::from_io_error` maps to the
     /// parity exit code (see [`error`]).
@@ -257,6 +259,9 @@ struct Hub {
     gso_traced: AtomicUsize,
     /// Transmits the kernel refused; see [`udp::SendErrors`].
     send_errors: Mutex<udp::SendErrors>,
+    /// How far the tests have moved the driver's clock ahead.
+    #[cfg(test)]
+    clock_ahead: Mutex<Duration>,
     /// Transmits the driver sent as multi-datagram GSO trains.
     #[cfg(test)]
     gso_trains: AtomicUsize,
@@ -274,8 +279,28 @@ impl Hub {
             gso_traced: AtomicUsize::new(gso_segments),
             send_errors: Mutex::new(udp::SendErrors::default()),
             #[cfg(test)]
+            clock_ahead: Mutex::new(Duration::ZERO),
+            #[cfg(test)]
             gso_trains: AtomicUsize::new(0),
         }
+    }
+
+    /// The driver's clock. Every limit of the driver reads it.
+    #[cfg(not(test))]
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    #[cfg(test)]
+    fn now(&self) -> Instant {
+        Instant::now() + *self.clock_ahead.lock().expect("clock")
+    }
+
+    /// Moves the driver's clock ahead and makes the driver look at it.
+    #[cfg(test)]
+    fn advance_clock(&self, by: Duration) {
+        *self.clock_ahead.lock().expect("clock") += by;
+        self.signal();
     }
 
     fn lock(&self) -> MutexGuard<'_, HubState> {
@@ -327,11 +352,10 @@ impl Io {
         self.hub.signal();
     }
 
-    /// Ends the connection for this side now; see [`QuicStream::abort`].
-    fn abort(&self) {
+    /// Ends the connection for this side now, without waiting.
+    fn end_now(&self, terminal: Terminal) {
         let mut st = self.shared.lock();
-        st.terminal
-            .get_or_insert_with(|| Terminal::Error(error::aborted_here()));
+        st.terminal.get_or_insert(terminal);
         st.close_requested = true;
         self.shared.cond.notify_all();
         self.signal();
@@ -383,7 +407,7 @@ fn wait_stream(io: &Arc<Io>) -> io::Result<QuicStream> {
             return Ok(QuicStream { io: Arc::clone(io) });
         }
         match &st.terminal {
-            Some(Terminal::Closed) => {
+            Some(Terminal::Closed | Terminal::Interrupted) => {
                 return Err(io::Error::new(
                     io::ErrorKind::NotConnected,
                     "connection closed before a stream was established",
@@ -1019,7 +1043,7 @@ impl QuicStream {
                 return Err(stopped_by_peer());
             }
             match &st.terminal {
-                Some(Terminal::Closed) => return Err(closed_by_peer()),
+                Some(Terminal::Closed | Terminal::Interrupted) => return Err(disconnected()),
                 Some(Terminal::Error(fault)) => return Err(fault.to_stream_error()),
                 None => {}
             }
@@ -1114,7 +1138,17 @@ impl QuicStream {
     /// Every blocked or later read and write on any handle fails, and the peer
     /// sees the connection as cut unless [`QuicStream::finish`] had succeeded.
     pub fn abort(&self) {
-        self.io.abort();
+        self.io.end_now(Terminal::Error(error::aborted_here()));
+    }
+
+    /// Cuts the connection at once because a signal ends the program.
+    ///
+    /// Blocked and later calls on any handle return as after `shutdown(2)` of
+    /// both halves of a TCP socket: a read reports end of file and a write a
+    /// broken pipe. An interrupted transfer then ends in the same way on both
+    /// transports.
+    pub fn interrupt(&self) {
+        self.io.end_now(Terminal::Interrupted);
     }
 
     /// Closes the connection and blocks until it has drained (and, on a
@@ -1136,9 +1170,9 @@ impl QuicStream {
     }
 }
 
-/// The error of a write that the peer will not read because it has closed, a
-/// broken pipe as on TCP.
-fn closed_by_peer() -> io::Error {
+/// The error of a write that nobody will read because the connection is
+/// closed, a broken pipe as on TCP.
+fn disconnected() -> io::Error {
     io::Error::new(io::ErrorKind::BrokenPipe, "connection closed")
 }
 
@@ -1182,6 +1216,7 @@ impl Read for QuicStream {
             }
             match &st.terminal {
                 Some(Terminal::Closed) => return Err(error::closed_early().to_stream_error()),
+                Some(Terminal::Interrupted) => return Ok(0),
                 Some(Terminal::Error(fault)) => return Err(fault.to_stream_error()),
                 None => {}
             }
@@ -1204,7 +1239,7 @@ impl Write for QuicStream {
         loop {
             if let Some(terminal) = &st.terminal {
                 return Err(match terminal {
-                    Terminal::Closed => closed_by_peer(),
+                    Terminal::Closed | Terminal::Interrupted => disconnected(),
                     // A faulted close keeps its classification (timeout stays a
                     // timeout, a protocol failure stays a protocol failure)
                     // instead of collapsing every write failure to BrokenPipe.
@@ -1255,9 +1290,20 @@ impl std::fmt::Debug for QuicStream {
 /// alongside independent read/write handles cloned from the same stream - gives
 /// those handles simple `Drop`s (a reference-count decrement) while still
 /// guaranteeing the last written bytes reach the peer before the close, exactly
-/// as a TCP socket flushes its send buffer on close.
+/// as a TCP socket flushes its send buffer on close. The wait has a bound: a
+/// peer that is there but takes no more data is given up after a minute.
 pub struct QuicShutdown {
     io: Arc<Io>,
+}
+
+impl QuicShutdown {
+    /// A handle to the stream that this guard ends.
+    #[must_use]
+    pub fn stream(&self) -> QuicStream {
+        QuicStream {
+            io: Arc::clone(&self.io),
+        }
+    }
 }
 
 impl Drop for QuicShutdown {
@@ -1797,14 +1843,18 @@ mod tests {
         let acceptor =
             QuicAcceptor::from_socket_server_first(socket, &QuicServerIdentity::Ephemeral)
                 .expect("bind acceptor");
-        greet(&acceptor, greeting)
+        let connector = QuicConnector::new(acceptor.certificate()).expect("connector");
+        greet(&acceptor, &connector, greeting)
     }
 
-    /// Dials `acceptor`, sends `greeting` and reads it; returns the server's
-    /// and the client's stream.
-    fn greet(acceptor: &QuicAcceptor, greeting: &[u8]) -> (QuicStream, QuicStream) {
+    /// Dials `acceptor` with `connector`, sends `greeting` and reads it;
+    /// returns the server's and the client's stream.
+    fn greet(
+        acceptor: &QuicAcceptor,
+        connector: &QuicConnector,
+        greeting: &[u8],
+    ) -> (QuicStream, QuicStream) {
         let addr = acceptor.local_addr().expect("local addr");
-        let connector = QuicConnector::new(acceptor.certificate()).expect("connector");
         thread::scope(|scope| {
             let dial = scope.spawn(|| {
                 let mut client = connector
@@ -1899,6 +1949,76 @@ mod tests {
         client.read_to_end(&mut got).expect("read to the FIN");
         assert_eq!(got.len(), sent.len(), "the tail is lost");
         assert!(got == sent, "the bytes differ");
+    }
+
+    /// A signal must end a transfer that waits for the peer, and in the same
+    /// way as over TCP: the reader sees end of file, the writer a broken pipe.
+    #[test]
+    fn an_interrupt_ends_blocked_reads_and_writes() {
+        let (_server, client) = greeted_pair(b"x");
+        let mut reader = client.try_clone();
+        let read = thread::spawn(move || reader.read(&mut [0u8; 1]));
+        client.interrupt();
+        let read = read.join().expect("reader thread");
+        assert_eq!(read.expect("end of file"), 0);
+
+        // No driver takes anything from this full buffer.
+        let full = State {
+            send: vec![0u8; SEND_CAP].into(),
+            ..State::default()
+        };
+        let stream = stream_in_state(full);
+        let mut writer = stream.try_clone();
+        let write = thread::spawn(move || writer.write(b"x"));
+        stream.interrupt();
+        let error = write
+            .join()
+            .expect("writer thread")
+            .expect_err("nobody will read it");
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// The peer is alive and does not read, so neither the FIN is acknowledged
+    /// nor the connection lost. The end of the stream must not wait forever.
+    /// The idle timeout is off in this test, because it hides the wait.
+    #[test]
+    fn finishing_gives_up_on_a_peer_that_does_not_read() {
+        let window = 64 * 1024u32;
+        let mut transport = quinn_proto::TransportConfig::default();
+        transport
+            .max_idle_timeout(None)
+            .stream_receive_window(window.into())
+            .receive_window(window.into());
+        let transport = Arc::new(transport);
+
+        let mut setup =
+            QuicServerSetup::server_first(&QuicServerIdentity::Ephemeral, None).expect("setup");
+        let mut config = (*setup.config).clone();
+        config.transport_config(Arc::clone(&transport));
+        setup.config = Arc::new(config);
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let acceptor = QuicAcceptor::from_setup(socket, &setup).expect("bind acceptor");
+        let mut connector = QuicConnector::new(acceptor.certificate()).expect("connector");
+        connector.config.transport_config(transport);
+        let (_server, mut client) = greet(&acceptor, &connector, b"x");
+
+        // More than the server's driver takes without a reader.
+        client
+            .write_all(&vec![0u8; RECV_HIGH_WATER + 1024 * 1024])
+            .expect("write");
+        let hub = Arc::clone(&client.io.hub);
+        let finish = thread::spawn(move || client.finish());
+        // The driver may see the first jumps before it sees the FIN, so the
+        // clock moves until the wait is over.
+        while !finish.is_finished() {
+            hub.advance_clock(driver::FINISH_STALL_LIMIT);
+            thread::yield_now();
+        }
+        let error = finish
+            .join()
+            .expect("finishing thread")
+            .expect_err("the peer did not take the data");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 
     /// Code 0 does not replace the FIN: a close frame resets every open

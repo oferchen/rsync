@@ -10,7 +10,7 @@
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
 use quinn_proto::{
@@ -42,6 +42,38 @@ pub(super) const ACCEPT_BACKLOG: usize = 128;
 /// writes again, so a firehose peer cannot starve them.
 const BURST_MAX: usize = 256;
 
+/// How long the end of a stream may wait for a peer that takes no more data.
+///
+/// upstream: io.c:noop_io_until_death() bounds the last wait for the peer with
+/// set_io_timeout(60), so that nothing hangs around forever.
+pub(super) const FINISH_STALL_LIMIT: Duration = Duration::from_secs(60);
+
+/// Watches a finished stream whose peer has not acknowledged all of it.
+///
+/// A peer that is gone is the idle timeout's business. This covers a peer that
+/// is there but does not read: flow control then lets nothing more out.
+#[derive(Clone, Copy, Debug)]
+struct Stall {
+    /// STREAM frames sent when `since` was taken.
+    frames: u64,
+    since: Instant,
+}
+
+impl Stall {
+    /// Restarts the wait if stream data has gone out since the last look.
+    fn observe(previous: Option<Self>, frames: u64, now: Instant) -> Self {
+        match previous {
+            Some(stall) if stall.frames == frames => stall,
+            _ => Self { frames, since: now },
+        }
+    }
+
+    /// When the wait is over.
+    fn deadline(self) -> Instant {
+        self.since + FINISH_STALL_LIMIT
+    }
+}
+
 /// One received datagram, copied out of the receive batch.
 struct Incoming {
     from: SocketAddr,
@@ -63,6 +95,8 @@ struct ConnDriver {
     /// before. The peer has the acknowledgement for that data, so it is lost
     /// if the facade does not get it now.
     lost: Option<Terminal>,
+    /// Set while the facade waits for the end of its stream.
+    stall: Option<Stall>,
 }
 
 impl ConnDriver {
@@ -76,7 +110,29 @@ impl ConnDriver {
             fin_sent: false,
             close_sent: false,
             lost: None,
+            stall: None,
         }
+    }
+
+    /// Gives the connection up if its finished stream made no progress for
+    /// [`FINISH_STALL_LIMIT`]. Returns whether it did.
+    fn give_up_if_stalled(&mut self, now: Instant) -> bool {
+        let mut st = self.shared.lock();
+        let waiting = st.send_fin && !st.send_finished && !st.send_stopped && st.terminal.is_none();
+        if !waiting {
+            self.stall = None;
+            return false;
+        }
+        let frames = self.conn.stats().frame_tx.stream;
+        let stall = Stall::observe(self.stall, frames, now);
+        self.stall = Some(stall);
+        if now < stall.deadline() {
+            return false;
+        }
+        st.terminal = Some(Terminal::Error(error::peer_stopped_reading()));
+        st.close_requested = true;
+        self.shared.cond.notify_all();
+        true
     }
 
     /// Marks this connection's facade as finished: records `fault` as the
@@ -131,8 +187,11 @@ impl Driver {
 
     fn drive(&mut self) -> io::Result<()> {
         loop {
-            let now = Instant::now();
+            let now = self.hub.now();
             self.pump(now)?;
+            if self.give_up_stalled(now) {
+                continue;
+            }
             self.release_drained();
             if self.done() {
                 return Ok(());
@@ -150,12 +209,12 @@ impl Driver {
             // One sleep bounded by the earliest quinn timer and MAX_SLEEP,
             // then whatever else is queued, as one batch.
             let wait = deadline.map_or(MAX_SLEEP, |d| {
-                MAX_SLEEP.min(d.saturating_duration_since(Instant::now()))
+                MAX_SLEEP.min(d.saturating_duration_since(self.hub.now()))
             });
             let received = self.receive(wait);
             self.hub.lock().sleeping = false;
             received?;
-            let now = Instant::now();
+            let now = self.hub.now();
             if deadline.is_some_and(|d| d <= now) {
                 self.fire_timeouts(now);
             }
@@ -204,8 +263,18 @@ impl Driver {
     fn next_deadline(&mut self) -> Option<Instant> {
         self.conns
             .iter_mut()
-            .filter_map(|c| c.conn.poll_timeout())
+            .flat_map(|c| [c.conn.poll_timeout(), c.stall.map(Stall::deadline)])
+            .flatten()
             .min()
+    }
+
+    /// Gives up every connection whose end is overdue.
+    fn give_up_stalled(&mut self, now: Instant) -> bool {
+        let mut any = false;
+        for c in &mut self.conns {
+            any |= c.give_up_if_stalled(now);
+        }
+        any
     }
 
     fn fire_timeouts(&mut self, now: Instant) {
@@ -503,7 +572,7 @@ impl Driver {
                 Err(err) => break Err(err),
             }
             handled += inbox.len();
-            let now = Instant::now();
+            let now = self.hub.now();
             if let Err(err) = inbox
                 .drain(..)
                 .try_for_each(|incoming| self.handle_datagram(now, incoming))
@@ -696,6 +765,21 @@ pub(super) fn spawn_io(
 mod tests {
     use super::*;
     use std::net::Ipv4Addr;
+
+    /// A slow peer that still takes data is not a stalled one, however long
+    /// the whole stream takes.
+    #[test]
+    fn a_stall_counts_from_the_last_stream_frame() {
+        let start = Instant::now();
+        let first = Stall::observe(None, 5, start);
+        assert_eq!(first.deadline(), start + FINISH_STALL_LIMIT);
+
+        let later = start + FINISH_STALL_LIMIT / 2;
+        let silent = Stall::observe(Some(first), 5, later);
+        assert_eq!(silent.deadline(), first.deadline());
+        let moving = Stall::observe(Some(first), 6, later);
+        assert_eq!(moving.deadline(), later + FINISH_STALL_LIMIT);
+    }
 
     /// A send the kernel refuses (broadcast without `SO_BROADCAST`) must not
     /// end the driver. It is counted on the hub, its errno is traced once

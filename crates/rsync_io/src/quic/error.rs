@@ -142,6 +142,16 @@ impl TransportFault {
     }
 }
 
+/// The fault of a connection whose peer takes no more data although this side
+/// has finished.
+pub(super) fn peer_stopped_reading() -> TransportFault {
+    TransportFault::new(
+        io::ErrorKind::TimedOut,
+        false,
+        "the peer does not read the rest of the stream".to_owned(),
+    )
+}
+
 /// The fault of a connection that this side gave up.
 pub(super) fn aborted_here() -> TransportFault {
     TransportFault::new(

@@ -422,6 +422,10 @@ the bytes of a TCP daemon session and nothing else. This is what the ALPN name
 | The connection or the stream was cut | 10 | `Connection reset by peer` |
 | No packet from the peer for 30 seconds | 30 | TCP has no such limit without `--timeout` |
 
+An end that has finished waits for the last acknowledgement. It gives up a peer
+that is there but takes no data for 60 seconds, the limit that rsync uses for
+its last wait. The first Ctrl-C ends every wait at once, exit 20.
+
 ## 11. Limitations
 
 - oc-rsync to oc-rsync only, and daemon targets only.
