@@ -99,7 +99,7 @@ pub const ALPN_RSYNC: &[u8] = b"rsync";
 const SEND_CAP: usize = 4 * 1024 * 1024;
 /// Driver-to-facade receive high-water mark; the driver stops draining the
 /// QUIC stream (letting flow control throttle the peer) until the facade
-/// consumes down to half of this.
+/// consumes down to half of this. Data of a connection that ended passes it.
 const RECV_HIGH_WATER: usize = 4 * 1024 * 1024;
 /// Upper bound on one blocking `recv_from`; bounds recovery from a lost wake
 /// datagram without relying on it for correctness.
@@ -1876,6 +1876,29 @@ mod tests {
         let (server, client) = greeted_pair(b"half");
         drop(server);
         assert!(matches!(wait_for_terminal(&client), Terminal::Error(_)));
+    }
+
+    /// A peer closes once its data is acknowledged, not once it is read. A
+    /// slow reader must still get all of it: before, everything past the
+    /// high-water mark was dropped with the connection.
+    #[test]
+    fn a_slow_reader_gets_everything_sent_before_the_close() {
+        let (mut server, mut client) = greeted_pair(b"begin");
+        let sent: Vec<u8> = (0..RECV_HIGH_WATER * 2 + 7).map(|i| i as u8).collect();
+        server.write_all(&sent).expect("write");
+        server.finish().expect("finish");
+        server.close();
+        {
+            let shared = &client.io.shared;
+            let mut st = shared.lock();
+            while !st.drained {
+                st = shared.wait(st);
+            }
+        }
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).expect("read to the FIN");
+        assert_eq!(got.len(), sent.len(), "the tail is lost");
+        assert!(got == sent, "the bytes differ");
     }
 
     /// Code 0 does not replace the FIN: a close frame resets every open

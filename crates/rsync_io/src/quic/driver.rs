@@ -59,6 +59,10 @@ struct ConnDriver {
     readable: bool,
     fin_sent: bool,
     close_sent: bool,
+    /// How the connection ended, until the facade has the data that arrived
+    /// before. The peer has the acknowledgement for that data, so it is lost
+    /// if the facade does not get it now.
+    lost: Option<Terminal>,
 }
 
 impl ConnDriver {
@@ -71,6 +75,7 @@ impl ConnDriver {
             readable: false,
             fin_sent: false,
             close_sent: false,
+            lost: None,
         }
     }
 
@@ -305,20 +310,16 @@ impl Driver {
                         c.shared.cond.notify_all();
                     }
                     Event::ConnectionLost { reason } => {
-                        let mut st = c.shared.lock();
-                        if st.terminal.is_none() {
-                            let mut terminal = Terminal::from_loss(&reason);
-                            // An idle timeout after refused sends names the
-                            // send errno, the likeliest cause of the silence.
-                            if let (ConnectionError::TimedOut, Terminal::Error(fault)) =
-                                (&reason, &mut terminal)
-                                && let Some(note) = self.hub.send_errors().stall_note()
-                            {
-                                fault.append(&note);
-                            }
-                            st.terminal = Some(terminal);
+                        let mut terminal = Terminal::from_loss(&reason);
+                        // An idle timeout after refused sends names the
+                        // send errno, the likeliest cause of the silence.
+                        if let (ConnectionError::TimedOut, Terminal::Error(fault)) =
+                            (&reason, &mut terminal)
+                            && let Some(note) = self.hub.send_errors().stall_note()
+                        {
+                            fault.append(&note);
                         }
-                        c.shared.cond.notify_all();
+                        c.lost = Some(terminal);
                     }
                     _ => {}
                 }
@@ -369,68 +370,81 @@ impl Driver {
     /// Moves ordered stream data into each facade buffer, up to the
     /// high-water mark; beyond it the data stays in quinn so flow control
     /// throttles the peer.
+    ///
+    /// A lost connection has no peer to throttle and quinn drops its data
+    /// soon, so the facade gets all of it at once, and only then the end. The
+    /// flow-control window bounds the amount.
     fn drain_recv(&mut self) -> bool {
         let mut progress = false;
         for c in &mut self.conns {
-            if !c.readable {
-                continue;
+            let lost = c.lost.take();
+            if let Some(id) = c.stream
+                && (c.readable || lost.is_some())
+            {
+                progress |= Self::drain_stream(c, id, lost.is_some());
             }
-            let Some(id) = c.stream else {
-                continue;
-            };
-            let mut st = c.shared.lock();
-            if st.recv_len >= RECV_HIGH_WATER {
-                st.recv_paused = true;
-                continue;
+            if let Some(terminal) = lost {
+                c.shared.lock().terminal.get_or_insert(terminal);
+                c.shared.cond.notify_all();
+                progress = true;
             }
-            let mut delivered = false;
-            match c.conn.recv_stream(id).read(true) {
-                Ok(mut chunks) => {
-                    loop {
-                        if st.recv_len >= RECV_HIGH_WATER {
-                            st.recv_paused = true;
-                            break;
-                        }
-                        match chunks.next(usize::MAX) {
-                            Ok(Some(chunk)) => {
-                                st.recv_len += chunk.bytes.len();
-                                st.recv.push_back(chunk.bytes);
-                                delivered = true;
-                            }
-                            Ok(None) => {
-                                st.recv_fin = true;
-                                c.readable = false;
-                                delivered = true;
-                                break;
-                            }
-                            Err(ReadError::Blocked) => {
-                                c.readable = false;
-                                break;
-                            }
-                            Err(ReadError::Reset(code)) => {
-                                if st.terminal.is_none() {
-                                    st.terminal = Some(Terminal::Error(error::stream_reset(code)));
-                                }
-                                c.readable = false;
-                                delivered = true;
-                                break;
-                            }
-                        }
-                    }
-                    // Flow-control (MAX_STREAM_DATA) updates ride the next
-                    // flush_transmits pass.
-                    let _ = chunks.finalize();
-                    if delivered {
-                        c.shared.cond.notify_all();
-                    }
-                }
-                Err(ReadableError::ClosedStream | ReadableError::IllegalOrderedRead) => {
-                    c.readable = false;
-                }
-            }
-            progress |= delivered;
         }
         progress
+    }
+
+    /// Moves the data of one stream, all of it if `everything` is set.
+    fn drain_stream(c: &mut ConnDriver, id: StreamId, everything: bool) -> bool {
+        let mut st = c.shared.lock();
+        if st.recv_len >= RECV_HIGH_WATER && !everything {
+            st.recv_paused = true;
+            return false;
+        }
+        let mut delivered = false;
+        match c.conn.recv_stream(id).read(true) {
+            Ok(mut chunks) => {
+                loop {
+                    if st.recv_len >= RECV_HIGH_WATER && !everything {
+                        st.recv_paused = true;
+                        break;
+                    }
+                    match chunks.next(usize::MAX) {
+                        Ok(Some(chunk)) => {
+                            st.recv_len += chunk.bytes.len();
+                            st.recv.push_back(chunk.bytes);
+                            delivered = true;
+                        }
+                        Ok(None) => {
+                            st.recv_fin = true;
+                            c.readable = false;
+                            delivered = true;
+                            break;
+                        }
+                        Err(ReadError::Blocked) => {
+                            c.readable = false;
+                            break;
+                        }
+                        Err(ReadError::Reset(code)) => {
+                            if st.terminal.is_none() {
+                                st.terminal = Some(Terminal::Error(error::stream_reset(code)));
+                            }
+                            c.readable = false;
+                            delivered = true;
+                            break;
+                        }
+                    }
+                }
+                // Flow-control (MAX_STREAM_DATA) updates ride the next
+                // flush_transmits pass.
+                let _ = chunks.finalize();
+                if delivered {
+                    c.shared.cond.notify_all();
+                }
+            }
+            Err(ReadableError::ClosedStream | ReadableError::IllegalOrderedRead) => {
+                c.readable = false;
+            }
+        }
+        delivered
     }
 
     /// Sends every packet each connection wants on the wire right now.
