@@ -98,6 +98,15 @@ The reference version is upstream rsync 3.5.2. Its release notes fix CVE-2026-11
 | CVE-2026-43620 | OOB read in `recv_files` via negative `parent_ndx` → client SIGSEGV | Not vulnerable | oc-rsync consumes the parent reference as `Option<usize>` and resolves it against a bounds-checked directory list. A sub-list whose directory index is out of range is refused with a protocol error before any entry is used (`crates/transfer/src/receiver/file_list/receive.rs`, `DirFlist::resolve`). Regression coverage on the live receiver path: `out_of_range_sublist_dir_ndx_is_rejected_fail_closed` in `crates/transfer/src/receiver/file_list/on_demand.rs`. The receiver reaches this code only when incremental recursion is negotiated. |
 | CVE-2026-45232 | Off-by-one stack write in HTTP CONNECT proxy response handler | **Fixed** | `read_proxy_line()` in `crates/core/src/client/module_list/connect/proxy.rs` reads byte-by-byte into a heap `Vec<u8>` and explicitly caps the response line at `MAX_PROXY_LINE_BYTES = 1023` bytes, matching upstream's 1024-byte `establish_proxy_connection()` stack buffer (socket.c:86). The C off-by-one stack-write is structurally impossible (bounds-checked `Vec::push`), and indefinite buffering is bounded by the explicit cap. Audit PR #4609; upstream-parity alignment PRs #4619, #5788. |
 
+### rsync 3.5.3 CVEs (fixed upstream in 3.5.3, 29 Dec 2026)
+
+3.5.3 also refuses a daemon login when the group lookup for a real account fails. It has no CVE id; oc-rsync refuses it too.
+
+| CVE | Severity | Issue | Status | Evidence |
+|---|---|---|---|---|
+| CVE-2026-155834 | MEDIUM | A daemon user could step around their own deny or read-only rule in `auth users` by changing the case of the username. | Fixed | When an `@group` rule is reached, a login name that differs from the account's own spelling is refused (`a_differently_spelled_account_name_is_refused`, `unusable_groups_end_the_scan_at_the_group_rule`). |
+| CVE-2026-155835 | MEDIUM | `@group` rules could check the groups of another account with the same uid. | Fixed | Groups are looked up by the login name (`account_groups_are_looked_up_by_name`). |
+
 ### rsync 3.5.0 CVEs (fixed upstream in 3.5.0, 13 Aug 2026)
 
 3.5.0 kept protocol 32, so none of these stem from a wire-format change. They are implementation flaws in code oc-rsync reimplements independently. Re-derive the id list from the 3.5.0 section of the 3.5.2 `NEWS.md` and check that every id has a row (the section also names two 3.4.3 ids, `CVE-2026-43617` and `CVE-2026-43620`, which have rows above):

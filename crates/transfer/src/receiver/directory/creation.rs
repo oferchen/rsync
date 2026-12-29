@@ -791,7 +791,10 @@ impl ReceiverContext {
         let dir_creation_errors: Vec<(PathBuf, String)> = failed_dir_paths
             .into_iter()
             .map(|(p, error)| {
-                let msg = format!("failed to create directory {}: {error}", p.display());
+                let msg = format!(
+                    "failed to create directory {}: {error}",
+                    self.shown(&p).display()
+                );
                 (p, msg)
             })
             .collect();
@@ -1366,7 +1369,7 @@ impl ReceiverContext {
                     Misc,
                     1,
                     "warning: metadata error for {}: {}",
-                    dir_path.display(),
+                    self.shown(dir_path).display(),
                     e
                 );
             }
@@ -1394,7 +1397,7 @@ impl ReceiverContext {
                     Misc,
                     1,
                     "warning: xattr error for {}: {}",
-                    dir_path.display(),
+                    self.shown(dir_path).display(),
                     e
                 );
             }
@@ -1415,7 +1418,7 @@ impl ReceiverContext {
                 Misc,
                 1,
                 "warning: ACL error for {}: {}",
-                dir_path.display(),
+                self.shown(dir_path).display(),
                 e
             );
         }
@@ -1529,7 +1532,7 @@ impl ReceiverContext {
                         Recv,
                         1,
                         "touch_up_dirs: failed to restore perms on {}: {}",
-                        dir_path.display(),
+                        self.shown(&dir_path).display(),
                         e
                     );
                 }
@@ -1594,7 +1597,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "touch_up_dirs: failed to restore perms on {}: {}",
-                    dir_path.display(),
+                    self.shown(&dir_path).display(),
                     e
                 );
             }
@@ -1627,7 +1630,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "touch_up_dirs: failed to set mtime on {}: {}",
-                    dir_path.display(),
+                    self.shown(&dir_path).display(),
                     e
                 );
             }

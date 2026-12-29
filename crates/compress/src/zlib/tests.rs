@@ -937,6 +937,28 @@ fn compression_level_into_flate2_all_variants() {
     }
 }
 
+/// upstream: token.c:55-104 - zlib takes 1 to 9, -1 is the default, 0 is off.
+/// flate2 panics on a level above 9, and the process aborted.
+#[test]
+fn a_requested_level_is_brought_into_the_range_of_zlib() {
+    for (requested, used) in [
+        (i32::MIN + 1, 1),
+        (-5, 1),
+        (-1, 6),
+        (0, 0),
+        (1, 1),
+        (9, 9),
+        (10, 9),
+        (19, 9),
+        (255, 9),
+        (300, 9),
+    ] {
+        let level = CompressionLevel::from_signed(requested);
+        assert_eq!(Compression::from(level).level(), used, "{requested}");
+        compress_to_vec(b"payload", level).expect("compress");
+    }
+}
+
 #[test]
 fn single_byte_streaming_roundtrip() {
     let mut encoder = CountingZlibEncoder::with_sink(Vec::new(), CompressionLevel::Default);

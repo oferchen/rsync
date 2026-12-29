@@ -1499,7 +1499,7 @@ impl ReceiverContext {
                 dest_dir,
                 file_path,
                 None,
-                self.config.backup_dir.as_deref().map(Path::new),
+                self.config.backup_dir.as_deref(),
                 std::ffi::OsStr::new(self.config.effective_backup_suffix()),
             )),
             Some(FnameCmpType::BasisDir(index)) => {

@@ -79,7 +79,7 @@ pub fn anchored_basis_dir_warning(reference: &ReferenceDirectory) -> Option<Stri
     alt_basis_dir_warning(
         reference.kind,
         &reference.path,
-        &absolute_basis(&reference.path),
+        &fast_io::plain_path(&absolute_basis(&reference.path)),
     )
 }
 

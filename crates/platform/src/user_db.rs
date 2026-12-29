@@ -11,6 +11,8 @@
 //!   `group_to_gid()` call `getpwuid`, `getgrgid`, `getpwnam`, `getgrnam`.
 //! - `uidlist.c:578-622` - `getallgroups()`: `getpwuid()`, then
 //!   `getgrouplist(pw->pw_name, pw->pw_gid, ...)`.
+//! - rsync 3.5.3 splits off `getallgroups_for_user()`, which takes the account
+//!   name, because two accounts can share a uid.
 
 use std::ffi::{CStr, CString};
 use std::io;
@@ -24,19 +26,8 @@ pub fn user_name(uid: u32) -> io::Result<Option<Vec<u8>>> {
 
 /// Returns the uid for the user `name`, or `None` when the database has no
 /// entry. A name with an interior NUL byte cannot exist and yields `None`.
-#[allow(unsafe_code)]
 pub fn user_uid(name: &[u8]) -> io::Result<Option<u32>> {
-    let Ok(name) = CString::new(name) else {
-        return Ok(None);
-    };
-    lookup_entry(
-        |pwd, buf, len, result| {
-            // SAFETY: `name` is NUL-terminated; `pwd`, `buf` (`len` bytes) and
-            // `result` point to storage owned by `lookup_entry` for this call.
-            unsafe { libc::getpwnam_r(name.as_ptr(), pwd, buf, len, result) }
-        },
-        |pwd: &libc::passwd| pwd.pw_uid,
-    )
+    passwd_by_name(name, |pwd| pwd.pw_uid)
 }
 
 /// Returns the group name for `gid`, or `None` when the database has no entry.
@@ -78,12 +69,27 @@ pub struct PasswdEntry {
     pub gid: u32,
 }
 
+impl PasswdEntry {
+    fn read(pwd: &libc::passwd) -> Self {
+        Self {
+            name: entry_name(pwd.pw_name),
+            gid: pwd.pw_gid,
+        }
+    }
+}
+
 /// Returns the passwd entry for `uid`, or `None` when the database has none.
 pub fn passwd_entry(uid: u32) -> io::Result<Option<PasswdEntry>> {
-    passwd_by_uid(uid, |pwd| PasswdEntry {
-        name: entry_name(pwd.pw_name),
-        gid: pwd.pw_gid,
-    })
+    passwd_by_uid(uid, PasswdEntry::read)
+}
+
+/// Returns the passwd entry for the user `name`, or `None` when the database
+/// has none.
+///
+/// The entry's name can be spelled differently from `name`: a directory
+/// service may match names without regard to case.
+pub fn passwd_entry_by_name(name: &[u8]) -> io::Result<Option<PasswdEntry>> {
+    passwd_by_name(name, PasswdEntry::read)
 }
 
 /// Returns the calling process's supplementary group IDs.
@@ -116,13 +122,38 @@ pub fn user_groups(uid: u32) -> io::Result<Vec<u32>> {
             format!("no passwd entry for uid {uid}"),
         )
     })?;
-    let name = CString::new(entry.name).map_err(|_| {
+    account_groups(&entry)
+}
+
+/// Returns every gid the named account belongs to, primary group first.
+///
+/// Unlike [`user_groups`] it never goes through the uid, so an account that
+/// shares its uid with another one gets its own groups.
+///
+/// upstream: rsync 3.5.3 uidlist.c `getallgroups_for_user()`.
+pub fn account_groups(account: &PasswdEntry) -> io::Result<Vec<u32>> {
+    let name = CString::new(account.name.as_slice()).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "user name contains an interior NUL byte",
         )
     })?;
-    group_list(&name, entry.gid)
+    group_list(&name, account.gid)
+}
+
+#[allow(unsafe_code)]
+fn passwd_by_name<T>(name: &[u8], read: impl FnOnce(&libc::passwd) -> T) -> io::Result<Option<T>> {
+    let Ok(name) = CString::new(name) else {
+        return Ok(None);
+    };
+    lookup_entry(
+        |pwd, buf, len, result| {
+            // SAFETY: `name` is NUL-terminated; `pwd`, `buf` (`len` bytes) and
+            // `result` point to storage owned by `lookup_entry` for this call.
+            unsafe { libc::getpwnam_r(name.as_ptr(), pwd, buf, len, result) }
+        },
+        read,
+    )
 }
 
 #[allow(unsafe_code)]
@@ -237,6 +268,28 @@ mod tests {
         let entry = passwd_entry(0).unwrap().expect("uid 0 has a passwd entry");
         assert_eq!(Some(entry.name), user_name(0).unwrap());
         assert_eq!(entry.gid, 0);
+    }
+
+    /// Two accounts can share a uid. The groups must come from the account that
+    /// was named: an unknown name has only the primary group it is given, while
+    /// a lookup through uid 0 would add root's groups.
+    #[test]
+    fn account_groups_are_looked_up_by_name() {
+        let account = PasswdEntry {
+            name: b"no-such-account-zz".to_vec(),
+            gid: 54_321,
+        };
+        let mut groups = account_groups(&account).unwrap();
+        groups.dedup();
+        assert_eq!(groups.first(), Some(&54_321));
+        assert!(!groups.contains(&0), "{groups:?}");
+    }
+
+    #[test]
+    fn passwd_entry_by_name_finds_root() {
+        let root = passwd_entry_by_name(b"root").unwrap().unwrap();
+        assert_eq!(root, passwd_entry(0).unwrap().unwrap());
+        assert_eq!(passwd_entry_by_name(b"no-such-account-zz").unwrap(), None);
     }
 
     #[test]

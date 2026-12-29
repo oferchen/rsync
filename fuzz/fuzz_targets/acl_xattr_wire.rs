@@ -89,7 +89,7 @@ fuzz_target!(|data: &[u8]| {
 
     let mut request_cursor = Cursor::new(data);
     let mut request_list = XattrList::new();
-    let _ = recv_xattr_request(&mut request_cursor, &mut request_list);
+    let _ = recv_xattr_request(&mut request_cursor, &mut request_list, "f");
 
     let mut values_cursor = Cursor::new(data);
     let mut values_list = XattrList::new();

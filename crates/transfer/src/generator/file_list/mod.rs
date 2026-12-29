@@ -11,6 +11,7 @@
 //! - `entry` - `FileEntry` construction from filesystem metadata
 //! - `hardlinks` - Hardlink index assignment and UID/GID collection
 //! - `inc_recurse` - INC_RECURSE file list partitioning
+//! - `literal_operands` - The form in which operands are opened on Windows
 //!
 //! # Upstream Reference
 //!
@@ -24,6 +25,7 @@ mod flist_checksums;
 mod hardlinks;
 mod iconv;
 mod inc_recurse;
+mod literal_operands;
 mod walk;
 
 use std::collections::{HashMap, HashSet};
@@ -36,10 +38,17 @@ use fast_io::EntryMetadata;
 use logging::PhaseTimer;
 use protocol::flist::FileEntry;
 
+use self::literal_operands::{name_below, slashed};
 use super::GeneratorContext;
 use super::LineDir;
-use super::context::reorder_source_inodes;
+use super::context::{join_source_path, reorder_source_inodes};
 
+pub(super) use self::entry::SenderAclTable;
+#[cfg(all(
+    feature = "acl",
+    any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+))]
+pub(super) use self::entry::implied_acls;
 #[cfg(all(unix, test))]
 pub(super) use self::entry::rdev_to_major_minor;
 
@@ -131,7 +140,7 @@ impl GeneratorContext {
             .config
             .connection
             .served_module_root()
-            .map(Path::to_path_buf);
+            .map(|root| fast_io::plain_path(root).into_owned());
         // upstream: flist.c:send_implied_dirs() - every parent directory of a
         // --relative source must be present in the file list so the receiver
         // can find it via flist_find_name() (generator.c:1702). We track
@@ -170,6 +179,7 @@ impl GeneratorContext {
             } else {
                 non_relative_walk_base(base_path)
             };
+            let (base, path) = self.open_literally(base, path)?;
             // upstream: flist.c:2840-2908 - `name_type` is a SEPARATE local
             // from `fbuf`. It is decided from the operand as typed and then
             // survives the normalisation that strips the marker out of the
@@ -275,10 +285,13 @@ impl GeneratorContext {
         self.timing.flist_build_start = Some(Instant::now());
 
         self.clear_file_list();
+        let (base_dir, entries, outside) = self.open_list_literally(base_dir, entries)?;
+        let (base_dir, entries) = (&*base_dir, &*entries);
         // upstream: flist.c:2799-2803 - the source argument is entered even
         // when the list names nothing.
         if let Err(error) = self.enter_files_from_base(base_dir) {
-            let fname = crate::full_fname::full_fname_path(base_dir, self.full_fname_paths());
+            let dir = slashed(self.shown(base_dir));
+            let fname = crate::full_fname::full_fname_path(&dir, self.full_fname_paths());
             return Err(super::FilesFromBaseError::into_io(fname, error));
         }
 
@@ -290,7 +303,8 @@ impl GeneratorContext {
         self.file_list.reserve(FLIST_START);
         self.source_bases.reserve(FLIST_START);
 
-        let (dir_failures, mut entered_dirs) = self.enter_files_from_dirs(base_dir, entries);
+        let (dir_failures, mut entered_dirs) =
+            self.enter_files_from_dirs(base_dir, entries, &outside);
 
         // upstream: flist.c:2982-2998 - send_implied_dirs() runs once the line
         // has passed every check at :2948-2977 and been remembered at
@@ -320,10 +334,17 @@ impl GeneratorContext {
         // `from/./dir/subdir` transmits as `dir/subdir`, not
         // `from/dir/subdir`).
         for (index, entry) in entries.iter().enumerate() {
+            if outside.binary_search(&index).is_ok() {
+                // ENOENT, and ERROR_FILE_NOT_FOUND on Windows.
+                let missing = io::Error::from_raw_os_error(2);
+                self.report_files_from_refusal(&entry.path, &missing);
+                continue;
+            }
             // upstream: flist.c:2927-2932 - a line whose directory part
             // cannot be entered goes to bad_path before its name is stat'd.
             if let Some(error) = dir_failures.get(&index) {
-                self.report_change_dir_failure(&entry.base, error);
+                let dir = slashed(self.shown(&entry.base)).into_owned();
+                self.report_change_dir_failure(&dir, error);
                 continue;
             }
             // upstream: flist.c:2891-2892, :2940-2943 - the first
@@ -422,9 +443,14 @@ impl GeneratorContext {
         if let Some(metadata) = metadata
             && metadata.is_dir()
         {
-            let mut dot_entry = self.create_entry(dir, PathBuf::from("."), &metadata, 0)?;
-            mark_implied_dir(&mut dot_entry);
-            self.push_file_item(dot_entry, dir.to_path_buf());
+            match self.create_entry(dir, PathBuf::from("."), &metadata, 0) {
+                Ok(mut dot_entry) => {
+                    mark_implied_dir(&mut dot_entry);
+                    self.push_file_item(dot_entry, dir.to_path_buf());
+                }
+                Err(e) if self.report_acl_drop(&e, false) => {}
+                Err(e) => return Err(e),
+            }
         }
         Ok(())
     }
@@ -436,7 +462,8 @@ impl GeneratorContext {
     /// sends that directory itself: a dot-dir name or the line that emits the
     /// implied root `.`. A directory entered successfully is remembered for
     /// the next line naming the same directory; a failure is retried, and
-    /// reported, for every line naming it.
+    /// reported, for every line naming it. The lines in `outside` do not lie
+    /// below the source directory and are not opened.
     ///
     /// # Upstream Reference
     ///
@@ -447,6 +474,7 @@ impl GeneratorContext {
         &self,
         base_dir: &Path,
         entries: &[super::filters::FilesFromEntry],
+        outside: &[usize],
     ) -> (
         HashMap<usize, io::Error>,
         HashMap<usize, io::Result<EntryMetadata>>,
@@ -455,7 +483,7 @@ impl GeneratorContext {
         let mut entered = HashMap::new();
         let mut lastdir: Option<(&Path, LineDir)> = None;
         for (index, entry) in entries.iter().enumerate() {
-            if entry.base == base_dir {
+            if entry.base == base_dir || outside.binary_search(&index).is_ok() {
                 continue;
             }
             if !matches!(&lastdir, Some((dir, _)) if *dir == entry.base) {
@@ -672,10 +700,11 @@ impl GeneratorContext {
                 continue;
             }
             // upstream: flist.c:2512 - implied dirs are sent with ALL_FILTERS (2).
-            let mut file_entry = match self.create_entry(&full, ancestor.clone(), &meta, 2) {
+            let name = name_below(&entry.base, &full).into_owned();
+            let mut file_entry = match self.create_entry(&full, name, &meta, 2) {
                 Ok(file_entry) => file_entry,
                 Err(error) => {
-                    self.report_entry_error(&full, error)?;
+                    self.report_entry_error(&full, error, false)?;
                     parents = LineParents::Failed;
                     if self.inc_recurse() {
                         break;
@@ -782,9 +811,14 @@ impl GeneratorContext {
         {
             // upstream: flist.c:3007 - the implied dot dir is sent with
             // NO_FILTERS (0).
-            let mut dot_entry = self.create_entry(dot_root, PathBuf::from("."), &meta, 0)?;
-            mark_implied_dir(&mut dot_entry);
-            self.push_file_item(dot_entry, dot_root.to_path_buf());
+            match self.create_entry(dot_root, PathBuf::from("."), &meta, 0) {
+                Ok(mut dot_entry) => {
+                    mark_implied_dir(&mut dot_entry);
+                    self.push_file_item(dot_entry, dot_root.to_path_buf());
+                }
+                Err(e) if self.report_acl_drop(&e, false) => {}
+                Err(e) => return Err(e),
+            }
         }
         Ok(())
     }
@@ -809,7 +843,7 @@ impl GeneratorContext {
         path: &Path,
         implied_seen: &mut HashSet<PathBuf>,
     ) -> io::Result<()> {
-        let relative = path.strip_prefix(base).unwrap_or(path);
+        let relative = name_below(base, path);
         let parent = match relative.parent() {
             Some(p) if !p.as_os_str().is_empty() => p,
             _ => return Ok(()),
@@ -831,7 +865,7 @@ impl GeneratorContext {
             if !implied_seen.insert(relative_ancestor.clone()) {
                 continue;
             }
-            let full = base.join(&relative_ancestor);
+            let full = join_source_path(base, &relative_ancestor);
             // upstream: flist.c:2214 - `copy_links = 1` is set before
             // emitting implied parents, so stat() follows symlinks. On
             // macOS /var is a symlink to /private/var; using
@@ -851,11 +885,17 @@ impl GeneratorContext {
                 }
             };
             // upstream: flist.c:2627 - implied dirs are sent with ALL_FILTERS (2).
-            if let Ok(mut entry) = self.create_entry(&full, relative_ancestor, &meta, 2) {
-                // upstream: flist.c:2467 - implied parents clear FLAG_CONTENT_DIR
-                // so a real upstream receiver does not scan them for --delete.
-                mark_implied_dir(&mut entry);
-                self.push_file_item(entry, full);
+            match self.create_entry(&full, relative_ancestor, &meta, 2) {
+                Ok(mut entry) => {
+                    // upstream: flist.c:2467 - implied parents clear
+                    // FLAG_CONTENT_DIR so a real upstream receiver does not
+                    // scan them for --delete.
+                    mark_implied_dir(&mut entry);
+                    self.push_file_item(entry, full);
+                }
+                Err(e) => {
+                    self.report_acl_drop(&e, false);
+                }
             }
         }
 
