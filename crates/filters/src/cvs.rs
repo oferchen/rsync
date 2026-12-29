@@ -32,7 +32,10 @@ use std::env;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use crate::{FilterRule, RuleModifiers, no_prefixes_record_clears, split_c_whitespace};
+use crate::{
+    FilterRule, PerDirMergeStop, RuleModifiers, RuleSource, no_prefixes_record_clears,
+    split_c_whitespace,
+};
 
 /// Default CVS exclusion patterns.
 ///
@@ -122,29 +125,33 @@ pub struct CvsIgnorePattern {
 /// parsed word-split with no prefixes, so a bare `!` clears everything
 /// collected so far, defaults included (exclude.c:1273-1275, 1472-1473,
 /// 1541-1551), while `!foo` is a literal pattern. `$HOME/.cvsignore` is opened
-/// like any other merge file (exclude.c:1695-1699), and a missing, unreadable
-/// or refused one adds nothing, as `parse_filter_file` without
+/// like any other merge file (exclude.c:1695-1699), and one that is missing or
+/// cannot be opened adds nothing, as `parse_filter_file` without
 /// XFLG_FATAL_ERRORS returns quietly (exclude.c:1721-1740).
 ///
-/// Every call reads the sources again; a session reads them once through
-/// [`CvsSession::ignore_list`].
-#[must_use]
-pub fn cvs_ignore_list() -> Vec<CvsIgnorePattern> {
+/// `rule` is where the `C` rule stands. Every call reads the sources again; a
+/// session reads them once through [`CvsSession::ignore_list`].
+///
+/// # Errors
+///
+/// `$HOME/.cvsignore` opened and could not be read, which ends the run.
+pub fn cvs_ignore_list(rule: RuleSource<'_>) -> Result<Vec<CvsIgnorePattern>, PerDirMergeStop> {
     let mut list: Vec<CvsIgnorePattern> = default_patterns()
         .map(|pattern| CvsIgnorePattern {
             pattern: pattern.to_owned(),
             builtin: true,
         })
         .collect();
-    if let Some(home) = env::var_os("HOME").filter(|home| !home.is_empty())
-        && let Ok(contents) = crate::merge_open::read(&Path::new(&home).join(".cvsignore"))
-    {
-        push_cvsignore_words(&mut list, &String::from_utf8_lossy(&contents));
+    if let Some(home) = env::var_os("HOME").filter(|home| !home.is_empty()) {
+        let path = Path::new(&home).join(".cvsignore");
+        if let Some(contents) = crate::merge_open::read_home_cvsignore(&path, rule)? {
+            push_cvsignore_words(&mut list, &String::from_utf8_lossy(&contents));
+        }
     }
     if let Some(value) = env::var_os("CVSIGNORE").filter(|value| !value.is_empty()) {
         push_cvsignore_words(&mut list, &value.to_string_lossy());
     }
-    list
+    Ok(list)
 }
 
 /// Appends the words of one CVS ignore source, honouring a bare `!` clear.
@@ -244,10 +251,19 @@ impl CvsTemplate {
 #[derive(Clone, Debug, Default)]
 pub struct CvsSession {
     first: Arc<OnceLock<CvsTemplate>>,
-    list: Arc<OnceLock<Vec<CvsIgnorePattern>>>,
+    list: Arc<OnceLock<Result<Vec<CvsIgnorePattern>, PerDirMergeStop>>>,
 }
 
 impl CvsSession {
+    /// A session whose `$HOME/.cvsignore` cannot be read.
+    #[cfg(test)]
+    pub(crate) fn unread(stop: PerDirMergeStop) -> Self {
+        Self {
+            list: Arc::new(OnceLock::from(Err(stop))),
+            ..Self::default()
+        }
+    }
+
     /// The template the session's list is built under: the first one any
     /// non-merge `C` rule asked for, whatever later rules ask.
     #[must_use]
@@ -256,25 +272,44 @@ impl CvsSession {
     }
 
     /// The session's CVS ignore list, read on first use and shared by every
-    /// later `C` rule of the session.
+    /// later `C` rule of the session. `rule` is where the `C` rule stands.
+    ///
+    /// # Errors
+    ///
+    /// As for [`cvs_ignore_list`].
     ///
     /// upstream: exclude.c:1494-1496 - get_cvs_excludes() returns at once
     /// after its first call, so `$HOME/.cvsignore` and `$CVSIGNORE` are read
     /// once per process however many `C` rules there are.
-    #[must_use]
-    pub fn ignore_list(&self) -> &[CvsIgnorePattern] {
-        self.list.get_or_init(cvs_ignore_list)
+    pub fn ignore_list(
+        &self,
+        rule: RuleSource<'_>,
+    ) -> Result<&[CvsIgnorePattern], PerDirMergeStop> {
+        self.list
+            .get_or_init(|| cvs_ignore_list(rule))
+            .as_deref()
+            .map_err(Clone::clone)
     }
 
-    /// The session's CVS ignore list, which a `C` rule with `template` stands
-    /// for, as rules under the [established](Self::established) template.
-    #[must_use]
-    pub fn rules(&self, template: CvsTemplate, builtin_perishable: bool) -> Vec<FilterRule> {
+    /// The session's CVS ignore list, which a `C` rule with `template` that
+    /// stands at `rule` means, as rules under the
+    /// [established](Self::established) template.
+    ///
+    /// # Errors
+    ///
+    /// As for [`cvs_ignore_list`].
+    pub fn rules(
+        &self,
+        template: CvsTemplate,
+        builtin_perishable: bool,
+        rule: RuleSource<'_>,
+    ) -> Result<Vec<FilterRule>, PerDirMergeStop> {
         let template = self.established(template);
-        self.ignore_list()
+        let list = self.ignore_list(rule)?;
+        Ok(list
             .iter()
             .map(|entry| template.rule(entry, builtin_perishable))
-            .collect()
+            .collect())
     }
 }
 
@@ -412,7 +447,8 @@ mod tests {
         assert_eq!(session.established(CvsTemplate::default()), negated);
         assert!(
             session
-                .rules(CvsTemplate::default(), true)
+                .rules(CvsTemplate::default(), true, RuleSource::Argument)
+                .expect("rules")
                 .iter()
                 .all(FilterRule::is_negated)
         );
@@ -431,13 +467,15 @@ mod tests {
         let second = CvsSession::default();
         assert!(
             first
-                .rules(negated, true)
+                .rules(negated, true, RuleSource::Argument)
+                .expect("rules")
                 .iter()
                 .all(FilterRule::is_negated)
         );
         assert!(
             second
-                .rules(CvsTemplate::default(), true)
+                .rules(CvsTemplate::default(), true, RuleSource::Argument)
+                .expect("rules")
                 .iter()
                 .all(|rule| !rule.is_negated())
         );

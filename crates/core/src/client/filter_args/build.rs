@@ -127,7 +127,7 @@ pub fn build_filter_rules(
         result?;
     }
     if cvs_exclude {
-        append_cvs_exclude_rules(&mut filter_rules, cvs);
+        append_cvs_exclude_rules(&mut filter_rules, cvs)?;
     }
 
     // upstream: exclude.c:1478-1481 parse_rule_tok() - rules parsed before

@@ -162,7 +162,7 @@ fn parse_rule(
         // upstream: exclude.c:1595-1597 - a non-merge `C` rule stands for the
         // CVS ignore list at this point in the chain.
         FilterDirective::CvsDefaults(template) => list.extend(
-            cvs_default_exclude_rules(template, ctx.cvs)
+            cvs_default_exclude_rules(template, ctx.cvs, RuleSource::Argument)?
                 .into_iter()
                 .filter(|rule| !dropped_for_other_side(rule, xflags)),
         ),

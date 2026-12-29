@@ -337,26 +337,26 @@ fn fatal_argv_filter_errors_end_the_session_silently() {
 }
 
 #[test]
-fn a_merge_file_naming_a_directory_reads_as_empty() {
-    // MEASURED against rsync 3.5.2: a merge file that names a directory opens
-    // and its first read ends it like an empty file (exclude.c:1782-1785), so
-    // the pull runs with no rule added, for the module root (`.`) and for a
-    // subdirectory alike. A bare `..` is opened unsanitized and the confined
-    // open refuses it, so that session still ends silently.
+fn a_filter_file_naming_a_directory_ends_the_session_silently() {
+    // A directory opens and cannot be read, so the rules the client asked for
+    // are not known. rsync 3.5.3 exits RERR_FILEIO inside parse_arguments()
+    // (exclude.c parse_filter_file()), for the module root (`.`) and for a
+    // subdirectory alike; only the log tells why. A bare `..` is opened
+    // unsanitized, and the confined open refuses it.
     let fixture = Fixture::new();
     fs::create_dir_all(fixture.module().join("sub")).expect("create sub");
-    for arg in ["-M--filter=. .", "-M--filter=. sub"] {
+    for (arg, cause) in [
+        ("-M--filter=. .", "failed to read filter file .: "),
+        ("-M--filter=. sub", "failed to read filter file sub: "),
+        ("-M--exclude-from=sub", "failed to read filter file sub: "),
+        ("-M--filter=. ..", "failed to open exclude file ..: "),
+    ] {
         let (output, dest) = fixture.pull(&[arg]);
-        assert_eq!(output.status.code(), Some(0), "{arg}: {}", stderr(&output));
-        assert!(
-            names(&dest).contains(&"keep".to_owned()),
-            "{arg}: the transfer must run: {:?}",
-            names(&dest)
-        );
+        assert_silent_daemon_exit(&output, arg);
+        assert!(names(&dest).is_empty(), "{arg}: nothing may be transferred");
+        let log = fs::read_to_string(fixture.temp.path().join("rsyncd.log")).expect("read log");
+        assert!(log.contains(cause), "{arg}: {log}");
     }
-    let (output, dest) = fixture.pull(&["-M--filter=. .."]);
-    assert_silent_daemon_exit(&output, "-M--filter=. ..");
-    assert!(names(&dest).is_empty(), "nothing may be transferred");
 }
 
 /// Upstream's `strerror (errno)` rendering of ELOOP on this platform: glibc,

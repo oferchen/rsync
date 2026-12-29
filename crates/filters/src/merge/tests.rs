@@ -1327,7 +1327,8 @@ fn no_prefixes_clear_token_never_reports_trailing_characters() {
 #[test]
 fn non_merge_cvs_rule_expands_to_the_cvs_ignore_list() {
     let rules = parse_rules("-C\n", Path::new("test")).unwrap();
-    assert_eq!(rules.len(), crate::cvs_ignore_list().len());
+    let list = crate::cvs_ignore_list(crate::RuleSource::Argument).unwrap();
+    assert_eq!(rules.len(), list.len());
     assert!(
         rules
             .iter()

@@ -493,7 +493,7 @@ mod tests {
 
     /// The directories below `source`, named `b`, that cannot be read when each
     /// may hold a merge file.
-    fn failed_below(source: &Path) -> Vec<PathBuf> {
+    fn failed_below(source: &Path) -> Result<Vec<PathBuf>, LocalCopyError> {
         let program = FilterProgram::new([FilterProgramEntry::DirMerge(DirMergeRule::new(
             ".rules",
             DirMergeOptions::default(),
@@ -508,9 +508,8 @@ mod tests {
             source.with_file_name("dst"),
         );
         let mut failed = Vec::new();
-        find_read_errors(&context, source, None, "b".into(), true, &mut failed)
-            .expect("a read error does not end the run");
-        failed
+        find_read_errors(&context, source, None, "b".into(), true, &mut failed)?;
+        Ok(failed)
     }
 
     /// A closed directory also hides its merge file. That is one read error, at
@@ -539,17 +538,21 @@ mod tests {
             chmod(&closed, mode);
             let failed = failed_below(&temp.path().join("src"));
             chmod(&closed, 0o755);
+            let failed = failed.expect("a read error does not end the run");
             assert_eq!(failed, expected, "{mode:o} {rules_mode:o}");
         }
     }
 
-    /// A directory at the name of the merge file holds no rules. It is passed
-    /// over, like a merge file that cannot be opened.
+    /// A directory at the name of the merge file opens and cannot be read, so its
+    /// rules are not known. The run ends here, before anything is deleted.
+    ///
+    /// upstream: exclude.c parse_filter_file() exits RERR_FILEIO.
     #[test]
-    fn a_directory_at_the_merge_file_name_is_no_read_error() {
+    fn a_directory_at_the_merge_file_name_ends_the_run() {
         let temp = tempfile::tempdir().expect("tempdir");
         fs::create_dir_all(temp.path().join("src/sub/.rules")).expect("source directory");
-        assert!(failed_below(&temp.path().join("src")).is_empty());
+        let error = failed_below(&temp.path().join("src")).expect_err("a stop");
+        assert_eq!(error.exit_code(), 11, "{error}");
     }
 
     /// A directory that is gone when it is listed stops neither the run nor the
@@ -560,6 +563,7 @@ mod tests {
     #[test]
     fn a_vanished_directory_is_no_read_error() {
         let temp = tempfile::tempdir().expect("tempdir");
-        assert!(failed_below(&temp.path().join("gone")).is_empty());
+        let failed = failed_below(&temp.path().join("gone")).expect("no stop");
+        assert!(failed.is_empty(), "{failed:?}");
     }
 }

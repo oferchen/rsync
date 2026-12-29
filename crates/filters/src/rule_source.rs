@@ -119,6 +119,22 @@ impl<'a> RuleSource<'a> {
         }
     }
 
+    /// The provenance of the contents of a file that a rule from here names
+    /// outright (`. FILE`): when the rule itself came out of a file, only the
+    /// place where it stands may be shown.
+    ///
+    /// upstream: exclude.c parse_filter_file() - under `named_by_file` it clears
+    /// `rule_src_file` and keeps rule_src_where() in `rule_src_named_at`.
+    #[must_use]
+    pub fn of_named_file(&self) -> OwnedRuleSource {
+        match self.describe() {
+            None => OwnedRuleSource::Argument,
+            Some(location) => OwnedRuleSource::FileNamedAt {
+                location: location.into_owned(),
+            },
+        }
+    }
+
     /// Returns extra detail *about* the rule text - a character of it, an
     /// offset into it - or the empty string when the text itself is redacted.
     ///

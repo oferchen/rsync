@@ -4236,6 +4236,40 @@ mod module_access_tests {
         );
     }
 
+    /// The log tells the operator which rules are lost and why. A file that was
+    /// opened must not be reported as one that was not: the two have different
+    /// remedies.
+    ///
+    /// upstream: exclude.c parse_filter_file() - the line after `ferror()`. The
+    /// contents of `outer` name the last file, so its name is withheld.
+    #[cfg(unix)]
+    #[test]
+    fn a_filter_file_that_opens_and_is_not_read_refuses_the_module() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let sub = dir.path().join("sub");
+        fs::create_dir(&sub).expect("mkdir");
+        let sub = sub.display().to_string();
+        let outer = merge_file(dir.path(), "outer", &format!("merge {sub}\n"));
+        let eisdir = io::Error::from_raw_os_error(libc::EISDIR);
+        let named = format!(
+            "failed to read filter file {sub}: {}",
+            logging::upstream_errno_text(&eisdir)
+        );
+        let withheld =
+            format!("failed to read filter file <rule from a file named at {outer} line 1>");
+        let merged = filter_rules(dir.path(), &format!("merge {sub}"));
+        let listed = exclude_from_file_patterns(Path::new(&sub));
+        let nested = filter_rules(dir.path(), &format!("merge {outer}"));
+        for (refusal, text) in [
+            (merged.expect_err("merge"), &named),
+            (listed.expect_err("exclude from"), &named),
+            (nested.expect_err("nested"), &withheld),
+        ] {
+            assert_eq!(&refusal.to_string(), text);
+            assert_eq!(refusal.exit_code(), ExitCode::FileIo, "{text}");
+        }
+    }
+
     #[test]
     fn a_merge_with_no_name_refuses_the_module() {
         // MEASURED: `filter = merge` and `filter = merge,` are both rc 5,

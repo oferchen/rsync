@@ -19,7 +19,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub use ::filters::FilterSet;
-use filters::{DirMergeConfig, FilterChain};
+use filters::{DirMergeConfig, FilterChain, RuleSource};
 use logging::info_log;
 use protocol::filters::{FilterRuleWireFormat, RuleType, read_filter_list};
 
@@ -536,12 +536,9 @@ impl GeneratorContext {
             // (exclude.c:1201-1206). Expand it here, under the rule's own
             // prefix and modifiers, whatever pattern it carried.
             if let Some(template) = cvs_template(wire_rule) {
-                rules.extend(
-                    self.config
-                        .connection
-                        .cvs_session
-                        .rules(template, cvs_perishable),
-                );
+                let session = &self.config.connection.cvs_session;
+                let list = session.rules(template, cvs_perishable, RuleSource::Argument);
+                rules.extend(list.map_err(io::Error::other)?);
                 continue;
             }
             let reconstructed_pattern = reconstruct_pattern(wire_rule);

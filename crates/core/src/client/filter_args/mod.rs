@@ -89,6 +89,24 @@ pub trait FilterFileSource {
     ) -> io::Result<Box<dyn Read>>;
 }
 
+/// A filter file that opened and could not be read: its first read fails with
+/// the error. For a [`FilterFileSource`] that meets the error in its open.
+pub struct UnreadFile(Option<io::Error>);
+
+impl UnreadFile {
+    /// A file that was read and failed with `error`.
+    #[must_use]
+    pub const fn new(error: io::Error) -> Self {
+        Self(Some(error))
+    }
+}
+
+impl Read for UnreadFile {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        self.0.take().map_or(Ok(0), Err)
+    }
+}
+
 /// What a filter file is opened for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterFileKind {

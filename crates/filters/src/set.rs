@@ -558,6 +558,7 @@ fn expand_merge_rules(
             path: "<expansion>".to_string(),
             line: None,
             message: format!("maximum merge depth ({max_depth}) exceeded"),
+            stop: None,
         });
     }
 

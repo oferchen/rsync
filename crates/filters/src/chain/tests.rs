@@ -1427,11 +1427,76 @@ fn a_fifo_under_a_merge_files_name_stops_the_run() {
     );
 }
 
-/// upstream: exclude.c:1721-1740 and :1783 - what cannot be opened or read adds
-/// no rules, and the directory's other merge files still count.
+/// The rules of a file that opens and cannot be read may protect what `--delete`
+/// is about to remove. A file that the contents of another one named is not
+/// shown: whoever wrote that one could learn what exists where.
+///
+/// upstream: exclude.c parse_filter_file() - the lines after `ferror()`.
 #[cfg(unix)]
 #[test]
-fn a_directory_or_socket_under_a_merge_files_name_adds_no_rules() {
+fn a_merge_file_that_cannot_be_read_stops_the_run() {
+    let dir = test_support::create_tempdir();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir_all(sub.join(".unread")).unwrap();
+    std::fs::write(sub.join(".names"), ": .unread\n").unwrap();
+    // Registers `.unread` ahead of the directory that holds it.
+    std::fs::write(dir.path().join(".names-above"), ": .unread\n").unwrap();
+
+    let error = std::io::Error::from_raw_os_error(fast_io::errno::EISDIR);
+    let shown = format!(
+        "failed to read filter file {}/.unread: {}",
+        sub.display(),
+        logging::upstream_errno_text(&error)
+    );
+    let withheld = "failed to read filter file <rule from a file read earlier>";
+    for (name, line) in [
+        (".unread", shown.as_str()),
+        (".names", withheld),
+        (".names-above", withheld),
+    ] {
+        let mut chain = FilterChain::empty();
+        chain.add_merge_config(DirMergeConfig::new(name));
+        let error = chain
+            .reload_for_directory(dir.path(), Path::new("sub"))
+            .expect_err(name);
+        let stop = crate::PerDirMergeStop::of(&error).expect(name);
+        assert_eq!(stop.to_string(), line, "{name}");
+    }
+}
+
+/// A `-C` rule in a merge file stands for `$HOME/.cvsignore` too. The receiving
+/// side goes on after a rule it cannot parse, so this must reach it as a stop.
+///
+/// upstream: exclude.c get_cvs_excludes().
+#[test]
+fn a_cvs_rule_whose_list_cannot_be_read_stops_the_run() {
+    let dir = test_support::create_tempdir();
+    fs::write(dir.path().join(".lines"), "- a\n-C\n").unwrap();
+    fs::write(dir.path().join(".words"), "-_a -C\n").unwrap();
+    let error = std::io::Error::other("disk");
+    let name = Path::new("/home/.cvsignore");
+    let unread = crate::PerDirMergeStop::unread(name, &error, crate::RuleSource::Argument);
+
+    for config in [
+        DirMergeConfig::new(".lines"),
+        DirMergeConfig::new(".words").with_word_split(true),
+    ] {
+        let session = crate::CvsSession::unread(unread.clone());
+        let mut chain = FilterChain::empty().with_cvs_session(session);
+        chain.add_merge_config(config);
+        let error = chain
+            .reload_for_directory(dir.path(), Path::new(""))
+            .expect_err("the list is unknown");
+        let stop = crate::PerDirMergeStop::of(&error).expect("a stop");
+        assert_eq!(stop.to_string(), unread.to_string());
+    }
+}
+
+/// upstream: exclude.c:1721-1740 - what cannot be opened adds no rules, and the
+/// directory's other merge files still count.
+#[cfg(unix)]
+#[test]
+fn a_socket_or_a_missing_merge_file_adds_no_rules() {
     let dir = test_support::create_tempdir();
     std::fs::create_dir(dir.path().join(".dir")).unwrap();
     let _socket = std::os::unix::net::UnixListener::bind(dir.path().join(".socket")).unwrap();
@@ -1439,7 +1504,6 @@ fn a_directory_or_socket_under_a_merge_files_name_adds_no_rules() {
 
     let mut chain = FilterChain::empty();
     for name in [
-        ".dir",
         ".socket",
         ".dir/below-nothing",
         ".more/below-a-file",

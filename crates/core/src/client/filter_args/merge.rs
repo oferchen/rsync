@@ -311,7 +311,7 @@ pub(crate) fn process_merge_directive(
         // (`-C`) inside a merge file expands to the global CVS list at this
         // position in the chain.
         Ok(FilterDirective::CvsDefaults(template)) => {
-            destination.extend(cvs_default_exclude_rules(template, cvs));
+            destination.extend(cvs_default_exclude_rules(template, cvs, source)?);
         }
         Err(error) => {
             // upstream reports a syntax failure ONCE, from `filter_rule_err`

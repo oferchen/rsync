@@ -187,8 +187,8 @@ fn build_argv_filter_rules(
 
 /// Opens `relative` beneath the module root, never leaving it.
 ///
-/// The parser reads the file, so a name that opens as a directory ends at its
-/// first read like an empty file, as on the client (exclude.c:1782-1785).
+/// The parser reads the file, so a name that opens as a directory fails at its
+/// first read, as on the client.
 ///
 /// On Unix the open is upstream's: the ownership walk from the module root,
 /// judged against the module (exclude.c:1692-1708), so a `..` that climbs out

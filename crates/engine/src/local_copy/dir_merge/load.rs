@@ -26,17 +26,20 @@ use std::path::{Path, PathBuf};
 ///
 /// upstream: exclude.c:67-69 TEXT_FROM_FILE + exclude.c:1756-1772
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MergeFileOrigin {
+pub(crate) enum MergeFileOrigin<'a> {
     /// Named by an argument - `-F`, or a `--filter=': NAME'` rule. Upstream's
     /// `named_by_file == 0` arm, which shows the file's own path and line.
     Argument,
-    /// Named by another merge file's contents. Upstream's `named_by_file != 0`
-    /// arm; the naming file was read and closed, so it reports
-    /// `a file read earlier` (exclude.c:78) and never the path.
+    /// A per-directory file named by another merge file's contents. Upstream's
+    /// `named_by_file != 0` arm; the naming file was read and closed, so it
+    /// reports `a file read earlier` (exclude.c:78) and never the path.
     NamedByFile,
+    /// Named outright (`. FILE`) by the rule at this place of the merge file
+    /// that is being read.
+    Nested(RuleSource<'a>),
 }
 
-impl MergeFileOrigin {
+impl MergeFileOrigin<'_> {
     /// The provenance to report for a rule read out of this merge file.
     ///
     /// `line` is the 1-based physical line number, or `None` for a
@@ -48,7 +51,7 @@ impl MergeFileOrigin {
                 Some(line) => RuleSource::File { name, line },
                 None => RuleSource::FileWordSplit { name },
             },
-            Self::NamedByFile => RuleSource::FileReadEarlier,
+            Self::NamedByFile | Self::Nested(_) => RuleSource::FileReadEarlier,
         }
     }
 }
@@ -420,7 +423,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
     options: &DirMergeOptions,
     delete_excluded: bool,
     visited: &mut Vec<PathBuf>,
-    origin: MergeFileOrigin,
+    origin: MergeFileOrigin<'_>,
     cvs: &filters::CvsSession,
 ) -> Result<DirMergeEntries, LocalCopyError> {
     // upstream: exclude.c:1634-1642 parse_filter_file() bounds the nesting
@@ -450,7 +453,6 @@ pub(crate) fn load_dir_merge_rules_recursive(
         return Ok(DirMergeEntries::default());
     }
 
-    let per_directory = visited.is_empty();
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     visited.push(canonical);
 
@@ -460,7 +462,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
     //
     // upstream: exclude.c:1698 parse_filter_file() -> syscall.c:861
     // open_no_attacker_symlinks(); trust rule at syscall.c:665.
-    let contents = match read_merge_file(path, per_directory) {
+    let contents = match read_merge_file(path, origin) {
         Ok(Some(contents)) => contents,
         Ok(None) => return Ok(DirMergeEntries::default()),
         // The refusal is NOT fatal. Upstream calls parse_filter_file() with
@@ -527,7 +529,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
                         ));
                     }
                     Ok(Some(ParsedFilterDirective::CvsIgnore(template))) => {
-                        for rule in cvs.rules(template, true) {
+                        for rule in cvs_rules(cvs, template, path, source)? {
                             entries.push_rule(apply_dir_merge_rule_defaults(
                                 rule,
                                 options,
@@ -562,7 +564,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
                                 &options_override,
                                 delete_excluded,
                                 visited,
-                                MergeFileOrigin::NamedByFile,
+                                MergeFileOrigin::Nested(source),
                                 cvs,
                             )?;
                             entries.extend(nested_entries);
@@ -572,7 +574,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
                                 options,
                                 delete_excluded,
                                 visited,
-                                MergeFileOrigin::NamedByFile,
+                                MergeFileOrigin::Nested(source),
                                 cvs,
                             )?;
                             entries.extend(nested_entries);
@@ -682,7 +684,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
                                 &options_override,
                                 delete_excluded,
                                 visited,
-                                MergeFileOrigin::NamedByFile,
+                                MergeFileOrigin::Nested(source),
                                 cvs,
                             )?;
                             entries.extend(nested_entries);
@@ -692,7 +694,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
                                 options,
                                 delete_excluded,
                                 visited,
-                                MergeFileOrigin::NamedByFile,
+                                MergeFileOrigin::Nested(source),
                                 cvs,
                             )?;
                             entries.extend(nested_entries);
@@ -718,7 +720,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
                         });
                     }
                     Ok(Some(ParsedFilterDirective::CvsIgnore(template))) => {
-                        for rule in cvs.rules(template, true) {
+                        for rule in cvs_rules(cvs, template, path, source)? {
                             entries.push_rule(apply_dir_merge_rule_defaults(
                                 rule,
                                 options,
@@ -738,33 +740,31 @@ pub(crate) fn load_dir_merge_rules_recursive(
     Ok(entries)
 }
 
+/// The rules a `C` rule with `template` stands for, which `source` in the merge
+/// file `path` holds.
+fn cvs_rules(
+    cvs: &filters::CvsSession,
+    template: filters::CvsTemplate,
+    path: &Path,
+    source: RuleSource<'_>,
+) -> Result<Vec<FilterRule>, LocalCopyError> {
+    cvs.rules(template, true, source)
+        .map_err(|stop| LocalCopyError::io("read filter file", path, io::Error::other(stop)))
+}
+
 /// Read a merge file, refusing an attacker-owned symlink. `None` adds no rules.
 ///
-/// Only the `per_directory` file itself must not be a FIFO; a file that a `.`
+/// Only the per-directory file itself must not be a FIFO; a file that a `.`
 /// rule names may be a pipe.
-///
-/// The platform seam lives here rather than at the call site. On non-Unix
-/// targets the ownership walk has no `st_uid` to trust and this degrades to a
-/// plain read.
-fn read_merge_file(path: &Path, per_directory: bool) -> io::Result<Option<String>> {
-    if per_directory {
-        return filters::read_known_per_dir_merge_file(path);
-    }
-    #[cfg(unix)]
-    {
-        // Confined as well as ownership-walked: a per-directory merge file is
-        // named by the PEER, and its contents come back to that peer in
-        // "Unknown filter rule" errors, so a trusted-owned symlink redirecting
-        // the read out of the module is a disclosure. Ownership cannot catch
-        // it - a non-chrooted daemon writes as root, so a planted backup
-        // symlink is root-owned, which the walk trusts by design.
-        //
-        // upstream: `exclude.c:1683-1699` `parse_filter_file()`.
-        fast_io::operator_read_to_string_confined(path).map(Some)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::read_to_string(path).map(Some)
+fn read_merge_file(path: &Path, origin: MergeFileOrigin<'_>) -> io::Result<Option<String>> {
+    match origin {
+        MergeFileOrigin::Argument => {
+            filters::read_known_per_dir_merge_file(path, RuleSource::Argument)
+        }
+        MergeFileOrigin::NamedByFile => {
+            filters::read_known_per_dir_merge_file(path, RuleSource::FileReadEarlier)
+        }
+        MergeFileOrigin::Nested(rule) => filters::read_nested_merge_file(path, rule).map(Some),
     }
 }
 
@@ -1098,10 +1098,15 @@ mod tests {
         // named_by_file != 0: rule_src_file = NULL, so the path is withheld
         // however the file was read.
         for line in [Some(7), None] {
-            assert_eq!(
-                MergeFileOrigin::NamedByFile.rule_source("d/.rsync-filter", line),
-                RuleSource::FileReadEarlier
-            );
+            for origin in [
+                MergeFileOrigin::NamedByFile,
+                MergeFileOrigin::Nested(RuleSource::FileReadEarlier),
+            ] {
+                assert_eq!(
+                    origin.rule_source("d/.rsync-filter", line),
+                    RuleSource::FileReadEarlier
+                );
+            }
         }
     }
 }

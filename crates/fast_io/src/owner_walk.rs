@@ -1981,8 +1981,11 @@ fn not_forbidden_by_mode(answer: rustix::io::Result<()>) -> bool {
 }
 
 /// Reads the text of a file found under a fixed name in a scanned directory,
-/// opened as by [`operator_open_read_confined`]. `None` means that a FIFO
-/// stands there.
+/// opened as by [`operator_open_read_confined`].
+///
+/// `None` means that a FIFO stands there. The inner error is that of a file that
+/// opened and could not be read, which callers must tell from one that did not
+/// open.
 ///
 /// Whoever can write to the directory chooses what stands under the name, so
 /// the open does not wait for the other end of a FIFO. The type is taken from
@@ -1990,20 +1993,17 @@ fn not_forbidden_by_mode(answer: rustix::io::Result<()>) -> bool {
 /// caller, and a symlink is judged by what it leads to. A path the operator
 /// names may be a pipe and is read with [`operator_read_to_string_confined`].
 ///
-/// A directory and a socket have no text.
+/// A socket has no text. A directory opens, and reading it fails.
 ///
 /// upstream: exclude.c:1698 and :1783 parse_filter_file() - a directory opens,
 /// and its first getc() fails; a socket does not open.
 ///
 /// # Errors
 ///
-/// As [`operator_read_to_string_confined`]. `WouldBlock` means that another
+/// As [`operator_open_read_confined`]. `WouldBlock` means that another
 /// process holds a lease on the file and `/proc` is not mounted, so that the
 /// file cannot be waited for.
-pub fn operator_read_scanned_file_confined(path: &Path) -> io::Result<Option<String>> {
-    use std::io::Read as _;
-    use std::os::unix::fs::FileTypeExt as _;
-
+pub fn operator_read_scanned_file_confined(path: &Path) -> io::Result<Option<io::Result<String>>> {
     let file = match operator_open_kind(
         path,
         OFlags::RDONLY | OFlags::NONBLOCK,
@@ -2016,7 +2016,7 @@ pub fn operator_read_scanned_file_confined(path: &Path) -> io::Result<Option<Str
                 .iter()
                 .any(|errno| error.raw_os_error() == Some(errno.raw_os_error())) =>
         {
-            return Ok(Some(String::new()));
+            return Ok(Some(Ok(String::new())));
         }
         #[cfg(target_os = "linux")]
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -2024,16 +2024,23 @@ pub fn operator_read_scanned_file_confined(path: &Path) -> io::Result<Option<Str
         }
         opened => opened?,
     };
+    Ok(read_unless_fifo(file).transpose())
+}
+
+/// Reads the text of `file`, which was opened with `O_NONBLOCK`. `None` means
+/// that it is a FIFO.
+fn read_unless_fifo(file: std::fs::File) -> io::Result<Option<String>> {
+    use std::io::Read as _;
+    use std::os::unix::fs::FileTypeExt as _;
+
     let metadata = file.metadata()?;
     let mut contents = String::new();
     if metadata.is_file() {
         contents.try_reserve_exact(usize::try_from(metadata.len()).unwrap_or(usize::MAX))?;
     } else if metadata.file_type().is_fifo() {
         return Ok(None);
-    } else if metadata.is_dir() {
-        return Ok(Some(contents));
     } else {
-        // A device is read as by a plain open.
+        // A device or a directory is read as by a plain open.
         rustix::fs::fcntl_setfl(&file, OFlags::empty())?;
     }
     // `take` keeps `File::read_to_string()` from asking for the size again.
@@ -3483,7 +3490,9 @@ mod scanned_file_tests {
     use std::os::unix::fs::symlink;
 
     /// A FIFO is told apart whether or not it has a writer: the answer may not
-    /// depend on timing. Everything else is read, or has no text.
+    /// depend on timing. Everything else is read, or has no text. A directory
+    /// opens and cannot be read; taken for an empty file, or for one that does
+    /// not open, it would hide that its rules are not known.
     #[test]
     fn a_fifo_is_told_apart_without_waiting() {
         let temp = test_support::create_tempdir();
@@ -3502,18 +3511,22 @@ mod scanned_file_tests {
         symlink("/dev/null", at("device")).expect("symlink");
 
         for (name, expected) in [
-            ("file", Some("- secret\n")),
-            ("dir", Some("")),
-            ("socket", Some("")),
-            ("device", Some("")),
+            ("file", Some(Ok("- secret\n"))),
+            ("dir", Some(Err(Some(libc::EISDIR)))),
+            ("socket", Some(Ok(""))),
+            ("device", Some(Ok(""))),
             ("idle", None),
             ("written", None),
         ] {
             let link = at(&format!("to-{name}"));
             symlink(name, &link).expect("symlink");
             for path in [at(name), link] {
-                let text = operator_read_scanned_file_confined(&path).expect("no error");
-                assert_eq!(text.as_deref(), expected, "{}", path.display());
+                let read = operator_read_scanned_file_confined(&path).expect("opens");
+                let read = read.as_ref().map(|read| match read {
+                    Ok(text) => Ok(text.as_str()),
+                    Err(error) => Err(error.raw_os_error()),
+                });
+                assert_eq!(read, expected, "{}", path.display());
             }
         }
         let error = operator_read_scanned_file_confined(&at("absent")).expect_err("absent");
@@ -3553,6 +3566,7 @@ mod scanned_file_tests {
             assert_eq!(lease(libc::F_SETLEASE, libc::F_UNLCK), 0);
             reader.join().expect("reader")
         });
-        assert_eq!(text.expect("read").as_deref(), Some("- secret\n"));
+        let text = text.expect("opens").expect("no FIFO").expect("read");
+        assert_eq!(text, "- secret\n");
     }
 }

@@ -23,18 +23,34 @@
 //! - `syscall.c:861` - `open_no_attacker_symlinks()`; the trust
 //!   rule is at `syscall.c:665`.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-/// A per-directory merge file whose rules cannot be known, which ends the run.
+use crate::rule_source::RuleSource;
+
+/// A merge file whose rules cannot be known, which ends the run: going on
+/// without the rules would let `--delete` remove what they protect.
 ///
-/// rsync 3.5.2 waits in open() for a writer (exclude.c:1698). Waiting would let
-/// whoever can write to a scanned directory block every transfer of it, and
-/// going on without the rules would let `--delete` remove what they protect.
-#[derive(Debug)]
+/// Most are per-directory files. rsync 3.5.2 waits in open() for a FIFO's
+/// writer (exclude.c:1698). Waiting would let whoever can write to a scanned
+/// directory block every transfer of it.
+#[derive(Clone, Debug)]
 pub struct PerDirMergeStop {
     path: PathBuf,
-    reason: String,
+    failure: Failure,
+}
+
+/// Why the rules of a merge file cannot be known.
+#[derive(Clone, Debug)]
+enum Failure {
+    /// It could not be opened, for this reason.
+    Open(String),
+    /// It opened and could not be read, for this reason.
+    Read(String),
+    /// As `Read`, but the contents of a file named it. Its name and the reason
+    /// may not be shown; this tells where it was named.
+    ReadNamedByFile(String),
 }
 
 impl PerDirMergeStop {
@@ -58,38 +74,83 @@ impl PerDirMergeStop {
             .unwrap_or(Path::new("."));
         io::Error::other(Self {
             path: name.to_path_buf(),
-            reason: self.reason.clone(),
+            failure: self.failure.clone(),
         })
+    }
+
+    /// The stop for a file that opened and could not be read.
+    ///
+    /// `contents` is the provenance of the file's own contents: anything but
+    /// [`RuleSource::Argument`] means that a rule out of a file named it.
+    #[must_use]
+    pub fn unread(name: &Path, error: &io::Error, contents: RuleSource<'_>) -> Self {
+        let failure = if contents.is_from_file() {
+            Failure::ReadNamedByFile(contents.rule_text("").into_owned())
+        } else {
+            Failure::Read(logging::upstream_errno_text(error))
+        };
+        Self {
+            path: name.to_path_buf(),
+            failure,
+        }
+    }
+
+    /// Whether the line is printed without the program and the process, as
+    /// rprintf() does and rsyserr() does not.
+    #[must_use]
+    pub const fn is_bare(&self) -> bool {
+        matches!(self.failure, Failure::ReadNamedByFile(_))
+    }
+
+    /// The line to print, for `program` and the process `role`.
+    #[must_use]
+    pub fn line(&self, program: &str, role: &str) -> String {
+        if self.is_bare() {
+            self.to_string()
+        } else {
+            format!("{program}: [{role}] {self}")
+        }
     }
 
     fn into_io(path: &Path, reason: String) -> io::Error {
         io::Error::other(Self {
             path: crate::per_dir_merge_report_name(path),
-            reason,
+            failure: Failure::Open(reason),
         })
     }
 }
 
-/// upstream: exclude.c:1729-1734 parse_filter_file() - the line for a filter
-/// file that cannot be opened, before `exit_cleanup(RERR_FILEIO)`.
+/// upstream: exclude.c parse_filter_file() - the line for a filter file that
+/// cannot be opened (:1711-1716), and the one after `ferror()`, which consults
+/// no `XFLG_FATAL_ERRORS`. `exit_cleanup(RERR_FILEIO)` follows each.
 impl std::fmt::Display for PerDirMergeStop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "failed to open exclude file {}: {}",
-            self.path.display(),
-            self.reason
-        )
+        let path = self.path.display();
+        match &self.failure {
+            Failure::Open(reason) => write!(f, "failed to open exclude file {path}: {reason}"),
+            Failure::Read(reason) => write!(f, "failed to read filter file {path}: {reason}"),
+            Failure::ReadNamedByFile(rule) => write!(f, "failed to read filter file {rule}"),
+        }
     }
 }
 
 impl std::error::Error for PerDirMergeStop {}
 
+/// The error for a file that opened and then failed with `error`: a stop,
+/// except for contents that were read and are not UTF-8.
+fn read_error(path: &Path, error: io::Error, contents: RuleSource<'_>) -> io::Error {
+    if error.kind() == io::ErrorKind::InvalidData {
+        return error;
+    }
+    let name = crate::per_dir_merge_report_name(path);
+    io::Error::other(PerDirMergeStop::unread(&name, &error, contents))
+}
+
 /// Reads the merge file a per-directory rule names in a scanned directory.
 /// `None` adds no rules.
 ///
 /// The file is opened as by the other merge files, but without waiting for the
-/// other end of a FIFO.
+/// other end of a FIFO. `contents` is as for [`PerDirMergeStop::unread`].
 ///
 /// upstream: exclude.c:1721-1740 parse_filter_file() - a file that cannot be
 /// opened is skipped without `XFLG_FATAL_ERRORS`, which the per-directory calls
@@ -97,11 +158,14 @@ impl std::error::Error for PerDirMergeStop {}
 ///
 /// # Errors
 ///
-/// An error carrying a [`PerDirMergeStop`] when the file is a FIFO, or when
-/// another process holds a lease on it that cannot be waited for. Any other
-/// read error as it is.
-pub fn read_per_dir_merge_file(path: &Path) -> io::Result<Option<String>> {
-    read_scanned(path, |_| false)
+/// An error carrying a [`PerDirMergeStop`] when the file is a FIFO, when
+/// another process holds a lease on it that cannot be waited for, or when it
+/// opened and could not be read. Any other error as it is.
+pub fn read_per_dir_merge_file(
+    path: &Path,
+    contents: RuleSource<'_>,
+) -> io::Result<Option<String>> {
+    read_scanned(path, contents, |_| false)
 }
 
 /// Reads a file as [`read_per_dir_merge_file`] does, for a caller that must
@@ -111,13 +175,17 @@ pub fn read_per_dir_merge_file(path: &Path) -> io::Result<Option<String>> {
 ///
 /// As there, and [`io::ErrorKind::PermissionDenied`] for a file that may not
 /// be opened.
-pub fn read_known_per_dir_merge_file(path: &Path) -> io::Result<Option<String>> {
+pub fn read_known_per_dir_merge_file(
+    path: &Path,
+    contents: RuleSource<'_>,
+) -> io::Result<Option<String>> {
     #[cfg(unix)]
     let read = fast_io::operator_read_scanned_file_confined(path);
     #[cfg(not(unix))]
-    let read = std::fs::read_to_string(path).map(Some);
+    let read = File::open(path).map(|file| Some(io::read_to_string(file)));
     match read {
-        Ok(Some(contents)) => Ok(Some(contents)),
+        Ok(Some(Ok(text))) => Ok(Some(text)),
+        Ok(Some(Err(error))) => Err(read_error(path, error, contents)),
         Ok(None) => Err(PerDirMergeStop::into_io(path, "it is a FIFO".to_owned())),
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(PerDirMergeStop::into_io(
             path,
@@ -144,18 +212,25 @@ pub fn read_known_per_dir_merge_file(path: &Path) -> io::Result<Option<String>> 
 /// that this process's own sandbox denies: rsync 3.5.2 has no sandbox and
 /// applies its rules, so going on without them would send or delete what they
 /// protect.
-pub(crate) fn read_parent_merge_file(path: &Path) -> io::Result<Option<String>> {
+pub(crate) fn read_parent_merge_file(
+    path: &Path,
+    contents: RuleSource<'_>,
+) -> io::Result<Option<String>> {
     #[cfg(unix)]
     let sandboxed = fast_io::may_read_by_mode;
     #[cfg(not(unix))]
     let sandboxed = |_: &Path| false;
-    read_scanned(path, sandboxed)
+    read_scanned(path, contents, sandboxed)
 }
 
 /// Reads `path`; a refusal that `sandboxed` attributes to this process's own
 /// sandbox stops the run.
-fn read_scanned(path: &Path, sandboxed: impl Fn(&Path) -> bool) -> io::Result<Option<String>> {
-    match read_known_per_dir_merge_file(path) {
+fn read_scanned(
+    path: &Path,
+    contents: RuleSource<'_>,
+    sandboxed: impl Fn(&Path) -> bool,
+) -> io::Result<Option<String>> {
+    match read_known_per_dir_merge_file(path, contents) {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             if sandboxed(path) {
                 let reason = logging::upstream_errno_text(&error);
@@ -210,24 +285,50 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     }
 }
 
-/// Read a merge file as raw bytes through the same hardened open as
-/// [`read_to_string`], for a source whose bytes need not be UTF-8.
-///
-/// upstream: exclude.c:1504 get_cvs_excludes() reads `$HOME/.cvsignore` with
-/// parse_filter_file(), so it takes the open at exclude.c:1695-1699 like every
-/// other merge file.
-pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
+/// Opens a merge file through the same hardened open as [`read_to_string`].
+fn open(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
-        use std::io::Read as _;
-
-        let mut contents = Vec::new();
-        fast_io::operator_open_read_confined(path)?.read_to_end(&mut contents)?;
-        Ok(contents)
+        fast_io::operator_open_read_confined(path)
     }
     #[cfg(not(unix))]
     {
-        std::fs::read(path)
+        File::open(path)
+    }
+}
+
+/// Reads the file that a `. FILE` rule out of a merge file names. The rule
+/// stands at `rule`.
+///
+/// # Errors
+///
+/// An error carrying a [`PerDirMergeStop`] when the file opened and could not
+/// be read. Any other error as it is.
+pub fn read_nested_merge_file(path: &Path, rule: RuleSource<'_>) -> io::Result<String> {
+    io::read_to_string(open(path)?)
+        .map_err(|error| read_error(path, error, rule.of_named_file().as_source()))
+}
+
+/// Reads `$HOME/.cvsignore`, whose bytes need not be UTF-8, for a `C` rule that
+/// stands at `rule`. `None` means that the file cannot be opened.
+///
+/// upstream: exclude.c:1504 get_cvs_excludes() reads it with
+/// parse_filter_file(), so it takes the open at exclude.c:1695-1699 like every
+/// other merge file, and a read error ends the run.
+pub(crate) fn read_home_cvsignore(
+    path: &Path,
+    rule: RuleSource<'_>,
+) -> Result<Option<Vec<u8>>, PerDirMergeStop> {
+    let Ok(mut file) = open(path) else {
+        return Ok(None);
+    };
+    let mut contents = Vec::new();
+    match file.read_to_end(&mut contents) {
+        Ok(_) => Ok(Some(contents)),
+        Err(error) => {
+            let contents = rule.of_named_file();
+            Err(PerDirMergeStop::unread(path, &error, contents.as_source()))
+        }
     }
 }
 
@@ -267,6 +368,77 @@ mod tests {
                 "{roots:?}"
             );
         }
+    }
+
+    /// Whoever chose the name in a merge file may read the message. The name
+    /// and the reason would tell them what exists where, and a program name in
+    /// front of the line is not what rsync prints.
+    ///
+    /// upstream: exclude.c parse_filter_file() - `named_by_file` picks
+    /// rprintf() with rule_text() over rsyserr().
+    #[test]
+    fn an_unread_file_that_a_file_named_is_not_shown() {
+        let error = io::Error::from_raw_os_error(fast_io::errno::EISDIR);
+        let line = |rule: RuleSource<'_>| {
+            let contents = rule.of_named_file();
+            PerDirMergeStop::unread(Path::new("/d/x"), &error, contents.as_source())
+                .line("rsync", "sender")
+        };
+        assert_eq!(
+            line(RuleSource::Argument),
+            format!(
+                "rsync: [sender] failed to read filter file /d/x: {}",
+                logging::upstream_errno_text(&error)
+            )
+        );
+        let in_a_file = RuleSource::File {
+            name: "/d/.f",
+            line: 3,
+        };
+        assert_eq!(
+            line(in_a_file),
+            "failed to read filter file <rule from a file named at /d/.f line 3>"
+        );
+        let deferred =
+            PerDirMergeStop::unread(Path::new("/d/x"), &error, RuleSource::FileReadEarlier);
+        assert_eq!(
+            deferred.line("rsync", "sender"),
+            "failed to read filter file <rule from a file read earlier>"
+        );
+    }
+
+    /// A file that opens and cannot be read ends the run, whoever reads it: its
+    /// rules may protect files. One that does not open, or whose bytes are not
+    /// UTF-8, is another matter and must not become this stop.
+    #[test]
+    fn only_a_read_that_fails_is_a_stop() {
+        let dir = test_support::create_tempdir();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::create_dir(at("dir")).expect("mkdir");
+        std::fs::write(at("bytes"), b"- \xff\n").expect("write");
+
+        let argument = RuleSource::Argument;
+        let home = read_home_cvsignore(&at("dir"), argument).expect_err("home");
+        for error in [
+            read_per_dir_merge_file(&at("dir"), argument).expect_err("scanned"),
+            read_parent_merge_file(&at("dir"), argument).expect_err("above"),
+            read_nested_merge_file(&at("dir"), argument).expect_err("nested"),
+            io::Error::other(home),
+        ] {
+            let stop = PerDirMergeStop::of(&error).expect("a stop").to_string();
+            assert!(stop.starts_with("failed to read filter file "), "{stop}");
+        }
+        for error in [
+            read_per_dir_merge_file(&at("bytes"), argument).expect_err("scanned"),
+            read_nested_merge_file(&at("bytes"), argument).expect_err("nested"),
+            read_nested_merge_file(&at("absent"), argument).expect_err("absent"),
+        ] {
+            assert!(PerDirMergeStop::of(&error).is_none(), "{error}");
+        }
+        let absent = read_per_dir_merge_file(&at("absent"), argument);
+        assert_eq!(absent.expect("passed over"), None);
+        let home = read_home_cvsignore(&at("absent"), argument);
+        assert_eq!(home.expect("passed over"), None);
     }
 
     /// The refusal predicate must recognise the walk's `ELOOP` and nothing else.

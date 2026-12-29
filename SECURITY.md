@@ -84,7 +84,7 @@ rsync 3.5.3 also fixes security-relevant defects without a CVE id:
 | Upstream fix | Applies | Status | Evidence |
 |---|---|---|---|
 | A daemon login is refused when the group lookup of a real account fails | Yes | Fixed on `master` | PR #9778; `unusable_groups_end_the_scan_at_the_group_rule` |
-| A config or filter file that cannot be read completely is an error | Yes | Open for filter files | #9775 |
+| A config or filter file that cannot be read completely is an error | Yes | Fixed on `master` | #9775 |
 | A daemon backup that recreates a symlink adds the `munge symlinks` prefix | Yes | Open | #9791 |
 | Out-of-bounds read when an incomplete config section header is reported | No | Not applicable | Safe Rust; the `daemon` crate denies unsafe code |
 | The daemon changes to `/` right after a module chroot, and stops if that fails | No | Not vulnerable | `apply_chroot()` in `crates/platform/src/privilege.rs` does both, also in v0.6.4 |

@@ -4,8 +4,10 @@
 //! A FIFO there must not block a transfer, and `--delete` must not remove what
 //! its rules may protect, so the run ends with exit 11, or with 12 where 3.5.2's
 //! client does not learn its peer's code. rsync 3.5.2 waits for a writer
-//! (exclude.c:1698), so only oc-rsync runs those cells. Everything else that has
-//! no rules to read is passed over, as in 3.5.2.
+//! (exclude.c:1698), so only oc-rsync runs those cells. A file that opens and
+//! cannot be read, such as a directory, ends the run as in 3.5.3; 3.5.2 took it
+//! for an empty file, so again only oc-rsync runs. Everything else that has no
+//! rules to read is passed over, as in both.
 //!
 //! When the 3.5.2 oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required
 //! under `OC_RSYNC_UPSTREAM_COMPAT=1`) the other cells also run with 3.5.2.
@@ -619,16 +621,321 @@ fn rules_are_read_from_a_pipe_the_user_names() {
     }
 }
 
+/// The exit code of a run that the reader of a filter file in `side` ends.
+///
+/// upstream: cleanup.c:273 - a sender does not flush its MSG_ERROR_EXIT, so the
+/// client of a pull sees only the connection close.
+fn stop_code(route: Route, side: &str) -> i32 {
+    if route == Route::Pull && side == "src" {
+        12
+    } else {
+        11
+    }
+}
+
+/// A directory at `m/.rules` opens, and reading it fails. Its rules may protect
+/// the files that `--delete` is about to remove, so nothing there may go, and
+/// the user has to learn which file it was. A dry run must not promise anything
+/// else than the real one does.
+///
+/// upstream: exclude.c parse_filter_file() - `ferror()` ends the run whether or
+/// not the caller passed `XFLG_FATAL_ERRORS`.
+#[test]
+fn a_directory_at_the_name_stops_the_side_that_reads_it() {
+    let oc = oc_rsync_bin();
+    for route in [
+        Route::Local,
+        Route::Push,
+        Route::Pull,
+        Route::DaemonPush,
+        Route::ModuleRule,
+    ] {
+        for side in ["src", "dst"] {
+            if route == Route::ModuleRule && side == "src" {
+                // The module's rule is read in the module only.
+                continue;
+            }
+            for modes in [
+                &["--delete-before"][..],
+                &["--delete-during"],
+                &["--delete-delay"],
+                &["--delete-after"],
+                &["--delete", "-n"],
+            ] {
+                let dir = fixture();
+                let root = dir.path();
+                fs::create_dir(root.join(side).join("m/.rules")).expect("mkdir");
+                let mut options = modes.to_vec();
+                if route != Route::ModuleRule {
+                    options.push("--filter=: .rules");
+                }
+                let output = copy(&oc, root, route, &options);
+
+                let cell = format!("{route:?}, {side}, {modes:?}: {output:?}");
+                let code = stop_code(route, side);
+                assert_eq!(output.status.code(), Some(code), "{cell}");
+                assert_eq!(left(root), ENTRIES, "{cell}");
+                let printed = String::from_utf8_lossy(&output.stderr);
+                let in_daemon =
+                    side == "dst" && matches!(route, Route::DaemonPush | Route::ModuleRule);
+                if in_daemon {
+                    let line = "failed to read filter file m/.rules: ";
+                    assert!(printed.contains(line), "{cell}");
+                    let module = root.join("dst").display().to_string();
+                    assert!(!printed.contains(&module), "{cell}");
+                } else {
+                    let role = if side == "src" { "sender" } else { "generator" };
+                    let line = format!("rsync: [{role}] failed to read filter file ");
+                    assert!(printed.contains(&line), "{cell}");
+                    let name = format!("/{side}/m/.rules: ");
+                    assert!(printed.contains(&name), "{cell}");
+                }
+            }
+        }
+    }
+}
+
+/// A file that a rule in `.rules` names stops the run in the same way, but its
+/// name and the reason are withheld: whoever wrote `.rules` chose the name and
+/// could ask what exists where.
+///
+/// upstream: exclude.c parse_filter_file() - rprintf() with rule_text(), so the
+/// line names no process either.
+#[test]
+fn a_file_named_in_a_filter_file_stops_the_run_without_its_name() {
+    for route in [Route::Local, Route::Push, Route::Pull, Route::DaemonPush] {
+        for side in ["src", "dst"] {
+            let dir = fixture();
+            let root = dir.path();
+            let at = root.join(side).join("m");
+            write(&at.join(".rules"), ": .named\n");
+            fs::create_dir(at.join(".named")).expect("mkdir");
+            let options = ["--delete", "--filter=: .rules"];
+            let output = copy(&oc_rsync_bin(), root, route, &options);
+
+            let cell = format!("{route:?}, {side}: {output:?}");
+            let code = stop_code(route, side);
+            assert_eq!(output.status.code(), Some(code), "{cell}");
+            assert_eq!(left(root), ENTRIES, "{cell}");
+            let printed = String::from_utf8_lossy(&output.stderr);
+            let line = "failed to read filter file <rule from a file read earlier>";
+            assert!(printed.lines().any(|printed| printed == line), "{cell}");
+            assert!(!printed.contains(".named"), "{cell}");
+        }
+    }
+}
+
+/// The same for a file that a local copy reads at once, for a `. FILE` rule.
+/// Here the place of the rule is still known.
+#[test]
+fn a_file_merged_into_a_filter_file_stops_a_local_copy() {
+    for side in ["src", "dst"] {
+        let dir = fixture();
+        let root = dir.path();
+        let rules = root.join(side).join("m/.rules");
+        write(&rules, "- extra\n. .named\n");
+        fs::create_dir(root.join(side).join("m/.named")).expect("mkdir");
+        let options = ["--delete", "--filter=: .rules"];
+        let output = copy(&oc_rsync_bin(), root, Route::Local, &options);
+
+        let cell = format!("{side}: {output:?}");
+        assert_eq!(output.status.code(), Some(11), "{cell}");
+        assert_eq!(left(root), ENTRIES, "{cell}");
+        let printed = String::from_utf8_lossy(&output.stderr);
+        let start = "failed to read filter file <rule from a file named at ";
+        let end = format!("/{side}/m/.rules line 2>");
+        assert!(
+            printed
+                .lines()
+                .any(|line| line.starts_with(start) && line.ends_with(&end)),
+            "{cell}"
+        );
+    }
+}
+
+/// Not only a directory: a disk error must not pass for the end of the file
+/// either. Reading `/proc/self/mem` at its start gives EIO.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_io_error_in_a_filter_file_stops_the_run() {
+    for route in [Route::Local, Route::Pull] {
+        let dir = fixture();
+        let root = dir.path();
+        symlink("/proc/self/mem", root.join("dst/m/.rules")).expect("symlink");
+        let options = ["--delete", "--filter=: .rules"];
+        let output = copy(&oc_rsync_bin(), root, route, &options);
+
+        let cell = format!("{route:?}: {output:?}");
+        assert_eq!(output.status.code(), Some(11), "{cell}");
+        assert_eq!(left(root), ENTRIES, "{cell}");
+        let printed = String::from_utf8_lossy(&output.stderr);
+        let line = "[generator] failed to read filter file ";
+        assert!(printed.contains(line), "{cell}");
+        assert!(printed.contains("/m/.rules: "), "{cell}");
+    }
+}
+
+/// A filter file named by an option is read before anything else happens. When
+/// that fails, nothing is copied and nothing is deleted: the rules that the user
+/// asked for are missing.
+///
+/// upstream: options.c parse_arguments() calls parse_filter_file().
+#[test]
+fn an_option_file_that_cannot_be_read_stops_before_anything_changes() {
+    for route in [Route::Local, Route::Push, Route::Pull, Route::DaemonPush] {
+        for option in ["--exclude-from=", "--include-from=", "--filter=. ", "rule"] {
+            let dir = fixture();
+            let root = dir.path();
+            let named = root.join("named");
+            fs::create_dir(&named).expect("mkdir");
+            let (argument, line) = if option == "rule" {
+                let outer = root.join("outer");
+                write(&outer, &format!(". {}\n", named.display()));
+                let outer = outer.display();
+                let place = format!("a file named at {outer} line 1");
+                let line = format!("failed to read filter file <rule from {place}>");
+                (format!("--filter=. {outer}"), line)
+            } else {
+                let named = named.display();
+                let line = format!("[client] failed to read filter file {named}: ");
+                (format!("{option}{named}"), line)
+            };
+            let output = copy(&oc_rsync_bin(), root, route, &[&argument, "--delete"]);
+
+            let cell = format!("{route:?}, {option}: {output:?}");
+            assert_eq!(output.status.code(), Some(11), "{cell}");
+            assert_eq!(left(root), ENTRIES, "{cell}");
+            assert!(!root.join("dst/m/keep").exists(), "{cell}");
+            let printed = String::from_utf8_lossy(&output.stderr);
+            assert!(printed.contains(&line), "{cell}");
+        }
+    }
+}
+
+/// The server reads the files of its own options itself. The client learns only
+/// that the server has gone.
+#[test]
+fn a_servers_option_file_that_cannot_be_read_stops_the_run() {
+    for route in [Route::Push, Route::Pull] {
+        let dir = fixture();
+        let root = dir.path();
+        let named = root.join("named");
+        fs::create_dir(&named).expect("mkdir");
+        let argument = format!("-M--exclude-from={}", named.display());
+        let output = copy(&oc_rsync_bin(), root, route, &[&argument, "--delete"]);
+
+        let cell = format!("{route:?}: {output:?}");
+        assert_eq!(output.status.code(), Some(12), "{cell}");
+        assert_eq!(left(root), ENTRIES, "{cell}");
+        let printed = String::from_utf8_lossy(&output.stderr);
+        let line = format!("[server] failed to read filter file {}: ", named.display());
+        assert!(printed.contains(&line), "{cell}");
+    }
+}
+
+/// Standard input and `$HOME/.cvsignore` are filter files like the others.
+#[test]
+fn standard_input_and_the_home_cvsignore_that_cannot_be_read_stop_the_run() {
+    for option in ["--exclude-from=-", "-C"] {
+        let dir = fixture();
+        let root = dir.path();
+        fs::create_dir(root.join(".cvsignore")).expect("mkdir");
+        let output = Command::new(oc_rsync_bin())
+            .args(["-r", "--delete", option])
+            .arg(format!("{}/src/", root.display()))
+            .arg(format!("{}/dst/", root.display()))
+            .env("HOME", root)
+            .stdin(fs::File::open(root).expect("open directory"))
+            .output()
+            .expect("run oc-rsync");
+
+        let cell = format!("{option}: {output:?}");
+        assert_eq!(output.status.code(), Some(11), "{cell}");
+        assert_eq!(left(root), ENTRIES, "{cell}");
+        let printed = String::from_utf8_lossy(&output.stderr);
+        assert!(printed.contains("failed to read filter file "), "{cell}");
+    }
+}
+
+/// With `-C` a sending server reads the `$HOME/.cvsignore` of its own user. When
+/// that fails it must not send what the file leaves out.
+///
+/// upstream: exclude.c recv_filter_list() parses `-C` on a sending server, and
+/// get_cvs_excludes() reads the file with parse_filter_file().
+#[test]
+fn a_servers_home_cvsignore_that_cannot_be_read_stops_a_pull() {
+    let dir = fixture();
+    let root = dir.path();
+    let at = root.display();
+    fs::create_dir_all(root.join("home/.cvsignore")).expect("mkdir");
+    fs::create_dir(root.join("client")).expect("mkdir");
+    let rsh = root.join("lsh");
+    write(
+        &rsh,
+        &format!("#!/bin/sh\nshift\nHOME={at}/home exec \"$@\"\n"),
+    );
+    fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let output = Command::new(oc_rsync_bin())
+        .args(["-rC", "--delete", "-e"])
+        .arg(&rsh)
+        .arg(format!("--rsync-path={}", oc_rsync_bin().display()))
+        .arg(format!("localhost:{at}/src/"))
+        .arg(format!("{at}/dst/"))
+        .env("HOME", root.join("client"))
+        .output()
+        .expect("run oc-rsync");
+
+    let code = stop_code(Route::Pull, "src");
+    assert_eq!(output.status.code(), Some(code), "{output:?}");
+    assert_eq!(left(root), ENTRIES, "{output:?}");
+    let printed = String::from_utf8_lossy(&output.stderr);
+    let line = format!("[sender] failed to read filter file {at}/home/.cvsignore: ");
+    assert!(printed.contains(&line), "{output:?}");
+}
+
+/// `--read-batch` deletes by the filter files at the destination too.
+///
+/// upstream: main.c do_recv() runs the same generator for a batch.
+#[test]
+fn a_batch_replay_stops_at_a_filter_file_that_cannot_be_read() {
+    let dir = fixture();
+    let root = dir.path();
+    let at = root.display();
+    let run = |arguments: &[String]| {
+        Command::new(oc_rsync_bin())
+            .args(["-r", "--delete", "--filter=: .rules"])
+            .args(arguments)
+            .output()
+            .expect("run oc-rsync")
+    };
+    let recorded = run(&[
+        format!("--write-batch={at}/batch"),
+        format!("{at}/src/"),
+        format!("{at}/other/"),
+    ]);
+    assert_eq!(recorded.status.code(), Some(0), "{recorded:?}");
+
+    fs::create_dir(root.join("dst/m/.rules")).expect("mkdir");
+    let batch = format!("--read-batch={at}/batch");
+    let output = run(&[batch, format!("{at}/dst/")]);
+    assert_eq!(output.status.code(), Some(11), "{output:?}");
+    assert_eq!(left(root), ENTRIES, "{output:?}");
+    let printed = String::from_utf8_lossy(&output.stderr);
+    let line = "[generator] failed to read filter file ";
+    assert!(printed.contains(line), "{output:?}");
+    assert!(printed.contains("/dst/m/.rules: "), "{output:?}");
+}
+
 /// The rules of `.more` still count next to a `.rules` that has none.
 ///
 /// upstream: exclude.c:1721-1740 - a failed open without `XFLG_FATAL_ERRORS`
-/// returns; exclude.c:1783 - the first getc() on a directory fails.
+/// returns.
 #[test]
 fn what_has_no_rules_is_passed_over() {
     for program in programs() {
         for route in [Route::Local, Route::Push, Route::Pull] {
             'kinds: for kind in [
-                "directory",
                 "socket",
                 "link to /dev/null",
                 "link to itself",
@@ -644,7 +951,6 @@ fn what_has_no_rules_is_passed_over() {
                 for side in ["src", "dst"] {
                     let rules = root.join(side).join("m/.rules");
                     match kind {
-                        "directory" => fs::create_dir(&rules).expect("mkdir"),
                         // The socket stays after its listener is closed.
                         "socket" => drop(UnixListener::bind(&rules).expect("bind")),
                         "link to /dev/null" => symlink("/dev/null", &rules).expect("symlink"),
