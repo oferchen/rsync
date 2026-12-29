@@ -241,7 +241,7 @@ pub(crate) fn open_entry(
         let found = match entry(path, outside)? {
             Some((root, name)) => win_at::open(&root, &name, access)?,
             None if steps(&relative)?.is_empty() => {
-                return win_at::open_again(&directory(Path::new(""))?, access);
+                return win_at::open_again(&*directory(Path::new(""))?, access);
             }
             None => return by_path(path),
         };
