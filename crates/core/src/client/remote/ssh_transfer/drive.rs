@@ -219,6 +219,7 @@ fn run_pull_transfer(
         progress,
         batch_ctx,
         config.render_out_format_locally(),
+        config.timeout().as_seconds().map(std::num::NonZero::get),
     )?;
     let elapsed = start.elapsed();
 
@@ -265,6 +266,7 @@ pub(super) fn run_push_transfer(
         progress,
         batch_ctx,
         config.render_out_format_locally(),
+        config.timeout().as_seconds().map(std::num::NonZero::get),
     )?;
     let elapsed = start.elapsed();
 
@@ -299,6 +301,7 @@ fn run_server_over_ssh_connection(
     progress: Option<&mut dyn crate::server::TransferProgressCallback>,
     batch_ctx: Option<BatchContext>,
     render_out_format_locally: bool,
+    io_timeout: Option<u64>,
 ) -> Result<(crate::server::ServerStats, u8, Vec<ClientEvent>), ClientError> {
     // upstream: io.c:898-899 reads got_kill_signal once the interrupted
     // poll returns; a multi-threaded client cannot rely on the signal
@@ -360,6 +363,12 @@ fn run_server_over_ssh_connection(
     // first.
     handshake.buffered.extend_from_slice(reader.buffer());
     let mut reader = reader.into_inner();
+    // upstream: options.c parse_arguments() - `set_io_timeout(io_timeout)`. From
+    // here on the transfer checks the timeout and sends keepalives. Up to here a
+    // watchdog did, and on Windows, where the pipes block, it still does.
+    handshake.io_timeout = io_timeout;
+    #[cfg(unix)]
+    child_handle.cancel_io_stall_watchdog();
 
     // upstream: sender.c:699,872 log_item(FCLIENT) - on an SSH push the local
     // side is the sender (ServerRole::Generator) and prints each file's
@@ -426,6 +435,7 @@ fn run_server_over_ssh_connection(
                 child_exit,
                 side,
                 bytes_read.load(Ordering::Relaxed),
+                io_timeout,
             )
             .with_cleanup_child(cleanup_guard));
         }
@@ -455,6 +465,7 @@ pub(in crate::client::remote) fn transfer_failure_error(
     child_exit_code: Option<ExitCode>,
     side: ReportingSide,
     bytes_received: u64,
+    io_timeout: Option<u64>,
 ) -> ClientError {
     // upstream: io.c:2069 - a received `MSG_ERROR_EXIT` ends in the
     // NORETURN `_exit_cleanup(val)`, so the peer's code IS the client's
@@ -469,7 +480,13 @@ pub(in crate::client::remote) fn transfer_failure_error(
     {
         return error;
     }
-    local_failure_error(&transfer_error, child_exit_code, side, bytes_received, None)
+    local_failure_error(
+        &transfer_error,
+        child_exit_code,
+        side,
+        bytes_received,
+        io_timeout,
+    )
 }
 
 #[cfg(test)]
@@ -488,6 +505,7 @@ mod transfer_failure_error_tests {
             Some(ExitCode::StreamIo),
             ReportingSide::Sender,
             0,
+            None,
         );
         assert_eq!(err.exit_code(), 2);
         assert_eq!(
@@ -513,6 +531,7 @@ mod transfer_failure_error_tests {
             Some(ExitCode::StreamIo),
             ReportingSide::Sender,
             0,
+            None,
         );
         assert_eq!(err.exit_code(), 1);
         assert_eq!(
@@ -542,6 +561,7 @@ mod transfer_failure_error_tests {
             Some(ExitCode::StreamIo),
             ReportingSide::Sender,
             0,
+            None,
         );
         assert_eq!(err.exit_code(), 4);
         assert_eq!(
@@ -565,6 +585,7 @@ mod transfer_failure_error_tests {
             Some(ExitCode::StreamIo),
             ReportingSide::Sender,
             0,
+            None,
         );
         assert_eq!(err.exit_code(), 12);
     }

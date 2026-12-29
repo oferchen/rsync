@@ -1,0 +1,50 @@
+//! `--timeout` with a remote shell whose server stops answering.
+//!
+//! The fake server sends its protocol version and nothing more, so the timeout has
+//! to end the run. It goes away after 30 seconds, which ends a client without one
+//! as well, but with another exit code.
+//!
+//! upstream: io.c check_timeout(), rsync.c who_am_i()
+
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+
+/// WHY: a user, or a script, that looks for rsync's line and exit code must find
+/// them, and the line once. The client has to give up by itself: killing the
+/// remote shell to end a blocked read would report that instead.
+#[test]
+fn a_silent_remote_side_ends_the_client_with_the_line_of_rsync() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    let shell = root.join("silent");
+    fs::write(
+        &shell,
+        "#!/bin/sh\nprintf '\\037\\000\\000\\000'\nexec sleep 30\n",
+    )
+    .expect("write the fake remote shell");
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let file = root.join("file");
+    fs::write(&file, b"data").expect("write source");
+    let file = file.display().to_string();
+    let here = format!("{}/", root.join("new").display());
+
+    for (from, to, who) in [
+        (file.as_str(), "localhost:/nowhere/", "sender"),
+        ("localhost:/nowhere/file", here.as_str(), "Receiver"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_oc-rsync"))
+            .arg("-e")
+            .arg(&shell)
+            .args(["--timeout=1", from, to])
+            .output()
+            .expect("run oc-rsync");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(30), "{who}: {stderr}");
+        let line = format!("[{who}] io timeout after 1 seconds -- exiting");
+        assert_eq!(stderr.matches(&line).count(), 1, "{who}: {stderr}");
+        assert_eq!(stderr.matches("io timeout").count(), 1, "{who}: {stderr}");
+    }
+}

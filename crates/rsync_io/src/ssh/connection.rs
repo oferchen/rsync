@@ -593,6 +593,11 @@ impl SshChildHandle {
         }
     }
 
+    /// Ends the stall watchdog, for a transfer that checks `--timeout` itself.
+    pub fn cancel_io_stall_watchdog(&mut self) {
+        drop(self.io_stall_watchdog.take());
+    }
+
     /// Reaps the shared child handle, waiting for it to exit.
     ///
     /// Returns an error if the child was already taken by a prior wait/drop.
