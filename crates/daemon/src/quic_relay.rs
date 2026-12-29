@@ -57,6 +57,12 @@ impl RelayFront {
         let _ = self.stream.shutdown(Shutdown::Write);
     }
 
+    /// Blocks until the session has closed the connection, normally by its
+    /// exit. The session sends nothing here, so only the end can arrive.
+    pub(crate) fn wait_until_closed(&self) {
+        let _ = (&self.end).read(&mut [0u8; 1]);
+    }
+
     /// Refuses further output of the session, whose writes then fail as on a
     /// closed TCP connection.
     pub(crate) fn refuse_output(&self) {

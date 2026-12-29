@@ -313,6 +313,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - QUIC tells a finished stream from a cut one. A connection that was closed in the middle of a stream could read as end of file, and the daemon's session never learned that a client was cut off. Both ends now report it as they report a reset TCP connection, exit 10 (#8664)
 - A slow reader gets all data of a QUIC connection that the other end has closed. More than 4 MiB of unread data was dropped at the close (#8670)
 - The first Ctrl-C ends a QUIC transfer that waits for the daemon, as over TCP: exit 20, and `--partial` keeps its file. It took effect only when the daemon sent something. The end of a QUIC connection waits at most a minute for a peer that takes no more data
+- A QUIC client cannot use memory of the daemon that nobody counts. The daemon accepts no stream but its own, no datagrams, no change of the client's address and only QUIC version 1. The relay of a connection ends with its session, and one connection that cannot be served no longer ends the QUIC listener (#8663)
 - Daemon settings `auth digest`, `insecure links` and `proxy protocol hosts` (#7350, #7484, #7648)
 - The daemon honours `open noatime` in a module and accepts `--log-file-format` (#6850, #8047)
 - The daemon finds out whether it may use chroot, and splits a module path at `/./` (#6862)

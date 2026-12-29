@@ -343,8 +343,13 @@ fn accept_and_hand_off(
                     local,
                     client_identity: None,
                 };
-                if hand_off_quic_stream(stream, &record, channel).is_err() {
-                    platform::session_fork::exit_child(0);
+                match hand_off_quic_stream(stream, &record, channel) {
+                    HandOff::Relayed => {}
+                    HandOff::Dropped(error) => log_quic_front_error(
+                        log_sink,
+                        format!("QUIC connection of {peer} dropped: {error}"),
+                    ),
+                    HandOff::ParentGone => platform::session_fork::exit_child(0),
                 }
             }
             Err(error) => {
@@ -359,6 +364,17 @@ fn accept_and_hand_off(
     }
 }
 
+/// What became of a connection that the front process handed to the parent.
+#[derive(Debug)]
+enum HandOff {
+    /// The relay runs.
+    Relayed,
+    /// This connection is lost, for want of a descriptor or a thread.
+    Dropped(io::Error),
+    /// The parent is gone.
+    ParentGone,
+}
+
 /// Sends the parent the session's end of a new local connection plus the
 /// addresses, and relays the QUIC stream through the other end.
 ///
@@ -368,28 +384,46 @@ fn hand_off_quic_stream(
     stream: QuicStream,
     record: &platform::fd_pass::RelayRecord,
     channel: &platform::fd_pass::FdChannel,
-) -> io::Result<()> {
-    let (front, session) = relay_pair()?;
-    channel.send(&record.encode()?, session.fds())?;
+) -> HandOff {
+    let (record, (front, session)) = match (record.encode(), relay_pair()) {
+        (Ok(record), Ok(pair)) => (record, pair),
+        (Err(error), _) | (_, Err(error)) => return HandOff::Dropped(error),
+    };
+    if channel.send(&record, session.fds()).is_err() {
+        return HandOff::ParentGone;
+    }
     drop(session);
-    thread::spawn(move || relay_quic_stream(stream, &front));
-    Ok(())
+    let relay = thread::Builder::new().spawn(move || relay_quic_stream(stream, &front));
+    match relay {
+        Ok(_) => HandOff::Relayed,
+        Err(error) => HandOff::Dropped(error),
+    }
 }
 
 /// Bytes moved per read in each relay direction.
 const RELAY_CHUNK: usize = 256 * 1024;
 
-/// Copies bytes both ways between a QUIC stream and the session until both
-/// directions end.
+/// Copies bytes both ways between a QUIC stream and the session for as long as
+/// the session lives, then delivers what it has written and ends.
 ///
 /// Each side learns how the other one ended. The client's FIN is the session's
 /// end of file and the session's end of file is the client's FIN; a cut
 /// connection stays a cut connection.
-fn relay_quic_stream(mut stream: QuicStream, session: &RelayFront) {
+///
+/// The session holds the `max connections` slot. Without it, a client that
+/// keeps its side open must not hold anything here: the rest of the output has
+/// a limit on how long the client may take nothing of it, as the kernel has
+/// one for the socket of a dead process.
+fn relay_quic_stream(stream: QuicStream, session: &RelayFront) {
     let client = stream.try_clone();
+    let output = stream.try_clone();
     thread::scope(|scope| {
         scope.spawn(move || relay_to_session(client, session));
-        relay_to_client(&mut stream, session);
+        let output = scope.spawn(move || relay_to_client(output, session));
+        session.wait_until_closed();
+        stream.limit_stall();
+        let _ = output.join();
+        stream.abort();
     });
 }
 
@@ -404,8 +438,8 @@ fn relay_to_session(client: QuicStream, session: &RelayFront) {
 /// The operating system reports a session that ended with unread input as a
 /// reset, as it does to the peer of such a TCP connection. The client then
 /// sees a reset too.
-fn relay_to_client(client: &mut QuicStream, session: &RelayFront) {
-    let delivered = copy_chunks(session.stream(), client).and_then(|()| client.finish());
+fn relay_to_client(mut client: QuicStream, session: &RelayFront) {
+    let delivered = copy_chunks(session.stream(), &mut client).and_then(|()| client.finish());
     if delivered.is_err() {
         client.abort();
         session.refuse_output();

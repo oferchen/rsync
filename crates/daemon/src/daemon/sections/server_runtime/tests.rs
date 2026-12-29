@@ -2797,7 +2797,8 @@ fn quic_session_reaches_rsyncd_greeting_parity_with_tcp() {
             local: acceptor.local_addr().expect("quic local"),
             client_identity: None,
         };
-        hand_off_quic_stream(stream, &record, &front_end).expect("hand off");
+        let handed_off = hand_off_quic_stream(stream, &record, &front_end);
+        assert!(matches!(handed_off, HandOff::Relayed), "{handed_off:?}");
         // Keep the acceptor, and so the endpoint driver, alive until the
         // session is done with the connection.
         acceptor
@@ -2850,14 +2851,15 @@ fn quic_session_reaches_rsyncd_greeting_parity_with_tcp() {
 /// that the front process runs. The client has read the session's greeting.
 #[cfg(all(unix, feature = "quic"))]
 struct RelayedConnection {
-    client: rsync_io::quic::QuicStream,
+    client: QuicStream,
     session: crate::quic_relay::QuicRelay,
     /// Keeps the server endpoint alive.
     _acceptor: QuicAcceptor,
 }
 
+/// A QUIC client that waits for the line `hello`, and the server's stream.
 #[cfg(all(unix, feature = "quic"))]
-fn relayed_connection() -> RelayedConnection {
+fn waiting_quic_client() -> (QuicAcceptor, QuicStream, thread::JoinHandle<QuicStream>) {
     use rsync_io::quic::{QuicConnector, QuicServerIdentity};
 
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("udp bind");
@@ -2875,13 +2877,26 @@ fn relayed_connection() -> RelayedConnection {
     });
 
     let stream = acceptor.accept().expect("accept");
-    let record = platform::fd_pass::RelayRecord {
+    (acceptor, stream, dial)
+}
+
+/// The record the front process sends for `stream`.
+#[cfg(all(unix, feature = "quic"))]
+fn relay_record(acceptor: &QuicAcceptor, stream: &QuicStream) -> platform::fd_pass::RelayRecord {
+    platform::fd_pass::RelayRecord {
         peer: stream.peer_addr().expect("peer"),
-        local: addr,
+        local: acceptor.local_addr().expect("quic addr"),
         client_identity: None,
-    };
+    }
+}
+
+#[cfg(all(unix, feature = "quic"))]
+fn relayed_connection() -> RelayedConnection {
+    let (acceptor, stream, dial) = waiting_quic_client();
+    let record = relay_record(&acceptor, &stream);
     let (daemon_end, front_end) = platform::fd_pass::fd_channel_pair().expect("fd channel");
-    hand_off_quic_stream(stream, &record, &front_end).expect("hand off");
+    let handed_off = hand_off_quic_stream(stream, &record, &front_end);
+    assert!(matches!(handed_off, HandOff::Relayed), "{handed_off:?}");
     let mut buf = [0u8; platform::fd_pass::MAX_RECORD];
     let (_, fds) = daemon_end
         .recv(&mut buf)
@@ -2894,6 +2909,39 @@ fn relayed_connection() -> RelayedConnection {
         session,
         _acceptor: acceptor,
     }
+}
+
+/// The session holds the `max connections` slot. A client that says nothing
+/// after its session has ended must not keep threads and buffers in the front
+/// process, where nobody counts them.
+#[cfg(all(unix, feature = "quic"))]
+#[test]
+fn a_relay_ends_with_its_session() {
+    let (_acceptor, stream, dial) = waiting_quic_client();
+    let (front, mut session) = crate::quic_relay::relay_pair().expect("relay pair");
+    let relay = thread::spawn(move || relay_quic_stream(stream, &front));
+    session.write_all(b"hello\n").expect("greeting");
+    let mut silent_client = dial.join().expect("client thread");
+    drop(session);
+    relay.join().expect("the relay ends without the client");
+    // The client still learns that the session finished.
+    let read = silent_client.read(&mut [0u8; 1]);
+    assert_eq!(read.expect("end of file"), 0);
+}
+
+/// The front process serves many connections. Only the loss of its parent may
+/// end it.
+#[cfg(all(unix, feature = "quic"))]
+#[test]
+fn a_hand_off_reports_a_lost_parent() {
+    let (acceptor, mut stream, dial) = waiting_quic_client();
+    stream.write_all(b"hello\n").expect("greeting");
+    let _client = dial.join().expect("client thread");
+    let record = relay_record(&acceptor, &stream);
+    let (daemon_end, front_end) = platform::fd_pass::fd_channel_pair().expect("fd channel");
+    drop(daemon_end);
+    let handed_off = hand_off_quic_stream(stream, &record, &front_end);
+    assert!(matches!(handed_off, HandOff::ParentGone), "{handed_off:?}");
 }
 
 /// The session must tell an upload that ended from one that was cut, as it

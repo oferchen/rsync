@@ -38,6 +38,9 @@ pub(super) enum Role {
 /// grow the endpoint's state without bound.
 pub(super) const ACCEPT_BACKLOG: usize = 128;
 
+/// QUIC version 1 (RFC 9000 section 15).
+const QUIC_V1: u32 = 1;
+
 /// Datagrams handled per wake-up before the driver services timers and facade
 /// writes again, so a firehose peer cannot starve them.
 const BURST_MAX: usize = 256;
@@ -48,7 +51,7 @@ const BURST_MAX: usize = 256;
 /// set_io_timeout(60), so that nothing hangs around forever.
 pub(super) const FINISH_STALL_LIMIT: Duration = Duration::from_secs(60);
 
-/// Watches a finished stream whose peer has not acknowledged all of it.
+/// Watches the end of a stream whose peer has not acknowledged all of it.
 ///
 /// A peer that is gone is the idle timeout's business. This covers a peer that
 /// is there but does not read: flow control then lets nothing more out.
@@ -114,11 +117,12 @@ impl ConnDriver {
         }
     }
 
-    /// Gives the connection up if its finished stream made no progress for
-    /// [`FINISH_STALL_LIMIT`]. Returns whether it did.
+    /// Gives the connection up if its stream is about to end and made no
+    /// progress for [`FINISH_STALL_LIMIT`]. Returns whether it did.
     fn give_up_if_stalled(&mut self, now: Instant) -> bool {
         let mut st = self.shared.lock();
-        let waiting = st.send_fin && !st.send_finished && !st.send_stopped && st.terminal.is_none();
+        let ending = st.send_fin || st.ending;
+        let waiting = ending && !st.send_finished && !st.send_stopped && st.terminal.is_none();
         if !waiting {
             self.stall = None;
             return false;
@@ -693,7 +697,10 @@ pub(super) fn bind_endpoint(
     socket: UdpSocket,
     server_config: Option<Arc<ServerConfig>>,
 ) -> io::Result<(Endpoint, UdpIo, Waker)> {
-    let config = Arc::new(EndpointConfig::default());
+    let mut config = EndpointConfig::default();
+    // quinn also speaks six drafts of QUIC, which no peer of ours uses.
+    config.supported_versions(vec![QUIC_V1]);
+    let config = Arc::new(config);
     let max_udp_payload = usize::try_from(config.get_max_udp_payload_size())
         .unwrap_or(DATAGRAM_BUF)
         .min(DATAGRAM_BUF);

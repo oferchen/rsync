@@ -184,6 +184,9 @@ struct State {
     send_finished: bool,
     /// Peer stopped reading our stream; further writes fail.
     send_stopped: bool,
+    /// The stream ends soon, so a peer that takes no data is given up; see
+    /// [`QuicStream::limit_stall`].
+    ending: bool,
     /// Facade requested a graceful connection close.
     close_requested: bool,
     /// Last facade handle dropped; close the connection.
@@ -562,7 +565,14 @@ impl QuicServerSetup {
         ));
         // The daemon's own endpoint takes env/default tuning; client `--quic-*`
         // flags configure the client endpoint, never the server's.
-        server_config.transport_config(build_transport_config(QuicTransportTuning::default())?);
+        let peer_streams = u32::from(!opens_stream);
+        server_config.transport_config(build_transport_config(
+            QuicTransportTuning::default(),
+            peer_streams,
+        )?);
+        // `hosts allow` judges the address of the handshake, so the client may
+        // not move to another one afterwards.
+        server_config.migration(false);
         IncomingLimits::default().apply(&mut server_config);
         Ok(Self {
             certificate,
@@ -936,7 +946,8 @@ impl QuicConnector {
         let mut config = ClientConfig::new(Arc::new(
             QuicClientConfig::try_from(client_crypto).map_err(io_err)?,
         ));
-        config.transport_config(build_transport_config(tuning)?);
+        // The daemon opens the stream; see `connect_server_first`.
+        config.transport_config(build_transport_config(tuning, 1)?);
         Ok(Self { config })
     }
 
@@ -1131,6 +1142,16 @@ impl QuicStream {
         QuicShutdown {
             io: Arc::clone(&self.io),
         }
+    }
+
+    /// Limits how long the peer may take no data from now on, as
+    /// [`QuicStream::finish`] does.
+    ///
+    /// For a relay whose source has ended: a blocked write must not keep it
+    /// for as long as the peer likes.
+    pub fn limit_stall(&self) {
+        self.io.shared.lock().ending = true;
+        self.io.signal();
     }
 
     /// Cuts the connection at once, without waiting.
@@ -1978,11 +1999,9 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 
-    /// The peer is alive and does not read, so neither the FIN is acknowledged
-    /// nor the connection lost. The end of the stream must not wait forever.
-    /// The idle timeout is off in this test, because it hides the wait.
-    #[test]
-    fn finishing_gives_up_on_a_peer_that_does_not_read() {
+    /// A server that does not read and its client, with small windows. The
+    /// idle timeout is off, because it hides a wait without a limit.
+    fn pair_with_a_silent_reader() -> (QuicStream, QuicStream) {
         let window = 64 * 1024u32;
         let mut transport = quinn_proto::TransportConfig::default();
         transport
@@ -2000,25 +2019,75 @@ mod tests {
         let acceptor = QuicAcceptor::from_setup(socket, &setup).expect("bind acceptor");
         let mut connector = QuicConnector::new(acceptor.certificate()).expect("connector");
         connector.config.transport_config(transport);
-        let (_server, mut client) = greet(&acceptor, &connector, b"x");
+        greet(&acceptor, &connector, b"x")
+    }
 
+    /// Runs `wait` on `client` while its driver's clock moves on, and returns
+    /// the error it ends with. The driver may see the first jumps before it
+    /// sees the wait, so the clock moves until the wait is over.
+    fn error_after_the_stall_limit(
+        mut client: QuicStream,
+        wait: impl FnOnce(&mut QuicStream) -> io::Result<()> + Send + 'static,
+    ) -> io::Error {
+        let hub = Arc::clone(&client.io.hub);
+        let waiting = thread::spawn(move || wait(&mut client));
+        while !waiting.is_finished() {
+            hub.advance_clock(driver::FINISH_STALL_LIMIT);
+            thread::yield_now();
+        }
+        waiting
+            .join()
+            .expect("waiting thread")
+            .expect_err("the peer did not take the data")
+    }
+
+    /// The peer is alive and does not read, so neither the FIN is acknowledged
+    /// nor the connection lost. The end of the stream must not wait forever.
+    #[test]
+    fn finishing_gives_up_on_a_peer_that_does_not_read() {
+        let (_server, mut client) = pair_with_a_silent_reader();
         // More than the server's driver takes without a reader.
         client
             .write_all(&vec![0u8; RECV_HIGH_WATER + 1024 * 1024])
             .expect("write");
-        let hub = Arc::clone(&client.io.hub);
-        let finish = thread::spawn(move || client.finish());
-        // The driver may see the first jumps before it sees the FIN, so the
-        // clock moves until the wait is over.
-        while !finish.is_finished() {
-            hub.advance_clock(driver::FINISH_STALL_LIMIT);
-            thread::yield_now();
-        }
-        let error = finish
-            .join()
-            .expect("finishing thread")
-            .expect_err("the peer did not take the data");
+        let error = error_after_the_stall_limit(client, QuicStream::finish);
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// The same for a write that blocks after the session behind it is gone.
+    #[test]
+    fn a_write_gives_up_once_the_stall_is_limited() {
+        let (_server, client) = pair_with_a_silent_reader();
+        client.limit_stall();
+        let more_than_fits = vec![0u8; RECV_HIGH_WATER + SEND_CAP + 1024 * 1024];
+        let error =
+            error_after_the_stall_limit(client, move |client| client.write_all(&more_than_fits));
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// Whatever a client may open is memory that it can fill before it has
+    /// logged in. quinn exposes the settings only through `Debug`.
+    #[test]
+    fn the_daemon_allows_nothing_but_its_own_stream() {
+        let daemon = QuicServerSetup::server_first(&QuicServerIdentity::Ephemeral, None)
+            .expect("server setup");
+        let text = format!("{:?}", daemon.config);
+        assert!(text.contains("max_concurrent_bidi_streams: 0,"), "{text}");
+        assert!(text.contains("max_concurrent_uni_streams: 0,"), "{text}");
+        assert!(
+            text.contains("datagram_receive_buffer_size: None,"),
+            "{text}"
+        );
+        assert!(text.contains("migration: false,"), "{text}");
+    }
+
+    /// Drafts of QUIC would be parsed for clients that do not exist.
+    #[test]
+    fn the_endpoint_speaks_only_version_one() {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let (endpoint, _udp, _waker) = bind_endpoint(socket, None).expect("endpoint");
+        let text = format!("{:?}", endpoint.config());
+        assert!(text.contains("supported_versions: [1],"), "{text}");
     }
 
     /// Code 0 does not replace the FIN: a close frame resets every open

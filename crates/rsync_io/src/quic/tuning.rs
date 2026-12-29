@@ -185,8 +185,14 @@ pub struct QuicTransportTuning {
 /// the per-stream window is the binding constraint. This function is
 /// behaviour-neutral on the wire - it changes only pacing and back-pressure
 /// (see the module docs).
+///
+/// `peer_streams` is how many bidirectional streams the peer may open. A
+/// session is one stream, opened by one side, so nothing else is allowed: no
+/// second stream, no unidirectional stream, no datagram. The peer could fill
+/// their buffers, up to the whole window, and nobody would read them.
 pub(super) fn build_transport_config(
     tuning: QuicTransportTuning,
+    peer_streams: u32,
 ) -> io::Result<Arc<TransportConfig>> {
     let algorithm = match tuning.congestion {
         Some(algorithm) => algorithm,
@@ -208,7 +214,10 @@ pub(super) fn build_transport_config(
         .congestion_controller_factory(algorithm.factory())
         .stream_receive_window(stream_window)
         .receive_window(stream_window)
-        .send_window(window);
+        .send_window(window)
+        .max_concurrent_bidi_streams(peer_streams.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .datagram_receive_buffer_size(None);
     Ok(Arc::new(config))
 }
 
@@ -270,7 +279,8 @@ mod tests {
     /// window feed a valid config without error.
     #[test]
     fn builder_succeeds_under_default_env() {
-        build_transport_config(QuicTransportTuning::default()).expect("default transport config");
+        build_transport_config(QuicTransportTuning::default(), 1)
+            .expect("default transport config");
     }
 
     /// Explicit CLI-style overrides build a valid config without consulting the
@@ -282,6 +292,6 @@ mod tests {
             congestion: Some(CongestionAlgorithm::Cubic),
             window: Some(8 * 1024 * 1024),
         };
-        build_transport_config(tuning).expect("override transport config");
+        build_transport_config(tuning, 1).expect("override transport config");
     }
 }

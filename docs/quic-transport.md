@@ -426,6 +426,14 @@ An end that has finished waits for the last acknowledgement. It gives up a peer
 that is there but takes no data for 60 seconds, the limit that rsync uses for
 its last wait. The first Ctrl-C ends every wait at once, exit 20.
 
+The daemon offers a client only what a session uses:
+
+- no stream but the one the daemon opens, and no datagrams (RFC 9221);
+- QUIC version 1 only;
+- no connection migration: `hosts allow` judged the address of the handshake. A
+  NAT that gives the client a new port therefore ends the transfer, as it ends
+  a TCP connection.
+
 ## 11. Limitations
 
 - oc-rsync to oc-rsync only, and daemon targets only.
