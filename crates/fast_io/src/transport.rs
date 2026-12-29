@@ -105,6 +105,40 @@ pub trait Transport {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+
+    /// Reads into `buf`, waiting until there is something to read.
+    ///
+    /// For the lines before a transfer, which are read one after the other.
+    ///
+    /// upstream: io.c safe_read() polls before it reads
+    ///
+    /// # Errors
+    ///
+    /// Returns the read or wait error, never "would block".
+    fn read_waiting(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            if let Some(n) = self.try_read(buf)? {
+                return Ok(n);
+            }
+            self.wait(true, false, None)?;
+        }
+    }
+
+    /// Writes from `buf`, waiting until there is room for some of it.
+    ///
+    /// upstream: io.c safe_write() polls after a write that found no room
+    ///
+    /// # Errors
+    ///
+    /// Returns the write or wait error, never "would block".
+    fn write_waiting(&mut self, buf: &[u8]) -> io::Result<usize> {
+        loop {
+            if let Some(n) = self.try_write(buf)? {
+                return Ok(n);
+            }
+            self.wait(false, true, None)?;
+        }
+    }
 }
 
 /// A [`Transport`] over a blocking reader and writer that cannot be polled:
@@ -358,17 +392,24 @@ mod unix {
             })?;
             let in_fd = self.input.as_fd();
             let out_fd = self.output.as_fd();
-            // upstream: io.c:826-836 - one descriptor serving both directions
-            // gets a single row carrying both events. The wake descriptor is
-            // the last row; it turns readable when a shutdown is requested, on
-            // whichever thread the signal landed.
-            let mut fds = if self.shared {
-                vec![PollFd::from_borrowed_fd(in_fd, in_events | out_events)]
+            // upstream: io.c perform_io() - one descriptor serving both
+            // directions gets a single row carrying both events, and a
+            // direction nobody asked for gets none: poll reports a hang-up on
+            // a row without events too, which would end every wait at once.
+            // The wake descriptor is the last row; it turns readable when a
+            // shutdown is requested, on whichever thread the signal landed.
+            let mut fds = Vec::with_capacity(3);
+            let mut row = |fd, events: PollFlags| {
+                (!events.is_empty()).then(|| {
+                    fds.push(PollFd::from_borrowed_fd(fd, events));
+                    fds.len() - 1
+                })
+            };
+            let (in_row, out_row) = if self.shared {
+                let both = row(in_fd, in_events | out_events);
+                (both, both)
             } else {
-                vec![
-                    PollFd::from_borrowed_fd(in_fd, in_events),
-                    PollFd::from_borrowed_fd(out_fd, out_events),
-                ]
+                (row(in_fd, in_events), row(out_fd, out_events))
             };
             let wake = crate::signal::wake_fd();
             if let Some(fd) = wake {
@@ -383,8 +424,9 @@ mod unix {
             if crate::signal::shutdown_requested() {
                 return Err(crate::signal::shutdown_error());
             }
-            let output_row = usize::from(!self.shared);
-            let revents = (fds[0].revents(), fds[output_row].revents());
+            let answer =
+                |row: Option<usize>| row.map_or(PollFlags::empty(), |row| fds[row].revents());
+            let revents = (answer(in_row), answer(out_row));
             // upstream: io.c:907-922 - a bad descriptor is reported through
             // revents, not the return value.
             if revents.0.contains(PollFlags::NVAL) || revents.1.contains(PollFlags::NVAL) {
@@ -489,7 +531,8 @@ mod windows {
 
 #[cfg(test)]
 mod blocking_tests {
-    use std::io::Cursor;
+    use std::io::{self, Cursor};
+    use std::time::Duration;
 
     use super::{BlockingStreams, Readiness, Transport};
 
@@ -535,6 +578,52 @@ mod blocking_tests {
         let mut t = BlockingStreams::new(TimedOutSocket, Vec::new());
         let err = t.try_read(&mut [0u8; 1]).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    /// A connection that is ready for a direction only after a wait for it.
+    #[derive(Default)]
+    struct Late {
+        ready: Readiness,
+        waits: Vec<(bool, bool)>,
+    }
+
+    impl Transport for Late {
+        fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+            Ok(self.ready.readable.then_some(buf.len()))
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+            Ok(self.ready.writable.then_some(buf.len()))
+        }
+
+        fn wait(
+            &mut self,
+            input: bool,
+            output: bool,
+            _timeout: Option<Duration>,
+        ) -> io::Result<Readiness> {
+            assert!(self.waits.is_empty(), "the first wait was the wrong one");
+            self.waits.push((input, output));
+            self.ready = Readiness {
+                readable: input,
+                writable: output,
+            };
+            Ok(self.ready)
+        }
+    }
+
+    /// WHY: a daemon that a remote shell started talks over descriptors that
+    /// may be in non-blocking mode. The lines before the transfer must wait for
+    /// the client there; "nothing yet" ended the session with exit 12.
+    #[test]
+    fn a_waiting_call_waits_for_its_own_direction() {
+        let mut t = Late::default();
+        assert_eq!(t.read_waiting(&mut [0u8; 3]).unwrap(), 3);
+        assert_eq!(t.waits, [(true, false)]);
+
+        let mut t = Late::default();
+        assert_eq!(t.write_waiting(b"line").unwrap(), 4);
+        assert_eq!(t.waits, [(false, true)]);
     }
 }
 
@@ -622,6 +711,25 @@ mod tests {
         );
         in_peer.write_all(b"x").unwrap();
         assert!(t.wait(true, false, NOW).unwrap().readable);
+    }
+
+    /// WHY: poll reports a closed output even to a caller that waits for input
+    /// only. Such a wait would end at once, again and again, and the process
+    /// would spin until the peer sends something. The wait has to last as long
+    /// as it was asked to.
+    #[test]
+    fn a_closed_output_does_not_end_a_wait_for_input() {
+        const ASKED: Duration = Duration::from_millis(20);
+        let (input, _in_peer) = UnixStream::pair().unwrap();
+        let (output, out_peer) = UnixStream::pair().unwrap();
+        drop(out_peer);
+        let mut t = FdTransport::pair(input, output).unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(
+            t.wait(true, false, Some(ASKED)).unwrap(),
+            Readiness::default()
+        );
+        assert!(start.elapsed() >= ASKED);
     }
 
     /// WHY: building the transport is what switches the descriptor to

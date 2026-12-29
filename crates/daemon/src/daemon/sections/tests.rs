@@ -1185,27 +1185,6 @@ fn render_help_oc_rsyncd_contains_program_name() {
 // surfaces as `unexpected tag 77 [Receiver]` because the upper byte of the
 // header is the literal `T` from "The server ..." (84 - MPLEX_BASE = 77).
 // The fix routes post-OK refusals through MSG_ERROR_XFER + MSG_ERROR_EXIT.
-fn build_stdio_stream_with_capture() -> (DaemonStream, std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
-    let capture: std::sync::Arc<std::sync::Mutex<Vec<u8>>> =
-        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-
-    struct CaptureWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-    impl io::Write for CaptureWriter {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    let reader: Box<dyn io::Read + Send> = Box::new(io::Cursor::new(Vec::new()));
-    let writer: Box<dyn io::Write + Send> = Box::new(CaptureWriter(capture.clone()));
-    let pair = crate::daemon_stream::StdioPair::new(reader, writer);
-    (DaemonStream::stdio(pair), capture)
-}
-
 #[test]
 fn refuse_emits_at_error_raw_pre_handshake() {
     // Pre-handshake path: client has not yet seen `@RSYNCD: OK`, so multiplex
@@ -1218,7 +1197,7 @@ fn refuse_emits_at_error_raw_pre_handshake() {
     // `return -1`), so no trailing `@RSYNCD: EXIT` is sent. Matching that
     // byte-for-byte matters because two interoperating tools must agree on the
     // exact refusal wire bytes; a stray EXIT line is a divergence from upstream.
-    let (mut stream, capture) = build_stdio_stream_with_capture();
+    let (mut stream, capture) = captured_stdio_session();
     send_error(
         &mut stream,
         &AtError::message("The server is configured to refuse --delete"),
@@ -1227,7 +1206,7 @@ fn refuse_emits_at_error_raw_pre_handshake() {
     )
     .expect("send pre-handshake error");
 
-    let bytes = capture.lock().unwrap().clone();
+    let bytes = captured(capture);
     let text = String::from_utf8_lossy(&bytes);
     assert_eq!(
         text, "@ERROR: The server is configured to refuse --delete\n",
@@ -1252,8 +1231,8 @@ fn a_pre_handshake_refusal_records_the_session_exit() {
         SessionExit::Aborted,
         SessionExit::Refused(ExitCode::from_raw(RERR_UNSUPPORTED_EXIT_CODE)),
     ] {
-        let (mut stream, capture) = build_stdio_stream_with_capture();
-        let mut session_exit = None;
+        let (mut stream, capture) = captured_stdio_session();
+            let mut session_exit = None;
         send_error(
             &mut stream,
             &AtError::message("no path setting."),
@@ -1261,10 +1240,7 @@ fn a_pre_handshake_refusal_records_the_session_exit() {
             &mut session_exit,
         )
         .expect("send refusal");
-        assert_eq!(
-            capture.lock().unwrap().as_slice(),
-            b"@ERROR: no path setting.\n"
-        );
+        assert_eq!(captured(capture), b"@ERROR: no path setting.\n");
         assert_eq!(session_exit, Some(exit));
     }
     assert_eq!(SessionExit::Aborted.code().as_i32(), 255);
@@ -1279,7 +1255,7 @@ fn refuse_emits_msg_error_xfer_post_handshake() {
     //
     // upstream: clientserver.c:1272,1296 - io_start_multiplex_out() runs at
     // OK, then rwrite(FERROR, ...) emits a MSG_ERROR_XFER frame.
-    let (mut stream, capture) = build_stdio_stream_with_capture();
+    let (mut stream, capture) = captured_stdio_session();
     let mut session_exit = None;
     send_multiplexed_error_and_exit(
         &mut stream,
@@ -1296,7 +1272,7 @@ fn refuse_emits_msg_error_xfer_post_handshake() {
         )))
     );
 
-    let bytes = capture.lock().unwrap().clone();
+    let bytes = captured(capture);
     assert!(
         bytes.len() >= 8,
         "must contain at least two 4-byte multiplex headers, got {} bytes",

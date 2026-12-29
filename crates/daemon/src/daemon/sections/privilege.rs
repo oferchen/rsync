@@ -613,30 +613,43 @@ fn test_log_sink() -> SharedLogSink {
     )))
 }
 
+/// A stdio session whose client has sent nothing, and the file that collects
+/// everything the daemon writes to the client.
+#[cfg(test)]
+fn captured_stdio_session() -> (DaemonStream, fs::File) {
+    captured_stdio_session_with("")
+}
+
+/// As [`captured_stdio_session`], with a client that has sent `request`.
+#[cfg(test)]
+fn captured_stdio_session_with(request: &str) -> (DaemonStream, fs::File) {
+    use std::io::{Seek, Write};
+
+    let mut input = tempfile::tempfile().expect("client input");
+    input.write_all(request.as_bytes()).expect("client request");
+    input.rewind().expect("rewind the client request");
+    let capture = tempfile::tempfile().expect("daemon output");
+    let output = capture.try_clone().expect("second handle on the output");
+    let pair = crate::daemon_stream::StdioPair::new(input, output).expect("stdio pair");
+    (DaemonStream::stdio(pair), capture)
+}
+
+/// The bytes the daemon has written into `capture`.
+#[cfg(test)]
+fn captured(mut capture: fs::File) -> Vec<u8> {
+    use std::io::Seek;
+
+    let mut bytes = Vec::new();
+    capture.rewind().expect("rewind the daemon output");
+    capture
+        .read_to_end(&mut bytes)
+        .expect("read the daemon output");
+    bytes
+}
+
 #[cfg(test)]
 mod privilege_tests {
     use super::*;
-
-    /// Collects everything the daemon writes to the client, so the pre-`OK`
-    /// `@ERROR:` line the connection-setup sequence emits is readable as the
-    /// wire bytes it really is.
-    #[cfg(unix)]
-    struct ReplyCapture(Arc<Mutex<Vec<u8>>>);
-
-    #[cfg(unix)]
-    impl io::Write for ReplyCapture {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0
-                .lock()
-                .expect("reply capture lock")
-                .extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
 
     /// Runs the REAL connection-setup sequence
     /// ([`apply_privilege_restrictions_with_upstream_errors`], the only
@@ -650,12 +663,8 @@ mod privilege_tests {
     /// the receiver's path resolution read in production.
     #[cfg(unix)]
     fn run_privilege_setup(module: ModuleDefinition) -> (bool, String) {
-        let captured = Arc::new(Mutex::new(Vec::new()));
-        let pair = crate::daemon_stream::StdioPair::new(
-            Box::new(io::Cursor::new(Vec::new())),
-            Box::new(ReplyCapture(Arc::clone(&captured))),
-        );
-        let mut reader = BufReader::new(DaemonStream::stdio(pair));
+        let (stream, capture) = captured_stdio_session();
+        let mut reader = BufReader::new(stream);
         let mut session_exit_code: Option<SessionExit> = None;
         let sink = test_log_sink();
         let runtime = ModuleRuntime::new(module, None);
@@ -684,7 +693,7 @@ mod privilege_tests {
             apply_privilege_restrictions_with_upstream_errors(&mut ctx, &runtime, None, &[])
                 .expect("the setup sequence must not fail at the transport layer");
 
-        let bytes = captured.lock().expect("reply capture lock").clone();
+        let bytes = captured(capture);
         (
             outcome.is_some(),
             String::from_utf8_lossy(&bytes).into_owned(),

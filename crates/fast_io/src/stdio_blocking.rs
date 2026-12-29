@@ -1,4 +1,4 @@
-//! Force the standard input/output streams to blocking mode at server entry.
+//! Set the blocking mode of the standard input/output streams at server entry.
 //!
 //! Pipes inherited from a parent process are normally blocking on Unix, but a
 //! misbehaving parent (or a future runtime change) could leave `O_NONBLOCK`
@@ -10,7 +10,8 @@
 //!
 //! Calling [`force_blocking_stdio`] at server entry clears `O_NONBLOCK` on FDs
 //! 0 and 1 so the writer's blocking contract holds regardless of how stdio
-//! was inherited.
+//! was inherited. The daemon that a remote shell starts polls its connection
+//! from the first line on and uses [`force_nonblocking_stdio`] instead.
 //!
 //! On Windows the helper is a no-op: there is no `O_NONBLOCK` equivalent on
 //! the inherited stdio handles.
@@ -36,8 +37,30 @@ use std::io;
 pub fn force_blocking_stdio() -> io::Result<()> {
     #[cfg(unix)]
     {
-        clear_nonblock(io::stdin())?;
-        clear_nonblock(io::stdout())?;
+        switch_nonblock(io::stdin(), false)?;
+        switch_nonblock(io::stdout(), false)?;
+    }
+    Ok(())
+}
+
+/// Set `O_NONBLOCK` on the inherited stdin and stdout file descriptors.
+///
+/// The mode belongs to the open file, so every process that shares it sees the
+/// change. rsync does not undo it when it exits, and neither does this.
+///
+/// upstream: main.c main() calls set_nonblocking() on both before
+/// start_daemon(); no exit path calls set_blocking() on them
+///
+/// On non-Unix platforms this returns `Ok(())` immediately.
+///
+/// # Errors
+///
+/// Returns the OS error from `fcntl(2)` on the first descriptor that fails.
+pub fn force_nonblocking_stdio() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        switch_nonblock(io::stdin(), true)?;
+        switch_nonblock(io::stdout(), true)?;
     }
     Ok(())
 }
@@ -54,17 +77,20 @@ pub fn force_blocking_stdio() -> io::Result<()> {
 /// Returns the OS error from `fcntl(2)`, typically `EBADF` when fd 2 is closed.
 pub fn force_blocking_stderr() -> io::Result<()> {
     #[cfg(unix)]
-    clear_nonblock(io::stderr())?;
+    switch_nonblock(io::stderr(), false)?;
     Ok(())
 }
 
+/// upstream: util1.c set_blocking() and set_nonblocking()
 #[cfg(unix)]
-fn clear_nonblock(fd: impl std::os::fd::AsFd) -> io::Result<()> {
+fn switch_nonblock(fd: impl std::os::fd::AsFd, nonblocking: bool) -> io::Result<()> {
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 
     let flags = fcntl_getfl(&fd)?;
-    if flags.contains(OFlags::NONBLOCK) {
-        fcntl_setfl(&fd, flags - OFlags::NONBLOCK)?;
+    let mut wanted = flags;
+    wanted.set(OFlags::NONBLOCK, nonblocking);
+    if wanted != flags {
+        fcntl_setfl(&fd, wanted)?;
     }
     Ok(())
 }
@@ -73,7 +99,7 @@ fn clear_nonblock(fd: impl std::os::fd::AsFd) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+    use rustix::fs::{OFlags, fcntl_getfl};
 
     #[test]
     fn force_blocking_stdio_is_idempotent() {
@@ -124,14 +150,17 @@ mod tests {
     }
 
     #[test]
-    fn clear_nonblock_removes_flag_on_owned_fd() {
+    fn switch_nonblock_changes_only_that_flag() {
         // Use a pipe so we can flip the flag on a real FD and verify the
-        // helper clears it without affecting any other bits.
+        // helper switches it without affecting any other bits.
         let (read_fd, _write_fd) = io::pipe().expect("pipe");
         let prev = fcntl_getfl(&read_fd).expect("F_GETFL");
-        fcntl_setfl(&read_fd, prev | OFlags::NONBLOCK).expect("F_SETFL");
 
-        clear_nonblock(&read_fd).expect("clear_nonblock succeeds on owned pipe fd");
+        switch_nonblock(&read_fd, true).expect("set the flag on an owned pipe fd");
+        let set = fcntl_getfl(&read_fd).expect("F_GETFL");
+        assert_eq!(set, prev | OFlags::NONBLOCK);
+
+        switch_nonblock(&read_fd, false).expect("clear the flag on an owned pipe fd");
 
         let post = fcntl_getfl(&read_fd).expect("F_GETFL");
         assert_eq!(post & !OFlags::NONBLOCK, prev, "other flags must be kept");

@@ -590,7 +590,7 @@ pub use splice::recv_fd_to_file;
 pub use splice::{SplicePipe, is_splice_available, is_splice_enabled};
 #[cfg(unix)]
 pub use splice::{try_splice_to_file, try_vmsplice_to_file};
-pub use stdio_blocking::{force_blocking_stderr, force_blocking_stdio};
+pub use stdio_blocking::{force_blocking_stderr, force_blocking_stdio, force_nonblocking_stdio};
 pub use stdio_shutdown::shutdown_stdio_write;
 pub use vmsplice_writer::{VMSPLICE_MIN_CHUNK, VmspliceFileWriter};
 

@@ -490,10 +490,10 @@ pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
 
     log_missing_chown_capability(&modules, log_sink.as_ref());
 
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-    let pair = crate::daemon_stream::StdioPair::remote_shell(Box::new(stdin), Box::new(stdout));
-    let stream = DaemonStream::stdio(pair);
+    let stream = match crate::daemon_stream::StdioPair::inherited() {
+        Ok(pair) => DaemonStream::stdio(pair),
+        Err(error) => return single_session_exit(Err(error), "stdio daemon session failed"),
+    };
 
     let peer = remote_shell_session_peer(log_sink.as_ref())?;
 

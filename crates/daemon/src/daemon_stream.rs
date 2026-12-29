@@ -10,12 +10,24 @@
 //! upstream: main.c:2188-2192 - under `am_server`, `if (am_daemon)
 //! return start_daemon(STDIN_FILENO, STDOUT_FILENO);`
 
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(all(unix, feature = "quic"))]
 use crate::quic_relay::QuicRelay;
+
+use fast_io::transport::Transport;
+
+/// The two descriptors of a stdio session, polled together.
+#[cfg(unix)]
+pub(crate) type StdioTransport = fast_io::transport::FdTransport<Arc<File>, Arc<File>>;
+
+/// The two handles of a stdio session, which block.
+#[cfg(not(unix))]
+pub(crate) type StdioTransport = fast_io::transport::BlockingStreams<Arc<File>, Arc<File>>;
 
 /// Joined stdin/stdout pair for daemon stdio mode.
 ///
@@ -23,37 +35,94 @@ use crate::quic_relay::QuicRelay;
 /// `--server --daemon` remote-shell daemon mode where the daemon protocol
 /// runs over an existing connection's stdin/stdout rather than a TCP socket.
 ///
+/// The handles are not buffered, so nothing the client sends is held back from
+/// the transfer. On Unix they are in non-blocking mode, and reads and writes
+/// here wait for the client.
+///
 /// upstream: main.c:2192 - `start_daemon(STDIN_FILENO, STDOUT_FILENO)`
 /// (clientserver.c:1676) serves the daemon protocol over the inherited file
 /// descriptors.
 pub struct StdioPair {
-    reader: Box<dyn Read + Send>,
-    writer: Box<dyn Write + Send>,
+    input: Arc<File>,
+    output: Arc<File>,
+    transport: StdioTransport,
     /// Whether a remote shell spawned this daemon (upstream `am_daemon < 0`)
     /// rather than inetd (`am_daemon > 0`).
     remote_shell: bool,
 }
 
 impl StdioPair {
-    /// Creates a new stdio pair from the given reader and writer, for a daemon
-    /// that was not spawned by a remote shell (inetd).
-    pub fn new(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) -> Self {
-        Self {
-            reader,
-            writer,
+    /// Creates a new stdio pair that reads `input` and writes `output`, for a
+    /// daemon that was not spawned by a remote shell (inetd).
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of switching a descriptor to non-blocking mode.
+    pub fn new(input: File, output: File) -> io::Result<Self> {
+        let (input, output) = (Arc::new(input), Arc::new(output));
+        Ok(Self {
+            transport: stdio_transport(&input, &output)?,
+            input,
+            output,
             remote_shell: false,
-        }
+        })
     }
 
     /// Creates a stdio pair for a daemon a remote shell spawned with
     /// `--server --daemon` (upstream `am_daemon < 0`), whose stderr reaches
     /// the client through that shell.
-    pub fn remote_shell(reader: Box<dyn Read + Send>, writer: Box<dyn Write + Send>) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::new`].
+    pub fn remote_shell(input: File, output: File) -> io::Result<Self> {
+        Ok(Self {
             remote_shell: true,
-            ..Self::new(reader, writer)
-        }
+            ..Self::new(input, output)?
+        })
     }
+
+    /// The pair on this process's own standard input and output, as a remote
+    /// shell hands them over.
+    ///
+    /// Both stay in non-blocking mode after the session, as rsync leaves them.
+    ///
+    /// upstream: main.c main() - set_nonblocking() on both, then start_daemon()
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of switching or duplicating a descriptor.
+    pub fn inherited() -> io::Result<Self> {
+        fast_io::force_nonblocking_stdio()?;
+        Self::remote_shell(unbuffered(io::stdin())?, unbuffered(io::stdout())?)
+    }
+
+    /// The transport a transfer runs over: the same two handles.
+    pub(crate) fn transport(&self) -> io::Result<StdioTransport> {
+        stdio_transport(&self.input, &self.output)
+    }
+}
+
+/// Reads `input` and writes `output`, polling both where they can be polled.
+fn stdio_transport(input: &Arc<File>, output: &Arc<File>) -> io::Result<StdioTransport> {
+    let (input, output) = (Arc::clone(input), Arc::clone(output));
+    #[cfg(unix)]
+    let transport = StdioTransport::pair(input, output)?;
+    #[cfg(not(unix))]
+    let transport = StdioTransport::new(input, output);
+    Ok(transport)
+}
+
+/// Another handle on a standard stream, past the buffer std keeps for it.
+#[cfg(unix)]
+fn unbuffered(stream: impl std::os::fd::AsFd) -> io::Result<File> {
+    Ok(stream.as_fd().try_clone_to_owned()?.into())
+}
+
+/// Another handle on a standard stream, past the buffer std keeps for it.
+#[cfg(windows)]
+fn unbuffered(stream: impl std::os::windows::io::AsHandle) -> io::Result<File> {
+    Ok(stream.as_handle().try_clone_to_owned()?.into())
 }
 
 /// A daemon connection that is either a plain TCP stream or a stdio pair for
@@ -187,7 +256,15 @@ impl DaemonStream {
 
     /// Returns `true` if this is a stdio-based connection.
     pub fn is_stdio(&self) -> bool {
-        matches!(self, Self::Stdio(_))
+        self.stdio_pair().is_some()
+    }
+
+    /// Returns the stdio pair, if this is a stdio-based connection.
+    pub(crate) fn stdio_pair(&self) -> Option<&StdioPair> {
+        match self {
+            Self::Stdio(pair) => Some(pair),
+            _ => None,
+        }
     }
 
     /// Returns the relay, if this is a QUIC connection.
@@ -223,7 +300,7 @@ impl Read for DaemonStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Plain(s) => s.read(buf),
-            Self::Stdio(pair) => pair.reader.read(buf),
+            Self::Stdio(pair) => pair.transport.read_waiting(buf),
             #[cfg(all(unix, feature = "quic"))]
             Self::QuicRelay(s) => s.read(buf),
         }
@@ -234,7 +311,7 @@ impl Write for DaemonStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
             Self::Plain(s) => s.write(buf),
-            Self::Stdio(pair) => pair.writer.write(buf),
+            Self::Stdio(pair) => pair.transport.write_waiting(buf),
             #[cfg(all(unix, feature = "quic"))]
             Self::QuicRelay(s) => s.write(buf),
         }
@@ -243,7 +320,7 @@ impl Write for DaemonStream {
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Self::Plain(s) => s.flush(),
-            Self::Stdio(pair) => pair.writer.flush(),
+            Self::Stdio(pair) => pair.transport.flush(),
             #[cfg(all(unix, feature = "quic"))]
             Self::QuicRelay(s) => s.flush(),
         }
@@ -267,6 +344,7 @@ impl std::fmt::Debug for DaemonStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Seek;
     use std::net::TcpListener;
 
     /// Creates a connected pair of TCP streams for testing.
@@ -341,15 +419,25 @@ mod tests {
         daemon.set_nodelay(true).unwrap();
     }
 
+    /// A stdio session that has `input` to read, and what it writes.
+    fn stdio_session(input: &[u8]) -> (DaemonStream, File) {
+        let mut from_client = tempfile::tempfile().unwrap();
+        from_client.write_all(input).unwrap();
+        from_client.rewind().unwrap();
+        let to_client = tempfile::tempfile().unwrap();
+        let pair = StdioPair::new(from_client, to_client.try_clone().unwrap()).unwrap();
+        (DaemonStream::stdio(pair), to_client)
+    }
+
     /// Only a daemon a remote shell spawned keeps a stderr the client sees;
     /// inetd and the listener do not (clientserver.c:1217-1218).
     #[test]
     fn only_a_remote_shell_stdio_pair_reports_a_remote_shell() {
-        let pair = || (Box::new(io::Cursor::new(Vec::new())), Box::new(Vec::new()));
-        let (r, w) = pair();
-        assert!(DaemonStream::stdio(StdioPair::remote_shell(r, w)).is_remote_shell());
-        let (r, w) = pair();
-        assert!(!DaemonStream::stdio(StdioPair::new(r, w)).is_remote_shell());
+        let file = || tempfile::tempfile().unwrap();
+        let pair = StdioPair::remote_shell(file(), file()).unwrap();
+        assert!(DaemonStream::stdio(pair).is_remote_shell());
+        let pair = StdioPair::new(file(), file()).unwrap();
+        assert!(!DaemonStream::stdio(pair).is_remote_shell());
     }
 
     #[test]
@@ -370,10 +458,7 @@ mod tests {
     #[test]
     fn stdio_read_write_roundtrip() {
         let input = b"hello from client";
-        let reader = io::Cursor::new(input.to_vec());
-        let writer = Vec::new();
-        let pair = StdioPair::new(Box::new(reader), Box::new(writer));
-        let mut daemon = DaemonStream::stdio(pair);
+        let (mut daemon, mut to_client) = stdio_session(input);
 
         let mut buf = [0u8; 64];
         let n = daemon.read(&mut buf).unwrap();
@@ -382,12 +467,54 @@ mod tests {
         let response = b"hello from daemon";
         daemon.write_all(response).unwrap();
         daemon.flush().unwrap();
+        to_client.rewind().unwrap();
+        let mut sent = Vec::new();
+        to_client.read_to_end(&mut sent).unwrap();
+        assert_eq!(sent, response);
+    }
+
+    /// A transfer reads the client while it waits to write, so that neither
+    /// side stops for ever when both have much to send. The remote shell may
+    /// hand over descriptors in either mode.
+    ///
+    /// upstream: io.c perform_io()
+    #[cfg(unix)]
+    #[test]
+    fn a_stdio_transfer_sees_input_while_the_output_is_full() {
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+
+        const NOW: Option<Duration> = Some(Duration::ZERO);
+        for nonblocking in [false, true] {
+            let (input, mut from_client) = io::pipe().unwrap();
+            let (_to_client, output) = io::pipe().unwrap();
+            let (input, output) = (OwnedFd::from(input), OwnedFd::from(output));
+            if nonblocking {
+                for fd in [&input, &output] {
+                    // A socket type only for its safe call; the mode is that
+                    // of any descriptor.
+                    let fd = fd.try_clone().unwrap();
+                    UnixStream::from(fd).set_nonblocking(true).unwrap();
+                }
+            }
+            let pair = StdioPair::remote_shell(input.into(), output.into()).unwrap();
+            let mut transfer = pair.transport().unwrap();
+
+            let block = [0u8; 65536];
+            while transfer.try_write(&block).unwrap().is_some() {}
+            assert!(!transfer.wait(true, true, NOW).unwrap().readable);
+            from_client.write_all(b"data").unwrap();
+            let ready = transfer.wait(true, true, NOW).unwrap();
+            assert!(ready.readable && !ready.writable, "{nonblocking}: {ready:?}");
+            let mut buf = [0u8; 8];
+            assert_eq!(transfer.try_read(&mut buf).unwrap(), Some(4));
+            assert_eq!(&buf[..4], b"data");
+        }
     }
 
     #[test]
     fn stdio_is_stdio() {
-        let pair = StdioPair::new(Box::new(io::Cursor::new(Vec::new())), Box::new(Vec::new()));
-        let daemon = DaemonStream::stdio(pair);
+        let (daemon, _to_client) = stdio_session(b"");
         assert!(daemon.is_stdio());
     }
 
@@ -400,15 +527,13 @@ mod tests {
 
     #[test]
     fn stdio_tcp_stream_is_none() {
-        let pair = StdioPair::new(Box::new(io::Cursor::new(Vec::new())), Box::new(Vec::new()));
-        let daemon = DaemonStream::stdio(pair);
+        let (daemon, _to_client) = stdio_session(b"");
         assert!(daemon.tcp_stream().is_none());
     }
 
     #[test]
     fn stdio_set_timeouts_are_noop() {
-        let pair = StdioPair::new(Box::new(io::Cursor::new(Vec::new())), Box::new(Vec::new()));
-        let daemon = DaemonStream::stdio(pair);
+        let (daemon, _to_client) = stdio_session(b"");
         let dur = Some(Duration::from_secs(5));
         daemon.set_read_timeout(dur).unwrap();
         daemon.set_write_timeout(dur).unwrap();
@@ -416,22 +541,19 @@ mod tests {
 
     #[test]
     fn stdio_set_nodelay_is_noop() {
-        let pair = StdioPair::new(Box::new(io::Cursor::new(Vec::new())), Box::new(Vec::new()));
-        let daemon = DaemonStream::stdio(pair);
+        let (daemon, _to_client) = stdio_session(b"");
         daemon.set_nodelay(true).unwrap();
     }
 
     #[test]
     fn stdio_shutdown_is_noop() {
-        let pair = StdioPair::new(Box::new(io::Cursor::new(Vec::new())), Box::new(Vec::new()));
-        let daemon = DaemonStream::stdio(pair);
+        let (daemon, _to_client) = stdio_session(b"");
         daemon.shutdown(Shutdown::Both).unwrap();
     }
 
     #[test]
     fn stdio_debug_format() {
-        let pair = StdioPair::new(Box::new(io::Cursor::new(Vec::new())), Box::new(Vec::new()));
-        let daemon = DaemonStream::stdio(pair);
+        let (daemon, _to_client) = stdio_session(b"");
         let debug = format!("{daemon:?}");
         assert!(debug.contains("Stdio"), "got: {debug}");
     }

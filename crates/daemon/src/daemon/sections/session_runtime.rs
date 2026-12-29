@@ -992,23 +992,8 @@ mod session_runtime_tests {
     /// Runs one session over captured streams against a daemon limited to
     /// 1 KiB/s and returns what the client received.
     fn limited_session(motd: &Motd, request: &str) -> String {
-        struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
-        impl io::Write for Capture {
-            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-                self.0.lock().expect("capture").extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
         let input = format!("@RSYNCD: 32.0 sha512 md5\n{request}\n");
-        let stream = DaemonStream::stdio(crate::daemon_stream::StdioPair::new(
-            Box::new(io::Cursor::new(input.into_bytes())),
-            Box::new(Capture(Arc::clone(&sent))),
-        ));
+        let (stream, capture) = captured_stdio_session_with(&input);
         let params = LegacySessionParams {
             modules: &[],
             motd,
@@ -1020,8 +1005,7 @@ mod session_runtime_tests {
         };
         let peer = PeerAddress::from_socket(SocketAddr::from(([127, 0, 0, 1], 1)));
         handle_legacy_session(stream, peer, params).expect("the session ends");
-        let sent = sent.lock().expect("capture");
-        String::from_utf8(sent.clone()).expect("the session is text")
+        String::from_utf8(captured(capture)).expect("the session is text")
     }
 
     /// A daemon's `--bwlimit` is for transfers. The greeting, the motd, the

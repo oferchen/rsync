@@ -115,6 +115,12 @@ path = "src/bin/order-rsh.rs"
 name = "small-buffer-rsh"
 path = "src/bin/small-buffer-rsh.rs"
 
+# Remote-shell trampoline that hands the server non-blocking descriptors, as a
+# shell that only execs does (see src/bin/nonblocking-rsh.rs).
+[[bin]]
+name = "nonblocking-rsh"
+path = "src/bin/nonblocking-rsh.rs"
+
 # Remote-shell trampoline that rewrites one byte pattern in one direction,
 # so a test can make a real peer send a crafted file list.
 [[bin]]

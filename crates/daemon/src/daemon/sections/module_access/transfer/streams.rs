@@ -116,8 +116,9 @@ fn setup_transfer_streams(
 /// The handles of a socket share its blocking mode, so a writer that must block
 /// cannot be paired with polled reads. A sender that may use `SEND_ZC` therefore
 /// blocks in both directions; the client reads all the time, so its writes end.
-/// A stdio session (a daemon started over a remote shell) blocks as well: std
-/// may hold bytes of its standard input that a poll does not see.
+///
+/// A stdio session (a daemon started over a remote shell) has two descriptors
+/// and polls them in the same way.
 ///
 /// upstream: io.c `perform_io()`, main.c start_server() `set_nonblocking()`
 #[cfg(unix)]
@@ -128,8 +129,8 @@ fn session_transport(
 ) -> io::Result<Box<dyn fast_io::transport::Transport>> {
     use fast_io::transport::{BlockingStreams, FdTransport};
 
-    if stream.is_stdio() {
-        return Ok(Box::new(BlockingStreams::new(io::stdin(), io::stdout())));
+    if let Some(stdio) = stream.stdio_pair() {
+        return Ok(Box::new(stdio.transport()?));
     }
     // The QUIC front process relays the connection over a Unix socketpair.
     #[cfg(feature = "quic")]
@@ -157,8 +158,8 @@ fn session_transport(
 ) -> io::Result<Box<dyn fast_io::transport::Transport>> {
     use fast_io::transport::BlockingStreams;
 
-    if stream.is_stdio() {
-        return Ok(Box::new(BlockingStreams::new(io::stdin(), io::stdout())));
+    if let Some(stdio) = stream.stdio_pair() {
+        return Ok(Box::new(stdio.transport()?));
     }
     let tcp = stream
         .tcp_stream()
