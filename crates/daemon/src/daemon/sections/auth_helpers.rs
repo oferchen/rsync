@@ -176,6 +176,15 @@ pub(crate) fn log_module_auth_failure(
     log_message(log, &message);
 }
 
+/// Logs why a module that sets `use pam` is refused.
+///
+/// upstream: rsync 3.5.3 authenticate.c `auth_server()`, built without PAM.
+fn log_module_needs_pam(log: &SharedLogSink, module: &str) {
+    let text = format!("use pam requires PAM support in module {module}");
+    let message = rsync_info!(text).with_role(Role::Daemon);
+    log_message(log, &message);
+}
+
 pub(crate) fn log_module_denied(
     log: &SharedLogSink,
     host: &str,
