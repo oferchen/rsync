@@ -9,6 +9,11 @@ permissions:
   contents: read
 
 env:
+  # As ci.yml and release-cross.yml: this also replaces the static C runtime of
+  # .cargo/config.toml, which the debug objects of zlib-ng do not link with.
+  RUSTFLAGS: -D warnings
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
   AWS_LC_SYS_PREBUILT_NASM: "1"
   OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
   NEXTEST_SUCCESS_OUTPUT: immediate
