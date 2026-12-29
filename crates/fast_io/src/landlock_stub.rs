@@ -50,6 +50,12 @@ pub fn is_supported() -> bool {
     false
 }
 
+/// Always returns `false` on this build.
+#[must_use]
+pub fn paths_are_restricted() -> bool {
+    false
+}
+
 /// Always returns [`LandlockOutcome::Unavailable`] on this build.
 ///
 /// # Errors

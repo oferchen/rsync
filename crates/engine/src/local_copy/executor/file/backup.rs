@@ -371,10 +371,9 @@ where
 {
     let backup_root = backup_dir_root(destination_root, backup_dir);
     let below_root = parent.strip_prefix(&backup_root);
-    if below_root
-        .as_ref()
-        .is_ok_and(|rel| !rel.as_os_str().is_empty())
-        && backup_dir_element_metadata(parent).is_ok_and(|meta| meta.is_dir())
+    if let Ok(rel) = below_root
+        && !rel.as_os_str().is_empty()
+        && is_usable_backup_dir(&backup_root, rel, parent)
     {
         return Ok(());
     }
@@ -405,6 +404,36 @@ where
         )?;
     }
     Ok(())
+}
+
+/// Whether a backup can go to `parent`, which is `rel` below `backup_root`.
+///
+/// One look at `parent` proves the chain above it, also where the user has put
+/// a symlink to a directory into the backup tree. A server that restricted its
+/// own access cannot write behind a symlink that leaves its directories, so
+/// there the chain must be free of symlinks; the walk then replaces them.
+///
+/// upstream: rsync 3.5.3 backup.c `copy_valid_path()` - "A searchable parent
+/// proves the whole prefix is usable."
+fn is_usable_backup_dir(backup_root: &Path, rel: &Path, parent: &Path) -> bool {
+    backup_dir_element_metadata(parent).is_ok_and(|meta| meta.is_dir())
+        && (!fast_io::landlock::paths_are_restricted() || is_plain_chain(backup_root, rel))
+}
+
+/// Whether `rel` leads to a directory below `root` without a symlink.
+#[cfg(unix)]
+fn is_plain_chain(root: &Path, rel: &Path) -> bool {
+    use std::os::fd::AsFd as _;
+
+    fs::File::open(root)
+        .and_then(|root| fast_io::open_dir_beneath_nofollow(root.as_fd(), rel))
+        .is_ok()
+}
+
+/// No server on these platforms restricts its access.
+#[cfg(not(unix))]
+fn is_plain_chain(_root: &Path, _rel: &Path) -> bool {
+    true
 }
 
 /// Validates one element of a `--backup-dir` chain and creates it as a
@@ -1129,13 +1158,39 @@ mod tests {
         assert!(outside.is_dir(), "what the symlink named is left alone");
     }
 
-    /// A usable parent costs the one look at it: `mkdir` is not called, so a
-    /// large tree does not pay for the depth of its backup chain per file.
+    /// A user can keep a part of the backup tree elsewhere behind a symlink.
+    /// The directory of the backup is usable then, and that is all that is
+    /// asked: the walk of the chain, which would replace the symlink by a new
+    /// directory, does not run.
     ///
     /// upstream: rsync 3.5.3 backup.c `copy_valid_path()` returns after the
     /// one `do_lstat_at()` of the parent.
+    #[cfg(unix)]
     #[test]
-    fn a_usable_backup_parent_is_not_walked_again() {
+    fn a_symlink_above_a_usable_backup_dir_is_kept() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("dest");
+        let backup = dir.path().join("backup");
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir_all(dest.join("a/b")).expect("dest/a/b");
+        fs::create_dir_all(elsewhere.join("b")).expect("elsewhere/b");
+        fs::create_dir(&backup).expect("backup");
+        std::os::unix::fs::symlink(&elsewhere, backup.join("a")).expect("symlink");
+
+        ensure_parents(
+            &dest,
+            &backup,
+            &backup.join("a/b"),
+            &BackupDirCache::default(),
+        )
+        .expect("the backup has a place to go");
+
+        assert_eq!(fs::read_link(backup.join("a")).expect("kept"), elsewhere);
+    }
+
+    /// A usable parent needs no `mkdir`.
+    #[test]
+    fn a_usable_backup_parent_is_not_created_again() {
         let dir = tempfile::tempdir().expect("tempdir");
         let dest = dir.path().join("dest");
         let backup = dir.path().join("backup");
