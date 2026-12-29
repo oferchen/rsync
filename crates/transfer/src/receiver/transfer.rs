@@ -321,7 +321,8 @@ impl ReceiverContext {
         Ok(())
     }
 
-    /// Renders upstream's failed delayed-rename line.
+    /// Renders upstream's failed delayed-rename line, or its line for a backup
+    /// name that is both a directory and a suffixed backup.
     ///
     /// The destination goes through `full_fname()`; the staged name is printed
     /// as `partial_dir_fname()` returns it, relative to the destination root
@@ -335,6 +336,9 @@ impl ReceiverContext {
         update: &DelayedUpdate,
         error: &io::Error,
     ) -> String {
+        if let Some(line) = self.backup_collision_line(error) {
+            return line;
+        }
         let relative = |path: &Path| path.strip_prefix(dest_dir).unwrap_or(path).to_path_buf();
         format!(
             "rsync: [receiver] rename failed for {} (from {}): {}\n",
@@ -1050,6 +1054,17 @@ pub(in crate::receiver) fn handle_delayed_updates(
                     );
                 }
                 Ok(None) => {}
+                // upstream: rsync 3.5.3 backup.c backup_suffix_collision() is
+                // FERROR_XFER, so this skipped file does lift the exit code.
+                Err(e)
+                    if matches!(
+                        crate::temp_guard::commit_op_failure(&e),
+                        Some((crate::temp_guard::CommitOp::BackupCollision, _))
+                    ) =>
+                {
+                    sweep.failed.push((update.clone(), e));
+                    continue;
+                }
                 Err(e) => {
                     // upstream: receiver.c:710 - `!make_backup(...)` skips
                     // straight to the next delayed entry. The staged file stays
@@ -1115,13 +1130,14 @@ pub(in crate::receiver) struct DelayedSweep {
     /// Flat file indices whose staged file reached its final path, in sweep
     /// order: the `MSG_SUCCESS` confirmations owed to the sender.
     pub(in crate::receiver) renamed: Vec<usize>,
-    /// Entries whose final rename failed, with the error, for the caller to
-    /// report; each one stays in its partial dir.
+    /// Entries whose final rename failed or whose backup name was refused,
+    /// with the error, for the caller to report; each one stays in its partial
+    /// dir.
     pub(in crate::receiver) failed: Vec<(DelayedUpdate, io::Error)>,
 }
 
 impl DelayedSweep {
-    /// `IOERR_GENERAL` when any rename failed, else 0.
+    /// `IOERR_GENERAL` when any entry failed, else 0.
     pub(in crate::receiver) fn io_error(&self) -> i32 {
         if self.failed.is_empty() {
             0
@@ -2622,6 +2638,57 @@ mod tests {
         assert!(final_b.exists());
         assert_eq!(fs::read_to_string(&final_a).unwrap(), "staged-a");
         assert_eq!(fs::read_to_string(&final_b).unwrap(), "staged-b");
+    }
+
+    /// A delayed file whose backup name is both a directory and a suffixed
+    /// backup is skipped with upstream's line and exit 23; the staged file, the
+    /// old file and the older backup all stay.
+    ///
+    /// upstream: rsync 3.5.3 receiver.c `handle_delayed_updates()` -
+    /// `continue`, after backup.c `backup_suffix_collision()` printed at
+    /// `FERROR_XFER`.
+    #[test]
+    fn delayed_sweep_reports_a_refused_backup_name_and_goes_on() {
+        let dir = test_support::create_tempdir();
+        let base = dir.path();
+        let (dest_dir, backup_dir) = (base.join("dest"), base.join("bak"));
+        fs::create_dir_all(backup_dir.join("a.d")).unwrap();
+        fs::create_dir_all(dest_dir.join("staged")).unwrap();
+        fs::write(backup_dir.join("a.d/x.d"), b"older backup").unwrap();
+        let updates = ["a", "b"].map(|name| {
+            fs::write(dest_dir.join(name), b"old").unwrap();
+            let staged = dest_dir.join("staged").join(name);
+            fs::write(&staged, b"newer data").unwrap();
+            staged_update(staged, dest_dir.join(name))
+        });
+        let backup_config = crate::disk_commit::BackupConfig {
+            dir_cache: Default::default(),
+            dest_dir: dest_dir.clone(),
+            backup_dir: Some(backup_dir.clone()),
+            suffix: ".d".into(),
+        };
+
+        let sweep =
+            handle_delayed_updates(&updates, Some(backup_config), BackupEnv::default(), None);
+
+        assert_ne!(sweep.io_error(), 0, "the skipped file lifts the exit code");
+        let [(update, error)] = sweep.failed.as_slice() else {
+            panic!("only `a` is refused: {:?}", sweep.failed);
+        };
+        assert_eq!(update.final_path, dest_dir.join("a"));
+        let line = replay_client_ctx().delayed_rename_failure_line(&dest_dir, update, error);
+        assert!(
+            line.ends_with("a.d\" is both a directory and a suffixed backup name\n"),
+            "{line}"
+        );
+        assert_eq!(fs::read(dest_dir.join("a")).unwrap(), b"old");
+        assert_eq!(fs::read(&updates[0].staging).unwrap(), b"newer data");
+        assert_eq!(
+            fs::read(backup_dir.join("a.d/x.d")).unwrap(),
+            b"older backup"
+        );
+        assert_eq!(fs::read(dest_dir.join("b")).unwrap(), b"newer data");
+        assert_eq!(fs::read(backup_dir.join("b.d")).unwrap(), b"old");
     }
 
     /// The delayed sweep is a second CALLER of the backup ladder, so it must

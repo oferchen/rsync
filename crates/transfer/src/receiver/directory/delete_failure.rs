@@ -126,9 +126,14 @@ impl DeleteNotice {
 
 /// Classifies `failure` the way `delete_item()` does.
 ///
-/// upstream: delete.c:260-269.
+/// A backup's `ENOENT` can name the backup side, and then the victim is still
+/// there: it is a failure. `remove_file_victim` reports a victim that vanished
+/// during its backup as [`DeleteStep::Unlink`].
+///
+/// upstream: delete.c:260-269; rsync 3.5.3 delete.c `delete_item_with_stat()`
+/// - "ENOENT can name the backup path rather than the original."
 pub(in crate::receiver) fn classify(failure: &DeleteFailure) -> DeleteVerdict {
-    if failure.error.kind() == io::ErrorKind::NotFound {
+    if failure.error.kind() == io::ErrorKind::NotFound && failure.step != DeleteStep::MakeBackup {
         DeleteVerdict::Vanished
     } else if failure.step == DeleteStep::Rmdir && super::obstacle::is_not_empty(&failure.error) {
         DeleteVerdict::NotEmpty
@@ -170,6 +175,9 @@ impl ReceiverContext {
             DeleteVerdict::Vanished => {}
             DeleteVerdict::NotEmpty => self.report_non_empty_dir(writer, rel),
             DeleteVerdict::Failed => {
+                if let Some(line) = self.backup_collision_line(&failure.error) {
+                    let _ = self.emit_error_xfer_line(writer, line);
+                }
                 let _ = self.emit_generator_error_xfer(
                     writer,
                     &format!(
@@ -182,6 +190,21 @@ impl ReceiverContext {
             }
         }
         verdict
+    }
+
+    /// The line for a backup refused because its name is both a directory and
+    /// a suffixed backup; `None` for any other error.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `backup_suffix_collision()` -
+    /// `rprintf(FERROR_XFER, ...)`, printed before the caller's own line.
+    pub(in crate::receiver) fn backup_collision_line(&self, error: &io::Error) -> Option<String> {
+        use crate::temp_guard::{CommitOp, commit_op_failure};
+
+        let (op @ CommitOp::BackupCollision, path) = commit_op_failure(error)? else {
+            return None;
+        };
+        op.failure_line(&self.full_fname(path, None), None, "", None)
+            .map(|line| line + "\n")
     }
 
     /// Prints `notices` in order and returns the `io_error` bits they raise.
@@ -262,15 +285,26 @@ mod tests {
         DeleteFailure::new(step, io::Error::from_raw_os_error(errno))
     }
 
+    /// A backup directory that is gone must not count as a deleted file: the
+    /// file is still there, and the run has to say so with exit 23.
+    ///
+    /// upstream: rsync 3.5.3 delete.c `delete_item_with_stat()`.
+    #[test]
+    fn a_missing_backup_side_is_a_failure() {
+        assert_eq!(
+            classify(&DeleteFailure::new(
+                DeleteStep::MakeBackup,
+                io::Error::from(io::ErrorKind::NotFound)
+            )),
+            DeleteVerdict::Failed
+        );
+    }
+
     /// upstream: delete.c:268-269 - a victim that vanished before the
-    /// removal is a success, whatever the step.
+    /// removal is a success.
     #[test]
     fn a_vanished_victim_is_not_a_failure() {
-        for step in [
-            DeleteStep::Rmdir,
-            DeleteStep::MakeBackup,
-            DeleteStep::Unlink,
-        ] {
+        for step in [DeleteStep::Rmdir, DeleteStep::Unlink] {
             assert_eq!(
                 classify(&DeleteFailure::new(
                     step,
@@ -428,6 +462,47 @@ mod tests {
             ctx.got_xfer_error.get(),
             "a failed removal must make the run exit RERR_PARTIAL (23)"
         );
+    }
+
+    /// A refused backup name is told in upstream's two lines, both of which
+    /// lift the exit code.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `backup_suffix_collision()`, then
+    /// delete.c `delete_item_with_stat()` with the `EEXIST` it set.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_backup_name_is_reported_before_the_failed_delete() {
+        use crate::temp_guard::{CommitOp, attach_commit_op};
+
+        let ctx = server_receiver();
+        let mut writer = FrameCapture::default();
+        let collision = DeleteFailure::new(
+            DeleteStep::MakeBackup,
+            attach_commit_op(
+                CommitOp::BackupCollision,
+                Path::new("/w/bak/a.d"),
+                io::Error::from_raw_os_error(fast_io::errno::EEXIST),
+            ),
+        );
+
+        ctx.report_delete_failure(&mut writer, Path::new("a"), &collision);
+
+        assert_eq!(
+            writer.0,
+            [
+                (
+                    "FERROR_XFER",
+                    "backup path \"/w/bak/a.d\" is both a directory and a suffixed backup name\n"
+                        .to_owned()
+                ),
+                (
+                    "FERROR_XFER",
+                    "rsync: [generator] delete_file: make_backup(a) failed: File exists (17)\n"
+                        .to_owned()
+                ),
+            ]
+        );
+        assert!(ctx.got_xfer_error.get());
     }
 
     #[test]

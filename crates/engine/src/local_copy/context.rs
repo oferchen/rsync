@@ -30,15 +30,15 @@ use super::{apply_source_acls_if_requested, sync_acls_if_requested};
 
 use super::executor::non_empty_path;
 use super::{
-    BackupCopyError, BackupCopyStep, BackupDirCache, BackupFailure, CopyComparison, DeleteTiming,
-    DestinationWriteGuard, HardLinkTracker, LiteralLatch, LocalCopyAction, LocalCopyArgumentError,
-    LocalCopyError, LocalCopyErrorKind, LocalCopyExecution, LocalCopyFileKind, LocalCopyMetadata,
-    LocalCopyOptions, LocalCopyProgress, LocalCopyRecord, LocalCopyRecordHandler, LocalCopyReport,
-    LocalCopySummary, MergeFileOrigin, MergeFileRegistry, NestedDirMerge, ReferenceDirectory,
-    SparseWriteState, compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup,
-    create_backup_parents, delete_extraneous_entries, dir_merge_file_present,
-    filter_program_local_error, load_dir_merge_rules_recursive, map_metadata_error,
-    record_directory_subtree, remove_opened_source_if_requested, resolve_dir_merge_path,
+    BackupCopyStep, BackupDirCache, CopyComparison, DeleteTiming, DestinationWriteGuard,
+    HardLinkTracker, LiteralLatch, LocalCopyAction, LocalCopyArgumentError, LocalCopyError,
+    LocalCopyErrorKind, LocalCopyExecution, LocalCopyFileKind, LocalCopyMetadata, LocalCopyOptions,
+    LocalCopyProgress, LocalCopyRecord, LocalCopyRecordHandler, LocalCopyReport, LocalCopySummary,
+    MergeFileOrigin, MergeFileRegistry, NestedDirMerge, ReferenceDirectory, SparseWriteState,
+    compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup, create_backup_parents,
+    delete_extraneous_entries, dir_merge_file_present, filter_program_local_error,
+    load_dir_merge_rules_recursive, map_metadata_error, record_directory_subtree,
+    refuse_backup_over_directory, remove_opened_source_if_requested, resolve_dir_merge_path,
     should_skip_copy, skip_matched_sparse, symlink_target_is_safe, trace_make_backup_copy,
     trace_make_backup_device, trace_make_backup_hlink, trace_make_backup_rename,
     trace_make_backup_symlink, write_sparse_chunk,
@@ -403,8 +403,8 @@ pub(crate) struct CopyContext<'a> {
     /// wins and the duplicate is neither transferred nor itemized. A later
     /// source's same-destination non-directory entry is skipped silently.
     claimed_destinations: HashSet<PathBuf>,
-    /// `--backup-dir` chain validated by this session's previous backup.
-    /// upstream: backup.c:88-99 copy_valid_path() static `backup_dir_buf`.
+    /// Whether this session has made its `--backup-dir`.
+    /// upstream: rsync 3.5.3 backup.c backup_name() static `initialized`.
     backup_dir_cache: BackupDirCache,
     /// Cache of parent directories whose existence has been verified, mapping
     /// each verified parent to its filesystem device id once resolved.

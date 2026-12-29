@@ -3901,10 +3901,7 @@ impl BackupConfinementFixture {
 /// exactly why upstream confines the tiers rather than trusting
 /// `copy_valid_path()`'s earlier verdict.
 ///
-/// The flip happens once per session. A later backup under the same
-/// `bak/source` shares that component with the previous backup path, so
-/// upstream does not validate it again and the flipped symlink stays in place
-/// (backup.c:94-99 `copy_valid_path()`).
+/// The flip happens once per session.
 #[cfg(unix)]
 fn flip_validated_parent_outside(backup_dir: PathBuf, outside: PathBuf) -> impl Fn() + Send {
     move || {
@@ -4511,4 +4508,441 @@ fn an_uncreatable_backup_dir_ends_the_copy_with_file_io() {
         fs::read(dest.join("source/file.txt")).expect("read dest"),
         b"old"
     );
+}
+
+// Another program can remove a backup directory while the copy runs. The old
+// file may then be overwritten or deleted only when its backup exists: "not
+// found" is success for the file itself, never for the backup side. The
+// override seams of the link and rename tiers stand in for the other program,
+// so each removal happens at a fixed point of the run.
+//
+// upstream: rsync 3.5.3 backup.c `copy_valid_path()` looks at the parent
+// directory for every backup, and `make_backup_inner()` returns success
+// without a backup only when the file itself is gone.
+
+/// A tree whose backups go to `<temp>/bak`, with a place to move them away to.
+struct VanishingBackupFixture {
+    _temp: tempfile::TempDir,
+    source: PathBuf,
+    dest: PathBuf,
+    /// `bak/d`, where the backups of `dest/d` go.
+    backups: PathBuf,
+    /// Where the "other program" moves `backups`.
+    moved: PathBuf,
+}
+
+impl VanishingBackupFixture {
+    fn new() -> Self {
+        let temp = tempdir().expect("tempdir");
+        let source = temp.path().join("source");
+        let dest = temp.path().join("dest");
+        fs::create_dir_all(source.join("d")).expect("create source/d");
+        fs::create_dir_all(dest.join("d")).expect("create dest/d");
+        let backups = temp.path().join("bak").join("d");
+        let moved = temp.path().join("moved");
+        Self {
+            _temp: temp,
+            source,
+            dest,
+            backups,
+            moved,
+        }
+    }
+
+    fn options(&self) -> LocalCopyOptions {
+        LocalCopyOptions::default()
+            .with_backup_directory(self.backups.parent())
+            .with_backup_suffix::<OsString>(None)
+    }
+
+    fn run(&self, options: LocalCopyOptions) -> Result<LocalCopySummary, LocalCopyError> {
+        let mut source = self.source.clone().into_os_string();
+        source.push("/");
+        let operands = vec![source, self.dest.clone().into_os_string()];
+        LocalCopyPlan::from_operands(&operands)
+            .expect("plan")
+            .execute_with_options(LocalCopyExecution::Apply, options)
+    }
+
+    /// Moves `bak/d` away once; a call after that does nothing.
+    fn move_backups_away(&self) -> impl Fn() + 'static {
+        let (backups, moved) = (self.backups.clone(), self.moved.clone());
+        move || {
+            if !moved.exists() {
+                fs::rename(&backups, &moved).expect("move the backup directory away");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_replaced_file_keeps_its_backup_when_the_backup_directory_was_removed() {
+    let fx = VanishingBackupFixture::new();
+    for name in ["a", "x"] {
+        fs::write(fx.source.join("d").join(name), b"newer data").expect("write source");
+    }
+    write_stale_dest(fx.dest.join("d/a"), b"old a");
+    write_stale_dest(fx.dest.join("d/x"), b"precious");
+
+    let move_away = fx.move_backups_away();
+    with_hard_link_override(
+        move |from, to| {
+            let linked = fs::hard_link(from, to);
+            move_away();
+            linked
+        },
+        || fx.run(fx.options()),
+    )
+    .expect("the backup directory is made again");
+
+    assert_eq!(fs::read(fx.moved.join("a")).expect("backup of a"), b"old a");
+    assert_eq!(
+        fs::read(fx.backups.join("x")).expect("x was overwritten, so it needs a backup"),
+        b"precious"
+    );
+    assert_eq!(
+        fs::read(fx.dest.join("d/x")).expect("read x"),
+        b"newer data"
+    );
+}
+
+#[test]
+fn a_deleted_file_keeps_its_backup_when_the_backup_directory_was_removed() {
+    let fx = VanishingBackupFixture::new();
+    fs::write(fx.source.join("d/keep"), b"keep").expect("write source");
+    for name in ["x", "y"] {
+        fs::write(fx.dest.join("d").join(name), name).expect("write extraneous");
+    }
+
+    let move_away = fx.move_backups_away();
+    with_backup_rename_override(
+        move |from, to| {
+            let renamed = fs::rename(from, to);
+            move_away();
+            Some(renamed)
+        },
+        || fx.run(fx.options().delete(true)),
+    )
+    .expect("the backup directory is made again");
+
+    for name in ["x", "y"] {
+        assert!(!fx.dest.join("d").join(name).exists(), "{name} is deleted");
+        let backup = [&fx.moved, &fx.backups]
+            .into_iter()
+            .find_map(|dir| fs::read(dir.join(name)).ok());
+        assert_eq!(
+            backup.as_deref(),
+            Some(name.as_bytes()),
+            "{name} was deleted, so it needs a backup"
+        );
+    }
+    assert!(
+        fx.moved.exists() && fx.backups.exists(),
+        "one backup was made on each side of the removal"
+    );
+}
+
+/// The directory goes away after it was looked at, so the backup itself fails.
+///
+/// upstream: rsync 3.5.3 rsync.c `finish_transfer()` - `if (!ok)
+/// exit_cleanup(RERR_FILEIO)`.
+#[test]
+fn a_file_is_not_overwritten_when_its_backup_finds_no_directory() {
+    let fx = VanishingBackupFixture::new();
+    fs::write(fx.source.join("d/x"), b"newer data").expect("write source");
+    write_stale_dest(fx.dest.join("d/x"), b"precious");
+
+    let move_away = fx.move_backups_away();
+    let error = with_hard_link_override(
+        move |_, _| {
+            move_away();
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        },
+        || fx.run(fx.options()),
+    )
+    .expect_err("a file without a backup must not be overwritten");
+
+    assert_eq!(error.exit_code(), 11, "{error:?}");
+    assert!(
+        error.to_string().contains("keep_backup failed"),
+        "the reason is named: {error}"
+    );
+    assert_eq!(
+        fs::read(fx.dest.join("d/x")).expect("the old file stays"),
+        b"precious"
+    );
+}
+
+/// upstream: rsync 3.5.3 delete.c `delete_item_with_stat()` - `ENOENT` is
+/// success only when the file itself is gone; otherwise `DR_FAILURE`, exit 23.
+#[test]
+fn a_file_is_not_deleted_when_its_backup_finds_no_directory() {
+    let fx = VanishingBackupFixture::new();
+    fs::write(fx.source.join("d/keep"), b"keep").expect("write source");
+    fs::write(fx.dest.join("d/x"), b"precious").expect("write extraneous");
+
+    let move_away = fx.move_backups_away();
+    let error = with_backup_rename_override(
+        move |_, _| {
+            move_away();
+            Some(Err(io::Error::from(io::ErrorKind::NotFound)))
+        },
+        || fx.run(fx.options().delete(true)),
+    )
+    .expect_err("a file without a backup must not be deleted");
+
+    assert_eq!(error.exit_code(), 23, "{error:?}");
+    assert_eq!(
+        fs::read(fx.dest.join("d/x")).expect("the old file stays"),
+        b"precious"
+    );
+    assert_eq!(
+        fs::read(fx.dest.join("d/keep")).expect("the run goes on"),
+        b"keep"
+    );
+}
+
+/// upstream: rsync 3.5.3 generator.c `atomic_create()` - `if
+/// (!make_backup(fname, skip_atomic)) return 0`: only this entry is skipped.
+#[cfg(unix)]
+#[test]
+fn a_symlink_is_not_replaced_when_its_backup_finds_no_directory() {
+    let fx = VanishingBackupFixture::new();
+    std::os::unix::fs::symlink("new-target", fx.source.join("d/x")).expect("source link");
+    fs::write(fx.source.join("d/z"), b"later").expect("write source");
+    std::os::unix::fs::symlink("old-target", fx.dest.join("d/x")).expect("dest link");
+
+    let not_found = || io::Error::from(io::ErrorKind::NotFound);
+    let error = with_hard_link_override(
+        move |_, _| Err(not_found()),
+        || {
+            with_backup_rename_override(
+                move |_, _| Some(Err(not_found())),
+                || fx.run(fx.options().links(true)),
+            )
+        },
+    )
+    .expect_err("a symlink without a backup must not be replaced");
+
+    assert_eq!(error.exit_code(), 23, "{error:?}");
+    assert_eq!(
+        fs::read_link(fx.dest.join("d/x")).expect("the old link stays"),
+        Path::new("old-target")
+    );
+    assert_eq!(
+        fs::read(fx.dest.join("d/z")).expect("the run goes on"),
+        b"later"
+    );
+}
+
+/// A destination file that is gone itself needs no backup, and the copy goes
+/// on as before.
+#[test]
+fn a_destination_file_that_vanished_itself_needs_no_backup() {
+    let fx = VanishingBackupFixture::new();
+    fs::write(fx.source.join("d/x"), b"newer data").expect("write source");
+    write_stale_dest(fx.dest.join("d/x"), b"old");
+
+    with_hard_link_override(
+        |from, _| {
+            fs::remove_file(from).expect("another program removes the file");
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        },
+        || fx.run(fx.options().whole_file(true)),
+    )
+    .expect("there is nothing to back up");
+
+    assert_eq!(
+        fs::read(fx.dest.join("d/x")).expect("read x"),
+        b"newer data"
+    );
+}
+
+// With `--backup-dir=bak --suffix=.d` the backup of `a` and the directory for
+// the backups of `a.d/x` have the same name, `bak/a.d`. Whichever comes second
+// must not remove the first: that would lose a backup. The exit codes are those
+// of rsync 3.5.3 for the same trees.
+//
+// upstream: rsync 3.5.3 backup.c `backup_suffix_collision()`.
+
+/// Copies `source` over `dest` with the backups in `bak` and the suffix `.d`,
+/// all three trees given as `(path, contents)`. The source also has a file `z`.
+struct SuffixCollision {
+    temp: tempfile::TempDir,
+}
+
+impl SuffixCollision {
+    fn new(source: &[&str], dest: &[&str], bak: &[&str]) -> Self {
+        let temp = tempdir().expect("tempdir");
+        let base = temp.path();
+        for (tree, names) in [("source", source), ("dest", dest), ("bak", bak)] {
+            fs::create_dir_all(base.join(tree)).expect("create tree");
+            for name in names {
+                let file = base.join(tree).join(name);
+                fs::create_dir_all(file.parent().expect("parent")).expect("create parent");
+                write_stale_dest(&file, format!("{tree} {name}").as_bytes());
+            }
+        }
+        // Newer than the stale files, so the quick check transfers it.
+        for name in source {
+            fs::write(base.join("source").join(name), b"new contents").expect("write source");
+        }
+        fs::write(base.join("source/z"), b"z").expect("write z");
+        Self { temp }
+    }
+
+    fn options(&self) -> LocalCopyOptions {
+        LocalCopyOptions::default()
+            .with_backup_directory(Some(self.temp.path().join("bak")))
+            .with_backup_suffix(Some(".d"))
+    }
+
+    fn run(&self, options: LocalCopyOptions) -> Result<LocalCopySummary, LocalCopyError> {
+        let mut source = self.temp.path().join("source").into_os_string();
+        source.push("/");
+        let operands = vec![source, self.temp.path().join("dest").into_os_string()];
+        LocalCopyPlan::from_operands(&operands)
+            .expect("plan")
+            .execute_with_options(LocalCopyExecution::Apply, options)
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.temp.path().join(path))
+            .unwrap_or_else(|error| panic!("{path} must still be there: {error}"))
+    }
+
+    /// The fatal refusal of a file that would be replaced.
+    fn assert_refused(&self, error: &LocalCopyError) {
+        assert_eq!(error.exit_code(), 11, "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "backup path {} is both a directory and a suffixed backup name",
+                logging::full_fname(&self.temp.path().join("bak/a.d"))
+            )
+        );
+    }
+}
+
+#[test]
+fn a_suffixed_backup_does_not_replace_a_directory_of_backups() {
+    let fx = SuffixCollision::new(&["a"], &["a"], &["a.d/x.d"]);
+    let error = fx.run(fx.options()).expect_err("bak/a.d is taken");
+    fx.assert_refused(&error);
+    assert_eq!(fx.read("bak/a.d/x.d"), "bak a.d/x.d");
+    assert_eq!(fx.read("dest/a"), "dest a");
+}
+
+#[test]
+fn a_directory_of_backups_does_not_replace_a_suffixed_backup() {
+    let fx = SuffixCollision::new(&["a.d/x"], &["a.d/x"], &["a.d"]);
+    let error = fx.run(fx.options()).expect_err("bak/a.d is taken");
+    fx.assert_refused(&error);
+    assert_eq!(fx.read("bak/a.d"), "bak a.d");
+    assert_eq!(fx.read("dest/a.d/x"), "dest a.d/x");
+}
+
+#[test]
+fn a_backup_made_earlier_in_the_run_is_not_replaced_by_a_directory() {
+    let fx = SuffixCollision::new(&["a", "a.d/x"], &["a", "a.d/x"], &[]);
+    let error = fx.run(fx.options()).expect_err("bak/a.d is taken");
+    fx.assert_refused(&error);
+    assert_eq!(fx.read("bak/a.d"), "dest a", "the backup of `a`");
+    assert_eq!(fx.read("dest/a.d/x"), "dest a.d/x");
+}
+
+/// A deletion, a file updated in place and a delayed update are refused one by
+/// one: the run goes on and finishes with exit 23.
+#[test]
+fn a_backup_name_collision_skips_only_the_entry_where_upstream_goes_on() {
+    type Change = fn(LocalCopyOptions) -> LocalCopyOptions;
+    let delete: Change = |options| options.delete(true);
+    let in_place: Change = |options| options.inplace(true);
+    let delayed: Change = |options| options.delay_updates(true);
+    let cases: [(&str, Change, &[&str], &str, &str); 6] = [
+        ("delete a", delete, &[], "a", "a.d/x.d"),
+        ("delete a.d/x", delete, &[], "a.d/x", "a.d"),
+        ("in place a", in_place, &["a"], "a", "a.d/x.d"),
+        ("in place a.d/x", in_place, &["a.d/x"], "a.d/x", "a.d"),
+        ("delayed a", delayed, &["a"], "a", "a.d/x.d"),
+        ("delayed a.d/x", delayed, &["a.d/x"], "a.d/x", "a.d"),
+    ];
+    for (case, change, source, old, older) in cases {
+        let fx = SuffixCollision::new(source, &[old], &[older]);
+        let error = fx
+            .run(change(fx.options()))
+            .expect_err("the refusal is an error");
+        assert_eq!(error.exit_code(), 23, "{case}: {error:?}");
+        assert_eq!(fx.read(&format!("bak/{older}")), format!("bak {older}"));
+        assert_eq!(fx.read(&format!("dest/{old}")), format!("dest {old}"));
+        assert_eq!(fx.read("dest/z"), "z", "{case}: the run goes on");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backup_name_collision_keeps_a_symlink_that_would_be_replaced() {
+    for (link, older) in [("a", "a.d/x.d"), ("a.d/x", "a.d")] {
+        let fx = SuffixCollision::new(&[], &[], &[older]);
+        for (tree, target) in [("source", "new"), ("dest", "old")] {
+            let path = fx.temp.path().join(tree).join(link);
+            fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+            std::os::unix::fs::symlink(target, path).expect("symlink");
+        }
+        let error = fx
+            .run(fx.options().links(true))
+            .expect_err("the refusal is an error");
+        assert_eq!(error.exit_code(), 23, "{link}: {error:?}");
+        assert_eq!(fx.read(&format!("bak/{older}")), format!("bak {older}"));
+        assert_eq!(
+            fs::read_link(fx.temp.path().join("dest").join(link)).expect("the old link stays"),
+            Path::new("old")
+        );
+        assert_eq!(fx.read("dest/z"), "z", "{link}: the run goes on");
+    }
+}
+
+/// Without `--backup-dir` no directory of backups exists, so a directory at
+/// the backup name is cleared, as rsync 3.5.3 still does.
+#[test]
+fn a_directory_at_a_suffixed_name_is_cleared_without_a_backup_dir() {
+    let fx = SuffixCollision::new(&["a"], &["a", "a.d/k"], &[]);
+    let options = LocalCopyOptions::default().with_backup_suffix(Some(".d"));
+    fx.run(options).expect("the directory makes way");
+    assert_eq!(fx.read("dest/a.d"), "dest a");
+    assert_eq!(fx.read("dest/a"), "new contents");
+}
+
+/// Some filesystems report a failed write only when the file is closed. With
+/// `--inplace` the old data exists nowhere but in the backup once the file is
+/// rewritten, so a backup that fails to close must leave the file alone, with
+/// and without a delta, and the run goes on.
+///
+/// upstream: rsync 3.5.3 util1.c `copy_file_from_fd()` - `close failed on %s`,
+/// then generator.c `recv_generator()`, label `backup_failed`. Measured with
+/// `close()` of the backup made to fail with `EIO`: exit 23, old file kept.
+#[cfg(unix)]
+#[test]
+fn an_inplace_file_is_kept_when_its_backup_fails_to_close() {
+    for whole_file in [true, false] {
+        let fx = VanishingBackupFixture::new();
+        fs::write(fx.source.join("d/f"), b"newer data").expect("write source");
+        write_stale_dest(fx.dest.join("d/f"), b"old");
+        fs::write(fx.source.join("d/z"), b"z").expect("write z");
+        let options = LocalCopyOptions::default()
+            .backup(true)
+            .inplace(true)
+            .whole_file(whole_file);
+
+        let error = with_refused_backup_close(|| fx.run(options))
+            .expect_err("a backup that failed to close is an error");
+
+        assert_eq!(error.exit_code(), 23, "{error:?}");
+        assert_eq!(
+            fs::read(fx.dest.join("d/f")).expect("read f"),
+            b"old",
+            "whole_file={whole_file}: the only good copy must stay"
+        );
+        assert_eq!(fs::read(fx.dest.join("d/z")).expect("read z"), b"z");
+    }
 }

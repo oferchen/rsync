@@ -17,6 +17,7 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use landlock::{
     ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
@@ -105,6 +106,17 @@ pub fn is_supported() -> bool {
         .handle_access(access)
         .and_then(landlock::Ruleset::create)
         .is_ok()
+}
+
+/// Whether [`restrict_to_paths`] took effect in this process.
+static RESTRICTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this process gave up its access outside a set of directories, so
+/// that following a symlink out of them can end in `EACCES` although the file
+/// permissions allow the access.
+#[must_use]
+pub fn paths_are_restricted() -> bool {
+    RESTRICTED.load(Ordering::Relaxed)
 }
 
 /// Restricts the current thread to read+write access only under
@@ -255,7 +267,13 @@ pub fn restrict_to_paths(
     }
 
     match created.restrict_self() {
-        Ok(status) => LandlockOutcome::Enforced(EnforcementStatus::from(status.ruleset)),
+        Ok(status) => {
+            let status = EnforcementStatus::from(status.ruleset);
+            if status != EnforcementStatus::NotEnforced {
+                RESTRICTED.store(true, Ordering::Relaxed);
+            }
+            LandlockOutcome::Enforced(status)
+        }
         Err(err) => LandlockOutcome::Error(io::Error::other(err.to_string())),
     }
 }

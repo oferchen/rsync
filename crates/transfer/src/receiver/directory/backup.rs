@@ -86,12 +86,14 @@ enum BackupPlacement {
 /// parent already exists, so upstream runs no `copy_valid_path` (backup.c:159)
 /// and a plain `create_dir_all` suffices - byte-identical to the prior path.
 #[cfg(any(unix, windows))]
+#[allow(clippy::too_many_arguments)]
 fn place_existing_backup(
     existing: &Path,
     backup_path: &Path,
     prefer_rename: bool,
     dest_dir: &Path,
     backup_dir: Option<&Path>,
+    suffix: &OsStr,
     metadata_opts: &MetadataOptions,
     backup_dir_cache: &engine::BackupDirCache,
 ) -> io::Result<BackupPlacement> {
@@ -105,6 +107,7 @@ fn place_existing_backup(
                 engine::create_backup_dir_parents(
                     dest_dir,
                     backup_dir,
+                    suffix,
                     parent,
                     metadata_opts,
                     backup_dir_cache,
@@ -118,6 +121,23 @@ fn place_existing_backup(
         }
     }
 
+    // upstream: rsync 3.5.3 backup.c `make_backup_inner()` - a directory at a
+    // suffixed backup name is refused, not removed.
+    place_by_tiers(existing, backup_path, prefer_rename).map_err(|error| {
+        engine::refuse_backup_over_directory(backup_dir, suffix, backup_path)
+            .err()
+            .unwrap_or(error)
+    })
+}
+
+/// Tries the hard-link, rename and copy tiers in turn; see
+/// [`place_existing_backup`].
+#[cfg(any(unix, windows))]
+fn place_by_tiers(
+    existing: &Path,
+    backup_path: &Path,
+    prefer_rename: bool,
+) -> io::Result<BackupPlacement> {
     // upstream: backup.c:191 - the caller's `prefer_rename` suppresses the
     // hard-link tier entirely. Renaming is atomic, so the victim never exists
     // under two names the way a link+unlink pair would leave it.
@@ -224,11 +244,24 @@ fn confined_create_dir_all(path: &Path) -> io::Result<()> {
 fn rename_or_copy_existing(existing: &Path, backup_path: &Path) -> io::Result<BackupPlacement> {
     match rename_existing(existing, backup_path) {
         Ok(()) => Ok(BackupPlacement::Renamed),
+        // The copy tier takes no regular file, so the rename's error is the
+        // reason to report for one.
         #[cfg(unix)]
-        Err(_) => copy_existing_cross_device(existing, backup_path),
+        Err(renamed) => copy_existing_cross_device(existing, backup_path).map_err(|copied| {
+            if copied.kind() == io::ErrorKind::Unsupported && !is_cross_device(&renamed) {
+                renamed
+            } else {
+                copied
+            }
+        }),
         #[cfg(windows)]
         Err(e) => Err(e),
     }
+}
+
+#[cfg(unix)]
+fn is_cross_device(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::CrossesDevices
 }
 
 #[cfg(all(unix, not(test)))]
@@ -417,6 +450,7 @@ fn place_report_and_clear(
         prefer_rename,
         dest_dir,
         backup_dir,
+        suffix,
         metadata_opts,
         backup_dir_cache,
     )
@@ -467,6 +501,7 @@ fn place_report_and_clear(
         prefer_rename,
         dest_dir,
         backup_dir,
+        suffix,
         metadata_opts,
         backup_dir_cache,
     )
@@ -581,6 +616,25 @@ pub(in crate::receiver::directory) fn backup_victim(
     Ok(true)
 }
 
+/// Names the step of a delete victim whose backup failed with `error`.
+/// `victim` is the error of a second look at the victim, if it had one.
+///
+/// Only a victim that is gone itself counts as already removed. "Not found"
+/// alone can mean that the backup directory was removed during the run.
+///
+/// upstream: rsync 3.5.3 delete.c `delete_item_with_stat()` - `if (error ==
+/// ENOENT && do_lstat_at(fbuf, &current) < 0 && errno == ENOENT)`.
+#[cfg(any(unix, windows))]
+fn failed_backup(error: io::Error, victim: Option<io::Error>) -> DeleteFailure {
+    let not_found = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
+    let step = if not_found(&error) && victim.as_ref().is_some_and(not_found) {
+        DeleteStep::Unlink
+    } else {
+        DeleteStep::MakeBackup
+    };
+    DeleteFailure::new(step, error)
+}
+
 /// Backs up (when configured) then unlinks a single extraneous file victim.
 ///
 /// The shared file-removal step for every `--delete` site: the immediate
@@ -616,7 +670,10 @@ pub(in crate::receiver::directory) fn remove_file_victim(
         metadata_opts,
         backup_dir_cache,
     )
-    .map_err(|error| DeleteFailure::new(DeleteStep::MakeBackup, error))?;
+    .map_err(|error| {
+        let victim = super::dest_lstat(sandbox, dest_dir, existing, false);
+        failed_backup(error, victim.err())
+    })?;
     if backed_up {
         return Ok(());
     }
@@ -653,7 +710,7 @@ pub(in crate::receiver::directory) fn remove_file_victim(
             metadata_opts,
             backup_dir_cache,
         )
-        .map_err(|error| DeleteFailure::new(DeleteStep::MakeBackup, error))?;
+        .map_err(|error| failed_backup(error, fs::symlink_metadata(existing).err()))?;
         if backed_up {
             return Ok(());
         }
@@ -805,6 +862,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -891,6 +949,7 @@ mod tests {
             false,
             &root,
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         );
@@ -939,6 +998,7 @@ mod tests {
             false,
             &root,
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         );
@@ -1017,6 +1077,7 @@ mod tests {
             false,
             &dest,
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1047,6 +1108,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1103,6 +1165,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1145,6 +1208,7 @@ mod tests {
             true,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1196,6 +1260,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1290,6 +1355,7 @@ mod tests {
             false,
             dir.path(),
             None,
+            OsStr::new("~"),
             &::metadata::MetadataOptions::default(),
             &engine::BackupDirCache::default(),
         )
@@ -1346,6 +1412,7 @@ mod tests {
             false,
             &dest,
             Some(backup_root.as_path()),
+            OsStr::new("~"),
             &opts,
             &engine::BackupDirCache::default(),
         )
@@ -1412,6 +1479,7 @@ mod tests {
             false,
             &dest,
             Some(backup_root.as_path()),
+            OsStr::new("~"),
             &opts,
             &engine::BackupDirCache::default(),
         )
@@ -1532,15 +1600,15 @@ mod tests {
         );
         assert!(!outside.join("gone~").exists());
     }
-    /// A `--backup-dir` component the session already validated is not checked
-    /// again (upstream: backup.c:94-99 `copy_valid_path()`), so a later swap of
-    /// that component for an attacker-owned symlink to outside the tree must be
-    /// refused by the confined backup operation itself: `ELOOP`, nothing written
-    /// through, and the destination entry left in place. Planting a symlink
-    /// owned by another uid needs root; as any other user the cell reports the
-    /// skip.
+    /// An attacker-owned symlink swapped in for a `--backup-dir` component
+    /// between two backups must not receive one: the next backup finds that its
+    /// parent is no directory, removes the symlink and makes the directory
+    /// again. Planting a symlink owned by another uid needs root; as any other
+    /// user the cell reports the skip.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `copy_valid_path()`.
     #[test]
-    fn swapped_cached_backup_subdir_is_refused_not_written_through() {
+    fn swapped_backup_subdir_is_replaced_not_written_through() {
         if !rustix::process::geteuid().is_root() {
             eprintln!("skipped: planting a symlink owned by another uid needs root");
             return;
@@ -1562,6 +1630,7 @@ mod tests {
                 false,
                 &dest,
                 Some(&backup_dir),
+                OsStr::new("~"),
                 &MetadataOptions::default(),
                 &session,
             )
@@ -1572,27 +1641,136 @@ mod tests {
         std::os::unix::fs::symlink(&outside, &sub).unwrap();
         std::os::unix::fs::lchown(&sub, Some(65534), Some(65534)).unwrap();
         for name in ["file", "link"] {
-            let Err(error) = backup(name) else {
-                panic!("{name}: a swapped backup parent must be refused");
-            };
-            // A regular file's ladder ends in the copy tier, which reports the
-            // type as unsupported rather than the ELOOP of the tiers before it.
-            if name == "link" {
-                assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
+            if let Err(error) = backup(name) {
+                panic!("{name}: the backup must land in a new directory: {error}");
             }
             assert!(
-                fs::symlink_metadata(dest.join("sub").join(name)).is_ok(),
-                "{name}: a refused backup must leave the destination entry"
+                fs::symlink_metadata(sub.join(name)).is_ok(),
+                "{name}: the backup must be in the backup directory"
             );
         }
         assert!(
-            fs::symlink_metadata(&sub).unwrap().file_type().is_symlink(),
-            "the cached component is not revalidated, so the swap is still in place"
+            fs::symlink_metadata(&sub).unwrap().is_dir(),
+            "the swapped symlink must be gone"
         );
         assert_eq!(
             fs::read_dir(&outside).unwrap().count(),
             0,
             "nothing may be written through the swapped symlink"
         );
+    }
+
+    /// Another program can remove a backup directory between two deletions.
+    /// The second victim still needs a backup, so the directory is made again.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `copy_valid_path()` looks at the parent
+    /// directory for every backup.
+    #[test]
+    fn delete_backup_makes_a_removed_backup_subdir_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("dest");
+        let backup_dir = dir.path().join("bak");
+        fs::create_dir_all(dest.join("d")).unwrap();
+        let session = engine::BackupDirCache::default();
+        let delete = |name: &str| {
+            let relative = Path::new("d").join(name);
+            fs::write(dest.join(&relative), name).unwrap();
+            super::remove_file_victim(
+                true,
+                Some(&backup_dir),
+                "",
+                &dest.join(&relative),
+                &relative,
+                &dest,
+                None,
+                &MetadataOptions::default(),
+                &session,
+            )
+        };
+
+        delete("a").expect("the first deletion makes bak/d");
+        fs::rename(backup_dir.join("d"), dir.path().join("moved")).unwrap();
+        delete("x").expect("the second deletion makes bak/d again");
+
+        assert_eq!(fs::read(backup_dir.join("d/x")).unwrap(), b"x");
+        assert!(!dest.join("d/x").exists());
+    }
+
+    /// "Not found" from the backup side leaves the victim in place, so it must
+    /// be reported as a failed backup with its own reason, not pass for a
+    /// victim that was already gone.
+    ///
+    /// upstream: rsync 3.5.3 delete.c `delete_item_with_stat()`.
+    #[test]
+    fn a_missing_backup_side_does_not_pass_for_a_vanished_victim() {
+        use super::super::delete_failure::{DeleteStep, DeleteVerdict, classify};
+
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("x");
+        fs::write(&victim, b"precious").unwrap();
+        let _force = super::ForceRenameErrno::new(fast_io::errno::ENOENT);
+
+        let failure = super::remove_file_victim(
+            true,
+            None,
+            "~",
+            &victim,
+            Path::new("x"),
+            dir.path(),
+            None,
+            &MetadataOptions::default(),
+            &engine::BackupDirCache::default(),
+        )
+        .expect_err("no backup could be made");
+
+        assert_eq!(failure.step, DeleteStep::MakeBackup);
+        assert_eq!(classify(&failure), DeleteVerdict::Failed);
+        assert_eq!(
+            logging::upstream_errno_text(&failure.error),
+            "No such file or directory (2)"
+        );
+        assert_eq!(fs::read(&victim).unwrap(), b"precious");
+    }
+
+    /// With `--backup-dir` and a suffix the backup of `a` can have the name of
+    /// the directory that holds the backups of `a.d/`. Neither may replace the
+    /// other: the older backup, the victim and the reason all have to stay.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `backup_suffix_collision()`.
+    #[test]
+    fn a_name_that_is_both_directory_and_suffixed_backup_is_refused() {
+        use crate::temp_guard::{CommitOp, commit_op_failure};
+
+        for (victim, taken, older) in [
+            ("a", "a.d", "a.d/x.d"), // a directory where the backup goes
+            ("a.d/x", "a.d", "a.d"), // a backup where the directory goes
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (dest, bak) = (dir.path().join("dest"), dir.path().join("bak"));
+            for file in [dest.join(victim), bak.join(older)] {
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, b"data").unwrap();
+            }
+
+            let failure = super::remove_file_victim(
+                true,
+                Some(&bak),
+                ".d",
+                &dest.join(victim),
+                Path::new(victim),
+                &dest,
+                None,
+                &MetadataOptions::default(),
+                &engine::BackupDirCache::default(),
+            )
+            .expect_err("the backup name is taken");
+
+            assert_eq!(
+                commit_op_failure(&failure.error),
+                Some((CommitOp::BackupCollision, bak.join(taken).as_path()))
+            );
+            assert_eq!(fs::read(bak.join(older)).unwrap(), b"data", "{older}");
+            assert_eq!(fs::read(dest.join(victim)).unwrap(), b"data", "{victim}");
+        }
     }
 }

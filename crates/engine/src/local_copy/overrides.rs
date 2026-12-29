@@ -249,6 +249,41 @@ pub(super) fn set_output_length(file: &fs::File, length: u64) -> io::Result<()> 
     file.set_len(length)
 }
 
+#[cfg(test)]
+thread_local! {
+    static REFUSE_BACKUP_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `action` with every [`close_backup`] on this thread reporting `EIO`,
+/// as a filesystem that defers its writes does.
+#[cfg(test)]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn with_refused_backup_close<R>(action: impl FnOnce() -> R) -> R {
+    struct ResetGuard;
+
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            REFUSE_BACKUP_CLOSE.set(false);
+        }
+    }
+
+    REFUSE_BACKUP_CLOSE.set(true);
+    let _guard = ResetGuard;
+    action()
+}
+
+/// Closes a finished backup copy and returns the error `close(2)` reports; in
+/// tests the close can be made to fail.
+pub(super) fn close_backup(file: fs::File) -> io::Result<()> {
+    #[cfg(test)]
+    if REFUSE_BACKUP_CLOSE.get() {
+        drop(file);
+        return Err(io::Error::from_raw_os_error(5));
+    }
+
+    fast_io::close_file(file)
+}
+
 /// Renames a destination entry to its backup location.
 ///
 /// On Unix both endpoints are resolved by the ownership walk

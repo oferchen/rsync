@@ -218,8 +218,8 @@ pub use local_copy::{
     LocalCopyErrorKind, LocalCopyOptions, LocalCopyOptionsBuilder, LocalCopyPlan, LocalCopySummary,
     ReferenceDirectory, ReferenceDirectoryKind, SparseDetectStrategy, SparseDetector, SparseReader,
     SparseRegion, compute_backup_path, copy_pre_image_to_backup, create_backup_dir_parents,
-    trace_make_backup_copy, trace_make_backup_device, trace_make_backup_hlink,
-    trace_make_backup_rename, trace_make_backup_symlink,
+    refuse_backup_over_directory, trace_make_backup_copy, trace_make_backup_device,
+    trace_make_backup_hlink, trace_make_backup_rename, trace_make_backup_symlink,
 };
 
 /// File signature generation for delta transfers.

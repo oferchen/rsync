@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use crate::commit_failure::{CommitOp, attach_commit_op};
 use crate::local_copy::LocalCopyError;
 use crate::local_copy::context::BackupStrategy;
 #[cfg(not(unix))]
@@ -59,8 +60,12 @@ use crate::local_copy::create_symlink;
 /// util1.c:347-376 `unlink_and_reopen()`): a name that is not a removable file
 /// - a directory, say - fails the unlink instead of being written through.
 ///
+/// The backup is closed with the result checked: a filesystem that defers its
+/// writes reports a failed one there, and then the old file must stay.
+/// upstream: rsync 3.5.3 util1.c `copy_file_from_fd()`.
+///
 /// The error names the step that failed, so a caller can print upstream's
-/// `unlink %s` or `open %s` line. A vanished source fails the
+/// `unlink %s`, `open %s` or `close failed on %s` line. A vanished source fails the
 /// [`BackupCopyStep::Source`] step with [`io::ErrorKind::NotFound`], so callers
 /// keep their "nothing to back up" arm.
 pub fn copy_pre_image_to_backup(
@@ -97,6 +102,7 @@ pub fn copy_pre_image_to_backup(
     writer
         .set_permissions(permissions)
         .map_err(failed(BackupCopyStep::Copy))?;
+    crate::local_copy::overrides::close_backup(writer).map_err(failed(BackupCopyStep::Close))?;
     Ok(source_meta)
 }
 
@@ -111,6 +117,8 @@ pub enum BackupCopyStep {
     Create,
     /// Copying the bytes or applying the mode.
     Copy,
+    /// Closing the finished backup (upstream's `close failed on %s`).
+    Close,
 }
 
 /// A failed [`copy_pre_image_to_backup`]: the step and its I/O error.
@@ -222,13 +230,18 @@ pub fn compute_backup_path(
 /// and every element already exists, so no directory is created and no
 /// attribute copy is performed (upstream only runs `copy_valid_path` when
 /// `backup_dir` is set - backup.c:195).
+///
+/// A failure to make the `--backup-dir` itself is tagged
+/// [`CommitOp::BackupDir`]: upstream's `finish_transfer()` ends the run on it
+/// without a message of its own.
 pub(crate) fn create_backup_parents(
     destination_root: &Path,
     backup_dir: Option<&Path>,
+    suffix: &OsStr,
     parent: &Path,
     metadata_options: &::metadata::MetadataOptions,
     cache: &BackupDirCache,
-) -> Result<(), BackupFailure> {
+) -> io::Result<()> {
     if parent.as_os_str().is_empty() {
         return Ok(());
     }
@@ -237,9 +250,7 @@ pub(crate) fn create_backup_parents(
     // parent already exists; upstream runs no copy_valid_path here (backup.c:195
     // vs :218), so a plain create_dir_all suffices with no attribute copy.
     let Some(backup_dir) = backup_dir else {
-        return fs::create_dir_all(parent).map_err(|error| {
-            BackupFailure::Other(LocalCopyError::io("create backup directory", parent, error))
-        });
+        return fs::create_dir_all(parent);
     };
 
     // Delegate the `--backup-dir` subtree to the shared helper. The local path
@@ -257,6 +268,7 @@ pub(crate) fn create_backup_parents(
     create_backup_dir_parents(
         destination_root,
         backup_dir,
+        suffix,
         parent,
         metadata_options,
         cache,
@@ -267,42 +279,12 @@ pub(crate) fn create_backup_parents(
         },
     )
     .map_err(|error| {
-        let error = LocalCopyError::io("create backup directory", parent, error);
         if root_failed {
-            BackupFailure::Root(error)
+            attach_commit_op(CommitOp::BackupDir, &backup_root, error)
         } else {
-            BackupFailure::Other(error)
+            error
         }
     })
-}
-
-/// Why an existing destination entry could not be backed up.
-///
-/// Every caller but one treats the two alike; `finish_transfer()` is where
-/// upstream ends the run on a backup directory it cannot create.
-#[derive(Debug)]
-pub(crate) enum BackupFailure {
-    /// The `--backup-dir` itself could not be created.
-    ///
-    /// upstream: backup.c:206-208 `get_backup_name()` returns NULL when
-    /// `make_path()` fails, and prints nothing.
-    Root(LocalCopyError),
-    /// Any other step of the backup failed.
-    Other(LocalCopyError),
-}
-
-impl From<LocalCopyError> for BackupFailure {
-    fn from(error: LocalCopyError) -> Self {
-        Self::Other(error)
-    }
-}
-
-impl From<BackupFailure> for LocalCopyError {
-    fn from(failure: BackupFailure) -> Self {
-        match failure {
-            BackupFailure::Root(error) | BackupFailure::Other(error) => error,
-        }
-    }
 }
 
 /// The directory a `--backup-dir` value names: itself when absolute, else
@@ -333,53 +315,52 @@ fn create_backup_dir_confined(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)
 }
 
-/// The `--backup-dir` subdirectory chain a transfer session validated last.
+/// Whether a transfer session has made its `--backup-dir`.
 ///
 /// One instance lives for a whole session and is shared by every backup it
-/// makes, so a chain component is checked (and a non-directory in its place
-/// removed) only when it first appears, not again for every file backed up
-/// beneath it.
+/// makes. The lock is held while a chain is walked, so two backups cannot
+/// remove and create the same component at once.
 ///
-/// upstream: backup.c:88-99 `copy_valid_path()` - the static `backup_dir_buf`
-/// keeps the previous backup path and the components the next path shares with
-/// it are skipped. A later swap of such a component is refused by the confined
-/// link, rename or symlink of the backup itself.
+/// Nothing below the root is remembered: another program can move a backup
+/// directory away while the transfer runs, and a backup that relies on an
+/// earlier look then has no place to go.
+///
+/// upstream: rsync 3.5.3 backup.c `backup_name()` - `static int initialized`.
 #[derive(Debug, Default)]
 pub struct BackupDirCache {
-    validated: Mutex<Option<PathBuf>>,
+    root_made: Mutex<bool>,
 }
+
 /// Creates the `--backup-dir` parent tree for a backup path.
 ///
-/// Each freshly-created subdirectory inherits the attributes of the
-/// corresponding destination directory, and any non-directory obstruction is
-/// cleared.
+/// The directory the backup goes to is looked at for every backup. When it is
+/// a directory, the whole chain above it is usable and nothing else is done.
+/// Otherwise the backup root is made unless this session did so before, and
+/// the chain below it is walked element by element: a directory is kept, a
+/// non-directory (a symlink included) is removed and a missing element is
+/// created with the attributes of the corresponding destination directory.
+/// A non-directory whose name ends in the backup `suffix` can be a backup and
+/// is not removed; see [`refuse_backup_over_directory`] for the reverse case.
 ///
-/// Mirrors upstream `copy_valid_path` (backup.c:88-190) plus
-/// `validate_backup_dir` (backup.c:65-82): the backup root is ensured first
-/// (backup.c:206 `make_path`), then only the relative portion *below* the root
-/// is validated element-by-element (backup.c:94 walks
-/// `rel = backup_dir_buf + backup_dir_len`, never re-validating the path above
-/// `backup_dir`). Pre-existing directories are skipped (backup.c:128-132
-/// `EEXIST`/`validate_backup_dir`); a non-directory obstruction (including a
-/// symlink) is removed so the element can be recreated as a directory
-/// (backup.c:75-79 `delete_item(...DEL_FOR_BACKUP|DEL_RECURSE)`); and each new
-/// directory inherits the corresponding destination directory's attributes
-/// (backup.c:142-175 `x_stat` + `make_file` + `set_file_attrs`).
+/// The walk starts at `backup_dir`, never above it, which also avoids
+/// misreading symlinked ancestors (e.g. macOS `/var` -> `/private/var`) as
+/// obstructions.
 ///
 /// Directory creation is delegated to `mkdir` so the network receiver commit
 /// path can anchor the leaf `mkdir` through its destination sandbox dirfd
-/// while the local path uses a plain `create_dir_all`. `mkdir` must
-/// be idempotent for an already-existing directory, matching upstream's
-/// `EEXIST` skip. Shared by the local-copy executor and the network receiver
-/// so a `--backup-dir` subtree gets identical attribute inheritance and
-/// obstruction handling regardless of transport.
+/// while the local path goes through the confined create. `mkdir` must be
+/// idempotent for an already-existing directory and create missing ancestors.
+/// Shared by the local-copy executor and the network receiver so a
+/// `--backup-dir` subtree gets identical attribute inheritance and obstruction
+/// handling regardless of transport.
 ///
-/// Walking from `backup_dir` (rather than the filesystem root) avoids
-/// misreading symlinked ancestors (e.g. macOS `/var` -> `/private/var`) as
-/// obstructions.
+/// upstream: rsync 3.5.3 backup.c `backup_name()` makes the root once, then
+/// `copy_valid_path()` does one `do_lstat_at()` of the parent and walks the
+/// chain only when that is not a directory.
 pub fn create_backup_dir_parents<F>(
     destination_root: &Path,
     backup_dir: &Path,
+    suffix: &OsStr,
     parent: &Path,
     metadata_options: &::metadata::MetadataOptions,
     cache: &BackupDirCache,
@@ -389,58 +370,79 @@ where
     F: FnMut(&Path) -> io::Result<()>,
 {
     let backup_root = backup_dir_root(destination_root, backup_dir);
-    let mut validated = cache
-        .validated
+    let below_root = parent.strip_prefix(&backup_root);
+    if let Ok(rel) = below_root
+        && !rel.as_os_str().is_empty()
+        && is_usable_backup_dir(&backup_root, rel, parent)
+    {
+        return Ok(());
+    }
+
+    let mut root_made = cache
+        .root_made
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    // upstream: backup.c:195-210 get_backup_name() - make_path(backup_dir_buf, 0)
-    // ensures the backup directory root once, behind a static flag.
-    if validated.is_none() {
+    if !*root_made {
         mkdir(&backup_root)?;
+        *root_made = true;
     }
-    let Ok(rel) = parent.strip_prefix(&backup_root) else {
+    let Ok(rel) = below_root else {
         // parent is not under backup_root (unexpected path shape); fall back to
         // a plain create so the backup still lands somewhere valid.
         return mkdir(parent);
     };
-    // upstream: backup.c:94-99 copy_valid_path() - the leading components this
-    // path shares with the previous backup path were validated by that call
-    // and are not looked at again; only the new ones are.
-    let shared = validated.as_deref().map_or(0, |previous: &Path| {
-        previous
-            .components()
-            .zip(rel.components())
-            .take_while(|(a, b)| a == b)
-            .count()
-    });
     let mut current = backup_root.clone();
-    for (index, component) in rel.components().enumerate() {
+    for component in rel.components() {
         current.push(component.as_os_str());
-        if index < shared {
-            continue;
-        }
-        if let Err(error) = ensure_backup_dir_element(
+        ensure_backup_dir_element(
             destination_root,
             &backup_root,
             &current,
+            suffix,
             metadata_options,
             &mut mkdir,
-        ) {
-            // upstream: backup.c:116,137 - `*name = '\0'` truncates the kept
-            // path at the failing component, so the next call validates it again.
-            *validated = Some(rel.components().take(index).collect());
-            return Err(error);
-        }
+        )?;
     }
-    *validated = Some(rel.to_path_buf());
     Ok(())
 }
-/// Validates one new element of a `--backup-dir` chain and creates it as a
+
+/// Whether a backup can go to `parent`, which is `rel` below `backup_root`.
+///
+/// One look at `parent` proves the chain above it, also where the user has put
+/// a symlink to a directory into the backup tree. A server that restricted its
+/// own access cannot write behind a symlink that leaves its directories, so
+/// there the chain must be free of symlinks; the walk then replaces them.
+///
+/// upstream: rsync 3.5.3 backup.c `copy_valid_path()` - "A searchable parent
+/// proves the whole prefix is usable."
+fn is_usable_backup_dir(backup_root: &Path, rel: &Path, parent: &Path) -> bool {
+    backup_dir_element_metadata(parent).is_ok_and(|meta| meta.is_dir())
+        && (!fast_io::landlock::paths_are_restricted() || is_plain_chain(backup_root, rel))
+}
+
+/// Whether `rel` leads to a directory below `root` without a symlink.
+#[cfg(unix)]
+fn is_plain_chain(root: &Path, rel: &Path) -> bool {
+    use std::os::fd::AsFd as _;
+
+    fs::File::open(root)
+        .and_then(|root| fast_io::open_dir_beneath_nofollow(root.as_fd(), rel))
+        .is_ok()
+}
+
+/// No server on these platforms restricts its access.
+#[cfg(not(unix))]
+fn is_plain_chain(_root: &Path, _rel: &Path) -> bool {
+    true
+}
+
+/// Validates one element of a `--backup-dir` chain and creates it as a
 /// directory carrying the corresponding destination directory's attributes.
 fn ensure_backup_dir_element<F>(
     destination_root: &Path,
     backup_root: &Path,
     current: &Path,
+    suffix: &OsStr,
     metadata_options: &::metadata::MetadataOptions,
     mkdir: &mut F,
 ) -> io::Result<()>
@@ -449,6 +451,10 @@ where
 {
     match backup_dir_element_metadata(current) {
         Ok(meta) if meta.is_dir() => return Ok(()),
+        // upstream: rsync 3.5.3 backup.c validate_backup_dir()
+        Ok(_) if has_backup_suffix(current, suffix) => {
+            return Err(backup_name_collision(current));
+        }
         // upstream: backup.c:75-79 - a non-directory (including a symlink) in
         // the way is removed so it can be recreated as a directory. A
         // non-directory is never a recursive tree, so a plain unlink mirrors
@@ -462,6 +468,64 @@ where
     apply_backup_dir_attrs(destination_root, backup_root, current, metadata_options);
     Ok(())
 }
+
+/// Refuses a backup whose name is taken by a directory, when `--backup-dir`
+/// and a non-empty suffix are in use.
+///
+/// The directory can hold the backups of `a.d/` while this one is the backup
+/// of `a` with the suffix `.d`. In every other case the caller may clear the
+/// name.
+///
+/// Called only after placing the backup failed, so a good backup pays nothing.
+///
+/// upstream: rsync 3.5.3 backup.c `make_backup_inner()` - `if (backup_dir &&
+/// backup_suffix_len && S_ISDIR(bakst.st_mode))`.
+///
+/// # Errors
+///
+/// `EEXIST` tagged [`CommitOp::BackupCollision`] for a refused name.
+pub fn refuse_backup_over_directory(
+    backup_dir: Option<&Path>,
+    suffix: &OsStr,
+    backup_path: &Path,
+) -> io::Result<()> {
+    if backup_dir.is_some()
+        && !suffix.is_empty()
+        && backup_dir_element_metadata(backup_path).is_ok_and(|meta| meta.is_dir())
+    {
+        return Err(backup_name_collision(backup_path));
+    }
+    Ok(())
+}
+
+/// Whether the last name of `path` ends in a non-empty `suffix` with at least
+/// one byte before it, as every suffixed backup does.
+fn has_backup_suffix(path: &Path, suffix: &OsStr) -> bool {
+    let suffix = suffix.as_encoded_bytes();
+    !suffix.is_empty()
+        && path.file_name().is_some_and(|name| {
+            let name = name.as_encoded_bytes();
+            name.len() > suffix.len() && name.ends_with(suffix)
+        })
+}
+
+/// The refusal of `path`, with the errno upstream sets for it.
+///
+/// upstream: rsync 3.5.3 backup.c `backup_suffix_collision()` - `errno =
+/// EEXIST`.
+fn backup_name_collision(path: &Path) -> io::Error {
+    #[cfg(unix)]
+    const EXISTS: i32 = fast_io::errno::EEXIST;
+    /// `ERROR_ALREADY_EXISTS`.
+    #[cfg(not(unix))]
+    const EXISTS: i32 = 183;
+    attach_commit_op(
+        CommitOp::BackupCollision,
+        path,
+        io::Error::from_raw_os_error(EXISTS),
+    )
+}
+
 /// Stats one element of a `--backup-dir` chain without following it, through
 /// the ownership walk bound to the session's confinement root.
 ///
@@ -834,6 +898,26 @@ mod tests {
         );
     }
 
+    /// A backup whose close fails may not hold what was written to it, so the
+    /// caller has to be told before it touches the old file.
+    ///
+    /// upstream: rsync 3.5.3 util1.c `copy_file_from_fd()` returns -1.
+    #[cfg(unix)]
+    #[test]
+    fn copy_pre_image_to_backup_reports_a_failed_close() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("dest");
+        fs::write(&source, b"PRE-IMAGE").expect("write source");
+
+        let error = crate::local_copy::with_refused_backup_close(|| {
+            copy_pre_image_to_backup(&source, &dir.path().join("dest~"))
+        })
+        .expect_err("the close reports an error");
+
+        assert_eq!(error.step, BackupCopyStep::Close);
+        assert_eq!(error.error.raw_os_error(), Some(fast_io::errno::EIO));
+    }
+
     /// generator.c:2391-2396 reports `open %s` when the exclusive create of
     /// the backup fails. A backup directory that does not exist makes the
     /// unlink a harmless ENOENT and the create the failing step.
@@ -995,21 +1079,64 @@ mod tests {
         create_backup_dir_parents(
             dest,
             backup,
+            OsStr::new(".d"),
             parent,
             &::metadata::MetadataOptions::default(),
             cache,
             |path| fs::create_dir_all(path),
         )
     }
-    /// upstream: backup.c:94-99 `copy_valid_path()` validates a `--backup-dir`
-    /// component only when it first appears in the backup path, not again for
-    /// every later file beneath it. A symlink swapped into a validated
-    /// component's place is therefore left for the confined backup operation
-    /// to refuse; deleting it instead hides the swap from the transfer, which
-    /// then reports success where upstream reports the refused backups.
+    /// Another program can move a backup directory away between two backups.
+    /// The next backup needs a place to go, or the old file is lost: the chain
+    /// is looked at again and made again, with the attributes of the
+    /// destination directory.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `copy_valid_path()`.
+    #[test]
+    fn a_backup_subdir_removed_during_the_session_is_made_again() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("dest");
+        let backup = dir.path().join("backup");
+        fs::create_dir_all(dest.join("a/b")).expect("dest/a/b");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(dest.join("a/b"), fs::Permissions::from_mode(0o710))
+                .expect("chmod dest/a/b");
+        }
+        let sub = backup.join("a/b");
+        let session = BackupDirCache::default();
+        for (gone, moved) in [
+            (sub.clone(), "moved-1"),
+            (backup.join("a"), "moved-2"),
+            (backup.clone(), "moved-3"),
+        ] {
+            ensure_parents(&dest, &backup, &sub, &session).expect("make the chain");
+            fs::rename(&gone, dir.path().join(moved)).expect("move it away");
+
+            ensure_parents(&dest, &backup, &sub, &session).expect("make the chain again");
+
+            assert!(
+                sub.is_dir(),
+                "{gone:?} was moved away and must be made again"
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = fs::metadata(&sub).expect("stat").permissions().mode() & 0o777;
+                assert_eq!(mode, 0o710, "{gone:?}: attributes of dest/a/b");
+            }
+        }
+    }
+
+    /// A symlink put in the place of a backup directory is replaced by a
+    /// directory again, so no backup is written where it points.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `copy_valid_path()` - a parent that is
+    /// not a directory sends the chain through `validate_backup_dir()`.
     #[cfg(unix)]
     #[test]
-    fn validated_backup_subdir_is_not_revalidated_for_later_files() {
+    fn a_symlink_swapped_in_for_a_backup_subdir_is_replaced() {
         let dir = tempfile::tempdir().expect("tempdir");
         let dest = dir.path().join("dest");
         let backup = dir.path().join("backup");
@@ -1019,26 +1146,73 @@ mod tests {
         let sub = backup.join("sub");
         let session = BackupDirCache::default();
         ensure_parents(&dest, &backup, &sub, &session).expect("first backup");
-        assert!(sub.is_dir(), "the first backup creates backup/sub");
         fs::remove_dir(&sub).expect("remove backup/sub");
         std::os::unix::fs::symlink(&outside, &sub).expect("swap in symlink");
+
         ensure_parents(&dest, &backup, &sub, &session).expect("second backup");
-        assert!(
-            fs::symlink_metadata(&sub)
-                .expect("backup/sub")
-                .file_type()
-                .is_symlink(),
-            "a component validated earlier in the session must not be re-checked"
-        );
-        // A component the session has not validated yet is still cleared.
-        ensure_parents(&dest, &backup, &sub, &BackupDirCache::default()).expect("new session");
+
         assert!(
             fs::symlink_metadata(&sub).expect("backup/sub").is_dir(),
-            "a fresh session validates backup/sub and replaces the symlink"
+            "the symlink must not stay in the backup chain"
         );
+        assert!(outside.is_dir(), "what the symlink named is left alone");
     }
-    /// The components after the prefix shared with the previous backup path
-    /// are new to the session and are validated and created as usual.
+
+    /// A user can keep a part of the backup tree elsewhere behind a symlink.
+    /// The directory of the backup is usable then, and that is all that is
+    /// asked: the walk of the chain, which would replace the symlink by a new
+    /// directory, does not run.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `copy_valid_path()` returns after the
+    /// one `do_lstat_at()` of the parent.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_above_a_usable_backup_dir_is_kept() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("dest");
+        let backup = dir.path().join("backup");
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir_all(dest.join("a/b")).expect("dest/a/b");
+        fs::create_dir_all(elsewhere.join("b")).expect("elsewhere/b");
+        fs::create_dir(&backup).expect("backup");
+        std::os::unix::fs::symlink(&elsewhere, backup.join("a")).expect("symlink");
+
+        ensure_parents(
+            &dest,
+            &backup,
+            &backup.join("a/b"),
+            &BackupDirCache::default(),
+        )
+        .expect("the backup has a place to go");
+
+        assert_eq!(fs::read_link(backup.join("a")).expect("kept"), elsewhere);
+    }
+
+    /// A usable parent needs no `mkdir`.
+    #[test]
+    fn a_usable_backup_parent_is_not_created_again() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("dest");
+        let backup = dir.path().join("backup");
+        fs::create_dir_all(dest.join("a/b")).expect("dest/a/b");
+        let sub = backup.join("a/b");
+        let session = BackupDirCache::default();
+        ensure_parents(&dest, &backup, &sub, &session).expect("first backup");
+
+        create_backup_dir_parents(
+            &dest,
+            &backup,
+            OsStr::new(""),
+            &sub,
+            &::metadata::MetadataOptions::default(),
+            &session,
+            |path| panic!("mkdir({}) for a usable chain", path.display()),
+        )
+        .expect("second backup");
+    }
+
+    /// An obstruction in the place of a directory no earlier backup needed is
+    /// cleared.
     #[test]
     fn backup_subdir_new_to_the_session_is_created() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1055,5 +1229,58 @@ mod tests {
             backup.join("a/c").is_dir(),
             "a/c is new to the session, so its obstruction is cleared"
         );
+    }
+
+    /// A file in the place of a backup directory can be the backup of another
+    /// file when its name ends in the suffix. Removing it would lose that
+    /// backup, so the name is refused; any other file is still cleared.
+    ///
+    /// upstream: rsync 3.5.3 backup.c `validate_backup_dir()`, which also
+    /// asks for a name longer than the suffix.
+    #[test]
+    fn a_suffixed_backup_in_the_place_of_a_directory_is_refused() {
+        use crate::commit_failure::commit_op_failure;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("dest");
+        let backup = dir.path().join("backup");
+        fs::create_dir(&backup).expect("backup");
+        for (name, refused) in [("a.d", true), (".d", false), ("a.dd", false)] {
+            fs::create_dir_all(dest.join(name)).expect("dest dir");
+            let taken = backup.join(name);
+            fs::write(&taken, b"older backup").expect("write older backup");
+
+            let made = ensure_parents(&dest, &backup, &taken, &BackupDirCache::default());
+
+            if refused {
+                let error = made.expect_err("the name is taken by a backup");
+                assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+                assert_eq!(
+                    commit_op_failure(&error),
+                    Some((CommitOp::BackupCollision, taken.as_path()))
+                );
+                assert_eq!(fs::read(&taken).expect("the backup stays"), b"older backup");
+            } else {
+                made.expect("not a suffixed name");
+                assert!(taken.is_dir(), "{name} is cleared as before");
+            }
+        }
+    }
+
+    /// Only `--backup-dir` with a suffix can give a directory and a backup file
+    /// the same name; in every other case the directory is an obstruction.
+    #[test]
+    fn a_directory_at_the_backup_name_is_refused_only_with_dir_and_suffix() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let taken = dir.path().join("a.d");
+        fs::create_dir(&taken).expect("mkdir");
+        let (with_dir, suffix) = (Some(dir.path()), OsStr::new(".d"));
+
+        refuse_backup_over_directory(with_dir, suffix, &taken).expect_err("both are set");
+        refuse_backup_over_directory(None, suffix, &taken).expect("no --backup-dir");
+        refuse_backup_over_directory(with_dir, OsStr::new(""), &taken).expect("no suffix");
+        let file = dir.path().join("b.d");
+        fs::write(&file, b"older backup").expect("write");
+        refuse_backup_over_directory(with_dir, suffix, &file).expect("a file is replaced");
     }
 }

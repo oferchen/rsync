@@ -133,9 +133,9 @@ pub use executor::{
     BackupCopyError, BackupCopyStep, BackupDirCache, DestinationWriteGuard, PartialFileManager,
     PartialMode, SparseDetectStrategy, SparseDetector, SparseReader, SparseRegion,
     compute_backup_path, copy_pre_image_to_backup, create_backup_dir_parents,
-    remove_existing_destination, remove_incomplete_destination, trace_make_backup_copy,
-    trace_make_backup_device, trace_make_backup_hlink, trace_make_backup_rename,
-    trace_make_backup_symlink,
+    refuse_backup_over_directory, remove_existing_destination, remove_incomplete_destination,
+    trace_make_backup_copy, trace_make_backup_device, trace_make_backup_hlink,
+    trace_make_backup_rename, trace_make_backup_symlink,
 };
 
 pub(crate) use hard_links::HardLinkTracker;
@@ -382,6 +382,12 @@ where
     F: Fn(&std::path::Path, &std::path::Path) -> Option<std::io::Result<()>> + 'static,
 {
     overrides::with_backup_rename_override(override_fn, action)
+}
+
+#[cfg(test)]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn with_refused_backup_close<R>(action: impl FnOnce() -> R) -> R {
+    overrides::with_refused_backup_close(action)
 }
 
 #[cfg(test)]

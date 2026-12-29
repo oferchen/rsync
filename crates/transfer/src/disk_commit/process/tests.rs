@@ -787,6 +787,81 @@ fn make_backup_backup_dir_clears_nondir_obstruction() {
     );
 }
 
+/// Another program can remove a backup directory between two files. The next
+/// replaced file still gets its backup: the directory is looked at for every
+/// backup and made again.
+///
+/// upstream: rsync 3.5.3 backup.c `copy_valid_path()`.
+#[test]
+fn make_backup_makes_a_removed_backup_subdir_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest_dir = dir.path().join("dst");
+    fs::create_dir_all(dest_dir.join("d")).unwrap();
+    let backup_dir = dir.path().join("bak");
+    let config = BackupConfig {
+        dir_cache: Default::default(),
+        dest_dir: dest_dir.clone(),
+        backup_dir: Some(backup_dir.clone()),
+        suffix: std::ffi::OsString::new(),
+    };
+    let disk_config = DiskCommitConfig::default();
+    let back_up = |name: &str| {
+        let file_path = dest_dir.join("d").join(name);
+        fs::write(&file_path, name).unwrap();
+        make_backup(&file_path, &config, disk_config.backup_env())
+    };
+
+    back_up("a").expect("the first backup makes bak/d");
+    fs::rename(backup_dir.join("d"), dir.path().join("moved")).unwrap();
+    back_up("x").expect("the second backup makes bak/d again");
+
+    assert_eq!(fs::read(backup_dir.join("d/x")).unwrap(), b"x");
+}
+
+/// With `--backup-dir` and a suffix, `bak/a.d` can be the backup of `a` and the
+/// directory for the backups of `a.d/x`. Removing either loses a backup, so the
+/// file is refused, the run ends (exit 11) and all three files stay.
+///
+/// upstream: rsync 3.5.3 backup.c `backup_suffix_collision()`; rsync.c
+/// `finish_transfer()` - `if (!ok) exit_cleanup(RERR_FILEIO)`.
+#[test]
+fn make_backup_refuses_a_name_that_is_directory_and_suffixed_backup() {
+    use crate::temp_guard::{CommitDisposition, CommitOp, commit_op_failure};
+
+    for (replaced, older) in [("a", "a.d/x.d"), ("a.d/x", "a.d")] {
+        let dir = tempfile::tempdir().unwrap();
+        let (dest_dir, backup_dir) = (dir.path().join("dst"), dir.path().join("bak"));
+        for file in [dest_dir.join(replaced), backup_dir.join(older)] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, b"data").unwrap();
+        }
+        let config = BackupConfig {
+            dir_cache: Default::default(),
+            dest_dir: dest_dir.clone(),
+            backup_dir: Some(backup_dir.clone()),
+            suffix: ".d".into(),
+        };
+
+        let error = make_backup(
+            &dest_dir.join(replaced),
+            &config,
+            DiskCommitConfig::default().backup_env(),
+        )
+        .expect_err("bak/a.d is taken");
+
+        assert_eq!(
+            commit_op_failure(&error),
+            Some((CommitOp::BackupCollision, backup_dir.join("a.d").as_path()))
+        );
+        assert!(matches!(
+            CommitDisposition::of(&error),
+            CommitDisposition::Abort(_)
+        ));
+        assert_eq!(fs::read(backup_dir.join(older)).unwrap(), b"data");
+        assert_eq!(fs::read(dest_dir.join(replaced)).unwrap(), b"data");
+    }
+}
+
 /// Verifies `make_backup_copy` (the `--inplace --backup` path) DUPLICATES the
 /// original to the backup and LEAVES the original in place, unlike `make_backup`
 /// which renames it away. Preserving the original is the whole point: under
