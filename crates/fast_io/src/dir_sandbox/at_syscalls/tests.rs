@@ -1723,8 +1723,14 @@ fn read_dir_via_sandbox_lists_root_when_relative_is_empty() {
     symlink(root.join("a"), root.join("c")).expect("symlink c");
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
 
-    let outcome = read_dir_via_sandbox_or_fallback(Some(&sandbox), &root, Path::new(""), &root)
-        .expect("read_dir");
+    let outcome = read_dir_via_sandbox_or_fallback(
+        Some(&sandbox),
+        &root,
+        Path::new(""),
+        &root,
+        SymlinkedDir::Refuse,
+    )
+    .expect("read_dir");
     assert!(matches!(outcome, ReadDirOutcome::At(_)));
 
     let mut names: Vec<_> = collect_names(outcome)
@@ -1744,8 +1750,14 @@ fn read_dir_via_sandbox_lists_single_component_subdir() {
     std::fs::create_dir(sub.join("nested")).expect("mkdir nested");
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
 
-    let outcome = read_dir_via_sandbox_or_fallback(Some(&sandbox), &root, Path::new("sub"), &sub)
-        .expect("read_dir");
+    let outcome = read_dir_via_sandbox_or_fallback(
+        Some(&sandbox),
+        &root,
+        Path::new("sub"),
+        &sub,
+        SymlinkedDir::Refuse,
+    )
+    .expect("read_dir");
     assert!(matches!(outcome, ReadDirOutcome::At(_)));
 
     let entries: Vec<_> = outcome.map(|res| res.expect("entry")).collect();
@@ -1770,9 +1782,14 @@ fn read_dir_via_sandbox_anchors_a_multi_component_path() {
     std::fs::write(nested.join("leaf"), b"x").expect("write leaf");
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
 
-    let outcome =
-        read_dir_via_sandbox_or_fallback(Some(&sandbox), &root, Path::new("a/b"), &nested)
-            .expect("read_dir");
+    let outcome = read_dir_via_sandbox_or_fallback(
+        Some(&sandbox),
+        &root,
+        Path::new("a/b"),
+        &nested,
+        SymlinkedDir::Refuse,
+    )
+    .expect("read_dir");
     assert!(
         matches!(outcome, ReadDirOutcome::At(_)),
         "multi-component path must be listed beneath the sandback"
@@ -1797,9 +1814,14 @@ fn read_dir_via_sandbox_follows_a_symlinked_parent_like_opendir() {
     let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
 
     let nested = dest.join("a/b");
-    let outcome =
-        read_dir_via_sandbox_or_fallback(Some(&sandbox), &dest, Path::new("a/b"), &nested)
-            .expect("opendir follows the link");
+    let outcome = read_dir_via_sandbox_or_fallback(
+        Some(&sandbox),
+        &dest,
+        Path::new("a/b"),
+        &nested,
+        SymlinkedDir::Follow,
+    )
+    .expect("opendir follows the link");
     assert_eq!(collect_names(outcome), ["secret"]);
 
     let victim = nested.join("secret");
@@ -1821,7 +1843,8 @@ fn read_dir_via_sandbox_falls_back_when_sandbox_absent() {
     std::fs::write(root.join("file"), b"x").expect("write");
 
     let outcome =
-        read_dir_via_sandbox_or_fallback(None, &root, Path::new(""), &root).expect("read_dir");
+        read_dir_via_sandbox_or_fallback(None, &root, Path::new(""), &root, SymlinkedDir::Refuse)
+            .expect("read_dir");
     assert!(matches!(outcome, ReadDirOutcome::Std(_)));
     let names = collect_names(outcome);
     assert_eq!(names.len(), 1);
@@ -1842,8 +1865,14 @@ fn read_dir_via_sandbox_lists_through_an_escaping_symlink_leaf() {
     symlink(&outside, &link).expect("symlink");
     let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
 
-    let outcome = read_dir_via_sandbox_or_fallback(Some(&sandbox), &dest, Path::new("link"), &link)
-        .expect("opendir follows the link");
+    let outcome = read_dir_via_sandbox_or_fallback(
+        Some(&sandbox),
+        &dest,
+        Path::new("link"),
+        &link,
+        SymlinkedDir::Follow,
+    )
+    .expect("opendir follows the link");
     assert_eq!(collect_names(outcome), ["sentinel"]);
 }
 
@@ -1865,12 +1894,75 @@ fn read_dir_via_sandbox_lists_through_an_in_tree_symlink_leaf() {
             &dest,
             Path::new(relative),
             &dest.join(relative),
+            SymlinkedDir::Follow,
         )
         .unwrap_or_else(|error| panic!("{relative}: {error}"));
         let mut names = collect_names(outcome);
         names.sort();
         assert_eq!(names, ["extraneous", "sub"], "{relative}");
     }
+}
+
+/// WHY: without `--keep-dirlinks` a symlink is not the directory the delete
+/// pass wants to sweep, wherever it points; listing through it deletes files
+/// that belong to another name, or to no part of the destination. The caller
+/// has no sandbox under `--insecure-links`, so that arm must refuse as well.
+///
+/// upstream: generator.c:425-427 `do_delete_pass()`.
+#[test]
+fn read_dir_refuses_what_is_not_a_directory_with_and_without_a_sandbox() {
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let outside = root.join("outside");
+    std::fs::create_dir(&outside).expect("mkdir outside");
+    let dest = root.join("dest");
+    std::fs::create_dir_all(dest.join("real/sub")).expect("mkdir real/sub");
+    std::fs::write(dest.join("file"), b"x").expect("write file");
+    symlink("real", dest.join("inside")).expect("symlink inside");
+    symlink(&outside, dest.join("leaving")).expect("symlink leaving");
+    symlink("nowhere", dest.join("dangling")).expect("symlink dangling");
+    symlink("..", dest.join("real/sub/up")).expect("symlink up");
+    let sandbox = DirSandbox::open_root(&dest).expect("open sandbox");
+
+    for sandbox in [Some(&sandbox), None] {
+        for relative in ["file", "inside", "leaving", "dangling", "real/sub/up"] {
+            let error = read_dir_via_sandbox_or_fallback(
+                sandbox,
+                &dest,
+                Path::new(relative),
+                &dest.join(relative),
+                SymlinkedDir::Refuse,
+            )
+            .expect_err(relative);
+            assert!(
+                matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)),
+                "{relative}, sandbox {}: {error:?}",
+                sandbox.is_some()
+            );
+        }
+        let outcome = read_dir_via_sandbox_or_fallback(
+            sandbox,
+            &dest,
+            Path::new("real"),
+            &dest.join("real"),
+            SymlinkedDir::Refuse,
+        )
+        .expect("a directory is listed");
+        assert_eq!(collect_names(outcome), ["sub"]);
+    }
+}
+
+/// The destination argument itself may be a symlink the operator named.
+#[test]
+fn read_dir_without_a_sandbox_follows_the_destination_root() {
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    std::fs::create_dir_all(root.join("real/sub")).expect("mkdir real/sub");
+    let dest = root.join("dest");
+    symlink("real", &dest).expect("symlink dest");
+
+    let outcome =
+        read_dir_via_sandbox_or_fallback(None, &dest, Path::new(""), &dest, SymlinkedDir::Refuse)
+            .expect("the named root is followed");
+    assert_eq!(collect_names(outcome), ["sub"]);
 }
 
 #[test]
@@ -1883,13 +1975,20 @@ fn read_dir_view_via_sandbox_matches_std_for_subdir_listing() {
     std::fs::create_dir(sub.join("c")).expect("mkdir c");
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
 
-    let via_at = read_dir_via_sandbox_or_fallback(Some(&sandbox), &root, Path::new("sub"), &sub)
-        .expect("via at");
+    let via_at = read_dir_via_sandbox_or_fallback(
+        Some(&sandbox),
+        &root,
+        Path::new("sub"),
+        &sub,
+        SymlinkedDir::Refuse,
+    )
+    .expect("via at");
     let mut at_names = collect_names(via_at);
     at_names.sort();
 
     let via_std =
-        read_dir_via_sandbox_or_fallback(None, &root, Path::new("sub"), &sub).expect("via std");
+        read_dir_via_sandbox_or_fallback(None, &root, Path::new("sub"), &sub, SymlinkedDir::Refuse)
+            .expect("via std");
     let mut std_names = collect_names(via_std);
     std_names.sort();
 

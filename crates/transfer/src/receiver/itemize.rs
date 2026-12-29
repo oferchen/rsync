@@ -67,12 +67,17 @@ impl FlatIndexSet {
 ///
 /// upstream: hlink.c:313-324 hard_link_check() - a member whose earlier
 /// members all carry `FLAG_SKIP_HLINK` is the group's "virtual first".
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(in crate::receiver) struct VirtualFirst {
     /// The highest flat index of the group decided so far.
     decided: usize,
     /// The member standing in for the first one, once one has been found.
     leader: Option<usize>,
+    /// The members whose failed stat is not reported yet, because a later
+    /// member may still be transferred and linked to them.
+    ///
+    /// upstream: generator.c:2255-2259 `FLAG_HLINK_WAIT`.
+    waiting: Vec<usize>,
 }
 
 impl ReceiverContext {
@@ -119,8 +124,62 @@ impl ReceiverContext {
             .or_insert(VirtualFirst {
                 decided: idx,
                 leader: None,
+                waiting: Vec::new(),
             })
             .decided = idx;
+    }
+
+    /// Records that the hard-linked entry at `idx` cannot be stat'ed at the
+    /// destination and waits for a later member of its group.
+    ///
+    /// upstream: generator.c:2255-2259 `recv_generator()` sets
+    /// `FLAG_HLINK_WAIT` before it looks at the errno.
+    pub(in crate::receiver) fn note_hardlink_waits(&self, idx: usize, entry: &FileEntry) {
+        self.note_hardlink_deferred(idx, entry);
+        let Some(gnum) = entry.hardlink_idx() else {
+            return;
+        };
+        if let Some(group) = self.hardlink_virtual_first.borrow_mut().get_mut(&gnum) {
+            group.waiting.push(idx);
+        }
+    }
+
+    /// Whether an earlier member of `entry`'s hard-link group waits for a later
+    /// one. Keeps a skipped member from looking for the last one of its group
+    /// when no stat has failed.
+    pub(in crate::receiver) fn hardlink_waits(&self, entry: &FileEntry) -> bool {
+        let groups = self.hardlink_virtual_first.borrow();
+        entry
+            .hardlink_idx()
+            .and_then(|gnum| groups.get(&gnum))
+            .is_some_and(|group| !group.waiting.is_empty())
+    }
+
+    /// Takes the members of `entry`'s hard-link group that wait for a later one,
+    /// or none once a member stands in for them: they are linked to it then.
+    pub(in crate::receiver) fn take_waiting_hardlinks(&self, entry: &FileEntry) -> Vec<usize> {
+        let mut groups = self.hardlink_virtual_first.borrow_mut();
+        entry
+            .hardlink_idx()
+            .and_then(|gnum| groups.get_mut(&gnum))
+            .filter(|group| group.leader.is_none())
+            .map_or_default(|group| std::mem::take(&mut group.waiting))
+    }
+
+    /// The last member of every hard-link group among the entries received
+    /// from flat index `start` on.
+    ///
+    /// upstream: hlink.c:137-208 `match_gnums()` - `FLAG_HLINK_LAST`.
+    pub(in crate::receiver) fn last_hardlink_members(
+        &self,
+        start: usize,
+    ) -> std::collections::HashMap<u32, usize> {
+        self.file_list
+            .iter_indexed()
+            .skip(start.saturating_sub(self.file_list.live_start()))
+            .filter(|(_, entry)| entry.is_active() && entry.hlinked())
+            .filter_map(|(idx, entry)| Some((entry.hardlink_idx()?, idx)))
+            .collect()
     }
 
     /// Whether the first member at `idx` is linked to a later member of its

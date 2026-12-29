@@ -14,8 +14,9 @@
 //!
 //! 1. A symlink at the deletion target is removed itself rather than
 //!    followed to its target outside the sandbox.
-//! 2. A swapped-to-symlink subdirectory is listed as rsync 3.5.2 lists it,
-//!    but removing a listed name is refused, leaving the outside tree intact.
+//! 2. A swapped-to-symlink subdirectory is not listed; under `--keep-dirlinks`
+//!    it is, as in rsync 3.5.2, but removing a listed name is refused. The
+//!    outside tree stays intact either way.
 //! 3. With the sandbox absent, the helpers fall back to the path-based
 //!    `std::fs` syscalls and produce byte-identical observable behaviour
 //!    for the legitimate (non-swapped) case.
@@ -26,8 +27,9 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use fast_io::{
-    DirSandbox, EntryKind, ReadDirOutcome, UnlinkFlags, read_dir_via_sandbox_or_fallback,
-    recursive_unlinkat_via_sandbox_or_fallback, unlink_via_sandbox_or_fallback,
+    DirSandbox, EntryKind, ReadDirOutcome, SymlinkedDir, UnlinkFlags,
+    read_dir_via_sandbox_or_fallback, recursive_unlinkat_via_sandbox_or_fallback,
+    unlink_via_sandbox_or_fallback,
 };
 
 /// Simulates the attack the receiver-side `--delete` loop defends
@@ -113,12 +115,13 @@ fn delete_directory_swap_to_symlink_refuses_descent() {
     );
 }
 
-/// A subdirectory swapped for a symlink is still listed, as rsync 3.5.2's
-/// `get_dirlist()` lists it through a plain `opendir()` (flist.c:2373). The
-/// listing is not the boundary: removing a listed name goes through the
-/// confined unlink, which refuses, so the outside tree is untouched.
+/// A subdirectory swapped for a symlink between the decision to sweep it and
+/// the listing. Without `--keep-dirlinks` the listing itself is refused, so
+/// the pass learns no name to delete. With it the link is listed as rsync
+/// 3.5.2's `opendir()` lists it (flist.c:2373), and the confined unlink
+/// refuses each removal. Either way the outside tree is untouched.
 #[test]
-fn read_dir_swap_to_symlink_lists_but_removal_is_refused() {
+fn read_dir_swap_to_symlink_never_reaches_the_outside_tree() {
     let (_keep, parent) = test_support::create_canonical_tempdir();
 
     let outside = parent.join("outside");
@@ -126,20 +129,36 @@ fn read_dir_swap_to_symlink_lists_but_removal_is_refused() {
     std::fs::write(outside.join("sentinel"), b"do-not-touch").expect("sentinel");
 
     let dest = parent.join("dest");
-    std::fs::create_dir(&dest).expect("mkdir dest");
     let scan_target = dest.join("subdir");
+    std::fs::create_dir_all(&scan_target).expect("mkdir dest/subdir");
+    let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
+    let list = |links| {
+        read_dir_via_sandbox_or_fallback(
+            Some(&sandbox),
+            &dest,
+            Path::new("subdir"),
+            &scan_target,
+            links,
+        )
+    };
+    assert_eq!(list(SymlinkedDir::Refuse).expect("a directory").count(), 0);
+
+    std::fs::remove_dir(&scan_target).expect("rmdir subdir");
     symlink(&outside, &scan_target).expect("symlink swap");
 
-    let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
+    let err = list(SymlinkedDir::Refuse).expect_err("a swapped directory is not listed");
+    assert!(
+        err.raw_os_error() == Some(fast_io::errno::ELOOP)
+            || err.raw_os_error() == Some(fast_io::errno::ENOTDIR),
+        "expected ELOOP or ENOTDIR, got {err:?}"
+    );
 
-    let names: Vec<_> =
-        read_dir_via_sandbox_or_fallback(Some(&sandbox), &dest, Path::new("subdir"), &scan_target)
-            .expect("the listing follows the link")
-            .filter_map(Result::ok)
-            .map(|view| view.file_name().to_os_string())
-            .collect();
+    let names: Vec<_> = list(SymlinkedDir::Follow)
+        .expect("the listing follows the link")
+        .filter_map(Result::ok)
+        .map(|view| view.file_name().to_os_string())
+        .collect();
     assert_eq!(names, ["sentinel"]);
-
     let err = unlink_via_sandbox_or_fallback(
         Some(&sandbox),
         &dest,
@@ -169,8 +188,14 @@ fn read_dir_at_root_classifies_entries_for_dispatch() {
 
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
 
-    let outcome = read_dir_via_sandbox_or_fallback(Some(&sandbox), &root, Path::new(""), &root)
-        .expect("read_dir at root");
+    let outcome = read_dir_via_sandbox_or_fallback(
+        Some(&sandbox),
+        &root,
+        Path::new(""),
+        &root,
+        SymlinkedDir::Refuse,
+    )
+    .expect("read_dir at root");
     assert!(matches!(outcome, ReadDirOutcome::At(_)));
 
     let mut by_name: std::collections::HashMap<_, _> = outcome
@@ -204,9 +229,14 @@ fn sandbox_off_fallback_matches_std_for_legitimate_delete() {
     std::fs::write(dir.join("a"), b"a").expect("write a");
     std::fs::write(dir.join("b"), b"b").expect("write b");
 
-    let outcome =
-        read_dir_via_sandbox_or_fallback(None, &root, Path::new("subdir"), &dir).expect("read_dir");
-    assert!(matches!(outcome, ReadDirOutcome::Std(_)));
+    let outcome = read_dir_via_sandbox_or_fallback(
+        None,
+        &root,
+        Path::new("subdir"),
+        &dir,
+        SymlinkedDir::Refuse,
+    )
+    .expect("read_dir");
     let mut names: Vec<_> = outcome
         .map(|r| r.expect("entry").file_name().to_string_lossy().into_owned())
         .collect();

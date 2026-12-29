@@ -135,10 +135,11 @@ fn normalize_filename_for_compare(name: &std::ffi::OsStr) -> std::ffi::OsString 
     name.to_os_string()
 }
 
-/// Tracks directories that failed to create, or that `--existing` skipped.
+/// Tracks directories that failed to create, or that `--existing` or
+/// `--ignore-existing` skipped.
 ///
-/// Children of both kinds are skipped during incremental processing; only a
-/// failure is an error.
+/// The children of a failed directory and of one `--existing` skipped are
+/// skipped during incremental processing; only a failure is an error.
 /// Mirrors upstream rsync's behavior where `mkdir` failures cause the entire
 /// subtree to be skipped rather than producing cascading permission errors.
 #[derive(Debug, Default)]
@@ -149,6 +150,9 @@ pub(in crate::receiver) struct FailedDirectories {
     /// Directories `--existing` skipped because the destination lacks them.
     /// Their subtrees are skipped silently and are not failures.
     missing: std::collections::HashSet<std::path::PathBuf>,
+    /// Directories `--ignore-existing` skipped because something else has the
+    /// name. Only the name itself is skipped, not what is below it.
+    kept: std::collections::HashSet<std::path::PathBuf>,
 }
 
 impl FailedDirectories {
@@ -168,6 +172,22 @@ impl FailedDirectories {
     /// `FLAG_MISSING_DIR` without touching `io_error`.
     pub(in crate::receiver) fn mark_missing(&mut self, path: impl AsRef<std::path::Path>) {
         self.missing.insert(path.as_ref().to_path_buf());
+    }
+
+    /// Marks a directory as skipped because `--ignore-existing` keeps the entry
+    /// that has its name.
+    ///
+    /// upstream: generator.c:1821-1841 `recv_generator()` - goes to `cleanup`
+    /// without `skip_dir` or `FLAG_MISSING_DIR`, so the entries below are tried
+    /// and fail, or not, on their own.
+    pub(in crate::receiver) fn mark_kept(&mut self, path: impl AsRef<std::path::Path>) {
+        self.kept.insert(path.as_ref().to_path_buf());
+    }
+
+    /// Whether `entry_path` itself, not one of its ancestors, is a directory
+    /// whose name `--ignore-existing` left to another entry.
+    pub(in crate::receiver) fn is_kept(&self, entry_path: impl AsRef<std::path::Path>) -> bool {
+        self.kept.contains(entry_path.as_ref())
     }
 
     /// Checks if an entry path, or any of its ancestors, is a directory

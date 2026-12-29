@@ -311,6 +311,20 @@ mod failed_directories_tests {
         assert!(dirs.failed_ancestor("new/keep/this").is_none());
         assert_eq!(dirs.count(), 0);
     }
+    /// WHY: `--ignore-existing` skips one name. An entry below it that fails
+    /// must still count, so it is neither missing nor below a failure.
+    #[test]
+    fn a_kept_name_covers_neither_its_subtree_nor_a_failure() {
+        let mut dirs = FailedDirectories::new();
+        dirs.mark_kept("sub");
+        assert!(dirs.is_kept("sub"));
+        assert!(!dirs.is_kept("sub/g"));
+        assert!(!dirs.is_kept("subway"));
+        assert!(!dirs.is_missing_or_below("sub"));
+        assert!(!dirs.is_missing_or_below("sub/g"));
+        assert!(dirs.failed_ancestor("sub/g").is_none());
+        assert_eq!(dirs.count(), 0);
+    }
     #[test]
     fn failed_directories_are_not_missing() {
         let mut dirs = FailedDirectories::new();

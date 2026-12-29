@@ -109,6 +109,17 @@ impl DirEntryView {
     }
 }
 
+/// What [`read_dir_via_sandbox_or_fallback`] does with a symlink standing where
+/// the directory to list is expected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SymlinkedDir {
+    /// The listing fails, with the errno of the no-follow open.
+    Refuse,
+    /// `--keep-dirlinks`: the directory behind the symlink is listed, wherever
+    /// it is. Removing a listed name stays confined.
+    Follow,
+}
+
 /// Result of [`read_dir_via_sandbox_or_fallback`].
 ///
 /// The variant indicates which read path satisfied the call. Both
@@ -116,13 +127,13 @@ impl DirEntryView {
 /// on the variant without branching on the per-entry shape.
 #[derive(Debug)]
 pub enum ReadDirOutcome {
-    /// Sandbox-anchored listing collected via `openat(O_DIRECTORY |
-    /// O_NOFOLLOW)` + `fdopendir`. The whole listing is materialised up
+    /// Listing collected via `openat(O_DIRECTORY | O_NOFOLLOW)` +
+    /// `fdopendir`. The whole listing is materialised up
     /// front so the dirfd is released before the caller starts issuing
     /// per-entry actions (matches the `recursive_unlinkat` invariant).
     At(std::vec::IntoIter<DirEntryView>),
-    /// Path-based [`std::fs::read_dir`] iterator used when the sandbox
-    /// was unavailable or the path does not lie beneath it.
+    /// Path-based [`std::fs::read_dir`] iterator, which follows symlinks: the
+    /// destination root without a sandbox, or [`SymlinkedDir::Follow`].
     Std(std::fs::ReadDir),
 }
 
@@ -171,14 +182,14 @@ impl Iterator for ReadDirOutcome {
 /// - A nested directory opens the same way against its held or anchored
 ///   parent (the arms shared with the other `*_via_sandbox_or_fallback`
 ///   helpers).
-/// - When an anchored open fails - a symlink in the path is the usual cause -
-///   the listing is retried with [`std::fs::read_dir`], which follows
-///   symlinks as upstream's `opendir()` does, and that verdict is reported.
-///   Listing is not the confinement boundary: every removal of a listed
-///   name goes through the confined unlink helpers.
 /// - Without a sandbox, or for a path that is not
-///   `dest_dir.join(relative_path)`, the helper falls back to
-///   [`std::fs::read_dir`] on `target_path`.
+///   `dest_dir.join(relative_path)`, `target_path` is opened with the same
+///   flags. Only the destination root itself is opened following symlinks:
+///   the operator named it.
+/// - Under [`SymlinkedDir::Follow`] a failed no-follow open is retried with
+///   [`std::fs::read_dir`], as upstream's `opendir()` follows, and that
+///   verdict is reported. Listing is not the confinement boundary: every
+///   removal of a listed name goes through the confined unlink helpers.
 ///
 /// The sandbox-anchored branch materialises the full listing up front
 /// (matching the `recursive_unlinkat` invariant) so the dirfd is closed
@@ -188,6 +199,7 @@ impl Iterator for ReadDirOutcome {
 /// # Errors
 ///
 /// Surfaces the underlying syscall error verbatim. Notable cases:
+/// - `ENOTDIR` or `ELOOP` when the leaf is a symlink and `links` refuses it.
 /// - `ENOENT` when `target_path` does not exist.
 /// - `EACCES` when the caller lacks search permission on the leaf or
 ///   the parent dirfd.
@@ -196,11 +208,14 @@ pub fn read_dir_via_sandbox_or_fallback(
     dest_dir: &Path,
     relative_path: &Path,
     target_path: &Path,
+    links: SymlinkedDir,
 ) -> io::Result<ReadDirOutcome> {
-    if let Some(sandbox) = sandbox
-        && (relative_path.as_os_str().is_empty() || relative_path == Path::new("."))
+    if (relative_path.as_os_str().is_empty() || relative_path == Path::new("."))
         && dest_dir == target_path
     {
+        let Some(sandbox) = sandbox else {
+            return std::fs::read_dir(target_path).map(ReadDirOutcome::Std);
+        };
         let parent = sandbox.current_dirfd();
         let dir_handle = openat_dot(parent)?;
         let entries = read_dir_entry_views(dir_handle, parent, None)?;
@@ -212,22 +227,33 @@ pub fn read_dir_via_sandbox_or_fallback(
         dest_dir,
         relative_path,
         target_path,
-        |parent, leaf| {
-            let dir_handle = openat(
-                parent,
-                leaf,
-                libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_RDONLY | libc::O_CLOEXEC,
-                0,
-            )?;
-            read_dir_entry_views(dir_handle, parent, Some(leaf))
-        },
-    );
-    // upstream: flist.c:2373 - get_dirlist() lists through a plain opendir(),
-    // which follows symlinks; the removals that follow stay confined.
-    match listed {
-        Ok(Some(entries)) => Ok(ReadDirOutcome::At(entries.into_iter())),
-        Ok(None) | Err(_) => std::fs::read_dir(target_path).map(ReadDirOutcome::Std),
+        list_dir_nofollow,
+    )
+    .and_then(|anchored| match anchored {
+        Some(entries) => Ok(entries),
+        None => list_dir_nofollow(nix::fcntl::AT_FDCWD, target_path.as_os_str()),
+    });
+    match (listed, links) {
+        (Ok(entries), _) => Ok(ReadDirOutcome::At(entries.into_iter())),
+        (Err(error), SymlinkedDir::Refuse) => Err(error),
+        // upstream: flist.c:2373 - get_dirlist() lists through a plain
+        // opendir(), which follows symlinks.
+        (Err(_), SymlinkedDir::Follow) => std::fs::read_dir(target_path).map(ReadDirOutcome::Std),
     }
+}
+
+/// Lists the directory `leaf` below `parent`, refusing a symlink at `leaf`.
+///
+/// The open is the check: nothing can be put in the directory's place between
+/// the two. `O_DIRECTORY` also keeps a FIFO from blocking it.
+fn list_dir_nofollow(parent: BorrowedFd<'_>, leaf: &OsStr) -> io::Result<Vec<DirEntryView>> {
+    let dir_handle = openat(
+        parent,
+        leaf,
+        libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_RDONLY | libc::O_CLOEXEC,
+        0,
+    )?;
+    read_dir_entry_views(dir_handle, parent, Some(leaf))
 }
 
 /// Lists the directory `dir` refers to, without `.` and `..`, classifying

@@ -824,10 +824,17 @@ fn a_doubled_x_leaves_the_parent_of_a_mount_point_to_its_rmdir() {
 #[test]
 fn a_doubled_x_names_a_mount_point_as_skipped_from_the_listing() {
     for (level, expected) in [
-        (1, vec!["cannot delete mount point: top/m"]),
+        (
+            1,
+            vec![
+                "cannot delete mount point: m",
+                "cannot delete mount point: top/m",
+            ],
+        ),
         (
             2,
             vec![
+                "[generator] skipping mount-point dir m",
                 "[generator] skipping mount-point dir top/kept",
                 "[generator] skipping mount-point dir top/m",
             ],
@@ -835,11 +842,15 @@ fn a_doubled_x_names_a_mount_point_as_skipped_from_the_listing() {
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let dest = tmp.path();
-        populate(dest, &["top/kept/extra", "top/m/f", "top/stale"]);
+        populate(dest, &["m/f", "top/kept/extra", "top/m/f", "top/stale"]);
         let mut config = config(dest, Timing::During);
         config.flags.one_file_system = level;
-        let mut ctx = receiver(config, vec![top("top"), dir("top/kept")]);
-        mount(&mut ctx, dest, &[("top/kept", OTHER), ("top/m", OTHER)]);
+        let mut ctx = receiver(config, vec![top("."), dir("top"), dir("top/kept")]);
+        mount(
+            &mut ctx,
+            dest,
+            &[("m", OTHER), ("top/kept", OTHER), ("top/m", OTHER)],
+        );
 
         let mut lines = mount_notices(|| {
             sweep(&mut ctx, dest, Timing::During);

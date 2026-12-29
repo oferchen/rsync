@@ -197,12 +197,15 @@ impl ReceiverContext {
 
             // upstream: generator.c:1794-1843 - the existence gate precedes
             // the symlink branch and reads the pre-replace lstat.
-            if self.skip_non_regular_by_existence_gate(
-                &mut *writer,
-                entry,
-                dest_dir,
-                &dest_dir.join(relative_path),
-            ) {
+            if self
+                .skip_non_regular_by_existence_gate(
+                    &mut *writer,
+                    entry,
+                    dest_dir,
+                    &dest_dir.join(relative_path),
+                )
+                .is_some()
+            {
                 continue;
             }
 
@@ -569,12 +572,15 @@ impl ReceiverContext {
 
             // upstream: generator.c:1794-1843 - the existence gate precedes
             // the symlink branch and reads the pre-replace lstat.
-            if self.skip_non_regular_by_existence_gate(
-                &mut *writer,
-                entry,
-                dest_dir,
-                &dest_dir.join(relative_path),
-            ) {
+            if self
+                .skip_non_regular_by_existence_gate(
+                    &mut *writer,
+                    entry,
+                    dest_dir,
+                    &dest_dir.join(relative_path),
+                )
+                .is_some()
+            {
                 continue;
             }
 

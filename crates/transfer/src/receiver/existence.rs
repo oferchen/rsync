@@ -33,7 +33,7 @@ impl ReceiverContext {
 
     /// Applies the existence gate to a non-regular entry (directory, symlink,
     /// device or special) at `dest_path` and emits the SKIP notice, returning
-    /// `true` when the entry is skipped.
+    /// why the entry is skipped, or `None` when it is not.
     ///
     /// upstream: generator.c:1782 gen_entry_stat() - the destination is read
     /// with `link_stat()`, so a destination symlink counts as present even when
@@ -46,10 +46,10 @@ impl ReceiverContext {
         entry: &FileEntry,
         dest_dir: &Path,
         dest_path: &Path,
-    ) -> bool {
+    ) -> Option<ExistenceSkip> {
         if !self.config.file_selection.existing_only && !self.config.file_selection.ignore_existing
         {
-            return false;
+            return None;
         }
         let mut stat = fs::symlink_metadata(dest_path).map(fast_io::EntryMetadata::from);
         if entry.is_dir()
@@ -60,15 +60,13 @@ impl ReceiverContext {
         {
             stat = fs::metadata(dest_path).map(fast_io::EntryMetadata::from);
         }
-        let Some(skip) = self.existence_skip(entry, DestinationEntry::from_lstat(&stat)) else {
-            return false;
-        };
+        let skip = self.existence_skip(entry, DestinationEntry::from_lstat(&stat))?;
         self.emit_existence_skip_notice(writer, entry, dest_dir, skip, || {
             stat.as_ref().map_or("", |meta| {
                 non_regular_exists_reason(self, entry, dest_path, meta)
             })
         });
-        true
+        Some(skip)
     }
 
     /// Reports whether `--existing` keeps the hard-link follower `entry` from

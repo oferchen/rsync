@@ -268,6 +268,32 @@ impl ReceiverContext {
             )?;
             (metadata_errors, stats)
         } else {
+            let (num_dirs, num_symlinks, num_devices, num_specials) = self.file_type_counts();
+            let mut stats = TransferStats {
+                files_listed: file_count,
+                num_dirs,
+                num_symlinks,
+                num_devices,
+                num_specials,
+                entries_received: file_count as u64,
+                io_error: self.flist_reader_io_error() | self.flist_io_error,
+                ..Default::default()
+            };
+
+            // upstream: generator.c:2322-2323 - the --delete-before pass ends
+            // before generate_files() makes the first directory. A directory
+            // made below a kept symlink would be extraneous where it lies.
+            if self.delete_pass_is_early() && self.config.deletion.delete_before {
+                self.run_receiver_delete_pass(
+                    super::DeletePassPhase::Early,
+                    dest_dir,
+                    #[cfg(unix)]
+                    sandbox.as_ref(),
+                    writer,
+                    &mut stats,
+                )?;
+            }
+
             // Generator half: create directories, symlinks and specials, then the
             // quick-check walk that applies metadata-only fixes for up-to-date
             // entries. upstream runs the real generator locally on --read-batch
@@ -310,24 +336,12 @@ impl ReceiverContext {
                 writer,
             )?;
 
-            let (num_dirs, num_symlinks, num_devices, num_specials) = self.file_type_counts();
-            let mut stats = TransferStats {
-                files_listed: file_count,
-                num_dirs,
-                num_symlinks,
-                num_devices,
-                num_specials,
-                entries_received: file_count as u64,
-                io_error: self.flist_reader_io_error() | self.flist_io_error,
-                ..Default::default()
-            };
+            stats.io_error |= self.flist_reader_io_error() | self.flist_io_error;
 
-            // upstream: generator.c:2839-2840 - `do_delete_pass()` runs regardless
-            // of read_batch (the replaying generator forks and runs locally,
-            // main.c:652-664). --delete-before / --delete-during sweep here, before
-            // the row loop, exactly as the network drivers do (pipelined.rs Early);
-            // --delete-after / --delete-delay defer to the late site below.
-            if self.delete_pass_is_early() {
+            // upstream: generator.c:2315-2327 - --delete-during and the
+            // --delete-delay decision belong to the walk; the late modes finish
+            // below, exactly as in the network drivers (pipelined.rs).
+            if self.delete_pass_is_early() && !self.config.deletion.delete_before {
                 self.run_receiver_delete_pass(
                     super::DeletePassPhase::Early,
                     dest_dir,

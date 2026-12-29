@@ -139,6 +139,9 @@ enum Decision {
     SkippedHardLink,
     /// An identical `--compare-dest` file stands for it; the name stays absent.
     LeftInReference,
+    /// The destination could not be stat'ed. A later member of its hard-link
+    /// group is decided as usual, and this one is linked to it.
+    StatFailed,
     /// The file is left alone for any other reason.
     Skipped,
 }
@@ -464,6 +467,18 @@ impl ReceiverContext {
         let mut files_to_transfer = Vec::with_capacity(stat_results.len() / 4 + 1);
         let mut pending = stat_results;
         let mut stood_in = false;
+        // Built on the first failed stat of a hard-linked file only.
+        let last_members = std::cell::OnceCell::new();
+        let has_later_member = |idx: usize, entry: &FileEntry| {
+            self.config.flags.hard_links
+                && entry.hlinked()
+                && entry.hardlink_idx().is_some_and(|gnum| {
+                    last_members
+                        .get_or_init(|| self.last_hardlink_members(range.start))
+                        .get(&gnum)
+                        .is_some_and(|&last| last > idx)
+                })
+        };
         while !pending.is_empty() {
             let mut resweep = false;
             for (idx, file_path, stat_result) in std::mem::take(&mut pending) {
@@ -475,20 +490,16 @@ impl ReceiverContext {
                 }
                 let decision = 'decide: {
                     // upstream: generator.c:2196-2265 - a stat that failed for any
-                    // reason but ENOENT is reported and the file skipped; only a
-                    // missing destination proceeds as new. With --*-dest the report
-                    // waits for try_dests_reg(), which runs for any failed stat.
+                    // reason but ENOENT is reported and the file skipped, once
+                    // the size bounds and try_dests_reg() have had their say;
+                    // only a missing destination proceeds as new.
                     let mut stat_error = None;
                     let mut dest_meta = match stat_result {
                         Ok(meta) => Some(meta),
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                        Err(error) if has_reference_dirs => {
+                        Err(error) => {
                             stat_error = Some(error);
                             None
-                        }
-                        Err(error) => {
-                            self.report_dest_stat_failure(writer, dest_dir, &file_path, &error);
-                            break 'decide Decision::Skipped;
                         }
                     };
                     // upstream: generator.c:1430-1436 - under --fake-super the
@@ -658,18 +669,27 @@ impl ReceiverContext {
                             }
                             // upstream: generator.c:2202-2206 - j >= 0 transfers
                             // against the alt basis with statret = 0.
-                            ReferenceOutcome::Basis => {}
-                            // upstream: generator.c:2254-2264 - j == -1 leaves the
-                            // failed stat to be reported.
-                            ReferenceOutcome::Unmatched => {
-                                if let Some(error) = stat_error {
-                                    self.report_dest_stat_failure(
-                                        writer, dest_dir, &file_path, &error,
-                                    );
-                                    break 'decide Decision::Skipped;
-                                }
-                            }
+                            ReferenceOutcome::Basis => stat_error = None,
+                            ReferenceOutcome::Unmatched => {}
                         }
+                    }
+                    // upstream: generator.c:2254-2264 - a member that is not the
+                    // last of its hard-link group waits for a later one before
+                    // the errno is looked at.
+                    if let Some(error) = stat_error {
+                        if has_later_member(idx, entry) {
+                            self.note_hardlink_waits(idx, entry);
+                        } else {
+                            self.report_waiting_members(
+                                writer,
+                                dest_dir,
+                                #[cfg(unix)]
+                                sandbox,
+                                entry,
+                            );
+                            self.report_dest_stat_failure(writer, dest_dir, &file_path, &error);
+                        }
+                        break 'decide Decision::StatFailed;
                     }
                     // upstream: generator.c:2189-2194 -
                     //   `if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
@@ -756,11 +776,22 @@ impl ReceiverContext {
                     Decision::SkippedHardLink => {
                         self.note_hardlink_skipped(idx, entry);
                         resweep |= entry.hlinked();
+                        // upstream: generator.c:2585-2606 - once the last member
+                        // is skipped, the ones that wait are decided again.
+                        if self.hardlink_waits(entry) && !has_later_member(idx, entry) {
+                            self.report_waiting_members(
+                                writer,
+                                dest_dir,
+                                #[cfg(unix)]
+                                sandbox,
+                                entry,
+                            );
+                        }
                     }
                     // upstream: generator.c:2197-2202 - the name stays absent
                     // without FLAG_SKIP_HLINK, so a later member is decided as
                     // usual and this one is linked to it.
-                    Decision::LeftInReference => {
+                    Decision::LeftInReference | Decision::StatFailed => {
                         self.note_hardlink_deferred(idx, entry);
                         resweep |= entry.hlinked();
                     }
@@ -1003,12 +1034,9 @@ impl ReceiverContext {
             // `do_xfers` split for every file type; regular files were gated
             // in the candidate pass.
             if !entry.is_file()
-                && self.skip_non_regular_by_existence_gate(
-                    &mut *writer,
-                    entry,
-                    dest_dir,
-                    &dest_path,
-                )
+                && self
+                    .skip_non_regular_by_existence_gate(&mut *writer, entry, dest_dir, &dest_path)
+                    .is_some()
             {
                 continue;
             }
@@ -1775,6 +1803,30 @@ impl ReceiverContext {
         // EXDEV is oc's internal escape signal.
         let shown = fast_io::refusal_errno::reported_refusal(error);
         let _ = self.emit_generator_error_xfer(writer, &what, shown.as_ref().unwrap_or(error));
+    }
+
+    /// Reports the failed stat of every member of `last`'s hard-link group that
+    /// waited for a later one, when the last member was not delivered either.
+    ///
+    /// upstream: generator.c:2585-2606 `handle_skipped_hlink()` runs
+    /// `recv_generator()` again for the member that waits.
+    fn report_waiting_members<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+        dest_dir: &Path,
+        #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
+        last: &FileEntry,
+    ) {
+        for idx in self.take_waiting_hardlinks(last) {
+            let file_path = dest_dir.join(self.file_list[idx].path());
+            #[cfg(unix)]
+            let stat = super::super::directory::dest_lstat(sandbox, dest_dir, &file_path, false);
+            #[cfg(not(unix))]
+            let stat = fs::symlink_metadata(&file_path);
+            if let Err(error) = stat {
+                self.report_dest_stat_failure(writer, dest_dir, &file_path, &error);
+            }
+        }
     }
 
     /// Applies the `--existing` / `--ignore-existing` gate to a regular file and
