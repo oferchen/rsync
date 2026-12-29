@@ -1195,7 +1195,7 @@ mod pause_tests {
         assert!(f.log.borrow().pauses.is_empty(), "nothing to wait for yet");
         assert_eq!(writer.write(&[0; 4 * PIECE]).unwrap(), PIECE);
 
-        let rest = PIECE_TIME - Duration::from_millis(10);
+        let rest = PIECE_TIME.saturating_sub(Duration::from_millis(10));
         assert_eq!(f.log.borrow().pauses, [(true, PIECE_TIME), (true, rest)]);
         assert_eq!(f.read.load(Ordering::Relaxed), 7);
     }

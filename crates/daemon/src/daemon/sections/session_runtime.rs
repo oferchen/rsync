@@ -841,7 +841,6 @@ fn handle_binary_session(
     mut stream: DaemonStream,
     log_sink: Option<SharedLogSink>,
 ) -> io::Result<()> {
-
     let mut client_bytes = [0u8; 4];
     stream.read_exact(&mut client_bytes)?;
     // upstream: io.c read_int() uses IVAL which is little-endian

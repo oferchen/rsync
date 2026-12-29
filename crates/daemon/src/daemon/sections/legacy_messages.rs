@@ -40,11 +40,7 @@ impl LegacyMessageCache {
         }
     }
 
-    fn write(
-        &self,
-        stream: &mut DaemonStream,
-        message: LegacyDaemonMessage<'_>,
-    ) -> io::Result<()> {
+    fn write(&self, stream: &mut DaemonStream, message: LegacyDaemonMessage<'_>) -> io::Result<()> {
         let rendered = self.render(message);
         stream.write_all(rendered.as_bytes())
     }

@@ -757,12 +757,7 @@ fn process_approved_module(
     if module.effective_munge_symlinks()
         && let Some((error, exit)) = munge_prefix_refusal(&munge_prefix_dir(&module.definition))
     {
-        send_error(
-            ctx.reader.get_mut(),
-            &error,
-            exit,
-            ctx.session_exit_code,
-        )?;
+        send_error(ctx.reader.get_mut(), &error, exit, ctx.session_exit_code)?;
         let host_owned = ctx.host_display().to_owned();
         run_post_xfer_finalizer(
             ctx,
