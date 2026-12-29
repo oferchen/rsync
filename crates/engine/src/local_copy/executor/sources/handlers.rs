@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::local_copy::{
     CopyContext, LocalCopyAction, LocalCopyArgumentError, LocalCopyError, LocalCopyMetadata,
-    LocalCopyPlan, LocalCopyRecord,
+    LocalCopyRecord,
 };
 use crate::local_copy::{is_device, is_fifo};
 use ::metadata::MetadataOptions;
@@ -17,7 +17,7 @@ use super::super::{
     copy_directory_walk_one_level, copy_fifo, copy_file, copy_symlink, non_empty_path,
     prefetch_operand_checksum, symlink_target_is_safe, transcode_filename_component,
 };
-use super::destination::{compute_special_target_path, compute_target_path};
+use super::destination::compute_target_path;
 use super::metadata::resolve_effective_metadata;
 use super::types::SourceProcessingContext;
 
@@ -307,7 +307,6 @@ pub(super) fn handle_symlink_copy(
     destination_base: &Path,
     name: &std::ffi::OsStr,
     destination_behaves_like_directory: bool,
-    prefer_root_destination: bool,
 ) -> Result<(), LocalCopyError> {
     // upstream: generator.c:2020 list_file_entry() lists every flist entry,
     // so `--list-only` must record the symlink (dry-run only reports it) even
@@ -316,12 +315,11 @@ pub(super) fn handle_symlink_copy(
         || context.list_only_enabled()
         || dereferences_unsafe_operand(context, source_path, record_path)
     {
-        let target = compute_special_target_path(
+        let target = compute_target_path(
             destination_path,
             destination_base,
             name,
             destination_behaves_like_directory,
-            prefer_root_destination,
             context.options().iconv(),
         );
 
@@ -374,7 +372,6 @@ pub(super) fn handle_fifo_copy(
     destination_base: &Path,
     name: &std::ffi::OsStr,
     destination_behaves_like_directory: bool,
-    prefer_root_destination: bool,
 ) -> Result<bool, LocalCopyError> {
     // upstream: generator.c:2020 list_file_entry() lists FIFOs/sockets in
     // `--list-only` output regardless of `--specials`; a real transfer without
@@ -384,12 +381,11 @@ pub(super) fn handle_fifo_copy(
         return Ok(true);
     }
 
-    let target = compute_special_target_path(
+    let target = compute_target_path(
         destination_path,
         destination_base,
         name,
         destination_behaves_like_directory,
-        prefer_root_destination,
         context.options().iconv(),
     );
 
@@ -419,14 +415,12 @@ pub(super) fn handle_device_copy(
     destination_base: &Path,
     name: &std::ffi::OsStr,
     destination_behaves_like_directory: bool,
-    prefer_root_destination: bool,
 ) -> Result<bool, LocalCopyError> {
-    let target = compute_special_target_path(
+    let target = compute_target_path(
         destination_path,
         destination_base,
         name,
         destination_behaves_like_directory,
-        prefer_root_destination,
         context.options().iconv(),
     );
 
@@ -462,7 +456,6 @@ pub(super) fn handle_device_copy(
 pub(super) fn handle_non_directory_source(
     context: &mut CopyContext,
     proc_ctx: &SourceProcessingContext<'_>,
-    plan: &LocalCopyPlan,
 ) -> Result<(), LocalCopyError> {
     let source_path = proc_ctx.source_path;
     let metadata = &proc_ctx.metadata;
@@ -488,13 +481,6 @@ pub(super) fn handle_non_directory_source(
         return Ok(());
     }
 
-    let prefer_root_destination = proc_ctx.destination_behaves_like_directory
-        && context.force_replacements_enabled()
-        && !proc_ctx.multiple_sources
-        && !plan.destination_spec().force_directory()
-        && proc_ctx.relative_parent.is_none()
-        && !proc_ctx.source.copy_contents();
-
     let record_path = non_empty_path(relative.as_path());
     let metadata_options = context.metadata_options();
     let placeholder = placeholder_kind(context, source_path, effective_type)?;
@@ -505,8 +491,6 @@ pub(super) fn handle_non_directory_source(
             &proc_ctx.destination_base,
             name,
             proc_ctx.destination_behaves_like_directory,
-            prefer_root_destination,
-            false,
             context.options().iconv(),
         );
         // upstream: flist.c:3710-3728 flist_sort_and_clean() - a later
@@ -551,8 +535,6 @@ pub(super) fn handle_non_directory_source(
             &proc_ctx.destination_base,
             name,
             proc_ctx.destination_behaves_like_directory,
-            prefer_root_destination,
-            true,
             context.options().iconv(),
         );
         context.note_delete_top_dir(&target);
@@ -579,7 +561,6 @@ pub(super) fn handle_non_directory_source(
             &proc_ctx.destination_base,
             name,
             proc_ctx.destination_behaves_like_directory,
-            prefer_root_destination,
         )?;
     } else if is_fifo(effective_type) || placeholder == Some(Placeholder::Special) {
         if handle_fifo_copy(
@@ -592,7 +573,6 @@ pub(super) fn handle_non_directory_source(
             &proc_ctx.destination_base,
             name,
             proc_ctx.destination_behaves_like_directory,
-            prefer_root_destination,
         )? {
             return Ok(());
         }
@@ -607,7 +587,6 @@ pub(super) fn handle_non_directory_source(
             &proc_ctx.destination_base,
             name,
             proc_ctx.destination_behaves_like_directory,
-            prefer_root_destination,
         )? {
             return Ok(());
         }

@@ -29,11 +29,9 @@ pub(super) struct SourceProcessingContext<'a> {
     pub(super) metadata: Metadata,
     pub(super) file_type: FileType,
     pub(super) relative_root: Option<PathBuf>,
-    pub(super) relative_parent: Option<PathBuf>,
     pub(super) destination_path: &'a Path,
     pub(super) destination_base: PathBuf,
     pub(super) destination_behaves_like_directory: bool,
-    pub(super) multiple_sources: bool,
     pub(super) root_device: Option<u64>,
 }
 

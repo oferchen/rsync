@@ -626,12 +626,12 @@ fn execute_socket_replaces_directory_when_force_enabled() {
     let source_socket = temp.path().join("source.sock");
     mksocket_for_tests(&source_socket).expect("mksocket");
 
-    let dest_socket = temp.path().join("dest.sock");
+    let dest_socket = temp.path().join("dest").join("source.sock");
     fs::create_dir_all(&dest_socket).expect("create conflicting directory");
 
     let operands = vec![
         source_socket.into_os_string(),
-        dest_socket.clone().into_os_string(),
+        temp.path().join("dest").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 

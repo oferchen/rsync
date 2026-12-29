@@ -178,6 +178,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A local copy into a destination that is a symlink to a directory writes into that directory. On Windows nothing was copied (#9574)
 - With `--inplace --remove-source-files` the source stays when the length of the destination file cannot be set; rsync 3.5.2 removes it (#9567)
 - With several sources, a file whose name is a directory at the destination is no longer skipped without a message: an empty directory is replaced, others are reported with exit 23. With `-R`, `--files-from`, `-L`, `-k` or `--copy-unsafe-links` it is still skipped (#9201)
+- `--force FILE DIR` writes `DIR/FILE`, as rsync does. A local copy of a single file, symlink, device or FIFO deleted `DIR` with everything in it and put the entry in its place, exit 0; oc-rsync 0.6.4 does so too (#9832)
 - An existing file is no longer replaced by a directory when the copy would put more than one entry there; exit 3 (#8410)
 - `--relative` works below a parent directory whose owner may not read, write or search it. Nothing below it was copied, exit 23, and with `--perms` and a read-only parent in the source only the first of several sources arrived (#9752, #9761, #9798)
 - With `--files-from`, `--delay-updates` and `--remove-source-files`, every copied file is removed from the source again when the lines have different `/./` directories. When such a directory cannot be entered any more, its files stay, with a message and exit 23 (#9710)

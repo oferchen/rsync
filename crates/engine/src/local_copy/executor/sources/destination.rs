@@ -257,7 +257,13 @@ fn is_symlink_refusal(_path: &Path, _mkpath: bool, _error: &io::Error) -> bool {
     false
 }
 
-/// Computes the target path for a non-directory entry.
+/// Computes the target path of a single source.
+///
+/// A destination that is a directory gets the entry under its own name, also
+/// with `--force`, which only lets it replace a directory of that name.
+///
+/// upstream: rsync 3.5.3 main.c `get_local_name()` enters an existing directory
+/// and returns no local name.
 ///
 /// When an `--iconv` converter is supplied, the source filename component
 /// `name` is transcoded with [`transcode_filename_component`] before being
@@ -269,32 +275,9 @@ pub(super) fn compute_target_path(
     destination_base: &Path,
     name: &std::ffi::OsStr,
     destination_behaves_like_directory: bool,
-    prefer_root_destination: bool,
-    is_directory: bool,
     iconv: Option<&FilenameConverter>,
 ) -> PathBuf {
-    if destination_behaves_like_directory && (!prefer_root_destination || is_directory) {
-        let converted = transcode_filename_component(name, iconv);
-        destination_base.join(Path::new(&*converted))
-    } else {
-        destination_path.to_path_buf()
-    }
-}
-
-/// Computes the target path for special entries (symlinks, FIFOs, devices).
-///
-/// These entries don't use the directory-specific logic that regular files use.
-/// The `iconv` parameter applies the same LOCAL -> REMOTE transcoding the
-/// per-directory path uses; see [`compute_target_path`].
-pub(super) fn compute_special_target_path(
-    destination_path: &Path,
-    destination_base: &Path,
-    name: &std::ffi::OsStr,
-    destination_behaves_like_directory: bool,
-    prefer_root_destination: bool,
-    iconv: Option<&FilenameConverter>,
-) -> PathBuf {
-    if destination_behaves_like_directory && !prefer_root_destination {
+    if destination_behaves_like_directory {
         let converted = transcode_filename_component(name, iconv);
         destination_base.join(Path::new(&*converted))
     } else {
