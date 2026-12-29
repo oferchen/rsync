@@ -909,3 +909,44 @@ fn inc_recurse_delete_matches_whole_list_delete() {
         format!("{:?}", whole.delete_stats)
     );
 }
+
+/// With `-H --delete` the receiver reads ahead before it deletes, so a source
+/// directory further on that cannot be read stops the deletion at the top.
+///
+/// WHY: without the lookahead the extra files at the top are gone before the
+/// error is known, exit 23 either way. The error has to arrive with the list of
+/// the directory that failed, so the sender lists each directory when it sends
+/// it; that producer does not take `-H`, which only the receiver needs here. The
+/// run without `-H` proves that the error does come too late for the top.
+///
+/// The error is a symlink loop under `--copy-links`, which root cannot read
+/// either.
+///
+/// upstream: generator.c `generate_files()` - `while (!flist_eof && file_total <
+/// MIN_FILECNT_LOOKAHEAD/2) wait_for_receiver();`
+#[test]
+fn hard_links_read_ahead_before_deleting() {
+    let _lazy = platform::env::EnvGuard::set("OC_RSYNC_LAZY_FLIST", "1");
+    for (opts, kept) in [("rH", true), ("r", false)] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        for dir in [src.join("a"), src.join("zz"), dst.join("stale")] {
+            fs::create_dir_all(dir).expect("create dir");
+        }
+        fs::write(src.join("a/f"), b"f").expect("write source file");
+        std::os::unix::fs::symlink("loop", src.join("zz/loop")).expect("create loop");
+        fs::write(dst.join("stale/s"), b"old").expect("write extra file");
+
+        let stats = forced_inc_recurse_pull_with(&src, &dst, opts, |sender, receiver| {
+            sender.flags.hard_links = false;
+            sender.flags.copy_links = true;
+            sender.flags.delete = true;
+            receiver.flags.copy_links = true;
+            receiver.flags.delete = true;
+        });
+
+        assert_ne!(stats.io_error, 0, "-{opts}: the source error must arrive");
+        assert!(dst.join("a/f").exists(), "-{opts}: the rest is copied");
+        assert_eq!(dst.join("stale/s").exists(), kept, "-{opts}: extra file");
+    }
+}
