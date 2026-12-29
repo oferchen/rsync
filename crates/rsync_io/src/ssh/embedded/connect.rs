@@ -18,6 +18,7 @@ use super::cipher;
 use super::config::SshConfig;
 use super::error::SshError;
 use super::handler::{HostKeyOptions, SshClientHandler};
+use super::inbound::{InputReceiver, InputSender, Refused, UnreadInput, input_queue};
 use super::proxy::{ProxyDial, expand_proxy_tokens, spawn_proxy_command};
 use super::resolve::resolve_host;
 use super::sync_bridge::{ChunkPool, DEFAULT_CHANNEL_CAPACITY, drain_into};
@@ -79,12 +80,12 @@ pub enum RemoteExit {
 
 /// Synchronous reader wrapping data received from the SSH channel.
 ///
-/// Receives channel data chunks via a bounded sync channel and presents
-/// them through `std::io::Read`. Each chunk is the `Bytes` russh decoded,
+/// Receives channel data chunks via the input queue (see [`UnreadInput`]) and
+/// presents them through `std::io::Read`. Each chunk is the `Bytes` russh decoded,
 /// moved across the queue without a copy; partial reads keep the unread tail
 /// for the next call.
 pub struct ChannelReader {
-    rx: std::sync::mpsc::Receiver<Bytes>,
+    input: InputReceiver,
     /// Unread tail of the current chunk; empty when the next read must
     /// receive a fresh chunk.
     pending: Bytes,
@@ -94,11 +95,11 @@ pub struct ChannelReader {
 
 impl ChannelReader {
     fn new(
-        rx: std::sync::mpsc::Receiver<Bytes>,
+        input: InputReceiver,
         exit_rx: std::sync::mpsc::Receiver<Option<RemoteExit>>,
     ) -> Self {
         Self {
-            rx,
+            input,
             pending: Bytes::new(),
             exit_rx,
         }
@@ -108,9 +109,9 @@ impl ChannelReader {
 impl std::io::Read for ChannelReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.pending.is_empty() {
-            match self.rx.recv() {
-                Ok(data) => self.pending = data,
-                Err(_) => return Ok(0), // Channel closed = EOF
+            match self.input.take() {
+                Some(data) => self.pending = data,
+                None => return Ok(0), // Channel closed = EOF
             }
         }
         Ok(drain_into(&mut self.pending, buf))
@@ -154,7 +155,7 @@ impl ChannelReader {
             } else {
                 deadline - now
             };
-            match self.rx.recv_timeout(remaining) {
+            match self.input.take_within(remaining) {
                 Ok(_chunk) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => {
@@ -162,6 +163,14 @@ impl ChannelReader {
                 }
             }
         }
+    }
+
+    /// The reason when the bridge ended the connection because the server passed
+    /// the limit of [`UnreadInput::KeepUpTo`]. Reads and writes then only find a
+    /// closed stream.
+    #[must_use]
+    pub fn limit_error(&self) -> Option<std::io::Error> {
+        self.input.limit_error()
     }
 
     /// Waits up to `budget` for the bridge to report how the remote command
@@ -239,6 +248,7 @@ impl std::io::Write for ChannelWriter {
 /// * `remote_command` - Shell command to execute on the remote host
 /// * `stdin_data` - Optional data to send over stdin immediately after exec
 ///   (used for secluded-args delivery)
+/// * `unread_input` - What to do with input that is not read yet
 ///
 /// # Errors
 ///
@@ -248,8 +258,9 @@ pub fn connect_and_exec(
     ssh_config: &SshConfig,
     remote_command: &str,
     stdin_data: Option<&[u8]>,
+    unread_input: UnreadInput,
 ) -> Result<(ChannelReader, ChannelWriter), SshError> {
-    let (data_tx, data_rx) = std::sync::mpsc::sync_channel::<Bytes>(DEFAULT_CHANNEL_CAPACITY);
+    let (input_tx, input_rx) = input_queue(unread_input);
     let (write_tx, write_rx) = tokio::sync::mpsc::channel::<Bytes>(DEFAULT_CHANNEL_CAPACITY);
     let (setup_tx, setup_rx) = std::sync::mpsc::sync_channel::<Result<(), SshError>>(1);
     let (exit_tx, exit_rx) = std::sync::mpsc::sync_channel::<Option<RemoteExit>>(1);
@@ -278,7 +289,7 @@ pub fn connect_and_exec(
                 &ssh_config,
                 &remote_command,
                 stdin_data.as_deref(),
-                data_tx,
+                input_tx,
                 write_rx,
                 setup_tx,
                 exit_tx,
@@ -293,7 +304,7 @@ pub fn connect_and_exec(
     })??;
 
     Ok((
-        ChannelReader::new(data_rx, exit_rx),
+        ChannelReader::new(input_rx, exit_rx),
         ChannelWriter::new(write_tx),
     ))
 }
@@ -334,12 +345,12 @@ async fn bridge_main(
     ssh_config: &SshConfig,
     remote_command: &str,
     stdin_data: Option<&[u8]>,
-    data_tx: std::sync::mpsc::SyncSender<Bytes>,
+    input: InputSender,
     write_rx: tokio::sync::mpsc::Receiver<Bytes>,
     setup_tx: std::sync::mpsc::SyncSender<Result<(), SshError>>,
     exit_tx: std::sync::mpsc::SyncSender<Option<RemoteExit>>,
 ) {
-    let (mut channel, handle, channel_id) =
+    let (channel, handle, channel_id) =
         match ssh_setup(ssh_config, remote_command, stdin_data).await {
             Ok(result) => result,
             Err(e) => {
@@ -353,10 +364,10 @@ async fn bridge_main(
     }
 
     let remote_exit = bridge_loop(
-        &mut channel,
+        channel,
         &handle,
         channel_id,
-        data_tx,
+        input,
         write_rx,
         &mut std::io::stderr(),
     )
@@ -367,21 +378,37 @@ async fn bridge_main(
 /// Pumps channel traffic until the channel closes and returns how the remote
 /// command ended.
 ///
-/// Remote EOF ends the protocol stream at once (`data_tx` is dropped, so the
+/// Both directions run side by side. russh takes no output while the server has
+/// closed its window, and reads nothing more, a new window included, once 100
+/// packets wait here. So this must go on taking input while output waits.
+///
+/// Remote EOF ends the protocol stream at once (`input` is dropped, so the
 /// reader sees EOF exactly as before), but the loop keeps reading: OpenSSH
 /// sends `exit-status` after its EOF. A dropped local writer sends our EOF and
 /// likewise keeps reading. Once either side has shut down, the loop stops at
 /// the close from the server or after [`EXIT_STATUS_GRACE`], whichever comes
 /// first. Remote stderr (extended data) goes to `stderr` unchanged.
 async fn bridge_loop(
-    channel: &mut russh::Channel<russh::client::Msg>,
+    channel: russh::Channel<russh::client::Msg>,
     handle: &russh::client::Handle<SshClientHandler>,
     channel_id: russh::ChannelId,
-    data_tx: std::sync::mpsc::SyncSender<Bytes>,
+    input: InputSender,
     mut write_rx: tokio::sync::mpsc::Receiver<Bytes>,
     stderr: &mut dyn std::io::Write,
 ) -> Option<RemoteExit> {
-    let mut data_tx = Some(data_tx);
+    let (mut incoming, outgoing) = channel.split();
+    // Ends with whether the session took everything.
+    let sending = async move {
+        while let Some(data) = write_rx.recv().await {
+            if handle.data(channel_id, data).await.is_err() {
+                return false;
+            }
+        }
+        let _ = outgoing.eof().await;
+        true
+    };
+    tokio::pin!(sending);
+    let mut input = Some(input);
     let mut writes_open = true;
     let mut remote_exit = None;
     let mut shutdown_deadline: Option<tokio::time::Instant> = None;
@@ -393,14 +420,16 @@ async fn bridge_loop(
             }
         };
         tokio::select! {
-            msg = channel.wait() => {
+            msg = incoming.wait() => {
                 match msg {
                     Some(russh::ChannelMsg::Data { data }) => {
-                        if let Some(tx) = &data_tx
-                            && tx.send(data).is_err()
-                        {
-                            data_tx = None;
-                            start_shutdown(&mut shutdown_deadline);
+                        match input.as_ref().map_or(Ok(()), |input| input.put(data)) {
+                            Ok(()) => {}
+                            Err(Refused::NoReader) => {
+                                input = None;
+                                start_shutdown(&mut shutdown_deadline);
+                            }
+                            Err(Refused::LimitPassed) => break,
                         }
                     }
                     Some(russh::ChannelMsg::ExtendedData { data, ext }) => {
@@ -419,23 +448,19 @@ async fn bridge_loop(
                         remote_exit = Some(RemoteExit::Signal { core_dumped });
                     }
                     Some(russh::ChannelMsg::Eof) => {
-                        data_tx = None;
+                        input = None;
                         start_shutdown(&mut shutdown_deadline);
                     }
                     Some(russh::ChannelMsg::Close) | None => break,
                     _ => {}
                 }
             }
-            write_data = write_rx.recv(), if writes_open => {
-                if let Some(data) = write_data {
-                    if handle.data(channel_id, data).await.is_err() {
-                        break;
-                    }
-                } else {
-                    writes_open = false;
-                    let _ = channel.eof().await;
-                    start_shutdown(&mut shutdown_deadline);
+            all_sent = &mut sending, if writes_open => {
+                if !all_sent {
+                    break;
                 }
+                writes_open = false;
+                start_shutdown(&mut shutdown_deadline);
             }
             () = grace_expired => break,
         }
@@ -894,9 +919,12 @@ mod tests {
     use super::*;
     use std::io::Read;
 
-    /// A reader whose bridge never reports an exit, for the stream-only tests.
-    fn reader_without_exit_report(rx: std::sync::mpsc::Receiver<Bytes>) -> ChannelReader {
-        ChannelReader::new(rx, std::sync::mpsc::sync_channel(1).1)
+    /// The bridge's end of the queue, and a reader whose bridge never reports an
+    /// exit, for the stream-only tests.
+    fn queue_and_reader() -> (InputSender, ChannelReader) {
+        let (sender, receiver) = input_queue(UnreadInput::Wait);
+        let reader = ChannelReader::new(receiver, std::sync::mpsc::sync_channel(1).1);
+        (sender, reader)
     }
 
     /// The remote command's stderr stream (`SSH_EXTENDED_DATA_STDERR`) must be
@@ -939,8 +967,8 @@ mod tests {
 
     #[test]
     fn channel_reader_eof_on_closed_channel() {
-        let (_, rx) = std::sync::mpsc::sync_channel::<Bytes>(1);
-        let mut reader = reader_without_exit_report(rx);
+        let (sender, mut reader) = queue_and_reader();
+        drop(sender);
         let mut buf = [0u8; 64];
         let n = reader.read(&mut buf).unwrap();
         assert_eq!(n, 0);
@@ -948,11 +976,10 @@ mod tests {
 
     #[test]
     fn channel_reader_reads_full_chunk() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Bytes>(1);
-        tx.send(Bytes::from_static(b"hello")).unwrap();
+        let (tx, mut reader) = queue_and_reader();
+        tx.put(Bytes::from_static(b"hello")).unwrap();
         drop(tx);
 
-        let mut reader = reader_without_exit_report(rx);
         let mut buf = [0u8; 64];
         let n = reader.read(&mut buf).unwrap();
         assert_eq!(&buf[..n], b"hello");
@@ -960,11 +987,9 @@ mod tests {
 
     #[test]
     fn channel_reader_partial_read_buffers_remainder() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Bytes>(1);
-        tx.send(Bytes::from_static(b"hello world")).unwrap();
+        let (tx, mut reader) = queue_and_reader();
+        tx.put(Bytes::from_static(b"hello world")).unwrap();
         drop(tx);
-
-        let mut reader = reader_without_exit_report(rx);
 
         let mut buf = [0u8; 5];
         let n = reader.read(&mut buf).unwrap();
@@ -987,8 +1012,7 @@ mod tests {
     /// scheduling jitter.
     #[test]
     fn wait_for_eof_times_out_when_bridge_stalls() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Bytes>(1);
-        let mut reader = reader_without_exit_report(rx);
+        let (tx, mut reader) = queue_and_reader();
 
         let budget = Duration::from_millis(50);
         let start = Instant::now();
@@ -1018,8 +1042,7 @@ mod tests {
     /// must return `Ok(())` promptly.
     #[test]
     fn wait_for_eof_returns_ok_on_clean_drop() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Bytes>(1);
-        let mut reader = reader_without_exit_report(rx);
+        let (tx, mut reader) = queue_and_reader();
         drop(tx);
 
         // An hour-long budget: waiting it out instead of returning on the
@@ -1036,10 +1059,9 @@ mod tests {
     /// sender is never dropped.
     #[test]
     fn wait_for_eof_drains_pending_chunks_then_times_out() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Bytes>(4);
-        tx.send(Bytes::from_static(b"stale")).unwrap();
-        tx.send(Bytes::from_static(b"goodbye-bytes")).unwrap();
-        let mut reader = reader_without_exit_report(rx);
+        let (tx, mut reader) = queue_and_reader();
+        tx.put(Bytes::from_static(b"stale")).unwrap();
+        tx.put(Bytes::from_static(b"goodbye-bytes")).unwrap();
 
         let budget = Duration::from_millis(75);
         let result = reader.wait_for_eof_with_timeout(budget);
@@ -1476,17 +1498,23 @@ mod tests {
 mod remote_exit_tests {
     use super::*;
     use russh::server::Server as _;
-    use std::io::Read;
+    use std::io::{Read, Write};
     use tokio::net::TcpListener;
 
     /// How the mock server ends the remote command after `exec`.
-    #[derive(Clone)]
+    #[derive(Clone, Default)]
     struct Script {
+        /// How many packets of [`PACKET_LEN`] bytes it sends at once.
+        packets: usize,
+        /// How many bytes it reads before the command ends.
+        reads: usize,
         /// Bytes written to the remote stderr stream before the command ends.
         stderr: Vec<u8>,
         /// The exit report, sent after EOF as OpenSSH does.
         exit: Option<RemoteExit>,
     }
+
+    const PACKET_LEN: usize = 1024;
 
     #[derive(Clone)]
     struct ScriptedServer {
@@ -1495,6 +1523,36 @@ mod remote_exit_tests {
 
     struct ScriptedHandler {
         script: Script,
+        /// Bytes read so far.
+        read: usize,
+    }
+
+    impl ScriptedHandler {
+        /// Ends the remote command, unless it has more to read.
+        fn end_when_done(
+            &self,
+            channel: russh::ChannelId,
+            session: &mut russh::server::Session,
+        ) -> Result<(), russh::Error> {
+            if self.read < self.script.reads {
+                return Ok(());
+            }
+            // OpenSSH sends EOF before the exit report, so a client that stops
+            // reading at EOF never learns how the command ended.
+            session.eof(channel)?;
+            match self.script.exit {
+                Some(RemoteExit::Status(code)) => session.exit_status_request(channel, code)?,
+                Some(RemoteExit::Signal { core_dumped }) => session.exit_signal_request(
+                    channel,
+                    russh::Sig::KILL,
+                    core_dumped,
+                    "killed",
+                    "",
+                )?,
+                None => {}
+            }
+            session.close(channel)
+        }
     }
 
     impl russh::server::Handler for ScriptedHandler {
@@ -1532,22 +1590,24 @@ mod remote_exit_tests {
                     self.script.stderr.clone(),
                 )?;
             }
-            // OpenSSH sends EOF before the exit report, so a client that stops
-            // reading at EOF never learns how the command ended.
-            session.eof(channel)?;
-            match self.script.exit {
-                Some(RemoteExit::Status(code)) => session.exit_status_request(channel, code)?,
-                Some(RemoteExit::Signal { core_dumped }) => session.exit_signal_request(
-                    channel,
-                    russh::Sig::KILL,
-                    core_dumped,
-                    "killed",
-                    "",
-                )?,
-                None => {}
+            for _ in 0..self.script.packets {
+                session.data(channel, vec![b'm'; PACKET_LEN])?;
             }
-            session.close(channel)?;
-            Ok(())
+            self.end_when_done(channel, session)
+        }
+
+        async fn data(
+            &mut self,
+            channel: russh::ChannelId,
+            data: &[u8],
+            session: &mut russh::server::Session,
+        ) -> Result<(), Self::Error> {
+            let was_done = self.read >= self.script.reads;
+            self.read += data.len();
+            if was_done {
+                return Ok(());
+            }
+            self.end_when_done(channel, session)
         }
     }
 
@@ -1556,6 +1616,7 @@ mod remote_exit_tests {
         fn new_client(&mut self, _peer_addr: Option<std::net::SocketAddr>) -> Self::Handler {
             ScriptedHandler {
                 script: self.script.clone(),
+                read: 0,
             }
         }
     }
@@ -1621,19 +1682,19 @@ mod remote_exit_tests {
         let dir = test_support::create_tempdir();
         let mut config = client_config(port, dir.path());
         tweak(&mut config);
-        let (mut channel, handle, channel_id) = ssh_setup(&config, "rsync --server", None)
+        let (channel, handle, channel_id) = ssh_setup(&config, "rsync --server", None)
             .await
             .expect("ssh setup");
-        let (data_tx, _data_rx) = std::sync::mpsc::sync_channel::<Bytes>(8);
+        let (input, _unread) = input_queue(UnreadInput::Wait);
         let (_write_tx, write_rx) = tokio::sync::mpsc::channel::<Bytes>(8);
         let mut stderr = Vec::new();
         let exit = tokio::time::timeout(
             SSH_GOODBYE_TIMEOUT,
             bridge_loop(
-                &mut channel,
+                channel,
                 &handle,
                 channel_id,
-                data_tx,
+                input,
                 write_rx,
                 &mut stderr,
             ),
@@ -1649,8 +1710,8 @@ mod remote_exit_tests {
     #[tokio::test]
     async fn exit_status_after_eof_is_recorded() {
         let (exit, _) = run_bridge(Script {
-            stderr: Vec::new(),
             exit: Some(RemoteExit::Status(23)),
+            ..Script::default()
         })
         .await;
         assert_eq!(exit, Some(RemoteExit::Status(23)));
@@ -1665,8 +1726,8 @@ mod remote_exit_tests {
         for interval in [None, Some(0)] {
             let (exit, _) = run_bridge_with(
                 Script {
-                    stderr: Vec::new(),
                     exit: Some(RemoteExit::Status(0)),
+                    ..Script::default()
                 },
                 |config| {
                     config.rekey_limit = Some(1 << 20);
@@ -1684,8 +1745,8 @@ mod remote_exit_tests {
     #[tokio::test]
     async fn the_server_key_is_learned_into_the_test_known_hosts() {
         let port = start_server(Script {
-            stderr: Vec::new(),
             exit: Some(RemoteExit::Status(0)),
+            ..Script::default()
         })
         .await;
         let dir = test_support::create_tempdir();
@@ -1726,8 +1787,8 @@ mod remote_exit_tests {
         ] {
             let port = start_server_with_keys(
                 Script {
-                    stderr: Vec::new(),
                     exit: Some(RemoteExit::Status(0)),
+                    ..Script::default()
                 },
                 keys.clone(),
             )
@@ -1750,6 +1811,7 @@ mod remote_exit_tests {
         let (exit, _) = run_bridge(Script {
             stderr: b"sh: rsync: command not found\n".to_vec(),
             exit: Some(RemoteExit::Status(127)),
+            ..Script::default()
         })
         .await;
         assert_eq!(exit, Some(RemoteExit::Status(127)));
@@ -1760,8 +1822,8 @@ mod remote_exit_tests {
     #[tokio::test]
     async fn exit_signal_is_recorded_with_core_dump_flag() {
         let (exit, _) = run_bridge(Script {
-            stderr: Vec::new(),
             exit: Some(RemoteExit::Signal { core_dumped: true }),
+            ..Script::default()
         })
         .await;
         assert_eq!(exit, Some(RemoteExit::Signal { core_dumped: true }));
@@ -1772,8 +1834,8 @@ mod remote_exit_tests {
     #[tokio::test]
     async fn close_without_exit_report_reports_none() {
         let (exit, _) = run_bridge(Script {
-            stderr: Vec::new(),
             exit: None,
+            ..Script::default()
         })
         .await;
         assert_eq!(exit, None);
@@ -1787,6 +1849,7 @@ mod remote_exit_tests {
         let (_, stderr) = run_bridge(Script {
             stderr: bytes.clone(),
             exit: Some(RemoteExit::Status(0)),
+            ..Script::default()
         })
         .await;
         assert_eq!(stderr, bytes);
@@ -1802,13 +1865,11 @@ mod remote_exit_tests {
             .build()
             .expect("runtime");
         let port = rt.block_on(start_server(Script {
-            stderr: Vec::new(),
             exit: Some(RemoteExit::Status(23)),
+            ..Script::default()
         }));
         let dir = test_support::create_tempdir();
-        let (mut reader, writer) =
-            connect_and_exec(&client_config(port, dir.path()), "rsync --server", None)
-                .expect("connect");
+        let (mut reader, writer) = connect(port, dir.path(), UnreadInput::Wait);
         drop(writer);
         let mut rest = Vec::new();
         reader.read_to_end(&mut rest).expect("read to EOF");
@@ -1819,5 +1880,89 @@ mod remote_exit_tests {
             reader.wait_for_remote_exit(SSH_GOODBYE_TIMEOUT),
             Some(RemoteExit::Status(23))
         );
+    }
+
+    /// [`connect_and_exec`] against the scripted server on `port`.
+    fn connect(
+        port: u16,
+        dir: &std::path::Path,
+        unread_input: UnreadInput,
+    ) -> (ChannelReader, ChannelWriter) {
+        let config = client_config(port, dir);
+        connect_and_exec(&config, "rsync --server", None, unread_input).expect("connect")
+    }
+
+    /// Runs `client` on a thread of its own, connected to a server that follows
+    /// `script`. A client that is blocked for good fails the test, as it could not
+    /// be stopped otherwise.
+    fn with_client<T: Send + 'static>(
+        script: Script,
+        unread_input: UnreadInput,
+        client: impl FnOnce(ChannelReader, ChannelWriter) -> T + Send + 'static,
+    ) -> T {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let port = rt.block_on(start_server(script));
+        let (done, outcome) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let dir = test_support::create_tempdir();
+            let (reader, writer) = connect(port, dir.path(), unread_input);
+            let _ = done.send(client(reader, writer));
+        });
+        outcome
+            .recv_timeout(SSH_GOODBYE_TIMEOUT)
+            .expect("the client neither finished nor failed")
+    }
+
+    /// WHY: a push reads nothing while it waits for its file data to leave. What the
+    /// server sends meanwhile, the lines of --delete -v for example, must not stop
+    /// that data: with 64 unread packets the bridge once stopped both directions,
+    /// and russh does the same with 100.
+    #[test]
+    fn a_push_sends_its_data_while_many_packets_are_unread() {
+        let script = Script {
+            packets: 1_000,
+            reads: 8 << 20,
+            exit: Some(RemoteExit::Status(0)),
+            ..Script::default()
+        };
+        let (sent, unread) = (script.reads, script.packets * PACKET_LEN);
+        let unread_input = UnreadInput::KeepUpTo(PUSH_UNREAD_LIMIT);
+        let (received, exit) = with_client(script, unread_input, move |mut reader, mut writer| {
+            for _ in 0..sent / PACKET_LEN {
+                writer.write_all(&[0; PACKET_LEN]).expect("the file data");
+            }
+            drop(writer);
+            let mut messages = Vec::new();
+            reader.read_to_end(&mut messages).expect("the messages");
+            (
+                messages.len(),
+                reader.wait_for_remote_exit(SSH_GOODBYE_TIMEOUT),
+            )
+        });
+        assert_eq!(received, unread);
+        assert_eq!(exit, Some(RemoteExit::Status(0)));
+    }
+
+    /// WHY: a server that sends without end must neither use up the memory nor leave
+    /// the push waiting, and the user must learn why it ended.
+    #[test]
+    fn a_push_ends_when_the_server_passes_the_limit() {
+        let script = Script {
+            packets: 1_000,
+            reads: usize::MAX,
+            ..Script::default()
+        };
+        let unread_input = UnreadInput::KeepUpTo(100 * PACKET_LEN);
+        let (written, reason) = with_client(script, unread_input, |reader, mut writer| {
+            let written = (0..64 << 10).try_for_each(|_| writer.write_all(&[0; PACKET_LEN]));
+            (written, reader.limit_error())
+        });
+        assert!(written.is_err(), "the connection has ended");
+        let reason = reason.expect("the limit is the reason");
+        assert_eq!(reason.kind(), std::io::ErrorKind::InvalidData);
     }
 }
