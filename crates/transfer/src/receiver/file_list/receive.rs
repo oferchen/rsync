@@ -30,7 +30,7 @@ impl ReceiverContext {
     /// After the file list entries, this also consumes the UID/GID lists that follow
     /// (unless using incremental recursion). See upstream `recv_id_list()` in uidlist.c.
     pub fn receive_file_list<R: Read + ?Sized>(&mut self, reader: &mut R) -> io::Result<usize> {
-        // upstream: flist.c:3141 - `start_read = stats.total_read;` snapshots the
+        // upstream: flist.c:3233 - `start_read = stats.total_read;` snapshots the
         // raw wire counter before any list byte is read; the span (through the id
         // lists and the pre-30 io_error int) accumulates into stats.flist_size.
         let span_start = self.flist_span_start();
@@ -52,21 +52,21 @@ impl ReceiverContext {
         while let Some(entry) =
             flist_reader.read_entry_with_flist(reader, &self.file_list[seg_start..])?
         {
-            // upstream: flist.c:1234 - `recv_user_name()` resolves an inline
+            // upstream: flist.c:1253 - `recv_user_name()` resolves an inline
             // name AS THE ENTRY IS DECODED, not after the list. A peer that
             // describes ownership only on the entry sends no trailing id list,
             // so deferring every lookup to `receive_id_lists` below would leave
             // those names unmapped and never consult the name converter.
             #[cfg(unix)]
             self.register_inline_id_names(&entry)?;
-            // upstream: flist.c:3247-3260 - counted in the read loop, before
+            // upstream: flist.c:3339-3352 - counted in the read loop, before
             // flist_sort_and_clean() tombstones duplicates or prunes dirs.
             self.count_received_entry(&entry);
             self.file_list.push(entry);
             count += 1;
         }
 
-        // upstream: flist.c:3273 - `received %d names` after the entry loop.
+        // upstream: flist.c:3365 - `received %d names` after the entry loop.
         protocol::flist::trace_received_names(count);
 
         // The reader's accumulated bits are NOT folded in here. They are read
@@ -75,12 +75,12 @@ impl ReceiverContext {
         // `--ignore-errors`, the local transcode failure not. Folding here
         // applied one rule to both.
 
-        // upstream: flist.c:3309-3310 - recv_id_list() called when !inc_recurse
+        // upstream: flist.c:3401-3402 - recv_id_list() called when !inc_recurse
         let inc_recurse = self
             .compat_flags
             .is_some_and(|f| f.contains(CompatibilityFlags::INC_RECURSE));
 
-        // upstream: flist.c:3247-3253 - every received directory is appended to
+        // upstream: flist.c:3339-3345 - every received directory is appended to
         // dir_flist as the read loop runs, BEFORE flist_sort_and_clean() can
         // collapse duplicates. Snapshot here, at the same point, and only under
         // INC_RECURSE (the sole mode that frames sub-list headers by dir_ndx).
@@ -94,25 +94,25 @@ impl ReceiverContext {
         // file list is complete. With INC_RECURSE the sender streams per-directory
         // sub-lists afterwards, terminated by NDX_FLIST_EOF, so leave `flist_eof`
         // clear until that marker is read (in `receive_one_extra_segment`'s caller).
-        // upstream: generator.c:2861 - `flist_eof` gates the on-demand fetch loop.
+        // upstream: generator.c:3312 - `flist_eof` gates the on-demand fetch loop.
         self.flist_eof = !inc_recurse;
 
         if !inc_recurse {
             self.receive_id_lists(reader)?;
-            // upstream: uidlist.c:484-496 recv_id_list() remaps the whole flist
+            // upstream: uidlist.c:517-529 recv_id_list() remaps the whole flist
             // from sender ids to local ids right after reading the name lists.
             self.remap_flist_ownership_from_id_lists();
-            // upstream: flist.c:3309-3314 - the non-incremental receiver sets
+            // upstream: flist.c:3401-3406 - the non-incremental receiver sets
             // flist_eof right after recv_id_list(); who_am_i() still reports
-            // the pre-forked "Receiver" here (rsync.c:994).
+            // the pre-forked "Receiver" here (rsync.c:1081).
             protocol::flist::trace_flist_eof(protocol::flist::ProcessRole::PreForkReceiver);
         } else {
-            // upstream: flist.c:1227-1249 - no trailing id list; each entry is
+            // upstream: flist.c:1246-1268 - no trailing id list; each entry is
             // mapped as it is decoded.
             self.remap_ownership(seg_start..self.file_list.len());
         }
 
-        // upstream: flist.c:3321-3325 - read io_error flag for protocol < 30.
+        // upstream: flist.c:3413-3417 - read io_error flag for protocol < 30.
         // The sender writes write_int(f, io_error) as a 4-byte LE integer after
         // the id lists. Protocol >= 30 uses MSG_IO_ERROR or SAFE_FILE_LIST instead.
         // `io_error |= err & IOERR_VALID_MASK` - a hostile peer must not be able
@@ -125,7 +125,7 @@ impl ReceiverContext {
             self.peer_flist_io_error |= protocol::sanitize_peer_io_error(i32::from_le_bytes(buf));
         }
 
-        // upstream: flist.c:2076 - send_file_entry() is called with flist->used
+        // upstream: flist.c:2145 - send_file_entry() is called with flist->used
         // (readdir-order position) BEFORE flist_sort_and_clean(). Leader GNUM values
         // (F_HL_GNUM) are readdir-order wire NDXes. Replace the u32::MAX sentinel
         // with the actual readdir-order wire NDX so followers can find their leader
@@ -140,38 +140,38 @@ impl ReceiverContext {
             }
         }
 
-        // upstream: flist.c:3319 - flist_sort_and_clean() after recv_id_list()
+        // upstream: flist.c:3665 - flist_sort_and_clean() after recv_id_list()
         //
         // When `--iconv` is in effect, upstream sets `need_unsorted_flist = 1`
-        // (options.c:2200) so the receiver's NDX-addressed `flist->files[]`
+        // (options.c:2520) so the receiver's NDX-addressed `flist->files[]`
         // array stays in sender scan order; only a separate `flist->sorted[]`
         // pointer array is reordered. We do not maintain a parallel pointer
         // array, so we mirror upstream by skipping the in-place reorder when
         // an active (non-identity) iconv converter is configured. This keeps
         // `self.file_list` in wire (NDX) order so subsequent generator
         // requests resolve to the entry the sender meant.
-        // upstream: flist.c:3057-3059 - "both sides keep an unsorted
+        // upstream: flist.c:3149-3151 - "both sides keep an unsorted
         // file-list array because the names will differ on the sending and
         // receiving sides".
-        // upstream: flist.c:3319 flist_sort_and_clean() runs sort THEN the
-        // duplicate-clean pass (flist.c:3576-3650) on the receiver (am_sender
+        // upstream: flist.c:3665 flist_sort_and_clean() runs sort THEN the
+        // duplicate-clean pass (flist.c:3679-3753) on the receiver (am_sender
         // is false). A sender that emits the same normalized name twice
         // (redundant or hostile) must collapse to a single entry, keeping the
         // upstream survivor: a directory over a plain file of the same name
-        // "because it might have contents in the list" (flist.c:3610), else the
+        // "because it might have contents in the list" (flist.c:3713), else the
         // first entry. We reuse the shared sort+dedup primitive so both sides
         // clean identically. `_clean` stats mirror the DEBUG_GTE(DUP) trace and
         // are not surfaced elsewhere.
         //
         // When `--iconv` is in effect, upstream sets `need_unsorted_flist = 1`
-        // (options.c:2200) so the receiver's NDX-addressed `flist->files[]`
+        // (options.c:2520) so the receiver's NDX-addressed `flist->files[]`
         // array stays in sender scan order; only a separate `flist->sorted[]`
         // pointer array is reordered and dedup-cleared. We do not maintain a
         // parallel pointer array, so we mirror upstream by skipping the in-place
         // reorder+dedup when an active (non-identity) iconv converter is
         // configured. This keeps `self.file_list` in wire (NDX) order so
         // subsequent generator requests resolve to the entry the sender meant.
-        // upstream: flist.c:3057-3059 - "both sides keep an unsorted file-list
+        // upstream: flist.c:3149-3151 - "both sides keep an unsorted file-list
         // array because the names will differ on the sending and receiving
         // sides".
         let pre29 = self.protocol.as_u8() < 29;
@@ -179,13 +179,13 @@ impl ReceiverContext {
             let list = std::mem::take(self.file_list.whole_mut());
             // am_sender=false: the receiver always runs the duplicate-clean,
             // tombstoning dropped duplicates in place so NDX stays aligned with
-            // the sender's full un-deduped array (flist.c:3634).
+            // the sender's full un-deduped array (flist.c:3737).
             let (cleaned, _clean) =
                 sort_and_clean_file_list(list, self.config.qsort, pre29, false, inc_recurse);
             *self.file_list.whole_mut() = cleaned;
         }
 
-        // upstream: flist.c:3303 orders the appended dir_flist range, and the
+        // upstream: flist.c:3395 orders the appended dir_flist range, and the
         // clean above has now marked which of those directories survived. Commit
         // both facts together so a cleared duplicate keeps its slot as an
         // inactive one, exactly as upstream's shared `file_struct` does.
@@ -193,7 +193,7 @@ impl ReceiverContext {
             self.dir_flist.append(pending, &self.file_list[seg_start..]);
         }
 
-        // upstream: flist.c:3677-3739 - flist_sort_and_clean() runs the
+        // upstream: flist.c:3769-3831 - flist_sort_and_clean() runs the
         // `--prune-empty-dirs` pass after sorting and dedup, before the caller's
         // match_hard_links() in recv_file_list(). Only the receiver runs this
         // pass (am_sender is false); the sender ships every directory.
@@ -206,7 +206,7 @@ impl ReceiverContext {
                 initial_segment_parent_dir_ndx(&self.file_list[seg_start..], self.dir_flist.used());
         }
 
-        // upstream: flist.c:3662-3674 - the strip_root pass that ends
+        // upstream: flist.c:3754-3766 - the strip_root pass that ends
         // flist_sort_and_clean(flist, relative_paths). The list is sorted, so
         // a `--relative` name gives up its leading slash.
         if self.config.flags.relative {
@@ -215,9 +215,9 @@ impl ReceiverContext {
             }
         }
 
-        // upstream: flist.c:3339 - dump the received flist at
+        // upstream: flist.c:3431 - dump the received flist at
         // DEBUG_GTE(FLIST, 3), after flist_sort_and_clean(). uid only shows
-        // for a root receiver (flist.c:3744 `(am_root || am_sender)`).
+        // for a root receiver (flist.c:3847 `(am_root || am_sender)`).
         protocol::flist::output_flist(
             protocol::flist::ProcessRole::PreForkReceiver,
             &self.file_list[seg_start..],
@@ -246,10 +246,10 @@ impl ReceiverContext {
         self.flist_reader_cache = Some(flist_reader);
         self.segment_list_io_error[0] = self.flist_reader_io_error();
 
-        // upstream: flist.c:3342 - `recv_file_list done` at DEBUG_GTE(FLIST, 2).
+        // upstream: flist.c:3434 - `recv_file_list done` at DEBUG_GTE(FLIST, 2).
         protocol::flist::trace_recv_file_list_done();
 
-        // upstream: flist.c:3345 - `stats.flist_size += stats.total_read - start_read;`
+        // upstream: flist.c:3437 - `stats.flist_size += stats.total_read - start_read;`
         self.flist_span_end(span_start);
 
         Ok(count)
@@ -317,7 +317,7 @@ impl ReceiverContext {
     /// # Upstream Reference
     ///
     /// - `flist.c:recv_file_list()` - per-sub-list entry decode
-    /// - `flist.c:3511` - `ndx_start = prev->ndx_start + prev->used + 1`
+    /// - `flist.c:3614` - `ndx_start = prev->ndx_start + prev->used + 1`
     pub(in crate::receiver) fn receive_one_extra_segment<R: Read + ?Sized>(
         &mut self,
         reader: &mut R,
@@ -340,9 +340,9 @@ impl ReceiverContext {
         let dir_ndx = NDX_FLIST_OFFSET - ndx;
         self.validate_extra_segment_dir_ndx(dir_ndx)?;
 
-        // upstream: rsync.c:374 - `[%s] receiving flist for dir %d` at
+        // upstream: rsync.c:379 - `[%s] receiving flist for dir %d` at
         // DEBUG_GTE(FLIST, 2). Upstream's forked receiver and generator each
-        // print their own copy (the second from io.c:1982); oc reads the
+        // print their own copy (the second from io.c:2121); oc reads the
         // stream once, so exactly one line appears.
         protocol::flist::trace_receiving_flist_for_dir(
             protocol::flist::ProcessRole::Receiver,
@@ -374,30 +374,30 @@ impl ReceiverContext {
         while let Some(entry) =
             flist_reader.read_entry_with_flist(reader, &self.file_list[flat_start..])?
         {
-            // upstream: flist.c:1234 - an inline name is resolved as the entry
+            // upstream: flist.c:1253 - an inline name is resolved as the entry
             // is decoded, exactly as in the initial list.
             #[cfg(unix)]
             self.register_inline_id_names(&entry)?;
-            // upstream: flist.c:3247-3260 - same read-loop tally as the
+            // upstream: flist.c:3339-3352 - same read-loop tally as the
             // initial list; a later segment reclaim never un-counts it.
             self.count_received_entry(&entry);
             self.file_list.push(entry);
             segment_count += 1;
         }
 
-        // upstream: flist.c:3273 - `received %d names` per recv_file_list()
+        // upstream: flist.c:3365 - `received %d names` per recv_file_list()
         // call, sub-lists included.
         protocol::flist::trace_received_names(segment_count);
 
-        // upstream: flist.c:1227-1249 - sub-list entries are mapped as decoded.
+        // upstream: flist.c:1246-1268 - sub-list entries are mapped as decoded.
         self.remap_ownership(flat_start..self.file_list.len());
 
-        // upstream: flist.c:3247-3253 - snapshot this sub-list's directories at
+        // upstream: flist.c:3339-3345 - snapshot this sub-list's directories at
         // the read loop, before the per-segment sort/clean below tombstones any
         // duplicate. See `DirFlist` for why the snapshot cannot wait.
         let pending_dirs = DirFlist::record_pre_clean(&self.file_list[flat_start..]);
 
-        // upstream: flist.c:3230-3244 - every entry in a sub-list must live under
+        // upstream: flist.c:3322-3336 - every entry in a sub-list must live under
         // the directory named by its header `dir_ndx`; a mismatch is an attempt
         // by a hostile sender to inject a path that escapes its declared parent,
         // which upstream aborts with `exit_cleanup(RERR_UNSUPPORTED)`. Validate
@@ -405,7 +405,7 @@ impl ReceiverContext {
         // escapes into the transfer.
         self.validate_extra_segment_path_belongs(dir_ndx, flat_start)?;
 
-        // upstream: flist.c:1567 - leader GNUM is readdir-order wire NDX,
+        // upstream: flist.c:1586 - leader GNUM is readdir-order wire NDX,
         // assigned before sorting.
         if self.config.flags.hard_links {
             for (i, entry) in self.file_list[flat_start..].iter_mut().enumerate() {
@@ -415,9 +415,9 @@ impl ReceiverContext {
             }
         }
 
-        // upstream: flist.c:2713,3308 - both sides call flist_sort_and_clean()
+        // upstream: flist.c:2790,3411 - both sides call flist_sort_and_clean()
         // on EACH sub-list independently (send_extra_file_list / recv_file_list).
-        // That runs sort THEN the duplicate-clean pass (flist.c:3576, active for
+        // That runs sort THEN the duplicate-clean pass (flist.c:3679, active for
         // the receiver because `!am_sender || inc_recurse`), so a sub-list that
         // repeats a normalized name collapses to a single entry with the upstream
         // tie-break (a directory over a same-named file, else the first). We reuse
@@ -438,7 +438,7 @@ impl ReceiverContext {
         }
 
         // INC_RECURSE-on-pull security prerequisite: mirror upstream
-        // recv_file_entry()'s per-entry defenses (flist.c:1076-1077 clean_fname /
+        // recv_file_entry()'s per-entry defenses (flist.c:1097-1098 clean_fname /
         // absolute-path, 1363-1364 server-filter, 1368 implied-include) for
         // every sub-list entry, not just the level-1 list validated in
         // build_pipeline_setup(). Upstream aborts with exit_cleanup(RERR_UNSUPPORTED)
@@ -448,7 +448,7 @@ impl ReceiverContext {
         self.sanitize_segment_paths(flat_start)?;
         self.recheck_received_filter_entries(&self.file_list[flat_start..])?;
         self.recheck_received_implied_includes_entries(&self.file_list[flat_start..])?;
-        // upstream: flist.c:1461-1488 - the implied-parent downgrade is part of
+        // upstream: flist.c:1480-1507 - the implied-parent downgrade is part of
         // the same per-entry defense set, so sub-list dirs get it too.
         self.downgrade_implied_parent_dirs_from(flat_start)?;
 
@@ -463,16 +463,16 @@ impl ReceiverContext {
             normalize_pre30_hardlinks(&mut self.file_list[flat_start..]);
         }
 
-        // upstream: flist.c:3303 - the appended dir_flist range is ordered, and
+        // upstream: flist.c:3395 - the appended dir_flist range is ordered, and
         // the clean above has now settled which of those directories survived.
         // Commit both together so a cleared duplicate keeps its slot as an
         // inactive one, and a later sub-list's dir_ndx stays aligned.
         self.dir_flist
             .append(pending_dirs, &self.file_list[flat_start..]);
 
-        // upstream: flist.c:3522 - ndx_start = prev->ndx_start + prev->used + 1
+        // upstream: flist.c:3614 - ndx_start = prev->ndx_start + prev->used + 1
         self.ndx_segments.push((flat_start, seg_ndx_start));
-        // upstream: io.c:1992-1993 / flist.c:3376-3377 - `flist->parent_ndx =
+        // upstream: io.c:2124-2125 / flist.c:3468-3469 - `flist->parent_ndx =
         // ndx`, the header's dir_flist index, not a transfer NDX.
         self.segment_parent_dir_ndx.push(Some(dir_ndx));
         debug_assert_eq!(
@@ -481,7 +481,7 @@ impl ReceiverContext {
             "per-segment parent table out of step with ndx_segments"
         );
 
-        // upstream: flist.c:3339/3331 - each recv_file_list() call (sub-lists
+        // upstream: flist.c:3431/3434 - each recv_file_list() call (sub-lists
         // included) dumps the list at DEBUG_GTE(FLIST, 3) and prints
         // `recv_file_list done` at level 2. Together with the segment's
         // `receiving flist for dir` / `received %d names` lines above this is
@@ -497,7 +497,7 @@ impl ReceiverContext {
         protocol::flist::trace_recv_file_list_done();
         self.clear_unnamed_entries_from(flat_start);
 
-        // upstream: acls.c:1016-1024 receive_acl() - a sub-list's new ACLs
+        // upstream: acls.c:1018-1026 receive_acl() - a sub-list's new ACLs
         // join the one list every later index names, so the appliers must see
         // them before any entry of this list is applied.
         if let Some(live) = &self.live_acl_cache {
@@ -512,7 +512,7 @@ impl ReceiverContext {
         self.segment_list_io_error
             .push(self.flist_reader_io_error());
 
-        // upstream: flist.c:3345 - each sub-list's raw wire bytes accumulate
+        // upstream: flist.c:3437 - each sub-list's raw wire bytes accumulate
         // into stats.flist_size via `+=` on every recv_file_list() call.
         self.flist_span_end(span_start);
 
@@ -538,13 +538,13 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3149-3152` - `if (dir_ndx >= dir_flist->used) ... "refusing
+    /// - `flist.c:3252-3255` - `if (dir_ndx >= dir_flist->used) ... "refusing
     ///   invalid dir_ndx %u >= %u" ... exit_cleanup(RERR_PROTOCOL)`.
-    /// - `flist.c:3153-3164` - `if (!F_IS_ACTIVE(file)) ... "refusing flist for
+    /// - `flist.c:3256-3267` - `if (!F_IS_ACTIVE(file)) ... "refusing flist for
     ///   cleared dir_ndx %d"`. The clean pass can `clear_file()` a duplicate
     ///   directory while its `dir_flist` slot survives, and naming that slot
     ///   would put a NULL `f_name()` into the dirname comparison below.
-    /// - `flist.c:3165-3168` - `FLAG_GOT_DIR_FLIST` duplicate guard, "refusing
+    /// - `flist.c:3268-3271` - `FLAG_GOT_DIR_FLIST` duplicate guard, "refusing
     ///   malicious duplicate flist for dir %d", `exit_cleanup(RERR_PROTOCOL)`.
     pub(in crate::receiver) fn validate_extra_segment_dir_ndx(
         &mut self,
@@ -552,14 +552,14 @@ impl ReceiverContext {
     ) -> io::Result<()> {
         match self.dir_flist.resolve(dir_ndx) {
             None => {
-                // upstream: flist.c:3161
+                // upstream: flist.c:3253
                 return Err(protocol::protocol_violation(format!(
                     "rsync: refusing invalid dir_ndx {dir_ndx} >= {}",
                     self.dir_flist.used()
                 )));
             }
             Some(DirSlot::Cleared) => {
-                // upstream: flist.c:3171-3173
+                // upstream: flist.c:3263-3265
                 return Err(protocol::protocol_violation(format!(
                     "rsync: refusing flist for cleared dir_ndx {dir_ndx}"
                 )));
@@ -591,7 +591,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3219-3233` - `strcmp(cur_dir, d) != 0` -> "ABORTING due to
+    /// - `flist.c:3322-3336` - `strcmp(cur_dir, d) != 0` -> "ABORTING due to
     ///   invalid path from sender" -> `exit_cleanup(RERR_UNSUPPORTED)`.
     pub(in crate::receiver) fn validate_extra_segment_path_belongs(
         &mut self,
@@ -633,7 +633,7 @@ impl ReceiverContext {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:3222-3223` - `if (relative_paths && *cur_dir == '/') cur_dir++;`
+/// - `flist.c:3325-3326` - `if (relative_paths && *cur_dir == '/') cur_dir++;`
 pub(in crate::receiver) fn strip_leading_slashes(p: &Path) -> &Path {
     let mut s = p;
     while let Ok(rest) = s.strip_prefix("/") {
@@ -654,7 +654,7 @@ pub(in crate::receiver) fn strip_leading_slashes(p: &Path) -> &Path {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:3315-3325` - `if (!file_total || !dir_flist->used ||
+/// - `flist.c:3418-3428` - `if (!file_total || !dir_flist->used ||
 ///   strcmp(flist->sorted[flist->low]->basename, ".") != 0) parent_ndx = -1`.
 fn initial_segment_parent_dir_ndx(segment: &[FileEntry], dir_flist_used: usize) -> Option<i32> {
     if dir_flist_used == 0 {

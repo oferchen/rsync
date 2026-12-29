@@ -3,7 +3,7 @@
 impl CopyContext<'_> {
     /// Searches `--link-dest` directories for the BEST file matching the source.
     ///
-    /// upstream: generator.c:1110-1139 `try_dests_reg()` scans every basis dir and
+    /// upstream: generator.c:1388-1421 `try_dests_reg()` scans every basis dir and
     /// tracks the highest match_level (2 = data matches `quick_check_ok`, 3 = data
     /// and attributes both match `unchanged_attrs`), breaking early only on an
     /// exact (level-3) match. Returning the first data-only candidate instead
@@ -46,9 +46,9 @@ impl CopyContext<'_> {
             // LSTAT, so a basis entry that is itself a symlink reports S_IFLNK and is skipped
             // rather than followed. Using a following stat here would accept a symlink-to-regular
             // candidate and then hard-link or read THROUGH it - the read oracle upstream closed.
-            // upstream: generator.c:1121 `if (basis_link_stat(cmpbuf, &sxp->st) < 0
-            // || !S_ISREG(sxp->st.st_mode)) continue;` - and likewise at :1110,
-            // :1227 and :1254. EVERY caller treats ANY stat failure as "no
+            // upstream: generator.c:1312 `if (basis_link_stat(cmpbuf, &sxp->st) < 0
+            // || !S_ISREG(sxp->st.st_mode)) continue;` - and likewise at :1432,
+            // :1541 and :1569. EVERY caller treats ANY stat failure as "no
             // candidate in this basis dir", not just ENOENT. A basis dir that is
             // missing or is not a directory has already been reported once by
             // check_alt_basis_dirs(); aborting the transfer on the resulting
@@ -99,7 +99,7 @@ impl CopyContext<'_> {
             {
                 best = Some((candidate, level));
             }
-            // upstream: generator.c:1135 - an exact match ends the scan.
+            // upstream: generator.c:1414 - an exact match ends the scan.
             if level == 3 {
                 break;
             }
@@ -115,7 +115,7 @@ impl CopyContext<'_> {
     /// with a matching target, so the receiver can hard-link the symlink into
     /// place (`hL`) instead of recreating it.
     ///
-    /// upstream: generator.c:1295-1330 try_dests_non() - LINK_DEST hard-links a
+    /// upstream: generator.c:1573-1608 try_dests_non() - LINK_DEST hard-links a
     /// matching symlink from the basis when CAN_HARDLINK_SYMLINK is supported.
     pub(super) fn link_dest_symlink_target(
         &self,
@@ -128,7 +128,7 @@ impl CopyContext<'_> {
 
         for entry in self.options.link_dest_entries() {
             let candidate = entry.resolve(self.destination_root(), relative);
-            // upstream: generator.c:1264 - any basis_link_stat() failure skips
+            // upstream: generator.c:1541 - any basis_link_stat() failure skips
             // this basis dir. See the note at the head of `link_dest_target`.
             let Ok(candidate_metadata) =
                 fs::symlink_metadata(&candidate).map(fast_io::EntryMetadata::from)
@@ -160,18 +160,18 @@ impl CopyContext<'_> {
     /// exactly matches the source node, returning its path so the receiver can
     /// hard-link it into place (`hD`/`hS` + blank) instead of recreating it.
     ///
-    /// Mirrors upstream `generator.c:1242-1353` try_dests_non(): a `LINK_DEST`
+    /// Mirrors upstream `generator.c:1518-1631` try_dests_non(): a `LINK_DEST`
     /// basis entry of the same file-type bucket (`FT_DEVICE`/`FT_SPECIAL`) whose
     /// device number (devices) or `_S_IFMT` (specials) matches
-    /// (`generator.c:630-684` quick_check_ok) AND whose preserved attributes are
-    /// unchanged (`generator.c:474-515` unchanged_attrs) reaches match_level 3
+    /// (`generator.c:713-767` quick_check_ok) AND whose preserved attributes are
+    /// unchanged (`generator.c:552-593` unchanged_attrs) reaches match_level 3
     /// and is hard-linked, itemizing as an exact match. `CAN_HARDLINK_SPECIAL`
     /// is defined on Linux, so devices and specials participate.
     ///
     /// `metadata` is the source as the sender lists it; under `--fake-super`
     /// the basis is read the same way, so a placeholder basis compares as the
-    /// node its `%stat` records (generator.c:1254 basis_link_stat() ->
-    /// xattrs.c:1372 x_lstat()).
+    /// node its `%stat` records (generator.c:1569 basis_link_stat() ->
+    /// xattrs.c:1438 x_lstat()).
     #[cfg(unix)]
     pub(super) fn link_dest_special_target(
         &self,
@@ -194,7 +194,7 @@ impl CopyContext<'_> {
 
         for entry in self.options.link_dest_entries() {
             let candidate = entry.resolve(self.destination_root(), relative);
-            // upstream: generator.c:1291 - any basis_link_stat() failure skips
+            // upstream: generator.c:1569 - any basis_link_stat() failure skips
             // this basis dir. See the note at the head of `link_dest_target`.
             let Ok(candidate_metadata) =
                 fs::symlink_metadata(&candidate).map(fast_io::EntryMetadata::from)
@@ -209,8 +209,8 @@ impl CopyContext<'_> {
 
             let cand_type = candidate_metadata.file_type();
 
-            // upstream: generator.c:1266 - the basis must share the source's
-            // file-type bucket, and generator.c:630-684 quick_check_ok compares
+            // upstream: generator.c:1543 - the basis must share the source's
+            // file-type bucket, and generator.c:713-767 quick_check_ok compares
             // st_rdev (devices) or _S_IFMT (specials, i.e. fifo vs socket).
             if source_is_device {
                 if !(cand_type.is_block_device() || cand_type.is_char_device()) {
@@ -225,7 +225,7 @@ impl CopyContext<'_> {
                 continue;
             }
 
-            // upstream: generator.c:511-552 unchanged_attrs - preserved mtime,
+            // upstream: generator.c:552-593 unchanged_attrs - preserved mtime,
             // perms and ownership must match for the match_level-3 hard-link.
             if metadata_options.times()
                 && !mtimes_within_window(metadata, &candidate_metadata, modify_window)
@@ -269,7 +269,7 @@ impl CopyContext<'_> {
 /// Delegates to the shared predicate so the special-file basis and the regular
 /// -file basis cannot disagree about what "same time" means.
 ///
-/// upstream: `rsync-3.5.2/util1.c:1744` `same_time()` - a zero window (the
+/// upstream: `util1.c:1867` `same_time()` - a zero window (the
 /// default) compares WHOLE SECONDS; only a negative window
 /// (`--modify-window < 0`) also compares nanoseconds; a positive window is a
 /// whole-second tolerance in which "the nanoseconds do not figure".

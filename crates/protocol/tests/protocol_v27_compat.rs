@@ -10,7 +10,7 @@
 //!
 //! Protocol version 27 is below the minimum supported version (28) and should be
 //! rejected during negotiation. Deviation from upstream: rsync 3.5.1 accepts
-//! peers down to MIN_PROTOCOL_VERSION 20 (rsync.h:147); oc's floor is 28.
+//! peers down to MIN_PROTOCOL_VERSION 20 (rsync.h:150); oc's floor is 28.
 //!
 //! # Test Coverage
 //!
@@ -22,7 +22,7 @@
 //!
 //! # Upstream Reference
 //!
-//! Upstream rsync 3.5.1 has no OLDEST_SUPPORTED_PROTOCOL; rsync.h:148-150
+//! Upstream rsync 3.5.1 has no OLDEST_SUPPORTED_PROTOCOL; rsync.h:150-152
 //! defines MIN_PROTOCOL_VERSION 20 and MAX_PROTOCOL_VERSION 40. The floor of 28
 //! is oc's own `ProtocolVersion::OLDEST`.
 
@@ -1190,7 +1190,7 @@ mod upstream_compatibility {
     use super::*;
 
     /// oc's oldest supported protocol is 28. Deviation from upstream: rsync
-    /// 3.5.1 accepts down to MIN_PROTOCOL_VERSION 20 (rsync.h:147).
+    /// 3.5.1 accepts down to MIN_PROTOCOL_VERSION 20 (rsync.h:150).
     #[test]
     fn upstream_rsync_341_excludes_v27() {
         assert_eq!(
@@ -1201,7 +1201,7 @@ mod upstream_compatibility {
     }
 
     /// oc rejects a v27-only peer. Deviation from upstream: rsync 3.5.1 would
-    /// negotiate 27 (MIN_PROTOCOL_VERSION 20, rsync.h:147).
+    /// negotiate 27 (MIN_PROTOCOL_VERSION 20, rsync.h:150).
     #[test]
     fn v27_rejection_matches_upstream() {
         let result = select_highest_mutual([TestVersion(27)]);

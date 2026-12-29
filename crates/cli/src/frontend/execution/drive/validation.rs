@@ -25,7 +25,7 @@ pub(crate) const CONTIMEOUT_DAEMON_ONLY_MESSAGE: &str =
 /// this behavior (e.g., the exclude test passes `--rsync-path` on local runs).
 ///
 /// Note: `--remote-option` is likewise NOT rejected. Upstream appends its
-/// values to the argv of the server it starts (options.c:3185-3192), and a
+/// values to the argv of the server it starts (options.c:3751-3758), and a
 /// local copy still forks one, so `-M` reaches the receiving side there
 /// instead of being an error. oc reproduces that by folding the values into
 /// its own option stream when the transfer is local - see
@@ -70,7 +70,7 @@ where
 /// connection. A daemon reached through `--rsh` still has one, so it keeps
 /// the option, which then bounds that connection's establishment.
 ///
-/// upstream: main.c:1627-1631 start_client() - `if (connect_timeout &&
+/// upstream: main.c:1817-1821 start_client() - `if (connect_timeout &&
 /// !daemon_connection)` exits with `RERR_SYNTAX`.
 pub(super) fn validate_contimeout_needs_daemon<Err>(
     contimeout_set: bool,

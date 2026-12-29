@@ -4,7 +4,7 @@
 //! A FIFO there must not block a transfer, and `--delete` must not remove what
 //! its rules may protect, so the run ends with exit 11, or with 12 where 3.5.2's
 //! client does not learn its peer's code. rsync 3.5.2 waits for a writer
-//! (exclude.c:1683), so only oc-rsync runs those cells. Everything else that has
+//! (exclude.c:1698), so only oc-rsync runs those cells. Everything else that has
 //! no rules to read is passed over, as in 3.5.2.
 //!
 //! When the 3.5.2 oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required
@@ -178,7 +178,7 @@ fn check_fifo(route: Route) {
                 let (output, hung) = unblocking(fifo, || copy(&oc, root, route, &options));
                 let cell = format!("{route:?}, FIFO in {side}, linked {linked}, {mode}");
                 assert!(!hung, "{cell}: hangs");
-                // upstream: cleanup.c:253 - a sender does not flush its
+                // upstream: cleanup.c:273 - a sender does not flush its
                 // MSG_ERROR_EXIT, so the client sees only the connection close.
                 let code = if route == Route::Pull && *side == "src" {
                     12
@@ -284,7 +284,7 @@ fn a_fifo_at_the_name_in_a_modules_rule_stops_a_push() {
 /// the sender for a file in the source, the generator for one in the
 /// destination, before and after the receiving side forks.
 ///
-/// upstream: exclude.c:1711-1716 - rsyserr() names the program, the role, the
+/// upstream: exclude.c:1729-1734 - rsyserr() names the program, the role, the
 /// file and the reason, and exit_cleanup(RERR_FILEIO) ends the run. 3.5.2 waits
 /// at a FIFO, so its exit code and role come from a filter file that names a
 /// missing file.
@@ -341,7 +341,7 @@ fn the_clients_own_stop_is_reported_under_its_role() {
 /// The daemon closes a session it stops, also where the client is not told to
 /// exit and would wait for it.
 ///
-/// upstream: cleanup.c:245-258 - below protocol 31 a generator sends no
+/// upstream: cleanup.c:265-278 - below protocol 31 a generator sends no
 /// `MSG_ERROR_EXIT`.
 #[test]
 fn a_fifo_ends_a_daemon_session_at_every_protocol() {
@@ -426,8 +426,8 @@ fn silencing_relay(daemon: u16, text: &'static str) -> (u16, JoinHandle<io::Resu
 
 /// A client that neither answers nor hangs up does not hold a stopped session.
 ///
-/// upstream: main.c:1150-1157 - after the fork the generator reads its receiver,
-/// so noop_io_until_death() (cleanup.c:254) does not wait for the client.
+/// upstream: main.c:1248-1255 - after the fork the generator reads its receiver,
+/// so noop_io_until_death() (cleanup.c:274) does not wait for the client.
 #[test]
 fn a_silent_client_does_not_hold_a_stopped_session() {
     for protocol in 28..=33 {
@@ -552,7 +552,7 @@ fn deletions_before_the_stop_are_still_reported() {
 /// holds the backups made a moment before. They are backed up again, whatever
 /// the spelling of `--backup-dir`.
 ///
-/// upstream: delete.c:109 delete_dir_contents() lists a directory when it gets
+/// upstream: delete.c:169 delete_dir_contents() lists a directory when it gets
 /// there.
 #[test]
 fn a_backup_directory_inside_the_destination_is_known_by_any_spelling() {
@@ -596,7 +596,7 @@ fn programs() -> Vec<PathBuf> {
 
 /// A filter file the user names may be a pipe, as from `<(...)`.
 ///
-/// upstream: exclude.c:1683 - the same blocking open for every filter file.
+/// upstream: exclude.c:1698 - the same blocking open for every filter file.
 #[test]
 fn rules_are_read_from_a_pipe_the_user_names() {
     for program in programs() {
@@ -621,8 +621,8 @@ fn rules_are_read_from_a_pipe_the_user_names() {
 
 /// The rules of `.more` still count next to a `.rules` that has none.
 ///
-/// upstream: exclude.c:1703-1722 - a failed open without `XFLG_FATAL_ERRORS`
-/// returns; exclude.c:1765 - the first getc() on a directory fails.
+/// upstream: exclude.c:1721-1740 - a failed open without `XFLG_FATAL_ERRORS`
+/// returns; exclude.c:1783 - the first getc() on a directory fails.
 #[test]
 fn what_has_no_rules_is_passed_over() {
     for program in programs() {
@@ -680,7 +680,7 @@ fn what_has_no_rules_is_passed_over() {
 /// local copy then copies every file and deletes nothing more. Without a delete
 /// option such a file has no rules, as in rsync.
 ///
-/// upstream: exclude.c:1703-1722 goes on without the rules in both cases.
+/// upstream: exclude.c:1721-1740 goes on without the rules in both cases.
 #[test]
 fn a_local_copy_deletes_nothing_without_a_file_it_may_not_open() {
     for (side, role) in [("src", "sender"), ("dst", "generator")] {

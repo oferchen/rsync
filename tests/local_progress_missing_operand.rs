@@ -2,7 +2,7 @@
 //! code.
 //!
 //! upstream's sender reports a source operand it cannot `link_stat()` and
-//! goes on to the next one (`flist.c:2950-2957`):
+//! goes on to the next one (`flist.c:3032-3039`):
 //!
 //! ```c
 //! rsyserr(FERROR_XFER, errno, "link_stat %s failed", full_fname(fbuf));
@@ -10,8 +10,8 @@
 //! ```
 //!
 //! The remaining operands are listed and transferred, each with its progress
-//! block (`progress.c:80`), and only the exit path turns the reported error
-//! into `RERR_PARTIAL` (`cleanup.c:218-219`). Captured from rsync 3.5.2 with
+//! block (`progress.c:87`), and only the exit path turns the reported error
+//! into `RERR_PARTIAL` (`cleanup.c:236-237`). Captured from rsync 3.5.2 with
 //! stdout and stderr merged, the size, rate and time of each progress line
 //! left out:
 //!
@@ -53,7 +53,7 @@ const RERR_PARTIAL: i32 = 23;
 /// Upstream `RERR_DEL_LIMIT`: `--max-delete` stopped deletions (`errcode.h`).
 const RERR_DEL_LIMIT: i32 = 25;
 
-/// Upstream `generator.c:2998`, for one skipped deletion.
+/// Upstream `generator.c:3456`, for one skipped deletion.
 const DELETIONS_STOPPED: &str = "Deletions stopped due to --max-delete limit (1 skipped)";
 
 /// Reads `CARGO_BIN_EXE_oc-rsync` at compile time so the test always runs the
@@ -204,7 +204,7 @@ fn progress_copies_the_readable_operand_next_to_a_missing_one() {
     assert_eq!(
         fs::read(scratch.working_dir.join("dst/a")).expect("a is copied"),
         b"hello\n",
-        "rsync 3.5.2 skips the operand it cannot stat and transfers the rest (flist.c:2957)"
+        "rsync 3.5.2 skips the operand it cannot stat and transfers the rest (flist.c:3039)"
     );
     assert_eq!(run.progress_lines(), ["a", "(xfr#1, to-chk=0/1)"]);
     assert_eq!(
@@ -280,7 +280,7 @@ fn progress_transfers_and_deletes_up_to_the_max_delete_limit() {
     assert_eq!(
         run.deletions_stopped_reports(),
         1,
-        "generator.c:2998 prints the notice once; stderr:\n{}",
+        "generator.c:3456 prints the notice once; stderr:\n{}",
         run.stderr
     );
 }

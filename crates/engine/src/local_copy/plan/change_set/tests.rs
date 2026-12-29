@@ -282,7 +282,7 @@ fn for_file_wrote_data_sets_checksum_changed() {
         true, // wrote data
         false,
         false,
-        true, // checksum mode active (gates position-2 `c` glyph per upstream generator.c:2422)
+        true, // checksum mode active (gates position-2 `c` glyph per upstream generator.c:2875)
         ModifyWindow::ZERO,
     );
 
@@ -292,7 +292,7 @@ fn for_file_wrote_data_sets_checksum_changed() {
 /// The `x` glyph reports the *outcome* of the xattr comparison, so the
 /// constructor must forward the caller's verdict verbatim in both directions.
 ///
-/// upstream: generator.c:608-614 - `if (xattr_diff(file, sxp, 1)) iflags |=
+/// upstream: generator.c:654-660 - `if (xattr_diff(file, sxp, 1)) iflags |=
 /// ITEM_REPORT_XATTR`. Passing `-X` itself would light `x` on every row of an
 /// unchanged tree, which upstream never prints.
 #[test]
@@ -478,7 +478,7 @@ fn for_file_times_not_changed_existing_no_write() {
     assert!(change_set.time_change().is_none());
 }
 
-/// upstream: generator.c:570 - the ITEM_REPORT_TIME (`t`) glyph is gated by
+/// upstream: generator.c:616 - the ITEM_REPORT_TIME (`t`) glyph is gated by
 /// `!same_time(...)`, which honours `--modify-window`. A same-size file whose
 /// mtime drifts by less than the window must therefore leave the time slot
 /// blank so the itemize line is suppressed. Guards the itemize path exercised
@@ -711,7 +711,7 @@ fn for_existing_directory_flags_time_change_when_mtimes_differ() {
     assert!(change_set.has_any_change());
 }
 
-/// upstream: generator.c:570 via same_time() (util1.c:1744) - directory
+/// upstream: generator.c:616 via same_time() (util1.c:1867) - directory
 /// itemize compares whole seconds under modify_window == 0, so a sub-second
 /// mtime drift within the same whole second must NOT report a time change.
 /// This mirrors the file/symlink paths, which already ignore sub-second drift.
@@ -874,7 +874,7 @@ fn for_recreated_symlink_ignores_sub_second_mtime_drift() {
     symlink("target-b", &dst_link).expect("create dst");
 
     // Same whole second, different nanoseconds. Upstream same_time()
-    // (util1.c:1744) with the default modify_window == 0 compares whole seconds
+    // (util1.c:1867) with the default modify_window == 0 compares whole seconds
     // only, so this must NOT light the `t` glyph (itemize `cLc........`, not
     // `cLc.t......`).
     set_symlink_file_times(
@@ -945,9 +945,9 @@ fn for_recreated_symlink_omit_link_times_still_reports_time() {
     );
 
     assert!(change_set.checksum_changed());
-    // upstream: generator.c:569-573 - `-J` drops keep_time, so the recreate
+    // upstream: generator.c:615-619 - `-J` drops keep_time, so the recreate
     // path sets ITEM_REPORT_TIME unconditionally; with `-t` still active
-    // log.c:746-749 renders it as a lowercase `t` (`cLc.t......`), verified
+    // log.c:1026-1029 renders it as a lowercase `t` (`cLc.t......`), verified
     // against rsync 3.4.4.
     assert_eq!(change_set.time_change(), Some(TimeChange::Modified));
 }
@@ -980,7 +980,7 @@ fn for_recreated_device_sets_checksum_and_time_when_content_differs() {
         false,
     );
 
-    // upstream: generator.c:2135-2136 rdev/type diff drives ITEM_REPORT_CHANGE
+    // upstream: generator.c:2538-2539 rdev/type diff drives ITEM_REPORT_CHANGE
     // (`c`); with preserve-times and a differing mtime, ITEM_REPORT_TIME renders
     // `t` (`cDc.t.....`). Devices never report size.
     assert!(change_set.checksum_changed());
@@ -1001,7 +1001,7 @@ fn for_recreated_device_reports_transfer_time_when_times_not_preserved() {
     let dst_meta = fs::metadata(&dst).expect("dst meta");
 
     // No preserve-times: the ITEM_LOCAL_CHANGE recreate path sets
-    // ITEM_REPORT_TIME rendered as `T` (log.c:833-834), matching the upstream
+    // ITEM_REPORT_TIME rendered as `T` (log.c:1028-1029), matching the upstream
     // `-Di` replace itemize `cDc.T.....`.
     let options = MetadataOptions::new().preserve_times(false);
     let change_set = LocalCopyChangeSet::for_recreated_device(
@@ -1056,7 +1056,7 @@ fn for_recreated_device_no_change_when_content_and_time_match() {
     assert!(!change_set.has_any_change());
 }
 
-/// upstream: generator.c:574-576 - with `-U` (`atimes_ndx`), an up-to-date
+/// upstream: generator.c:620-622 - with `-U` (`atimes_ndx`), an up-to-date
 /// regular file (size+mtime match, quick-check skips the data transfer) whose
 /// access time differs from the destination lights `ITEM_REPORT_ATIME`. The
 /// change surfaces `access_time_changed`, which the itemize renderer maps to
@@ -1129,11 +1129,11 @@ fn for_file_atimes_differing_access_time_sets_u_glyph() {
 /// A `--chmod` spec must not raise the `p` column for a SYMLINK.
 ///
 /// Upstream gates every `tweak_mode()` call on `!S_ISLNK`
-/// (flist.c:1966-1967 `send_file_name`, flist.c:1221-1222 `recv_file_entry`,
-/// rsync.c:795-796 the daemon `outgoing chmod`), so a link's mode reaches
+/// (flist.c:2039-2040 `send_file_name`, flist.c:1244-1245 `recv_file_entry`,
+/// rsync.c:823-824 the daemon `outgoing chmod`), so a link's mode reaches
 /// `itemize()` untweaked and the `p` decision there is the plain `-p` / `-E`
-/// compare (generator.c:424-433 `perms_differ`, inlined at
-/// generator.c:548-558). Reporting `p` here would be a report with no apply
+/// compare (generator.c:502-511 `perms_differ`, inlined at
+/// generator.c:631-641). Reporting `p` here would be a report with no apply
 /// behind it, because `metadata::apply_symlink_permissions_like` ignores
 /// `--chmod` for exactly the same reason.
 ///

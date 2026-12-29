@@ -14,7 +14,7 @@
 //! Two parallel arrays whose alignment was an unwritten invariant, plus three
 //! separate searches over them - `partition_point` in two directions and a
 //! `binary_search_by` for the gap - each spelled out at its own call site. The
-//! `+ 1` gap rule (`flist.c:3511`) was open-coded where sub-lists are pushed,
+//! `+ 1` gap rule (`flist.c:3614`) was open-coded where sub-lists are pushed,
 //! away from the lookups that depend on it.
 //!
 //! [`NdxSegment`] makes the three values one record, so they cannot drift, and
@@ -38,10 +38,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:3511` - `ndx_start = prev->ndx_start + prev->used + 1`
-//! - `rsync.c:437` - `i = ndx - cur_flist->ndx_start`
-//! - `sender.c:552-558` - a gap NDX resolves to the owning directory
-//! - `flist.c:flist_free()` / `sender.c:533` - segment reclaim
+//! - `flist.c:3614` - `ndx_start = prev->ndx_start + prev->used + 1`
+//! - `rsync.c:442` - `i = ndx - cur_flist->ndx_start`
+//! - `sender.c:609-615` - a gap NDX resolves to the owning directory
+//! - `flist.c:flist_free()` / `sender.c:590` - segment reclaim
 
 /// One sub-list's position in both index spaces.
 ///
@@ -57,7 +57,7 @@ pub(crate) struct NdxSegment {
     /// none to itemize (an initial list whose first entry is not `.`).
     ///
     /// upstream reaches the same entry through
-    /// `dir_flist->files[cur_flist->parent_ndx]` (`sender.c:552-558`). oc has no
+    /// `dir_flist->files[cur_flist->parent_ndx]` (`sender.c:609-615`). oc has no
     /// separate `dir_flist`, so the flat index is recorded directly and needs no
     /// second translation.
     parent_flat: i32,
@@ -83,8 +83,8 @@ pub(crate) struct NdxMap {
     segments: Vec<NdxSegment>,
     /// Index of the oldest segment whose entries have not been reclaimed.
     ///
-    /// upstream `first_flist` (`flist.c:109`), advanced by `flist_free()`
-    /// (`sender.c:533`). Distinct from index 0 because the *mapping* outlives
+    /// upstream `first_flist` (`flist.c:113`), advanced by `flist_free()`
+    /// (`sender.c:590`). Distinct from index 0 because the *mapping* outlives
     /// the *storage*.
     first_live: usize,
     /// Flat end of the newest sub-list sent to the peer, or `None` while the
@@ -99,7 +99,7 @@ pub(crate) struct NdxMap {
 /// A wire NDX that no live sub-list owns: past the newest list sent, or in
 /// one already freed.
 ///
-/// upstream: `rsync.c:972-981` - the `first` and `last` of the
+/// upstream: `rsync.c:1059-1068` - the `first` and `last` of the
 /// `File-list index %d not in %d - %d` refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NdxOutOfRange {
@@ -114,7 +114,7 @@ pub(crate) struct NdxOutOfRange {
 pub(crate) enum NdxSlot {
     /// A file-list entry, by flat index.
     Entry(usize),
-    /// A sub-list's gap slot (`ndx_start - 1`, `flist.c:3511`), with the flat
+    /// A sub-list's gap slot (`ndx_start - 1`, `flist.c:3614`), with the flat
     /// index of the directory that list expands, if it has one.
     Gap(Option<usize>),
 }
@@ -150,7 +150,7 @@ impl NdxMap {
     ///
     /// The initial segment is built before the file list is classified, so its
     /// owning entry is only known afterwards. upstream keeps the equivalent in
-    /// `flist->parent_ndx` (`flist.c:3086-3088`), which points at `dir_flist[0]`
+    /// `flist->parent_ndx` (`flist.c:3189-3191`), which points at `dir_flist[0]`
     /// (`.`) unless the first sorted entry's basename is not `.`.
     pub(crate) fn set_initial_parent_flat(&mut self, parent_flat: i32) {
         self.segments[0].parent_flat = parent_flat;
@@ -166,7 +166,7 @@ impl NdxMap {
     ///
     /// The wire `ndx_start` is derived here rather than by the caller, because
     /// it is the one place the `+ 1` gap can be stated once:
-    /// `ndx_start = prev->ndx_start + prev->used + 1` (`flist.c:3511`). The
+    /// `ndx_start = prev->ndx_start + prev->used + 1` (`flist.c:3614`). The
     /// skipped slot belongs to the parent directory; computing it at a call
     /// site is how it drifts from the lookups that assume it.
     ///
@@ -197,7 +197,7 @@ impl NdxMap {
 
     /// Resolves a wire NDX to its flat `file_list` index.
     ///
-    /// upstream: `rsync.c:437` - `i = ndx - cur_flist->ndx_start`, after
+    /// upstream: `rsync.c:442` - `i = ndx - cur_flist->ndx_start`, after
     /// `flist_for_ndx()` has selected the list. Peer-supplied indices go
     /// through [`Self::resolve`] instead, which refuses what this would clamp.
     #[cfg(test)]
@@ -210,19 +210,19 @@ impl NdxMap {
     /// index no live sub-list owns.
     ///
     /// A sub-list owns its entries and the gap slot just below them
-    /// (`ndx_start - 1`, `flist.c:3511`), so the live lists tile one contiguous
+    /// (`ndx_start - 1`, `flist.c:3614`), so the live lists tile one contiguous
     /// range from the oldest live gap to the newest list's last entry. Whether
     /// a gap is acceptable depends on who reads it, so it is returned as such:
     /// the remote generator itemizes a directory by sending that gap
-    /// (`generator.c:2787`), while a `MSG_SUCCESS` for it is a protocol error.
+    /// (`generator.c:3324`), while a `MSG_SUCCESS` for it is a protocol error.
     /// `entries` is the file-list length, the newest list's end when no
     /// INC_RECURSE split was recorded.
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:951-983` - `flist_for_ndx()` walks `first_flist` and fails
+    /// - `rsync.c:1038-1070` - `flist_for_ndx()` walks `first_flist` and fails
     ///   outside `first_flist->ndx_start - 1 ..= last list's end`.
-    /// - `sender.c:552-558` - a gap NDX names `dir_flist->files[parent_ndx]`.
+    /// - `sender.c:609-615` - a gap NDX names `dir_flist->files[parent_ndx]`.
     pub(crate) fn resolve(&self, wire_ndx: i32, entries: usize) -> Result<NdxSlot, NdxOutOfRange> {
         let newest = self.segments[self.segments.len() - 1];
         let used = self
@@ -268,7 +268,7 @@ impl NdxMap {
 
     /// Converts a flat index back to its wire NDX.
     ///
-    /// upstream: `generator.c:2898` - `ndx = i + cur_flist->ndx_start`.
+    /// upstream: `generator.c:3349` - `ndx = i + cur_flist->ndx_start`.
     ///
     /// Only used by tests since the NDX echo-back fix: the transfer loop
     /// preserves the original wire NDX rather than round-tripping, which is what
@@ -289,7 +289,7 @@ impl NdxMap {
     /// Returns `None` unless a *later* segment exists: the segment the receiver
     /// is currently working through must stay live, which is why upstream frees
     /// `first_flist` only after `cur_flist` has moved past it
-    /// (`sender.c:533`).
+    /// (`sender.c:590`).
     pub(crate) fn reclaimable_range(&self) -> Option<(usize, usize)> {
         let first = self.first_live;
         let next = self.segments.get(first + 1)?;
@@ -354,7 +354,7 @@ mod tests {
     fn ndx_start_reserves_upstream_s_one_slot_parent_gap() {
         let map = three_segments();
         // Initial list occupies wire 0..3; the next sub-list starts at 4, not 3.
-        // flist.c:3511 - the skipped slot is the parent directory's.
+        // flist.c:3614 - the skipped slot is the parent directory's.
         assert_eq!(map.first_ndx_start(), 0);
         assert_eq!(map.segments[1].ndx_start(), 4);
         // Second sub-list: prev started at flat 3, this at flat 5, so prev_used
@@ -387,7 +387,7 @@ mod tests {
 
     /// The live range runs from the oldest gap slot to the newest list's last
     /// entry; one past either end is upstream's `File-list index` refusal.
-    /// rsync.c:972-981 computes the same `first` and `last`.
+    /// rsync.c:1059-1068 computes the same `first` and `last`.
     #[test]
     fn indices_past_either_end_of_the_live_range_are_refused() {
         let mut map = three_segments();
@@ -401,7 +401,7 @@ mod tests {
     }
 
     /// The gap of a list with no directory names no entry at all, which the
-    /// caller must refuse (sender.c:553-555); the plain mapping used to wrap
+    /// caller must refuse (sender.c:610-612); the plain mapping used to wrap
     /// here.
     #[test]
     fn the_gap_of_a_list_without_a_directory_names_no_entry() {

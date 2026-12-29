@@ -3,9 +3,9 @@
 //! A signal handler only flips [`fast_io::signal`]'s process-global flag; the
 //! loops that must react to it poll the flag at a boundary where stopping
 //! cannot leave the wire mid-frame. This mirrors upstream, whose `sig_int`
-//! records the signal in `got_kill_signal` (`rsync.c:868-870`) and whose
-//! `perform_io()` acts on it only at its own loop boundaries (`io.c:849`,
-//! `io.c:997`, `io.c:1022`).
+//! records the signal in `got_kill_signal` (`rsync.c:921-923`) and whose
+//! `perform_io()` acts on it only at its own loop boundaries (`io.c:898`,
+//! `io.c:1067`, `io.c:1096`).
 //!
 //! The check is *not* what unblocks a transfer parked in a transport read -
 //! the client's signal watcher does that by closing the socket
@@ -29,7 +29,7 @@ pub use fast_io::signal::SignalShutdown;
 /// The kind is `Other`, not `Interrupted`: the multiplex reader calls this
 /// beneath the `EINTR`-retry loops, which would spin on an `Interrupted` error.
 ///
-/// upstream: `io.c:600 handle_kill_signal()` -> `exit_cleanup(RERR_SIGNAL)`.
+/// upstream: `io.c:619 handle_kill_signal()` -> `exit_cleanup(RERR_SIGNAL)`.
 #[inline]
 pub fn check_shutdown() -> io::Result<()> {
     if fast_io::signal::shutdown_requested() {

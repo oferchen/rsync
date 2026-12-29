@@ -2,7 +2,7 @@
 //!
 //! Handles both writing batch files during a transfer and replaying
 //! previously recorded batch files. Mirrors upstream `main.c:read_batch()`
-//! for replay and, for a local copy only, `main.c:374-383` for the stats
+//! for replay and, for a local copy only, `main.c:400-409` for the stats
 //! trailer.
 
 use std::path::Path;
@@ -36,7 +36,7 @@ pub(crate) fn handle_batch_read(
         return None;
     }
 
-    // upstream: main.c:1542-1547 - only the destination (`argv[argc-1]`) is
+    // upstream: main.c:1670-1675 - only the destination (`argv[argc-1]`) is
     // checked; every earlier operand is dropped unread.
     let has_remote_dest = config
         .transfer_args()
@@ -59,13 +59,13 @@ pub(crate) fn handle_batch_read(
 /// Refuses an explicit `--checksum-choice` or `--compress-choice` that a local
 /// copy recording a batch cannot negotiate.
 ///
-/// upstream: compat.c:414-416 getenv_nstr() pins both lists to the old-style
+/// upstream: compat.c:418-420 getenv_nstr() pins both lists to the old-style
 /// choice (`md5`, `md4` below protocol 30, and `zlib`) while `write_batch` is
 /// set, and the forked local server child validates the forced choices against
-/// them (checksum.c:203-204, compat.c:194-195) in setup_protocol(), checksum
-/// first (compat.c:839-840). It prints the refusal and exits `RERR_UNSUPPORTED`
-/// as `[Receiver]` (compat.c:448-451); the sending parent then meets the
-/// closed pipe before reading a byte and exits `RERR_STREAMIO` (io.c:299-303).
+/// them (checksum.c:221-222, compat.c:198-199) in setup_protocol(), checksum
+/// first (compat.c:855-856). It prints the refusal and exits `RERR_UNSUPPORTED`
+/// as `[Receiver]` (compat.c:452-455); the sending parent then meets the
+/// closed pipe before reading a byte and exits `RERR_STREAMIO` (io.c:305-309).
 ///
 /// Run before the batch files are opened, so a refused copy leaves none
 /// behind instead of upstream's truncated recording.
@@ -100,7 +100,7 @@ pub(crate) fn refuse_local_batch_choices(config: &ClientConfig) -> Result<(), Cl
 /// Returns the explicit checksum choice the pinned batch list lacks.
 ///
 /// An `auto` component resolves to the implied old-style checksum
-/// (checksum.c:136-150), which the pinned list always holds.
+/// (checksum.c:154-168), which the pinned list always holds.
 fn refused_checksum_choice(
     config: &ClientConfig,
     protocol: protocol::ProtocolVersion,
@@ -133,7 +133,7 @@ fn refused_compress_choice(config: &ClientConfig) -> Option<String> {
 /// once the protocol is set up, as upstream's `open_batch_files()` and
 /// `write_batch_shell_file()` do.
 ///
-/// upstream: batch.c:255-258, 269-272 - a `.sh` open failure exits
+/// upstream: batch.c:256-259, 270-273 - a `.sh` open failure exits
 /// `RERR_FILESELECT` (3), a batch file open failure `RERR_FILEIO` (11).
 pub(crate) fn create_batch_writer(
     batch_cfg: &BatchConfig,
@@ -145,7 +145,7 @@ pub(crate) fn create_batch_writer(
             config.filter_rules(),
             config.delete_excluded(),
         )?)
-        // upstream: batch.c:217,219-220 - the filter heredoc honors eol_nulls
+        // upstream: batch.c:235,237-238 - the filter heredoc honors eol_nulls
         // (--from0), NUL-terminating rules and appending ";\n".
         .with_eol_nulls(config.from0());
     BatchWriter::new(writer_cfg)
@@ -192,7 +192,7 @@ pub(crate) fn config_batch_flags(config: &ClientConfig) -> engine::batch::BatchF
         // Upstream tees the raw wire bytes to batch_fd via
         // write_batch_monitor_in in io.c:read_buf(), so a batch recorded under
         // -z carries token.c:send_deflated_token() framing and the header must
-        // advertise it. The codec is always zlib: compat.c:414 getenv_nstr()
+        // advertise it. The codec is always zlib: compat.c:419 getenv_nstr()
         // pins the compression list to "zlib" while write_batch is set.
         do_compression: config.compress(),
         // upstream: batch.c:69,101-103 - bit 9 records tweaked_iconv
@@ -227,7 +227,7 @@ pub(crate) fn write_batch_header(
         engine::batch::BatchError::FilterRuleRefused(msg) => {
             ClientError::new(1, rsync_error!(1, "{}", msg).with_role(Role::Client))
         }
-        // upstream: batch.c:343-346 - a `.sh` write error is RERR_FILEIO.
+        // upstream: batch.c:344-347 - a `.sh` write error is RERR_FILEIO.
         engine::batch::BatchError::BatchFileUnusable(msg) => {
             ClientError::new(11, rsync_error!(11, "{}", msg).with_role(Role::Client))
         }
@@ -242,15 +242,15 @@ pub(crate) fn write_batch_header(
 /// replay script was already written with the header.
 ///
 /// `write_trailer` says whether this call owns the batch trailer - the five
-/// varlong30 stats of upstream `main.c:374-383` plus, at protocol >= 31, the
+/// varlong30 stats of upstream `main.c:396-405` plus, at protocol >= 31, the
 /// goodbye `NDX_DONE`. Only the local-copy path does, because it has no protocol stream to record
 /// from. Every remote transfer produces the trailer inside the transfer layer,
 /// where upstream produces it too:
 ///
 /// - PUSH: `handle_stats(-1)` writes the stats to `batch_fd` before
-///   `read_final_goodbye()` tees the goodbye `NDX_DONE` (`main.c:1363-1365`).
-/// - PULL: both the stats (`main.c:364-373`) and the goodbye `NDX_DONE`
-///   (`main.c:917`) arrive over the wire, so the read tee records them.
+///   `read_final_goodbye()` tees the goodbye `NDX_DONE` (`main.c:1485-1487`).
+/// - PULL: both the stats (`main.c:390-399`) and the goodbye `NDX_DONE`
+///   (`main.c:974`) arrive over the wire, so the read tee records them.
 ///
 /// Appending a second copy here would leave the batch with a trailer upstream
 /// `--read-batch` cannot parse: its `read_final_goodbye()` reads one `NDX_DONE`
@@ -270,7 +270,7 @@ pub(crate) fn finalize_batch(
         })?;
 
         if write_trailer {
-            // upstream: main.c:374-383 - write_varlong30(batch_fd, stats.total_read, 3)
+            // upstream: main.c:400-409 - write_varlong30(batch_fd, stats.total_read, 3)
             let proto = batch_cfg.protocol_version;
             let stats = BatchStats {
                 total_read: summary.bytes_received() as i64,
@@ -295,11 +295,11 @@ pub(crate) fn finalize_batch(
                 ));
             }
 
-            // upstream: main.c:933-935 read_final_goodbye() - the sender
+            // upstream: main.c:990-992 read_final_goodbye() - the sender
             // echoes the goodbye NDX_DONE (a single 0x00 byte) only at
             // protocol >= 31. An older batch ends at the stats, and a 3.x
             // reader at 30 rejects the extra byte ("Invalid packet at end of
-            // run", main.c:1127-1130).
+            // run", main.c:1219-1222).
             if proto >= 31
                 && let Err(e) = writer.write_data(&[0x00])
             {
@@ -332,7 +332,7 @@ pub(crate) fn finalize_batch(
 /// upstream holds when `setup_protocol()` writes the script:
 ///
 /// - `-C` rules are absent: `send_filter_list()` adds them after the script
-///   is written (exclude.c:1951-1955, 1962-1967; compat.c:838).
+///   is written (exclude.c:1971-1975, 1982-1987; compat.c:863).
 /// - `!` never reaches it: the parser drops the rules it clears
 ///   (exclude.c:1540-1551).
 /// - a merge rule's `e` modifier becomes an exclude of the merge file's
@@ -345,7 +345,7 @@ pub(crate) fn finalize_batch(
 /// # Upstream Reference
 ///
 /// - `batch.c:213-240`: `write_filter_rules()`.
-/// - `exclude.c:1824-1885`: `get_rule_prefix()` with `for_xfer` clear.
+/// - `exclude.c:1844-1905`: `get_rule_prefix()` with `for_xfer` clear.
 fn batch_filter_lines(
     rules: &[FilterRuleSpec],
     delete_excluded: bool,
@@ -385,17 +385,17 @@ fn batch_filter_lines(
 /// recorded stream.
 ///
 /// Mirrors upstream `--read-batch`: the batch file becomes the receiving
-/// client's `f_in` (`main.c:652-664`) and the ordinary receiver decodes the
-/// recorded file list and delta stream (`main.c:1405 do_recv()`), with the
+/// client's `f_in` (`main.c:674-686`) and the ordinary receiver decodes the
+/// recorded file list and delta stream (`main.c:1527 do_recv()`), with the
 /// generator's consumer-less `f_out` swallowed by a discard sink. The
 /// receiver's negotiated state (protocol, compat flags, checksum seed) is
 /// pinned from the batch header instead of a live handshake
-/// (`compat.c:604-613 setup_protocol()` under `read_batch`).
+/// (`compat.c:610-619 setup_protocol()` under `read_batch`).
 fn replay_batch(
     batch_cfg: &BatchConfig,
     config: &ClientConfig,
 ) -> Result<ClientSummary, ClientError> {
-    // upstream: main.c:1542-1545 - with --read-batch no source is specified;
+    // upstream: main.c:1670-1673 - with --read-batch no source is specified;
     // the destination is the last (and only counted) operand.
     let dest_root = config
         .transfer_args()
@@ -410,10 +410,10 @@ fn replay_batch(
     let replay_cfg = batch_cfg.clone().with_active_flags(active_flags);
 
     let mut reader = engine::batch::BatchReader::new(replay_cfg).map_err(map_batch_error)?;
-    // upstream: main.c:1945-1946 read_stream_flags(batch_fd), then
-    // compat.c:604-613 setup_protocol() reads protocol/compat/seed back from
+    // upstream: main.c:2158-2159 read_stream_flags(batch_fd), then
+    // compat.c:610-619 setup_protocol() reads protocol/compat/seed back from
     // the batch fd; the reader's single header parse covers both, and rejects
-    // a too-new batch protocol with RERR_PROTOCOL (compat.c:609-613).
+    // a too-new batch protocol with RERR_PROTOCOL (compat.c:615-619).
     let stream_flags = reader.read_header().map_err(map_batch_error)?;
 
     let replay_flags =
@@ -436,7 +436,7 @@ fn replay_batch(
 
     let mut ctx = crate::server::ReceiverContext::for_batch_replay(&header, server_config)
         .map_err(|e| {
-            // upstream: compat.c:626-639 - a protocol outside the supported
+            // upstream: compat.c:631-644 - a protocol outside the supported
             // bounds aborts with exit_cleanup(RERR_PROTOCOL).
             ClientError::new(2, rsync_error!(2, "{}", e).with_role(Role::Client))
         })?;
@@ -455,17 +455,17 @@ fn replay_batch(
         }
     };
 
-    // upstream: main.c:362-373 - the --read-batch side surfaces the replayed
+    // upstream: main.c:384-395 - the --read-batch side surfaces the replayed
     // totals through output_summary(). The receiver ran for real, so reuse the
     // pull receiver's stats conversion (including the io_error -> exit-code
-    // mapping of cleanup.c:210-218).
+    // mapping of cleanup.c:229-237).
     let mut summary = remote::daemon_transfer::convert_server_stats_to_summary(
         crate::server::ServerStats::Receiver(stats),
         start.elapsed(),
     );
-    // upstream: compat.c:605 - a replay runs at the protocol the batch was
+    // upstream: compat.c:610 - a replay runs at the protocol the batch was
     // recorded under, which gates the protocol-dependent --stats lines
-    // (main.c:434-448).
+    // (main.c:456-470).
     summary.set_protocol_version(ctx.protocol().as_u8());
 
     // A custom `--out-format` made the replay receiver buffer one
@@ -517,11 +517,11 @@ fn unfinished_replay(
 /// Maps a failed replay of the recorded stream onto upstream's exit codes.
 ///
 /// upstream: a replay is `do_recv()` over the batch fd, so a protocol
-/// violation in the recorded delta - receiver.c:585-589 `Invalid block index`,
+/// violation in the recorded delta - receiver.c:612-616 `Invalid block index`,
 /// say - ends on the receiver's own diagnostic with
 /// `exit_cleanup(RERR_PROTOCOL)` (exit 2). Every other failure keeps the
 /// generic replay-failure code, except a shutdown signal, which ends the
-/// replay on the bare `RERR_SIGNAL` (20) trailer as rsync.c:874
+/// replay on the bare `RERR_SIGNAL` (20) trailer as rsync.c:927
 /// `exit_cleanup(RERR_SIGNAL)` does.
 fn map_replay_error(e: std::io::Error) -> ClientError {
     if transfer::shared::is_signal_shutdown(&e) {
@@ -553,7 +553,7 @@ fn map_replay_error(e: std::io::Error) -> ClientError {
 ///
 /// A batch that ends inside a row makes rsync 3.5.2 wait for ever: io.c's
 /// `perform_io()` drops `batch_fd` and never raises the end of file. There is
-/// no code to match, so the run ends here as io.c:299-303 `whine_about_eof()`
+/// no code to match, so the run ends here as io.c:305-309 `whine_about_eof()`
 /// reports a closed stream.
 fn replay_stream_error(error: &transfer::ReplayStreamError) -> ClientError {
     use crate::exit_code::ExitCode;
@@ -591,7 +591,7 @@ fn replay_stream_error(error: &transfer::ReplayStreamError) -> ClientError {
 /// printing the reconcile notices, and returns the options the replay runs
 /// with.
 ///
-/// upstream: compat.c:642-643 - setup_protocol() calls check_batch_flags()
+/// upstream: compat.c:647-648 - setup_protocol() calls check_batch_flags()
 /// under read_batch. Visited mismatches are forced to the batch's value; an
 /// --iconv mismatch is fatal (RERR_SYNTAX, via the FlagMismatch arm of
 /// map_batch_error).
@@ -614,7 +614,7 @@ fn reconcile_with_batch(
 /// The end of a batch in its header or file list, which upstream reads before
 /// do_recv() forks.
 ///
-/// upstream: io.c:299-303 `whine_about_eof()`. The count is always 0: bytes
+/// upstream: io.c:305-309 `whine_about_eof()`. The count is always 0: bytes
 /// read from `batch_fd` are not added to `stats.total_read`.
 fn batch_ended_before_rows() -> ClientError {
     connection_unexpectedly_closed_error(
@@ -637,7 +637,7 @@ fn map_batch_error(e: engine::batch::BatchError) -> ClientError {
         engine::batch::BatchError::FlagMismatch(msg) => {
             ClientError::new(1, rsync_error!(1, "{}", msg).with_role(Role::Client))
         }
-        // upstream: compat.c:610-614 setup_protocol() - a batch recorded with
+        // upstream: compat.c:615-619 setup_protocol() - a batch recorded with
         // a protocol newer than this build supports aborts with
         // exit_cleanup(RERR_PROTOCOL) (exit 2), printing the bare "too new"
         // diagnostic rather than the generic replay-failure message. The
@@ -652,7 +652,7 @@ fn map_batch_error(e: engine::batch::BatchError) -> ClientError {
         {
             ClientError::new(2, rsync_error!(2, "{}", io_err).with_role(Role::Client))
         }
-        // upstream: batch.c:271,280 - a batch file that cannot be opened, or
+        // upstream: batch.c:272,281 - a batch file that cannot be opened, or
         // that resolves to a non-regular node, aborts with
         // `exit_cleanup(RERR_FILEIO)` (exit 11) and prints the bare
         // `Batch file ...` line. The generic arm below would report exit 1
@@ -674,7 +674,7 @@ fn map_batch_error(e: engine::batch::BatchError) -> ClientError {
 /// the receiver, exactly the position a batch replay is in - then overrides
 /// what a recorded batch dictates:
 ///
-/// - no daemon connection is involved (upstream: main.c:1542 read_batch
+/// - no daemon connection is involved (upstream: main.c:1670 read_batch
 ///   forces `local_server = 1`), and
 /// - every data-stream-affecting option takes its reconciled value: the
 ///   batch's bit where `check_batch_flags()` visits it, the invocation's
@@ -685,7 +685,7 @@ fn build_replay_server_config(
     stream_flags: &engine::batch::BatchFlags,
     compat_flags: Option<protocol::CompatibilityFlags>,
 ) -> Result<crate::server::ServerConfig, ClientError> {
-    // upstream: main.c:1430 send_filter_list(read_batch ? -1 : f_out) - the
+    // upstream: main.c:1548 send_filter_list(read_batch ? -1 : f_out) - the
     // replay parses the local filter rules without a peer to send them to.
     let filter_rules =
         remote::flags::build_wire_format_rules(config.filter_rules(), config.delete_excluded())?;
@@ -696,8 +696,8 @@ fn build_replay_server_config(
     )?;
     server_config.connection.is_daemon_connection = false;
 
-    // upstream: main.c:652-654 - read_batch calls set_allow_inc_recurse() on the
-    // invocation's own options, before compat.c:641 check_batch_flags() forces
+    // upstream: main.c:674-676 - read_batch calls set_allow_inc_recurse() on the
+    // invocation's own options, before compat.c:647 check_batch_flags() forces
     // them to the batch's, so evaluate before the stream-flag overrides below.
     if let Some(flags) = compat_flags {
         crate::server::setup::refuse_incompatible_inc_recurse(
@@ -735,12 +735,12 @@ fn build_replay_server_config(
     // --append-verify is append_mode 2.
     server_config.flags.append = stream_flags.append || stream_flags.append_verify;
     server_config.flags.append_verify = stream_flags.append_verify;
-    // upstream: compat.c:415 getenv_nstr() pins a batch to zlib, which is
+    // upstream: compat.c:419 getenv_nstr() pins a batch to zlib, which is
     // exactly the compact `-z` codec path; explicit choices do not apply.
     server_config.flags.compress = stream_flags.do_compression;
     server_config.connection.compress_choice = None;
     if server_config.flags.compress && server_config.connection.compression_level.is_none() {
-        // upstream: options.c:2820-2823 - compress_level defaults to 6.
+        // upstream: options.c:3308-3311 - compress_level defaults to 6.
         server_config.connection.compression_level =
             Some(compress::zlib::CompressionLevel::Default);
     }
@@ -851,8 +851,8 @@ mod tests {
     /// never runs. The check is made right after the abort, before the
     /// replay's own guard could hide a missed sweep.
     ///
-    /// upstream: receiver.c:1248-1251 cleanup_set() records the temp;
-    /// cleanup.c:201-202 _exit_cleanup() unlinks it.
+    /// upstream: receiver.c:1392-1395 cleanup_set() records the temp;
+    /// cleanup.c:219-220 _exit_cleanup() unlinks it.
     #[test]
     fn a_second_signal_abort_removes_the_replay_temp() {
         let _registry = test_support::cleanup_registry_test_guard();
@@ -884,8 +884,8 @@ mod tests {
     /// WHY: a path-based unlink re-resolves the destination name at abort
     /// time, so a swapped-in symlink would delete a file outside the transfer.
     ///
-    /// upstream: cleanup.c:201-202 do_unlink_at(cleanup_fname);
-    /// syscall.c:866-896 do_unlink_at() resolves the parent without
+    /// upstream: cleanup.c:219-220 do_unlink_at(cleanup_fname);
+    /// syscall.c:1250-1280 do_unlink_at() resolves the parent without
     /// following a swapped-in symlink.
     #[cfg(unix)]
     #[test]
@@ -932,8 +932,8 @@ mod tests {
     /// as the signal it is: a temp opened after the sweep would have nobody
     /// left to remove it.
     ///
-    /// upstream: cleanup.c:103 - `_exit_cleanup()` does not return, so
-    /// receiver.c:1248 never opens another temp after it.
+    /// upstream: cleanup.c:119 - `_exit_cleanup()` does not return, so
+    /// receiver.c:1392 never opens another temp after it.
     #[test]
     fn a_replay_after_the_abort_sweep_opens_no_temp() {
         let _registry = test_support::cleanup_registry_test_guard();
@@ -961,7 +961,7 @@ mod tests {
     /// socket for the signal watcher to close, so without its own check it
     /// would run to the end and exit 0.
     ///
-    /// upstream: rsync.c:868-874 sig_int() - exit_cleanup(RERR_SIGNAL) when
+    /// upstream: rsync.c:921-927 sig_int() - exit_cleanup(RERR_SIGNAL) when
     /// !am_server && !am_receiver.
     #[test]
     fn the_first_signal_stops_a_replay_with_exit_20() {
@@ -1032,7 +1032,7 @@ mod tests {
     /// supports must abort with `RERR_PROTOCOL` (exit 2), not the generic
     /// exit 1 replay-failure code.
     ///
-    /// WHY: upstream compat.c:610-613 setup_protocol() prints "The protocol
+    /// WHY: upstream compat.c:615-618 setup_protocol() prints "The protocol
     /// version in the batch file is too new (%d > %d)." and calls
     /// exit_cleanup(RERR_PROTOCOL). The reader tags this case as a
     /// `protocol::ProtocolViolation`; if the dispatch map_err collapsed it to
@@ -1103,7 +1103,7 @@ mod tests {
         BatchConfig::new(BatchMode::Read, path, 32)
     }
 
-    /// upstream main.c:652-654 + compat.c:789-794: --read-batch evaluates
+    /// upstream main.c:674-676 + compat.c:805-810: --read-batch evaluates
     /// set_allow_inc_recurse() on the invocation's own options, so replaying an
     /// inc-recursive batch with options that need the whole list (or without
     /// -r, which the batch's recurse bit does not rescue) aborts RERR_SYNTAX
@@ -1204,7 +1204,7 @@ mod tests {
             .unwrap();
         {
             // Mirror finalize_batch's trailer: the five varlong30 stats
-            // (upstream main.c:374-383) plus the goodbye NDX_DONE that
+            // (upstream main.c:396-405) plus the goodbye NDX_DONE that
             // read_final_goodbye() consumes - the real receiver reads both.
             let mut w = writer.lock().unwrap();
             w.write_stats(&BatchStats {
@@ -1253,7 +1253,7 @@ mod tests {
     /// WHY: upstream batch.c:137-142 - every other stream-flag mismatch is
     /// forced to the batch's value, but iconv changes the byte encoding of
     /// the recorded names themselves, so `check_batch_flags()` calls
-    /// `exit_cleanup(RERR_SYNTAX)`. The dispatch (compat.c:641-642 runs the
+    /// `exit_cleanup(RERR_SYNTAX)`. The dispatch (compat.c:647-648 runs the
     /// check inside setup_protocol under read_batch) now owns this call; a
     /// dispatch that skipped the reconcile would feed mis-encoded names to
     /// the receiver instead of failing loudly.
@@ -1308,7 +1308,7 @@ mod tests {
     /// every flist entry.
     ///
     /// WHY: upstream counts `stats.xferred_files` per recorded transfer row
-    /// (receiver.c:977) - directories and the root entry are itemize rows,
+    /// (receiver.c:1051) - directories and the root entry are itemize rows,
     /// not transfers. The native replay fork counted every flist entry as a
     /// transferred regular file; driving dispatch through the receiver
     /// pipeline is what fixes the breakdown, so this pins the dispatch route
@@ -1400,7 +1400,7 @@ mod tests {
             b"inner payload"
         );
         // Flist carries ".", "sub", "top.txt", "sub/inner.txt" - only the two
-        // regular files are recorded transfers (receiver.c:977).
+        // regular files are recorded transfers (receiver.c:1051).
         assert_eq!(
             summary.files_copied(),
             2,
@@ -1474,8 +1474,8 @@ mod tests {
     /// `--read-batch --delete` must run the real receiver's delete pass, so an
     /// extraneous destination file is removed and the summary counts it.
     ///
-    /// WHY: upstream generator.c:2839-2840 `do_delete_pass()` runs regardless of
-    /// read_batch (the replaying generator forks and runs locally, main.c:652-664).
+    /// WHY: upstream generator.c:3290-3291 `do_delete_pass()` runs regardless of
+    /// read_batch (the replaying generator forks and runs locally, main.c:674-686).
     /// The reunified replay drive skipped every delete site, so `--delete` was a
     /// silent no-op. The paired control (no `--delete`) proves the stale file
     /// survives without the flag, so the deletion is attributable to `--delete`
@@ -1547,7 +1547,7 @@ mod tests {
     /// `--read-batch -b` must preserve the pre-image at the backup name, exactly
     /// as the network receiver's commit tier does.
     ///
-    /// WHY: upstream generator.c:2322-2330 resolves `get_backup_name` under
+    /// WHY: upstream generator.c:2762-2768 resolves `get_backup_name` under
     /// read_batch + make_backups; the network commit (sync.rs) renames the
     /// existing file to its backup before the temp file lands, but the reunified
     /// replay drive reimplemented the commit inline and omitted the backup step.
@@ -1622,8 +1622,8 @@ mod tests {
     /// the template. The reunified replay drive force-cleared `out_format_active`
     /// and never itemized, so the rows were lost.
     ///
-    /// WHY: upstream receiver.c:1290 `log_item(log_code, file, iflags, NULL)`
-    /// runs per transferred row regardless of read_batch (generator.c:589's
+    /// WHY: upstream receiver.c:1424 `log_item(log_code, file, iflags, NULL)`
+    /// runs per transferred row regardless of read_batch (generator.c:672's
     /// `!read_batch` guards only the wire itemize header, not the local log).
     /// The paired control (no out-format) proves no events surface without it,
     /// so the itemize rows are attributable to the out-format request.
@@ -1731,7 +1731,7 @@ mod tests {
         let verify = config_batch_flags(&ClientConfig::builder().append_verify(true).build());
         assert!(verify.append_verify && !verify.append);
         // Protocol 29 checks the prefix but records the option as given
-        // (main.c:1948 runs before compat.c:665-667).
+        // (main.c:2161 runs before compat.c:672-682).
         for protocol in [None, Some(protocol::ProtocolVersion::V29)] {
             let plain = config_batch_flags(
                 &ClientConfig::builder()
@@ -1820,7 +1820,7 @@ mod tests {
     /// Each rule spells exactly as rsync 3.5.1 writes it into the `.sh`
     /// here-doc (recorded with `--write-batch` and the same `-f` rule).
     ///
-    /// upstream: exclude.c:1824-1885 get_rule_prefix(for_xfer = 0) - P and R
+    /// upstream: exclude.c:1844-1905 get_rule_prefix(for_xfer = 0) - P and R
     /// are excludes and includes carrying `r`, never literal `P`/`R`, and a
     /// side, perishable or xattr rule keeps its modifier. Writing `Pr` would
     /// make the replay's parser reject the rule (`r` after a side prefix).
@@ -1867,8 +1867,8 @@ mod tests {
     /// option list: `-C` rules join only later, and a
     /// merge's `e` modifier is an exclude of the file ahead of the merge.
     ///
-    /// upstream: exclude.c:1951-1967 and
-    /// compat.c:838 (-C rules after the script), exclude.c:1558-1572 (`e`).
+    /// upstream: exclude.c:1971-1987 and
+    /// compat.c:863 (-C rules after the script), exclude.c:1558-1572 (`e`).
     #[test]
     fn batch_filter_lines_follow_upstream_filter_list() {
         assert!(listed(&[]).is_empty());
@@ -1930,7 +1930,7 @@ mod tests {
 
     /// The header write produces the `.sh`, filter here-doc included, before
     /// any transfer data: upstream writes the script in setup_protocol()
-    /// (compat.c:838-839), so it exists even when the run fails later.
+    /// (compat.c:863-864), so it exists even when the run fails later.
     #[test]
     fn write_batch_header_writes_the_script_with_filter_rules() {
         let temp = test_support::create_tempdir();
@@ -1971,7 +1971,7 @@ mod tests {
     /// file in an untrusted tree - would end the here-doc early and append a
     /// shell command; the refusal keeps it out of the script entirely.
     ///
-    /// upstream: batch.c:217-229 write_filter_rules(), main.c:1948.
+    /// upstream: batch.c:217-229 write_filter_rules(), main.c:2161.
     #[test]
     fn write_batch_header_refuses_newline_rule_like_upstream() {
         let temp = test_support::create_tempdir();
@@ -2011,7 +2011,7 @@ mod tests {
         );
     }
 
-    /// upstream: batch.c:255-258 vs 269-272 - the `.sh` is opened first and
+    /// upstream: batch.c:256-259 vs 269-272 - the `.sh` is opened first and
     /// its failure is RERR_FILESELECT (3); the batch file's own open failure
     /// is RERR_FILEIO (11). Both print "Batch file ... open error".
     #[test]

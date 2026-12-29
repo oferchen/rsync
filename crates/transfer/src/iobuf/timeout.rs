@@ -1,5 +1,5 @@
 //! The connection's `--timeout`, checked each time a wait comes back empty
-//! (upstream: io.c:229-268 check_timeout(), called from io.c:876 and io.c:335).
+//! (upstream: io.c:235-274 check_timeout(), called from io.c:934 and io.c:341).
 
 use std::io;
 use std::rc::Rc;
@@ -21,13 +21,13 @@ pub(crate) struct IoTimeout {
     who: &'static str,
     clock: Clock,
     /// The last transfer I/O; `None` until the first I/O or the first
-    /// empty wait (upstream: io.c:254-255 `if (!last_io_in) last_io_in = t`).
+    /// empty wait (upstream: io.c:260-261 `if (!last_io_in) last_io_in = t`).
     last_io: Option<Instant>,
 }
 
 impl IoTimeout {
     /// The timeout of `--timeout=secs` (`None` or 0 disables it), reported as
-    /// `who` (upstream: rsync.c:987 who_am_i()).
+    /// `who` (upstream: rsync.c:1074 who_am_i()).
     pub(crate) fn new(secs: Option<u64>, who: &'static str) -> Self {
         Self::with_clock(secs, who, Rc::new(Instant::now))
     }
@@ -44,7 +44,7 @@ impl IoTimeout {
 
     /// Bounds the connection at `secs` when no `--timeout` was set.
     ///
-    /// upstream: io.c:1079-1081 - `if (!io_timeout) set_io_timeout(60);`.
+    /// upstream: io.c:1158-1160 - `if (!io_timeout) set_io_timeout(60);`.
     pub(crate) fn arm_if_unset(&mut self, secs: u64) {
         if self.limit.is_none() {
             self.limit = Some(Duration::from_secs(secs));
@@ -54,7 +54,7 @@ impl IoTimeout {
 
     /// How long one wait may last: `ceil(timeout / 2)`, at most a minute, or
     /// unbounded with no timeout, where upstream's wake-ups do nothing
-    /// (upstream: io.c:1313-1317 set_io_timeout(), io.c:143 poll_timeout_ms()).
+    /// (upstream: io.c:1402-1406 set_io_timeout(), io.c:149 poll_timeout_ms()).
     pub(crate) fn wait_bound(&self) -> Option<Duration> {
         self.limit.map(|limit| {
             let lull = limit.as_secs().div_ceil(2);
@@ -62,7 +62,7 @@ impl IoTimeout {
         })
     }
 
-    /// Records transfer I/O (upstream: io.c:934 `last_io_in`, io.c:976
+    /// Records transfer I/O (upstream: io.c:998 `last_io_in`, io.c:1046
     /// `last_io_out`).
     pub(crate) fn mark_io(&mut self) {
         if self.limit.is_some() {

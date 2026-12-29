@@ -310,7 +310,7 @@ fn delay_updates_config(partial_mode: crate::disk_commit::PartialMode) -> DiskCo
 }
 
 /// Verifies a bare `--delay-updates` stages into `.~tmp~/<basename>` beside
-/// the destination file, matching upstream `options.c:2627-2628`, which the
+/// the destination file, matching upstream `options.c:3052-3053`, which the
 /// receiver applies when deriving its `PartialMode`.
 #[test]
 fn delay_updates_stages_into_implicit_tmp_dir() {
@@ -328,7 +328,7 @@ fn delay_updates_stages_into_implicit_tmp_dir() {
 /// Verifies an operator-named relative `--partial-dir` is honoured instead of
 /// the implicit `.~tmp~`. This is the case a hardcoded staging name silently
 /// got wrong: upstream stages `--delay-updates` into whatever `--partial-dir`
-/// names (options.c:2572-2573 only substitutes when none was given).
+/// names (options.c:3052-3053 only substitutes when none was given).
 #[test]
 fn delay_updates_honours_an_explicit_relative_partial_dir() {
     let config = delay_updates_config(crate::disk_commit::PartialMode::PartialDir(PathBuf::from(
@@ -373,7 +373,7 @@ fn delay_updates_without_a_partial_dir_stages_nothing() {
 /// destination-relative paths so the main thread can surface upstream's
 /// `INFO_GTE(BACKUP, 1)` line during wire transfers.
 ///
-/// upstream: backup.c:433 - `rprintf(FINFO, "backed up %s to %s\n",
+/// upstream: backup.c:976 - `rprintf(FINFO, "backed up %s to %s\n",
 /// fname, buf)` fires on the `success:` label for every backup written.
 /// We propagate the notice via [`CommitResult::backup_notice`] because
 /// the disk thread's `VerbosityConfig` is not seeded with the user's
@@ -405,7 +405,7 @@ fn make_backup_returns_destination_relative_notice() {
         backup_path.exists(),
         "backup file must exist after the backup"
     );
-    // upstream: backup.c:201-206 - the hard-link tier returns 2 and rsync.c:741
+    // upstream: backup.c:771-776 - the hard-link tier returns 2 and rsync.c:958
     // leaves `fname` alone; the temp->destination rename replaces it afterwards.
     assert!(
         file_path.exists(),
@@ -425,7 +425,7 @@ fn make_backup_returns_destination_relative_notice() {
 /// new inode, and `fs::copy` stamps it with the CURRENT time. Upstream closes
 /// exactly that gap on exactly that branch:
 /// `set_file_attrs(buf, file, NULL, fname, ATTRS_ACCURATE_TIME)`
-/// (`backup.c:420`), reached only from the `copy_file()` arm at `backup.c:400`.
+/// (`backup.c:963`), reached only from the `copy_file()` arm at `backup.c:943`.
 ///
 /// mtime is the discriminator rather than ownership because a non-root test
 /// process cannot chown, so an owner assertion would be untestable in CI while
@@ -529,7 +529,7 @@ fn cross_device_backup_carries_the_pre_image_timestamps() {
     assert_eq!(
         actual, expected,
         "the cross-device backup must keep the pre-image's mtime - upstream \
-         backup.c:420 set_file_attrs() on the copy branch. A bare fs::copy \
+         backup.c:963 set_file_attrs() on the copy branch. A bare fs::copy \
          stamps the duplicate with the current time, silently making the \
          backup look newer than the file it preserves",
     );
@@ -538,9 +538,9 @@ fn cross_device_backup_carries_the_pre_image_timestamps() {
 /// Verifies the network regular-file basis backup takes upstream's hard-link
 /// tier and emits `make_backup: HLINK`, not `RENAME`.
 ///
-/// `finish_transfer` calls `make_backup(fname, False)` (rsync.c:739), so
+/// `finish_transfer` calls `make_backup(fname, False)` (rsync.c:956), so
 /// `link_or_rename` tries `do_link_at` before `do_rename_at` and reports HLINK
-/// (backup.c:201-202). Inode identity cannot discriminate the two mechanisms -
+/// (backup.c:771-772). Inode identity cannot discriminate the two mechanisms -
 /// a same-filesystem rename and a hard link both leave the pre-image inode at
 /// the backup name - so the trace text is the assertion.
 #[test]
@@ -603,7 +603,7 @@ fn make_backup_regular_file_traces_hlink() {
 /// filesystem CI runner. If the copy tier were removed the rename error would
 /// surface and this test would fail.
 ///
-/// upstream: backup.c:226 make_backup() - `copy_file()` + unlink when
+/// upstream: backup.c:980 make_backup() - `copy_file()` + unlink when
 /// `do_rename_at` cannot cross the mount.
 #[test]
 fn make_backup_cross_device_uses_copy_fallback() {
@@ -681,7 +681,7 @@ fn make_backup_missing_file_is_noop() {
 ///
 /// Before this wiring the network receiver used a bare `create_dir_all`,
 /// skipping the attribute inheritance the local path performs. upstream:
-/// backup.c:115-138 `copy_valid_path` re-`x_stat`s the source-tree dir and
+/// backup.c:426-460 `copy_valid_path` re-`x_stat`s the source-tree dir and
 /// runs `set_file_attrs` on each freshly created backup subdirectory, so
 /// `/bak/sub` mirrors the mode of the destination `sub/` it is displacing.
 #[cfg(unix)]
@@ -707,7 +707,7 @@ fn make_backup_backup_dir_subdir_inherits_source_mode() {
         dir_cache: Default::default(),
         dest_dir,
         backup_dir: Some(backup_dir.clone()),
-        // upstream: options.c:2360-2361 - the default suffix is empty when a
+        // upstream: options.c:2756-2757 - the default suffix is empty when a
         // backup directory is set.
         suffix: OsString::new(),
     };
@@ -741,7 +741,7 @@ fn make_backup_backup_dir_subdir_inherits_source_mode() {
 /// (a pre-existing file) sitting where a backup subdirectory must go, then
 /// recreates it as a directory - rather than failing with `NotADirectory`.
 ///
-/// upstream: backup.c:48-53 `validate_backup_dir` deletes a non-directory in
+/// upstream: backup.c:329-348 `validate_backup_dir` deletes a non-directory in
 /// the way (`delete_item(...DEL_FOR_BACKUP|DEL_RECURSE)`) so the element can be
 /// recreated as a directory by `copy_valid_path`.
 #[cfg(unix)]
@@ -868,7 +868,7 @@ fn make_backup_refuses_a_name_that_is_directory_and_suffixed_backup() {
 /// `--inplace` that file is the destination inode about to be rewritten in
 /// place, so it must survive the backup step.
 ///
-/// upstream: generator.c:1899 - `copy_file(fname, backupptr, ...)` copies the
+/// upstream: generator.c:2298 - `copy_file(fname, backupptr, ...)` copies the
 /// pre-image aside while the destination stays put for the inplace rewrite.
 #[test]
 fn make_backup_copy_duplicates_and_keeps_original() {
@@ -1036,7 +1036,7 @@ fn commit_rename_refuses_parent_symlink_escape() {
 /// (its symlink target escapes beneath the root), so the rename fails safe and
 /// nothing lands outside the module.
 ///
-/// upstream: `syscall.c:1118` `do_rename_at()` opens each slashed path's parent
+/// upstream: `syscall.c:1518` `do_rename_at()` opens each slashed path's parent
 /// via `secure_relative_open()` before `renameat()`.
 ///
 /// Linux + openat2 only, by test scope rather than by capability: off Linux the
@@ -1178,7 +1178,7 @@ fn truncate_for_whole_file_sparse_zeroes_existing_inplace_destination() {
 
 /// Append mode must never truncate: the existing prefix is exactly what the tail
 /// is appended to. Upstream forbids `--append` with `--whole-file`
-/// (options.c:2409), so the `do_ftruncate(fd, 0)` branch is unreachable there;
+/// (options.c:2880), so the `do_ftruncate(fd, 0)` branch is unreachable there;
 /// this guards against it explicitly by keeping the basis length (stale interior
 /// zero runs are punched, never seeked, when the prefix is retained).
 #[test]
@@ -1271,7 +1271,7 @@ fn dir_mode(path: &Path) -> u32 {
 /// freshly created backup subdirectory must keep its wall-clock mtime instead
 /// of the destination directory's seeded one.
 ///
-/// The permission leg cannot discriminate here: upstream's backup.c:173
+/// The permission leg cannot discriminate here: upstream's backup.c:459
 /// `set_file_attrs(backup_dir_buf, file, NULL, NULL, 0)` chmods the backup
 /// subdirectory to the destination directory's mode VERBATIM regardless of
 /// `--perms` (no `dest_mode()` collapse sits on the backup path - measured
@@ -1326,12 +1326,12 @@ fn make_backup_backup_dir_parent_honours_the_supplied_metadata_options() {
         "preserve_times(false) must reach the backup-dir attribute copy; a \
          dropped metadata_opts falls back to a default that DOES preserve times"
     );
-    // upstream: backup.c:173 - the mode is copied verbatim even without -p.
+    // upstream: backup.c:459 - the mode is copied verbatim even without -p.
     let mode = dir_mode(&backup_sub);
     assert_eq!(
         mode, inherited_mode,
         "the backup subdirectory must inherit the destination directory's \
-         permission bits verbatim, --perms or not (backup.c:173)"
+         permission bits verbatim, --perms or not (backup.c:459)"
     );
 }
 
@@ -1349,7 +1349,7 @@ fn make_backup_backup_dir_parent_honours_the_supplied_metadata_options() {
 /// anchored on `sandbox.current_dirfd()` lands in `pinned`, while any
 /// path-based resolution of the same string lands in `outside`. The ownership
 /// walk in the fallback follows the swapped symlink by design - it is owned by
-/// our own euid (`syscall.c:349-351`) - which is why the dirfd anchor, not the
+/// our own euid (`syscall.c:477-479`) - which is why the dirfd anchor, not the
 /// walk, is what keeps the backup inside the tree here.
 #[cfg(unix)]
 struct SwappedDestRoot {
@@ -1392,8 +1392,8 @@ fn swapped_dest_root() -> SwappedDestRoot {
 /// the pinned dirfd, so a destination root swapped for a symlink cannot carry
 /// the pre-image out of the tree.
 ///
-/// upstream: `backup.c:437-448` `make_backup()` raises `operator_path_resolve`
-/// around the whole ladder, and `link_or_rename()` (`backup.c:239`) runs
+/// upstream: `backup.c:980-993` `make_backup()` raises `operator_path_resolve`
+/// around the whole ladder, and `link_or_rename()` (`backup.c:770`) runs
 /// `do_link_at()` FIRST - so confining only the rename would leave the escape
 /// wide open on every platform where the link succeeds. oc's SEC-1.h equivalent
 /// is `linkat_via_sandbox_or_fallback`, reached only when `env.sandbox` and
@@ -1449,7 +1449,7 @@ fn make_backup_hardlink_tier_anchors_the_backup_on_the_pinned_destination() {
     assert_eq!(notice.backup, PathBuf::from("payload.bin~"));
 }
 
-/// upstream: backup.c:236 - the existence and regular-file probes are
+/// upstream: backup.c:767 - the existence and regular-file probes are
 /// `x_lstat` beneath the destination. With the pre-image only in the pinned
 /// tree, a path probe through the swapped root would see nothing and skip the
 /// backup, and a path `is_regular` would drop the hard-link tier so the
@@ -1556,8 +1556,8 @@ fn make_backup_without_the_destination_anchor_follows_the_root_swap() {
 /// instead diverts the ladder onto the copy tier, which path-resolves both
 /// endpoints and lands the backup out of tree.
 ///
-/// upstream: `backup.c:249` `do_rename_at()` under `operator_path_resolve`;
-/// `syscall.c:2057-2062` confines each side independently.
+/// upstream: `backup.c:780` `do_rename_at()` under `operator_path_resolve`;
+/// `syscall.c:2462-2467` confines each side independently.
 #[cfg(unix)]
 #[test]
 fn make_backup_rename_tier_anchors_both_endpoints_on_the_pinned_destination() {
@@ -1634,7 +1634,7 @@ fn make_backup_rename_tier_anchors_both_endpoints_on_the_pinned_destination() {
 /// backup there; see
 /// [`make_backup_backup_dir_without_the_anchor_escapes_the_swapped_root`].
 ///
-/// upstream: `backup.c:206` `make_path(dirbuf, 0)` ensures the backup root, run
+/// upstream: `backup.c:498` `make_path(dirbuf, 0)` ensures the backup root, run
 /// under the `operator_path_resolve` that `make_backup()` raises.
 #[cfg(unix)]
 #[test]
@@ -1747,7 +1747,7 @@ fn make_backup_backup_dir_without_the_anchor_escapes_the_swapped_root() {
 /// The `--delay-updates` sweep is pinned separately
 /// (`receiver::transfer::tests`); this cell covers the immediate commit, which
 /// is the caller upstream reaches through `finish_transfer()`
-/// (`rsync.c:897` `make_backup(fname, False)`). Either call site can be
+/// (`rsync.c:956` `make_backup(fname, False)`). Either call site can be
 /// downgraded to a default env without the other noticing, so both are pinned.
 #[cfg(unix)]
 #[test]
@@ -1862,7 +1862,7 @@ fn abort_partial_config(dest_dir: &Path) -> DiskCommitConfig {
 /// The swap is staged in program order: the held directory is opened first,
 /// as the receiver holds it while writing the temp, then `d` is replaced.
 ///
-/// upstream: cleanup.c:158-184, rsync.c:905-918 finish_transfer()
+/// upstream: cleanup.c:176-202, rsync.c:965-999 finish_transfer()
 #[cfg(unix)]
 #[test]
 fn abort_partial_epoch_is_set_on_the_held_temp_not_through_a_swapped_parent() {
@@ -1910,7 +1910,7 @@ fn abort_partial_epoch_is_set_on_the_held_temp_not_through_a_swapped_parent() {
 /// WHY: 3.5.2's `utimensat(..., AT_SYMLINK_NOFOLLOW)` on the temp. A
 /// following stamp, before or after the rename, reaches the link's target.
 ///
-/// upstream: rsync.c:905-913 set_file_attrs(fnametmp, ...), syscall.c
+/// upstream: rsync.c:965-975 set_file_attrs(fnametmp, ...), syscall.c
 /// do_utimensat_at()
 #[cfg(unix)]
 #[test]
@@ -1946,7 +1946,7 @@ fn abort_partial_epoch_does_not_follow_a_temp_swapped_for_a_symlink() {
 /// refusal line over when the disk thread's own keep is refused.
 ///
 /// WHY: upstream prints `rename <temp> -> "../out/f"` from `finish_transfer()`
-/// (rsync.c:919-921) whichever path keeps the temp. The disk thread's guard
+/// (rsync.c:1000-1002) whichever path keeps the temp. The disk thread's guard
 /// unregisters the temp when it drops, so a line left in the registry for the
 /// abort sweep is never printed on a pull (measured: 3.5.2 prints it, oc did
 /// not). The disk thread takes the entry and prints the line itself, once;
@@ -2050,8 +2050,8 @@ fn outside_temp_dir_swapped_for_a_symlink(staging: &Path) -> (PathBuf, PathBuf, 
 /// WHY: a temp outside the destination is an operator path. 3.5.2 opens it
 /// through the ownership walk, which refuses a symlink owned by neither root
 /// nor the receiving user with ELOOP, so the epoch is refused
-/// (rsync.c:616-634, :772-777); the rename resolves that side through the
-/// same walk and is refused too (syscall.c:2126-2141). A path stamp or rename
+/// (rsync.c:619-637, :800-805); the rename resolves that side through the
+/// same walk and is refused too (syscall.c:2460-2475). A path stamp or rename
 /// follows the link and zeroes, then moves, a file outside the transfer.
 #[cfg(unix)]
 #[test]
@@ -2070,7 +2070,7 @@ fn abort_partial_refuses_a_foreign_owned_outside_temp_dir_symlink() {
     };
 
     // The abort keep logs a refused rename and carries on, as
-    // cleanup.c:182-183 ignores finish_transfer()'s result.
+    // cleanup.c:200-201 ignores finish_transfer()'s result.
     result.expect("the abort keep does not fail the run");
     assert_eq!(
         own_mtime_secs(&decoy),
@@ -2083,7 +2083,7 @@ fn abort_partial_refuses_a_foreign_owned_outside_temp_dir_symlink() {
         "the decoy must not be moved into the destination"
     );
     // The guard's drop then unlinks the unkept temp by path, which 3.5.2's
-    // do_unlink() of the temp does too (rsync.c:925, syscall.c:866-898).
+    // do_unlink() of the temp does too (rsync.c:1006, syscall.c:1250-1283).
     drop(guard);
 }
 
@@ -2092,8 +2092,8 @@ fn abort_partial_refuses_a_foreign_owned_outside_temp_dir_symlink() {
 ///
 /// WHY: 3.5.2's abort keep runs finish_transfer(), whose set_file_attrs()
 /// stats the temp through the ownership walk and, when the walk refuses,
-/// prints `stat %s failed` (rsync.c:533-536); the rename is refused by the
-/// same walk and prints `rename %s -> "%s"` (rsync.c:919-922). Each line
+/// prints `stat %s failed` (rsync.c:540-543); the rename is refused by the
+/// same walk and prints `rename %s -> "%s"` (rsync.c:1000-1003). Each line
 /// follows the walk's own refusal. Logging only at debug level hides from
 /// the operator that the partial file was not kept.
 #[cfg(unix)]
@@ -2152,7 +2152,7 @@ fn abort_partial_refusal_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
 /// symlink prints the same two steps, naming the partial-dir file as target.
 ///
 /// WHY: 3.5.2 keeps through the same finish_transfer() whether or not a
-/// partial dir is named (cleanup.c:170-184), so the operator is told either
+/// partial dir is named (cleanup.c:188-202), so the operator is told either
 /// way that no partial was kept.
 #[cfg(unix)]
 #[test]
@@ -2202,11 +2202,11 @@ fn abort_partial_dir_refusal_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
 /// An aborted keep from an outside `--temp-dir` into `--partial-dir=../out`
 /// prints one line per refused step and keeps nothing.
 ///
-/// WHY: do_rename_at() judges the temp side first (syscall.c:2126-2141) and the
-/// relative partial side second (syscall.c:3377-3381). With a clean temp path
+/// WHY: do_rename_at() judges the temp side first (syscall.c:2460-2475) and the
+/// relative partial side second (syscall.c:3786-3790). With a clean temp path
 /// the only failure is the `..`, EINVAL; with another user's symlink in the temp
 /// path the stat and the rename both report the walk's ELOOP. Either way the
-/// partial dir was made first (cleanup.c:170-171) and stays empty.
+/// partial dir was made first (cleanup.c:188-189) and stays empty.
 #[cfg(unix)]
 #[test]
 fn abort_from_an_outside_temp_dir_into_a_climbing_partial_dir_reports_the_side_refused_first() {
@@ -2278,8 +2278,8 @@ fn abort_from_an_outside_temp_dir_into_a_climbing_partial_dir_reports_the_side_r
 /// failed rename, each with ENOENT, and creates nothing.
 ///
 /// WHY: set_file_attrs() reports a temp it cannot stat before it touches any
-/// attribute (rsync.c:529-537) and robust_rename() then fails the same way
-/// (rsync.c:919-922). Without the stat line the operator is not told that
+/// attribute (rsync.c:537-544) and robust_rename() then fails the same way
+/// (rsync.c:1000-1003). Without the stat line the operator is not told that
 /// something removed the temp while the transfer ran.
 #[cfg(unix)]
 #[test]
@@ -2342,7 +2342,7 @@ fn abort_partial_of_a_missing_outside_temp_prints_the_stat_and_rename_lines_of_r
 /// there: no `stat` or `rename` step is tried or reported.
 ///
 /// WHY: 3.5.2 calls finish_transfer() only when handle_partial_dir() returned
-/// true (cleanup.c:170-171), so a partial dir behind another user's symlink
+/// true (cleanup.c:188-189), so a partial dir behind another user's symlink
 /// must not lead to an attempt, or a line, for a rename that upstream never
 /// makes.
 #[cfg(unix)]
@@ -2400,10 +2400,10 @@ fn abort_partial_dir_that_cannot_be_created_tries_no_rename() {
 /// line, and leaves the file the symlink leads to alone.
 ///
 /// WHY: 3.5.2's stat of the temp is an lstat through the walk, so it
-/// succeeds on the symlink itself (rsync.c:529-537). The O_NOFOLLOW leaf open
-/// is then refused (rsync.c:616-634) and the stamp reports
-/// `failed to set times on %s` with errno forced to ELOOP (rsync.c:776-777,
-/// :783-785). A stat line here would tell the operator the temp could not
+/// succeeds on the symlink itself (rsync.c:537-544). The O_NOFOLLOW leaf open
+/// is then refused (rsync.c:619-637) and the stamp reports
+/// `failed to set times on %s` with errno forced to ELOOP (rsync.c:804-805,
+/// :811-813). A stat line here would tell the operator the temp could not
 /// be found when it was the swapped leaf that was refused.
 #[cfg(unix)]
 #[test]
@@ -2462,7 +2462,7 @@ fn abort_partial_leaf_swapped_for_a_symlink_prints_the_set_times_line_of_rsync_3
 /// the aborted partial is stamped and kept through it.
 ///
 /// WHY: 3.5.2's ownership walk trusts root's and the euid's symlinks
-/// (syscall.c:773 owner_walk_parent); refusing them would be stricter than
+/// (syscall.c:980 owner_walk_parent); refusing them would be stricter than
 /// upstream and break a temp dir reached through the operator's own link.
 #[cfg(unix)]
 #[test]
@@ -2489,7 +2489,7 @@ fn abort_partial_follows_the_receivers_own_outside_temp_dir_symlink() {
 /// A completed file's commit rename from an absolute `--temp-dir` that became
 /// another user's symlink is refused; nothing outside is moved into place.
 ///
-/// WHY: syscall.c:2126-2141 do_rename_at() resolves an absolute side through
+/// WHY: syscall.c:2460-2475 do_rename_at() resolves an absolute side through
 /// the ownership walk. A path rename follows the link and installs a file the
 /// sender never sent.
 #[cfg(unix)]
@@ -2516,7 +2516,7 @@ fn commit_rename_refuses_a_foreign_owned_outside_temp_dir_symlink() {
 /// is the plain path rename again, following another user's symlink.
 ///
 /// WHY: 3.5.2's opt-out (symlink_optout_allowed()) skips the ownership walk
-/// in do_rename_at() (syscall.c:2091-2092, :2136); oc must not be stricter.
+/// in do_rename_at() (syscall.c:2425-2426, :2470); oc must not be stricter.
 #[cfg(unix)]
 #[test]
 fn commit_rename_follows_an_outside_temp_dir_symlink_under_the_optout() {
@@ -2593,7 +2593,7 @@ fn stamp_an_unopenable_outside_temp(am_root: bool) -> (i64, Vec<String>) {
 /// other than a refused symlink still stamps it by path.
 ///
 /// WHY: op_pin refuses only when `am_root != 0 || errno == ELOOP`
-/// (rsync.c:633); otherwise set_file_attrs() falls back to the path call.
+/// (rsync.c:636); otherwise set_file_attrs() falls back to the path call.
 #[cfg(unix)]
 #[test]
 fn abort_epoch_on_an_unopenable_outside_temp_falls_back_when_unprivileged() {
@@ -2604,8 +2604,8 @@ fn abort_epoch_on_an_unopenable_outside_temp_falls_back_when_unprivileged() {
 /// and leaves the file alone, and reports it with ELOOP, not the open's errno.
 ///
 /// WHY: root can open every file it staged, so 3.5.2 takes any failure for a
-/// swapped leaf and refuses (rsync.c:620-634). It then forces errno to ELOOP
-/// for the set-times line (rsync.c:776-785); the errno of the open would tell
+/// swapped leaf and refuses (rsync.c:623-637). It then forces errno to ELOOP
+/// for the set-times line (rsync.c:804-813); the errno of the open would tell
 /// the operator about a device or a missing file instead of the refusal.
 #[cfg(unix)]
 #[test]
@@ -2642,8 +2642,8 @@ fn destination_directory_is_a_symlink(staging: &Path, link_target: &Path) -> (Pa
 /// even when the receiving user owns the symlink.
 ///
 /// WHY: do_rename_at() confines each side on its own, so "an absolute source
-/// never disables confinement of a relative destination" (syscall.c:2126-2133,
-/// :2179-2191). The ownership walk used for the temp side would follow this
+/// never disables confinement of a relative destination" (syscall.c:2460-2467,
+/// :2513-2525). The ownership walk used for the temp side would follow this
 /// symlink and publish the file outside the destination.
 #[cfg(unix)]
 #[test]
@@ -2666,7 +2666,7 @@ fn commit_rename_from_an_outside_temp_refuses_a_destination_symlink_leaving_the_
 /// the rename from an outside temp.
 ///
 /// WHY: secure_relative_dirfd() follows a relative in-tree symlink
-/// (syscall.c:2179-2191); refusing it would lose the file.
+/// (syscall.c:2513-2525); refusing it would lose the file.
 #[cfg(unix)]
 #[test]
 fn commit_rename_from_an_outside_temp_follows_an_in_tree_destination_symlink() {
@@ -2684,7 +2684,7 @@ fn commit_rename_from_an_outside_temp_follows_an_in_tree_destination_symlink() {
 /// symlink leaving the tree too.
 ///
 /// WHY: under the opt-out do_rename_at() is do_rename() for both sides
-/// (syscall.c:2091-2092), and only the plain rename reaches this target: the
+/// (syscall.c:2425-2426), and only the plain rename reaches this target: the
 /// confined rename refuses it whatever the opt-out says.
 #[cfg(unix)]
 #[test]
@@ -2741,7 +2741,7 @@ fn mode_and_mtime(path: &Path) -> (u32, i64) {
 /// reached through the receiving user's own symlink.
 ///
 /// WHY: finish_transfer() sets them through the ownership walk
-/// (rsync.c:905-913), which trusts that symlink. Refusing it leaves the file
+/// (rsync.c:965-975), which trusts that symlink. Refusing it leaves the file
 /// at mode 0600 with the current time and exits 23.
 #[cfg(unix)]
 #[test]
@@ -2762,7 +2762,7 @@ fn attributes_reach_an_outside_temp_through_the_receivers_own_symlink() {
 /// stat line.
 ///
 /// WHY: set_file_attrs() stats the temp through the ownership walk first and
-/// returns when that fails (rsync.c:529-537); `--keep-dirlinks` covers
+/// returns when that fails (rsync.c:537-544); `--keep-dirlinks` covers
 /// destination directories, not an operator's path.
 #[cfg(unix)]
 #[test]
@@ -2791,7 +2791,7 @@ fn attributes_do_not_reach_an_outside_temp_through_another_users_symlink() {
 /// the commit prints the failed stat, then fails its rename.
 ///
 /// WHY: finish_transfer() reports the attribute step before it tries the
-/// rename (rsync.c:911-922), and a refused rename returns only its own error.
+/// rename (rsync.c:974-1003), and a refused rename returns only its own error.
 /// The swap waits for the chunk buffer to come back, which happens once
 /// the temp exists and its data was written.
 #[cfg(unix)]

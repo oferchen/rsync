@@ -11,15 +11,15 @@ use crate::upstream_errno_text;
 pub enum ChangeDirStep {
     /// An existing destination directory.
     ///
-    /// upstream: main.c:779 `"change_dir#1 %s failed"`
+    /// upstream: main.c:811 `"change_dir#1 %s failed"`
     One,
     /// A destination directory the run has just created.
     ///
-    /// upstream: main.c:837 `"change_dir#2 %s failed"`
+    /// upstream: main.c:891 `"change_dir#2 %s failed"`
     Two,
     /// The parent of a single-file destination.
     ///
-    /// upstream: main.c:866 and main.c:982 `"change_dir#3 %s failed"`
+    /// upstream: main.c:920 and main.c:1039 `"change_dir#3 %s failed"`
     Three,
 }
 
@@ -37,7 +37,7 @@ impl ChangeDirStep {
 ///
 /// This is the text `rsyserr(FERROR, errno, "change_dir#N %s failed",
 /// full_fname(..))` builds after its `rsync: [role] ` prefix: the message,
-/// then `": %s (%d)"` with the errno (log.c:575-585). Callers add the prefix.
+/// then `": %s (%d)"` with the errno (log.c:770-780). Callers add the prefix.
 ///
 /// `fname` is already rendered the way upstream's `full_fname()` would
 /// render it, quotes included; callers own their trailing-slash rules.
@@ -76,11 +76,11 @@ mod tests {
     /// A wrong number, a missing `failed` or a changed separator breaks the
     /// line rsync users and scripts match against.
     const UPSTREAM: [(ChangeDirStep, &str); 3] = [
-        // upstream: main.c:779
+        // upstream: main.c:811
         (ChangeDirStep::One, "change_dir#1 %s failed"),
-        // upstream: main.c:837
+        // upstream: main.c:891
         (ChangeDirStep::Two, "change_dir#2 %s failed"),
-        // upstream: main.c:866
+        // upstream: main.c:920
         (ChangeDirStep::Three, "change_dir#3 %s failed"),
     ];
 

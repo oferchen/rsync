@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn out_of_range_protocol_value_reports_error() {
-    // upstream: compat.c:637-640 - a local copy reads its own `--protocol` back
+    // upstream: compat.c:642-645 - a local copy reads its own `--protocol` back
     // from the forked server, so a value above PROTOCOL_VERSION (33) is refused
     // with RERR_PROTOCOL (errcode.h:26 -> exit 2). Protocol 27 is NOT rejected:
     // it is within upstream's 20..=33 command-line range and is accepted for a

@@ -46,13 +46,13 @@ pub(crate) struct SparseWriteState {
     logical_offset: u64,
     /// Distinct 4 KiB blocks written by data spans. Seek-mode spans (in-place
     /// matched blocks) and zero runs are never credited.
-    /// upstream: fileio.c:168-169,179-180 - `if (!use_seek)
+    /// upstream: fileio.c:174-175,185-186 - `if (!use_seek)
     /// track_block_touches(f, offset + start, ...)`.
     touched: BlockTouchTracker,
     /// The writer's position, read from the writer once and then advanced by
     /// every write, seek and punch this state issues, so a hole costs one
     /// `lseek` rather than a position query plus the seek.
-    /// upstream: fileio.c:186 `sparse_past_write = offset + len - l2` - the
+    /// upstream: fileio.c:192 `sparse_past_write = offset + len - l2` - the
     /// position is tracked, never queried.
     position: Option<u64>,
 }
@@ -61,7 +61,7 @@ impl SparseWriteState {
     /// Records the preallocated length so zero runs inside the reserved extent
     /// are punched out rather than merely seeked over (which would leave the
     /// preallocated blocks allocated).
-    /// upstream: fileio.c:88 - if (sparse_past_write >= preallocated_len)
+    /// upstream: fileio.c:91 - if (sparse_past_write >= preallocated_len)
     pub(crate) const fn set_preallocated_len(&mut self, len: u64) {
         self.preallocated_len = len;
     }
@@ -114,7 +114,7 @@ impl SparseWriteState {
     /// forward when that position is at or beyond the preallocated extent (the
     /// natural-hole case for a fresh file), otherwise punches a hole to
     /// deallocate the blocks that preallocation reserved.
-    /// upstream: fileio.c:84-99 flush_sparse_hole()
+    /// upstream: fileio.c:87-102 flush_sparse_hole()
     fn flush<W: SparseSink>(
         &mut self,
         writer: &mut W,
@@ -171,7 +171,7 @@ impl SparseWriteState {
     /// Returns the final logical file position (including any trailing hole);
     /// the caller's `set_len` makes that run a hole. A run inside the
     /// preallocated extent is still punched, since truncating cannot free it.
-    /// upstream: fileio.c:47-66 sparse_end() - `do_ftruncate(f, size)`, no
+    /// upstream: fileio.c:50-69 sparse_end() - `do_ftruncate(f, size)`, no
     /// lseek; `do_punch_hole()` first when updating a basis.
     pub(crate) fn finish<W: SparseSink>(
         &mut self,
@@ -192,7 +192,7 @@ impl SparseWriteState {
 
 /// How a run of non-zero data inside a sparse chunk reaches the destination.
 ///
-/// upstream: fileio.c:121-128 `emit_sparse_span()` - the `use_seek` flag is set
+/// upstream: fileio.c:124-131 `emit_sparse_span()` - the `use_seek` flag is set
 /// when the bytes are already present at this offset (an in-place matched
 /// block), so the span is seeked over instead of rewritten. The zero-run scan
 /// is identical in both modes, and that is exactly what lets `--inplace
@@ -213,7 +213,7 @@ pub(crate) enum SpanWrite {
 /// and flushed as seeks (natural holes) or hole-punches (inside a preallocated
 /// extent) when non-zero data follows. The data between two such runs goes out
 /// in one write.
-/// upstream: fileio.c:130-189 write_sparse()
+/// upstream: fileio.c:133-195 write_sparse()
 pub(crate) fn write_sparse_chunk(
     writer: &mut fs::File,
     state: &mut SparseWriteState,
@@ -229,7 +229,7 @@ pub(crate) fn write_sparse_chunk(
 /// spans are seeked over rather than rewritten - but its interior zero runs are
 /// still scanned and punched. Skipping that scan is what leaves a hole-y basis
 /// file fully allocated under `--inplace --sparse`.
-/// upstream: fileio.c:298-301 skip_matched() - `if (sparse_files > 0)
+/// upstream: fileio.c:316-319 skip_matched() - `if (sparse_files > 0)
 /// write_file(fd, 1 /*use_seek*/, offset, buf, len)`, only the non-sparse arm
 /// lseeks straight past the block.
 pub(crate) fn skip_matched_sparse(
@@ -244,7 +244,7 @@ pub(crate) fn skip_matched_sparse(
 /// Runs one chunk through upstream's sparse scan and returns its full length,
 /// which is consumed even when large sections become holes.
 ///
-/// upstream: fileio.c:130-189 write_sparse() - the chunk's leading and trailing
+/// upstream: fileio.c:133-195 write_sparse() - the chunk's leading and trailing
 /// zero runs are always deferred, an interior run only from `SPARSE_WRITE_SIZE`
 /// bytes up, and each data span between them is emitted in one go.
 pub(super) fn write_sparse_spans<W: SparseSink>(
@@ -262,7 +262,7 @@ pub(super) fn write_sparse_spans<W: SparseSink>(
             }
             SparseSpan::Data(data) => data,
         };
-        // upstream: fileio.c:123 emit_sparse_span() flushes the pending zero
+        // upstream: fileio.c:126 emit_sparse_span() flushes the pending zero
         // run (seek or punch) before emitting the data span. The flush reads
         // the writer's current position as the run start.
         state.flush(writer, destination)?;
@@ -276,7 +276,7 @@ pub(super) fn write_sparse_spans<W: SparseSink>(
                     .touched
                     .record(state.logical_offset + data.start as u64, data.len() as u64);
             }
-            // upstream: fileio.c:125-126 - the bytes are already at this
+            // upstream: fileio.c:128-129 - the bytes are already at this
             // offset, so advance past them instead of rewriting them.
             SpanWrite::Seek => {
                 writer

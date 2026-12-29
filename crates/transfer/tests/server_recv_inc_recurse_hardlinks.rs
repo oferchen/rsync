@@ -3,14 +3,14 @@
 //!
 //! A server receiver itemizes every new hard-link follower to the client
 //! sender (`NDX + iflags + xname`), and the sender echoes each one back
-//! (upstream sender.c:592-610). Under INC_RECURSE the receiver also writes a
-//! per-sub-list `NDX_DONE` mid-walk and reads its echo (generator.c:2691-2698,
-//! sender.c:525-539). Both echoes share one ordered stream, so a follower echo
+//! (upstream sender.c:643-661). Under INC_RECURSE the receiver also writes a
+//! per-sub-list `NDX_DONE` mid-walk and reads its echo (generator.c:3183-3190,
+//! sender.c:582-596). Both echoes share one ordered stream, so a follower echo
 //! left unread ahead of the `NDX_DONE` echo, or ahead of the next sub-list's
 //! transfer replies, desyncs the receiver and the push dies with exit 12 before
 //! the follower is linked.
 //!
-//! The fixture mirrors upstream's `testsuite/hardlinks_test.py`: the leader
+//! The fixture mirrors upstream's `testsuite/tests/metadata/hard-links.py`: the leader
 //! `name1` sits in the top-level sub-list and one follower lives three
 //! directories down, so its sub-list is walked after the top-level one has
 //! been released.

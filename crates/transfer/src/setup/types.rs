@@ -18,7 +18,7 @@ pub struct SetupResult {
     /// Checksum seed the server writes and the client reads during setup.
     ///
     /// Exchanged at every protocol and mixed into the strong checksums.
-    /// upstream: compat.c:831-836.
+    /// upstream: compat.c:847-852.
     pub checksum_seed: i32,
 }
 
@@ -59,7 +59,7 @@ pub struct ProtocolSetupConfig<'a> {
     /// server extracts the capability chars from it instead of unconditionally
     /// enabling all compat flags.
     ///
-    /// upstream: compat.c:165-166 - `client_info = shell_cmd ? shell_cmd : ""`
+    /// upstream: compat.c:170-171 - `client_info = shell_cmd ? shell_cmd : ""`
     /// where `shell_cmd` is the value of the `-e` option parsed from the
     /// compact flag string.
     pub flag_string: Option<&'a str>,
@@ -88,7 +88,7 @@ pub struct ProtocolSetupConfig<'a> {
     /// `--new-compress` (zlibx), or `--old-compress` (zlib).
     ///
     /// When set, compression vstring negotiation is skipped and this algorithm
-    /// is used directly - matching upstream compat.c:548 which only exchanges
+    /// is used directly - matching upstream compat.c:553 which only exchanges
     /// compression vstrings when `do_compression && !compress_choice`.
     pub compress_choice: Option<CompressionAlgorithm>,
 
@@ -97,7 +97,7 @@ pub struct ProtocolSetupConfig<'a> {
     ///
     /// Threaded into the capability negotiator so the `parse_compress_choice`
     /// NSTR summary renders the real level. Mirrors upstream's raw
-    /// `do_compression_level` (`options.c:92`), which stays `CLVL_NOT_SPECIFIED`
+    /// `do_compression_level` (`options.c:97`), which stays `CLVL_NOT_SPECIFIED`
     /// unless `--compress-level` was passed.
     pub compression_level: i32,
 
@@ -108,8 +108,8 @@ pub struct ProtocolSetupConfig<'a> {
     /// the negotiator's `checksum_override`, mirroring how `compress_choice`
     /// feeds `compression_override`.
     ///
-    /// upstream: compat.c:839 parse_checksum_choice(1) - an explicit
-    /// `checksum_choice` bypasses `negotiate_the_strings()` (compat.c:544
+    /// upstream: compat.c:855 parse_checksum_choice(1) - an explicit
+    /// `checksum_choice` bypasses `negotiate_the_strings()` (compat.c:550
     /// only sends the checksum vstring `if (!checksum_choice)`).
     pub checksum_choice: Option<ChecksumAlgorithm>,
 
@@ -119,13 +119,13 @@ pub struct ProtocolSetupConfig<'a> {
     /// a random one. This makes transfers reproducible (useful for testing/debugging).
     ///
     /// When `None`, the server generates a seed from current time XOR PID
-    /// (upstream compat.c:832-833).
+    /// (upstream compat.c:848-849).
     ///
     /// A value of `0` means "use current time" in upstream rsync, which is
     /// equivalent to `None` (the default random seed generation).
     ///
-    /// upstream: options.c:151 `int checksum_seed` - the seed is signed and the
-    /// `POPT_ARG_INT` parse (options.c:861) accepts the whole `i32` range.
+    /// upstream: options.c:170 `int checksum_seed` - the seed is signed and the
+    /// `POPT_ARG_INT` parse (options.c:913) accepts the whole `i32` range.
     pub checksum_seed: Option<i32>,
 
     /// Whether incremental recursion is allowed for this transfer.
@@ -135,7 +135,7 @@ pub struct ProtocolSetupConfig<'a> {
     ///
     /// # Upstream Reference
     ///
-    /// Mirrors `allow_inc_recurse` in upstream `compat.c:163-179`.
+    /// Mirrors `allow_inc_recurse` in upstream `compat.c:167-183`.
     /// Disabled when: `!recurse`, `use_qsort`, or receiver with
     /// `delete_before`/`delete_after`/`delay_updates`/`prune_empty_dirs`.
     pub allow_inc_recurse: bool,
@@ -147,7 +147,7 @@ pub struct ProtocolSetupConfig<'a> {
     /// advertises it: this one decides whether a peer-set `CF_INC_RECURSE` is
     /// accepted.
     ///
-    /// upstream: compat.c:789-794 - `inc_recurse && !allow_inc_recurse`
+    /// upstream: compat.c:805-810 - `inc_recurse && !allow_inc_recurse`
     /// aborts with `RERR_SYNTAX`.
     pub options_allow_inc_recurse: bool,
 
@@ -160,7 +160,7 @@ pub struct ProtocolSetupConfig<'a> {
     ///
     /// # Upstream Reference
     ///
-    /// Mirrors `preserve_crtimes` in upstream `compat.c:771-773`.
+    /// Mirrors `preserve_crtimes` in upstream `compat.c:787-789`.
     pub preserve_crtimes: bool,
     /// Whether this process is recording a `--write-batch` file.
     ///
@@ -168,7 +168,7 @@ pub struct ProtocolSetupConfig<'a> {
     /// stays decodable by a `--read-batch` replay, which negotiates nothing.
     ///
     /// Mirrors upstream's `write_batch` global as read by
-    /// `compat.c:412-414 getenv_nstr()`.
+    /// `compat.c:417-419 getenv_nstr()`.
     pub write_batch: bool,
 }
 

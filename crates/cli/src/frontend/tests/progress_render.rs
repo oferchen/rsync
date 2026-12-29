@@ -108,7 +108,7 @@ fn emit_transfer_summary_with_progress_and_verbose_listing() {
 
     let output = String::from_utf8(rendered).expect("utf8");
     assert!(output.contains("(xfr#1, to-chk="));
-    // upstream emits bare `%n%L` per-file even at -vv (options.c:2578).
+    // upstream emits bare `%n%L` per-file even at -vv (options.c:2994).
     // Do not emit descriptor prefixes like `copied:` - upstream testsuite
     // `duplicates.test` greps for `^name1$` to detect duplicate copies.
     assert!(
@@ -158,7 +158,7 @@ fn emit_transfer_summary_out_format_adds_separator_before_stats() {
     assert!(output.contains("Total bytes sent"));
 }
 
-/// upstream: main.c:337-340 `handle_stats()` gates `show_malloc_stats()` on
+/// upstream: main.c:359-362 `handle_stats()` gates `show_malloc_stats()` on
 /// `INFO_GTE(STATS, 3)`, so `--stats`/`-vv` (levels 1 and 2) must not print it.
 ///
 /// The level-3 assertion is an equality against sample availability rather than

@@ -3,7 +3,7 @@
 //! Split into focused submodules:
 //! - [`dispatch`] - tests covering the dispatch matrix.
 //! - [`error_policy`] - error-classification / continue-on-error
-//!   behaviour, mirroring upstream `delete.c:141-164`.
+//!   behaviour, mirroring upstream `delete.c:201-246`.
 //! - [`cohort`] - hardlink-cohort observer log.
 //! - [`unconfined_escape`] - baseline pinning the symlink escape the
 //!   path-based `RealDeleteFs` methods still allow without a session root.

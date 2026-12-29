@@ -3,7 +3,7 @@
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:1253-1258` - get_stat_xattr() prints `Corrupt %s xattr
+/// - `xattrs.c:1300-1305` - get_stat_xattr() prints `Corrupt %s xattr
 ///   attached to %s` and calls `exit_cleanup(RERR_FILEIO)`.
 #[cfg(target_os = "linux")]
 #[test]

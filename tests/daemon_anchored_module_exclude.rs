@@ -1,6 +1,6 @@
 //! An anchored module exclude guards its path in both directions.
 //!
-//! upstream: clientserver.c:937-956 parses a module's `exclude` and `filter`
+//! upstream: clientserver.c:973-992 parses a module's `exclude` and `filter`
 //! directives with `XFLG_ABS_IF_SLASH`, so `/a1` and `/d/a1` become
 //! absolute-path rules. rule_matches() tests such a rule against
 //! `curr_dir + module_dirlen + 1` joined to the name (exclude.c:1022-1027),
@@ -8,9 +8,9 @@
 //!
 //! - Push: the receiving daemon refuses the name with
 //!   `ERROR: daemon refused to receive file "<name>"` as FERROR_XFER
-//!   (generator.c:1699-1712), keeps the module's copy, and the run exits 23.
+//!   (generator.c:2040-2053), keeps the module's copy, and the run exits 23.
 //! - Pull: an operand the module hides fails the sender's `is_excluded()`
-//!   check with `errno = ENOENT` (flist.c:2948-2957, exclude.c:1111-1115), so
+//!   check with `errno = ENOENT` (flist.c:3030-3039, exclude.c:1111-1115), so
 //!   the client sees `link_stat "<name>" (in <module>) failed` and exits 23.
 //!
 //! Every cell runs the same transfer against a rsync 3.5.2 daemon and an oc
@@ -289,8 +289,8 @@ fn pull_of_a_hidden_operand_fails_like_a_missing_file() {
     for operand in ["a1", "d/a1"] {
         each_cell(Op::PullOperand(operand), |rule, outcome| {
             let context = format!("pull of {operand} with `{}`: {outcome:#?}", rule.directive);
-            // upstream: flist.c:2956 reports full_fname(), which renders the
-            // operand's directory from the module root (util1.c:1382).
+            // upstream: flist.c:3038 reports full_fname(), which renders the
+            // operand's directory from the module root (util1.c:1504).
             let shown = if operand.contains('/') {
                 format!("/{operand}")
             } else {

@@ -78,7 +78,7 @@ impl FilterSegment {
         // upstream: exclude.c:1193 check_filter() only skips a perishable rule
         // when `ignore_perishable` is set, which happens exclusively while
         // deleting the contents of a directory being wholly removed
-        // (delete.c:205-211 delete_item()). The top-level delete scan runs with it unset, so a
+        // (delete.c:294-301 delete_item()). The top-level delete scan runs with it unset, so a
         // perishable rule still matches and protects a candidate here; the
         // wholly-deleted-directory case never reaches this evaluator because
         // the local-copy delete pass removes such directories en masse.

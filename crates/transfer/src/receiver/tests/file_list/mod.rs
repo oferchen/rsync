@@ -42,7 +42,7 @@
 //!   `--iconv` ordering invariant (file_list stays in sender wire-emit
 //!   order, never re-sorted on local-charset bytes).
 //! - [`parent_check`] - without INC_RECURSE, an entry whose parent directory
-//!   is not in the list aborts the transfer (generator.c:1730-1752).
+//!   is not in the list aborts the transfer (generator.c:2071-2093).
 
 mod crtime_wire;
 mod dedup;

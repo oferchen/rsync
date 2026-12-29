@@ -20,15 +20,15 @@ mod integration {
 
     /// The whole-file sum a protocol 30+ sender writes after a file's delta
     /// tokens: plain MD5 of the reconstructed file, since sum_init() never
-    /// seeds MD5 (upstream: checksum.c:576-617). The receiver verifies it.
+    /// seeds MD5 (upstream: checksum.c:664-705). The receiver verifies it.
     fn file_sum(content: &[u8]) -> [u8; 16] {
         checksums::strong::Md5::digest(content)
     }
 
     /// Ends a hand-built batch the way a recording does: the sender's closing
     /// `NDX_DONE` after its phase loop (upstream: sender.c send_files()), the
-    /// stats (main.c:374-383) and, at protocol 31+, the goodbye `NDX_DONE`
-    /// that read_final_goodbye() consumes (main.c:933-935).
+    /// stats (main.c:396-405) and, at protocol 31+, the goodbye `NDX_DONE`
+    /// that read_final_goodbye() consumes (main.c:990-992).
     fn write_trailer(writer: &mut BatchWriter, protocol_version: i32) {
         use protocol::codec::{NdxCodec, NdxCodecEnum};
 
@@ -138,7 +138,7 @@ mod integration {
         assert!(reader.header().unwrap().compat_flags.is_none());
     }
 
-    /// WHY: a protocol-33 batch is what rsync 3.5.1 records (io.c:2754 start_write_batch());
+    /// WHY: a protocol-33 batch is what rsync 3.5.1 records (io.c:2889 start_write_batch());
     /// this build speaks 33, so it must replay it rather than refuse it.
     #[test]
     fn read_header_accepts_protocol_33_batch() {
@@ -169,7 +169,7 @@ mod integration {
         // A batch written by a future rsync (protocol 34) must be refused by a
         // client that supports at most protocol 33, rather than silently
         // adopting an unsupported protocol and replaying it wrong.
-        // upstream: compat.c:612-616 "protocol version in the batch file is too new".
+        // upstream: compat.c:618-622 "protocol version in the batch file is too new".
         let temp_dir = test_support::create_tempdir();
         let batch_path = temp_dir.path().join("too_new.batch");
 
@@ -710,8 +710,8 @@ mod integration {
     /// fix, checksum bytes after each regular file entry are not consumed, causing
     /// subsequent entries to be deserialized incorrectly.
     ///
-    /// upstream: flist.c:994 `write_buf(f, sum, flist_csum_len)` writes the
-    /// checksum, and flist.c:1601 `read_buf(f, bp, flist_csum_len)` reads it.
+    /// upstream: flist.c:1011 `write_buf(f, sum, flist_csum_len)` writes the
+    /// checksum, and flist.c:1624 `read_buf(f, bp, flist_csum_len)` reads it.
     #[test]
     fn test_protocol_flist_roundtrip_with_always_checksum() {
         use protocol::flist::{FileEntry, FileListWriter};
@@ -1269,7 +1269,7 @@ mod integration {
     /// A batch body whose DEFLATED_DATA payload is a real zstd frame (magic
     /// 0xFD2FB528) must NOT be auto-detected and decoded as zstd on replay.
     ///
-    /// Upstream forces `write_batch` compression to "zlib" (compat.c:415-416),
+    /// Upstream forces `write_batch` compression to "zlib" (compat.c:419-420),
     /// so a batch token stream is ALWAYS zlib; the codec is pinned, never
     /// sniffed from the payload. A zstd frame is therefore fed to the zlib
     /// inflater, which rejects it - replay fails rather than silently switching

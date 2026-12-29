@@ -1,5 +1,5 @@
 //! `--drop-D` / `--no-drop-D`: the receiver refuses to CREATE devices and
-//! special files (upstream `options.c:689-690`, `generator.c:2067-2074`).
+//! special files (upstream `options.c:721-722`, `generator.c:2470-2477`).
 //!
 //! The option exists because `--no-D` cannot do this job. `--no-D` clears
 //! `preserve_devices` / `preserve_specials`, and those also frame the file
@@ -19,7 +19,7 @@
 //!    be byte-identical to one built without it.
 //!
 //! Skipped entries take upstream's ordinary non-regular-file path: the transfer
-//! continues, the exit code stays 0, and `generator.c:2109-2115` emits
+//! continues, the exit code stays 0, and `generator.c:2553-2559` emits
 //! `skipping non-regular file` at `INFO_GTE(NONREG, 1)`. A test that only
 //! checked "the node is absent" would also pass if the option aborted the
 //! transfer, so the exit code and the surviving regular file are asserted too.
@@ -115,7 +115,7 @@ fn local_copy(flags: &[&str]) -> (Output, Vec<&'static str>, bool) {
 }
 
 /// `--drop-D` withholds every special type while the ordinary transfer of
-/// regular files carries on. upstream: generator.c:2072.
+/// regular files carries on. upstream: generator.c:2475.
 #[test]
 fn drop_d_withholds_every_special_type_on_a_local_copy() {
     let (output, created, regular_arrived) = local_copy(&["--drop-D"]);
@@ -165,7 +165,7 @@ fn no_drop_d_restores_creation() {
 }
 
 /// Upstream declares both spellings as `POPT_ARG_VAL` assignments to one
-/// variable (`options.c:688-689`), so a repeated pair is last-wins rather than
+/// variable (`options.c:721-722`), so a repeated pair is last-wins rather than
 /// a usage error. Both orders are pinned because only checking one would pass
 /// against an implementation that ignored the second flag entirely.
 #[test]
@@ -190,7 +190,7 @@ fn the_pair_is_last_wins_in_both_orders() {
 }
 
 /// Skipped entries reach upstream's ordinary non-regular-file path, which
-/// reports them at `-v`. upstream: generator.c:2150-2156.
+/// reports them at `-v`. upstream: generator.c:2553-2559.
 #[test]
 fn skipped_entries_are_reported_as_non_regular_at_verbose() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -229,7 +229,7 @@ fn skip_line_count(rendered: &str, name: &str) -> usize {
 /// EXACTLY ONE notice per entry, at EVERY verbosity.
 ///
 /// upstream emits this from a single site - `recv_generator()`,
-/// generator.c:2110-2115 - gated on `INFO_GTE(NONREG, 1)`. NONREG lives in
+/// generator.c:2554-2559 - gated on `INFO_GTE(NONREG, 1)`. NONREG lives in
 /// `info_verbosity[0]` (options.c), so upstream prints it once at default
 /// verbosity and still once at `-v`; raising verbosity does not multiply it.
 ///
@@ -419,8 +419,8 @@ fn remote_push(flags: &[&str]) -> (test_support::CliOutput, Vec<&'static str>, b
 /// client's `-D`, because `--no-D` would also reframe the file list's rdev
 /// fields. `--remote-option` is the client-side spelling of the same argv edit.
 ///
-/// Upstream keeps `drop_devices` in its own variable (`options.c:63`) and gates
-/// creation on `!drop_devices && (...)` at `generator.c:2031`, so it beats `-D`
+/// Upstream keeps `drop_devices` in its own variable (`options.c:67`) and gates
+/// creation on `!drop_devices && (...)` at `generator.c:2475`, so it beats `-D`
 /// and `--specials` unconditionally rather than by argv order - which is why
 /// `--specials` is passed here alongside it.
 #[test]
@@ -482,10 +482,10 @@ fn rendered_output(output: &Output) -> String {
 
 /// A device entry must never cost an occupied destination its contents.
 ///
-/// upstream: generator.c:2072-2074 - the `FT_DEVICE` arm is
+/// upstream: generator.c:2475-2477 - the `FT_DEVICE` arm is
 /// `am_root && preserve_devices && ftype == FT_DEVICE`, so an unprivileged
 /// receiver never enters the creation branch and falls through to the
-/// non-regular skip at generator.c:2109. oc ported the `!drop_devices` and
+/// non-regular skip at generator.c:2553. oc ported the `!drop_devices` and
 /// `preserve_devices` conjuncts but not the privilege term, so it entered the
 /// branch, unlinked whatever occupied the destination, and only then failed the
 /// `mknod` it was never able to perform - destroying an existing file.

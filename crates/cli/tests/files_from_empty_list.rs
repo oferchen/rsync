@@ -9,8 +9,8 @@
 //! `OC_RSYNC_UPSTREAM_COMPAT=1`), each cell also runs 3.5.2 at both ends and at
 //! one end each, against the same expectation.
 //!
-//! upstream: flist.c:2798-2821 `send_file_list()` enters `argv[0]`, then takes
-//! every name from the list; main.c:1248 and :1443 decide whether an empty file
+//! upstream: flist.c:2875-2898 `send_file_list()` enters `argv[0]`, then takes
+//! every name from the list; main.c:1362 and :1561 decide whether an empty file
 //! list still reaches the destination checks.
 #![cfg(unix)]
 
@@ -391,7 +391,7 @@ fn a_one_line_list_copies_that_file() {
 /// `current -> v1`. The sender enters it, so the line `./` lists what it leads
 /// to; it was refused with exit 23 and nothing was copied.
 ///
-/// upstream: flist.c:2799-2803 `change_dir(argv[0])`, then `:2948` stats `.`.
+/// upstream: flist.c:2876-2880 `change_dir(argv[0])`, then `:3030` stats `.`.
 #[test]
 fn a_symlinked_source_argument_lists_its_directory() {
     for (client, server) in pairings() {
@@ -420,7 +420,7 @@ fn a_symlinked_source_argument_lists_its_directory() {
 /// name without incremental recursion and leaves it with it. Both runs report
 /// the directory, exit 24 and copy the other line.
 ///
-/// upstream: generator.c:1746-1751; flist.c:2536-2537
+/// upstream: generator.c:2087-2092; flist.c:2613-2614
 #[test]
 fn a_name_to_delete_below_a_missing_directory() {
     for (client, server) in pairings() {
@@ -458,7 +458,7 @@ fn a_name_to_delete_below_a_missing_directory() {
 /// A pushing client reads a list on stdin from its own standard input. Reading
 /// it from the connection waited forever.
 ///
-/// upstream: options.c:2678-2679 - `--files-from=-` is descriptor 0.
+/// upstream: options.c:3143-3144 - `--files-from=-` is descriptor 0.
 #[test]
 fn a_list_on_standard_input_is_read_by_the_client() {
     check(&["-r"], List::Stdin(b"# note\na\n"), &ONE_COPIED);
@@ -470,7 +470,7 @@ fn a_list_on_standard_input_is_read_by_the_client() {
 /// byte too many after an empty one breaks the next message. Below protocol 31
 /// that ends the run whoever the client is.
 ///
-/// upstream: io.c:464 `forward_filesfrom_data()`.
+/// upstream: io.c:484 `forward_filesfrom_data()`.
 #[test]
 fn an_empty_remote_list_copies_nothing() {
     for (client, server) in pairings() {
@@ -501,7 +501,7 @@ fn an_empty_remote_list_copies_nothing() {
 /// A local copy has no other host. Upstream refuses the list; reading it as
 /// absent copied the whole source.
 ///
-/// upstream: main.c:1529-1533 `start_client()`.
+/// upstream: main.c:1657-1661 `start_client()`.
 #[test]
 fn a_remote_list_is_refused_for_a_local_copy() {
     for (client, _) in pairings().into_iter().take(2) {
@@ -594,7 +594,7 @@ fn check_unenterable(source: &str, cause: &str) {
 /// The source argument is still entered before the list is read, so a missing
 /// one ends the run with exit 3 and nothing is created, copied or deleted.
 ///
-/// upstream: flist.c:2799-2803.
+/// upstream: flist.c:2876-2880.
 #[test]
 fn an_empty_list_still_needs_an_enterable_source() {
     check_unenterable("gone", "No such file or directory (2)");
@@ -725,7 +725,7 @@ fn a_confined_server_refuses_the_names_behind_a_leaving_source() {
 /// existing file keeps its content, and `--delete` finds no directory to clean
 /// in the parent.
 ///
-/// upstream: main.c:845-872 `get_local_name()` with `file_total` 0.
+/// upstream: main.c:899-926 `get_local_name()` with `file_total` 0.
 #[test]
 fn nothing_to_send_leaves_a_lone_destination_name_alone() {
     let option_sets: [&[&str]; 5] = [
@@ -770,7 +770,7 @@ fn nothing_to_send_leaves_a_lone_destination_name_alone() {
 /// run too. `--mkpath` creates that parent and nothing below it; its dry run
 /// goes on without creating anything.
 ///
-/// upstream: main.c:757-773 and :845-872 `get_local_name()`.
+/// upstream: main.c:789-805 and :899-926 `get_local_name()`.
 #[test]
 fn nothing_to_send_needs_the_parent_of_the_destination() {
     for (client, server) in pairings() {
@@ -818,7 +818,7 @@ fn nothing_to_send_needs_the_parent_of_the_destination() {
 /// A listing never looks at the destination: a missing parent, a file and a
 /// name below a file are all fine, with or without an entry to list.
 ///
-/// upstream: main.c:725-726 `get_local_name()` returns first for `list_only`.
+/// upstream: main.c:754-755 `get_local_name()` returns first for `list_only`.
 #[test]
 fn a_listing_does_not_look_at_the_destination() {
     for (client, server) in pairings() {
@@ -865,7 +865,7 @@ fn a_listing_does_not_look_at_the_destination() {
 /// without `--list-only` shows that the rule does match. Only the exit code of
 /// the refusal is compared; an oc daemon does not send its text here.
 ///
-/// upstream: main.c:725-726 and 731-750 `get_local_name()`.
+/// upstream: main.c:754-755 and 760-779 `get_local_name()`.
 #[test]
 fn a_listing_does_not_ask_the_daemon_rules_of_the_destination() {
     for (client, server) in pairings() {
@@ -905,7 +905,7 @@ fn a_listing_does_not_ask_the_daemon_rules_of_the_destination() {
 
 /// A local copy and a push still look at the destination: `new/` is created,
 /// `new` is not, and a missing parent is exit 3. A pull client skips all of it
-/// when the list is empty (main.c:1443).
+/// when the list is empty (main.c:1561).
 #[test]
 fn an_empty_list_still_checks_the_destination() {
     for (client, server) in pairings() {

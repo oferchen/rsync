@@ -131,10 +131,10 @@ mod tests {
         }
     }
 
-    /// upstream: io.c:2761 `start_write_batch()` stamps `protocol_version`
-    /// after compat.c:608-609 lowered it to the peer's. A remote batch must
+    /// upstream: io.c:2889 `start_write_batch()` stamps `protocol_version`
+    /// after compat.c:614-615 lowered it to the peer's. A remote batch must
     /// therefore carry the negotiated protocol, not this build's newest: a
-    /// 3.4.x or 3.5.0 reader refuses a newer header (compat.c:611-613).
+    /// 3.4.x or 3.5.0 reader refuses a newer header (compat.c:617-619).
     #[test]
     fn remote_batch_header_records_the_negotiated_protocol() {
         const SEED: i32 = 0x1234_5678;
@@ -157,7 +157,7 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             let word = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
             assert_eq!(word(4), negotiated, "header protocol at {negotiated}");
-            // upstream: io.c:2762-2763 writes the compat varint only at >= 30.
+            // upstream: io.c:2890-2891 writes the compat varint only at >= 30.
             let seed_at = if negotiated >= 30 { 9 } else { 8 };
             assert_eq!(word(seed_at), SEED, "seed offset at {negotiated}");
         }

@@ -4,7 +4,7 @@
 //! basis choice reaches the receiver by crossing the wire through the sender:
 //! `write_ndx_and_attrs()` carries `fnamecmp_type` plus, for the basis types, an
 //! `ITEM_XNAME_FOLLOWS` leaf name. `recv_files()` then rebuilds the basis path
-//! from that pair (`receiver.c:1025-1062`).
+//! from that pair (`receiver.c:1103-1144`).
 //!
 //! oc's generator and receiver share a process, so the locally selected
 //! `basis_path` is already available on the pending transfer. This module exists
@@ -13,7 +13,7 @@
 //! basedir comes from the entry's own directory or from `basis_dir[]`. Honouring
 //! them is what makes oc's receiver behave like upstream's against any peer -
 //! and the reason the xname is sanitized before it ever reaches here
-//! (`receiver::wire::sanitize_basis_xname`, `rsync.c:408-430`).
+//! (`receiver::wire::sanitize_basis_xname`, `rsync.c:413-435`).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ pub struct WireBasis<'a> {
     /// declaration order - upstream `basis_dir[]`.
     pub basis_dirs: &'a [ReferenceDirectory],
     /// `--fuzzy` level. Upstream refuses a `FNAMECMP_FUZZY` selector outright
-    /// when `fuzzy_basis == 0` (`receiver.c:1025-1028`).
+    /// when `fuzzy_basis == 0` (`receiver.c:1103-1106`).
     pub fuzzy_level: u8,
 }
 
@@ -59,11 +59,11 @@ impl WireBasis<'_> {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1025-1034` - `FNAMECMP_FUZZY`: refuse when `fuzzy_basis == 0`,
+    /// - `receiver.c:1103-1112` - `FNAMECMP_FUZZY`: refuse when `fuzzy_basis == 0`,
     ///   else `basedir = file->dirname` and `fnamecmp = xname`
-    /// - `receiver.c:1035-1045` - `fnamecmp_type - FNAMECMP_FUZZY <= basis_dir_cnt`:
+    /// - `receiver.c:1113-1124` - `fnamecmp_type - FNAMECMP_FUZZY <= basis_dir_cnt`:
     ///   `pathjoin(basis_dir[i], file->dirname)` and `fnamecmp = xname`
-    /// - `receiver.c:1046-1050` - out-of-range index is `RERR_PROTOCOL`
+    /// - `receiver.c:1125-1132` - out-of-range index is `RERR_PROTOCOL`
     pub fn resolve(
         &self,
         fnamecmp_type: Option<protocol::FnameCmpType>,
@@ -73,7 +73,7 @@ impl WireBasis<'_> {
         let Some(protocol::FnameCmpType::Fuzzy(offset)) = fnamecmp_type else {
             return Ok(None);
         };
-        // upstream: rsync.c:426-430 - the basis arms read `xname` as the leaf.
+        // upstream: rsync.c:431-435 - the basis arms read `xname` as the leaf.
         // A basis type without one leaves nothing to resolve.
         let Some(leaf) = xname.filter(|name| !name.is_empty()) else {
             return Ok(None);
@@ -85,12 +85,12 @@ impl WireBasis<'_> {
             .unwrap_or_else(|| Path::new(""));
 
         let basedir = if offset == 0 {
-            // upstream: receiver.c:1025-1028 - a fuzzy selector with --fuzzy off
+            // upstream: receiver.c:1103-1106 - a fuzzy selector with --fuzzy off
             // is a malicious peer, not a stale one.
             if self.fuzzy_level == 0 {
                 return Err(refusing_malicious_fuzzy(leaf));
             }
-            // upstream: receiver.c:1030-1032 - basedir = file->dirname, which
+            // upstream: receiver.c:1108-1110 - basedir = file->dirname, which
             // upstream resolves against the destination root it has chdir'd to.
             // oc carries the entry's already-resolved destination path, so the
             // same directory is that path's parent.
@@ -98,7 +98,7 @@ impl WireBasis<'_> {
         } else {
             let index = usize::from(offset - 1);
             let Some(basis_dir) = self.basis_dirs.get(index) else {
-                // upstream: receiver.c:1046-1050 "invalid basis_dir index".
+                // upstream: receiver.c:1125-1132 "invalid basis_dir index".
                 return Err(invalid_basis_dir_index(offset));
             };
             basis_dir.path.join(dirname)
@@ -126,7 +126,7 @@ fn leaf_as_path(leaf: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(leaf).into_owned())
 }
 
-/// upstream: `receiver.c:1026-1027` - "refusing malicious fuzzy operation".
+/// upstream: `receiver.c:1104-1105` - "refusing malicious fuzzy operation".
 fn refusing_malicious_fuzzy(leaf: &[u8]) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -139,7 +139,7 @@ fn refusing_malicious_fuzzy(leaf: &[u8]) -> io::Error {
     )
 }
 
-/// upstream: `receiver.c:1047-1049` - "invalid basis_dir index: %d.".
+/// upstream: `receiver.c:1126-1128` - "invalid basis_dir index: %d.".
 fn invalid_basis_dir_index(offset: u8) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,

@@ -25,7 +25,7 @@ impl FileListWriter {
     /// - Protocol 28+: one or two bytes depending on extended flags
     /// - Protocol < 28: single byte
     ///
-    /// upstream: flist.c:send_file_entry() lines 557-577
+    /// upstream: flist.c:send_file_entry() lines 886-906
     pub(super) fn write_flags<W: Write + ?Sized>(
         &self,
         writer: &mut W,
@@ -34,7 +34,7 @@ impl FileListWriter {
     ) -> io::Result<()> {
         if self.use_varint_flags() {
             // Varint mode: avoid xflags=0 which collides with the end marker.
-            // upstream: flist.c:874 write_varint(f, xflags ? xflags : XMIT_EXTENDED_FLAGS)
+            // upstream: flist.c:891 write_varint(f, xflags ? xflags : XMIT_EXTENDED_FLAGS)
             let flags_to_write = if xflags == 0 {
                 u32::from(XMIT_EXTENDED_FLAGS)
             } else {
@@ -54,7 +54,7 @@ impl FileListWriter {
                 writer.write_all(&[xflags_to_write as u8])?;
             }
         } else {
-            // upstream: flist.c:883-886 - dirs use XMIT_LONG_NAME, non-dirs use XMIT_TOP_DIR
+            // upstream: flist.c:900-903 - dirs use XMIT_LONG_NAME, non-dirs use XMIT_TOP_DIR
             let flags_to_write = if xflags.trailing_zeros() >= 8 {
                 if is_dir {
                     xflags | u32::from(XMIT_LONG_NAME)
@@ -74,7 +74,7 @@ impl FileListWriter {
     /// Encodes the shared prefix length (if `XMIT_SAME_NAME`) and the name
     /// suffix. Long names (> 255 bytes) use varint length encoding.
     ///
-    /// upstream: flist.c:send_file_entry() lines 578-592
+    /// upstream: flist.c:send_file_entry() lines 907-921
     pub(super) fn write_name<W: Write + ?Sized>(
         &self,
         writer: &mut W,
@@ -100,7 +100,7 @@ impl FileListWriter {
     ///
     /// Wire format: varint30(len) + raw bytes (no null terminator)
     ///
-    /// upstream: flist.c:send_file_entry() lines 650-655
+    /// upstream: flist.c:send_file_entry() lines 979-984
     pub(super) fn write_symlink_target<W: Write + ?Sized>(
         &self,
         writer: &mut W,
@@ -116,10 +116,10 @@ impl FileListWriter {
             // slashes before transmission.
             // Deviation from upstream: the translation is Windows-only (see wire_path.rs).
             let wire_bytes = path_bytes_to_wire(target.as_path());
-            // upstream: flist.c:2032 - the target is transcoded through ic_send
+            // upstream: flist.c:2101 - the target is transcoded through ic_send
             // ONLY when `sender_symlink_iconv` (iconv active AND CF_SYMLINK_ICONV
             // negotiated). Against a peer without the capability the raw local
-            // bytes are sent verbatim, mirroring the `else` branch at flist.c:2045.
+            // bytes are sent verbatim, mirroring the `else` branch at flist.c:2118.
             let converted;
             let target_bytes: &[u8] = if self.symlink_iconv {
                 converted = self.apply_encoding_conversion(&wire_bytes)?;
@@ -143,7 +143,7 @@ impl FileListWriter {
     /// - Major: varint30 (omitted if XMIT_SAME_RDEV_MAJOR set)
     /// - Minor: varint (protocol 30+) or byte/int (protocol 28-29)
     ///
-    /// upstream: flist.c:send_file_entry() lines 633-648
+    /// upstream: flist.c:send_file_entry() lines 962-977
     pub(super) fn write_rdev<W: Write + ?Sized>(
         &mut self,
         writer: &mut W,
@@ -187,8 +187,8 @@ impl FileListWriter {
             }
         }
 
-        // upstream: flist.c:767-771 advances the carried rdev_major only for
-        // real devices. Special files (flist.c:770-780) transmit
+        // upstream: flist.c:784-788 advances the carried rdev_major only for
+        // real devices. Special files (flist.c:791-801) transmit
         // MAKEDEV(rdev_major, 0) WITHOUT touching rdev_major, so a following
         // device with the same major still earns XMIT_SAME_RDEV_MAJOR. Updating
         // the state for a special (major == 0 here) would wrongly reset the
@@ -206,7 +206,7 @@ impl FileListWriter {
     /// - If XMIT_HLINKED is set but not XMIT_HLINK_FIRST: write varint index
     /// - If XMIT_HLINK_FIRST is also set: no index (this is the first/leader)
     ///
-    /// upstream: flist.c:send_file_entry() lines 584-590
+    /// upstream: flist.c:send_file_entry() lines 913-919
     pub(super) fn write_hardlink_idx<W: Write + ?Sized>(
         &self,
         writer: &mut W,
@@ -239,7 +239,7 @@ impl FileListWriter {
     /// - If not XMIT_SAME_DEV_PRE30: write longint(dev + 1)
     /// - Always write longint(ino)
     ///
-    /// upstream: flist.c:send_file_entry() lines 656-671
+    /// upstream: flist.c:send_file_entry() lines 985-1000
     pub(super) fn write_hardlink_dev_ino<W: Write + ?Sized>(
         &mut self,
         writer: &mut W,
@@ -279,7 +279,7 @@ impl FileListWriter {
     /// - For regular files: actual checksum from entry
     /// - For non-regular files (proto < 28 only): empty_sum (all zeros)
     ///
-    /// upstream: flist.c:send_file_entry() lines 674-683
+    /// upstream: flist.c:send_file_entry() lines 1003-1012
     pub(super) fn write_checksum<W: Write + ?Sized>(
         &self,
         writer: &mut W,
@@ -323,7 +323,7 @@ impl FileListWriter {
     /// remote charset for `--iconv` transmission.
     ///
     /// Upstream drops an entry whose name cannot be strictly transcoded:
-    /// `send_file_name()` (flist.c:2016-2023) sets `io_error |= IOERR_GENERAL`,
+    /// `send_file_name()` (flist.c:2089-2096) sets `io_error |= IOERR_GENERAL`,
     /// prints `cannot convert filename`, and `return NULL`s so the file never
     /// enters the list. oc
     /// mirrors that drop one layer up, at file-list BUILD time, in
@@ -341,7 +341,7 @@ impl FileListWriter {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2004-2024` `send_file_name()` - strict `ic_send` conversion, then
+    /// - `flist.c:2077-2097` `send_file_name()` - strict `ic_send` conversion, then
     ///   `io_error |= IOERR_GENERAL` + `cannot convert filename` + `return NULL`.
     /// - `generator::file_list::drop_unconvertible_entries` - oc's build-time
     ///   drop that keeps sender/receiver ndx aligned.
@@ -352,7 +352,7 @@ impl FileListWriter {
         if let Some(ref converter) = self.iconv {
             let outcome = converter.local_to_remote_lossy(name);
             if outcome.had_replacements {
-                // upstream: flist.c:2023-2027 - warn about unconvertible filename
+                // upstream: flist.c:2092-2096 - warn about unconvertible filename
                 crate::iconv::trace_conversion_warning(
                     crate::iconv::IconvRole::Server,
                     &String::from_utf8_lossy(name),
@@ -429,7 +429,7 @@ impl FileListWriter {
             self.stats.num_dirs += 1;
         } else if entry.is_file() {
             self.stats.num_files += 1;
-            // upstream: flist.c:1003 `stats.total_size += F_LENGTH(file)` uses
+            // upstream: flist.c:1020 `stats.total_size += F_LENGTH(file)` uses
             // signed int64 and tolerates wrap; this is a cosmetic counter logged
             // by trace.rs and never gates wire format. Saturate instead of
             // wrapping so debug builds (overflow-checks=true, e.g. cargo-fuzz)

@@ -1,12 +1,12 @@
 //! A `--read-batch` replay under `--dry-run` or `--list-only` reports what
 //! the batch holds and leaves the destination exactly as it was.
 //!
-//! Under `--dry-run` rsync 3.5.2 clears `do_xfers` (options.c:2572-2573), so
+//! Under `--dry-run` rsync 3.5.2 clears `do_xfers` (options.c:2988-2989), so
 //! its receiver logs each recorded row that its generator asks for and drains
-//! the row's data off the batch instead of applying it (receiver.c:997-1002).
+//! the row's data off the batch instead of applying it (receiver.c:1071-1076).
 //! `--list-only` leaves `do_xfers` set: the generator lists each entry and
-//! asks for none (generator.c:1675-1681), so the receiver discards every
-//! recorded row (receiver.c:980-993).
+//! asks for none (generator.c:2016-2022), so the receiver discards every
+//! recorded row (receiver.c:1054-1067).
 #![cfg(unix)]
 
 use std::fs;
@@ -479,7 +479,7 @@ fn small_dest(dest: &Path) {
 }
 
 /// A batch older than protocol 29 holds no item flags, so nobody knows what
-/// changed in a file: rsync prints `?` for it (rsync.c:384-385, log.c:853-857).
+/// changed in a file: rsync prints `?` for it (rsync.c:389-390, log.c:1048-1052).
 /// A `.` would claim that nothing did. From protocol 29 the flags are recorded.
 ///
 /// `--log-file` is not compared: oc-rsync writes no file rows there for a

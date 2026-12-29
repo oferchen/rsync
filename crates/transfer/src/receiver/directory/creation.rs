@@ -31,9 +31,9 @@ use crate::receiver::{ReceiverContext, apply_acls_from_receiver_cache};
 
 /// Whether a directory's xattr list is applied by its own attribute pass.
 ///
-/// upstream: generator.c:1932 hands `set_file_attrs()` a NULL fnamecmp, so
-/// rsync.c:715 skips `set_xattr()` there. A directory gets its list only
-/// when `itemize()` reported `ITEM_REPORT_XATTR` (generator.c:609-620): a new
+/// upstream: generator.c:2331 hands `set_file_attrs()` a NULL fnamecmp, so
+/// rsync.c:739 skips `set_xattr()` there. A directory gets its list only
+/// when `itemize()` reported `ITEM_REPORT_XATTR` (generator.c:655-666): a new
 /// directory carrying xattrs, or one whose xattrs differ from the sender's.
 /// An up-to-date directory keeps its xattrs and its ctime.
 const fn dir_xattrs_reported(iflags: u32) -> bool {
@@ -43,10 +43,10 @@ const fn dir_xattrs_reported(iflags: u32) -> bool {
 /// Outcome of classifying a directory destination before creation.
 ///
 /// Mirrors upstream's generator dir preparation: `gen_entry_stat(fname, file,
-/// &sx.st, keep_dirlinks && is_dir)` (`generator.c:1782`) classifies the
+/// &sx.st, keep_dirlinks && is_dir)` (`generator.c:2153`) classifies the
 /// destination, then a non-directory destination is deleted via
 /// `delete_item(..., del_opts | DEL_FOR_DIR)` before the mkdir
-/// (`generator.c:1876-1880`).
+/// (`generator.c:2275-2279`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DirDestination {
     /// Destination is absent - create it (and honour `--existing` skipping).
@@ -68,7 +68,7 @@ impl DirDestination {
 }
 
 /// A directory's pre-transfer `stat`, which `dest_mode()` reads as its
-/// `exists` and current bits (upstream: generator.c:1893).
+/// `exists` and current bits (upstream: generator.c:2292).
 ///
 /// On Unix it is taken through the destination sandbox, upstream's
 /// `do_stat_at()`.
@@ -92,12 +92,12 @@ fn pre_transfer_stat(
 /// must be granted a temporary `u+rwx` while the receiver writes files into
 /// it, with the real mode restored afterward by `touch_up_dirs`.
 ///
-/// Mirrors upstream `generator.c:1941-1949`: when the receiver is not root,
+/// Mirrors upstream `generator.c:2341-2350`: when the receiver is not root,
 /// is not running `--fake-super`, and the target directory mode lacks full
 /// user `rwx` (`(mode & S_IRWXU) != S_IRWXU`), the generator chmods the
 /// directory to `mode | S_IRWXU` so `mkstemp()` can create temp files inside
 /// it, then sets `need_retouch_dir_perms` so the restrictive mode is
-/// reinstated at the end of the transfer (`generator.c:2594`,
+/// reinstated at the end of the transfer (`generator.c:3084`,
 /// `fix_dir_perms`). Without this, a source directory with a read-only mode
 /// (for example `0555`) leaves the destination directory unwritable and every
 /// file transfer into it fails with `mkstemp ... Permission denied`.
@@ -110,16 +110,16 @@ fn pre_transfer_stat(
 fn dir_needs_writable_transfer_mode(fake_super: bool, real_mode: u32) -> bool {
     !fake_super
         && !metadata::am_root()
-        // upstream: generator.c:1941 - (file->mode & S_IRWXU) != S_IRWXU
+        // upstream: generator.c:2341 - (file->mode & S_IRWXU) != S_IRWXU
         && (real_mode & 0o700) != 0o700
 }
 
 /// The permission bits of a directory whose raise has to be checked: the
 /// entry's with `--perms`, and without it the ones an existing directory keeps
-/// (rsync.c:470-480 `dest_mode()`). `None` for a directory this run makes
+/// (rsync.c:475-485 `dest_mode()`). `None` for a directory this run makes
 /// without `--perms`: it is our own, so the raise in the apply is not refused.
 /// `None` without `--perms` under `--super` too: that sets `am_root`, so
-/// upstream tries no chmod that could be refused (generator.c:1941).
+/// upstream tries no chmod that could be refused (generator.c:2341).
 #[cfg(unix)]
 fn raise_base_mode(
     options: &MetadataOptions,
@@ -141,14 +141,14 @@ impl ReceiverContext {
     /// raises to owner-`rwx` for the transfer.
     ///
     /// Upstream rewrites `file->mode = dest_mode(...)` in place
-    /// (generator.c:1856), so its `touch_up_dirs` reads the collapsed mode
+    /// (generator.c:2292), so its `touch_up_dirs` reads the collapsed mode
     /// straight off the flist. oc's flist keeps the sender's original mode, and
     /// for a pre-existing directory the collapsed mode (the destination's own
-    /// pre-transfer bits, rsync.c:470-480) is only recoverable now - after the
+    /// pre-transfer bits, rsync.c:475-485) is only recoverable now - after the
     /// raise the on-disk owner bits are gone - so it is recorded at first-visit
     /// time. The restore condition mirrors `fix_dir_perms = !am_root &&
-    /// !(file->mode & S_IWUSR)` (generator.c:2594); the raise condition mirrors
-    /// `(file->mode & S_IRWXU) != S_IRWXU` (generator.c:1904).
+    /// !(file->mode & S_IWUSR)` (generator.c:3084); the raise condition mirrors
+    /// `(file->mode & S_IRWXU) != S_IRWXU` (generator.c:2341).
     ///
     /// The `--perms` arm does not record: its restore keeps reading the flist
     /// entry directly in [`Self::touch_up_dirs`].
@@ -196,10 +196,10 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1782` - `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`
-    /// - `generator.c:1876-1880` - `statret == 0 && stype != FT_DIR` reaches
+    /// - `generator.c:2153` - `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`
+    /// - `generator.c:2275-2279` - `statret == 0 && stype != FT_DIR` reaches
     ///   `delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_DIR)`, then `statret = -1`
-    /// - `delete.c:228-238` - the non-directory arm: `make_backup()` or `unlink`
+    /// - `delete.c:323-347` - the non-directory arm: `make_backup()` or `unlink`
     fn classify_dir_destination<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -212,7 +212,7 @@ impl ReceiverContext {
         // which has a confined arm on Unix and a reporting arm on Windows.
         #[cfg(not(any(unix, windows)))]
         let _ = (&writer, dest_dir, relative_path);
-        // upstream: generator.c:1782 gen_entry_stat() - do_lstat_at() against
+        // upstream: generator.c:2153 gen_entry_stat() - do_lstat_at() against
         // the pinned destination, so a parent swapped after entry is not walked.
         #[cfg(unix)]
         let probe = super::dest_lstat(sandbox, dest_dir, dir_path, false)
@@ -229,12 +229,12 @@ impl ReceiverContext {
                     #[cfg(not(unix))]
                     let resolves_to_dir = fs::metadata(dir_path).is_ok_and(|meta| meta.is_dir());
                     if resolves_to_dir {
-                        // upstream: generator.c:1782 - keep_dirlinks follows the
+                        // upstream: generator.c:2153 - keep_dirlinks follows the
                         // destination symlink-to-directory instead of replacing it.
                         return Ok(DirDestination::Existing);
                     }
                 }
-                // upstream: generator.c:1876-1880 - anything that is not a
+                // upstream: generator.c:2275-2279 - anything that is not a
                 // directory is handed to delete_item(fname, sx.st.st_mode,
                 // del_opts | DEL_FOR_DIR) before the mkdir. syscall.c makes the
                 // unlink a no-op under dry_run, which still leaves statret at
@@ -265,18 +265,18 @@ impl ReceiverContext {
             // A stat failure of ANY errno class classifies as `Missing`; it is
             // never raised from here.
             //
-            // upstream: generator.c:1782-1783 - `statret = gen_entry_stat(...);
+            // upstream: generator.c:2153-2154 - `statret = gen_entry_stat(...);
             // stat_errno = errno;`. Every later branch tests `statret`, not the
-            // errno class, and `generator.c:1876` gates the obstruction removal
+            // errno class, and `generator.c:2275` gates the obstruction removal
             // on `statret == 0`. A stat that failed therefore never reaches
             // `delete_item()`: it falls through to `gen_entry_mkdir()`
-            // (`generator.c:1831`/`1873`), and that mkdir's error is the one
+            // (`generator.c:2268`/`1873`), and that mkdir's error is the one
             // reported. `stat_errno` is consulted only by the `--existing`
-            // ENOENT test at generator.c:1758.
+            // ENOENT test at generator.c:2172.
             //
             // Consequently the ONLY `Err` this function may return is the
             // refused removal above - upstream's `goto skipping_dir_contents`
-            // (`generator.c:1878-1879`), which the caller treats as a hard
+            // (`generator.c:2277-2278`), which the caller treats as a hard
             // failure that skips the directory and its contents. Raising the
             // stat error here instead would route ENOTDIR - the "a plain file
             // sits where a parent directory should be" shape - into that same
@@ -301,13 +301,13 @@ impl ReceiverContext {
         let Some(filters) = filters else {
             return Ok(false);
         };
-        // upstream: generator.c:1699 check_filter() sees the raw name bytes,
+        // upstream: generator.c:2040 check_filter() sees the raw name bytes,
         // so the gate is probed with the path itself.
         let name = entry.path();
         if name.as_os_str() == "." || name.as_os_str().is_empty() {
             return Ok(false);
         }
-        // upstream: generator.c:1685-1695 - a directory below an
+        // upstream: generator.c:2026-2036 - a directory below an
         // already-refused one is dropped in silence; only the outermost
         // refusal is reported.
         if filters.refuses_ancestor(name)? {
@@ -320,8 +320,8 @@ impl ReceiverContext {
             writer,
             Self::daemon_refusal_line("directory", &entry.name_bytes()),
         );
-        // upstream: generator.c:1710-1711 jumps to `skipping_dir_contents`,
-        // whose FERROR notice (generator.c:1883) announces that the
+        // upstream: generator.c:2051-2052 jumps to `skipping_dir_contents`,
+        // whose FERROR notice (generator.c:2319) announces that the
         // directory's contents are being dropped.
         let _ = self.emit_error_line(
             writer,
@@ -343,9 +343,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:709` - `dry_run` skips all filesystem modifications
-    /// - `generator.c:1838-1912` - directory creation and metadata in `recv_generator()`
-    /// - `generator.c:1869-1872` - `itemize()` is invoked once per directory entry,
+    /// - `receiver.c:754` - `dry_run` skips all filesystem modifications
+    /// - `generator.c:2274-2350` - directory creation and metadata in `recv_generator()`
+    /// - `generator.c:2305-2308` - `itemize()` is invoked once per directory entry,
     ///   so a freshly mkdir'd dir emits `cd+++++++++ <name>/` and an existing one
     ///   emits a metadata-only `.d ...` row gated by the standard significance check
     pub(in crate::receiver) fn create_directories<W: crate::writer::MsgInfoSender + ?Sized>(
@@ -358,16 +358,16 @@ impl ReceiverContext {
         writer: &mut W,
         #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
     ) -> io::Result<Vec<(PathBuf, String)>> {
-        // upstream: receiver.c:709 - dry_run skips all filesystem modifications;
-        // list-only suppresses the receiver entirely (generator.c:1638).
+        // upstream: receiver.c:754 - dry_run skips all filesystem modifications;
+        // list-only suppresses the receiver entirely (generator.c:2016).
         if self.config.flags.skip_dest_writes() {
             return Ok(Vec::new());
         }
 
-        // upstream: generator.c:1699-1712 - check_filter(&daemon_filter_list, ...)
+        // upstream: generator.c:2040-2053 - check_filter(&daemon_filter_list, ...)
         // skips daemon-excluded directories before creation, reporting
         // `ERROR: daemon refused to receive directory "%s"` as FERROR_XFER
-        // (generator.c:1669-1674) before the `skipping_dir_contents` jump. A
+        // (generator.c:2047-2052) before the `skipping_dir_contents` jump. A
         // server receiver forwards that frame to the pushing client instead of
         // writing it to the daemon's own stderr.
         let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
@@ -382,7 +382,7 @@ impl ReceiverContext {
             })
             .collect::<io::Result<Vec<_>>>()?
             .into_iter()
-            // upstream: generator.c:1848 - an implied parent is skipped after the
+            // upstream: generator.c:2238 - an implied parent is skipped after the
             // daemon filter has had its say.
             .filter(|(_, e)| !self.skips_implied_dir(e))
             .map(|(idx, entry)| {
@@ -399,7 +399,7 @@ impl ReceiverContext {
         // Failed directories with the error text they failed on.
         let mut failed_dir_paths: std::collections::HashMap<PathBuf, String> =
             std::collections::HashMap::new();
-        // upstream: generator.c:1794-1799 - directories skipped under
+        // upstream: generator.c:2165-2176 - directories skipped under
         // --existing (ignore_non_existing) are NOT errors: upstream sets
         // skip_dir / FLAG_MISSING_DIR and never touches io_error. Track them
         // apart from `failed_dir_paths` (real mkdir EACCES failures) so the
@@ -410,14 +410,14 @@ impl ReceiverContext {
             std::collections::HashSet::new();
         // Track whether each directory was freshly created (true) or already
         // existed (false). Drives the iflags passed to `emit_itemize` so the
-        // receiver matches upstream `generator.c:1906-1909`: a new dir emits
+        // receiver matches upstream `generator.c:2305-2308`: a new dir emits
         // `cd+++++++++ <name>/`, an existing one emits a metadata-only row
         // gated by the standard significance check.
         let mut dir_was_new: Vec<bool> = Vec::with_capacity(dir_entries.len());
-        // upstream: generator.c:1775-1778 - probe each new parent directory's
+        // upstream: generator.c:2123-2126 - probe each new parent directory's
         // default POSIX ACL when !preserve_perms so dest_mode() folds the bits
         // in. The probe also drives the `DEBUG_GTE(ACL, 1)` emission in
-        // `acls.c:1453`. Mirror the gating exactly: only probe when
+        // `acls.c:1455`. Mirror the gating exactly: only probe when
         // ACLs are preserved and the user did not pass --perms.
         #[cfg(all(
             feature = "acl",
@@ -430,7 +430,7 @@ impl ReceiverContext {
         ))]
         let mut probed_parents: std::collections::HashSet<PathBuf> =
             std::collections::HashSet::new();
-        // upstream: generator.c:1906-1909 - itemize() compares a directory
+        // upstream: generator.c:2305-2308 - itemize() compares a directory
         // against the stat taken when the generator first reaches its flist
         // entry, before any child (which sorts after its parent) is created.
         // The mkdir loop below materialises child subdirectories first, and
@@ -450,7 +450,7 @@ impl ReceiverContext {
                 )
             })
             .collect();
-        // upstream: generator.c:1685-1695 - an entry the parent check deferred is
+        // upstream: generator.c:2026-2036 - an entry the parent check deferred is
         // decided where the walk reaches it, once the directories above it have
         // been made or skipped.
         let mut orphans = self.orphan_entries.iter().copied().peekable();
@@ -464,7 +464,7 @@ impl ReceiverContext {
             // `relative_path` is only read on Unix (mkdirat fast path).
             #[cfg(not(unix))]
             let _ = relative_path;
-            // upstream: generator.c:1685-1695 - everything below a directory
+            // upstream: generator.c:2026-2036 - everything below a directory
             // that could not be made (`skip_dir`) is dropped in silence; the
             // failure was reported once, for the directory itself.
             if failed_dirs.failed_ancestor(relative_path).is_some() {
@@ -472,7 +472,7 @@ impl ReceiverContext {
                 skipped_existing_dirs.insert(dir_path.clone());
                 continue;
             }
-            // upstream: generator.c:1794-1843 - the existence gate reads the
+            // upstream: generator.c:2165-2220 - the existence gate reads the
             // lstat taken before the symlink obstacle is removed below. A
             // skipped directory goes into the skip set (not `failed_dir_paths`)
             // so the itemize and metadata passes skip it without treating the
@@ -483,7 +483,7 @@ impl ReceiverContext {
                 dest_dir,
                 dir_path,
             ) {
-                // upstream: generator.c:1793-1800 - a directory `--existing` finds
+                // upstream: generator.c:2164-2177 - a directory `--existing` finds
                 // missing becomes `skip_dir`, so everything below it is skipped.
                 if skip == ExistenceSkip::NotCreatingNew {
                     failed_dirs.mark_missing(relative_path);
@@ -492,12 +492,12 @@ impl ReceiverContext {
                 skipped_existing_dirs.insert(dir_path.clone());
                 continue;
             }
-            // upstream: generator.c:1782 / 1840-1843 - classify the destination
+            // upstream: generator.c:2153 / 2276-2279 - classify the destination
             // via lstat (not exists()) so a symlink-to-directory is replaced by
             // a real directory unless --keep-dirlinks is set, in which case it is
             // followed.
             //
-            // upstream: generator.c:1877-1880 - a failed
+            // upstream: generator.c:2276-2279 - a failed
             // `delete_item(..., DEL_FOR_DIR)` does `goto skipping_dir_contents`;
             // it does NOT re-probe and carry on. The previous
             // `.unwrap_or_else(|_| if dir_path.exists() { .. })` recovery was
@@ -506,7 +506,7 @@ impl ReceiverContext {
             // the transfer then proceeded through a symlink the peer controls.
             // It also swallowed the errno, which is how a denied unlink
             // surfaced three layers later as an opaque EXDEV from the confined
-            // walk. upstream generator.c:1480-1504 states the rule for the
+            // walk. upstream generator.c:1783-1807 states the rule for the
             // whole family: a runtime denial is a real failure and is
             // deliberately NOT retried unconfined.
             let dir_dest = match self.classify_dir_destination(
@@ -519,8 +519,8 @@ impl ReceiverContext {
             ) {
                 Ok(dest) => dest,
                 Err(error) => {
-                    // upstream: generator.c:1878-1879 - delete_item() has
-                    // printed why; `skipping_dir_contents` (generator.c:1924)
+                    // upstream: generator.c:2277-2278 - delete_item() has
+                    // printed why; `skipping_dir_contents` (generator.c:2323)
                     // adds this notice.
                     let _ = self.emit_error_line(
                         writer,
@@ -539,7 +539,7 @@ impl ReceiverContext {
             };
             let is_new = dir_dest.needs_mkdir();
             dir_was_new.push(is_new);
-            // upstream: generator.c:1941-1949 - a directory its owner cannot
+            // upstream: generator.c:2341-2350 - a directory its owner cannot
             // fully use is chmod'ed to `mode | S_IRWXU` when it is visited,
             // ahead of every entry below it, and touch_up_dirs() puts the real
             // mode back. The metadata pass further down applies that raise
@@ -569,7 +569,7 @@ impl ReceiverContext {
                     && let Some(parent) = dir_path.parent()
                     && probed_parents.insert(parent.to_path_buf())
                 {
-                    // upstream: generator.c:1777 dflt_perms = default_perms_for_dir(dn)
+                    // upstream: generator.c:2125 dflt_perms = default_perms_for_dir(dn)
                     // Pass umask = 0; upstream prints the ACL-derived bits, not
                     // the umask-derived fallback, so the trace value is umask-independent.
                     let _ = ::metadata::default_perms_for_dir(parent, 0);
@@ -604,7 +604,7 @@ impl ReceiverContext {
                 #[cfg(not(unix))]
                 let create_result = fs::create_dir_all(dir_path);
                 if let Err(e) = create_result {
-                    // upstream: generator.c:1910-1924 - every mkdir failure
+                    // upstream: generator.c:2309-2323 - every mkdir failure
                     // but EEXIST is the directory's own error: reported, its
                     // contents skipped, the run carried on to RERR_PARTIAL.
                     if e.kind() == io::ErrorKind::PermissionDenied {
@@ -621,7 +621,7 @@ impl ReceiverContext {
             self.check_deferred_orphan(orphan, failed_dirs)?;
         }
 
-        // upstream: receiver.c:752-754 - every newly created directory
+        // upstream: receiver.c:799-801 - every newly created directory
         // (ITEM_IS_NEW) bumps stats.created_dirs, independent of itemize
         // visibility, so the "Number of created files" dir sub-count is correct
         // even without -i. Runs before (and separate from) the itemize gate
@@ -637,7 +637,7 @@ impl ReceiverContext {
             }
         }
 
-        // upstream: generator.c:1906-1909 - emit per-directory itemize rows
+        // upstream: generator.c:2305-2308 - emit per-directory itemize rows
         // after the mkdir pass and before metadata application, so the row
         // ordering matches upstream's recv_generator() pass over the flist.
         // Skipped dirs (PermissionDenied during mkdir) do not emit a row.
@@ -647,9 +647,9 @@ impl ReceiverContext {
         // records instead of MSG_INFO frames).
         // A daemon receiver with `transfer logging = yes` must itemize every
         // directory for its FLOG write even when the client did not request `-i`
-        // (upstream receiver.c:823 `itemizing = logfile_format_has_i`), and a
+        // (upstream receiver.c:870 `itemizing = logfile_format_has_i`), and a
         // push receiver forwards every directory's row to the client's sender
-        // whatever the client asked for (generator.c:2725-2726). Only the
+        // whatever the client asked for (generator.c:3257-3258). Only the
         // client-visible emit stays on `should_emit_itemize()`.
         // The itemize flags each directory reported, by position; `None` where
         // no row was computed, which keeps the xattr apply below.
@@ -665,16 +665,16 @@ impl ReceiverContext {
                     continue;
                 }
                 let entry = &self.file_list[*idx];
-                // upstream: generator.c:1890-1891 - the destination root the
+                // upstream: generator.c:2289-2290 - the destination root the
                 // receiver pre-flight-mkdir'd carries FLAG_DIR_CREATED, which
                 // forces `statret = -1`: it itemizes as new, like any dir made here.
                 let created_root = (self.dest_root
                     == crate::receiver::dest_root::DestRoot::Created)
                     && entry.path().as_os_str() == ".";
                 let iflags = if *is_new || created_root {
-                    // upstream: generator.c:1907 - new dir is itemize()'d with
+                    // upstream: generator.c:2306 - new dir is itemize()'d with
                     // statret < 0, which ORs ITEM_LOCAL_CHANGE | ITEM_IS_NEW
-                    // and, at :617-619, the xattr report its values ride on.
+                    // and, at :663-665, the xattr report its values ride on.
                     crate::generator::ItemFlags::from_raw(self.itemize_existing_flags(
                         entry,
                         dir_path,
@@ -682,8 +682,8 @@ impl ReceiverContext {
                         crate::generator::ItemFlags::ITEM_LOCAL_CHANGE,
                     ))
                 } else {
-                    // upstream: generator.c:1907-1908 - existing dir is itemize()'d
-                    // with statret == 0. itemize() (generator.c:511-572) still
+                    // upstream: generator.c:2306-2307 - existing dir is itemize()'d
+                    // with statret == 0. itemize() (generator.c:595-661) still
                     // compares the pre-apply dest stat against the sender entry
                     // and sets ITEM_REPORT_{TIME,PERMS,OWNER,GROUP} for any
                     // attribute that differs; the transfer root `.` therefore
@@ -713,13 +713,13 @@ impl ReceiverContext {
         }
 
         // Build owned data for parallel metadata application, skipping failed dirs.
-        // upstream: rsync.c:719 - `omit_dir_times && S_ISDIR(...)` adds
+        // upstream: rsync.c:745 - `omit_dir_times && S_ISDIR(...)` adds
         // ATTRS_SKIP_MTIME, so a directory's mtime is never applied under -O.
         // `effective_omit_dir_times` also folds in the implicit
-        // `--backup`-without-`--backup-dir` rule (options.c:2494-2495), so an
+        // `--backup`-without-`--backup-dir` rule (options.c:2965-2966), so an
         // empty backed-up directory keeps its wall-clock mtime rather than the
         // source mtime. On a pull the local client IS the receiver and -O rides
-        // no wire bit (options.c:2822-2823 gates 'O' on am_sender), so clear
+        // no wire bit (options.c:3376-3377 gates 'O' on am_sender), so clear
         // preserve_times for the directory apply here, mirroring the local
         // executor's apply_final_directory_metadata.
         let metadata_opts_clone = if self.config.effective_omit_dir_times() {
@@ -727,7 +727,7 @@ impl ReceiverContext {
         } else {
             metadata_opts.clone()
         };
-        // upstream: generator.c:1941-1949 - grant a transient u+rwx to any
+        // upstream: generator.c:2341-2350 - grant a transient u+rwx to any
         // directory whose final mode is not writable by us so the receiver can
         // create temp files inside it; the real mode is restored in
         // touch_up_dirs.
@@ -754,19 +754,19 @@ impl ReceiverContext {
                     .then(|| self.resolve_xattr_list(entry))
                     .flatten();
                 let entry = entry.clone();
-                // upstream: generator.c:1893 dest_mode(..., statret == 0) -
+                // upstream: generator.c:2292 dest_mode(..., statret == 0) -
                 // an existing dir keeps its own perms (exists=true), a new
                 // dir gets the source mode masked by dflt_perms
                 // (exists=false). Supply the pre-transfer stat only for a
                 // dir that already existed so the !perms dest_mode() apply
                 // takes the exists=true branch and never rewrites its bits.
                 // It is the stat taken before the pass above raised the
-                // directory, as upstream's `sx` is (generator.c:1782).
+                // directory, as upstream's `sx` is (generator.c:2153).
                 let pre_transfer = if is_new { None } else { pre_mkdir };
                 (dir_path, entry, xattr_list, pre_transfer)
             })
             .collect();
-        // upstream: generator.c:1941-1949 + generator.c:2638 - the
+        // upstream: generator.c:2341-2350 + generator.c:3084 - the
         // !preserve_perms metadata apply raises a directory lacking owner-rwx;
         // record which strict modes touch_up_dirs must reinstate BEFORE the
         // raise erases the pre-transfer bits. Serial on purpose: the parallel
@@ -809,7 +809,7 @@ impl ReceiverContext {
             self.parallel_thresholds
                 .for_op(crate::parallel_io::ParallelOp::Metadata),
             move |(dir_path, entry, xattr_list, pre_transfer)| {
-                // upstream: generator.c:1932 - set_file_attrs() gets the
+                // upstream: generator.c:2331 - set_file_attrs() gets the
                 // existing dir's stat, so same_mtime() skips a time it already
                 // carries instead of a utimes a non-owner cannot perform.
                 if let Err(e) = apply_metadata_with_pre_transfer_stat(
@@ -821,10 +821,10 @@ impl ReceiverContext {
                 ) {
                     return Some(DirApplyFailure::Attrs(e));
                 }
-                // upstream: rsync.c:716 set_xattr() runs before set_acl_fdat()
-                // (rsync.c:801), whose result it ignores, so the ACL step runs
+                // upstream: rsync.c:740 set_xattr() runs before set_acl_fdat()
+                // (rsync.c:829), whose result it ignores, so the ACL step runs
                 // after a failed list too. rsync_xal_set() removes every name
-                // missing from the list except %stat (xattrs.c:1087), so an
+                // missing from the list except %stat (xattrs.c:1114), so an
                 // ACL a --fake-super receiver stored first would be removed.
                 let mut xattr_failure = None;
                 if let Some(ref xattr_list) = xattr_list {
@@ -865,7 +865,7 @@ impl ReceiverContext {
         let mut all_errors: Vec<(PathBuf, String)> = Vec::new();
         for failure in results {
             match failure {
-                // upstream: generator.c:1932 set_file_attrs() on the directory;
+                // upstream: generator.c:2331 set_file_attrs() on the directory;
                 // its chown/utimes/chmod arms are rsyserr(FERROR_XFER).
                 Some(DirApplyFailure::Attrs(error)) => {
                     let _ = self.emit_generator_attrs_failure(writer, dest_dir, &error);
@@ -895,8 +895,8 @@ impl ReceiverContext {
     /// file list's own directory entries have been created and itemized. That
     /// ordering is upstream's. `recv_generator()` walks the file list in order;
     /// a directory entry is created and itemized by `gen_entry_mkdir()`
-    /// (`generator.c:1873`) when its own entry is reached, and the parent
-    /// `make_path()` at `generator.c:1718-1726` fires only for an entry whose
+    /// (`generator.c:2309`) when its own entry is reached, and the parent
+    /// `make_path()` at `generator.c:2096-2111` fires only for an entry whose
     /// `do_stat_at(dn, ...)` still reports the parent absent. Running it first
     /// pre-empts the directory pass: the directories then already exist when
     /// they are classified, so a real run reports `.d..t......` where its own
@@ -909,13 +909,13 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1718-1726` - `make_path(fname, MKP_DROP_NAME |
+    /// - `generator.c:2096-2111` - `make_path(fname, MKP_DROP_NAME |
     ///   MKP_SKIP_SLASH)` for a parent that `do_stat_at()` reports missing
-    /// - `generator.c:1876-1878` - retry `gen_entry_mkdir()` after `make_path()`
+    /// - `generator.c:2312-2314` - retry `gen_entry_mkdir()` after `make_path()`
     ///   when `relative_paths` and the initial mkdir returns `ENOENT`
-    /// - `util1.c:241` / `util1.c:280` - every component `make_path()` creates
+    /// - `util1.c:242` / `util1.c:281` - every component `make_path()` creates
     ///   goes through `do_mkdir_at()`, i.e. the confined mkdir, never a bare
-    ///   `mkdir(2)`. `syscall.c:2205 do_mkdir_at()` opens the parent with
+    ///   `mkdir(2)`. `syscall.c:2610 do_mkdir_at()` opens the parent with
     ///   `owner_walk_parent()` and issues `mkdirat()` against that dirfd, so a
     ///   symlinked component cannot redirect the create out of the module.
     pub(in crate::receiver) fn ensure_relative_parents<W: crate::writer::MsgInfoSender + ?Sized>(
@@ -957,12 +957,12 @@ impl ReceiverContext {
 
         for entry in &self.file_list[range] {
             let relative_path = entry.path();
-            // upstream: generator.c:1755 - make_path() runs only for an entry
+            // upstream: generator.c:2096 - make_path() runs only for an entry
             // with a mode; a missing-arg entry (mode 0) never makes its parents.
             if relative_path.as_os_str() == "." || entry.mode() == 0 {
                 continue;
             }
-            // upstream: generator.c:1685-1695 - an entry below a directory that
+            // upstream: generator.c:2026-2036 - an entry below a directory that
             // could not be made returns before its parent is made.
             if failed_dirs.failed_ancestor(relative_path).is_some() {
                 continue;
@@ -1003,7 +1003,7 @@ impl ReceiverContext {
 
             // Create from shallowest to deepest. Each component goes through
             // the confined mkdir, mirroring `make_path()`'s use of
-            // `do_mkdir_at()` (util1.c:241/280) rather than a bare `mkdir(2)`.
+            // `do_mkdir_at()` (util1.c:242/281) rather than a bare `mkdir(2)`.
             for (dir_path, rel_path) in ancestors_to_create.into_iter().rev() {
                 #[cfg(unix)]
                 let create_result = fast_io::mkdirat_via_sandbox_or_fallback(
@@ -1017,7 +1017,7 @@ impl ReceiverContext {
                 if let Err(e) = create_result
                     && e.kind() != io::ErrorKind::AlreadyExists
                 {
-                    // upstream: generator.c:1758-1761 - a failed make_path()
+                    // upstream: generator.c:2107-2110 - a failed make_path()
                     // names the entry's directory, not the component it stopped at.
                     let what = format!(
                         "recv_generator: mkdir {} failed",
@@ -1039,9 +1039,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1873-1887` - `rsyserr(FERROR_XFER, errno,
+    /// - `generator.c:2309-2323` - `rsyserr(FERROR_XFER, errno,
     ///   "recv_generator: mkdir %s failed", ...)`, then `skipping_dir_contents`
-    /// - `syscall.c:3004-3010` - `ds_push()` fails with `ENOMEM` at the
+    /// - `syscall.c:3478-3484` - `ds_push()` fails with `ENOMEM` at the
     ///   1024-level ceiling
     fn report_mkdir_failure<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
@@ -1067,7 +1067,7 @@ impl ReceiverContext {
     /// the final component, so a parent reached through a symlinked ancestor
     /// that leaves the destination counts as absent.
     ///
-    /// upstream: generator.c:1755-1756 - `do_stat_at(dn, &sx.st) < 0`
+    /// upstream: generator.c:2096-2097 - `do_stat_at(dn, &sx.st) < 0`
     fn relative_parent_present(
         &self,
         dest_dir: &Path,
@@ -1095,8 +1095,8 @@ impl ReceiverContext {
     /// caller should emit: for a new dir, `ITEM_LOCAL_CHANGE | ITEM_IS_NEW`;
     /// for an existing dir, the attribute-diff flags computed against the
     /// pre-apply destination stat (`ITEM_REPORT_{TIME,PERMS,OWNER,GROUP}`),
-    /// mirroring upstream's `itemize()` at `generator.c:1907` which runs before
-    /// `set_file_attrs` (`generator.c:1895`). Only returns `Err` for
+    /// mirroring upstream's `itemize()` at `generator.c:2306` which runs before
+    /// `set_file_attrs` (`generator.c:2331`). Only returns `Err` for
     /// unrecoverable errors.
     ///
     /// Under `--dry-run` / `--list-only` the destination is left untouched: no
@@ -1107,10 +1107,10 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1608` - `recv_generator()` creates directories
-    /// - `generator.c:1873-1878` - retry `mkdir` after `make_path()`
-    /// - `generator.c:1869-1872` - `itemize()` before metadata application
-    /// - `syscall.c:2183-2185` - `do_mkdir()` is a no-op under `dry_run`, so
+    /// - `generator.c:1965` - `recv_generator()` creates directories
+    /// - `generator.c:2309-2314` - retry `mkdir` after `make_path()`
+    /// - `generator.c:2305-2308` - `itemize()` before metadata application
+    /// - `syscall.c:2588-2590` - `do_mkdir()` is a no-op under `dry_run`, so
     ///   `itemize()` and the receiver's `created_dirs` tally still run
     #[allow(clippy::too_many_arguments)]
     pub(in crate::receiver) fn create_directory_incremental<
@@ -1133,12 +1133,12 @@ impl ReceiverContext {
             dest_dir.join(relative_path)
         };
 
-        // upstream: generator.c:1685-1695 - an entry below a directory
+        // upstream: generator.c:2026-2036 - an entry below a directory
         // --existing skipped returns early and silently.
         if failed_dirs.is_missing_or_below(entry.path()) {
             return Ok(None);
         }
-        // upstream: generator.c:1848 - an implied parent under
+        // upstream: generator.c:2238 - an implied parent under
         // --no-implied-dirs is left as the destination has it.
         if self.skips_implied_dir(entry) {
             return Ok(None);
@@ -1158,11 +1158,11 @@ impl ReceiverContext {
             return Ok(None);
         }
 
-        // upstream: generator.c:1794-1843 - the existence gate reads the lstat
+        // upstream: generator.c:2165-2220 - the existence gate reads the lstat
         // taken before the symlink obstacle is removed below. Only `--existing`
         // makes the directory `skip_dir`, which the missing-ancestor check above
         // stands for; `--ignore-existing` skips this one name. Neither skip is a
-        // failure: generator.c:1755-1761 never sets io_error.
+        // failure: generator.c:2165-2218 never sets io_error.
         if let Some(skip) =
             self.skip_non_regular_by_existence_gate(&mut *writer, entry, dest_dir, &dir_path)
         {
@@ -1182,11 +1182,11 @@ impl ReceiverContext {
         // parent. Multi-component paths fall back to
         // `fs::create_dir_all`, which preserves the parent-walk for
         // `--relative` shapes.
-        // upstream: generator.c:1782 / 1840-1843 - lstat-classify the
+        // upstream: generator.c:2153 / 2276-2279 - lstat-classify the
         // destination so a symlink-to-directory is replaced by a real directory
         // unless --keep-dirlinks follows it.
         //
-        // upstream: generator.c:1877-1880 - a failed
+        // upstream: generator.c:2276-2279 - a failed
         // `delete_item(..., DEL_FOR_DIR)` goes to `skipping_dir_contents`, so
         // the directory and its contents are skipped and the error is reported.
         // This is the incremental-recursion twin of the `create_directories`
@@ -1203,8 +1203,8 @@ impl ReceiverContext {
         ) {
             Ok(dest) => dest,
             Err(_) => {
-                // upstream: generator.c:1878-1879 - delete_item() has printed
-                // why; `skipping_dir_contents` (generator.c:1924) adds this
+                // upstream: generator.c:2277-2278 - delete_item() has printed
+                // why; `skipping_dir_contents` (generator.c:2323) adds this
                 // notice.
                 let _ = self.emit_error_line(
                     writer,
@@ -1216,14 +1216,14 @@ impl ReceiverContext {
             }
         };
         let is_new = dir_dest.needs_mkdir();
-        // upstream: generator.c:1906-1909 - itemize() runs before set_file_attrs
-        // (generator.c:1895), so compute the itemize flags from the pre-apply
+        // upstream: generator.c:2305-2308 - itemize() runs before set_file_attrs
+        // (generator.c:2331), so compute the itemize flags from the pre-apply
         // destination stat here. A new dir reports ITEM_LOCAL_CHANGE|ITEM_IS_NEW
         // (`cd+++++++++`); an existing dir reports the attribute-diff flags
         // (ITEM_REPORT_{TIME,PERMS,OWNER,GROUP}) so a differing root `.` mtime
         // emits `.d..t......`. For an existing dir the stat must be read now,
         // before apply_metadata_with_pre_transfer_stat below overwrites the mtime.
-        // upstream: generator.c:1890-1891 - the destination root the receiver
+        // upstream: generator.c:2289-2290 - the destination root the receiver
         // pre-flight-mkdir'd carries FLAG_DIR_CREATED, so it itemizes as new.
         let created_root = (self.dest_root == crate::receiver::dest_root::DestRoot::Created)
             && relative_path.as_os_str() == ".";
@@ -1237,10 +1237,10 @@ impl ReceiverContext {
         } else {
             self.existing_dir_iflags(entry, &dir_path)
         };
-        // upstream: syscall.c:2254-2256 - `do_mkdir()` (reached from
+        // upstream: syscall.c:2588-2590 - `do_mkdir()` (reached from
         // `do_mkdir_at()`) returns 0 without touching the filesystem when
-        // `dry_run` is set, and `rsync.c:524-525 set_file_attrs()` returns early
-        // the same way, while `generator.c:1869-1872 itemize()` still runs above.
+        // `dry_run` is set, and `rsync.c:532-533 set_file_attrs()` returns early
+        // the same way, while `generator.c:2305-2308 itemize()` still runs above.
         // A dry run therefore reports the directory it *would* create - itemize
         // row and created-dir tally intact - without creating it. Placed after
         // the classification and the `iflags` computation so both survive; an
@@ -1265,7 +1265,7 @@ impl ReceiverContext {
             #[cfg(not(unix))]
             let create_result = fs::create_dir_all(&dir_path);
             if let Err(e) = create_result {
-                // upstream: generator.c:1910-1924 - every mkdir failure but
+                // upstream: generator.c:2309-2323 - every mkdir failure but
                 // EEXIST is reported and the directory's contents skipped, as
                 // in `create_directories` above. A refusal stays loud: it
                 // prints and finishes the run with RERR_PARTIAL.
@@ -1275,7 +1275,7 @@ impl ReceiverContext {
             }
         }
 
-        // upstream: rsync.c:524-525 - `set_file_attrs()` returns early under
+        // upstream: rsync.c:532-533 - `set_file_attrs()` returns early under
         // dry_run, so no metadata, xattrs, or ACLs reach the destination.
         if !skip_dest_writes {
             self.apply_incremental_dir_metadata(
@@ -1297,7 +1297,7 @@ impl ReceiverContext {
         // (`run_pipelined_incremental`) decides it from `verbose_dir_name_lines`
         // against the pre-transfer stat, exactly as `run_pipelined` does, so an
         // unchanged directory stays silent (upstream names a directory only when
-        // `set_file_attrs()` changed it, generator.c:1895-1897) and the name can
+        // `set_file_attrs()` changed it, generator.c:2331-2334) and the name can
         // be interleaved with `--progress` in flist order. Naming it here also
         // ran after this call's own metadata apply, which is too late to observe
         // the pre-transfer state.
@@ -1314,10 +1314,10 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1895` - `set_file_attrs()` after the directory mkdir
-    /// - `generator.c:1856` - `dest_mode(..., statret == 0)` keeps an existing
+    /// - `generator.c:2331` - `set_file_attrs()` after the directory mkdir
+    /// - `generator.c:2292` - `dest_mode(..., statret == 0)` keeps an existing
     ///   directory's own permission bits when `--perms` is not in effect
-    /// - `generator.c:1941-1949` - transient `u+rwx` grant after the attrs,
+    /// - `generator.c:2341-2350` - transient `u+rwx` grant after the attrs,
     ///   undone by [`Self::touch_up_dirs`]
     /// - `xattrs.c:set_xattr()` - xattrs are applied after metadata
     #[allow(clippy::too_many_arguments)]
@@ -1334,7 +1334,7 @@ impl ReceiverContext {
         acl_id_map: Option<&AclIdMapper>,
         writer: &mut W,
     ) {
-        // upstream: generator.c:1893 dest_mode(..., statret == 0) - supply the
+        // upstream: generator.c:2292 dest_mode(..., statret == 0) - supply the
         // pre-transfer stat only for a dir that already existed so the !perms
         // dest_mode() apply keeps its own permission bits (exists=true) instead
         // of rewriting them; a freshly created dir (is_new) uses exists=false.
@@ -1348,14 +1348,14 @@ impl ReceiverContext {
                 dir_path,
             )
         };
-        // upstream: generator.c:1941-1949 + generator.c:2638 - record the
+        // upstream: generator.c:2341-2350 + generator.c:3084 - record the
         // strict mode touch_up_dirs must reinstate before the !preserve_perms
         // apply below raises the directory to owner-rwx.
         #[cfg(unix)]
         self.record_dir_perm_restore(dir_path, entry, metadata_opts, pre_transfer.as_ref());
         #[cfg(unix)]
         let raise_from = raise_base_mode(metadata_opts, entry, pre_transfer.as_ref());
-        // upstream: generator.c:1932 - set_file_attrs() gets the existing
+        // upstream: generator.c:2331 - set_file_attrs() gets the existing
         // dir's stat, so same_mtime() skips a time it already carries.
         if let Err(e) = apply_metadata_with_pre_transfer_stat(
             dir_path,
@@ -1364,7 +1364,7 @@ impl ReceiverContext {
             pre_transfer.clone(),
             pre_transfer,
         ) {
-            // upstream: rsync.c:685-687, :784, :814-816 - a refused chown,
+            // upstream: rsync.c:697-699, :812, :845-847 - a refused chown,
             // chgrp, utimes or chmod is FERROR_XFER, as on the
             // create_directories path.
             if e.is_set_file_attrs_failure() {
@@ -1379,8 +1379,8 @@ impl ReceiverContext {
                 );
             }
         } else if xattrs_reported && let Some(ref xattr_list) = self.resolve_xattr_list(entry) {
-            // upstream: rsync.c:716 set_xattr() runs before set_acl_fdat()
-            // (rsync.c:801).
+            // upstream: rsync.c:740 set_xattr() runs before set_acl_fdat()
+            // (rsync.c:829).
             let filter = self.xattr_name_filter().map(|set| {
                 move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
             });
@@ -1442,7 +1442,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1941-1949` - after `set_file_attrs()`, a failed
+    /// - `generator.c:2341-2350` - after `set_file_attrs()`, a failed
     ///   `gen_entry_chmod()` is `rsyserr(FERROR_XFER, errno, "failed to modify
     ///   permissions on %s", full_fname(fname))`; the transfer goes on and
     ///   exits `RERR_PARTIAL` (23)
@@ -1487,13 +1487,13 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2565-2611` - `touch_up_dirs(dir_flist, -1)` iterates in
+    /// - `generator.c:3055-3101` - `touch_up_dirs(dir_flist, -1)` iterates in
     ///   reverse order and repairs perms then times.
-    /// - `generator.c:2594` - `fix_dir_perms = !am_root && !(mode &
+    /// - `generator.c:3084` - `fix_dir_perms = !am_root && !(mode &
     ///   S_IWUSR)` restores the real directory mode.
-    /// - `generator.c:2595` - `need_retouch_dir_times` gating:
+    /// - `generator.c:3085` - `need_retouch_dir_times` gating:
     ///   `preserve_mtimes && !omit_dir_times`.
-    /// - `generator.c:2612` - the retouch loop pokes `maybe_send_keepalive`
+    /// - `generator.c:3102` - the retouch loop pokes `maybe_send_keepalive`
     ///   every `loopchk_limit` iterations so a remote sender's `--timeout` does
     ///   not fire while the generator re-sets directory mtimes/perms across a
     ///   large tree without writing anything to the socket.
@@ -1508,14 +1508,14 @@ impl ReceiverContext {
             return;
         }
 
-        // upstream: generator.c:2828 - need_retouch_dir_times =
+        // upstream: generator.c:3279 - need_retouch_dir_times =
         // preserve_mtimes && !omit_dir_times. `effective_omit_dir_times` folds
         // in the implicit `--backup`-without-`--backup-dir` rule
-        // (options.c:2494-2495, generator.c:1820), so the same predicate governs
+        // (options.c:2965-2966, generator.c:2259), so the same predicate governs
         // both this retouch pass and the creation-time apply above.
         let retouch_times = self.config.flags.times && !self.config.effective_omit_dir_times();
 
-        // upstream: generator.c:2638-2643 - restore the strict dest_mode()
+        // upstream: generator.c:3084-3089 - restore the strict dest_mode()
         // result on the !preserve_perms directories the metadata apply raised
         // to owner-rwx at first visit (recorded then, because the raise erases
         // a pre-existing directory's own bits). Deepest-first so a parent's
@@ -1544,7 +1544,7 @@ impl ReceiverContext {
             }
         }
 
-        // upstream: generator.c:2638 - fix_dir_perms = !am_root && !(mode &
+        // upstream: generator.c:3084 - fix_dir_perms = !am_root && !(mode &
         // S_IWUSR). This walk reads the flist mode directly, which is only the
         // applied mode under --perms; the !preserve_perms restores were drained
         // from the recorded list above.
@@ -1559,25 +1559,25 @@ impl ReceiverContext {
         }
 
         // Iterate in reverse so deepest directories are touched first.
-        // upstream: generator.c:2625 walks `for (i = start; i <= end; i++)` in
+        // upstream: generator.c:3071 walks `for (i = start; i <= end; i++)` in
         // list order. Deviation from upstream: oc walks in reverse.
         let released = self.released_dirs.iter().map(|(_, e)| e);
         for entry in released.chain(self.file_list.iter()).rev() {
-            // upstream: generator.c:2625-2659 - touch_up_dirs() counts every
+            // upstream: generator.c:3071-3105 - touch_up_dirs() counts every
             // entry it walks and pokes a keepalive each time the count reaches
             // loopchk_limit, so a remote sender does not time out while this
             // final metadata pass walks a large tree. A no-op without --timeout.
             let _ = self.touch_up_keepalive_tick(writer);
-            // upstream: generator.c:2630 - implied parents are not re-timed.
+            // upstream: generator.c:3076 - implied parents are not re-timed.
             if !entry.is_dir() || self.skips_implied_dir(entry) {
                 continue;
             }
 
             let relative_path = entry.path();
-            // upstream: generator.c:2639 - a directory flagged
+            // upstream: generator.c:3085 - a directory flagged
             // FLAG_MISSING_DIR is not retouched: one that could not be made
-            // (generator.c:1923), one `--existing` skipped (generator.c:1799),
-            // or one below either (generator.c:1688). What stands at its path,
+            // (generator.c:2322), one `--existing` skipped (generator.c:2176),
+            // or one below either (generator.c:2029). What stands at its path,
             // if anything, is not the directory this entry describes.
             if failed_dirs.failed_ancestor(relative_path).is_some()
                 || failed_dirs.is_missing_or_below(relative_path)
@@ -1591,7 +1591,7 @@ impl ReceiverContext {
                 dest_dir.join(relative_path)
             };
 
-            // upstream: generator.c:2642-2643 - restore the real mode before
+            // upstream: generator.c:3088-3089 - restore the real mode before
             // the mtime repair. Only directories that lack the user write bit
             // were tweaked, so only those are chmod'd back.
             #[cfg(unix)]
@@ -1614,7 +1614,7 @@ impl ReceiverContext {
 
             let mtime = filetime::FileTime::from_unix_time(entry.mtime(), entry.mtime_nsec());
 
-            // upstream: generator.c:2646-2651 - gen_entry_stat() then
+            // upstream: generator.c:3092-3097 - gen_entry_stat() then
             // gen_entry_set_times() only when mtime_differs(); a directory that
             // can no longer be stat'd is left alone.
             #[cfg(unix)]
@@ -1728,7 +1728,7 @@ mod touch_up_dirs_tests {
     /// A directory skipped under `--existing` (`ignore_non_existing`) must not
     /// be reported as a "failed to create directory" error. Upstream sets
     /// `skip_dir` / `FLAG_MISSING_DIR` and never touches `io_error`
-    /// (generator.c:1757-1762), so the non-incremental `create_directories`
+    /// (generator.c:2165-2176), so the non-incremental `create_directories`
     /// pass on a remote pull must return an empty error vec for such a dir.
     ///
     /// This is the load-bearing regression: folding the benign skip into the
@@ -1799,11 +1799,11 @@ mod touch_up_dirs_tests {
     /// An up-to-date directory's xattr list is not rewritten on a resync; a
     /// directory whose list differs is.
     ///
-    /// upstream: generator.c:609-613 sets `ITEM_REPORT_XATTR` on an existing
+    /// upstream: generator.c:655-659 sets `ITEM_REPORT_XATTR` on an existing
     /// entry only when `xattr_diff()` finds a difference, and the generator's
     /// own `set_file_attrs()` for a directory passes no `fnamecmp`, so
-    /// `set_xattr()` does not run there (rsync.c:715). The list reaches a
-    /// directory only through receiver.c:918-923, which calls
+    /// `set_xattr()` does not run there (rsync.c:739). The list reaches a
+    /// directory only through receiver.c:992-997, which calls
     /// `set_file_attrs(fname, file, NULL, fname, 0)` for an item that was not
     /// transferred when `ITEM_REPORT_XATTR` is set.
     ///
@@ -1905,10 +1905,10 @@ mod touch_up_dirs_tests {
     /// A directory whose xattr list the kernel refuses still gets its
     /// `--fake-super` ACL stash, and the refused list is what gets reported.
     ///
-    /// upstream: rsync.c:716 ignores `set_xattr()`'s result, so
-    /// `set_acl_fdat()` (rsync.c:801) runs after a failed list as well. Why it
+    /// upstream: rsync.c:740 ignores `set_xattr()`'s result, so
+    /// `set_acl_fdat()` (rsync.c:829) runs after a failed list as well. Why it
     /// matters: the list is applied before the ACL so the stash survives
-    /// `rsync_xal_set()`'s removal of unlisted names (xattrs.c:1087); a
+    /// `rsync_xal_set()`'s removal of unlisted names (xattrs.c:1114); a
     /// directory path that returned on the list error would lose the ACL
     /// whenever one name is refused.
     #[cfg(all(target_os = "linux", feature = "acl"))]
@@ -1992,7 +1992,7 @@ mod touch_up_dirs_tests {
     /// A refused obstruction removal must be REPORTED, not laundered into
     /// "the destination already exists".
     ///
-    /// upstream: generator.c:1877-1880 - when
+    /// upstream: generator.c:2276-2279 - when
     /// `delete_item(..., del_opts | DEL_FOR_DIR)` fails, upstream does
     /// `goto skipping_dir_contents`; it never re-probes the destination and
     /// carries on. oc previously recovered with
@@ -2008,14 +2008,14 @@ mod touch_up_dirs_tests {
     /// syscall-filter denial reaches the same arm. The refusal is reachable
     /// here because nothing raises the parent first: in a whole transfer the
     /// parent's own entry is raised to `u+w` before its children are visited
-    /// (generator.c:1941-1949).
+    /// (generator.c:2341-2350).
     ///
     /// The three frames are upstream's, in its order and on its channels:
-    /// delete.c:264-265 `rsyserr(FERROR_XFER, errno, "delete_file: %s(%s)
-    /// failed", what, fbuf)`, delete.c:283-285 `rprintf(FERROR_XFER, "could not
+    /// delete.c:373-374 `rsyserr(FERROR_XFER, errno, "delete_file: %s(%s)
+    /// failed", what, fbuf)`, delete.c:394-396 `rprintf(FERROR_XFER, "could not
     /// make way for %s %s: %s\n", ...)` with `desc = "directory"`
-    /// (delete.c:277), and the `skipping_dir_contents` notice at `FERROR`
-    /// (generator.c:1924).
+    /// (delete.c:388), and the `skipping_dir_contents` notice at `FERROR`
+    /// (generator.c:2323).
     #[cfg(unix)]
     #[test]
     fn a_refused_obstruction_removal_is_reported_not_reclassified() {
@@ -2132,9 +2132,9 @@ mod touch_up_dirs_tests {
     /// A directory is made inside an existing one its owner cannot write to,
     /// with and without `-p`, and the parent ends with its real mode.
     ///
-    /// upstream: generator.c:1941-1949 raises a directory to `mode | S_IRWXU`
+    /// upstream: generator.c:2341-2350 raises a directory to `mode | S_IRWXU`
     /// when it is visited, before the entries below it, and `touch_up_dirs()`
-    /// restores it (generator.c:2638-2643). This pass makes every directory of
+    /// restores it (generator.c:3084-3089). This pass makes every directory of
     /// the list before any of them gets its attributes, so the raise has to
     /// happen as each existing directory is passed, or the child's mkdir is
     /// refused.
@@ -2191,9 +2191,9 @@ mod touch_up_dirs_tests {
     /// A directory that could not be made is left alone by the final retouch,
     /// so whatever still stands at its path keeps its own mode and time.
     ///
-    /// upstream: generator.c:2639 - `touch_up_dirs()` skips every entry that
+    /// upstream: generator.c:3085 - `touch_up_dirs()` skips every entry that
     /// carries `FLAG_MISSING_DIR`, which `skipping_dir_contents` sets
-    /// (generator.c:1923). Retouching it stamped the directory's time, and
+    /// (generator.c:2322). Retouching it stamped the directory's time, and
     /// under `-p` its mode, on the file whose removal had been refused.
     ///
     /// The removal is refused by a read-only parent. That is reachable here
@@ -2265,8 +2265,8 @@ mod touch_up_dirs_tests {
     /// passing silently and leaving every file below it to fail with no stated
     /// cause. Root takes no raise, so it reports the first line only.
     ///
-    /// upstream: rsync.c:807-817 (`set_file_attrs()` chmod) and
-    /// generator.c:1941-1949 (the raise, gated on `!am_root`). Both chmods are
+    /// upstream: rsync.c:838-848 (`set_file_attrs()` chmod) and
+    /// generator.c:2341-2350 (the raise, gated on `!am_root`). Both chmods are
     /// refused because the directory is gone, the one refusal a test can
     /// provoke without a directory owned by someone else.
     #[cfg(unix)]
@@ -2336,8 +2336,8 @@ mod touch_up_dirs_tests {
     /// mkdir that follows fails, is reported, and the directory joins the
     /// failed set so its contents are skipped.
     ///
-    /// upstream: generator.c:1782-1783 leaves the entry to `gen_entry_mkdir()`
-    /// and generator.c:1873-1887 reports `recv_generator: mkdir %s failed`,
+    /// upstream: generator.c:2153-2154 leaves the entry to `gen_entry_mkdir()`
+    /// and generator.c:2309-2323 reports `recv_generator: mkdir %s failed`,
     /// sets `skip_dir` and continues; only the end-of-run exit is 23. The
     /// fixture puts a regular file where a parent belongs, so the stat and the
     /// mkdir of `afile/sub` both fail ENOTDIR.
@@ -2412,7 +2412,7 @@ mod touch_up_dirs_tests {
     /// so re-stat'ing the root afterwards observed the bumped mtime and produced
     /// a spurious `.d..t...... ./` row that upstream never emits. Upstream's
     /// `itemize()` runs when the generator first reaches each entry, before its
-    /// children are created (`generator.c:1869-1872`, before `set_file_attrs`),
+    /// children are created (`generator.c:2305-2308`, before `set_file_attrs`),
     /// so an unchanged root reports no time change. The receiver must compare a
     /// directory against its pre-mkdir stat: an unchanged root emits no row even
     /// when a brand-new child subdir is created inside it, while a genuinely
@@ -2485,7 +2485,7 @@ mod touch_up_dirs_tests {
     /// mtime with the current time. `touch_up_dirs` must re-apply the
     /// original mtime from the file list entry.
     ///
-    /// upstream: generator.c:2609-2655 - touch_up_dirs()
+    /// upstream: generator.c:3055-3101 - touch_up_dirs()
     #[test]
     fn restores_directory_mtime_after_file_writes() {
         let dir = test_support::create_tempdir();
@@ -2525,9 +2525,9 @@ mod touch_up_dirs_tests {
     /// Under `--omit-dir-times` the retouch pass must NOT re-apply the source
     /// directory mtime, leaving the directory at its (current) on-disk mtime.
     ///
-    /// upstream: generator.c:2828 - `need_retouch_dir_times = preserve_mtimes
+    /// upstream: generator.c:3279 - `need_retouch_dir_times = preserve_mtimes
     /// && !omit_dir_times`. On a remote pull the local client IS the receiver
-    /// and `-O` never rides the wire (options.c:2822-2823 gates the compact
+    /// and `-O` never rides the wire (options.c:3376-3377 gates the compact
     /// 'O' on am_sender), so the receiver config must carry `omit_dir_times`
     /// and honor it here. Regression guard for the remote pull that applied the
     /// source directory mtime despite `-O`.
@@ -2566,7 +2566,7 @@ mod touch_up_dirs_tests {
         );
     }
 
-    /// The raise gate mirrors upstream's (`generator.c:1941`): a non-root
+    /// The raise gate mirrors upstream's (`generator.c:2341`): a non-root
     /// receiver without `--fake-super`, and a directory that lacks full user
     /// `rwx`. It has no `--perms` condition; that option only decides which mode
     /// is tested, the entry's or the one an existing directory keeps.
@@ -2611,7 +2611,7 @@ mod touch_up_dirs_tests {
     /// writable while the receiver creates files inside it, then be restored
     /// to its restrictive mode afterward.
     ///
-    /// upstream: generator.c:1941-1949 (grant `u+rwx`) + generator.c:2638
+    /// upstream: generator.c:2341-2350 (grant `u+rwx`) + generator.c:3084
     /// (`fix_dir_perms` restore in touch_up_dirs).
     #[cfg(unix)]
     #[test]
@@ -2674,8 +2674,8 @@ mod touch_up_dirs_tests {
     /// transfer window and restored by `touch_up_dirs` only when owner-write
     /// is absent. Entry mode 0o500 pins all three: dest_mode gives 0o500
     /// (dflt_perms always carries the owner bits), the raise makes 0o700 of
-    /// it (generator.c:1904-1912), and fix_dir_perms restores 0o500
-    /// (generator.c:2594). Measured against rsync 3.5.0 over rsh: `-r` src
+    /// it (generator.c:2341-2350), and fix_dir_perms restores 0o500
+    /// (generator.c:3084). Measured against rsync 3.5.0 over rsh: `-r` src
     /// dir 0o555 -> dest 0o555, src 0o400 -> 0o400; the pre-fix receiver left
     /// the mkdirat(0o777) umask default.
     #[cfg(unix)]
@@ -2740,7 +2740,7 @@ mod touch_up_dirs_tests {
 
     /// Owner-writable-but-not-executable entry under `!preserve_perms`: the
     /// raise fires but the restore must NOT (fix_dir_perms requires
-    /// `!(file->mode & S_IWUSR)`, generator.c:2594). Measured against rsync
+    /// `!(file->mode & S_IWUSR)`, generator.c:3084). Measured against rsync
     /// 3.5.0 over rsh: `-r` src dir 0o644 -> dest 0o744.
     #[cfg(unix)]
     #[test]
@@ -2789,7 +2789,7 @@ mod touch_up_dirs_tests {
     }
 
     /// A PRE-EXISTING read-only directory under `!preserve_perms`: dest_mode's
-    /// exists arm keeps its own 0o555 (rsync.c:470-480), the raise makes it
+    /// exists arm keeps its own 0o555 (rsync.c:475-485), the raise makes it
     /// writable for the transfer, and `touch_up_dirs` restores the recorded
     /// 0o555 - the mode is recoverable only at first-visit time, which is
     /// what [`ReceiverContext::record_dir_perm_restore`] exists for. Measured
@@ -2979,8 +2979,8 @@ mod touch_up_dirs_tests {
         (dir, sub, entry)
     }
 
-    /// upstream: generator.c:1932 hands an existing dir's stat to
-    /// set_file_attrs(), whose same_mtime() (rsync.c:489 -> util1.c:1744
+    /// upstream: generator.c:2331 hands an existing dir's stat to
+    /// set_file_attrs(), whose same_mtime() (rsync.c:494 -> util1.c:1867
     /// same_time()) treats a same-second mtime as equal under the default
     /// --modify-window, so no utimes is issued. A root daemon dropped to
     /// `nobody` over a root-owned module dir depends on that skip: the utimes
@@ -3087,7 +3087,7 @@ mod touch_up_dirs_tests {
 
     /// Without `--keep-dirlinks`, a destination symlink standing where the
     /// source has a directory is a type conflict: upstream deletes it and
-    /// creates a real directory (`generator.c:1840-1843`). The classifier must
+    /// creates a real directory (`generator.c:2276-2279`). The classifier must
     /// remove the symlink and report that a mkdir is needed.
     #[cfg(unix)]
     #[test]
@@ -3126,7 +3126,7 @@ mod touch_up_dirs_tests {
     }
 
     /// With `--keep-dirlinks`, a destination symlink resolving to a directory is
-    /// followed rather than replaced (`generator.c:1745`): the classifier keeps
+    /// followed rather than replaced (`generator.c:2153`): the classifier keeps
     /// the symlink in place and reports no mkdir is needed.
     #[cfg(unix)]
     #[test]
@@ -3208,7 +3208,7 @@ mod touch_up_dirs_tests {
 
     /// A regular file where a directory must go is not a directory to reuse:
     /// upstream hands every non-directory to `delete_item(..., DEL_FOR_DIR)`
-    /// (`generator.c:1876-1880`). Reusing it stamped the directory's attributes
+    /// (`generator.c:2275-2279`). Reusing it stamped the directory's attributes
     /// on the file and failed every entry below it with `ENOTDIR`.
     #[test]
     fn a_regular_file_in_the_way_is_cleared_for_the_directory() {

@@ -14,12 +14,12 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/generator.c:2213-2220` - `partialptr = partial_dir_fname(fname)`
+//! - `generator.c:2648-2655` - `partialptr = partial_dir_fname(fname)`
 //!   when the leaf exists as a regular file.
-//! - `rsync-3.5.2/generator.c:2312-2316` `prepare_to_open` - `fnamecmp =
+//! - `generator.c:2752-2756` `prepare_to_open` - `fnamecmp =
 //!   partialptr; fnamecmp_type = FNAMECMP_PARTIAL_DIR`, overriding the
 //!   destination and fuzzy basis.
-//! - `rsync-3.5.2/receiver.c:1153-1155` - `one_inplace = inplace_partial && partial_dir &&
+//! - `receiver.c:1294-1296` - `one_inplace = inplace_partial && partial_dir &&
 //!   fnamecmp_type == FNAMECMP_PARTIAL_DIR`, the reconstruction rewrites the leaf.
 
 use std::fs;
@@ -113,7 +113,7 @@ fn partial_dir_leaf_drives_delta_and_reconstructs_source() {
         "partial-dir delta must reconstruct the source exactly"
     );
 
-    // upstream: receiver.c:1305 finish_transfer renames partialptr onto fname,
+    // upstream: receiver.c:1465 finish_transfer renames partialptr onto fname,
     // so the leaf no longer occupies the partial dir after a successful resume.
     assert!(
         !leaf.exists(),

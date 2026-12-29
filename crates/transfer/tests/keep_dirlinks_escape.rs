@@ -7,9 +7,9 @@
 //! above the destination. Measured against rsync 3.5.2 (`-rK --delete`): the
 //! three lines below, exit 23, and nothing outside the destination changed.
 //!
-//! upstream: `syscall.c:117-131` `secure_relpath_active()`,
-//! `syscall.c:866-905` `do_unlink_at()`, `syscall.c:2407` `do_xstat_at()`,
-//! `generator.c:2261-2265` (`failed to stat`), `generator.c:1910-1924`
+//! upstream: `syscall.c:136-150` `secure_relpath_active()`,
+//! `syscall.c:1250-1289` `do_unlink_at()`, `syscall.c:2743` `do_xstat_at()`,
+//! `generator.c:2697-2703` (`failed to stat`), `generator.c:2309-2323`
 //! (`mkdir ... failed`).
 #![cfg(unix)]
 use std::fs;

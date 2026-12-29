@@ -1,7 +1,7 @@
 //! Raw LZ4 block compression for rsync wire protocol compatibility.
 //!
 //! This module implements LZ4 compression using raw blocks with rsync-specific
-//! framing, matching upstream token.c:928 `send_compressed_token()`.
+//! framing, matching upstream token.c:931 `send_compressed_token()`.
 //!
 //! # Wire Format
 //!
@@ -39,7 +39,7 @@ pub const MAX_BLOCK_SIZE: usize = 16383;
 /// Maximum decompressed size to prevent memory exhaustion attacks.
 ///
 /// Set to 64 MiB which is larger than any reasonable rsync block.
-/// Upstream caps a block at 128 KiB (rsync.h:162 `MAX_BLOCK_SIZE`); this
+/// Upstream caps a block at 128 KiB (rsync.h:164 `MAX_BLOCK_SIZE`); this
 /// bound is deliberately looser.
 pub const MAX_DECOMPRESSED_SIZE: usize = 64 * 1024 * 1024;
 

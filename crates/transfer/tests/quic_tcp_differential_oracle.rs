@@ -116,7 +116,7 @@ fn seed_delta_basis(dest: &Path) -> io::Result<()> {
     test_support::file_times::set_file_mtime(&path, old)?;
     // Pin the directories too. Their mtimes otherwise come from the wall clock
     // at seed time, and upstream itemizes a directory whenever its whole-second
-    // mtime differs from the source's (generator.c:532-536, util1.c:1744-1747),
+    // mtime differs from the source's (generator.c:615-619, util1.c:1867-1870),
     // so a seed that straddles a second boundary for only one transport adds a
     // `.d..t......` row to that transport alone. The same fixed time on both
     // destinations makes the directory rows identical and deterministic.

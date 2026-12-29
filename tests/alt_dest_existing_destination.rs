@@ -3,11 +3,11 @@
 //! write through it.
 //!
 //! upstream: the generator stats the destination with `gen_entry_stat()`
-//! (generator.c:1782), which reaches `link_stat()` (flist.c:514-526). That
+//! (generator.c:2153), which reaches `link_stat()` (flist.c:533-545). That
 //! follows a symlink only under `copy_links`, and `do_recv()` zeroes
-//! `copy_links` on the receiver (main.c:1024). A non-regular entry in the way
-//! is removed with `delete_item(DEL_FOR_FILE)` (generator.c:2189-2194) before
-//! `try_dests_reg()` runs (generator.c:2196).
+//! `copy_links` on the receiver (main.c:1082). A non-regular entry in the way
+//! is removed with `delete_item(DEL_FOR_FILE)` (generator.c:2595-2623) before
+//! `try_dests_reg()` runs (generator.c:2629).
 //!
 //! Every cell pulls through a `--rsh` shim, so the receiver is the oc client
 //! itself, the leg the Landlock layer does not cover.
@@ -56,7 +56,7 @@ fn pin_directory_times(root: &Path) {
 }
 
 /// Option sets for the destination-symlink cells. A local `--insecure-links`
-/// opts the receiver out of the destination confinement (syscall.c:138-143
+/// opts the receiver out of the destination confinement (syscall.c:157-162
 /// `symlink_optout_allowed()`), so the candidate pass stats by path instead of
 /// through the sandbox; the outcome must not change.
 const OPTION_SETS: [&[&str]; 4] = [
@@ -96,8 +96,8 @@ fn pull(root: &Path, extra: &[String]) -> (Option<i32>, Vec<String>) {
 /// read it as missing, and hand the link's name to the alt-dest copy or
 /// link, which created the file at the link's target - outside the
 /// destination. rsync 3.5.2 lstats, removes the symlink and places a regular
-/// file in the destination (generator.c:1782, :2189-2194). `-L` changes
-/// nothing: the receiver zeroes `copy_links` (main.c:1024).
+/// file in the destination (generator.c:2153, :2595-2623). `-L` changes
+/// nothing: the receiver zeroes `copy_links` (main.c:1082).
 ///
 /// Measured with 3.5.2 on this fixture, with and without `-L` and
 /// `--insecure-links`: exit 0, nothing outside, a regular `dst/f` holding the
@@ -194,7 +194,7 @@ fn hard_link_follower_never_writes_through_a_dangling_destination_symlink() {
     }
 }
 
-/// WHY: the receiver lstats the destination (main.c:1024 zeroes
+/// WHY: the receiver lstats the destination (main.c:1082 zeroes
 /// `copy_links` with the comment "an existing symlink that points to an
 /// identical file won't be replaced by the referent" otherwise), so a symlink
 /// to a file that already matches the source fails the quick check and is
@@ -319,8 +319,8 @@ fn copy_dest_with_failing_chown(root: &Path, leg: &str) -> (Option<i32>, Vec<Str
 
 /// WHY: the `--copy-dest` copy runs `finish_transfer()`, whose
 /// `set_file_attrs()` prints a failed chown as `FERROR_XFER` on the temp's
-/// name and makes the run exit 23 (generator.c:984-987, rsync.c:685-687,
-/// :905-913). oc recorded the failure without printing it, so the run exited
+/// name and makes the run exit 23 (generator.c:1054-1057, rsync.c:697-699,
+/// :965-975). oc recorded the failure without printing it, so the run exited
 /// 23 with no line naming the file.
 ///
 /// Measured with 3.5.2 on this fixture (non-root, all three legs): exit 23,

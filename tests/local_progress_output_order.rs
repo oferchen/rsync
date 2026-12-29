@@ -2,8 +2,8 @@
 //!
 //! upstream writes every line of a local copy at the moment it happens, on
 //! stdout: the sender's `sending incremental file list` banner at the top of
-//! `send_file_list()` (flist.c:2521-2524), the receiver's `created directory
-//! <dest>` from `get_local_name()` (main.c:807-808), then each entry's name as
+//! `send_file_list()` (flist.c:2849-2852), the receiver's `created directory
+//! <dest>` from `get_local_name()` (main.c:874-875), then each entry's name as
 //! the generator reaches it (generator.c:recv_generator() -> itemize() ->
 //! log_item()), with a regular file's progress block right after its name.
 //! Captured from rsync 3.5.2 with stdout and stderr merged into one pipe:
@@ -145,10 +145,10 @@ fn normalize(output: &str) -> Vec<String> {
 /// [`normalize`] for a run of `flags`.
 ///
 /// Under `--info=progress2` upstream also prints the overall progress line
-/// each time its sender reads an `NDX_DONE` (sender.c:533-537, receiver.c:
+/// each time its sender reads an `NDX_DONE` (sender.c:582-586, receiver.c:
 /// 852-857, both gated on `INFO_GTE(PROGRESS, 2)`). That line ends no file:
-/// `xfr#` advances only at sender.c:642, once per transferred file, before
-/// the file's own `end_progress()` (sender.c:787-788). Whether a generator
+/// `xfr#` advances only at sender.c:693, once per transferred file, before
+/// the file's own `end_progress()` (sender.c:876-877). Whether a generator
 /// directory line reaches stdout before it - putting it on a line of its own -
 /// or not - leaving it behind the previous tick's `\r` - depends on process
 /// scheduling: rsync 3.5.2 printed the split form in 5 of 200 runs on a loaded
@@ -261,7 +261,7 @@ fn upstream_sequence(progress: bool) -> Vec<String> {
 }
 
 /// upstream's `-vP` output for the fixture: without `-r` the source directory
-/// is skipped (flist.c:1484) and reported once.
+/// is skipped (flist.c:1507) and reported once.
 fn skipped_directory_sequence() -> Vec<String> {
     [
         "skipping directory .",
@@ -310,7 +310,7 @@ fn verbose_local_copy_prints_header_and_dirs_in_upstream_order() {
 }
 
 /// `-P` without `-v` still prints the banner and `created directory`: upstream
-/// raises FLIST to 2 and an unset NAME to 1 for `--progress` (options.c:2511-2515),
+/// raises FLIST to 2 and an unset NAME to 1 for `--progress` (options.c:2982-2986),
 /// and both lines are gated on those levels, not on `-v`.
 #[test]
 fn progress_without_verbose_prints_banner_and_created_directory() {
@@ -323,7 +323,7 @@ fn progress_without_verbose_prints_banner_and_created_directory() {
 }
 
 /// Under `-i` upstream logs each entry before its transfer
-/// (options.c:2507 `log_before_transfer`), so every itemized line is written as
+/// (options.c:2978 `log_before_transfer`), so every itemized line is written as
 /// the entry is reached, with a file's progress right after it - not the whole
 /// itemized list after the run.
 #[test]
@@ -396,7 +396,7 @@ fn progress2_normalization_keeps_each_file_block_after_its_name() {
 
 /// A dry run moves no data, so upstream prints no progress block: under
 /// `!do_xfers` the sender logs the entry and skips the transfer
-/// (sender.c:638-642).
+/// (sender.c:697-701).
 #[test]
 fn dry_run_progress_prints_names_without_progress() {
     assert_upstream_order("-avPn", false);
@@ -424,7 +424,7 @@ fn setup_uptodate(binary: &Path) -> tempfile::TempDir {
     temp
 }
 
-/// The generator writes `is uptodate` itself (generator.c:1305, rsync.c:828),
+/// The generator writes `is uptodate` itself (generator.c:1620, rsync.c:872),
 /// while a new symlink's line is itemized to the sender, which logs it when it
 /// gets there. upstream therefore prints `same is uptodate` ahead of `link ->
 /// d1/f1` although `link` sorts first. Where `d1/f1 is uptodate` lands against
@@ -504,12 +504,12 @@ fn rsh_push_sequence(workdir: &Path) -> Vec<String> {
 }
 
 /// On a push the client's sender logs every entry, directories included, from
-/// the receiver's itemize records (sender.c:292 maybe_log_item()), and names a
-/// file before its progress line (sender.c:774-777); the progress line itself
+/// the receiver's itemize records (sender.c:303 maybe_log_item()), and names a
+/// file before its progress line (sender.c:871-874); the progress line itself
 /// carries no name. oc printed each file twice and no directory at all: the
 /// progress renderer repeated the sender's name, and the receiver forwarded no
 /// directory record unless `-i` was given, although upstream's generator
-/// itemizes every entry at protocol >= 29 (generator.c:2725-2726).
+/// itemizes every entry at protocol >= 29 (generator.c:3257-3258).
 #[test]
 fn rsh_push_names_each_entry_once_with_directory_lines() {
     let binary = oc_rsync_binary();
@@ -523,9 +523,9 @@ fn rsh_push_names_each_entry_once_with_directory_lines() {
 }
 
 /// upstream's `-aP` push output: the client's `-P` raises NAME to 1
-/// (options.c:2511-2513), which is what makes its sender log names
-/// (options.c:2521-2523), not `-v`. `-P` is not forwarded, so the server's
-/// NAME stays 0 and it prints no `created directory` (main.c:828).
+/// (options.c:2982-2984), which is what makes its sender log names
+/// (options.c:2992-2994), not `-v`. `-P` is not forwarded, so the server's
+/// NAME stays 0 and it prints no `created directory` (main.c:882).
 fn rsh_push_progress_sequence() -> Vec<String> {
     let mut lines = expected_sequence(Expected {
         listing: Listing::Names,
@@ -551,7 +551,7 @@ fn rsh_push_progress_without_verbose_names_entries() {
 /// The daemon push takes the same sender and receiver paths as an `--rsh`
 /// push. The receiver also names the created destination root relative to
 /// the module, as upstream prints the operand after chdir'ing into the module
-/// (main.c:829) - never the module's path on the server.
+/// (main.c:883) - never the module's path on the server.
 #[test]
 fn daemon_push_names_each_entry_once_with_directory_lines() {
     let binary = oc_rsync_binary();

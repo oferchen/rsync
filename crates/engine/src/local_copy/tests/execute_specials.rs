@@ -911,14 +911,14 @@ fn execute_recopy_socket_reuses_existing_same_identity_socket() {
 
     let metadata = fs::symlink_metadata(&dest_socket).expect("dest metadata");
     assert!(metadata.file_type().is_socket());
-    // upstream: generator.c:2088-2099 - an existing socket of the same _S_IFMT
+    // upstream: generator.c:2491-2502 - an existing socket of the same _S_IFMT
     // bucket quick-checks equal: set_file_attrs in place, itemize iflags=0
     // (`.S...`), no recreate, and not counted as created. The pre-fix recreate
     // wrongly reported it created and itemized `cS`.
     assert_eq!(
         report.summary().fifos_created(),
         0,
-        "a metadata-only socket change is not a creation (upstream generator.c:2096)"
+        "a metadata-only socket change is not a creation (upstream generator.c:2499)"
     );
     assert!(
         report
@@ -938,7 +938,7 @@ fn execute_recopy_socket_reuses_existing_same_identity_socket() {
 
 /// Opposed control for the same-identity quick-check short-circuit: a source
 /// FIFO whose destination is a SOCKET differs on the `_S_IFMT` bucket, so it is
-/// NOT reused in place. Upstream (generator.c:2090 - `ftype != stype`
+/// NOT reused in place. Upstream (generator.c:2493 - `ftype != stype`
 /// forces `statret = -1`) removes and recreates it, itemizing a local change
 /// (`cS`) and counting it created. This proves the short-circuit is strictly
 /// gated on identity and never blanket-skips a genuine recreate (which would be
@@ -1106,10 +1106,10 @@ fn archive_options_enable_devices() {
 /// A nested socket that cannot be created, for each kind of old entry. It is
 /// skipped with a notice and exit 0, so a lost file must not go with it.
 ///
-/// upstream: generator.c:2512-2571 atomic_create() makes the node under a
+/// upstream: generator.c:2951-3005 atomic_create() makes the node under a
 /// temporary name first, so without `--temp-dir` a file that stood there stays.
 /// A directory is removed before that, and one that is not empty is an error
-/// (delete.c:272-285).
+/// (delete.c:381-396).
 #[cfg(unix)]
 #[test]
 fn a_nested_socket_that_fails_never_loses_a_file_with_exit_0() {

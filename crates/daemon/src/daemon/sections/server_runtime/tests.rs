@@ -1,7 +1,7 @@
 use super::*;
 
 /// Strips the upstream `%Y/%m/%d %H:%M:%S [pid] ` log-file prefix
-/// (upstream: log.c:132 logit()) so body assertions see the rendered text.
+/// (upstream: log.c:179 logit()) so body assertions see the rendered text.
 fn log_body(contents: &str) -> &str {
     contents.split_once("] ").map_or(contents, |(_, body)| body)
 }
@@ -227,7 +227,7 @@ fn every_session_outcome_reports_without_propagating() {
 /// exit is success, any other status is the child having already said why, and
 /// a fatal signal is a crash the parent must name itself.
 ///
-/// upstream: `socket.c:687` reaps with a NULL status pointer, so it draws no
+/// upstream: `socket.c:688` reaps with a NULL status pointer, so it draws no
 /// distinction at all; oc reports session outcomes and therefore must.
 #[cfg(unix)]
 #[test]
@@ -250,8 +250,8 @@ fn a_child_end_is_classified_by_how_the_process_ended() {
 
 /// A forked TCP session whose client closes before sending a request line
 /// ends with the status upstream's child passes to `_exit()`: 255, from
-/// `start_daemon()` returning -1 (clientserver.c:206-210, :1546-1547;
-/// socket.c:770-773). The client half-closes before the session starts, so
+/// `start_daemon()` returning -1 (clientserver.c:229-233, :1633-1634;
+/// socket.c:771-774). The client half-closes before the session starts, so
 /// the daemon's greeting still has a reader and its next read is EOF.
 #[cfg(unix)]
 #[test]
@@ -286,11 +286,11 @@ fn a_forked_session_ended_before_its_request_line_exits_255() {
 }
 
 /// A forked TCP session that refuses its client before any transfer ends with
-/// the status upstream's child passes to `_exit()` (socket.c:770-773): 255
+/// the status upstream's child passes to `_exit()` (socket.c:771-774): 255
 /// where `start_daemon()` returns -1 after its `@ERROR` line
-/// (clientserver.c:213-244, :1551-1554, :1568-1579), and `RERR_STREAMIO` (12)
+/// (clientserver.c:236-267, :1638-1641, :1655-1666), and `RERR_STREAMIO` (12)
 /// where the client closes inside the `#early_input=` payload
-/// (clientserver.c:1556, io.c:299-303). The client sends its bytes and
+/// (clientserver.c:1643, io.c:305-309). The client sends its bytes and
 /// half-closes before the session starts, so nothing waits on timing.
 #[cfg(unix)]
 #[test]
@@ -349,9 +349,9 @@ fn a_forked_session_that_refuses_its_client_exits_like_upstream() {
 /// module is never looked at, the child exits 255 and the daemon log holds
 /// only the refusal line - no `connect from` line.
 ///
-/// upstream: clientserver.c:1506-1532 `start_daemon()` logs `Invalid daemon
+/// upstream: clientserver.c:1593-1619 `start_daemon()` logs `Invalid daemon
 /// gid: %s` / `Invalid daemon uid: %s` (FLOG) and returns -1 before the
-/// `connect from` line and `exchange_protocols()`; socket.c:770-773 passes
+/// `connect from` line and `exchange_protocols()`; socket.c:771-774 passes
 /// the -1 to `_exit()`.
 #[cfg(unix)]
 #[test]
@@ -420,8 +420,8 @@ fn a_forked_session_refuses_an_unresolvable_daemon_id_before_the_greeting() {
 
 /// A forked TCP session that refuses the requested module ends with the status
 /// upstream's child passes to `_exit()`: `rsync_module()` returns -1 after its
-/// `@ERROR` line (clientserver.c:885 for a module without a path), which
-/// `start_daemon()` returns and socket.c:770-773 exits with.
+/// `@ERROR` line (clientserver.c:921 for a module without a path), which
+/// `start_daemon()` returns and socket.c:771-774 exits with.
 #[cfg(unix)]
 #[test]
 fn a_forked_session_that_refuses_a_module_exits_255() {
@@ -541,7 +541,7 @@ fn reap_until_empty(workers: &mut Vec<SessionWorker>) {
 /// worklist of session failures must drain it and hand nothing back the accept
 /// loop could act on.
 ///
-/// upstream: socket.c:687 `waitpid(-1, NULL, WNOHANG)` - the parent reaps the
+/// upstream: socket.c:688 `waitpid(-1, NULL, WNOHANG)` - the parent reaps the
 /// per-connection child with a NULL status pointer and never inspects the
 /// session's outcome at all.
 #[test]
@@ -930,7 +930,7 @@ fn reload_config_sighup_flag_triggers_reload() {
     assert!(!flags.reload_config.swap(false, Ordering::Relaxed));
 }
 
-/// upstream: clientserver.c:1539 - `start_daemon()` unconditionally enables
+/// upstream: clientserver.c:1626 - `start_daemon()` unconditionally enables
 /// SO_KEEPALIVE on the freshly accepted client socket, independent of any
 /// `socket options` config. This matters because idle daemon connections that
 /// traverse NAT or stateful firewalls are silently dropped without keepalive
@@ -1153,7 +1153,7 @@ fn accept_loop_refuses_when_at_capacity() {
     let line = read_error_line(&mut client_stream);
     assert_eq!(
         line, "@ERROR: max connections (2) reached -- try again later",
-        "refusal payload must mirror upstream clientserver.c:758"
+        "refusal payload must mirror upstream clientserver.c:793"
     );
 
     // The accept loop is expected to keep running: dropping the server
@@ -1348,7 +1348,7 @@ fn admit_with_an_ended_session_holding_the_cap() -> test_support::forked_server:
 #[test]
 fn default_listen_backlog_matches_upstream() {
     // upstream: daemon-parm.txt:12 declares `INTEGER listen_backlog 5` and
-    // socket.c:716 passes `lp_listen_backlog()` to listen(2). The absent-
+    // socket.c:717 passes `lp_listen_backlog()` to listen(2). The absent-
     // directive default must match upstream's 5 so a drop-in daemon presents
     // the same accept-queue depth; operators raise it via `listen backlog`.
     assert_eq!(DEFAULT_LISTEN_BACKLOG, 5);
@@ -1359,7 +1359,7 @@ fn warn_per_family_bind_failure_labels_ipv6() {
     // The dual-stack startup must surface per-family failure with the
     // correct address-family label so operators investigating partial
     // listener reachability can identify which family degraded. This
-    // mirrors upstream socket.c:625-627's `(address-family %d)` diagnostic.
+    // mirrors upstream socket.c:626-628's `(address-family %d)` diagnostic.
     let addr: SocketAddr = "[::]:8873".parse().unwrap();
     let error = io::Error::new(io::ErrorKind::AddrNotAvailable, "test failure");
 
@@ -1392,7 +1392,7 @@ fn bind_listeners_per_family_falls_back_when_first_family_unreachable() {
     // must produce a working listener on the loopback family rather than
     // failing the whole startup.
     //
-    // upstream: socket.c:560-658 open_socket_in() iterates
+    // upstream: socket.c:561-659 open_socket_in() iterates
     // every getaddrinfo result and only fails when zero sockets bound.
     let unreachable = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
     let reachable = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
@@ -1423,7 +1423,7 @@ fn bind_listeners_per_family_falls_back_when_first_family_unreachable() {
 
 #[test]
 fn bind_listeners_per_family_applies_socket_options_before_listen() {
-    // upstream: socket.c:607-610 - set_socket_options(s, sockopts) runs before
+    // upstream: socket.c:608-611 - set_socket_options(s, sockopts) runs before
     // bind(2)/listen(2), so options that shape the SYN-ACK (e.g.
     // SO_SNDBUF/SO_RCVBUF window scaling) take effect from the very first
     // connection. Prior to this fix the daemon applied `socket options =` /
@@ -1459,7 +1459,7 @@ fn bind_listeners_per_family_applies_socket_options_before_listen() {
 // listener does not set SO_REUSEADDR there (bind_with_backlog).
 #[test]
 fn default_single_listener_refuses_a_second_bind_on_the_same_port() {
-    // upstream: socket.c:605-606 - open_socket_in() sets SO_REUSEADDR only, never
+    // upstream: socket.c:606-607 - open_socket_in() sets SO_REUSEADDR only, never
     // SO_REUSEPORT, so a second bind on the same in-use port is refused with
     // EADDRINUSE rather than co-binding. This is what makes concurrent daemon
     // tests safe from cross-connection load-balancing.
@@ -1502,7 +1502,7 @@ fn bind_listeners_per_family_fails_only_when_all_families_unreachable() {
     // when no family in the input list can bind. Both addresses here are
     // TEST-NET-1 documentation prefixes (RFC 5737) which the kernel cannot
     // assign to a local socket, so every bind attempt returns
-    // `EADDRNOTAVAIL`. Matches upstream socket.c:650-656 which returns NULL
+    // `EADDRNOTAVAIL`. Matches upstream socket.c:651-657 which returns NULL
     // ("unable to bind any inbound sockets") only when the per-family loop
     // produced zero usable sockets.
     let bind_addresses = vec![
@@ -1546,7 +1546,7 @@ fn bind_listeners_per_family_falls_back_from_ipv6_to_ipv4() {
     // IPv4, and produce a working IPv4 listener instead of failing the
     // whole daemon startup.
     //
-    // upstream: socket.c:560-658 open_socket_in() iterates
+    // upstream: socket.c:561-659 open_socket_in() iterates
     // every getaddrinfo result, accumulates per-family errors via
     // `errmsgs[ecnt++]`, and only fails when zero sockets bound.
     let unreachable_v6 = IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1));
@@ -1592,7 +1592,7 @@ fn bind_listeners_per_family_falls_back_from_ipv6_to_ipv4() {
 /// each family binds a port the kernel chooses and no daemon or readiness wait
 /// is involved. `env` stands in for `OC_RSYNC_DAEMON_ADDRESS_FAMILY`.
 ///
-/// upstream: socket.c:560-658 `open_socket_in()` binds every getaddrinfo
+/// upstream: socket.c:561-659 `open_socket_in()` binds every getaddrinfo
 /// result for the requested family hint and fails only when none bound.
 fn listeners_for(
     args: &[&str],
@@ -2163,7 +2163,7 @@ fn poll_accept_engine_poll_returns_connection_with_blocking_reset() {
 fn poll_accept_engine_poll_survives_transient_accept_error() {
     // Regression: a transient per-connection accept(2) failure (EMFILE under a
     // descriptor shortage, or ECONNABORTED when a client resets during the
-    // accept window) must NOT tear the daemon down. Upstream socket.c:756
+    // accept window) must NOT tear the daemon down. Upstream socket.c:757
     // `if (fd < 0) continue;` ignores every accept failure and keeps serving.
     // Before the fix, SingleListenerEngine::poll escalated such errors to a
     // fatal DaemonError, so one aborted connection under a burst killed the
@@ -2464,7 +2464,7 @@ fn kqueue_engine_delivers_queued_connection_on_readiness() {
 #[cfg(all(target_os = "macos", feature = "macos-kqueue"))]
 #[test]
 fn kqueue_engine_keeps_serving_after_a_failed_accept_or_wait() {
-    // upstream: socket.c:746-757 `start_accept_loop()` continues past both a
+    // upstream: socket.c:747-758 `start_accept_loop()` continues past both a
     // failed poll(2) and a failed accept(2). Before the fix the kqueue engine
     // returned either failure as a fatal DaemonError, so a client that reset
     // before accept took it (ECONNABORTED) ended the daemon and every queued
@@ -2849,8 +2849,8 @@ fn quic_session_reaches_rsyncd_greeting_parity_with_tcp() {
 /// A SIGHUP re-reads only the config file, but `--log-file-format` came from
 /// the command line and must survive the reload.
 ///
-/// upstream: the forked daemon keeps `logfile_format` (options.c:890) across
-/// config re-reads, and clientserver.c:823 consults it before the module's
+/// upstream: the forked daemon keeps `logfile_format` (options.c:939) across
+/// config re-reads, and clientserver.c:863 consults it before the module's
 /// `log format` for every new session.
 #[cfg(unix)]
 #[test]

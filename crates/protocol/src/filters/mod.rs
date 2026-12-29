@@ -17,7 +17,7 @@
 //!
 //! The list is terminated by a 4-byte little-endian zero. Upstream uses
 //! `write_int()` / `read_int()` here, not the protocol's varint encoding -
-//! see `exclude.c:1944 send_filter_list()` and `exclude.c:1971
+//! see `exclude.c:1964 send_filter_list()` and `exclude.c:1991
 //! recv_filter_list()`.
 //!
 //! ## Prefix Format
@@ -44,8 +44,8 @@
 //!
 //! Below protocol 29 `get_rule_prefix()` allows at most a one-byte prefix
 //! (`+`, `-` or none), so a rule carrying any modifier other than `s`, `r`
-//! or `p` (which are simply not written) is unsendable (`exclude.c:1829`,
-//! `exclude.c:1865-1878`). oc emits `/` only on merge/dir-merge
+//! or `p` (which are simply not written) is unsendable (`exclude.c:1849`,
+//! `exclude.c:1885-1898`). oc emits `/` only on merge/dir-merge
 //! rules; see `build_rule_prefix`.
 
 mod prefix;

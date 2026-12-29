@@ -8,16 +8,16 @@
 use thiserror::Error;
 
 /// Tri-state numeric-ids mode, mirroring upstream's `int numeric_ids`
-/// (`options.c:102`) which carries three values: `0`, `-1`, and `1`.
+/// (`options.c:107`) which carries three values: `0`, `-1`, and `1`.
 ///
 /// Upstream folds two independent concerns onto that single integer:
 ///
 /// - Wire: the uid/gid name-list is sent and received whenever
-///   `numeric_ids <= 0` (`flist.c:3063` send gate, `uidlist.c:467,475` recv
+///   `numeric_ids <= 0` (`flist.c:3166` send gate, `uidlist.c:500,508` recv
 ///   gate). Only an explicit client `--numeric-ids` (`> 0`) drops the list
 ///   from the wire.
 /// - Local: name-based id resolution is suppressed whenever
-///   `numeric_ids != 0` (`flist.c:787-798` gates `add_uid()` on `!numeric_ids`),
+///   `numeric_ids != 0` (`flist.c:808-819` gates `add_uid()` on `!numeric_ids`),
 ///   so both the daemon-forced and the explicit states preserve numeric
 ///   owner/group without a name lookup.
 ///
@@ -33,7 +33,7 @@ pub enum NumericIds {
     #[default]
     Off,
     /// `numeric_ids == -1`: a daemon module `numeric ids = yes` forced the
-    /// option after the client argv was parsed (`clientserver.c:1202-1203`).
+    /// option after the client argv was parsed (`clientserver.c:1242-1243`).
     /// Local name resolution is suppressed, but the wire name-list is preserved
     /// so the protocol is not broken for a peer whose own `numeric_ids` is `0`.
     DaemonForced,
@@ -95,7 +95,7 @@ pub struct ParsedServerFlags {
     /// list's rdev fields, so clearing them on one end alone desynchronises the
     /// stream. This flag withholds creation only and never reaches the wire.
     ///
-    /// upstream: options.c:689-690, generator.c:2067-2074
+    /// upstream: options.c:721-722, generator.c:2470-2477
     pub drop_devices: bool,
     /// Preserve modification times (`t` flag, `--times`).
     pub times: bool,
@@ -116,14 +116,14 @@ pub struct ParsedServerFlags {
     pub verbose: bool,
     /// Count of `v` flags in the packed server flag string. Upstream derives
     /// info/debug levels from this count via `info_verbosity[]`
-    /// (options.c:256-258); `-vv` sets `info.name = 2`, which gates the
+    /// (options.c:281-283); `-vv` sets `info.name = 2`, which gates the
     /// itemize line for an unchanged entry (`INFO_GTE(NAME, 2)`,
-    /// generator.c:588). Collapsing to the `verbose` bool alone loses the
+    /// generator.c:671). Collapsing to the `verbose` bool alone loses the
     /// level needed to surface `-ivv` unchanged rows.
     pub verbose_level: u8,
     /// `--quiet` (`q` flag). The client packs it whenever `msgs2stderr` is
-    /// nonzero (upstream: options.c:2869-2870); a quiet server then drops
-    /// every FINFO line before framing it (upstream: log.c:424-426).
+    /// nonzero (upstream: options.c:3358-3359); a quiet server then drops
+    /// every FINFO line before framing it (upstream: log.c:613-615).
     pub quiet: bool,
     /// Route `-v` name / info output to stderr instead of stdout
     /// (`--msgs2stderr`). Mirrors upstream's `msgs2stderr` FINFO routing;
@@ -142,12 +142,12 @@ pub struct ParsedServerFlags {
     pub xattrs: bool,
     /// Count of `X` flags in the packed server flag string, capped at 2.
     ///
-    /// Upstream keeps `preserve_xattrs` as a counter (`options.c:2026`
+    /// Upstream keeps `preserve_xattrs` as a counter (`options.c:2311`
     /// `preserve_xattrs++`) and doubles the compact letter for the remote
-    /// (`options.c:2875-2878`), so the level rides the flag string rather than
+    /// (`options.c:3429-3432`), so the level rides the flag string rather than
     /// a side channel. `-XX` (level 2) transfers the `rsync.%FOO` fake-super
     /// store; collapsing to the `xattrs` bool alone makes `-XX` behave
-    /// identically to `-X` (`xattrs.c:274`, `am_sender && preserve_xattrs < 2`).
+    /// identically to `-X` (`xattrs.c:277`, `am_sender && preserve_xattrs < 2`).
     pub xattrs_level: u8,
     /// Numeric IDs mode (long-form `--numeric-ids`, or daemon `numeric ids`).
     ///
@@ -171,10 +171,10 @@ pub struct ParsedServerFlags {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:746` - `{"force", 0, POPT_ARG_VAL, &force_delete, 1, 0, 0}`
-    /// - `options.c:3024-3025` - `if (force_delete) args[ac++] = "--force";`
-    /// - `generator.c:2481` - `int del_opts = delete_mode || force_delete ? DEL_RECURSE : 0;`
-    /// - `generator.c:2868` - `if (delete_mode || force_delete || read_batch) write_del_stats(f_out);`
+    /// - `options.c:787` - `{"force", 0, POPT_ARG_VAL, &force_delete, 1, 0, 0}`
+    /// - `options.c:3584-3585` - `if (force_delete) args[ac++] = "--force";`
+    /// - `generator.c:2963` - `int del_opts = delete_mode || force_delete ? DEL_RECURSE : 0;`
+    /// - `generator.c:3412` - `if (delete_mode || force_delete || read_batch) write_del_stats(f_out);`
     pub force: bool,
     /// Dry-run / no-transfer mode (`n` flag, upstream: `!do_xfers`).
     pub dry_run: bool,
@@ -192,26 +192,26 @@ pub struct ParsedServerFlags {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2321` - `list_only |= 1` implied-list-only derivation
-    /// - `generator.c:1642` - `list_file_entry()` render gate
+    /// - `options.c:2772` - `list_only |= 1` implied-list-only derivation
+    /// - `generator.c:2020` - `list_file_entry()` render gate
     pub list_only: bool,
     /// Only-write-batch mode on a server receiver (`--only-write-batch=X`).
     ///
     /// The push client records the batch locally and writes each file's delta
-    /// to its own batch fd, not the wire (upstream sender.c:510 `f_xfer =
+    /// to its own batch fd, not the wire (upstream sender.c:557 `f_xfer =
     /// write_batch < 0 ? batch_fd : f_out`), so the server receiver reads no
     /// delta data off the wire. It must still send REAL block checksums,
     /// because upstream forces `dry_run = 1` only AFTER `do_xfers` is computed
-    /// (main.c:1946-1947), leaving `do_xfers = 1` so the generator emits sum heads
+    /// (main.c:2163-2164), leaving `do_xfers = 1` so the generator emits sum heads
     /// the sender needs to build a correct batch. Implies [`dry_run`] (no
     /// destination writes) but diverges from it by sending sum heads instead
     /// of the bare NDX echo.
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:1785-1787` - `OPT_ONLY_WRITE_BATCH` sets `write_batch = -1`
-    /// - `main.c:1946-1947` - `if (write_batch < 0) dry_run = 1`
-    /// - `receiver.c:1003` - `write_batch < 0` path logs the item, sends
+    /// - `options.c:2060-2062` - `OPT_ONLY_WRITE_BATCH` sets `write_batch = -1`
+    /// - `main.c:2163-2164` - `if (write_batch < 0) dry_run = 1`
+    /// - `receiver.c:1081` - `write_batch < 0` path logs the item, sends
     ///   `send_msg_success` under inc_recurse, and writes nothing to the dest
     ///
     /// [`dry_run`]: Self::dry_run
@@ -224,7 +224,7 @@ pub struct ParsedServerFlags {
     pub sparse: bool,
     /// Preallocate destination file extents before writing (`--preallocate`).
     /// Long-form only (no compact letter); the receiver calls `fallocate()` on
-    /// each destination temp file. upstream: options.c:730 / receiver.c:492-496.
+    /// each destination temp file. upstream: options.c:770 / receiver.c:518-522.
     pub preallocate: bool,
     /// One file system level (`x` flag count, `--one-file-system`).
     /// 0 = off, 1 = single -x, 2 = double -xx.
@@ -235,23 +235,23 @@ pub struct ParsedServerFlags {
     /// (long-form `--no-implied-dirs`, upstream `implied_dirs == 0`).
     ///
     /// Stored negated so the `Default` derive leaves it `false` (implied dirs
-    /// on, matching upstream's `int implied_dirs = 1` default, options.c:100).
+    /// on, matching upstream's `int implied_dirs = 1` default, options.c:105).
     /// Not part of the compact flag string; set via long-form propagation.
     ///
     /// The sender's file-list builder emits the implied parent directories of a
     /// `--relative` source only when this is `false` OR the protocol forces them
     /// on. Upstream forces `implied_dirs = 1` whenever
-    /// `relative_paths && protocol_version >= 30` (flist.c:2769-2770), so at
+    /// `relative_paths && protocol_version >= 30` (flist.c:2857-2858), so at
     /// protocol < 30 the flag is honoured and `--no-implied-dirs` omits the
-    /// implied parents from the flist (flist.c:2983 gates the non-incremental
+    /// implied parents from the flist (flist.c:3081 gates the non-incremental
     /// send on `implied_dirs`). At protocol >= 30 the implied dirs are always
     /// sent (flagged), regardless of this field.
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:710` - `{"no-implied-dirs", 0, POPT_ARG_VAL, &implied_dirs, 0, ...}`
-    /// - `flist.c:2769-2770` - protocol >= 30 force-on
-    /// - `flist.c:2983` - `else if (implied_dirs && ...)` send gate
+    /// - `options.c:743` - `{"no-implied-dirs", 0, POPT_ARG_VAL, &implied_dirs, 0, ...}`
+    /// - `flist.c:2857-2858` - protocol >= 30 force-on
+    /// - `flist.c:3081` - `else if (implied_dirs && ...)` send gate
     pub no_implied_dirs: bool,
     /// Keep partially transferred files (`P` flag, `--partial`).
     pub partial: bool,
@@ -266,8 +266,8 @@ pub struct ParsedServerFlags {
     /// Treat dest-side directory symlinks as the directories they point to
     /// (`K` flag, `--keep-dirlinks`).
     ///
-    /// Upstream: options.c:703 `{"keep-dirlinks", 'K', ...}` and
-    /// generator.c:1745 `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`.
+    /// Upstream: options.c:735 `{"keep-dirlinks", 'K', ...}` and
+    /// generator.c:2153 `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`.
     /// On the receiver this prevents replacing a destination symlink-to-dir
     /// with a real directory and lets per-file operations (basis open, chmod
     /// of the file leaf) follow the dir-symlink instead of being refused by
@@ -276,7 +276,7 @@ pub struct ParsedServerFlags {
     /// Follow symlinks that point at directories on the sender (`k` flag,
     /// `--copy-dirlinks`).
     ///
-    /// Upstream: options.c:702 `{"copy-dirlinks", 'k', ...}`. Sender-only
+    /// Upstream: options.c:735 `{"copy-dirlinks", 'k', ...}`. Sender-only
     /// semantics: the file list reports each dir-symlink as the directory
     /// it resolves to. Captured here so the server-side sender process
     /// honours `-k` when the client requested it.
@@ -301,12 +301,12 @@ pub struct ParsedServerFlags {
     /// fails the whole-file checksum and triggers a full re-transmit. Plain
     /// `--append` (`append_mode == 1`) trusts the prefix and never sums it.
     ///
-    /// Upstream: `options.c:734` (`append_mode = 2`), `match.c:450` and
-    /// `receiver.c:529` (`if (append_mode == 2)` prefix `sum_update`).
+    /// Upstream: `options.c:774` (`append_mode = 2`), `match.c:469` and
+    /// `receiver.c:556` (`if (append_mode == 2)` prefix `sum_update`).
     pub append_verify: bool,
     /// Make backups before overwriting (`b` flag, `--backup`).
     ///
-    /// Upstream: `options.c:2872` - `argstr[x++] = 'b'`.
+    /// Upstream: `options.c:3361` - `argstr[x++] = 'b'`.
     pub backup: bool,
     /// Fuzzy basis file matching level (`y` flag, `--fuzzy`).
     ///
@@ -315,7 +315,7 @@ pub struct ParsedServerFlags {
     /// - 2: also search reference directories (`-yy`)
     ///
     /// Each `y` in the compact flag string increments this counter,
-    /// matching upstream `options.c:1734` - `fuzzy_basis++`.
+    /// matching upstream `options.c:1966` - `fuzzy_basis++`.
     pub fuzzy_level: u8,
     /// Prune empty directories from destination (`m` flag, `--prune-empty-dirs`).
     pub prune_empty_dirs: bool,
@@ -328,14 +328,14 @@ pub struct ParsedServerFlags {
     /// Remove source files after successful transfer (long-form `--remove-source-files`).
     ///
     /// Not part of the compact flag string; set via long-form args (upstream
-    /// `options.c:3163-3164` emits `--remove-source-files` whenever the client
+    /// `options.c:3731-3732` emits `--remove-source-files` whenever the client
     /// requested it). When true, the sender unlinks each source file after the
     /// receiver acknowledges a successful transfer.
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:396` `successful_send()` - performs the unlink
-    /// - `options.c:86` - `remove_source_files` global definition
+    /// - `sender.c:410` `successful_send()` - performs the unlink
+    /// - `options.c:91` - `remove_source_files` global definition
     pub remove_source_files: bool,
     /// The removal was asked for with the deprecated `--remove-sent-files`
     /// spelling (upstream `remove_source_files == 2`); only ever set together
@@ -344,8 +344,8 @@ pub struct ParsedServerFlags {
     /// The generator then confirms only what was sent, not the entries it
     /// found already in place.
     ///
-    /// upstream: options.c:745 - `--remove-sent-files` stores 2;
-    /// generator.c:2011, :2101, :2144, :2199, :2295 test `== 1`.
+    /// upstream: options.c:785 - `--remove-sent-files` stores 2;
+    /// generator.c:2414, :2504, :2547, :2634, :2735 test `== 1`.
     pub remove_sent_files: bool,
 
     /// Treat device files as regular files and stream their contents
@@ -360,11 +360,11 @@ pub struct ParsedServerFlags {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1790-1799` `make_file()` - `copy_devices && am_sender &&
+    /// - `flist.c:1859-1868` `make_file()` - `copy_devices && am_sender &&
     ///   IS_DEVICE(st.st_mode)` converts the entry to `S_IFREG | ACCESSPERMS`,
     ///   sets `st_mtime = time(NULL)`, and records `get_device_size()`.
-    /// - `sender.c:738-745` - re-opens the device and streams its bytes.
-    /// - `options.c:3168` - `if (copy_devices && !am_sender)` forwards the flag
+    /// - `sender.c:831-838` - re-opens the device and streams its bytes.
+    /// - `options.c:3736` - `if (copy_devices && !am_sender)` forwards the flag
     ///   to the remote peer only on a pull, so the local sender must carry it
     ///   in-process on a push.
     pub copy_devices: bool,
@@ -372,34 +372,34 @@ pub struct ParsedServerFlags {
     /// Create missing destination path components (long-form `--mkpath`).
     ///
     /// Not part of the compact flag string; forwarded by the sending client
-    /// only (upstream `options.c:3245-3246` - `if (mkpath_dest_arg &&
+    /// only (upstream `options.c:3745-3746` - `if (mkpath_dest_arg &&
     /// am_sender) args[ac++] = "--mkpath"`). Gates the receiver's dest-arg
-    /// path creation: without it, upstream `main.c:817` does a single
+    /// path creation: without it, upstream `main.c:871` does a single
     /// `do_mkdir(dest_path)` (which fails when an ancestor is missing); with
-    /// it, `main.c:759` calls `make_path()` to create the whole chain.
+    /// it, `main.c:791` calls `make_path()` to create the whole chain.
     pub mkpath: bool,
 
     /// Omit directory modification times (long-form `--omit-dir-times` / `-O`).
     ///
     /// Receiver-side only. Not part of the compact flag string: upstream
-    /// `options.c:2822-2823` packs `'O'` into `server_options` only inside the
+    /// `options.c:3376-3377` packs `'O'` into `server_options` only inside the
     /// `if (am_sender)` block, so on a pull the flag is never sent over the
     /// wire and the local client (which IS the receiver) must apply it itself.
     /// When set, the receiver skips a directory's mtime both at creation
-    /// (upstream `rsync.c:719` - `omit_dir_times && S_ISDIR` sets
+    /// (upstream `rsync.c:745` - `omit_dir_times && S_ISDIR` sets
     /// `ATTRS_SKIP_MTIME`) and in the final retouch pass (upstream
-    /// `generator.c:2744` - `need_retouch_dir_times = preserve_mtimes &&
+    /// `generator.c:3279` - `need_retouch_dir_times = preserve_mtimes &&
     /// !omit_dir_times`).
     pub omit_dir_times: bool,
 
     /// Omit symlink modification times (long-form `--omit-link-times` / `-J`).
     ///
     /// Receiver-side only. Not part of the compact flag string built by
-    /// `build_server_flag_string`: upstream `options.c:2889-2890` packs `'J'`
+    /// `build_server_flag_string`: upstream `options.c:3443-3444` packs `'J'`
     /// into `server_options` only inside the `if (am_sender)` block, so on a
     /// pull the flag is never sent over the wire and the local client (which IS
     /// the receiver) must apply it itself. When set, the receiver skips a
-    /// symlink's mtime, mirroring upstream `rsync.c:719-720` where `omit_link_times
+    /// symlink's mtime, mirroring upstream `rsync.c:745-746` where `omit_link_times
     /// && S_ISLNK` adds `ATTRS_SKIP_MTIME | ATTRS_SKIP_ATIME | ATTRS_SKIP_CRTIME`
     /// in `set_file_attrs()`.
     pub omit_link_times: bool,
@@ -407,14 +407,14 @@ pub struct ParsedServerFlags {
     /// Preserve executability (long-form `--executability` / `-E`).
     ///
     /// Receiver-side in effect, but it reaches the receiver by two different
-    /// routes. Upstream `options.c:2933-2934` packs `'E'` into
+    /// routes. Upstream `options.c:3422-3423` packs `'E'` into
     /// `server_options` inside the `else if (preserve_executability &&
     /// am_sender)` branch: on a **push** the flag rides the compact string to
     /// the remote server, which is the receiver, so the flag parser has to
     /// accept it; on a **pull** it is never sent, because the local client IS
     /// the receiver and applies it itself. When set without `--perms`, the
     /// receiver copies only the executability bits from the source mode,
-    /// mirroring upstream `rsync.c:464-480` (`dest_mode()` layers `-E` on
+    /// mirroring upstream `rsync.c:469-485` (`dest_mode()` layers `-E` on
     /// top when `!preserve_perms`).
     pub preserve_executability: bool,
 
@@ -437,13 +437,13 @@ pub struct ParsedServerFlags {
 
     /// Apply the built-in CVS-ignore rule set (`C` flag, `--cvs-exclude`).
     ///
-    /// Sender-side in effect. Upstream `options.c:2950-2951` packs `'C'` into
+    /// Sender-side in effect. Upstream `options.c:3439-3440` packs `'C'` into
     /// the compact string whenever `cvs_exclude` is set, on both a push and a
     /// pull. On a **pull** the remote server is the sender and the CVS rules
-    /// are NOT transmitted over the wire (`exclude.c:1951` gates the send on
+    /// are NOT transmitted over the wire (`exclude.c:1971` gates the send on
     /// `am_sender`, which the pulling client is not); instead the server must
     /// re-derive them locally, exactly as upstream `recv_filter_list()` does
-    /// when `am_sender` (`exclude.c:1988-1992`, appending `:C` then `-C` after
+    /// when `am_sender` (`exclude.c:2008-2012`, appending `:C` then `-C` after
     /// the received rules). Without decoding `C` here the server-sender ran
     /// with `cvs_exclude` off and transferred `CVS/`, `*.o`, `.cvsignore`
     /// matches that upstream skips. On a **push** the client sends the CVS
@@ -458,9 +458,9 @@ pub struct ParsedServerFlags {
 /// request.
 ///
 /// These are NOT decoded from the compact server flag string: the `-e.<caps>`
-/// suffix carries protocol capability letters (compat.c:729-745), not `--info`
+/// suffix carries protocol capability letters (compat.c:754-770), not `--info`
 /// output flags. Upstream sends the output request as separate long-form args
-/// (`--log-format=%i`, options.c:2946-2955), so every field here is set from
+/// (`--log-format=%i`, options.c:3500-3509), so every field here is set from
 /// those long-form args or the client config, never from the packed flag
 /// letters.
 #[derive(Debug, Clone, Default, Eq, PartialEq)]
@@ -472,7 +472,7 @@ pub struct InfoFlags {
     /// Set when the client requested `-i` at least twice
     /// (`stdout_format_has_i > 1`) or `--info=name2`. Mirrors upstream's
     /// `itemize()` emit gate `... || stdout_format_has_i > 1 || INFO_GTE(NAME, 2)`
-    /// (generator.c:588): an up-to-date file whose `iflags` carry no
+    /// (generator.c:671): an up-to-date file whose `iflags` carry no
     /// significant bits still prints a `.f         ` / `.d         ` row.
     pub itemize_unchanged: bool,
     /// A custom client `--out-format` is active, so the client renders per-file
@@ -481,7 +481,7 @@ pub struct InfoFlags {
     /// On a push the local sender must emit an itemize row for every logged
     /// entry (not just under `-i`/`-v`) so the client can apply the template,
     /// mirroring upstream `log_item()` firing whenever `stdout_format` is set
-    /// (log.c:869-870).
+    /// (log.c:1149-1150).
     pub out_format_active: bool,
     /// The client's resolved per-file format carries the `%i` directive
     /// (upstream `stdout_format_has_i`): true under `-i` with the default
@@ -490,11 +490,11 @@ pub struct InfoFlags {
     ///
     /// Gates the receiver's `created directory <dest>` notice, which upstream
     /// prints on a dest-creating pull when `INFO_GTE(NAME,1) || stdout_format_has_i`
-    /// (main.c:829). Without this the notice was tied to the `-i` flag alone
+    /// (main.c:883). Without this the notice was tied to the `-i` flag alone
     /// and was dropped under a custom `%i`-bearing `--out-format`.
     pub out_format_forwards_i: bool,
     /// The client forwarded a `--log-format`, so upstream's `stdout_format`
-    /// is set on this server (options.c:3009-3021 sends it on a push).
+    /// is set on this server (options.c:3498-3510 sends it on a push).
     pub log_format: bool,
 }
 
@@ -502,10 +502,10 @@ impl InfoFlags {
     /// Whether this server reports each deletion to the client as a
     /// `MSG_DELETED` frame.
     ///
-    /// upstream: log.c:997-1006 `log_delete()` sends the name only under
+    /// upstream: log.c:1192-1201 `log_delete()` sends the name only under
     /// `INFO_GTE(DEL, 1) || stdout_format`, since the generator may not be
     /// able to flush those frames before the sender's file list is complete;
-    /// options.c:2576-2579 sets `stdout_format` from `INFO_GTE(NAME, 1)` when
+    /// options.c:2992-2995 sets `stdout_format` from `INFO_GTE(NAME, 1)` when
     /// no format arrived. Reads this thread's output levels, so call it once
     /// they are applied.
     #[must_use]
@@ -526,8 +526,8 @@ impl ParsedServerFlags {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2572-2573` - `if (dry_run) do_xfers = 0;`
-    /// - `main.c:1949-1950` - `if (write_batch < 0) dry_run = 1;`
+    /// - `options.c:2988-2989` - `if (dry_run) do_xfers = 0;`
+    /// - `main.c:2162-2163` - `if (write_batch < 0) dry_run = 1;`
     #[must_use]
     pub const fn do_xfers(&self) -> bool {
         !self.dry_run || self.only_write_batch
@@ -543,8 +543,8 @@ impl ParsedServerFlags {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2321` - `list_only` implies no transfers
-    /// - `generator.c:1642` - `list_file_entry()` without per-file requests
+    /// - `options.c:2772` - `list_only` implies no transfers
+    /// - `generator.c:2020` - `list_file_entry()` without per-file requests
     #[must_use]
     pub const fn skip_dest_writes(&self) -> bool {
         self.dry_run || self.list_only
@@ -557,7 +557,7 @@ impl ParsedServerFlags {
     /// the corresponding feature (`acl` or `xattr`), the flag is cleared
     /// and the feature name is returned so the caller can emit a warning.
     ///
-    /// Deviation from upstream: `options.c:2007-2033` refuses `-A` / `-X`
+    /// Deviation from upstream: `options.c:2292-2318` refuses `-A` / `-X`
     /// with an error when `SUPPORT_ACLS` / `SUPPORT_XATTRS` is not compiled
     /// in; this warns and continues without the unsupported feature.
     ///
@@ -601,23 +601,23 @@ impl ParsedServerFlags {
         // Split the bundle into the two namespaces upstream's popt keeps apart,
         // rather than scanning one flat string.
         //
-        // upstream: options.c:840 `{"rsh", 'e', POPT_ARG_STRING, &shell_cmd, 0,
+        // upstream: options.c:889 `{"rsh", 'e', POPT_ARG_STRING, &shell_cmd, 0,
         // 0, 0}` - `-e` TAKES AN ARGUMENT, so popt binds everything after it as
         // a VALUE and it never re-enters option scanning. `-v` by contrast is
         // `POPT_ARG_NONE` and is counted. The two namespaces happen to share the
         // letter `v`: as an option it increments `verbose`; inside the `-e`
         // argument it is `strchr(client_info, 'v')` -> `do_negotiated_strings`
-        // + `CF_VARINT_FLIST_FLAGS` (compat.c:741-744). Collapsing them is what
+        // + `CF_VARINT_FLIST_FLAGS` (compat.c:766-769). Collapsing them is what
         // lets a filter over the flat string mistake one for the other.
         //
         // The split point is the first `e`: `maybe_add_e_option`
-        // (options.c:3212) is the only writer of an `e` into `argstr`, and it
-        // appends last (options.c:2904) after every transfer letter, so the
+        // (options.c:3780) is the only writer of an `e` into `argstr`, and it
+        // appends last (options.c:3458) after every transfer letter, so the
         // first `e` is always the capability introducer. The payload after it is
-        // upstream's `client_info` (compat.c:166-170) - opaque bytes that only
+        // upstream's `client_info` (compat.c:170-174) - opaque bytes that only
         // `setup::capability` decodes, never option letters. Splitting at `e`
         // rather than at the `.` also keeps a pre-release peer's `-e32.1iLsfx...`
-        // version prefix (options.c:3216) out of the transfer-letter scan.
+        // version prefix (options.c:3784) out of the transfer-letter scan.
         let letters = match bytes[1..].iter().position(|&byte| byte == b'e') {
             Some(pos) => {
                 // upstream: popt sets `shell_cmd` when `-e` carries an argument.
@@ -625,7 +625,7 @@ impl ParsedServerFlags {
                 &bytes[1..=pos]
             }
             // No `-e` at all: either a protocol 28/29 peer, for which
-            // `maybe_add_e_option` emits nothing (options.c:3209), or a
+            // `maybe_add_e_option` emits nothing (options.c:3777), or a
             // malformed bundle. A bare `.` with no preceding `e` is the second
             // case - popt would reject `.` as an unknown option and abort, so
             // stop there rather than feed a payload to the letter scan.
@@ -677,8 +677,8 @@ impl ParsedServerFlags {
             b'H' => self.hard_links = true,
             b'I' => self.ignore_times = true,
             b'A' => self.acls = true,
-            // upstream: options.c:2026 `preserve_xattrs++` - the level is a
-            // count, doubled onto the wire as `-XX` by options.c:2875-2878.
+            // upstream: options.c:2311 `preserve_xattrs++` - the level is a
+            // count, doubled onto the wire as `-XX` by options.c:3429-3432.
             b'X' => {
                 self.xattrs = true;
                 if self.xattrs_level < 2 {
@@ -686,10 +686,10 @@ impl ParsedServerFlags {
                 }
             }
             // upstream: 'n' = dry_run (!do_xfers), NOT numeric_ids.
-            // numeric_ids is long-form only (options.c:3087 sends --numeric-ids).
+            // numeric_ids is long-form only (options.c:3650 sends --numeric-ids).
             b'n' => self.dry_run = true,
             // upstream: 'd' = --dirs (xfer_dirs without recursion), NOT delete.
-            // delete is long-form only (options.c:3012-3021 sends --delete-*).
+            // delete is long-form only (options.c:3572-3581 sends --delete-*).
             b'd' => self.dirs = true,
             b'W' => self.whole_file = true,
             b'S' => self.sparse = true,
@@ -697,21 +697,21 @@ impl ParsedServerFlags {
             b'R' => self.relative = true,
             b'P' => self.partial = true,
             b'u' => self.update = true,
-            // upstream: options.c:2871-2872 - 'b' = backup.
+            // upstream: options.c:3360-3361 - 'b' = backup.
             b'b' => self.backup = true,
             b'N' => self.crtimes = true,
-            // upstream: options.c:2887-2890 - `if (am_sender) { if (omit_dir_times
+            // upstream: options.c:3376-3379 - `if (am_sender) { if (omit_dir_times
             // > 0) 'O'; if (omit_link_times) 'J'; }`. On a push the local client is
             // the sender, so 'O'/'J' ride to the remote server (the receiver),
             // which must skip re-setting a directory's / symlink's mtime
-            // (rsync.c:719-720 adds ATTRS_SKIP_MTIME for `omit_dir_times && S_ISDIR` /
-            // `omit_link_times && S_ISLNK`; generator.c:2744 gates
+            // (rsync.c:745-746 adds ATTRS_SKIP_MTIME for `omit_dir_times && S_ISDIR` /
+            // `omit_link_times && S_ISLNK`; generator.c:3279 gates
             // need_retouch_dir_times on !omit_dir_times). Without parsing them a
             // pushed -O/-J left the server preserving the source dir/symlink
             // mtimes instead of leaving them at "now".
             b'O' => self.omit_dir_times = true,
             b'J' => self.omit_link_times = true,
-            // upstream: options.c:2933-2934 - `'E'` rides the compact flag
+            // upstream: options.c:3422-3423 - `'E'` rides the compact flag
             // string in the `else if (preserve_executability && am_sender)`
             // branch, i.e. on a *push*, where the remote server IS the
             // receiver and has to honour it. (On a pull the local client is
@@ -720,9 +720,9 @@ impl ParsedServerFlags {
             // left the server receiver with executability preservation off:
             // it neither copied the exec bit nor reported the `p` column.
             b'E' => self.preserve_executability = true,
-            // upstream: options.c:695 - 'L' = copy_links (resolve symlinks).
+            // upstream: options.c:727 - 'L' = copy_links (resolve symlinks).
             b'L' => self.copy_links = true,
-            // upstream: options.c:703 - 'K' = keep_dirlinks (preserve
+            // upstream: options.c:735 - 'K' = keep_dirlinks (preserve
             // destination dir-symlinks instead of replacing them). The
             // receiver also routes path-based chmod through the
             // keep_dirlinks bypass so the leaf chmod follows the
@@ -731,25 +731,25 @@ impl ParsedServerFlags {
             // file operation on `dir/file` (basis open, chmod) is
             // refused by the dirfd sandbox because `dir` is a symlink.
             b'K' => self.keep_dirlinks = true,
-            // upstream: options.c:702 - 'k' = copy_dirlinks (sender-side
+            // upstream: options.c:735 - 'k' = copy_dirlinks (sender-side
             // follow dir-symlinks). Sender-only knob; recorded for parity
             // so the server-side sender process honours -k.
             b'k' => self.copy_dirlinks = true,
-            // upstream: options.c:1734 - fuzzy_basis++ for each 'y'
+            // upstream: options.c:1966 - fuzzy_basis++ for each 'y'
             b'y' => self.fuzzy_level = self.fuzzy_level.saturating_add(1),
             b'm' => self.prune_empty_dirs = true,
-            // upstream: options.c:2950-2951 - `if (cvs_exclude) argstr = 'C'`.
+            // upstream: options.c:3439-3440 - `if (cvs_exclude) argstr = 'C'`.
             // A pulling client forwards `C` so the server-sender re-derives the
             // CVS-ignore rules itself (they are not sent on a pull); the
             // generator wires this into its filter chain via
             // `receive_filter_list_if_server`.
             b'C' => self.cvs_exclude = true,
             // Deliberately NOT stored here (each still falls through):
-            //  - `s` (options.c:2795-2796, `--secluded-args`) is detected by the
+            //  - `s` (options.c:3349-3350, `--secluded-args`) is detected by the
             //    dedicated `detect_secluded_args_flag` scan in the CLI server
             //    entry, which switches argv reading to the protected stream;
             //    routing it through this struct would be redundant.
-            //  - `q` (options.c:2804-2805, `--quiet`, sent only when
+            //  - `q` (options.c:3358-3359, `--quiet`, sent only when
             //    `quiet && msgs2stderr`) suppresses the sender's own progress
             //    chatter; oc has no such server-side chatter to gate, so it is
             //    cosmetic with no observable effect to reproduce.
@@ -785,17 +785,17 @@ mod tests {
         assert!(flags.recursive);
         assert!(flags.rsh);
 
-        // The `.iLsfxC` suffix is the `-e` capability payload (compat.c:165-169,
-        // 729-745), NOT `--info` output flags: it must leave every info field at
+        // The `.iLsfxC` suffix is the `-e` capability payload (compat.c:170-174,
+        // 754-770), NOT `--info` output flags: it must leave every info field at
         // its default. Genuine itemize/output rides `--log-format=%i`
-        // (options.c:2946-2955), decoded elsewhere.
+        // (options.c:3500-3509), decoded elsewhere.
         assert_eq!(flags.info_flags, InfoFlags::default());
     }
 
     /// `do_xfers` decides whether sum heads, xattr requests and xattr values
     /// are on the wire, so both peers must derive it alike: `-n` clears it
-    /// (options.c:2572-2573) and `--only-write-batch`, which only forces
-    /// `dry_run` afterwards (main.c:1949-1950), leaves it set.
+    /// (options.c:2988-2989) and `--only-write-batch`, which only forces
+    /// `dry_run` afterwards (main.c:2162-2163), leaves it set.
     #[test]
     fn do_xfers_follows_dry_run_but_not_only_write_batch() {
         let flags = |dry_run, only_write_batch| ParsedServerFlags {
@@ -812,16 +812,16 @@ mod tests {
     }
 
     /// The `-e.<caps>` capability suffix must never be decoded as `--info`
-    /// output flags. Upstream's `client_info` (compat.c:166-170) is only
-    /// `strchr`-scanned for protocol capability letters (compat.c:729-745); the
+    /// output flags. Upstream's `client_info` (compat.c:170-174) is only
+    /// `strchr`-scanned for protocol capability letters (compat.c:754-770); the
     /// `i` letter is `CF_INC_RECURSE`, not `--itemize`, and `L/s/f/x/C/v/u` are
     /// likewise capabilities. Output requests reach the server as separate
-    /// long-form args (`--log-format=%i`, options.c:2946-2955). Before the fix
+    /// long-form args (`--log-format=%i`, options.c:3500-3509). Before the fix
     /// these letters flowed through `parse_info_flag`, so a pull/push flag string
     /// spuriously set `info_flags.itemize` from the inc-recurse `i` capability.
     #[test]
     fn capability_suffix_letters_are_not_info_flags() {
-        // Upstream release capability string on a pull/push (options.c:3270-3301).
+        // Upstream release capability string on a pull/push (options.c:3770-3798).
         let with_caps = ParsedServerFlags::parse("-logDtpre.LsfxCIvu").unwrap();
         assert_eq!(
             with_caps.info_flags,
@@ -855,10 +855,10 @@ mod tests {
 
     /// The `-e` argument boundary is the `e`, not the `.`.
     ///
-    /// upstream: options.c:840 `{"rsh", 'e', POPT_ARG_STRING, &shell_cmd, ...}` -
+    /// upstream: options.c:889 `{"rsh", 'e', POPT_ARG_STRING, &shell_cmd, ...}` -
     /// popt binds EVERYTHING after `-e` as the option's argument. A pre-release
     /// peer emits its `VER.SUB` in front of the capability letters
-    /// (`maybe_add_e_option`, options.c:3216: `snprintf(buf + x, ..., "%d.%d",
+    /// (`maybe_add_e_option`, options.c:3784: `snprintf(buf + x, ..., "%d.%d",
     /// PROTOCOL_VERSION, SUBPROTOCOL_VERSION)`), so the payload can begin with
     /// digits and the `.` is no longer the first byte after the `e`. Stopping the
     /// transfer-letter scan at the `.` instead would feed those digits to
@@ -898,7 +898,7 @@ mod tests {
     /// sender-side omit-times letters must set `omit_dir_times`/`omit_link_times`
     /// so the receiver honours the client-negotiated request. Upstream
     /// `server_options()` packs `'O'` (omit_dir_times) and `'J'` (omit_link_times)
-    /// on a push (options.c:2822-2825); the oc receiver must decode them so a
+    /// on a push (options.c:3376-3379); the oc receiver must decode them so a
     /// pushed `-O`/`-J` leaves the destination dir/symlink mtime at "now" rather
     /// than copying the source mtime. Before the fix these letters fell through
     /// `_ => {}` and were silently dropped (measured: oc-oc push preserved the
@@ -953,8 +953,8 @@ mod tests {
         assert_eq!(flags.verbose_level, 0);
     }
 
-    /// upstream: options.c:2869-2870 - a quiet client packs `q`; the server
-    /// must see it to drop FINFO before framing (log.c:344-346).
+    /// upstream: options.c:3358-3359 - a quiet client packs `q`; the server
+    /// must see it to drop FINFO before framing (log.c:613-615).
     #[test]
     fn parses_quiet_from_packed_flags() {
         assert!(ParsedServerFlags::parse("-vq").unwrap().quiet);
@@ -991,7 +991,7 @@ mod tests {
     /// `-XX` must survive the flag string as a level, not collapse onto the
     /// `xattrs` bool: the sender consults `preserve_xattrs < 2` to decide
     /// whether the `rsync.%FOO` fake-super store reaches the wire
-    /// (`xattrs.c:274`). Losing the count here makes `-XX` a synonym for `-X`.
+    /// (`xattrs.c:277`). Losing the count here makes `-XX` a synonym for `-X`.
     #[test]
     fn xattrs_level_counts_doubled_x() {
         assert_eq!(ParsedServerFlags::parse("-rlt").unwrap().xattrs_level, 0);
@@ -1005,7 +1005,7 @@ mod tests {
         assert_eq!(double.xattrs_level, 2);
     }
 
-    /// Upstream caps the transmitted level at two letters (options.c:2940-2943),
+    /// Upstream caps the transmitted level at two letters (options.c:3429-3432),
     /// so a peer that sends more must not overflow the counter.
     #[test]
     fn xattrs_level_saturates_at_two() {
@@ -1082,7 +1082,7 @@ mod tests {
 
     #[test]
     fn parses_executability_flag_from_a_push_flag_string() {
-        // upstream: options.c:2933-2934 - a pushing client packs 'E' into the
+        // upstream: options.c:3422-3423 - a pushing client packs 'E' into the
         // compact string, e.g. `--server -tEre.iLsfxCIvu`.
         let flags = ParsedServerFlags::parse("-tEre.iLsfxCIvu").unwrap();
         assert!(flags.preserve_executability);
@@ -1116,7 +1116,7 @@ mod tests {
     }
 
     /// The client emits `-K` in the compact flag string whenever
-    /// `--keep-dirlinks` is active (upstream `options.c:2882-2883`). Without
+    /// `--keep-dirlinks` is active (upstream `options.c:3371-3372`). Without
     /// recognising the byte the receiver runs
     /// with `keep_dirlinks=false`, so the dirfd sandbox refuses every
     /// chmod through a destination dir-symlink and the
@@ -1138,7 +1138,7 @@ mod tests {
         assert!(!flags.keep_dirlinks);
     }
 
-    /// upstream: options.c:702 - 'k' is `--copy-dirlinks`, captured for
+    /// upstream: options.c:734 - 'k' is `--copy-dirlinks`, captured for
     /// parity even though it only affects the sender. The receiver
     /// process must still ignore unknown bytes silently rather than
     /// reject the flag string.
@@ -1160,7 +1160,7 @@ mod tests {
     /// `remove_source_files` field on `ParsedServerFlags`. The compact flag
     /// parser does not set it; the field must default to `false`.
     ///
-    /// upstream: options.c:86 - `remove_source_files` global definition.
+    /// upstream: options.c:91 - `remove_source_files` global definition.
     #[test]
     fn remove_source_files_not_set_by_default() {
         let flags = ParsedServerFlags::parse("-r").unwrap();
@@ -1184,7 +1184,7 @@ mod tests {
     /// no clearing occurs. When the feature is absent, the flag is cleared
     /// and the feature name is returned.
     ///
-    /// upstream: options.c:2007-2022 - SUPPORT_ACLS guard
+    /// upstream: options.c:2292-2307 - SUPPORT_ACLS guard
     #[test]
     fn clear_unsupported_features_handles_acls() {
         let mut flags = ParsedServerFlags::parse("-A").unwrap();
@@ -1208,7 +1208,7 @@ mod tests {
     /// no clearing occurs. When the feature is absent, the flag is cleared
     /// and the feature name is returned.
     ///
-    /// upstream: options.c:2024-2033 - SUPPORT_XATTRS guard
+    /// upstream: options.c:2309-2318 - SUPPORT_XATTRS guard
     #[test]
     fn clear_unsupported_features_handles_xattrs() {
         let mut flags = ParsedServerFlags::parse("-X").unwrap();
@@ -1231,7 +1231,7 @@ mod tests {
     /// When both ACLs and xattrs are requested but the platform lacks support,
     /// both are cleared and reported.
     ///
-    /// upstream: options.c:2007-2033 - both guards apply independently
+    /// upstream: options.c:2292-2318 - both guards apply independently
     #[test]
     fn clear_unsupported_features_handles_both_acl_and_xattr() {
         let mut flags = ParsedServerFlags::parse("-AX").unwrap();
@@ -1286,7 +1286,7 @@ mod tests {
     }
 
     /// A pulling client packs `C` into the compact string (upstream
-    /// `options.c:2885-2886`) so the server-sender re-derives the CVS excludes.
+    /// `options.c:3439-3440`) so the server-sender re-derives the CVS excludes.
     /// Before this arm the byte fell through to `_ => {}` and
     /// `--cvs-exclude` was silently ignored on a pull from an oc server.
     #[test]
@@ -1306,7 +1306,7 @@ mod tests {
 
     /// The `s` (secluded-args) letter is intentionally not stored on this
     /// struct - the CLI server's dedicated secluded-args detection handles it.
-    /// `q` sets only `quiet` (log.c:344-346 drops FINFO on a quiet server).
+    /// `q` sets only `quiet` (log.c:613-615 drops FINFO on a quiet server).
     /// Neither may set an unrelated flag, and the surrounding real flags must
     /// still parse.
     #[test]
@@ -1414,8 +1414,8 @@ mod delivery_classification {
 
             // -- EMITTED ONLY BY THE ROLE-AWARE EMITTERS. Upstream packs these
             //    inside the direction branches of server_options()
-            //    (options.c:2816-2836 `if (am_sender) { K m O J y } else { L k
-            //    }`, plus :2868-2869 `else if (preserve_executability &&
+            //    (options.c:3370-3390 `if (am_sender) { K m O J y } else { L k
+            //    }`, plus :3422-3423 `else if (preserve_executability &&
             //    am_sender) 'E'`), so the letter's presence depends on which
             //    side we are. `build_server_flag_string` is deliberately
             //    role-agnostic and therefore cannot pack them; the two emitters
@@ -1454,7 +1454,7 @@ mod delivery_classification {
             numeric_ids,
             delete,
             //    `force` is delivered the way `partial` is: `server_options()`
-            //    emits the long `--force` (options.c:3024-3025) and the server
+            //    emits the long `--force` (options.c:3584-3585) and the server
             //    long-flag parser decodes it onto the config, while a pull
             //    bridges `ClientConfig::force_replacements()` onto the local
             //    receiver alongside `delete`.

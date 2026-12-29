@@ -12,11 +12,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:824-850` - `send_file_entry()` flags the first sighting of an
+//! - `flist.c:845-871` - `send_file_entry()` flags the first sighting of an
 //!   inode `XMIT_HLINK_FIRST` and every repeat a follower.
-//! - `flist.c:893-897` - the follower entry is just flags, name and
+//! - `flist.c:914-918` - the follower entry is just flags, name and
 //!   `write_varint(first_hlink_ndx)`.
-//! - `flist.c:1560-1566` - `recv_file_entry()` stamps `F_HL_GNUM` in wire
+//! - `flist.c:1583-1589` - `recv_file_entry()` stamps `F_HL_GNUM` in wire
 //!   order.
 //! - `hlink.c:113-194` - `match_gnums()` clusters by that tag so one member is
 //!   transferred and the rest are linked to it.
@@ -33,8 +33,8 @@ use protocol::CompatibilityFlags;
 use tempfile::tempdir;
 
 /// Appends what core's `finalize_batch` writes once the transfer ends, which
-/// the `--read-batch` receiver reads: the stats (upstream: main.c:374-383)
-/// and the goodbye `NDX_DONE` (main.c:933-935 read_final_goodbye()).
+/// the `--read-batch` receiver reads: the stats (upstream: main.c:396-405)
+/// and the goodbye `NDX_DONE` (main.c:990-992 read_final_goodbye()).
 fn write_trailer(writer: &Mutex<BatchWriter>) {
     let mut w = writer.lock().expect("writer mutex not poisoned");
     w.write_stats(&batch::BatchStats {

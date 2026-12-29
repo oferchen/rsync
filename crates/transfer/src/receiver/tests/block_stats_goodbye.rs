@@ -8,13 +8,13 @@
 //!
 //! # Upstream Reference
 //!
-//! - `main.c:1112-1117` - `do_recv()` sends `MSG_BLOCK_STATS` after `NDX_DONE`
+//! - `main.c:1204-1209` - `do_recv()` sends `MSG_BLOCK_STATS` after `NDX_DONE`
 //!   and `MSG_STATS` when `protocol_version >= 33`.
-//! - `io.c:1728-1729` - the server generator forwards it to the client, ahead
-//!   of the final goodbye `NDX_DONE` written at `main.c:1172` (measured against
+//! - `io.c:1840-1841` - the server generator forwards it to the client, ahead
+//!   of the final goodbye `NDX_DONE` written at `main.c:1282` (measured against
 //!   rsync 3.5.1: `..., MSG_DATA "\0", MSG_BLOCK_STATS, MSG_DATA "\0"`). The
 //!   first of those is the generator's last phase `NDX_DONE`
-//!   (generator.c:2868-2872), which goes out before the goodbye starts.
+//!   (generator.c:3412-3416), which goes out before the goodbye starts.
 
 use std::ffi::OsString;
 use std::io::Cursor;
@@ -117,7 +117,7 @@ fn proto33_goodbye_sends_block_stats_before_final_ndx_done() {
     assert_eq!(goodbye_bytes(&mut ctx), expected);
 }
 
-/// WHY: upstream sends the frame even for a zero count (main.c:1112 gates only
+/// WHY: upstream sends the frame even for a zero count (main.c:1204 gates only
 /// on the protocol), and the client prints 0 either way.
 #[test]
 fn proto33_goodbye_sends_zero_count() {

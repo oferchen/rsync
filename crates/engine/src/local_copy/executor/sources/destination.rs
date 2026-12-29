@@ -17,8 +17,8 @@ use super::types::DestinationState;
 /// Queries the filesystem to determine destination state.
 ///
 /// Under `--mkpath` a failed stat is not reported: upstream hands the path to
-/// make_path(), whose own mkdir errno names the failure (main.c:757-761,
-/// :818-821). Without it only ENOENT means "absent".
+/// make_path(), whose own mkdir errno names the failure (main.c:789-793,
+/// :872-875). Without it only ENOENT means "absent".
 pub(crate) fn query_destination_state(
     path: &Path,
     mkpath: bool,
@@ -55,7 +55,7 @@ pub(crate) fn query_destination_state(
 /// symlink after this point cannot redirect the transfer. `--insecure-links`
 /// takes upstream's plain `chdir()` arm, which needs only search permission.
 ///
-/// upstream: util1.c:1368-1392 and :1450-1462 change_dir() -
+/// upstream: util1.c:1490-1514 and :1572-1584 change_dir() -
 /// `open_no_attacker_symlinks_dirfd()` for a non-daemon receiver; main.c
 /// get_local_name() names the failure `change_dir#N` and exits
 /// RERR_FILESELECT.
@@ -74,7 +74,7 @@ fn pin_entered(directory: &Path) -> io::Result<()> {
     }
     fast_io::operator_open_destination(directory)
         .and_then(|anchor| fast_io::confinement::pin_destination_root(directory, anchor))?;
-    // upstream: util1.c:1462 - the walk is followed by fchdir(), which needs
+    // upstream: util1.c:1584 - the walk is followed by fchdir(), which needs
     // search permission the walk's O_PATH open does not.
     searchable(directory)
 }
@@ -100,7 +100,7 @@ fn searchable(directory: &Path) -> io::Result<()> {
 /// Ensures the destination path is a directory, creating it if necessary.
 ///
 /// Returns `true` when this call materialised the destination directory,
-/// `false` when it was already present. upstream: main.c:811-812 - the
+/// `false` when it was already present. upstream: main.c:865-866 - the
 /// generator emits `created directory %s` only when the pre-flight mkdir
 /// actually created the dest; subsequent runs against the same destination
 /// must remain silent.
@@ -108,8 +108,8 @@ fn searchable(directory: &Path) -> io::Result<()> {
 /// The `mkpath` argument selects how many components may be created, mirroring
 /// upstream `get_local_name()`: without `--mkpath` a single `do_mkdir(dest_path)`
 /// creates only the final component and a missing ancestor is a fatal ENOENT
-/// (`main.c:800,809`), whereas `--mkpath` first runs `make_path(dest_path, ...)`
-/// to build the whole leading chain (`main.c:749`).
+/// (`main.c:849,863`), whereas `--mkpath` first runs `make_path(dest_path, ...)`
+/// to build the whole leading chain (`main.c:778`).
 pub(crate) fn ensure_destination_directory(
     destination_path: &Path,
     state: &mut DestinationState,
@@ -141,8 +141,8 @@ pub(crate) fn ensure_destination_directory(
 /// Builds the missing leading directories of a single-entry destination under
 /// `--mkpath`, through the ownership walk like the destination itself.
 ///
-/// upstream: main.c:757-760 - make_path(dest_path, MKP_DROP_NAME); a failure
-/// reports `mkdir %s failed` for the whole destination (main.c:819) and exits
+/// upstream: main.c:789-792 - make_path(dest_path, MKP_DROP_NAME); a failure
+/// reports `mkdir %s failed` for the whole destination (main.c:873) and exits
 /// RERR_FILEIO. A refusal of a foreign-owned symlink is reported as the
 /// `change_dir#3` upstream prints after its make_path() followed the link.
 pub(crate) fn make_single_entry_parent(
@@ -161,7 +161,7 @@ pub(crate) fn make_single_entry_parent(
 /// The entry that enters a destination this run created: `--mkpath` re-stats
 /// what make_path() built and enters it as an existing directory.
 ///
-/// upstream: main.c:757-781 (`change_dir#1`) and main.c:817-839
+/// upstream: main.c:789-813 (`change_dir#1`) and main.c:871-893
 /// (`change_dir#2`).
 pub(crate) const fn created_destination_entry(mkpath: bool) -> DestinationEntry {
     if mkpath {
@@ -174,7 +174,7 @@ pub(crate) const fn created_destination_entry(mkpath: bool) -> DestinationEntry 
 /// Creates the destination directory, its leading directories too under
 /// `--mkpath`.
 ///
-/// upstream: main.c:759 vs main.c:817 - `--mkpath` runs `make_path()` (full
+/// upstream: main.c:791 vs main.c:871 - `--mkpath` runs `make_path()` (full
 /// chain) while the plain path does a single `do_mkdir(dest_path)` that fails
 /// with ENOENT when a leading directory is absent. Both modes are
 /// `ACCESSPERMS` under the umask.
@@ -189,7 +189,7 @@ pub(crate) const fn created_destination_entry(mkpath: bool) -> DestinationEntry 
 /// A relative `--mkpath` destination takes upstream's own confined arm
 /// instead: each component is created beneath the cwd through the walk that
 /// follows in-tree symlinks and fails with `ELOOP` on one that leaves the
-/// tree (syscall.c:2306-2332 `do_mkdir_at()`, util1.c:210-280 `make_path()`).
+/// tree (syscall.c:2640-2666 `do_mkdir_at()`, util1.c:211-281 `make_path()`).
 #[cfg(unix)]
 fn create_destination(path: &Path, mkpath: bool) -> io::Result<()> {
     const ACCESSPERMS: u32 = 0o777;
@@ -223,17 +223,17 @@ fn create_destination_plainly(path: &Path, mkpath: bool) -> io::Result<()> {
 /// The ownership walk refuses a foreign-owned symlink with `ELOOP`, after
 /// printing upstream's refusal line; upstream reports that same refusal from
 /// the `change_dir()` after its mkdir, so it keeps that line. Every other
-/// failure is the mkdir's own: `mkdir %s failed`, RERR_FILEIO (main.c:819).
+/// failure is the mkdir's own: `mkdir %s failed`, RERR_FILEIO (main.c:873).
 fn creation_error(path: &Path, mkpath: bool, error: io::Error) -> LocalCopyError {
     if is_symlink_refusal(path, mkpath, &error) {
         LocalCopyError::destination_entry_failed(created_destination_entry(mkpath), path, error)
     } else if mkpath {
-        // upstream: main.c:760 - make_path()'s failure jumps to `mkdir_error`
+        // upstream: main.c:792 - make_path()'s failure jumps to `mkdir_error`
         // before the trailing slash is cut, so the operand is named as given.
         LocalCopyError::destination_mkdir_failed(path, error)
     } else {
-        // upstream: main.c:810 - `*cp = '\0'` lops the trailing slash before the
-        // plain do_mkdir() at main.c:817.
+        // upstream: main.c:864 - `*cp = '\0'` lops the trailing slash before the
+        // plain do_mkdir() at main.c:871.
         LocalCopyError::destination_mkdir_failed(path.components().collect::<PathBuf>(), error)
     }
 }
@@ -262,8 +262,8 @@ fn is_symlink_refusal(_path: &Path, _mkpath: bool, _error: &io::Error) -> bool {
 /// When an `--iconv` converter is supplied, the source filename component
 /// `name` is transcoded with [`transcode_filename_component`] before being
 /// appended to `destination_base`. This mirrors upstream rsync's
-/// `flist.c:2000-2023` (sender) + `flist.c:1058-1072` (receiver) composition
-/// in local-copy mode (`rsync.c:118-140`).
+/// `flist.c:2073-2096` (sender) + `flist.c:1079-1093` (receiver) composition
+/// in local-copy mode (`rsync.c:124-146`).
 pub(super) fn compute_target_path(
     destination_path: &Path,
     destination_base: &Path,

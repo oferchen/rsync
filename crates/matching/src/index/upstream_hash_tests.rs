@@ -43,7 +43,7 @@ fn bucket_follows_sum2hash() {
     assert_eq!(upstream_bucket(sum, 65_541), (sum % 65_541) as usize);
 }
 
-/// A window whose bucket is empty is not a hash hit (match.c:216-218 jumps
+/// A window whose bucket is empty is not a hash hit (match.c:239-242 jumps
 /// to `null_hash` before `hash_hits++`).
 #[test]
 fn an_empty_bucket_is_not_a_hash_hit() {
@@ -62,7 +62,7 @@ fn an_empty_bucket_is_not_a_hash_hit() {
 }
 
 /// A matching window is one hash hit and no false alarm: the walk stops at
-/// the first strong match (match.c:271-345).
+/// the first strong match (match.c:303-381).
 #[test]
 fn a_strong_match_is_one_hit_without_false_alarms() {
     let index = index_over(&[b'a'; 4096]);
@@ -78,7 +78,7 @@ fn a_strong_match_is_one_hit_without_false_alarms() {
 }
 
 /// A window with the basis's weak sum but other content is a false alarm
-/// for every chain candidate it is compared against (match.c:268-271). The
+/// for every chain candidate it is compared against (match.c:300-303). The
 /// short final block has another weak sum, so it is never compared.
 /// Raising bytes 0 and 3 and lowering 1 and 2 by one keeps both halves of
 /// the rolling sum while changing the strong sum.
@@ -109,7 +109,7 @@ fn a_weak_collision_is_a_false_alarm_per_candidate() {
 }
 
 /// The walk stops after `MAX_CHAIN_LEN` same-sum candidates, so no further
-/// false alarms are counted (match.c:250).
+/// false alarms are counted (match.c:287).
 #[test]
 fn the_chain_walk_is_capped() {
     // Build > MAX_CHAIN_LEN distinct blocks with the same weak checksum so
@@ -139,7 +139,7 @@ fn the_chain_walk_is_capped() {
 }
 
 /// Under `--inplace` a block behind the cursor that never matched at its
-/// own offset leaves the chain for good (match.c:233-237).
+/// own offset leaves the chain for good (match.c:260-264).
 #[test]
 fn inplace_unlinks_blocks_behind_the_cursor() {
     let index = index_over(&[b'a'; 4096]);

@@ -2,13 +2,13 @@
 //! emitting backward block matches.
 //!
 //! The receiver writes such a resume in place into the partial file
-//! (`receiver.c:1153-1155` `one_inplace`, `:1212-1213`), so the sender has to
-//! treat the basis as one being overwritten: `sender.c:629` sets
+//! (`receiver.c:1294-1296` `one_inplace`, `:1356-1357`), so the sender has to
+//! treat the basis as one being overwritten: `sender.c:688` sets
 //! `updating_basis_file` from `inplace_partial && fnamecmp_type ==
 //! FNAMECMP_PARTIAL_DIR`, and `match.c` then refuses a block that lies behind
 //! the write position. `inplace_partial` is the negotiated
-//! `CF_INPLACE_PARTIAL_DIR` capability alone (`compat.c:789-790`). A pull
-//! client never forwards `--partial-dir` to the server (`options.c:3062`), so a
+//! `CF_INPLACE_PARTIAL_DIR` capability alone (`compat.c:814-815`). A pull
+//! client never forwards `--partial-dir` to the server (`options.c:3622`), so a
 //! sender that also demanded a local partial dir never set the flag, matched
 //! every reversed block, and corrupted an upstream receiver's in-place
 //! reconstruction (measured against rsync 3.5.1 on a 2 MiB file: "failed

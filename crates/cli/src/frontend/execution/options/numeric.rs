@@ -67,7 +67,7 @@ pub(crate) fn parse_timeout_argument(value: &OsStr) -> Result<TransferTimeout, M
 /// Parses the `--max-delete` argument into a non-negative deletion cap.
 ///
 /// A leading `+` prefix is permitted and ignored. Mirroring upstream
-/// (`options.c:2308-2311`), a negative value is not an error: it is clamped to
+/// (`options.c:2759-2762`), a negative value is not an error: it is clamped to
 /// `0` ("no deletions") and parsing continues. Deletion itself is still gated on
 /// an explicit `--delete*`, so a clamped cap of `0` only takes effect when
 /// deletion is already enabled.
@@ -111,11 +111,11 @@ pub(crate) fn parse_max_delete_argument(value: &OsStr) -> Result<u64, Message> {
 /// Parses the `--checksum-seed` argument as a signed `i32`.
 ///
 /// A leading `+` prefix is permitted and ignored. Negative values are accepted:
-/// upstream declares `int checksum_seed` (options.c:151) and parses the option
-/// with `POPT_ARG_INT` (options.c:861), which popt accepts over the full
+/// upstream declares `int checksum_seed` (options.c:170) and parses the option
+/// with `POPT_ARG_INT` (options.c:913), which popt accepts over the full
 /// `INT_MIN..=INT_MAX` range and rejects outside it with `POPT_ERROR_OVERFLOW`
 /// (popt/popt.c poptSaveArg). The emitter then forwards it with `"%d"`
-/// (options.c:3057), so a value outside `i32` could never be parsed by a peer.
+/// (options.c:3617), so a value outside `i32` could never be parsed by a peer.
 pub(crate) fn parse_checksum_seed_argument(value: &OsStr) -> Result<i32, Message> {
     let text = value.to_string_lossy();
     let trimmed = text.trim_matches(|ch: char| ch.is_ascii_whitespace());
@@ -151,8 +151,8 @@ pub(crate) fn parse_checksum_seed_argument(value: &OsStr) -> Result<i32, Message
 ///
 /// A leading `+` prefix is permitted and ignored. A negative value is accepted
 /// and requests upstream's nanosecond-exact mtime comparison
-/// (`modify_window < 0`, util1.c:1748); upstream parses this option as a signed
-/// `int` (options.c:669, `POPT_ARG_INT`).
+/// (`modify_window < 0`, util1.c:1871); upstream parses this option as a signed
+/// `int` (options.c:702, `POPT_ARG_INT`).
 pub(crate) fn parse_modify_window_argument(value: &OsStr) -> Result<i64, Message> {
     let text = value.to_string_lossy();
     let trimmed = text.trim_matches(|ch: char| ch.is_ascii_whitespace());

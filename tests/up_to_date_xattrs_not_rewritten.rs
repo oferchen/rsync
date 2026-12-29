@@ -1,10 +1,10 @@
 //! Up-to-date files and directories keep their xattrs untouched on a resync.
 //!
 //! For a quick-check match upstream calls set_file_attrs() with a NULL
-//! fnamecmp (generator.c:2288), and for an existing directory it does the same
-//! (generator.c:1932), so set_xattr() is skipped (rsync.c:715). Xattrs that
+//! fnamecmp (generator.c:2726), and for an existing directory it does the same
+//! (generator.c:2331), so set_xattr() is skipped (rsync.c:739). Xattrs that
 //! differ are reported with ITEM_REPORT_XATTR and applied when the sender
-//! echoes the item (receiver.c:918-923). Rewriting every up-to-date entry's
+//! echoes the item (receiver.c:992-997). Rewriting every up-to-date entry's
 //! xattrs costs one setxattr per entry and moves its ctime, which backup tools
 //! read as a change. The cells cover a push and a pull, with and without
 //! incremental recursion, since directories take a different receiver path in

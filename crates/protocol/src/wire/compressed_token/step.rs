@@ -28,7 +28,7 @@ use super::{CHUNK_SIZE, CompressedToken, DEFLATED_DATA, END_FLAG, TOKEN_REL};
 /// `token.c:528 invalid_compressed_token()` -> `exit_cleanup(RERR_PROTOCOL)`.
 const MAX_TOKEN_INDEX: i32 = 0x7fff_fffe;
 
-/// upstream: token.c:528 invalid_compressed_token() - every token index
+/// upstream: token.c:531 invalid_compressed_token() - every token index
 /// bounds failure prints this line and exits RERR_PROTOCOL (2).
 fn invalid_compressed_token() -> io::Error {
     crate::protocol_violation::protocol_violation("invalid token number in compressed stream")

@@ -52,7 +52,7 @@ printf "example\tvia connect program\n@RSYNCD: EXIT\n"
 
 /// Lists the modules of `user@HOST::`, with the port taken from `--port`.
 ///
-/// upstream: options.c:3398 - a second `:` right after the host makes a
+/// upstream: options.c:3905 - a second `:` right after the host makes a
 /// daemon operand. `HOST:PORT::` is not one: the host ends at the first `:`,
 /// so 3.5.2 hands it to the remote shell with the path `PORT::`.
 fn list_with_legacy_syntax(host: &str, port: u16) {

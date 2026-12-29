@@ -5,8 +5,8 @@
 //! or write it, at the destination or because the source has such a mode, nothing
 //! could be written below it otherwise.
 //!
-//! upstream: `rsync-3.5.2/generator.c:1932-1949` sets the mode and adds `S_IRWXU`,
-//! `generator.c:2638-2643` gives back a mode without `S_IWUSR`.
+//! upstream: `generator.c:1932-1949` sets the mode and adds `S_IRWXU`,
+//! `generator.c:3084-3089` gives back a mode without `S_IWUSR`.
 #![cfg(unix)]
 
 use engine::local_copy::{LocalCopyExecution, LocalCopyOptions, LocalCopyPlan};

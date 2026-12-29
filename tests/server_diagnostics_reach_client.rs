@@ -6,16 +6,16 @@
 //! the server's lines on its own stdout:
 //!
 //! ```c
-//! /* log.c:344-346 */ case FINFO: if (quiet) return; break;
-//! /* log.c:357-366 */ if (am_server && msgs2stderr != 1 && ...) {
+//! /* log.c:613-615 */ case FINFO: if (quiet) return; break;
+//! /* log.c:626-635 */ if (am_server && msgs2stderr != 1 && ...) {
 //!                         ... if (send_msg(msg, buf, len, !is_utf8)) return; }
 //! ```
 //!
 //! What the server emits is decided by the `-v` letters the client forwards
-//! (`options.c:2801`) and, for a daemon, capped at the module's
-//! `max verbosity` (`clientserver.c:1223` -> `options.c:546-572`, default 1 per
+//! (`options.c:3355`) and, for a daemon, capped at the module's
+//! `max verbosity` (`clientserver.c:1268` -> `options.c:575-601`, default 1 per
 //! `daemon-parm.txt:51`). The client never forwards `--debug=`
-//! (`options.c:3126-3130`); explicit server debug arrives only via `-M`.
+//! (`options.c:3694-3698`); explicit server debug arrives only via `-M`.
 //!
 //! The marker lines are server-only: a push runs the receiver on the server
 //! (`recv_file_name(...)`, `DEBUG_GTE(FLIST, 2)`, debug_verbosity row 3) and a
@@ -121,8 +121,8 @@ fn ssh_pull_server_debug_reaches_client_at_vvv_only() {
     assert!(!ssh_pull(&["-vv"]).contains(PULL_MARKER));
 }
 
-/// A quiet client packs `q` (options.c:2804-2805) and the server drops its
-/// FINFO lines before framing them (log.c:344-346).
+/// A quiet client packs `q` (options.c:3358-3359) and the server drops its
+/// FINFO lines before framing them (log.c:613-615).
 #[test]
 fn ssh_quiet_server_sends_no_info() {
     assert!(!ssh_push(&["-vvv", "-q"]).contains(PUSH_MARKER));
@@ -188,7 +188,7 @@ fn daemon_transfer(max_verbosity: u8, flags: &[&str], push: bool) -> Option<(Str
 }
 
 /// A module that allows `-vvv` frames the worker's debug line to the client,
-/// and the daemon still logs it (log.c:312-332 `logit()` before the send).
+/// and the daemon still logs it (log.c:588-601 `logit()` before the send).
 #[test]
 fn daemon_server_debug_reaches_client_when_max_verbosity_allows() {
     let Some((stdout, log)) = daemon_push(3, &["-vvv"]) else {
@@ -200,7 +200,7 @@ fn daemon_server_debug_reaches_client_when_max_verbosity_allows() {
 }
 
 /// The default `max verbosity = 1` caps the worker below row 3, so `-vvv`
-/// produces no server debug at all (clientserver.c:1223).
+/// produces no server debug at all (clientserver.c:1268).
 #[test]
 fn default_max_verbosity_suppresses_server_debug() {
     let Some((stdout, _)) = daemon_push(1, &["-vvv"]) else {
@@ -212,7 +212,7 @@ fn default_max_verbosity_suppresses_server_debug() {
 
 /// `-M--debug=flist2` reaches the worker's argv, applies at USER priority and
 /// is capped per flag: rows <= 1 hold no FLIST2, rows <= 4 do
-/// (options.c:546-572).
+/// (options.c:575-601).
 #[test]
 fn remote_option_debug_is_applied_and_capped_per_flag() {
     let Some((capped, _)) = daemon_push(1, &["-v", "-M--debug=flist2"]) else {
@@ -254,9 +254,9 @@ fn daemon_sender_debug_reaches_client_and_daemon_log() {
 ///
 /// `seccomp` and `landlock` are oc-only debug words that no `-v` row sets, so
 /// `-vvv` prints no sandbox line, as in rsync 3.5.2. The client never
-/// forwards `--debug=` (options.c:3126-3130); it arrives via `-M`. The module's
+/// forwards `--debug=` (options.c:3694-3698); it arrives via `-M`. The module's
 /// `max verbosity` then caps each word at the highest level any row
-/// `0..=max` gives it (options.c:546-572, applied at clientserver.c:1232), so
+/// `0..=max` gives it (options.c:574-600, applied at clientserver.c:1268), so
 /// a word in no row is zeroed at any `max verbosity` up to `MAX_VERBOSITY`
 /// (5) and survives only above it, where nothing is capped.
 fn assert_daemon_sandbox_decision_reaches_client(layer: &str) {

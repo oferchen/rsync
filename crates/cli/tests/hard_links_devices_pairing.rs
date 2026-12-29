@@ -1,14 +1,14 @@
 //! Oracle cells: `-H`/`--no-hard-links`, the device and special pairs and
 //! `-D`/`--no-D` combine the way rsync 3.5.2 combines them.
 //!
-//! upstream: options.c:682-688 declare `--devices`, `--write-devices` and
+//! upstream: options.c:714-720 declare `--devices`, `--write-devices` and
 //! `--specials` as POPT_ARG_VAL pairs with their `--no-` forms, so the last one
 //! wins. `-a` and `-D` set devices and specials together and `--no-D` clears
-//! both, each at its own position (options.c:1700-1709). `-H` is a counter that
-//! `--no-hard-links`/`--no-H` reset (options.c:704-706, :1716-1717), and a count
-//! above 1 doubles the `H` letter a client sends (options.c:2909-2913).
+//! both, each at its own position (options.c:1932-1941). `-H` is a counter that
+//! `--no-hard-links`/`--no-H` reset (options.c:736-738, :1948-1949), and a count
+//! above 1 doubles the `H` letter a client sends (options.c:3398-3402).
 //! server_options() sends `D` for devices and `--no-specials`/`--specials` to
-//! say what specials do relative to it (options.c:2918-2919, :3002-3007).
+//! say what specials do relative to it (options.c:3407-3408, :3491-3496).
 #![cfg(unix)]
 
 use std::fs;

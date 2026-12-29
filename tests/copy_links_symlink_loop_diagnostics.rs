@@ -2,7 +2,7 @@
 //!
 //! Upstream has no symlink-cycle detector. Under `--copy-links` every entry
 //! is stat'ed through `readlink_stat()`, and a failure is handled in
-//! `make_file()` (`flist.c:1658-1697`): the entry is dropped, `io_error |=
+//! `make_file()` (`flist.c:1721-1760`): the entry is dropped, `io_error |=
 //! IOERR_GENERAL`, the walk goes on, and the run exits `RERR_PARTIAL` (23).
 //! ENOENT prints `symlink has no referent: <name>`; any other errno - ELOOP for
 //! a cycle - prints `readlink_stat(<name>) failed: <strerror> (<errno>)`. The
@@ -21,7 +21,7 @@
 //! ```
 //!
 //! The ancestor case pins only the bound, the ELOOP text and the exit code:
-//! upstream stats each entry through the held scan dirfd (`flist.c:457-471`
+//! upstream stats each entry through the held scan dirfd (`flist.c:476-490`
 //! `scan_link_stat()`), so it reaches the kernel limit one level deeper, in
 //! `opendir`, than a full-path stat does.
 

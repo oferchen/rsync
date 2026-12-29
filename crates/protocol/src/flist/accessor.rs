@@ -17,8 +17,8 @@ use super::entry::FileType;
 /// # Upstream Reference
 ///
 /// The field set mirrors upstream rsync's `struct file_struct` plus its
-/// conditional `union file_extras` slots (upstream: `rsync.h:860-871`,
-/// `rsync.h:829-835`).
+/// conditional `union file_extras` slots (upstream: `rsync.h:928-939`,
+/// `rsync.h:875-881`).
 pub trait FileEntryAccessor {
     // -- Path accessors --
 

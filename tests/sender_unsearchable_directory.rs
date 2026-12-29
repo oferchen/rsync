@@ -1,17 +1,17 @@
 //! A source tree holding a directory that is readable but not searchable
 //! (mode `0400`), copied locally and pushed.
 //!
-//! rsync 3.5.2 chooses between two scans (`flist.c:2355-2361`). The default
+//! rsync 3.5.2 chooses between two scans (`flist.c:2410-2416`). The default
 //! is `secure_opendir()`: a traversal-only descriptor, then
-//! `openat(fd, ".", O_RDONLY | O_DIRECTORY)` (`flist.c:2257-2295`,
-//! `syscall.c:3172`, `:3218`). Resolving `"."` needs the directory's search
+//! `openat(fd, ".", O_RDONLY | O_DIRECTORY)` (`flist.c:2334-2379`,
+//! `syscall.c:3661`, `:3698`). Resolving `"."` needs the directory's search
 //! bit, so the scan fails with `opendir ... failed: Permission denied`, even
 //! for an empty directory that 3.5.2 copied silently. The symlink-following
 //! modes and the `--insecure-links` opt-out keep the legacy `opendir()`, and
-//! `--files-from` opens its leaf readable (`syscall.c:593-605`). Those scans
+//! `--files-from` opens its leaf readable (`syscall.c:767-783`). Those scans
 //! list the directory, and each entry's own stat then fails as
-//! `readlink_stat(...) failed` (`flist.c:1693`). `-d` without `-r` never
-//! opens a subdirectory at all (`flist.c:2992`).
+//! `readlink_stat(...) failed` (`flist.c:1756`). `-d` without `-r` never
+//! opens a subdirectory at all (`flist.c:3090`).
 //!
 //! The fixture is `s/b` (0400, holding `inner`), `s/x` (0400, empty) and
 //! `s/c/g`, copied locally and pushed over a remote-shell shim. Every cell asserts the exact

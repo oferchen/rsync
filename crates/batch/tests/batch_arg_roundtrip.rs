@@ -15,7 +15,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `batch.c:291-348 write_batch_shell_file()` - the emit side this mirrors.
+//! - `batch.c:292-349 write_batch_shell_file()` - the emit side this mirrors.
 //! - `batch.c:164-198 write_arg()` - the single-quote wrapping being round-tripped.
 
 #![cfg(unix)]

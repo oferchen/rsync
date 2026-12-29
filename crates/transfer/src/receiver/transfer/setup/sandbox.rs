@@ -27,12 +27,12 @@ use std::sync::Arc;
 ///
 /// # Upstream Reference
 ///
-/// - `syscall.c:117-131` - `secure_relpath_active()` short-circuits to `0`
+/// - `syscall.c:136-150` - `secure_relpath_active()` short-circuits to `0`
 ///   under `symlink_optout_allowed()` before any of its other tests, and the
 ///   comment above it records why the receiver is included.
-/// - `receiver.c:441`, `receiver.c:1221` - the two receiver consumers, each
+/// - `receiver.c:462`, `receiver.c:1365` - the two receiver consumers, each
 ///   choosing the secure open only when that gate is active.
-/// - `syscall.c:139-144` - `symlink_optout_allowed()` reads the served
+/// - `syscall.c:158-163` - `symlink_optout_allowed()` reads the served
 ///   module's `insecure links` for a daemon and `--insecure-links` otherwise;
 ///   `fast_io::confinement::session_optout_allowed` is oc's port of it.
 #[cfg(unix)]
@@ -62,15 +62,15 @@ pub(super) fn confinement_opted_out() -> bool {
 /// first-run transfers where the destination is created later in
 /// `ensure_relative_parents` / `create_directories`. `--debug=recv2`
 /// reaches them, matching upstream, whose `-v` ladder likewise never
-/// raises RECV past 1 (`options.c:248` `debug_verbosity[3]`).
+/// raises RECV past 1 (`options.c:273` `debug_verbosity[3]`).
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1093` - `use_secure_symlinks = am_daemon &&
+/// - `clientserver.c:1133` - `use_secure_symlinks = am_daemon &&
 ///   (!am_chrooted || module_dirlen)`
-/// - `receiver.c:165` - the `if (!am_daemon || ...)` plain-open arm of
+/// - `receiver.c:186` - the `if (!am_daemon || ...)` plain-open arm of
 ///   `secure_basis_open()`
-/// - `syscall.c:163` - `confinement_root()` is `module_dir` only for a daemon
+/// - `syscall.c:183` - `confinement_root()` is `module_dir` only for a daemon
 ///
 /// A destination pinned by [`pin_operator_destination`] is carried on its
 /// pinned descriptor, so the sandbox root is the directory the ownership walk
@@ -106,7 +106,7 @@ pub(super) fn open_sandbox_for_dest(dest_dir: &Path) -> Option<Arc<fast_io::DirS
 /// the metadata `DestinationRoot` - is then answered with the walked
 /// descriptor, which is oc's form of upstream's `fchdir()` into it.
 ///
-/// upstream: `rsync-3.5.2/util1.c:1385-1392` - `fchdir(dfd)` after the walk.
+/// upstream: `util1.c:1507-1514` - `fchdir(dfd)` after the walk.
 #[cfg(unix)]
 pub(super) fn pin_operator_destination(spelling: &Path, anchor: Option<OwnedFd>) -> io::Result<()> {
     fast_io::confinement::clear_destination_root();
@@ -143,13 +143,13 @@ pub(super) fn pin_operator_destination(spelling: &Path, anchor: Option<OwnedFd>)
 ///
 /// # Upstream Reference
 ///
-/// - `syscall.c:102-107` - `open_anchor_dirfd()` uses a plain `openat`; the
-///   comment at `syscall.c:3336-3340` records why ("Absolute basedir:
+/// - `syscall.c:121-126` - `open_anchor_dirfd()` uses a plain `openat`; the
+///   comment at `syscall.c:3816-3820` records why ("Absolute basedir:
 ///   operator-trusted").
-/// - `syscall.c:3032` - `ds_descend()` walks the untrusted remainder, and
-///   `syscall.c:3094-3105` splices a *relative* in-tree symlink target back
+/// - `syscall.c:3506` - `ds_descend()` walks the untrusted remainder, and
+///   `syscall.c:3568-3579` splices a *relative* in-tree symlink target back
 ///   into the walk rather than refusing it.
-/// - `main.c:778` - the daemon reaches the same state by `change_dir()`
+/// - `main.c:810` - the daemon reaches the same state by `change_dir()`
 ///   onto the module root before serving.
 #[cfg(unix)]
 pub(super) fn open_sandbox_for_dest_anchored(
@@ -211,7 +211,7 @@ pub(super) fn open_sandbox_for_dest_anchored(
             // running, but without the per-component confinement its role
             // is supposed to have. Upstream confines exactly this role
             // (`use_secure_symlinks = am_daemon && (!am_chrooted ||
-            // module_dirlen)`, clientserver.c:1093), so degrading is worth
+            // module_dirlen)`, clientserver.c:1133), so degrading is worth
             // saying out loud.
             //
             // Warning, not debug, because a daemon silently losing its
@@ -219,10 +219,10 @@ pub(super) fn open_sandbox_for_dest_anchored(
             // because `debug_log!` would be unreachable: `--debug=recv2`
             // reaches level 2 (measured). What the `-v` ladder alone cannot
             // reach is upstream's own arrangement - `debug_verbosity[3]`
-            // (options.c:248) sets RECV to 1 and no later level raises it -
+            // (options.c:273) sets RECV to 1 and no later level raises it -
             // so a debug channel here would be invisible to `-vvvvv`, which
             // is what an operator actually reaches for. upstream: FWARNING is
-            // dispatched by rwrite() (log.c:341) and is not verbosity-gated.
+            // dispatched by rwrite() (log.c:610) and is not verbosity-gated.
             logging::warn_log!(
                 "receiver: could not anchor destination '{}' under module \
                  root '{}': {err}; continuing without path confinement",
@@ -234,7 +234,7 @@ pub(super) fn open_sandbox_for_dest_anchored(
     }
 }
 
-// upstream: clientserver.c:1097 - `use_secure_symlinks = am_daemon &&
+// upstream: clientserver.c:1133 - `use_secure_symlinks = am_daemon &&
 // (!am_chrooted || module_dirlen)`, the gating the chdir-symlink-race fix
 // mirrors. Tests below verify the anchored daemon branch confines the
 // peer-supplied tail beneath the operator's module root, while the plain
@@ -249,7 +249,7 @@ mod symlink_race_tests {
     /// link, so the receiver takes `None` and keeps running on the path-based
     /// syscalls - which follow the link, exactly as upstream's
     /// `secure_basis_open()` plain-open arm does for `am_daemon == 0`
-    /// (receiver.c:165).
+    /// (receiver.c:186).
     ///
     /// Returning `Err` here instead is what made `oc-rsync -a rsync://h/m/ DEST`
     /// exit 23 on a symlinked `DEST` that real rsync 3.5.0 transfers into.
@@ -283,7 +283,7 @@ mod symlink_race_tests {
 
     /// The operator's own module root may sit behind a symlink - `path =
     /// /srv/backup` where `/srv -> /mnt/srv` is an ordinary layout. Upstream
-    /// opens that anchor with a plain `openat` (`syscall.c:102-107`), so every
+    /// opens that anchor with a plain `openat` (`syscall.c:121-126`), so every
     /// transfer through it must succeed.
     ///
     /// ⚠ The symlink is planted **explicitly**. A bare `TempDir` proves
@@ -367,7 +367,7 @@ mod symlink_race_tests {
     /// and returns `Ok(None)`, and the receiver then falls back to
     /// **path-based** syscalls that resolve straight through the planted
     /// symlink. The escape is loud but it is not refused. Closing that needs
-    /// the per-component resolver (`ds_descend`, `syscall.c:3032-3106`),
+    /// the per-component resolver (`ds_descend`, `syscall.c:3506-3580`),
     /// which follows a relative in-tree target and refuses an absolute or
     /// escaping one. This test pins both arms so the
     /// gap cannot widen unnoticed and so the Linux contract cannot regress.
@@ -412,7 +412,7 @@ mod symlink_race_tests {
     /// The other half of the same policy: a symlinked *subdirectory* inside
     /// the module is ordinary content and must transfer. upstream:
     /// `ds_descend()` splices a relative in-tree target back into the walk
-    /// (`syscall.c:3094-3105`) rather than refusing it.
+    /// (`syscall.c:3568-3579`) rather than refusing it.
     ///
     /// ⚠ KNOWN GAP, not intended behaviour, same cause as the escape test
     /// above and the same owner. Without `openat2` the walk
@@ -472,7 +472,7 @@ mod symlink_race_tests {
 
 /// The `insecure links` opt-out reaches the RECEIVER, not just the sender.
 ///
-/// Upstream's `secure_relpath_active()` (`syscall.c:117-131`) short-circuits to
+/// Upstream's `secure_relpath_active()` (`syscall.c:136-150`) short-circuits to
 /// `0` under `symlink_optout_allowed()` before every other test, and the
 /// comment above it says why in upstream's own words: without that, "an
 /// opted-out module still confined receiver writes/stats through a pre-existing

@@ -48,7 +48,7 @@ use super::constants::{
 ///
 /// # Upstream Reference
 ///
-/// See `flist.c:send_file_entry()` lines 869-882
+/// See `flist.c:send_file_entry()` lines 890-903
 pub fn encode_flags<W: Write>(
     writer: &mut W,
     xflags: u32,
@@ -91,7 +91,7 @@ pub fn encode_flags<W: Write>(
 
 /// Encodes the end-of-list marker.
 ///
-/// upstream: `flist.c:write_end_of_flist()` lines 2624-2633.
+/// upstream: `flist.c:write_end_of_flist()` lines 2712-2721.
 ///
 /// # Arguments
 ///
@@ -177,7 +177,7 @@ pub fn encode_end_marker<W: Write>(
 ///
 /// # Upstream Reference
 ///
-/// See `flist.c:send_file_entry()` lines 884-890
+/// See `flist.c:send_file_entry()` lines 905-911
 pub fn encode_name<W: Write>(
     writer: &mut W,
     name: &[u8],
@@ -224,7 +224,7 @@ pub fn encode_name<W: Write>(
 ///
 /// # Upstream Reference
 ///
-/// See `flist.c:send_file_entry()` line 900: `write_varlong30(f, F_LENGTH(file), 3)`
+/// See `flist.c:send_file_entry()` line 921: `write_varlong30(f, F_LENGTH(file), 3)`
 pub fn encode_size<W: Write>(writer: &mut W, size: u64, protocol_version: u8) -> io::Result<()> {
     if protocol_version >= 30 {
         write_varlong(writer, size as i64, 3)
@@ -253,7 +253,7 @@ pub fn encode_size<W: Write>(writer: &mut W, size: u64, protocol_version: u8) ->
 ///
 /// # Upstream Reference
 ///
-/// See `flist.c:send_file_entry()` lines 901-906
+/// See `flist.c:send_file_entry()` lines 922-927
 pub fn encode_mtime<W: Write>(writer: &mut W, mtime: i64, protocol_version: u8) -> io::Result<()> {
     if protocol_version >= 30 {
         write_varlong(writer, mtime, 4)
@@ -372,7 +372,7 @@ pub fn encode_owner_name<W: Write>(writer: &mut W, name: &str) -> io::Result<()>
 ///
 /// # Upstream Reference
 ///
-/// See `flist.c:send_file_entry()` lines 941-956
+/// See `flist.c:send_file_entry()` lines 962-977
 pub fn encode_rdev<W: Write>(
     writer: &mut W,
     major: u32,
@@ -424,7 +424,7 @@ pub fn encode_symlink_target<W: Write>(
 ///
 /// `varint(idx)`
 pub fn encode_hardlink_idx<W: Write>(writer: &mut W, idx: u32) -> io::Result<()> {
-    // upstream: flist.c:898 - indices are bounded by flist size (< 2^31),
+    // upstream: flist.c:915 - indices are bounded by flist size (< 2^31),
     // so the as-i32 cast is safe. The decoder mirrors this with `as u32`.
     write_varint(writer, idx as i32)
 }
@@ -440,7 +440,7 @@ pub fn encode_hardlink_idx<W: Write>(writer: &mut W, idx: u32) -> io::Result<()>
 ///
 /// # Upstream Reference
 ///
-/// See `flist.c:send_file_entry()` lines 964-978
+/// See `flist.c:send_file_entry()` lines 985-999
 pub fn encode_hardlink_dev_ino<W: Write>(
     writer: &mut W,
     dev: i64,
@@ -448,7 +448,7 @@ pub fn encode_hardlink_dev_ino<W: Write>(
     same_dev: bool,
 ) -> io::Result<()> {
     if !same_dev {
-        // upstream: flist.c:970-971 - dev is sent 1-incremented so it is never zero
+        // upstream: flist.c:987-988 - dev is sent 1-incremented so it is never zero
         crate::write_longint(writer, dev + 1)?;
     }
     crate::write_longint(writer, ino)

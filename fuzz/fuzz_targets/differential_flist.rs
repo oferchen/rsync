@@ -175,12 +175,12 @@ fn build_entry(fields: &EntryFields) -> Option<FileEntry> {
 
 /// The reader's refusal of a negative file length.
 ///
-/// upstream: flist.c:1351-1354
+/// upstream: flist.c:1370-1373
 const NEGATIVE_LENGTH_REFUSAL: &str = "Offset underflow: file-length is negative";
 
 /// Whether the entry's length fits the signed 64-bit `off_t` the wire carries.
 ///
-/// A larger length is written as a negative number (upstream: flist.c:904
+/// A larger length is written as a negative number (upstream: flist.c:921
 /// writes `F_LENGTH` unchecked) and the reader refuses it, so such an entry
 /// must not round-trip. No file a sender can stat has such a length.
 fn length_fits_off_t(entry: &FileEntry) -> bool {

@@ -40,7 +40,7 @@ fn file_permissions_and_times_are_preserved() {
     let dest_meta = fs::metadata(&dest).expect("dest metadata");
     let dest_atime = test_support::file_times::atime_of(&dest_meta);
     let dest_mtime = test_support::file_times::mtime_of(&dest_meta);
-    // upstream: rsync.c:725-726 - without --atimes the destination access time
+    // upstream: rsync.c:751-752 - without --atimes the destination access time
     // is left unchanged (ATTRS_SKIP_ATIME); it must NOT be clobbered with the
     // source atime. The default options preserve times but not atimes.
     assert_ne!(
@@ -138,7 +138,7 @@ fn file_executability_can_be_preserved_without_other_bits() {
     )
     .expect("apply metadata");
 
-    // upstream: rsync.c:472-480 - source has exec bits and dest has none,
+    // upstream: rsync.c:477-485 - source has exec bits and dest has none,
     // so dest gets exec granted to whoever can already read: 0o620 has
     // owner-read so owner-exec is added, group has only write, other has
     // nothing. Result is 0o720, not 0o731 / 0o751.
@@ -176,7 +176,7 @@ fn file_executability_matches_upstream_dest_mode_fixture() {
     .expect("apply metadata");
 
     let mode = current_mode(&dest) & 0o777;
-    assert_eq!(mode, 0o705, "expected 0o705 per upstream rsync.c:457-465");
+    assert_eq!(mode, 0o705, "expected 0o705 per upstream rsync.c:477-485");
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn directory_permissions_and_times_are_preserved() {
     let dest_meta = fs::metadata(&dest).expect("dest metadata");
     let dest_atime = test_support::file_times::atime_of(&dest_meta);
     let dest_mtime = test_support::file_times::mtime_of(&dest_meta);
-    // upstream: rsync.c:725-726 - `!atimes_ndx || S_ISDIR` always sets
+    // upstream: rsync.c:751-752 - `!atimes_ndx || S_ISDIR` always sets
     // ATTRS_SKIP_ATIME for directories, so a directory's access time is never
     // written (not even under --atimes).
     assert_ne!(
@@ -290,7 +290,7 @@ fn symlink_times_are_preserved_without_following_target() {
 
     let dest_meta = fs::symlink_metadata(&dest_link).expect("dest metadata");
     let dest_mtime = test_support::file_times::mtime_of(&dest_meta);
-    // upstream: rsync.c:725-726 - without --atimes the symlink's access time is
+    // upstream: rsync.c:751-752 - without --atimes the symlink's access time is
     // left unchanged; only its mtime is written (via lutimes, without following
     // the target).
     assert_eq!(dest_mtime, mtime);
@@ -490,8 +490,8 @@ fn group_override_takes_precedence() {
 
 // GAP M8: upstream never distinguishes an explicit `--chown`/`--usermap`
 // override from the `-o`/`-a` preserve path - both set `preserve_uid` and are
-// gated by the same `change_uid = am_root && ...` check (rsync.c:655,
-// options.c:673,1906,1946). A non-root process that cannot chown must have the
+// gated by the same `change_uid = am_root && ...` check (rsync.c:667,
+// options.c:706,2227,2267). A non-root process that cannot chown must have the
 // attempt skipped, not surfaced as a fatal EPERM (exit code 23). Before this
 // fix `owner_override`/`group_override` bypassed the gate and propagated the
 // kernel's EPERM as a fatal `MetadataError`.
@@ -560,7 +560,7 @@ fn group_override_non_root_chown_to_foreign_group_is_skipped_not_fatal() {
     let original_gid = fs::metadata(&dest).expect("dest metadata").gid();
 
     // Explicit `--chown=:<foreign-group>` as a non-root process: upstream's
-    // FLAG_SKIP_GROUP gate (uidlist.c:284) drops this before it ever reaches
+    // FLAG_SKIP_GROUP gate (uidlist.c:317) drops this before it ever reaches
     // do_lchown, so oc-rsync must complete without error and leave the group
     // untouched rather than surface the kernel's EPERM as fatal.
     apply_file_metadata_with_options(
@@ -711,7 +711,7 @@ fn apply_metadata_from_file_entry_with_timestamps() {
     );
 }
 
-/// upstream: rsync.c:781 `set_times()` runs before rsync.c:812 `do_chmod_at()`,
+/// upstream: rsync.c:809 `set_times()` runs before rsync.c:843 `do_chmod_at()`,
 /// so timestamps are applied ahead of the (possibly read-only) target mode. This
 /// test drives the full `apply_metadata_with_attrs_flags_and_pre_transfer` path
 /// with both `-p` and `-t` and a read-only target mode: the resulting file must
@@ -824,7 +824,7 @@ fn apply_permissions_from_entry_no_change_when_disabled() {
 /// silently kept the temp file's `0o600` mode over ssh/daemon (e.g. a source
 /// 0o644 file corrupted to 0o600), while a local copy and upstream both land
 /// the umask-masked source mode.
-// upstream: rsync.c:464-487 dest_mode() + rsync.c:504-840 set_file_attrs().
+// upstream: rsync.c:469-492 dest_mode() + rsync.c:509-893 set_file_attrs().
 #[cfg(unix)]
 #[test]
 fn no_perms_new_file_from_entry_gets_umask_masked_source_mode() {
@@ -871,7 +871,7 @@ fn no_perms_new_file_from_entry_gets_umask_masked_source_mode() {
 /// EXISTING destination the receiver must KEEP the destination's prior
 /// permission bits (upstream `dest_mode()` `exists=true` branch), threading
 /// the pre-transfer stat so the temp file's `0o600` never leaks through.
-// upstream: rsync.c:470-471 dest_mode() exists branch.
+// upstream: rsync.c:475-476 dest_mode() exists branch.
 #[cfg(unix)]
 #[test]
 fn no_perms_existing_file_from_entry_keeps_prior_mode() {
@@ -906,11 +906,11 @@ fn no_perms_existing_file_from_entry_keeps_prior_mode() {
 }
 
 /// `--chmod` without `--perms` over an EXISTING destination: upstream tweaks
-/// the flist mode at build time (flist.c:1221-1222) and `dest_mode()`
-/// (rsync.c:470-471) then discards the tweak in favour of the destination's
+/// the flist mode at build time (flist.c:1244-1245) and `dest_mode()`
+/// (rsync.c:475-476) then discards the tweak in favour of the destination's
 /// own permission bits. Applying the tweak to the destination is the inverted
 /// composition this pin guards against.
-// upstream: flist.c:1225-1226 tweak_mode + rsync.c:464-486 dest_mode().
+// upstream: flist.c:1244-1245 tweak_mode + rsync.c:469-491 dest_mode().
 #[cfg(unix)]
 #[test]
 fn chmod_without_perms_existing_file_from_entry_keeps_prior_mode() {
@@ -948,7 +948,7 @@ fn chmod_without_perms_existing_file_from_entry_keeps_prior_mode() {
 /// and `dest_mode()`'s fresh arm then masks it by `dflt_perms` (umask 022 ->
 /// 0o755), so `F666` yields 0o644 - never the unmasked 0o666 the inverted
 /// composition (tweak after collapse) produces.
-// upstream: flist.c:1225-1226 tweak_mode + rsync.c:483-485 dest_mode() fresh arm.
+// upstream: flist.c:1244-1245 tweak_mode + rsync.c:488-490 dest_mode() fresh arm.
 #[cfg(unix)]
 #[test]
 fn chmod_without_perms_new_file_from_entry_masks_tweak_by_umask() {
@@ -984,7 +984,7 @@ fn chmod_without_perms_new_file_from_entry_masks_tweak_by_umask() {
 /// Local-copy analogue of the two entry-path pins, through
 /// `apply_dest_mode_pre_transfer`: a `--chmod` without `--perms` must ride
 /// the exists split (existing keeps its bits) instead of bypassing it.
-// upstream: receiver.c:1208 dest_mode() invocation + rsync.c:464-486.
+// upstream: receiver.c:1350 dest_mode() invocation + rsync.c:469-491.
 #[cfg(unix)]
 #[test]
 fn chmod_without_perms_pre_transfer_rides_the_exists_split() {
@@ -1042,9 +1042,9 @@ fn chmod_without_perms_pre_transfer_rides_the_exists_split() {
 /// bits under `--chmod` without `--perms` (upstream never rewrites it),
 /// while a directory this transfer created composes tweak-then-collapse and
 /// then keeps the during-transfer owner-`rwx` grant when the owner can
-/// write (generator.c:1904-1905 fixup; touch_up_dirs only restores a mode
+/// write (generator.c:2341-2342 fixup; touch_up_dirs only restores a mode
 /// lacking owner write).
-// upstream: generator.c:1893 dest_mode() for dirs + generator.c:1941-1957.
+// upstream: generator.c:2292 dest_mode() for dirs + generator.c:2341-2358.
 #[cfg(unix)]
 #[test]
 fn chmod_without_perms_directory_rides_the_exists_split() {
@@ -1098,9 +1098,9 @@ fn chmod_without_perms_directory_rides_the_exists_split() {
 }
 
 /// Non-vacuity companion: with `--perms` the tweak applies to the source
-/// mode EXACTLY - `dest_mode()` never runs (receiver.c:1198) - so the
+/// mode EXACTLY - `dest_mode()` never runs (receiver.c:1339) - so the
 /// exists split above cannot be satisfied by simply never chmodding.
-// upstream: flist.c:1225-1226 tweak_mode; preserve_perms skips dest_mode().
+// upstream: flist.c:1244-1245 tweak_mode; preserve_perms skips dest_mode().
 #[cfg(unix)]
 #[test]
 fn chmod_with_perms_applies_tweaked_source_mode_exactly() {
@@ -1150,7 +1150,7 @@ fn epoch_timestamp_zero_seconds_is_preserved() {
     let dest_atime = test_support::file_times::atime_of(&dest_meta);
     let dest_mtime = test_support::file_times::mtime_of(&dest_meta);
 
-    // upstream: rsync.c:725-726 - without --atimes the access time is left
+    // upstream: rsync.c:751-752 - without --atimes the access time is left
     // unchanged; only the epoch mtime must round-trip.
     assert_ne!(
         dest_atime, epoch_time,
@@ -1441,7 +1441,7 @@ fn birthtime_secs(path: &std::path::Path) -> i64 {
 /// Zero is a legitimate value on the wire rather than a marker for "absent".
 /// Upstream's `get_create_time()` returned 0 when the sender was a daemon running
 /// without chroot (`syscall.c`, 3.4.3-3.4.4), so every file list produced by such a
-/// daemon carries crtime 0 - and upstream stamps it, because `rsync.c:750-767`
+/// daemon carries crtime 0 - and upstream stamps it, because `rsync.c:777-795`
 /// gates only on `crtimes_ndx && !(flags & ATTRS_SKIP_CRTIME)` and then on
 /// `same_time()`, with no zero test anywhere.
 ///
@@ -1773,7 +1773,7 @@ fn fake_super_chmod_deflects_directory_real_mode() {
     }
 }
 
-// upstream: xattrs.c:1315 - regular files are deflected to 0600 (not 0700).
+// upstream: xattrs.c:1367 - regular files are deflected to 0600 (not 0700).
 #[cfg(all(unix, feature = "xattr"))]
 #[test]
 fn fake_super_chmod_deflects_regular_file_real_mode() {
@@ -1808,7 +1808,7 @@ fn fake_super_chmod_deflects_regular_file_real_mode() {
     }
 }
 
-// upstream: xattrs.c:1325-1336 - when the real mode/uid/gid already faithfully
+// upstream: xattrs.c:1387-1397 - when the real mode/uid/gid already faithfully
 // represent the intended values (a plain 0755 dir owned by the copying user),
 // set_stat_xattr writes no shim and removes any stale %stat. An unprivileged
 // same-owner fake-super copy of such a directory must leave no %stat behind.
@@ -2054,7 +2054,7 @@ fn metadata_unchanged_returns_false_on_mtime_mismatch() {
     );
 }
 
-/// upstream: generator.c:439 `mtime_differs()` -> util1.c:1744 `same_time()` -
+/// upstream: generator.c:465 `mtime_differs()` -> util1.c:1867 `same_time()` -
 /// `unchanged_attrs()` must treat two mtimes within `--modify-window` as equal.
 /// Before threading the window, oc compared the mtime exactly, so a
 /// within-window destination was mis-classified as changed and its metadata was
@@ -2125,7 +2125,7 @@ fn metadata_unchanged_honors_modify_window() {
 /// quick-check gates on; if it were wrong (or absent) a dest differing ONLY in
 /// the read-only attribute would be judged unchanged and never re-stamped. This
 /// runs on Linux to lock the mapping (0o200 clear == read-only) independent of
-/// any Windows filesystem, mirroring upstream `perms_differ()` (generator.c:461).
+/// any Windows filesystem, mirroring upstream `perms_differ()` (generator.c:502).
 #[test]
 fn windows_readonly_differs_maps_owner_write_bit() {
     // Sender mode is writable (0o644): a read-only dest differs, a writable
@@ -2243,7 +2243,7 @@ fn metadata_unchanged_ignores_perms_when_not_preserved() {
     );
 }
 
-/// upstream: generator.c:461-470 perms_differ() - without --perms,
+/// upstream: generator.c:502-511 perms_differ() - without --perms,
 /// --executability must flag an executability-presence mismatch so the
 /// receiver's quick-check skip path still runs the attribute pass. Before the
 /// fix the network attr-only path left an up-to-date 0644 file at 0644 when
@@ -2299,10 +2299,10 @@ fn metadata_unchanged_detects_executability_presence_mismatch() {
     );
 }
 
-/// upstream: generator.c:466-467 - perms_differ() under --executability
+/// upstream: generator.c:507-508 - perms_differ() under --executability
 /// compares only exec-bit PRESENCE; read/write differences and matching
 /// presence must not trigger the attribute pass, and non-regular entries are
-/// never tweaked by dest_mode() (rsync.c:472 S_ISREG check).
+/// never tweaked by dest_mode() (rsync.c:477 S_ISREG check).
 #[cfg(unix)]
 #[test]
 fn metadata_unchanged_executability_ignores_matching_presence_and_non_files() {
@@ -2369,7 +2369,7 @@ fn metadata_unchanged_returns_false_when_chmod_would_change_mode() {
 
     let entry = FileEntry::new_file("chmod-changes.txt".into(), 4, 0o644);
 
-    // With --perms, u+x tweaks the flist mode 0o644 to 0o744 (flist.c:1966),
+    // With --perms, u+x tweaks the flist mode 0o644 to 0o744 (flist.c:2039),
     // which differs from the destination's 0o644.
     let chmod = crate::ChmodModifiers::parse("u+x").expect("parse chmod");
     let opts = MetadataOptions::new()
@@ -2387,7 +2387,7 @@ fn metadata_unchanged_returns_false_when_chmod_would_change_mode() {
     );
 }
 
-/// Without `--perms`, `dest_mode()` (rsync.c:470-471) keeps an existing
+/// Without `--perms`, `dest_mode()` (rsync.c:475-476) keeps an existing
 /// destination's own permission bits - the `--chmod` tweak is discarded - so
 /// the quick-check must report the metadata unchanged even though the tweak
 /// would alter the mode.
@@ -2565,7 +2565,7 @@ fn metadata_unchanged_returns_true_when_group_override_matches() {
 }
 
 /// `metadata_unchanged` mirrors upstream `unchanged_attrs()`
-/// (generator.c:474-512), which never compares atime. A differing atime must
+/// (generator.c:552-590), which never compares atime. A differing atime must
 /// not demote a `--link-dest` basis or turn an `--ignore-existing` notice into
 /// "(attr change)".
 #[cfg(unix)]
@@ -2638,7 +2638,7 @@ fn atime_of(path: &Path) -> (i64, i64) {
     (meta.atime(), meta.atime_nsec())
 }
 
-/// upstream: rsync.c:740-742 - the atime leg of set_file_attrs() compares
+/// upstream: rsync.c:767-769 - the atime leg of set_file_attrs() compares
 /// `same_time(st_atime, 0, file_atime, 0)`: whole seconds, window-aware, with
 /// ATTRS_ACCURATE_TIME forcing the stamp and directories always skipped.
 #[cfg(unix)]
@@ -2727,12 +2727,12 @@ fn atime_needs_set_mirrors_set_file_attrs_atime_leg() {
             w0,
             accurate
         ),
-        "a directory is never atime-stamped (rsync.c:731 S_ISDIR)"
+        "a directory is never atime-stamped (rsync.c:757 S_ISDIR)"
     );
 }
 
-/// upstream: generator.c:2288 passes ATTRS_ACCURATE_TIME on a -c match, so
-/// rsync.c:742 re-stamps atime even when the stat taken before the checksum
+/// upstream: generator.c:2726 passes ATTRS_ACCURATE_TIME on a -c match, so
+/// rsync.c:769 re-stamps atime even when the stat taken before the checksum
 /// read already matched. The read itself may have bumped atime since, so the
 /// apply must not trust that stale stat to skip the utimes.
 #[cfg(unix)]
@@ -2758,8 +2758,8 @@ fn accurate_time_restamps_atime_despite_a_matching_stale_stat() {
     assert_eq!(atime_of(&dest), (1_650_000_000, 0));
 }
 
-/// upstream: rsync.c:723-724 sets only ATTRS_SKIP_MTIME without --times; the
-/// atime leg (rsync.c:740-749) still runs, and set_times() writes the
+/// upstream: rsync.c:749-750 sets only ATTRS_SKIP_MTIME without --times; the
+/// atime leg (rsync.c:767-776) still runs, and set_times() writes the
 /// destination's own mtime back unchanged.
 #[cfg(unix)]
 #[test]
@@ -2787,7 +2787,7 @@ fn skip_mtime_accurate_time_restamps_atime_and_keeps_mtime() {
 }
 
 /// Without ATTRS_ACCURATE_TIME a sub-second-only atime difference is equal
-/// under rsync.c:742 `same_time(st_atime, 0, file_atime, 0)`, so the apply must
+/// under rsync.c:769 `same_time(st_atime, 0, file_atime, 0)`, so the apply must
 /// leave it alone rather than re-stamp nanoseconds away.
 #[cfg(unix)]
 #[test]
@@ -2805,7 +2805,7 @@ fn subsecond_atime_difference_is_not_restamped() {
 }
 
 /// An atime of 0 (the epoch) is a real value on the wire, not "absent":
-/// upstream skips the atime only for directories (rsync.c:725-726), so a file whose
+/// upstream skips the atime only for directories (rsync.c:751-752), so a file whose
 /// sender atime is 0 gets it.
 #[cfg(unix)]
 #[test]
@@ -2820,7 +2820,7 @@ fn epoch_atime_is_stamped() {
 }
 
 /// A directory entry is never atime-stamped, even under ATTRS_ACCURATE_TIME
-/// and even if its entry somehow carries an atime (rsync.c:725-726).
+/// and even if its entry somehow carries an atime (rsync.c:751-752).
 #[cfg(unix)]
 #[test]
 fn directory_atime_is_never_stamped() {
@@ -2867,8 +2867,8 @@ fn subsecond_skewed_dir() -> (
     (temp, dir, entry, meta)
 }
 
-/// upstream: rsync.c:733 skips the utimes when same_mtime() holds, and without
-/// ATTRS_ACCURATE_TIME that is util1.c:1744 same_time() under --modify-window:
+/// upstream: rsync.c:759 skips the utimes when same_mtime() holds, and without
+/// ATTRS_ACCURATE_TIME that is util1.c:1867 same_time() under --modify-window:
 /// a default (0) window compares whole seconds only. Re-stamping here would be
 /// a utimes upstream never issues, which fails with EPERM for a non-owner.
 #[test]
@@ -2881,7 +2881,7 @@ fn mtime_within_modify_window_is_not_restamped() {
     assert_eq!(actual, FileTime::from_unix_time(1_700_000_000, 400_000_000));
 }
 
-/// upstream: rsync.c:498-499 - ATTRS_ACCURATE_TIME bypasses --modify-window and
+/// upstream: rsync.c:503-504 - ATTRS_ACCURATE_TIME bypasses --modify-window and
 /// demands the exact seconds and nanoseconds, so the sub-second skew is fixed.
 #[test]
 fn accurate_time_restamps_a_subsecond_mtime_skew() {
@@ -2976,7 +2976,7 @@ fn apply_permissions_from_entry_refuses_parent_symlink_escape() {
 /// KDL.8: with `--keep-dirlinks` active, a path-based chmod through a
 /// destination whose parent is a symlink-to-a-real-dir must succeed by
 /// resolving the symlink, instead of being refused by the dirfd-anchored
-/// `secure_chmod_at` sandbox. Mirrors upstream `generator.c:1782`'s
+/// `secure_chmod_at` sandbox. Mirrors upstream `generator.c:2153`'s
 /// `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)` which follows the
 /// symlinked parent at stat time.
 ///
@@ -3042,7 +3042,7 @@ fn keep_dirlinks_bypasses_secure_chmod_sandbox() {
 /// The operator-named destination ROOT is followed even without
 /// `--keep-dirlinks`.
 ///
-/// upstream: `main.c:778` resolves the destination exactly once via
+/// upstream: `main.c:810` resolves the destination exactly once via
 /// `change_dir(dest_path, CD_NORMAL)` - a plain `chdir` for a non-daemon
 /// receiver - and then works relative to it, so the root never reappears as a
 /// path component and the per-entry syscalls always meet a real directory
@@ -3171,7 +3171,7 @@ fn keep_dirlinks_bypass_is_cross_platform_safe() {
 }
 
 // Mirrors upstream rsync's `change_uid`/`change_gid` privilege gates
-// (rsync.c:655): a non-root process must not attempt to set a file's owner
+// (rsync.c:667): a non-root process must not attempt to set a file's owner
 // uid, and may only set its group to one it belongs to. Before this gate,
 // oc-rsync attempted the chown unconditionally and surfaced the resulting
 // EPERM as a fatal exit-code-23 error (e.g. under `-aR` when an implied parent
@@ -3223,7 +3223,7 @@ fn dir_without_perms_over_entry_path_lands_source_mode() {
         .preserve_times(false);
     apply_metadata_from_file_entry(&dir, &entry, &opts).expect("apply dir entry");
 
-    // upstream: generator.c:1893 + rsync.c:484 - a new directory
+    // upstream: generator.c:2292 + rsync.c:489 - a new directory
     // without -p lands the source mode masked by dflt_perms, so a 0700 source
     // dir stays 0700 rather than the mkdir umask default 0755.
     assert_eq!(
@@ -3280,7 +3280,7 @@ fn entry_path_omits_atime_without_atimes() {
     let dest_meta = fs::metadata(&dest).expect("dest metadata");
     let dest_atime = test_support::file_times::atime_of(&dest_meta);
     let dest_mtime = test_support::file_times::mtime_of(&dest_meta);
-    // upstream: rsync.c:725-726 - without --atimes the access time is left
+    // upstream: rsync.c:751-752 - without --atimes the access time is left
     // unchanged (UTIME_OMIT); only the mtime is written.
     assert_eq!(
         dest_mtime,
@@ -3330,7 +3330,7 @@ fn setgid_parent_new_dir_keeps_inherited_sgid() {
         .preserve_times(false);
     apply_metadata_from_file_entry(&child, &entry, &opts).expect("apply dir entry");
 
-    // upstream: rsync.c:641-645 - a freshly-created dir keeps an inherited
+    // upstream: rsync.c:653-657 - a freshly-created dir keeps an inherited
     // S_ISGID even though dest_mode() strips it from the non-preserved mode.
     assert_ne!(
         current_mode(&child) & 0o2000,
@@ -3360,7 +3360,7 @@ fn local_atimes_zeroes_atime_nsec() {
 
     let dest_meta = fs::metadata(&dest).expect("dest metadata");
     let dest_atime = test_support::file_times::atime_of(&dest_meta);
-    // upstream: rsync.c:745 - the applied access time's nanosecond field is 0.
+    // upstream: rsync.c:772 - the applied access time's nanosecond field is 0.
     assert_eq!(
         dest_atime.unix_seconds(),
         1_700_000_000,
@@ -3376,8 +3376,8 @@ fn local_atimes_zeroes_atime_nsec() {
 // Symlink-mode application only exists where the OS can chmod a link
 // (`CAN_CHMOD_SYMLINK` = macOS/BSD). The two tests below encode WHY it matters:
 // a receiver/local-copy that reports a `p` column for a symlink must also apply
-// that mode, or report and action would drift (upstream rsync.c:806-822 chmods
-// every file type; syscall.c:1705 do_chmod() uses lchmod/setattrlist for
+// that mode, or report and action would drift (upstream rsync.c:837-853 chmods
+// every file type; syscall.c:2125 do_chmod() uses lchmod/setattrlist for
 // symlinks). They fail on pre-fix code, which skipped the symlink chmod.
 #[cfg(target_os = "macos")]
 #[test]
@@ -3462,11 +3462,11 @@ fn symlink_own_mode_applied_from_source_metadata_local_copy() {
 // mode with `tweak_mode()` at exactly three sites and every one is gated on
 // `!S_ISLNK`:
 //
-//   flist.c:1966-1967  send_file_name()   - the sender's flist rewrite
-//   flist.c:1221-1222    recv_file_entry()  - the receiver's flist read
-//   rsync.c:647-648    set_file_attrs()   - the daemon `outgoing chmod`
+//   flist.c:2039-2040  send_file_name()   - the sender's flist rewrite
+//   flist.c:1244-1245    recv_file_entry()  - the receiver's flist read
+//   rsync.c:659-660    set_file_attrs()   - the daemon `outgoing chmod`
 //
-// so `set_file_attrs()` (rsync.c:510 `mode_t new_mode = file->mode;`) chmods a
+// so `set_file_attrs()` (rsync.c:517 `mode_t new_mode = file->mode;`) chmods a
 // link to the mode the `-p` / `-E` compare produced and nothing else. Measured
 // against the pinned 3.5.0 binary on macOS: `-a --chmod=go-rwx` over a
 // `link -> file.txt` seeded at 0755 leaves the destination link at 0755, while
@@ -3505,7 +3505,7 @@ fn symlink_chmod_spec_is_ignored_without_preserve_perms_local_copy() {
     assert_eq!(
         fs::symlink_metadata(&dst).unwrap().permissions().mode() & 0o7777,
         0o777,
-        "--chmod alone must not touch a link's mode (upstream flist.c:1970-1971 \
+        "--chmod alone must not touch a link's mode (upstream flist.c:2039-2040 \
          gates the tweak on !S_ISLNK); the link must keep its own 0o777"
     );
 }
@@ -3646,8 +3646,8 @@ fn symlink_own_mode_is_noop_on_linux() {
     );
 }
 
-/// upstream: rsync.c:769-791 - `set_file_attrs()` applies the times before the
-/// rsync.c:806-822 chmod, so a target mode that forbids owner-write can never
+/// upstream: rsync.c:797-819 - `set_file_attrs()` applies the times before the
+/// rsync.c:837-853 chmod, so a target mode that forbids owner-write can never
 /// block the utimes that precede it. The local-copy (`fs::Metadata`-based) file
 /// arm must land BOTH the requested mtime AND the read-only mode; a chmod-first
 /// order would leave the mtime unset on any platform whose time-set needs write
@@ -3685,8 +3685,8 @@ fn apply_file_metadata_sets_times_before_readonly_chmod() {
 
 /// Order pin for the local-copy file arm: on a missing destination the FIRST
 /// failing attribute operation names itself in the error. upstream
-/// `set_file_attrs()` reaches its times set (rsync.c:769-791) before its chmod
-/// (rsync.c:806-822), so the reported failure must be the timestamps one -
+/// `set_file_attrs()` reaches its times set (rsync.c:797-819) before its chmod
+/// (rsync.c:837-853), so the reported failure must be the timestamps one -
 /// a permissions-flavoured error here means the chmod ran first.
 #[cfg(unix)]
 #[test]
@@ -3709,8 +3709,8 @@ fn apply_file_metadata_reports_times_failure_before_chmod() {
 }
 
 /// Directory counterpart of the read-only ordering pin: an `r-x` (0o555)
-/// target mode and the source mtime must BOTH land. upstream: rsync.c:769-791
-/// (times) before rsync.c:806-822 (chmod).
+/// target mode and the source mtime must BOTH land. upstream: rsync.c:797-819
+/// (times) before rsync.c:837-853 (chmod).
 #[cfg(unix)]
 #[test]
 fn apply_directory_metadata_sets_times_before_readonly_chmod() {
@@ -3753,7 +3753,7 @@ fn apply_directory_metadata_sets_times_before_readonly_chmod() {
 /// Order pin for the local-copy directory arm, mirroring
 /// [`apply_file_metadata_reports_times_failure_before_chmod`]: the missing
 /// destination must be reported by the times set, which upstream reaches
-/// (rsync.c:769-791) before the chmod (rsync.c:806-822).
+/// (rsync.c:797-819) before the chmod (rsync.c:837-853).
 #[cfg(unix)]
 #[test]
 fn apply_directory_metadata_reports_times_failure_before_chmod() {
@@ -3775,8 +3775,8 @@ fn apply_directory_metadata_reports_times_failure_before_chmod() {
 }
 
 /// fd-arm counterpart of the read-only ordering pin: `futimens` and `fchmod`
-/// must run in upstream's times-then-chmod order (rsync.c:769-791 before
-/// rsync.c:806-822) and both attributes must land.
+/// must run in upstream's times-then-chmod order (rsync.c:797-819 before
+/// rsync.c:837-853) and both attributes must land.
 #[cfg(unix)]
 #[test]
 fn apply_file_metadata_with_fd_sets_times_before_readonly_chmod() {
@@ -3857,7 +3857,7 @@ fn fake_super_xattrs_supported(dir: &Path) -> bool {
     supported
 }
 
-// upstream: rsync.c:713-714 - set_file_attrs() calls set_stat_xattr() for
+// upstream: rsync.c:732-734 - set_file_attrs() calls set_stat_xattr() for
 // every file under am_root < 0, so a receive without --owner or --group
 // still records the mode, with ids of 0. A receiver that records nothing
 // loses the 0444 mode, which only the %stat can carry.
@@ -3885,7 +3885,7 @@ fn fake_super_entry_records_the_stat_without_owner_or_group() {
     assert_eq!(
         fs::metadata(&dest).expect("stat dest").permissions().mode() & 0o7777,
         0o644,
-        "the real mode gains owner rw (xattrs.c:1314-1315)"
+        "the real mode gains owner rw (xattrs.c:1365-1367)"
     );
     assert_eq!(
         load_fake_super(&dest).expect("read %stat"),
@@ -3899,7 +3899,7 @@ fn fake_super_entry_records_the_stat_without_owner_or_group() {
     );
 }
 
-// upstream: xattrs.c:1325-1336 - when the real mode, owner and group already
+// upstream: xattrs.c:1387-1397 - when the real mode, owner and group already
 // carry the intended stat, set_stat_xattr() writes none and removes a stale
 // one. A daemon `fake super = yes` module used to keep `100644 0,0 uid:gid`
 // on every same-owner 0644 file.
@@ -3980,7 +3980,7 @@ fn fake_super_local_copy_records_the_stat_of_a_read_only_file() {
     );
 }
 
-// upstream: xattrs.c:1268-1297 - set_stat_xattr() works through a held
+// upstream: xattrs.c:1315-1347 - set_stat_xattr() works through a held
 // O_NOFOLLOW descriptor, so a directory swapped for a symlink to a tree
 // outside the destination cannot redirect the %stat write. The swap is
 // planted before the call: the path-based ops followed it on every run, so
@@ -4015,7 +4015,7 @@ fn fake_super_stat_refuses_a_parent_swapped_for_a_symlink() {
         .with_destination_root(Some(std::sync::Arc::new(crate::DestinationRoot::new(
             root.clone(),
         ))));
-    // upstream: rsync.c:581-596 - neither the held pin nor the secure re-pin
+    // upstream: rsync.c:584-599 - neither the held pin nor the secure re-pin
     // opens the leaf, so xattr_refuse skips the %stat ops; a 0644 file needs
     // no chmod, so nothing else runs either.
     let _ = apply_fake_super_stat(&root.join("sub").join("f"), &intended, &options, None);
@@ -4076,7 +4076,7 @@ fn fake_super_stat_does_not_follow_a_leaf_symlink() {
 
 /// A destination outside the transfer root - the temp file under an absolute
 /// `--temp-dir` - has no held dirfd, so upstream pins it through the ownership
-/// walk (`rsync.c:616-634` `op_pin`, set by `rsync.c:905-913`
+/// walk (`rsync.c:619-637` `op_pin`, set by `rsync.c:965-975`
 /// `finish_transfer()`): a directory symlink owned by root or the receiving
 /// user is followed, any other owner is refused with `ELOOP`.
 #[cfg(unix)]

@@ -11,9 +11,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:2862-2881` - the `/./` split and the `implied_dot_dir` test.
-//! - `flist.c:2929-2932` - the synthetic `.` sent with `FLAG_IMPLIED_DIR`.
-//! - `flist.c:2913-2917` - an empty remainder becomes the real `.` entry
+//! - `flist.c:2950-2969` - the `/./` split and the `implied_dot_dir` test.
+//! - `flist.c:3017-3020` - the synthetic `.` sent with `FLAG_IMPLIED_DIR`.
+//! - `flist.c:3001-3005` - an empty remainder becomes the real `.` entry
 //!   (`DOTDIR_NAME`), which is how `src/./` still stamps the root.
 #![cfg(unix)]
 use ::test_support::file_times::set_file_mtime;

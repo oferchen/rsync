@@ -1,9 +1,9 @@
 //! Filter options on a server's own argv.
 //!
-//! upstream: options.c:1647-1683 and :1718-1727 - a server parses them in the
+//! upstream: options.c:1879-1915 and :1986-1995 - a server parses them in the
 //! same `parse_arguments()` as the client. They land in `filter_list` ahead of
 //! the rules `recv_filter_list()` then appends from the wire
-//! (exclude.c:1971-1986). A remote-shell server reads the files they name
+//! (exclude.c:1991-2006). A remote-shell server reads the files they name
 //! relative to its cwd; a daemon reads them beneath its module.
 
 use std::ffi::OsString;
@@ -43,9 +43,9 @@ pub fn server_argv_filter_rules(
 /// An argv rule as the server applies it: on whichever side it names.
 ///
 /// upstream: check_filter() never consults `FILTRULES_SIDES`. A rule's side
-/// only steers what send_rules() puts on the wire (exclude.c:1904-1906) and the
+/// only steers what send_rules() puts on the wire (exclude.c:1924-1926) and the
 /// add-time drop under `XFLG_ANCHORED2ABS|XFLG_ABS_IF_SLASH` (exclude.c:279-285),
-/// and parse_arguments() adds argv rules with neither (options.c:1620-1656). So
+/// and parse_arguments() adds argv rules with neither (options.c:1879-1915). So
 /// `P a` (`-r a`) hides `a` from a server sender and `H a` (`-s a`) keeps
 /// `a` from a server receiver's deletions.
 ///

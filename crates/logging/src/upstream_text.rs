@@ -5,7 +5,7 @@
 //! lines, the log-file prefix) renders it from one place.
 
 /// `timestring()`'s result buffer: 20 bytes, so at most 19 characters survive
-/// `snprintf()` (upstream: util1.c:1725 `static char buffers[4][20]`).
+/// `snprintf()` (upstream: util1.c:1847 `static char buffers[4][20]`).
 const TIMESTRING_MAX_LEN: usize = 19;
 
 /// Renders `mode` as a 10-character `ls`-style string: the type character,
@@ -103,7 +103,7 @@ pub fn unit_num(num: u64, mult: u64) -> Option<String> {
 /// from the truncated value, so `1234.999` renders `1,234.00` while `999.999`
 /// renders `1000.00`.
 ///
-/// upstream: lib/compat.c:262-282 `do_big_dnum()` with `human_flag == 1` - the
+/// upstream: lib/compat.c:277-297 `do_big_dnum()` with `human_flag == 1` - the
 /// `comma_dnum()` and `human_dnum()` rendering at the default `-h` level.
 #[must_use]
 pub fn comma_dnum(dnum: f64, decimal_digits: usize) -> String {
@@ -130,13 +130,13 @@ pub fn comma_dnum(dnum: f64, decimal_digits: usize) -> String {
 /// extra digits and loses the tail to the 19-character buffer, and a time
 /// `localtime_r()` cannot represent renders `(time out of range)`.
 ///
-/// upstream: util1.c:1722-1739 `timestring()`.
+/// upstream: util1.c:1844-1862 `timestring()`.
 #[must_use]
 pub fn timestring_at_offset(unix_secs: i64, offset: i64) -> String {
     // A saturated sum lies far outside the int tm_year range checked below.
     let local_secs = unix_secs.saturating_add(offset);
     let (year, month, day) = civil_from_days(local_secs.div_euclid(86_400));
-    // upstream: util1.c:1729-1731 - a NULL localtime_r() renders the literal;
+    // upstream: util1.c:1851-1853 - a NULL localtime_r() renders the literal;
     // localtime_r() fails exactly when tm_year (year - 1900) overflows an int.
     let Ok(tm_year) = i32::try_from(year - 1900) else {
         return "(time out of range)".to_owned();
@@ -145,7 +145,7 @@ pub fn timestring_at_offset(unix_secs: i64, offset: i64) -> String {
     let hours = day_seconds / 3_600;
     let minutes = (day_seconds % 3_600) / 60;
     let seconds = day_seconds % 60;
-    // upstream: util1.c:1733-1735 - `(int)tm->tm_year + 1900` wraps in C int
+    // upstream: util1.c:1855-1857 - `(int)tm->tm_year + 1900` wraps in C int
     // arithmetic, `%4d` space-pads, and snprintf() truncates to the buffer.
     let year = tm_year.wrapping_add(1900);
     let mut rendered = format!("{year:4}/{month:02}/{day:02} {hours:02}:{minutes:02}:{seconds:02}");
@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(unit_num(u64::MAX, 1024).as_deref(), Some("16.0Ei"));
     }
 
-    /// upstream: lib/compat.c:262-282 `do_big_dnum()` - grouping starts at a
+    /// upstream: lib/compat.c:277-297 `do_big_dnum()` - grouping starts at a
     /// magnitude of 1000, and the integer digits are the TRUNCATED value while
     /// the fraction is the rounded one. Both quirks are visible in 3.5.2's
     /// summary, so a rounding-first port would print `1,235.00` and `1,000.00`
@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(comma_dnum(1234.0, 0), "1,234");
     }
 
-    /// upstream: util1.c:1722-1739 `timestring()` over the whole `time_t`
+    /// upstream: util1.c:1844-1862 `timestring()` over the whole `time_t`
     /// range, each value measured against rsync 3.5.1 under `TZ=UTC`: `%4d`
     /// space-pads short and negative years, a longer year pushes the tail out
     /// of the 20-byte buffer, `tm_year + 1900` wraps in `int`, and only an

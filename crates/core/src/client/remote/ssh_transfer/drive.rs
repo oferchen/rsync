@@ -46,7 +46,7 @@ use crate::server::{ServerConfig, ServerRole, TransferProgressCallback};
 
 /// Maps the local client's server-infrastructure role to its trailer role.
 ///
-/// upstream: who_am_i() (rsync.c:987) - a client push runs under `am_sender`
+/// upstream: who_am_i() (rsync.c:1074) - a client push runs under `am_sender`
 /// (`[sender]`), a client pull is the pre-forked receiver (`[Receiver]`) until
 /// the [`ReportingSide`] says it crossed the fork. The
 /// client drives the server flow as a `ServerRole::Generator` on a push (local
@@ -96,8 +96,8 @@ pub fn run_ssh_transfer(
     batch_writer: Option<Arc<Mutex<BatchWriter>>>,
 ) -> Result<ClientSummary, ClientError> {
     let args = config.transfer_args();
-    // upstream: main.c:1487-1489 - a remote source with a single operand sets
-    // `argc = 0` ("no dest arg") rather than erroring, and options.c:2320-2321
+    // upstream: main.c:1615-1617 - a remote source with a single operand sets
+    // `argc = 0` ("no dest arg") rather than erroring, and options.c:2771-2772
     // has already inferred list-only from the operand count.
     let fallback_dest = std::ffi::OsString::from(".");
     let (sources, destination) = split_transfer_operands(args, config, &fallback_dest)?;
@@ -125,7 +125,7 @@ pub fn run_ssh_transfer(
             remote_sources,
             local_dest,
         } => {
-            // upstream: main.c:1585,1605 - each requested source path is
+            // upstream: main.c:1775,1799 - each requested source path is
             // recorded as an implied include to validate the received flist.
             let implied_source_args = remote_operand_source_paths(&remote_sources)?;
             let (invocation_args, ssh_host, ssh_user, ssh_port, stdin_args) =
@@ -162,7 +162,7 @@ fn run_pull_transfer(
     observer: Option<&mut dyn ClientProgressObserver>,
     batch_writer: Option<Arc<Mutex<BatchWriter>>>,
 ) -> Result<ClientSummary, ClientError> {
-    // upstream: main.c:1430 - client_mode=true tells the server flow to send the
+    // upstream: main.c:1548 - client_mode=true tells the server flow to send the
     // filter list after handshake + compat exchange (where recv_filter_list() is
     // called inside the server).
     let mut server_config = build_server_config_for_receiver(config, local_paths)?;
@@ -174,7 +174,7 @@ fn run_pull_transfer(
         )?;
     server_config.stop_at = config.stop_at();
 
-    // upstream: main.c:1432-1435 - when pulling with --files-from pointing to a
+    // upstream: main.c:1550-1553 - when pulling with --files-from pointing to a
     // local file or stdin, the receiver reads the file list locally and
     // forwards its bytes back to the remote sender via
     // `start_filesfrom_forwarding(filesfrom_fd)`. The remote sender consumes
@@ -192,7 +192,7 @@ fn run_pull_transfer(
         None
     };
 
-    // upstream: flist.c:1372 recv_file_entry() validates each received name
+    // upstream: flist.c:1391 recv_file_entry() validates each received name
     // against these implied includes (CVE-2022-29154). Computed after staging
     // so a local --files-from folds each forwarded entry into the set.
     server_config.connection.implied_source_args = implied_source_args_for_pull(
@@ -301,7 +301,7 @@ fn run_server_over_ssh_connection(
     batch_ctx: Option<BatchContext>,
     render_out_format_locally: bool,
 ) -> Result<(crate::server::ServerStats, u8, Vec<ClientEvent>), ClientError> {
-    // upstream: io.c:849-850 reads got_kill_signal once the interrupted
+    // upstream: io.c:898-899 reads got_kill_signal once the interrupted
     // poll returns; a multi-threaded client cannot rely on the signal
     // reaching the thread blocked on the wire, so the signal watcher shuts
     // the socketpair down instead (the daemon socket does the same,
@@ -318,7 +318,7 @@ fn run_server_over_ssh_connection(
     // on the SSH pipe.
     let mut reader = BufReader::with_capacity(32768, reader);
 
-    // upstream: who_am_i() (rsync.c:987) - the local client's role for any exit
+    // upstream: who_am_i() (rsync.c:1074) - the local client's role for any exit
     // diagnostic. Captured before `config` is consumed by the handshake so both
     // the handshake-failure and post-transfer child-exit paths can tag it.
     let local_role = local_client_role(config.role);
@@ -336,7 +336,7 @@ fn run_server_over_ssh_connection(
         Ok(h) => h,
         Err(e) => {
             // upstream: client_run() sets cleanup_child_pid before
-            // setup_protocol() (main.c:1347-1355), so this exit polls the child
+            // setup_protocol() (main.c:1465-1477), so this exit polls the child
             // like any other: a status already available (a remote command
             // exiting 42, ssh failing with 255) outranks the handshake error.
             // Genuine ssh-transport diagnostics (auth failures, "connection
@@ -358,15 +358,15 @@ fn run_server_over_ssh_connection(
     }
     let negotiated_protocol = handshake.protocol.as_u8();
 
-    // upstream: sender.c:648,775 log_item(FCLIENT) - on an SSH push the local
+    // upstream: sender.c:699,872 log_item(FCLIENT) - on an SSH push the local
     // side is the sender (ServerRole::Generator) and prints each file's
     // client-visible line to its own stdout: the `-i` itemize row (built from
     // the iflags the remote receiver's generator writes over the wire,
-    // generator.c:588-597) or, under plain `-v`, the bare `%n%L` name. The
-    // remote generator never forwards either itself (log.c:869 gates FCLIENT on
+    // generator.c:671-680) or, under plain `-v`, the bare `%n%L` name. The
+    // remote generator never forwards either itself (log.c:1149 gates FCLIENT on
     // `!am_server`). A custom `--out-format` also wants the per-file rows even
     // without `-v`/`-i` so the client can render them; otherwise honor the plain
-    // verbose/itemize gates (upstream: sender.c:508 `itemizing =
+    // verbose/itemize gates (upstream: sender.c:555 `itemizing =
     // stdout_format_has_i`).
     //
     // On a pull the local side is the receiver, which prints its own default
@@ -374,7 +374,7 @@ fn run_server_over_ssh_connection(
     // `--out-format`, where it buffers metadata events the CLI renders, drained
     // into this callback after the receive loop (transfer/lib.rs receiver branch).
     // `-v` is not the gate: upstream logs names whenever NAME >= 1 sets
-    // `stdout_format` (options.c:2522-2525), which `-P` does on its own.
+    // `stdout_format` (options.c:2993-2996), which `-P` does on its own.
     let wants_client_output = match config.role {
         ServerRole::Generator => {
             config.flags.info_flags.itemize
@@ -385,8 +385,8 @@ fn run_server_over_ssh_connection(
     };
     let mut itemize_sink = ItemizeEventSink::new(render_out_format_locally);
 
-    // upstream: io.c:299-301 whine_about_eof() names stats.total_read, the raw
-    // bytes perform_io() read once buffered input started (io.c:938).
+    // upstream: io.c:305-307 whine_about_eof() names stats.total_read, the raw
+    // bytes perform_io() read once buffered input started (io.c:1002).
     let bytes_read = Arc::new(AtomicU64::new(0));
     let fork_point = Arc::new(crate::server::ForkPoint::default());
     let wake_guard = wire_shutdown
@@ -416,7 +416,7 @@ fn run_server_over_ssh_connection(
 
     let stats = match transfer_result {
         Ok(stats) => stats,
-        // upstream: cleanup.c:146-153 - a failed transfer ends in
+        // upstream: cleanup.c:165-171 - a failed transfer ends in
         // _exit_cleanup(), which polls the child with WNOHANG and never waits.
         Err(transfer_error) => {
             let (child_exit, cleanup_guard) = poll_cleanup_child_deferred(child_handle);
@@ -436,13 +436,13 @@ fn run_server_over_ssh_connection(
 
     let collected_events = itemize_sink.take_events();
 
-    // upstream: main.c:1179/:1454 client_run() - a finished transfer waits for
+    // upstream: main.c:1289/:1576 client_run() - a finished transfer waits for
     // the child (wait_process_with_flush()) and maps its status. The child
     // wrote its stderr straight to ours (see the handshake-failure path above),
     // so only the exit status is taken here.
     match finished_remote_shell_exit(child_handle.wait()) {
         None => Ok((stats, negotiated_protocol, collected_events)),
-        // upstream: log.c:1025 log_exit() renders the winning child code
+        // upstream: log.c:1220 log_exit() renders the winning child code
         // by its rerr_name tagged with the exiting process's role.
         Some(child_exit_code) => Err(remote_exit_error(child_exit_code, side.exit_role())),
     }
@@ -456,7 +456,7 @@ pub(in crate::client::remote) fn transfer_failure_error(
     side: ReportingSide,
     bytes_received: u64,
 ) -> ClientError {
-    // upstream: io.c:1937 - a received `MSG_ERROR_EXIT` ends in the
+    // upstream: io.c:2069 - a received `MSG_ERROR_EXIT` ends in the
     // NORETURN `_exit_cleanup(val)`, so the peer's code IS the client's
     // exit code; upstream never reaches the child-status comparison
     // below on that path. Without this arm the abort surfaces as a
@@ -478,7 +478,7 @@ mod transfer_failure_error_tests {
 
     /// A client-side RERR_PROTOCOL abort keeps code 2 and its diagnostic even
     /// though the remote-shell child, seeing the pipes close, exits with the
-    /// higher RERR_STREAMIO (12). Upstream's WNOHANG poll (cleanup.c:146-153)
+    /// higher RERR_STREAMIO (12). Upstream's WNOHANG poll (cleanup.c:165-171)
     /// finds that child still running, so it reports 2 with the
     /// `filter rules are too modern for remote rsync.` text.
     #[test]
@@ -530,8 +530,8 @@ mod transfer_failure_error_tests {
 
     /// A push sender refusing its own --checksum-choice keeps RERR_UNSUPPORTED
     /// and the refusal text: the remote receiver is still waiting for the file
-    /// list, so upstream's WNOHANG poll (cleanup.c:146-153) never sees its
-    /// later RERR_STREAMIO (checksum.c:549-551).
+    /// list, so upstream's WNOHANG poll (cleanup.c:165-171) never sees its
+    /// later RERR_STREAMIO (checksum.c:637-639).
     #[test]
     fn local_refusal_keeps_its_code_over_the_child_eof() {
         let err = transfer_failure_error(
@@ -556,7 +556,7 @@ mod transfer_failure_error_tests {
     }
 
     /// Control: a failure of the stream itself means the peer went first, so
-    /// its worse status wins (upstream: cleanup.c:150-152 takes the higher
+    /// its worse status wins (upstream: cleanup.c:169-170 takes the higher
     /// code).
     #[test]
     fn other_local_failures_still_take_the_worse_child_code() {

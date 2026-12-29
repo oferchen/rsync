@@ -278,7 +278,7 @@ fn link_dest_uses_first_matching_directory() {
     assert!(summary.hard_links_created() >= 1);
 }
 
-// upstream: generator.c:1119-1139 try_dests_reg() scans every basis dir and picks
+// upstream: generator.c:1399-1421 try_dests_reg() scans every basis dir and picks
 // the BEST match_level, so an earlier match_level-2 basis (data matches but perms
 // differ) must NOT shadow a later match_level-3 basis (data + attrs match). The
 // exact basis is hard-linked with no attr reapply; a first-match scan would
@@ -360,7 +360,7 @@ fn link_dest_best_match_prefers_exact_over_content_only() {
     );
 }
 
-// upstream: generator.c:1151-1209 - a LINK_DEST basis whose data matches but whose
+// upstream: generator.c:1436-1480 - a LINK_DEST basis whose data matches but whose
 // attributes differ (match_level 2) is NOT hard-linked; upstream falls through to
 // try_a_copy/copy_altdest_file, copying into a fresh inode and reapplying the
 // source attrs. Hard-linking + reapplying would corrupt the shared basis inode.
@@ -1356,7 +1356,7 @@ fn link_dest_permission_mismatch_with_perms_enabled() {
 #[cfg(all(unix, feature = "xattr"))]
 #[test]
 fn link_dest_copies_when_only_xattrs_differ() {
-    // upstream: generator.c:1110-1240 try_dests_reg() - a --link-dest basis that
+    // upstream: generator.c:1388-1516 try_dests_reg() - a --link-dest basis that
     // matches the source's DATA (quick_check_ok) but whose preserved attributes
     // differ is match_level 2, NOT match_level 3. Upstream does not hard-link a
     // match_level-2 basis: it falls through to copy_altdest_file() + set_file_attrs,
@@ -1440,7 +1440,7 @@ fn link_dest_copies_when_only_xattrs_differ() {
 // A `--link-dest` basis whose node the destination refuses to hard-link must
 // fall back to creating the entry, not fail the transfer.
 //
-// upstream: generator.c:1306-1329 try_dests_non() - rsync 3.5.0 sets
+// upstream: generator.c:1584-1607 try_dests_non() - rsync 3.5.0 sets
 // `cannot_hardlink = 1; match_level = 2;` on ANY `do_link_at()` failure and
 // returns `-3`, so the caller creates the node. 3.4.4 instead reported
 // `FERROR_XFER` and exited 23. Upstream deliberately does not select "cannot
@@ -1644,9 +1644,9 @@ fn link_dest_links_special_when_the_destination_accepts_it() {
 // An alt-dest arg naming something that is NOT a directory must degrade to a
 // normal transfer, not fail the run.
 //
-// upstream: main.c:880 check_alt_basis_dirs() warns `%s arg is not a dir: %s`
-// (main.c:916) and keeps going, and every basis_link_stat() caller in
-// generator.c (:1084, :1110, :1227, :1254) treats ANY stat failure as "no
+// upstream: main.c:934 check_alt_basis_dirs() warns `%s arg is not a dir: %s`
+// (main.c:973) and keeps going, and every basis_link_stat() caller in
+// generator.c (:1177, :1220, :1359, :1386) treats ANY stat failure as "no
 // candidate here". Joining a non-directory basis with the relative name yields
 // ENOTDIR, which is not NotFound - oc used to surface that as a fatal
 // LocalCopyError and abort the whole transfer, so a stale --link-dest pointing
@@ -1802,7 +1802,7 @@ fn link_dest_arg_that_is_a_plain_file_does_not_fail_a_recursive_transfer() {
     assert_eq!(summary.hard_links_created(), 0);
 }
 
-/// upstream: generator.c:1264 try_dests_non() - a directory entry consults the
+/// upstream: generator.c:1541 try_dests_non() - a directory entry consults the
 /// basis through the same `basis_link_stat(..) < 0 || .. continue` arm, so a
 /// non-directory basis must be skipped rather than abort the run.
 ///
@@ -1860,7 +1860,7 @@ fn link_dest_arg_that_is_a_plain_file_does_not_fail_a_directory_entry() {
 /// about the bad arg once. The regular-file lookup was corrected earlier; this
 /// pins the symlink lookup to the same rule.
 ///
-/// upstream: generator.c:1264 `if (basis_link_stat(cmpbuf, &sxp->st) < 0)
+/// upstream: generator.c:1541 `if (basis_link_stat(cmpbuf, &sxp->st) < 0)
 /// continue;`
 #[cfg(unix)]
 #[test]
@@ -1911,8 +1911,8 @@ fn alt_dest_arg_that_is_not_a_directory_does_not_fail_a_symlink_transfer() {
 /// the full `SystemTime` demoted such a basis from match_level 3 to 2, copying
 /// the file into a fresh inode instead of linking it - silently, with exit 0.
 ///
-/// upstream: `rsync-3.5.2/util1.c:1744` `same_time()`;
-/// `generator.c:402` `mtime_differs()` -> `generator.c:1090` `try_dests_reg()`.
+/// upstream: `util1.c:1867` `same_time()`;
+/// `generator.c:465` `mtime_differs()` -> `generator.c:1314` `try_dests_reg()`.
 #[cfg(unix)]
 #[test]
 fn link_dest_hardlinks_a_basis_differing_only_in_mtime_nanoseconds() {

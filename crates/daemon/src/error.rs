@@ -55,7 +55,7 @@ impl DaemonError {
     /// The process exits with `exit_code` and prints nothing: the transfer
     /// already reported its errors to the peer, and upstream's own trailer for
     /// it is queued behind the final goodbye where no client reads it
-    /// (log.c:1047-1048 through rwrite(), log.c:372-380).
+    /// (log.c:1242-1243 through rwrite(), log.c:568-576).
     pub(crate) fn exit_status(exit_code: ExitCode) -> Self {
         let message =
             rsync_error!(exit_code.as_i32(), exit_code.description()).with_role(Role::Daemon);
@@ -73,7 +73,7 @@ impl DaemonError {
 
     /// Attaches text printed verbatim, on its own lines, before the trailer.
     ///
-    /// upstream: options.c:1603,1595 - a daemon-mode parse error prints its
+    /// upstream: options.c:1835,1854 - a daemon-mode parse error prints its
     /// cause with a bare `rprintf(FERROR, ...)` and only then exits through
     /// `exit_cleanup(RERR_SYNTAX)`, whose trailer stands on a separate line.
     pub(crate) fn with_preamble(mut self, preamble: String) -> Self {
@@ -188,7 +188,7 @@ impl ErrorCodification for DaemonError {
             ExitCode::CommandKilled => "RERR_CMD_KILLED",
             ExitCode::CommandRun => "RERR_CMD_RUN",
             ExitCode::CommandNotFound => "RERR_CMD_NOTFOUND",
-            // upstream: log.c:1038-1040 log_exit() - an unrecognized code has no
+            // upstream: log.c:1233-1235 log_exit() - an unrecognized code has no
             // RERR_* name.
             ExitCode::Other(_) => "RERR_UNKNOWN",
         }

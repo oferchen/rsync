@@ -23,20 +23,20 @@ pub struct TransferProgressEvent<'a> {
     pub files_done: usize,
     /// File-list entries received so far, the `N` of `to-chk=M/N`.
     ///
-    /// upstream: progress.c:82-83 - `stats.num_files`.
+    /// upstream: progress.c:89-90 - `stats.num_files`.
     pub total_files: usize,
     /// File-list entries after this one, the `M` of `to-chk=M/N`.
     ///
-    /// upstream: progress.c:82 - `stats.num_files - current_file_index - 1`,
+    /// upstream: progress.c:89 - `stats.num_files - current_file_index - 1`,
     /// where `current_file_index` is the entry's position in the file list
-    /// (progress.c:147-156), not a count of transferred files.
+    /// (progress.c:191-206), not a count of transferred files.
     pub files_remaining: usize,
     /// Whether the file list is complete (no more INC_RECURSE sub-lists pending).
     ///
     /// Mirrors upstream's global `flist_eof` flag, which controls the
     /// `to-chk` vs `ir-chk` suffix on the per-file progress line.
     ///
-    /// upstream: progress.c:80-83 rprint_progress - prints
+    /// upstream: progress.c:87-90 rprint_progress - prints
     /// `flist_eof ? "to" : "ir"` as the chk prefix.
     pub flist_eof: bool,
 }
@@ -66,8 +66,8 @@ impl<F: FnMut(&TransferProgressEvent<'_>)> TransferProgressCallback for F {
 ///
 /// # Upstream Reference
 ///
-/// - `log.c:336-345` - `rwrite()`: when `!am_server`, writes to stdout
-/// - `sender.c:585,787` - `maybe_log_item()` / `log_item()` after transfer
+/// - `log.c:605-614` - `rwrite()`: when `!am_server`, writes to stdout
+/// - `sender.c:644,884` - `maybe_log_item()` / `log_item()` after transfer
 pub trait ItemizeCallback {
     /// Called with a pre-formatted itemize line (including trailing newline).
     fn on_itemize(&mut self, line: &str);
@@ -100,22 +100,22 @@ impl<F: FnMut(&str)> ItemizeCallback for F {
 ///
 /// This is the daemon's OWN log-file write and is distinct from the client-side
 /// itemize forwarding driven by [`ItemizeCallback`]: upstream reaches it through
-/// `maybe_log_item()`'s `am_server` arm (`log.c:875`) and the unconditional
-/// per-transfer `log_item()` (`receiver.c:1290` / `sender.c:787`), neither of
+/// `maybe_log_item()`'s `am_server` arm (`log.c:1155`) and the unconditional
+/// per-transfer `log_item()` (`receiver.c:1424` / `sender.c:884`), neither of
 /// which is gated on the client's `-i`.
 ///
 /// # Upstream Reference
 ///
-/// - `log.c:865-873` - `log_item()` writes `FLOG` whenever `logfile_format` is set
-/// - `log.c:875-891` - `maybe_log_item()` gates non-transfer items on the daemon
-/// - `receiver.c:1290` / `sender.c:787` - the per-transfer `log_item()`
+/// - `log.c:1145-1153` - `log_item()` writes `FLOG` whenever `logfile_format` is set
+/// - `log.c:1155-1171` - `maybe_log_item()` gates non-transfer items on the daemon
+/// - `receiver.c:1424` / `sender.c:884` - the per-transfer `log_item()`
 pub trait DaemonFileLog: Send + Sync {
     /// Renders and writes one daemon-log line for a processed entry.
     fn on_entry(&self, row: &DaemonLogRow);
 
     /// Writes one diagnostic line the transfer sent to the client.
     ///
-    /// upstream: log.c:392-412 `rwrite()` - a daemon passes every `FINFO`,
+    /// upstream: log.c:588-601 `rwrite()` - a daemon passes every `FINFO`,
     /// `FWARNING`, `FERROR` and `FERROR_XFER` message to `logit()` before the
     /// server frames it for the peer; only `FCLIENT` skips the log.
     ///
@@ -127,9 +127,9 @@ pub trait DaemonFileLog: Send + Sync {
 /// Shared handle to the daemon's module log, held by the transfer for the
 /// whole run so each line is written when the transfer reaches it.
 ///
-/// upstream: log.c:392-412 `rwrite()` hands a daemon's message to `logit()`,
-/// which writes and flushes it (log.c:135-137), before the `am_server` branch
-/// frames it for the peer (log.c:357-366); `log_item()` and `log_delete()`
+/// upstream: log.c:588-601 `rwrite()` hands a daemon's message to `logit()`,
+/// which writes and flushes it (log.c:200-203), before the `am_server` branch
+/// frames it for the peer (log.c:626-635); `log_item()` and `log_delete()`
 /// reach the same `logit()` as each entry is processed. Writing through this
 /// handle at those points puts every line on disk before the client can see
 /// the transfer end.
@@ -238,7 +238,7 @@ impl DaemonLogRow {
 
     /// Builds the row upstream's `log_delete()` logs for a removed entry.
     ///
-    /// upstream: log.c:977-1017 renders a zeroed `file_struct` whose only set
+    /// upstream: log.c:1172-1212 renders a zeroed `file_struct` whose only set
     /// field is `mode`, with `ITEM_DELETED`: `%l`, `%U` and `%M` read 0, `%G`
     /// reads 0 under `-g` (`gid_ndx`) and `DEFAULT` otherwise, `%C` is blank
     /// and `%i` is `*deleting  `.
@@ -325,7 +325,7 @@ impl LogChecksumFormat {
     ) -> Self {
         use protocol::ChecksumAlgorithm as A;
         let len = match algorithm {
-            // upstream: checksum.c:235 - `csum_len_for_type(CSUM_NONE)` is 1.
+            // upstream: checksum.c:253 - `csum_len_for_type(CSUM_NONE)` is 1.
             A::None => 1,
             A::MD4 | A::MD5 | A::XXH128 => 16,
             A::SHA1 => 20,
@@ -412,7 +412,7 @@ pub struct ItemizeRow<'a> {
     pub name: &'a std::path::Path,
     /// Whether the sender prints `name` with a leading `/`: an absolute
     /// `--relative` name, which only the receiver strips (upstream:
-    /// flist.c:3070, flist.c:3316-3319). Always `false` on a receiver's row.
+    /// flist.c:3162, flist.c:3408-3411). Always `false` on a receiver's row.
     pub name_rooted: bool,
     /// Full source-side path of the entry (upstream `F_PATHNAME` joined with the
     /// file name), set only on a push where the local side is the sender. Renders
@@ -438,7 +438,7 @@ pub struct ItemizeRow<'a> {
     pub symlink_target: Option<&'a std::path::Path>,
     /// Hard-link group leader's transfer-relative name, when this row is a
     /// hard-link follower. Renders the `%L` ` => <leader>` suffix (upstream
-    /// `hlink.c:232-234` passes `realname`; `log.c:643-646` renders ` => hlink`).
+    /// `hlink.c:246-248` passes `realname`; `log.c:955-958` renders ` => hlink`).
     /// `None` for every non-hard-link row; distinct from `symlink_target`, which
     /// carries a symlink's ` -> ` target.
     pub hardlink_leader: Option<&'a std::path::Path>,
@@ -448,12 +448,12 @@ pub struct ItemizeRow<'a> {
     pub is_deletion: bool,
     /// `%b`: payload bytes moved for this file's transfer, 0 when none.
     ///
-    /// upstream: log.c:789-796 - the sender's `total_data_written` or the
+    /// upstream: log.c:984-991 - the sender's `total_data_written` or the
     /// receiver's `total_data_read`, counted from `remember_initial_stats()`.
     pub bytes_transferred: u64,
     /// `%c`: payload bytes of checksum data moved for this file, 0 when none.
     ///
-    /// upstream: log.c:789-796 - the sender's `total_data_read` or the
+    /// upstream: log.c:984-991 - the sender's `total_data_read` or the
     /// receiver's `total_data_written`, counted from `remember_initial_stats()`.
     pub bytes_checksummed: u64,
 }

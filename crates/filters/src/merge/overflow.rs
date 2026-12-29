@@ -37,7 +37,7 @@ mod tests {
     use crate::rule_source::RuleSource;
 
     /// WHY: the wording is what upstream's testsuite greps for
-    /// (`filter-merge-content-echo_test.py`), so it is part of the contract,
+    /// (`filter-merge-content-echo.py`), so it is part of the contract,
     /// not a message we are free to reword.
     #[test]
     fn wording_matches_upstream() {

@@ -2,14 +2,14 @@
 //! name the sender prints.
 //!
 //! Without a `/./` pivot the whole cleaned operand is the name sent
-//! (`flist.c:2887-2888`, `fn = fbuf`), so `-R /a/src/` sends `/a/src`. The
-//! sender sorts its list without stripping the root (`flist.c:3070`
+//! (`flist.c:2964-2965`, `fn = fbuf`), so `-R /a/src/` sends `/a/src`. The
+//! sender sorts its list without stripping the root (`flist.c:3162`
 //! `flist_sort_and_clean(flist, 0)`), while the receiver strips it
-//! (`flist.c:3316-3319` `flist_sort_and_clean(flist, relative_paths)`). In a
+//! (`flist.c:3408-3411` `flist_sort_and_clean(flist, relative_paths)`). In a
 //! local copy the client is the sender and the generator hands every itemized
-//! entry back to it (`generator.c:625-630`), so the `-i` rows, the `-v` names
+//! entry back to it (`generator.c:671-676`), so the `-i` rows, the `-v` names
 //! and `--out-format` `%n` read `/a/src/f` while the files land in
-//! `dst/a/src/f`. `%f` drops one leading slash (`log.c:747-748`), and the
+//! `dst/a/src/f`. `%f` drops one leading slash (`log.c:942-943`), and the
 //! lines the generator prints itself - `deleting` and `is uptodate` - use the
 //! stripped name.
 //!
@@ -132,7 +132,7 @@ fn verbose_names_keep_the_leading_slash() {
     }
 }
 
-/// `%n` is the sender's name; `%f` drops one leading slash (`log.c:747-748`).
+/// `%n` is the sender's name; `%f` drops one leading slash (`log.c:942-943`).
 #[test]
 fn out_format_name_keeps_the_slash_and_full_path_drops_it() {
     let (_tmp, root) = source_tree();
@@ -150,7 +150,7 @@ fn out_format_name_keeps_the_slash_and_full_path_drops_it() {
 }
 
 /// The generator logs a deletion from its own list, whose root was stripped
-/// (`flist.c:3316-3319`), so `*deleting` shows no leading slash even though
+/// (`flist.c:3408-3411`), so `*deleting` shows no leading slash even though
 /// the rows around it do.
 #[test]
 fn deletions_keep_the_stripped_name() {
@@ -170,7 +170,7 @@ fn deletions_keep_the_stripped_name() {
 }
 
 /// NON-VACUITY: a `/./` pivot moves the name past the marker
-/// (`flist.c:2874-2884`), so the same absolute operand prints unrooted names.
+/// (`flist.c:2951-2961`), so the same absolute operand prints unrooted names.
 /// Without this cell the tests above would also pass if every `-R` name
 /// gained a slash.
 #[test]

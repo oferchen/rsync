@@ -5,7 +5,7 @@
 //!
 //! # Upstream Reference
 //!
-//! See `flist.c:send_file_entry()` lines 487-562 for the xflags calculation.
+//! See `flist.c:send_file_entry()` lines 816-891 for the xflags calculation.
 
 use super::super::entry::FileEntry;
 use super::super::flags::{
@@ -67,7 +67,7 @@ impl FileListWriter {
     ///
     /// # Upstream Reference
     ///
-    /// See `flist.c:send_file_entry()` lines 487-562 for the xflags calculation logic.
+    /// See `flist.c:send_file_entry()` lines 816-891 for the xflags calculation logic.
     pub(super) fn calculate_xflags(
         &self,
         entry: &FileEntry,
@@ -92,7 +92,7 @@ impl FileListWriter {
 
         // Below protocol 30 the bit means only "delete in this directory", and an
         // implied parent (`top_dir()` without `content_dir()`) goes out without it.
-        // upstream: flist.c:735-743 send_file_entry()
+        // upstream: flist.c:752-760 send_file_entry()
         let implied_below_30 = self.protocol.as_u8() < 30 && !entry.content_dir();
         if entry.is_dir() && entry.top_dir() && !implied_below_30 {
             xflags |= u32::from(XMIT_TOP_DIR);
@@ -106,7 +106,7 @@ impl FileListWriter {
             xflags |= u32::from(XMIT_SAME_TIME);
         }
 
-        // upstream: flist.c:787-788 - set XMIT_SAME_UID when !preserve_uid OR
+        // upstream: flist.c:804-805 - set XMIT_SAME_UID when !preserve_uid OR
         // (uid matches previous AND not the first entry). The *lastname guard
         // prevents false "same" on the first entry where prev_uid is zero.
         let entry_uid = entry.uid().unwrap_or(0);
@@ -115,7 +115,7 @@ impl FileListWriter {
             xflags |= u32::from(XMIT_SAME_UID);
         }
 
-        // upstream: flist.c:797-798 - same pattern as UID
+        // upstream: flist.c:814-815 - same pattern as UID
         let entry_gid = entry.gid().unwrap_or(0);
         if !self.preserve.gid || (entry_gid == self.state.prev_gid() && not_first_entry) {
             xflags |= u32::from(XMIT_SAME_GID);
@@ -153,7 +153,7 @@ impl FileListWriter {
         }
 
         if is_special {
-            // upstream: flist.c:774-784 - special files don't need a real rdev.
+            // upstream: flist.c:791-801 - special files don't need a real rdev.
             // Set XMIT_SAME_RDEV_MAJOR unconditionally for efficiency, and
             // also XMIT_RDEV_MINOR_8_PRE30 for protocol 28-29.
             xflags |= u32::from(XMIT_SAME_RDEV_MAJOR) << 8;
@@ -199,7 +199,7 @@ impl FileListWriter {
         } else if self.protocol.as_u8() >= 28
             && let Some(dev) = entry.hardlink_dev()
         {
-            // upstream: flist.c:854 - XMIT_HLINKED set for ALL hardlink entries,
+            // upstream: flist.c:871 - XMIT_HLINKED set for ALL hardlink entries,
             // not just protocol 30+. Protocol 28-29 also sets this flag.
             xflags |= u32::from(XMIT_HLINKED) << 8;
             if dev == self.state.prev_hardlink_dev() {
@@ -217,7 +217,7 @@ impl FileListWriter {
     ///
     /// # Upstream Reference
     ///
-    /// `flist.c:789-790,799-800` gates the inline name flags on `inc_recurse`:
+    /// `flist.c:810-811,820-821` gates the inline name flags on `inc_recurse`:
     /// `if (inc_recurse && user_name) xflags |= XMIT_USER_NAME_FOLLOWS`. Without
     /// incremental recursion there is no per-file inline name; the names travel
     /// only in the trailing id-list (`send_id_lists`, uidlist.c). Setting the
@@ -231,8 +231,8 @@ impl FileListWriter {
             return xflags;
         }
 
-        // upstream: flist.c:791-794 - add_uid() returns the name only on the
-        // id's first sighting in this transfer (uidlist.c:340-354).
+        // upstream: flist.c:808-811 - add_uid() returns the name only on the
+        // id's first sighting in this transfer (uidlist.c:373-387).
         if self.preserve.uid
             && self.user_name_of(entry).is_some()
             && (current_flags & u32::from(XMIT_SAME_UID)) == 0

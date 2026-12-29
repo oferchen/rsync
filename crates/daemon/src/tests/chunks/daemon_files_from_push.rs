@@ -22,7 +22,7 @@
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:3143-3154` - server_options() forwarding of files-from to remote
+/// - `options.c:3711-3722` - server_options() forwarding of files-from to remote
 /// - `clientserver.c` - daemon push file list construction from forwarded paths
 #[cfg(unix)]
 #[test]

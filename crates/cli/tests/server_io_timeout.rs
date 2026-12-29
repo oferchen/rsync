@@ -1,6 +1,6 @@
 //! `--timeout` on an rsh `--server` whose client goes silent.
 //!
-//! upstream: io.c:229-268 check_timeout() - the server polls its stdio with
+//! upstream: io.c:235-274 check_timeout() - the server polls its stdio with
 //! a bound of ceil(timeout/2) seconds, and once nothing has moved for the
 //! whole timeout prints `[<role>] io timeout after N seconds -- exiting` and
 //! exits RERR_TIMEOUT (30). 3.5.1 run the same way prints

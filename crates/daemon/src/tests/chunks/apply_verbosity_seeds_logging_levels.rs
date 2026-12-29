@@ -20,7 +20,7 @@ fn apply_verbosity_seeds_logging_levels() {
 
     // verbosity = 0 -> only the default `nonreg` flag is set; nothing else
     // crosses the gate. Mirrors upstream's `info_verbosity[0] = "NONREG"`
-    // table entry in `options.c:256`.
+    // table entry in `options.c:281`.
     std::thread::spawn(|| {
         apply_verbosity(0);
         assert!(logging::info_gte(InfoFlag::Nonreg, 1));
@@ -60,7 +60,7 @@ fn apply_verbosity_seeds_logging_levels() {
 
     // verbosity = 3 -> RECV/SEND/GENR/OWN debug flags activate at level 1
     // (upstream `debug_verbosity[3]`). This is the cumulative behaviour
-    // documented in `set_output_verbosity()` (upstream: options.c:533).
+    // documented in `set_output_verbosity()` (upstream: options.c:561).
     std::thread::spawn(|| {
         apply_verbosity(3);
         assert!(logging::debug_gte(DebugFlag::Recv, 1));

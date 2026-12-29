@@ -31,7 +31,7 @@ pub struct AclReadError {
 impl AclReadError {
     /// The ACL type upstream names in its `get_acl` message.
     ///
-    /// upstream: acls.c:102-116 str_acl_type().
+    /// upstream: acls.c:104-118 str_acl_type().
     #[must_use]
     pub const fn acl_type(&self) -> &'static str {
         if self.is_default {
@@ -52,8 +52,8 @@ impl LocalAcls {
     ///
     /// Returns the read upstream fails on, so the caller can drop the entry.
     ///
-    /// upstream: acls.c:601 get_rsync_acl()'s `am_root < 0` arm, ahead of its
-    /// real-ACL read (acls.c:586-759).
+    /// upstream: acls.c:603 get_rsync_acl()'s `am_root < 0` arm, ahead of its
+    /// real-ACL read (acls.c:588-761).
     pub fn read(
         path: &Path,
         mode: u32,

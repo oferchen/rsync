@@ -79,13 +79,13 @@ pub fn secure_open_dir(path: &Path) -> io::Result<OwnedFd> {
 ///
 /// Upstream splits the two by who supplied the path:
 ///
-/// - `syscall.c:102-107` `open_anchor_dirfd()` - a plain
+/// - `syscall.c:121-126` `open_anchor_dirfd()` - a plain
 ///   `openat(AT_FDCWD, path, O_RDONLY | O_DIRECTORY)`, no `O_NOFOLLOW` and no
 ///   `resolve` flags.
-/// - `syscall.c:3336-3340` - `secure_relative_open()` routes an absolute
+/// - `syscall.c:3816-3820` - `secure_relative_open()` routes an absolute
 ///   `basedir` to that helper under the comment "Absolute basedir:
 ///   operator-trusted."
-/// - `main.c:777-778` / `clientserver.c:1059` - the receiver destination and the
+/// - `main.c:809-810` / `clientserver.c:1099` - the receiver destination and the
 ///   daemon module root are entered with a plain `change_dir()`.
 ///
 /// # Errors
@@ -105,7 +105,7 @@ pub fn secure_open_dir(path: &Path) -> io::Result<OwnedFd> {
 /// ancestors as the dropped uid, which `EACCES`es whenever the module sits
 /// under a directory that uid cannot search (a 0700 home).
 ///
-/// upstream: `syscall.c:102-107` `open_anchor_dirfd()` - `dup(module_dirfd)`
+/// upstream: `syscall.c:121-126` `open_anchor_dirfd()` - `dup(module_dirfd)`
 /// under exactly this condition, plain `openat(AT_FDCWD, ...)` otherwise.
 ///
 /// The receiver's pinned destination
@@ -155,7 +155,7 @@ mod imp {
             )
         })?;
 
-        // upstream: rsync-3.5.2/syscall.c:102-107 open_anchor_dirfd() - no
+        // upstream: syscall.c:121-126 open_anchor_dirfd() - no
         // `O_NOFOLLOW`, no `resolve` flags, and `directory_traverse_flags()`.
         // The anchor is operator-supplied, so ordinary symlink resolution
         // applies, and it is `*at()` authority only, so search permission is
@@ -333,8 +333,8 @@ mod tests {
     /// reachable: the held anchor is traversal authority only, and traversal
     /// needs search permission, not read. Android exposes `/sdcard` this way.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:83-92` `directory_traverse_flags()`,
-    /// `:102-107` `open_anchor_dirfd()`; testsuite `search-only-destination`.
+    /// upstream: `syscall.c:102-111` `directory_traverse_flags()`,
+    /// `:121-126` `open_anchor_dirfd()`; testsuite `search-only-destination`.
     #[cfg(target_os = "linux")]
     #[test]
     fn anchors_resolve_beneath_a_search_only_parent() {

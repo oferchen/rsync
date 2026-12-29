@@ -7,9 +7,9 @@
 
 /// Parses the daemon `--bwlimit` value as a bare KiB integer.
 ///
-/// upstream: options.c:881 `{"bwlimit", 0, POPT_ARG_INT, &daemon_bwlimit, ...}`
+/// upstream: options.c:930 `{"bwlimit", 0, POPT_ARG_INT, &daemon_bwlimit, ...}`
 /// - the daemon `--bwlimit` is a plain integer number of KiB per second, unlike
-///   the client `--bwlimit` (options.c:1826-1827) which accepts a size suffix. There is
+///   the client `--bwlimit` (options.c:2111-2118) which accepts a size suffix. There is
 ///   no `:BURST` component. `0` disables throttling; the returned value is the
 ///   byte-per-second rate (KiB * 1024).
 fn parse_runtime_bwlimit(value: &OsString) -> Result<Option<NonZeroU64>, DaemonError> {
@@ -36,8 +36,8 @@ fn runtime_bwlimit_error(value: &str) -> DaemonError {
     ))
 }
 
-/// upstream: options.c:1601-1605 and the `daemon_error:` hint at
-/// options.c:1594-1596 - `rsync: <option>: unknown option (in daemon mode)`.
+/// upstream: options.c:1833-1837 and the `daemon_error:` hint at
+/// options.c:1853-1855 - `rsync: <option>: unknown option (in daemon mode)`.
 fn unsupported_option(option: OsString, brand: Brand) -> DaemonError {
     let option = option.to_string_lossy();
     let program = brand.daemon_program_name();
@@ -46,8 +46,8 @@ fn unsupported_option(option: OsString, brand: Brand) -> DaemonError {
     ))
 }
 
-/// upstream: options.c:1578-1582 and the shared `daemon_error:` label at
-/// options.c:1594-1596.
+/// upstream: options.c:1810-1814 and the shared `daemon_error:` label at
+/// options.c:1853-1855.
 fn dparam_missing_equals(value: &str, brand: Brand) -> DaemonError {
     let program = brand.daemon_program_name();
     daemon_syntax_error(format!(
@@ -57,7 +57,7 @@ fn dparam_missing_equals(value: &str, brand: Brand) -> DaemonError {
 
 /// Refuses a daemon command line the way upstream's option parser does.
 ///
-/// upstream: options.c:1601-1624 - the cause is printed bare, then
+/// upstream: options.c:1833-1856 - the cause is printed bare, then
 /// `exit_cleanup(RERR_SYNTAX)` adds its own trailer. `am_daemon` is not yet
 /// set, so the trailer names the client role.
 fn daemon_syntax_error(cause: String) -> DaemonError {
@@ -142,7 +142,7 @@ fn ensure_valid_module_name(name: &str) -> Result<(), &'static str> {
 ///
 /// Deliberately separate from `ensure_valid_module_name`: the whitespace
 /// collapse that makes a single interior space legal lives in
-/// params.c:178 Section(), which upstream runs only while scanning a config-file
+/// params.c:188 Section(), which upstream runs only while scanning a config-file
 /// section header. The daemon's CLI `NAME=PATH` specs never pass through that
 /// scanner, so they keep the stricter no-whitespace rule.
 ///
@@ -170,7 +170,7 @@ fn duplicate_argument(option: &str) -> DaemonError {
 ///
 /// This is deliberately not reachable from a config file alone: a repeated
 /// `[name]` header re-opens the section the first header created
-/// (loadparm.c:444-449 add_a_section()), so the two blocks merge into one module.
+/// (loadparm.c:457-462 add_a_section()), so the two blocks merge into one module.
 /// `--module` has no upstream equivalent, and two specs for one name have no
 /// merge order to follow, so the collision stays an error there.
 fn duplicate_module(name: &str) -> DaemonError {

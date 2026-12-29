@@ -2,9 +2,9 @@
 //! `protocol::bind` helper module.
 //!
 //! The trace helpers wrap upstream rsync's per-address-family
-//! `socket(2)` and `bind(2)` failure messages from `socket.c:590-631`
+//! `socket(2)` and `bind(2)` failure messages from `socket.c:591-632`
 //! (`open_socket_in()`), flushed through the `BIND` debug gate at
-//! `socket.c:643-645`. These
+//! `socket.c:644-646`. These
 //! tests drive each helper through the real [`logging`] channel - the
 //! same path users hit when running `oc-rsyncd --debug=BIND`.
 
@@ -46,7 +46,7 @@ fn fake_error(msg: &str) -> io::Error {
 }
 
 /// Pins the level 1 `bind() failed:` shape against upstream
-/// `socket.c:622-626`.
+/// `socket.c:623-627`.
 #[test]
 fn bind_failure_matches_upstream_format_for_ipv6() {
     init_bind(1);
@@ -76,7 +76,7 @@ fn bind_failure_matches_upstream_format_for_ipv4() {
 }
 
 /// Pins the level 1 `socket() failed:` shape against upstream
-/// `socket.c:594-597`.
+/// `socket.c:595-598`.
 #[test]
 fn socket_failure_matches_upstream_format() {
     init_bind(1);

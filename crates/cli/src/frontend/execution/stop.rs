@@ -71,7 +71,7 @@ pub(crate) fn parse_stop_at_argument(value: &OsStr) -> Result<SystemTime, Messag
 
 /// Resolves the `--stop-after` / `--stop-at` occurrences into the request the transfer uses.
 ///
-/// upstream: options.c:2035-2058 - popt runs each occurrence's case in argv
+/// upstream: options.c:2320-2350 - popt runs each occurrence's case in argv
 /// order, validating its value and assigning `stop_at_utime`, so the first
 /// invalid value aborts the parse and otherwise the last one wins.
 pub(crate) fn resolve_stop_options(options: &[StopOption]) -> Result<Option<StopRequest>, Message> {
@@ -128,7 +128,7 @@ impl From<BuildError> for StopAtError {
     }
 }
 
-// upstream: options.c:1299-1302 parse_time() - reference "now" comes from
+// upstream: options.c:1385-1388 parse_time() - reference "now" comes from
 // localtime(&now) and mktime() interprets the constructed tm as local time.
 // We mirror that by capturing the local OffsetDateTime once at the call site
 // and reusing its UTC offset for every candidate datetime.

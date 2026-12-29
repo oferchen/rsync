@@ -44,9 +44,9 @@ use super::types::{DestinationState, SourceMetadataResult, SourceProcessingConte
 
 /// Returns the current time truncated to whole seconds since the Unix epoch.
 ///
-/// Mirrors upstream's `time(NULL)` (main.c:331,1870), whose `time_t` result has
+/// Mirrors upstream's `time(NULL)` (main.c:353,2087), whose `time_t` result has
 /// whole-second resolution. The transfer rate uses the integer difference of
-/// two such marks (main.c:426), so the wall-clock span must be captured the same
+/// two such marks (main.c:448), so the wall-clock span must be captured the same
 /// way. A clock that reads before the epoch (never expected in practice) yields
 /// `0` rather than panicking.
 fn whole_unix_seconds() -> u64 {
@@ -58,7 +58,7 @@ fn whole_unix_seconds() -> u64 {
 /// Returns the operands in the order the local-copy executor should process
 /// them so multi-operand itemize / `--list-only` output matches upstream.
 ///
-/// upstream: flist.c:3070 flist_sort_and_clean() sorts the COMBINED
+/// upstream: flist.c:3718 flist_sort_and_clean() sorts the COMBINED
 /// multi-source file list with f_name_cmp before the generator itemizes it, so
 /// top-level operands are emitted in name order, not command-line order. oc's
 /// per-directory walk already emits each operand's subtree in f_name_cmp order,
@@ -91,10 +91,10 @@ fn ordered_operands(sources: &[SourceSpec], relative_paths: bool) -> Vec<&Source
 
 /// Builds the work list of a transfer whose operands are not merged by content.
 ///
-/// upstream: flist.c:2948-2977 - send_file_list() stats each operand in
+/// upstream: flist.c:3030-3064 - send_file_list() stats each operand in
 /// command-line order and reports one it cannot read (`link_stat ... failed`)
 /// or a directory it will not send (`skipping directory`) right there, once
-/// per occurrence, before the list is sorted (flist.c:3070) and before
+/// per occurrence, before the list is sorted (flist.c:3162) and before
 /// anything is transferred. An operand that reaches no file list contributes
 /// nothing but that notice, so those run first, in the order given and a
 /// repeated one each time; the listed operands follow in [`ordered_operands`]
@@ -160,10 +160,10 @@ struct MergedRootEntry {
 /// transfer, or `None` when the transfer is not that shape (the caller then
 /// falls back to [`ordered_operands`]).
 ///
-/// upstream: flist.c:2750 send_file_list() accumulates every source operand into
+/// upstream: flist.c:2827 send_file_list() accumulates every source operand into
 /// ONE file list; a trailing-slash / copy-contents operand contributes its
-/// immediate CHILDREN (send_directory, flist.c:3005) rather than its own name,
-/// and flist.c:3059 flist_sort_and_clean() then sorts the combined list with
+/// immediate CHILDREN (send_directory, flist.c:3103) rather than its own name,
+/// and flist.c:3707 flist_sort_and_clean() then sorts the combined list with
 /// f_name_cmp before the generator itemizes it. Two copy-contents sources
 /// therefore interleave their contents by child name (files before dirs at each
 /// level) instead of being emitted one operand's subtree at a time. This
@@ -245,7 +245,7 @@ fn merged_contents_worklist(
                 }
                 Some(&existing) => {
                     let merged = &mut order[existing];
-                    // upstream: flist.c:3618-3636 - "If one is a dir and the
+                    // upstream: flist.c:3710-3728 - "If one is a dir and the
                     // other is not, we want to keep the dir because it might
                     // have contents in the list. Otherwise keep the first one."
                     // Same-named directories merge their contents under one
@@ -308,9 +308,9 @@ const CROSS_SCAN_MAX_DEPTH: usize = 1000;
 /// for each destination directory that MORE THAN ONE source operand
 /// contributes to, the union of every contributor's entry names.
 ///
-/// upstream: flist.c:2750 send_file_list() accumulates every source operand
-/// into ONE flist, so a `delete_in_dir()` sweep (generator.c:1924-1927 during,
-/// generator.c:364-396 do_delete_pass for before/after) can never remove an
+/// upstream: flist.c:2827 send_file_list() accumulates every source operand
+/// into ONE flist, so a `delete_in_dir()` sweep (generator.c:2362-2365 during,
+/// generator.c:425-457 do_delete_pass for before/after) can never remove an
 /// entry any operand supplies, in any operand order. oc walks each source
 /// live; this pre-scan reproduces the shared-flist invariant so a sweep run
 /// from one operand's walk protects every sibling operand's entries. Only the
@@ -324,10 +324,10 @@ const CROSS_SCAN_MAX_DEPTH: usize = 1000;
 /// applies delete filters to each destination candidate, so the map can only
 /// widen protection, never delete more. Unreadable directories are skipped
 /// here - the transfer walk surfaces their errors, and an I/O error blocks
-/// the delete pass anyway (generator.c:304-311).
+/// the delete pass anyway (generator.c:365-372).
 ///
 /// The same scan finds every destination one operand names as a directory and
-/// another as a non-directory. upstream: flist.c:3618-3622 keeps the directory
+/// another as a non-directory. upstream: flist.c:3710-3714 keeps the directory
 /// "because it might have contents in the list", so the non-directory is never
 /// transferred, itemized or counted, whichever operand names it.
 fn build_cross_source_overlap(
@@ -451,10 +451,10 @@ fn scan_overlap_directory(
 ///
 /// upstream: the root directory of a trailing-slash transfer is the flist's
 /// "." entry; `--delete-before` sweeps it in do_delete_pass()
-/// (generator.c:364-396) and `--delete`/`--delete-during` in the generator's
-/// first directory visit (generator.c:1924-1927) - both BEFORE the root's
+/// (generator.c:425-457) and `--delete`/`--delete-during` in the generator's
+/// first directory visit (generator.c:2362-2365) - both BEFORE the root's
 /// children transfer, and both keyed off the combined flist. `--delete-after`
-/// and `--delete-delay` sweep it after the transfers (generator.c:2901-2902).
+/// and `--delete-delay` sweep it after the transfers (generator.c:3451-3452).
 /// The keep set is the merged work list's entry names - the same names the
 /// combined flist would carry for the root.
 fn merged_root_delete_pass(
@@ -475,7 +475,7 @@ fn merged_root_delete_pass(
     }
     match timing {
         DeleteTiming::Before | DeleteTiming::During => {
-            // upstream: generator.c:339-346 - an I/O error suppresses the
+            // upstream: generator.c:365-372 - an I/O error suppresses the
             // delete pass unless --ignore-errors; the sweep marker keeps a
             // later frame from re-sweeping the root.
             if !context.delete_pass_blocked_by_io_error()
@@ -499,7 +499,7 @@ fn merged_root_delete_pass(
 /// so replay it here so `--stats`, `--list-only`, `-v`, and `-i` all match.
 ///
 /// COUNT: upstream sorts the combined flist WITHOUT removing duplicates
-/// (flist.c:2825-2844), so every trailing-slash operand's own "." entry counts
+/// (flist.c:2913-2932), so every trailing-slash operand's own "." entry counts
 /// toward "Number of files (dir: N)" even though the display deduplicates them.
 /// A single dirA/ dirB/ transfer therefore reports two "." dirs; count one per
 /// source here. (Duplicate/colliding subtree entries under repeated or
@@ -509,9 +509,9 @@ fn merged_root_delete_pass(
 ///
 /// DISPLAY: the generator lists the root "." once (duplicates are display-
 /// deduplicated). A freshly created root itemizes `cd+++++++++ ./`
-/// (main.c:824-826 FLAG_DIR_CREATED, generator.c:1853-1854); a pre-existing root
+/// (main.c:878-880 FLAG_DIR_CREATED, generator.c:2289-2290); a pre-existing root
 /// emits an unchanged `.d` row shown only under `-vv` / `--list-only` and
-/// suppressed under `-i` (generator.c:1869-1871 itemizes the existing "." with
+/// suppressed under `-i` (generator.c:2305-2307 itemizes the existing "." with
 /// no significant flags). The created-dir tally and the `created directory
 /// <dest>` notice are already owned by `mark_destination_root_created`.
 fn emit_merged_transfer_root(
@@ -590,14 +590,14 @@ pub(crate) fn copy_sources(
     options: LocalCopyOptions,
     handler: Option<&mut dyn LocalCopyRecordHandler>,
 ) -> Result<CopyOutcome, LocalCopyError> {
-    // upstream: main.c:1393 - the local client is the sender and drops to the
+    // upstream: main.c:1511 - the local client is the sender and drops to the
     // --copy-as identity before its file list, so nothing at the destination
     // is touched as the original user. Every refusal exits RERR_SYNTAX.
     if let Some(spec) = options.copy_as() {
         ::metadata::become_copy_as_user(spec, "sender").map_err(LocalCopyError::copy_as)?;
     }
 
-    // upstream: main.c:1874 `starttime = time(NULL)` - the transfer rate span
+    // upstream: main.c:2087 `starttime = time(NULL)` - the transfer rate span
     // is measured between two whole-second time_t marks, not a fractional clock.
     let run_start_secs = whole_unix_seconds();
     let destination_root = plan.destination_spec().path().to_path_buf();
@@ -613,7 +613,7 @@ pub(crate) fn copy_sources(
                 .any(|source| source.implied_dot_dir().is_some()),
     );
 
-    // upstream: generator.c:2850-2851 - the generator prints the
+    // upstream: generator.c:3301-3302 - the generator prints the
     // delta-transmission status once at DEBUG_GTE(FLIST, 1) (first active at
     // -vv), before the per-file generate loop. A local copy renders its name
     // list post-hoc in the CLI, so that notice is emitted there (in
@@ -623,7 +623,7 @@ pub(crate) fn copy_sources(
     let result = {
         let context = &mut context;
         (|| -> Result<Option<LocalCopyError>, LocalCopyError> {
-            // upstream: flist.c:2799-2803 - the sender enters the source
+            // upstream: flist.c:2876-2880 - the sender enters the source
             // argument before it reads the list, so a failure here leaves the
             // destination untouched.
             if let Some(base) = plan.empty_list_base()
@@ -634,7 +634,7 @@ pub(crate) fn copy_sources(
             refuse_parent_dir_operands(context.options(), plan)?;
             let multiple_sources = plan.sources().len() > 1;
             let destination_path = plan.destination_spec().path();
-            // upstream: main.c:725 get_local_name() returns NULL under list_only,
+            // upstream: main.c:754 get_local_name() returns NULL under list_only,
             // so the destination operand is never examined or created. Model it
             // as an existing directory: every operand keeps its source name and
             // no pre-flight mkdir fires.
@@ -647,14 +647,14 @@ pub(crate) fn copy_sources(
             } else {
                 query_destination_state(destination_path, context.mkpath_enabled())?
             };
-            // upstream: main.c:771 get_local_name() - `do_stat(dest_path)`
+            // upstream: main.c:803 get_local_name() - `do_stat(dest_path)`
             // follows a symlink, so a link to a directory is entered as one
             // whether or not --keep-dirlinks is set.
             if destination_state.symlink_to_dir {
                 destination_state.is_dir = true;
             }
 
-            // upstream: main.c:817-822 - the receiver pre-flight-mkdirs the
+            // upstream: main.c:871-876 - the receiver pre-flight-mkdirs the
             // destination root, flags the synthetic "." flist entry with
             // FLAG_DIR_CREATED, and emits `created directory %s\n` when
             // INFO_GTE(NAME, 1) || stdout_format_has_i. Surface the same
@@ -665,7 +665,7 @@ pub(crate) fn copy_sources(
             parse_operand_merge_files(context, &operands)?;
             let mut destination_root_created = false;
             let mkpath = context.mkpath_enabled();
-            // upstream: main.c:1444 - get_local_name() runs only after the whole
+            // upstream: main.c:1562 - get_local_name() runs only after the whole
             // first file list is built, so every sender notice (`link_stat`,
             // `skipping directory`) precedes a failure to enter the destination.
             // Each such failure is held here and reported after the operand loop.
@@ -682,12 +682,12 @@ pub(crate) fn copy_sources(
                 )?;
             }
 
-            // upstream: main.c:775-868 get_local_name() - decided ONCE from the
+            // upstream: main.c:807-922 get_local_name() - decided ONCE from the
             // first file list before anything is transferred. A destination
             // that is not a directory receives more than one entry only as a
-            // new directory (main.c:785-790, main.c:808-821); a single entry is
+            // new directory (main.c:834-839, main.c:857-875); a single entry is
             // written under the destination's own name, from inside its parent
-            // (main.c:791-796, main.c:843-868).
+            // (main.c:840-845, main.c:897-922).
             if !destination_state.is_dir && !plan.destination_spec().force_directory() {
                 match file_total(context, &operands)? {
                     FileTotal::Many => {
@@ -718,10 +718,10 @@ pub(crate) fn copy_sources(
                 }
             }
 
-            // upstream: main.c:777-781 - an existing destination directory is
+            // upstream: main.c:809-813 - an existing destination directory is
             // entered with `change_dir#1`. A dry run that only pretended to
-            // create it skips the chdir (main.c:828-835), and a listing has no
-            // destination (main.c:725).
+            // create it skips the chdir (main.c:882-889), and a listing has no
+            // destination (main.c:754).
             if destination_state.is_dir
                 && !destination_root_created
                 && entry_error.is_none()
@@ -738,10 +738,10 @@ pub(crate) fn copy_sources(
                     LocalCopyError::destination_entry_failed(entry, destination_path, error)
                 });
             }
-            // upstream: main.c:1248-1250 do_server_recv() - a local copy's
+            // upstream: main.c:1362-1364 do_server_recv() - a local copy's
             // receiver runs get_local_name(), then check_alt_basis_dirs(), on
             // an empty file list too; only a pull client skips both
-            // (main.c:1443). A basis named relative to a destination this run
+            // (main.c:1561). A basis named relative to a destination this run
             // created is stat'ed through that directory. A refused destination
             // never reaches the check.
             if entry_error.is_none() {
@@ -751,7 +751,7 @@ pub(crate) fn copy_sources(
                 } else if destination_state.is_dir {
                     (destination_path, dry_run && destination_root_created)
                 } else {
-                    // upstream: main.c:843-863 - a single entry is written from
+                    // upstream: main.c:897-917 - a single entry is written from
                     // its parent, which a `--mkpath` dry run did not create.
                     let parent = destination_path.parent().unwrap_or(Path::new(""));
                     let pending =
@@ -769,7 +769,7 @@ pub(crate) fn copy_sources(
                 .map(|operand| plan.sources()[operand.index].key())
                 .collect();
 
-            // upstream: main.c:817-828 - the pre-flight mkdir always prints
+            // upstream: main.c:871-882 - the pre-flight mkdir always prints
             // `created directory <dest>`, but only sets FLAG_DIR_CREATED on the
             // flist top entry (and thus counts the root as a created dir) when
             // that entry's basename is "." - i.e. a copy-contents transfer whose
@@ -797,7 +797,7 @@ pub(crate) fn copy_sources(
             let destination_behaves_like_directory =
                 destination_state.is_dir || plan.destination_spec().force_directory();
 
-            // upstream: flist.c:2929-2980 - every operand is listed before the
+            // upstream: flist.c:3006-3067 - every operand is listed before the
             // first file is sent, so a directory replaced while an earlier
             // operand is copied is refused instead of being read as the new
             // one. A file operand pins its parent only under `--relative`, and
@@ -818,7 +818,7 @@ pub(crate) fn copy_sources(
                 }
             }
 
-            // upstream: flist.c:2750 send_file_list() folds every operand into
+            // upstream: flist.c:2827 send_file_list() folds every operand into
             // ONE flist before the generator's delete passes run, so no sweep
             // can remove an entry a sibling operand supplies. Reproduce that
             // shared-flist invariant for the live-walk engine by installing
@@ -846,7 +846,7 @@ pub(crate) fn copy_sources(
             note_operand_read_errors(context, plan, &operands)?;
 
             // Build the ordered work list. Upstream accumulates every source into
-            // ONE file list and sorts it globally (flist.c:3059
+            // ONE file list and sorts it globally (flist.c:3162
             // flist_sort_and_clean) before the generator itemizes it, so the
             // observable order is name-sorted, never command-line order. For a
             // multi-source copy-contents transfer that means the sources' contents
@@ -862,7 +862,7 @@ pub(crate) fn copy_sources(
                         // accounting (count + display row) are driven here.
                         // The sweep comes first: upstream prints a directory's
                         // `*deleting` rows ahead of its own row
-                        // (generator.c:1924-1927 delete_in_dir runs while the
+                        // (generator.c:2362-2365 delete_in_dir runs while the
                         // directory entry itself is itemized).
                         if let Some(timing) = context.options().delete_timing() {
                             merged_root_delete_pass(context, destination_path, &entries, timing)?;
@@ -915,11 +915,11 @@ pub(crate) fn copy_sources(
                 .or_else(|error| error.report_commit_failure(context.destination_root()));
                 if let Err(error) = result {
                     if error.is_vanished_error() {
-                        // upstream: flist.c:1692 - vanished files produce a warning
+                        // upstream: flist.c:1751 - vanished files produce a warning
                         // and set IOERR_VANISHED, but transfer continues and no
                         // deletion is suppressed. A directory operand re-raising a
                         // vanish from inside its tree already reported it.
-                        // full_fname() wraps the path in double quotes (util1.c:1528).
+                        // full_fname() wraps the path in double quotes (util1.c:1650).
                         let error = if error.vanished_path() == Some(source.path()) {
                             logging::escape::eprint_terminal_fmt(format_args!(
                                 "file has vanished: \"{}\"",
@@ -938,11 +938,11 @@ pub(crate) fn copy_sources(
                         // as a transfer error (exit 23), and the transfer
                         // continues with the remaining sources. Only an error
                         // other than ENOENT sets IOERR_GENERAL and with it stops
-                        // the deletions (flist.c:2951-2955). log.c:476 /
-                        // log.c:499 escape the name like any other line. A
+                        // the deletions (flist.c:3033-3037). log.c:666 /
+                        // log.c:691 escape the name like any other line. A
                         // `skipping directory` notice of an earlier operand is
                         // still buffered and upstream has written it by now
-                        // (flist.c:2975, log.c:499-501), so it goes out first.
+                        // (flist.c:3062, log.c:691-695), so it goes out first.
                         logging::flush_buffered();
                         logging::escape::eprint_terminal_fmt(format_args!("{error}"));
                         if !error.is_missing_operand() {
@@ -972,7 +972,7 @@ pub(crate) fn copy_sources(
 
             // Write the flist end-of-list marker, ID lists, the pre-30
             // io_error word, then delta data.
-            // upstream: flist.c:3074-3078 - without INC_RECURSE, send_id_lists()
+            // upstream: flist.c:3166-3170 - without INC_RECURSE, send_id_lists()
             // writes uid/gid name mappings after the flist end marker, and
             // protocol < 30 follows them with write_int(io_error).
             context.finalize_batch_flist()?;
@@ -983,7 +983,7 @@ pub(crate) fn copy_sources(
             // Stats are written by core::client::run::batch::finalize_batch()
             // after the engine returns, using actual transfer byte counts.
 
-            // upstream: main.c:1950-1951 - `if (write_batch < 0) dry_run = 1`
+            // upstream: main.c:2163-2164 - `if (write_batch < 0) dry_run = 1`
             // forces dry_run when `--only-write-batch` is set, so the receiver
             // never reaches do_recv() / finish_transfer(). Mirror that by
             // returning before flushing deferred destination updates: in
@@ -1004,7 +1004,7 @@ pub(crate) fn copy_sources(
 
     match result {
         Ok(exit_error) => {
-            // upstream main.c:331,426: the transfer rate uses `endtime -
+            // upstream main.c:353,448: the transfer rate uses `endtime -
             // starttime`, the integer difference of two whole-second time_t
             // marks - not the sum of per-file copy durations (~0 for CoW) and
             // not a fractional clock. Capture the same whole-second span so a
@@ -1034,7 +1034,7 @@ pub(crate) fn copy_sources(
 /// still waits for the first file list. A `--files-from` line has lost its `..`
 /// components by now.
 ///
-/// upstream: flist.c:2909-2918, and flist.c:2822 for the lines.
+/// upstream: flist.c:2986-2995, and flist.c:2899 for the lines.
 fn refuse_parent_dir_operands(
     options: &LocalCopyOptions,
     plan: &LocalCopyPlan,
@@ -1052,9 +1052,9 @@ fn refuse_parent_dir_operands(
 
 /// Whether the destination itself is entered, so that it is `.` from then on.
 ///
-/// upstream: main.c:775-781 and :826-834 - a directory that exists or was made
+/// upstream: main.c:807-813 and :880-888 - a directory that exists or was made
 /// is entered. A dry run only pretends to make it (`CD_SKIP_CHDIR`), and a lone
-/// entry is written from the destination's parent (main.c:839-868).
+/// entry is written from the destination's parent (main.c:893-922).
 const fn enters_root(state: &DestinationState, created: bool, mode: LocalCopyExecution) -> bool {
     state.is_dir && !(created && mode.is_dry_run())
 }
@@ -1076,10 +1076,10 @@ fn defer_entry_failure(
 
 /// Creates the destination directory the transfer needs and enters it.
 ///
-/// upstream: main.c:757-772 - under `--mkpath`, make_path() builds the chain
+/// upstream: main.c:789-804 - under `--mkpath`, make_path() builds the chain
 /// and the re-stat enters it as an existing directory (`change_dir#1`,
-/// main.c:777-781); otherwise do_mkdir() makes the one directory and
-/// `change_dir#2` (main.c:817-839) enters it. A dry run creates nothing and
+/// main.c:809-813); otherwise do_mkdir() makes the one directory and
+/// `change_dir#2` (main.c:871-893) enters it. A dry run creates nothing and
 /// enters nothing (`CD_SKIP_CHDIR`).
 fn create_destination_directory(
     destination: &Path,
@@ -1097,11 +1097,11 @@ fn create_destination_directory(
 /// Enters the parent of a single-entry destination, which the file is then
 /// written beneath under its own name.
 ///
-/// upstream: main.c:843-868 get_local_name() - `change_dir#3` on the
+/// upstream: main.c:897-922 get_local_name() - `change_dir#3` on the
 /// destination's leading directories. A destination without a directory
 /// component is written in the current directory and enters nothing. A dry
 /// run whose `--mkpath` parent does not exist yet skips the chdir
-/// (main.c:852-863); a real `--mkpath` run creates that parent later, while
+/// (main.c:906-917); a real `--mkpath` run creates that parent later, while
 /// the entry is transferred.
 fn enter_single_entry_parent(
     context: &mut CopyContext,
@@ -1115,10 +1115,10 @@ fn enter_single_entry_parent(
         return Ok(());
     };
     if mkpath && !fs::metadata(parent).is_ok_and(|metadata| metadata.is_dir()) {
-        // upstream: main.c:757-772 - make_path(dest, MKP_DROP_NAME) builds the
+        // upstream: main.c:789-804 - make_path(dest, MKP_DROP_NAME) builds the
         // parent chain first; a parent that is not a directory fails its mkdir
-        // there (EEXIST, util1.c:244-246). A dry run creates nothing and skips
-        // the chdir (main.c:852-863).
+        // there (EEXIST, util1.c:245-247). A dry run creates nothing and skips
+        // the chdir (main.c:906-917).
         if context.mode().is_dry_run() {
             return Ok(());
         }
@@ -1136,17 +1136,17 @@ fn enter_single_entry_parent(
 /// the transfer has finished:
 ///
 /// - `IOERR_GENERAL` / `got_xfer_error` (23): an entry dropped from the file
-///   list (`flist.c:2020`, `flist.c:1692-1695`), an unsupported entry, a refused
+///   list (`flist.c:2093`, `flist.c:1755-1758`), an unsupported entry, a refused
 ///   `--remove-source-files` source (`sender.c:successful_send()`), a surviving
-///   make-room obstacle (`delete.c:283-285`), a failed `atomic_create()`
-///   (`generator.c:2490-2522`, `hlink.c:486`), a short source read
-///   (`sender.c:790-796`), a swallowed delete error (`delete.c:264-267`), or
+///   make-room obstacle (`delete.c:394-396`), a failed `atomic_create()`
+///   (`generator.c:2972-2999`, `hlink.c:500`), a short source read
+///   (`sender.c:887-893`), a swallowed delete error (`delete.c:373-376`), or
 ///   the first per-entry I/O error.
 /// - `IOERR_VANISHED` (24): a source that disappeared mid-transfer.
 /// - `IOERR_DEL_LIMIT` (25): deletions skipped by `--max-delete`, reported once
-///   by `generator.c:2904-2907`.
+///   by `generator.c:3454-3457`.
 ///
-/// upstream: `cleanup.c:211-219` applies DEL_LIMIT, then VANISHED, then
+/// upstream: `cleanup.c:229-237` applies DEL_LIMIT, then VANISHED, then
 /// PARTIAL, so a later flag overrides an earlier one: 23 beats 24 beats 25.
 fn completed_run_exit_error(
     context: &CopyContext,
@@ -1202,14 +1202,14 @@ fn operand_parent(path: &Path) -> &Path {
 /// run would be read wherever the link leads. Only the leaf of a path is safe
 /// from that by itself.
 ///
-/// upstream: `rsync-3.5.2/flist.c:2261-2331` `secure_opendir()` and
-/// `flist.c:346-388` `open_sender_source_path()` resolve every listing and
+/// upstream: `flist.c:2334-2404` `secure_opendir()` and
+/// `flist.c:354-403` `open_sender_source_path()` resolve every listing and
 /// every open beneath the operand, however it is spelled.
 ///
 /// The marker alone does not make the operand a root: upstream's chdir lands
 /// only when the name resolves to a DIRECTORY (`change_pathname()` ->
 /// `change_dir()`). A marked operand that stats to a file, a symlink to a
-/// file, or a dangling symlink keeps its `link_stat` result (`flist.c:518-522`
+/// file, or a dangling symlink keeps its `link_stat` result (`flist.c:540-544`
 /// replaces the lstat only for a directory target) and is transferred as an
 /// entry under its parent, so the parent is its anchor. The stat follows
 /// symlinks because the chdir does.
@@ -1235,7 +1235,7 @@ fn process_single_source(
     context.set_safety_depth_offset(0);
     context.enforce_timeout()?;
 
-    // upstream: flist.c:2903-2908 - the operand's trailing DOTDIR marker is
+    // upstream: flist.c:2980-2985 - the operand's trailing DOTDIR marker is
     // stripped from the name that gets stat'd, opened and read; the marker
     // itself lives on in `name_type` (here `SourceSpec::copy_contents`). The
     // two must stay separate: the raw `operand/` form makes the kernel resolve
@@ -1248,7 +1248,7 @@ fn process_single_source(
     let (relative_root, relative_parent) = compute_relative_paths(context, source);
     context.set_sender_names_rooted(relative_root.is_some() && source.relative_name_is_rooted());
 
-    // upstream: flist.c:3070 flist_sort_and_clean() - after every source arg is
+    // upstream: flist.c:3718 flist_sort_and_clean() - after every source arg is
     // merged into one shared flist, an operand that duplicates a subtree already
     // contributed by an earlier `--relative` operand collapses away. The
     // streaming local-copy executor emits each operand's rows as it walks, so a
@@ -1294,7 +1294,7 @@ fn process_single_source(
             //
             // The name upstream prints is the operand anchored to the working
             // directory, not the operand as typed: `full_fname()` puts
-            // `curr_dir` in front of every relative `fn` (util1.c:1541-1547).
+            // `curr_dir` in front of every relative `fn` (util1.c:1663-1669).
             return Err(LocalCopyError::link_stat_failed(
                 crate::local_copy::operand_diagnostic_name(source_path),
                 error,
@@ -1317,7 +1317,7 @@ fn process_single_source(
 
     context.record_file_list_generation(metadata_start.elapsed());
 
-    // upstream: flist.c:326-330 - an operand listed as a directory that has
+    // upstream: flist.c:334-338 - an operand listed as a directory that has
     // another identity by now is refused, whatever its name has become.
     #[cfg(unix)]
     if multiple_sources
@@ -1375,7 +1375,7 @@ fn process_single_source(
 
     let record_relative = proc_ctx.compute_record_relative();
 
-    // upstream: flist.c:2014-2028 send_file_name() - a named operand whose basename
+    // upstream: flist.c:2083-2097 send_file_name() - a named operand whose basename
     // cannot be strictly transcoded under --iconv is dropped from the file list
     // with a `cannot convert filename` diagnostic and io_error |= IOERR_GENERAL
     // (exit 23); it never reaches the transfer. The recursive walk gates a
@@ -1399,13 +1399,13 @@ fn process_single_source(
 
     context.record_file_list_entry(record_relative.as_deref());
 
-    // upstream: flist.c:2983-2998 - send_file_list() calls send_implied_dirs()
+    // upstream: flist.c:3070-3085 - send_file_list() calls send_implied_dirs()
     // for each `--relative` operand *before* send_file_name() emits the operand
     // itself, so the implied parent directories precede the operand's row in the
     // itemize / verbose / stats stream. Surface those ancestor rows here, ahead
     // of the leaf's own record, mirroring that ordering.
     //
-    // upstream: flist.c:2969-2972 - an excluded operand is skipped before
+    // upstream: flist.c:3051-3054 - an excluded operand is skipped before
     // send_implied_dirs(), so it implies no parents.
     let operand_is_dotdir = file_type.is_dir() && source.copy_contents();
     let operand_excluded = relative_root
@@ -1479,12 +1479,12 @@ fn process_single_source(
 /// handler. The directories themselves are still physically materialized by
 /// `prepare_parent_directory` during the leaf's copy - this pass records them.
 ///
-/// upstream: flist.c:2455 `send_implied_dirs()` emits one `FLAG_IMPLIED_DIR`
-/// entry per ancestor component (`flist.c:2499-2508`), bypassing the filter
-/// chain (`flist.c:2457`) and deduplicating shared ancestors across operands;
+/// upstream: flist.c:2532 `send_implied_dirs()` emits one `FLAG_IMPLIED_DIR`
+/// entry per ancestor component (`flist.c:2587-2596`), bypassing the filter
+/// chain (`flist.c:2545`) and deduplicating shared ancestors across operands;
 /// the receiver then itemizes each as `cd+++++++++ <dir>/` and counts it under
 /// the created-dir stats. `--no-implied-dirs` clears `implied_dirs`
-/// (`flist.c:2983`), suppressing the whole set - mirrored by the guard below.
+/// (`flist.c:3081`), suppressing the whole set - mirrored by the guard below.
 fn emit_relative_implied_parents(
     context: &mut CopyContext,
     source: &SourceSpec,
@@ -1500,7 +1500,7 @@ fn emit_relative_implied_parents(
         return Ok(());
     };
 
-    // upstream: flist.c:2780-2781 - a protocol >= 30 sender (which a local transfer
+    // upstream: flist.c:2857-2858 - a protocol >= 30 sender (which a local transfer
     // always is, being a proto-32 sender/receiver pair) forces `implied_dirs = 1`
     // so the flagged implied parents are always placed in the shared flist and
     // counted toward "Number of files (dir: N)". `--no-implied-dirs` only tells
@@ -1512,7 +1512,7 @@ fn emit_relative_implied_parents(
     let omit_dir_times = context.omit_dir_times_enabled();
     let modify_window = context.options().modify_window();
 
-    // Dot-dir transfer root ".": upstream flist.c:2873-2892+2929-2932 injects a
+    // Dot-dir transfer root ".": upstream flist.c:2950-2969+2929-2932 injects a
     // synthetic "." entry into the flist only when the operand's remainder after
     // its first `/./` begins with `./` (`implied_dot_dir`), so it counts toward
     // "Number of files" whenever directories are being transferred (the
@@ -1524,22 +1524,22 @@ fn emit_relative_implied_parents(
     if let Some(anchor) = source.implied_dot_dir() {
         let dot = PathBuf::from(".");
         if context.mark_implied_dir_emitted(&dot) {
-            // upstream: flist.c:2942 routes the synthetic "." through
+            // upstream: flist.c:3019 routes the synthetic "." through
             // send_file_name() -> make_file(), whose `if (S_ISDIR(st.st_mode))
             // { if (!xfer_dirs) { rprintf(FINFO, "skipping directory %s\n",
-            // thisname); return NULL; } }` (flist.c:1707-1711) drops it when
+            // thisname); return NULL; } }` (flist.c:1770-1774) drops it when
             // directories are not being transferred. `thisname` is the
             // cleaned name passed in, so the text is exactly
             // `skipping directory .`. A NULL from make_file means no flist
             // entry at all: the "." is neither sized into the flist nor
             // counted under "Number of files (dir: N)".
             //
-            // upstream: options.c:2378-2384 resolves `xfer_dirs` to
+            // upstream: options.c:2774-2780 resolves `xfer_dirs` to
             // `recurse || -d || (list_only when neither was given)`;
-            // options.c:2316-2317 forces it on for --files-from, which takes
+            // options.c:2767-2768 forces it on for --files-from, which takes
             // the operand's own path and never reaches this branch.
             if context.xfer_dirs_enabled() {
-                // upstream: flist.c:2929-2942 - the sender enters the anchor
+                // upstream: flist.c:3006-3019 - the sender enters the anchor
                 // and stats "." there, so a symlink to a directory is followed
                 // and an anchor it cannot enter adds no entry.
                 let anchor_meta = fs::metadata(anchor).ok();
@@ -1551,7 +1551,7 @@ fn emit_relative_implied_parents(
 
                 // The leading-dot "." maps to the destination transfer root. When
                 // that root is freshly created this run, upstream itemizes it
-                // `cd+++++++++ ./` and counts it as a created dir (main.c:816-821);
+                // `cd+++++++++ ./` and counts it as a created dir (main.c:870-875);
                 // a pre-existing root stays count-only (unchanged, suppressed under
                 // -i). `--no-implied-dirs` (implied_dirs == false) drops both. In dry-run
                 // the mkdir is elided, so "would create" is inferred from the root's
@@ -1656,7 +1656,7 @@ fn emit_relative_implied_parents(
         }
 
         let source_dir = source_root.join(&accumulated);
-        // upstream: flist.c:2506 - send_implied_dirs() sets `copy_links =
+        // upstream: flist.c:2583 - send_implied_dirs() sets `copy_links =
         // xfer_dirs = 1` around the ancestor loop, so the implied-parent stat
         // FOLLOWS symlinks: a symlinked ancestor is emitted as a real directory
         // (its `-i` itemize row and `--stats` dir count), matching the two
@@ -1679,7 +1679,7 @@ fn emit_relative_implied_parents(
 
         let relative_path = accumulated.clone();
 
-        // upstream: flist.c:2780-2781 - implied dirs always join the shared flist, so
+        // upstream: flist.c:2857-2858 - implied dirs always join the shared flist, so
         // each counts toward "Number of files (dir: N)" even under
         // --no-implied-dirs.
         context.record_file_list_entry(non_empty_path(relative_path.as_path()));
@@ -1757,11 +1757,11 @@ fn emit_relative_implied_parents(
 ///
 /// Mirrors upstream rsync's two-phase approach:
 ///
-/// 1. `flist.c:2929-2931` + `flist.c:2444` (`send_implied_dirs`) emit each
+/// 1. `flist.c:3017-3019` + `flist.c:2532` (`send_implied_dirs`) emit each
 ///    implied parent (and the leading `.` when the operand carries the dot
 ///    marker) into the flist with `FLAG_IMPLIED_DIR`.
-/// 2. `generator.c:1895` (`set_file_attrs` during `recv_generator`) and
-///    `generator.c:2565-2618` (`touch_up_dirs` at end-of-transfer) make sure
+/// 2. `generator.c:2331` (`set_file_attrs` during `recv_generator`) and
+///    `generator.c:3055-3108` (`touch_up_dirs` at end-of-transfer) make sure
 ///    every implied dir ends the transfer with the source's mtime/perms even
 ///    after the receiver wrote children into it.
 ///
@@ -1789,7 +1789,7 @@ fn retouch_relative_implied_dirs(
     };
 
     // Phase 1: stamp the destination operand from the anchor only when upstream
-    // sends the synthetic transfer-root "." (flist.c:2862-2881+2929-2932).
+    // sends the synthetic transfer-root "." (flist.c:2950-2969+2929-2932).
     // `src/./f` re-roots the relative path without that entry, so the
     // destination root keeps its own attributes.
     if let Some(anchor) = source.implied_dot_dir() {
@@ -1831,7 +1831,7 @@ fn retouch_relative_implied_dirs(
 }
 
 /// Applies `source_dir`'s directory metadata to `dest_dir`, following a symlink
-/// at `source_dir` as the sender does (upstream: flist.c:2506), silently skipping
+/// at `source_dir` as the sender does (upstream: flist.c:2583), silently skipping
 /// the pair when either side is not a directory we can stat. Mirrors the
 /// best-effort stance of upstream `set_file_attrs` for implied dirs - the
 /// transfer is allowed to proceed even when an implied parent is unstable
@@ -1905,7 +1905,7 @@ fn flush_deferred_operations(context: &mut CopyContext) -> Result<(), LocalCopyE
     // Final directory-mtime touch-up. Runs once, after every late in-directory
     // mutation above (delayed-update renames, deletions, backups) has bumped
     // the destination directory mtimes that apply_final_directory_metadata set.
-    // upstream: generator.c:3015-3017 touch_up_dirs after handle_delayed_updates.
+    // upstream: generator.c:3473-3475 touch_up_dirs after handle_delayed_updates.
     context.touch_up_dirs();
     context.enforce_timeout()?;
     Ok(())
@@ -1922,7 +1922,7 @@ pub(super) fn delete_missing_source_entry(
     destination_behaves_like_directory: bool,
     relative_root: Option<&Path>,
 ) -> Result<(), LocalCopyError> {
-    // upstream: flist.c:2903-2946 - without --relative a trailing-slash operand
+    // upstream: flist.c:2980-3023 - without --relative a trailing-slash operand
     // is entered with change_dir(), whose failure is the error; under
     // --relative the whole name is stat'ed, so a missing one is a missing arg
     // like any other.
@@ -1940,10 +1940,10 @@ pub(super) fn delete_missing_source_entry(
         PathBuf::from(Path::new(name))
     };
 
-    // upstream: flist.c:2962-2966 - the sender still lists the missing operand
-    // as a mode-0 entry, and its `IS_SPECIAL` test (flist.c:745) is false for
+    // upstream: flist.c:3044-3048 - the sender still lists the missing operand
+    // as a mode-0 entry, and its `IS_SPECIAL` test (flist.c:766) is false for
     // mode 0, so a local copy counts it in the `reg` remainder of "Number of
-    // files". Only a receiver's final `else` (flist.c:3248-3249) makes it a
+    // files". Only a receiver's final `else` (flist.c:3351-3352) makes it a
     // special, and in a local copy the client is the sender.
     context.record_file_list_entry(non_empty_path(relative.as_path()));
     context.summary_mut().record_regular_file_total();
@@ -1972,9 +1972,9 @@ pub(super) fn delete_missing_source_entry(
         return Ok(());
     }
 
-    // upstream: generator.c:1786-1793 - the missing operand reaches
+    // upstream: generator.c:2157-2164 - the missing operand reaches
     // `delete_item(fname, mode, del_opts)`, and `del_opts` carries
-    // `DEL_RECURSE` only for `delete_mode || force_delete` (generator.c:1629).
+    // `DEL_RECURSE` only for `delete_mode || force_delete` (generator.c:1995).
     // Without it a populated directory is kept, even under `--dry-run`.
     let recurse = context.force_replacements_enabled() || context.options().delete_extraneous();
     if file_type.is_dir()
@@ -1983,7 +1983,7 @@ pub(super) fn delete_missing_source_entry(
         return Ok(());
     }
 
-    // upstream: delete.c:193-266 - from here on it is delete_item(): the
+    // upstream: delete.c:276-375 - from here on it is delete_item(): the
     // contents first when the directory may be emptied, the cap leaf by leaf,
     // one itemized row per removal, and nothing removed under --dry-run.
     delete_named_entry(context, &target, &relative)
@@ -2031,10 +2031,10 @@ mod tests {
             .collect()
     }
 
-    /// upstream: flist.c:2948-2957 - `send_file_list()` reports a failed
+    /// upstream: flist.c:3030-3039 - `send_file_list()` reports a failed
     /// `link_stat()` as it reaches the operand, so `zz b aa a zz` prints `zz`,
     /// `aa`, `zz`: command-line order, not the sorted order of the file list
-    /// (flist.c:3070), and a repeated operand once per occurrence.
+    /// (flist.c:3162), and a repeated operand once per occurrence.
     #[test]
     fn unlisted_operands_run_first_in_command_line_order_once_per_occurrence() {
         assert_eq!(
@@ -2082,7 +2082,7 @@ mod tests {
     }
 
     /// A listed operand keeps upstream's duplicate removal: it is transferred
-    /// once however often it was given (flist.c:3070 flist_sort_and_clean).
+    /// once however often it was given (flist.c:3162 flist_sort_and_clean).
     #[test]
     fn a_repeated_listed_operand_is_worked_once() {
         assert_eq!(
@@ -2093,7 +2093,7 @@ mod tests {
 
     /// `l` can be listed when `l/` is not: a dangling symlink is copied as a
     /// link, and its contents are an error, which upstream reports before it
-    /// transfers anything (flist.c:2948-2957).
+    /// transfers anything (flist.c:3030-3039).
     #[test]
     fn an_unlisted_contents_operand_runs_ahead_of_the_listed_one() {
         assert_eq!(

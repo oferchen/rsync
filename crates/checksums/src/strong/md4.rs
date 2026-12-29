@@ -146,9 +146,9 @@ impl Md4 {
     /// }
     /// ```
     ///
-    /// upstream: checksum.c:376-412 `get_checksum2()` MD4 branch.
+    /// upstream: checksum.c:447-483 `get_checksum2()` MD4 branch.
     ///
-    /// Upstream is not consistent here. Its OpenSSL path (checksum.c:324-336)
+    /// Upstream is not consistent here. Its OpenSSL path (checksum.c:395-407)
     /// feeds the seed to `EVP_DigestUpdate()` BEFORE the data whenever
     /// `EVP_DigestInit_ex()` succeeds for MD4, while the built-in `mdfour` path
     /// above appends it AFTER. The two digests differ, so an upstream peer whose
@@ -179,7 +179,7 @@ impl Md4 {
     pub fn digest_with_seed(seed: i32, data: &[u8]) -> [u8; 16] {
         let mut hasher = Self::new();
         hasher.update(data);
-        // upstream: checksum.c:394-397 - SIVAL(buf1, len, checksum_seed) appends
+        // upstream: checksum.c:465-468 - SIVAL(buf1, len, checksum_seed) appends
         // the seed as a 32-bit little-endian value when seed != 0.
         if seed != 0 {
             hasher.update(&seed.to_le_bytes());
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn md4_seeded_appends_seed_after_data() {
-        // upstream: checksum.c:394-397 - SIVAL(buf1, len, checksum_seed)
+        // upstream: checksum.c:465-468 - SIVAL(buf1, len, checksum_seed)
         let seed: i32 = 0x12345678;
         let data = b"rsync block payload";
 
@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn md4_seeded_zero_seed_matches_unseeded() {
-        // upstream: checksum.c:394 - `if (checksum_seed)` skips seed append on 0
+        // upstream: checksum.c:465 - `if (checksum_seed)` skips seed append on 0
         let data = b"zero seed produces unseeded digest";
         assert_eq!(
             Md4::digest_with_seed(0, data),

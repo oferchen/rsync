@@ -162,21 +162,21 @@ def _targeted(have: set[str]) -> list[Cell]:
             fixture="delta", opts=("-a",), extra_args=(f"--protocol={proto}",),
             batch_reader=True)
     # The pre-30 batch layouts: protocol 29 adds the iflags words and the
-    # write_int(io_error) after the id lists (flist.c:3065-3067); 28 has
-    # neither. Both sum each file with seeded MD4 (checksum.c:142-144).
+    # write_int(io_error) after the id lists (flist.c:3168-3170); 28 has
+    # neither. Both sum each file with seeded MD4 (checksum.c:160-162).
     for proto in (29, 28):
         add("3.5.1", case=f"batch-local-protocol-{proto}", transport="local",
             direction="push", role="oc-client", fixture="delta", opts=("-a",),
             extra_args=(f"--protocol={proto}",), batch_reader=True)
     # The oc sender's on-demand sub-lists past the 1000-entry lookahead floor
-    # (rsync.h:151), against every upstream receiver that speaks INC_RECURSE
+    # (rsync.h:154), against every upstream receiver that speaks INC_RECURSE
     # (protocol 30+), both ways and over both transports.
     for v in ("3.0.9", "3.1.3", "3.4.4", "3.5.0", "3.5.1"):
         for t in ("rsh", "daemon"):
             for d, r in (("push", "oc-client"), ("pull", "oc-server")):
                 add(v, case="inc-recurse-wide", transport=t, direction=d, role=r,
                     fixture="incwide", opts=("-a",))
-    # Past the 10000-entry MAX_FILECNT_LOOKAHEAD ceiling (rsync.h:152), where
+    # Past the 10000-entry MAX_FILECNT_LOOKAHEAD ceiling (rsync.h:155), where
     # the sender must stop producing sub-lists until the receiver retires
     # some: a deadlock there hangs the cell into the oracle's timeout.
     for t in ("rsh", "daemon"):
@@ -188,19 +188,19 @@ def _targeted(have: set[str]) -> list[Cell]:
 
 # --- protocol 33 ----------------------------------------------------------
 #
-# rsync 3.5.1 bumped PROTOCOL_VERSION to 33 (rsync.h:114) for one feature: the
-# receiver counts the 4 KiB logical blocks it writes (fileio.c:218
-# track_block_touches), sends the count in MSG_BLOCK_STATS (main.c:1113), the
-# server generator relays it to a client sender (io.c:1721-1731), and --stats
-# prints it only at protocol >= 33 (main.c:446). Each case mirrors a scenario
+# rsync 3.5.1 bumped PROTOCOL_VERSION to 33 (rsync.h:117) for one feature: the
+# receiver counts the 4 KiB logical blocks it writes (fileio.c:236
+# track_block_touches), sends the count in MSG_BLOCK_STATS (main.c:1205), the
+# server generator relays it to a client sender (io.c:1833-1843), and --stats
+# prints it only at protocol >= 33 (main.c:468). Each case mirrors a scenario
 # of upstream's testsuite/write-touched-blocks_test.py and pins its value.
 
 # A 4 MiB file gets a 2-byte block strong sum (generator.c sum_sizes_sqroot),
 # so a weak-sum collision also passes the seeded MD5 prefix about once in
 # 4,300 transfers and phase 2 redoes the file: upstream behaviour, but it moves
 # the stats and touched count. The seed comes from the daemon unless the
-# client pins it (compat.c:823-824), seeds the block sum (checksum.c:356-372)
-# and is forwarded to the server (options.c:3056-3057), so both runs of a cell
+# client pins it (compat.c:848-849), seeds the block sum (checksum.c:427-443)
+# and is forwarded to the server (options.c:3616-3617), so both runs of a cell
 # use this one, which the tools test proves free of false matches on tb-full.
 TOUCHED_CHECKSUM_SEED = 1
 DELTA_INPLACE = ("-a", "--inplace", "-I", "--no-whole-file",
@@ -224,8 +224,8 @@ INC_MODES = (("on", "", ()), ("off", "-no-inc", ("--no-inc-recursive",)))
 def expected_inc(cell: Cell) -> bool:
     """Whether INC_RECURSE is negotiated on the wire for a cell's runs.
 
-    Upstream negotiates it whenever the client did not turn it off (compat.c:162-180
-    set_allow_inc_recurse, compat.c:724 on the server). oc matches it in every
+    Upstream negotiates it whenever the client did not turn it off (compat.c:167-185
+    set_allow_inc_recurse, compat.c:749 on the server). oc matches it in every
     role and direction, so the baseline and candidate runs expect the same answer.
     """
     return cell.inc == "on"
@@ -262,8 +262,8 @@ def _proto33(have: set[str]) -> list[Cell]:
             DELTA_INPLACE + ("-M--protocol=32",), 32, "absent",
             shapes=[s for s in SHAPES if s[0] == "rsh" and s[2] == "oc-server"])
         add("touched-scattered", "3.5.0", "tb-scattered", DELTA_INPLACE, 32, "absent")
-        # A batch header records the writer's negotiated protocol (io.c:2754)
-        # and the replay adopts it (compat.c:602-615): oc writes and upstream
+        # A batch header records the writer's negotiated protocol (io.c:2889)
+        # and the replay adopts it (compat.c:608-621): oc writes and upstream
         # replays, and the reverse.
         batch_shapes = [("rsh", "push", r) for r in ("oc-client", "oc-server")]
         add("touched-batch", "3.5.1", "tb-scattered", DELTA_INPLACE, 33, "10",
@@ -481,7 +481,7 @@ def _touched_fixtures(root: Path) -> dict[str, Path]:
     delta("tb-full", _blob(21, mib4))
 
     # One data block, a 4 MiB hole, one data block: only the two data blocks
-    # are written (fileio.c:169-180 skip the hole with a seek).
+    # are written (fileio.c:175-186 skip the hole with a seek).
     sp = root / "tb-sparse/src/sparse.bin"
     sp.parent.mkdir(parents=True)
     with open(sp, "wb") as f:

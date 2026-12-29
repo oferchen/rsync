@@ -154,7 +154,7 @@ fn start_async_daemon(config_file: &Path) -> (u16, thread::JoinHandle<Result<(),
 /// that entered its module with `chdir()`/`fchdir()` would move every other
 /// session's working directory with it. An unchrooted session names its
 /// module root by path and walks beneath the root's descriptor instead
-/// (upstream forks per session, clientserver.c:1063 `change_dir()`), so the
+/// (upstream forks per session, clientserver.c:1099 `change_dir()`), so the
 /// process working directory never changes and neither session's names
 /// resolve against the other's module.
 #[cfg(all(unix, feature = "async-daemon"))]
@@ -310,7 +310,7 @@ fn daemon_async_rejects_privileged_module() {
 
 /// An unresolvable `daemon uid` or `daemon gid` keeps the async path fail
 /// closed: it would refuse every connection after the id check
-/// (clientserver.c:1506-1532), which the async worker does not run, so it
+/// (clientserver.c:1593-1619), which the async worker does not run, so it
 /// must refuse to start instead of serving with the listener's privileges.
 #[cfg(all(unix, feature = "async-daemon"))]
 #[test]

@@ -1,10 +1,10 @@
 //! The exit status of a client that reaches a daemon through a remote shell
 //! (`host::module` with `-e`).
 //!
-//! upstream: main.c:1666-1676 - the remote shell's pid goes to `client_run()`,
+//! upstream: main.c:1856-1866 - the remote shell's pid goes to `client_run()`,
 //! which waits for it after the transfer (`wait_process_with_flush()`,
-//! main.c:198-226). A push exits with that status (main.c:1408-1416) and a pull
-//! with the larger of it and the local result (main.c:1455-1461). A daemon
+//! main.c:220-248). A push exits with that status (main.c:1526-1534) and a pull
+//! with the larger of it and the local result (main.c:1573-1583). A daemon
 //! reached through `RSYNC_CONNECT_PROG` has no such pid (socket.c sock_exec),
 //! so its exit status is never read. Expected values were measured against the
 //! rsync 3.5.2 reference binary.
@@ -192,7 +192,7 @@ fn connect_program_status_is_not_the_client_exit() {
 
 /// A non-zero remote shell status wins outright over the client's own partial
 /// transfer: upstream lifts `io_error` to code 23 only when the status is 0
-/// (cleanup.c:208-216). rsync 3.5.2 exits 20 in each of these cells.
+/// (cleanup.c:226-234). rsync 3.5.2 exits 20 in each of these cells.
 #[test]
 fn remote_shell_status_outranks_a_local_partial_transfer() {
     let push = Fixture::new();

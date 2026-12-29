@@ -7,8 +7,8 @@
 //! bitfield so higher layers can reason about individual compatibility bits
 //! without manipulating integers directly.
 //!
-//! Upstream reference: `compat.c:119-127` for the `CF_*` bit definitions and
-//! `compat.c:576` (`setup_protocol()`) for the negotiation handshake.
+//! Upstream reference: `compat.c:123-131` for the `CF_*` bit definitions and
+//! `compat.c:582` (`setup_protocol()`) for the negotiation handshake.
 //!
 //! # Design
 //!

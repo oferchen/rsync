@@ -3,7 +3,7 @@
 //! Upstream resolves the identity to drop to BEFORE it enters the jail:
 //!
 //! ```c
-//! /* clientserver.c:831-843 - rsync_module() */
+//! /* clientserver.c:871-883 - rsync_module() */
 //! am_root = (uid == ROOT_UID);
 //! p = *lp_uid(module_id) ? lp_uid(module_id) : am_root ? NOBODY_USER : NULL;
 //! if (p) {
@@ -11,10 +11,10 @@
 //!                 rprintf(FLOG, "Invalid uid %s\n", p);
 //!                 io_printf(f_out, "@ERROR: invalid uid %s\n", p);
 //! ...
-//! /* clientserver.c:873 - the NOBODY_GROUP default, same pre-chroot region */
+//! /* clientserver.c:913 - the NOBODY_GROUP default, same pre-chroot region */
 //!         if (add_a_group(f_out, NOBODY_GROUP) < 0)
 //! ...
-//! /* clientserver.c:1040-1050 - only now does the jail exist */
+//! /* clientserver.c:1080-1088 - only now does the jail exist */
 //! if (use_chroot) {
 //!         ...
 //!         if (chroot(module_chdir)) {
@@ -194,7 +194,7 @@ fn chrooted_module_serves_under_the_nobody_default() {
     assert!(
         !outcome.log.contains("Invalid uid") && !outcome.log.contains("Invalid gid"),
         "the `nobody` uid/gid must resolve before the chroot \
-         (clientserver.c:831-873 precede the chroot at :1040-1050); log:\n{}",
+         (clientserver.c:871-913 precede the chroot at :1080-1088); log:\n{}",
         outcome.log
     );
     assert!(outcome.transferred, "the push must succeed");

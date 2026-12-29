@@ -32,7 +32,7 @@ use super::with_output_writer;
 ///
 /// The handle is wrapped in a [`LogFileWriter`] so every line the renderers
 /// produce is stamped with upstream's `"%Y/%m/%d %H:%M:%S [pid] "` prefix
-/// (upstream: log.c:132-148 `logit()`).
+/// (upstream: log.c:179-204 `logit()`).
 pub(crate) struct LogFileConfig {
     pub(crate) file: LogFileWriter<File>,
     pub(crate) format: OutFormat,
@@ -117,7 +117,7 @@ where
 
     // Capture the sender role before `config` is consumed by the client driver.
     // Threaded into `OutFormatContext` so the itemize renderer picks the correct
-    // direction arrow (upstream: log.c:824-827 - `<` for sender, `>` otherwise).
+    // direction arrow (upstream: log.c:1019-1022 - `<` for sender, `>` otherwise).
     let is_sender = config.is_local_sender();
     // upstream: log.c `%o` reports `recv` on the receiving client (a pull) and
     // `send` otherwise (a push or a local copy) - a different split than the
@@ -127,32 +127,32 @@ where
     // gid_ndx); otherwise 0 / "DEFAULT".
     let preserve_owner = config.preserve_owner();
     let preserve_group = config.preserve_group();
-    // upstream: flist.c:2772-2775 picks exactly one banner in send_file_list():
-    // `show_filelist_progress` (flist.c:172: `INFO_GTE(FLIST, 1) && xfer_dirs
+    // upstream: flist.c:2849-2852 picks exactly one banner in send_file_list():
+    // `show_filelist_progress` (flist.c:176: `INFO_GTE(FLIST, 1) && xfer_dirs
     // && !am_server && !inc_recurse`) prints `building file list ... done`,
     // otherwise `inc_recurse && INFO_GTE(FLIST, 1) && !am_server` prints
     // `sending incremental file list`.
     // - `!am_server` means the sender prints it: the client is the sender on a
     //   push and a local copy, and the receiver on a pull (which prints its own
     //   `receiving ...` banner), so a pull prints neither here.
-    // - `inc_recurse` is the negotiated CF_INC_RECURSE bit (compat.c:757). A
+    // - `inc_recurse` is the negotiated CF_INC_RECURSE bit (compat.c:782). A
     //   local copy's server half is the receiver, which grants it only at
-    //   protocol >= 30 (compat.c:721-723) and when set_allow_inc_recurse()
-    //   leaves `allow_inc_recurse` set (compat.c:172-179): recursion without
+    //   protocol >= 30 (compat.c:738-748) and when set_allow_inc_recurse()
+    //   leaves `allow_inc_recurse` set (compat.c:177-184): recursion without
     //   --qsort or --no-inc-recursive, and none of the receiver-side
     //   --delete-before, --delete-after, --delay-updates or --prune-empty-dirs.
-    // - `xfer_dirs` is `recurse || dirs || list_only` (options.c:2326-2329).
+    // - `xfer_dirs` is `recurse || dirs || list_only` (options.c:2777-2780).
     //
     // A remote push prints its banner live at file-list-send time instead
     // (generator/transfer/orchestrator.rs), ahead of the per-file rows that
     // stream straight to stdout; only a local copy takes the banner from here,
     // via the post-hoc renderer or, under `--progress`, the live session header.
     //
-    // upstream: flist.c:177 - `start_filelist_progress()` returns early under
+    // upstream: flist.c:181 - `start_filelist_progress()` returns early under
     // `quiet`, which `info_gte` does not model, so it needs its own term. The
     // incremental banner is an FCLIENT line, which rwrite() turns into FINFO
-    // and drops under `quiet` (log.c:310, log.c:345). Neither banner has a
-    // verbosity gate: `-P` raises FLIST to 2 without `-v` (options.c:2514).
+    // and drops under `quiet` (log.c:586, log.c:614). Neither banner has a
+    // verbosity gate: `-P` raises FLIST to 2 without `-v` (options.c:2985).
     let inc_recurse = config.local_inc_recurse();
     // A pure-local copy (no remote operand): `is_local_sender()` reports false
     // for the local `local_server` case and `is_pull()` is false. Only the
@@ -169,11 +169,11 @@ where
     } else {
         FlistBanner::None
     };
-    // upstream: main.c:666-670 forces whole_file=1 for a local transfer unless
+    // upstream: main.c:688-691 forces whole_file=1 for a local transfer unless
     // the user passed --[no-]whole-file; the local-copy default is therefore
     // whole-file. This decides the `delta-transmission` wording.
     let whole_file = config.whole_file();
-    // upstream: generator.c:2848-2853 + match.c:516-519 - the delta-transmission
+    // upstream: generator.c:3299-3304 + match.c:539-542 - the delta-transmission
     // notice fires at DEBUG_GTE(FLIST, 1) and the match_report `total:` line at
     // DEBUG_GTE(DELTASUM, 1); both first activate at -vv and honour --debug
     // overrides. Only wire them for the local-copy path; network
@@ -185,7 +185,7 @@ where
     };
     let delta_notice = DeltaTransmissionSummary {
         notice: (in_process_local && debug_gte(DebugFlag::Flist, 1)).then_some(delta_state),
-        // upstream: match_report() (match.c:516-519) is gated on DEBUG_GTE(DELTASUM, 1)
+        // upstream: match_report() (match.c:539-542) is gated on DEBUG_GTE(DELTASUM, 1)
         // alone - `--whole-file` does not suppress it, it just leaves the match
         // counters at zero. MEASURED against rsync 3.4.4: both `-rvv` and
         // `-rvv --no-whole-file` print the line.
@@ -193,10 +193,10 @@ where
     };
     // Capture the preserve-links state before `config` is consumed so the
     // `--list-only` renderer knows whether to append the ` -> <target>` arrow
-    // to symlink rows (upstream: generator.c:1383-1384 gates it on preserve_links).
+    // to symlink rows (upstream: generator.c:1661-1662 gates it on preserve_links).
     let preserve_links = config.links();
     // Capture the negotiated checksum before `config` is consumed so the `%C`
-    // renderer reports the negotiated algorithm's digest (upstream: log.c:802-814
+    // renderer reports the negotiated algorithm's digest (upstream: log.c:997-1009
     // selects `file_sum_nni` under `--checksum`, else `xfer_sum_nni`).
     let always_checksum = config.checksum();
     let full_checksum_algorithm = if always_checksum {
@@ -204,7 +204,7 @@ where
     } else {
         config.checksum_choice().transfer()
     };
-    // upstream: generator.c:625-626 - `INFO_GTE(NAME, 2)` (i.e. `-vv`
+    // upstream: generator.c:671-672 - `INFO_GTE(NAME, 2)` (i.e. `-vv`
     // or `--info=name2`) keeps emitting itemize lines for unchanged
     // entries. Thread the resolved name-level into the renderer so it
     // bypasses the empty-change-set suppression and surfaces all-dot
@@ -220,7 +220,7 @@ where
         .with_full_checksum(full_checksum_algorithm, always_checksum)
         .with_dry_run(dry_run);
 
-    // upstream: log.c:425 / rput_progress() - --quiet suppresses all FINFO/progress output.
+    // upstream: log.c:614 / rput_progress() - --quiet suppresses all FINFO/progress output.
     let mut live_progress = if logging::finfo_suppressed() {
         None
     } else {
@@ -267,7 +267,7 @@ where
     }
 
     let result = {
-        // upstream: log.c:352-453 rwrite() writes each line as it is produced.
+        // upstream: log.c:548-642 rwrite() writes each line as it is produced.
         // A remote transfer does that here; the in-process local copy keeps its
         // diagnostics buffered so they merge into its post-hoc listing below.
         let _live = (is_pull || is_sender).then(|| {
@@ -291,7 +291,7 @@ where
         run_client_with_observer(config, observer)
     };
 
-    // upstream: cleanup.c:211-219 - a run that finished every entry still
+    // upstream: cleanup.c:229-237 - a run that finished every entry still
     // writes its itemize lines and statistics before log_exit()'s trailer, even
     // when io_error makes the exit code non-zero; only an aborted run has none.
     let (summary, failure) = match result {
@@ -312,7 +312,7 @@ where
             });
         }
 
-        // upstream: log.c:352-453 rwrite() writes each diagnostic the moment
+        // upstream: log.c:548-642 rwrite() writes each diagnostic the moment
         // it is produced, so it lands among the per-file lines rather than
         // after them. oc buffers the event stream and renders it here, so
         // the diagnostics have to be merged back in by production order.
@@ -333,7 +333,7 @@ where
                 msgs_to_stderr,
             );
         }
-        // upstream: log.c:424-425 - rwrite() returns without writing any
+        // upstream: log.c:613-614 - rwrite() returns without writing any
         // FINFO line under --quiet (FCLIENT is rewritten to FINFO first), so
         // the listing, names, itemize rows and stats never reach the client.
         // Only the diagnostics interleaved on this stream survive.
@@ -419,7 +419,7 @@ where
         //
         // 430: latch the decided code at this decision site, mirroring
         // upstream's `_exit_cleanup(RERR_*)` at the error site
-        // (cleanup.c:113-117). A second interrupt arriving while this code
+        // (cleanup.c:129-134). A second interrupt arriving while this code
         // propagates back to `run`'s tail then finds the latch already set
         // and cannot substitute RERR_SIGNAL.
         let code = summary
@@ -456,10 +456,10 @@ where
         });
     }
 
-    // upstream: log.c:352-453 rwrite() writes each diagnostic when it is
+    // upstream: log.c:548-642 rwrite() writes each diagnostic when it is
     // produced, so one printed before the run failed precedes the failure's
-    // report - e.g. the untrusted-symlink refusal (syscall.c:561-564) ahead of
-    // the `change_dir#N` line of the entry it refused (main.c:778-781).
+    // report - e.g. the untrusted-symlink refusal (syscall.c:666-669) ahead of
+    // the `change_dir#N` line of the entry it refused (main.c:810-813).
     let pending: Vec<_> = drain_stamped_events_for_client()
         .into_iter()
         .map(logging::Stamped::into_value)
@@ -468,14 +468,14 @@ where
         let _ = render_diagnostic_events(&pending, stdout, stderr.writer_mut(), msgs_to_stderr);
     }
 
-    // upstream: cleanup.c:222-226 - after the peer's MSG_ERROR_EXIT only a
+    // upstream: cleanup.c:243-247 - after the peer's MSG_ERROR_EXIT only a
     // `--log-file` run without `--info=stats` still calls log_exit().
     let trailer =
         !error.ended_by_peer_error_exit() || (has_log_file && verbosity == 0 && stats_level == 0);
     emit_error_report(&error, trailer, stderr);
     // 430: latch the decided error code at the site that maps it, so a
     // second interrupt during unwinding cannot overwrite it with
-    // RERR_SIGNAL (upstream: cleanup.c:113-117).
+    // RERR_SIGNAL (upstream: cleanup.c:129-134).
     core::exit_code::record_exit(core::exit_code::process_latch(), error.exit_code())
 }
 
@@ -483,7 +483,7 @@ where
 /// then this one's cause line and exit trailer.
 ///
 /// upstream: a forked pull client's receiver reports and exits before the
-/// generator, its parent, does (main.c:1077 do_recv()).
+/// generator, its parent, does (main.c:1141 do_recv()).
 fn emit_error_report<Err>(
     error: &core::client::ClientError,
     trailer: bool,
@@ -495,18 +495,18 @@ fn emit_error_report<Err>(
         emit_error_report(earlier, true, stderr);
     }
     // upstream: a remote shell's own stderr reaches the terminal untouched,
-    // ahead of the client's report (cleanup.c:146-153).
+    // ahead of the client's report (cleanup.c:165-171).
     if let Some(text) = error.shell_stderr() {
         let _ = stderr.writer_mut().write_all(text.as_bytes());
     }
     // upstream: an unprefixed rprintf(FERROR, ...) cause that precedes the
-    // log_exit() trailer, e.g. xattrs.c:1253-1258 get_stat_xattr(). Each
-    // upstream call is its own escaped line (log.c:460, main.c:1591-1592).
+    // log_exit() trailer, e.g. xattrs.c:1300-1305 get_stat_xattr(). Each
+    // upstream call is its own escaped line (log.c:650, main.c:1781-1782).
     for line in error.cause_lines() {
         let _ = stderr.write_escaped_line(line);
     }
     // upstream: rprintf(FERROR, RSYNC_NAME ": ...") lines that precede
-    // the log_exit() trailer, e.g. io.c:298-303 whine_about_eof().
+    // the log_exit() trailer, e.g. io.c:304-309 whine_about_eof().
     let program = stderr.brand().client_program_name();
     for line in error.program_lines() {
         let _ = stderr.write_escaped_line(&format!("{program}: {line}"));
@@ -519,8 +519,8 @@ fn emit_error_report<Err>(
             stderr,
         );
     }
-    // upstream: cleanup.c:222-254 - a failed wait for the peer's exit prints
-    // after log_exit()'s trailer, e.g. io.c:918-925 `read error`.
+    // upstream: cleanup.c:242-274 - a failed wait for the peer's exit prints
+    // after log_exit()'s trailer, e.g. io.c:982-989 `read error`.
     if let Some(line) = error.trailing_program_line() {
         let program = stderr.brand().client_program_name();
         let _ = stderr.write_escaped_line(&format!("{program}: {line}"));
@@ -540,10 +540,10 @@ fn emit_error_report<Err>(
 ///
 /// # Upstream Reference
 ///
-/// - `log.c:937-963` - `log_exit()` prints `rsync error: %s (code %d) at
+/// - `log.c:1220-1246` - `log_exit()` prints `rsync error: %s (code %d) at
 ///   %s(%d) [%s=%s]` for any non-zero code
-/// - `main.c:1412` - the push client's `client_run()` exit (`[sender]`)
-/// - `main.c:1983` - the pull client's exit after `do_recv()` (`[generator]`)
+/// - `main.c:1534` - the push client's `client_run()` exit (`[sender]`)
+/// - `main.c:2200` - the pull client's exit after `do_recv()` (`[generator]`)
 fn emit_exit_diagnostic<Err>(code: i32, is_sender: bool, stderr: &mut MessageSink<Err>)
 where
     Err: Write,
@@ -568,8 +568,8 @@ struct EmitLogOutputParams<'a> {
     summary: &'a ClientSummary,
     log: &'a mut LogFileConfig,
     /// FLOG-classified diagnostic events consumed from the thread-local queue
-    /// (e.g. `building file list`, flist.c:2760). These lines belong to the
-    /// log file only (upstream: log.c:411-414).
+    /// (e.g. `building file list`, flist.c:2848). These lines belong to the
+    /// log file only (upstream: log.c:600-603).
     flog_events: Vec<logging::DiagnosticEvent>,
     verbosity: u8,
     stats_level: u8,
@@ -578,7 +578,7 @@ struct EmitLogOutputParams<'a> {
     name_overridden: bool,
     human_readable_mode: HumanReadableMode,
     /// Whether the local client is the sender. Threaded through so the
-    /// itemize direction arrow matches upstream `log.c:824-827`.
+    /// itemize direction arrow matches upstream `log.c:1019-1022`.
     is_sender: bool,
     /// Whether the transfer is a pull; drives the `%o` operation word.
     is_pull: bool,
@@ -593,14 +593,14 @@ struct EmitLogOutputParams<'a> {
     /// `--crtimes`: render the CRTIME column in `--list-only` log output.
     show_crtimes: bool,
     /// `--links` / `-l`: whether symlink rows in `--list-only` log output get
-    /// the ` -> <target>` arrow (upstream: generator.c:1383-1384).
+    /// the ` -> <target>` arrow (upstream: generator.c:1661-1662).
     preserve_links: bool,
-    /// Negotiated `%C` checksum algorithm (upstream: log.c:802-814).
+    /// Negotiated `%C` checksum algorithm (upstream: log.c:997-1009).
     full_checksum_algorithm: StrongChecksumAlgorithm,
     /// `--checksum` / `-c` (upstream `always_checksum`), gating `%C` for
     /// untransferred regular files.
     always_checksum: bool,
-    /// `--dry-run` / `-n`: `%b` and `%c` render 0 (upstream sender.c:647-648).
+    /// `--dry-run` / `-n`: `%b` and `%c` render 0 (upstream sender.c:698-699).
     dry_run: bool,
 }
 
@@ -628,7 +628,7 @@ fn emit_log_output(params: EmitLogOutputParams<'_>) -> io::Result<()> {
         always_checksum,
         dry_run,
     } = params;
-    // upstream: generator.c:625-626 - mirror the `INFO_GTE(NAME, 2)` arm of
+    // upstream: generator.c:671-672 - mirror the `INFO_GTE(NAME, 2)` arm of
     // the itemize emit gate in the log-file renderer so `-vv` / `--info=name2`
     // surfaces unchanged entries in the log alongside stdout. The `-ii`
     // (`stdout_format_has_i > 1`) arm forces them independently of `-vv`.
@@ -642,17 +642,17 @@ fn emit_log_output(params: EmitLogOutputParams<'_>) -> io::Result<()> {
         .with_preserve_links(preserve_links)
         .with_full_checksum(full_checksum_algorithm, always_checksum)
         .with_dry_run(dry_run);
-    // upstream: log.c:392-414 - FLOG messages are written to the log file
+    // upstream: log.c:588-603 - FLOG messages are written to the log file
     // before any client-stream output and never reach stdout. The queue holds
-    // them in emission order, so "building file list" (flist.c:2760) or
-    // "receiving file list" (flist.c:3123) precedes the per-file lines.
+    // them in emission order, so "building file list" (flist.c:2848) or
+    // "receiving file list" (flist.c:3226) precedes the per-file lines.
     for event in &flog_events {
         match event {
             logging::DiagnosticEvent::Info { message, .. }
             | logging::DiagnosticEvent::Debug { message, .. } => writeln!(log.file, "{message}")?,
             // A byte-faithful notice reaches the log file as raw bytes; the
             // `LogFileWriter` escapes them once with its own log-file style
-            // (upstream: log.c:143 `logit()`), so the filename operand survives
+            // (upstream: log.c:202 `logit()`), so the filename operand survives
             // and a control byte cannot forge a log line. The message boundary
             // is one `write`, so append the record's newline and write it whole.
             logging::DiagnosticEvent::Bytes { message, .. } => {
@@ -663,7 +663,7 @@ fn emit_log_output(params: EmitLogOutputParams<'_>) -> io::Result<()> {
         }
     }
     // The FCLIENT "sending incremental file list" banner is stdout only;
-    // upstream's parallel "building file list" line (flist.c:2771) is an FLOG
+    // upstream's parallel "building file list" line (flist.c:2848) is an FLOG
     // log-file message consumed from the FLOG event queue above.
     emit_transfer_summary(
         summary,
@@ -681,7 +681,7 @@ fn emit_log_output(params: EmitLogOutputParams<'_>) -> io::Result<()> {
         human_readable_mode,
         false,
         // Both client banners are stdout-only (upstream FCLIENT/FINFO); the
-        // log file's own "building file list" line (flist.c:2760, FLOG) is
+        // log file's own "building file list" line (flist.c:2848, FLOG) is
         // replayed from the FLOG queue above.
         FlistBanner::None,
         // The delta-transmission notice and match_report `total:` line are
@@ -693,7 +693,7 @@ fn emit_log_output(params: EmitLogOutputParams<'_>) -> io::Result<()> {
         false,
         show_atimes,
         show_crtimes,
-        // upstream: log.c:139 `logit()` writes the log line through
+        // upstream: log.c:193 `logit()` writes the log line through
         // `filtered_fwrite(.., use_isprint=0, escape_c1=1, ..)` - a fixed pair
         // that `--8-bit-output` does not reach, so a name carrying `ESC`, a
         // newline or an 8-bit CSI cannot forge a log line (CWE-117) while DEL
@@ -704,11 +704,11 @@ fn emit_log_output(params: EmitLogOutputParams<'_>) -> io::Result<()> {
         // client-stream diagnostics, so there is nothing to interleave here.
         &mut PendingDiagnostics::empty(),
     )?;
-    // upstream: cleanup.c:223-227 gates log_exit() on
+    // upstream: cleanup.c:243-247 gates log_exit() on
     // `logfile_name && (am_server || !INFO_GTE(STATS, 1))`, and log_exit()
     // writes the FLOG-only totals trailer
     // `sent %s bytes  received %s bytes  total size %s` via `big_num()`
-    // (plain digits, inums.h:19-23) at log.c:894-899. A `-v`/`--stats` run
+    // (plain digits, inums.h:19-23) at log.c:1224-1229. A `-v`/`--stats` run
     // raises STATS >= 1 and mirrors the FINFO trailer into the log instead
     // (rendered by emit_transfer_summary above).
     if verbosity == 0 && stats_level == 0 {

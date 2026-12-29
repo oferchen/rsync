@@ -68,8 +68,8 @@ impl LocalCopyRecord {
     /// Returns whether the sender's name for this entry begins with `/`.
     ///
     /// rsync's sender keeps the leading slash of an absolute `--relative`
-    /// operand in every name it prints (upstream: flist.c:2887-2888,
-    /// flist.c:3070), while the receiver strips it (flist.c:3316-3319). The
+    /// operand in every name it prints (upstream: flist.c:2964-2965,
+    /// flist.c:3162), while the receiver strips it (flist.c:3408-3411). The
     /// lines a local copy's sender prints - the `-i` rows, the `-v` names and
     /// the `--out-format` `%n` - therefore read `/home/u/f`, while
     /// [`Self::relative_path`] stays `home/u/f`.

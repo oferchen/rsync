@@ -1,7 +1,7 @@
 //! Receiver-side basis file open with `O_NOFOLLOW` on the basename.
 //!
 //! Mirrors upstream rsync's `do_open_at()` / `secure_relative_open()`
-//! dirname/basename split (`syscall.c:1636` `do_open_at()`, `syscall.c:3243`
+//! dirname/basename split (`syscall.c:2001` `do_open_at()`, `syscall.c:3723`
 //! `secure_relative_open()`): the
 //! parent directory is opened with normal symlink resolution (so a
 //! legitimate directory symlink such as the one created by
@@ -21,15 +21,15 @@
 //!
 //! # Regular files only
 //!
-//! Upstream never reaches its basis open (`generator.c:2355`,
+//! Upstream never reaches its basis open (`generator.c:2789`,
 //! `do_open_checklinks(fnamecmp)`) with a non-regular `fnamecmp`.
-//! `generator.c:2148` has already removed a non-regular destination
+//! `generator.c:2595` has already removed a non-regular destination
 //! (`delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE)`, leaving
 //! `statret = -1`); `try_dests_reg()` accepts an alt-dest candidate only
-//! when `S_ISREG(sxp->st.st_mode)` (`generator.c:1084`); `find_fuzzy()`
-//! skips anything that is not `S_ISREG(fp->mode)` (`generator.c:860,888`);
+//! when `S_ISREG(sxp->st.st_mode)` (`generator.c:1312`); `find_fuzzy()`
+//! skips anything that is not `S_ISREG(fp->mode)` (`generator.c:936,964`);
 //! and the `--partial-dir` fallback is guarded by
-//! `S_ISREG(partial_st.st_mode)` (`generator.c:2216`). Every basis upstream
+//! `S_ISREG(partial_st.st_mode)` (`generator.c:2651`). Every basis upstream
 //! opens is therefore a regular file, and this helper states that invariant
 //! directly.
 //!
@@ -38,7 +38,7 @@
 //! can block on carrier. The check is made on the descriptor rather than
 //! with a pre-open `fstatat(2)`, so a node swapped between check and open
 //! cannot defeat it: the open carries `O_NONBLOCK` (upstream does the same
-//! for an unchecked leaf at `generator.c:1024`,
+//! for an unchecked leaf at `generator.c:1164`,
 //! `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`) so it can never park, `fstat(2)`
 //! then decides, and `O_NONBLOCK` is cleared before a regular-file
 //! descriptor is handed back so the basis read behaves exactly as before.
@@ -66,7 +66,7 @@ use std::path::Path;
 /// is rejected with `ELOOP`.
 ///
 /// Top-level paths (no `/`) short-circuit to [`File::open`] because
-/// there is no dirname to split, matching upstream `syscall.c:1741-1743`.
+/// there is no dirname to split, matching upstream `syscall.c:2037-2039`.
 ///
 /// # Errors
 ///
@@ -76,7 +76,7 @@ use std::path::Path;
 /// - [`io::ErrorKind::InvalidInput`] when the opened node is not a regular
 ///   file (FIFO, socket, device, directory). Callers treat that as "no
 ///   basis", which is the outcome upstream reaches by having already
-///   removed the obstacle at `generator.c:2148`.
+///   removed the obstacle at `generator.c:2595`.
 /// - Any other I/O error from opening the parent directory or the
 ///   basename (forwarded verbatim from the underlying syscall).
 ///
@@ -84,7 +84,7 @@ use std::path::Path;
 /// of from `/`, as upstream's relative name opens from the cwd
 /// `change_dir()` entered, so a destination component swapped after the walk
 /// cannot redirect a `--partial-dir`, `--fuzzy` or backup basis to a file
-/// outside the tree (upstream: `rsync-3.5.2/receiver.c:1086-1093`).
+/// outside the tree (upstream: `receiver.c:1225-1230`).
 pub fn open_basis_nofollow(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     if crate::confinement::pinned_destination_relative(path).is_some() {
@@ -111,9 +111,9 @@ pub fn open_basis_nofollow(path: &Path) -> io::Result<File> {
 /// upstream's receiver calls `secure_relative_open()` directly, which has no
 /// opt-out. A path outside `entered` opens as [`open_basis_nofollow`] opens it.
 ///
-/// upstream: `rsync-3.5.2/generator.c:2214-2220` only takes `partialptr` when
-/// `link_stat()` - the secure walk for a relative name, `syscall.c:2471` -
-/// succeeds; `rsync-3.5.2/receiver.c:1083-1087` opens it with
+/// upstream: `generator.c:2649-2655` only takes `partialptr` when
+/// `link_stat()` - the secure walk for a relative name, `syscall.c:2807` -
+/// succeeds; `receiver.c:1222-1226` opens it with
 /// `secure_relative_open()`.
 ///
 /// # Errors
@@ -176,7 +176,7 @@ mod imp {
             return open_nonblock(path);
         };
 
-        // Upstream `syscall.c:1741-1743`: `if (!slash) return do_open(...)`.
+        // Upstream `syscall.c:2037-2039`: `if (!slash) return do_open(...)`.
         // Treat the empty parent ("foo" with no slash) and the lone
         // root component identically: there is no dirname to split.
         let dirname = match path.parent() {
@@ -188,7 +188,7 @@ mod imp {
         // `O_NONBLOCK` keeps the open itself from parking on a FIFO with no
         // writer or a device without carrier; the node type is then decided
         // by `fstat(2)` in `require_regular_basis`. upstream does the same
-        // for an unchecked leaf at `generator.c:1024`.
+        // for an unchecked leaf at `generator.c:1164`.
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
         openat(dir.as_fd(), basename, flags, 0)
     }
@@ -416,7 +416,7 @@ mod tests {
     }
 
     /// A directory opens successfully with `O_RDONLY` but can never be read
-    /// as a delta basis. Upstream removes it at `generator.c:2189`; oc
+    /// as a delta basis. Upstream removes it at `generator.c:2595`; oc
     /// declines it here.
     #[test]
     fn refuses_directory_basis() {

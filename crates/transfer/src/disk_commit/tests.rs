@@ -13,7 +13,7 @@ use super::thread::spawn_disk_thread;
 ///
 /// `--delay-updates` always stages through a partial directory: upstream
 /// substitutes the implicit `.~tmp~` when the operator named none
-/// (options.c:2572-2573) and oc mirrors that in
+/// (options.c:3052-3053) and oc mirrors that in
 /// `TransferConfigBuilder::effective_partial_dir`. Constructing
 /// `delay_updates` without a partial mode would exercise a state the
 /// production config cannot produce.
@@ -226,7 +226,7 @@ fn write_file_with_io_uring_auto_policy() {
 
 #[test]
 fn device_target_inplace_commit_does_not_truncate() {
-    // upstream: receiver.c:512 gates the in-place ftruncate on !IS_DEVICE, so
+    // upstream: receiver.c:539 gates the in-place ftruncate on !IS_DEVICE, so
     // --write-devices writes into the device without ever truncating it (a
     // block/char device has no settable length; ftruncate would fail EINVAL).
     // A pre-populated regular file stands in for the device open path: with
@@ -456,7 +456,7 @@ fn matched_only_abort_must_not_clobber_dest(
         fs::read(&file_path).unwrap(),
         ORIGINAL,
         "a matched-block-only transfer received NO literal data, so upstream \
-         unlinks the temp (cleanup.c:159, :199-200) and leaves the destination \
+         unlinks the temp (cleanup.c:177, :218-219) and leaves the destination \
          intact; renaming a truncated basis copy over it destroys a good file",
     );
 }
@@ -465,9 +465,9 @@ fn matched_only_abort_must_not_clobber_dest(
 /// must leave the destination untouched.
 ///
 /// WHY: upstream arms partial retention from `cleanup_got_literal`, set ONLY in
-/// the literal branch (`receiver.c:405-416`); the matched branch at
-/// `receiver.c:426+` deliberately never sets it. `cleanup.c:159` keeps the temp
-/// only when that latch is set and `cleanup.c:199-200` unlinks it otherwise, so
+/// the literal branch (`receiver.c:426-437`); the matched branch at
+/// `receiver.c:447+` deliberately never sets it. `cleanup.c:177` keeps the temp
+/// only when that latch is set and `cleanup.c:218-219` unlinks it otherwise, so
 /// "no literal data received" means the destination is never disturbed.
 ///
 /// oc stood that latch in with a plain written-byte counter. Because a
@@ -512,9 +512,9 @@ fn partial_matched_only_shutdown_preserves_destination() {
 /// peer dies mid-file renames the truncated basis copy over the intact
 /// destination. This test drops the sender to take that arm directly.
 ///
-/// upstream: cleanup.c:159 gates retention on `cleanup_got_literal`, set only
-/// in the literal branch (receiver.c:405-416); a disconnect with no literal
-/// data unlinks the temp (cleanup.c:199-200) instead of renaming it into place.
+/// upstream: cleanup.c:177 gates retention on `cleanup_got_literal`, set only
+/// in the literal branch (receiver.c:426-437); a disconnect with no literal
+/// data unlinks the temp (cleanup.c:218-219) instead of renaming it into place.
 #[test]
 fn partial_matched_only_disconnect_preserves_destination() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -580,7 +580,7 @@ fn partial_matched_only_disconnect_preserves_destination() {
         fs::read(&file_path).unwrap(),
         ORIGINAL,
         "no literal data arrived, so the disconnect arm must unlink the temp \
-         (cleanup.c:159, :199-200) and leave the complete destination intact; \
+         (cleanup.c:177, :218-219) and leave the complete destination intact; \
          renaming a truncated basis copy over it destroys a good file",
     );
 }
@@ -635,7 +635,7 @@ fn partial_literal_data_is_still_retained_on_abort() {
 
     assert!(
         file_path.exists(),
-        "literal data was received, so upstream keeps the partial (cleanup.c:159)",
+        "literal data was received, so upstream keeps the partial (cleanup.c:177)",
     );
     assert_eq!(fs::read(&file_path).unwrap(), b"basis-literal");
 
@@ -645,7 +645,7 @@ fn partial_literal_data_is_still_retained_on_abort() {
 
 /// A `SkipMatched` message in an in-place update must SEEK past the matched
 /// bytes, not rewrite them. This is upstream's `skip_matched()` optimization
-/// (receiver.c:481-490 -> fileio.c:210-249): a block that already sits at its
+/// (receiver.c:503-516 -> fileio.c:228-267): a block that already sits at its
 /// destination offset is left untouched on disk while the write position still
 /// advances so the following data lands at the correct offset.
 ///
@@ -1062,7 +1062,7 @@ fn commit_file_rename_replaces_existing_via_io_uring_or_fallback() {
 /// to `.~tmp~/<filename>` instead of renaming to the final destination.
 /// The final rename is deferred to the receiver's phase 2 sweep.
 ///
-/// upstream: receiver.c:1045-1068 - delay_updates stages to partial dir
+/// upstream: receiver.c:1124-1150 - delay_updates stages to partial dir
 #[test]
 fn delay_updates_stages_to_partial_dir() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -1134,7 +1134,7 @@ fn delay_updates_stages_to_partial_dir() {
 /// A non-directory standing where the `--delay-updates` staging directory
 /// belongs must be cleared, not reported as a failure.
 ///
-/// upstream: util1.c:1616-1623 `handle_partial_dir()` lstats the name and,
+/// upstream: util1.c:1738-1745 `handle_partial_dir()` lstats the name and,
 /// when it exists and is not a directory, unlinks it before `do_mkdir_at`.
 /// oc's `create_dir_all` returns `AlreadyExists` for that shape, and the `?`
 /// turned an obstruction upstream clears into a failed transfer. Measured
@@ -1199,7 +1199,7 @@ fn delay_updates_clears_a_non_directory_at_the_partial_dir() {
 
 /// Mode of the `--delay-updates` staging directory.
 ///
-/// upstream: util1.c:1625 `handle_partial_dir()` creates it with
+/// upstream: util1.c:1747 `handle_partial_dir()` creates it with
 /// `do_mkdir_at(dir, 0700)`, and an existing directory is reused without a
 /// chmod (`S_ISDIR` skips the mkdir). Oracle (3.5.1, umask 022): the staging
 /// dir is 700 on local, push and pull; oc's network receiver made it 755.
@@ -1283,7 +1283,7 @@ mod staging_dir_mode {
 /// Without this the pin above would also hold for an over-broad fix that
 /// removed the name unconditionally (a `remove_dir_all`), which would destroy
 /// partials retained from an earlier interrupted run - upstream reuses an
-/// existing directory untouched (util1.c:1617, `S_ISDIR` skips the mkdir).
+/// existing directory untouched (util1.c:1739, `S_ISDIR` skips the mkdir).
 #[test]
 fn delay_updates_reuses_an_existing_partial_dir_untouched() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -2201,7 +2201,7 @@ fn cleanup_manager_inplace_skips_registration() {
 /// implementation dropped that guard on the error path, which unlinked the
 /// user's destination - non-adversarial data loss from a network drop.
 ///
-/// WHY it matters: upstream `receiver.c:1070` gates the destination unlink
+/// WHY it matters: upstream `receiver.c:1152` gates the destination unlink
 /// on `!one_inplace`, so an interrupted inplace transfer never removes the
 /// dest; the partial write stays (the documented `--inplace` risk the user
 /// opted into). This test fails if the guard ever unlinks the inplace dest
@@ -2352,7 +2352,7 @@ fn non_inplace_abort_discards_temp_and_leaves_existing_dest() {
 /// not the final destination. The partial file should contain only the
 /// data written before the abort.
 ///
-/// upstream: cleanup.c:105-115 - handle_partial_dir() on abort
+/// upstream: cleanup.c:121-132 - handle_partial_dir() on abort
 #[test]
 fn partial_dir_abort_mid_stream_moves_to_partial_dir() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -2682,7 +2682,7 @@ fn delay_updates_partial_dir_constant_matches_upstream() {
 }
 
 /// Verifies that a partial file retained via `--partial` has its mtime
-/// stamped to epoch 0. Upstream cleanup.c:175-179 does this so that a
+/// stamped to epoch 0. Upstream cleanup.c:193-197 does this so that a
 /// subsequent `--update` run does not skip the partial file as "up to date".
 #[test]
 fn partial_mode_partial_stamps_mtime_zero_on_shutdown() {
@@ -2797,7 +2797,7 @@ fn partial_mode_partial_stamps_mtime_zero_on_abort() {
 
 /// Verifies that partial files retained via `--partial-dir` do NOT have
 /// their mtime stamped to 0. Upstream only stamps mtime=0 for plain
-/// `--partial` (cleanup.c:174-178), not `--partial-dir`.
+/// `--partial` (cleanup.c:193-197), not `--partial-dir`.
 #[test]
 fn partial_mode_partial_dir_does_not_stamp_mtime_zero() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -2913,9 +2913,9 @@ fn partial_mode_partial_stamps_mtime_zero_on_disconnect() {
 /// `--partial`, no `--partial-dir`) must leave the retained stub's recent
 /// temp-creation mtime intact - it must NOT be reset to the epoch. Upstream
 /// separates the two retention paths: the signal/abort cleanup
-/// (`cleanup.c:174-180`) zeros the modtime, but the ordinary failed-verify keep
-/// (`receiver.c:1063`) calls `finish_transfer(..., recv_ok, ...)` with
-/// `recv_ok == 0`, which maps to `ATTRS_SKIP_MTIME` (`rsync.c:748-749`) and so
+/// (`cleanup.c:193-199`) zeros the modtime, but the ordinary failed-verify keep
+/// (`receiver.c:1145`) calls `finish_transfer(..., recv_ok, ...)` with
+/// `recv_ok == 0`, which maps to `ATTRS_SKIP_MTIME` (`rsync.c:974-974`) and so
 /// keeps the temp mtime. Stamping the epoch here (as oc previously did) is an
 /// observable divergence: after a verify failure a `stat` shows 1970 vs
 /// upstream's recent time, visible if the run aborts between the phase-1 failure
@@ -2978,7 +2978,7 @@ fn verify_failure_keeps_recent_mtime_on_plain_partial() {
     assert_ne!(
         mtime, unix_epoch,
         "failed-verify keep must NOT reset the stub mtime to the epoch \
-         (receiver.c:1063 ok_to_set_time=0 -> ATTRS_SKIP_MTIME keeps the temp mtime)"
+         (receiver.c:1145 ok_to_set_time=0 -> ATTRS_SKIP_MTIME keeps the temp mtime)"
     );
     assert!(
         mtime.unix_seconds() >= before.unix_seconds() - 5,
@@ -2997,7 +2997,7 @@ fn verify_failure_keeps_recent_mtime_on_plain_partial() {
 /// when the transfer is interrupted, so partially-transferred files stay in
 /// the staging directory as valid partials for resume.
 ///
-/// upstream: receiver.c:710-711 - handle_delayed_updates() only at phase 2
+/// upstream: receiver.c:755-756 - handle_delayed_updates() only at phase 2
 #[test]
 fn delay_updates_interrupt_leaves_committed_files_in_staging() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -3097,7 +3097,7 @@ fn delay_updates_interrupt_leaves_committed_files_in_staging() {
 /// file's temp file is cleaned up but any previously committed files remain
 /// staged in `.~tmp~/`.
 ///
-/// upstream: receiver.c:710 - handle_delayed_updates() only after successful
+/// upstream: receiver.c:755 - handle_delayed_updates() only after successful
 /// completion; interrupted transfers leave staged files for resume.
 #[test]
 fn delay_updates_interrupt_mid_file_retains_prior_staged_files() {
@@ -3186,7 +3186,7 @@ fn delay_updates_interrupt_mid_file_retains_prior_staged_files() {
 /// staged content is valid and complete. Without the sweep, files remain
 /// as partials for resume.
 ///
-/// upstream: receiver.c:545-573 - handle_delayed_updates() bulk rename
+/// upstream: receiver.c:746-783 - handle_delayed_updates() bulk rename
 #[test]
 fn delay_updates_manual_sweep_after_commit_moves_to_final() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -3468,7 +3468,7 @@ fn pipelined_backup_with_backup_dir_reports_destination_relative_paths() {
     let notice = result
         .backup_notice
         .expect("disk thread must report the backup notice when --backup-dir is set");
-    // upstream: backup.c:352 emits paths relative to the destination root
+    // upstream: backup.c:975 emits paths relative to the destination root
     // for both `fname` and `buf`, matching upstream test grep
     // `backed up $fn to .*/$fn$`.
     assert_eq!(notice.original, std::path::PathBuf::from("deep/name1"));
@@ -3490,7 +3490,7 @@ fn pipelined_backup_with_backup_dir_reports_destination_relative_paths() {
 
 /// Redo pass with `backup: None` must not create a backup even under inplace.
 ///
-/// upstream: generator.c:2703 `make_backups = -make_backups` negates the flag
+/// upstream: generator.c:3149 `make_backups = -make_backups` negates the flag
 /// during the redo pass so the inplace pre-image copy is not repeated. If the
 /// backup were re-taken, it would overwrite the good phase-1 backup with the
 /// now-corrupted destination data - a data-loss bug.
@@ -3582,8 +3582,8 @@ fn md5_verifier() -> crate::delta_apply::ChecksumVerifier {
 
 /// WHY: a file whose whole-file checksum fails verification must NOT be renamed
 /// over the destination. Upstream `receive_data()` returns `recv_ok = 0` on a
-/// `memcmp` mismatch (receiver.c:534) and `recv_files()` then skips
-/// `finish_transfer()` (receiver.c:1045), so a corrupted transfer never lands
+/// `memcmp` mismatch (receiver.c:561) and `recv_files()` then skips
+/// `finish_transfer()` (receiver.c:1124), so a corrupted transfer never lands
 /// at the destination. This pins the coalesced whole-file path.
 #[test]
 fn whole_file_checksum_mismatch_is_not_committed_to_dest() {
@@ -3822,7 +3822,7 @@ fn sparse_payload() -> Vec<u8> {
 /// A sparse transfer over the pipelined (remote) receive path must still apply
 /// the source mtime. `finalize_sparse` (set_len + punch_hole) runs before
 /// `apply_file_metadata` on the temp+rename path, matching upstream ordering:
-/// `fileio.c:47 sparse_end()` inside `receive_data()` precedes
+/// `fileio.c:50 sparse_end()` inside `receive_data()` precedes
 /// `receiver.c` -> `finish_transfer()` -> `set_file_attrs()`. Regression for a
 /// remote `-a --sparse` transfer leaving every destination mtime at wall clock.
 #[test]
@@ -4041,7 +4041,7 @@ fn failing_file_then_good_file(
 /// prefix read under `--append-verify` fails here because the destination is
 /// shorter than the claimed append offset.
 ///
-/// upstream: receiver.c:1254-1261 discards the failed file's data so the next
+/// upstream: receiver.c:1398-1407 discards the failed file's data so the next
 /// file starts on a clean stream. The error here is not a per-file commit
 /// failure, so the receiver ends the run on it and the next file is drained
 /// unwritten with the discard marker.
@@ -4091,7 +4091,7 @@ fn setup_error_drains_the_files_remaining_messages() {
 /// A failed write ends the run, so the next file is drained unwritten and
 /// answered with the discard marker - not misread as orphan chunks.
 ///
-/// upstream: receiver.c:658-660 - `write failed on`, exit_cleanup(RERR_FILEIO).
+/// upstream: receiver.c:690-692 - `write failed on`, exit_cleanup(RERR_FILEIO).
 #[cfg(target_os = "linux")]
 #[test]
 fn chunk_write_error_drains_the_files_remaining_messages() {
@@ -4163,7 +4163,7 @@ fn named_begin(file_path: std::path::PathBuf, name: &str) -> Box<BeginMessage> {
 /// A pull client names a file only once its output has opened, so a file
 /// whose temp could not be created shows its mkstemp error and no name line.
 /// Both disk-thread entry points (chunked and coalesced) must honour it.
-/// upstream: receiver.c:1254-1264 (`continue` before `log_item()`).
+/// upstream: receiver.c:1398-1410 (`continue` before `log_item()`).
 #[test]
 fn a_file_whose_temp_open_fails_is_not_named() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -4253,9 +4253,9 @@ fn tilde_backup(dest_dir: &std::path::Path) -> Option<BackupConfig> {
 /// WHY: under `--partial` (no partial-dir) a file that fails verification is
 /// kept over the destination, which destroys the original unless it is backed
 /// up first. Upstream keeps it through `finish_transfer(partialptr, ...,
-/// !partial_dir)` (receiver.c:1318-1333), whose `overwriting_basis` argument is
-/// true here, so `make_backup()` runs before the rename (rsync.c:897-900). The
-/// redo pass then skips the backup (receiver.c:949-952) precisely because this
+/// !partial_dir)` (receiver.c:1478-1493), whose `overwriting_basis` argument is
+/// true here, so `make_backup()` runs before the rename (rsync.c:956-959). The
+/// redo pass then skips the backup (receiver.c:1023-1026) precisely because this
 /// one was taken.
 #[test]
 fn verify_failure_under_plain_partial_backs_up_the_destination_first() {
@@ -4304,7 +4304,7 @@ fn verify_failure_under_plain_partial_backs_up_the_destination_first() {
 
 /// WHY: with a partial-dir the failed file is moved aside and the destination
 /// is untouched, so there is nothing to back up yet: upstream passes
-/// `overwriting_basis = !partial_dir` = 0 (receiver.c:1326) and the backup is
+/// `overwriting_basis = !partial_dir` = 0 (receiver.c:1486) and the backup is
 /// left to the redo commit that does replace the destination.
 #[test]
 fn verify_failure_into_partial_dir_leaves_the_backup_to_the_redo() {
@@ -4380,7 +4380,7 @@ fn inplace_commit_mtime(whole_file: bool, expected: &[u8]) -> i64 {
 /// WHY: an in-place file that fails verification holds damaged bytes at the
 /// destination. Upstream's `finish_transfer()` sets its attributes with
 /// `ATTRS_SKIP_MTIME` because `ok_to_set_time` is the file's `recv_ok`
-/// (rsync.c:911-912, :937-938), so the file keeps the mtime of its writes. Had
+/// (rsync.c:974-974, :1021-1021), so the file keeps the mtime of its writes. Had
 /// it taken the sender's mtime, a run that ends before the redo would leave a
 /// file a later quick check takes for up to date. A verified in-place file
 /// still gets the sender's mtime.
@@ -4436,9 +4436,9 @@ fn append_commit(whole_file: bool, listed: u64, sent: &[u8]) -> Vec<u8> {
 }
 
 /// WHY: the sender sends the file's size when it opens it, which differs from
-/// the file-list length when the source changed in between (sender.c:789
+/// the file-list length when the source changed in between (sender.c:878
 /// `match_sums(..., st.st_size)`). Upstream truncates to the offset it
-/// received to (receiver.c:668-671), so the destination holds exactly what
+/// received to (receiver.c:700-704), so the destination holds exactly what
 /// was sent and verified. Truncating to the file-list length instead cuts off
 /// verified data from a grown source, or pads a shrunk one with zeros.
 #[test]

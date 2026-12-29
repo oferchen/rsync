@@ -1,10 +1,10 @@
 //! UTS-NEXTEST-EDGE.e: nextest port of the upstream
-//! `testsuite/daemon-gzip-download_test.py` and
-//! `testsuite/daemon-gzip-upload_test.py` `-zz` codec scenarios.
+//! `testsuite/tests/daemon/daemon-gzip.py` and
+//! `testsuite/tests/daemon/daemon-gzip.py` `-zz` codec scenarios.
 //!
 //! Upstream test sources:
-//! - `testsuite/daemon-gzip-download_test.py`
-//! - `testsuite/daemon-gzip-upload_test.py`
+//! - `testsuite/tests/daemon/daemon-gzip.py`
+//! - `testsuite/tests/daemon/daemon-gzip.py`
 //!
 //! (3.5.0 rewrote the shell `.test` scripts as Python; the scenarios are
 //! carried over unchanged from the 3.4.x `daemon-gzip-*.test` pair.)
@@ -13,7 +13,7 @@
 //!
 //! Both upstream tests exercise `-zz` against a daemon transfer in both
 //! directions. `-zz` selects the new-style per-block codec (zlibx; upstream
-//! `options.c:2131-2132` flips `compress_choice = "zlibx"` when the count of
+//! `options.c:2453-2454` flips `compress_choice = "zlibx"` when the count of
 //! `-z` flags is `>= 2` and no explicit `--compress-choice` was given).
 //! The negotiation surface lives in `crates/protocol` (capability advertise
 //! and `compress` capability bit) and the codec implementation in
@@ -60,12 +60,12 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/daemon-gzip-download_test.py` - upstream download script.
-//! - `testsuite/daemon-gzip-upload_test.py` - upstream upload script.
-//! - `options.c:2131-2132` - `-zz` -> `compress_choice = "zlibx"` mapping.
-//! - `compat.c:538` `negotiate_the_strings()` and `compat.c:182`
+//! - `testsuite/tests/daemon/daemon-gzip.py` - upstream download script.
+//! - `testsuite/tests/daemon/daemon-gzip.py` - upstream upload script.
+//! - `options.c:2453-2454` - `-zz` -> `compress_choice = "zlibx"` mapping.
+//! - `compat.c:544` `negotiate_the_strings()` and `compat.c:187`
 //!   `parse_compress_choice()` - codec negotiation across the wire.
-//! - `main.c:1011` `do_server_sender()` - `io_flush(FULL_FLUSH)` before
+//! - `main.c:1068` `do_server_sender()` - `io_flush(FULL_FLUSH)` before
 //!   return; the goodbye-flush contract.
 //! - `crates/transfer/src/generator/transfer/orchestrator.rs` - matching
 //!   flush on the oc-rsync sender side.
@@ -424,7 +424,7 @@ fn daemon_gzip_zz_upload_byte_identical() {
 /// UTS-NEXTEST-EDGE.e.3 - `-z` and `-zz` both engage compression on a daemon pull.
 ///
 /// `-z` requests default zlib; `-zz` requests the "new" codec (upstream
-/// `options.c:2131-2132` maps it to `zlibx`). oc-rsync implements a single
+/// `options.c:2453-2454` maps it to `zlibx`). oc-rsync implements a single
 /// deflate codec for both (`protocol::CompressionAlgorithm::{Zlib, ZlibX}`
 /// both resolve to `compress::algorithm::CompressionAlgorithm::Zlib`), so
 /// the two flags produce the same compressed wire stream by design - rsync
@@ -590,7 +590,7 @@ fn concurrent_fixtures_get_distinct_ports_and_do_not_cross_talk() {
 /// `dont compress = gz` therefore desynced the token stream and aborted the
 /// transfer with a `protocol incompatibility` / out-of-range file-list index.
 ///
-/// Upstream never does this: `token.c:1068 send_token()` dispatches purely on
+/// Upstream never does this: `token.c:1067 send_token()` dispatches purely on
 /// the global `do_compression` codec, and `token.c:232 set_compression()`'s
 /// per-file suffix lookup is compiled out under `#if 0` ("No compression
 /// algorithms currently allow mid-stream changing of the level."). The daemon's

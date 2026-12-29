@@ -33,7 +33,7 @@
 //! # Upstream reference
 //!
 //! Upstream rsync commits temp files with `robust_rename()` (`util1.c`),
-//! called from `finish_transfer()` (`rsync.c:918`), and uses no `renameat2`
+//! called from `finish_transfer()` (`rsync.c:999`), and uses no `renameat2`
 //! flags. The `RENAME_NOREPLACE` flag matches
 //! the `--ignore-existing` invariant; `RENAME_EXCHANGE` allows atomic swap
 //! of two existing names without deleting either. `RENAME_WHITEOUT` is an

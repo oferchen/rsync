@@ -1,7 +1,7 @@
 //! A filter file's records end at `\r` as well as at `\n`.
 //!
 //! upstream reads a filter file one character at a time and ends the record on
-//! either terminator, collapsing `\r\n` into exactly one (`exclude.c:1774-1793`):
+//! either terminator, collapsing `\r\n` into exactly one (`exclude.c:1788-1805`):
 //!
 //! ```c
 //! if (eol_nulls? !ch : (ch == '\n' || ch == '\r')) {
@@ -80,7 +80,7 @@ fn assert_trailing_excluded(dir: &TestDir, how: &str) {
     assert!(
         !dir.exists(&format!("dest/{TRAILING}")),
         "{how}: the record ends at the carriage return, so the pattern is \
-         `a ` and upstream excludes `{TRAILING}` (exclude.c:1774)"
+         `a ` and upstream excludes `{TRAILING}` (exclude.c:1788)"
     );
     assert!(
         dir.exists(&format!("dest/{PLAIN}")),
@@ -134,7 +134,7 @@ fn a_lone_carriage_return_separates_exclude_from_records() {
 /// CRLF is ONE terminator, not two: it must not manufacture an empty record
 /// that then fails as `Unknown filter rule`.
 ///
-/// upstream: `exclude.c:1775-1791` looks one character past the `\r` and
+/// upstream: `exclude.c:1789-1803` looks one character past the `\r` and
 /// swallows a following `\n`.
 #[test]
 fn crlf_is_one_terminator() {

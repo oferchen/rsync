@@ -1,8 +1,8 @@
 //! `--existing` creates nothing, hard links included.
 //!
-//! upstream: generator.c:1794-1810 - under `--existing` an entry whose
+//! upstream: generator.c:2165-2187 - under `--existing` an entry whose
 //! destination is missing is skipped before `hard_link_check()` is reached
-//! (generator.c:1980), so a hard-linked name that does not exist at the
+//! (generator.c:2383), so a hard-linked name that does not exist at the
 //! destination is not linked to a member that does. The receiver linked it:
 //! with `a1` present and `a2`, `d1/a3` absent, the destination ended with
 //! three names for `a1` where rsync 3.5.2 leaves one.

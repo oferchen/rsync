@@ -113,7 +113,7 @@ fn filter_dir_display(dir: &Path) -> String {
 /// The visit order is upstream's send order, which is the order the entries go
 /// out on the wire: `send_directory()` emits every child of a directory in
 /// readdir order, and only then recurses into the child directories, in the
-/// order they were emitted (`flist.c:2434-2439`).
+/// order they were emitted (`flist.c:2522-2527`).
 enum WalkStep {
     /// A path whose metadata is already final: the entry points, which resolve
     /// metadata before they call in.
@@ -136,7 +136,7 @@ enum WalkStep {
     /// Descend into the directories found by the scan this step closes, in the
     /// order its children were visited.
     ///
-    /// upstream: `flist.c:2445-2450` - the `send_if_directory()` loop after
+    /// upstream: `flist.c:2522-2527` - the `send_if_directory()` loop after
     /// `closedir()`.
     DescendFound,
     /// Enter `dir`'s filter scope, then scan it.
@@ -209,7 +209,7 @@ impl GeneratorContext {
     /// Reports a list entry that is refused without being opened, as the
     /// entry's own stat failure.
     ///
-    /// upstream: `flist.c:2951-2957` - `rsyserr(FERROR_XFER, errno, "link_stat
+    /// upstream: `flist.c:3033-3039` - `rsyserr(FERROR_XFER, errno, "link_stat
     /// %s failed", ...)` with `io_error |= IOERR_GENERAL`. The flag inhibits
     /// deletions, because the refused line may name an existing file.
     pub(in crate::generator) fn report_files_from_refusal(
@@ -251,24 +251,24 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/flist.c:2260-2306` `secure_opendir()` - the confined open
+    /// - `flist.c:2338-2390` `secure_opendir()` - the confined open
     ///   producing `scan_dirfd` for a daemon's scan.
-    /// - `rsync-3.5.2/flist.c:2385` - the `opendir` failure diagnostic both call
+    /// - `flist.c:2462` - the `opendir` failure diagnostic both call
     ///   sites report, unchanged by the anchoring.
     fn scan_source_dir(
         &self,
         path: &Path,
         depth: usize,
     ) -> io::Result<fast_io::pinned_root::ReadDir> {
-        // upstream: flist.c:2366-2372 - every other scan keeps the legacy
+        // upstream: flist.c:2410-2416 - every other scan keeps the legacy
         // opendir(), which lists a readable directory without searching it.
         if !self.scan_is_secure() {
             return fast_io::pinned_root::read_dir(path);
         }
-        // upstream: flist.c:2367 secure_opendir() walks the name's every
+        // upstream: flist.c:2451 secure_opendir() walks the name's every
         // component, so the confined scan stops at the resolver's depth.
         fast_io::walk_depth::check_secure_walk_depth(depth)?;
-        // upstream: flist.c:2273-2276 - a `--files-from` directory opens
+        // upstream: flist.c:2346-2349 - a `--files-from` directory opens
         // through the ownership walk before any other arm is considered.
         #[cfg(unix)]
         if let Some(base) = self.files_from_base.as_deref() {
@@ -279,13 +279,13 @@ impl GeneratorContext {
         if let Some(root) = self.confine_root() {
             return fast_io::pinned_root::read_dir_under(&root, path);
         }
-        // upstream: flist.c:2276-2277 - outside a daemon the scan opens through
+        // upstream: flist.c:2349-2350 - outside a daemon the scan opens through
         // the operand's held root, so a root whose identity changed since
-        // flist.c:302-305 recorded it fails with ELOOP (flist.c:325-329).
+        // flist.c:309-312 recorded it fails with ELOOP (flist.c:334-338).
         if let Some(Err(error)) = self.source_roots.held_root(path) {
             return Err(error);
         }
-        // upstream: syscall.c:3243/:3218 - secure_opendir() reopens "."
+        // upstream: syscall.c:3661/:3698 - secure_opendir() reopens "."
         // beneath a traversal descriptor, so a directory without search
         // permission fails here with EACCES.
         #[cfg(unix)]
@@ -299,13 +299,13 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/flist.c:2368-2372` - `!symlink_optout_allowed() &&
+    /// - `flist.c:2410-2412` - `!symlink_optout_allowed() &&
     ///   (secure_relpath_active() || !(copy_links || copy_unsafe_links ||
     ///   copy_dirlinks || insecure_links))`.
-    /// - `rsync-3.5.2/syscall.c:139-144` `symlink_optout_allowed()` - the
+    /// - `syscall.c:158-163` `symlink_optout_allowed()` - the
     ///   module's `insecure links` for a daemon, `--insecure-links` otherwise.
     ///   A non-daemon's `insecure_links` term is therefore already the opt-out.
-    /// - `rsync-3.5.2/syscall.c:117-131` `secure_relpath_active()` - for a
+    /// - `syscall.c:136-150` `secure_relpath_active()` - for a
     ///   sender only a daemon, and a chrooted one only while a module
     ///   directory remains inside the chroot.
     fn scan_is_secure(&self) -> bool {
@@ -340,12 +340,12 @@ impl GeneratorContext {
     /// `name_type` is upstream's `name_type` for this operand. It is a
     /// caller-supplied fact rather than something re-derived from `path`,
     /// because `--relative` strips the marker out of the transmitted name
-    /// (`flist.c:2891-2897`) while keeping its effect on the follow.
+    /// (`flist.c:2979-2985`) while keeping its effect on the follow.
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2491-2511` - `link_stat` + `missing_args` handling per source
-    /// - `flist.c:3003` - a directory operand is listed with its contents only
+    /// - `flist.c:2579-2599` - `link_stat` + `missing_args` handling per source
+    /// - `flist.c:3090` - a directory operand is listed with its contents only
     ///   under `recurse || (xfer_dirs && name_type != NORMAL_NAME)`
     pub(in crate::generator) fn try_walk_source_entry(
         &mut self,
@@ -353,13 +353,13 @@ impl GeneratorContext {
         path: &Path,
         name_type: NameType,
     ) -> io::Result<bool> {
-        // upstream: options.c:2378-2384 - `xfer_dirs` resolves to `-d`, or `-r`
+        // upstream: options.c:2774-2780 - `xfer_dirs` resolves to `-d`, or `-r`
         // (`else if (recurse) xfer_dirs = 1`), or `list_only` when neither was
-        // given. `--files-from` forces it on (options.c:2316-2317), which is
+        // given. `--files-from` forces it on (options.c:2767-2768), which is
         // why `build_file_list_with_base` passes `true` instead of this.
         let xfer_dirs =
             self.config.flags.recursive || self.config.flags.dirs || self.config.flags.list_only;
-        // upstream: flist.c:2978 - only a non-daemon sender reading explicit
+        // upstream: flist.c:3065 - only a non-daemon sender reading explicit
         // operands (never a --files-from list, `use_ff_fd`) pins source roots.
         // A client pushing to a daemon is not `am_daemon` and pins them too.
         let remember_root = self.config.connection.served_module_root().is_none();
@@ -373,9 +373,9 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:661-662` - `change_dir(orig_dir, CD_SKIP_CHDIR)` for a
+    /// - `flist.c:682-683` - `change_dir(orig_dir, CD_SKIP_CHDIR)` for a
     ///   relative `dir`
-    /// - `flist.c:686-689` - `io_error |= IOERR_GENERAL` and
+    /// - `flist.c:707-710` - `io_error |= IOERR_GENERAL` and
     ///   `rsyserr(FERROR_XFER, errno, "change_dir %s failed", full_fname(dir))`
     pub(in crate::generator) fn report_change_dir_failure(
         &mut self,
@@ -404,12 +404,12 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:661-702` `change_pathname()` - `path_is_daemon_excluded(cpy,
+    /// - `flist.c:678-719` `change_pathname()` - `path_is_daemon_excluded(cpy,
     ///   0)`, then `change_dir(dir, CD_NORMAL)`
-    /// - `util1.c:1430-1446` `change_dir()` - a daemon resolves a relative
+    /// - `util1.c:1552-1568` `change_dir()` - a daemon resolves a relative
     ///   directory through `secure_relative_dirfd()`; a sender otherwise
-    ///   calls plain `chdir()` (`util1.c:1394`)
-    /// - `syscall.c:449-462` `ona_open()` - the later stat of `.` judges
+    ///   calls plain `chdir()` (`util1.c:1516`)
+    /// - `syscall.c:520-533` `ona_open()` - the later stat of `.` judges
     ///   `getcwd()`
     pub(in crate::generator) fn enter_files_from_dir(&self, dir: &Path) -> io::Result<LineDir> {
         if self.filter_chain.daemon_hides_operand(dir, true, true) {
@@ -461,8 +461,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2954-2955` `send_file_list()` - `link_stat %s failed`
-    /// - `flist.c:1697` `make_file()` - `readlink_stat(%s) failed`
+    /// - `flist.c:3036-3037` `send_file_list()` - `link_stat %s failed`
+    /// - `flist.c:1756` `make_file()` - `readlink_stat(%s) failed`
     pub(super) fn report_dot_stat_error(&mut self, call: &str, dir: &Path, error: &io::Error) {
         let close = if call.ends_with('(') { ")" } else { "" };
         let dir = slashed(self.shown(dir));
@@ -492,14 +492,14 @@ impl GeneratorContext {
     /// which is `relative` here - except for the two spellings the split cannot
     /// produce: a DOTDIR operand collapses to a bare `.`, and a `--relative`
     /// absolute operand keeps its leading `/` (upstream only strips that on the
-    /// receiver, `flist.c:3314`).
+    /// receiver, `flist.c:3417`).
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2959-2961` - the `ALL_FILTERS` exclusion runs FIRST and drops
+    /// - `flist.c:3052-3054` - the `ALL_FILTERS` exclusion runs FIRST and drops
     ///   an excluded argument silently; `name_type != DOTDIR_NAME` exempts a
     ///   DOTDIR operand from it.
-    /// - `flist.c:2963-2966` - `if (S_ISDIR(st.st_mode) && !xfer_dirs) {
+    /// - `flist.c:3061-3064` - `if (S_ISDIR(st.st_mode) && !xfer_dirs) {
     ///   rprintf(FINFO, "skipping directory %s\n", fbuf); continue; }`
     fn report_skipped_directory_arg(&mut self, base: &Path, path: &Path) {
         let relative = name_below(base, path);
@@ -530,14 +530,14 @@ impl GeneratorContext {
     /// it is false for a `--files-from` entry and for a daemon sender.
     ///
     /// `name_type` is the operand's upstream `name_type`: it decides the leaf
-    /// symlink follow (`flist.c:2948`), the `DOTDIR_NAME` exemptions from the
-    /// daemon hide and the exclude check (`flist.c:2949`, `:2969-2972`), and
+    /// symlink follow (`flist.c:3030`), the `DOTDIR_NAME` exemptions from the
+    /// daemon hide and the exclude check (`flist.c:3031`, `:3051-3054`), and
     /// whether a directory operand is listed as `FLAG_TOP_DIR |
-    /// FLAG_CONTENT_DIR` or with neither flag (`flist.c:3003`).
+    /// FLAG_CONTENT_DIR` or with neither flag (`flist.c:3090`).
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2948-3021` - the per-operand checks, then the send
+    /// - `flist.c:3030-3108` - the per-operand checks, then the send
     pub(in crate::generator) fn walk_source_entry(
         &mut self,
         base: &Path,
@@ -551,20 +551,20 @@ impl GeneratorContext {
         // exclude.c add_rule XFLG_ANCHORED2ABS). Idempotent across source
         // entries; `base` is the same root for the whole walk.
         self.filter_chain.set_transfer_root(base.to_path_buf());
-        // upstream: flist.c:2662 `push_dir(dir, 0)` - the sender chdir's into
+        // upstream: flist.c:2739 `push_dir(dir, 0)` - the sender chdir's into
         // the `dir` half of the positional's `dir`/`fn` split before walking
         // it, which is the `curr_dir` every `full_fname()` in the walk renders
-        // against (util1.c:1382). `base` is that same directory.
+        // against (util1.c:1504). `base` is that same directory.
         self.curr_dir = Some(base.to_path_buf());
-        // upstream: flist.c:2676 - link_stat() once, then pass &st to
+        // upstream: flist.c:2753 - link_stat() once, then pass &st to
         // send_file_name(). Reuse the metadata to avoid a redundant stat
         // inside walk_path_with_metadata.
-        // upstream: flist.c:2948-2950 - after the stat, an operand the daemon
+        // upstream: flist.c:3030-3032 - after the stat, an operand the daemon
         // module hides fails with `errno = ENOENT` (exclude.c:1112-1114), so it
         // takes the missing-operand path below: `link_stat ... failed`, or the
         // --ignore/--delete-missing-args handling. A DOTDIR operand is exempt
         // (`name_type != DOTDIR_NAME`).
-        // upstream: flist.c:2940-2948 - a dot-dir line is stat'd as `.` inside
+        // upstream: flist.c:3017-3030 - a dot-dir line is stat'd as `.` inside
         // the directory change_pathname() just entered, so the attributes
         // taken while entering it are the answer.
         let entered = self.files_from_dir_metadata.take();
@@ -595,7 +595,7 @@ impl GeneratorContext {
                     Ok(metadata)
                 }
             });
-        // upstream: flist.c:2926-2936 - an operand `dir/name` is stat'd from
+        // upstream: flist.c:3003-3013 - an operand `dir/name` is stat'd from
         // inside `dir`, so a `dir` that cannot be entered is reported instead
         // of `name`, ahead of the --missing-args handling.
         if resolved.is_err()
@@ -607,13 +607,13 @@ impl GeneratorContext {
         }
         match resolved {
             Ok(metadata) => {
-                // upstream: flist.c:2974-2977 - a directory argument is dropped
+                // upstream: flist.c:3061-3064 - a directory argument is dropped
                 // before any implied parent is emitted when `xfer_dirs` is off.
                 if metadata.is_dir() && !xfer_dirs {
                     self.report_skipped_directory_arg(base, path);
                     return Ok(false);
                 }
-                // upstream: flist.c:2978-2980 - the operand's root is pinned by
+                // upstream: flist.c:3065-3067 - the operand's root is pinned by
                 // identity: a directory is its own root, and under --relative
                 // any other operand pins its parent.
                 #[cfg(unix)]
@@ -627,7 +627,7 @@ impl GeneratorContext {
                 }
                 #[cfg(not(unix))]
                 let _ = remember_root;
-                // upstream: flist.c:2969-2972 - an excluded operand is skipped
+                // upstream: flist.c:3051-3054 - an excluded operand is skipped
                 // before send_implied_dirs() and send_file_name(), so it
                 // contributes neither its implied parents nor itself.
                 let relative = name_below(base, path);
@@ -638,12 +638,12 @@ impl GeneratorContext {
                 ) {
                     return Ok(false);
                 }
-                // upstream: flist.c:3000-3001 - each operand sets the device
+                // upstream: flist.c:3087-3088 - each operand sets the device
                 // that -x compares its recursed directories against.
                 if self.config.flags.one_file_system > 0 {
                     self.filesystem_dev = self.boundary_device(path, Some(&metadata));
                 }
-                // upstream: flist.c:3003 - `recurse || (xfer_dirs && name_type
+                // upstream: flist.c:3090 - `recurse || (xfer_dirs && name_type
                 // != NORMAL_NAME)` lists a directory operand with its contents.
                 let content_dir = self.config.flags.recursive || name_type.lists_contents();
                 // Path exists - pass pre-resolved metadata directly.
@@ -652,24 +652,24 @@ impl GeneratorContext {
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 match self.missing_args_mode() {
-                    // upstream: flist.c:2511 - missing_args == 1: silently skip
+                    // upstream: flist.c:2588 - missing_args == 1: silently skip
                     1 => Ok(false),
-                    // upstream: flist.c:2502-2508 - missing_args == 2: emit mode-0 sentinel
+                    // upstream: flist.c:2579-2585 - missing_args == 2: emit mode-0 sentinel
                     2 => {
                         self.emit_delete_sentinel(base, path)?;
                         Ok(true)
                     }
-                    // upstream: flist.c:2951-2955 - default: link_stat failed.
+                    // upstream: flist.c:3033-3037 - default: link_stat failed.
                     _ => {
-                        // upstream: flist.c:2954 - `if (errno != ENOENT)` guards
+                        // upstream: flist.c:3036 - `if (errno != ENOENT)` guards
                         // the `io_error |= IOERR_GENERAL`, so a source that
                         // never existed deliberately leaves io_error clear: that
                         // bit travels to the receiver and would inhibit its
                         // deletions, and upstream only wants that "if we might
                         // be omitting an existing file". The exit code comes
                         // from got_xfer_error instead, set by the FERROR_XFER
-                        // below on both this side and the peer (log.c:337-338).
-                        // upstream: flist.c:2956 - rsyserr(FERROR_XFER, ...)
+                        // below on both this side and the peer (log.c:606-607).
+                        // upstream: flist.c:3038 - rsyserr(FERROR_XFER, ...)
                         let text = format!(
                             "rsync: [sender] link_stat {} failed: {}\n",
                             full_fname_path(path, self.full_fname_paths()),
@@ -680,7 +680,7 @@ impl GeneratorContext {
                     }
                 }
             }
-            // upstream: flist.c:2954-2955 - a dot-dir line is reported as `.`
+            // upstream: flist.c:3036-3037 - a dot-dir line is reported as `.`
             // inside the directory it entered.
             Err(e) if names_dot => {
                 self.report_dot_stat_error("link_stat ", path, &e);
@@ -703,7 +703,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2491-2497` - `missing_args == 2`: `make_file()` + `file->mode = 0`
+    /// - `flist.c:2579-2585` - `missing_args == 2`: `make_file()` + `file->mode = 0`
     fn emit_delete_sentinel(&mut self, base: &Path, path: &Path) -> io::Result<()> {
         let relative = name_below(base, path).into_owned();
         let relative = if relative.as_os_str().is_empty() {
@@ -724,7 +724,7 @@ impl GeneratorContext {
     /// `path` is a direct source argument. `content_dir` says whether a
     /// directory there is listed as `FLAG_TOP_DIR | FLAG_CONTENT_DIR`;
     /// directories found below it carry `FLAG_CONTENT_DIR` only under
-    /// recursion (`flist.c:2762`).
+    /// recursion (`flist.c:2839`).
     ///
     /// This is the inner implementation shared by `walk_path` (which resolves
     /// metadata itself) and the batched-stat path (which pre-resolves metadata
@@ -766,7 +766,7 @@ impl GeneratorContext {
     /// step, pushed beneath the children, descends into them once the last
     /// child is emitted. A directory visited outside any scan - a top-level
     /// operand - is descended into at once, as `send_file_list()` does with
-    /// `send_if_directory()` right after `send_file_name()` (`flist.c:3006`).
+    /// `send_if_directory()` right after `send_file_name()` (`flist.c:3104`).
     /// An error abandons the remaining steps.
     fn drive_walk(&mut self, scope: WalkScope<'_>, stack: &mut Vec<WalkStep>) -> io::Result<()> {
         let mut found: Vec<Vec<PathBuf>> = Vec::new();
@@ -780,7 +780,7 @@ impl GeneratorContext {
                 } => self.visit_walk_entry(scope, path, metadata, is_top_level, content_dir)?,
                 WalkStep::VisitChild(result) => {
                     match self.resolve_child_metadata(scope.base, result) {
-                        // upstream: flist.c:2762 - send_directory() hands every
+                        // upstream: flist.c:2839 - send_directory() hands every
                         // child the walk's `flags`, which carry FLAG_CONTENT_DIR
                         // only under recursion.
                         Some((path, metadata)) => self.visit_walk_entry(
@@ -812,10 +812,10 @@ impl GeneratorContext {
                         // LIFO: the scan runs before the scope is released.
                         stack.push(WalkStep::LeaveDir(guard));
                     } else {
-                        // upstream: flist.c:3010-3013 - under INC_RECURSE the
+                        // upstream: flist.c:3097-3100 - under INC_RECURSE the
                         // dot-dir root is pushed at depth 0 and stays pushed
                         // for every sub-list scan; only the walk popping past
-                        // the root at flist EOF releases it (flist.c:2723).
+                        // the root at flist EOF releases it (flist.c:2811).
                         self.lazy_root_scope = Some(guard);
                     }
                     stack.push(WalkStep::ScanChildren { dir });
@@ -872,7 +872,7 @@ impl GeneratorContext {
     ) -> io::Result<Option<PathBuf>> {
         let relative = name_below(scope.base, &path).into_owned();
 
-        // upstream: flist.c:2861-2872 - non-relative single-file sources split
+        // upstream: flist.c:2938-2949 - non-relative single-file sources split
         // on the last `/` so the wire-side relative name is just the basename
         // (`fn` in upstream's terminology). When base == path for a regular
         // file, our `strip_prefix` would otherwise leave `relative` empty and
@@ -889,12 +889,12 @@ impl GeneratorContext {
             relative
         };
 
-        // upstream: flist.c:2538 - always emit "." with XMIT_TOP_DIR for the
+        // upstream: flist.c:2615 - always emit "." with XMIT_TOP_DIR for the
         // root transfer directory. Enables delete_in_dir() when --delete is active.
         if relative.as_os_str().is_empty() && metadata.is_dir() {
-            // upstream: flist.c:3021 - a named source argument is stat'ed with
+            // upstream: flist.c:3108 - a named source argument is stat'ed with
             // NO_FILTERS (0).
-            // upstream: flist.c:3005-3009 - a dropped top directory is not
+            // upstream: flist.c:3092-3096 - a dropped top directory is not
             // descended into.
             let mut dot_entry = match self.create_entry(&path, PathBuf::from("."), &metadata, 0) {
                 Ok(entry) => entry,
@@ -906,7 +906,7 @@ impl GeneratorContext {
             return Ok(Some(path));
         }
 
-        // upstream: flist.c:1716-1731 - a recursed content directory on
+        // upstream: flist.c:1775-1790 - a recursed content directory on
         // another device is a mount point. `-xx` drops it; `-x` sends it
         // without content and does not descend. The check precedes the
         // filters, so `-xx` reports even an excluded mount point. An operand
@@ -935,10 +935,10 @@ impl GeneratorContext {
 
         // upstream: flist.c:make_file() sends a device, FIFO or socket whether
         // or not --devices/--specials is set; only the rdev field depends on
-        // them (flist.c:759, 774). The receiver reports the entry it will not
-        // create as `skipping non-regular file` (generator.c:2150-2155).
+        // them (flist.c:776, 791). The receiver reports the entry it will not
+        // create as `skipping non-regular file` (generator.c:2553-2558).
 
-        // upstream: flist.c:1814 - is_excluded() applied during make_file()
+        // upstream: flist.c:1879 - is_excluded() applied during make_file()
         // FilterChain evaluates per-directory scoped rules (innermost first)
         // then global rules. If no rules are configured, allows() returns true.
         if !self.filter_chain.allows(&relative, metadata.is_dir()) {
@@ -947,11 +947,11 @@ impl GeneratorContext {
 
         // No --safe-links check here: upstream's sender transmits every
         // symlink. The option is evaluated on the receiving side only
-        // (generator.c:1951 `safe_symlinks && unsafe_symlink(sl, fname)`).
+        // (generator.c:2391 `safe_symlinks && unsafe_symlink(sl, fname)`).
 
-        // upstream: flist.c:3021 sends a named source with NO_FILTERS (0);
+        // upstream: flist.c:3108 sends a named source with NO_FILTERS (0);
         // recursion goes through send_directory() with ALL_FILTERS (2)
-        // (flist.c:2501-2508).
+        // (flist.c:2589-2596).
         let filter_level = if is_top_level { 0 } else { 2 };
         let dot_child = names_a_dot_child(is_top_level, &relative);
         let mut entry = match self.create_entry(&path, relative, &metadata, filter_level) {
@@ -962,14 +962,14 @@ impl GeneratorContext {
             }
         };
 
-        // upstream: flist.c:3003-3021 - a directory operand carries
+        // upstream: flist.c:3090-3108 - a directory operand carries
         // FLAG_TOP_DIR | FLAG_CONTENT_DIR so delete_in_dir() can scope
         // deletions, but only when its contents are listed; otherwise it goes
         // out with neither flag. Under --relative the entry has a non-empty
         // relative name (e.g. "tmp/dbg/src/usr/bin") instead of ".". A
         // directory below an operand has FLAG_CONTENT_DIR only under recursion
-        // (flist.c:2762), so without -r the receiver never sweeps it
-        // (generator.c:1961-1966, :417).
+        // (flist.c:2839), so without -r the receiver never sweeps it
+        // (generator.c:2362-2367, :443).
         if metadata.is_dir() {
             entry.set_top_dir(is_top_level && content_dir);
             entry.set_content_dir(content_dir);
@@ -978,10 +978,10 @@ impl GeneratorContext {
         // Under `FLAG_DIVERT_DIRS` the entry is still emitted; only the descent
         // is withheld, so the directory becomes work for a later scan instead
         // of being expanded into this one.
-        // upstream: flist.c:3017-3018 - without -r, a content-dir operand
+        // upstream: flist.c:3104-3105 - without -r, a content-dir operand
         // (SLASH_ENDING_NAME / DOTDIR_NAME) is still expanded one level by
         // send_if_directory(); its children carry no FLAG_CONTENT_DIR.
-        // upstream: flist.c:2111-2112 - send_if_directory() also skips a
+        // upstream: flist.c:2184-2185 - send_if_directory() also skips a
         // FLAG_MOUNT_DIR directory.
         let descend = (metadata.is_dir()
             && (self.config.flags.recursive || (is_top_level && content_dir))
@@ -1062,7 +1062,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2374` - `rsyserr(FERROR_XFER, errno, "opendir %s failed", ...)`
+    /// - `flist.c:2462` - `rsyserr(FERROR_XFER, errno, "opendir %s failed", ...)`
     fn scan_children_onto(
         &mut self,
         base: &Path,
@@ -1073,7 +1073,7 @@ impl GeneratorContext {
         let entries = match self.scan_source_dir(dir_path, depth) {
             Ok(entries) => entries,
             Err(e) => {
-                // upstream: flist.c:2385 - rsyserr(FERROR_XFER, errno, "opendir %s failed", ...)
+                // upstream: flist.c:2462 - rsyserr(FERROR_XFER, errno, "opendir %s failed", ...)
                 let text = format!(
                     "rsync: [sender] opendir {} failed: {}\n",
                     full_fname_path(dir_path, self.full_fname_paths()),
@@ -1095,7 +1095,7 @@ impl GeneratorContext {
     /// # Upstream Reference
     ///
     /// - `flist.c:send_directory()` - reads directory and stats each child
-    /// - `flist.c:2431` - `rsyserr(FERROR_XFER, errno, "readdir(%s)", ...)`
+    /// - `flist.c:2519` - `rsyserr(FERROR_XFER, errno, "readdir(%s)", ...)`
     fn push_dir_entries_onto(
         &mut self,
         dir_path: &Path,
@@ -1108,7 +1108,7 @@ impl GeneratorContext {
             match entry {
                 Ok(child) => child_paths.push(child),
                 Err(e) => {
-                    // upstream: flist.c:2442 - rsyserr(FERROR_XFER, errno, "readdir(%s)", ...)
+                    // upstream: flist.c:2519 - rsyserr(FERROR_XFER, errno, "readdir(%s)", ...)
                     let text = format!(
                         "rsync: [sender] readdir({}): {}\n",
                         full_fname_path(dir_path, self.full_fname_paths()),
@@ -1162,7 +1162,7 @@ impl GeneratorContext {
 
         let follow = self.config.flags.copy_links;
 
-        // upstream: flist.c:1591-1599 link_stat() - with --copy-dirlinks
+        // upstream: flist.c:1610-1618 link_stat() - with --copy-dirlinks
         // (follow_dirlinks), a symlink whose target is a directory is
         // transmitted as a real directory. Applied before the copy-unsafe-links
         // check exactly as upstream applies it inside link_stat() before
@@ -1178,7 +1178,7 @@ impl GeneratorContext {
             meta = followed;
         }
 
-        // upstream: flist.c:497 - follow unsafe symlinks when
+        // upstream: flist.c:516 - follow unsafe symlinks when
         // --copy-unsafe-links. The batch used lstat, so we need to re-stat
         // symlinks whose target escapes the tree.
         if !follow
@@ -1189,7 +1189,7 @@ impl GeneratorContext {
             let relative = name_below(base, &path);
             if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), &relative)
             {
-                // upstream: flist.c:232 - INFO_GTE(SYMSAFE, 1) fires before
+                // upstream: flist.c:236 - INFO_GTE(SYMSAFE, 1) fires before
                 // the target is dereferenced.
                 info_log!(
                     Symsafe,
@@ -1218,7 +1218,7 @@ impl GeneratorContext {
     /// # Errors
     ///
     /// Hands a corrupt `%stat` value back: it ends the run (upstream:
-    /// xattrs.c:1253-1258).
+    /// xattrs.c:1300-1305).
     pub(super) fn report_entry_error(
         &mut self,
         path: &Path,
@@ -1228,11 +1228,11 @@ impl GeneratorContext {
         if metadata::is_corrupt_fake_super(&e) {
             return Err(e);
         }
-        // upstream: flist.c:2053-2060 - a failed get_acl() drops the entry.
+        // upstream: flist.c:2122-2129 - a failed get_acl() drops the entry.
         if self.report_acl_drop(&e, dot_child) {
             return Ok(());
         }
-        // upstream: flist.c:2062-2067 - a failed get_xattr() drops the entry
+        // upstream: flist.c:2131-2136 - a failed get_xattr() drops the entry
         // under IOERR_GENERAL after get_xattr_names() or get_xattr_data() named
         // the call; any other failure is make_file()'s.
         let xattr_text = e
@@ -1259,13 +1259,13 @@ impl GeneratorContext {
 
     /// Reports a failed stat of a walked entry and records its `io_error` bit.
     ///
-    /// upstream: flist.c:1672-1685 make_file() - when a --copy*links option
+    /// upstream: flist.c:1731-1744 make_file() - when a --copy*links option
     /// dereferenced the entry, ENOENT on a path that `lstat` still shows as a
     /// symlink is a dangling link: reported as "symlink has no referent" under
     /// FERROR_XFER with IOERR_GENERAL (exit 23), never as a vanished file (24).
     ///
     /// `copy_links_forced` is set for an implied parent, which upstream stats
-    /// with `copy_links` on whatever the options say (flist.c:2504).
+    /// with `copy_links` on whatever the options say (flist.c:2581).
     pub(super) fn report_child_stat_error(
         &mut self,
         path: &Path,
@@ -1291,7 +1291,7 @@ impl GeneratorContext {
         if e.kind() == io::ErrorKind::NotFound {
             self.log_stat_error(path, e);
         } else {
-            // upstream: flist.c:1697 - make_file()'s own stat failure is
+            // upstream: flist.c:1756 - make_file()'s own stat failure is
             // `readlink_stat(%s) failed`; `link_stat` is for operands.
             let text = format!(
                 "rsync: [sender] readlink_stat({}) failed: {}\n",
@@ -1306,26 +1306,26 @@ impl GeneratorContext {
     /// Logs a stat failure with the appropriate upstream error format.
     ///
     /// Distinguishes between vanished files (ENOENT) and general stat errors,
-    /// matching upstream `flist.c:1515-1523` error reporting. The two cases
+    /// matching upstream `flist.c:1534-1542` error reporting. The two cases
     /// carry different log classes upstream, so they queue different frame
     /// types: the vanished notice is an `FWARNING`, the stat failure an
     /// `FERROR_XFER`.
     fn log_stat_error(&mut self, path: &Path, e: &io::Error) {
         let (kind, text) = if e.kind() == io::ErrorKind::NotFound {
             let fname = full_fname_path(path, self.full_fname_paths());
-            // upstream: flist.c:1692-1696 - rprintf(FWARNING, "file has vanished: %s\n", ...)
+            // upstream: flist.c:1751-1755 - rprintf(FWARNING, "file has vanished: %s\n", ...)
             (
                 SenderDiagnostic::Warning,
                 format!("file has vanished: {fname}\n"),
             )
         } else {
-            // upstream: flist.c:2240 - rsyserr(FERROR_XFER, errno, "link_stat %s failed", ...)
+            // upstream: flist.c:2313 - rsyserr(FERROR_XFER, errno, "link_stat %s failed", ...)
             (SenderDiagnostic::ErrorXfer, self.link_stat_failure(path, e))
         };
         self.queue_flist_diagnostic(kind, text);
     }
 
-    /// upstream: `flist.c:2956` - `"link_stat %s failed"`.
+    /// upstream: `flist.c:3038` - `"link_stat %s failed"`.
     fn link_stat_failure(&self, path: &Path, error: &io::Error) -> String {
         format!(
             "rsync: [sender] link_stat {} failed: {}\n",
@@ -1355,14 +1355,14 @@ impl GeneratorContext {
     /// `scan_link_stat()`'s `follow_dirlinks` argument for this operand,
     /// supplied by the caller. It cannot be re-derived from `path` here: the
     /// `--relative` operand split already normalised the marker out of the name
-    /// (`flist.c:2891-2897`), which is precisely the step that keeps `name_type`
+    /// (`flist.c:2979-2985`), which is precisely the step that keeps `name_type`
     /// and `fbuf` separate upstream.
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:484-775` - `readlink_stat()`
-    /// - `flist.c:229` - `copy_unsafe_links && unsafe_symlink(linkbuf, path)`
-    /// - `clientserver.c:1059-1065` - the pin the anchoring reads.
+    /// - `flist.c:506-796` - `readlink_stat()`
+    /// - `flist.c:516` - `copy_unsafe_links && unsafe_symlink(linkbuf, path)`
+    /// - `clientserver.c:1099-1105` - the pin the anchoring reads.
     pub(in crate::generator) fn resolve_symlink_metadata(
         &self,
         path: &Path,
@@ -1387,13 +1387,13 @@ impl GeneratorContext {
             }
         };
 
-        // upstream: flist.c:468-469 `scan_link_stat()` - a `--files-from`
+        // upstream: flist.c:487-488 `scan_link_stat()` - a `--files-from`
         // entry is stat'd through the ownership walk, following a leaf symlink
         // only for a dot-dir entry since the walk is inactive under
         // `--copy-dirlinks`.
         #[cfg(unix)]
         if let Some(base) = self.files_from_base.as_deref() {
-            // upstream: flist.c:2948 - the base has been entered, so the line
+            // upstream: flist.c:3030 - the base has been entered, so the line
             // that names it is `.`; its path may end in a symlink.
             if path == base.path() {
                 return base.dot_metadata();
@@ -1406,7 +1406,7 @@ impl GeneratorContext {
 
         let meta = fast_io::pinned_root::symlink_metadata(path)?;
 
-        // upstream: flist.c:1591-1599 link_stat() - with follow_dirlinks a
+        // upstream: flist.c:1610-1618 link_stat() - with follow_dirlinks a
         // symlink whose target is a directory is transmitted as a real
         // directory. Applied before the copy-unsafe-links check, mirroring
         // upstream's link_stat() (dirlink follow) running before
@@ -1415,7 +1415,7 @@ impl GeneratorContext {
         // from --copy-links).
         //
         // follow_dirlinks has TWO disjuncts upstream, not one
-        // (flist.c:2937 `copy_dirlinks || name_type != NORMAL_NAME`). A DOTDIR
+        // (flist.c:3030 `copy_dirlinks || name_type != NORMAL_NAME`). A DOTDIR
         // operand follows, because asking for the CONTENTS of `current/` is
         // only meaningful once `current` has been resolved to the directory it
         // points at. Gating on `--copy-dirlinks` alone made
@@ -1425,7 +1425,7 @@ impl GeneratorContext {
         // not, and the asymmetry is deliberate. Upstream reaches this stat with
         // the operand ALREADY resolved: the daemon runs
         // `change_dir(module_chdir)` through `open_no_attacker_symlinks()`
-        // (util1.c:1313) before the file list is walked, so by the time
+        // (util1.c:1435) before the file list is walked, so by the time
         // `link_stat()` sees `.` there is no symlink left to follow. oc walks
         // the unresolved path, and every daemon transfer sends `.` as its
         // operand - so an ungated DOTDIR follow lets a foreign-uid symlink
@@ -1437,24 +1437,24 @@ impl GeneratorContext {
         // from the pinned directory, so `.` is a directory here and this gate
         // has nothing to decide - which is upstream's position exactly, and is
         // sound for the same reason: the pin is taken through the ownership
-        // walk (`util1.c:1351-1360`), so a foreign-uid symlink at the module
+        // walk (`util1.c:1473-1482`), so a foreign-uid symlink at the module
         // root is refused before a pin exists and this gate is back in force.
         //
-        // upstream: `rsync-3.5.2/syscall.c:560` - a symlink owned by uid 0 or
+        // upstream: `syscall.c:665` - a symlink owned by uid 0 or
         // our euid is the operator's own layout and is followed; any other uid
         // is an attacker's plant and is refused.
         //
         // ⚠ The ownership rule is opted out of, not merely relaxed. upstream:
-        // `syscall.c:380-382` - `ona_open()` returns a plain symlink-following
+        // `syscall.c:505-507` - `ona_open()` returns a plain symlink-following
         // `open()` when `symlink_optout_allowed()`, ABOVE the ownership test,
-        // so `change_dir()`'s `open_no_attacker_symlinks()` (util1.c:1313)
+        // so `change_dir()`'s `open_no_attacker_symlinks()` (util1.c:1435)
         // follows ANY symlink for a module that opted out. Without this term
         // the opt-out reached the sender's confinement root but never this
         // gate, and a daemon with `insecure links = yes` still refused
         // `<module>/link/`.
         //
         // `symlink_optout_allowed()`'s daemon arm is `module_id >= 0 &&
-        // lp_insecure_links(module_id)` (`syscall.c:139-144`) - exactly
+        // lp_insecure_links(module_id)` (`syscall.c:158-163`) - exactly
         // `daemon_insecure_links`, which a peer-supplied `--insecure-links`
         // cannot reach. The non-daemon arm is deliberately not read here: the
         // measured divergence is daemon-only, and a local
@@ -1474,13 +1474,13 @@ impl GeneratorContext {
             return Ok(followed);
         }
 
-        // upstream: flist.c:497 - follow unsafe symlinks when --copy-unsafe-links
+        // upstream: flist.c:516 - follow unsafe symlinks when --copy-unsafe-links
         if self.config.flags.copy_unsafe_links && meta.file_type().is_symlink() {
             let target = self.read_source_link(path)?;
             let relative = name_below(base, path);
             if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), &relative)
             {
-                // upstream: flist.c:232 - INFO_GTE(SYMSAFE, 1) fires before
+                // upstream: flist.c:236 - INFO_GTE(SYMSAFE, 1) fires before
                 // the unsafe symlink is dereferenced into a regular entry.
                 info_log!(
                     Symsafe,
@@ -1512,9 +1512,9 @@ impl GeneratorContext {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:560` - `st_uid != 0 && st_uid != trusted_uid`
+/// - `syscall.c:665` - `st_uid != 0 && st_uid != trusted_uid`
 ///   refuses the symlink; otherwise the walk follows it.
-/// - `rsync-3.5.2/util1.c:1313` `change_dir()` - the daemon resolves the module
+/// - `util1.c:1435` `change_dir()` - the daemon resolves the module
 ///   root through this same rule BEFORE the file list is walked, which is why
 ///   upstream never reaches this stat with an unresolved operand.
 fn symlink_target_is_operator_owned(meta: &fast_io::EntryMetadata) -> bool {
@@ -1534,22 +1534,22 @@ fn symlink_target_is_operator_owned(meta: &fast_io::EntryMetadata) -> bool {
 /// The three disjuncts are upstream's, and they are NOT interchangeable:
 ///
 /// - `copy_dirlinks` is an explicit client request over a client-named tree
-///   (`flist.c:2937` `copy_dirlinks || name_type != NORMAL_NAME`).
+///   (`flist.c:3030` `copy_dirlinks || name_type != NORMAL_NAME`).
 /// - `is_dotdir` is upstream's `name_type != NORMAL_NAME`: asking for the
 ///   CONTENTS of `current/` is only meaningful once `current` has been resolved.
 /// - `optout` is the served module's `insecure links = yes`
-///   (`syscall.c:139-144` `symlink_optout_allowed()`), which
-///   `ona_open()` reads ABOVE the ownership test (`syscall.c:380-382`), so a
+///   (`syscall.c:158-163` `symlink_optout_allowed()`), which
+///   `ona_open()` reads ABOVE the ownership test (`syscall.c:505-507`), so a
 ///   module that opted out follows any symlink - the whole point of the
 ///   directive.
-/// - `owner_is_operator` is upstream's ownership rule (`syscall.c:560`): uid 0
+/// - `owner_is_operator` is upstream's ownership rule (`syscall.c:665`): uid 0
 ///   or our euid is the operator's own layout, any other uid is a plant.
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/flist.c:2948` - the `copy_dirlinks || name_type` disjunction.
-/// - `rsync-3.5.2/syscall.c:434-436` - the opt-out short-circuit.
-/// - `rsync-3.5.2/syscall.c:560` - the ownership rule.
+/// - `flist.c:3030` - the `copy_dirlinks || name_type` disjunction.
+/// - `syscall.c:505-507` - the opt-out short-circuit.
+/// - `syscall.c:665` - the ownership rule.
 fn dotdir_follow_allowed(
     copy_dirlinks: bool,
     is_dotdir: bool,
@@ -1569,7 +1569,7 @@ mod dotdir_follow_trust_tests {
     /// cell `daemon-module-chdir-symlink`, which needs root to create a
     /// non-self-owned link and therefore cannot run here.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:560`.
+    /// upstream: `syscall.c:665`.
     #[test]
     fn only_root_and_our_own_euid_are_trusted_symlink_owners() {
         let euid = rustix::process::geteuid().as_raw();
@@ -1599,7 +1599,7 @@ mod dotdir_follow_trust_tests {
     /// `read-plain` vector: before this term the opted-out daemon refused
     /// `<module>/link/` for all five link types.
     ///
-    /// upstream: `rsync-3.5.2/syscall.c:434-436`.
+    /// upstream: `syscall.c:505-507`.
     #[test]
     fn the_module_optout_follows_a_symlinked_operand_the_ownership_rule_refuses() {
         assert!(
@@ -1618,7 +1618,7 @@ mod dotdir_follow_trust_tests {
     /// NORMAL_NAME`: a plain (non-operand) symlink is transmitted as a symlink
     /// whatever the module says, and the opt-out does not widen that.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:2948`.
+    /// upstream: `flist.c:3030`.
     #[test]
     fn the_optout_does_not_widen_the_non_dotdir_or_trusted_arms() {
         assert!(
@@ -1647,17 +1647,17 @@ mod rsyserr_wording_tests {
     /// refactor that re-inserts the source-location or role-version trailer
     /// will fail these asserts.
     const CASES: &[(&str, &str)] = &[
-        // upstream: flist.c:2240 - "link_stat %s failed"
+        // upstream: flist.c:2313 - "link_stat %s failed"
         (
             "rsync: [sender] link_stat \"{path}\" failed: No such file or directory (2)",
             "rsync: [sender] link_stat \"/p\" failed: No such file or directory (2)",
         ),
-        // upstream: flist.c:2071 - "opendir %s failed"
+        // upstream: flist.c:2140 - "opendir %s failed"
         (
             "rsync: [sender] opendir \"{path}\" failed: Permission denied (13)",
             "rsync: [sender] opendir \"/p\" failed: Permission denied (13)",
         ),
-        // upstream: flist.c:2442 - "readdir(%s)"
+        // upstream: flist.c:2519 - "readdir(%s)"
         (
             "rsync: [sender] readdir(\"{path}\"): Input/output error (5)",
             "rsync: [sender] readdir(\"/p\"): Input/output error (5)",
@@ -1667,9 +1667,9 @@ mod rsyserr_wording_tests {
             "rsync: [sender] make_file failed for \"{path}\": Permission denied (13)",
             "rsync: [sender] make_file failed for \"/p\": Permission denied (13)",
         ),
-        // upstream: flist.c:1692 / sender.c:723 - "file has vanished: %s" via full_fname()
+        // upstream: flist.c:1751 / sender.c:806 - "file has vanished: %s" via full_fname()
         ("file has vanished: \"{path}\"", "file has vanished: \"/p\""),
-        // upstream: sender.c:728 - "send_files failed to open %s"
+        // upstream: sender.c:811 - "send_files failed to open %s"
         (
             "rsync: [sender] send_files failed to open \"{path}\": Permission denied (13)",
             "rsync: [sender] send_files failed to open \"/p\": Permission denied (13)",
@@ -1690,7 +1690,7 @@ mod rsyserr_wording_tests {
     /// The same lines rendered from a daemon server process must carry
     /// upstream's ` (in MODULE)` suffix outside the closing quote and name the
     /// path relative to the module root, because upstream builds the path with
-    /// `full_fname()` after `chdir()`ing into the module (`clientserver.c:1059`)
+    /// `full_fname()` after `chdir()`ing into the module (`clientserver.c:1099`)
     /// and `module_id >= 0`. Ground truth captured from rsync 3.4.4 serving
     /// module `mod` rooted at `/tmp/modrel/mod`:
     /// `rsync: [sender] opendir "denied" (in mod) failed: Permission denied (13)`.
@@ -1739,7 +1739,7 @@ mod symsafe_emission_tests {
     //! Wording tests for `--info=SYMSAFE` producer emissions on the
     //! sender side.
     //!
-    //! Upstream rsync 3.4.1 fires `INFO_GTE(SYMSAFE, 1)` at `flist.c:496`
+    //! Upstream fires `INFO_GTE(SYMSAFE, 1)` at `flist.c:515`
     //! when `--copy-unsafe-links` triggers a dereference. The exact line
     //! emitted (per `rprintf(FINFO, ...)`) is matched byte-for-byte so
     //! interop harnesses that grep for the literal continue to find it.
@@ -1768,7 +1768,7 @@ mod symsafe_emission_tests {
 
     #[test]
     fn copying_unsafe_symlink_wording_matches_upstream() {
-        // upstream: flist.c:499 -
+        // upstream: flist.c:518 -
         //     rprintf(FINFO, "copying unsafe symlink \"%s\" -> \"%s\"\n",
         //             path, linkbuf);
         init_symsafe_level1();
@@ -1814,7 +1814,7 @@ mod symsafe_emission_tests {
 /// file-list name, descends.
 ///
 /// upstream counts from the directory the sender changed into, so the name
-/// as it goes on the wire is exactly the walk (`flist.c:2356`).
+/// as it goes on the wire is exactly the walk (`flist.c:2451`).
 fn name_depth(relative: &Path) -> usize {
     relative
         .components()
@@ -1873,7 +1873,7 @@ mod filter_dir_display_tests {
 }
 /// Whether upstream spells this walked entry `./name` in a sender message.
 ///
-/// upstream: flist.c:2386-2394 send_directory() builds each child's name as
+/// upstream: flist.c:2463-2471 send_directory() builds each child's name as
 /// `fbuf + "/" + d_name`, and `fbuf` is `.` only for a `src/` operand's own
 /// directory; deeper names start from the sub-directory's list name, and a
 /// named operand is reported as given.

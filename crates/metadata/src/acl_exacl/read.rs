@@ -20,7 +20,7 @@ use crate::id_lookup::{lookup_group_by_name, lookup_user_by_name};
 /// numeric string is used directly with no wire name. A real name is resolved
 /// to its local id via NSS (`getpwnam_r`/`getgrnam_r`) and preserved so the
 /// receiver can remap by name - mirroring upstream `add_uid`/`add_gid` in
-/// `send_ida_entries()` (`acls.c:821-825`), which sends the name unless
+/// `send_ida_entries()` (`acls.c:823-827`), which sends the name unless
 /// `--numeric-ids`.
 fn resolve_named_entry(name: &str, is_user: bool) -> (u32, Option<Vec<u8>>) {
     if let Ok(id) = name.parse::<u32>() {
@@ -49,11 +49,11 @@ fn resolve_named_entry(name: &str, is_user: bool) -> (u32, Option<Vec<u8>>) {
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `get_rsync_acl()` (`acls.c:586-759`) for the path-based read.
+/// Mirrors `get_rsync_acl()` (`acls.c:588-761`) for the path-based read.
 ///
 /// Deviation from upstream: a read error that `no_acl_syscall_error()` does not
 /// classify is reported by upstream as `get_acl: sys_acl_get_file` and fails
-/// with -1 (`acls.c:752-755`); this function falls back to the mode-derived ACL
+/// with -1 (`acls.c:754-757`); this function falls back to the mode-derived ACL
 /// instead. Upstream's sender then drops the entry, and so does oc's sender,
 /// which reads through `LocalAcls::read` and `read_sender_acl` as it builds
 /// each entry; this lenient read serves only the destination-side comparison.
@@ -64,7 +64,7 @@ pub fn get_rsync_acl(path: &Path, mode: u32, is_default: bool) -> RsyncAcl {
 /// The ACL upstream pretends a file has when it cannot read a real one: the
 /// one `mode` implies, or none for a default ACL.
 ///
-/// upstream: acls.c:748-751 - `rsync_acl_fake_perms()` for the access type.
+/// upstream: acls.c:750-753 - `rsync_acl_fake_perms()` for the access type.
 fn mode_acl(mode: u32, is_default: bool) -> RsyncAcl {
     if is_default {
         RsyncAcl::new()
@@ -79,7 +79,7 @@ fn mode_acl(mode: u32, is_default: bool) -> RsyncAcl {
 /// [`get_rsync_acl`]; any other read error is returned, so the caller can
 /// report it and drop the entry.
 ///
-/// upstream: acls.c:740-756 get_rsync_acl() - `no_acl_syscall_error()`
+/// upstream: acls.c:742-758 get_rsync_acl() - `no_acl_syscall_error()`
 /// fakes the ACL, every other errno prints `get_acl: sys_acl_get_file` and
 /// fails with -1.
 pub(super) fn read_rsync_acl(path: &Path, mode: u32, is_default: bool) -> io::Result<RsyncAcl> {
@@ -111,18 +111,18 @@ pub(super) fn read_rsync_acl(path: &Path, mode: u32, is_default: bool) -> io::Re
         let perms = exacl_perms_to_rsync(entry.perms);
         match entry.kind {
             AclEntryKind::User if entry.name.is_empty() => {
-                // upstream: acls.c:288-293 unpack_smb_acl() - user_obj from unnamed User entry
+                // upstream: acls.c:290-295 unpack_smb_acl() - user_obj from unnamed User entry
                 if acl.user_obj == NO_ENTRY {
                     acl.user_obj = perms;
                 }
             }
             AclEntryKind::Group if entry.name.is_empty() => {
-                // upstream: acls.c:294-299 - group_obj from unnamed Group entry
+                // upstream: acls.c:296-301 - group_obj from unnamed Group entry
                 if acl.group_obj == NO_ENTRY {
                     acl.group_obj = perms;
                 }
             }
-            // upstream: acls.c:300-311 - mask and other POSIX entries
+            // upstream: acls.c:302-313 - mask and other POSIX entries
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             AclEntryKind::Mask => {
                 if acl.mask_obj == NO_ENTRY {
@@ -136,9 +136,9 @@ pub(super) fn read_rsync_acl(path: &Path, mode: u32, is_default: bool) -> io::Re
                 }
             }
             AclEntryKind::User => {
-                // upstream: acls.c:313-315 - named user ACE. Resolve the name to
+                // upstream: acls.c:315-317 - named user ACE. Resolve the name to
                 // a numeric id and keep it for the wire so the receiver remaps
-                // by name (upstream add_uid, acls.c:823).
+                // by name (upstream add_uid, acls.c:825).
                 let (uid, name) = resolve_named_entry(&entry.name, true);
                 acl.names.push(match name {
                     Some(name) => IdAccess::user_with_name(uid, u32::from(perms), name),
@@ -146,8 +146,8 @@ pub(super) fn read_rsync_acl(path: &Path, mode: u32, is_default: bool) -> io::Re
                 });
             }
             AclEntryKind::Group => {
-                // upstream: acls.c:316-317 - named group ACE. As above via
-                // upstream add_gid (acls.c:825).
+                // upstream: acls.c:318-319 - named group ACE. As above via
+                // upstream add_gid (acls.c:827).
                 let (gid, name) = resolve_named_entry(&entry.name, false);
                 acl.names.push(match name {
                     Some(name) => IdAccess::group_with_name(gid, u32::from(perms), name),
@@ -158,7 +158,7 @@ pub(super) fn read_rsync_acl(path: &Path, mode: u32, is_default: bool) -> io::Re
         }
     }
 
-    // upstream: acls.c:614-623 - fill NO_ENTRY base entries from mode
+    // upstream: acls.c:616-625 - fill NO_ENTRY base entries from mode
     if acl.user_obj == NO_ENTRY {
         acl.user_obj = ((mode >> 6) & 7) as u8;
     }

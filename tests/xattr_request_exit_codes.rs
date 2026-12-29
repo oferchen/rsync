@@ -1,10 +1,10 @@
 //! Process-level exit codes of the abbreviated-xattr request on a pull.
 //!
 //! Exit 23: a requested value that is gone when the sender answers.
-//! upstream: xattrs.c:686-697 `send_xattr_request()` re-reads each requested
-//! value by path; on failure `get_xattr_data()` (xattrs.c:197-240) prints the
+//! upstream: xattrs.c:689-700 `send_xattr_request()` re-reads each requested
+//! value by path; on failure `get_xattr_data()` (xattrs.c:200-243) prints the
 //! `lgetxattr(...)` line, the caller prints `failed to re-read xattr`, both
-//! at FERROR_XFER, and log.c:337-338 turns that into exit 23.
+//! at FERROR_XFER, and log.c:497-500 turns that into exit 23.
 //!
 //! The value is removed between the file list and the answer without any
 //! timing: a relay between the client and the server sender removes it once
@@ -14,17 +14,17 @@
 //! the same two lines and exits 23.
 //!
 //! Exit 2: a request naming an xattr the sender's list does not hold.
-//! upstream: xattrs.c:762-767 `recv_xattr_request()` prints
+//! upstream: xattrs.c:765-770 `recv_xattr_request()` prints
 //! `[sender] could not find xattr #%d for %s` and exits RERR_PROTOCOL. A relay
 //! rewrites the generator's request for `b` from num 1 to num 5 in place (same
 //! length, so the multiplex frame is unchanged). Measured against rsync 3.5.2
 //! as the sender: the same line, the sender exits 2 and the client 12.
 //!
 //! An operand directory swapped for a symlink before the answer: 3.5.2 enters
-//! it once with `change_dir()` (flist.c:660-703) and stays, so the value it
+//! it once with `change_dir()` (flist.c:677-720) and stays, so the value it
 //! listed is sent. It is entered again only after an entry of another operand;
 //! a daemon then refuses one that left the module. 3.5.2 `continue`s there
-//! with the request unread (sender.c:579), so the pull ends with exit 12 and
+//! with the request unread (sender.c:628), so the pull ends with exit 12 and
 //! nothing copied. oc-rsync reads the request, leaves out that one entry and
 //! exits 23. The same relay swaps the directory. Each cell was measured
 //! against rsync 3.5.2 as the sender.
@@ -412,7 +412,7 @@ fn an_operand_swapped_after_the_list_sends_the_listed_value() {
 }
 
 /// A sender that is not a daemon enters the operand again with a plain
-/// `chdir()` (util1.c:1451-1455), so 3.5.2 sends the value it leads to now.
+/// `chdir()` (util1.c:1573-1577), so 3.5.2 sends the value it leads to now.
 #[test]
 fn an_operand_entered_again_over_a_remote_shell_is_followed() {
     let pulled = pull_with_dir_swapped(Sender::RemoteShell, "op", "outside", true, false);
@@ -486,7 +486,7 @@ fn a_directory_that_now_leaves_the_confine_root_is_left_out() {
 
 /// WHY: the root limits what is read, not the operand, so a directory that now
 /// leads elsewhere inside it is followed for the attribute, as in rsync 3.5.2
-/// (xattrs.c:197-200).
+/// (xattrs.c:200-203).
 #[test]
 fn a_directory_that_now_leads_elsewhere_inside_the_root_is_followed() {
     let pulled = pull_with_dir_swapped(Sender::Confined, "op/sub", "mod/other", false, false);
@@ -498,7 +498,7 @@ fn a_directory_that_now_leads_elsewhere_inside_the_root_is_followed() {
     );
 }
 
-/// WHY: a file is opened beneath its operand (sender.c:699-713), so one with
+/// WHY: a file is opened beneath its operand (sender.c:768-782), so one with
 /// new data is left out as a whole: the attribute of the other file must not
 /// arrive without the data.
 #[test]
@@ -594,7 +594,7 @@ fn a_file_in_an_operand_a_daemon_cannot_enter_again_is_left_out() {
 
 /// WHY: a value shared by several files is requested with the first of them
 /// only. When that file cannot be opened the value has to come with the next one, as
-/// rsync 3.5.2 sends it from the shared list (xattrs.c:651-703).
+/// rsync 3.5.2 sends it from the shared list (xattrs.c:654-706).
 fn assert_the_next_file_gets_the_requested_value(change: &str, exit_code: i32) {
     require_python();
     let temp = TempDir::new().expect("tempdir");

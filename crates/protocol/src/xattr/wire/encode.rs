@@ -22,7 +22,7 @@ use crate::xattr::{MAX_FULL_DATUM, MAX_XATTR_DIGEST_LEN, XattrEntry, XattrList, 
 /// checksum computed via `compute_xattr_checksum`. For the MD5 default of
 /// protocol 30-32 this digest is unseeded, matching upstream's
 /// `sum_init(xattr_sum_nni, checksum_seed)` whose `CSUM_MD5` path ignores the
-/// seed (`checksum.c:615-616`).
+/// seed (`checksum.c:703-704`).
 ///
 /// # Wire Format
 ///
@@ -42,13 +42,13 @@ use crate::xattr::{MAX_FULL_DATUM, MAX_XATTR_DIGEST_LEN, XattrEntry, XattrList, 
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `send_xattr()` in `xattrs.c` lines 523-571. The digest itself is
-/// computed upstream when the list is read (`rsync_xal_get()`, `xattrs.c:286-295`);
+/// Mirrors `send_xattr()` in `xattrs.c` lines 526-574. The digest itself is
+/// computed upstream when the list is read (`rsync_xal_get()`, `xattrs.c:289-298`);
 /// see `compute_xattr_checksum` for why the seed has no effect.
 ///
 /// Deviation from upstream: names go out exactly as stored in `list`, with a
 /// trailing NUL appended; the `rsync.` prefix stripping and `user.` prefixing
-/// that upstream applies on the wire (`xattrs.c:536-555`) are not done here.
+/// that upstream applies on the wire (`xattrs.c:539-558`) are not done here.
 pub fn send_xattr<W: Write>(
     writer: &mut W,
     list: &XattrList,
@@ -72,7 +72,7 @@ pub fn send_xattr<W: Write>(
             writer.write_all(&[0u8])?;
 
             if datum_len > MAX_FULL_DATUM {
-                // upstream: xattrs.c:289-295 sum_init(xattr_sum_nni, checksum_seed)
+                // upstream: xattrs.c:292-298 sum_init(xattr_sum_nni, checksum_seed)
                 let checksum = compute_xattr_checksum(entry.datum(), checksum_seed);
                 writer.write_all(&checksum)?;
             } else {
@@ -104,7 +104,7 @@ pub fn send_xattr<W: Write>(
 /// # Upstream Reference
 ///
 /// Mirrors the generator path (`fname == NULL`) of `send_xattr_request()`,
-/// `xattrs.c` lines 651-703: 1-based `rxa->num` with delta encoding,
+/// `xattrs.c` lines 654-706: 1-based `rxa->num` with delta encoding,
 /// `write_varint(f_out, rxa->num - prior_req)`, ended by a zero byte.
 pub fn send_xattr_request<W: Write>(writer: &mut W, indices: &[usize]) -> io::Result<()> {
     let mut prior_req = 0i32;
@@ -141,7 +141,7 @@ pub fn send_xattr_request<W: Write>(writer: &mut W, indices: &[usize]) -> io::Re
 /// # Upstream Reference
 ///
 /// No direct upstream counterpart: upstream sends requested values only from
-/// the sender path of `send_xattr_request()` (`xattrs.c:684-698`), each
+/// the sender path of `send_xattr_request()` (`xattrs.c:687-701`), each
 /// preceded by its delta-encoded `num` (see `send_sender_xattr_response`).
 /// This function writes length and value only, with no `num` and no
 /// terminator.
@@ -180,8 +180,8 @@ pub fn send_xattr_values<W: Write>(writer: &mut W, list: &XattrList) -> io::Resu
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:649-700` - `send_xattr_request()` sender path (`fname != NULL`)
-/// - `sender.c:477-494` - called from `write_ndx_and_attrs()` on the sender
+/// - `xattrs.c:680-731` - `send_xattr_request()` sender path (`fname != NULL`)
+/// - `sender.c:483-500` - called from `write_ndx_and_attrs()` on the sender
 ///   when echoing iflags that include `ITEM_REPORT_XATTR`.
 pub fn send_sender_xattr_response<W, F>(
     writer: &mut W,
@@ -194,26 +194,26 @@ where
 {
     let mut prior_req = 0i32;
     for entry in list.entries_mut() {
-        // upstream: xattrs.c:658-672 - only a long datum still XSTATE_TODO.
+        // upstream: xattrs.c:661-675 - only a long datum still XSTATE_TODO.
         if entry.datum_len() <= MAX_FULL_DATUM || entry.state() != XattrState::Todo {
             continue;
         }
-        // upstream: xattrs.c:674 - flag that we handled this abbreviated item.
+        // upstream: xattrs.c:677 - flag that we handled this abbreviated item.
         entry.set_state(XattrState::Done);
         let num = entry.num() as i32;
         write_varint(writer, num - prior_req)?;
         prior_req = num;
         match value_of(writer, entry)? {
             Some(value) => {
-                // upstream: xattrs.c:694-695 - "length might have changed!"
+                // upstream: xattrs.c:697-698 - "length might have changed!"
                 write_varint(writer, value.len() as i32)?;
                 writer.write_all(&value)?;
             }
-            // upstream: xattrs.c:690 - a failed re-read is answered with 0.
+            // upstream: xattrs.c:693 - a failed re-read is answered with 0.
             None => write_varint(writer, 0)?,
         }
     }
-    // upstream: xattrs.c:699 - write_byte(f_out, 0) ends the list.
+    // upstream: xattrs.c:702 - write_byte(f_out, 0) ends the list.
     write_varint(writer, 0)
 }
 
@@ -222,7 +222,7 @@ where
 /// Upstream abbreviates values larger than `MAX_FULL_DATUM` with
 /// `sum_init(xattr_sum_nni, checksum_seed)` + `sum_update(value)` +
 /// `sum_end()`. For protocol versions 30-32 the negotiated `xattr_sum_nni`
-/// is always MD5 (`compat.c:835` hardcodes `parse_csum_name(NULL, 0)`, which
+/// is always MD5 (`compat.c:860` hardcodes `parse_csum_name(NULL, 0)`, which
 /// returns md5 for protocol >= 30), and the streaming `sum_init()` path for
 /// `CSUM_MD5` does `md5_begin()` only - it does NOT fold `checksum_seed` into
 /// the digest. Only the MD4-family cases feed the seed via
@@ -238,9 +238,9 @@ where
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:286-295` - `sum_init(xattr_sum_nni, checksum_seed)` over the datum.
-/// - `checksum.c:615-617` - `sum_init()` `CSUM_MD5` case: `md5_begin()`, no seed.
-/// - `compat.c:835-836` - `xattr_sum_nni` / `xattr_sum_len` fixed to md5 (16 bytes).
+/// - `xattrs.c:289-298` - `sum_init(xattr_sum_nni, checksum_seed)` over the datum.
+/// - `checksum.c:703-705` - `sum_init()` `CSUM_MD5` case: `md5_begin()`, no seed.
+/// - `compat.c:860-861` - `xattr_sum_nni` / `xattr_sum_len` fixed to md5 (16 bytes).
 pub fn compute_xattr_checksum(data: &[u8], checksum_seed: i32) -> [u8; MAX_XATTR_DIGEST_LEN] {
     // upstream: the CSUM_MD5 branch of sum_init() ignores the seed; only the
     // MD4-family branches fold it in. Keep the parameter for signature parity.

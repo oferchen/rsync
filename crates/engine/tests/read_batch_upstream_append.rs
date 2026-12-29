@@ -16,10 +16,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `receiver.c:524-545 receive_data()` - under `append_mode > 0` the
+//! - `receiver.c:551-572 receive_data()` - under `append_mode > 0` the
 //!   output starts at `sum.flength`; mode 2 first feeds the kept prefix into
 //!   the whole-file sum.
-//! - `receiver.c:668-671` - an in-place write is truncated to the end offset.
+//! - `receiver.c:700-704` - an in-place write is truncated to the end offset.
 //! - `batch.c:101-102`, `:158-161` - one stream-flag bit per append mode.
 
 #![cfg(unix)]

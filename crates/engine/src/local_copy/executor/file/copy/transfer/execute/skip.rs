@@ -48,11 +48,11 @@ pub(super) fn try_skip_up_to_date(
         None
     };
 
-    // upstream: generator.c:667-690 `quick_check_ok()` FT_REG - the up-to-date
+    // upstream: generator.c:713-736 `quick_check_ok()` FT_REG - the up-to-date
     // decision reads exactly four knobs: size, `always_checksum` (-c),
     // `size_only`, `ignore_times` (-I), then mtime. `make_backups` is NOT among
     // them; its only uses in generator.c are the backup actions themselves
-    // (:2281, :2328, :2477) and the phase-2 duplicate-backup guard (:2659, :2686).
+    // (:2763, :2806, :2959) and the phase-2 duplicate-backup guard (:3149, :3178).
     // Deciding to transfer because a backup was requested would read both files
     // that upstream never opens.
     #[cfg_attr(not(all(unix, feature = "xattr")), allow(unused_mut))]
@@ -69,7 +69,7 @@ pub(super) fn try_skip_up_to_date(
         prefetched_match,
     });
 
-    // upstream: generator.c:705-708 `quick_check_ok()` FT_DEVICE compares
+    // upstream: generator.c:751-754 `quick_check_ok()` FT_DEVICE compares
     // st_rdev against MAKEDEV(F_RDEV_P(file)) for devices. A
     // --fake-super placeholder can have identical content and mtime while its
     // %stat encodes a different device, so force a transfer when the encoded
@@ -131,7 +131,7 @@ pub(super) fn record_metadata_only_skip(
     mode: LocalCopyExecution,
     source_stat: Option<&::metadata::FakeSuperStat>,
 ) -> Result<(), LocalCopyError> {
-    // upstream: rsync.c:672-676 - rprintf(FCLIENT, "%s is uptodate\n", fname)
+    // upstream: rsync.c:868-872 - rprintf(FCLIENT, "%s is uptodate\n", fname)
     // at INFO_GTE(NAME, 2) when a quick-check or content-equal path reuses
     // the existing destination instead of transferring. The CLI renders this
     // line from the MetadataReused event so it lands ahead of the summary
@@ -139,7 +139,7 @@ pub(super) fn record_metadata_only_skip(
     // drains after the summary, so emitting via info_log! here would race the
     // banner+totals ordering. Keep the record-based render as the single
     // source of truth.
-    // upstream: generator.c:2288 - the generator's set_file_attrs() on an
+    // upstream: generator.c:2726 - the generator's set_file_attrs() on an
     // up-to-date file.
     let attrs = ::metadata::apply_file_metadata_if_changed(
         destination,

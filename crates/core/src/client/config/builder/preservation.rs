@@ -82,8 +82,8 @@ impl ClientConfigBuilder {
     /// Drops the ownership check on operator-supplied path symlinks.
     ///
     /// Local-only: upstream never forwards `--insecure-links` to a peer
-    /// (`options.c:3078`) and a daemon hard-refuses one that arrives anyway
-    /// (`options.c:1084`), so a client can never relax a server's confinement.
+    /// (`options.c:3641`) and a daemon hard-refuses one that arrives anyway
+    /// (`options.c:1152`), so a client can never relax a server's confinement.
     #[must_use]
     #[doc(alias = "--insecure-links")]
     pub const fn insecure_links(mut self, insecure_links: bool) -> Self {
@@ -94,8 +94,8 @@ impl ClientConfigBuilder {
     /// Confines every operator- and peer-supplied path beneath `root`.
     ///
     /// The value is validated absolute at parse time
-    /// (`options.c:2396-2398`) and is mutually exclusive with
-    /// [`insecure_links`](Self::insecure_links) (`options.c:2400-2405`).
+    /// (`options.c:2867-2869`) and is mutually exclusive with
+    /// [`insecure_links`](Self::insecure_links) (`options.c:2871-2876`).
     #[must_use]
     #[doc(alias = "--confine-root")]
     pub fn confine_root(mut self, confine_root: Option<PathBuf>) -> Self {

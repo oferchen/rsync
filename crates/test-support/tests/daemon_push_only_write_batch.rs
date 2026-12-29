@@ -2,11 +2,11 @@
 //! module untouched, as rsync 3.5.2 does.
 //!
 //! upstream:
-//! - options.c:3091-3092 server_options() forwards `--only-write-batch=X` to
-//!   the receiver on a push; clientserver.c:1199 turns it into `dry_run = 1`.
-//! - sender.c:510 `f_xfer = write_batch < 0 ? batch_fd : f_out` sends each
+//! - options.c:3586-3587 server_options() forwards `--only-write-batch=X` to
+//!   the receiver on a push; clientserver.c:1235 turns it into `dry_run = 1`.
+//! - sender.c:557 `f_xfer = write_batch < 0 ? batch_fd : f_out` sends each
 //!   file's sum head and tokens into the batch instead of onto the wire.
-//! - receiver.c:1003-1009 the server receiver logs the item and reads no data.
+//! - receiver.c:1081-1087 the server receiver logs the item and reads no data.
 //!
 //! Every cell pushes into an oc daemon and, when the 3.5.2 oracle resolves
 //! (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required under `OC_RSYNC_UPSTREAM_COMPAT=1`),
@@ -135,7 +135,7 @@ fn daemon_push_records_the_batch_without_touching_the_module() {
 }
 
 /// Under `-s` the options travel in the secluded phase-2 list
-/// (clientserver.c:1164-1169), which must carry the placeholder too.
+/// (clientserver.c:1200-1205), which must carry the placeholder too.
 #[test]
 fn secluded_args_daemon_push_records_the_batch_without_touching_the_module() {
     every_pairing(&["-s"]);

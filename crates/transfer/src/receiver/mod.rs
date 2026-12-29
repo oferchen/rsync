@@ -9,9 +9,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `receiver.c:474` - `receive_data()` - Delta application logic
-//! - `receiver.c:811` - `recv_files()` - Main file reception loop
-//! - `generator.c:1608` - `recv_generator()` - Signature generation
+//! - `receiver.c:495` - `receive_data()` - Delta application logic
+//! - `receiver.c:858` - `recv_files()` - Main file reception loop
+//! - `generator.c:1965` - `recv_generator()` - Signature generation
 //!
 //! Mirrors upstream rsync's receiver behavior with block-by-block delta
 //! application and atomic file updates via temporary files.
@@ -88,8 +88,8 @@ pub use self::wire::{SenderAttrs, SumHead, write_signature_blocks, write_xattr_r
 /// signature wire size. The `derive_strong_sum_length()` heuristic computes
 /// a dynamic length between 2-16 bytes based on file and block sizes.
 ///
-/// (upstream: io.c:82 `int csum_length = SHORT_SUM_LENGTH`, restored after each
-/// redo at generator.c:2677 `check_for_finished_files()`)
+/// (upstream: io.c:83 `int csum_length = SHORT_SUM_LENGTH`, restored after each
+/// redo at generator.c:3169 `check_for_finished_files()`)
 const PHASE1_CHECKSUM_LENGTH: NonZeroU8 =
     NonZeroU8::new(signature::block_size::SHORT_SUM_LENGTH).unwrap();
 
@@ -98,7 +98,7 @@ const PHASE1_CHECKSUM_LENGTH: NonZeroU8 =
 /// Upstream rsync switches to `SUM_LENGTH` (16) for phase 2 redo to ensure
 /// maximum integrity after a whole-file checksum failure.
 ///
-/// (upstream: generator.c:2694 `check_for_finished_files()` - `csum_length = SUM_LENGTH`)
+/// (upstream: generator.c:3140 `check_for_finished_files()` - `csum_length = SUM_LENGTH`)
 const REDO_CHECKSUM_LENGTH: NonZeroU8 =
     NonZeroU8::new(signature::block_size::MAX_SUM_LENGTH).unwrap();
 
@@ -158,7 +158,7 @@ pub fn xattr_apply_totals() -> u64 {
 /// Applies a received xattr list through `metadata::apply_xattrs_from_list`
 /// and counts the call. Every receiver apply site goes through here so the
 /// diagnostic counter cannot miss one.
-// upstream: rsync.c:715 set_file_attrs() -> set_xattr()
+// upstream: rsync.c:739 set_file_attrs() -> set_xattr()
 pub(crate) fn apply_xattr_list(
     destination: &std::path::Path,
     xattr_list: &protocol::xattr::XattrList,

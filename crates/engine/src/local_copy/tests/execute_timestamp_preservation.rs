@@ -160,7 +160,7 @@ fn times_without_u_flag_omits_atime_on_copied_file() {
     let dest_atime = ::test_support::file_times::atime_of(&dest_metadata);
     let dest_mtime = ::test_support::file_times::mtime_of(&dest_metadata);
 
-    // upstream: rsync.c:588-589 - `--times` alone sets ATTRS_SKIP_ATIME, so the
+    // upstream: rsync.c:750-751 - `--times` alone sets ATTRS_SKIP_ATIME, so the
     // destination access time is left unchanged rather than copied from source.
     assert_ne!(
         dest_atime, atime,
@@ -194,8 +194,8 @@ fn atime_and_mtime_can_differ() {
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Preserving the atime as a distinct value requires --atimes/-U; --times
-    // alone would leave it unchanged (upstream: rsync.c:588-589). The atime nsec
-    // lands as 0 upstream (rsync.c:609), so compare seconds only.
+    // alone would leave it unchanged (upstream: rsync.c:750-751). The atime nsec
+    // lands as 0 upstream (rsync.c:772), so compare seconds only.
     plan.execute_with_options(
         LocalCopyExecution::Apply,
         LocalCopyOptions::default().times(true).atimes(true),
@@ -376,7 +376,7 @@ fn times_flag_with_archive_mode() {
     let dest_mtime = ::test_support::file_times::mtime_of(&dest_metadata);
 
     // upstream: archive mode (-a = -rlptgoD) does NOT include --atimes/-U, so
-    // the destination access time is left unchanged (rsync.c:588-589); only the
+    // the destination access time is left unchanged (rsync.c:750-751); only the
     // mtime is preserved.
     assert_ne!(
         dest_atime, atime,
@@ -445,7 +445,7 @@ fn times_flag_on_symlink() {
     let dest_atime = ::test_support::file_times::atime_of(&dest_meta);
     let dest_mtime = ::test_support::file_times::mtime_of(&dest_meta);
 
-    // upstream: rsync.c:588-589 - default options preserve times but not atimes,
+    // upstream: rsync.c:750-751 - default options preserve times but not atimes,
     // so the symlink's access time is left unchanged; only its mtime is written.
     assert_ne!(
         dest_atime, link_atime,
@@ -545,7 +545,7 @@ fn subsecond_difference_does_not_trigger_copy() {
     // sub-second-only difference is invisible: the file is reported `is
     // uptodate` and never transferred, even with `-t`.
     //
-    // upstream: generator.c:quick_check_ok() -> mtime_differs() -> util1.c:1746-1747
+    // upstream: generator.c:quick_check_ok() -> mtime_differs() -> util1.c:1869-1870
     // same_time(), which compares time_t seconds only.
     let source_mtime = FileTime::from_unix_time(1_700_000_000, 1); // 1 nanosecond
     let dest_mtime = FileTime::from_unix_time(1_700_000_000, 0); // 0 nanoseconds

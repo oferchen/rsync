@@ -22,9 +22,9 @@
 //! in `cleanup_manager.rs` and `signal_integration.rs`.
 //!
 //! Upstream reference:
-//! - `rsync.c:684 sig_int()` - records the signal only
-//! - `io.c:768 got_kill_signal` - the I/O loop acts on it
-//! - `cleanup.c:159-197` - `cleanup_got_literal && keep_partial` retention,
+//! - `rsync.c:895 sig_int()` - records the signal only
+//! - `io.c:807 got_kill_signal` - the I/O loop acts on it
+//! - `cleanup.c:177-216` - `cleanup_got_literal && keep_partial` retention,
 //!   otherwise unlink
 
 #[cfg(unix)]
@@ -39,7 +39,7 @@ use std::fs;
 /// Default flags: SIGINT must leave neither the destination file nor the
 /// `.name.XXXXXX` temp the receiver was writing into.
 ///
-/// upstream: `cleanup.c:195-198` unlinks `cleanup_fname` when `keep_partial`
+/// upstream: `cleanup.c:213-216` unlinks `cleanup_fname` when `keep_partial`
 /// is unset.
 #[cfg(unix)]
 #[test]
@@ -106,7 +106,7 @@ fn sigint_leaves_no_temp_orphans_in_nested_tree() {
 /// `--partial` flips the same path from unlink to retain: the bytes that made
 /// it must be at the final destination and be a genuine prefix of the source.
 ///
-/// upstream: `cleanup.c:168-183` renames the temp onto `cleanup_new_fname`
+/// upstream: `cleanup.c:186-201` renames the temp onto `cleanup_new_fname`
 /// when `keep_partial` is set and literal data arrived.
 #[cfg(unix)]
 #[test]

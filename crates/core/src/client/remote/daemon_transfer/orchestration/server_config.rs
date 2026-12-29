@@ -28,11 +28,11 @@ pub(crate) fn build_server_config_for_receiver(
 
     apply_common_daemon_config(config, &mut server_config, filter_rules);
     server_config.reference_directories = config.reference_directories().to_vec();
-    // upstream: backup.c:437 make_backup() runs on the receiver, invoked from
+    // upstream: backup.c:980 make_backup() runs on the receiver, invoked from
     // generator.c/receiver.c. `make_backups` rides in the compact flag string as
-    // 'b' (options.c:2806-2807), so flags.backup is already set here; but
+    // 'b' (options.c:3360-3361), so flags.backup is already set here; but
     // --backup-dir / --suffix are long-form values finalized in the local popt
-    // parse (options.c:2448-2493) and never delivered onto the receiver config.
+    // parse (options.c:2919-2964) and never delivered onto the receiver config.
     // On a pull the local client IS the receiver, so carry backup_dir/backup_suffix
     // here - otherwise effective_backup_suffix() falls back to "~" and the backup
     // lands beside the file instead of in --backup-dir.
@@ -40,75 +40,75 @@ pub(crate) fn build_server_config_for_receiver(
     server_config.backup_suffix = config
         .backup_suffix()
         .map(|s| s.to_string_lossy().into_owned());
-    // upstream: --chmod is parsed into `chmod_modes` (options.c:1909) and is
+    // upstream: --chmod is parsed into `chmod_modes` (options.c:2181) and is
     // never placed in server_options, so it is never forwarded to the remote
     // daemon. On a pull the local client IS the receiver and applies the
-    // modifiers itself as it reads each incoming flist entry (flist.c:1222
+    // modifiers itself as it reads each incoming flist entry (flist.c:1245
     // recv_file_entry() -> tweak_mode()). Carry them onto the local receiver
     // config here; without this the rsync:// pull left every regular file at its
     // source mode while local copies applied --chmod correctly. This is the
     // client flag, distinct from the module `incoming chmod` the remote daemon
     // applies on the far side.
     server_config.chmod = config.chmod().cloned();
-    // upstream: options.c:3245-3246 - `--mkpath` is forwarded to the remote only
+    // upstream: options.c:3745-3746 - `--mkpath` is forwarded to the remote only
     // when `mkpath_dest_arg && am_sender`, so on a pull it never rides the
     // wire; the local client IS the receiver and creates the dest-arg path
-    // chain itself in get_local_name() (main.c:759 make_path under mkpath).
+    // chain itself in get_local_name() (main.c:791 make_path under mkpath).
     // Carry it onto the local receiver config here. Without this the rsync://
     // pull to a missing deep destination failed with "failed to create
     // destination root ... No such file or directory" while local copies honored
     // --mkpath.
     server_config.flags.mkpath = config.mkpath();
-    // upstream flist.c:3677 flist_sort_and_clean() prunes empty dirs on the receiver
+    // upstream flist.c:3769 flist_sort_and_clean() prunes empty dirs on the receiver
     // (prune_empty_dirs && !am_sender); on a pull the local client IS the receiver,
-    // and -m is never sent over the wire (options.c:2820-2821 gates it on am_sender), so the
+    // and -m is never sent over the wire (options.c:3374-3375 gates it on am_sender), so the
     // flag must be carried onto the local receiver config here.
     server_config.flags.prune_empty_dirs = config.prune_empty_dirs();
-    // upstream generator.c:1794 recv_generator() never creates a directory absent at the
+    // upstream generator.c:2165 recv_generator() never creates a directory absent at the
     // destination under --existing (ignore_non_existing); on a pull the local
     // client IS the receiver and --existing is a long-form-only flag absent from
     // the compact letter string, so carry it onto the local receiver config here.
     server_config.file_selection.existing_only = config.existing_only();
-    // upstream generator.c:1821 skips any file already present at the destination
+    // upstream generator.c:2198 skips any file already present at the destination
     // under --ignore-existing (`if (ignore_existing > 0 && statret == 0)` early
-    // goto cleanup). options.c:3099-3100 forwards --ignore-existing to the remote
+    // goto cleanup). options.c:3662-3663 forwards --ignore-existing to the remote
     // only inside the `if (am_sender)` server_options block, so on a pull it is
     // never sent over the wire; the local client IS the receiver and applies it
     // itself. Carry it onto the local receiver config here, mirroring
     // existing_only above. Without this the daemon pull re-transferred and
     // overwrote existing destination files instead of skipping them.
     server_config.file_selection.ignore_existing = config.ignore_existing();
-    // upstream: options.c:3174-3177 forwards --temp-dir to the remote only inside
+    // upstream: options.c:3674-3677 forwards --temp-dir to the remote only inside
     // the `if (am_sender)` server_options block, so on a pull it is never sent
     // over the wire; the local client IS the receiver and stages the temp file
-    // itself (receiver.c:328 get_tmpname() honours tmpdir). Carry it onto the
+    // itself (receiver.c:349 get_tmpname() honours tmpdir). Carry it onto the
     // local receiver config here - without this the daemon pull staged the temp
     // file in the destination directory, ignoring --temp-dir. Distinct from the
     // module `temp dir` directive the remote daemon applies on the far side.
     server_config.temp_dir = config.temp_directory().map(std::path::Path::to_path_buf);
-    // upstream rsync.c:719 adds ATTRS_SKIP_MTIME for `omit_dir_times && S_ISDIR`,
-    // and generator.c:2744 gates need_retouch_dir_times on !omit_dir_times.
-    // options.c:2822-2823 packs the compact 'O' into server_options only when
+    // upstream rsync.c:745 adds ATTRS_SKIP_MTIME for `omit_dir_times && S_ISDIR`,
+    // and generator.c:3279 gates need_retouch_dir_times on !omit_dir_times.
+    // options.c:3376-3377 packs the compact 'O' into server_options only when
     // am_sender, so on a pull -O never rides the wire; the local client IS the
     // receiver and must apply it itself. Carry it onto the local receiver config
     // here - without this the daemon pull set directory mtimes from the source.
     server_config.flags.omit_dir_times = config.omit_dir_times();
-    // upstream: options.c:2375-2376 / generator.c:1675 - a single source operand with
+    // upstream: options.c:2771-2772 / generator.c:2016 - a single source operand with
     // no destination implies --list-only. On a pull the local client IS the
     // receiver and list_only is a long-form-only flag absent from the compact
     // letter string, so carry it onto the local receiver config here. The
     // receiver then renders the flist without issuing any per-file NDX request.
     server_config.flags.list_only = config.list_only();
-    // upstream: options.c:792 / receiver.c:836,874,1329 - --delay-updates is a
+    // upstream: options.c:839 / receiver.c:887,948,1489 - --delay-updates is a
     // plain receiver-side option (no am_sender gate) that stages updates into
-    // the partial dir and renames them in the phase-2 sweep. options.c:3062-3068
+    // the partial dir and renames them in the phase-2 sweep. options.c:3622-3628
     // forwards --delay-updates to the remote only on a push (partial_dir &&
     // am_sender); on a pull the local client IS the receiver and the flag is
     // never sent over the wire, so carry it onto the local receiver config here.
     // Without this the receiver updates files in place, defeating --delay-updates.
     server_config.write.delay_updates = config.delay_updates();
     server_config.write.delay_symlinks = config.delay_symlinks();
-    // upstream: options.c:3160-3162 - `if (am_sender) { if (usermap) ... }`
+    // upstream: options.c:3655-3657 - `if (am_sender) { if (usermap) ... }`
     // forwards --usermap to the remote only on a push. On a pull the local
     // client IS the receiver and applies the uid name-map itself as it reads
     // the incoming id list (receiver/file_list/id_lists.rs). Carry it onto the
@@ -116,39 +116,39 @@ pub(crate) fn build_server_config_for_receiver(
     // --usermap while local pulls remapped ownership. This is the client flag,
     // distinct from the module `uid`/`gid` the remote daemon applies far-side.
     server_config.user_mapping = config.user_mapping().cloned();
-    // upstream: options.c:3164-3165 - `if (am_sender) { if (groupmap) ... }`
+    // upstream: options.c:3659-3660 - `if (am_sender) { if (groupmap) ... }`
     // is the gid counterpart of --usermap above; same pull rationale.
     server_config.group_mapping = config.group_mapping().cloned();
-    // upstream: options.c:3228-3229 - `if (write_devices && am_sender)
+    // upstream: options.c:3728-3729 - `if (write_devices && am_sender)
     // --write-devices`. --write-devices makes the receiver write file content
-    // in-place into an existing device node (receiver.c:1187 write_devices &&
+    // in-place into an existing device node (receiver.c:1328 write_devices &&
     // IS_DEVICE), so on a pull the local client IS the receiver and must carry
     // it; it rides the wire only on a push.
     server_config.write.write_devices = config.write_devices();
-    // upstream: options.c:2882-2884 - `if (am_sender) { if (keep_dirlinks)
+    // upstream: options.c:3371-3373 - `if (am_sender) { if (keep_dirlinks)
     // argstr[x++] = 'K'; }`. -K makes the receiver follow a symlink-to-dir at
     // the destination instead of clobbering it (receiver/directory/creation.rs),
     // so on a pull the local client IS the receiver and must carry the flag; the
     // compact 'K' letter is emitted only when the local side is the sender.
     server_config.flags.keep_dirlinks = config.keep_dirlinks();
-    // upstream: options.c:2891-2895 - `if (am_sender) { if (fuzzy_basis) {
+    // upstream: options.c:3380-3384 - `if (am_sender) { if (fuzzy_basis) {
     // argstr[x++] = 'y'; ... } }`. -y/--fuzzy lets the receiver pick a similar
     // basis file for the delta, so on a pull the local client IS the receiver
     // and must carry the fuzzy level; the compact 'y' letter is emitted only
     // when the local side is the sender.
     server_config.flags.fuzzy_level = config.fuzzy_level();
-    // upstream: options.c:2889-2890 - `if (am_sender) { ... if (omit_link_times)
+    // upstream: options.c:3378-3379 - `if (am_sender) { ... if (omit_link_times)
     // argstr[x++] = 'J'; }`. -J/--omit-link-times skips a received symlink's
-    // mtime (rsync.c:720 adds ATTRS_SKIP_MTIME for `omit_link_times &&
+    // mtime (rsync.c:746 adds ATTRS_SKIP_MTIME for `omit_link_times &&
     // S_ISLNK`), so on a pull the local client IS the receiver and must carry
     // the flag; the compact 'J' letter is emitted only when the local side is
     // the sender. Without this the daemon pull set symlink mtimes from the
     // source while the local copy executor honoured -J.
     server_config.flags.omit_link_times = config.omit_link_times();
-    // upstream: options.c:2933-2934 - `else if (preserve_executability &&
+    // upstream: options.c:3422-3423 - `else if (preserve_executability &&
     // am_sender) argstr[x++] = 'E';`. -E/--executability copies the source
     // executability bits when perms are not otherwise preserved
-    // (rsync.c:472 dest_mode()), so on a pull the local client IS the receiver and must
+    // (rsync.c:477 dest_mode()), so on a pull the local client IS the receiver and must
     // carry the flag; the compact 'E' letter is emitted only when the local
     // side is the sender. Without this the daemon pull left files at their
     // existing mode while the local copy executor honoured -E.
@@ -172,20 +172,20 @@ pub(crate) fn build_server_config_for_generator(
         ServerConfig::from_flag_string_and_args(ServerRole::Generator, flag_string, args)
             .map_err(|e| invalid_argument_error(&format!("invalid server config: {e}"), 1))?;
 
-    // upstream: io.c:952-980 / main.c:1096 - on an rsync:// push the local
+    // upstream: io.c:1022-1050 / main.c:1176 - on an rsync:// push the local
     // client IS the sender and paces its own outbound socket writes. Carry the
     // parsed `--bwlimit` rate onto the in-process generator config; the
-    // daemon receiver ignores its forwarded copy (main.c:1096).
+    // daemon receiver ignores its forwarded copy (main.c:1176).
     server_config.connection.bwlimit = config
         .bandwidth_limit()
         .map(crate::client::config::BandwidthLimit::into_components);
 
     apply_common_daemon_config(config, &mut server_config, filter_rules);
     server_config.reference_directories = config.reference_directories().to_vec();
-    // upstream: --chmod is parsed into `chmod_modes` (options.c:1909) and is
+    // upstream: --chmod is parsed into `chmod_modes` (options.c:2181) and is
     // never placed in server_options, so it is never forwarded to the remote
     // daemon receiver. On a push the local client IS the sender and applies the
-    // modifiers itself as it builds each outgoing flist entry (flist.c:1967
+    // modifiers itself as it builds each outgoing flist entry (flist.c:2040
     // send_file_name() -> tweak_mode()). Carry them onto the local generator
     // config here; without this the daemon push left every file at its source
     // mode while local copies and pulls applied --chmod correctly. The daemon
@@ -193,7 +193,7 @@ pub(crate) fn build_server_config_for_generator(
     server_config.chmod = config.chmod().cloned();
     flags::apply_only_write_batch_for_sender(config, &mut server_config);
 
-    // upstream: options.c:2671-2725 / main.c:1432-1435 - the local sender
+    // upstream: options.c:3136-3190 / main.c:1550-1553 - the local sender
     // resolves a single files-from fd. A local file (LocalFile/Stdin, or a
     // localhost:path hostspec opened locally) is read directly; a remote-
     // hosted list is forwarded from the daemon receiver over the wire and
@@ -228,7 +228,7 @@ fn apply_common_daemon_config(
     // this always has a draining driver.
     server_config.flags.info_flags.out_format_active = config.render_out_format_locally();
     // upstream stdout_format_has_i - gates the receiver's `created directory`
-    // notice (main.c:828-829) on a dest-creating pull; see the SSH receiver
+    // notice (main.c:882-883) on a dest-creating pull; see the SSH receiver
     // builder. Set on both roles here; only the receiver consults it.
     server_config.flags.info_flags.out_format_forwards_i = config.out_format_forwards_i();
 
@@ -237,10 +237,10 @@ fn apply_common_daemon_config(
     server_config.flags.delete = config.delete_mode().is_enabled() || config.delete_excluded();
     server_config.file_selection.size_only = config.size_only();
     // `build_server_flag_string` packs no compact 'P' letter and its 'D' tracks
-    // devices only (upstream options.c:2918-2919), so carry keep_partial and
+    // devices only (upstream options.c:3407-3408), so carry keep_partial and
     // specials onto the local half here (mirrors --partial / --specials |
-    // --no-specials, which upstream emits long-form at options.c:3002-3007 and
-    // 3069-3070).
+    // --no-specials, which upstream emits long-form at options.c:3491-3496 and
+    // 3629-3630).
     server_config.flags.partial = config.partial();
     server_config.flags.devices = config.preserve_devices();
     server_config.flags.specials = config.preserve_specials();
@@ -254,7 +254,7 @@ fn apply_common_daemon_config(
     // `apply_common_server_flags` (called above for both receiver and
     // generator), shared with the SSH transfer paths.
 
-    // upstream: options.c:2963-2964,2994-2999 - replicate the compress flag/option
+    // upstream: options.c:3452-3453,3548-3553 - replicate the compress flag/option
     // split the client would emit so the daemon-push Generator actually
     // engages the codec. `do_compression` in the transfer layer
     // (transfer/src/lib.rs) reads `flags.compress` for the compact `-z` case
@@ -264,10 +264,10 @@ fn apply_common_daemon_config(
     // `-zz` pushes to a daemon were sent uncompressed.
     if config.compress() {
         match config.compress_request().pinned_codec() {
-            // upstream: compat.c:548 negotiate_the_strings() - an explicit choice (`-zz` -> zlibx
+            // upstream: compat.c:553 negotiate_the_strings() - an explicit choice (`-zz` -> zlibx
             // included) bypasses vstring negotiation.
             Some(algo) => server_config.connection.compress_choice = Some(algo),
-            // upstream: options.c:2963 - `-z` drives zlib through vstring
+            // upstream: options.c:3452 - `-z` drives zlib through vstring
             // negotiation (no explicit compress_choice).
             None => server_config.flags.compress = true,
         }
@@ -301,7 +301,7 @@ mod tests {
     // pins that a client `-z --skip-compress=*` push keeps compression enabled and
     // leaves whole-stream store off.
     /// A daemon push with `-m` packs the `m` letter for the remote receiver,
-    /// which then reads a filter list (upstream exclude.c:1975-1983). The
+    /// which then reads a filter list (upstream exclude.c:1995-2003). The
     /// local sender decides whether to send one from its own
     /// `prune_empty_dirs`, so the generator config must carry it; without it
     /// the 3.5.1 receiver died with `buffer overflow: recv_rules` (code 22).
@@ -313,9 +313,9 @@ mod tests {
         assert!(server_config.flags.prune_empty_dirs);
     }
 
-    /// upstream `sender.c:510` diverts the sum head and tokens into the batch
+    /// upstream `sender.c:557` diverts the sum head and tokens into the batch
     /// under `--only-write-batch`. The daemon receiver that the forwarded
-    /// placeholder put into dry-run reads none of them (receiver.c:1003-1009),
+    /// placeholder put into dry-run reads none of them (receiver.c:1081-1087),
     /// so a sender that still streamed them would desync the wire.
     #[test]
     fn generator_config_carries_only_write_batch() {
@@ -348,7 +348,7 @@ mod tests {
         assert!(
             !server_config.connection.dont_compress_match_all,
             "a client `--skip-compress=*` must not collapse the sender's zlib \
-             stream to store (upstream token.c:182 discards it; whole-stream \
+             stream to store (upstream token.c:189 discards it; whole-stream \
              store is daemon `dont compress = *` only)"
         );
     }

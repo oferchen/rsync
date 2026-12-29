@@ -13,7 +13,7 @@
 //! leave every `--backup`-off shape decided somewhere else.
 //!
 //! The regular-file arm reaches the same `delete_item()` from its own call
-//! site rather than through `atomic_create()`: `generator.c:2149` removes a
+//! site rather than through `atomic_create()`: `generator.c:2610` removes a
 //! destination that is not a regular file (nor a device under
 //! `--write-devices`) before the delta is requested, then sets `statret = -1`
 //! so everything below sees an absent destination. Writing through such an
@@ -22,19 +22,19 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:2148-2153` - the `DEL_FOR_FILE` removal ahead of a regular-file transfer
-//! - `generator.c:2469` - `int skip_atomic, dir_in_the_way = del_for_flag && S_ISDIR(sxp->st.st_mode);`
-//! - `generator.c:2471-2472` - `dir_in_the_way` forces `skip_atomic = 1`
-//! - `generator.c:2477-2483` - `if (make_backups > 0 && !dir_in_the_way) make_backup(...)`
+//! - `generator.c:2595-2623` - the `DEL_FOR_FILE` removal ahead of a regular-file transfer
+//! - `generator.c:2951` - `int skip_atomic, dir_in_the_way = del_for_flag && S_ISDIR(sxp->st.st_mode);`
+//! - `generator.c:2953-2954` - `dir_in_the_way` forces `skip_atomic = 1`
+//! - `generator.c:2959-2965` - `if (make_backups > 0 && !dir_in_the_way) make_backup(...)`
 //!   `else if (skip_atomic) delete_item(fname, sxp->st.st_mode, del_opts | del_for_flag)`
-//! - `delete.c:222-226` - the `rmdir` arm for `S_ISDIR(mode)`
-//! - `delete.c:227-238` - the `make_backup`/`unlink` arm in the `else`
-//! - `delete.c:178-181` - `cannot delete non-empty directory: %s` at `FINFO`
-//! - `delete.c:273-286` - `could not make way for %s %s: %s` at `FERROR_XFER`
+//! - `delete.c:313-321` - the `rmdir` arm for `S_ISDIR(mode)`
+//! - `delete.c:322-347` - the `make_backup`/`unlink` arm in the `else`
+//! - `delete.c:260-263` - `cannot delete non-empty directory: %s` at `FINFO`
+//! - `delete.c:384-397` - `could not make way for %s %s: %s` at `FERROR_XFER`
 //!
 //! # `DEL_RECURSE`
 //!
-//! `generator.c:1629` and `generator.c:2481` both compute `int del_opts =
+//! `generator.c:1995` and `generator.c:2963` both compute `int del_opts =
 //! delete_mode || force_delete ? DEL_RECURSE : 0`, so under `--delete` or
 //! `--force` upstream removes a POPULATED directory obstacle recursively and
 //! completes at exit 0. Measured against 3.5.1 over a real `--server` child:
@@ -44,7 +44,7 @@
 //!
 //! Both terms reach `ReceiverContext` now: `--delete` as `flags.delete` and
 //! `--force` as `flags.force`, the latter decoded from the long arg
-//! `server_options()` emits (`options.c:3024-3025`) and bridged onto the local
+//! `server_options()` emits (`options.c:3584-3585`) and bridged onto the local
 //! receiver on a pull. Neither term recurses on its own - the recursion lives
 //! in one place, `clear_obstacle_dir_contents`, which is the delete pass's own
 //! per-entry walk, so a nested mount point, `--max-delete`, and `--backup`
@@ -65,11 +65,11 @@ use crate::receiver::ReceiverContext;
 /// Names the `DEL_FOR_*` flag upstream ORs into `delete_item`'s flags, which
 /// selects the noun in the `could not make way for new %s: %s` diagnostic.
 /// Upstream picks it from the *new* entry's type, not the obstacle's
-/// (`generator.c:2041-2047`).
+/// (`generator.c:2485-2491`).
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:275-282` - the `DEL_MAKE_ROOM` switch that picks the noun
+/// - `delete.c:386-393` - the `DEL_MAKE_ROOM` switch that picks the noun
 #[cfg(any(unix, windows))]
 #[derive(Clone, Copy)]
 pub(in crate::receiver) enum MakeWayFor {
@@ -95,7 +95,7 @@ pub(in crate::receiver) enum MakeWayFor {
 
 #[cfg(any(unix, windows))]
 impl MakeWayFor {
-    /// upstream: `delete.c:276-280` - the `desc` assigned per `DEL_FOR_*`.
+    /// upstream: `delete.c:387-391` - the `desc` assigned per `DEL_FOR_*`.
     const fn description(self) -> &'static str {
         match self {
             Self::File => "regular file",
@@ -116,7 +116,7 @@ impl MakeWayFor {
 /// never sees the BSD spelling. Accepting both keeps the diagnostic identical
 /// across the platforms oc builds for.
 ///
-/// upstream: `delete.c:260-263` - `if (S_ISDIR(mode) && errno == ENOTEMPTY)`
+/// upstream: `delete.c:369-372` - `if (S_ISDIR(mode) && errno == ENOTEMPTY)`
 #[cfg(unix)]
 pub(super) fn is_not_empty(error: &io::Error) -> bool {
     matches!(
@@ -153,8 +153,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2469-2485` - `atomic_create()`'s `dir_in_the_way` split
-    /// - `delete.c:205-239` - `delete_item()`'s `rmdir` and `make_backup` arms
+    /// - `generator.c:2951-2967` - `atomic_create()`'s `dir_in_the_way` split
+    /// - `delete.c:294-348` - `delete_item()`'s `rmdir` and `make_backup` arms
     #[cfg(unix)]
     pub(in crate::receiver) fn make_way_for_replacement<W>(
         &self,
@@ -175,14 +175,14 @@ impl ReceiverContext {
         let Ok(metadata) =
             fast_io::lstat_via_sandbox_or_fallback(sandbox, dest_dir, relative_path, existing)
         else {
-            // upstream: delete.c:268-269 maps ENOENT to DR_SUCCESS and
-            // backup.c:274-276 returns 3 for "no file to keep" - either way there is
+            // upstream: delete.c:377-378 maps ENOENT to DR_SUCCESS and
+            // backup.c:805-807 returns 3 for "no file to keep" - either way there is
             // nothing in the way to make way for.
             return Ok(());
         };
 
         if metadata.is_dir() {
-            // upstream: generator.c:2512 - dir_in_the_way, so neither the
+            // upstream: generator.c:2951 - dir_in_the_way, so neither the
             // backup arm nor the atomic temp-and-rename applies.
             return self.rmdir_obstacle(
                 writer,
@@ -194,7 +194,7 @@ impl ReceiverContext {
             );
         }
 
-        // upstream: generator.c:2520 / delete.c:228-230 - the backup arm, which
+        // upstream: generator.c:2959 / delete.c:323-325 - the backup arm, which
         // the `is_dir` test above has already excluded a directory from.
         match self.backup_existing_before_replace(existing, relative_path, dest_dir, sandbox) {
             Ok(true) => return Ok(()),
@@ -206,7 +206,7 @@ impl ReceiverContext {
         // the stat above used, so a swap between the two cannot redirect the
         // syscall to an attacker-chosen parent.
         //
-        // upstream: delete.c:236-237 - `what = "unlink"; ok = del_unlink(fbuf) == 0;`
+        // upstream: delete.c:345-346 - `what = "unlink"; ok = del_unlink(fbuf) == 0;`
         match fast_io::unlink_via_sandbox_or_fallback(
             sandbox,
             dest_dir,
@@ -262,9 +262,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2189-2194` - `delete_item()` runs before the `do_xfers`
+    /// - `generator.c:2595-2623` - `delete_item()` runs before the `do_xfers`
     ///   test, so a dry run skips the file as a real run does
-    /// - `delete.c:205-216` - `delete_dir_contents()` answers for it
+    /// - `delete.c:294-306` - `delete_dir_contents()` answers for it
     pub(in crate::receiver) fn dry_run_makes_way<W>(
         &self,
         writer: &mut W,
@@ -329,9 +329,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1629` - `int del_opts = delete_mode || force_delete ? DEL_RECURSE : 0;`
-    /// - `generator.c:2481` - the same expression inside `atomic_create()`
-    /// - `delete.c:115-118` - `if (!(flags & DEL_RECURSE)) { ret = DR_NOT_EMPTY; goto done; }`
+    /// - `generator.c:1995` - `int del_opts = delete_mode || force_delete ? DEL_RECURSE : 0;`
+    /// - `generator.c:2963` - the same expression inside `atomic_create()`
+    /// - `delete.c:175-178` - `if (!(flags & DEL_RECURSE)) { ret = DR_NOT_EMPTY; goto done; }`
     pub(super) fn del_recurse(&self) -> bool {
         self.config.flags.delete || self.config.flags.force
     }
@@ -342,8 +342,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `delete.c:205-211` - `delete_dir_contents()` runs before the `rmdir`
-    /// - `delete.c:222-226` - `what = "rmdir"; ok = do_rmdir_at(fbuf) == 0;`
+    /// - `delete.c:294-301` - `delete_dir_contents()` runs before the `rmdir`
+    /// - `delete.c:313-321` - `what = "rmdir"; ok = do_rmdir_at(fbuf) == 0;`
     #[cfg(unix)]
     fn rmdir_obstacle<W>(
         &self,
@@ -358,7 +358,7 @@ impl ReceiverContext {
         W: crate::writer::MsgInfoSender + ?Sized,
     {
         if self.del_recurse() {
-            // upstream: delete.c:210-213 - a DR_NOT_EMPTY from
+            // upstream: delete.c:300-303 - a DR_NOT_EMPTY from
             // delete_dir_contents() jumps to check_ret without attempting the
             // rmdir. Here the rmdir below fails ENOTEMPTY instead and
             // report_rmdir_failure() emits the same two lines, so the emptiness
@@ -416,7 +416,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `delete.c:259-268` - the `ENOTEMPTY` / `rsyserr` / `ENOENT` split
+    /// - `delete.c:368-377` - the `ENOTEMPTY` / `rsyserr` / `ENOENT` split
     fn report_rmdir_failure<W>(
         &self,
         writer: &mut W,
@@ -427,7 +427,7 @@ impl ReceiverContext {
     where
         W: crate::writer::MsgInfoSender + ?Sized,
     {
-        // upstream: delete.c:178-181 - the emptiness notice is FINFO and
+        // upstream: delete.c:260-263 - the emptiness notice is FINFO and
         // leaves the exit code alone; the make-way line that follows is what
         // lifts it to RERR_PARTIAL.
         let failure = DeleteFailure::new(DeleteStep::Rmdir, error);
@@ -441,7 +441,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `delete.c:264-266` - `rsyserr(FERROR_XFER, errno, "delete_file: %s(%s) failed", ...)`
+    /// - `delete.c:373-375` - `rsyserr(FERROR_XFER, errno, "delete_file: %s(%s) failed", ...)`
     fn report_unlink_failure<W>(
         &self,
         writer: &mut W,
@@ -469,9 +469,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `delete.c:272-286` - the `DEL_MAKE_ROOM` block reached via `check_ret`
-    /// - `log.c:337-338` - `case FERROR_XFER: got_xfer_error = 1;`
-    /// - `cleanup.c:217-218` - `got_xfer_error` lifts a zero exit to `RERR_PARTIAL`
+    /// - `delete.c:381-397` - the `DEL_MAKE_ROOM` block reached via `check_ret`
+    /// - `log.c:606-607` - `case FERROR_XFER: got_xfer_error = 1;`
+    /// - `cleanup.c:236-237` - `got_xfer_error` lifts a zero exit to `RERR_PARTIAL`
     fn report_make_way_failure<W>(
         &self,
         writer: &mut W,
@@ -482,7 +482,7 @@ impl ReceiverContext {
     where
         W: crate::writer::MsgInfoSender + ?Sized,
     {
-        // upstream: delete.c:283 prints the name's raw bytes; `display()` would
+        // upstream: delete.c:394 prints the name's raw bytes; `display()` would
         // replace a non-UTF-8 byte with U+FFFD.
         let mut line = format!(
             "could not make way for new {}: ",
@@ -505,8 +505,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `backup.c:402-403` - `rsyserr(FERROR, errno, "keep_backup failed: %s -> \"%s\"", ...)`
-    /// - `generator.c:2478-2479` - `if (!make_backup(fname, skip_atomic)) return 0;`
+    /// - `backup.c:945-946` - `rsyserr(FERROR, errno, "keep_backup failed: %s -> \"%s\"", ...)`
+    /// - `generator.c:2960-2961` - `if (!make_backup(fname, skip_atomic)) return 0;`
     fn report_backup_failure<W>(
         &self,
         writer: &mut W,

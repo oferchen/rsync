@@ -9,10 +9,10 @@
 ///
 /// The client runs `-r -H -R <source>/./ <module>/`. `-R` alone does not
 /// recurse: without `-r` both rsync 3.5.2 and oc-rsync print
-/// `skipping directory <source>` and transfer nothing (`flist.c:2974-2976`).
+/// `skipping directory <source>` and transfer nothing (`flist.c:3061-3063`).
 /// The `/./` marker makes the names relative to `<source>`; without it `-R`
 /// recreates the whole absolute source path below the module
-/// (`flist.c:2873-2886`).
+/// (`flist.c:2950-2963`).
 ///
 /// # Scenario
 ///
@@ -109,7 +109,7 @@ fn daemon_hardlinks_relative_receive_preserves_links() {
     let (probe_stream, daemon_handle) = start_daemon(daemon_config, port, held_listener);
     drop(probe_stream);
 
-    // upstream: flist.c:2873-2886 - the `/./` marker splits the operand into
+    // upstream: flist.c:2950-2963 - the `/./` marker splits the operand into
     // the directory to enter and the relative name to send.
     let mut source_arg = source_dir.into_os_string();
     source_arg.push("/./");

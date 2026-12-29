@@ -1,5 +1,5 @@
 //! Filename octal escaping matching upstream rsync's `filtered_fwrite`
-//! in `log.c:295-344`.
+//! in `log.c:490-540`.
 //!
 //! Upstream rsync escapes non-printable bytes in filenames as `\#ooo`
 //! (backslash, hash, three octal digits). Which bytes qualify depends on the
@@ -17,9 +17,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// Process-wide `--8-bit-output` / `-8` state.
 ///
-/// upstream: `allow_8bit_chars` is a single file-scope global (options.c:105),
+/// upstream: `allow_8bit_chars` is a single file-scope global (options.c:110),
 /// consulted only where a buffer is written to the terminal - `rwrite()` ->
-/// `filtered_fwrite(f, buf, len, !allow_8bit_chars, ..)` (log.c:499). A
+/// `filtered_fwrite(f, buf, len, !allow_8bit_chars, ..)` (log.c:691). A
 /// process global (not a thread-local) mirrors that exactly: the flag is one
 /// CLI decision that every output boundary on every transfer thread must read.
 /// Defaults to `false`, upstream's default (every non-`isprint` byte escaped).
@@ -41,10 +41,10 @@ pub fn eight_bit_output() -> bool {
 
 /// How the process `LC_CTYPE` codeset classifies name bytes.
 ///
-/// upstream: main.c:1911 `setlocale(LC_CTYPE, "")` adopts the environment's
+/// upstream: main.c:2124 `setlocale(LC_CTYPE, "")` adopts the environment's
 /// locale, and every multibyte decision afterwards - `mbrtowc()` in
-/// log.c:251-274 `locale_char_len()`, and the `iconv` validation of
-/// rsync.c:96-98 `ic_chck` - is made in that locale's codeset. oc-rsync decodes
+/// log.c:365-388 `locale_char_len()`, and the `iconv` validation of
+/// rsync.c:101-103 `ic_chck` - is made in that locale's codeset. oc-rsync decodes
 /// only the codesets it can decode without `iconv`; any other codeset keeps the
 /// byte-at-a-time escaping, which escapes every byte at or above 0x80 on the
 /// terminal (see [`set_locale_codeset`]).
@@ -102,14 +102,14 @@ fn classify_codeset(codeset: Option<&str>) -> LocaleCharset {
 /// Process-wide "check messages against the locale charset" state - upstream's
 /// `ic_chck`.
 ///
-/// upstream: rsync.c:96-98 opens `ic_chck = iconv_open(defset, defset)` only
+/// upstream: rsync.c:102-104 opens `ic_chck = iconv_open(defset, defset)` only
 /// for a process that is not a server and runs without `-8`. While it is open,
-/// log.c:463-496 `rwrite()` validates every terminal line in the locale
+/// log.c:653-688 `rwrite()` validates every terminal line in the locale
 /// codeset: a byte that does not start a valid character is written as
 /// `\#ooo`, and the valid characters go through `filtered_fwrite(.., 0, ..)`
-/// (log.c:476), which keeps printable multibyte characters raw. A server or a
+/// (log.c:666), which keeps printable multibyte characters raw. A server or a
 /// `-8` client never opens it and takes `filtered_fwrite(.., !allow_8bit_chars,
-/// ..)` (log.c:499) instead.
+/// ..)` (log.c:691) instead.
 static MESSAGE_CHARSET_CHECK: AtomicBool = AtomicBool::new(false);
 
 /// Records whether this process checks terminal output against the locale
@@ -130,7 +130,7 @@ fn message_charset_checked() -> bool {
 
 /// The terminal escape style honouring the process-wide `-8` setting.
 ///
-/// upstream: log.c:499 `rwrite()` selects `filtered_fwrite(.., !allow_8bit_chars,
+/// upstream: log.c:691 `rwrite()` selects `filtered_fwrite(.., !allow_8bit_chars,
 /// 0, ..)`, so a terminal-bound line escapes every non-`isprint` byte unless
 /// `-8` is in effect. This is the style every terminal sink should use.
 #[must_use]
@@ -140,15 +140,15 @@ pub fn terminal_style() -> EscapeStyle {
 
 /// The `filtered_fwrite` escape switch, resolved per destination.
 ///
-/// upstream: log.c:295 `filtered_fwrite(FILE *f, const char *in_buf, int
+/// upstream: log.c:490 `filtered_fwrite(FILE *f, const char *in_buf, int
 /// in_len, int use_isprint, char end_char)`. Every call site escapes C0 (tab
-/// excepted), DEL and 0x80-0x9F (log.c:288-291); `use_isprint` additionally
+/// excepted), DEL and 0x80-0x9F (log.c:425-428); `use_isprint` additionally
 /// escapes every byte `isprint()` rejects. The sinks differ only in that flag:
 ///   - the terminal sink of a server or a `-8` client passes
-///     `!allow_8bit_chars` (log.c:499);
+///     `!allow_8bit_chars` (log.c:691);
 ///   - a client without `-8` validates the line against the locale charset
-///     first and passes 0 (log.c:463-496, see [`set_message_charset_check`]);
-///   - the log-file sink passes 0 (log.c:143), which is deliberately *not*
+///     first and passes 0 (log.c:653-688, see [`set_message_charset_check`]);
+///   - the log-file sink passes 0 (log.c:202), which is deliberately *not*
 ///     gated on `--8-bit-output`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EscapeStyle {
@@ -157,7 +157,7 @@ pub struct EscapeStyle {
     /// Escape C0 (tab excepted), DEL and 0x80-0x9F.
     ///
     /// Upstream has no switch for this: every `filtered_fwrite` call escapes
-    /// them (log.c:288-291). oc-rsync needs the switch because it has a sink
+    /// them (log.c:425-428). oc-rsync needs the switch because it has a sink
     /// upstream does not - [`EscapeStyle::passthrough`], for a producer whose
     /// own sink escapes.
     escape_controls: bool,
@@ -173,11 +173,11 @@ impl Default for EscapeStyle {
 impl EscapeStyle {
     /// Escaping for stdout/stderr, honouring `--8-bit-output` / `-8`.
     ///
-    /// upstream: log.c:499 `filtered_fwrite(f, buf, len, !allow_8bit_chars,
+    /// upstream: log.c:691 `filtered_fwrite(f, buf, len, !allow_8bit_chars,
     /// trailing_NL)`. Without `-8` every non-`isprint` byte is escaped, which
     /// covers DEL (0x7F) and the whole high range 0x80-0xFF; with `-8` a valid
     /// printable locale character and a high byte outside 0x80-0x9F pass. A
-    /// client without `-8` takes the locale-checked branch instead (log.c:476),
+    /// client without `-8` takes the locale-checked branch instead (log.c:666),
     /// selected in the escaper by [`set_message_charset_check`].
     #[must_use]
     pub const fn terminal(allow_8bit: bool) -> Self {
@@ -189,7 +189,7 @@ impl EscapeStyle {
 
     /// Escaping for the log file (CWE-117 log injection defence).
     ///
-    /// upstream: log.c:143 `filtered_fwrite(logfile_fp, buf, len, 0,
+    /// upstream: log.c:202 `filtered_fwrite(logfile_fp, buf, len, 0,
     /// trailing)`. The `isprint()` filter is off, so 0xA0-0xFF reach the log
     /// verbatim and a non-UTF-8 name stays readable, while C0, DEL and the C1
     /// range are still escaped, so neither a 7-bit `ESC` nor an 8-bit `CSI` can
@@ -207,7 +207,7 @@ impl EscapeStyle {
     ///
     /// upstream has no `filtered_fwrite` call in `log_formatted()` at all: the
     /// renderer builds the line and escaping happens later, once, in the
-    /// writer - `log.c:143 logit()` for the log file, `log.c:499 rwrite()` for
+    /// writer - `log.c:202 logit()` for the log file, `log.c:691 rwrite()` for
     /// the terminal. `LogFileWriter` (in the `logging-sink` crate) now owns
     /// the log-file half, so a renderer feeding it must select this style;
     /// applying [`EscapeStyle::log_file`] there too would escape the backslash
@@ -232,7 +232,7 @@ fn is_c_print(byte: u8) -> bool {
 
 /// Decides whether a single byte must be octal-escaped as `\#ooo`.
 ///
-/// upstream: log.c:289-291 `filtered_char_len()` escape condition:
+/// upstream: log.c:426-428 `filtered_char_len()` escape condition:
 ///   `*buf != '\t' && ((use_isprint && !isPrint(buf)) || byte < ' '
 ///     || byte == 0x7f || (byte >= 0x80 && byte <= 0x9f))`
 #[inline]
@@ -248,8 +248,8 @@ fn should_escape_byte(byte: u8, style: EscapeStyle) -> bool {
 /// UTF-8 or on an invalid/incomplete sequence, so callers fall back to
 /// byte-by-byte filtering.
 ///
-/// upstream: log.c:251-274 `locale_char_len()` - `mbrtowc()` in the locale the
-/// process adopted at main.c:1911. In the `C` locale it rejects every byte at or
+/// upstream: log.c:365-388 `locale_char_len()` - `mbrtowc()` in the locale the
+/// process adopted at main.c:2124. In the `C` locale it rejects every byte at or
 /// above 0x80.
 fn locale_char_len(buf: &[u8]) -> Option<(usize, bool)> {
     if locale_charset() != LocaleCharset::Utf8 {
@@ -269,7 +269,7 @@ fn locale_char_len(buf: &[u8]) -> Option<(usize, bool)> {
 }
 
 /// Escapes non-printable bytes for display output, matching upstream
-/// rsync's `filtered_fwrite` in `log.c:295-344`.
+/// rsync's `filtered_fwrite` in `log.c:490-540`.
 ///
 /// Which bytes qualify is decided by `style` - see [`EscapeStyle`]. Tab
 /// (0x09) is always passed through unescaped.
@@ -349,9 +349,9 @@ fn escape_bytes_slow(input: &[u8], style: EscapeStyle) -> Vec<u8> {
     let mut output: Vec<u8> = Vec::with_capacity(input.len() + input.len() / 4);
     let len = input.len();
     let mut i = 0;
-    // upstream: log.c:463-496 - with `ic_chck` open, `iconvbufs()` passes the
-    // valid characters to `filtered_fwrite(f, convbuf, len, 0, ..)` (log.c:476)
-    // and writes each byte it rejects as `\#ooo` (log.c:484-486).
+    // upstream: log.c:653-688 - with `ic_chck` open, `iconvbufs()` passes the
+    // valid characters to `filtered_fwrite(f, convbuf, len, 0, ..)` (log.c:666)
+    // and writes each byte it rejects as `\#ooo` (log.c:674-676).
     let charset_checked = style.use_isprint && style.escape_controls && message_charset_checked();
     let style = if charset_checked {
         EscapeStyle {
@@ -387,7 +387,7 @@ fn escape_bytes_slow(input: &[u8], style: EscapeStyle) -> Vec<u8> {
             continue;
         }
 
-        // upstream: log.c:318-319 - escape literal \#ddd sequences to prevent
+        // upstream: log.c:473-474 - escape literal \#ddd sequences to prevent
         // ambiguity with the escape notation. If the input contains \#001
         // literally, escape the backslash so the output reads \#134#001.
         if i + 4 < len
@@ -417,7 +417,7 @@ fn escape_bytes_slow(input: &[u8], style: EscapeStyle) -> Vec<u8> {
 ///
 /// On Unix, operates on the raw bytes of the path to faithfully represent
 /// non-UTF-8 filenames: a lone invalid byte such as `0x80` reaches the escape
-/// layer verbatim, matching upstream `filtered_fwrite` (log.c:249-344), which
+/// layer verbatim, matching upstream `filtered_fwrite` (log.c:363-540), which
 /// copies filename bytes to the output fd unmodified.
 ///
 /// On non-Unix hosts (chiefly Windows) a path is an `OsStr` whose internal
@@ -471,8 +471,8 @@ fn escape_with_slashes(name: &str, style: EscapeStyle) -> Vec<u8> {
 /// Writes `line` and a newline to `out` as one terminal line, escaped with the
 /// process [`terminal_style`].
 ///
-/// upstream: log.c:463-499 `rwrite()` escapes every diagnostic it prints, and
-/// log.c:460 writes the trailing newline raw. A line with nothing to escape is
+/// upstream: log.c:653-691 `rwrite()` escapes every diagnostic it prints, and
+/// log.c:650 writes the trailing newline raw. A line with nothing to escape is
 /// written without building a copy.
 ///
 /// # Errors
@@ -486,7 +486,7 @@ pub fn write_terminal_line<W: Write>(out: &mut W, line: &str) -> std::io::Result
 /// pre-rendered report line.
 ///
 /// `line` carries no trailing newline; one embedded newline is escaped like
-/// any other C0 byte (log.c:288-291), since each upstream `rprintf()` is one
+/// any other C0 byte (log.c:425-428), since each upstream `rprintf()` is one
 /// line.
 ///
 /// # Errors
@@ -529,7 +529,7 @@ pub fn eprint_terminal_line_bytes(line: &[u8]) {
 /// Each formatted piece goes through [`may_need_escaping`]: a clean piece is
 /// written as it is, so a diagnostic whose name holds nothing to escape costs
 /// no allocation, as `eprintln!` does. Only a piece with something to escape
-/// is copied. The `\#ddd` guard (log.c:288-291) sees one piece at a time,
+/// is copied. The `\#ddd` guard (log.c:425-428) sees one piece at a time,
 /// which is exact as long as no format string puts `#` and digits right
 /// after an argument.
 ///
@@ -598,11 +598,11 @@ fn escape_str(s: &str, style: EscapeStyle) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// stdout/stderr without `-8` (upstream log.c:499 `!allow_8bit_chars`).
+    /// stdout/stderr without `-8` (upstream log.c:691 `!allow_8bit_chars`).
     const TERMINAL: EscapeStyle = EscapeStyle::terminal(false);
-    /// stdout/stderr with `-8` (upstream log.c:499 `allow_8bit_chars`).
+    /// stdout/stderr with `-8` (upstream log.c:691 `allow_8bit_chars`).
     const TERMINAL_8BIT: EscapeStyle = EscapeStyle::terminal(true);
-    /// The log-file sink (upstream log.c:143 `logit`).
+    /// The log-file sink (upstream log.c:202 `logit`).
     const LOGFILE: EscapeStyle = EscapeStyle::log_file();
 
     // -- escape_for_output: terminal style, no -8 (use_isprint=1) --
@@ -701,12 +701,12 @@ mod tests {
     #[test]
     fn lone_high_byte_0x80_is_raw_in_8bit_mode() {
         // upstream: `filtered_fwrite` writes the raw byte to the output fd when
-        // allow_8bit_chars is set (log.c:242-264). A lone 0x80 is invalid UTF-8
+        // allow_8bit_chars is set (log.c:457-488). A lone 0x80 is invalid UTF-8
         // and cannot live in a Rust String, so the escape layer returns raw
         // bytes and the writer emits exactly one byte, matching `rsync -8`
         // byte-for-byte. Previously the `from_utf8_lossy` return type yielded
         // U+FFFD here.
-        // In upstream 3.5.2 (log.c:290-291), C1 bytes (0x80..=0x9F) are escaped even with -8.
+        // In upstream 3.5.2 (log.c:427-428), C1 bytes (0x80..=0x9F) are escaped even with -8.
         assert_eq!(
             escape_for_output(&[0x80], TERMINAL_8BIT),
             b"\\#200".to_vec()
@@ -825,7 +825,7 @@ mod tests {
         // path through a `String` (which would replace it with U+FFFD): under
         // `-8` the raw byte passes verbatim to the byte sink, matching upstream
         // `filtered_fwrite`, which copies filename bytes unmodified
-        // (log.c:242-264). This is the round-trip that `--8-bit-output` parity
+        // (log.c:457-488). This is the round-trip that `--8-bit-output` parity
         // depends on.
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
@@ -907,11 +907,11 @@ mod tests {
         assert_eq!(escape_for_output(b"", TERMINAL_8BIT), Vec::<u8>::new());
     }
 
-    // -- log-file style (upstream log.c:143: use_isprint=0) --
+    // -- log-file style (upstream log.c:202: use_isprint=0) --
 
     /// WHY: a filename carrying `\n` or `ESC` must not be able to forge a log
     /// line or drive the operator's terminal when they later `cat` the log
-    /// (CWE-117). upstream: log.c:137-143 escapes the message before it is
+    /// (CWE-117). upstream: log.c:193-202 escapes the message before it is
     /// written to `logfile_fp`.
     #[test]
     fn log_file_escapes_sub_0x20_controls() {
@@ -924,7 +924,7 @@ mod tests {
     /// WHY: 0x9B is the 8-bit CSI - on a terminal that decodes C1 it starts a
     /// control sequence exactly as `ESC [` does, so the log sink escapes the
     /// whole C1 range whether or not `--8-bit-output` is in play.
-    /// upstream: log.c:291 `byte >= 0x80 && byte <= 0x9f`.
+    /// upstream: log.c:428 `byte >= 0x80 && byte <= 0x9f`.
     #[test]
     fn log_file_escapes_the_c1_range() {
         assert_eq!(escape_for_output(&[0x80], LOGFILE), b"\\#200".to_vec());
@@ -949,13 +949,13 @@ mod tests {
         );
     }
 
-    /// upstream: log.c:320 - tab survives in every style.
+    /// upstream: log.c:475 - tab survives in every style.
     #[test]
     fn log_file_passes_tab_raw() {
         assert_eq!(escape_for_output(b"a\tb", LOGFILE), b"a\tb".to_vec());
     }
 
-    /// upstream: log.c:318-319 - a literal `\#ddd` in a name is disambiguated
+    /// upstream: log.c:473-474 - a literal `\#ddd` in a name is disambiguated
     /// from a real escape in every style, including the log sink.
     #[test]
     fn log_file_disambiguates_literal_escape_sequence() {
@@ -985,7 +985,7 @@ mod tests {
         }
     }
 
-    /// The log style is fixed: log.c:143 always passes `use_isprint = 0`, so
+    /// The log style is fixed: log.c:202 always passes `use_isprint = 0`, so
     /// flipping the process `-8` flag must not change what it escapes. (In
     /// 3.5.2 it equals the `-8` terminal rule; only the non-`-8` terminal
     /// differs.)
@@ -1002,7 +1002,7 @@ mod tests {
 }
 
 /// Terminal escaping under the process locale and `ic_chck` (rsync 3.5.2
-/// rsync.c:96-98, log.c:251-293, log.c:463-499).
+/// rsync.c:101-103, log.c:365-430, log.c:653-691).
 ///
 /// Each test sets the process-wide codeset and `ic_chck` state; nextest runs
 /// every test in its own process, so the settings cannot leak into a peer.
@@ -1035,7 +1035,7 @@ mod locale_checked_tests {
     }
 
     /// WHY: under a UTF-8 locale upstream prints a printable multibyte name
-    /// raw (log.c:476 -> filtered_fwrite(.., 0, ..)); escaping it was the bug.
+    /// raw (log.c:666 -> filtered_fwrite(.., 0, ..)); escaping it was the bug.
     #[test]
     fn utf8_client_keeps_printable_multibyte_raw() {
         client_in("UTF-8");
@@ -1043,7 +1043,7 @@ mod locale_checked_tests {
         assert_eq!(terminal(b"nb\xc2\xa0x"), b"nb\xc2\xa0x".to_vec());
     }
 
-    /// WHY: a valid C1 character is a control (log.c:264-265), so all of its
+    /// WHY: a valid C1 character is a control (log.c:378-379), so all of its
     /// bytes are escaped even though the sequence is valid UTF-8.
     #[test]
     fn utf8_client_escapes_c1_character_bytewise() {
@@ -1052,7 +1052,7 @@ mod locale_checked_tests {
     }
 
     /// WHY: `iconv` rejects a byte that does not start a valid character and
-    /// rwrite() writes it as `\#ooo` (log.c:484-486), whatever its value.
+    /// rwrite() writes it as `\#ooo` (log.c:674-676), whatever its value.
     #[test]
     fn utf8_client_escapes_each_invalid_byte() {
         client_in("UTF-8");
@@ -1066,7 +1066,7 @@ mod locale_checked_tests {
         assert_eq!(terminal(b"lat\xe9x"), b"lat\\#351x".to_vec());
     }
 
-    /// WHY: C0 (tab excepted) and DEL are escaped on every path (log.c:288-291).
+    /// WHY: C0 (tab excepted) and DEL are escaped on every path (log.c:425-428).
     #[test]
     fn utf8_client_escapes_c0_and_del_but_not_tab() {
         client_in("UTF-8");
@@ -1077,7 +1077,7 @@ mod locale_checked_tests {
     }
 
     /// WHY: a literal `\#ddd` would read as an escape, so its backslash is
-    /// escaped (log.c:287-288) under every locale.
+    /// escaped (log.c:405-425) under every locale.
     #[test]
     fn utf8_client_escapes_literal_escape_sequence() {
         client_in("UTF-8");
@@ -1100,8 +1100,8 @@ mod locale_checked_tests {
         assert_eq!(terminal(b"lit\\#123"), b"lit\\#134#123".to_vec());
     }
 
-    /// WHY: a server never opens `ic_chck` (rsync.c:96 `!am_server`), so it
-    /// keeps the `isprint()` branch (log.c:499) even under a UTF-8 locale.
+    /// WHY: a server never opens `ic_chck` (rsync.c:101 `!am_server`), so it
+    /// keeps the `isprint()` branch (log.c:691) even under a UTF-8 locale.
     #[test]
     fn server_keeps_isprint_escaping_under_utf8() {
         set_locale_codeset(Some("UTF-8"));
@@ -1140,7 +1140,7 @@ mod locale_checked_tests {
         assert_eq!(terminal(b"caf\xe9"), b"caf\\#351".to_vec());
     }
 
-    /// WHY: the log file never takes the `ic_chck` branch (log.c:143), so the
+    /// WHY: the log file never takes the `ic_chck` branch (log.c:202), so the
     /// client's check must not change it.
     #[test]
     fn log_file_is_unaffected_by_the_client_check() {
@@ -1153,7 +1153,7 @@ mod locale_checked_tests {
         );
     }
 
-    /// upstream: log.c:288-291 - a C0 byte in a diagnostic is escaped, a tab
+    /// upstream: log.c:425-428 - a C0 byte in a diagnostic is escaped, a tab
     /// is not, and the trailing newline stays raw.
     #[test]
     fn write_terminal_line_escapes_c0_and_keeps_a_tab() {

@@ -446,7 +446,7 @@ class TouchedChecksumSeedTest(unittest.TestCase):
             cls.hits += [(k, i) for i in blocks.get(s1 | s2 << 16, ())]
 
     def _false_matches(self, seed: int) -> list[tuple[int, int]]:
-        # proper_seed_order (compat.c:759): the seed precedes the data.
+        # proper_seed_order (compat.c:784): the seed precedes the data.
         prefix = seed.to_bytes(4, "little")
         n, out = self.BLOCK, []
         for k, i in self.hits:

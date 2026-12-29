@@ -1,7 +1,7 @@
 //! Golden `--version` capability text.
 //!
 //! The expected blocks were produced by re-running upstream 3.5.1's
-//! `usage.c:189-235 print_info_flags()` wrap loop over oc's token list. That
+//! `usage.c:208-254 print_info_flags()` wrap loop over oc's token list. That
 //! loop reproduces the real 3.5.1 binary byte for byte when fed upstream's own
 //! tokens, so these goldens pin upstream's token order, spelling and line
 //! layout. oc's extra optimisation tokens follow upstream's last one in the
@@ -66,7 +66,7 @@ fn info_sections(rendered: &str) -> &str {
     &rendered[start..=start + end]
 }
 
-/// upstream: usage.c:110-125 - a `SUPPORT_ACL_FD` build (Linux with POSIX
+/// upstream: usage.c:120-135 - a `SUPPORT_ACL_FD` build (Linux with POSIX
 /// ACLs) prints `ACL-at`/`no ACL-at` right after `ACLs`.
 #[cfg(all(
     target_os = "linux",
@@ -142,7 +142,7 @@ fn json_info_sections(json: &str) -> &str {
     &json[start..end]
 }
 
-/// upstream: usage.c:189-238 - the JSON (`-VV`) objects are packed by the
+/// upstream: usage.c:208-257 - the JSON (`-VV`) objects are packed by the
 /// same 75-byte line buffer as the text report, `ACL-at` becomes `ACL_at`,
 /// and each object closes with `  }`.
 #[cfg(all(
@@ -218,7 +218,7 @@ fn version_json_reports_acl_at_false_when_unpinned() {
     assert!(json.contains("\"ACL_at\": false,"));
 }
 
-/// upstream: usage.c:336-339 - a blank line, then the warranty notice on
+/// upstream: usage.c:356-359 - a blank line, then the warranty notice on
 /// three lines with two spaces after each full stop and "Licence". Rendered
 /// under upstream's program name it is byte-identical to the 3.5.1 binary.
 #[test]
@@ -262,7 +262,7 @@ fn shipped_linux_report_says_acl_at() {
     assert!(!rendered.contains("no ACL-at"), "{rendered}");
 }
 
-/// upstream: compat.c:478-479 - the version lists keep the num-0 `none` entry.
+/// upstream: compat.c:483-484 - the version lists keep the num-0 `none` entry.
 #[test]
 fn checksum_list_matches_upstream() {
     let rendered = VersionInfoReport::new(golden_config()).human_readable();

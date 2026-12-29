@@ -298,15 +298,15 @@ CONF
       # files. The batch writer records raw compressed tokens (zlib DEFLATED_DATA)
       # but the batch reader's inflate context lacks the dictionary sync that
       # see_deflate_token() provides during live transfers, causing "inflate
-      # returned -3" at token.c:608.
+      # returned -3" at token.c:611.
       #
       # This test verifies the upstream bug still exists by:
       # 1. Having upstream write a compressed delta batch
       # 2. Having upstream try to read its own batch (expected to fail)
       # 3. Having oc-rsync read the same batch (expected to succeed)
       #
-      # upstream: token.c:608 - inflate fails without dictionary sync
-      # upstream: compat.c:194-195 - batch read defaults to CPRES_ZLIB
+      # upstream: token.c:611 - inflate fails without dictionary sync
+      # upstream: compat.c:199-200 - batch read defaults to CPRES_ZLIB
       local bdir="${dest}/batch-delta"
       local bsrc="${bdir}/src"
       local bwrite="${bdir}/write-dest"

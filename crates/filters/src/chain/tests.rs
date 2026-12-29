@@ -881,7 +881,7 @@ fn dir_merge_no_prefixes_bang_is_literal_without_cvs() {
 // upstream: exclude.c:1273-1275 - a `:C` template carries
 // FILTRULE_CVS_IGNORE, so a bare `!` word triggers FILTRULE_CLEAR_LIST and
 // clears the words parsed before it. This is the rule a server sender
-// synthesizes for `-C` (exclude.c:1987-1988), which carries only the CVS
+// synthesizes for `-C` (exclude.c:2007-2008), which carries only the CVS
 // flag; `C` implies NO_PREFIXES and WORD_SPLIT (exclude.c:1402-1409).
 //
 // MEASURED against rsync 3.5.2, pull and push with `-C`, an empty
@@ -904,7 +904,7 @@ fn cvs_dir_merge_bang_clears_list() {
     chain.leave_directory(guard);
 }
 
-// upstream: exclude.c:1772 parse_filter_file() splits a `:C` file at C
+// upstream: exclude.c:1786 parse_filter_file() splits a `:C` file at C
 // `isspace`; U+00A0 is not one, so `foo\u{a0}bar` is one pattern.
 #[test]
 fn cvs_dir_merge_splits_on_c_isspace_only() {
@@ -987,7 +987,7 @@ fn cvs_dir_merge_preserves_both_sides_without_delete_excluded() {
     chain.leave_directory(guard);
 }
 
-// upstream: exclude.c:1433-1437, 1499 - a `:w` dir-merge (FILTRULE_WORD_SPLIT)
+// upstream: exclude.c:1433-1437, 1786 - a `:w` dir-merge (FILTRULE_WORD_SPLIT)
 // tokenises its merge file on any whitespace and parses each token as its own
 // rule. With the `_` separator standing in for the space between a rule's
 // prefix and its pattern, `-_*.log -_*.tmp -_*.bak` on one line becomes three
@@ -1015,7 +1015,7 @@ fn dir_merge_word_split_parses_whitespace_separated_rules() {
     chain.leave_directory(guard);
 }
 
-// upstream: exclude.c:1273-1275, 1499 - `:w-` combines FILTRULE_WORD_SPLIT with
+// upstream: exclude.c:1273-1275, 1786 - `:w-` combines FILTRULE_WORD_SPLIT with
 // FILTRULE_NO_PREFIXES: the file is tokenised on whitespace and each token is a
 // literal exclude pattern (no `-`/`+` prefix). `*.log *.tmp *.bak` becomes three
 // literal excludes.
@@ -1187,7 +1187,7 @@ fn dir_merge_bang_only_clears_its_own_mergelist() {
 /// A merge file the daemon filter list hides is treated as NON-EXISTENT: its
 /// rules are never read, so they can hide nothing.
 ///
-/// upstream: exclude.c:1639-1665 - parse_filter_file() checks the merge
+/// upstream: exclude.c:1654-1680 - parse_filter_file() checks the merge
 /// file's module-relative name against `daemon_filter_list` before the open
 /// and returns silently on a hit. MEASURED against a real rsync 3.5.1 daemon
 /// (module `filter = - .rules dir-merge .rules`, `.rules` holding `- bait`):
@@ -1235,7 +1235,7 @@ fn without_a_daemon_gate_the_merge_file_is_read() {
 /// The gate matches the merge file's TRANSFER-RELATIVE path, so an anchored
 /// daemon rule hides one directory's copy while a sibling's stays readable.
 ///
-/// upstream: exclude.c:1640-1648 - the checked name is `dirbuf` + pattern with
+/// upstream: exclude.c:1655-1663 - the checked name is `dirbuf` + pattern with
 /// the module dir stripped, i.e. the module-relative spelling the daemon's own
 /// anchored rules are written against.
 #[test]
@@ -1275,7 +1275,7 @@ fn daemon_gate_matches_the_transfer_relative_merge_path() {
 /// subdirectory, so an anchored daemon rule written against the module still
 /// matches.
 ///
-/// upstream: exclude.c:1640-1647 - `dir = line + module_dirlen` strips the
+/// upstream: exclude.c:1655-1662 - `dir = line + module_dirlen` strips the
 /// module directory, not the transfer root, before `check_filter()`.
 #[test]
 fn daemon_gate_root_matches_the_module_relative_merge_path() {
@@ -1311,8 +1311,8 @@ fn daemon_gate_root_matches_the_module_relative_merge_path() {
 /// A pulled operand is judged by the daemon module's rules on its
 /// module-relative name, and under `--relative` by each parent directory too.
 ///
-/// upstream: flist.c:2948-2950 - `is_excluded(fbuf, .., SERVER_FILTERS)` and
-/// `relative_paths && path_is_daemon_excluded(fbuf, 1)` (flist.c:556-576).
+/// upstream: flist.c:3030-3032 - `is_excluded(fbuf, .., SERVER_FILTERS)` and
+/// `relative_paths && path_is_daemon_excluded(fbuf, 1)` (flist.c:575-595).
 #[test]
 fn daemon_hides_operand_matches_the_module_relative_name() {
     let module = test_support::create_tempdir();
@@ -1427,7 +1427,7 @@ fn a_fifo_under_a_merge_files_name_stops_the_run() {
     );
 }
 
-/// upstream: exclude.c:1703-1722 and :1765 - what cannot be opened or read adds
+/// upstream: exclude.c:1721-1740 and :1783 - what cannot be opened or read adds
 /// no rules, and the directory's other merge files still count.
 #[cfg(unix)]
 #[test]

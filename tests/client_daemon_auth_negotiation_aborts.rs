@@ -3,8 +3,8 @@
 //!
 //! upstream: `auth_client()` calls `negotiate_daemon_auth(f_out, 1)`, whose
 //! client branch runs `recv_negotiate_str()` over the server's list
-//! (compat.c:865-869). When `parse_negotiate_str()` finds no mutual name it
-//! falls through to compat.c:383-406, which prints
+//! (compat.c:901-905). When `parse_negotiate_str()` finds no mutual name it
+//! falls through to compat.c:388-411, which prints
 //!
 //! ```text
 //! Failed to negotiate a daemon auth checksum choice.
@@ -13,11 +13,11 @@
 //! ```
 //!
 //! and calls `exit_cleanup(RERR_UNSUPPORTED)`. Only an *absent* list gets the
-//! `protocol_version >= 30 ? "md5" : "md4"` substitute (compat.c:857-862).
+//! `protocol_version >= 30 ? "md5" : "md4"` substitute (compat.c:893-898).
 //!
 //! Falling back here is worse than a wrong exit code: it puts a hash on the wire
 //! that upstream never sends. Below protocol 30 the substitute is the seeded
-//! `CSUM_MD4_OLD` (checksum.c:604-610), so the client would answer a challenge
+//! `CSUM_MD4_OLD` (checksum.c:710-716), so the client would answer a challenge
 //! it should have refused, with an algorithm the peer never named.
 //!
 //! Ground truth, rsync 3.4.4 against a stub server advertising `bogus1 bogus2`:

@@ -1,9 +1,9 @@
 // An interrupted `--partial` transfer may replace the destination only once
 // literal data reached the temp file.
 //
-// upstream: cleanup.c:159-184 promotes the temp onto its partial destination
-// only under `cleanup_got_literal`, which receiver.c:575 sets in the literal
-// branch of receive_data(); without it cleanup.c:200-201 unlinks the temp and
+// upstream: cleanup.c:177-202 promotes the temp onto its partial destination
+// only under `cleanup_got_literal`, which receiver.c:602 sets in the literal
+// branch of receive_data(); without it cleanup.c:219-220 unlinks the temp and
 // the existing destination survives. Promoting an empty temp would truncate a
 // good destination to nothing - an interrupt turned into data loss.
 

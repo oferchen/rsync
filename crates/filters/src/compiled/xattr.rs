@@ -6,7 +6,7 @@
 //! is an xattr name (`NAME_IS_XATTR`), and a rule WITHOUT `x` never participates
 //! in xattr-name matching. These rules are therefore kept out of the ordinary
 //! path include/exclude chain and evaluated separately, first-match-wins,
-//! against xattr names alone (upstream: xattrs.c:262-263 rsync_xal_get() consults
+//! against xattr names alone (upstream: xattrs.c:265-266 rsync_xal_get() consults
 //! `name_is_excluded(name, NAME_IS_XATTR, ALL_FILTERS)`).
 
 use std::path::Path;
@@ -18,12 +18,12 @@ use crate::{FilterAction, FilterRule};
 ///
 /// This is upstream's `am_sender`. Upstream expresses the same distinction
 /// indirectly: `send_rules()` stamps each rule's `elide` field from its side
-/// flags and `am_sender` (exclude.c:1904-1912), and `rule_matches()` then skips
+/// flags and `am_sender` (exclude.c:1924-1932), and `rule_matches()` then skips
 /// any rule whose `elide` equals `cur_elide_value` (exclude.c:1010). Working
 /// the four combinations through, that reduces to one rule - a side-flagged
 /// rule participates only on its own side - which is what this enum selects.
 /// The `LOCAL_RULE`/`REMOTE_RULE` encoding exists upstream because `elide` also
-/// doubles as "do not transmit this rule to the peer" (exclude.c:1913); oc has
+/// doubles as "do not transmit this rule to the peer" (exclude.c:1933); oc has
 /// no such double duty here, so the side is named directly.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum XattrSide {

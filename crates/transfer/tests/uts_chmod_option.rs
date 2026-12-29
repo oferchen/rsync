@@ -1,11 +1,11 @@
-//! Nextest port of the local legs of upstream `testsuite/chmod-option_test.py`.
+//! Nextest port of the local legs of upstream `testsuite/tests/metadata/chmod-option.py`.
 //!
 //! Upstream test source:
-//! `testsuite/chmod-option_test.py`.
+//! `testsuite/tests/metadata/chmod-option.py`.
 //!
 //! # Background
 //!
-//! Upstream's `chmod-option_test.py` verifies that `--chmod` rewrites permission
+//! Upstream's `chmod-option.py` verifies that `--chmod` rewrites permission
 //! bits on the fly during a transfer, applying the same symbolic-mode grammar
 //! `chmod(1)` uses, with rsync's `F`/`D` file/directory qualifiers. Two of its
 //! legs are pure local transfers with a deterministic outcome:
@@ -35,7 +35,7 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/chmod-option_test.py` - the upstream script this file ports.
+//! - `testsuite/tests/metadata/chmod-option.py` - the upstream script this file ports.
 //! - `chmod.c` - `parse_chmod()` symbolic-mode grammar and `F`/`D` qualifiers.
 //! - `generator.c` - receiver-side application of the parsed chmod modes.
 
@@ -59,8 +59,8 @@ use test_support::{OcRsyncCliRunner, require_binaries, test_name};
 /// user-writable: under umask 022 a bare `+w` adds NOTHING and the assertion
 /// would hold without exercising `+w` at all. Under 002 it adds group-write,
 /// which is observable. upstream pins the same value for the same reason -
-/// `testsuite/chmod-option_test.py` sets `os.umask(0o002)` while the suite
-/// baseline in `testsuite/rsyncfns.py` is 022 ("Individual tests may still
+/// `testsuite/tests/metadata/chmod-option.py` sets `os.umask(0o002)` while the suite
+/// baseline in `rsync-3.5.2/rsync-3.5.2/testsuite/rsyncfns.py` is 022 ("Individual tests may still
 /// narrow it (e.g. chmod-option uses 002)").
 #[cfg(unix)]
 const CHMOD_TEST_UMASK: u32 = 0o002;
@@ -129,7 +129,7 @@ fn chmod_strip_setid_and_add_rx_dir_write() {
     // `bits = (where * what) & ~orig_umask`. Derive the expectation from the
     // pinned umask rather than writing the resulting octal literal, so the
     // two can never drift apart.
-    // upstream: testsuite/chmod-option_test.py `plus_w = 0o222 & ~0o002`.
+    // upstream: testsuite/tests/metadata/chmod-option.py `plus_w = 0o222 & ~0o002`.
     let plus_w = 0o222 & !CHMOD_TEST_UMASK;
 
     // Files are untouched by `D+w` (the `D` qualifier selects directories), so
@@ -205,7 +205,7 @@ fn chmod_file_only_clears_world_execute() {
 /// A `--chmod` that strips the transfer-root directory's own
 /// owner-execute bit self-locks it.
 ///
-/// upstream: generator.c:1932-1949 - the generator chmods the transfer root
+/// upstream: generator.c:2331-2350 - the generator chmods the transfer root
 /// ("dst/.") to its tweaked mode and then tries to re-add owner-`rwx` so it can
 /// write the root's contents. Resolving `.` inside the now owner-non-executable
 /// root fails with `EACCES` ("failed to modify permissions on dst/."), the
@@ -270,8 +270,8 @@ fn chmod_transfer_root_self_locks_without_owner_execute() {
 /// by `--chmod` regains owner-execute; owner-non-writable ones keep the strict
 /// mode.
 ///
-/// upstream: generator.c:1941-1949 raises a directory to owner-`rwx` while its
-/// contents are written, and generator.c:2565-2618 `touch_up_dirs()` restores
+/// upstream: generator.c:2341-2350 raises a directory to owner-`rwx` while its
+/// contents are written, and generator.c:3055-3108 `touch_up_dirs()` restores
 /// the tweaked mode ONLY when the owner would otherwise lack write. A subdir is
 /// addressed by name (not "./"), so the re-add chmod always succeeds; the net
 /// on-disk mode therefore keeps the transient owner bits when the owner is

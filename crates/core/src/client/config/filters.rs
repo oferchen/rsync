@@ -34,7 +34,7 @@ pub struct FilterRuleSpec {
     /// the wire projection can reproduce upstream's CVS send gating (local on a
     /// receiving client; `:C` only on protocol >= 29).
     ///
-    /// upstream: exclude.c:1944-1967 send_filter_list().
+    /// upstream: exclude.c:1964-1987 send_filter_list().
     cvs_origin: bool,
     /// Set by the `/` modifier (`-/ foo`), upstream's `FILTRULE_ABS_PATH`.
     ///
@@ -43,13 +43,13 @@ pub struct FilterRuleSpec {
     /// pattern body, while the modifier is a prefix byte the pre-29 wire
     /// cannot carry.
     ///
-    /// upstream: exclude.c:1392-1393 parse_rule_tok(), exclude.c:1843
+    /// upstream: exclude.c:1392-1393 parse_rule_tok(), exclude.c:1863
     /// get_rule_prefix().
     abs_path: bool,
     /// Marks the rule upstream implies for a relative `--partial-dir`, whose
     /// perishable flag depends on the negotiated role and protocol.
     ///
-    /// upstream: compat.c:812-816 - `FILTRULE_PERISHABLE` is set only when
+    /// upstream: compat.c:828-832 - `FILTRULE_PERISHABLE` is set only when
     /// `!am_sender || protocol_version >= 30`.
     implied_partial_dir: bool,
     /// Set on a rule that appears before `--delete-excluded` on the command
@@ -387,7 +387,7 @@ impl FilterRuleSpec {
     /// Marks the rule as originating from the `-C`/`--cvs-exclude` built-in
     /// expansion.
     ///
-    /// upstream: exclude.c:1944-1967 send_filter_list() - CVS rules follow a
+    /// upstream: exclude.c:1964-1987 send_filter_list() - CVS rules follow a
     /// distinct wire-vs-local send path keyed on the sending role and protocol
     /// version.
     #[must_use]
@@ -401,7 +401,7 @@ impl FilterRuleSpec {
     ///
     /// upstream: exclude.c:1478-1481 parse_rule_tok() adds the implicit
     /// `FILTRULE_SENDER_SIDE` only once `delete_excluded` is set, so such a
-    /// rule is still sender-only (send_rules() elides it, exclude.c:1908-1911)
+    /// rule is still sender-only (send_rules() elides it, exclude.c:1928-1931)
     /// but its transmitted and listed prefix carries no `s`.
     pub const fn mark_parsed_before_delete_excluded(&mut self) {
         self.parsed_before_delete_excluded = true;
@@ -441,7 +441,7 @@ impl FilterRuleSpec {
 
     /// Reports whether the rule is the implied relative `--partial-dir`
     /// exclude, whose perishable flag is resolved once the role and protocol
-    /// are known (upstream: compat.c:812-816).
+    /// are known (upstream: compat.c:828-832).
     #[must_use]
     pub const fn is_implied_partial_dir(&self) -> bool {
         self.implied_partial_dir

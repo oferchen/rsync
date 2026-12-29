@@ -594,7 +594,7 @@ mod tests {
 
     /// A side-flagged rule participates only on its own side.
     ///
-    /// upstream: exclude.c:1903-1913 stamps `elide` from the rule's side flags
+    /// upstream: exclude.c:1923-1933 stamps `elide` from the rule's side flags
     /// and `am_sender`, and exclude.c:1010 returns 0 when `ex->elide ==
     /// cur_elide_value` - two lines ABOVE the `NAME_IS_XATTR` biconditional at
     /// :1013, so the side decision precedes the pattern entirely. Without this

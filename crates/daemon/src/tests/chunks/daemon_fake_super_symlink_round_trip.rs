@@ -104,7 +104,7 @@ fn daemon_fake_super_module_round_trips_symlinks_through_placeholders() {
             "{name}: the module must hold a regular placeholder, not a {:?}",
             meta.file_type()
         );
-        // A module without chroot munges links (clientserver.c:1070-1071), so the
+        // A module without chroot munges links (clientserver.c:1110-1111), so the
         // placeholder holds the munged target and the pull strips it again.
         assert_eq!(
             fs::read(&placeholder).expect("read placeholder"),

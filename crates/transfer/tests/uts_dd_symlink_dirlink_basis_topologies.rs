@@ -1,7 +1,7 @@
 //! Regression coverage for the eight `symlink-dirlink-basis` topologies the
 //! upstream rsync 3.5.1 testsuite exercises against `-K`/`--keep-dirlinks`.
 //!
-//! Upstream test: `testsuite/symlink-dirlink-basis_test.py`. The scenarios
+//! Upstream test: `testsuite/tests/path/symlink-dirlink-basis.py`. The scenarios
 //! update a destination file whose parent directory is a symlink to the real
 //! directory. With `--keep-dirlinks` the receiver must follow the parent
 //! symlink at chmod time instead of refusing it through the `secure_chmod_at`
@@ -20,9 +20,9 @@
 //! receiver's path through the bypass.
 //!
 //! Upstream sources of truth:
-//!   - `testsuite/symlink-dirlink-basis_test.py`
-//!   - `options.c:702` (`-K` mapping)
-//!   - `generator.c:1745`
+//!   - `testsuite/tests/path/symlink-dirlink-basis.py`
+//!   - `options.c:735` (`-K` mapping)
+//!   - `generator.c:2153`
 //!     (`gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`)
 
 use metadata::MetadataOptions;

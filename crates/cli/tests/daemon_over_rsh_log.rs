@@ -101,7 +101,7 @@ fn line_index(log: &str, needle: &str) -> Option<usize> {
 }
 
 /// rsync 3.5.2 logs `rsync allowed access on module` only from a listening
-/// daemon (clientserver.c:789-792, `am_daemon > 0`); over a remote shell the
+/// daemon (clientserver.c:825-828, `am_daemon > 0`); over a remote shell the
 /// log goes from `connect from` straight to the transfer line.
 #[test]
 fn access_line_is_not_logged_over_a_remote_shell() {
@@ -119,7 +119,7 @@ fn access_line_is_not_logged_over_a_remote_shell() {
 
 /// An address with no PTR record makes rsync 3.5.2's client_name() log
 /// `name lookup failed for <addr>: <gai_strerror>` before the `connect from`
-/// line names the host UNKNOWN (clientname.c:147-151). The reason is the
+/// line names the host UNKNOWN (clientname.c:149-153). The reason is the
 /// resolver's text, so only the part before it is pinned.
 #[test]
 fn unresolvable_peer_logs_the_name_lookup_failure_first() {
@@ -133,7 +133,7 @@ fn unresolvable_peer_logs_the_name_lookup_failure_first() {
 }
 
 /// With no client variable the address is 0.0.0.0, which rsync 3.5.2 maps
-/// to UNKNOWN without a lookup or a log line (clientname.c:113-114).
+/// to UNKNOWN without a lookup or a log line (clientname.c:115-116).
 #[test]
 fn unaddressed_peer_logs_no_lookup_line() {
     let log = Fixture::new().list_from(None);
@@ -145,11 +145,11 @@ fn unaddressed_peer_logs_no_lookup_line() {
 }
 
 /// A socketpair on fd 0 is an `AF_UNIX` peer, which upstream renders with
-/// `getnameinfo(NI_NUMERICHOST)` (clientname.c:55-84, :319-327). The text is
+/// `getnameinfo(NI_NUMERICHOST)` (clientname.c:54-86, :79-82). The text is
 /// whatever the C library writes - `localhost` on glibc, measured with rsync
 /// 3.5.2 - or, if it refuses the family, the environment field the buffer
 /// already held. `getaddrinfo(AI_NUMERICHOST)` then rejects it:
-/// `malformed address <text>: <gai_strerror>` (clientname.c:120-123),
+/// `malformed address <text>: <gai_strerror>` (clientname.c:122-125),
 /// followed by `connect from UNKNOWN (<text>)`.
 #[test]
 fn socket_stdin_peer_is_read_from_the_socket() {
@@ -183,7 +183,7 @@ fn socket_stdin_peer_is_read_from_the_socket() {
 /// With a pipe on fd 0, as sshd hands a command, `getpeername` fails: upstream
 /// logs `rsync: [Receiver] getpeername on fd0 failed: <strerror> (<errno>)`
 /// and exits 10, writing the `error in socket IO` trailer to the log and to
-/// stderr (clientname.c:323-327, log.c:1025-1051). The strerror text and errno
+/// stderr (clientname.c:79-82, log.c:1220-1246). The strerror text and errno
 /// differ by platform, so only the parts before them are pinned.
 #[test]
 fn pipe_stdin_without_a_peer_address_exits_with_a_socket_error() {
@@ -210,10 +210,10 @@ fn pipe_stdin_without_a_peer_address_exits_with_a_socket_error() {
 /// on stdout or stderr, exit 255, and the daemon log holds the refusal line
 /// and no `connect from` line. Measured against rsync 3.5.2. The peer address
 /// comes from `SSH_CONNECTION`, because upstream reads it before the check
-/// (clientserver.c:1477).
+/// (clientserver.c:1563).
 ///
-/// upstream: main.c:1978 runs the session through `start_daemon()`, whose
-/// clientserver.c:1506-1532 checks log `Invalid daemon gid: %s` /
+/// upstream: main.c:2191 runs the session through `start_daemon()`, whose
+/// clientserver.c:1593-1619 checks log `Invalid daemon gid: %s` /
 /// `Invalid daemon uid: %s` and return -1, which main() returns as 255.
 #[test]
 fn unresolvable_daemon_id_ends_the_session_before_the_greeting() {

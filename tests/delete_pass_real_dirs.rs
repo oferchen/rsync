@@ -2,7 +2,7 @@
 //! destination: a symlink, a regular file or a FIFO at the name of a source
 //! directory is passed over without a message.
 //!
-//! upstream: generator.c:425-427 `do_delete_pass()` - `link_stat()` follows a
+//! upstream: generator.c:451-453 `do_delete_pass()` - `link_stat()` follows a
 //! symlink only under `--keep-dirlinks`, and a name that is not a directory is
 //! skipped.
 //!
@@ -330,7 +330,7 @@ fn a_directory_below_a_passed_over_link_is_not_swept() {
 /// batch recorded must be known by then; otherwise what the recording could not
 /// read is deleted.
 ///
-/// upstream: generator.c:339-346 `delete_in_dir()`.
+/// upstream: generator.c:365-372 `delete_in_dir()`.
 #[test]
 fn a_recorded_read_error_stops_the_early_pass_of_a_replay() {
     let fixture = Fixture::new(Sub::LinkInside);

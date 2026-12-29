@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(parsed.service_action, None);
     }
 
-    /// upstream: options.c:1603-1623 - a daemon-mode parse error prints its
+    /// upstream: options.c:1835-1855 - a daemon-mode parse error prints its
     /// cause bare, then exit_cleanup(RERR_SYNTAX) prints the client-role
     /// trailer on a line of its own. Nothing goes to stdout.
     #[test]

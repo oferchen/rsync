@@ -9,7 +9,7 @@
 //! parsers that mirror upstream rsync's wire formatting for greetings, error
 //! banners, and warning lines.
 //!
-//! upstream: clientserver.c:180-265 `exchange_protocols()`, called from
+//! upstream: clientserver.c:192-288 `exchange_protocols()`, called from
 //! `start_inband_exchange()` (client) and `start_daemon()` (daemon).
 
 use crate::error::NegotiationError;
@@ -17,7 +17,7 @@ use crate::error::NegotiationError;
 /// Canonical ASCII prefix that identifies the legacy `@RSYNCD:` negotiation style.
 ///
 /// Upstream rsync starts every daemon greeting and control line with this exact marker,
-/// including the trailing colon (`compat.c:853` writes `"@RSYNCD: %d.%d %s\n"`).
+/// including the trailing colon (`compat.c:878` writes `"@RSYNCD: %d.%d %s\n"`).
 pub const LEGACY_DAEMON_PREFIX: &str = "@RSYNCD:";
 
 /// Number of bytes in [`LEGACY_DAEMON_PREFIX`].
@@ -50,7 +50,7 @@ pub const EARLY_INPUT_CMD: &str = "#early_input=";
 /// file to this size before sending and the daemon rejects announced lengths
 /// above it, so both crates must agree on the exact value.
 ///
-/// upstream: rsync.h:782-786 - `BIGPATHBUFLEN` is `4096 + 1024` when
+/// upstream: rsync.h:810-814 - `BIGPATHBUFLEN` is `4096 + 1024` when
 /// `MAXPATHLEN < 4096`, else `MAXPATHLEN + 1024` (5120 when `MAXPATHLEN` is 4096).
 pub const EARLY_INPUT_MAX_SIZE: usize = 5120;
 
@@ -86,7 +86,7 @@ pub use lines::{
 /// Captures the offending input verbatim so diagnostics can echo what the peer sent,
 /// as upstream's client does with `rsync: server sent \"%s\" rather than greeting`.
 ///
-/// upstream: clientserver.c:212-219 - the client echoes the line; the daemon answers
+/// upstream: clientserver.c:235-242 - the client echoes the line; the daemon answers
 /// `@ERROR: protocol startup error` without echoing it.
 pub(super) fn malformed_legacy_greeting(trimmed: &str) -> NegotiationError {
     NegotiationError::MalformedLegacyGreeting {

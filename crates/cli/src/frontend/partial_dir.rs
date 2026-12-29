@@ -9,8 +9,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/options.c:2658-2662` - the `if (partial_dir)` block, which
-//!   sits OUTSIDE the `!am_server` guard at `:2599` that wraps the
+//! - `options.c:3083-3087` - the `if (partial_dir)` block, which
+//!   sits OUTSIDE the `!am_server` guard at `:3079` that wraps the
 //!   `RSYNC_PARTIAL_DIR` environment fallback.
 
 use std::path::{Path, PathBuf};
@@ -37,8 +37,8 @@ use std::path::{Path, PathBuf};
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/options.c:2658-2662` `parse_arguments()`.
-/// - `rsync-3.5.2/util1.c:1134` `clean_fname()` with `CFN_COLLAPSE_DOT_DOT_DIRS`.
+/// - `options.c:3083-3087` `parse_arguments()`.
+/// - `util1.c:1256` `clean_fname()` with `CFN_COLLAPSE_DOT_DOT_DIRS`.
 pub(crate) fn normalize_partial_dir(dir: &Path) -> Option<PathBuf> {
     let cleaned = filters::collapse_dot_dot_dirs(dir);
     (cleaned != Path::new(".")).then_some(cleaned)
@@ -55,7 +55,7 @@ mod tests {
     /// The expectations are upstream's two arms read directly:
     /// `if (*partial_dir) clean_fname(...)` then
     /// `if (!*partial_dir || strcmp(partial_dir, ".") == 0) partial_dir = NULL`
-    /// (options.c:2603-2607).
+    /// (options.c:3083-3087).
     #[test]
     fn matches_upstream_end_of_parse_normalisation() {
         for unset in ["", ".", "./", "./.", "a/.."] {

@@ -58,7 +58,7 @@
 //!
 //! On Unix the child's stdin and stdout are two `AF_UNIX` `SOCK_STREAM`
 //! socketpairs, one per direction, exactly as upstream creates them
-//! (upstream: pipe.c:57 `piped_child()`, util1.c:84 `fd_pair()`). If the
+//! (upstream: pipe.c:57 `piped_child()`, util1.c:85 `fd_pair()`). If the
 //! kernel refuses either pair the spawn falls back to anonymous pipes; the
 //! chosen primitive and any fallback reason are traced at `--debug=connect`
 //! and reported by [`SshConnection::wire_primitive`]. Windows has no

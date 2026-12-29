@@ -98,7 +98,7 @@ pub struct RequestConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1212-1231`: opens destination directly when inplace
+    /// - `receiver.c:1356-1375`: opens destination directly when inplace
     pub inplace: bool,
     /// Per-file inplace for partial-dir basis files (CF_INPLACE_PARTIAL_DIR).
     ///
@@ -107,27 +107,27 @@ pub struct RequestConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1153`: `one_inplace = inplace_partial && partial_dir && ...`
+    /// - `receiver.c:1294`: `one_inplace = inplace_partial && partial_dir && ...`
     pub inplace_partial: bool,
     /// Whether permissions are preserved (`--perms`).
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1197` - `dest_mode()` runs only `if (!preserve_perms)`
+    /// - `receiver.c:1338` - `dest_mode()` runs only `if (!preserve_perms)`
     pub preserve_perms: bool,
     /// The partial dir in effect (`--partial-dir`, or the implied `.~tmp~` of
     /// `--delay-updates`), or `None` when there is none.
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1012`: `partialptr = partial_dir ? partial_dir_fname(fname) : fname`
-    /// - `receiver.c:1153`: the `partial_dir` term of `one_inplace`.
+    /// - `receiver.c:1090`: `partialptr = partial_dir ? partial_dir_fname(fname) : fname`
+    /// - `receiver.c:1294`: the `partial_dir` term of `one_inplace`.
     pub partial_dir: Option<PathBuf>,
     /// Whether this receiver serves a daemon module (upstream `am_daemon`).
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1117-1121`: a daemon that negotiated in-place partial
+    /// - `receiver.c:1258-1262`: a daemon that negotiated in-place partial
     ///   updates exits when the partial-dir basis does not open.
     pub am_daemon: bool,
     /// Policy controlling io_uring usage for file I/O (`--io-uring` / `--no-io-uring`).
@@ -161,8 +161,8 @@ pub struct RequestConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:792-793` - generator skips writing signature blocks in append mode
-    /// - `sender.c:354-359` - `receive_sums()` returns early without reading blocks
+    /// - `generator.c:882-883` - generator skips writing signature blocks in append mode
+    /// - `sender.c:367-372` - `receive_sums()` returns early without reading blocks
     pub append: bool,
     /// Whether append-verify mode is active (`--append-verify`, append_mode == 2).
     ///
@@ -172,7 +172,7 @@ pub struct RequestConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:524-540` - `if (append_mode == 2)` prefix `sum_update`
+    /// - `receiver.c:551-567` - `if (append_mode == 2)` prefix `sum_update`
     pub append_verify: bool,
 }
 
@@ -183,7 +183,7 @@ impl RequestConfig {
     /// without `--perms`; under `-a` the capture would cost a lookup per file
     /// for nothing.
     ///
-    /// upstream: receiver.c:1197-1208 `if (!preserve_perms) ... dest_mode()`
+    /// upstream: receiver.c:1338-1350 `if (!preserve_perms) ... dest_mode()`
     #[must_use]
     pub const fn needs_dest_mode_basis(&self) -> bool {
         !self.preserve_perms
@@ -201,7 +201,7 @@ impl RequestConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `token.c:1100` - `recv_token()` selects plain or compressed based on `-z`
+    /// - `token.c:1099` - `recv_token()` selects plain or compressed based on `-z`
     /// - `token.c:866-868` - zstd `r_init` only resets `rx_token`, not the DCtx
     ///
     /// # Errors
@@ -246,7 +246,7 @@ pub struct ResponseContext<'a> {
     pub dest_dir: Option<&'a std::path::Path>,
     /// Operator inputs for resolving a peer-supplied alternate-basis selector.
     ///
-    /// upstream: `receiver.c:1025-1062` - `recv_files()` rebuilds the basis path
+    /// upstream: `receiver.c:1103-1144` - `recv_files()` rebuilds the basis path
     /// from the wire `(fnamecmp_type, xname)` pair for the fuzzy and alt-dest
     /// types. See [`wire_basis::WireBasis`].
     pub wire_basis: wire_basis::WireBasis<'a>,
@@ -256,7 +256,7 @@ impl ResponseContext<'_> {
     /// Opens the delta basis, anchored beneath the destination sandbox when
     /// the basis lies inside the destination tree.
     ///
-    /// upstream: receiver.c:1086-1093 - a basis in the entry's own directory
+    /// upstream: receiver.c:1225-1230 - a basis in the entry's own directory
     /// opens via `held_dfd_for()` + `do_open_atfd()`, never by path.
     fn open_basis_map(&self, path: &std::path::Path) -> io::Result<crate::map_file::MapFile> {
         #[cfg(unix)]
@@ -279,9 +279,9 @@ impl ResponseContext<'_> {
     /// `fd1 == -1`. A match token arriving without a basis is still the
     /// protocol error [`block_match_without_basis`] reports.
     ///
-    /// upstream: receiver.c:1083-1087 opens a relative `--partial-dir` basis
-    /// with `secure_relative_open()`; receiver.c:1110-1122 drops a refused one
-    /// back to `fnamecmp = fname` and receiver.c:1158-1160 continues with no
+    /// upstream: receiver.c:1222-1226 opens a relative `--partial-dir` basis
+    /// with `secure_relative_open()`; receiver.c:1251-1263 drops a refused one
+    /// back to `fnamecmp = fname` and receiver.c:1299-1301 continues with no
     /// basis whenever `fd1 == -1`.
     fn open_delta_basis(
         &self,
@@ -331,7 +331,7 @@ impl ResponseContext<'_> {
 /// peer is inconsistent with its own handshake, which upstream treats as a
 /// protocol error rather than a per-file failure.
 ///
-/// upstream: receiver.c:616-620 receive_data() - `rprintf(FERROR, "got a
+/// upstream: receiver.c:643-647 receive_data() - `rprintf(FERROR, "got a
 /// block match with no basis file for %s [%s]\n", full_fname(fname),
 /// who_am_i()); exit_cleanup(RERR_PROTOCOL);`
 pub(crate) fn block_match_without_basis(file: &str) -> io::Error {
@@ -345,7 +345,7 @@ pub(crate) fn block_match_without_basis(file: &str) -> io::Error {
 /// basis open. A daemon that negotiated in-place partial updates refuses the
 /// peer instead and exits with `RERR_PROTOCOL`.
 ///
-/// upstream: receiver.c:1109-1123
+/// upstream: receiver.c:1250-1264
 pub(crate) fn unopened_partial_basis_fallback(
     config: &RequestConfig,
     file_path: &std::path::Path,
@@ -369,7 +369,7 @@ pub(crate) fn unopened_partial_basis_fallback(
 /// partial dir. The streaming receiver adds the `fd1 != -1` term once it knows
 /// whether the basis opened.
 ///
-/// upstream: rsync-3.5.2/receiver.c:1153-1155
+/// upstream: receiver.c:1294-1296
 fn is_one_inplace(
     inplace_partial: bool,
     partial_dir: bool,
@@ -385,7 +385,7 @@ fn is_one_inplace(
 /// (`FNAMECMP_BACKUP`), whose bytes the destination still holds at every
 /// offset not yet written.
 ///
-/// upstream: rsync-3.5.2/receiver.c:1156-1157
+/// upstream: receiver.c:1297-1298
 pub(crate) fn updates_basis_in_place(
     one_inplace: bool,
     inplace: bool,
@@ -412,10 +412,10 @@ pub(crate) fn updates_basis_in_place(
 /// # Upstream Reference
 ///
 /// `inplace` already carries `--append`: `ServerConfig::apply_append_implies_inplace`
-/// materialises upstream's `options.c:2419` promotion before the transfer starts,
-/// so this reads the single flag exactly as `receiver.c:1212` does.
+/// materialises upstream's `options.c:2890` promotion before the transfer starts,
+/// so this reads the single flag exactly as `receiver.c:1356` does.
 ///
-/// - `rsync-3.5.2/receiver.c:1212-1213` - `if (inplace || one_inplace)`, then
+/// - `receiver.c:1356-1357` - `if (inplace || one_inplace)`, then
 ///   `fnametmp = one_inplace ? partialptr : fname`.
 fn resolve_use_inplace(
     inplace: bool,
@@ -436,8 +436,8 @@ fn resolve_use_inplace(
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c:1158-1160` - `fd1 == -1` leaves `st.st_size = 0`, i.e. no basis
-/// - `receiver.c:1191-1194` - `!S_ISREG(st.st_mode)` closes the fd and clears it
+/// - `receiver.c:1299-1301` - `fd1 == -1` leaves `st.st_size = 0`, i.e. no basis
+/// - `receiver.c:1332-1335` - `!S_ISREG(st.st_mode)` closes the fd and clears it
 pub(crate) fn usable_basis(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let file = fast_io::open_basis_nofollow(path).ok()?;
     file.metadata().ok()?.is_file().then(|| path.to_path_buf())
@@ -447,10 +447,10 @@ pub(crate) fn usable_basis(path: &std::path::Path) -> Option<std::path::PathBuf>
 /// destination sandbox when the basis lies inside the destination, and keeps
 /// it only if it is a regular file. A refused or failed open is no basis.
 ///
-/// upstream: receiver.c:1080-1108 opens `fnamecmp` relative to the
+/// upstream: receiver.c:1186-1249 opens `fnamecmp` relative to the
 /// destination it entered (`held_dfd_for()` + `do_open_atfd()`, or
 /// `secure_relative_open()` for a partial dir), never by path;
-/// receiver.c:1158-1160 and :1191-1194 continue with no basis when the open
+/// receiver.c:1299-1301 and :1332-1335 continue with no basis when the open
 /// fails or does not name a regular file.
 #[cfg(unix)]
 pub(crate) fn open_usable_basis(
@@ -479,7 +479,7 @@ fn read_response_header<R: Read>(
     sender_attrs: SenderAttrs,
     ctx: &ResponseContext<'_>,
 ) -> io::Result<ResponseHeader> {
-    // upstream: receiver.c:995 remember_initial_stats() - a `%b` log field
+    // upstream: receiver.c:1069 remember_initial_stats() - a `%b` log field
     // counts the payload read from here on: sum head, tokens and file sum.
     let data_read_start = reader.data_read();
     // The echoed sum_head carries the existing file length used for the append mode offset.
@@ -489,7 +489,7 @@ fn read_response_header<R: Read>(
 
     let partial_dir_basis = sender_attrs.fnamecmp_type == Some(protocol::FnameCmpType::PartialDir);
     let basis_path = if partial_dir_basis {
-        // upstream: receiver.c:1012, :1019-1020 - the sender's selector names
+        // upstream: receiver.c:1090, :1097-1098 - the sender's selector names
         // `partialptr` as the basis, whatever the local lookup chose. Without
         // a partial dir `partialptr` is the destination itself.
         match ctx.config.partial_dir.as_deref() {
@@ -497,7 +497,7 @@ fn read_response_header<R: Read>(
             None => Some(file_path.clone()),
         }
     } else {
-        // upstream: receiver.c:1025-1062 - a fuzzy or alt-dest selector names
+        // upstream: receiver.c:1103-1144 - a fuzzy or alt-dest selector names
         // the basis on the wire, and the receiver joins the sanitized xname to
         // the operator's basedir rather than reusing its own choice. The other
         // basis types keep the locally selected path.
@@ -525,7 +525,7 @@ fn read_response_header<R: Read>(
             sender_attrs.fnamecmp_type,
         );
 
-    // upstream: receiver.c:524-549 - in append mode, seek output fd to existing file length
+    // upstream: receiver.c:551-576 - in append mode, seek output fd to existing file length
     // (derived from echoed sum_head) before writing new data
     let append_offset = if ctx.config.append {
         echoed_sum_head.flength()
@@ -558,7 +558,7 @@ pub(crate) struct ResponseHeader {
     /// Optional file signature for delta matching.
     signature: Option<engine::signature::FileSignature>,
     /// The sum head the sender echoed, which every block-match token is
-    /// resolved through (receiver.c:510 `read_sum_head()`, :584-593).
+    /// resolved through (receiver.c:537 `read_sum_head()`, :611-620).
     sum_head: SumHead,
     /// Expected final file size.
     target_size: u64,
@@ -571,7 +571,7 @@ pub(crate) struct ResponseHeader {
     /// (`FNAMECMP_PARTIAL_DIR`), so `basis_path` is upstream's `partialptr`.
     partial_dir_basis: bool,
     /// Whether the basis is the `--inplace --backup` pre-image copy
-    /// (`FNAMECMP_BACKUP`, generator.c:2371-2399).
+    /// (`FNAMECMP_BACKUP`, generator.c:2806-2825).
     basis_is_backup: bool,
     /// Byte offset at which to start writing in append mode.
     ///
@@ -580,7 +580,7 @@ pub(crate) struct ResponseHeader {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:544-545` - `offset = sum.flength; do_lseek(fd, offset, SEEK_SET)`
+    /// - `receiver.c:571-572` - `offset = sum.flength; do_lseek(fd, offset, SEEK_SET)`
     append_offset: u64,
     /// Abbreviated xattr values from the sender (1-based num, value pairs).
     ///
@@ -596,9 +596,9 @@ mod tests {
 
     #[test]
     fn resolve_use_inplace_writes_to_destination_for_inplace() {
-        // upstream: receiver.c:1212 - `inplace` selects the live destination as
+        // upstream: receiver.c:1356 - `inplace` selects the live destination as
         // the write target. `--append` reaches this through the same flag,
-        // promoted by apply_append_implies_inplace (options.c:2561).
+        // promoted by apply_append_implies_inplace (options.c:3041).
         assert!(resolve_use_inplace(true, false, false, None));
     }
 
@@ -618,7 +618,7 @@ mod tests {
         // A one_inplace update (inplace_partial negotiated + partial-dir basis)
         // never writes the destination in place: its in-place target is the
         // partial-dir file (BeginMessage::one_inplace_target).
-        // upstream: receiver.c:1212-1213 write one_inplace to partialptr, never fname.
+        // upstream: receiver.c:1356-1357 write one_inplace to partialptr, never fname.
         assert!(!resolve_use_inplace(
             false,
             true,
@@ -673,7 +673,7 @@ mod tests {
     /// would lose the hole-preserving skip. Without `--inplace` the output is
     /// a fresh temp file and every block must be written.
     ///
-    /// upstream: receiver.c:1156-1157 - `fnamecmp_type == FNAMECMP_BACKUP`
+    /// upstream: receiver.c:1297-1298 - `fnamecmp_type == FNAMECMP_BACKUP`
     #[test]
     fn inplace_backup_basis_updates_the_destination_in_place() {
         let backup = std::path::Path::new("f~");
@@ -696,8 +696,8 @@ mod tests {
 
     #[test]
     fn resolve_use_inplace_partial_dir_claim_without_partial_dir_keeps_inplace() {
-        // upstream: receiver.c:1153 - one_inplace needs a local partial_dir. With
-        // none, partialptr is fname (receiver.c:1012), so a peer that labels the
+        // upstream: receiver.c:1294 - one_inplace needs a local partial_dir. With
+        // none, partialptr is fname (receiver.c:1090), so a peer that labels the
         // basis FNAMECMP_PARTIAL_DIR still gets an --inplace write to the
         // destination, not a temp+rename.
         assert!(resolve_use_inplace(
@@ -741,7 +741,7 @@ mod tests {
 
     /// Builds a minimal protocol-31 `RequestConfig` with iflags enabled.
     // WHY: only dest_mode() reads the basis stat, and upstream runs it only
-    // without --perms (receiver.c:1197-1208); under -a capturing it would
+    // without --perms (receiver.c:1338-1350); under -a capturing it would
     // cost a lookup per file for nothing.
     #[test]
     fn the_basis_stat_is_captured_only_when_dest_mode_runs() {
@@ -801,7 +801,7 @@ mod tests {
         buf
     }
 
-    /// upstream: generator.c:2420-2429 - the generator writes the full itemize
+    /// upstream: generator.c:2873-2882 - the generator writes the full itemize
     /// iflags to the sender, so a new-file request carries ITEM_IS_NEW (0x2000)
     /// alongside ITEM_TRANSFER (0x8000) → wire shortint 0xA000 (LE 00 A0). The
     /// sender echoes these back and prints `<f+++++++++` (#301). A bare transfer
@@ -832,7 +832,7 @@ mod tests {
     /// `fnamecmp_type`/`xname` and owns the bytes they demand. ITEM_REPORT_XATTR
     /// is dropped here only because `request_bytes` runs with `-X` off; with
     /// `preserve_xattrs` false, upstream itemize() never sets it either
-    /// (generator.c:571-575, 579-580).
+    /// (generator.c:654-658, 662-663).
     #[test]
     fn base_iflags_managed_bits_are_masked_off() {
         // Deliberately pollute base_iflags with the trailing-field bits and the
@@ -856,7 +856,7 @@ mod tests {
         );
     }
 
-    /// upstream: generator.c:624 `iflags &= 0xffff` keeps ITEM_REPORT_XATTR
+    /// upstream: generator.c:670 `iflags &= 0xffff` keeps ITEM_REPORT_XATTR
     /// (1<<8). A push of a file whose xattrs differ carries the bit into the
     /// wire shortint (0x8100, LE 00 81) so the row prints `<f.s......x`, and the
     /// terminating xattr-request byte follows it (send_xattr_request writes
@@ -922,8 +922,8 @@ mod tests {
     /// ITEM_XNAME_FOLLOWS (0x9800), then the FNAMECMP_FUZZY byte (0x83), then the
     /// basename as a vstring. Without this the sender/receiver never learn the
     /// fuzzy basis over the wire, diverging from a real rsync generator.
-    /// upstream: generator.c:2424-2427, 593-597 (iflags + fnamecmp_type + write_vstring),
-    /// io.c:2520 (vstring length prefix).
+    /// upstream: generator.c:2877-2880, 676-680 (iflags + fnamecmp_type + write_vstring),
+    /// io.c:2655 (vstring length prefix).
     #[test]
     fn fuzzy_request_emits_fnamecmp_fuzzy_and_xname_vstring() {
         let bytes = request_bytes_basis(protocol::FnameCmpType::Fuzzy(0), Some(b"old.txt"));
@@ -943,9 +943,9 @@ mod tests {
     /// FNAMECMP_BASIS_DIR_LOW + j byte (0x00 for j=0), and NO xname vstring - a
     /// basis-dir tag is below FNAMECMP_FUZZY so ITEM_XNAME_FOLLOWS stays clear.
     /// Without the basis-type byte a real upstream peer sees a bare FNAME request
-    /// and the wire diverges. upstream: generator.c:1230 returns
-    /// FNAMECMP_BASIS_DIR_LOW + j; generator.c:2381-2382 sets ITEM_BASIS_TYPE_FOLLOWS;
-    /// generator.c:2383-2384 gates ITEM_XNAME_FOLLOWS on fnamecmp_type >= FNAMECMP_FUZZY.
+    /// and the wire diverges. upstream: generator.c:1505 returns
+    /// FNAMECMP_BASIS_DIR_LOW + j; generator.c:2877-2878 sets ITEM_BASIS_TYPE_FOLLOWS;
+    /// generator.c:2879-2880 gates ITEM_XNAME_FOLLOWS on fnamecmp_type >= FNAMECMP_FUZZY.
     #[test]
     fn basis_dir_request_emits_basis_type_byte_no_xname() {
         let bytes = request_bytes_basis(protocol::FnameCmpType::BasisDir(0), None);
@@ -968,8 +968,8 @@ mod tests {
     /// FNAMECMP_FUZZY + (k + 1) (the dest dir is fuzzy-index 0), so reference dir
     /// 0 emits byte 0x84. iflags carry ITEM_TRANSFER|ITEM_BASIS_TYPE_FOLLOWS|
     /// ITEM_XNAME_FOLLOWS (0x9800, LE 00 98), then the 0x84 tag, then the basis
-    /// basename as a vstring. upstream: generator.c:903,908 (FNAMECMP_FUZZY + i),
-    /// generator.c:2381-2384, 593-597 (iflags + fnamecmp_type + write_vstring).
+    /// basename as a vstring. upstream: generator.c:942,984 (FNAMECMP_FUZZY + i),
+    /// generator.c:2877-2880, 676-680 (iflags + fnamecmp_type + write_vstring).
     #[test]
     fn ref_dir_fuzzy_request_emits_fnamecmp_fuzzy_plus_index() {
         let bytes = request_bytes_basis(protocol::FnameCmpType::Fuzzy(1), Some(b"old.txt"));
@@ -1134,11 +1134,11 @@ mod tests {
     /// The frame deliberately carries NO `ITEM_TRANSFER`: a cleared slot's
     /// zeroed mode is not `S_ISREG`, so an ITEM_TRANSFER frame naming it is
     /// refused earlier, by `read_ndx_and_attrs()`'s non-regular guard
-    /// (`rsync.c:436-444`) - exactly as upstream, where that guard runs before
+    /// (`rsync.c:441-449`) - exactly as upstream, where that guard runs before
     /// `recv_files()` ever tests `F_IS_ACTIVE`. The cleared-entry diagnostic
     /// therefore owns the non-transfer frames.
     ///
-    /// upstream: receiver.c:887-897 - `recv_files()` `!F_IS_ACTIVE(file)`.
+    /// upstream: receiver.c:961-971 - `recv_files()` `!F_IS_ACTIVE(file)`.
     #[test]
     fn cleared_file_index_is_refused_with_upstream_wording() {
         let mut receiver = receiver_with_file_list(&["a.txt", "dup.txt"], Some(1));
@@ -1155,7 +1155,7 @@ mod tests {
     /// An ITEM_TRANSFER frame naming the same cleared slot is refused by the
     /// EARLIER guard, with the non-regular diagnostic.
     ///
-    /// upstream ordering: `read_ndx_and_attrs()`'s `rsync.c:436-444` guard runs
+    /// upstream ordering: `read_ndx_and_attrs()`'s `rsync.c:441-449` guard runs
     /// inside the attrs read, before `recv_files()`'s `F_IS_ACTIVE` test - and a
     /// cleared slot's zeroed mode fails `S_ISREG`. Pinning the ordering keeps
     /// the two refusals from swapping owners.
@@ -1180,7 +1180,7 @@ mod tests {
     /// `S_IFREG` is refused with upstream's diagnostic, even though the echo
     /// arrives in the expected order.
     ///
-    /// upstream: rsync.c:436-444 - `read_ndx_and_attrs()` refuses
+    /// upstream: rsync.c:441-449 - `read_ndx_and_attrs()` refuses
     /// `!S_ISREG(cur_flist->files[i]->mode)` under `ITEM_TRANSFER` with
     /// `received request to transfer non-regular file: %d [%s]` and
     /// `exit_cleanup(RERR_PROTOCOL)`, on the receiving end of the echo as much
@@ -1257,7 +1257,7 @@ mod tests {
     /// file, and with in-place partial updates it would also rewrite the wrong
     /// file.
     ///
-    /// upstream: receiver.c:1012, :1019-1020
+    /// upstream: receiver.c:1090, :1097-1098
     #[test]
     fn partial_dir_selector_names_partialptr_over_the_local_choice() {
         let mut receiver = receiver_with_file_list(&["data.txt"], None);
@@ -1283,7 +1283,7 @@ mod tests {
 
     /// Without a partial dir upstream's `partialptr` is the destination itself.
     ///
-    /// upstream: receiver.c:1012 - `partial_dir ? partial_dir_fname(fname) : fname`
+    /// upstream: receiver.c:1090 - `partial_dir ? partial_dir_fname(fname) : fname`
     #[test]
     fn partial_dir_selector_without_a_partial_dir_names_the_destination() {
         let mut receiver = receiver_with_file_list(&["data.txt"], None);
@@ -1315,7 +1315,7 @@ mod tests {
     /// daemon must not fall back silently - the in-place partial redirect is
     /// the unsafe peer option upstream rejects.
     ///
-    /// upstream: receiver.c:1116-1119
+    /// upstream: receiver.c:1257-1260
     #[test]
     fn daemon_with_inplace_partial_refuses_an_unopened_partial_basis() {
         let config = RequestConfig {
@@ -1342,7 +1342,7 @@ mod tests {
     /// Every other receiver falls back to the destination name with no basis:
     /// a pull client, and a daemon without in-place partial updates.
     ///
-    /// upstream: receiver.c:1122-1123 - `fnamecmp = fname`, `fd1` stays -1
+    /// upstream: receiver.c:1263-1264 - `fnamecmp = fname`, `fd1` stays -1
     #[test]
     fn other_receivers_fall_back_to_the_destination_name() {
         let dest = std::path::Path::new("/dst/dir/data.txt");
@@ -1383,7 +1383,7 @@ mod tests {
         }
     }
 
-    /// upstream: receiver.c:1086-1093 - the receiver opens the delta basis
+    /// upstream: receiver.c:1225-1230 - the receiver opens the delta basis
     /// through the held parent descriptor, so a parent swapped for a symlink
     /// after the generator signed it cannot redirect the read outside.
     #[cfg(unix)]
@@ -1410,7 +1410,7 @@ mod tests {
     /// destination basis by path, so a parent that is a symlink out of the
     /// destination supplied a file from outside it. Beneath the sandbox the
     /// walk refuses it and the entry has no basis, as in upstream's
-    /// receive_data() with `fd1 == -1` (receiver.c:1080-1108, :1158-1160).
+    /// receive_data() with `fd1 == -1` (receiver.c:1186-1249, :1299-1301).
     #[cfg(unix)]
     #[test]
     fn replay_basis_under_an_escaping_parent_is_no_basis() {
@@ -1435,7 +1435,7 @@ mod tests {
         assert_eq!(contents, b"basis");
     }
 
-    /// upstream: receiver.c:1110-1122, :1158-1160 - a basis the confined open
+    /// upstream: receiver.c:1251-1263, :1299-1301 - a basis the confined open
     /// refuses leaves the file to be received with no basis (`fd1 == -1`);
     /// it is not a fatal I/O error.
     #[cfg(unix)]

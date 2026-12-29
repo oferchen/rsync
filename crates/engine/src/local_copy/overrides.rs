@@ -133,8 +133,8 @@ pub(super) fn create_hard_link(source: &Path, destination: &Path) -> io::Result<
 /// serves `-H` hardlink materialisation, which is a *transfer* path and takes
 /// the confined resolver, not the ownership one.
 ///
-/// upstream: `rsync-3.5.2/backup.c:239-246` `link_or_rename()`;
-/// `syscall.c:1076` `do_link_at()` under `operator_path_resolve`.
+/// upstream: `backup.c:770-777` `link_or_rename()`;
+/// `syscall.c:1709` `do_link_at()` under `operator_path_resolve`.
 pub(super) fn create_backup_hard_link(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(test)]
     if let Some(result) = HARD_LINK_OVERRIDE.with(|cell| {
@@ -302,8 +302,8 @@ pub(super) fn close_backup(file: fs::File) -> io::Result<()> {
 /// pointed at the instant the kernel resolved it - upstream's
 /// `backup-dir-symlink-race`.
 ///
-/// upstream: `rsync-3.5.2/backup.c:437-449` `make_backup()` sets
-/// `operator_path_resolve` around the rename; `syscall.c:2033` `do_rename_at()`
+/// upstream: `backup.c:980-994` `make_backup()` sets
+/// `operator_path_resolve` around the rename; `syscall.c:2438` `do_rename_at()`
 /// then walks each side with `owner_walk_parent()`.
 ///
 /// In tests a thread-local override can force a specific outcome (e.g. an

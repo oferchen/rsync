@@ -6,8 +6,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `main.c:921-952` - `read_final_goodbye()` with extended goodbye
-//! - `main.c:329-389` - `handle_stats()` sends/receives statistics
+//! - `main.c:978-1009` - `read_final_goodbye()` with extended goodbye
+//! - `main.c:351-411` - `handle_stats()` sends/receives statistics
 //! - `io.c:read_ndx()` / `write_ndx()` - NDX wire encoding
 
 use std::io::{self, Read, Write};
@@ -35,7 +35,7 @@ enum PhaseEndWrite {
 }
 
 /// Gate of the writes that wait until the sender's phase loop and stats are
-/// done (generator.c:2910-2915).
+/// done (generator.c:3460-3465).
 const AT_GOODBYE: usize = usize::MAX;
 
 impl ReceiverContext {
@@ -81,10 +81,10 @@ impl ReceiverContext {
             }
             self.sender_phase_dones.set(1);
 
-            // upstream: generator.c:2934-2936 - phase++ then "generate_files phase=%d"
+            // upstream: generator.c:3385-3387 - phase++ then "generate_files phase=%d"
             // The first `phase++` after the per-segment loop advances 0 -> 1.
             let mut phase: i32 = 1;
-            // upstream: receiver.c:708-709 DEBUG_GTE(RECV, 1)
+            // upstream: receiver.c:974-975 DEBUG_GTE(RECV, 1)
             debug_log!(Recv, 1, "recv_files phase={}", phase);
             debug_log!(Genr, 1, "generate_files phase={}", phase);
 
@@ -92,10 +92,10 @@ impl ReceiverContext {
                 self.write_phase_end(writer)?;
                 writer.flush()?;
                 self.read_phase_end_ndx_done(ndx_read_codec, reader, "phase transition")?;
-                // upstream: generator.c:2409-2411 - phase++ on each additional
+                // upstream: generator.c:2835-2864 - phase++ on each additional
                 // iteration (covers the redo phase).
                 phase += 1;
-                // upstream: receiver.c:708-709 DEBUG_GTE(RECV, 1)
+                // upstream: receiver.c:974-975 DEBUG_GTE(RECV, 1)
                 debug_log!(Recv, 1, "recv_files phase={}", phase);
                 debug_log!(Genr, 1, "generate_files phase={}", phase);
             }
@@ -103,7 +103,7 @@ impl ReceiverContext {
             self.write_phase_end(writer)?;
             writer.flush()?;
 
-            // upstream: generator.c:2974-2979 - protocol >= 29 emits a final
+            // upstream: generator.c:3432-3437 - protocol >= 29 emits a final
             // phase=3 for the delay-updates pass. INC_RECURSE implies
             // protocol >= 30, so this always fires once on this branch.
             if self.protocol.supports_multi_phase() {
@@ -117,9 +117,9 @@ impl ReceiverContext {
                 writer.flush()?;
                 self.read_dry_run_echoes(reader, ndx_read_codec)?;
                 phase += 1;
-                // upstream: receiver.c:708-709 DEBUG_GTE(RECV, 1)
+                // upstream: receiver.c:974-975 DEBUG_GTE(RECV, 1)
                 debug_log!(Recv, 1, "recv_files phase={}", phase);
-                // upstream: generator.c:2932-2934, 2366-2368, 2392-2394
+                // upstream: generator.c:3383-3385, 3377-3379, 3408-3412
                 // "generate_files phase=%d" emitted after each phase++.
                 debug_log!(Genr, 1, "generate_files phase={}", phase);
                 if phase > max_phase {
@@ -139,7 +139,7 @@ impl ReceiverContext {
 
     /// Reads the echoes a dry run left unread, now that the `NDX_DONE` after
     /// its rows is out. They precede the sender's answer to it
-    /// (sender.c:540-549).
+    /// (sender.c:589-598).
     ///
     /// Reads nothing once they are read, so every phase may call it.
     fn read_dry_run_echoes<R: Read>(
@@ -148,7 +148,7 @@ impl ReceiverContext {
         ndx_read_codec: &mut NdxCodecEnum,
     ) -> io::Result<()> {
         for _ in 0..std::mem::take(&mut self.dry_run_echoes) {
-            // upstream: rsync.c:417-433 - without do_xfers an echo carries no
+            // upstream: rsync.c:422-438 - without do_xfers an echo carries no
             // xattr values.
             let Some((ndx, _)) = read_ndx_and_attrs(reader, ndx_read_codec, self, false, false)?
             else {
@@ -167,7 +167,7 @@ impl ReceiverContext {
     ///
     /// A server-mode push forwards `NDX + iflags + xname` for each hardlink
     /// follower (see `emit_hardlink_follower_itemize`); the peer's sender
-    /// echoes every non-transfer item back (upstream `sender.c:589-595`), yet the
+    /// echoes every non-transfer item back (upstream `sender.c:637-646`), yet the
     /// request-count-driven pipeline response loop never reads them. The sender
     /// buffers those echoes until it reads the receiver's NDX_DONE, so this runs
     /// on the first NDX_DONE read - once the sender has flushed - consuming each
@@ -177,7 +177,7 @@ impl ReceiverContext {
     /// index values are not needed.
     ///
     /// Returns `true` once the sender's NDX_DONE has surfaced mid-drain: that
-    /// value reads no attribute tail (upstream `rsync.c:334-335`), so the phase
+    /// value reads no attribute tail (upstream `rsync.c:340-341`), so the phase
     /// boundary is already satisfied and no further NDX may be consumed.
     fn drain_hardlink_follower_echoes<R: Read>(
         &self,
@@ -187,7 +187,7 @@ impl ReceiverContext {
     ) -> io::Result<bool> {
         // No decline can arrive here: these rows are written after every
         // transfer reply of the phase has been read, and a sender declines
-        // only a transfer request (sender.c:678, 733, 761).
+        // only a transfer request (sender.c:747, 816, 846).
         for _ in 0..self.hardlink_follower_echoes.take() {
             match read_ndx_and_attrs(reader, ndx_read_codec, sink, false, false)? {
                 Some((ndx, _)) => self.trace_recv_files(ndx),
@@ -202,7 +202,7 @@ impl ReceiverContext {
     ///
     /// When the pass has already written its phase-ending `NDX_DONE`, the
     /// sender answers that before it echoes rows written after it
-    /// (sender.c:540-549), so the answer is read first and counted for
+    /// (sender.c:597-606), so the answer is read first and counted for
     /// [`Self::finish_request_phase`].
     pub(in crate::receiver) fn read_follower_echoes<R: Read>(
         &self,
@@ -237,7 +237,7 @@ impl ReceiverContext {
     /// Reads the sender's echoes of mid-walk per-segment `NDX_DONE`s that no
     /// earlier read met, so the finalize exchange starts past them.
     ///
-    /// upstream: receiver.c:858-864 - each echo frees the oldest list; a file
+    /// upstream: receiver.c:923-932 - each echo frees the oldest list; a file
     /// index in its place is a desync.
     fn drain_segment_echoes<R: Read + ?Sized>(
         &mut self,
@@ -270,8 +270,8 @@ impl ReceiverContext {
     ///
     /// Routed through the shared marker-aware reader
     /// ([`read_marker_aware_ndx`]), which drains an `NDX_DEL_STATS` frame ahead
-    /// of the check exactly as upstream does (`rsync.c:336-342`, evaluated
-    /// before the `rsync.c:344` gate). A phase boundary is outside the lazy
+    /// of the check exactly as upstream does (`rsync.c:342-348`, evaluated
+    /// before the `rsync.c:349` gate). A phase boundary is outside the lazy
     /// file-list window, so the sink refuses to grow the list.
     pub(in crate::receiver) fn read_expected_ndx_done<R: Read>(
         &self,
@@ -318,7 +318,7 @@ impl ReceiverContext {
     ) -> io::Result<()> {
         match read_marker_aware_ndx(reader, ndx_read_codec, sink)? {
             NdxFrame::Done => Ok(()),
-            // upstream: io.c read_ndx / rsync.c:982 - a wire index that is not
+            // upstream: io.c read_ndx / rsync.c:1069 - a wire index that is not
             // the expected NDX_DONE (-1) is "File-list index N not in ..." and
             // aborts with exit_cleanup(RERR_PROTOCOL) (exit 2). Tag the error so
             // the core exit-code mapper yields RERR_PROTOCOL, not RERR_STREAMIO.
@@ -332,20 +332,20 @@ impl ReceiverContext {
     /// the number of sender phase `NDX_DONE`s that must be read before it
     /// goes out.
     ///
-    /// upstream: generator.c:2917-2919 ends phase 0 right after the last
+    /// upstream: generator.c:3368-3370 ends phase 0 right after the last
     /// request (under INC_RECURSE the per-segment `NDX_DONE`s end it instead).
-    /// generator.c:2853-2872 then waits only for the receiver to finish phase
+    /// generator.c:3393-3416 then waits only for the receiver to finish phase
     /// 0 before writing the redo phase's `NDX_DONE`, the delay phase's unless
     /// `--delay-updates` holds it back, and at protocol 31 an early delete's
-    /// `NDX_DEL_STATS` and the `NDX_DONE` after it. generator.c:2883-2890
+    /// `NDX_DEL_STATS` and the `NDX_DONE` after it. generator.c:3433-3440
     /// writes the held-back ones once the redo phase ends, and
-    /// generator.c:2910-2915 sends a late delete's counters and `NDX_DONE`
+    /// generator.c:3460-3465 sends a late delete's counters and `NDX_DONE`
     /// only after the receiver is done.
     fn phase_end_plan(&self) -> Vec<(usize, PhaseEndWrite)> {
         let inc_recurse = self
             .compat_flags
             .is_some_and(|f| f.contains(CompatibilityFlags::INC_RECURSE));
-        // upstream: generator.c:160-162 EARLY_DELAY_DONE_MSG / EARLY_DELETE_DONE_MSG.
+        // upstream: generator.c:3405-3410 EARLY_DELAY_DONE_MSG / EARLY_DELETE_DONE_MSG.
         let defer_symlinks = self.config.write.delay_symlinks && !self.config.flags.dry_run;
         let delay_gate = if self.config.write.delay_updates || defer_symlinks {
             2
@@ -362,7 +362,7 @@ impl ReceiverContext {
         }
         if self.protocol.supports_extended_goodbye() {
             let late = self.config.deletion.late_delete;
-            // upstream: main.c:229 write_del_stats() is gated on
+            // upstream: main.c:251 write_del_stats() is gated on
             // `delete_mode || force_delete || read_batch`; `read_batch` never
             // reaches a network receiver.
             let del_late = late || defer_symlinks;
@@ -419,9 +419,9 @@ impl ReceiverContext {
     /// to the phase-0 `NDX_DONE`, then the echoes of the hard-link follower
     /// rows written after it.
     ///
-    /// upstream: generator.c:2932-2942 sends the redo requests in phase 1,
+    /// upstream: generator.c:3383-3396 sends the redo requests in phase 1,
     /// after the phase-0 `NDX_DONE`, and the sender answers that `NDX_DONE`
-    /// after its last phase-0 reply (sender.c:540-549), so the redo replies
+    /// after its last phase-0 reply (sender.c:597-606), so the redo replies
     /// follow it. The read is counted, so [`Self::exchange_phase_done`] does
     /// not repeat it and the redo pass may end its phase.
     pub(in crate::receiver) fn finish_request_phase<R: Read, W: Write + ?Sized>(
@@ -458,7 +458,7 @@ impl ReceiverContext {
 
     /// Builds the marker-rejecting sink used by the phase-boundary and goodbye
     /// reads, seeded with the highest valid file index so a rejection carries
-    /// upstream's `(%d - %d)` span (`rsync.c:344-350`).
+    /// upstream's `(%d - %d)` span (`rsync.c:350-356`).
     fn no_lazy_flist_sink(&self) -> NoLazyFlist {
         NoLazyFlist::new(StreamRole::Receiver, FlistMarkerSink::last_file_ndx(self))
             .with_first_file_ndx(FlistMarkerSink::first_file_ndx(self))
@@ -469,7 +469,7 @@ impl ReceiverContext {
     ///
     /// Our receiver performs the delete pass inline rather than in a forked
     /// generator, so the counters come from `self.pending_del_stats` plus the
-    /// make-room deletions (upstream: main.c:229-242 `write_del_stats()`).
+    /// make-room deletions (upstream: main.c:251-264 `write_del_stats()`).
     fn write_del_stats<W: Write + ?Sized>(
         &self,
         ndx_write_codec: &mut NdxCodecEnum,
@@ -488,8 +488,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1171-1175` - `do_recv()` parent's final goodbye `NDX_DONE`
-    /// - `main.c:921-945` - `read_final_goodbye()`
+    /// - `main.c:1281-1285` - `do_recv()` parent's final goodbye `NDX_DONE`
+    /// - `main.c:978-1002` - `read_final_goodbye()`
     pub(in crate::receiver) fn handle_goodbye<
         R: Read,
         W: Write + crate::writer::MsgInfoSender + ?Sized,
@@ -512,26 +512,26 @@ impl ReceiverContext {
         writer.flush()?;
 
         if self.protocol.supports_extended_goodbye() {
-            // upstream: main.c:930 read_final_goodbye() calls read_ndx_and_attrs(),
+            // upstream: main.c:987 read_final_goodbye() calls read_ndx_and_attrs(),
             // which is where the sender's NDX_DEL_STATS frame gets drained
-            // (rsync.c:336-342) before NDX_DONE surfaces.
+            // (rsync.c:342-348) before NDX_DONE surfaces.
             match read_marker_aware_ndx(reader, ndx_read_codec, &mut self.no_lazy_flist_sink())? {
                 NdxFrame::Done => {}
-                // upstream: main.c:948 exit_cleanup(RERR_PROTOCOL) (exit 2) - a
+                // upstream: main.c:1005 exit_cleanup(RERR_PROTOCOL) (exit 2) - a
                 // non-NDX_DONE goodbye echo is a protocol violation, tagged so
                 // the core exit-code mapper yields 2 rather than RERR_STREAMIO(12).
                 NdxFrame::File(ndx) => {
-                    // upstream: main.c:947-949 read_final_goodbye().
+                    // upstream: main.c:1004-1006 read_final_goodbye().
                     return Err(protocol::protocol_violation(format!(
                         "Invalid packet at end of run ({ndx}) [receiver]"
                     )));
                 }
             }
 
-            // upstream: main.c:1112-1117 - the receiver sends MSG_BLOCK_STATS
-            // after its NDX_DONE + MSG_STATS, and io.c:1728-1729 has the server
+            // upstream: main.c:1204-1209 - the receiver sends MSG_BLOCK_STATS
+            // after its NDX_DONE + MSG_STATS, and io.c:1840-1841 has the server
             // generator forward it to the client, landing just ahead of the
-            // generator's final goodbye NDX_DONE (main.c:1172). oc's receiver
+            // generator's final goodbye NDX_DONE (main.c:1282). oc's receiver
             // and generator are one process, so the server writes the frame to
             // the client here. A client receiver (pull) keeps the count local,
             // exactly as upstream's never leaves the client's error pipe.
@@ -547,7 +547,7 @@ impl ReceiverContext {
     }
 
     /// Adds `blocks` to the run's touched-block total, saturating at
-    /// `INT64_MAX` like upstream's `int64` counter (fileio.c:236-237).
+    /// `INT64_MAX` like upstream's `int64` counter (fileio.c:254-255).
     pub(in crate::receiver) fn record_touched_blocks(&mut self, blocks: u64) {
         self.touched_blocks_4k = self
             .touched_blocks_4k
@@ -602,11 +602,11 @@ impl ReceiverContext {
     ///
     /// The late delete pass belongs there. The sender writes `MSG_IO_ERROR`
     /// only after its send loop, just before that final `NDX_DONE`
-    /// (sender.c:819-828), and upstream's generator deletes only after the
-    /// receiver has read it: generator.c:2891-2900 waits for the receiver's
-    /// third `MSG_DONE`, sent by main.c:1111 after `recv_files()` returns and
+    /// (sender.c:909-918), and upstream's generator deletes only after the
+    /// receiver has read it: generator.c:3441-3450 waits for the receiver's
+    /// third `MSG_DONE`, sent by main.c:1203 after `recv_files()` returns and
     /// `handle_stats()` has run. The deletions' `NDX_DEL_STATS` then leads the
-    /// goodbye (generator.c:2910-2915).
+    /// goodbye (generator.c:3460-3465).
     pub(in crate::receiver) fn finalize_transfer<
         R: Read,
         W: Write + crate::writer::MsgInfoSender + ?Sized,
@@ -629,7 +629,7 @@ impl ReceiverContext {
         self.flush_daemon_log_rows();
 
         if self.config.connection.client_mode {
-            // upstream: main.c:366-373 - the client receiver reads the sender's
+            // upstream: main.c:388-395 - the client receiver reads the sender's
             // cached raw descriptor counters here and reports them (with read/write
             // swapped) as "Total bytes sent/received". Retain them for the summary
             // instead of discarding, so the figures match the sender exactly rather
@@ -639,15 +639,15 @@ impl ReceiverContext {
 
         after_phases(self, reader, writer)?;
 
-        // upstream: receiver.c:863 - flist_free() of each completed segment.
+        // upstream: receiver.c:931 - flist_free() of each completed segment.
         // Deferred past `after_phases`, whose directory touch-up still reads
         // the entries' names.
         while self.first_segment_idx + 1 < self.ndx_segments.len() {
             self.reclaim_oldest_segment();
         }
 
-        // upstream: receiver.c:1393-1394 and generator.c:3020 print these as
-        // recv_files() and generate_files() return, before main.c:1110-1126
+        // upstream: receiver.c:1560-1561 and generator.c:3478 print these as
+        // recv_files() and generate_files() return, before main.c:1198-1218
         // runs the goodbye exchange. Emitted here, they leave ahead of the
         // goodbye NDX_DONE, so a client still reading the stream prints them.
         debug_log!(Recv, 1, "recv_files finished");
@@ -655,7 +655,7 @@ impl ReceiverContext {
 
         self.handle_goodbye(reader, writer, &mut ndx_write_codec, ndx_read_codec)?;
 
-        // upstream: main.c:1103 do_recv() child path and main.c:1170/1176
+        // upstream: main.c:1191 do_recv() child path and main.c:1280/1286
         // do_recv() parent path both call io_flush(FULL_FLUSH) immediately
         // after the final NDX_DONE write so the kernel ships the goodbye
         // frame (and any trailing multiplexed MSG_INFO frames) before the
@@ -753,7 +753,7 @@ mod genr_debug_emission_tests {
 
     #[test]
     fn generator_starting_matches_upstream() {
-        // upstream: generator.c:2837-2838 - "generator starting pid=%d"
+        // upstream: generator.c:3288-3289 - "generator starting pid=%d"
         init_genr_level1();
         let pid: u32 = 12345;
         debug_log!(Genr, 1, "generator starting pid={}", pid);
@@ -766,7 +766,7 @@ mod genr_debug_emission_tests {
 
     #[test]
     fn recv_generator_per_file_matches_upstream() {
-        // upstream: generator.c:1673-1674 - "recv_generator(%s,%d)"
+        // upstream: generator.c:2014-2015 - "recv_generator(%s,%d)"
         init_genr_level1();
         let name = PathBuf::from("dir/file.txt");
         let ndx: i32 = 7;
@@ -780,7 +780,7 @@ mod genr_debug_emission_tests {
 
     #[test]
     fn generate_files_phase_matches_upstream() {
-        // upstream: generator.c:2932-2934, 2366-2368, 2392-2394
+        // upstream: generator.c:3383-3385, 3377-3379, 3408-3412
         // "generate_files phase=%d" - the phase counter advances 1 -> 2 -> 3
         // across the regular, redo, and protocol-29+ delay-updates phases.
         init_genr_level1();
@@ -799,7 +799,7 @@ mod genr_debug_emission_tests {
 
     #[test]
     fn generate_files_finished_matches_upstream() {
-        // upstream: generator.c:3020-3021 - "generate_files finished"
+        // upstream: generator.c:3478-3480 - "generate_files finished"
         init_genr_level1();
         debug_log!(Genr, 1, "generate_files finished");
         let msgs = genr_messages();
@@ -848,7 +848,7 @@ mod genr_debug_emission_tests {
 
     #[test]
     fn delta_transmission_enabled_matches_upstream() {
-        // upstream: generator.c:2849-2854 - "delta-transmission enabled" when
+        // upstream: generator.c:3300-3305 - "delta-transmission enabled" when
         // whole_file is off (the rolling-checksum delta path is used).
         init_flist_level1();
         debug_log!(Flist, 1, "delta-transmission {}", "enabled");
@@ -861,7 +861,7 @@ mod genr_debug_emission_tests {
 
     #[test]
     fn delta_transmission_disabled_matches_upstream() {
-        // upstream: generator.c:2849-2854 - "delta-transmission disabled for
+        // upstream: generator.c:3300-3305 - "delta-transmission disabled for
         // local transfer or --whole-file" when whole_file is on.
         init_flist_level1();
         debug_log!(

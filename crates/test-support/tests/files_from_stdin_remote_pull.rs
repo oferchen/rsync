@@ -1,9 +1,9 @@
 //! A pull whose `--files-from=-` list arrives on the client's standard input
 //! transfers the listed files.
 //!
-//! upstream: options.c:2678-2679 makes `--files-from=-` descriptor 0 and
-//! main.c:1432-1435 hands it to `start_filesfrom_forwarding()`, so
-//! io.c:455 `forward_filesfrom_data()` is its only reader. The client must not
+//! upstream: options.c:3143-3144 makes `--files-from=-` descriptor 0 and
+//! main.c:1550-1553 hands it to `start_filesfrom_forwarding()`, so
+//! io.c:472 `forward_filesfrom_data()` is its only reader. The client must not
 //! read standard input anywhere else: a second reader finds it at end of file
 //! and forwards an empty list, and the pull then exits 0 having copied
 //! nothing.

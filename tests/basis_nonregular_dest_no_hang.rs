@@ -7,13 +7,13 @@
 //! module runs.
 //!
 //! Upstream 3.5.0 never reaches its own basis open with a non-regular
-//! `fnamecmp`. `generator.c:2148` removes the obstacle first
+//! `fnamecmp`. `generator.c:2595` removes the obstacle first
 //! (`if (statret == 0 && !(stype == FT_REG || (write_devices && stype ==
 //! FT_DEVICE))) { delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE);
 //! statret = -1; }`), and the alt-dest, fuzzy and `--partial-dir` candidates
-//! are each gated on `S_ISREG` (`generator.c:1084`, `generator.c:860,888`,
-//! `generator.c:2175`). By the time `do_open_checklinks(fnamecmp)` runs at
-//! `generator.c:2313` the basis is always a regular file.
+//! are each gated on `S_ISREG` (`generator.c:1312`, `generator.c:936,964`,
+//! `generator.c:2651`). By the time `do_open_checklinks(fnamecmp)` runs at
+//! `generator.c:2789` the basis is always a regular file.
 //!
 //! oc does not have that removal, so it states the invariant at the open
 //! instead: `fast_io::open_basis_nofollow` refuses a non-regular node, and the
@@ -46,7 +46,7 @@
 //! (`crates/fast_io/src/inplace_open.rs`) issues `O_WRONLY|O_CREAT`, which
 //! blocks on a FIFO waiting for a *reader*. That is not a basis open, and
 //! refusing it would not reach upstream's answer either (upstream succeeds with
-//! exit 0 by having deleted the FIFO at `generator.c:2148`). It needs that
+//! exit 0 by having deleted the FIFO at `generator.c:2595`). It needs that
 //! removal, which is a separate change.
 
 #![cfg(unix)]
@@ -167,7 +167,7 @@ fn assert_transfer_landed(output: Option<Output>, dest: &Path, case: &str) {
 }
 
 /// `try_open_file(config.file_path)` - the exact destination, the default path,
-/// no flag required. Upstream deletes the FIFO at `generator.c:2189` and writes
+/// no flag required. Upstream deletes the FIFO at `generator.c:2595` and writes
 /// a fresh regular file; oc declines it as a basis and does the same.
 #[test]
 fn fifo_destination_does_not_park_the_receiver() {
@@ -195,7 +195,7 @@ fn fifo_destination_does_not_park_the_receiver() {
 /// `try_reference_directories` - the second caller. Its `is_file()` check ran
 /// *after* the open, so a FIFO in a `--compare-dest` directory parked the
 /// lookup just as the destination one did. Upstream's `try_dests_reg()` never
-/// opens it: `generator.c:1084` rejects the candidate on
+/// opens it: `generator.c:1312` rejects the candidate on
 /// `!S_ISREG(sxp->st.st_mode)`.
 #[test]
 fn fifo_in_compare_dest_does_not_park_the_basis_lookup() {

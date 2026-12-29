@@ -268,7 +268,7 @@ pub(crate) fn lexically_normalize(path: &std::path::Path) -> std::path::PathBuf 
 ///
 /// Upstream arrives at that string in two steps. `send_file_list()` splits each
 /// operand into a `dir`/`fn` pair and `change_pathname()`s into `dir` before the
-/// `scan_link_stat()` at `flist.c:2937`, which appends onto the `curr_dir` *string*
+/// `scan_link_stat()` at `flist.c:3030`, which appends onto the `curr_dir` *string*
 /// and cleans it lexically - it never re-reads the path from the kernel, so a
 /// symlinked component keeps the spelling the operator typed. `full_fname()`
 /// then prefixes the surviving relative `fn` with `curr_dir` before quoting it:
@@ -295,7 +295,7 @@ pub(crate) fn lexically_normalize(path: &std::path::Path) -> std::path::PathBuf 
 /// ⚠ That arm must be spelled explicitly and must use
 /// [`Path::has_root`](std::path::Path::has_root), NOT `Path::is_absolute` and
 /// NOT the join alone. Upstream tests a leading BYTE (`*fn == '/'`,
-/// `util1.c:1540`), a question about the spelling. `is_absolute()` asks a
+/// `util1.c:1662`), a question about the spelling. `is_absolute()` asks a
 /// different question - "is this absolute on THIS host" - and on Windows a
 /// rooted but prefixless `/no/such/entry` has no drive, so it answers `false`.
 /// Relying on `join` to leave such an operand alone has the same defect from
@@ -306,9 +306,9 @@ pub(crate) fn lexically_normalize(path: &std::path::Path) -> std::path::PathBuf 
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/util1.c:1528-1559` - `full_fname()`; `:1540` is the
+/// - `util1.c:1650-1681` - `full_fname()`; `:1662` is the
 ///   leading-slash test this arm mirrors.
-/// - `rsync-3.5.2/flist.c:2929-2948` - the `dir`/`fn` split and the
+/// - `flist.c:3006-3030` - the `dir`/`fn` split and the
 ///   `change_pathname()` that makes `curr_dir` the operand's parent before
 ///   `scan_link_stat()` runs.
 pub(crate) fn operand_diagnostic_name(path: &std::path::Path) -> std::path::PathBuf {
@@ -333,7 +333,7 @@ pub(crate) fn operand_diagnostic_name(path: &std::path::Path) -> std::path::Path
 /// hands `full_fname()` the raw `dir` half of the operand, so `src/./x/..`
 /// prints as typed after the working directory.
 ///
-/// upstream: `util1.c:1540-1555` - `p1` is `curr_dir`, `p2` is `/` unless
+/// upstream: `util1.c:1662-1677` - `p1` is `curr_dir`, `p2` is `/` unless
 /// `curr_dir` is all slashes, and a rooted name gets neither.
 pub(crate) fn change_dir_diagnostic_name(dir: &std::path::Path) -> std::path::PathBuf {
     if dir.has_root() {

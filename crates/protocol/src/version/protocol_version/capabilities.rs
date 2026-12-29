@@ -45,7 +45,7 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// `exclude.c:1866-1869` `get_rule_prefix()` - the `s`/`r` side modifiers are
+    /// `exclude.c:1886-1889` `get_rule_prefix()` - the `s`/`r` side modifiers are
     /// emitted for transfer only when protocol >= 29
     #[must_use]
     pub const fn supports_sender_receiver_modifiers(self) -> bool {
@@ -71,7 +71,7 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// `exclude.c:1974` `recv_filter_list()` - `xflags = protocol_version >= 29 ? 0 : XFLG_OLD_PREFIXES`
+    /// `exclude.c:1994` `recv_filter_list()` - `xflags = protocol_version >= 29 ? 0 : XFLG_OLD_PREFIXES`
     #[must_use]
     pub const fn uses_old_prefixes(self) -> bool {
         self.as_u8() < 29
@@ -82,7 +82,7 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// `main.c:329` `handle_stats()` - sends flist times only for protocol >= 29
+    /// `main.c:351` `handle_stats()` - sends flist times only for protocol >= 29
     #[must_use]
     pub const fn supports_flist_times(self) -> bool {
         self.as_u8() >= 29
@@ -91,12 +91,12 @@ impl ProtocolVersion {
     /// Returns `true` if this protocol version sends iflags after NDX.
     ///
     /// - Protocol < 29: no iflags on the wire; the reader synthesises
-    ///   `ITEM_TRANSFER | ITEM_MISSING_DATA` (`rsync.c:384-385`)
+    ///   `ITEM_TRANSFER | ITEM_MISSING_DATA` (`rsync.c:390-391`)
     /// - Protocol >= 29: 2-byte iflags follow each NDX on the wire
     ///
     /// # Upstream Reference
     ///
-    /// `sender.c:469-486` - `write_ndx_and_attrs()` sends iflags for protocol >= 29
+    /// `sender.c:483-500` - `write_ndx_and_attrs()` sends iflags for protocol >= 29
     #[must_use]
     pub const fn supports_iflags(self) -> bool {
         self.as_u8() >= 29
@@ -109,7 +109,7 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// `sender.c:499`, `receiver.c:825` - `max_phase = protocol_version >= 29 ? 2 : 1`
+    /// `sender.c:554`, `receiver.c:872` - `max_phase = protocol_version >= 29 ? 2 : 1`
     #[must_use]
     pub const fn supports_multi_phase(self) -> bool {
         self.as_u8() >= 29
@@ -159,8 +159,8 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// `main.c:1310-1311` `start_server()` - the server activates output
-    /// multiplex for protocol >= 23; `main.c:1378` `client_run()` gates the
+    /// `main.c:1424-1425` `start_server()` - the server activates output
+    /// multiplex for protocol >= 23; `main.c:1500` `client_run()` gates the
     /// client's input multiplex on the same threshold.
     #[must_use]
     pub const fn supports_multiplex_io(self) -> bool {
@@ -172,7 +172,7 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// `main.c:1009` - `read_final_goodbye()` (`main.c:921`) is called only for
+    /// `main.c:1066` - `read_final_goodbye()` (`main.c:978`) is called only for
     /// protocol >= 24.
     #[must_use]
     pub const fn supports_goodbye_exchange(self) -> bool {
@@ -188,7 +188,7 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// `compat.c:788` `setup_protocol()` - `need_messages_from_generator` is set
+    /// `compat.c:813` `setup_protocol()` - `need_messages_from_generator` is set
     /// for protocol >= 30.
     #[must_use]
     pub const fn supports_generator_messages(self) -> bool {
@@ -206,10 +206,10 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:1398` `start_filesfrom_forwarding()` -
+    /// - `io.c:1494` `start_filesfrom_forwarding()` -
     ///   `if (protocol_version < 31 && OUT_MULTIPLEXED)` switches the output to
     ///   `MPLX_TO_BUFFERED` before forwarding.
-    /// - `flist.c:2793-2797` `send_file_list()` - the sender mirrors it by
+    /// - `flist.c:2881-2885` `send_file_list()` - the sender mirrors it by
     ///   reading the names with its input switched to `MPLX_TO_BUFFERED`.
     #[must_use]
     pub const fn forwards_files_from_unmultiplexed(self) -> bool {
@@ -223,8 +223,8 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// `main.c:933` `read_final_goodbye()` - protocol >= 31 performs the extra
-    /// `NDX_DONE` round-trip; `main.c:1312` sends `MSG_IO_TIMEOUT` for >= 31.
+    /// `main.c:990` `read_final_goodbye()` - protocol >= 31 performs the extra
+    /// `NDX_DONE` round-trip; `main.c:1429` sends `MSG_IO_TIMEOUT` for >= 31.
     #[must_use]
     pub const fn supports_extended_goodbye(self) -> bool {
         self.as_u8() >= 31
@@ -261,7 +261,7 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// upstream: compat.c:101-113 `valid_compressions_items[]` - zstd first
+    /// upstream: compat.c:105-117 `valid_compressions_items[]` - zstd first
     /// when `SUPPORT_ZSTD` is defined; vstring negotiation gated on protocol
     /// >= 30 via `do_negotiated_strings`.
     #[must_use]
@@ -278,7 +278,7 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// upstream: compat.c:750-752 `setup_protocol()` - `do_negotiated_strings`
+    /// upstream: compat.c:766-768 `setup_protocol()` - `do_negotiated_strings`
     /// is set from the client's `-e` `v` letter inside the protocol >= 30 branch.
     #[must_use]
     pub const fn supports_checksum_negotiation(self) -> bool {
@@ -292,8 +292,8 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// upstream: generator.c:2953,2911 - `write_del_stats()` is sent only for
-    /// protocol >= 31; read by `read_del_stats()` (main.c:244).
+    /// upstream: generator.c:3411,3461 - `write_del_stats()` is sent only for
+    /// protocol >= 31; read by `read_del_stats()` (main.c:266).
     #[must_use]
     pub const fn supports_delete_stats(self) -> bool {
         self.as_u8() >= 31
@@ -308,9 +308,9 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// upstream: compat.c:720-721 `setup_protocol()` - `CF_INC_RECURSE` is only
+    /// upstream: compat.c:736-737 `setup_protocol()` - `CF_INC_RECURSE` is only
     /// offered in the protocol >= 30 branch; `set_allow_inc_recurse()`
-    /// (compat.c:162) decides whether it is allowed.
+    /// (compat.c:167) decides whether it is allowed.
     #[must_use]
     pub const fn supports_inc_recurse(self) -> bool {
         self.as_u8() >= 30
@@ -321,9 +321,9 @@ impl ProtocolVersion {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1113` - `do_recv()` sends it only when `protocol_version >= 33`
-    /// - `io.c:1724` - `read_a_msg()` rejects it when `protocol_version < 33`
-    /// - `main.c:446` - `output_summary()` prints the line when `>= 33`
+    /// - `main.c:1205` - `do_recv()` sends it only when `protocol_version >= 33`
+    /// - `io.c:1836` - `read_a_msg()` rejects it when `protocol_version < 33`
+    /// - `main.c:468` - `output_summary()` prints the line when `>= 33`
     #[must_use]
     pub const fn supports_block_stats(self) -> bool {
         self.as_u8() >= 33

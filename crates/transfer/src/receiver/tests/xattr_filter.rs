@@ -1,6 +1,6 @@
 //! The generator's destination xattr read honours `x`-modifier filter rules.
 //!
-//! upstream: `xattrs.c:262-269` - `saw_xattr_filter` is a global consulted
+//! upstream: `xattrs.c:265-272` - `saw_xattr_filter` is a global consulted
 //! inside `rsync_xal_get()` on *every* call, so it screens the generator's
 //! destination read exactly as it screens the sender's source read. An
 //! excluded name is therefore invisible to `xattr_diff()` on both sides and
@@ -14,7 +14,7 @@ use super::support::{test_config, test_handshake};
 
 /// The on-disk spelling the filter has to match: upstream feeds
 /// `name_is_excluded()` the *local* name it read from `listxattr`
-/// (`xattrs.c:246-251`). Linux exposes namespaced names, every other unix a
+/// (`xattrs.c:261-266`). Linux exposes namespaced names, every other unix a
 /// flat one, so the `user.` prefix is Linux-only.
 fn local_name(base: &str) -> String {
     if cfg!(target_os = "linux") {
@@ -60,7 +60,7 @@ fn receiver_with(rules: Vec<::filters::FilterRule>) -> ReceiverContext {
 /// read, the excluded attribute survives on the destination list alone and
 /// `xattr_diff()` reports a change that upstream never reports - and that no
 /// transfer could settle, since the same filter stops the receiver from ever
-/// removing it (`xattrs.c:1096`).
+/// removing it (`xattrs.c:1125`).
 #[test]
 fn an_excluded_name_does_not_flip_the_x_column() {
     let dir = TempDir::new().expect("temp dir");

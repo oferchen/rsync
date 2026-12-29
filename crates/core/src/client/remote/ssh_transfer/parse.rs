@@ -30,7 +30,7 @@ pub(super) type SshInvocationResult = (
 
 /// The path a remote-shell operand sends: `.` for an empty one.
 ///
-/// upstream: main.c:1559 and :1606 turn an empty remote arg into a dot dir.
+/// upstream: main.c:1740 and :1796 turn an empty remote arg into a dot dir.
 fn remote_path(operand: &RemoteOperand) -> &OsStr {
     match operand.path() {
         path if path.is_empty() => OsStr::new("."),
@@ -40,7 +40,7 @@ fn remote_path(operand: &RemoteOperand) -> &OsStr {
 
 /// Parses a `[USER@]HOST:PATH` operand after checking its host token.
 fn parse_operand(operand: &OsStr) -> Result<RemoteOperand, ClientError> {
-    // The dash-led host refusal (main.c:1640-1643) comes first, as in 3.5.2.
+    // The dash-led host refusal (main.c:1830-1833) comes first, as in 3.5.2.
     let parsed = parse_ssh_operand(operand)
         .map_err(|e| remote_operand_error("invalid remote operand", &e))?;
     check_operand_host(operand).map_err(|text| invalid_argument_error(text, 1))?;
@@ -104,7 +104,7 @@ pub(in crate::client::remote) fn parse_remote_operands(
 /// These paths are recorded as implied includes so the receiver can reject any
 /// file-list name the remote sender was never asked for (CVE-2022-29154).
 /// Mirrors upstream `check_for_hostspec()`, which returns the operand's path
-/// portion before `add_implied_include()` records it (main.c:1581,1605).
+/// portion before `add_implied_include()` records it (main.c:1775,1799).
 pub(in crate::client::remote) fn remote_operand_source_paths(
     operands: &RemoteOperands,
 ) -> Result<Vec<String>, ClientError> {
@@ -128,7 +128,7 @@ pub(in crate::client::remote) fn remote_operand_source_paths(
 mod tests {
     use super::*;
 
-    /// upstream: main.c:1640-1643 refuses a dash-led host, after stripping
+    /// upstream: main.c:1830-1833 refuses a dash-led host, after stripping
     /// `user@`, with this exact line and RERR_SYNTAX. Without the refusal the
     /// host reaches the remote shell's argv, where `-oProxyCommand=...` runs a
     /// command.

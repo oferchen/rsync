@@ -35,7 +35,7 @@ fn call_create_hardlinks<W: crate::writer::MsgInfoSender + ?Sized>(
 
 /// `emit_hardlink_follower_itemize` took a `dest_dir` plus a
 /// `#[cfg(unix)]` sandbox so it can skip an already-linked follower
-/// (HL-2 / upstream `hlink.c:215-227`). Route every test call through this
+/// (HL-2 / upstream `hlink.c:229-241`). Route every test call through this
 /// cfg-aware shim rather than gating each site.
 fn call_emit_follower_itemize<W: std::io::Write + ?Sized>(
     ctx: &ReceiverContext,
@@ -549,7 +549,7 @@ fn create_hardlinks_multiple_followers_same_group() {
 /// `atomic_create()` sends it to `delete_item()`, whose `rmdir` clears an
 /// empty one, and the link is made.
 ///
-/// upstream: generator.c:2512-2526 atomic_create(), delete.c:222-226
+/// upstream: generator.c:2951-2965 atomic_create(), delete.c:313-321
 #[cfg(unix)]
 #[test]
 fn create_hardlinks_replaces_an_empty_directory_obstacle() {
@@ -584,7 +584,7 @@ fn create_hardlinks_replaces_an_empty_directory_obstacle() {
 /// directory stays, the run goes on, and the tracker is handed back for
 /// later segments.
 ///
-/// upstream: delete.c:178-181, delete.c:273-286
+/// upstream: delete.c:260-263, delete.c:384-397
 #[cfg(unix)]
 #[test]
 fn create_hardlinks_reports_a_refused_obstacle_and_continues() {
@@ -620,7 +620,7 @@ fn create_hardlinks_reports_a_refused_obstacle_and_continues() {
 /// A `--delay-updates` leader is committed under the `.~tmp~` partial-dir and is
 /// renamed to its final path only in phase 2 by `handle_delayed_updates`. A
 /// follower may be hard-linked to it only *after* that rename - upstream
-/// `receiver.c:874-875` (the phase-2 `handle_delayed_updates()` rename) then
+/// `receiver.c:948-949` (the phase-2 `handle_delayed_updates()` rename) then
 /// (`send_msg_success` -> `finish_hard_link`). `create_hardlinks` links the
 /// follower against the leader's FINAL path (`dest_dir.join(rel)`), so if it ran
 /// before the delayed rename the follower's `linkat` would target a leader still
@@ -742,7 +742,7 @@ fn pull_receiver_with_hardlinks(entries: Vec<FileEntry>) -> ReceiverContext {
 /// receiver must forward its itemize record (`NDX + iflags + xname`)
 /// explicitly; otherwise the pushing client's sender has nothing to render and
 /// the follower's `hf...` / `=> leader` row is silently dropped.
-/// This pins the exact wire shape upstream emits (`generator.c:622-628`,
+/// This pins the exact wire shape upstream emits (`generator.c:668-674`,
 /// `hlink.c:232-248`) and proves the peer's own sender decoder round-trips it.
 #[test]
 fn server_push_emits_follower_ndx_iflags_and_leader_xname() {
@@ -981,7 +981,7 @@ fn itemize_pass_remembers_only_followers_whose_name_is_free() {
 
 /// A group whose first members the generator skipped is linked to the member
 /// that stood in for them, and the skipped ones are left as they are
-/// (hlink.c:601-607 `FLAG_SKIP_HLINK`, hlink.c:313-324 "virtual first").
+/// (hlink.c:618-631 `FLAG_SKIP_HLINK`, hlink.c:313-324 "virtual first").
 /// `leader.txt` and `skipped.txt` were skipped; `stand-in.txt` was transferred
 /// in their place, so `orphan.txt` links to it and its record names it.
 #[cfg(unix)]
@@ -1126,7 +1126,7 @@ fn server_push_without_followers_emits_nothing() {
 /// the follower to its leader (a re-run) must forward NOTHING for that
 /// follower. Upstream `hlink.c:229-241` itemizes an up-to-date follower with
 /// `ITEM_LOCAL_CHANGE | ITEM_XNAME_FOLLOWS` and an EMPTY xname; neither flag is
-/// significant (`rsync.h:258-259`), so the `generator.c:601` emit gate is false
+/// significant (`rsync.h:270-271`), so the `generator.c:684` emit gate is false
 /// and no wire record is written. Emitting one here would make the pushing
 /// client's sender print a spurious `hf...` row on every unchanged re-run.
 #[cfg(unix)]
@@ -1166,7 +1166,7 @@ fn server_push_skips_up_to_date_follower_on_wire() {
 /// HL-2 companion: a first-time transfer (destination leader present, follower
 /// not yet linked) MUST still forward the follower's itemize record carrying a
 /// non-empty leader xname - the `atomic_create` path at upstream
-/// `hlink.c:244-251`, whose `(xname && *xname)` makes the `generator.c:588`
+/// `hlink.c:244-251`, whose `(xname && *xname)` makes the `generator.c:671`
 /// gate true. This pins that the up-to-date gate narrows emission without
 /// suppressing genuinely new followers.
 #[cfg(unix)]
@@ -1226,7 +1226,7 @@ fn server_push_emits_new_follower_when_not_yet_linked() {
 }
 
 /// The peer's sender echoes every non-transfer item back (upstream
-/// `sender.c:581-587`), but the request-count-driven pipeline response loop
+/// `sender.c:637-646`), but the request-count-driven pipeline response loop
 /// never reads them. If they are not drained at the phase boundary, the first
 /// `read_expected_ndx_done` reads a follower echo's NDX instead of NDX_DONE and
 /// aborts with a protocol error (the exit-10 `hardlinks` testsuite failure).
@@ -1278,7 +1278,7 @@ fn phase_done_read_drains_pending_follower_echoes() {
 }
 
 /// A non-UTF-8 leader name must reach the xname as its raw bytes. Upstream
-/// writes `f_name()` verbatim (`generator.c:597`); an empty xname tells the
+/// writes `f_name()` verbatim (`generator.c:680`); an empty xname tells the
 /// peer the follower is already linked, so a lossy name drops the `=> leader`
 /// half of the row.
 #[cfg(unix)]

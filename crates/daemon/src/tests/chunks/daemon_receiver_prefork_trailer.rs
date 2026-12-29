@@ -2,10 +2,10 @@
 /// of the lone `Receiver`, the one process a receiving module is until
 /// do_recv() forks.
 ///
-/// upstream: compat.c:691-697 - `--fuzzy requires protocol 29 or higher` and
+/// upstream: compat.c:706-714 - `--fuzzy requires protocol 29 or higher` and
 /// `exit_cleanup(RERR_PROTOCOL)`, reached from start_server()'s
-/// setup_protocol() (main.c:1308) long before the fork (main.c:1077), so
-/// who_am_i() answers `Receiver` (rsync.c:994). A 3.5.2 daemon logs, for a
+/// setup_protocol() (main.c:1422) long before the fork (main.c:1141), so
+/// who_am_i() answers `Receiver` (rsync.c:1081). A 3.5.2 daemon logs, for a
 /// `--fuzzy --protocol=28` push:
 ///
 /// ```text
@@ -58,10 +58,10 @@ fn daemon_receiver_refused_before_the_fork_logs_a_receiver_trailer() {
     reader.read_line(&mut line).expect("module acknowledgement");
     assert_eq!(line, "@RSYNCD: OK\n");
 
-    // upstream: clientserver.c:261-262, io.c:1493 read_args() - below
+    // upstream: clientserver.c:284-285, io.c:1594 read_args() - below
     // protocol 30 the arguments are newline-terminated and an empty line ends
     // them. `--fuzzy` travels as the `y` of the short option string
-    // (options.c:2891-2892 server_options()).
+    // (options.c:3380-3381 server_options()).
     stream
         .write_all(b"--server\n-ry\n.\nmod/\n\n")
         .expect("send server arguments");

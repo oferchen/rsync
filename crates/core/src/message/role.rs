@@ -13,9 +13,9 @@ pub enum Role {
     /// Client receiver before it forks into receiver and generator
     /// (`[Receiver=…]`).
     ///
-    /// upstream: rsync.c:987-995 `who_am_i()` returns `"Receiver"` while none
+    /// upstream: rsync.c:1074-1082 `who_am_i()` returns `"Receiver"` while none
     /// of `am_sender`, `am_generator` or `am_receiver` is set, which on a pull
-    /// client is everything before main.c:1077 `do_recv()` forks.
+    /// client is everything before main.c:1141 `do_recv()` forks.
     PreForkReceiver,
     /// Generator role (`[generator=…]`).
     Generator,
@@ -35,22 +35,22 @@ pub enum Role {
 pub enum ProcessPhase {
     /// `parse_arguments()` has not returned yet.
     ///
-    /// upstream: options.c:98 `am_starting_up = 1`.
-    /// It is cleared by `am_starting_up = 0` at options.c:2735
-    /// (options.c:1635 for a daemon's own command line).
+    /// upstream: options.c:103 `am_starting_up = 1`.
+    /// It is cleared by `am_starting_up = 0` at options.c:3223
+    /// (options.c:1867 for a daemon's own command line).
     StartingUp,
     /// Options are parsed and a receiving side is still one process.
     ///
-    /// upstream: main.c:117-118 - `am_receiver` and `am_generator` are "only
+    /// upstream: main.c:135-136 - `am_receiver` and `am_generator` are "only
     /// set to 1 after the receiver/generator fork".
     BeforeFork,
     /// The parent `do_recv()` leaves running after its fork.
     ///
-    /// upstream: main.c:1142 `am_generator = 1`.
+    /// upstream: main.c:1236 `am_generator = 1`.
     ForkedGenerator,
     /// The child `do_recv()` forks to receive the file data.
     ///
-    /// upstream: main.c:1083-1084 `am_receiver = 1`.
+    /// upstream: main.c:1156-1157 `am_receiver = 1`.
     ForkedReceiver,
 }
 
@@ -64,7 +64,7 @@ impl Role {
     /// so all three name the process upstream would. A sender never forks:
     /// its tag is the same in every phase past start-up.
     ///
-    /// upstream: rsync.c:987-995 who_am_i() - `am_starting_up` answers
+    /// upstream: rsync.c:1074-1082 who_am_i() - `am_starting_up` answers
     /// `"server"` or `"client"`; past it `am_sender`, `am_generator` and
     /// `am_receiver` are tested in that order and `"Receiver"` is what is left
     /// for the pre-forked receiver.
@@ -321,12 +321,12 @@ mod tests {
         assert!(msg.contains("unrecognised"));
     }
 
-    /// WHY: the tag is upstream's `who_am_i()` (rsync.c:987-995), row for row.
+    /// WHY: the tag is upstream's `who_am_i()` (rsync.c:1074-1082), row for row.
     /// `am_starting_up` wins over everything and only then does `am_server`
     /// matter; past it a sender is `sender` whatever the phase, and a
     /// receiving side is the capitalised `Receiver` until `do_recv()` forks
-    /// (main.c:1077), then `generator` in the parent (main.c:1142) and
-    /// `receiver` in the child (main.c:1084). A receiving server that fails
+    /// (main.c:1141), then `generator` in the parent (main.c:1236) and
+    /// `receiver` in the child (main.c:1157). A receiving server that fails
     /// before the fork is therefore never `generator`.
     #[test]
     fn who_am_i_follows_upstream_row_for_row() {

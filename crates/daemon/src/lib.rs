@@ -146,7 +146,7 @@
 //! reader.read_line(&mut line)?;
 //! assert!(line.starts_with("@ERROR:"));
 //! // Upstream never follows @ERROR with @RSYNCD: EXIT: the client treats
-//! // @ERROR as fatal (clientserver.c:424-430), so the socket just closes.
+//! // @ERROR as fatal (clientserver.c:462-468), so the socket just closes.
 //! line.clear();
 //! assert_eq!(reader.read_line(&mut line)?, 0);
 //! # Ok(())

@@ -50,7 +50,7 @@ pub(super) fn is_unsupported_error(e: &io::Error) -> bool {
 /// exacl 0.13.0's `path_err()` (src/failx.rs:60-62) rebuilds the OS error as
 /// `File "<path>": <error>`, so the errno survives only as the rendered
 /// ` (os error N)` suffix. Upstream prints `strerror(errno) (errno)` for a
-/// failed `sys_acl_get_file()` (acls.c:752-755), which needs the number back.
+/// failed `sys_acl_get_file()` (acls.c:754-757), which needs the number back.
 pub(super) fn with_os_errno(error: io::Error) -> io::Error {
     logging::errno_in_message(&error).map_or(error, io::Error::from_raw_os_error)
 }

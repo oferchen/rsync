@@ -25,9 +25,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `io.c:2541-2585` - `write_ndx()` function
-//! - `io.c:2588-2630` - `read_ndx()` function
-//! - `rsync.h:316-319` - NDX constant definitions
+//! - `io.c:2676-2720` - `write_ndx()` function
+//! - `io.c:2723-2765` - `read_ndx()` function
+//! - `rsync.h:322-325` - NDX constant definitions
 
 use protocol::codec::{
     LegacyNdxCodec, ModernNdxCodec, NDX_DEL_STATS, NDX_DONE, NDX_FLIST_EOF, NDX_FLIST_OFFSET,
@@ -42,25 +42,25 @@ mod ndx_constants {
     /// Verify NDX constant values match rsync upstream definitions.
     #[test]
     fn constants_match_upstream_rsync_definitions() {
-        // rsync.h:316 - #define NDX_DONE -1
-        assert_eq!(NDX_DONE, -1, "NDX_DONE must be -1 per rsync.h:285");
+        // rsync.h:322 - #define NDX_DONE -1
+        assert_eq!(NDX_DONE, -1, "NDX_DONE must be -1 per rsync.h:297");
 
-        // rsync.h:317 - #define NDX_FLIST_EOF -2
+        // rsync.h:323 - #define NDX_FLIST_EOF -2
         assert_eq!(
             NDX_FLIST_EOF, -2,
-            "NDX_FLIST_EOF must be -2 per rsync.h:286"
+            "NDX_FLIST_EOF must be -2 per rsync.h:298"
         );
 
-        // rsync.h:318 - #define NDX_DEL_STATS -3
+        // rsync.h:324 - #define NDX_DEL_STATS -3
         assert_eq!(
             NDX_DEL_STATS, -3,
-            "NDX_DEL_STATS must be -3 per rsync.h:287"
+            "NDX_DEL_STATS must be -3 per rsync.h:299"
         );
 
-        // rsync.h:319 - #define NDX_FLIST_OFFSET -101
+        // rsync.h:325 - #define NDX_FLIST_OFFSET -101
         assert_eq!(
             NDX_FLIST_OFFSET, -101,
-            "NDX_FLIST_OFFSET must be -101 per rsync.h:288"
+            "NDX_FLIST_OFFSET must be -101 per rsync.h:300"
         );
     }
 

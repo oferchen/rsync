@@ -105,7 +105,7 @@ fn apply_cvs_merge_bang_clears_the_list() {
     );
 }
 
-/// upstream: exclude.c:1772 parse_filter_file() splits a word-split file at C
+/// upstream: exclude.c:1786 parse_filter_file() splits a word-split file at C
 /// `isspace`; U+00A0 is not one, so `foo\u{a0}bar` stays one pattern while a
 /// vertical tab separates.
 #[test]

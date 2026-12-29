@@ -1,10 +1,10 @@
 //! A local `--no-whole-file` delta whose phase-1 strong sum false-matches a
 //! block must fail verification and be resent with full-width sums.
 //!
-//! upstream: generator.c:782-791 `sum_sizes_sqroot()` truncates the strong
-//! sum to 2 bytes for a small basis; receiver.c:534 fails the whole-file
-//! check, receiver.c:1350-1375 warns and queues the phase-2 resend, and
-//! generator.c:2650 resends with `SUM_LENGTH`.
+//! upstream: generator.c:836-845 `sum_sizes_sqroot()` truncates the strong
+//! sum to 2 bytes for a small basis; receiver.c:561 fails the whole-file
+//! check, receiver.c:1512-1537 warns and queues the phase-2 resend, and
+//! generator.c:3140 resends with `SUM_LENGTH`.
 //!
 //! The fixture is the one upstream 3.5.1 reproduces with
 //! `-I --no-whole-file --checksum-seed=1 --checksum-choice=md5`: the source's
@@ -80,7 +80,7 @@ fn false_match_is_discarded_and_redone() {
     );
 }
 
-/// upstream: receiver.c:1352-1358 - an in-place update is "retained".
+/// upstream: receiver.c:1514-1520 - an in-place update is "retained".
 #[test]
 fn in_place_false_match_is_retained_and_redone() {
     let (stderr, reconstructed) = run(&["--inplace"]);
@@ -92,7 +92,7 @@ fn in_place_false_match_is_retained_and_redone() {
     );
 }
 
-/// upstream: receiver.c:1318-1333 nulls `partialptr` once the failed temp is
+/// upstream: receiver.c:1478-1493 nulls `partialptr` once the failed temp is
 /// saved, so the line still says "discarded" under `--partial-dir`.
 #[test]
 fn partial_dir_false_match_still_reads_discarded() {

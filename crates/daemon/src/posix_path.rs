@@ -279,7 +279,7 @@ pub(crate) fn resolve_daemon_path(value: &Path) -> io::Result<PathBuf> {
 /// Resolves a module `path` for the session that serves it.
 ///
 /// upstream splits a `/./` inside-chroot marker off the configured string
-/// before any of it is opened (clientserver.c:897-918), so only the part
+/// before any of it is opened (clientserver.c:937-958), so only the part
 /// before the marker goes through the mapping and the marker survives for the
 /// chroot split; the inner part stays relative to it. Without `use_chroot`
 /// the marker has no meaning.

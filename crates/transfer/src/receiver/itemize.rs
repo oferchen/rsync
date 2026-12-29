@@ -76,7 +76,7 @@ pub(in crate::receiver) struct VirtualFirst {
     /// The members whose failed stat is not reported yet, because a later
     /// member may still be transferred and linked to them.
     ///
-    /// upstream: generator.c:2255-2259 `FLAG_HLINK_WAIT`.
+    /// upstream: generator.c:2690-2695 `FLAG_HLINK_WAIT`.
     waiting: Vec<usize>,
 }
 
@@ -95,8 +95,8 @@ impl ReceiverContext {
     /// the next member of its group is decided in its place and the link
     /// pass leaves this one as it is.
     ///
-    /// upstream: generator.c:2585-2606 handle_skipped_hlink() ->
-    /// hlink.c:601-607 skip_hard_link() sets `FLAG_SKIP_HLINK`.
+    /// upstream: generator.c:3019-3052 handle_skipped_hlink() ->
+    /// hlink.c:618-631 skip_hard_link() sets `FLAG_SKIP_HLINK`.
     pub(in crate::receiver) fn note_hardlink_skipped(&self, idx: usize, entry: &FileEntry) {
         if self.config.flags.hard_links && entry.hlinked() && entry.hardlink_idx().is_some() {
             self.hardlink_skipped.borrow_mut().insert(idx);
@@ -109,7 +109,7 @@ impl ReceiverContext {
     /// it. The next member of its group is decided as usual, and this one is
     /// linked to whichever member ends up at the destination.
     ///
-    /// upstream: generator.c:2197-2202 - `try_dests_reg()` returning -2 goes
+    /// upstream: generator.c:2631-2637 - `try_dests_reg()` returning -2 goes
     /// to `cleanup` without `handle_skipped_hlink()`.
     pub(in crate::receiver) fn note_hardlink_deferred(&self, idx: usize, entry: &FileEntry) {
         if !self.config.flags.hard_links || !entry.hlinked() {
@@ -132,7 +132,7 @@ impl ReceiverContext {
     /// Records that the hard-linked entry at `idx` cannot be stat'ed at the
     /// destination and waits for a later member of its group.
     ///
-    /// upstream: generator.c:2255-2259 `recv_generator()` sets
+    /// upstream: generator.c:2690-2695 `recv_generator()` sets
     /// `FLAG_HLINK_WAIT` before it looks at the errno.
     pub(in crate::receiver) fn note_hardlink_waits(&self, idx: usize, entry: &FileEntry) {
         self.note_hardlink_deferred(idx, entry);
@@ -302,13 +302,13 @@ impl ReceiverContext {
     /// client receiver (a pull, where oc is the generator/receiver on the
     /// client) writes the row to its own stdout (see [`Self::emit_itemize`]); a
     /// server receiver (the remote end of a push) produces no client-visible
-    /// row, since upstream `log.c:954` gates the `FCLIENT` write on `!am_server`
+    /// row, since upstream `log.c:1149` gates the `FCLIENT` write on `!am_server`
     /// and the push row is printed by the client's sender instead.
     #[must_use]
     pub(in crate::receiver) const fn should_emit_itemize(&self) -> bool {
         // A custom `--out-format` on a pull also drives one client-visible row
         // per logged entry (upstream `log_item` fires whenever `stdout_format`
-        // is set, log.c:869), so the same itemize call sites must run; the row
+        // is set, log.c:1149), so the same itemize call sites must run; the row
         // is then collected as an event rather than written as a string (see
         // [`Self::record_itemize`] / [`Self::collect_out_format_events`]).
         self.config.flags.info_flags.itemize || self.collect_out_format_events()
@@ -317,10 +317,10 @@ impl ReceiverContext {
     /// Returns whether this receiver itemizes every entry to the peer's
     /// sender, whatever output the client asked for.
     ///
-    /// upstream: generator.c:2809-2810 - at protocol >= 29 the generator sets
+    /// upstream: generator.c:3257-3258 - at protocol >= 29 the generator sets
     /// `itemizing = 1` unconditionally, on a client as on a server, so each
     /// significant entry's `NDX + iflags` reaches the sender. A pushing
-    /// client's sender prints it under `-v` as well as `-i` (sender.c:292
+    /// client's sender prints it under `-v` as well as `-i` (sender.c:303
     /// maybe_log_item()); a server's sender logs it. Only the wire half
     /// applies here; a client-mode receiver also prints its own rows.
     #[must_use]
@@ -337,18 +337,18 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3236-3249` - `recv_file_list()` bumps the per-type counters
+    /// - `flist.c:3339-3352` - `recv_file_list()` bumps the per-type counters
     ///   in its read loop; a regular file is "Already counted" by the caller's
     ///   total.
-    /// - `flist.c:1613-1614` - `recv_file_entry()` adds the length of a regular
+    /// - `flist.c:1639-1640` - `recv_file_entry()` adds the length of a regular
     ///   file or symlink to `stats.total_size`.
     pub(in crate::receiver) fn count_received_entry(&mut self, entry: &protocol::flist::FileEntry) {
         self.received_files_total += 1;
         let (dirs, symlinks, devices, specials) = &mut self.received_type_counts;
-        // upstream: flist.c:3247-3260 - the final `else` counts every other
+        // upstream: flist.c:3339-3352 - the final `else` counts every other
         // mode as special, including the mode-0 placeholder a
         // `--delete-missing-args` sender emits. The sender tallies with an
-        // explicit IS_SPECIAL (flist.c:745), so only the receiver counts it.
+        // explicit IS_SPECIAL (flist.c:766), so only the receiver counts it.
         if entry.is_dir() {
             *dirs += 1;
         } else if entry.is_symlink() {
@@ -375,7 +375,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:391-415` - `output_itemized_counts()` derives `reg` as the
+    /// - `main.c:413-437` - `output_itemized_counts()` derives `reg` as the
     ///   total minus the other four categories.
     pub(in crate::receiver) const fn file_type_counts(&self) -> (u64, u64, u64, u64) {
         self.received_type_counts
@@ -386,7 +386,7 @@ impl ReceiverContext {
     /// after the transfer loop, because incremental recursion keeps appending
     /// sub-list segments until then.
     ///
-    /// upstream: flist.c:3346 - `stats.num_files += flist->used` per
+    /// upstream: flist.c:3438 - `stats.num_files += flist->used` per
     /// `recv_file_list()` call, sub-lists included.
     pub(in crate::receiver) fn apply_received_list_counts(
         &self,
@@ -412,11 +412,11 @@ impl ReceiverContext {
 
     /// Computes the itemize flags for an existing (already-present) directory
     /// by comparing its current on-disk metadata against the sender's file-list
-    /// entry, mirroring upstream `generator.c:1906-1909` -> `itemize()` for the
+    /// entry, mirroring upstream `generator.c:2305-2308` -> `itemize()` for the
     /// `statret == 0` directory branch.
     ///
     /// Upstream's `itemize()` sets `ITEM_REPORT_TIME` for a directory whenever
-    /// `mtime_differs(&sxp->st, file)` (`generator.c:532-536`, `keep_time` true
+    /// `mtime_differs(&sxp->st, file)` (`generator.c:615-619`, `keep_time` true
     /// for a dir under `--times`), independent of `--checksum`: the transfer
     /// root `.` therefore emits `.d..t......` when the destination directory
     /// mtime differs from the source. The previous receiver behaviour passed
@@ -443,9 +443,9 @@ impl ReceiverContext {
     /// Upstream's `itemize()` sets `ITEM_REPORT_TIME` for an up-to-date symlink
     /// (same target) whenever the link's own mtime differs from the sender and
     /// times are preserved for links - `keep_time = !omit_link_times` at
-    /// `generator.c:521-525`, compared at `generator.c:532-536`. The up-to-date
+    /// `generator.c:599-603`, compared at `generator.c:615-619`. The up-to-date
     /// branch still calls `itemize(fname, file, ndx, 0, &sx, 0, 0, NULL)`
-    /// (`generator.c:1966-1970`), so an mtime-only difference prints
+    /// (`generator.c:2406-2410`), so an mtime-only difference prints
     /// `.L..t......`. The previous receiver behaviour passed `iflags == 0` for
     /// every up-to-date symlink, so that row was never produced.
     ///
@@ -472,20 +472,20 @@ impl ReceiverContext {
     /// (`./`) for this run.
     ///
     /// Upstream emits a directory's `-v` name only when `set_file_attrs()`
-    /// changed it (`generator.c:1895-1897`). For the implied root `.` that is
+    /// changed it (`generator.c:2331-2334`). For the implied root `.` that is
     /// true when oc created the destination root (`FLAG_DIR_CREATED`,
-    /// `main.c:824-826`) or when the root's pre-transfer attributes differ from
+    /// `main.c:878-880`) or when the root's pre-transfer attributes differ from
     /// the source entry. Must be consulted BEFORE `create_directories` applies
     /// the root's metadata (and before child mkdirs bump the root mtime), so the
     /// stat reflects the pre-transfer state - the same pre-mkdir gate the `-i`
     /// root row uses (see `existing_dir_iflags`).
     ///
     /// A destination root that is absent pre-transfer is still named: upstream
-    /// "creates" it even under `--dry-run` (`main.c:808-829`; `do_mkdir` is a
+    /// "creates" it even under `--dry-run` (`main.c:857-883`; `do_mkdir` is a
     /// dry-run no-op, syscall.c), `FLAG_DIR_CREATED` then forces `statret = -1`
-    /// (`generator.c:1853-1854`) and `set_file_attrs()` returns 1 for the
-    /// missing dest under dry-run (`rsync.c:524-525`), so the `./` row prints.
-    /// `--list-only` never reaches `get_local_name()`'s mkdir (`main.c:756`),
+    /// (`generator.c:2289-2290`) and `set_file_attrs()` returns 1 for the
+    /// missing dest under dry-run (`rsync.c:532-533`), so the `./` row prints.
+    /// `--list-only` never reaches `get_local_name()`'s mkdir (`main.c:785`),
     /// so no row is added there.
     pub(in crate::receiver) fn root_verbose_name_emit(&self, dest_dir: &std::path::Path) -> bool {
         if self.dest_root == crate::receiver::dest_root::DestRoot::Created {
@@ -508,7 +508,7 @@ impl ReceiverContext {
 
     /// Builds the plain-`-v` directory NAME lines (bare `path/`, no newline)
     /// keyed by flist index, gated exactly as upstream gates the directory name
-    /// output at `generator.c:1895-1897`: a directory prints only when
+    /// output at `generator.c:2331-2334`: a directory prints only when
     /// `set_file_attrs()` changed it - i.e. it was newly created or its
     /// pre-transfer attributes differ from the source entry.
     ///
@@ -545,7 +545,7 @@ impl ReceiverContext {
             .enumerate()
             .map(|(i, entry)| (start + i, entry))
             .filter_map(|(idx, entry)| {
-                // upstream: generator.c:1848 returns before itemize() for an
+                // upstream: generator.c:2238 returns before itemize() for an
                 // implied parent, so it is never named.
                 if !entry.is_dir() || self.skips_implied_dir(entry) {
                     return None;
@@ -574,7 +574,7 @@ impl ReceiverContext {
                     Ok(_) => true,
                     // Absent pre-transfer: the dir will be created (named), or
                     // this is a list-only/dry-run with no destination tree.
-                    // upstream: generator.c:1792-1798 - --existing skips an
+                    // upstream: generator.c:2163-2175 - --existing skips an
                     // absent dir before set_file_attrs(), so it is never named.
                     Err(_) => {
                         !self.config.file_selection.existing_only || self.config.flags.list_only
@@ -598,7 +598,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:925-935` - `stats.created_files++` plus the per-mode
+    /// - `receiver.c:999-1009` - `stats.created_files++` plus the per-mode
     ///   `created_dirs`/`created_symlinks`/`created_devices`/`created_specials`
     ///   cascade under the `iflags & ITEM_IS_NEW` guard.
     pub(in crate::receiver) fn record_created(&self, mode: u32) {
@@ -656,11 +656,11 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:338-339` - `case FERROR_XFER: got_xfer_error = 1;`, before the
+    /// - `log.c:607-608` - `case FERROR_XFER: got_xfer_error = 1;`, before the
     ///   `am_server` branch
-    /// - `log.c:357-366` - `am_server` sends the frame and returns
-    /// - `io.c:1868` - the peer maps `MSG_ERROR_XFER` back to `FERROR_XFER`
-    /// - `cleanup.c:217-218` - `got_xfer_error` lifts a zero exit to `RERR_PARTIAL`
+    /// - `log.c:626-635` - `am_server` sends the frame and returns
+    /// - `io.c:1999` - the peer maps `MSG_ERROR_XFER` back to `FERROR_XFER`
+    /// - `cleanup.c:236-237` - `got_xfer_error` lifts a zero exit to `RERR_PARTIAL`
     pub(in crate::receiver) fn emit_error_xfer_line<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -680,7 +680,7 @@ impl ReceiverContext {
     /// Builds the `ERROR: daemon refused to receive <kind> "<name>"` line from
     /// the entry's raw name bytes.
     ///
-    /// upstream: generator.c:1707-1709 prints `fname` verbatim.
+    /// upstream: generator.c:2048-2050 prints `fname` verbatim.
     pub(in crate::receiver) fn daemon_refusal_line(kind: &str, name: &[u8]) -> Vec<u8> {
         let mut line = format!("ERROR: daemon refused to receive {kind} \"").into_bytes();
         line.extend_from_slice(name);
@@ -691,11 +691,11 @@ impl ReceiverContext {
     /// Whether the module's daemon filter refuses a non-directory entry,
     /// reporting the refusal the way `recv_generator()` does.
     ///
-    /// upstream: generator.c:1699-1713 - `check_filter(&daemon_filter_list,
+    /// upstream: generator.c:2040-2054 - `check_filter(&daemon_filter_list,
     /// ...)` runs for every entry type before any type-specific branch, so an
     /// excluded regular file, symlink, device, special or hard-link follower
     /// is refused as a `file`. An entry below an already-refused directory is
-    /// dropped in silence (generator.c:1647-1655).
+    /// dropped in silence (generator.c:2025-2033).
     ///
     /// # Errors
     ///
@@ -736,7 +736,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:480-506` - `rsyserr()` prefixes `RSYNC_NAME ": [%s] "` with
+    /// - `log.c:760-786` - `rsyserr()` prefixes `RSYNC_NAME ": [%s] "` with
     ///   `who_am_i()` and appends `": %s (%d)\n"`
     pub(in crate::receiver) fn emit_generator_error_xfer<
         W: crate::writer::MsgInfoSender + ?Sized,
@@ -765,7 +765,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:682-684`, `rsync.c:781`, `rsync.c:811-813` - the chown/chgrp,
+    /// - `rsync.c:694-696`, `rsync.c:809`, `rsync.c:843-844` - the chown/chgrp,
     ///   times, and permissions arms, each `rsyserr(FERROR_XFER, ...)`
     pub(in crate::receiver) fn emit_generator_attrs_failure<
         W: crate::writer::MsgInfoSender + ?Sized,
@@ -787,7 +787,7 @@ impl ReceiverContext {
         error: &metadata::MetadataError,
         role: &str,
     ) -> std::io::Result<()> {
-        // upstream: flist.c:2912-2913 - the transfer root's entry is named
+        // upstream: flist.c:2989-2990 - the transfer root's entry is named
         // ".", so `full_fname()` renders it as `<dest>/.`.
         let fname = if error.path() == dest_dir {
             crate::full_fname::full_fname_dot_entry(dest_dir, self.full_fname_paths(dest_dir))
@@ -810,7 +810,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `util1.c:1528` - `full_fname()`
+    /// - `util1.c:1650` - `full_fname()`
     pub(in crate::receiver) fn full_fname_in_dest(
         &self,
         dest_dir: &std::path::Path,
@@ -849,9 +849,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:340-342` - `FWARNING` selects stderr on the non-server side
-    /// - `log.c:357-366` - `am_server` sends the frame *instead of* writing it
-    /// - `log.c:359-364` - `protocol_version < 30` maps `MSG_WARNING` to `MSG_INFO`
+    /// - `log.c:609-611` - `FWARNING` selects stderr on the non-server side
+    /// - `log.c:626-635` - `am_server` sends the frame *instead of* writing it
+    /// - `log.c:628-633` - `protocol_version < 30` maps `MSG_WARNING` to `MSG_INFO`
     pub(in crate::receiver) fn emit_warning_line<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -874,7 +874,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:337-342` - `FERROR` -> `MSG_ERROR`, no `got_xfer_error`
+    /// - `log.c:606-611` - `FERROR` -> `MSG_ERROR`, no `got_xfer_error`
     pub(in crate::receiver) fn emit_error_line<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -892,7 +892,7 @@ impl ReceiverContext {
     /// Writes a server-side diagnostic to the daemon's module log before the
     /// caller frames it for the peer.
     ///
-    /// upstream: log.c:392-411 - `rwrite()` hands the message to `logit()` on
+    /// upstream: log.c:588-600 - `rwrite()` hands the message to `logit()` on
     /// `am_daemon` before the `am_server` branch frames it for the peer, so the
     /// line is in the daemon's log before the client can read it. The bytes are
     /// kept as sent, so a file name that is not valid UTF-8 is logged verbatim.
@@ -906,8 +906,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:746-748` - symlink time: `T` when `!preserve_mtimes || !receiver_symlink_times`
-    /// - `log.c:754-755` - non-symlink time: `T` when `!preserve_mtimes`
+    /// - `log.c:1026-1028` - symlink time: `T` when `!preserve_mtimes || !receiver_symlink_times`
+    /// - `log.c:1034-1035` - non-symlink time: `T` when `!preserve_mtimes`
     fn itemize_context(&self) -> crate::generator::itemize::ItemizeContext {
         crate::generator::itemize::ItemizeContext {
             preserve_mtimes: self.config.flags.times,
@@ -930,10 +930,10 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:588-590` - `iflags & (SIGNIFICANT_ITEM_FLAGS|ITEM_REPORT_XATTR)`
-    /// - `main.c:824-826` - `FLAG_DIR_CREATED` for a pre-flight-mkdir'd root
-    /// - `log.c:676` - `%L` renders ` => hlink` for a non-empty xname
-    /// - `log.c:742-748` - direction glyph selection
+    /// - `generator.c:671-673` - `iflags & (SIGNIFICANT_ITEM_FLAGS|ITEM_REPORT_XATTR)`
+    /// - `main.c:878-880` - `FLAG_DIR_CREATED` for a pre-flight-mkdir'd root
+    /// - `log.c:956` - `%L` renders ` => hlink` for a non-empty xname
+    /// - `log.c:1022-1028` - direction glyph selection
     pub(in crate::receiver) fn render_itemize_line(
         &self,
         iflags: &crate::generator::ItemFlags,
@@ -963,7 +963,7 @@ impl ReceiverContext {
         iflags: &crate::generator::ItemFlags,
         entry: &protocol::flist::FileEntry,
     ) -> Option<crate::generator::ItemFlags> {
-        // upstream: main.c:824-826 - when the receiver pre-flight-mkdirs the
+        // upstream: main.c:878-880 - when the receiver pre-flight-mkdirs the
         // destination root, `flist->files[0]->flags |= FLAG_DIR_CREATED`. The
         // generator's `itemize()` then sees `statret < 0` for the root entry,
         // ORs in `ITEM_IS_NEW`, and emits `cd+++++++++ ./`. oc-rsync's
@@ -977,7 +977,7 @@ impl ReceiverContext {
         let is_created_root_dir = (self.dest_root == crate::receiver::dest_root::DestRoot::Created)
             && entry.is_dir()
             && entry.path().as_os_str() == ".";
-        // upstream: generator.c:625-626 - emit when significant flags are set OR
+        // upstream: generator.c:671-672 - emit when significant flags are set OR
         // the itemize level requests unchanged rows (`-ii` / `--info=name2` /
         // `-vv`). Without one of those, an all-unchanged entry produces no line.
         let show_unchanged =
@@ -986,7 +986,7 @@ impl ReceiverContext {
             return None;
         }
         Some(if is_created_root_dir {
-            // upstream: generator.c:1906-1909 + generator.c:623-629 - a root that
+            // upstream: generator.c:2305-2308 + generator.c:669-675 - a root that
             // the pre-flight mkdir created this run is itemize()'d with
             // `statret < 0`, which takes the `else` branch and ORs
             // `ITEM_LOCAL_CHANGE | ITEM_IS_NEW` WITHOUT computing any attribute
@@ -1005,9 +1005,9 @@ impl ReceiverContext {
 
     /// Direction of the `%i` glyph for this receiver.
     ///
-    /// upstream: log.c:827-833 - the direction glyph is `<` when
+    /// upstream: log.c:1022-1028 - the direction glyph is `<` when
     /// `!local_server && *op == 's'` (this side's peer is the sender's client)
-    /// and `>` otherwise. `op` is `am_sender ? "send" : "recv"` (log.c:867), and
+    /// and `>` otherwise. `op` is `am_sender ? "send" : "recv"` (log.c:1147), and
     /// the client-visible itemize is always produced by the non-`am_server`
     /// side. A server-mode receiver is only ever the remote end of a push (the
     /// client is the sender), so it renders `<`; a client-mode receiver is a
@@ -1030,7 +1030,7 @@ impl ReceiverContext {
     /// `xname` is the hard-link group leader's transfer-relative name for a
     /// hard-link follower (upstream `hlink.c:244-251` `realname`); it is carried
     /// into the row's `hardlink_leader` so the CLI renders the `%L` ` => <leader>`
-    /// suffix (upstream `log.c:761`). `None` for every non-follower row.
+    /// suffix (upstream `log.c:956`). `None` for every non-follower row.
     fn build_event_row(
         &self,
         iflags: &crate::generator::ItemFlags,
@@ -1050,7 +1050,7 @@ impl ReceiverContext {
         let itemize =
             crate::generator::itemize::format_iflags(&effective_iflags, entry, is_sender, &ctx);
         let raw = effective_iflags.raw();
-        // upstream: log.c:761 gates the ` => hlink` suffix on `hlink && *hlink`,
+        // upstream: log.c:956 gates the ` => hlink` suffix on `hlink && *hlink`,
         // so an empty xname carries no leader (an already-correct hard-link alias
         // itemized with the empty string, hlink.c:229-240).
         let hardlink_leader = xname
@@ -1086,10 +1086,10 @@ impl ReceiverContext {
     /// Records the payload bytes read for entry `flist_idx`'s transfer on its
     /// buffered `--out-format` row.
     ///
-    /// upstream: log.c:789-796 - a receiver's `%b` is `total_data_read -
+    /// upstream: log.c:984-991 - a receiver's `%b` is `total_data_read -
     /// initial_data_read`; its `%c` counts data written, and the receiver
-    /// writes none between remember_initial_stats() (receiver.c:995) and
-    /// log_item() (receiver.c:1290), so `bytes_checksummed` stays 0.
+    /// writes none between remember_initial_stats() (receiver.c:1069) and
+    /// log_item() (receiver.c:1424), so `bytes_checksummed` stays 0.
     pub(in crate::receiver) fn note_event_row_data_read(&self, flist_idx: usize, data_read: u64) {
         if !self.collect_out_format_events() {
             return;
@@ -1120,12 +1120,12 @@ impl ReceiverContext {
     /// to the flat start of that sub-list. Empty without INC_RECURSE, where the
     /// single list has no heads and flat order is walk order.
     ///
-    /// upstream: generator.c:2866-2874 - generate_files() runs recv_generator()
+    /// upstream: generator.c:3317-3325 - generate_files() runs recv_generator()
     /// for a sub-list's parent directory (`ndx = cur_flist->ndx_start - 1`)
     /// immediately before that sub-list's own entries. The same directory met
-    /// inside its parent's list is `is_dir < 0` (generator.c:1639): it is
-    /// neither listed (generator.c:1636-1643) nor itemized there, only created
-    /// if missing (generator.c:1819-1834).
+    /// inside its parent's list is `is_dir < 0` (generator.c:2017): it is
+    /// neither listed (generator.c:2014-2021) nor itemized there, only created
+    /// if missing (generator.c:2253-2270).
     pub(in crate::receiver) fn sub_list_heads(&self) -> std::collections::HashMap<usize, usize> {
         use super::file_list::DirSlot;
         if self.ndx_segments.len() < 2 {
@@ -1153,10 +1153,10 @@ impl ReceiverContext {
 
     /// Maps each INC_RECURSE list's gap NDX (`ndx_start - 1`) to the flat index
     /// of the directory it expands. Empty without INC_RECURSE. The first list
-    /// rooted at `.` has `.` as its parent, on gap NDX 0 (flist.c:3315-3325).
+    /// rooted at `.` has `.` as its parent, on gap NDX 0 (flist.c:3418-3428).
     ///
-    /// upstream: generator.c:2866-2873 sends a list's parent directory row on
-    /// `ndx = cur_flist->ndx_start - 1`, and receiver.c:880-887 resolves an NDX
+    /// upstream: generator.c:3317-3324 sends a list's parent directory row on
+    /// `ndx = cur_flist->ndx_start - 1`, and receiver.c:954-961 resolves an NDX
     /// below `ndx_start` to `dir_flist->files[cur_flist->parent_ndx]`.
     pub(in crate::receiver) fn gap_ndx_heads(&self) -> std::collections::HashMap<i32, usize> {
         use super::file_list::DirSlot;
@@ -1206,19 +1206,19 @@ impl ReceiverContext {
     ///
     /// A client-mode receiver (a pull, where oc is the generator/receiver on the
     /// client) writes the row to its own stdout. A server-mode receiver (the
-    /// remote end of a push) writes NOTHING: upstream `log.c:954` gates the
+    /// remote end of a push) writes NOTHING: upstream `log.c:1149` gates the
     /// `FCLIENT` write on `!am_server`, so the remote receiver's generator never
     /// prints the client-visible row. Instead it writes the iflags over the wire
-    /// (`generator.c:588-599 write_shortint(sock_f_out, iflags)`) and the
-    /// client's SENDER prints them (`sender.c:787 log_item(FCLIENT)`). Forwarding
+    /// (`generator.c:671-682 write_shortint(sock_f_out, iflags)`) and the
+    /// client's SENDER prints them (`sender.c:884 log_item(FCLIENT)`). Forwarding
     /// a pre-rendered MSG_INFO row from here would double every pushed file
     /// against the client sender's own row.
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:865-873` - `log_item()` only writes `FCLIENT` when `!am_server`
-    /// - `generator.c:588-599` - the generator forwards iflags over the wire
-    /// - `sender.c:787` - the sender prints the push itemize row
+    /// - `log.c:1145-1153` - `log_item()` only writes `FCLIENT` when `!am_server`
+    /// - `generator.c:671-682` - the generator forwards iflags over the wire
+    /// - `sender.c:884` - the sender prints the push itemize row
     pub(in crate::receiver) fn emit_itemize<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -1266,7 +1266,7 @@ impl ReceiverContext {
     ///
     /// `xname` carries the hard-link leader's transfer-relative name so the
     /// default `-i` row renders the `%L` ` => <leader>` suffix
-    /// (upstream `hlink.c:244-251` + `log.c:761`).
+    /// (upstream `hlink.c:244-251` + `log.c:956`).
     ///
     /// Off a custom `--out-format` this defers to the unchanged immediate path.
     pub(in crate::receiver) fn emit_itemize_indexed<W: crate::writer::MsgInfoSender + ?Sized>(
@@ -1293,7 +1293,7 @@ impl ReceiverContext {
     /// each follower from `finish_hard_link()` -> `maybe_hard_link()`, which
     /// writes `NDX + write_shortint(iflags) + write_vstring(xname)` to
     /// `sock_f_out`; the peer's sender reads those attrs and logs the row
-    /// (`sender.c:296` `maybe_log_item`). Without this the peer never learns
+    /// (`sender.c:307` `maybe_log_item`). Without this the peer never learns
     /// of a follower: [`emit_itemize`](Self::emit_itemize) is a no-op off the
     /// client, and the rows `create_hardlinks` renders on a client are local
     /// output only. The
@@ -1313,7 +1313,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:590-597` - `itemize()` writes `NDX`,
+    /// - `generator.c:673-680` - `itemize()` writes `NDX`,
     ///   `write_shortint(iflags)`, then `write_vstring(xname)`.
     /// - `hlink.c:224-251` - `maybe_hard_link()` itemizes each follower with
     ///   `ITEM_LOCAL_CHANGE | ITEM_XNAME_FOLLOWS`, passing the leader realname.
@@ -1379,7 +1379,7 @@ impl ReceiverContext {
             else {
                 continue;
             };
-            // upstream: generator.c:1794-1810 - a follower --existing skips is
+            // upstream: generator.c:2165-2187 - a follower --existing skips is
             // never linked, so it has no record.
             if self.existing_only_skips_follower(entry, dest_dir) {
                 continue;
@@ -1389,8 +1389,8 @@ impl ReceiverContext {
             // upstream: hlink.c:224-241 maybe_hard_link - an up-to-date follower
             // (destination already shares the leader's dev/ino) itemizes with
             // ITEM_LOCAL_CHANGE | ITEM_XNAME_FOLLOWS and an EMPTY xname. Neither
-            // flag is in SIGNIFICANT_ITEM_FLAGS (rsync.h:258-259) and the xname
-            // is empty, so the generator.c:588 emit gate is false and NOTHING is
+            // flag is in SIGNIFICANT_ITEM_FLAGS (rsync.h:270-271) and the xname
+            // is empty, so the generator.c:671 emit gate is false and NOTHING is
             // written to the wire for it. Only a new follower (statret != 0 or a
             // dev/ino mismatch, the atomic_create path at hlink.c:244-251)
             // carries a non-empty xname and crosses the wire with ITEM_IS_NEW.
@@ -1412,12 +1412,12 @@ impl ReceiverContext {
             }
             let ndx = self.flat_to_wire_ndx(flat_idx);
             ndx_codec.write_ndx(writer, ndx)?;
-            // upstream: generator.c:630 write_shortint(sock_f_out, iflags)
+            // upstream: generator.c:676 write_shortint(sock_f_out, iflags)
             let iflags = (crate::generator::ItemFlags::ITEM_LOCAL_CHANGE
                 | crate::generator::ItemFlags::ITEM_XNAME_FOLLOWS
                 | crate::generator::ItemFlags::ITEM_IS_NEW) as u16;
             writer.write_all(&iflags.to_le_bytes())?;
-            // upstream: generator.c:634 write_vstring(sock_f_out, xname, len)
+            // upstream: generator.c:680 write_vstring(sock_f_out, xname, len)
             protocol::write_vstring(writer, &leader_name)?;
             emitted += 1;
             written += cost;
@@ -1429,7 +1429,7 @@ impl ReceiverContext {
             // create_hardlinks pass that follows.
             writer.flush()?;
             // The peer's sender echoes every non-transfer item back
-            // (upstream sender.c:297-303). Record the count so the phase-done
+            // (upstream sender.c:300-306). Record the count so the phase-done
             // read drains those echoes before expecting NDX_DONE - the pipeline
             // response loop is request-count driven and never reads them.
             self.hardlink_follower_echoes
@@ -1553,7 +1553,7 @@ impl ReceiverContext {
     /// Whether an `ITEM_REPORT_XATTR` row is followed by an xattr request,
     /// which the sender reads and answers with the values in its echo.
     ///
-    /// upstream: generator.c:636-637 - `preserve_xattrs && do_xfers`
+    /// upstream: generator.c:682-683 - `preserve_xattrs && do_xfers`
     pub(in crate::receiver) const fn requests_xattr_values(&self) -> bool {
         let flags = &self.config.flags;
         flags.xattrs && flags.do_xfers()
@@ -1575,23 +1575,23 @@ impl ReceiverContext {
     /// vstring. `ITEM_REPORT_XATTR` stays: these rows are sent only while
     /// files are transferred (`do_xfers`), where `send_no_transfer_itemize`
     /// writes the xattr request the sender reads after the row
-    /// (generator.c:636-641).
+    /// (generator.c:682-687).
     ///
-    /// The significance gate mirrors `generator.c:588-589`: emit when any
+    /// The significance gate mirrors `generator.c:671-672`: emit when any
     /// significant flag survives, under `-vv` (`INFO_GTE(NAME, 2)`), or under
     /// `-ii` (`stdout_format_has_i > 1`, tracked as `itemize_unchanged`).
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:588-599` - `itemize()` wire emission and its gate
-    /// - `sender.c:295-297` - the sender logs the row and echoes the attrs
+    /// - `generator.c:671-682` - `itemize()` wire emission and its gate
+    /// - `sender.c:306-308` - the sender logs the row and echoes the attrs
     pub(in crate::receiver) fn record_no_transfer_itemize(&self, flist_idx: usize, iflags: u32) {
         if !self.protocol.supports_iflags() {
             return;
         }
         const FRAMING: u32 = crate::generator::ItemFlags::ITEM_BASIS_TYPE_FOLLOWS
             | crate::generator::ItemFlags::ITEM_XNAME_FOLLOWS;
-        // upstream: generator.c:624 `iflags &= 0xffff` - the full low word goes
+        // upstream: generator.c:670 `iflags &= 0xffff` - the full low word goes
         // on the wire; the significance mask below is only the emission gate.
         let wire = ((iflags & !FRAMING) & 0xFFFF) as u16;
         if wire & (crate::generator::ItemFlags::SIGNIFICANT_ITEM_FLAGS as u16) == 0
@@ -1619,7 +1619,7 @@ impl ReceiverContext {
     /// walked. Returns `false`, leaving the row to the caller, for anything
     /// that is not a deferred directory.
     ///
-    /// upstream: generator.c:1676 / 1819-1834 - a directory is not
+    /// upstream: generator.c:2017 / 2253-2270 - a directory is not
     /// itemized inside its parent's list under INC_RECURSE.
     pub(in crate::receiver) fn defer_dir_row(&self, flist_idx: usize, iflags: u32) -> bool {
         if !self.defers_dir_rows() {
@@ -1650,7 +1650,7 @@ impl ReceiverContext {
     /// The directory whose sub-list starts just above `wire_ndx`, for a gap
     /// NDX that no file-list entry owns.
     ///
-    /// upstream: receiver.c:880-886 - an index below `cur_flist->ndx_start`
+    /// upstream: receiver.c:954-960 - an index below `cur_flist->ndx_start`
     /// names `dir_flist->files[cur_flist->parent_ndx]`.
     pub(in crate::receiver) fn gap_ndx_dir_name(
         &self,
@@ -1673,7 +1673,7 @@ impl ReceiverContext {
     /// expands, as `(flist index, iflags)`, and records that it goes out ahead
     /// of the segment on the segment's gap NDX.
     ///
-    /// upstream: generator.c:2866-2873 - `ndx = cur_flist->ndx_start - 1;
+    /// upstream: generator.c:3317-3324 - `ndx = cur_flist->ndx_start - 1;
     /// recv_generator(fbuf, fp, ndx, ...)` before the sub-list's own entries.
     pub(in crate::receiver) fn release_segment_head_row(
         &self,
@@ -1760,7 +1760,7 @@ impl ReceiverContext {
     /// [`Self::emit_or_record_itemize`] for a row that names a second file:
     /// `xname` renders the `%L` ` => <name>` suffix of a hard-link row.
     ///
-    /// upstream: receiver.c:919 `maybe_log_item(file, iflags, itemizing, xname)`
+    /// upstream: receiver.c:993 `maybe_log_item(file, iflags, itemizing, xname)`
     pub(in crate::receiver) fn emit_or_record_named_itemize<
         W: crate::writer::MsgInfoSender + ?Sized,
     >(
@@ -1786,7 +1786,7 @@ impl ReceiverContext {
     /// The visibility gate mirrors [`Self::emit_itemize`] exactly: only a
     /// client-mode receiver (a pull) produces a client-visible row. A server
     /// receiver's row travels as wire iflags and is printed by the client's
-    /// sender (upstream `log.c:954` gates the `FCLIENT` write on `!am_server`),
+    /// sender (upstream `log.c:1149` gates the `FCLIENT` write on `!am_server`),
     /// so recording one here would double it. Preserving this gate keeps the
     /// deferred flush byte-identical to the immediate emit - only the ordering
     /// changes.
@@ -1824,7 +1824,7 @@ impl ReceiverContext {
     /// Key of a buffered row: its flist index, or, in a replay that writes
     /// nothing, its position in the recorded stream.
     ///
-    /// upstream: receiver.c:919 and :998 log each row as it is read.
+    /// upstream: receiver.c:993 and :1072 log each row as it is read.
     fn itemize_row_key(&self, flist_idx: usize, buffered: usize) -> usize {
         if self.itemizes_in_stream_order() {
             buffered
@@ -1852,7 +1852,7 @@ impl ReceiverContext {
     /// Arms per-file daemon-log collection for a server receiver whose module has
     /// `transfer logging = yes`, recording whether the `log format` carries `%i`.
     ///
-    /// Mirrors upstream `receiver.c:823` (`itemizing = logfile_format_has_i`),
+    /// Mirrors upstream `receiver.c:870` (`itemizing = logfile_format_has_i`),
     /// which makes the whole per-entry itemize path run on the daemon regardless
     /// of the client's `-i`, feeding `maybe_log_item()`/`log_item(FLOG)`.
     pub(crate) fn enable_daemon_log(&mut self, format_has_i: bool) {
@@ -1863,7 +1863,7 @@ impl ReceiverContext {
     /// Routes this server receiver's diagnostics and `del.` rows to the
     /// daemon's module log as well as to the client.
     ///
-    /// upstream: log.c:392 - `rwrite()` logs on `am_daemon` whether or not the
+    /// upstream: log.c:588 - `rwrite()` logs on `am_daemon` whether or not the
     /// module has `transfer logging`.
     pub(crate) fn set_daemon_log_sink(&mut self, log: crate::progress::SharedDaemonLog) {
         self.daemon_log_sink = Some(log);
@@ -1873,21 +1873,21 @@ impl ReceiverContext {
     ///
     /// Independent of the client-visible itemize gate: this is the daemon's own
     /// FLOG write. Transferred items are always logged (upstream
-    /// `receiver.c:1290` `log_item()` is unconditional given `logfile_format`);
+    /// `receiver.c:1424` `log_item()` is unconditional given `logfile_format`);
     /// non-transfer items follow `maybe_log_item()`'s `am_server` gate
-    /// (`log.c:875-885`): with `itemizing == logfile_format_has_i`, an item is
+    /// (`log.c:1155-1165`): with `itemizing == logfile_format_has_i`, an item is
     /// logged only when the format carries `%i` and the item is significant (or
     /// carries a non-empty alternate-basis name).
     ///
     /// The `%i` string is rendered with `is_sender = false` so the direction
-    /// glyph is `>` (op `recv`, upstream `log.c:827-833` / `log.c:952`).
+    /// glyph is `>` (op `recv`, upstream `log.c:1022-1028` / `log.c:1147`).
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:823` - `itemizing = am_server ? logfile_format_has_i : ...`
-    /// - `receiver.c:919` - `maybe_log_item(file, iflags, itemizing, xname)`
-    /// - `receiver.c:1290` - `log_item(log_code, file, iflags, NULL)` per transfer
-    /// - `log.c:875-885` - `maybe_log_item()`'s `am_server` FLOG gate
+    /// - `receiver.c:870` - `itemizing = am_server ? logfile_format_has_i : ...`
+    /// - `receiver.c:993` - `maybe_log_item(file, iflags, itemizing, xname)`
+    /// - `receiver.c:1424` - `log_item(log_code, file, iflags, NULL)` per transfer
+    /// - `log.c:1155-1165` - `maybe_log_item()`'s `am_server` FLOG gate
     pub(in crate::receiver) fn record_daemon_log(
         &self,
         flist_idx: usize,
@@ -1900,7 +1900,7 @@ impl ReceiverContext {
         }
         let is_transfer = iflags.raw() & crate::generator::ItemFlags::ITEM_TRANSFER != 0;
         if !is_transfer {
-            // upstream: log.c:960-970 maybe_log_item - am_server logs a
+            // upstream: log.c:1155-1165 maybe_log_item - am_server logs a
             // non-transfer item only when `see_item` holds (itemizing, i.e.
             // logfile_format_has_i, AND the item is significant or names an
             // alternate basis) and `significant_flags || logfile_format_has_i`.
@@ -1916,7 +1916,7 @@ impl ReceiverContext {
         let ctx = self.itemize_context();
         let itemize = crate::generator::itemize::format_iflags(&effective, entry, false, &ctx);
         // upstream: log.c `case 'G'` renders "DEFAULT" under `!gid_ndx` or
-        // `FLAG_SKIP_GROUP`, which uidlist.c:284 sets on a receiver that cannot
+        // `FLAG_SKIP_GROUP`, which uidlist.c:317 sets on a receiver that cannot
         // set the group.
         let gid = entry.gid().filter(|gid| {
             let am_root = self.config.super_mode.unwrap_or_else(::metadata::am_root);
@@ -1935,7 +1935,7 @@ impl ReceiverContext {
                 );
         // upstream: log.c `case 'b'`/`case 'c'` - a receiver's `%b` is the data
         // read for a transfer; its `%c` counts data written, and the receiver
-        // writes none between remember_initial_stats() (receiver.c:995) and
+        // writes none between remember_initial_stats() (receiver.c:1069) and
         // log_item().
         let data_read = if is_transfer {
             self.daemon_log_data_read.get()
@@ -1960,7 +1960,7 @@ impl ReceiverContext {
 
     /// Whether a delete pass must read each victim's full `st_mode`: only the
     /// daemon log renders it (`%B`), and it writes no `del.` rows under
-    /// `--dry-run` (log.c:924).
+    /// `--dry-run` (log.c:1207).
     pub(in crate::receiver) const fn captures_victim_modes(&self) -> bool {
         self.daemon_log_active && !self.config.flags.dry_run
     }
@@ -1968,7 +1968,7 @@ impl ReceiverContext {
     /// Writes the daemon-log `del.` rows for the entries one delete pass
     /// removed, in the order it removed them.
     ///
-    /// upstream: log.c:1012-1016 `log_delete()` - the FLOG write is skipped under
+    /// upstream: log.c:1207-1211 `log_delete()` - the FLOG write is skipped under
     /// `dry_run` and otherwise always made once `logfile_format` is set; the
     /// daemon picks the line's format when it renders the row. Upstream's
     /// generator writes each row as `delete_item()` removes the entry.
@@ -2015,9 +2015,9 @@ impl ReceiverContext {
     /// lines raised during the walk, the per-file rows, then late `del.` rows,
     /// and is complete before the client can see the transfer end.
     ///
-    /// upstream: receiver.c:919 `maybe_log_item()` / receiver.c:1290
+    /// upstream: receiver.c:993 `maybe_log_item()` / receiver.c:1424
     /// `log_item()` - the receiver logs each entry as it reads its index, in
-    /// file-list order, before `main.c:1111` reports `recv_files()` done.
+    /// file-list order, before `main.c:1203` reports `recv_files()` done.
     pub(in crate::receiver) fn flush_daemon_log_rows(&self) {
         let rows = std::mem::take(&mut *self.daemon_log_rows.borrow_mut());
         for row in rows.into_values().flatten() {
@@ -2048,7 +2048,7 @@ impl ReceiverContext {
     /// Drains every buffered itemize row in generator walk order, routing each
     /// through the client sink.
     ///
-    /// Mirrors upstream's walk in `generate_files` (`generator.c:2866-2906`),
+    /// Mirrors upstream's walk in `generate_files` (`generator.c:3317-3357`),
     /// where each entry is itemized as it is reached so a directory row
     /// immediately precedes its children: ascending flist index, except that
     /// under INC_RECURSE a directory is reached at the head of its own sub-list
@@ -2103,7 +2103,7 @@ impl ReceiverContext {
     /// first releasing the buffered directory names that precede it.
     ///
     /// The line rides on the file's begin message and the disk thread prints
-    /// it once the output opens (upstream `receiver.c:1254-1264`: a failed
+    /// it once the output opens (upstream `receiver.c:1398-1410`: a failed
     /// open names no file). `--progress` prints the name with its bar, `-i`
     /// prints it in the itemize row, a custom `--out-format` prints its own
     /// templated line, and the phase-2 redo re-sends files already named.

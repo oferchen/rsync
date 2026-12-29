@@ -1666,7 +1666,7 @@ fn assert_rejects_negative_token(mut decoder: CompressedTokenDecoder) {
         .recv_token(&mut cursor)
         .expect_err("decoder must reject negative token");
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    // upstream token.c:528 invalid_compressed_token() exits RERR_PROTOCOL (2),
+    // upstream token.c:531 invalid_compressed_token() exits RERR_PROTOCOL (2),
     // not RERR_STREAMIO(12); the error must carry the ProtocolViolation marker.
     assert!(
         err.get_ref().is_some_and(
@@ -2048,7 +2048,7 @@ fn lz4_encode_match_then_literal(literal_len: usize) -> Vec<u8> {
 /// it, however long that literal is.
 ///
 /// upstream `send_compressed_token()` never faces this ordering choice: one
-/// call writes the previous run (token.c:945-961) and then the literal's
+/// call writes the previous run (token.c:944-960) and then the literal's
 /// DEFLATED_DATA blocks (token.c:965-993), so the run is always first. oc
 /// splits the two across `send_block_match` and `send_literal`, and
 /// `send_literal` flushes eagerly once `MAX_DATA_COUNT` accumulates - which is

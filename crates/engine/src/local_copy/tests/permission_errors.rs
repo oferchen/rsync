@@ -74,8 +74,8 @@ fn permission_read_denied_single_file() {
     // Restore permissions for cleanup
     restore_permissions(&unreadable, 0o644);
 
-    // upstream: sender.c:727-729 reports the failed open at its site, and
-    // cleanup.c:217-218 ends the run with RERR_PARTIAL (23).
+    // upstream: sender.c:810-812 reports the failed open at its site, and
+    // cleanup.c:236-237 ends the run with RERR_PARTIAL (23).
     let error = result.expect_err("should fail with permission denied");
     assert!(
         matches!(error.kind(), LocalCopyErrorKind::PartialTransfer),
@@ -125,8 +125,8 @@ fn permission_read_denied_returns_io_error_with_multiple_files() {
             );
         }
         Err(error) => {
-            // upstream: sender.c:727-729 reports the failed open at its site;
-            // the run itself ends with RERR_PARTIAL (cleanup.c:217-218).
+            // upstream: sender.c:810-812 reports the failed open at its site;
+            // the run itself ends with RERR_PARTIAL (cleanup.c:236-237).
             assert!(
                 matches!(error.kind(), LocalCopyErrorKind::PartialTransfer),
                 "expected the RERR_PARTIAL summary, got {:?}",
@@ -207,7 +207,7 @@ fn permission_write_denied_destination_directory() {
     // Restore permissions for cleanup
     restore_permissions(&dest_root, 0o755);
 
-    // upstream: receiver.c:465-468 reports the failed mkstemp beside the
+    // upstream: receiver.c:486-489 reports the failed mkstemp beside the
     // destination as a per-file FERROR_XFER and moves on, so the run ends with
     // RERR_PARTIAL (23) rather than aborting on the I/O error.
     let error = result.expect_err("should fail with permission denied");
@@ -248,7 +248,7 @@ fn permission_write_denied_creating_directory_in_readonly_parent() {
     // Restore permissions for cleanup
     restore_permissions(&dest_root, 0o755);
 
-    // upstream: generator.c:1910-1924 reports the mkdir and skips everything
+    // upstream: generator.c:2309-2323 reports the mkdir and skips everything
     // below it (`skip_dir`), so the nested file is never attempted and the run
     // ends RERR_PARTIAL.
     let error = result.expect_err("should fail to create directory");
@@ -720,7 +720,7 @@ fn permission_group_write_required() {
     assert!(dest_root.join("file.txt").exists());
 }
 
-/// upstream: main.c:817-821 get_local_name() - the destination directory is
+/// upstream: main.c:871-875 get_local_name() - the destination directory is
 /// made with one do_mkdir(); EACCES under a 0555 parent ends the run with
 /// `mkdir "..." failed` and RERR_FILEIO (11) before anything is copied.
 #[test]
@@ -755,7 +755,7 @@ fn permission_destination_mkdir_denied_exits_file_io() {
     assert!(!dest_root.exists());
 }
 
-/// upstream: generator.c:2355-2368 - a destination that exists but cannot be
+/// upstream: generator.c:2789-2803 - a destination that exists but cannot be
 /// opened as the delta basis is reported (`failed to open %s, continuing`,
 /// `FERROR`, so the exit code stays 0) and the file is then sent whole. It
 /// must not end the run: the destination is replaced like any other.

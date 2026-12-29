@@ -20,7 +20,7 @@
 //!   the all-zero `null_sum`, `s2length` included.
 //! - `generator.c:sum_sizes_sqroot()` - a 100 KiB basis yields
 //!   `blength = 700`, `count = 147`, `remainder = 200`.
-//! - `receiver.c:587` - `Invalid block index %d (count=%ld)` aborts with
+//! - `receiver.c:614` - `Invalid block index %d (count=%ld)` aborts with
 //!   `RERR_PROTOCOL` when a match token names a block the header omits.
 
 use std::fs;
@@ -32,8 +32,8 @@ use protocol::CompatibilityFlags;
 use tempfile::tempdir;
 
 /// Appends what core's `finalize_batch` writes once the transfer ends, which
-/// the `--read-batch` receiver reads: the stats (upstream: main.c:374-383)
-/// and the goodbye `NDX_DONE` (main.c:933-935 read_final_goodbye()).
+/// the `--read-batch` receiver reads: the stats (upstream: main.c:396-405)
+/// and the goodbye `NDX_DONE` (main.c:990-992 read_final_goodbye()).
 fn write_trailer(writer: &Mutex<BatchWriter>) {
     let mut w = writer.lock().expect("writer mutex not poisoned");
     w.write_stats(&batch::BatchStats {
@@ -74,7 +74,7 @@ const BASIS_LEN: usize = 100 * 1024;
 const EXPECTED_COUNT: u32 = 147;
 const EXPECTED_BLENGTH: u32 = 700;
 const EXPECTED_REMAINDER: u32 = 200;
-/// Phase-1 strong-sum width for the same basis (generator.c:745-754).
+/// Phase-1 strong-sum width for the same basis (generator.c:836-845).
 const EXPECTED_S2LENGTH: u32 = 2;
 
 fn make_writer(path: &std::path::Path) -> Arc<Mutex<BatchWriter>> {
@@ -185,7 +185,7 @@ fn delta_write_batch_never_records_a_whole_file_header() {
 
 /// Every match token in the body must resolve against the recorded header.
 ///
-/// This is the invariant upstream enforces at `receiver.c:587`; oc-rsync's own
+/// This is the invariant upstream enforces at `receiver.c:614`; oc-rsync's own
 /// reader now enforces it too, so a writer that drifts from its header fails
 /// here rather than shipping a batch that only upstream rejects.
 #[test]

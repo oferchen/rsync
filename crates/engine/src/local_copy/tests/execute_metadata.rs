@@ -196,7 +196,7 @@ fn execute_preserves_metadata_when_requested() {
     assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
     let dest_atime = ::test_support::file_times::atime_of(&metadata);
     let dest_mtime = ::test_support::file_times::mtime_of(&metadata);
-    // upstream: rsync.c:725-726 - --times alone leaves the access time unchanged
+    // upstream: rsync.c:751-752 - --times alone leaves the access time unchanged
     // (ATTRS_SKIP_ATIME); only --atimes/-U would preserve it.
     assert_ne!(dest_atime, atime, "atime must not be preserved without -U");
     assert_eq!(dest_mtime, mtime);
@@ -232,12 +232,12 @@ fn execute_applies_chmod_modifiers() {
 
 /// The octal-all escalation cell: `--chmod=644 -r` into an EXISTING
 /// destination root must succeed. Upstream tweaks the flist mode first
-/// (flist.c:1966-1967) and `dest_mode()` (rsync.c:470-471) then keeps every
+/// (flist.c:2039-2040) and `dest_mode()` (rsync.c:475-476) then keeps every
 /// existing entry's own bits - the root directory is never rewritten to
 /// 0o644, so it never self-locks. A directory this transfer creates lands
 /// the composed 0o644 plus the during-transfer owner-`rwx` grant
-/// (generator.c:1904-1905), which persists because 0o644 keeps owner write.
-// upstream: rsync.c:464-486 dest_mode() + generator.c:1941-1957.
+/// (generator.c:2341-2342), which persists because 0o644 keeps owner write.
+// upstream: rsync.c:469-491 dest_mode() + generator.c:2341-2358.
 #[cfg(unix)]
 #[test]
 fn execute_octal_chmod_without_perms_keeps_existing_dirs_and_succeeds() {
@@ -444,7 +444,7 @@ fn execute_mode_0000_with_times_preservation() {
     assert_eq!(metadata.permissions().mode() & 0o777, 0o000);
     let dest_atime = ::test_support::file_times::atime_of(&metadata);
     let dest_mtime = ::test_support::file_times::mtime_of(&metadata);
-    // upstream: rsync.c:725-726 - --times alone leaves the access time unchanged.
+    // upstream: rsync.c:751-752 - --times alone leaves the access time unchanged.
     assert_ne!(dest_atime, atime, "atime must not be preserved without -U");
     assert_eq!(dest_mtime, mtime);
     assert_eq!(summary.files_copied(), 1);
@@ -798,7 +798,7 @@ fn execute_round_trip_preserves_all_bits() {
 
     let final_atime = ::test_support::file_times::atime_of(&final_metadata);
     let final_mtime = ::test_support::file_times::mtime_of(&final_metadata);
-    // upstream: rsync.c:725-726 - --times alone leaves the access time unchanged;
+    // upstream: rsync.c:751-752 - --times alone leaves the access time unchanged;
     // the round trip preserves permission bits and mtime, not atime.
     assert_ne!(final_atime, atime, "atime must not be preserved without -U");
     assert_eq!(final_mtime, mtime, "mtime should be preserved");

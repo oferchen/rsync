@@ -109,8 +109,8 @@ pub fn send_msgs_vectored<W: Write>(
 /// because a zero-length data frame contributes no bytes to the raw data stream
 /// and is silently absorbed by the peer.
 ///
-/// upstream: `io.c:maybe_send_keepalive()` (io.c:1646-1674) sends
-/// `send_msg(MSG_DATA, "", 0, 0)`; the explanatory comment is at io.c:1632-1638.
+/// upstream: `io.c:maybe_send_keepalive()` (io.c:1747-1779) sends
+/// `send_msg(MSG_DATA, "", 0, 0)`; the explanatory comment is at io.c:1771-1776.
 ///
 /// # Examples
 ///

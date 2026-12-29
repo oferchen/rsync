@@ -55,7 +55,7 @@ pub fn lstat_via_sandbox_or_fallback(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:2407-2471` `do_stat_at()` / `do_lstat_at()`
+/// - `syscall.c:2743-2807` `do_stat_at()` / `do_lstat_at()`
 pub fn stat_via_sandbox_or_fallback(
     sandbox: Option<&crate::dir_sandbox::DirSandbox>,
     dest_dir: &Path,

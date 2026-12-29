@@ -1,5 +1,5 @@
 //! The basis a recorded `--read-batch` row names, resolved against the
-//! replaying invocation's options (upstream: receiver.c:1009-1053).
+//! replaying invocation's options (upstream: receiver.c:1087-1135).
 //!
 //! `tests/read_batch_recorded_basis.rs` replays real rsync 3.5.2 batches; these
 //! cells pin each arm without the oracle so every CI job covers them.
@@ -59,7 +59,7 @@ fn partial_dir_row_names_the_file_under_the_partial_dir() {
     assert_eq!(named, Some(dest().join("sub").join(".p").join("f")));
 }
 
-/// options.c:2627-2628 - `--delay-updates` alone stages through `.~tmp~`, so a
+/// options.c:3052-3053 - `--delay-updates` alone stages through `.~tmp~`, so a
 /// recorded partial-dir row resolves there.
 #[test]
 fn partial_dir_row_under_delay_updates_uses_the_implicit_dir() {
@@ -69,7 +69,7 @@ fn partial_dir_row_under_delay_updates_uses_the_implicit_dir() {
     assert_eq!(named, Some(dest().join("sub").join(".~tmp~").join("f")));
 }
 
-/// receiver.c:1009 - without a partial dir `partialptr` is `fname`, so the
+/// receiver.c:1087 - without a partial dir `partialptr` is `fname`, so the
 /// row's basis is the destination itself.
 #[test]
 fn partial_dir_row_without_a_partial_dir_names_the_destination() {
@@ -102,7 +102,7 @@ fn basis_dir_row_names_the_file_under_that_reference_dir() {
     assert_eq!(named, Some(Path::new("ref1").join("sub").join("f")));
 }
 
-/// receiver.c:1045-1049 - an index past `basis_dir_cnt` is a protocol error
+/// receiver.c:1124-1128 - an index past `basis_dir_cnt` is a protocol error
 /// (exit 2), not a silent fall back to the destination.
 #[test]
 fn basis_dir_row_past_the_reference_list_is_a_protocol_violation() {
@@ -120,7 +120,7 @@ fn basis_dir_row_past_the_reference_list_is_a_protocol_violation() {
     assert_eq!(err.to_string(), "invalid basis_dir index: 1.");
 }
 
-/// receiver.c:1025-1028 - the fuzzy arm still goes through the shared wire
+/// receiver.c:1103-1106 - the fuzzy arm still goes through the shared wire
 /// resolver, which refuses it with `--fuzzy` off.
 #[test]
 fn fuzzy_row_with_fuzzy_off_is_refused() {

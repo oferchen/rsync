@@ -21,7 +21,7 @@ use super::server::ServerWriter;
 ///
 /// # Upstream Reference
 ///
-/// - `log.c:355-366` - `rwrite()` sends FINFO/FCLIENT as `MSG_INFO` when `am_server`
+/// - `log.c:624-635` - `rwrite()` sends FINFO/FCLIENT as `MSG_INFO` when `am_server`
 pub trait MsgInfoSender {
     /// Sends a `MSG_INFO` frame through the multiplexed output stream.
     ///
@@ -43,8 +43,8 @@ pub trait MsgInfoSender {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:466` - `rsyserr(FERROR_XFER, errno, "mkstemp %s failed", ...)`
-    /// - `log.c:338` - receipt of `FERROR_XFER` sets `got_xfer_error = 1`
+    /// - `receiver.c:487` - `rsyserr(FERROR_XFER, errno, "mkstemp %s failed", ...)`
+    /// - `log.c:607` - receipt of `FERROR_XFER` sets `got_xfer_error = 1`
     fn send_msg_error_xfer(&mut self, _data: &[u8]) -> io::Result<()> {
         Ok(())
     }
@@ -61,9 +61,9 @@ pub trait MsgInfoSender {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1884` - `rprintf(FERROR, "*** Skipping any contents from
+    /// - `generator.c:2320` - `rprintf(FERROR, "*** Skipping any contents from
     ///   this failed directory ***\n")`
-    /// - `log.c:355-366` - `FERROR` maps to `MSG_ERROR` without touching
+    /// - `log.c:624-635` - `FERROR` maps to `MSG_ERROR` without touching
     ///   `got_xfer_error`
     fn send_msg_error(&mut self, _data: &[u8]) -> io::Result<()> {
         Ok(())
@@ -74,14 +74,14 @@ pub trait MsgInfoSender {
     /// Mirrors upstream `rprintf(FWARNING, ...)` from a server-side sender: the
     /// text reaches the client on the far end of a daemon or SSH connection. The
     /// writer applies the route and the pre-30 downgrade to `MSG_INFO`
-    /// (`log.c:359-364`), so callers pass the warning as it is.
+    /// (`log.c:628-633`), so callers pass the warning as it is.
     ///
     /// The default implementation is a no-op, matching [`Self::send_msg_info`].
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:355-366` - `rwrite()` sends `MSG_WARNING` when `am_server`
-    /// - `log.c:359-364` - `protocol_version < 30` maps `MSG_WARNING` to `MSG_INFO`
+    /// - `log.c:624-635` - `rwrite()` sends `MSG_WARNING` when `am_server`
+    /// - `log.c:628-633` - `protocol_version < 30` maps `MSG_WARNING` to `MSG_INFO`
     fn send_msg_warning(&mut self, _data: &[u8]) -> io::Result<()> {
         Ok(())
     }
@@ -91,13 +91,13 @@ pub trait MsgInfoSender {
     /// A server generator emits one frame per deletion so the client renders the
     /// `deleting <path>` line itself (the client owns the verbosity and itemize
     /// gating). Directories carry a trailing NUL in `data` so the peer can tell
-    /// a directory from a regular file (upstream `log.c:998-999`).
+    /// a directory from a regular file (upstream `log.c:1193-1194`).
     ///
     /// The default implementation is a no-op, matching [`Self::send_msg_info`].
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:912-916` - `am_server && protocol_version >= 29` sends
+    /// - `log.c:1192-1200` - `am_server && protocol_version >= 29` sends
     ///   `send_msg(MSG_DELETED, fname, len, am_generator)`.
     fn send_msg_deleted(&mut self, _data: &[u8]) -> io::Result<()> {
         Ok(())
@@ -114,8 +114,8 @@ pub trait MsgInfoSender {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1345-1347` - `send_msg_success(fname, ndx)` on `recv_ok == 1`.
-    /// - `io.c:1194` `send_msg_success()` - `send_msg_int(MSG_SUCCESS, ndx)` wire framing.
+    /// - `receiver.c:1505-1509` - `send_msg_success(fname, ndx)` on `recv_ok == 1`.
+    /// - `io.c:1280` `send_msg_success()` - `send_msg_int(MSG_SUCCESS, ndx)` wire framing.
     fn send_msg_success(&mut self, _ndx: i32) -> io::Result<()> {
         Ok(())
     }
@@ -129,7 +129,7 @@ pub trait MsgInfoSender {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:1112-1117` - `SIVAL64(b, 0, stats.touched_blocks_4k);
+    /// - `main.c:1204-1209` - `SIVAL64(b, 0, stats.touched_blocks_4k);
     ///   send_msg(MSG_BLOCK_STATS, b, sizeof b, 0);`
     fn send_msg_block_stats(&mut self, _touched_blocks_4k: u64) -> io::Result<()> {
         Ok(())
@@ -151,8 +151,8 @@ pub trait MsgInfoSender {
     /// # Upstream Reference
     ///
     /// - `io.c:maybe_send_keepalive()` - the lull-gated empty-`MSG_DATA` emitter.
-    /// - `generator.c:302` `delete_in_dir()`, `generator.c:2612`
-    ///   `touch_up_dirs()`, `generator.c:2824` `generate_files()` - the
+    /// - `generator.c:363` `delete_in_dir()`, `generator.c:3102`
+    ///   `touch_up_dirs()`, `generator.c:3361` `generate_files()` - the
     ///   three generator sites that poke it during local disk work.
     fn maybe_send_keepalive(&mut self) -> io::Result<bool> {
         Ok(false)
@@ -161,18 +161,18 @@ pub trait MsgInfoSender {
     /// [`Self::maybe_send_keepalive`] for a site that only keeps a long pass
     /// alive: it does nothing until the connection has written something, so
     /// the first poke is left to the generator's per-entry check
-    /// (generator.c:2904-2913), which sees what the first entry buffered.
+    /// (generator.c:3355-3364), which sees what the first entry buffered.
     fn maybe_send_keepalive_once_written(&mut self) -> io::Result<bool> {
         Ok(false)
     }
 
     /// Queues a keepalive after a read that waited for input, without
-    /// flushing (io.c:933-936 with no `MSK_ALLOW_FLUSH`).
+    /// flushing (io.c:997-1000 with no `MSK_ALLOW_FLUSH`).
     fn keepalive_after_read(&mut self) -> io::Result<()> {
         Ok(())
     }
 
-    /// The allowed lull (`(timeout + 1) / 2`, io.c:1299), or `None` without
+    /// The allowed lull (`(timeout + 1) / 2`, io.c:1388), or `None` without
     /// `--timeout` or on a stream that is not multiplexed.
     fn keepalive_lull(&self) -> Option<std::time::Duration> {
         None
@@ -189,7 +189,7 @@ pub trait MsgInfoSender {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:502` - `int f_xfer = write_batch < 0 ? batch_fd : f_out;`
+    /// - `sender.c:557` - `int f_xfer = write_batch < 0 ? batch_fd : f_out;`
     fn set_batch_route(&mut self, _route: BatchRoute) {}
 
     /// Returns `true` when ordinary writes are wrapped in `MSG_DATA` multiplex
@@ -215,7 +215,7 @@ pub trait MsgInfoSender {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:1398-1405` `start_filesfrom_forwarding()` -
+    /// - `io.c:1494-1504` `start_filesfrom_forwarding()` -
     ///   `io_end_multiplex_out(MPLX_TO_BUFFERED)`.
     fn write_files_from_unframed(&mut self, _data: &[u8]) -> io::Result<()> {
         Ok(())
@@ -223,7 +223,7 @@ pub trait MsgInfoSender {
 }
 
 impl<W: Write> MsgInfoSender for ServerWriter<W> {
-    // upstream: log.c:437-446 - every diagnostic passes the one routing
+    // upstream: log.c:626-635 - every diagnostic passes the one routing
     // decision in rwrite(); plain mode sends nothing.
     fn send_msg_info(&mut self, data: &[u8]) -> io::Result<()> {
         self.send_diagnostic(MessageCode::Info, data)
@@ -242,7 +242,7 @@ impl<W: Write> MsgInfoSender for ServerWriter<W> {
     }
 
     fn send_msg_deleted(&mut self, data: &[u8]) -> io::Result<()> {
-        // upstream: log.c:997-1001 - the MSG_DELETED path only exists on a
+        // upstream: log.c:1192-1196 - the MSG_DELETED path only exists on a
         // multiplexed server stream; plain mode never reaches this branch.
         if self.is_multiplexed() {
             self.send_message(MessageCode::Deleted, data)
@@ -252,7 +252,7 @@ impl<W: Write> MsgInfoSender for ServerWriter<W> {
     }
 
     fn send_msg_success(&mut self, ndx: i32) -> io::Result<()> {
-        // upstream: receiver.c:1345-1347 - MSG_SUCCESS only rides the
+        // upstream: receiver.c:1505-1509 - MSG_SUCCESS only rides the
         // multiplexed server stream back to the sender; plain mode (e.g. tests)
         // never reaches this branch.
         if self.is_multiplexed() {
@@ -263,7 +263,7 @@ impl<W: Write> MsgInfoSender for ServerWriter<W> {
     }
 
     fn send_msg_block_stats(&mut self, touched_blocks_4k: u64) -> io::Result<()> {
-        // upstream: main.c:1115 SIVAL64 - the count is an int64 on the wire;
+        // upstream: main.c:1207 SIVAL64 - the count is an int64 on the wire;
         // the tracker saturates at INT64_MAX so the cast never wraps.
         if self.is_multiplexed() {
             let count = i64::try_from(touched_blocks_4k).unwrap_or(i64::MAX);
@@ -312,7 +312,7 @@ impl<W: Write> MsgInfoSender for ServerWriter<W> {
     }
 
     fn write_files_from_unframed(&mut self, data: &[u8]) -> io::Result<()> {
-        // upstream: io.c:1412 start_filesfrom_forwarding() switches the stream to
+        // upstream: io.c:1504 start_filesfrom_forwarding() switches the stream to
         // MPLX_TO_BUFFERED; write_raw flushes the pending frame and emits the
         // payload without MSG_DATA framing, leaving the stream multiplexed.
         self.write_raw(data)
@@ -448,7 +448,7 @@ mod tests {
     /// `SIVAL64(b, 0, n); send_msg(MSG_BLOCK_STATS, b, 8, 0)` - header tag
     /// `MPLEX_BASE + 11 = 18`, length 8, then the count as LE int64 - or a
     /// protocol-33 client rejects it as an invalid message.
-    /// upstream: main.c:1112-1117, rsync.h:303.
+    /// upstream: main.c:1204-1209, rsync.h:307.
     #[test]
     fn block_stats_frame_matches_upstream_bytes() {
         let count: u64 = 0x0102_0304_0506;

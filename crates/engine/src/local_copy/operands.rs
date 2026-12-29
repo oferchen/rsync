@@ -56,7 +56,7 @@ impl SourceSpec {
 
     /// Returns `true` when the operand contained an explicit `./` dot-dir
     /// marker used to anchor `--relative` paths. Mirrors upstream
-    /// `flist.c:2880-2881` which flips `implied_dot_dir` for `./xxx`-style args.
+    /// `flist.c:2968-2969` which flips `implied_dot_dir` for `./xxx`-style args.
     #[cfg(test)]
     pub(crate) const fn has_dot_dir_marker(&self) -> bool {
         self.has_dot_dir_marker
@@ -102,7 +102,7 @@ impl SourceSpec {
     /// injects the entry (`implied_dot_dir`); `src/./f` re-roots the relative
     /// path at `src` without touching the destination root.
     ///
-    /// upstream: flist.c:2873-2892 and flist.c:2940-2943.
+    /// upstream: flist.c:2950-2969 and flist.c:3017-3020.
     pub(crate) fn implied_dot_dir(&self) -> Option<&Path> {
         self.implied_dot_dir.as_deref()
     }
@@ -120,12 +120,12 @@ impl SourceSpec {
     /// begins with `/`.
     ///
     /// Without a `/./` pivot the whole cleaned operand is the name, so an
-    /// absolute operand keeps its leading slash (upstream: flist.c:2887-2888
+    /// absolute operand keeps its leading slash (upstream: flist.c:2964-2965
     /// `fn = fbuf`). A pivot moves the name past the marker and any slashes
-    /// that follow it (flist.c:2874-2884), which leaves it unrooted. The
-    /// sender never strips the slash (flist.c:3070
+    /// that follow it (flist.c:2951-2961), which leaves it unrooted. The
+    /// sender never strips the slash (flist.c:3162
     /// `flist_sort_and_clean(flist, 0)`), so every name it prints carries it;
-    /// only the receiver strips it (flist.c:3316-3319).
+    /// only the receiver strips it (flist.c:3408-3411).
     /// [`Self::relative_root`] is that stripped form.
     pub(crate) fn relative_name_is_rooted(&self) -> bool {
         !self.has_dot_dir_marker
@@ -164,7 +164,7 @@ impl SourceSpec {
 
     /// Builds a synthetic NAMED operand from a copy-contents source's immediate
     /// child, used by the local-copy executor to reproduce upstream's global
-    /// merge of multiple copy-contents sources' contents (flist.c:3059
+    /// merge of multiple copy-contents sources' contents (flist.c:3162
     /// flist_sort_and_clean). The child maps to `dest/<basename>` exactly like a
     /// real named operand of the same basename, so it carries no copy-contents,
     /// relative-prefix, or dot-dir markers.
@@ -190,7 +190,7 @@ impl SourceSpec {
     /// What tells two operands apart: `a/` lists the contents of `a` and `a`
     /// lists the entry itself, so the same path can name both.
     ///
-    /// upstream: flist.c:2837-2845 - the marker becomes the `name_type`, not
+    /// upstream: flist.c:2914-2922 - the marker becomes the `name_type`, not
     /// part of the name.
     pub(crate) fn key(&self) -> (&Path, bool) {
         (&self.path, self.copy_contents)
@@ -253,7 +253,7 @@ fn detect_dot_dir_marker(operand: &OsStr) -> bool {
 /// `./` followed by more of the path. Off Unix an operand that is not valid
 /// Unicode never injects the entry.
 ///
-/// upstream: flist.c:2873-2892.
+/// upstream: flist.c:2950-2969.
 fn implied_dot_dir_anchor(operand: &OsStr) -> Option<PathBuf> {
     #[cfg(not(unix))]
     operand.to_str()?;
@@ -271,7 +271,7 @@ fn implied_dot_dir_anchor(operand: &OsStr) -> Option<PathBuf> {
 /// Whether the part of a `--relative` operand that is transferred, which is
 /// what follows its first `/./`, leads out of the directory it is joined to.
 ///
-/// upstream: flist.c:2822 - sanitize_path() keeps a `--files-from` line below
+/// upstream: flist.c:2899 - sanitize_path() keeps a `--files-from` line below
 /// the source. It knows only `/`, and Cygwin resolves the rest.
 #[cfg(windows)]
 fn name_leaves_base(operand: &OsStr) -> bool {
@@ -287,7 +287,7 @@ fn name_leaves_base(operand: &OsStr) -> bool {
             .map(|start| start + 3)
     };
     if let Some(end) = marker_end {
-        // upstream: flist.c:2874-2884 skips every `/` after the marker.
+        // upstream: flist.c:2951-2961 skips every `/` after the marker.
         let mut name = text[end..].trim_start_matches('/');
         // Below the source `.` a line `\x` arrives as `.\./\x`. Read together
         // with the second dot it would be the name `x`.
@@ -380,10 +380,10 @@ fn detect_marker_components_unix(operand: &OsStr) -> Option<usize> {
             if start != index {
                 let component = &bytes[start..index];
                 if component == b"." {
-                    // upstream: `flist.c:2874` - the `--relative` root pivot
+                    // upstream: `flist.c:2951` - the `--relative` root pivot
                     // keys on the literal `/./` sequence, so the dot only
                     // moves the root when a separator FOLLOWS it. A trailing
-                    // `/.` is a different decision: `flist.c:2843-2844` sets
+                    // `/.` is a different decision: `flist.c:2931-2932` sets
                     // `name_type = DOTDIR_NAME`, which feeds filtering, and
                     // leaves the relative path whole. Conflating the two sends
                     // `tree/.` to `dst/` instead of `dst/tree/`.
@@ -462,8 +462,8 @@ fn detect_marker_components_windows(operand: &OsStr) -> Option<usize> {
                 if is_single_dot(component) {
                     // Same rule as the unix scan: upstream's `--relative` root
                     // pivot needs the dot to be FOLLOWED by a separator
-                    // (`flist.c:2863`, the literal `/./`). A trailing `\.` or
-                    // `/.` only sets `DOTDIR_NAME` (`flist.c:2843-2844`).
+                    // (`flist.c:2951`, the literal `/./`). A trailing `\.` or
+                    // `/.` only sets `DOTDIR_NAME` (`flist.c:2931-2932`).
                     if index < len {
                         return Some(count);
                     }
@@ -532,7 +532,7 @@ pub(crate) fn has_trailing_separator(path: &OsStr) -> bool {
 ///         name_type = DOTDIR_NAME;
 /// ```
 ///
-/// The append is what makes the non-relative split at `flist.c:2850-2861` cut
+/// The append is what makes the non-relative split at `flist.c:2938-2949` cut
 /// `src/../.` at its LAST `/`, yielding `dir = "src/.."` and `fn = "."`: the
 /// parent directory is chdir()ed into and its CONTENTS are transferred, exactly
 /// as a trailing `/` does. oc reaches the same place by flagging the operand
@@ -541,7 +541,7 @@ pub(crate) fn has_trailing_separator(path: &OsStr) -> bool {
 ///
 /// # Scope: NOT under `--relative`
 ///
-/// The rule sits in the arm `--relative` never reaches. `flist.c:2832-2834`
+/// The rule sits in the arm `--relative` never reaches. `flist.c:2909-2911`
 /// short-circuits the whole marker chain to `NORMAL_NAME` when
 /// `relative_paths` is set, and a `..` in the ACTIVE part of a `--relative`
 /// operand is instead refused, see [`crate::operand::refused_relative_name`].
@@ -549,9 +549,9 @@ pub(crate) fn has_trailing_separator(path: &OsStr) -> bool {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2835-2842` - the append and the `DOTDIR_NAME` assignment.
-/// - `flist.c:2832-2834` - the `--relative` short-circuit above it.
-/// - `flist.c:2909-2918` - the `--relative` `..` refusal.
+/// - `flist.c:2923-2930` - the append and the `DOTDIR_NAME` assignment.
+/// - `flist.c:2909-2911` - the `--relative` short-circuit above it.
+/// - `flist.c:2986-2995` - the `--relative` `..` refusal.
 pub(crate) fn operand_ends_in_parent_dir(path: &OsStr) -> bool {
     #[cfg(unix)]
     {
@@ -591,7 +591,7 @@ pub(crate) fn operand_ends_in_parent_dir(path: &OsStr) -> bool {
 /// Returns `true` when the operand's final path component is a bare `.`
 /// (the operand is exactly `.` or ends with `/.`). Upstream treats such a
 /// source as contents-only, identical to a trailing slash. See upstream
-/// flist.c:2843-2844 where a `DOTDIR_NAME` last component sets the
+/// flist.c:2931-2932 where a `DOTDIR_NAME` last component sets the
 /// "copy directory contents" semantics.
 pub(crate) fn operand_is_dot_dir(path: &OsStr) -> bool {
     #[cfg(unix)]
@@ -644,9 +644,9 @@ pub(crate) fn operand_is_dot_dir(path: &OsStr) -> bool {
 /// question, so the network sender and the local copy cannot disagree about
 /// which parents a `--relative` or `--files-from` name implies.
 ///
-/// upstream: flist.c:2969-2972 - `if (name_type != DOTDIR_NAME && st.st_mode
+/// upstream: flist.c:3051-3054 - `if (name_type != DOTDIR_NAME && st.st_mode
 /// != 0 && is_excluded(fbuf, S_ISDIR(st.st_mode) != 0, ALL_FILTERS))
-/// continue;`, ahead of `send_implied_dirs()` at flist.c:2982-2997.
+/// continue;`, ahead of `send_implied_dirs()` at flist.c:3069-3084.
 #[must_use]
 pub const fn excluded_operand_is_skipped(is_dotdir: bool, exists: bool, excluded: bool) -> bool {
     !is_dotdir && exists && excluded
@@ -667,10 +667,10 @@ pub const fn excluded_operand_is_skipped(is_dotdir: bool, exists: bool, excluded
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2819-2846` - a trailing `/` gains `.`, a trailing `..` gains `/.`
-/// - `flist.c:2847-2858` - the split at the last `/`
-/// - `flist.c:2916-2925` - a failed `change_pathname()` skips the operand
-/// - `flist.c:686-694` - `change_pathname()` sets `IOERR_GENERAL` and reports
+/// - `flist.c:2907-2934` - a trailing `/` gains `.`, a trailing `..` gains `/.`
+/// - `flist.c:2935-2946` - the split at the last `/`
+/// - `flist.c:3004-3013` - a failed `change_pathname()` skips the operand
+/// - `flist.c:707-715` - `change_pathname()` sets `IOERR_GENERAL` and reports
 ///   `change_dir %s failed`
 pub fn operand_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)> {
     let (dir, probe) = split_dot_dir_operand(operand)?;
@@ -699,7 +699,7 @@ fn split_dot_dir_operand(operand: &Path) -> Option<(PathBuf, PathBuf)> {
     } else {
         return None;
     };
-    // upstream: flist.c:2863-2866 - a split at the leading `/` names `/`.
+    // upstream: flist.c:2940-2943 - a split at the leading `/` names `/`.
     if dir.as_os_str().is_empty() {
         return Some((PathBuf::from("/"), probe));
     }
@@ -723,9 +723,9 @@ fn split_dot_dir_operand(operand: &Path) -> Option<(PathBuf, PathBuf)> {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2860-2871` - the split at the last `/`
-/// - `flist.c:2926-2936` - a failed `change_pathname()` skips the operand
-/// - `flist.c:689-697` - `change_pathname()` sets `IOERR_GENERAL` and reports
+/// - `flist.c:2937-2948` - the split at the last `/`
+/// - `flist.c:3003-3013` - a failed `change_pathname()` skips the operand
+/// - `flist.c:706-714` - `change_pathname()` sets `IOERR_GENERAL` and reports
 ///   `change_dir %s failed`
 pub fn operand_parent_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)> {
     let dir = operand.parent().filter(|dir| !dir.as_os_str().is_empty())?;
@@ -745,8 +745,8 @@ pub fn operand_parent_change_dir_failure(operand: &Path) -> Option<(PathBuf, io:
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2874-2881` - the split at the first `/./`, and `clean_fname()`
-/// - `flist.c:2927-2938` - a failed `change_pathname()` skips the operand
+/// - `flist.c:2951-2958` - the split at the first `/./`, and `clean_fname()`
+/// - `flist.c:3004-3015` - a failed `change_pathname()` skips the operand
 pub(crate) fn relative_operand_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)> {
     let start = split_at_dot_dir(operand.as_os_str()).0?;
     let mut dir: PathBuf = if start.is_empty() {
@@ -771,7 +771,7 @@ pub(crate) fn relative_operand_change_dir_failure(operand: &Path) -> Option<(Pat
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2799-2803` `send_file_list()` - `change_dir(argv[0], CD_NORMAL)`
+/// - `flist.c:2876-2880` `send_file_list()` - `change_dir(argv[0], CD_NORMAL)`
 pub fn files_from_base_failure(base: &Path) -> Option<io::Error> {
     chdir_error(&base.join("."))
 }
@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn source_spec_from_operand_dot_dir_copies_contents() {
-        // upstream flist.c:2854-2855 treats a `.` last component as contents-only,
+        // upstream flist.c:2931-2932 treats a `.` last component as contents-only,
         // identical to a trailing slash; a bare `.` must not error out trying
         // to derive a directory name from `file_name()`.
         for operand in [".", "foo/.", "/tmp/dir/."] {
@@ -893,7 +893,7 @@ mod tests {
         }
     }
 
-    /// upstream flist.c:2846-2853 - a trailing `..` component is a DOTDIR
+    /// upstream flist.c:2923-2930 - a trailing `..` component is a DOTDIR
     /// operand: upstream appends `/.` and sets `DOTDIR_NAME`, so the parent's
     /// contents are what gets transferred.
     #[test]
@@ -904,8 +904,8 @@ mod tests {
         }
     }
 
-    /// upstream flist.c:2832-2834 forces `NORMAL_NAME` before the `..` arm is
-    /// reached, and flist.c:2898-2907 rejects the operand instead. `--relative`
+    /// upstream flist.c:2909-2911 forces `NORMAL_NAME` before the `..` arm is
+    /// reached, and flist.c:2986-2995 rejects the operand instead. `--relative`
     /// therefore never acquires the contents semantics.
     #[test]
     fn source_spec_from_operand_parent_dir_is_scoped_to_non_relative() {
@@ -919,7 +919,7 @@ mod tests {
     }
 
     /// The guard is `fbuf[len-1] == '.' && fbuf[len-2] == '.' &&
-    /// (len == 2 || fbuf[len-3] == '/')` (flist.c:2835-2836): a whole trailing
+    /// (len == 2 || fbuf[len-3] == '/')` (flist.c:2923-2924): a whole trailing
     /// COMPONENT, not the two bytes.
     #[test]
     fn operand_ends_in_parent_dir_classification() {
@@ -1020,7 +1020,7 @@ mod tests {
 
     /// The sender's name for a `--relative` operand keeps a leading slash
     /// only when the operand is absolute and has no `/./` pivot
-    /// (flist.c:2874-2888).
+    /// (flist.c:2951-2965).
     #[cfg(unix)]
     #[test]
     fn relative_name_is_rooted_only_for_an_unpivoted_absolute_operand() {
@@ -1122,9 +1122,9 @@ mod tests {
     /// Upstream makes two separate decisions about a `.` component, and only
     /// one of them moves the relative root:
     ///
-    /// - `flist.c:2843-2844` sets `name_type = DOTDIR_NAME` for a trailing `/.`.
+    /// - `flist.c:2931-2932` sets `name_type = DOTDIR_NAME` for a trailing `/.`.
     ///   That feeds filtering, not the root.
-    /// - `flist.c:2863` performs the root pivot, and it keys on
+    /// - `flist.c:2951` performs the root pivot, and it keys on
     ///   `strstr(fbuf, "/./")` - the literal three-character sequence, which
     ///   requires a separator AFTER the dot.
     ///
@@ -1184,7 +1184,7 @@ mod tests {
 mod excluded_operand_tests {
     use super::excluded_operand_is_skipped;
 
-    /// upstream: flist.c:2969-2972 - only an existing, non-dot-dir operand that
+    /// upstream: flist.c:3051-3054 - only an existing, non-dot-dir operand that
     /// the filters exclude is skipped.
     #[test]
     fn only_an_existing_excluded_plain_operand_is_skipped() {

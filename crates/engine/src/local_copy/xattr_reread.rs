@@ -1,7 +1,7 @@
 //! The diagnostics a sender prints when it cannot re-read an abbreviated
 //! xattr value a generator asked for.
 //!
-//! upstream: xattrs.c:197-240 `get_xattr_data()`, xattrs.c:686-697
+//! upstream: xattrs.c:200-243 `get_xattr_data()`, xattrs.c:689-700
 //! `send_xattr_request()`.
 
 use metadata::{StagedRead, reread_query_is_silent};
@@ -14,8 +14,8 @@ use super::upstream_io_error;
 /// unsupported-attribute query, which upstream returns without a message,
 /// give `None`.
 ///
-/// upstream: xattrs.c:205-206 (`ENOTSUP` silent), :208-210 (query),
-/// :226-229 (read), :231-234 (short read, printed without the `rsync:`
+/// upstream: xattrs.c:208-209 (`ENOTSUP` silent), :211-213 (query),
+/// :229-232 (read), :234-237 (short read, printed without the `rsync:`
 /// prefix by rprintf).
 #[must_use]
 pub fn reread_failure_line(
@@ -44,7 +44,7 @@ pub fn reread_failure_line(
 /// The line `send_xattr_request()` prints after any failed re-read, naming
 /// the attribute by its local name and the file by its file-list name.
 ///
-/// upstream: xattrs.c:690-692.
+/// upstream: xattrs.c:693-695.
 #[must_use]
 pub fn reread_failed_line(local_name: &[u8], fname: &str) -> String {
     format!(

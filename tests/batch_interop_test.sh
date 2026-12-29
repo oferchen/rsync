@@ -14,13 +14,13 @@
 #
 # Known upstream bug: rsync 3.4.1+ cannot read back its own compressed delta
 # batch files due to missing inflate dictionary synchronization in the batch
-# reader (token.c:608). oc-rsync does not have this limitation.
+# reader (token.c:611). oc-rsync does not have this limitation.
 #
 # Every --read-batch replays with the options its batch was written with, as
 # upstream's generated "<batch>.sh" companion does (batch.c
 # write_batch_shell_file). --read-batch evaluates set_allow_inc_recurse() on
-# the replay's own options (main.c:652-654), so a bare replay of an
-# inc-recursive batch is refused (compat.c:789-794) by upstream and oc-rsync
+# the replay's own options (main.c:674-676), so a bare replay of an
+# inc-recursive batch is refused (compat.c:805-810) by upstream and oc-rsync
 # alike; test_inc_recurse_refusal_parity pins that.
 #
 # Environment variable overrides:
@@ -348,7 +348,7 @@ test_upstream_to_oc() {
 # Note: upstream rsync 3.4.1+ has a limitation where the batch file format
 # does not record which compression algorithm was used (only that
 # compression was active via bit 8 in stream flags). On read-batch,
-# upstream's parse_compress_choice() (compat.c:195-196) always assumes
+# upstream's parse_compress_choice() (compat.c:199-200) always assumes
 # CPRES_ZLIB. If the original write-batch auto-negotiated zstd (builds
 # with SUPPORT_ZSTD), the batch file contains zstd data but the reader
 # uses a zlib decoder, causing "WARNING: failed verification" errors.
@@ -404,9 +404,9 @@ test_upstream_compressed_to_oc() {
 # =========================================================================
 # Refusal parity: a bare replay of an inc-recursive batch
 #
-# upstream: main.c:652-654 - --read-batch runs set_allow_inc_recurse() on the
+# upstream: main.c:674-676 - --read-batch runs set_allow_inc_recurse() on the
 # replay's own options, where !recurse disallows inc-recursion
-# (compat.c:172-173); compat.c:780-785 then refuses a batch whose compat flags
+# (compat.c:177-178); compat.c:805-810 then refuses a batch whose compat flags
 # carry CF_INC_RECURSE with RERR_SYNTAX. Both readers must refuse the same
 # batch the same way, and neither may touch the destination.
 # =========================================================================

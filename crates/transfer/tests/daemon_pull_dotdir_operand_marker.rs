@@ -3,23 +3,23 @@
 //! # Background
 //!
 //! Upstream's daemon runs every client positional through
-//! `sanitize_path(NULL, argv[i], "", 0, SP_KEEP_DOT_DIRS)` (`options.c:2411-2414`,
-//! gated on the `sanitize_paths` that `clientserver.c:1068` sets for every
+//! `sanitize_path(NULL, argv[i], "", 0, SP_KEEP_DOT_DIRS)` (`options.c:2882-2885`,
+//! gated on the `sanitize_paths` that `clientserver.c:1108` sets for every
 //! connection with a module dir). That sanitizer does NOT split the path into
 //! components and rejoin them: it copies each component *through the next
-//! slash* (`util1.c:1298`) and only then examines the following one, so a
-//! discarded `.` (`util1.c:1274-1280`) or `..` (`util1.c:1281-1292`) leaves the
+//! slash* (`util1.c:1420`) and only then examines the following one, so a
+//! discarded `.` (`util1.c:1396-1402`) or `..` (`util1.c:1403-1414`) leaves the
 //! separator that preceded it in the output buffer. `sym-to-dir/.` therefore
 //! sanitizes to `sym-to-dir/`, not to `sym-to-dir`.
 //!
 //! That surviving slash is load-bearing. `send_file_list()` reads it at
-//! `flist.c:2824-2834` and sets `name_type = DOTDIR_NAME`, and the operand's
+//! `flist.c:2912-2922` and sets `name_type = DOTDIR_NAME`, and the operand's
 //! stat is then taken as
 //! `scan_link_stat(fbuf, &st, copy_dirlinks || name_type != NORMAL_NAME)`
-//! (`flist.c:2937`, which lands in `link_stat()`). The second disjunct is the
+//! (`flist.c:3030`, which lands in `link_stat()`). The second disjunct is the
 //! marker: with it, a symlink whose target is a directory is followed and the
 //! directory's CONTENTS are sent
-//! (`flist.c:511-526`); without it the operand is `lstat`ed and ships as a
+//! (`flist.c:533-548`); without it the operand is `lstat`ed and ships as a
 //! symlink under its own basename.
 //!
 //! oc-rsync's daemon resolved the client tail by splitting on `/`, dropping
@@ -65,13 +65,13 @@
 //!
 //! # Upstream References
 //!
-//! - `rsync-3.5.2/options.c:2466-2469` - the daemon's per-arg `sanitize_path()`
-//! - `rsync-3.5.2/clientserver.c:1072` - `if (module_dirlen) sanitize_paths = 1`
-//! - `rsync-3.5.2/util1.c:1274-1280` - a `.` component is skipped
-//! - `rsync-3.5.2/util1.c:1298` - each component is copied *through* its slash
-//! - `rsync-3.5.2/flist.c:2835-2845` - a trailing `/` sets `DOTDIR_NAME`
-//! - `rsync-3.5.2/flist.c:2948` - `copy_dirlinks || name_type != NORMAL_NAME`
-//! - `rsync-3.5.2/flist.c:514-529` - `link_stat()`'s `follow_dirlinks` arm
+//! - `options.c:2882-2885` - the daemon's per-arg `sanitize_path()`
+//! - `clientserver.c:1108` - `if (module_dirlen) sanitize_paths = 1`
+//! - `util1.c:1396-1402` - a `.` component is skipped
+//! - `util1.c:1420` - each component is copied *through* its slash
+//! - `flist.c:2912-2922` - a trailing `/` sets `DOTDIR_NAME`
+//! - `flist.c:3030` - `copy_dirlinks || name_type != NORMAL_NAME`
+//! - `flist.c:533-548` - `link_stat()`'s `follow_dirlinks` arm
 
 #![cfg(unix)]
 
@@ -257,8 +257,8 @@ fn dotdir_marker_on_a_trailing_dot_follows_the_symlinked_directory() {
     assert_eq!(
         pulled.tree,
         vec!["f.txt".to_owned()],
-        "a `/.` operand carries upstream's DOTDIR marker (flist.c:2840-2845), so \
-         link_stat follows the symlinked directory (flist.c:2936) and the \
+        "a `/.` operand carries upstream's DOTDIR marker (flist.c:2917-2922), so \
+         link_stat follows the symlinked directory (flist.c:3024) and the \
          CONTENTS arrive; a tree containing `sym-to-dir` means the marker was \
          dropped and the operand was lstat'ed",
     );
@@ -282,7 +282,7 @@ fn an_operand_without_the_marker_still_ships_the_symlink_itself() {
         pulled.tree,
         vec!["sym-to-dir".to_owned()],
         "without the DOTDIR marker `link_stat`'s follow_dirlinks argument is \
-         `copy_dirlinks` alone (flist.c:2936), which is off here, so the operand \
+         `copy_dirlinks` alone (flist.c:3024), which is off here, so the operand \
          must ship as the symlink it is",
     );
 }
@@ -307,7 +307,7 @@ fn a_bare_dot_operand_transfers_the_whole_module() {
             "sym-to-dir".to_owned(),
         ],
         "a lone `.` operand names the module root with the DOTDIR marker \
-         (flist.c:2841-2844), so the module's whole contents transfer; an empty \
+         (flist.c:2929-2932), so the module's whole contents transfer; an empty \
          tree is the `.`-stripped-to-nothing shape",
     );
 }

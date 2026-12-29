@@ -54,7 +54,7 @@ mod tests {
         assert!(!options.sender_half().fake_super_enabled());
     }
 
-    /// upstream: main.c:315 - `become_copy_as_user()` sets `am_root` from the
+    /// upstream: main.c:337 - `become_copy_as_user()` sets `am_root` from the
     /// new uid, so `--copy-as` discards `--fake-super` and `--super` /
     /// `--no-super`. Keeping `--fake-super` would store `user.rsync.%stat`
     /// where rsync 3.5.2 writes none.

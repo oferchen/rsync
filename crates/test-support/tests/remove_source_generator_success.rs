@@ -2,23 +2,23 @@
 //! the files whose data was sent.
 //!
 //! The sender unlinks a source when the receiving side names it in a
-//! `MSG_SUCCESS` (upstream: io.c:1838-1852 -> sender.c:404 `successful_send()`).
-//! The receiver sends one for each file it committed (receiver.c:1346), and the
+//! `MSG_SUCCESS` (upstream: io.c:1943-1957 -> sender.c:410 `successful_send()`).
+//! The receiver sends one for each file it committed (receiver.c:1508), and the
 //! generator sends one for each entry it settles without asking for data
-//! (generator.c:2297-2300 `return_with_success`):
+//! (generator.c:2737-2740 `return_with_success`):
 //!
 //! - a regular file, symlink, device or special file already in place
-//!   (generator.c:2295, :2011, :2101), `--remove-source-files` only;
+//!   (generator.c:2735, :2414, :2504), `--remove-source-files` only;
 //! - a regular file found in a `--link-dest`, `--copy-dest` or
-//!   `--compare-dest` directory (generator.c:2199), `--remove-source-files`
+//!   `--compare-dest` directory (generator.c:2634), `--remove-source-files`
 //!   only;
-//! - a device or special file it made (generator.c:2144),
+//! - a device or special file it made (generator.c:2547),
 //!   `--remove-source-files` only;
-//! - a symlink it made (generator.c:2060), under `--remove-sent-files` too.
+//! - a symlink it made (generator.c:2463), under `--remove-sent-files` too.
 //!
 //! A symlink or special file found in a `--link-dest` or `--compare-dest`
-//! directory is left alone and is NOT confirmed (generator.c:2024-2032,
-//! :2114-2122 `goto cleanup`); `--copy-dest` makes it and confirms it. A dry
+//! directory is left alone and is NOT confirmed (generator.c:2427-2435,
+//! :2558-2566 `goto cleanup`); `--copy-dest` makes it and confirms it. A dry
 //! run confirms nothing.
 //!
 //! Every cell runs once with rsync 3.5.2 on both ends and once with oc-rsync on
@@ -371,7 +371,7 @@ fn the_generator_confirms_what_rsync_3_5_2_confirms() {
 /// behind a seccomp filter; on x86_64 the filter refused the legacy `readlink`
 /// that reads the alternate directory's symlink, so the identical link was
 /// taken for a missing one, made again and confirmed, and the sender unlinked
-/// a source rsync 3.5.2 keeps (generator.c:2030-2031 `goto cleanup`). The
+/// a source rsync 3.5.2 keeps (generator.c:2433-2434 `goto cleanup`). The
 /// filter exists only on Linux.
 #[cfg(target_os = "linux")]
 #[test]
@@ -395,7 +395,7 @@ fn a_daemon_receiver_confirms_what_the_table_names() {
 /// Each spelling reaches the far end as itself and means the same there.
 ///
 /// The client forwards `--remove-source-files` for mode 1 and
-/// `--remove-sent-files` for mode 2 (upstream: options.c:3231-3234), and the
+/// `--remove-sent-files` for mode 2 (upstream: options.c:3731-3734), and the
 /// receiving side, local or remote, applies that mode. With oc on one end and
 /// rsync 3.5.2 on the other, in either role, both spellings must leave what
 /// rsync 3.5.2 leaves on its own.

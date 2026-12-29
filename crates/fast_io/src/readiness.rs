@@ -2,7 +2,7 @@
 //!
 //! Upstream rsync never blocks in `read(2)` during a daemon handshake: it
 //! `poll(2)`s first with a timeout derived from the handshake deadline and
-//! exits once the deadline has passed (upstream: io.c:151-178
+//! exits once the deadline has passed (upstream: io.c:157-184
 //! `handshake_poll_timeout_ms()`). A blocking `Read` cannot be interrupted
 //! from outside, so callers that need a wall-clock bound wait here before
 //! each read.

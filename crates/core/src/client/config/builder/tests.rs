@@ -927,7 +927,7 @@ fn partial_directory_none_clears_path() {
     assert!(config.partial_directory().is_none());
 }
 
-/// upstream: compat.c:812-817 - a relative `--partial-dir` appends a
+/// upstream: compat.c:828-833 - a relative `--partial-dir` appends a
 /// directory-only, perishable exclude rule so the partial directory is kept
 /// out of the sender's file list and protected from `--delete` on the
 /// receiver. Encoded here to guard against a regression that would leak the
@@ -944,7 +944,7 @@ fn implicit_partial_dir_filter_excludes_and_protects() {
     assert_eq!(rule.pattern(), ".rsync-partial/");
     assert!(rule.is_perishable());
     // Tagged so a pre-30 sender drops the perishable flag on the wire
-    // (compat.c:805-806); a user `-p` rule is refused there instead.
+    // (compat.c:830-831); a user `-p` rule is refused there instead.
     assert!(rule.is_implied_partial_dir());
     // Applies to the sender (drop from flist) and the receiver (protect from
     // deletion), matching upstream's rule with no FILTRULES_SIDES bit set.
@@ -952,10 +952,10 @@ fn implicit_partial_dir_filter_excludes_and_protects() {
     assert!(rule.applies_to_receiver());
 }
 
-/// upstream: options.c:2627 `if (delay_updates && !partial_dir) partial_dir =
+/// upstream: options.c:3052 `if (delay_updates && !partial_dir) partial_dir =
 /// tmp_partialdir;` (`tmp_partialdir[] = ".~tmp~"`) - a bare `--delay-updates`
 /// uses the implicit `.~tmp~` staging dir, which then gets the same protective
-/// perishable exclude via compat.c:803. Without this the staging directory
+/// perishable exclude via compat.c:828. Without this the staging directory
 /// would leak into the transfer and be deleted by `--delete`.
 #[test]
 fn delay_updates_injects_tmp_partial_dir_filter() {
@@ -986,7 +986,7 @@ fn delay_updates_with_explicit_partial_dir_uses_that_dir() {
     assert_eq!(rule.pattern(), ".rsync-partial/");
 }
 
-/// upstream: compat.c:812 guard `*partial_dir != '/'` - an absolute partial
+/// upstream: compat.c:828 guard `*partial_dir != '/'` - an absolute partial
 /// directory must not inject any implicit rule.
 #[test]
 fn implicit_partial_dir_filter_skips_absolute_dir() {
@@ -994,7 +994,7 @@ fn implicit_partial_dir_filter_skips_absolute_dir() {
     assert!(config.filter_rules().is_empty());
 }
 
-/// upstream: options.c:2542-2545 - `--backup` (no `--backup-dir`) combined with
+/// upstream: options.c:2958-2961 - `--backup` (no `--backup-dir`) combined with
 /// `--delete` (and without `--delete-excluded`) injects a receiver-side
 /// `P *<suffix>` protect rule. Backups are written beside the destination as
 /// `name~`, so without this rule the delete pass would remove the very files
@@ -1017,7 +1017,7 @@ fn backup_with_delete_injects_default_protect_rule() {
     assert!(!rule.is_perishable());
 }
 
-/// upstream: options.c:2543-2544 `"P *%s", backup_suffix` - an explicit
+/// upstream: options.c:2959-2960 `"P *%s", backup_suffix` - an explicit
 /// `--suffix` is reflected in the injected protect pattern.
 #[test]
 fn backup_with_delete_uses_explicit_suffix() {
@@ -1034,7 +1034,7 @@ fn backup_with_delete_uses_explicit_suffix() {
     assert_eq!(rule.pattern(), "*.bak");
 }
 
-/// upstream: options.c:2542 guard `!delete_excluded` - `--delete-excluded`
+/// upstream: options.c:2958 guard `!delete_excluded` - `--delete-excluded`
 /// suppresses the protect rule so backup-suffix files remain deletion
 /// candidates. WHY: the guard is what lets `--delete-excluded` reach files the
 /// backup protect rule would otherwise shield.
@@ -1054,7 +1054,7 @@ fn backup_with_delete_excluded_omits_protect_rule() {
     );
 }
 
-/// upstream: options.c:2534-2535 `if (backup_dir) { /* No need for ... a protect
+/// upstream: options.c:2950-2951 `if (backup_dir) { /* No need for ... a protect
 /// rule. */ }` - a `--backup-dir` stores backups in a separate tree, so no
 /// protect rule is injected.
 #[test]
@@ -1072,7 +1072,7 @@ fn backup_dir_omits_protect_rule() {
     );
 }
 
-/// upstream: options.c:2542 guard `make_backups && delete_mode` - the protect
+/// upstream: options.c:2958 guard `make_backups && delete_mode` - the protect
 /// rule requires BOTH `--backup` and `--delete`; neither alone injects it.
 #[test]
 fn backup_without_delete_omits_protect_rule() {
@@ -1138,11 +1138,11 @@ fn append_sets_flag() {
     assert!(config.append());
 }
 
-// upstream: options.c:2618 - `if (append_mode) { ...; inplace = 1; }`. Nothing
+// upstream: options.c:3043 - `if (append_mode) { ...; inplace = 1; }`. Nothing
 // downstream reads `append_mode` to decide where the receiver writes: the write
-// target (receiver.c:1212), the retained-vs-discarded branch for a failed
-// verification (receiver.c:1353), the keptstr wording (receiver.c:1358) and the
-// sender's updating_basis_file (sender.c:629-630) all read `inplace`. Materialising
+// target (receiver.c:1356), the retained-vs-discarded branch for a failed
+// verification (receiver.c:1515), the keptstr wording (receiver.c:1520) and the
+// sender's updating_basis_file (sender.c:688-689) all read `inplace`. Materialising
 // the flag here is what lets those sites stay single-implementation.
 #[test]
 fn append_implies_inplace() {
@@ -1154,7 +1154,7 @@ fn append_implies_inplace() {
     );
 }
 
-// `--append-verify` is append_mode == 2 upstream (options.c:734), the same
+// `--append-verify` is append_mode == 2 upstream (options.c:774), the same
 // `if (append_mode)` truth test, so it promotes identically.
 #[test]
 fn append_verify_implies_inplace() {
@@ -1269,13 +1269,13 @@ fn io_uring_depth_clears_to_none() {
 }
 
 // Mutual exclusion validation tests
-// (upstream: options.c:2630-2637 - inplace/append conflicts with partial-dir/delay-updates)
+// (upstream: options.c:3055-3062 - inplace/append conflicts with partial-dir/delay-updates)
 
 #[test]
 fn validate_inplace_with_partial_dir_conflicts() {
-    // upstream: options.c:2630-2637 - `--inplace` with `--partial-dir` is
+    // upstream: options.c:3055-3062 - `--inplace` with `--partial-dir` is
     // rejected unconditionally, before any capability negotiation. The
-    // `CF_INPLACE_PARTIAL_DIR` capability (compat.c:738,789) only enables the
+    // `CF_INPLACE_PARTIAL_DIR` capability (compat.c:763,814) only enables the
     // receiver's internal one_inplace optimization for a basis file in the
     // partial directory; it never relaxes this user-facing option conflict, so
     // validation must reject the pair regardless of negotiated capabilities.
@@ -1315,7 +1315,7 @@ fn validate_append_with_delay_updates_conflicts() {
 
 #[test]
 fn validate_append_with_whole_file_conflicts() {
-    // upstream: options.c:2606-2611 - --append cannot be used with --whole-file.
+    // upstream: options.c:3031-3036 - --append cannot be used with --whole-file.
     let mut b = builder().append(true).whole_file(true);
     let err = b.validate().unwrap_err();
     assert_eq!(err.option1, "append");
@@ -1325,7 +1325,7 @@ fn validate_append_with_whole_file_conflicts() {
 
 #[test]
 fn validate_old_args_with_secluded_args_conflicts() {
-    // upstream: options.c:2130-2134 - `--old-args` and `--secluded-args`
+    // upstream: options.c:2415-2419 - `--old-args` and `--secluded-args`
     // (`--protect-args`) are mutually exclusive and abort with this exact
     // wording, which differs from the generic "cannot be used with" template:
     // the message names --secluded-args first and ends with a period.
@@ -1532,7 +1532,7 @@ fn backup_suffix_sets_value() {
 
 #[test]
 fn backup_suffix_does_not_enable_backup() {
-    // upstream: options.c:2511-2513 - only `--backup-dir` implies `--backup`.
+    // upstream: options.c:2927-2929 - only `--backup-dir` implies `--backup`.
     // A suffix alone stores the string without enabling backups.
     let config = builder().backup_suffix(Some(".bak")).build();
     assert!(!config.backup());
@@ -1616,7 +1616,7 @@ fn compression_algorithm_sets_value() {
 
 #[test]
 fn compression_algorithm_marks_explicit_choice() {
-    // upstream: options.c:3059-3064 - explicit compress_choice is forwarded
+    // upstream: options.c:3548-3553 - explicit compress_choice is forwarded
     // to the remote peer. The explicit flag distinguishes "user chose zstd"
     // from "zstd is the default."
     let config = builder()
@@ -1678,7 +1678,7 @@ fn whole_file_sets_false() {
 
 #[test]
 fn checksum_choice_none_promotes_whole_file() {
-    // upstream: checksum.c:215-216 - CSUM_NONE forces whole_file = 1.
+    // upstream: checksum.c:233-234 - CSUM_NONE forces whole_file = 1.
     let choice = StrongChecksumChoice::parse("none").unwrap();
     let config = builder().checksum_choice(choice).build();
     assert_eq!(config.whole_file_raw(), Some(true));
@@ -1687,7 +1687,7 @@ fn checksum_choice_none_promotes_whole_file() {
 
 #[test]
 fn checksum_choice_none_overrides_explicit_no_whole_file() {
-    // upstream: checksum.c:216 assigns `whole_file = 1` unconditionally,
+    // upstream: checksum.c:234 assigns `whole_file = 1` unconditionally,
     // overriding any user-supplied `--no-whole-file`.
     let choice = StrongChecksumChoice::parse("none").unwrap();
     let config = builder().whole_file(false).checksum_choice(choice).build();
@@ -2230,10 +2230,10 @@ fn dirs_sets_flag() {
     assert!(config.dirs());
 }
 
-// upstream: options.c:2368-2372 - `if (files_from) { if (xfer_dirs < 0)
+// upstream: options.c:2764-2768 - `if (files_from) { if (xfer_dirs < 0)
 // xfer_dirs = 1; }`. A files-from run must resolve xfer_dirs on even when
 // `-d` was never passed, otherwise the bare directories named in the list hit
-// the `!xfer_dirs` guard (flist.c:2963) and are silently skipped.
+// the `!xfer_dirs` guard (flist.c:3061) and are silently skipped.
 #[test]
 fn dirs_folds_in_files_from_when_flag_unset() {
     let config = builder()

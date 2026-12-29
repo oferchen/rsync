@@ -455,7 +455,7 @@ fn perishable_in_precedence() {
     assert!(!set.allows(Path::new("other.txt"), false));
 
     // For deletion: the top-level scan runs with `ignore_perishable` unset
-    // (upstream delete.c:208), so the perishable exclude `*` matches and
+    // (upstream delete.c:297), so the perishable exclude `*` matches and
     // protects other.txt from --delete.
     assert!(!set.allows_deletion(Path::new("other.txt"), false));
 }

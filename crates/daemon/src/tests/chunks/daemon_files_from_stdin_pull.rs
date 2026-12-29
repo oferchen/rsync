@@ -30,10 +30,10 @@
 ///
 /// # Upstream Reference
 ///
-/// - `io.c:455 forward_filesfrom_data()` - client reads stdin/file, writes to socket
-/// - `main.c:1432-1435` - `start_filesfrom_forwarding(filesfrom_fd)`
-/// - `options.c:2386-2387` - `relative_paths = files_from? 1 : 0`
-/// - `options.c:3211-3223` - server_options() forwarding of files-from to remote
+/// - `io.c:472 forward_filesfrom_data()` - client reads stdin/file, writes to socket
+/// - `main.c:1550-1553` - `start_filesfrom_forwarding(filesfrom_fd)`
+/// - `options.c:2782-2783` - `relative_paths = files_from? 1 : 0`
+/// - `options.c:3711-3723` - server_options() forwarding of files-from to remote
 #[cfg(unix)]
 #[test]
 fn daemon_files_from_stdin_pull_limits_transferred_files() {
@@ -102,7 +102,7 @@ fn daemon_files_from_stdin_pull_limits_transferred_files() {
             OsString::from(dest_dir.as_os_str()),
         ])
         .files_from(core::client::FilesFromSource::LocalFile(files_from_path))
-        // upstream: options.c:2386-2387 - `--files-from` defaults
+        // upstream: options.c:2782-2783 - `--files-from` defaults
         // `relative_paths` to 1; the option parser applies that default.
         .relative_paths(true)
         .build();

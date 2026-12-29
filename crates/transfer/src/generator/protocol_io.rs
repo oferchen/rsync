@@ -6,9 +6,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:2739-3109` - File list building and sending
-//! - `uidlist.c:407-414` - `send_id_lists()` for name-based ownership
-//! - `sender.c:389` - `receive_sums()` reads signature blocks
+//! - `flist.c:2827-3212` - File list building and sending
+//! - `uidlist.c:442-449` - `send_id_lists()` for name-based ownership
+//! - `sender.c:403` - `receive_sums()` reads signature blocks
 
 use std::io::{self, IoSlice, Read, Write};
 use std::ops::Range;
@@ -31,7 +31,7 @@ use crate::writer::MsgInfoSender;
 /// payload on the wire.
 ///
 /// Bundles the NDX with the iflags-gated trailing fields that always travel
-/// together (upstream `sender.c:477-494`): `fnamecmp_type` is emitted when
+/// together (upstream `sender.c:483-500`): `fnamecmp_type` is emitted when
 /// `iflags.has_basis_type()` and `xname` when `iflags.has_xname()`. Grouping
 /// them as a single parameter object keeps the two writer methods below at a
 /// manageable arity and prevents the four fields from drifting apart at call
@@ -43,18 +43,18 @@ use crate::writer::MsgInfoSender;
 ///
 /// # Upstream Reference
 ///
-/// - `log.c:336-355` - `rwrite()` maps `FWARNING` / `FERROR_XFER` to stderr
-/// - `log.c:330-340` - `am_server` re-sends the same code as a `MSG_*` frame
+/// - `log.c:605-624` - `rwrite()` maps `FWARNING` / `FERROR_XFER` to stderr
+/// - `log.c:626-636` - `am_server` re-sends the same code as a `MSG_*` frame
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SenderDiagnostic {
     /// Upstream `FWARNING`. Downgrades to `MSG_INFO` below protocol 30, which
-    /// has no `MSG_WARNING` (`log.c:359-364`).
+    /// has no `MSG_WARNING` (`log.c:628-633`).
     Warning,
     /// Upstream `FERROR_XFER`. `MSG_ERROR_XFER` exists at every supported
     /// protocol, so it never downgrades.
     ErrorXfer,
     /// Upstream `FINFO`. Rides `MSG_INFO` at every supported protocol and
-    /// lands on the peer's STDOUT, not its stderr (`log.c:349-357`).
+    /// lands on the peer's STDOUT, not its stderr (`log.c:618-626`).
     Info,
 }
 
@@ -85,14 +85,14 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2788-2789` - `if (numeric_ids <= 0 && !inc_recurse) send_id_lists(f);`
-    /// - `uidlist.c:407-414` - `send_id_lists()`
+    /// - `flist.c:2876-2877` - `if (numeric_ids <= 0 && !inc_recurse) send_id_lists(f);`
+    /// - `uidlist.c:442-449` - `send_id_lists()`
     pub(crate) fn send_id_lists<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         let inc_recurse = self
             .compat_flags
             .is_some_and(|f| f.contains(CompatibilityFlags::INC_RECURSE));
 
-        // upstream: flist.c:3074 - `if (numeric_ids <= 0 && !inc_recurse)
+        // upstream: flist.c:3166 - `if (numeric_ids <= 0 && !inc_recurse)
         // send_id_lists(f);`. The list stays on the wire for `numeric_ids <= 0`
         // (Off and daemon-forced -1); only an explicit client --numeric-ids
         // (`> 0`) drops it. Under daemon-forced numeric-ids the list is sent but
@@ -106,7 +106,7 @@ impl GeneratorContext {
             .is_some_and(|f| f.contains(CompatibilityFlags::ID0_NAMES));
         let protocol_version = self.protocol.as_u8();
 
-        // upstream: uidlist.c:409,412 - send the uid/gid list when preserving
+        // upstream: uidlist.c:444,447 - send the uid/gid list when preserving
         // ownership OR ACLs. `--acls` injects named-entry ids into the same
         // list (see collect_acl_id_mappings), so the receiver can remap them.
         if self.config.flags.owner || self.config.flags.acls {
@@ -116,16 +116,16 @@ impl GeneratorContext {
             self.gid_list.write(writer, id0_names, protocol_version)?;
         }
         // No flush: upstream send_id_lists() runs inside send_file_list(),
-        // which leaves the whole list for the caller's one flush (main.c:1398).
+        // which leaves the whole list for the caller's one flush (main.c:1520).
         Ok(())
     }
 
     /// Feeds named ACL-entry user/group ids into the shared uid/gid id-list.
     ///
-    /// Mirrors upstream `send_ida_entries()` (`acls.c:820-826`), which calls
+    /// Mirrors upstream `send_ida_entries()` (`acls.c:822-828`), which calls
     /// `add_uid(ida->id)`/`add_gid(ida->id)` for every named ACL entry (unless
     /// `numeric_ids`) so the receiver remaps those ids through the same table as
-    /// file owners via `match_acl_ids()` (`uidlist.c:483-484`).
+    /// file owners via `match_acl_ids()` (`uidlist.c:518-519`).
     ///
     /// Must run after the file list is sent (so the ACL cache is fully
     /// populated) and before [`Self::send_id_lists`]. No-op under `numeric_ids`,
@@ -137,7 +137,7 @@ impl GeneratorContext {
             lookup_group_name_cached, lookup_user_name_cached, no_id_unless_converter_failed,
         };
 
-        // upstream: acls.c:823,595 - `name = numeric_ids ? NULL : add_uid(...)`;
+        // upstream: acls.c:825,827 - `name = numeric_ids ? NULL : add_uid(...)`;
         // the named-entry id is added (and later mapped) only when names are in
         // play, i.e. `numeric_ids == 0`. Both daemon-forced and explicit
         // numeric-ids suppress it (`numeric_ids != 0`).
@@ -189,17 +189,17 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3067-3068`: `write_int(f, ignore_errors ? 0 : io_error);`
+    /// - `flist.c:3170-3171`: `write_int(f, ignore_errors ? 0 : io_error);`
     pub(super) fn send_io_error_flag<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         if self.protocol.uses_fixed_encoding() {
-            // upstream: flist.c:2768-2769
+            // upstream: flist.c:2845-2846
             let value = if self.config.deletion.ignore_errors {
                 0
             } else {
                 self.io_error
             };
             // No flush: this word still belongs to send_file_list()'s
-            // buffered output, flushed once by main.c:1398.
+            // buffered output, flushed once by main.c:1520.
             writer.write_all(&value.to_le_bytes())?;
         }
         Ok(())
@@ -223,10 +223,10 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:586-589` - `recv_xattr_request()` called when
+    /// - `sender.c:634-637` - `recv_xattr_request()` called when
     ///   `preserve_xattrs && iflags & ITEM_REPORT_XATTR && do_xfers
     ///    && !(want_xattr_optim && BITS_SET(iflags, ITEM_XNAME_FOLLOWS|ITEM_LOCAL_CHANGE))`
-    /// - `xattrs.c:709-798` - `recv_xattr_request()` sender path marks entries
+    /// - `xattrs.c:712-801` - `recv_xattr_request()` sender path marks entries
     ///   `XSTATE_TODO` for items the generator wants the full value of.
     pub(super) fn read_generator_xattr_request_if_any<R: Read>(
         &self,
@@ -235,15 +235,15 @@ impl GeneratorContext {
         iflags: &ItemFlags,
         lists: &mut protocol::flist::FileListWriter,
     ) -> io::Result<Option<XattrRequest>> {
-        // upstream: sender.c:587 - `preserve_xattrs && ... && do_xfers`
+        // upstream: sender.c:635 - `preserve_xattrs && ... && do_xfers`
         if !self.config.flags.xattrs || !self.config.flags.do_xfers() {
             return Ok(None);
         }
         if iflags.raw() & ItemFlags::ITEM_REPORT_XATTR == 0 {
             return Ok(None);
         }
-        // upstream: sender.c:588 also gates on the want_xattr_optim hardlink
-        // optimisation. upstream: compat.c:767 -
+        // upstream: sender.c:636 also gates on the want_xattr_optim hardlink
+        // optimisation. upstream: compat.c:783 -
         // `want_xattr_optim = protocol_version >= 31 && !(compat_flags & CF_AVOID_XATTR_OPTIM)`.
         // The optimisation only exists at protocol 31+, so it must stay off for
         // proto-30 peers (rsync 3.0.x) where CF_AVOID_XATTR_OPTIM is undefined -
@@ -260,12 +260,12 @@ impl GeneratorContext {
             return Ok(None);
         }
 
-        // upstream: xattrs.c:715-716 - the request is applied to the one list
+        // upstream: xattrs.c:718-719 - the request is applied to the one list
         // the file-list entry indexes, shared by every file with equal xattrs,
         // so an item asked for once stays answered for all of them.
-        // upstream: xattrs.c:764 names the file by f_name(file, NULL), its
+        // upstream: xattrs.c:767 names the file by f_name(file, NULL), its
         // file-list name.
-        // upstream: xattrs.c:717-721 - the list is reached through the index
+        // upstream: xattrs.c:720-724 - the list is reached through the index
         // the entry kept when it was sent (`F_XATTR(file)`), not searched for.
         let entry = self.file_list.get(ndx);
         let fname = entry.map_or_else(String::new, |entry| entry.path().display().to_string());
@@ -298,7 +298,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:477-488` - `write_ndx_and_attrs()` up to the
+    /// - `sender.c:483-494` - `write_ndx_and_attrs()` up to the
     ///   `send_xattr_request()` call
     pub(super) fn write_ndx_and_iflags<W: Write>(
         &self,
@@ -314,7 +314,7 @@ impl GeneratorContext {
         } = *attrs;
         ndx_codec.write_ndx(writer, ndx)?;
         if self.protocol.supports_iflags() {
-            // upstream: sender.c:477-494 - write_shortint(f_out, iflags) writes the
+            // upstream: sender.c:483-500 - write_shortint(f_out, iflags) writes the
             // FULL 16-bit iflags, including the ITEM_BASIS_TYPE_FOLLOWS /
             // ITEM_XNAME_FOLLOWS framing bits. The receiver reads those bits to
             // decide whether the trailing fnamecmp_type / xname fields follow;
@@ -324,7 +324,7 @@ impl GeneratorContext {
             // data and the kernel RSTs the stream.
             writer.write_all(&((iflags.raw() & 0xFFFF) as u16).to_le_bytes())?;
         }
-        // upstream: sender.c:486-488 - write fnamecmp_type and the extended name
+        // upstream: sender.c:492-494 - write fnamecmp_type and the extended name
         // immediately after iflags when their *_FOLLOWS bits are set.
         if iflags.has_basis_type()
             && let Some(ft) = fnamecmp_type
@@ -332,11 +332,11 @@ impl GeneratorContext {
             writer.write_all(&[ft.to_wire()])?;
         }
         if iflags.has_xname() {
-            // upstream: sender.c:489 write_vstring(f_out, xname, strlen(xname)).
-            // The xname length prefix is a 1- or 2-byte vstring (io.c:2520), NOT
+            // upstream: sender.c:495 write_vstring(f_out, xname, strlen(xname)).
+            // The xname length prefix is a 1- or 2-byte vstring (io.c:2655), NOT
             // a varint: the two encodings only agree for len <= 0x7F, so a longer
             // fuzzy basename or hard-link leader name would desync the receiver's
-            // read_vstring (io.c:2212). An empty xname still emits its 0 length
+            // read_vstring (io.c:2347). An empty xname still emits its 0 length
             // byte.
             protocol::write_vstring(writer, xname.unwrap_or(&[]))?;
         }
@@ -361,15 +361,15 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `xattrs.c:651-703` - `send_xattr_request()` sender path:
+    /// - `xattrs.c:654-706` - `send_xattr_request()` sender path:
     ///   `XSTATE_TODO` -> `XSTATE_DONE`, `write_varint(num - prior_req)`,
     ///   then `failed to re-read xattr %s for %s` and a zero length on
     ///   failure, and `write_byte(f_out, 0)` after the list
-    /// - `xattrs.c:197-241` - `get_xattr_data()` with fd -1 reads by path
+    /// - `xattrs.c:200-244` - `get_xattr_data()` with fd -1 reads by path
     ///   (`sys_lgetxattr`) in two calls, each with its own message
-    /// - `sender.c:477-494` - called from `write_ndx_and_attrs()`: at
-    ///   `sender.c:594` for an item that is not transferred, with nothing
-    ///   open, and at `sender.c:776` after the transfer's open
+    /// - `sender.c:483-500` - called from `write_ndx_and_attrs()`: at
+    ///   `sender.c:645` for an item that is not transferred, with nothing
+    ///   open, and at `sender.c:865` after the transfer's open
     pub(super) fn send_xattr_response<W: Write>(
         &mut self,
         writer: &mut super::super::writer::ServerWriter<W>,
@@ -417,7 +417,7 @@ impl GeneratorContext {
         {
             self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, &line)?;
         }
-        // upstream: xattrs.c:692 names the file by its file-list name.
+        // upstream: xattrs.c:695 names the file by its file-list name.
         let fname = self
             .file_list
             .get(ndx)
@@ -449,7 +449,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `xattrs.c:197-200` - `get_xattr_data()` with fd -1
+    /// - `xattrs.c:200-203` - `get_xattr_data()` with fd -1
     #[cfg(all(unix, feature = "xattr"))]
     fn reread_entry_xattr(
         &self,
@@ -511,9 +511,9 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `log.c:330-346` - `am_server` sends the frame and returns
-    /// - `log.c:332-337` - `MSG_WARNING` -> `MSG_INFO` downgrade below protocol 30
-    /// - `log.c:337-338` - `case FERROR_XFER: got_xfer_error = 1;`, set before
+    /// - `log.c:626-642` - `am_server` sends the frame and returns
+    /// - `log.c:628-633` - `MSG_WARNING` -> `MSG_INFO` downgrade below protocol 30
+    /// - `log.c:606-607` - `case FERROR_XFER: got_xfer_error = 1;`, set before
     ///   the frame is handed to the peer and regardless of server-vs-client, so
     ///   a sender that only *reports* the error still exits `RERR_PARTIAL`
     pub(super) fn emit_sender_diagnostic<W: Write>(
@@ -525,15 +525,15 @@ impl GeneratorContext {
         if kind == SenderDiagnostic::ErrorXfer {
             self.got_xfer_error = true;
         }
-        // upstream: log.c:424-426 - `case FINFO: if (quiet) return;` sits in
+        // upstream: log.c:613-615 - `case FINFO: if (quiet) return;` sits in
         // rwrite's switch, which runs BEFORE the `am_server` send_msg() at
-        // log.c:357. A quiet server therefore never frames the message at all,
+        // log.c:626. A quiet server therefore never frames the message at all,
         // rather than framing it and leaving the client to drop it.
         if kind == SenderDiagnostic::Info && logging::finfo_suppressed() {
             return Ok(());
         }
         if self.config.connection.client_mode || !writer.is_multiplexed() {
-            // upstream: log.c:429-437 - `rwrite()` sends FINFO to the "out"
+            // upstream: log.c:618-626 - `rwrite()` sends FINFO to the "out"
             // stream (stdout) and FWARNING/FERROR_XFER to stderr, and `--quiet`
             // is applied on the FINFO arm only. Routing Info through the
             // logging facility keeps both of those, where `eprint!` would put
@@ -564,10 +564,10 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2236`, `flist.c:2945` - `link_stat %s failed` (FERROR_XFER)
-    /// - `flist.c:2374` - `opendir %s failed` (FERROR_XFER)
-    /// - `flist.c:2431` - `readdir(%s)` (FERROR_XFER)
-    /// - `flist.c:1688` - `file has vanished: %s` (FWARNING)
+    /// - `flist.c:2313`, `flist.c:3038` - `link_stat %s failed` (FERROR_XFER)
+    /// - `flist.c:2462` - `opendir %s failed` (FERROR_XFER)
+    /// - `flist.c:2519` - `readdir(%s)` (FERROR_XFER)
+    /// - `flist.c:1751` - `file has vanished: %s` (FWARNING)
     pub(super) fn flush_flist_diagnostics<W: Write>(
         &mut self,
         writer: &mut super::super::writer::ServerWriter<W>,
@@ -582,7 +582,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:732-733` - `if (protocol_version >= 30) send_msg_int(MSG_NO_SEND, ndx);`
+    /// - `sender.c:815-816` - `if (protocol_version >= 30) send_msg_int(MSG_NO_SEND, ndx);`
     pub(super) fn decline_file<W: Write>(
         &self,
         writer: &mut super::super::writer::ServerWriter<W>,
@@ -607,7 +607,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:712-727`: open failure handling with vanished vs general distinction
+    /// - `sender.c:803-818`: open failure handling with vanished vs general distinction
     pub(super) fn record_open_failure<W: Write>(
         &mut self,
         writer: &mut super::super::writer::ServerWriter<W>,
@@ -618,10 +618,10 @@ impl GeneratorContext {
         let fname = crate::full_fname::full_fname(path_display, self.full_fname_paths());
         if error.kind() == io::ErrorKind::NotFound {
             self.io_error |= super::io_error_flags::IOERR_VANISHED;
-            // upstream: sender.c:723-726 - rprintf(c, "file has vanished: %s\n", full_fname(...)).
+            // upstream: sender.c:806-809 - rprintf(c, "file has vanished: %s\n", full_fname(...)).
             // `c` is FERROR only for a protocol < 28 daemon; oc's protocol floor
             // is 28, so this is always FWARNING. `fname` is already quoted and
-            // carries the daemon module suffix (util1.c:1528 full_fname).
+            // carries the daemon module suffix (util1.c:1650 full_fname).
             self.emit_sender_diagnostic(
                 writer,
                 SenderDiagnostic::Warning,
@@ -629,7 +629,7 @@ impl GeneratorContext {
             )?;
         } else {
             self.io_error |= super::io_error_flags::IOERR_GENERAL;
-            // upstream: sender.c:728 - rsyserr(FERROR_XFER, errno, "send_files failed to open %s", ...)
+            // upstream: sender.c:811 - rsyserr(FERROR_XFER, errno, "send_files failed to open %s", ...)
             let text = format!(
                 "rsync: [sender] send_files failed to open {fname}: {}\n",
                 engine::local_copy::upstream_io_error(error),
@@ -649,7 +649,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:791-798`: `j = unmap_file(mbuf); if (j) { io_error |= IOERR_GENERAL;
+    /// - `sender.c:888-895`: `j = unmap_file(mbuf); if (j) { io_error |= IOERR_GENERAL;
     ///   rsyserr(FERROR_XFER, j, "read errors mapping %s", full_fname(fname)); }`
     pub(super) fn record_read_errors<W: Write>(
         &mut self,
@@ -678,7 +678,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:422-430`: `if (append_mode > 0 && st.st_size < F_LENGTH(file))`
+    /// - `sender.c:841-849`: `if (append_mode > 0 && st.st_size < F_LENGTH(file))`
     ///   -> `rprintf(FWARNING, "skipped diminished file: %s\n", ...)` then
     ///   `send_msg_int(MSG_NO_SEND, ndx)`.
     pub(super) fn record_diminished_skip<W: Write>(
@@ -687,7 +687,7 @@ impl GeneratorContext {
         ndx: i32,
         path_display: &str,
     ) -> io::Result<()> {
-        // upstream: sender.c:756 - rprintf(FWARNING, "skipped diminished file: %s\n", ...)
+        // upstream: sender.c:841 - rprintf(FWARNING, "skipped diminished file: %s\n", ...)
         // full_fname quotes the path and appends the daemon module suffix.
         self.emit_sender_diagnostic(
             writer,
@@ -709,7 +709,7 @@ impl GeneratorContext {
     /// generator instead, so forwarding a sender-direction row here would
     /// duplicate every entry under `-ii`/`-vv`.
     ///
-    /// Upstream `generator.c:625-626` emits when ANY of four OR'd conditions
+    /// Upstream `generator.c:671-672` emits when ANY of four OR'd conditions
     /// hold: significant flags set, `INFO_GTE(NAME, 2)`, `stdout_format_has_i
     /// > 1`, or an alternate basis name follows. Mirror the same semantic so
     /// unchanged entries (`iflags == 0`) still appear under `-vv` (the case
@@ -717,12 +717,12 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:588-589` - emit gate: `(iflags & (SIGNIFICANT_ITEM_FLAGS
+    /// - `generator.c:671-672` - emit gate: `(iflags & (SIGNIFICANT_ITEM_FLAGS
     ///   | ITEM_REPORT_XATTR)) || INFO_GTE(NAME, 2) || stdout_format_has_i > 1
     ///   || (xname && *xname)`
-    /// - `sender.c:588` - `maybe_log_item()` for non-transfer items
-    /// - `sender.c:787` - `log_item()` after file transfer
-    /// - `log.c:357-367` - `rwrite()`: when `am_server`, sends MSG_INFO;
+    /// - `sender.c:647` - `maybe_log_item()` for non-transfer items
+    /// - `sender.c:884` - `log_item()` after file transfer
+    /// - `log.c:626-636` - `rwrite()`: when `am_server`, sends MSG_INFO;
     ///   when `!am_server`, writes to stdout (FCLIENT)
     pub(super) fn maybe_emit_itemize<W: Write>(
         &self,
@@ -732,12 +732,12 @@ impl GeneratorContext {
         xname: Option<&[u8]>,
         itemize_cb: &mut Option<&mut dyn super::super::ItemizeCallback>,
     ) -> io::Result<()> {
-        // upstream: sender.c:593 maybe_log_item / sender.c:795 log_item - a daemon
+        // upstream: sender.c:644 maybe_log_item / sender.c:884 log_item - a daemon
         // sender writes each processed entry to its module log file regardless of
         // the client's `-i`. Collect the FLOG row before the client-visible gate
         // below (which upstream reaches only when !am_server).
         self.record_daemon_log(ndx, iflags, xname);
-        // upstream: log.c:954-955 - log_item renders `stdout_format` (a custom
+        // upstream: log.c:1149-1150 - log_item renders `stdout_format` (a custom
         // `--out-format`) whenever it is set, independent of `-i`. So the sender
         // emits the itemize row under `-i` OR a custom out-format; the client
         // renders `line` (default) or its template (out-format).
@@ -745,14 +745,14 @@ impl GeneratorContext {
         {
             return Ok(());
         }
-        // upstream: generator.c:625-626 - the gate is the OR of four
+        // upstream: generator.c:671-672 - the gate is the OR of four
         // conditions. Significant flags is the common case; INFO_GTE(NAME, 2)
         // makes `-vv` surface unchanged entries; `stdout_format_has_i > 1` is
         // the `-ii` "show even unchanged" knob (tracked as
         // `info_flags.itemize_unchanged`); ITEM_XNAME_FOLLOWS forces emission
         // when an alternate basis name trails. On a push the sender owns the
         // client-visible itemize (the remote generator forwards iflags over the
-        // wire, generator.c:583-599), so honoring `itemize_unchanged` here keeps
+        // wire, generator.c:672-688), so honoring `itemize_unchanged` here keeps
         // `-ii` unchanged rows on the sole client-side print path.
         let force_emit = info_gte(InfoFlag::Name, 2)
             || self.config.flags.info_flags.itemize_unchanged
@@ -768,12 +768,12 @@ impl GeneratorContext {
         let ctx = self.itemize_context();
         // Generator role is always the sender side. The wire xname carries the
         // hard-link leader for an ITEM_XNAME_FOLLOWS follower so `%L` can append
-        // the ` => leader` suffix (upstream sender.c:593 maybe_log_item passes
-        // the xname buffer as the hlink arg to log_item -> log.c:675-678).
+        // the ` => leader` suffix (upstream sender.c:644 maybe_log_item passes
+        // the xname buffer as the hlink arg to log_item -> log.c:955-958).
         let line = super::itemize::format_itemize_line(iflags, entry, true, &ctx, xname);
 
         if self.config.connection.client_mode {
-            // upstream: log.c:954-955 - when !am_server, rwrite() sends FCLIENT
+            // upstream: log.c:1149-1150 - when !am_server, rwrite() sends FCLIENT
             // to stdout. In a pull the local client is the receiver and this
             // Generator(sender) callback path surfaces the client-side row.
             if let Some(cb) = itemize_cb.as_mut() {
@@ -796,11 +796,11 @@ impl GeneratorContext {
                 cb.on_itemize_row(&row);
             }
         } else {
-            // upstream: sender.c:508 - `itemizing = am_server ?
+            // upstream: sender.c:555 - `itemizing = am_server ?
             // logfile_format_has_i : stdout_format_has_i`. On a server-sender
             // (am_server) with no `--log-file-format`, logfile_format_has_i == 0,
             // so the sender emits no client-visible itemize at all:
-            // maybe_log_item (log.c:875-890) only ever reaches
+            // maybe_log_item (log.c:1155-1170) only ever reaches
             // log_item(FLOG, ...), a local `--log-file` artifact, never an
             // MSG_INFO forward to the client. The client-visible itemize is
             // owned by the receiver-side generator (receiver/mod.rs::emit_itemize).
@@ -837,8 +837,8 @@ impl GeneratorContext {
     /// Reports whether a transferred file's client line is logged before its
     /// data rather than after it.
     ///
-    /// upstream: options.c:2559-2579 - `log_before_transfer = !am_server` for
-    /// plain `-v` and `-i`; sender.c:774-775 then logs with `FCLIENT` ahead of
+    /// upstream: options.c:2975-2995 - `log_before_transfer = !am_server` for
+    /// plain `-v` and `-i`; sender.c:871-872 then logs with `FCLIENT` ahead of
     /// `match_sums()`. A custom `--out-format` keeps the after-transfer row,
     /// since its `%b`/`%c`/`%C` codes need the transferred byte counts.
     pub(super) fn logs_before_transfer(&self) -> bool {
@@ -857,11 +857,11 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:776-788` - `log_item(FCLIENT, ...)` prints each file's name.
-    /// - `log.c:865-890` - `log_item()` renders via `stdout_format`;
+    /// - `sender.c:873-885` - `log_item(FCLIENT, ...)` prints each file's name.
+    /// - `log.c:1145-1170` - `log_item()` renders via `stdout_format`;
     ///   `maybe_log_item()` gates non-transfer items on significant iflags.
-    /// - `options.c:2521-2523` - `INFO_GTE(NAME, 1)` sets `stdout_format =
-    ///   "%n%L"`, so `-P` (which raises NAME, options.c:2520-2522) names entries
+    /// - `options.c:2992-2994` - `INFO_GTE(NAME, 1)` sets `stdout_format =
+    ///   "%n%L"`, so `-P` (which raises NAME, options.c:2991-2993) names entries
     ///   without `-v`.
     pub(super) fn maybe_emit_name(
         &self,
@@ -880,7 +880,7 @@ impl GeneratorContext {
         {
             return Ok(());
         }
-        // upstream: log.c:954 - rwrite() forwards FCLIENT to stdout only when
+        // upstream: log.c:1149 - rwrite() forwards FCLIENT to stdout only when
         // !am_server. A server-sender's names are owned by the peer receiver.
         if !self.config.connection.client_mode {
             return Ok(());
@@ -889,7 +889,7 @@ impl GeneratorContext {
             return Ok(());
         }
         let entry = &self.file_list[ndx];
-        // upstream: log.c:962-971 maybe_log_item - without `-i`, `itemizing`
+        // upstream: log.c:1157-1166 maybe_log_item - without `-i`, `itemizing`
         // is 0, so a non-transfer item is named only for a significant local
         // change, a non-empty xname, or a directory with significant iflags.
         // A regular file whose attributes alone changed prints nothing; a
@@ -940,8 +940,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2739` - `send_file_list()` main entry point
-    /// - `flist.c:2793` - `write_int(f, io_error)` end marker with SAFE_FILE_LIST
+    /// - `flist.c:2827` - `send_file_list()` main entry point
+    /// - `flist.c:2881` - `write_int(f, io_error)` end marker with SAFE_FILE_LIST
     pub fn send_file_list<W: Write>(&mut self, writer: &mut W) -> io::Result<usize> {
         let _t = PhaseTimer::new("file-list-send");
         // upstream: stats.flist_xfertime
@@ -966,7 +966,7 @@ impl GeneratorContext {
             .incremental
             .initial_segment_count
             .unwrap_or(self.file_list.len());
-        // upstream: flist.c:2788-2792 - the list, and under INC_RECURSE the
+        // upstream: flist.c:2865-2869 - the list, and under INC_RECURSE the
         // separate dir_flist, start with room for FLIST_START_LARGE entries.
         let mut growth = FlistGrowth::default();
         growth.expand(FLIST_START_LARGE, ProcessRole::Sender)?;
@@ -976,24 +976,24 @@ impl GeneratorContext {
                 .expand(FLIST_START_LARGE, ProcessRole::Sender)?;
         }
         self.fill_flist_checksums(0..count)?;
-        // upstream: flist.c:2999-3020 - entries go out in the order the walk made
-        // them; the list is sorted only afterwards (flist.c:3059).
+        // upstream: flist.c:3086-3107 - entries go out in the order the walk made
+        // them; the list is sorted only afterwards (flist.c:3162).
         for i in self.send_order(0..count) {
             self.send_flist_entry(i, &mut flist_writer, &mut probed)?;
             let entry = &self.file_list[i];
-            // upstream: flist.c:734-750,998-999 - send_file_entry() tallies the
+            // upstream: flist.c:751-767,1019-1020 - send_file_entry() tallies the
             // per-type counts and total_size as each entry is written.
             self.flist_send_stats.record(entry);
-            // upstream: flist.c:2098 - send_file_name() grows the list after
+            // upstream: flist.c:2171 - send_file_name() grows the list after
             // sending each entry.
             growth.push(ProcessRole::Sender)?;
         }
 
-        // upstream: flist.c:3035-3042 - `if (io_error == 0 || ignore_errors)
+        // upstream: flist.c:3127-3134 - `if (io_error == 0 || ignore_errors)
         // write_end_of_flist(f, 0); else if (use_safe_inc_flist)
         // write_end_of_flist(f, 1); ...`. --ignore-errors suppresses the value
         // exactly as it does on the pre-30 path (send_io_error_flag above,
-        // flist.c:3068 `write_int(f, ignore_errors ? 0 : io_error)`): the
+        // flist.c:3171 `write_int(f, ignore_errors ? 0 : io_error)`): the
         // operator asked for scan errors not to steer the peer's delete pass,
         // and that request applies to both eras of the wire encoding. The
         // `use_safe_inc_flist` half of upstream's rule lives inside
@@ -1005,21 +1005,21 @@ impl GeneratorContext {
             None
         };
         // No flush here. Upstream send_file_list() only buffers: client_run()
-        // flushes once after it returns (main.c:1398) and do_server_sender()
-        // leaves it to the first blocking read in send_files() (main.c:992).
+        // flushes once after it returns (main.c:1520) and do_server_sender()
+        // leaves it to the first blocking read in send_files() (main.c:1049).
         // The list, the id lists, the io_error word and an INC_RECURSE
-        // NDX_FLIST_EOF (flist.c:3092) therefore reach the peer in one write.
+        // NDX_FLIST_EOF (flist.c:3195) therefore reach the peer in one write.
         // Flushing here would split them: a receiver that fails right after
         // reading the list (e.g. it cannot create the destination) exits before
         // the second write, which then hits EPIPE and reports RERR_SOCKETIO
         // where upstream reads EOF and reports RERR_STREAMIO.
         flist_writer.write_end(&mut probed, io_error_for_end)?;
         if self.inc_recurse() {
-            // upstream: flist.c:3097 - add_dirs_to_tree(-1, flist, ...)
+            // upstream: flist.c:3189 - add_dirs_to_tree(-1, flist, ...)
             self.grow_dir_flist(0..count)?;
         }
 
-        // upstream: flist.c:3089-3092 - dump the (initial) flist at
+        // upstream: flist.c:3181-3184 - dump the (initial) flist at
         // DEBUG_GTE(FLIST, 3), then `send_file_list done` at level 2. The
         // bases slice is clamped rather than indexed: tests seed `file_list`
         // without the parallel `source_bases`, and a dump must never panic.
@@ -1031,7 +1031,7 @@ impl GeneratorContext {
             true,
         );
         protocol::flist::trace_send_file_list_done();
-        // upstream: flist.c:3355-3361 - without INC_RECURSE the whole list is
+        // upstream: flist.c:3447-3453 - without INC_RECURSE the whole list is
         // now sent, so the sender sets flist_eof here; under INC_RECURSE the
         // marker is only set when `send_flist_eof` writes NDX_FLIST_EOF.
         if self.incremental.initial_segment_count.is_none() {
@@ -1066,7 +1066,7 @@ impl GeneratorContext {
     /// # Upstream Reference
     ///
     /// - `flist.c:send_extra_file_list()` - sends one directory's entries
-    /// - `flist.c:3511` - `ndx_start = prev->ndx_start + prev->used + 1`
+    /// - `flist.c:3614` - `ndx_start = prev->ndx_start + prev->used + 1`
     pub(super) fn encode_and_send_segment<W: Write>(
         &mut self,
         writer: &mut W,
@@ -1091,8 +1091,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2686-2693` - `send_extra_file_list()` trailer choice
-    /// - `flist.c:2547-2555` - `fatal_unsafe_io_error()`
+    /// - `flist.c:2774-2781` - `send_extra_file_list()` trailer choice
+    /// - `flist.c:2635-2643` - `fatal_unsafe_io_error()`
     fn sublist_trailer_io_error(
         &self,
         flist_writer: &protocol::flist::FileListWriter,
@@ -1122,7 +1122,7 @@ impl GeneratorContext {
     /// `--delete`/`--delete-during` (value 1) and `delay` for `--delete-delay`
     /// (value 2); `None` for no deletion or a before/after pass.
     ///
-    /// upstream: options.c `delete_during`, compat.c:684-689
+    /// upstream: options.c `delete_during`, compat.c:699-704
     fn delete_during_mode(&self) -> Option<&'static str> {
         let deletion = &self.config.deletion;
         if !self.config.flags.delete || deletion.delete_before || deletion.delete_after {
@@ -1139,7 +1139,7 @@ impl GeneratorContext {
     /// excludes only the `Instant::now()` pair itself.
     ///
     /// Upstream always sends the NDX header and end-of-flist marker even for
-    /// empty directories (flist.c:2353,2375-2382). Skipping them for count==0
+    /// empty directories (flist.c:2448,2463-2470). Skipping them for count==0
     /// desynchronises `flist_done_remaining` from the receiver's NDX_DONE
     /// stream, causing a phase-transition NDX_DONE to be consumed as a
     /// flist-free echo.
@@ -1151,7 +1151,7 @@ impl GeneratorContext {
         ndx_codec: &mut NdxCodecEnum,
     ) -> io::Result<()> {
         // Append the sub-list to the NDX map. The map owns the `+1` gap rule
-        // (flist.c:3511) and the owning directory's flat index, so the gap NDX
+        // (flist.c:3614) and the owning directory's flat index, so the gap NDX
         // `seg_ndx_start - 1` resolves to that directory rather than to the
         // trailing file of the previous segment.
         let seg_ndx_start = self.incremental.ndx_map.push_sublist(
@@ -1161,37 +1161,37 @@ impl GeneratorContext {
         );
 
         // Signal new sub-list to receiver.
-        // upstream: flist.c:2675 - write_ndx(f, NDX_FLIST_OFFSET - dir_ndx)
+        // upstream: flist.c:2752 - write_ndx(f, NDX_FLIST_OFFSET - dir_ndx)
         ndx_codec.write_ndx(writer, NDX_FLIST_OFFSET - segment.parent_dir_ndx)?;
 
         // Set first_ndx so abbreviated vs unabbreviated followers are
         // correctly distinguished for this segment.
-        // upstream: flist.c:send_file_entry() line 572
+        // upstream: flist.c:send_file_entry() line 901
         flist_writer.set_first_ndx(seg_ndx_start);
 
         // Write file entries from the reordered file_list. Each sub-list is a
-        // fresh list (flist.c:2657 flist_new) grown one entry at a time, in
-        // readdir order (send_directory(), flist.c:2397-2421), and sorted only
-        // once sent (flist.c:2702).
+        // fresh list (flist.c:2745 flist_new) grown one entry at a time, in
+        // readdir order (send_directory(), flist.c:2485-2509), and sorted only
+        // once sent (flist.c:2790).
         let end = segment.flist_start + segment.count;
         self.fill_flist_checksums(segment.flist_start..end)?;
         let mut growth = FlistGrowth::default();
         for i in self.send_order(segment.flist_start..end) {
             self.send_flist_entry(i, flist_writer, writer)?;
             let entry = &self.file_list[i];
-            // upstream: flist.c:734-750,998-999 - send_file_entry() tallies the
+            // upstream: flist.c:751-767,1019-1020 - send_file_entry() tallies the
             // per-type counts and total_size as each entry is written.
             self.flist_send_stats.record(entry);
-            // upstream: flist.c:2098 - send_file_name()'s flist_expand().
+            // upstream: flist.c:2171 - send_file_name()'s flist_expand().
             growth.push(ProcessRole::Sender)?;
         }
 
         let trailer_io_error = self.sublist_trailer_io_error(flist_writer)?;
         flist_writer.write_end(writer, trailer_io_error)?;
-        // upstream: flist.c:2715 - add_dirs_to_tree(send_dir_ndx, flist, ...)
+        // upstream: flist.c:2792 - add_dirs_to_tree(send_dir_ndx, flist, ...)
         self.grow_dir_flist(segment.flist_start..end)?;
 
-        // upstream: flist.c:2721 - send_extra_file_list() dumps each sub-list
+        // upstream: flist.c:2798 - send_extra_file_list() dumps each sub-list
         // at DEBUG_GTE(FLIST, 3). The bases slice is clamped rather than
         // indexed: tests seed `file_list` without the parallel `source_bases`,
         // and a dump must never panic.
@@ -1209,7 +1209,7 @@ impl GeneratorContext {
     /// Appends the directories in `range` of the file list to the sender's
     /// `dir_flist`, refusing at `--max-alloc` as upstream's `my_alloc()` does.
     ///
-    /// upstream: flist.c:2202 - add_dirs_to_tree() `flist_expand(dir_flist, dir_cnt)`
+    /// upstream: flist.c:2275 - add_dirs_to_tree() `flist_expand(dir_flist, dir_cnt)`
     fn grow_dir_flist(&mut self, range: Range<usize>) -> io::Result<()> {
         let dirs = self.file_list.as_slice()[range]
             .iter()
@@ -1223,7 +1223,7 @@ impl GeneratorContext {
     /// Writes file-list entry `index` with the ACLs and owner names it sends.
     ///
     /// upstream: flist.c:send_file_entry() - one entry, its owner names from
-    /// `add_uid()`/`add_gid()` and its ACLs (`send_acl()`, flist.c:654).
+    /// `add_uid()`/`add_gid()` and its ACLs (`send_acl()`, flist.c:675).
     pub(super) fn send_flist_entry<W: Write>(
         &mut self,
         index: usize,
@@ -1234,7 +1234,7 @@ impl GeneratorContext {
         self.prepare_pending_acl(entry, index, flist_writer);
         self.prepare_pending_owner_names(entry, flist_writer)?;
         flist_writer.write_entry(out, entry)?;
-        // upstream: flist.c:2090 - `F_XATTR(file) = send_xattr(f, &sx)`. Only
+        // upstream: flist.c:2163 - `F_XATTR(file) = send_xattr(f, &sx)`. Only
         // an entry that read xattrs can be asked for a value, and it already
         // holds the extras the index lives in.
         let entry = &mut self.file_list[index];
@@ -1254,14 +1254,14 @@ impl GeneratorContext {
     /// # Errors
     ///
     /// A name converter that could not answer stops the file list; only a
-    /// host-database miss means "this id has no name" (clientserver.c:1326,
-    /// :1333).
+    /// host-database miss means "this id has no name" (clientserver.c:1380,
+    /// :1387).
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:787-800` - `user_name = add_uid(uid)` / `group_name =
+    /// - `flist.c:808-821` - `user_name = add_uid(uid)` / `group_name =
     ///   add_gid(gid)` as each entry is sent.
-    /// - `uidlist.c:340-371` - `add_uid()` / `add_gid()` look the name up on
+    /// - `uidlist.c:373-404` - `add_uid()` / `add_gid()` look the name up on
     ///   the id's first sighting and return NULL afterwards.
     #[cfg(unix)]
     fn prepare_pending_owner_names(
@@ -1318,8 +1318,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// Mirrors `flist.c:2053-2060` where `get_acl()` reads filesystem ACLs
-    /// and `flist.c:2084` where `send_acl()` strips and sends them.
+    /// Mirrors `flist.c:2122-2129` where `get_acl()` reads filesystem ACLs
+    /// and `flist.c:2157` where `send_acl()` strips and sends them.
     fn prepare_pending_acl(
         &self,
         entry: &protocol::flist::FileEntry,
@@ -1365,9 +1365,9 @@ impl GeneratorContext {
             None => {
                 let full_path = self.reconstruct_source_path(index);
                 let mode = entry.mode();
-                // upstream: acls.c:785-786 - read access ACL
+                // upstream: acls.c:787-788 - read access ACL
                 let access = self.read_source_acl(&full_path, mode, false);
-                // upstream: acls.c:791-795 - read default ACL for directories
+                // upstream: acls.c:793-797 - read default ACL for directories
                 let default = entry
                     .is_dir()
                     .then(|| self.read_source_acl(&full_path, mode, true));
@@ -1384,9 +1384,9 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// `get_rsync_acl()` (`acls.c:599-607`) via [`metadata::read_sender_acl`].
+    /// `get_rsync_acl()` (`acls.c:601-609`) via [`metadata::read_sender_acl`].
     /// A corrupt stash makes upstream's `get_acl()` fail and
-    /// `send_file_name()` drop the entry (`flist.c:2053-2060`). Only builds
+    /// `send_file_name()` drop the entry (`flist.c:2122-2129`). Only builds
     /// without the ACL read in `create_entry()` come here (no `acl` feature,
     /// or a platform other than Linux, macOS and FreeBSD), and they do not
     /// drop entries on an ACL read error.
@@ -1412,7 +1412,7 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3343-3354` - NDX_FLIST_EOF dispatch
+    /// - `flist.c:3446-3457` - NDX_FLIST_EOF dispatch
     pub(super) fn send_flist_eof<W: Write>(
         &mut self,
         writer: &mut W,
@@ -1420,7 +1420,7 @@ impl GeneratorContext {
     ) -> io::Result<()> {
         ndx_codec.write_ndx(writer, NDX_FLIST_EOF)?;
         self.incremental.flist_eof_sent = true;
-        // upstream: flist.c:2732 - the sender prints `[sender] flist_eof=1` at
+        // upstream: flist.c:2809 - the sender prints `[sender] flist_eof=1` at
         // DEBUG_GTE(FLIST, 3) as it writes NDX_FLIST_EOF.
         protocol::flist::trace_flist_eof(protocol::flist::ProcessRole::Sender);
         Ok(())
@@ -1434,8 +1434,8 @@ impl GeneratorContext {
 /// `num >= max_alloc / size`, naming the allocation's line. An empty
 /// signature allocates nothing.
 ///
-/// upstream: sender.c:372-373 receive_sums(), util2.c:73-80 my_alloc(),
-/// rsync.h:999-1005 struct sum_buf
+/// upstream: sender.c:377-379 receive_sums(), util2.c:73-80 my_alloc(),
+/// rsync.h:1048-1054 struct sum_buf
 pub(crate) fn refuse_sum_allocation(sum_head: &SumHead, xfer_sum_len: u32) -> io::Result<()> {
     // sizeof (struct sum_buf): OFF_T, int32, uint32, int32 and short, padded
     // to the OFF_T alignment.
@@ -1468,8 +1468,8 @@ pub(crate) fn refuse_sum_allocation(sum_head: &SumHead, xfer_sum_len: u32) -> io
 ///
 /// # Upstream Reference
 ///
-/// - `sender.c:389` - `receive_sums()` reads signature blocks
-/// - `match.c:395` - Block format: rolling_sum (4 bytes) + strong_sum (s2length bytes)
+/// - `sender.c:403` - `receive_sums()` reads signature blocks
+/// - `match.c:491` - Block format: rolling_sum (4 bytes) + strong_sum (s2length bytes)
 pub fn read_signature_blocks<R: Read>(
     reader: &mut R,
     sum_head: &SumHead,
@@ -1496,12 +1496,12 @@ pub fn read_signature_blocks<R: Read>(
 ///
 /// # Upstream Reference
 ///
-/// - `sender.c:341` - `receive_sums()`; `lull_mod = protocol_version >= 31 ? 0 : allowed_lull * 5`
-/// - `sender.c:364-376` - one `sums` array plus one flat `sum2_array` per file,
+/// - `sender.c:354` - `receive_sums()`; `lull_mod = protocol_version >= 31 ? 0 : allowed_lull * 5`
+/// - `sender.c:377-390` - one `sums` array plus one flat `sum2_array` per file,
 ///   with `sums[i].len` set as each block is read
-/// - `sender.c:384-385` - `if (lull_mod && !(i % lull_mod)) maybe_send_keepalive(time(NULL), True)`
-/// - `io.c:1665` - `maybe_send_keepalive()` gates the actual emission on `allowed_lull`
-/// - `match.c:395` - Block format: rolling_sum (4 bytes) + strong_sum (s2length bytes)
+/// - `sender.c:398-399` - `if (lull_mod && !(i % lull_mod)) maybe_send_keepalive(time(NULL), True)`
+/// - `io.c:1777` - `maybe_send_keepalive()` gates the actual emission on `allowed_lull`
+/// - `match.c:491` - Block format: rolling_sum (4 bytes) + strong_sum (s2length bytes)
 pub fn read_signature_blocks_keepalive<R, F>(
     reader: &mut R,
     sum_head: &SumHead,
@@ -1513,7 +1513,7 @@ where
     R: Read,
     F: FnMut() -> io::Result<()>,
 {
-    // upstream: sender.c:357-359 - `receive_sums()` reports the header it just
+    // upstream: sender.c:362-364 - `receive_sums()` reports the header it just
     // read, before the block loop, and does so even for an empty signature.
     matching::trace_deltasum::trace_receive_sums_head(
         u64::from(sum_head.count),
@@ -1541,7 +1541,7 @@ where
                 ),
             )
         })?;
-    // upstream: sender.c:386-389 - the per-block offset the trace reports is
+    // upstream: sender.c:392-395 - the per-block offset the trace reports is
     // the running sum of block lengths, with the remainder applying to the
     // last block only.
     let mut block_offset = 0u64;
@@ -1554,14 +1554,14 @@ where
 
         reader.read_exact(strong_sum)?;
 
-        // upstream: sender.c:382-383 - the last block takes the remainder when
+        // upstream: sender.c:388-389 - the last block takes the remainder when
         // it is non-zero; every other block spans a full blength.
         let block_len = if i + 1 == sum_head.count && sum_head.remainder != 0 {
             sum_head.remainder as usize
         } else {
             sum_head.blength as usize
         };
-        // upstream: sender.c:391-395
+        // upstream: sender.c:397-401
         matching::trace_deltasum::trace_receive_sums_chunk(
             u64::from(i),
             block_len,
@@ -1576,7 +1576,7 @@ where
             strong_sum,
         ));
 
-        // upstream: sender.c:388 - if (lull_mod && !(i % lull_mod))
+        // upstream: sender.c:394 - if (lull_mod && !(i % lull_mod))
         //     maybe_send_keepalive(time(NULL), True);
         // Poke a keepalive at the same cadence so a long checksum read on an
         // older protocol keeps the write side alive.
@@ -1596,8 +1596,8 @@ where
 ///
 /// # Upstream Reference
 ///
-/// - `sender.c:341` - `int lull_mod = protocol_version >= 31 ? 0 : allowed_lull * 5;`
-///   (`allowed_lull` is in seconds, derived from `--timeout` at io.c:1299).
+/// - `sender.c:354` - `int lull_mod = protocol_version >= 31 ? 0 : allowed_lull * 5;`
+///   (`allowed_lull` is in seconds, derived from `--timeout` at io.c:1395).
 #[must_use]
 pub fn signature_read_lull_mod(protocol: ProtocolVersion, allowed_lull: Option<Duration>) -> u32 {
     if protocol.as_u8() >= 31 {

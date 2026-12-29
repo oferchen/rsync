@@ -1,7 +1,7 @@
 //! Operator-supplied alternate-basis directory validation.
 //!
-//! upstream: `main.c:880` `check_alt_basis_dirs()`, called from both receiver
-//! entry points - `main.c:1259` (server receiver) and `main.c:1446` (client
+//! upstream: `main.c:934` `check_alt_basis_dirs()`, called from both receiver
+//! entry points - `main.c:1373` (server receiver) and `main.c:1564` (client
 //! receiver) - right after `get_local_name()` has created and entered the
 //! destination directory.
 //!
@@ -23,7 +23,7 @@ use super::{ReferenceDirectory, ReferenceDirectoryKind};
 /// Returns an anchored basis as upstream prints it, below its absolute
 /// `curr_dir`.
 ///
-/// upstream: `main.c:898-911` joins a relative basis onto `curr_dir`, which is
+/// upstream: `main.c:955-968` joins a relative basis onto `curr_dir`, which is
 /// the *destination* directory - upstream has already chdir'd there by the
 /// time `check_alt_basis_dirs()` runs, so `--link-dest=../prev` means
 /// "`../prev` relative to the destination", not to the invocation directory.
@@ -52,7 +52,7 @@ fn absolute_basis(anchored: &Path) -> PathBuf {
 /// `curr_dir` is the directory `get_local_name()` left the receiver in and
 /// `dest_dir_pending` is upstream's `dry_run > 1`, a dry run that did not
 /// create it. The caller runs this only after it has created the destination,
-/// as upstream does (`main.c:1259`, `main.c:1446`).
+/// as upstream does (`main.c:1373`, `main.c:1564`).
 pub(crate) fn check_alt_basis_dirs(
     references: &[ReferenceDirectory],
     curr_dir: &Path,
@@ -70,7 +70,7 @@ pub(crate) fn check_alt_basis_dirs(
 /// receiver's `curr_dir` by [`ReferenceDirectory::anchored_at`], or `None`
 /// when it is a directory.
 ///
-/// upstream: `main.c:913-916` stats and prints the rewritten `basis_dir[j]`.
+/// upstream: `main.c:970-973` stats and prints the rewritten `basis_dir[j]`.
 /// The stat only means something once `get_local_name()` has created the
 /// destination: `dst/../basis` does not resolve while `dst` is missing, which
 /// is why upstream runs the check after it and why the caller must too.
@@ -87,11 +87,11 @@ pub fn anchored_basis_dir_warning(reference: &ReferenceDirectory) -> Option<Stri
 /// print.
 ///
 /// Split out because the two are not always the same string. A daemon receiver
-/// has `sanitize_paths` set (`clientserver.c:1068`), so `main.c:898`'s
+/// has `sanitize_paths` set (`clientserver.c:1108`), so `main.c:955`'s
 /// `if (*bdir != '/' && (dry_run > 1 || !sanitize_paths))` skips the join onto
 /// `curr_dir` and upstream stats and prints the *sanitized* value: relative for
 /// a relative arg (`--link-dest arg does not exist: sibling`), absolute for an
-/// absolute one, because `util1.c:1242-1249` re-roots an absolute arg at
+/// absolute one, because `util1.c:1364-1371` re-roots an absolute arg at
 /// `module_dir` inside the sanitize itself. Upstream can stat that relative
 /// name because it chdir'd into the destination; oc does not, so the caller
 /// supplies the absolute equivalent to stat and keeps upstream's spelling to
@@ -109,7 +109,7 @@ pub fn check_alt_basis_dir_at(kind: ReferenceDirectoryKind, stat_path: &Path, re
 /// Returns the warning for ONE basis directory that is missing or is not a
 /// directory.
 ///
-/// upstream: `main.c:913-916` - `%s arg does not exist: %s` when the stat
+/// upstream: `main.c:970-973` - `%s arg does not exist: %s` when the stat
 /// fails, `%s arg is not a dir: %s` when it succeeds on a non-directory. Both
 /// go to `FWARNING` and neither changes the exit code.
 ///
@@ -177,7 +177,7 @@ mod tests {
         assert!(warnings_for(&[link(basis)], temp.path()).is_empty());
     }
 
-    /// upstream: `main.c:914` - a missing arg reports `does not exist`.
+    /// upstream: `main.c:971` - a missing arg reports `does not exist`.
     #[test]
     fn a_missing_basis_reports_does_not_exist() {
         let temp = test_support::create_tempdir();
@@ -192,7 +192,7 @@ mod tests {
         );
     }
 
-    /// upstream: `main.c:916` - an arg that exists but is not a directory
+    /// upstream: `main.c:973` - an arg that exists but is not a directory
     /// reports `is not a dir`.
     #[test]
     fn a_plain_file_basis_reports_is_not_a_dir() {
@@ -209,7 +209,7 @@ mod tests {
     /// ONE trailing separator is stripped, so the stat lands on the file and
     /// the message is `is not a dir` - not `does not exist`.
     ///
-    /// upstream: `main.c:889-891`; measured against real 3.5.0.
+    /// upstream: `main.c:946-948`; measured against real 3.5.0.
     #[test]
     fn one_trailing_separator_is_stripped_before_the_stat() {
         let temp = test_support::create_tempdir();
@@ -256,7 +256,7 @@ mod tests {
     }
 
     /// A relative basis resolves against the DESTINATION, not the invocation
-    /// directory. upstream: `main.c:898-911` joins onto `curr_dir`.
+    /// directory. upstream: `main.c:955-968` joins onto `curr_dir`.
     #[test]
     fn a_relative_basis_resolves_against_the_destination() {
         let temp = test_support::create_tempdir();
@@ -278,7 +278,7 @@ mod tests {
     /// after `get_local_name()` created it: the same arguments warn before the
     /// mkdir and are silent after it.
     ///
-    /// upstream: `main.c:1259`, `main.c:1446` - called after `get_local_name()`.
+    /// upstream: `main.c:1373`, `main.c:1564` - called after `get_local_name()`.
     #[cfg(unix)]
     #[test]
     fn a_sibling_basis_resolves_only_once_the_destination_exists() {
@@ -305,7 +305,7 @@ mod tests {
 
     /// A dry run never creates the destination, so upstream drops ONE leading
     /// `../` and stats the sibling directly instead of through the missing
-    /// directory. upstream: `main.c:900-908` (`dry_run > 1`).
+    /// directory. upstream: `main.c:957-965` (`dry_run > 1`).
     #[test]
     fn a_pending_destination_reaches_a_sibling_basis_without_it() {
         let temp = test_support::create_tempdir();
@@ -339,7 +339,7 @@ mod tests {
         );
     }
 
-    /// Each alt-dest option names itself. upstream: `options.c:1468`.
+    /// Each alt-dest option names itself. upstream: `options.c:1557`.
     #[test]
     fn each_alt_dest_kind_names_its_own_option() {
         let temp = test_support::create_tempdir();

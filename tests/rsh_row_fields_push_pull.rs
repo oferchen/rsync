@@ -2,7 +2,7 @@
 //!
 //! A `--fuzzy` transfer with `-X` puts all three behind one row: the basis
 //! type, the basis name and the xattr values too long for the file list. The
-//! receiver reads them in that order (rsync.c:404-431, receiver.c:913-915); one
+//! receiver reads them in that order (rsync.c:409-436, receiver.c:987-989); one
 //! field read out of place breaks the rest of the stream.
 #![cfg(target_os = "linux")]
 

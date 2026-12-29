@@ -5,7 +5,7 @@ use std::env;
 /// Returns `None` when the variable is unset or empty (so the compile-time
 /// default decides), and `Some(atoi(value) != 0)` when it is non-empty.
 ///
-/// upstream: options.c:2139-2151 - `(arg = getenv("RSYNC_PROTECT_ARGS")) != NULL
+/// upstream: options.c:2424-2436 - `(arg = getenv("RSYNC_PROTECT_ARGS")) != NULL
 /// && *arg` requires a non-empty value; an empty string falls through to the
 /// compile default (`RSYNC_USE_SECLUDED_ARGS`), which we model as `None` so the
 /// caller applies its own default. A non-empty value maps to
@@ -29,7 +29,7 @@ pub(crate) fn env_protect_args_default() -> Option<bool> {
 /// `--old-args` turns secluded args off too, unless `--secluded-args` was also
 /// given, in which case both are kept for the config builder's conflict error.
 ///
-/// upstream: options.c:2124-2152.
+/// upstream: options.c:2409-2437.
 pub(crate) fn resolve_arg_protection(
     protect_args: Option<bool>,
     old_args: Option<u8>,
@@ -50,7 +50,7 @@ pub(crate) fn resolve_arg_protection(
 ///
 /// The level is capped at 2, the highest state safe_arg distinguishes.
 ///
-/// upstream: options.c:2125-2127 - `(arg = getenv("RSYNC_OLD_ARGS")) != NULL
+/// upstream: options.c:2410-2412 - `(arg = getenv("RSYNC_OLD_ARGS")) != NULL
 /// && *arg` then `old_style_args = atoi(arg)`.
 fn env_old_args_level() -> Option<u8> {
     let value = env::var_os("RSYNC_OLD_ARGS").filter(|value| !value.is_empty())?;
@@ -61,11 +61,11 @@ fn env_old_args_level() -> Option<u8> {
 /// whitespace and any trailing non-digit suffix. Returns 0 when no digits lead.
 ///
 /// Shared leading-integer parser for the CLI's environment defaults:
-/// `RSYNC_PROTECT_ARGS` (options.c:2107 `protect_args = atoi(arg) ? 1 : 0`) and
-/// `RSYNC_OLD_ARGS` (options.c:2127 `old_style_args = atoi(arg)`, via
+/// `RSYNC_PROTECT_ARGS` (options.c:2428 `protect_args = atoi(arg) ? 1 : 0`) and
+/// `RSYNC_OLD_ARGS` (options.c:2412 `old_style_args = atoi(arg)`, via
 /// `env_old_args_level`).
 ///
-/// upstream: options.c:2127 & 2107 call libc `atoi(3)` (stdlib.h); this mirrors
+/// upstream: options.c:2412 & 2107 call libc `atoi(3)` (stdlib.h); this mirrors
 /// its optional-sign, leading-decimal parse.
 pub(crate) fn atoi_leading(s: &str) -> i32 {
     let bytes = s.as_bytes();
@@ -93,7 +93,7 @@ pub(crate) fn atoi_leading(s: &str) -> i32 {
 /// Returns the default `--iconv` value derived from `RSYNC_ICONV`.
 ///
 /// Returns `Some(value)` when the variable is set and non-empty, `None`
-/// otherwise. Mirrors upstream rsync's `options.c:1509-1510`
+/// otherwise. Mirrors upstream rsync's `options.c:1740-1741`
 /// (`(arg = getenv("RSYNC_ICONV")) != NULL && *arg`), which seeds `iconv_opt`
 /// from the environment when the option was not given on the command line.
 pub(crate) fn env_iconv_default() -> Option<std::ffi::OsString> {
@@ -103,7 +103,7 @@ pub(crate) fn env_iconv_default() -> Option<std::ffi::OsString> {
 /// Returns the default `--max-alloc` argument derived from `RSYNC_MAX_ALLOC`.
 ///
 /// Returns `Some(value)` when the variable is set and non-empty, `None`
-/// otherwise. Mirrors upstream rsync's `options.c:2103-2107`
+/// otherwise. Mirrors upstream rsync's `options.c:2395-2399`
 /// (`max_alloc_arg = getenv("RSYNC_MAX_ALLOC"); if (max_alloc_arg &&
 /// !*max_alloc_arg) max_alloc_arg = NULL`), which supplies the default cap when
 /// `--max-alloc` was not given on the command line.
@@ -121,7 +121,7 @@ mod tests {
     /// the same process-global variable.
     static ENV_MUTEX: Mutex<()> = Mutex::new(());
 
-    /// upstream: options.c:2127 & 2107 call libc `atoi(3)` on the env value; it
+    /// upstream: options.c:2412 & 2107 call libc `atoi(3)` on the env value; it
     /// reads an optional sign plus leading decimal digits and stops at the first
     /// non-digit, so `12abc` -> 12 while `yes`/`true`/`abc`/`` -> 0. This pins
     /// the exact mapping both `RSYNC_PROTECT_ARGS` and `RSYNC_OLD_ARGS` reuse.
@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(env_protect_args_default(), None);
     }
 
-    // upstream: options.c:2142 - `*arg` requires a non-empty value; an empty
+    // upstream: options.c:2427 - `*arg` requires a non-empty value; an empty
     // string falls through to the compile default, modelled here as `None`.
     #[test]
     fn env_protect_args_returns_none_when_empty() {
@@ -167,7 +167,7 @@ mod tests {
         assert_eq!(env_protect_args_default(), Some(true));
     }
 
-    // upstream: options.c:2143 - `atoi("2")` is non-zero, so protect_args = 1.
+    // upstream: options.c:2428 - `atoi("2")` is non-zero, so protect_args = 1.
     #[test]
     fn env_protect_args_returns_true_for_2() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(env_protect_args_default(), Some(true));
     }
 
-    // upstream: options.c:2143 - `atoi("3x")` reads the leading 3, so on.
+    // upstream: options.c:2428 - `atoi("3x")` reads the leading 3, so on.
     #[test]
     fn env_protect_args_returns_true_for_leading_int_suffix() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(env_protect_args_default(), Some(false));
     }
 
-    // upstream: options.c:2143 - `atoi("0abc")` is 0, so protect_args = 0.
+    // upstream: options.c:2428 - `atoi("0abc")` is 0, so protect_args = 0.
     #[test]
     fn env_protect_args_returns_false_for_zero_suffix() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(env_protect_args_default(), Some(false));
     }
 
-    // upstream: options.c:2143 - `atoi("yes")` is 0, so the word disables it.
+    // upstream: options.c:2428 - `atoi("yes")` is 0, so the word disables it.
     #[test]
     fn env_protect_args_returns_false_for_yes() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(env_protect_args_default(), Some(false));
     }
 
-    // upstream: options.c:2143 - `atoi("true")` is 0, so off.
+    // upstream: options.c:2428 - `atoi("true")` is 0, so off.
     #[test]
     fn env_protect_args_returns_false_for_true() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(env_protect_args_default(), Some(false));
     }
 
-    // upstream: options.c:2143 - `atoi("on")` is 0, so off.
+    // upstream: options.c:2428 - `atoi("on")` is 0, so off.
     #[test]
     fn env_protect_args_returns_false_for_on() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(env_protect_args_default(), Some(false));
     }
 
-    // upstream: options.c:2143 - `atoi("enabled")` is 0, so off.
+    // upstream: options.c:2428 - `atoi("enabled")` is 0, so off.
     #[test]
     fn env_protect_args_returns_false_for_enabled() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(env_protect_args_default(), Some(false));
     }
 
-    // upstream: options.c:1509-1510 - RSYNC_ICONV seeds the default --iconv value.
+    // upstream: options.c:1740-1741 - RSYNC_ICONV seeds the default --iconv value.
     #[test]
     fn env_iconv_default_returns_none_when_unset() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(env_iconv_default(), None);
     }
 
-    // upstream: options.c:1509-1510 - `*arg` requires a non-empty value.
+    // upstream: options.c:1740-1741 - `*arg` requires a non-empty value.
     #[test]
     fn env_iconv_default_ignores_empty_value() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(env_iconv_default(), None);
     }
 
-    // upstream: options.c:1509-1510 - a non-empty value becomes iconv_opt.
+    // upstream: options.c:1740-1741 - a non-empty value becomes iconv_opt.
     #[test]
     fn env_iconv_default_returns_value() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -299,7 +299,7 @@ mod tests {
         );
     }
 
-    // upstream: options.c:2103-2107 - RSYNC_MAX_ALLOC seeds the default cap.
+    // upstream: options.c:2395-2399 - RSYNC_MAX_ALLOC seeds the default cap.
     #[test]
     fn env_max_alloc_default_returns_none_when_unset() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(env_max_alloc_default(), None);
     }
 
-    // upstream: options.c:2105-2106 - an empty value is treated as unset.
+    // upstream: options.c:2397-2398 - an empty value is treated as unset.
     #[test]
     fn env_max_alloc_default_ignores_empty_value() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(env_max_alloc_default(), None);
     }
 
-    // upstream: options.c:2103-2104 - a non-empty value becomes max_alloc_arg.
+    // upstream: options.c:2395-2396 - a non-empty value becomes max_alloc_arg.
     #[test]
     fn env_max_alloc_default_returns_value() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -337,7 +337,7 @@ mod tests {
         ]
     }
 
-    /// upstream: options.c:2124-2129 runs before options.c:2139-2152, so a set
+    /// upstream: options.c:2409-2414 runs before options.c:2424-2437, so a set
     /// `RSYNC_OLD_ARGS` pins secluded args off and `RSYNC_PROTECT_ARGS` is never
     /// read - even when `RSYNC_OLD_ARGS` is `0`. Reading `RSYNC_PROTECT_ARGS`
     /// first would send secluded args to a peer the user asked for old args.
@@ -350,7 +350,7 @@ mod tests {
         assert_eq!(resolve_arg_protection(None, None), (Some(false), None));
     }
 
-    /// upstream: options.c:2130-2135 - an explicit `--old-args` forces
+    /// upstream: options.c:2415-2420 - an explicit `--old-args` forces
     /// `protect_args = 0` before the env default is consulted, so
     /// `RSYNC_PROTECT_ARGS=1` must not turn into a conflict with `--old-args`.
     #[test]
@@ -363,7 +363,7 @@ mod tests {
         );
     }
 
-    /// upstream: options.c:2130-2134 - `--secluded-args --old-args` stays a
+    /// upstream: options.c:2415-2419 - `--secluded-args --old-args` stays a
     /// conflict; both survive so the config builder can refuse the pair.
     #[test]
     fn explicit_pair_is_kept_for_the_conflict_check() {
@@ -375,7 +375,7 @@ mod tests {
         );
     }
 
-    /// upstream: options.c:2125 - `protect_args <= 0` gates the env read, so an
+    /// upstream: options.c:2410 - `protect_args <= 0` gates the env read, so an
     /// explicit `--secluded-args` ignores `RSYNC_OLD_ARGS` while
     /// `--no-secluded-args` still honours it.
     #[test]
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(resolve_arg_protection(None, Some(0)), (Some(true), Some(0)));
     }
 
-    /// upstream: options.c:2127 `old_style_args = atoi(arg)` - the level is an
+    /// upstream: options.c:2412 `old_style_args = atoi(arg)` - the level is an
     /// integer (2 disables all safe_arg escaping), and an empty value counts
     /// as unset, leaving `RSYNC_PROTECT_ARGS` in charge.
     #[test]

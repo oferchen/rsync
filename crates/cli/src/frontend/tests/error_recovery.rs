@@ -5,8 +5,8 @@
 //!
 //! References:
 //! - upstream: errcode.h - RERR_VANISHED = 24
-//! - upstream: flist.c:1687-1694 - vanished file handling during file list build
-//! - upstream: cleanup.c:211-219 - io_error to exit code mapping
+//! - upstream: flist.c:1746-1753 - vanished file handling during file list build
+//! - upstream: cleanup.c:229-237 - io_error to exit code mapping
 
 use super::common::*;
 use super::*;

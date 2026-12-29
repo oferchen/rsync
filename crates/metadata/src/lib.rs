@@ -191,14 +191,14 @@ pub mod windows;
 
 /// Returns whether the process runs with an effective UID of 0 (root).
 ///
-/// Mirrors upstream rsync's `am_root` (`main.c:1877 am_root = our_uid == ROOT_UID`),
+/// Mirrors upstream rsync's `am_root` (`main.c:2090 am_root = our_uid == ROOT_UID`),
 /// which gates ownership-change attempts and the `ITEM_REPORT_OWNER` itemize
-/// flag (`generator.c:596-597`). Always `false` on Windows, matching upstream's
+/// flag (`generator.c:642-643`). Always `false` on Windows, matching upstream's
 /// `am_root = 0` on platforms without POSIX uid semantics.
 ///
 /// Delegates to `identity::is_root` rather than issuing a fresh `geteuid`, so
 /// this answers the same question upstream's `am_root` does. Upstream computes
-/// it once from `our_uid = MY_UID()` (`main.c:1871-1873`), the libc `geteuid`,
+/// it once from `our_uid = MY_UID()` (`main.c:2088-2090`), the libc `geteuid`,
 /// which gives two properties a raw syscall cannot:
 ///
 /// - under `fakeroot` the *faked* root identity is observed, because fakeroot
@@ -220,9 +220,9 @@ pub fn am_root() -> bool {
 
 /// Whether this platform can change a symbolic link's own permission bits.
 ///
-/// Mirrors upstream rsync's `CAN_CHMOD_SYMLINK` (`rsync.h:472-474`), defined
+/// Mirrors upstream rsync's `CAN_CHMOD_SYMLINK` (`rsync.h:500-502`), defined
 /// whenever `HAVE_LCHMOD` or `HAVE_SETATTRLIST` is probed
-/// (`configure.ac:971,979`). Upstream `syscall.c:1774 do_chmod()` chmods a
+/// (`configure.ac:971,979`). Upstream `syscall.c:2125 do_chmod()` chmods a
 /// symlink with `lchmod()` and then `setattrlist(..., FSOPT_NOFOLLOW)`; both
 /// exist on macOS and the BSDs but not on Linux, where `fchmodat(2)` rejects
 /// `AT_SYMLINK_NOFOLLOW` with `EOPNOTSUPP` and every symlink's `st_mode` is a
@@ -243,7 +243,7 @@ pub const CAN_CHMOD_SYMLINK: bool = cfg!(any(
 /// Whether a received ACL is applied race-safely through a pinned
 /// `O_NOFOLLOW` leaf fd, rather than by path.
 ///
-/// Mirrors the capability upstream reports as `ACL-at` (`usage.c:110-125`).
+/// Mirrors the capability upstream reports as `ACL-at` (`usage.c:120-135`).
 /// A `SUPPORT_ACL_FD` build (Linux with POSIX ACLs, `configure.ac:1512-1514`)
 /// lets `set_rsync_acl()` drive the ACL off a held fd or dirfd+leaf, so a
 /// swapped parent symlink cannot redirect it. oc's receiver does the same on
@@ -269,7 +269,7 @@ pub const ACL_APPLY_IS_FD_PINNED: bool = cfg!(all(target_os = "linux", feature =
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/rsync.c:555-599,800` the held-fd pin and `set_acl_fdat()`
+/// - `rsync.c:558-602,828` the held-fd pin and `set_acl_fdat()`
 pub fn sync_acls_confined(
     source: &std::path::Path,
     destination: &std::path::Path,

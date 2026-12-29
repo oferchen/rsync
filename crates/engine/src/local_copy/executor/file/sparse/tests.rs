@@ -340,7 +340,7 @@ fn punch_hole_advances_file_position() {
 /// hole. With `preallocated_len` covering the whole file, `write_sparse_chunk`
 /// mirrors upstream `write_sparse()`'s `do_punch_hole` branch so the reserved
 /// blocks under the zero run are deallocated rather than left allocated.
-// upstream: fileio.c:93 - do_punch_hole(f, sparse_past_write, sparse_seek)
+// upstream: fileio.c:96 - do_punch_hole(f, sparse_past_write, sparse_seek)
 #[cfg(target_os = "linux")]
 #[test]
 fn sparse_chunk_punches_hole_within_preallocated_extent() {
@@ -395,7 +395,7 @@ fn sparse_chunk_punches_hole_within_preallocated_extent() {
 /// Outside a preallocated extent (`preallocated_len == 0`) the writer seeks
 /// over zero runs to form a natural hole, matching upstream's
 /// `sparse_past_write >= preallocated_len` lseek branch.
-// upstream: fileio.c:89 - do_lseek(f, sparse_seek, SEEK_CUR)
+// upstream: fileio.c:92 - do_lseek(f, sparse_seek, SEEK_CUR)
 #[test]
 fn sparse_chunk_seeks_over_run_without_preallocation() {
     let mut file = NamedTempFile::new().expect("temp file");
@@ -2404,7 +2404,7 @@ fn sparse_reader_with_none_strategy_handles_empty_file() {
 #[test]
 fn sparse_write_size_matches_upstream_1k_window() {
     // Upstream feeds write_sparse() in SPARSE_WRITE_SIZE (1024) pieces
-    // (fileio.c:160). The scan window must match so interior zero runs are
+    // (fileio.c:166). The scan window must match so interior zero runs are
     // punched at the same granularity as upstream. upstream: rsync.h SPARSE_WRITE_SIZE.
     assert_eq!(super::SPARSE_WRITE_SIZE, 1024);
 }
@@ -2413,7 +2413,7 @@ fn sparse_write_size_matches_upstream_1k_window() {
 #[test]
 fn sub_window_interior_zero_run_is_punched() {
     // A 4 KB..8 KB..4 KB layout has an 8 KB interior zero run. Upstream defers
-    // any interior run of at least SPARSE_WRITE_SIZE (fileio.c:163), so the run
+    // any interior run of at least SPARSE_WRITE_SIZE (fileio.c:169), so the run
     // is seeked over and left unallocated rather than written as literal data.
     use std::os::unix::fs::MetadataExt;
     let tmp = NamedTempFile::new().expect("tempfile");
@@ -2437,7 +2437,7 @@ fn sub_window_interior_zero_run_is_punched() {
 /// WHY: touched blocks are credited at absolute offsets, so an append that
 /// resumes at 4000 and writes 200 bytes straddles blocks 0 and 1, and a zero
 /// run between data spans is a hole that is never credited.
-/// upstream: fileio.c:168-180 track_block_touches(f, offset + start, ...).
+/// upstream: fileio.c:174-186 track_block_touches(f, offset + start, ...).
 #[test]
 fn sparse_state_credits_data_spans_at_logical_offset() {
     let mut file = NamedTempFile::new().expect("temp file");
@@ -2461,7 +2461,7 @@ fn sparse_state_credits_data_spans_at_logical_offset() {
 
 /// WHY: an in-place matched block is seeked over upstream (`use_seek`), so the
 /// skip path credits no touched blocks even though its zero runs are scanned.
-/// upstream: fileio.c:298-300 skip_matched().
+/// upstream: fileio.c:316-318 skip_matched().
 #[test]
 fn sparse_skip_matched_credits_nothing() {
     let mut file = NamedTempFile::new().expect("temp file");
@@ -2556,7 +2556,7 @@ fn dense(len: usize) -> Vec<u8> {
 
 /// WHY: the defect was one `write()` per 1,024 bytes of hole-free data (65,536
 /// writes for 64 MiB). Upstream emits everything between two holes in one go.
-/// upstream: fileio.c:174-182 - the tail `emit_sparse_span()` after the scan.
+/// upstream: fileio.c:180-188 - the tail `emit_sparse_span()` after the scan.
 #[test]
 fn hole_free_chunk_is_one_write() {
     let chunk = dense(256 * 1024);
@@ -2569,7 +2569,7 @@ fn hole_free_chunk_is_one_write() {
 
 /// WHY: a zero run shorter than the hole threshold is not worth a hole, so it
 /// must stay inside the surrounding write instead of splitting it in two.
-/// upstream: fileio.c:163 - `if (z < SPARSE_WRITE_SIZE) { i += z; continue; }`.
+/// upstream: fileio.c:169 - `if (z < SPARSE_WRITE_SIZE) { i += z; continue; }`.
 #[test]
 fn interior_run_below_the_threshold_stays_in_the_write() {
     let mut chunk = dense(3000);
@@ -2584,7 +2584,7 @@ fn interior_run_below_the_threshold_stays_in_the_write() {
 
 /// WHY: an interior run of at least the threshold is a hole - one seek for the
 /// whole run, one write on each side - at any alignment in the chunk.
-/// upstream: fileio.c:166-172 - span, then `sparse_seek += z`.
+/// upstream: fileio.c:178-184 - span, then `sparse_seek += z`.
 #[test]
 fn interior_run_from_the_threshold_is_one_seek_between_two_writes() {
     for run in [1024usize, 1025, 5000] {
@@ -2601,7 +2601,7 @@ fn interior_run_from_the_threshold_is_one_seek_between_two_writes() {
 
 /// WHY: a chunk's leading and trailing zeros are deferred at any length, so a
 /// run split across two chunks is still one seek, however short each half is.
-/// upstream: fileio.c:134-139 `l1`/`l2`, fileio.c:185 `sparse_seek = l2`.
+/// upstream: fileio.c:137-145 `l1`/`l2`, fileio.c:191 `sparse_seek = l2`.
 #[test]
 fn run_crossing_a_chunk_boundary_is_one_seek() {
     let mut first = dense(2000);
@@ -2620,7 +2620,7 @@ fn run_crossing_a_chunk_boundary_is_one_seek() {
 /// WHY: the leading hole costs one seek and the data one write; the trailing
 /// hole costs no seek at all - it is only reported through the logical length
 /// that the caller hands to `set_len`.
-/// upstream: fileio.c:47-76 sparse_end() - `do_ftruncate(f, size)`.
+/// upstream: fileio.c:50-79 sparse_end() - `do_ftruncate(f, size)`.
 #[test]
 fn holes_at_both_ends_of_the_file_surround_one_write() {
     let mut chunk = vec![0u8; 4096];
@@ -2637,8 +2637,8 @@ fn holes_at_both_ends_of_the_file_surround_one_write() {
 /// WHY: an in-place matched block is seeked over, never rewritten, but it runs
 /// through the same scan: a long interior run is punched out of the basis and
 /// a short one is skipped together with the data around it.
-/// upstream: fileio.c:121-128 emit_sparse_span() with `use_seek`, and
-/// fileio.c:84-99 flush_sparse_hole() punching below `preallocated_len`.
+/// upstream: fileio.c:124-131 emit_sparse_span() with `use_seek`, and
+/// fileio.c:87-102 flush_sparse_hole() punching below `preallocated_len`.
 #[test]
 fn matched_block_is_seeked_over_and_only_long_runs_are_punched() {
     let mut block = dense(4096);
@@ -2666,7 +2666,7 @@ fn matched_block_is_seeked_over_and_only_long_runs_are_punched() {
 /// local copy with 2,048 holes made 4,106 `lseek` calls where rsync 3.5.2
 /// makes 2,047. The position is read once and then tracked, so each hole
 /// costs exactly its own seek.
-/// upstream: fileio.c:84-99 flush_sparse_hole() - one do_lseek() per hole,
+/// upstream: fileio.c:87-102 flush_sparse_hole() - one do_lseek() per hole,
 /// from the position tracked in `sparse_past_write`.
 #[test]
 fn each_hole_costs_one_seek_and_the_position_is_read_once() {
@@ -2689,7 +2689,7 @@ fn each_hole_costs_one_seek_and_the_position_is_read_once() {
 /// `set_len` to the returned length makes it a hole. Seeking first was one
 /// extra `lseek` per file ending in a hole. Inside a preallocated extent the
 /// run is still punched, since truncating would leave those blocks allocated.
-/// upstream: fileio.c:47-66 sparse_end() - `do_ftruncate(f, size)`.
+/// upstream: fileio.c:50-69 sparse_end() - `do_ftruncate(f, size)`.
 #[test]
 fn trailing_zero_run_costs_no_seek() {
     let mut chunk = dense(3000);

@@ -1,11 +1,11 @@
-//! Nextest port of the upstream `testsuite/mkpath_test.py` scenario.
+//! Nextest port of the upstream `testsuite/tests/path/mkpath.py` scenario.
 //!
 //! Upstream test source:
-//! `testsuite/mkpath_test.py`.
+//! `testsuite/tests/path/mkpath.py`.
 //!
 //! # Background
 //!
-//! Upstream's `mkpath_test.py` verifies the `--mkpath` option, which tells rsync
+//! Upstream's `mkpath.py` verifies the `--mkpath` option, which tells rsync
 //! to create any missing leading components of the destination path before
 //! transferring. Without `--mkpath`, rsync only creates the final destination
 //! directory (or none at all for a single-file copy); a multi-level missing
@@ -39,7 +39,7 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/mkpath_test.py` - the upstream script this file ports.
+//! - `testsuite/tests/path/mkpath.py` - the upstream script this file ports.
 //! - `options.c` - `--mkpath` option wiring (`mkpath_dest_arg`).
 //! - `generator.c` - destination-prefix directory materialization.
 

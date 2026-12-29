@@ -4,9 +4,9 @@
 //! client address is available and upstream simply asks for it:
 //!
 //! ```c
-//! /* clientserver.c:1559 */
+//! /* clientserver.c:1656 */
 //! start_daemon(STDIN_FILENO, STDIN_FILENO);
-//! /* clientname.c:80-83 - am_daemon > 0 skips the env arm entirely */
+//! /* clientname.c:79-85 - am_daemon > 0 skips the env arm entirely */
 //! client_sockaddr(fd, &ss, &length);
 //! getnameinfo(..., NI_NUMERICHOST);
 //! /* clientname.c:41-45 */

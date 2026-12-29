@@ -30,9 +30,9 @@
 ///
 /// # Upstream Reference
 ///
-/// - `log.c:950-955` - `log_item()` renders `stdout_format` on the client
-/// - `generator.c:627-630` - the daemon's generator writes each entry's iflags
-/// - `sender.c:592`, `sender.c:795` - the client sender logs them
+/// - `log.c:1145-1150` - `log_item()` renders `stdout_format` on the client
+/// - `generator.c:673-676` - the daemon's generator writes each entry's iflags
+/// - `sender.c:643`, `sender.c:884` - the client sender logs them
 #[cfg(unix)]
 #[test]
 fn daemon_itemize_push_reports_events() {

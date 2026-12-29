@@ -1,7 +1,7 @@
 //! Buffered writer with vectored I/O and direct-write bypass.
 //!
 //! Provides `ReusableBufWriter` which reuses an externally-owned buffer,
-//! matching upstream rsync's static `wf_writeBuf` (fileio.c:262-266). Large
+//! matching upstream rsync's static `wf_writeBuf` (fileio.c:280-284). Large
 //! chunks bypass the buffer entirely via `write_all_vectored`, except under
 //! `--sparse`, where [`SparseBuffered`] keeps every data span in the buffer.
 //!
@@ -19,7 +19,7 @@ use std::path::Path;
 use crate::temp_guard::CommitOp;
 
 /// Fixed write buffer size matching upstream's `wf_writeBufSize = WRITE_SIZE * 8`
-/// (fileio.c:262-266). Upstream always uses 256 KB regardless of file size.
+/// (fileio.c:280-284). Upstream always uses 256 KB regardless of file size.
 pub(super) const WRITE_BUF_SIZE: usize = 256 * 1024;
 
 /// Minimum chunk size for direct-to-file writes, bypassing the buffer.
@@ -70,7 +70,7 @@ fn write_all_vectored<F: Write>(file: &mut F, first: &[u8], second: &[u8]) -> io
 /// Buffered writer that reuses an externally-owned `Vec<u8>`, avoiding
 /// per-file allocation. The buffer is allocated once in `disk_thread_main`
 /// and cleared between files - matching upstream rsync's static `wf_writeBuf`
-/// (fileio.c:262-266).
+/// (fileio.c:280-284).
 ///
 /// Generic over the destination only so tests can count the calls it makes;
 /// production always writes to an `fs::File`.
@@ -285,7 +285,7 @@ impl<'a> Writer<'a> {
     /// Seeks past `len` bytes that are already correct in the destination,
     /// instead of rewriting them (the `--inplace` matched-at-same-offset case).
     ///
-    /// Mirrors upstream `skip_matched()` (`fileio.c:294-314`): flush any pending
+    /// Mirrors upstream `skip_matched()` (`fileio.c:312-332`): flush any pending
     /// buffered bytes, then advance the file position by `len` via
     /// `lseek(SEEK_CUR)`. The buffered writer's [`Seek`] impl performs exactly
     /// that flush-then-seek. Only the buffered writer is used for in-place
@@ -298,7 +298,7 @@ impl<'a> Writer<'a> {
     /// destination name upstream's `write failed on` line reports. A failed
     /// seek also carries `offset`, the position the skip started from, for the
     /// `lseek returned %s, not %s` line `skip_matched()` prints before it
-    /// (`fileio.c:307-310`, which reports that offset, not the target).
+    /// (`fileio.c:325-328`, which reports that offset, not the target).
     pub(super) fn skip_matched(
         &mut self,
         len: u64,
@@ -473,13 +473,13 @@ impl<'a> Writer<'a> {
 }
 
 /// Tags a failed write of received data, reported as upstream's
-/// `write failed on %s` (`receiver.c:658-660`).
+/// `write failed on %s` (`receiver.c:690-692`).
 pub(super) fn write_failed(file_path: &Path, error: io::Error) -> io::Error {
     crate::temp_guard::attach_commit_op(CommitOp::Write, file_path, error)
 }
 
 /// Tags a failed `--fsync`, reported as upstream's `fsync failed on %s`
-/// (`receiver.c:679-681`).
+/// (`receiver.c:714-716`).
 fn fsync_failed(file_path: &Path, error: io::Error) -> io::Error {
     crate::temp_guard::attach_commit_op(CommitOp::Fsync, file_path, error)
 }
@@ -504,7 +504,7 @@ fn commit_failed(file_path: &Path, failure: fast_io::CommitFailure) -> io::Error
 /// `written` names the file that was written: the temp file, or the
 /// destination itself for an in-place update (upstream's `fnametmp`).
 ///
-/// upstream: receiver.c:1296-1300 - `if (close(fd2) < 0) { rsyserr(FERROR,
+/// upstream: receiver.c:1454-1458 - `if (close(fd2) < 0) { rsyserr(FERROR,
 /// errno, "close failed on %s", full_fname(fnametmp));
 /// exit_cleanup(RERR_FILEIO); }`.
 pub(crate) fn close_received_file(file: Option<fs::File>, written: &Path) -> io::Result<()> {
@@ -581,7 +581,7 @@ mod failure_site_tests {
         (op, crate::temp_guard::commit_op_offset(error))
     }
 
-    /// upstream: receiver.c:652-660 - a failed flush_write_file() is reported
+    /// upstream: receiver.c:679-692 - a failed flush_write_file() is reported
     /// as the write it completes.
     #[test]
     fn a_failed_flush_is_a_write_failure() {
@@ -606,7 +606,7 @@ mod failure_site_tests {
     }
 
     /// The flush before an `--fsync` is still the write: upstream flushes at
-    /// receiver.c:652 and syncs only later, at receiver.c:679.
+    /// receiver.c:679 and syncs only later, at receiver.c:714.
     #[test]
     fn a_failed_flush_under_fsync_is_a_write_failure() {
         let mut buf = Vec::with_capacity(WRITE_BUF_SIZE);
@@ -620,7 +620,7 @@ mod failure_site_tests {
         assert_eq!(op_of(&error), (CommitOp::Write, None));
     }
 
-    /// upstream: receiver.c:679-681 - `fsync failed on %s`.
+    /// upstream: receiver.c:714-716 - `fsync failed on %s`.
     #[test]
     fn a_failed_fsync_is_an_fsync_failure() {
         let mut buf = Vec::with_capacity(WRITE_BUF_SIZE);
@@ -634,7 +634,7 @@ mod failure_site_tests {
         assert_eq!(crate::error::rerr_for_io_error(&error), 11);
     }
 
-    /// upstream: fileio.c:304-311 - a failed lseek past a matched block reports
+    /// upstream: fileio.c:322-329 - a failed lseek past a matched block reports
     /// the offset it started from, then the write failure.
     #[test]
     fn a_failed_skip_seek_carries_its_offset() {
@@ -651,7 +651,7 @@ mod failure_site_tests {
     }
 
     /// A skip whose flush fails never reached the lseek, so it reports only the
-    /// write (fileio.c:304-305 returns before the lseek).
+    /// write (fileio.c:322-323 returns before the lseek).
     #[test]
     fn a_failed_skip_flush_carries_no_offset() {
         let mut buf = Vec::with_capacity(WRITE_BUF_SIZE);
@@ -762,7 +762,7 @@ mod sparse_buffer_tests {
     /// WHY: a buffered span must reach the file before the seek that makes the
     /// following hole, or the hole opens at the wrong offset and the span lands
     /// after it. Every hole is taken exactly where the source's zero run starts.
-    /// upstream: fileio.c:84-99 flush_sparse_hole() seeks from the position
+    /// upstream: fileio.c:87-102 flush_sparse_hole() seeks from the position
     /// just past the last data written.
     #[test]
     fn every_hole_is_seeked_after_the_data_before_it_is_written() {
@@ -773,7 +773,7 @@ mod sparse_buffer_tests {
         }
         let (log, logical_len) = sparse_receive(&data);
 
-        // The trailing run is left to the commit's set_len (fileio.c:47-66
+        // The trailing run is left to the commit's set_len (fileio.c:50-69
         // sparse_end()), so only the seven interior holes are seeked.
         let mut expected: Vec<Call> = (0..8u64)
             .flat_map(|i| {

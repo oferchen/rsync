@@ -1084,7 +1084,7 @@ fn rewrite_in_place(
 /// in-place output is opened without `O_TRUNC` and cut only after the data has
 /// been written. With `--sparse` rsync 3.5.2 cuts first and loses all it has not
 /// read yet; that loss is not copied.
-// upstream: receiver.c:1221-1225 (open), :664-671 (final length), :501-503
+// upstream: receiver.c:1365-1369 (open), :696-704 (final length), :527-530
 // (sparse).
 #[test]
 fn inplace_keeps_a_file_that_is_its_own_source() {
@@ -1138,7 +1138,7 @@ fn inplace_keeps_a_file_that_is_its_own_source() {
 
 /// The final length is the new file's, whichever way the size changes and
 /// whatever a reservation did to it.
-// upstream: receiver.c:492 (reservation), :664-671 (final length).
+// upstream: receiver.c:518 (reservation), :696-704 (final length).
 #[test]
 fn inplace_sets_the_length_of_the_new_file() {
     let new = dense_with_a_zero_run(0);
@@ -1180,7 +1180,7 @@ impl LocalCopyRecordHandler for StopAfterFirstChunk {
 
 /// An interrupted `--inplace` copy keeps the part of the old file it has not
 /// overwritten yet: the length changes only after the last byte.
-// upstream: receiver.c:664-671 is reached after the token loop only.
+// upstream: receiver.c:696-704 is reached after the token loop only.
 #[test]
 fn an_interrupted_inplace_copy_keeps_the_rest_of_the_old_file() {
     struct ClearStop;
@@ -1228,7 +1228,7 @@ fn an_interrupted_inplace_copy_keeps_the_rest_of_the_old_file() {
 /// A `--partial-dir` entry is rewritten in place too. An entry that is a hard
 /// link of the source must not cut the source, and `--sparse` must not leave the
 /// entry's old bytes where the new file has zeros.
-// upstream: receiver.c:1283 passes `inplace || one_inplace` as inplace_sizing.
+// upstream: receiver.c:1416 passes `inplace || one_inplace` as inplace_sizing.
 #[test]
 fn a_partial_dir_entry_is_rewritten_like_an_inplace_file() {
     let new = dense_with_a_zero_run(0);
@@ -1282,7 +1282,7 @@ const INPLACE_COPY_IS_LINKED: bool = cfg!(unix);
 /// `--remove-source-files` keeps the source and every name linked to that
 /// destination. A name that got a full copy of its own may go.
 /// rsync 3.5.2 removes them after a refused final cut; that loss is not copied.
-// upstream: receiver.c:664-671 (the refusal is only reported), :1344-1347
+// upstream: receiver.c:696-704 (the refusal is only reported), :1504-1509
 // (MSG_SUCCESS); sender.c successful_send() removes the source.
 #[test]
 fn a_refused_length_keeps_the_source_of_remove_source_files() {

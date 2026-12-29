@@ -114,7 +114,7 @@ impl ClientError {
 
     /// Attaches the line the wait for the peer's exit printed when it failed,
     /// which upstream writes after this failure's trailer: _exit_cleanup()
-    /// calls log_exit() before noop_io_until_death() (cleanup.c:221-253).
+    /// calls log_exit() before noop_io_until_death() (cleanup.c:242-274).
     #[must_use]
     pub(crate) fn followed_by_exit_wait(mut self, failure: crate::server::ExitWaitFailure) -> Self {
         let line = match failure {
@@ -148,9 +148,9 @@ impl ClientError {
 
     /// Returns whether the run ended on the peer's `MSG_ERROR_EXIT`.
     ///
-    /// upstream: io.c:1937 exits through `_exit_cleanup(val, __FILE__, 0 -
+    /// upstream: io.c:2069 exits through `_exit_cleanup(val, __FILE__, 0 -
     /// __LINE__)`, and the negative line keeps log_exit() from printing a
-    /// trailer (cleanup.c:221-225) unless `--log-file` is set without
+    /// trailer (cleanup.c:242-246) unless `--log-file` is set without
     /// `--info=stats`; the peer already reported the failure.
     #[must_use]
     pub const fn ended_by_peer_error_exit(&self) -> bool {
@@ -168,7 +168,7 @@ impl ClientError {
     /// Records `earlier` as a report another process printed before this one.
     ///
     /// upstream: a forked pull client's receiver reports its failure and exits
-    /// before the generator, its parent, reports and exits (main.c:1077).
+    /// before the generator, its parent, reports and exits (main.c:1141).
     #[must_use]
     pub(crate) fn after(mut self, earlier: Self) -> Self {
         self.preceding = Some(Box::new(earlier));
@@ -185,7 +185,7 @@ impl ClientError {
     /// Attaches the cause upstream prints, unprefixed, before the exit
     /// trailer.
     ///
-    /// upstream: xattrs.c:1253-1258 - `rprintf(FERROR, "Corrupt ...")` and
+    /// upstream: xattrs.c:1300-1305 - `rprintf(FERROR, "Corrupt ...")` and
     /// then `exit_cleanup()`, whose log_exit() trailer follows it.
     fn with_cause_line(self, line: String) -> Self {
         self.with_cause_lines(vec![line])
@@ -194,7 +194,7 @@ impl ClientError {
     /// Attaches several unprefixed cause lines, one per upstream
     /// `rprintf(FERROR, ...)` call. Each is its own terminal line, so a
     /// newline is never embedded in one: `rwrite()` would escape it as
-    /// `\#012` (log.c:288-291), keeping only the trailing one raw (log.c:460).
+    /// `\#012` (log.c:425-428), keeping only the trailing one raw (log.c:650).
     pub(crate) fn with_cause_lines(mut self, lines: Vec<String>) -> Self {
         self.lead_line = Some(Box::new(LeadLine::Cause(lines)));
         self
@@ -202,7 +202,7 @@ impl ClientError {
     /// Attaches the summary of a transfer that finished every entry but still
     /// exits non-zero, so the caller renders it before the exit trailer.
     ///
-    /// upstream: `cleanup.c:211-219` turns `io_error` / `got_xfer_error` into
+    /// upstream: `cleanup.c:229-237` turns `io_error` / `got_xfer_error` into
     /// the exit code only after the itemize lines and statistics are written.
     #[must_use]
     pub(crate) fn with_completed_summary(mut self, summary: ClientSummary) -> Self {
@@ -222,7 +222,7 @@ impl ClientError {
     /// Attaches the listing and rows an aborted run had already produced. They
     /// are rendered without totals.
     ///
-    /// upstream: log.c:352-453 rwrite() writes each line as it is produced, so
+    /// upstream: log.c:548-642 rwrite() writes each line as it is produced, so
     /// an abort cannot take back the ones before it.
     #[must_use]
     pub(crate) fn with_unfinished_summary(mut self, summary: ClientSummary) -> Self {
@@ -382,7 +382,7 @@ impl ErrorCodification for ClientError {
             ExitCode::CommandKilled => "RERR_CMD_KILLED",
             ExitCode::CommandRun => "RERR_CMD_RUN",
             ExitCode::CommandNotFound => "RERR_CMD_NOTFOUND",
-            // upstream: log.c:120 rerr_name() returns NULL for an unrecognized
+            // upstream: log.c:135 rerr_name() returns NULL for an unrecognized
             // code, so it has no RERR_* name.
             ExitCode::Other(_) => "RERR_UNKNOWN",
         }
@@ -392,7 +392,7 @@ impl ErrorCodification for ClientError {
 #[cold]
 pub(crate) fn missing_operands_error() -> ClientError {
     // Exits 23 (RERR_PARTIAL). Upstream prints usage() and exits RERR_SYNTAX (1)
-    // when no operand is given (main.c:1966-1969).
+    // when no operand is given (main.c:2183-2186).
     let code = ExitCode::PartialTransfer;
     let message = rsync_error!(
         code.as_i32(),
@@ -418,13 +418,13 @@ pub(crate) fn invalid_argument_error(text: &str, exit_code: i32) -> ClientError 
 /// upstream: every fatal site prints its own line with rprintf(FERROR, ...)
 /// and then calls exit_cleanup(code), whose log_exit() adds the
 /// `rsync error: <description> (code N) at file(line) [role]` trailer
-/// (log.c:1025-1051). So the error's text is the cause line and the trailer
+/// (log.c:1220-1246). So the error's text is the cause line and the trailer
 /// follows, as for a refused filter rule (exclude.c:133-137, then
 /// RERR_SYNTAX). Two aborts print the trailer alone: a shutdown signal, which
 /// a client sender's handler ends with exit_cleanup(RERR_SIGNAL)
-/// (rsync.c:874), and a receiver site that already printed its own line
+/// (rsync.c:927), and a receiver site that already printed its own line
 /// before exit_cleanup(RERR_FILEIO) - the write, seek, fsync, close or backup
-/// of a received file (receiver.c:545-548, :658-681, :1296-1299).
+/// of a received file (receiver.c:572-575, :690-716, :1454-1457).
 #[cold]
 pub(crate) fn local_abort_error(error: &io::Error, exit_code: ExitCode, role: Role) -> ClientError {
     if transfer::shared::is_signal_shutdown(error) || reported_fatal_commit(error) {
@@ -445,7 +445,7 @@ pub(crate) fn reported_fatal_commit(error: &std::io::Error) -> bool {
 
 /// Maps a remote-operand parse failure to a syntax error prefixed by `context`.
 ///
-/// A dash-led host keeps upstream's bare refusal text (main.c:1640-1643), so
+/// A dash-led host keeps upstream's bare refusal text (main.c:1830-1833), so
 /// it reads the same whichever operand carried it.
 #[cold]
 pub(crate) fn remote_operand_error(context: &str, error: &RemoteOperandParseError) -> ClientError {
@@ -463,8 +463,8 @@ pub(crate) fn invalid_argument_error_typed(text: &str, exit_code: ExitCode) -> C
 
 /// Creates a typed-exit-code error tagged with an explicit trailer role.
 ///
-/// upstream: log.c:1047-1048 log_exit() tags the diagnostic with who_am_i()
-/// (rsync.c:987), the local process role, never a bare "client". Remote SSH
+/// upstream: log.c:1242-1243 log_exit() tags the diagnostic with who_am_i()
+/// (rsync.c:1074), the local process role, never a bare "client". Remote SSH
 /// paths pass the direction-derived role so a push reports `[sender]` and a
 /// pull `[receiver]`.
 #[cold]
@@ -479,10 +479,10 @@ pub(crate) fn invalid_argument_error_typed_with_role(
 
 /// Builds the final `rsync error:` line for a remote/child process exit.
 ///
-/// upstream: log.c:1025-1051 log_exit() renders the winning exit code by its
-/// rerr_name (log.c:950) - or "unexplained error" for an unknown raw code
-/// (log.c:951-952) - as `rsync error: <name> (code N) at ... [<role>=<ver>]`.
-/// The role is who_am_i() (rsync.c:987): the local process role, not "client".
+/// upstream: log.c:1220-1246 log_exit() renders the winning exit code by its
+/// rerr_name (log.c:1233) - or "unexplained error" for an unknown raw code
+/// (log.c:1234-1235) - as `rsync error: <name> (code N) at ... [<role>=<ver>]`.
+/// The role is who_am_i() (rsync.c:1074): the local process role, not "client".
 ///
 /// Any stderr the remote/child wrote (genuine ssh-transport diagnostics or the
 /// remote rsync's own error lines) is streamed to our stderr in real time by
@@ -497,7 +497,7 @@ pub(crate) fn remote_exit_error(exit_code: ExitCode, role: Role) -> ClientError 
 /// Builds the error for a run the peer ended with `MSG_ERROR_EXIT`, which
 /// exits with the peer's code.
 ///
-/// upstream: io.c:1899-1937 - see [`ClientError::ended_by_peer_error_exit`].
+/// upstream: io.c:2031-2069 - see [`ClientError::ended_by_peer_error_exit`].
 #[cold]
 pub(crate) fn peer_error_exit_error(exit_code: ExitCode, role: Role) -> ClientError {
     let mut error = remote_exit_error(exit_code, role);
@@ -519,7 +519,7 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             source,
         } => io_error(action, &path, source),
         LocalCopyErrorKind::LinkStatFailed { path, source } => {
-            // upstream: flist.c:2956-2957 send_file_list() - a missing source
+            // upstream: flist.c:3038-3039 send_file_list() - a missing source
             // argument is reported by the sender as `link_stat %s failed` via
             // FERROR_XFER and exits RERR_PARTIAL (23). Deliberately not routed through io_error(),
             // whose NotFound branch maps to RERR_VANISHED (24) for files that
@@ -534,7 +534,7 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             ClientError::with_code(code, message)
         }
         LocalCopyErrorKind::ChangeDirFailed { path, source } => {
-            // upstream: flist.c:690-698 change_pathname() - RERR_PARTIAL (23).
+            // upstream: flist.c:707-715 change_pathname() - RERR_PARTIAL (23).
             let code = ExitCode::PartialTransfer;
             let text = format!(
                 "change_dir \"{}\" failed: {}",
@@ -545,7 +545,7 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             ClientError::with_code(code, message)
         }
         LocalCopyErrorKind::FilesFromBaseFailed { path, source } => {
-            // upstream: flist.c:2799-2803 send_file_list() - the local client
+            // upstream: flist.c:2876-2880 send_file_list() - the local client
             // is the sender.
             let line = format!(
                 "[sender] change_dir {} failed: {}",
@@ -555,9 +555,9 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             program_line_error(line, ExitCode::FileSelect, Role::Sender)
         }
         LocalCopyErrorKind::DestinationMkdirFailed { path, source } => {
-            // upstream: main.c:817-821 get_local_name() runs before the fork,
+            // upstream: main.c:871-875 get_local_name() runs before the fork,
             // so rsyserr() and log_exit() both name the `Receiver`
-            // (rsync.c:987-995 who_am_i()).
+            // (rsync.c:1074-1082 who_am_i()).
             let line = format!(
                 "[Receiver] mkdir {} failed: {}",
                 full_fname_as_given(&path),
@@ -570,7 +570,7 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             path,
             source,
         } => {
-            // upstream: main.c:777-781, :837-839, :865-868 get_local_name() -
+            // upstream: main.c:809-813, :891-893, :919-922 get_local_name() -
             // `rsyserr(FERROR, errno, "change_dir#N %s failed",
             // full_fname(dest_path))`.
             let name = entered_name(entry, &path);
@@ -579,7 +579,7 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             program_line_error(line, ExitCode::FileSelect, Role::PreForkReceiver)
         }
         LocalCopyErrorKind::DestinationConflict(conflict) => {
-            // upstream: main.c:785-796 get_local_name() - an unprefixed
+            // upstream: main.c:834-845 get_local_name() - an unprefixed
             // `rprintf(FERROR, ...)`, then `exit_cleanup(RERR_FILESELECT)`.
             remote_exit_error(ExitCode::FileSelect, Role::PreForkReceiver)
                 .with_cause_line(conflict.message().to_owned())
@@ -594,11 +594,11 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             ClientError::with_code(code, message)
         }
         LocalCopyErrorKind::DeleteLimitExceeded { .. } => {
-            // The engine already printed generator.c:2904-2907's `Deletions
+            // The engine already printed generator.c:3454-3457's `Deletions
             // stopped due to --max-delete limit (%d skipped)` warning. What is
-            // left is log_exit()'s trailer: log.c:100 names RERR_DEL_LIMIT `the
+            // left is log_exit()'s trailer: log.c:122 names RERR_DEL_LIMIT `the
             // --max-delete limit stopped deletions`, and a local copy's client
-            // is the sending half (main.c:1412), so who_am_i() is `sender`.
+            // is the sending half (main.c:1534), so who_am_i() is `sender`.
             let code = ExitCode::DeleteLimit;
             let message = rsync_error!(code.as_i32(), "the --max-delete limit stopped deletions")
                 .with_role(Role::Sender);
@@ -611,8 +611,8 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             ClientError::with_code(code, message)
         }
         LocalCopyErrorKind::PartialTransfer => {
-            // upstream: cleanup.c:218-219 maps a set `io_error` to RERR_PARTIAL,
-            // whose log.c:98 name `some files/attrs were not transferred
+            // upstream: cleanup.c:236-237 maps a set `io_error` to RERR_PARTIAL,
+            // whose log.c:120 name `some files/attrs were not transferred
             // (see previous errors)` is printed by the sending half (e.g. an unconvertible --iconv filename), so
             // who_am_i() tags the diagnostic `[sender]`. The per-entry cause
             // was already emitted at the skip site.
@@ -625,9 +625,9 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             ClientError::with_code(code, message)
         }
         LocalCopyErrorKind::Vanished => {
-            // upstream: cleanup.c:216-217 maps IOERR_VANISHED to RERR_VANISHED;
-            // log.c:99 names it at warning level, from the sending half
-            // (main.c:1412), each vanish having been reported at its site.
+            // upstream: cleanup.c:234-235 maps IOERR_VANISHED to RERR_VANISHED;
+            // log.c:121 names it at warning level, from the sending half
+            // (main.c:1534), each vanish having been reported at its site.
             let code = ExitCode::Vanished;
             let message =
                 crate::rsync_warning!("some files vanished before they could be transferred")
@@ -638,20 +638,20 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
         // upstream: exclude.c:133-137 filter_rule_err() / exclude.c:1373-1379 -
         // the rule error on its own line, then exit_cleanup(RERR_SYNTAX). The
         // per-directory merge file is read by the forked sender while it builds
-        // the file list (flist.c:2117 push_local_filters()), so who_am_i()
+        // the file list (flist.c:2190 push_local_filters()), so who_am_i()
         // names the sender.
         LocalCopyErrorKind::FilterSyntax { message } => {
             fatal_with_cause(message, ExitCode::Syntax, Role::Sender)
         }
-        // upstream: flist.c:2909-2918 - printed bare by the half that builds the
+        // upstream: flist.c:2986-2995 - printed bare by the half that builds the
         // file list, then exit_cleanup(RERR_SYNTAX).
         kind @ LocalCopyErrorKind::ParentDirInRelativePath { .. } => {
             fatal_with_cause(kind.to_string(), ExitCode::Syntax, Role::Sender)
         }
-        // upstream: main.c:1393 - the local client is the sender when it
+        // upstream: main.c:1511 - the local client is the sender when it
         // switches identity.
         LocalCopyErrorKind::CopyAs(failed) => copy_as_error(&failed, Role::Sender),
-        // upstream: xattrs.c:1253-1258 - the cause is printed on its own line,
+        // upstream: xattrs.c:1300-1305 - the cause is printed on its own line,
         // then exit_cleanup(RERR_FILEIO) adds log_exit()'s trailer, tagged with
         // the half that hit it.
         LocalCopyErrorKind::FileIo { side, message } => {
@@ -662,9 +662,9 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             };
             file_io_error(message, role)
         }
-        // upstream: rsync.c:898-900 finish_transfer() - the receiver calls
+        // upstream: rsync.c:957-959 finish_transfer() - the receiver calls
         // exit_cleanup(RERR_FILEIO) with nothing printed first, because
-        // get_backup_name() fails silently (backup.c:206-208), so log_exit()'s
+        // get_backup_name() fails silently (backup.c:498-500), so log_exit()'s
         // line is the whole diagnostic.
         LocalCopyErrorKind::BackupDirFailed => {
             let code = ExitCode::FileIo;
@@ -679,7 +679,7 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
 /// Builds a fatal `RERR_FILEIO` (11) failure: the cause on its own line, then
 /// log_exit()'s `error in file IO` trailer tagged with `role`.
 ///
-/// upstream: xattrs.c:1253-1258 get_stat_xattr() - `rprintf(FERROR, ...)`
+/// upstream: xattrs.c:1300-1305 get_stat_xattr() - `rprintf(FERROR, ...)`
 /// then `exit_cleanup(RERR_FILEIO)`.
 #[cold]
 fn file_io_error(cause: String, role: Role) -> ClientError {
@@ -698,8 +698,8 @@ fn fatal_with_cause(cause: String, code: ExitCode, role: Role) -> ClientError {
 /// Maps a receiving client's corrupt `--fake-super` destination record to
 /// upstream's generator failure, if `error` is one.
 ///
-/// upstream: generator.c:1430-1436 link_stat() -> xattrs.c:1372 x_lstat() ->
-/// xattrs.c:1253-1258 - the generator reads the destination, so the trailer
+/// upstream: generator.c:1709-1713 link_stat() -> xattrs.c:1438 x_lstat() ->
+/// xattrs.c:1300-1305 - the generator reads the destination, so the trailer
 /// names the generator.
 pub(crate) fn corrupt_fake_super_destination_error(error: &io::Error) -> Option<ClientError> {
     metadata::is_corrupt_fake_super(error)
@@ -711,7 +711,7 @@ pub(crate) fn corrupt_fake_super_destination_error(error: &io::Error) -> Option<
 ///
 /// upstream: `rsync.c:sig_int()` calls `exit_cleanup(RERR_SIGNAL)` (20), and
 /// `cleanup.c:_exit_cleanup()` routes it through `log.c:log_exit()`, which
-/// renders the fixed `rerr_names` entry for `RERR_SIGNAL` (log.c:95) as
+/// renders the fixed `rerr_names` entry for `RERR_SIGNAL` (log.c:118) as
 /// `rsync error: received SIGINT, SIGTERM, or SIGHUP (code 20) at ... [<role>]`.
 /// The three interrupt signals share one message; upstream never names the
 /// specific signal here. `role` is the interrupted half, as who_am_i() would
@@ -734,8 +734,8 @@ pub(crate) fn compile_filter_error(pattern: &str, error: &dyn fmt::Display) -> C
 
 #[cold]
 pub(crate) fn io_error(action: &str, path: &Path, error: io::Error) -> ClientError {
-    // upstream: flist.c:1691 / sender.c:722 set IOERR_VANISHED for ENOENT and
-    // IOERR_GENERAL otherwise; cleanup.c:215-218 turns those into
+    // upstream: flist.c:1750 / sender.c:805 set IOERR_VANISHED for ENOENT and
+    // IOERR_GENERAL otherwise; cleanup.c:234-237 turns those into
     // RERR_VANISHED (24) and RERR_PARTIAL (23).
     let code = if error.kind() == io::ErrorKind::NotFound {
         ExitCode::Vanished
@@ -743,8 +743,8 @@ pub(crate) fn io_error(action: &str, path: &Path, error: io::Error) -> ClientErr
         ExitCode::PartialTransfer
     };
     let path_display = path.display();
-    // upstream: flist.c:1692 / sender.c:723 - rprintf(c, "file has vanished: %s\n",
-    // full_fname(...)). full_fname() wraps the path in double quotes (util1.c:1555).
+    // upstream: flist.c:1751 / sender.c:806 - rprintf(c, "file has vanished: %s\n",
+    // full_fname(...)). full_fname() wraps the path in double quotes (util1.c:1677).
     // Both call sites (send_file_list building the flist and send_files opening a
     // source file) run under am_sender, so who_am_i() yields the `sender` role for
     // vanished (RERR_VANISHED) and per-file read I/O (RERR_PARTIAL) errors alike.
@@ -762,9 +762,9 @@ pub(crate) fn io_error(action: &str, path: &Path, error: io::Error) -> ClientErr
 
 /// The destination name a `change_dir#N` failure prints.
 ///
-/// upstream: main.c:777-781 prints `full_fname(dest_path)` with the operand as
+/// upstream: main.c:809-813 prints `full_fname(dest_path)` with the operand as
 /// given, so an existing destination named with a trailing slash keeps it;
-/// `change_dir#2` lops the slash first (main.c:810) and `change_dir#3` names
+/// `change_dir#2` lops the slash first (main.c:864) and `change_dir#3` names
 /// the parent.
 fn entered_name(entry: DestinationEntry, path: &Path) -> String {
     if entry == DestinationEntry::Existing {
@@ -788,7 +788,7 @@ fn full_fname_as_given(path: &Path) -> String {
 /// Validates a `--temp-dir` argument before transferring, mirroring upstream's
 /// receiver-side check.
 ///
-/// upstream: main.c:1059-1074 `do_recv()` stats `tmpdir` and, on failure,
+/// upstream: main.c:1118-1133 `do_recv()` stats `tmpdir` and, on failure,
 /// `exit_cleanup()`s before any file is transferred:
 /// - stat succeeds but the path is not a directory -> `The temp-dir is not a
 ///   directory: <path>` with `RERR_SYNTAX` (1).
@@ -797,7 +797,7 @@ fn full_fname_as_given(path: &Path) -> String {
 /// - any other stat failure -> `Failed to stat temp-dir <path>: <errno>` with
 ///   `RERR_FILEIO` (11).
 ///
-/// `tmpdir` is a receiver-only option (options.c:3106-3109 forwards `--temp-dir`
+/// `tmpdir` is a receiver-only option (options.c:3674-3677 forwards `--temp-dir`
 /// to the remote only when `am_sender`), so callers invoke this only when the
 /// local process receives - a local copy or a pull, never a push. The
 /// diagnostic is tagged `Receiver`, upstream's `who_am_i()` in `do_recv()`
@@ -828,7 +828,7 @@ pub(crate) fn validate_temp_dir(temp_dir: &Path) -> Result<(), ClientError> {
 /// Validates a `--backup-dir` argument before transferring, mirroring
 /// upstream's receiver-side check.
 ///
-/// upstream: main.c:1036-1057 `do_recv()` - a backup directory that is not a
+/// upstream: main.c:1094-1115 `do_recv()` - a backup directory that is not a
 /// directory is `RERR_SYNTAX` (1), any stat failure but `ENOENT` is
 /// `RERR_FILEIO` (11). Like `--temp-dir`, callers invoke this only when the
 /// local process receives; a relative value resolves against `dest_dir`.
@@ -843,8 +843,8 @@ pub(crate) fn validate_backup_dir(backup_dir: &Path, dest_dir: &Path) -> Result<
     })
 }
 
-/// upstream: main.c:1036-1074 - do_recv() makes both checks before it forks
-/// (main.c:1077), so the receiving client is still the lone `Receiver`.
+/// upstream: main.c:1094-1133 - do_recv() makes both checks before it forks
+/// (main.c:1141), so the receiving client is still the lone `Receiver`.
 #[cold]
 fn temp_dir_error(text: String, code: ExitCode) -> ClientError {
     let role = Role::who_am_i(false, false, ProcessPhase::BeforeFork);
@@ -870,7 +870,7 @@ pub(crate) fn socket_error(
 /// code 35) when the `SIGALRM` armed by `--contimeout` fires mid-connect,
 /// before it reports any address, so only log_exit()'s trailer is printed.
 ///
-/// upstream: socket.c:436-437 open_socket_out() - a failed connect exits
+/// upstream: socket.c:437-438 open_socket_out() - a failed connect exits
 /// RERR_CONTIMEOUT once the alarm has set connect_timeout to -1.
 #[cold]
 pub(crate) fn connect_timeout_error(role: Role) -> ClientError {
@@ -880,7 +880,7 @@ pub(crate) fn connect_timeout_error(role: Role) -> ClientError {
 /// Reports that a daemon connection made through a remote shell was not
 /// established before `--contimeout` expired.
 ///
-/// upstream: io.c:169-173 `handshake_poll_timeout_ms()` - `rprintf(FERROR,
+/// upstream: io.c:175-179 `handshake_poll_timeout_ms()` - `rprintf(FERROR,
 /// "[%s] connection timed out -- exiting\n", who_am_i());
 /// exit_cleanup(RERR_CONTIMEOUT);`
 #[cold]
@@ -902,9 +902,9 @@ pub(crate) fn connection_timed_out_error() -> ClientError {
 /// trailer. `exit_code` is `RERR_STREAMIO` unless a remote-shell child exited
 /// with a worse status, which then names the trailer while the whine stays.
 ///
-/// upstream: io.c:299-303 whine_about_eof() prints the first line, then
-/// `exit_cleanup(RERR_STREAMIO)` takes the worse child status (cleanup.c:150-152)
-/// and log_exit() prints the second (log.c:937-963).
+/// upstream: io.c:305-309 whine_about_eof() prints the first line, then
+/// `exit_cleanup(RERR_STREAMIO)` takes the worse child status (cleanup.c:169-170)
+/// and log_exit() prints the second (log.c:1220-1246).
 #[cold]
 pub fn connection_unexpectedly_closed_error(
     bytes_received: u64,
@@ -914,7 +914,7 @@ pub fn connection_unexpectedly_closed_error(
     program_line_error(eof_whine(bytes_received, role), exit_code, role)
 }
 
-/// upstream: io.c:299-303 whine_about_eof()'s line.
+/// upstream: io.c:305-309 whine_about_eof()'s line.
 fn eof_whine(bytes_received: u64, role: Role) -> String {
     format!(
         "connection unexpectedly closed ({bytes_received} bytes received so far) [{}]",
@@ -928,7 +928,7 @@ fn eof_whine(bytes_received: u64, role: Role) -> String {
 /// wrote it - ssh ends each message in `"\r\n"`), the client then
 /// finds the stream closed and whines about it, and `exit_cleanup()` takes
 /// the shell's status over `RERR_STREAMIO` for the trailer
-/// (io.c:299-303, cleanup.c:146-153). An ssh that cannot connect exits 255,
+/// (io.c:305-309, cleanup.c:165-171). An ssh that cannot connect exits 255,
 /// which log_exit() names "unexplained error".
 #[cold]
 #[cfg_attr(not(feature = "embedded-ssh"), allow(dead_code))]
@@ -949,7 +949,7 @@ pub(crate) fn remote_shell_failed_error(
 /// line before log_exit()'s trailer for `exit_code`.
 ///
 /// upstream: rprintf()/rsyserr() of the cause, then `exit_cleanup()`, whose
-/// log_exit() prints the trailer (log.c:937-963).
+/// log_exit() prints the trailer (log.c:1220-1246).
 #[cold]
 pub(crate) fn program_line_error(line: String, exit_code: ExitCode, role: Role) -> ClientError {
     program_lines_error(vec![line], exit_code, role)
@@ -967,9 +967,9 @@ fn program_lines_error(lines: Vec<String>, exit_code: ExitCode, role: Role) -> C
 /// Reports a daemon host every resolved address of which refused or failed
 /// the connection.
 ///
-/// upstream: socket.c:464-475 open_socket_out() - one `rsyserr(FERROR, errno,
+/// upstream: socket.c:465-476 open_socket_out() - one `rsyserr(FERROR, errno,
 /// "failed to connect to %s (%s)", h, addr)` per failed address, in
-/// resolution order, then clientserver.c:164-165 `exit_cleanup(RERR_SOCKETIO)`.
+/// resolution order, then clientserver.c:165-166 `exit_cleanup(RERR_SOCKETIO)`.
 #[cold]
 pub(crate) fn connect_failure_error(
     host: &str,
@@ -992,7 +992,7 @@ pub(crate) fn connect_failure_error(
 
 /// Reports a daemon host name that did not resolve.
 ///
-/// upstream: socket.c:402-406 open_socket_out() - `rprintf(FERROR, RSYNC_NAME
+/// upstream: socket.c:403-407 open_socket_out() - `rprintf(FERROR, RSYNC_NAME
 /// ": getaddrinfo: %s %s: %s\n", h, portbuf, gai_strerror(error))`, then
 /// `exit_cleanup(RERR_SOCKETIO)`.
 #[cold]
@@ -1016,7 +1016,7 @@ pub(crate) fn getaddrinfo_error(
 
 /// Reports a refused or failed `--copy-as` switch.
 ///
-/// upstream: main.c:253-318 become_copy_as_user() - a bad spec is an
+/// upstream: main.c:275-340 become_copy_as_user() - a bad spec is an
 /// unprefixed rprintf(FERROR), a failed call an rsyserr() line, which starts
 /// with the program name; every case is exit_cleanup(RERR_SYNTAX).
 #[cold]
@@ -1061,7 +1061,7 @@ pub(crate) fn daemon_error(text: impl Into<String>, exit_code: i32) -> ClientErr
 
 /// Reports the fatal failure to agree on a daemon-auth digest with the server.
 ///
-/// upstream: compat.c:384-407 - when `parse_negotiate_str()` finds no mutual
+/// upstream: compat.c:388-411 - when `parse_negotiate_str()` finds no mutual
 /// name the client prints three lines to stderr and calls
 /// `exit_cleanup(RERR_UNSUPPORTED)`. There is no fallback digest on this path:
 /// substituting one sends a hash upstream never sends, so callers must surface
@@ -1208,7 +1208,7 @@ mod tests {
 
     #[test]
     fn upstream_io_error_uses_bare_errno_suffix() {
-        // upstream rsync renders "<strerror> (<errno>)" (log.c:585), not Rust's
+        // upstream rsync renders "<strerror> (<errno>)" (log.c:780), not Rust's
         // "<strerror> (os error <errno>)".
         let err = io::Error::from_raw_os_error(2);
         let text = upstream_io_error(&err);
@@ -1241,7 +1241,7 @@ mod tests {
     mod client_error_tests {
         use super::*;
 
-        /// upstream: xattrs.c:1253-1258 prints the cause on its own line and
+        /// upstream: xattrs.c:1300-1305 prints the cause on its own line and
         /// exit_cleanup(RERR_FILEIO) adds log_exit()'s `error in file IO`
         /// trailer, tagged with the half that hit it.
         #[test]
@@ -1274,7 +1274,7 @@ mod tests {
             assert_eq!(error.message().role(), Some(Role::Sender));
         }
 
-        /// upstream: flist.c:2909-2918 - the refusal is printed bare by the
+        /// upstream: flist.c:2986-2995 - the refusal is printed bare by the
         /// sender, then exit_cleanup(RERR_SYNTAX) adds the trailer.
         #[test]
         fn a_parent_dir_in_a_relative_path_prints_its_name_then_the_syntax_trailer() {
@@ -1426,7 +1426,7 @@ mod tests {
             assert!(error.to_string().contains("typed error"));
         }
 
-        /// upstream: main.c:1067-1069 do_recv() - a missing --temp-dir prints
+        /// upstream: main.c:1126-1128 do_recv() - a missing --temp-dir prints
         /// "The temp-dir does not exist: <path>" and exit_cleanup(RERR_SYNTAX=1).
         #[test]
         fn validate_temp_dir_missing_is_syntax_error() {
@@ -1438,12 +1438,12 @@ mod tests {
             let msg = error.to_string();
             assert!(msg.contains("The temp-dir does not exist:"), "{msg}");
             assert!(msg.contains(&missing.display().to_string()), "{msg}");
-            // upstream: main.c:1069 is reached before do_recv() forks; 3.5.2
+            // upstream: main.c:1128 is reached before do_recv() forks; 3.5.2
             // prints `... at main.c(1069) [Receiver=3.5.2]`.
             assert!(msg.contains("[Receiver="), "{msg}");
         }
 
-        /// upstream: main.c:1063-1065 do_recv() - an existing non-directory
+        /// upstream: main.c:1122-1124 do_recv() - an existing non-directory
         /// prints "The temp-dir is not a directory: <path>" and RERR_SYNTAX.
         #[test]
         fn validate_temp_dir_non_directory_is_syntax_error() {
@@ -1461,7 +1461,7 @@ mod tests {
             );
         }
 
-        /// upstream: main.c:1059-1062 do_recv() - an existing directory passes
+        /// upstream: main.c:1118-1121 do_recv() - an existing directory passes
         /// the check without error.
         #[test]
         fn validate_temp_dir_existing_directory_is_ok() {
@@ -1482,9 +1482,9 @@ mod tests {
             assert!(msg.contains(parse_error));
         }
 
-        /// upstream: cleanup.c:218-219 - non-NotFound I/O errors map to
+        /// upstream: cleanup.c:236-237 - non-NotFound I/O errors map to
         /// RERR_PARTIAL (exit code 23). The per-file read failure is detected
-        /// by the sender (sender.c:717-719 send_files), so it carries the
+        /// by the sender (sender.c:808-810 send_files), so it carries the
         /// `[sender]` role, not `[client]`.
         #[test]
         fn io_error_non_notfound_uses_partial_transfer_code_and_sender_role() {
@@ -1498,9 +1498,9 @@ mod tests {
             assert!(msg.contains("[sender="), "{msg}");
         }
 
-        /// upstream: cleanup.c:216-217 - NotFound I/O errors map to
+        /// upstream: cleanup.c:234-235 - NotFound I/O errors map to
         /// RERR_VANISHED (exit code 24). Upstream emits `file has vanished`
-        /// from the sender (flist.c:1688 / sender.c:715), so who_am_i() tags
+        /// from the sender (flist.c:1751 / sender.c:806), so who_am_i() tags
         /// the diagnostic `[sender]`, not `[client]`.
         #[test]
         fn io_error_notfound_uses_vanished_code_and_sender_role() {
@@ -1514,7 +1514,7 @@ mod tests {
             assert!(msg.contains("[sender="), "{msg}");
         }
 
-        /// upstream: flist.c:2956 send_file_list() - a missing source argument
+        /// upstream: flist.c:3038 send_file_list() - a missing source argument
         /// (failed link_stat) exits RERR_PARTIAL (23) with `link_stat "%s"
         /// failed`, NOT the RERR_VANISHED (24) "file has vanished" path used
         /// for files that disappear mid-transfer.
@@ -1531,12 +1531,12 @@ mod tests {
             assert!(!msg.contains("file has vanished"), "{msg}");
         }
 
-        /// upstream: main.c:817-821 get_local_name() - `rsyserr(FERROR, errno,
+        /// upstream: main.c:871-875 get_local_name() - `rsyserr(FERROR, errno,
         /// "mkdir %s failed", full_fname(dest_path))` then
         /// `exit_cleanup(RERR_FILEIO)`. It runs before the fork, so both the
         /// line and the trailer name the `Receiver`.
-        /// upstream: main.c:777-781 prints the existing destination as the
-        /// operand was given, so `dest/` keeps its slash; main.c:810 lops it
+        /// upstream: main.c:809-813 prints the existing destination as the
+        /// operand was given, so `dest/` keeps its slash; main.c:864 lops it
         /// before `change_dir#2`.
         #[test]
         fn change_dir_1_keeps_the_operands_trailing_slash_and_change_dir_2_drops_it() {
@@ -1645,7 +1645,7 @@ mod tests {
         }
 
         /// upstream: rsync.c:sig_int -> exit_cleanup(RERR_SIGNAL) (20);
-        /// log.c:log_exit renders the fixed log.c:95 rerr_names entry
+        /// log.c:log_exit renders the fixed log.c:118 rerr_names entry
         /// `received SIGINT, SIGTERM, or SIGHUP (code 20)` once, tagged with the
         /// sending half's role. The per-file RERR_PARTIAL (23) must not leak
         /// into the code shown, and the wording must not read "interrupted by
@@ -1688,7 +1688,7 @@ mod tests {
         /// bytes received and the role, the trailer only the exit code's name.
         /// Backup and monitoring tools grep for the whine verbatim.
         ///
-        /// upstream: io.c:299-303 whine_about_eof(), log.c:1025-1051 log_exit().
+        /// upstream: io.c:305-309 whine_about_eof(), log.c:1220-1246 log_exit().
         #[test]
         fn connection_unexpectedly_closed_splits_whine_from_trailer() {
             let error =
@@ -1707,8 +1707,8 @@ mod tests {
             assert!(!trailer.contains("unexpectedly closed"), "{trailer}");
         }
         /// A remote shell that failed to connect: its own line, the whine,
-        /// then the trailer for its status 255 (io.c:299-303,
-        /// cleanup.c:146-153), as rsync 3.5.1 prints them over a failing ssh.
+        /// then the trailer for its status 255 (io.c:305-309,
+        /// cleanup.c:165-171), as rsync 3.5.1 prints them over a failing ssh.
         #[test]
         fn a_failed_remote_shell_prints_its_line_the_whine_and_its_status() {
             let error = remote_shell_failed_error(
@@ -1735,7 +1735,7 @@ mod tests {
         }
 
         /// A worse remote-shell status names the trailer; the whine is
-        /// printed regardless (cleanup.c:150-152 picks the code after it).
+        /// printed regardless (cleanup.c:169-170 picks the code after it).
         #[test]
         fn connection_unexpectedly_closed_keeps_whine_under_a_worse_code() {
             let error =
@@ -1764,9 +1764,9 @@ mod tests {
         /// error" plus the raw `(code N)` suffix, tagged with the local process
         /// role - never a bare `[client]`.
         ///
-        /// upstream: log.c:1047 - `rsync error: %s (code %d) at %s(%d) [%s=%s]`
-        /// where the name comes from rerr_name()/"unexplained error" (log.c:950-952)
-        /// and the role from who_am_i() (rsync.c:987).
+        /// upstream: log.c:1242 - `rsync error: %s (code %d) at %s(%d) [%s=%s]`
+        /// where the name comes from rerr_name()/"unexplained error" (log.c:1233-1235)
+        /// and the role from who_am_i() (rsync.c:1074).
         #[test]
         fn remote_exit_error_renders_unexplained_error_with_sender_role() {
             let error = remote_exit_error(ExitCode::Other(42), Role::Sender);
@@ -1793,7 +1793,7 @@ mod tests {
         /// and `rerr_names` has no entry for it, so `log_exit()` renders the
         /// "unexplained error" fallback with the raw code.
         ///
-        /// upstream: errcode.h:29-31 (5 then 10), log.c:1038-1040
+        /// upstream: errcode.h:29-31 (5 then 10), log.c:1233-1235
         #[test]
         fn remote_exit_6_renders_unexplained_error() {
             let error = remote_exit_error(ExitCode::from_raw(6), Role::Sender);

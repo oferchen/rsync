@@ -8,7 +8,7 @@
 /// sense, so it must be served verbatim rather than resolved against the
 /// current directory.
 ///
-/// upstream: `normalize_path()` (util1.c:1500-1521) branches on the LEADING
+/// upstream: `normalize_path()` (util1.c:1622-1643) branches on the LEADING
 /// BYTE - `if (*path != '/')` - and only then joins onto `curr_dir`. That is a
 /// property of how the operator spelled the path in rsyncd.conf, not of the
 /// host platform.
@@ -50,7 +50,7 @@ impl ModuleDefinitionBuilder {
     /// Parameters not explicitly set on the module inherit from `defaults`,
     /// which captures P_LOCAL directives from the global section of rsyncd.conf.
     ///
-    /// upstream: loadparm.c:394 `init_section()` copies the current global
+    /// upstream: loadparm.c:397 `init_section()` copies the current global
     /// defaults (`Vars.l`) into each new module section. Per-module directives
     /// then override specific fields.
     fn finish(
@@ -61,7 +61,7 @@ impl ModuleDefinitionBuilder {
     ) -> Result<ModuleDefinition, DaemonError> {
         // upstream: a module with no path still loads; rsync_module() refuses
         // it with `@ERROR: no path setting.` when a client selects it
-        // (clientserver.c:877-881). The empty path carries that state.
+        // (clientserver.c:917-921). The empty path carries that state.
         let path = self
             .path
             .or_else(|| defaults.path.clone())
@@ -70,7 +70,7 @@ impl ModuleDefinitionBuilder {
         // upstream: BOOL3 - a section's own `unset` wins over a copied value.
         let use_chroot_setting = self.use_chroot.or(default_use_chroot).flatten();
         let use_chroot = use_chroot_setting.unwrap_or(true);
-        // upstream: clientserver.c:887 - `use_chroot < 0` means unset. Track
+        // upstream: clientserver.c:923 - `use_chroot < 0` means unset. Track
         // explicitness so a runtime chroot() failure can fall back to
         // no-chroot only when the operator did not demand it.
         let use_chroot_explicit = use_chroot_setting.is_some();
@@ -78,11 +78,11 @@ impl ModuleDefinitionBuilder {
         // A relative module `path` is RESOLVED against the daemon's current
         // directory, never refused.
         //
-        // upstream: `normalize_path` (util1.c:1500-1521) opens with
+        // upstream: `normalize_path` (util1.c:1622-1643) opens with
         // `if (*path != '/') { /* Make path absolute. */ ... }`, joining the
         // value onto `curr_dir` before cleaning it. `rsync_module()` routes
         // every module path through it on BOTH arms - the chroot arm at
-        // clientserver.c:897-914 and the no-chroot arm at :915-918 - so neither
+        // clientserver.c:937-954 and the no-chroot arm at :955-958 - so neither
         // arm can observe a relative path by the time it chroots or serves.
         // There is no absolute-path requirement anywhere in upstream's config
         // parser; refusing here rejected a configuration upstream serves.
@@ -94,7 +94,7 @@ impl ModuleDefinitionBuilder {
         // check and letting a relative path travel further.
         //
         // The bare root `/` is already absolute and is preserved verbatim:
-        // upstream loadparm.c:562-568 do_parameter() (P_PATH) strips trailing
+        // upstream loadparm.c:580-586 do_parameter() (P_PATH) strips trailing
         // slashes only while more than one byte remains, so `/` is kept as-is,
         // and clientserver.c serves from it both with and without chroot (the
         // chroot("/") is a no-op). See the upstream daemon-path-root-read
@@ -115,7 +115,7 @@ impl ModuleDefinitionBuilder {
             })?;
             // upstream `normalize_path` does not stop at the join: it feeds the
             // result through `clean_fname(path, CFN_COLLAPSE_DOT_DOT_DIRS |
-            // CFN_DROP_TRAILING_DOT_DIR)` (util1.c:1515), so `path = ./data`
+            // CFN_DROP_TRAILING_DOT_DIR)` (util1.c:1637), so `path = ./data`
             // becomes `<cwd>/data`, not `<cwd>/./data`. Joining alone would
             // leave the `.` in every derived path the module reports.
             filters::collapse_dot_dot_dirs(&current_dir.join(path))
@@ -124,7 +124,7 @@ impl ModuleDefinitionBuilder {
         // upstream: daemon-parm.txt:20 - `auth users` is P_LOCAL. A module with
         // no explicit list inherits the global-section default, so a global
         // `auth users` forces authentication on every module that lacks its own
-        // (authenticate.c:291 auth_server() reads lp_auth_users). Mirrors
+        // (authenticate.c:355 auth_server() reads lp_auth_users). Mirrors
         // hosts_allow below.
         let auth_users = self
             .auth_users
@@ -136,7 +136,7 @@ impl ModuleDefinitionBuilder {
         let auth_digest = self
             .auth_digest
             .unwrap_or_else(|| defaults.auth_digest.clone().flatten());
-        // upstream: authenticate.c:148-150 check_secret() - a module that
+        // upstream: authenticate.c:215-217 check_secret() - a module that
         // requires authentication but has no secrets file is not a config
         // error; every login to it fails with "no secrets file". A module's
         // own empty `secrets file` is such a module even under a global one.
@@ -177,7 +177,7 @@ impl ModuleDefinitionBuilder {
             .or_else(|| defaults.hosts_deny.clone())
             .unwrap_or_default();
 
-        // upstream: clientserver.c:837-874 resolves `uid` before `gid`, so a
+        // upstream: clientserver.c:873-910 resolves `uid` before `gid`, so a
         // `uid` that does not resolve is the one reported.
         // A deferred value supersedes every earlier one, the copied default
         // included, so an unresolved default must not be reported for it.
@@ -198,7 +198,7 @@ impl ModuleDefinitionBuilder {
         };
 
         Ok(ModuleDefinition {
-            // upstream: clientserver.c:1577 lp_number() and :1390 send_listing()
+            // upstream: clientserver.c:1664 lp_number() and :1439 send_listing()
             // are the first reads of `name`, before any connection variable is
             // set, so only the daemon's own environment resolves a reference.
             name: expand_environment_vars(&self.name),
@@ -217,12 +217,12 @@ impl ModuleDefinitionBuilder {
                 .unwrap_or_default(),
             read_only: self.read_only.or(defaults.read_only).unwrap_or(true),
             write_only: self.write_only.or(defaults.write_only).unwrap_or(false),
-            // upstream: clientserver.c:1292-1295 - `numeric ids` is a BOOL3
+            // upstream: clientserver.c:1328-1331 - `numeric ids` is a BOOL3
             // tri-state. Preserve the unset third state (`None`) so a chrooted
             // module with the directive unset can still be forced to numeric
             // ids at session setup; collapsing to `false` here loses that.
             numeric_ids: self.numeric_ids.or(defaults.numeric_ids).flatten(),
-            // upstream: clientserver.c:837,844 read the per-module `lp_uid`/
+            // upstream: clientserver.c:873,884 read the per-module `lp_uid`/
             // `lp_gid`, which inherit the global-section default when the module
             // sets no explicit value (daemon-parm.txt marks both P_LOCAL).
             uid: uid.and_then(Result::ok),

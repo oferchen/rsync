@@ -21,7 +21,7 @@ pub(super) enum DestinationState {
     /// Destination directory already exists and is ready. Carries the existing
     /// directory metadata so callers can itemize attribute drift (mtime, perms,
     /// ownership) against the source's metadata, matching upstream
-    /// `generator.c:1869-1871` which feeds the existing `sx.st` into
+    /// `generator.c:2305-2307` which feeds the existing `sx.st` into
     /// `itemize()` with `iflags=0` and lets `itemize()` compute the
     /// `ITEM_REPORT_TIME|PERMS|...` bits.
     Ready(Option<fast_io::EntryMetadata>),
@@ -57,10 +57,10 @@ impl DestinationState {
 /// - Destination doesn't exist: returns `Missing`
 /// - The existence gate skips the entry: returns `Skipped` before any removal
 ///
-/// upstream: `generator.c:1876-1879` `recv_generator()` - a directory entry
+/// upstream: `generator.c:2275-2278` `recv_generator()` - a directory entry
 /// that finds a non-directory in its place runs `delete_item(fname, ..,
 /// del_opts | DEL_FOR_DIR)` and carries on. `--force` contributes only
-/// `DEL_RECURSE` (`generator.c:1629`), which governs recursing into a
+/// `DEL_RECURSE` (`generator.c:1995`), which governs recursing into a
 /// non-empty *directory*, so clearing a non-directory is unconditional.
 /// `force_remove_destination` elides the removal under `--dry-run`.
 #[inline]
@@ -93,10 +93,10 @@ pub(super) fn check_destination_state(
         }
     };
     let file_type = existing.file_type();
-    // upstream: generator.c:1782 gen_entry_stat() - `keep_dirlinks && is_dir`
+    // upstream: generator.c:2153 gen_entry_stat() - `keep_dirlinks && is_dir`
     // follows a destination symlink, so one resolving to a directory is a
     // directory for the gate and is merged into. A follow that fails keeps the
-    // lstat (flist.c:520-524 link_stat()), so a dangling dirlink is replaced.
+    // lstat (flist.c:539-543 link_stat()), so a dangling dirlink is replaced.
     let directory = if file_type.is_dir() {
         Some(existing.clone())
     } else if file_type.is_symlink() && context.keep_dirlinks_enabled() {
@@ -121,7 +121,7 @@ pub(super) fn check_destination_state(
     Ok(DestinationState::Missing)
 }
 
-/// upstream: generator.c:1794-1843 - the existence gate reads the destination
+/// upstream: generator.c:2165-2220 - the existence gate reads the destination
 /// `lstat` before `delete_item()` clears a non-directory obstacle, so
 /// `--ignore-existing` leaves the obstacle standing and `--existing` merges
 /// into it rather than treating the cleared path as absent.

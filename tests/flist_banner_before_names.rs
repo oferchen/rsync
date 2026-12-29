@@ -3,7 +3,7 @@
 //!
 //! Upstream prints the banner at the START of `send_file_list()` - before the
 //! source walk emits anything - so it is always the first stdout line of a
-//! recursive verbose push (flist.c:2484-2488, gated on `inc_recurse &&
+//! recursive verbose push (flist.c:2572-2576, gated on `inc_recurse &&
 //! INFO_GTE(FLIST, 1) && !am_server`). Verified against rsync 3.4.4
 //! (protocol 32):
 //!
@@ -44,7 +44,7 @@ use test_support::inetd_server::{InetdCommand, InetdServer};
 
 /// The banner a sender prints once its peer granted INC_RECURSE: a local
 /// copy's receiving half and an oc server receiver both grant it, as upstream's
-/// receiver does (compat.c:161-179), so every leg takes flist.c:2763-2764.
+/// receiver does (compat.c:166-184), so every leg takes flist.c:2851-2852.
 const INCREMENTAL_BANNER: &str = "sending incremental file list";
 
 /// Locates the binary under test.
@@ -109,7 +109,7 @@ fn assert_banner_first(output: &Output, banner: &str, label: &str) {
     assert_eq!(
         lines.first().copied(),
         Some(banner),
-        "{label}: banner must be the first stdout line (upstream flist.c:2772-2775 \
+        "{label}: banner must be the first stdout line (upstream flist.c:2849-2852 \
          prints it before the walk emits any per-file row)\nstdout:\n{stdout}",
     );
     assert_eq!(

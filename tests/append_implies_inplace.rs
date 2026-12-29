@@ -1,16 +1,16 @@
-//! `--append` must imply `--inplace` (upstream `options.c:2464-2475`).
+//! `--append` must imply `--inplace` (upstream `options.c:2880-2891`).
 //!
 //! The promotion is not cosmetic. Upstream never branches on `append_mode`
 //! after option parsing; it branches on the implied `inplace` flag, and the
 //! two most consequential branches are about what happens to the DESTINATION:
 //!
-//! - `generator.c:1862,1898` - under `inplace`, `--backup` COPIES the pre-image
+//! - `generator.c:2763,2806` - under `inplace`, `--backup` COPIES the pre-image
 //!   aside and leaves the destination inode alone, because that inode is the
 //!   basis the append is about to extend. Without the flag the generator takes
-//!   the non-inplace path and moves the destination away (upstream `rsync.c:740`
+//!   the non-inplace path and moves the destination away (upstream `rsync.c:957`
 //!   hard-links it into the backup area first), which both destroys the basis
 //!   and leaves the "backup" aliasing the file that is still being written.
-//! - `receiver.c:1045,1090` - `|| inplace` is what RETAINS a file whose
+//! - `receiver.c:1124,1228` - `|| inplace` is what RETAINS a file whose
 //!   verification failed instead of discarding it, and what makes the warning
 //!   say "retained" rather than "discarded".
 //!
@@ -59,9 +59,9 @@ fn run(binary: &Path, args: &[&std::ffi::OsStr]) -> std::process::Output {
 /// This is the case that separates "append happens to write in place" from
 /// "append IS inplace". Both paths append to the same inode, so the file
 /// content alone cannot tell them apart - only the backup does. Upstream
-/// (`generator.c:1862,1898`) copies the pre-image aside under `inplace`; the
+/// (`generator.c:2763,2806`) copies the pre-image aside under `inplace`; the
 /// non-inplace path hard-links the destination into the backup area first
-/// (`rsync.c:740`), so the "backup" grows along with the file being appended
+/// (`rsync.c:957`), so the "backup" grows along with the file being appended
 /// to and preserves nothing.
 #[test]
 fn append_backup_preserves_the_pre_image() {
@@ -105,8 +105,8 @@ fn append_backup_preserves_the_pre_image() {
     assert_ne!(
         inode(&dest.join("f.txt~")),
         inode(&dest.join("f.txt")),
-        "the backup must be an independent copy (generator.c:1898 copy_file); \
-         a shared inode is the rsync.c:740 hard-link path, under which the \
+        "the backup must be an independent copy (generator.c:2806 copy_file); \
+         a shared inode is the rsync.c:957 hard-link path, under which the \
          append grows the backup along with the destination"
     );
 }
@@ -189,7 +189,7 @@ fn explicit_inplace_backup_preserves_the_pre_image() {
 
 /// `--append` rewrites the live destination, never a temp file that is renamed
 /// over it. Upstream selects the write target with `if (inplace || one_inplace)`
-/// (`receiver.c:984`) and only then can `receiver.c:1045` retain a failed
+/// (`receiver.c:1058`) and only then can `receiver.c:1124` retain a failed
 /// update: there is nothing to discard because the bytes already landed on the
 /// destination inode.
 #[cfg(unix)]
@@ -227,9 +227,9 @@ fn append_writes_through_the_destination_inode() {
 }
 
 /// The implication must not weaken the conflicts upstream derives FROM it.
-/// `options.c:2433-2441` rejects `inplace` with `--partial-dir`/`--delay-updates`
+/// `options.c:2904-2912` rejects `inplace` with `--partial-dir`/`--delay-updates`
 /// and names the option the user actually typed (`append_mode ? "append" :
-/// "inplace"`), and `options.c:2410` rejects an explicit `--whole-file`.
+/// "inplace"`), and `options.c:2881` rejects an explicit `--whole-file`.
 #[test]
 fn append_keeps_the_upstream_conflict_diagnostics() {
     let binary = oc_rsync_binary();

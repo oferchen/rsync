@@ -37,7 +37,7 @@ pub const DEFAULT_TCP_NOTSENT_LOWAT: u32 = 64 * 1024;
 
 /// Unix socket levels and option names accepted by `--sockopts`.
 ///
-/// upstream: `socket.c:799` `socket_options[]` - the table names these
+/// upstream: `socket.c:807` `socket_options[]` - the table names these
 /// constants directly. Re-exported from `libc` unchanged so the option
 /// parser can resolve them without declaring an FFI crate of its own.
 #[cfg(unix)]

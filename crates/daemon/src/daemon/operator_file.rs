@@ -9,12 +9,12 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/syscall.c:744` `open_no_attacker_symlinks()` - walk each
+//! - `syscall.c:861` `open_no_attacker_symlinks()` - walk each
 //!   component without following it; follow a symlink only when it is owned by
-//!   uid 0 or our euid, refuse any other-uid one (`syscall.c:499`).
-//! - `rsync-3.5.2/params.c:586` - the config file (and its includes).
-//! - `rsync-3.5.2/clientserver.c:192` - `motd`.
-//! - `rsync-3.5.2/authenticate.c:152` - `secrets file`.
+//!   uid 0 or our euid, refuse any other-uid one (`syscall.c:665`).
+//! - `params.c:603` - the config file (and its includes).
+//! - `clientserver.c:204` - `motd`.
+//! - `authenticate.c:212` - `secrets file`.
 
 use std::io;
 use std::path::Path;

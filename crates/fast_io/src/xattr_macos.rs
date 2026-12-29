@@ -5,7 +5,7 @@
 //! rising `position` until the whole value is read; the `xattr` crate and
 //! `rustix` issue a single positionless call and would truncate it.
 //!
-//! upstream: lib/sysxattrs.c:75-95 `sys_lgetxattr()` (`GETXATTR_FETCH_LIMIT`).
+//! upstream: lib/sysxattrs.c:95-115 `sys_lgetxattr()` (`GETXATTR_FETCH_LIMIT`).
 
 use std::ffi::{CStr, CString};
 use std::io;
@@ -69,7 +69,7 @@ const FETCH_LIMIT: usize = 64 * 1024 * 1024;
 /// failing or empty one. Nothing is retried; see
 /// [`crate::xattr_staged::StagedRead`].
 ///
-/// upstream: lib/sysxattrs.c:75-95 `sys_lgetxattr()`.
+/// upstream: lib/sysxattrs.c:95-115 `sys_lgetxattr()`.
 pub fn read_staged(path: &Path, name: &[u8]) -> crate::xattr_staged::StagedRead {
     use crate::xattr_staged::{StagedRead, staged};
     let invalid = |what| io::Error::new(io::ErrorKind::InvalidInput, what);

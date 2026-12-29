@@ -1,6 +1,6 @@
 /// Regression test for the post-`@RSYNCD: OK` refused-options wire shape.
 ///
-/// upstream: clientserver.c:1163-1260 - once the daemon has acknowledged
+/// upstream: clientserver.c:1199-1296 - once the daemon has acknowledged
 /// the module, the multiplex framing on the client side starts
 /// immediately after `setup_protocol()` completes. Refused options
 /// detected by `parse_arguments()` flow through `rwrite(FERROR, ...)`,
@@ -108,7 +108,7 @@ fn run_daemon_post_ok_refused_option_uses_multiplexed_error() {
         compat_flags > 0,
         "daemon must advertise at least one compat flag, got {compat_flags}",
     );
-    // upstream: compat.c:749-765 - leaving CF_VARINT_FLIST_FLAGS unset is
+    // upstream: compat.c:765-781 - leaving CF_VARINT_FLIST_FLAGS unset is
     // load-bearing on the abort path so the client does not try to read
     // negotiated vstrings that we never write.
     let compat_bits = compat_flags as u32;
@@ -185,7 +185,7 @@ fn run_daemon_post_ok_refused_option_uses_multiplexed_error() {
         RERR_UNSUPPORTED_EXIT_CODE,
         "refused-options exit code must be RERR_UNSUPPORTED (4), not RERR_SYNTAX (1): \
          upstream's single post-OK fatal branch ends in exit_cleanup(RERR_UNSUPPORTED) \
-         at clientserver.c:1267, and that code reaches the peer verbatim through \
+         at clientserver.c:1312, and that code reaches the peer verbatim through \
          MSG_ERROR_EXIT - a client scripting on `rsync -z` being refused sees 4",
     );
 

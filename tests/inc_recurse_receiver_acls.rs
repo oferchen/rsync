@@ -3,7 +3,7 @@
 //! Under INC_RECURSE every directory after the first arrives in its own
 //! sub-list, and each sub-list's `send_acl()` calls add to the same growing
 //! `access_acl_list`/`default_acl_list` the initial list started
-//! (`// upstream: acls.c:94-95, acls.c:1016-1024 receive_acl()`). A
+//! (`// upstream: acls.c:96-97, acls.c:1018-1026 receive_acl()`). A
 //! receiver that stops reading that list after the initial file list applies
 //! nothing to a sub-list entry whose ACL is new, so the file keeps whatever
 //! its parent's default ACL gave it and the run still exits 0.
@@ -96,9 +96,9 @@ fn rsh_wrapper(dir: &Path) -> PathBuf {
     wrapper
 }
 
-/// upstream: acls.c:961-1013 recv_rsync_acl() appends each new ACL to the one
+/// upstream: acls.c:963-1015 recv_rsync_acl() appends each new ACL to the one
 /// list every later index names, sub-lists included (and set_acl() reads it
-/// at acls.c:1389). Every client/server pairing pulls and pushes, so oc is
+/// at acls.c:1391). Every client/server pairing pulls and pushes, so oc is
 /// the receiver as pulling client and as pushed-to server, and the
 /// upstream-only cells are the control: under `--inc-recursive` the sub-list
 /// entries must keep their own ACLs exactly as they do without it.

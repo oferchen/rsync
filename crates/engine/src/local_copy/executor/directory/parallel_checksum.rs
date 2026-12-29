@@ -56,7 +56,7 @@ pub(crate) struct FilePair {
 enum LocalFileHasher {
     Md4(Md4),
     /// MD4 with the seed appended after the data when non-zero
-    /// (upstream: checksum.c:394-395).
+    /// (upstream: checksum.c:465-466).
     Md4Seeded(Md4, i32),
     Md5(Md5),
     Sha1(Sha1),
@@ -71,7 +71,7 @@ impl LocalFileHasher {
             SignatureAlgorithm::Md4 => Self::Md4(Md4::new()),
             SignatureAlgorithm::Md4Seeded { seed } => Self::Md4Seeded(Md4::new(), seed),
             SignatureAlgorithm::Md5 { seed_config } => Self::Md5(Md5::with_seed(seed_config)),
-            // upstream: checksum.c:589-593 sum_init() - the OpenSSL whole-file
+            // upstream: checksum.c:677-681 sum_init() - the OpenSSL whole-file
             // sum takes no seed.
             SignatureAlgorithm::Sha1 | SignatureAlgorithm::Sha1Seeded { .. } => {
                 Self::Sha1(Sha1::new())
@@ -433,7 +433,7 @@ mod tests {
     }
 
     /// The seeded MD4 variant appends the seed after the data
-    /// (upstream: checksum.c:394-395), so its digest differs from plain MD4.
+    /// (upstream: checksum.c:465-466), so its digest differs from plain MD4.
     #[test]
     fn seeded_md4_appends_the_seed() {
         let mut seeded = LocalFileHasher::new(SignatureAlgorithm::Md4Seeded { seed: 9 });

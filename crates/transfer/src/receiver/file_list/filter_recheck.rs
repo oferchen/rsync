@@ -9,7 +9,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:1361-1372` `recv_file_entry()` - for every received name (except
+//! - `flist.c:1384-1395` `recv_file_entry()` - for every received name (except
 //!   the transfer root `.`), `check_server_filter(&filter_list, ...)` is run;
 //!   a match on an exclude rule (`< 0`) triggers
 //!   `rprintf(FERROR, "ERROR: rejecting excluded file-list name: %s\n", ...)`
@@ -18,7 +18,7 @@
 //!   `cur_elide_value = LOCAL_RULE`, i.e. the sender-side view of the rules
 //!   (receiver-side-only rules are elided), matching the sender's own
 //!   include/exclude decision.
-//! - `options.c:2730-2731` - `trust_sender || am_server || read_batch` sets
+//! - `options.c:3218-3219` - `trust_sender || am_server || read_batch` sets
 //!   `trust_sender_filter = 1`, so only a client that receives runs the
 //!   re-check. A server's rules come from its client, which is the sender.
 //! - `exclude.c:1333` - a per-directory merge rule (`:`) sets
@@ -45,8 +45,8 @@ use crate::receiver::transfer::parse_wire_filters_for_receiver;
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:1069-1078` - a failed conversion truncates `thisname` to "".
-/// - `flist.c:1544-1552` - an unconvertible target clears `file->basename`.
+/// - `flist.c:1086-1095` - a failed conversion truncates `thisname` to "".
+/// - `flist.c:1563-1571` - an unconvertible target clears `file->basename`.
 pub(super) fn is_unnamed(entry: &FileEntry) -> bool {
     let emptied_target = || {
         entry
@@ -79,7 +79,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1363-1367` `recv_file_entry()`
+    /// - `flist.c:1386-1390` `recv_file_entry()`
     pub(in crate::receiver) fn recheck_received_filter(&self) -> io::Result<()> {
         self.recheck_received_filter_entries(self.file_list.live())
     }
@@ -88,16 +88,16 @@ impl ReceiverContext {
     /// [`recheck_received_filter`](Self::recheck_received_filter) that re-checks
     /// only `entries` (an INC_RECURSE sub-list at `self.file_list[flat_start..]`),
     /// so sub-list entries received on a pull get the same defense-in-depth as
-    /// the level-1 list. upstream: flist.c:1368 `recv_file_entry()` runs the
+    /// the level-1 list. upstream: flist.c:1391 `recv_file_entry()` runs the
     /// server-filter check for every received entry, including sub-lists.
     pub(in crate::receiver) fn recheck_received_filter_entries(
         &self,
         entries: &[FileEntry],
     ) -> io::Result<()> {
-        // upstream: flist.c:1367 - `!trust_sender_filter` guards the whole
-        // re-check; options.c:2730-2731 sets it for `trust_sender || am_server
+        // upstream: flist.c:1386 - `!trust_sender_filter` guards the whole
+        // re-check; options.c:3218-3219 sets it for `trust_sender || am_server
         // || read_batch`. A module's own rules are not part of this check:
-        // generator.c:1700-1711 refuses each file they hide.
+        // generator.c:2041-2052 refuses each file they hide.
         if self.config.trust_sender || !self.config.connection.client_mode || self.local_replay {
             return Ok(());
         }
@@ -134,13 +134,13 @@ impl ReceiverContext {
 
         for entry in entries {
             let path = entry.path().as_path();
-            // upstream: flist.c:1365 - the transfer root (`.` / `/.`) is never
+            // upstream: flist.c:1384 - the transfer root (`.` / `/.`) is never
             // re-checked. Cleared entries (empty name, mode 0) are no-ops.
             if path.as_os_str().is_empty() || path == Path::new(".") {
                 continue;
             }
 
-            // upstream: flist.c:1368 - `check_server_filter(...) < 0` means the
+            // upstream: flist.c:1391 - `check_server_filter(...) < 0` means the
             // sender-side rules exclude this name. `allows_during_traversal` is
             // the sender's decision (DecisionContext::Transfer, receiver-only
             // rules elided) evaluated with upstream `exclude.c:rule_matches()`
@@ -151,9 +151,9 @@ impl ReceiverContext {
             // under an included parent (e.g. `bar/down` after `+ **/bar`) must
             // NOT be rejected here. `!allows_name_during_traversal` is exactly
             // upstream's `check_server_filter(...) < 0`, on the received name
-            // bytes (flist.c:1371), as the implied check below uses.
+            // bytes (flist.c:1390), as the implied check below uses.
             if !filter_set.allows_name_during_traversal(entry.wire_name(), entry.is_dir()) {
-                // upstream: flist.c:1369-1370 - rprintf(FERROR, ...) then
+                // upstream: flist.c:1392-1393 - rprintf(FERROR, ...) then
                 // exit_cleanup(RERR_UNSUPPORTED).
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -192,11 +192,11 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1368-1371` `recv_file_entry()` - `check_filter(&implied_filter_list,
+    /// - `flist.c:1391-1394` `recv_file_entry()` - `check_filter(&implied_filter_list,
     ///   ...) <= 0` triggers `rprintf(FERROR, "ERROR: rejecting unrequested
     ///   file-list name: %s\n", ...)` then `exit_cleanup(RERR_UNSUPPORTED)`.
     /// - `exclude.c:476` `add_implied_include()` - rule construction.
-    /// - `options.c:2675-2678` - `trust_sender_args` disables the mechanism.
+    /// - `options.c:3218-3221` - `trust_sender_args` disables the mechanism.
     pub(in crate::receiver) fn recheck_received_implied_includes(&self) -> io::Result<()> {
         self.recheck_received_implied_includes_entries(self.file_list.live())
     }
@@ -205,7 +205,7 @@ impl ReceiverContext {
     /// [`recheck_received_implied_includes`](Self::recheck_received_implied_includes)
     /// that validates only `entries` (an INC_RECURSE sub-list at
     /// `self.file_list[flat_start..]`) so sub-list entries get the same
-    /// CVE-2022-29154 defense as the level-1 list. upstream: flist.c:1372
+    /// CVE-2022-29154 defense as the level-1 list. upstream: flist.c:1391
     /// `recv_file_entry()` runs the implied-include check for every received
     /// entry, including sub-lists.
     pub(in crate::receiver) fn recheck_received_implied_includes_entries(
@@ -218,16 +218,16 @@ impl ReceiverContext {
 
         for entry in entries {
             let path = entry.path().as_path();
-            // upstream: flist.c:1365 - only the transfer root (`.` / `/.`) is
+            // upstream: flist.c:1384 - only the transfer root (`.` / `/.`) is
             // exempt from the check.
             if path == Path::new(".") || path == Path::new("/.") {
                 continue;
             }
 
             // A name emptied by a failed `--iconv` conversion is cleared to ""
-            // (upstream flist.c:1069-1075 truncates `thisname` to "") but the entry
+            // (upstream flist.c:1086-1092 truncates `thisname` to "") but the entry
             // stays active with its real mode, and upstream still runs it through
-            // `check_filter(&implied_filter_list, "", ...)` at flist.c:1368,
+            // `check_filter(&implied_filter_list, "", ...)` at flist.c:1391,
             // which returns `<= 0` for the empty name and aborts with
             // RERR_UNSUPPORTED (exit 4). The sender kept the entry active and
             // will send its data, so failing to reject here lets the request
@@ -241,16 +241,16 @@ impl ReceiverContext {
             let covered = if path.as_os_str().is_empty() {
                 !has_type_bits
             } else {
-                // upstream: flist.c:1372 - check_filter(&implied_filter_list,
+                // upstream: flist.c:1391 - check_filter(&implied_filter_list,
                 // ...) <= 0 means no include rule matched, i.e. the name was
                 // never requested. `covers` reproduces `check_filter(...) > 0`
                 // with `rule_matches()` (check_descendants = false) semantics.
-                // upstream: flist.c:1368 - the check sees the received name
+                // upstream: flist.c:1387 - the check sees the received name
                 // bytes; no platform rendering may fold a `\` in them.
                 implied.covers_name(entry.wire_name(), entry.is_dir())
             };
             if !covered {
-                // upstream: flist.c:1373-1374 - rprintf(FERROR, ...) then
+                // upstream: flist.c:1392-1393 - rprintf(FERROR, ...) then
                 // exit_cleanup(RERR_UNSUPPORTED).
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -280,8 +280,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.h:961` - `F_IS_ACTIVE(f)` tests `basename[0]`.
-    /// - `generator.c:2889-2893` - the generator loop skips an inactive entry.
+    /// - `rsync.h:994` - `F_IS_ACTIVE(f)` tests `basename[0]`.
+    /// - `generator.c:3340-3344` - the generator loop skips an inactive entry.
     pub(in crate::receiver) fn clear_unnamed_entries_from(&mut self, flat_start: usize) {
         for (offset, entry) in self.file_list[flat_start..].iter_mut().enumerate() {
             if is_unnamed(entry) {
@@ -301,14 +301,14 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2675-2678` / `exclude.c:482` - `trust_sender_args` makes
+    /// - `options.c:3218-3221` / `exclude.c:482` - `trust_sender_args` makes
     ///   `add_implied_include()` a no-op, leaving `implied_filter_list` empty.
     /// - `exclude.c:476-668` - `relative_paths`, `recurse`, `xfer_dirs` and the
     ///   daemon-module flag shape the implied rules. The module-name strip
-    ///   applies only to a daemon source arg (`main.c:1581,1605` pass
+    ///   applies only to a daemon source arg (`main.c:1775,1799` pass
     ///   `skip_daemon_module=daemon_connection`); local `--files-from` entries
     ///   are already module-relative, so upstream records them with
-    ///   `skip_daemon_module=0` (`io.c:512,549`). The strip decision is read
+    ///   `skip_daemon_module=0` (`io.c:531,568`). The strip decision is read
     ///   from the stable flag recorded when the args were built:
     ///   `files_from_data` is consumed while forwarding the list and would
     ///   misreport here.
@@ -330,9 +330,9 @@ impl ReceiverContext {
     /// Prints the `--debug=FILTER3` trace of recording the implied includes,
     /// once, before the file list is read.
     ///
-    /// upstream: `main.c:1585,1609` and `io.c:512,549` call
+    /// upstream: `main.c:1775,1799` and `io.c:531,568` call
     /// `add_implied_include()` before the receiving side forks, so its lines
-    /// carry the pre-fork `Receiver` tag (`rsync.c:994`). A trusted sender
+    /// carry the pre-fork `Receiver` tag (`rsync.c:1081`). A trusted sender
     /// records nothing (`exclude.c:482`).
     pub(in crate::receiver) fn trace_implied_includes(&self) -> io::Result<()> {
         if self.config.trust_sender {
@@ -375,7 +375,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1455-1481` `recv_file_entry()` - re-asserts
+    /// - `flist.c:1478-1504` `recv_file_entry()` - re-asserts
     ///   `XMIT_NO_CONTENT_DIR | XMIT_TOP_DIR` before flag mapping, so the entry
     ///   lands in `FLAG_IMPLIED_DIR` rather than `FLAG_CONTENT_DIR`.
     /// - `exclude.c:1144` `is_implied_parent_dir()` - the parent-only test.
@@ -386,7 +386,7 @@ impl ReceiverContext {
     /// Range-scoped variant of
     /// [`downgrade_implied_parent_dirs`](Self::downgrade_implied_parent_dirs)
     /// covering only `self.file_list[flat_start..]`, so INC_RECURSE sub-list
-    /// entries get the same defense. upstream: `flist.c:1469` runs per received
+    /// entries get the same defense. upstream: `flist.c:1488` runs per received
     /// entry, sub-lists included.
     pub(in crate::receiver) fn downgrade_implied_parent_dirs_from(
         &mut self,
@@ -396,7 +396,7 @@ impl ReceiverContext {
             return Ok(());
         };
 
-        // upstream: flist.c:1466-1479 - from protocol 30 a directory missing
+        // upstream: flist.c:1485-1498 - from protocol 30 a directory missing
         // either flag is downgraded, so one listed under a name the client did
         // not ask for (`d/../e` arrives as `e`) is an implied parent too.
         let any_flag_missing = self.protocol.as_u8() >= 30;
@@ -405,7 +405,7 @@ impl ReceiverContext {
                 continue;
             }
             if implied.is_parent_only_name(entry.wire_name()) {
-                // upstream: flist.c:1478 - both flags, so the entry maps to
+                // upstream: flist.c:1497 - both flags, so the entry maps to
                 // FLAG_IMPLIED_DIR (oc: top_dir without content_dir).
                 entry.set_content_dir(false);
                 entry.set_top_dir(true);

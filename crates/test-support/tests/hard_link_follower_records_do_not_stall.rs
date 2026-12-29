@@ -1,9 +1,9 @@
 //! A receiver reads the sender's echoes of its hard-link follower records as
 //! it writes them.
 //!
-//! upstream: generator.c:554 `itemize()` writes a record for each follower
+//! upstream: generator.c:595 `itemize()` writes a record for each follower
 //! that is linked (hlink.c:224 `maybe_hard_link()`), and the sender echoes
-//! every record that asks for no transfer (sender.c:589-609). rsync's
+//! every record that asks for no transfer (sender.c:637-660). rsync's
 //! generator and receiver are separate processes, so the echoes are read
 //! while the records are written. A receiver that wrote a long list's
 //! records in one burst before reading any echo left both sides blocked,

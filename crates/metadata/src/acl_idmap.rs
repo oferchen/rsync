@@ -11,10 +11,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `uidlist.c:483-487` `recv_id_list()` calls `match_acl_ids()` after the
+//! - `uidlist.c:516-520` `recv_id_list()` calls `match_acl_ids()` after the
 //!   uid/gid lists have been read so ACL ids are converted with the same table
 //!   as file owners.
-//! - `acls.c:1430-1451` `match_racl_ids()`/`match_acl_ids()` walk every named
+//! - `acls.c:1432-1453` `match_racl_ids()`/`match_acl_ids()` walk every named
 //!   entry and replace `ida->id` with `match_uid(id)`/`match_gid(id)`.
 
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ use crate::mapping::{GroupMapping, UserMapping};
 
 /// Remaps sender-side ACL user/group ids to receiver-side ids.
 ///
-/// The remap mirrors upstream `recv_add_id` (uidlist.c:243-294): the
+/// The remap mirrors upstream `recv_add_id` (uidlist.c:284-327): the
 /// `--usermap` / `--groupmap` rules are tried first, keyed on the sender's id
 /// and the name the sender sent for it; only when no rule matches is the id
 /// resolved through that name (the id-list snapshot, or a name sent inline
@@ -104,9 +104,9 @@ impl AclIdMapper {
     /// Sets the state that decides whether a numeric transfer still maps an
     /// unnamed ACL id through `--usermap` / `--groupmap`.
     ///
-    /// upstream: acls.c:945-951 recv_ida_entries() - under incremental
+    /// upstream: acls.c:947-953 recv_ida_entries() - under incremental
     /// recursion a user id is matched only for `!numeric_ids` and a group id
-    /// for `!am_root || !numeric_ids`; otherwise uidlist.c:485-486
+    /// for `!am_root || !numeric_ids`; otherwise uidlist.c:518-519
     /// recv_id_list() runs match_acl_ids() for `numeric_ids && (usermap ||
     /// groupmap)` on both kinds.
     #[must_use]
@@ -132,7 +132,7 @@ impl AclIdMapper {
     /// Remaps a named-user ACL id to the local uid.
     ///
     /// `wire_name` is the name the sender sent inline with this entry, which
-    /// happens only under incremental recursion (acls.c:827-831).
+    /// happens only under incremental recursion (acls.c:829-833).
     #[must_use]
     pub fn map_uid(&self, id: u32, wire_name: Option<&[u8]>) -> u32 {
         #[cfg(unix)]
@@ -143,7 +143,7 @@ impl AclIdMapper {
         };
         #[cfg(not(unix))]
         let rules = |_: Option<&[u8]>| None;
-        // upstream: acls.c:946 - an incremental numeric transfer never matches
+        // upstream: acls.c:948 - an incremental numeric transfer never matches
         // an unnamed user id.
         let skip = self.numeric_ids && self.inc_recurse;
         #[cfg(unix)]
@@ -168,7 +168,7 @@ impl AclIdMapper {
         };
         #[cfg(not(unix))]
         let rules = |_: Option<&[u8]>| None;
-        // upstream: acls.c:949 - an incremental numeric transfer matches an
+        // upstream: acls.c:951 - an incremental numeric transfer matches an
         // unnamed group id only when not root.
         let skip = self.numeric_ids && self.inc_recurse && self.am_root;
         #[cfg(unix)]
@@ -193,14 +193,14 @@ impl AclIdMapper {
         by_name: impl Fn(&[u8]) -> Option<u32>,
     ) -> u32 {
         if let Some(name) = wire_name {
-            // upstream: acls.c:940-943 recv_user_name()/recv_group_name() ->
+            // upstream: acls.c:942-945 recv_user_name()/recv_group_name() ->
             // recv_add_id(); a daemon-forced numeric receiver drops the name
-            // (uidlist.c:426-429), and a numeric sender sends none.
+            // (uidlist.c:459-462), and a numeric sender sends none.
             let name = (!self.numeric_ids).then_some(name);
             if let Some(mapped) = rules(name) {
                 return mapped;
             }
-            // upstream: uidlist.c:273-281 - resolve a non-empty name for a
+            // upstream: uidlist.c:314-315 - resolve a non-empty name for a
             // non-zero id, else keep the id.
             return name
                 .filter(|name| !name.is_empty() && id != 0)
@@ -211,11 +211,11 @@ impl AclIdMapper {
             return id;
         }
         if self.numeric_ids {
-            // upstream: uidlist.c:485-486 match_acl_ids() - no id-list and no
+            // upstream: uidlist.c:518-519 match_acl_ids() - no id-list and no
             // name under numeric ids, so only a rule can change the id.
             return rules(None).unwrap_or(id);
         }
-        // upstream: uidlist.c:297-315 match_uid()/match_gid() - the id-list
+        // upstream: uidlist.c:330-348 match_uid()/match_gid() - the id-list
         // node was built by recv_add_id(), which tries the rules on the
         // sender's id and listed name before resolving that name.
         rules(listed).unwrap_or_else(|| resolved.get(&id).copied().unwrap_or(id))
@@ -242,7 +242,7 @@ mod tests {
         // the receiver applied it verbatim the ACL would land on whatever user
         // owns uid 1000 locally. The id-list (built from the wire uid list where
         // "alice" resolved to 2000) must remap 1000 -> 2000, mirroring upstream
-        // match_acl_ids/match_uid (acls.c:1439, uidlist.c:297).
+        // match_acl_ids/match_uid (acls.c:1441, uidlist.c:330).
         let mut uid = HashMap::new();
         uid.insert(1000u32, 2000u32);
         let m = mapper(uid, HashMap::new(), false);
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn unmapped_id_passes_through() {
-        // WHY: upstream recv_add_id falls back to `id2 = id` (uidlist.c:282) for
+        // WHY: upstream recv_add_id falls back to `id2 = id` (uidlist.c:315) for
         // ids not in the list, so the raw wire id must survive rather than being
         // dropped or zeroed.
         let m = mapper(HashMap::new(), HashMap::new(), false);
@@ -283,8 +283,8 @@ mod tests {
         // WHY: rsync 3.5.2 keeps --usermap/--groupmap for ACL ids under
         // --numeric-ids, but only where it calls match_uid/match_gid on an
         // unnamed entry: without incremental recursion both kinds
-        // (uidlist.c:485-486), with it never the user id and the group id only
-        // when not root (acls.c:946-950). Measured live on 3.5.2: a non-root
+        // (uidlist.c:518-519), with it never the user id and the group id only
+        // when not root (acls.c:948-952). Measured live on 3.5.2: a non-root
         // incremental push maps group 4002->4012 but keeps user 4001; root
         // keeps both; --no-inc-recursive maps both.
         let mapper = |inc_recurse, am_root, usermap, groupmap| {
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn usermap_and_groupmap_key_on_the_sender_id_and_name_before_resolution() {
-        // WHY: rsync 3.5.2's recv_add_id (uidlist.c:243-294) tries the
+        // WHY: rsync 3.5.2's recv_add_id (uidlist.c:284-327) tries the
         // --usermap/--groupmap rules on the SENDER's id and the name it sent,
         // and only then resolves that name locally. Keying the rules on the
         // already-resolved local id instead makes a sender-id rule miss (the
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(m.map_uid(1500, Some(b"alice")), 7003, "inline name rule");
         assert_eq!(m.map_uid(1500, None), 1500, "no name, no rule, no id-list");
         // A daemon-forced numeric receiver still runs recv_add_id for a named
-        // entry but without the name (uidlist.c:426-429).
+        // entry but without the name (uidlist.c:459-462).
         let m = inline("1500:7004", true);
         assert_eq!(
             m.map_uid(1500, Some(b"alice")),
@@ -416,7 +416,7 @@ mod tests {
     #[test]
     fn inline_name_resolves_locally_when_no_rule_matches() {
         // WHY: recv_add_id resolves a non-empty name for a non-zero id when no
-        // rule matched (uidlist.c:273-281). "root" is uid/gid 0 on every Unix
+        // rule matched (uidlist.c:314-315). "root" is uid/gid 0 on every Unix
         // receiver, so a sender id paired with it must land on 0, while id 0
         // itself and an unknown name keep the sender id.
         let m = mapper(HashMap::new(), HashMap::new(), false).with_numeric_scope(true, false);

@@ -2,14 +2,14 @@
 //!
 //! Upstream drives every transfer byte through one `perform_io()` loop that
 //! `poll(2)`s the input and output descriptors together, reading whatever has
-//! arrived while it waits to write (upstream: io.c:647-1042). That needs a
+//! arrived while it waits to write (upstream: io.c:1118-1121). That needs a
 //! transport that can be asked "would this read or write block?" and "wake me
 //! when either side is ready". [`Transport`](crate::transport::Transport) is that contract; every
 //! connection kind implements it once, so the loop above it has one shape.
 //!
 //! The descriptors are switched to non-blocking mode when the transport is
-//! built, as upstream does once at session start (upstream: main.c:1304-1305
-//! for a server, main.c:1349-1350 for a client, util1.c:53
+//! built, as upstream does once at session start (upstream: main.c:1418-1419
+//! for a server, main.c:1467-1468 for a client, util1.c:54
 //! set_nonblocking()).
 
 use std::io;
@@ -60,7 +60,7 @@ pub trait Transport {
     ///
     /// Returns the wait error. An invalid descriptor is
     /// [`io::ErrorKind::InvalidInput`], which upstream treats as fatal
-    /// (upstream: io.c:858-866 POLLNVAL).
+    /// (upstream: io.c:907-922 POLLNVAL).
     fn wait(
         &mut self,
         input: bool,
@@ -149,7 +149,7 @@ fn attribute_to_shutdown<T>(result: io::Result<T>) -> io::Result<T> {
 ///
 /// A blocking write interrupted by SIGTERM used to be reissued at once and
 /// block again, so the transfer never stopped (task 757). upstream: the
-/// handler exits from inside the signal (rsync.c:855, rsync.c:874), so a
+/// handler exits from inside the signal (rsync.c:908, rsync.c:927), so a
 /// blocked call never resumes.
 fn retry_interrupted<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     loop {
@@ -202,7 +202,7 @@ mod unix {
         input: I,
         output: O,
         /// Both directions share one descriptor (a socket), so a wait polls
-        /// a single row carrying both events (upstream: io.c:787-797).
+        /// a single row carrying both events (upstream: io.c:826-836).
         shared: bool,
     }
 
@@ -243,7 +243,7 @@ mod unix {
         }
     }
 
-    /// upstream: util1.c:53 set_nonblocking() - OR `O_NONBLOCK` into the
+    /// upstream: util1.c:54 set_nonblocking() - OR `O_NONBLOCK` into the
     /// descriptor's status flags.
     fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
         let flags = fcntl_getfl(fd)?;
@@ -283,7 +283,7 @@ mod unix {
             })?;
             let in_fd = self.input.as_fd();
             let out_fd = self.output.as_fd();
-            // upstream: io.c:787-797 - one descriptor serving both directions
+            // upstream: io.c:826-836 - one descriptor serving both directions
             // gets a single row carrying both events. The wake descriptor is
             // the last row; it turns readable when a shutdown is requested, on
             // whichever thread the signal landed.
@@ -301,7 +301,7 @@ mod unix {
             }
             match poll(&mut fds, timeout.as_ref()) {
                 Ok(_) => {}
-                // upstream: io.c:866-884 - an interrupted poll is an empty one.
+                // upstream: io.c:922-942 - an interrupted poll is an empty one.
                 Err(rustix::io::Errno::INTR) => {}
                 Err(errno) => return Err(errno.into()),
             }
@@ -310,7 +310,7 @@ mod unix {
             }
             let output_row = usize::from(!self.shared);
             let revents = (fds[0].revents(), fds[output_row].revents());
-            // upstream: io.c:858-866 - a bad descriptor is reported through
+            // upstream: io.c:907-922 - a bad descriptor is reported through
             // revents, not the return value.
             if revents.0.contains(PollFlags::NVAL) || revents.1.contains(PollFlags::NVAL) {
                 return Err(io::Error::new(
@@ -479,7 +479,7 @@ mod tests {
     }
 
     /// WHY: perform_io must never park in read(2); an empty transport answers
-    /// "nothing yet" instead of blocking (upstream: io.c:913 EWOULDBLOCK).
+    /// "nothing yet" instead of blocking (upstream: io.c:977 EWOULDBLOCK).
     #[test]
     fn an_empty_read_reports_would_block() {
         let (mut t, _peer) = pair();
@@ -501,7 +501,7 @@ mod tests {
     }
 
     /// WHY: a full send buffer must make the writer wait in poll, not spin
-    /// and not block in write(2) (upstream: io.c:967 EWOULDBLOCK).
+    /// and not block in write(2) (upstream: io.c:1037 EWOULDBLOCK).
     #[test]
     fn a_full_output_reports_would_block_and_not_writable() {
         let (mut t, mut peer) = pair();
@@ -715,7 +715,7 @@ mod windows_tests {
     }
 
     /// WHY: perform_io must never park in recv(); an empty socket answers
-    /// "nothing yet" (upstream: io.c:913 EWOULDBLOCK).
+    /// "nothing yet" (upstream: io.c:977 EWOULDBLOCK).
     #[test]
     fn an_empty_read_reports_would_block() {
         let (mut t, _peer) = pair();

@@ -47,8 +47,8 @@ fn transfer_request_with_files_from_uses_source_directory_for_relative_entries()
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2787-2809` - `send_file_list()` reads from `filesfrom_fd`
-/// - `options.c:2313-2318` - `--files-from` disables recursion, enables xfer_dirs
+/// - `flist.c:2875-2897` - `send_file_list()` reads from `filesfrom_fd`
+/// - `options.c:2764-2769` - `--files-from` disables recursion, enables xfer_dirs
 #[test]
 fn files_from_excludes_unlisted_files() {
     let tmp = test_support::create_tempdir();
@@ -105,7 +105,7 @@ fn files_from_excludes_unlisted_files() {
 /// # Upstream Reference
 ///
 /// - `testsuite/files-from.test` - tests `from/./dir/subdir` entries
-/// - `flist.c:2863` - `strstr(fbuf, "/./")` splits at marker
+/// - `flist.c:2951` - `strstr(fbuf, "/./")` splits at marker
 #[test]
 fn files_from_embedded_dot_marker_determines_destination_structure() {
     let tmp = test_support::create_tempdir();
@@ -152,7 +152,7 @@ fn files_from_embedded_dot_marker_determines_destination_structure() {
 
 /// Verifies that `--files-from` entries flagged as DOTDIR_NAME (`from/./`) and
 /// SLASH_ENDING_NAME (`dir/`) walk their immediate children even when global
-/// recursion is off, matching upstream `flist.c:3003`.
+/// recursion is off, matching upstream `flist.c:3090`.
 ///
 /// Upstream's `(xfer_dirs && name_type != NORMAL_NAME)` predicate forces
 /// `send_directory()` to emit one level of contents for the listed directory.
@@ -163,8 +163,8 @@ fn files_from_embedded_dot_marker_determines_destination_structure() {
 /// # Upstream Reference
 ///
 /// - `testsuite/files-from.test` - the local invocation exercises this path
-/// - `flist.c:2834-2913` - SLASH_ENDING_NAME / DOTDIR_NAME flagging
-/// - `flist.c:2992-3011` - `(xfer_dirs && name_type != NORMAL_NAME)` walk
+/// - `flist.c:2922-3001` - SLASH_ENDING_NAME / DOTDIR_NAME flagging
+/// - `flist.c:3090-3114` - `(xfer_dirs && name_type != NORMAL_NAME)` walk
 #[test]
 fn files_from_dotdir_entry_walks_immediate_children() {
     let tmp = test_support::create_tempdir();

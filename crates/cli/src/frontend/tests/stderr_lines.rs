@@ -17,9 +17,9 @@ fn stderr_of(args: &[&[u8]]) -> (i32, Vec<u8>) {
     (status, stderr)
 }
 
-/// upstream: main.c:1591-1592 prints `Unexpected local arg: %s` and the colon
-/// hint with two `rprintf(FERROR, ...)` calls. log.c:460 keeps each trailing
-/// newline raw, and log.c:288-291 escapes a newline inside the operand.
+/// upstream: main.c:1781-1782 prints `Unexpected local arg: %s` and the colon
+/// hint with two `rprintf(FERROR, ...)` calls. log.c:650 keeps each trailing
+/// newline raw, and log.c:425-428 escapes a newline inside the operand.
 #[test]
 fn a_local_source_after_a_remote_one_prints_two_cause_lines() {
     let (status, stderr) =
@@ -39,8 +39,8 @@ fn a_local_source_after_a_remote_one_prints_two_cause_lines() {
     );
 }
 
-/// upstream: main.c:1916-1917 - a refused command line is option_error()'s
-/// cause line (options.c:933, `rsync: %s`) and then log_exit()'s trailer on a
+/// upstream: main.c:2129-2130 - a refused command line is option_error()'s
+/// cause line (options.c:982, `rsync: %s`) and then log_exit()'s trailer on a
 /// line of its own, exit 1. The cause lines are rsync 3.5.2's, measured; a
 /// wrapper that greps stderr for them must match oc too.
 #[test]
@@ -90,10 +90,10 @@ fn an_option_error_prints_popts_line_then_the_trailer() {
 }
 
 /// A command-line parse error of several lines keeps each as its own line
-/// instead of escaping them into one (log.c:460), and the trailer follows on a
+/// instead of escaping them into one (log.c:650), and the trailer follows on a
 /// line of its own.
 ///
-/// upstream: options.c:1602-1606 and options.c:1621-1623 print the daemon-mode
+/// upstream: options.c:1834-1838 and options.c:1853-1855 print the daemon-mode
 /// refusal and its hint with two `rprintf(FERROR, ...)` calls before
 /// `exit_cleanup(RERR_SYNTAX)`; both lines measured on rsync 3.5.2.
 #[test]
@@ -114,7 +114,7 @@ fn a_parse_error_keeps_its_lines() {
     );
 }
 
-/// upstream: options.c:933 option_error() prints the rejected token through
+/// upstream: options.c:982 option_error() prints the rejected token through
 /// rprintf(FERROR, ...), so a control byte in it prints as `\#001`. Measured
 /// against rsync 3.5.2: `rsync: --bo\#001gus: unknown option`.
 #[test]
@@ -127,8 +127,8 @@ fn an_unknown_option_is_escaped() {
 }
 
 /// A daemon that sends free text and closes before acknowledging the listing:
-/// each line it sent is its own stderr line (clientserver.c:428-429,
-/// 438-439), a control byte in one is escaped, then the refusal follows.
+/// each line it sent is its own stderr line (clientserver.c:462-463,
+/// 472-473), a control byte in one is escaped, then the refusal follows.
 #[test]
 fn a_daemon_refusal_prints_one_line_per_daemon_line() {
     let (addr, handle) = spawn_stub_daemon(vec!["no listing here\n", "second\x01line\n"]);

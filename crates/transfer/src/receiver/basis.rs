@@ -37,26 +37,26 @@ pub struct BasisFileResult {
     /// [`protocol::FnameCmpType::Fname`] for the ordinary destination basis (no wire byte),
     /// `FnameCmpType::BasisDir(j)` (`FNAMECMP_BASIS_DIR_LOW + j`) when the basis
     /// came from reference dir `j` (`--compare-dest`/`--copy-dest`/`--link-dest`)
-    /// while the destination was absent (upstream: generator.c:1091),
+    /// while the destination was absent (upstream: generator.c:1196),
     /// [`protocol::FnameCmpType::PartialDir`] (`0x81`) when the basis was recovered
-    /// from `--partial-dir` on a resume (upstream: generator.c:1796-1802,1853),
+    /// from `--partial-dir` on a resume (upstream: generator.c:2173-2179,2289),
     /// [`protocol::FnameCmpType::Backup`] (`0x82`) when `--inplace --backup`
     /// selected the freshly written pre-image copy as the basis (upstream:
-    /// generator.c:2328-2356), and
+    /// generator.c:2806-2825), and
     /// `FnameCmpType::Fuzzy(i)` (`FNAMECMP_FUZZY + i`) for a `--fuzzy` match, where
     /// `i` is 0 for the destination directory and `k + 1` for reference dir `k`
-    /// (upstream: generator.c:898,903,1945).
+    /// (upstream: generator.c:937,984,2879).
     pub fnamecmp_type: protocol::FnameCmpType,
     /// The alternate-basis name sent as an `ITEM_XNAME_FOLLOWS` vstring, present
     /// only for a fuzzy match. Upstream sends `fuzzy_file->basename` - the bare
     /// basename, resolved by the receiver relative to the target's directory
-    /// (upstream: generator.c:1985, receiver.c:854-857).
+    /// (upstream: generator.c:2388, receiver.c:919-922).
     pub xname: Option<Vec<u8>>,
     /// The `INFO_GTE(BACKUP, 1)` "backed up X to Y" notice for the
     /// `--inplace --backup` delta-path pre-image copy made while selecting the
     /// basis (`fnamecmp_type == FNAMECMP_BACKUP`). The caller emits it on the
     /// session thread, whose thread-local verbosity is actually seeded - a
-    /// rayon signature worker's is not (upstream: generator.c:2491-2493).
+    /// rayon signature worker's is not (upstream: generator.c:2930-2932).
     pub backup_notice: Option<crate::pipeline::messages::BackupNotice>,
     /// Why the destination file or the partial-dir file, which exists, could
     /// not be opened as the basis. The file is then requested whole
@@ -64,8 +64,8 @@ pub struct BasisFileResult {
     /// stands in for it. The caller reports it on the session thread, for the
     /// same reason as `backup_notice`.
     ///
-    /// upstream: generator.c:2355-2368 - `failed to open %s, continuing`, then
-    /// `statret = real_ret = -1` and `write_sum_head(f_out, NULL)` (:2443).
+    /// upstream: generator.c:2789-2803 - `failed to open %s, continuing`, then
+    /// `statret = real_ret = -1` and `write_sum_head(f_out, NULL)` (:2905).
     pub open_failure: Option<std::io::Error>,
 }
 
@@ -99,7 +99,7 @@ pub struct BasisFileConfig<'a> {
     /// Diagnostic only: it names the file in the generator's `generating and
     /// sending sums for %d` trace and never affects the signature or the wire.
     ///
-    /// upstream: generator.c:2406-2407.
+    /// upstream: generator.c:2832-2833.
     pub ndx: i32,
     /// Target file path in destination.
     pub file_path: &'a std::path::Path,
@@ -113,11 +113,11 @@ pub struct BasisFileConfig<'a> {
     /// Expected size of the target file.
     pub target_size: u64,
     /// Target file modification time in whole seconds since the Unix epoch,
-    /// used for the fuzzy size/modtime fast-path. upstream: generator.c:895.
+    /// used for the fuzzy size/modtime fast-path. upstream: generator.c:934.
     pub target_mtime: i64,
     /// Fuzzy matching level (0=off, 1=dest dir, 2=dest+reference dirs).
     ///
-    /// Upstream: `options.c:765` - `fuzzy_basis` controls how many directory
+    /// Upstream: `options.c:805` - `fuzzy_basis` controls how many directory
     /// sources are searched. Level 1 searches only the destination directory.
     /// Level 2 also searches reference directories (`--compare-dest`,
     /// `--copy-dest`, `--link-dest`).
@@ -128,7 +128,7 @@ pub struct BasisFileConfig<'a> {
     /// is absent, the generator falls back to a same-named regular file inside
     /// this directory as the delta basis (`FNAMECMP_PARTIAL_DIR`).
     ///
-    /// Upstream: `generator.c:2214-2220` - `partialptr = partial_dir_fname(fname)`.
+    /// Upstream: `generator.c:2649-2655` - `partialptr = partial_dir_fname(fname)`.
     pub partial_dir: Option<&'a std::path::Path>,
     /// Protocol version for signature generation.
     pub protocol: ProtocolVersion,
@@ -147,23 +147,23 @@ pub struct BasisFileConfig<'a> {
     /// Fixed delta block length from `-B` / `--block-size`, when the operator
     /// set one. `None` selects the square-root heuristic.
     ///
-    /// upstream: generator.c:757-758 - `if (block_size) blength = block_size;`
+    /// upstream: generator.c:811-812 - `if (block_size) blength = block_size;`
     /// inside `sum_sizes_sqroot()`, the one point where the option displaces
     /// the heuristic. The receiving side owns it: the generator sizes the
     /// blocks it checksums, so the sender never consults the value.
     pub block_size: Option<NonZeroU32>,
     /// `--inplace --backup` delta-path backup inputs. `Some` exactly when
-    /// upstream's `inplace && make_backups > 0` holds (generator.c:2371) - the
+    /// upstream's `inplace && make_backups > 0` holds (generator.c:2806) - the
     /// caller passes `None` on the redo pass, mirroring the
-    /// `make_backups = -make_backups` negation at generator.c:2659, and on
+    /// `make_backups = -make_backups` negation at generator.c:3149, and on
     /// paths upstream never takes to that branch (`--only-write-batch` has
-    /// `do_xfers == 0`, generator.c:2277).
+    /// `do_xfers == 0`, generator.c:2759).
     ///
     /// When set and the exact destination basis opens (`FNAMECMP_FNAME`), the
     /// pre-image is copied to the backup path RIGHT HERE and the backup - not
     /// the destination - is selected as the delta basis, tagged
-    /// [`protocol::FnameCmpType::Backup`] (generator.c:2328-2356). The tag
-    /// clears the sender's `updating_basis_file` (sender.c:629-630), letting
+    /// [`protocol::FnameCmpType::Backup`] (generator.c:2806-2825). The tag
+    /// clears the sender's `updating_basis_file` (sender.c:688-689), letting
     /// it match blocks in any order because matched data is later read from
     /// the pristine copy while the destination is overwritten in place.
     pub inplace_backup: Option<InplaceBackupSpec<'a>>,
@@ -210,11 +210,11 @@ impl std::fmt::Debug for InplaceBackupSpec<'_> {
 #[derive(Debug, Clone, Copy)]
 struct SignatureGenerationConfig<'a> {
     /// Wire file index, named by the `generating and sending sums for %d`
-    /// trace. upstream: generator.c:2406-2407.
+    /// trace. upstream: generator.c:2832-2833.
     ndx: i32,
     /// Flist-relative name of the target, the spelling upstream's `gen mapped`
     /// trace prints (upstream works in `fnamecmp`, relative to the destination
-    /// root it chdir'd into). upstream: generator.c:2401-2404.
+    /// root it chdir'd into). upstream: generator.c:2827-2830.
     relative_name: &'a std::path::Path,
     /// Protocol version for signature layout calculation.
     protocol: ProtocolVersion,
@@ -251,16 +251,16 @@ impl<'a> SignatureGenerationConfig<'a> {
 /// came from, which becomes the `FNAMECMP_BASIS_DIR_LOW + j` wire tag. The basis
 /// open goes through [`fast_io::open_basis_nofollow`], which follows directory
 /// symlinks (so `--copy-dirlinks` continues to work) but refuses to follow
-/// a symlinked leaf component, mirroring upstream `syscall.c:913`
+/// a symlinked leaf component, mirroring upstream `syscall.c:1297`
 /// (`do_open_at`).
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:975-995` - `try_dests_reg()` scans `basis_dir[j]` in order;
+/// - `generator.c:1399-1421` - `try_dests_reg()` scans `basis_dir[j]` in order;
 ///   the first existing regular file sets `best_match = j` (match_level 1).
-/// - `generator.c:1054` - `return FNAMECMP_BASIS_DIR_LOW + j` when the file
+/// - `generator.c:1505` - `return FNAMECMP_BASIS_DIR_LOW + j` when the file
 ///   exists in the reference dir but its content differs (match_level 1).
-/// - `syscall.c:844` (`do_open_at`) - dirname/basename split with
+/// - `syscall.c:1297` (`do_open_at`) - dirname/basename split with
 ///   `O_NOFOLLOW` on the basename.
 pub(super) fn try_reference_directories(
     relative_path: &std::path::Path,
@@ -286,7 +286,7 @@ pub(super) fn try_reference_directories(
 /// from `basis_path`, so only the wire advertisement is affected.
 ///
 /// upstream: rsync.h `FNAMECMP_BASIS_DIR_LOW`/`FNAMECMP_BASIS_DIR_HIGH`,
-/// generator.c:1054.
+/// generator.c:1505.
 fn basis_dir_fnamecmp_type(index: usize) -> protocol::FnameCmpType {
     match u8::try_from(index) {
         Ok(byte) if byte <= protocol::FnameCmpType::BASIS_DIR_HIGH => {
@@ -314,7 +314,7 @@ fn try_open_file(path: &std::path::Path) -> Option<(fs::File, u64, PathBuf)> {
 /// sandbox when one is held so a swapped parent cannot select a file outside
 /// the tree.
 ///
-/// upstream: syscall.c:3926-3939 held_dfd_for() + do_open_atfd()
+/// upstream: syscall.c:4416-4433 held_dfd_for() + do_open_atfd()
 fn open_dest_basis(config: &BasisFileConfig<'_>) -> std::io::Result<(fs::File, u64, PathBuf)> {
     #[cfg(unix)]
     let file = fast_io::open_basis_via_sandbox_or_fallback(
@@ -335,8 +335,8 @@ fn open_dest_basis(config: &BasisFileConfig<'_>) -> std::io::Result<(fs::File, u
 /// A missing destination is the common case and costs nothing here; any other
 /// errno is settled by one `lstat`.
 ///
-/// upstream: generator.c:2189-2194 (only a regular file keeps `statret == 0`),
-/// :2355 (the open of `fnamecmp`)
+/// upstream: generator.c:2595-2623 (only a regular file keeps `statret == 0`),
+/// :2789 (the open of `fnamecmp`)
 fn destination_file_stands(config: &BasisFileConfig<'_>, error: &std::io::Error) -> bool {
     error.kind() != std::io::ErrorKind::NotFound
         && fast_io::destination_at::symlink_metadata(config.file_path)
@@ -351,10 +351,10 @@ struct FuzzyBasis {
     path: PathBuf,
     /// The `fnamecmp_type` to advertise on the wire; `Fuzzy(i)` for a fuzzy
     /// basis, where `i` names the dest dir (0) or reference dir `k` (`k + 1`).
-    /// upstream: generator.c:898,903.
+    /// upstream: generator.c:937,984.
     fnamecmp_type: protocol::FnameCmpType,
     /// The `ITEM_XNAME_FOLLOWS` basename, always present for a fuzzy basis
-    /// (upstream: generator.c:1985 `fuzzy_file->basename`).
+    /// (upstream: generator.c:2388 `fuzzy_file->basename`).
     xname: Option<Vec<u8>>,
 }
 
@@ -378,9 +378,9 @@ struct FuzzyBasis {
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:861,903` - `find_fuzzy()`; `*fnamecmp_type_ptr = FNAMECMP_FUZZY + i`
-/// - `generator.c:1945-1948` - `ITEM_XNAME_FOLLOWS` + `fuzzy_file->basename`
-/// - `options.c:2129` - `fuzzy_basis = basis_dir_cnt + 1` for level 2
+/// - `generator.c:942,984` - `find_fuzzy()`; `*fnamecmp_type_ptr = FNAMECMP_FUZZY + i`
+/// - `generator.c:2879-2882` - `ITEM_XNAME_FOLLOWS` + `fuzzy_file->basename`
+/// - `options.c:2451` - `fuzzy_basis = basis_dir_cnt + 1` for level 2
 fn try_fuzzy_match(
     relative_path: &std::path::Path,
     dest_dir: &std::path::Path,
@@ -417,7 +417,7 @@ fn try_fuzzy_match(
     let fuzzy_matcher = FuzzyMatcher::with_level(fuzzy_level).with_fuzzy_basis_dirs(basis_dirs);
     let fuzzy_match =
         fuzzy_matcher.find_fuzzy_basis(target_name, dest_dir, target_size, Some(target_mtime))?;
-    // upstream: generator.c:1825 - announce the selected fuzzy basis at
+    // upstream: generator.c:2202 - announce the selected fuzzy basis at
     // FUZZY,1 the moment the matcher returns a candidate, before we attempt
     // to open it.
     trace_fuzzy_basis_selected(
@@ -428,7 +428,7 @@ fn try_fuzzy_match(
 
     // Map the matched candidate back to its fuzzy-index and advertise the
     // matching FNAMECMP_FUZZY + i tag with the basis basename as the xname.
-    // upstream: generator.c:880/868 iterate dirlist_array[0] (dest dir, index 0)
+    // upstream: generator.c:919/868 iterate dirlist_array[0] (dest dir, index 0)
     // then basis_dir[i-1] (reference dir k -> index k + 1).
     let fnamecmp_type = fuzzy_index(&path, dest_dir, &ref_search_dirs)?;
     let basename = path.file_name().map_or_default(basename_wire_bytes);
@@ -452,7 +452,7 @@ fn try_fuzzy_match(
 /// index). Returns `None` if the parent matches no known search directory - the
 /// caller then falls back to a whole-file transfer rather than emit a wrong tag.
 ///
-/// upstream: generator.c:880,868 (`dirlist_array[i]`), generator.c:898,903
+/// upstream: generator.c:919,949 (`dirlist_array[i]`), generator.c:937,984
 /// (`FNAMECMP_FUZZY + i`).
 fn fuzzy_index(
     path: &std::path::Path,
@@ -518,8 +518,8 @@ fn generate_basis_signature(
     // than the checksum the sender expects. This runs before the private
     // CAP_CONSECUTIVE_MATCH halving below, mirroring upstream's order (cap in
     // sum_sizes_sqroot, then any extension).
-    // upstream: generator.c:742 sum_sizes_sqroot() `max_s2length`,
-    // checksum.c:214 csum_len_for_type().
+    // upstream: generator.c:796 sum_sizes_sqroot() `max_s2length`,
+    // checksum.c:250 csum_len_for_type().
     let digest_len =
         NonZeroU8::new(config.checksum_algorithm.digest_len().min(u8::MAX as usize) as u8)
             .expect("negotiated digest length is at least one byte");
@@ -581,9 +581,9 @@ fn generate_basis_signature(
     // recovery. A read(2) past the shrunk EOF instead returns short, which the
     // signature generator reports as an I/O error; the caller then drops the
     // basis and falls back to a whole-file transfer.
-    // upstream: fileio.c:256-259 comment + map_ptr() deliberately use read(2)
+    // upstream: fileio.c:274-277 comment + map_ptr() deliberately use read(2)
     // instead of mmap(2) on basis files for exactly this reason.
-    // upstream: generator.c:2401-2404, :2363-2364, then :765-770 - the generator
+    // upstream: generator.c:2827-2830, :2832-2833, then :856-861 - the generator
     // names the basis it mapped, announces the file it is producing sums for,
     // and then reports the geometry `sum_sizes_sqroot()` chose. All three
     // precede the per-chunk sums below, and that order is the reason this whole
@@ -609,7 +609,7 @@ fn generate_basis_signature(
 
     match signature {
         Ok(sig) => {
-            // upstream: generator.c:854-859 - one line per generated chunk,
+            // upstream: generator.c:897-902 - one line per generated chunk,
             // emitted as `generate_and_send_sums()` walks the basis. oc
             // computes the whole signature first (possibly in parallel), so the
             // trace is replayed here in block order rather than interleaved
@@ -727,11 +727,11 @@ fn compute_basis_signature<R: std::io::Read>(
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:1450` - Basis file selection in `recv_generator()`
-/// - `generator.c:1580` - Fuzzy matching via `find_fuzzy_basis()`
-/// - `generator.c:1400` - Reference directory checking
+/// - `generator.c:2275` - Basis file selection in `recv_generator()`
+/// - `generator.c:2412` - Fuzzy matching via `find_fuzzy_basis()`
+/// - `generator.c:2203` - Reference directory checking
 pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileResult {
-    // upstream: generator.c:2322 - `whole_file` is tested only after the basis
+    // upstream: generator.c:2762 - `whole_file` is tested only after the basis
     // was chosen, so the choice (and its wire byte) survives; only the sums go.
     if config.whole_file {
         return whole_file_basis(config);
@@ -739,7 +739,7 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
 
     let sig_config = SignatureGenerationConfig::from_basis_config(config);
 
-    // upstream: generator.c:2213-2219,2270-2275 - a regular file under
+    // upstream: generator.c:2648-2654,2752-2757 - a regular file under
     // --partial-dir becomes the basis at prepare_to_open whatever was chosen
     // before it, the destination included. The destination quick check has
     // already ruled out an up-to-date file by the time a basis is sought.
@@ -753,7 +753,7 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
                 None,
                 sig_config,
             ),
-            // upstream: generator.c:2355-2368 - the request still names the
+            // upstream: generator.c:2789-2803 - the request still names the
             // partial file, with an empty sum head.
             Err(error) => BasisFileResult {
                 basis_path: Some(partial.path),
@@ -769,10 +769,10 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
     // (no basis-type byte).
     let dest_basis = match open_dest_basis(config) {
         Ok(opened) => Some(opened),
-        // upstream: generator.c:2355-2368 - a destination that exists but does
+        // upstream: generator.c:2789-2803 - a destination that exists but does
         // not open is reported and then treated as missing: the file is
         // requested whole. The reference-dir and fuzzy lookups ran earlier,
-        // under `statret != 0` (:2196,2222), so neither replaces it.
+        // under `statret != 0` (:2629,2657), so neither replaces it.
         Err(error) if destination_file_stands(config, &error) => {
             return BasisFileResult {
                 open_failure: Some(error),
@@ -782,17 +782,17 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
         Err(_) => None,
     };
     if let Some((file, size, path)) = dest_basis {
-        // upstream: generator.c:2371-2399 - on the delta path, once the
+        // upstream: generator.c:2806-2825 - on the delta path, once the
         // destination basis has opened (`inplace && make_backups > 0 &&
         // fnamecmp_type == FNAMECMP_FNAME`), the generator creates the backup
         // copy of the pre-image and retags `fnamecmp_type = FNAMECMP_BACKUP`.
         // Upstream streams the copy during `generate_and_send_sums()`
-        // (generator.c:809-810); oc copies first, then signs the copy - the
+        // (generator.c:2806-2809); oc copies first, then signs the copy - the
         // same bytes, taken at the same point, strictly before the receiver's
         // first in-place write. Selecting the copy as `basis_path` is what
         // lets matched blocks be read from the pristine pre-image while the
         // destination is overwritten in place, in any order (the BACKUP tag
-        // clears the sender's `updating_basis_file`, sender.c:629-630).
+        // clears the sender's `updating_basis_file`, sender.c:688-689).
         if let Some(spec) = &config.inplace_backup
             && let Some(backup_basis) = try_inplace_backup_basis(config, spec, sig_config)
         {
@@ -808,12 +808,12 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
         );
     }
 
-    // upstream: generator.c:1091 - when the destination is absent, a basis found
+    // upstream: generator.c:1196 - when the destination is absent, a basis found
     // in reference dir j (`--compare-dest`/`--copy-dest`/`--link-dest`) whose
     // content differs is tagged FNAMECMP_BASIS_DIR_LOW + j. That sets
-    // ITEM_BASIS_TYPE_FOLLOWS (generator.c:1943) so the peer reads the trailing
+    // ITEM_BASIS_TYPE_FOLLOWS (generator.c:2877) so the peer reads the trailing
     // basis-dir index byte; no xname follows (a basis-dir tag is below
-    // FNAMECMP_FUZZY, generator.c:1945).
+    // FNAMECMP_FUZZY, generator.c:2879).
     if let Some((file, size, path, index)) =
         try_reference_directories(config.relative_path, config.reference_directories)
     {
@@ -827,7 +827,7 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
         );
     }
 
-    // upstream: generator.c:898,903,1945-1948 - a fuzzy match is tagged
+    // upstream: generator.c:937,984,2879-2882 - a fuzzy match is tagged
     // FNAMECMP_FUZZY + i (0x83 for the dest dir, 0x83 + k + 1 for reference dir
     // k) and its basename is sent as the ITEM_XNAME_FOLLOWS vstring so the peer's
     // receiver can open the same basis.
@@ -872,9 +872,9 @@ struct PartialEntry {
 /// chooses it by `link_stat()` alone, and a daemon that did not name it would
 /// let `--delay-updates` move the new file onto it.
 ///
-/// upstream: generator.c:2213-2219 `partial_dir_fname()` + `link_stat()` +
+/// upstream: generator.c:2648-2654 `partial_dir_fname()` + `link_stat()` +
 /// `S_ISREG`; `link_stat()` resolves the relative name with the secure walk
-/// (syscall.c:2471 `do_lstat_at()`), and a refusal leaves `partialptr` NULL.
+/// (syscall.c:2807 `do_lstat_at()`), and a refusal leaves `partialptr` NULL.
 fn find_partial_entry(config: &BasisFileConfig<'_>) -> Option<PartialEntry> {
     let dir = config.partial_dir?;
     let path = crate::temp_guard::partial_dir_fname(config.file_path, dir)?;
@@ -913,8 +913,8 @@ fn find_partial_entry(config: &BasisFileConfig<'_>) -> Option<PartialEntry> {
 /// lookup follows a symlink or a `..` that the receiver's own open refuses.
 /// The daemon then ends the transfer before anything is moved onto that file.
 ///
-/// upstream: syscall.c:117-131 `secure_relpath_active()` is 0 in both cases;
-/// receiver.c:1082-1086 opens without that test, :1110-1122 refuses.
+/// upstream: syscall.c:136-150 `secure_relpath_active()` is 0 in both cases;
+/// receiver.c:1214-1225 opens without that test, :1251-1263 refuses.
 fn daemon_lookup_is_unconfined() -> bool {
     use fast_io::confinement::{
         session_is_daemon, session_is_plain_chroot, session_optout_allowed,
@@ -973,9 +973,9 @@ fn partial_file_stands(
 /// refuses. Neither honours `--insecure-links`; upstream's receiver does not
 /// either, and would drop what its generator had found.
 ///
-/// upstream: receiver.c:1082-1086 `secure_relative_open(NULL, fnamecmp,
+/// upstream: receiver.c:1214-1225 `secure_relative_open(NULL, fnamecmp,
 /// O_RDONLY, 0)`, which refuses a `..` component before any syscall
-/// (syscall.c:3377-3381).
+/// (syscall.c:3786-3790).
 pub(crate) fn open_relative_partial(
     #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
     #[cfg(unix)] dest_dir: Option<&std::path::Path>,
@@ -1013,7 +1013,7 @@ pub(crate) fn open_relative_partial(
 /// The walk starts at the module root, so the entry may sit beside the
 /// destination but never outside the module.
 ///
-/// upstream: syscall.c:3338-3368 - the re-anchor prefixes the current
+/// upstream: syscall.c:3747-3777 - the re-anchor prefixes the current
 /// directory's module-relative path; it has no `insecure links` opt-out.
 #[cfg(unix)]
 fn open_module_anchored_partial(
@@ -1036,11 +1036,11 @@ fn open_module_anchored_partial(
 /// opens that basis for `dest_mode()`. The destination itself is
 /// `FNAMECMP_FNAME`, which carries no byte, so it needs no lookup; nor does a
 /// transfer with no `--partial-dir`, `--fuzzy` or reference dir. The
-/// `--inplace --backup` retag is a delta-path step (generator.c:2328) and is
+/// `--inplace --backup` retag is a delta-path step (generator.c:2806) and is
 /// not applied here.
 ///
-/// upstream: generator.c:2196-2222,2270-2280 (choice), :2381-2386 (wire),
-/// :2400 (empty sum head)
+/// upstream: generator.c:2629-2657,2752-2762 (choice), :2877-2882 (wire),
+/// :2905 (empty sum head)
 fn whole_file_basis(config: &BasisFileConfig<'_>) -> BasisFileResult {
     let named = |path, fnamecmp_type, xname| BasisFileResult {
         signature: None,
@@ -1056,7 +1056,7 @@ fn whole_file_basis(config: &BasisFileConfig<'_>) -> BasisFileResult {
     if config.reference_directories.is_empty() && config.fuzzy_level == 0 {
         return BasisFileResult::EMPTY;
     }
-    // upstream: generator.c:2196,2181 - reference dirs and fuzzy are searched
+    // upstream: generator.c:2629,2657 - reference dirs and fuzzy are searched
     // only for a destination that is not already a regular file.
     let destination_exists = fast_io::destination_at::symlink_metadata(config.file_path)
         .is_ok_and(|meta| meta.is_file());
@@ -1084,7 +1084,7 @@ fn whole_file_basis(config: &BasisFileConfig<'_>) -> BasisFileResult {
 }
 
 /// Creates the `--inplace --backup` pre-image copy and selects it as the delta
-/// basis, tagged `FNAMECMP_BACKUP` (upstream: generator.c:2371-2399).
+/// basis, tagged `FNAMECMP_BACKUP` (upstream: generator.c:2806-2825).
 ///
 /// Returns `None` - falling back to the plain `FNAMECMP_FNAME` destination
 /// basis - when the copy or its signature fails. The destination is still
@@ -1105,7 +1105,7 @@ fn try_inplace_backup_basis(
     // against `basis_path`, so the signature must describe those exact bytes
     // even if the destination changes underneath us. Upstream reaches the same
     // guarantee from the other side, writing the backup from the very bytes it
-    // checksums (generate_and_send_sums, generator.c:809-810).
+    // checksums (generate_and_send_sums, generator.c:2806-2809).
     let (file, size, path) = try_open_file(&backup_path)?;
     let mut result = generate_basis_signature(
         file,
@@ -1244,7 +1244,7 @@ mod tests {
     /// Issue #715 regression (`symlink-dirlink-basis.test` test 1): when
     /// the destination directory is a symlink to a real directory, the
     /// receiver must open the basis file through the directory symlink.
-    /// Upstream sets this expectation in `syscall.c:913 do_open_at()` -
+    /// Upstream sets this expectation in `syscall.c:1297 do_open_at()` -
     /// the dirname is resolved with normal symlink-following semantics.
     #[cfg(unix)]
     #[test]
@@ -1296,7 +1296,7 @@ mod tests {
 
     /// Top-level basis path (`symlink-dirlink-basis.test` test 6): no
     /// dirname split needed. Equivalent to upstream's `if (!slash)
-    /// return do_open(...)` short-circuit at `syscall.c:866`.
+    /// return do_open(...)` short-circuit at `syscall.c:1331`.
     #[test]
     fn try_open_file_handles_top_level_path() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1548,7 +1548,7 @@ mod tests {
 
     /// The `--partial-dir` basis opens beneath the pinned destination, as
     /// upstream's generator opens `partialptr` by a name relative to the
-    /// destination it entered (generator.c:2213-2219, receiver.c:1086-1093).
+    /// destination it entered (generator.c:2648-2654, receiver.c:1225-1230).
     /// After the destination is swapped for a symlink to a directory without
     /// the partial file, a by-path open finds nothing and the transfer would
     /// lose its basis - or, with a planted file, sign the attacker's.
@@ -1674,9 +1674,9 @@ mod tests {
         find_basis_file_with_config(&config)
     }
 
-    /// upstream: generator.c:2214-2220 `link_stat(partialptr)` resolves the
-    /// relative partial dir with the secure walk (syscall.c:2471,
-    /// :3103-3177), which refuses a symlink to an absolute path, so there is
+    /// upstream: generator.c:2649-2655 `link_stat(partialptr)` resolves the
+    /// relative partial dir with the secure walk (syscall.c:2807,
+    /// :3506-3580), which refuses a symlink to an absolute path, so there is
     /// no partial basis and nothing outside the destination is read.
     #[cfg(unix)]
     #[test]
@@ -1690,7 +1690,7 @@ mod tests {
     }
 
     /// The same for a relative target that climbs above the destination: the
-    /// secure walk refuses a `..` above its anchor (syscall.c:3108-3111).
+    /// secure walk refuses a `..` above its anchor (syscall.c:3511-3514).
     #[cfg(unix)]
     #[test]
     fn partial_dir_symlinked_above_the_destination_is_no_basis() {
@@ -1714,7 +1714,7 @@ mod tests {
     }
 
     /// A daemon receiver holds a destination sandbox and no pin. Its
-    /// generator applies the same secure walk (generator.c:2214-2220), so a
+    /// generator applies the same secure walk (generator.c:2649-2655), so a
     /// partial dir symlinked to an absolute path is no basis there either.
     #[cfg(unix)]
     #[test]
@@ -1729,7 +1729,7 @@ mod tests {
     }
 
     /// The sandboxed generator refuses a `..` above the destination too
-    /// (syscall.c:3108-3111).
+    /// (syscall.c:3511-3514).
     #[cfg(unix)]
     #[test]
     fn sandboxed_partial_dir_symlinked_above_the_destination_is_no_basis() {
@@ -1757,7 +1757,7 @@ mod tests {
     /// interrupted transfer left a same-named file under `--partial-dir`, the
     /// generator must select that partial file as the delta basis and tag it
     /// `FNAMECMP_PARTIAL_DIR` (0x81) so a delta - not a whole file - is sent.
-    /// upstream: generator.c:1796-1802 + prepare_to_open (generator.c:1887-1892).
+    /// upstream: generator.c:2173-2179 + prepare_to_open (generator.c:2286-2291).
     #[test]
     fn partial_dir_basis_selected_when_dest_absent() {
         use std::io::Write;
@@ -1819,7 +1819,7 @@ mod tests {
     /// WHY: upstream's lookup of `partial_dir_fname(fname)` is
     /// `link_stat()` through the secure relative walk, which refuses a name
     /// with a `..` component with `EINVAL` before any syscall
-    /// (syscall.c:2965-2981, :3377-3381). `--partial-dir=../out` therefore
+    /// (syscall.c:3368-3384, :3786-3790). `--partial-dir=../out` therefore
     /// never makes a file outside the destination the basis; the transfer
     /// runs as if no partial file existed.
     #[test]
@@ -1835,7 +1835,7 @@ mod tests {
     }
 
     /// WHY: upstream refuses the `..` name before any syscall
-    /// (syscall.c:3377-3381), so the file outside the destination is never
+    /// (syscall.c:3786-3790), so the file outside the destination is never
     /// opened at all. Refusing it only after the open still reaches it - a
     /// FIFO gains a reader, a device runs its open handler - which is exactly
     /// what the check exists to prevent. inotify reports any open of `out/`'s
@@ -1909,7 +1909,7 @@ mod tests {
     /// the daemon exits before the file is touched. Not naming it would let
     /// `--delay-updates` move the new file onto it.
     ///
-    /// upstream: syscall.c:3356, receiver.c:1110-1122
+    /// upstream: syscall.c:3765, receiver.c:1251-1263
     #[cfg(unix)]
     #[test]
     fn plain_chroot_names_a_climbing_partial_but_does_not_open_it() {
@@ -1968,7 +1968,7 @@ mod tests {
     /// receiver then refuses, and exits before `--delay-updates` replaces it.
     /// Every other session keeps the confined lookup and names nothing.
     ///
-    /// upstream: syscall.c:117-131, receiver.c:1110-1122
+    /// upstream: syscall.c:136-150, receiver.c:1251-1263
     #[cfg(unix)]
     #[test]
     fn unconfined_daemon_names_a_partial_behind_a_leaving_symlink() {
@@ -2046,7 +2046,7 @@ mod tests {
     /// read is still named, without block sums. A daemon that did not name it
     /// would go on and let `--delay-updates` replace the file.
     ///
-    /// upstream: generator.c:2213-2216, :2355-2368
+    /// upstream: generator.c:2648-2651, :2789-2803
     #[cfg(unix)]
     #[test]
     fn an_unreadable_partial_file_is_named_without_sums() {
@@ -2073,7 +2073,7 @@ mod tests {
     /// still resolves `..` from the module root: a partial beside the
     /// destination is the basis, one outside the module is not.
     ///
-    /// upstream: syscall.c:3338-3368
+    /// upstream: syscall.c:3747-3777
     #[cfg(unix)]
     #[test]
     fn insecure_links_module_anchors_a_climbing_partial_at_the_module_root() {
@@ -2103,7 +2103,7 @@ mod tests {
     }
 
     // WHY: upstream makes a regular --partial-dir file the basis at
-    // prepare_to_open even when the destination exists (generator.c:2270-2275),
+    // prepare_to_open even when the destination exists (generator.c:2752-2757),
     // so the delta runs against the interrupted transfer's bytes and the
     // receiver takes dest_mode()'s bits from the partial. Preferring the
     // destination sent no basis byte and deltaed against older content.
@@ -2189,8 +2189,8 @@ mod tests {
     }
 
     // WHY: upstream chooses the basis before it tests whole_file
-    // (generator.c:2270-2280) and still sends its type byte (:2381-2384); only
-    // the sum head is empty (:2400). Without the byte the receiver opens no
+    // (generator.c:2752-2762) and still sends its type byte (:2877-2880); only
+    // the sum head is empty (:2905). Without the byte the receiver opens no
     // partial and dest_mode() falls to the new-file mode.
     #[test]
     fn whole_file_still_names_a_partial_dir_basis() {
@@ -2218,8 +2218,8 @@ mod tests {
     }
 
     // WHY: under -W upstream still runs the fuzzy search for a missing
-    // destination (generator.c:2181) and sends Fuzzy(0) plus the basename as
-    // the xname (:2383-2386), so the receiver opens that same file.
+    // destination (generator.c:2657) and sends Fuzzy(0) plus the basename as
+    // the xname (:2879-2882), so the receiver opens that same file.
     #[test]
     fn whole_file_still_names_a_fuzzy_basis_for_a_missing_destination() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -2239,7 +2239,7 @@ mod tests {
     }
 
     // WHY: upstream searches fuzzy and reference dirs only for a destination
-    // that is not a regular file (generator.c:2155,2181); an existing one is
+    // that is not a regular file (generator.c:2629,2657); an existing one is
     // FNAMECMP_FNAME, which sends no byte.
     #[test]
     fn whole_file_with_an_existing_destination_names_no_basis() {
@@ -2258,7 +2258,7 @@ mod tests {
     /// A `--fuzzy` match found in the destination directory must be selected as
     /// a delta basis (not a whole-file send) AND advertised as FNAMECMP_FUZZY
     /// (0x83) with the basis basename as the xname, so a remote peer opens the
-    /// same basis. upstream: generator.c:1822,1945-1948.
+    /// same basis. upstream: generator.c:2199,2879-2882.
     #[test]
     fn fuzzy_match_tagged_fuzzy_with_basename_xname() {
         use std::io::Write;
@@ -2267,7 +2267,7 @@ mod tests {
         let dest_dir = tmp.path();
         // Target "data.txt" is absent; a same-suffix candidate "data2.txt" sits
         // beside it. The shared ".txt" suffix keeps the fuzzy distance under the
-        // cap (upstream weights suffix mismatches x10, generator.c:931).
+        // cap (upstream weights suffix mismatches x10, generator.c:970).
         let data: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
         {
             let mut f = fs::File::create(dest_dir.join("data2.txt")).expect("create candidate");
@@ -2324,7 +2324,7 @@ mod tests {
     /// selected as a delta basis and tagged FNAMECMP_BASIS_DIR_LOW + j
     /// (`BasisDir(j)`), so ITEM_BASIS_TYPE_FOLLOWS + the index byte go on the
     /// wire - matching a real upstream generator - and NO xname follows.
-    /// upstream: generator.c:1091, generator.c:1980-1982.
+    /// upstream: generator.c:1196, generator.c:2383-2385.
     #[test]
     fn reference_dir_basis_tagged_basis_dir_index() {
         use std::io::Write;
@@ -2407,7 +2407,7 @@ mod tests {
     /// #205: a `-yy` fuzzy hit sourced from reference dir `k` must be tagged
     /// FNAMECMP_FUZZY + (k + 1) (`Fuzzy(k + 1)`; the dest dir is fuzzy-index 0)
     /// with the basis basename as the xname, so a real upstream peer reads the
-    /// 0x84 tag plus the vstring. upstream: generator.c:898,903,1945-1948.
+    /// 0x84 tag plus the vstring. upstream: generator.c:937,984,2879-2882.
     #[test]
     fn reference_dir_fuzzy_tagged_fuzzy_index_with_xname() {
         use std::io::Write;
@@ -2536,8 +2536,8 @@ mod tests {
     /// around the redo `recv_generator()` call, and `sum_sizes_sqroot()` then
     /// takes the `csum_length == SUM_LENGTH` branch to emit a full-strength
     /// `s2length` instead of the phase-1 sqrt-reduced length.
-    /// upstream: generator.c:2694 (`csum_length = SUM_LENGTH`),
-    /// generator.c:739-740 (`s2length = max_s2length`), generator.c:2205
+    /// upstream: generator.c:3140 (`csum_length = SUM_LENGTH`),
+    /// generator.c:835-836 (`s2length = max_s2length`), generator.c:3169
     /// (restore `SHORT_SUM_LENGTH`).
     ///
     /// The invariant this locks in: for an existing basis, the redo checksum
@@ -2705,7 +2705,7 @@ mod tests {
 
         // WHY: `sum_head.s2length` and every per-block strong sum go on the wire.
         // Upstream caps s2length to `max_s2length = MIN(SUM_LENGTH, xfer_sum_len)`
-        // (generator.c:705), so a short negotiated digest bounds the strong-sum
+        // (generator.c:802), so a short negotiated digest bounds the strong-sum
         // width. A larger s2length would make oc write a zero-padded sum wider
         // than the sender's checksum, desyncing the block-checksum stream.
         //
@@ -2813,7 +2813,7 @@ mod tests {
         }
     }
 
-    /// upstream: generator.c:757-758 - `if (block_size) blength = block_size;`.
+    /// upstream: generator.c:811-812 - `if (block_size) blength = block_size;`.
     /// The generator is the side that sizes the blocks it checksums, so the
     /// value has to reach `generate_basis_signature`, not merely be parsed.
     /// Without a fixture that CHANGES the block length this assertion would be
@@ -2901,11 +2901,11 @@ mod tests {
         }
     }
 
-    /// `--inplace --backup` delta path (upstream: generator.c:2371-2399): with
+    /// `--inplace --backup` delta path (upstream: generator.c:2806-2825): with
     /// the spec set and the destination present, the basis selection must
     /// create the pre-image copy, select IT as the basis, and tag the result
     /// `FNAMECMP_BACKUP` (0x82) so the sender clears `updating_basis_file`
-    /// (sender.c:629-630) and may match blocks in any order.
+    /// (sender.c:688-689) and may match blocks in any order.
     #[test]
     fn inplace_backup_spec_retags_fname_basis_as_backup_and_creates_the_copy() {
         use std::ffi::OsString;
@@ -2970,7 +2970,7 @@ mod tests {
     /// Negative control: without the spec (plain `--inplace`, or `--backup`
     /// without `--inplace`, or the redo pass), the destination basis keeps
     /// `FNAMECMP_FNAME` and no backup file appears - matching upstream, where
-    /// the branch is gated on `inplace && make_backups > 0` (generator.c:2328).
+    /// the branch is gated on `inplace && make_backups > 0` (generator.c:2806).
     #[test]
     fn without_the_spec_the_dest_basis_stays_fname_and_no_backup_is_made() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -2997,7 +2997,7 @@ mod tests {
     /// `--whole-file` wins over the spec: upstream's whole-file/read-batch
     /// branch backs up via `copy_file()` on the RECEIVE side of oc's split
     /// (the disk thread's `make_inplace_backup`) and keeps `FNAMECMP_FNAME`
-    /// (generator.c:2280-2301), so basis selection must return EMPTY and must
+    /// (generator.c:2762-2768), so basis selection must return EMPTY and must
     /// not create the copy here.
     #[test]
     fn whole_file_short_circuit_wins_over_inplace_backup_spec() {
@@ -3030,7 +3030,7 @@ mod tests {
 
     /// A missing destination never reaches the delta-backup branch: upstream's
     /// condition sits after `do_open_checklinks(fnamecmp)` succeeded, and a
-    /// missing dest takes `pretend_missing` (generator.c:2313-2326). No backup
+    /// missing dest takes `pretend_missing` (generator.c:2789-2804). No backup
     /// file may appear.
     #[test]
     fn missing_dest_with_spec_yields_empty_and_no_backup() {
@@ -3102,7 +3102,7 @@ mod tests {
         }
     }
 
-    /// upstream: syscall.c:3926-3939 held_dfd_for() - the exact basis opens
+    /// upstream: syscall.c:4416-4433 held_dfd_for() - the exact basis opens
     /// beneath the destination the receiver entered, so a parent swapped for
     /// a symlink after entry cannot feed an outside file back as delta basis.
     #[cfg(unix)]
@@ -3155,8 +3155,8 @@ mod tests {
     }
 
     // WHY: upstream consults the reference dirs and the fuzzy search only
-    // while the destination is missing (generator.c:2196,2222). One that
-    // exists but does not open is reported and requested whole (:2355-2368);
+    // while the destination is missing (generator.c:2629,2657). One that
+    // exists but does not open is reported and requested whole (:2789-2803);
     // quietly signing another basis instead hides the unreadable file from
     // the operator and changes what goes over the wire.
     #[cfg(unix)]

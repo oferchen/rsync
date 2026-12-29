@@ -4,7 +4,7 @@
 //! opening (device, inplace, temp+rename), and metadata application.
 //!
 //! Metadata is applied to the temp file before rename to match upstream
-//! `rsync.c:finish_transfer()` line 748: "Change permissions before putting
+//! `rsync.c:finish_transfer()` line 974: "Change permissions before putting
 //! the file into place." When rename crosses device boundaries (EXDEV), a
 //! copy+remove fallback re-applies metadata to the final path since
 //! `fs::copy` does not preserve ownership, timestamps, ACLs, or xattrs.
@@ -27,7 +27,7 @@ pub(super) use self::file_ops::{discard_file_messages, process_file, process_who
 
 /// Forces the backup ladder's link and rename tiers onto `EXDEV` for the
 /// guard's lifetime, so a test can exercise the cross-device `copy_file()`
-/// tier (upstream `backup.c:414` `make_backup: COPY`) without a second
+/// tier (upstream `backup.c:957` `make_backup: COPY`) without a second
 /// filesystem. Shared with the `--delay-updates` sweep's tests, which reach
 /// the same ladder.
 #[cfg(test)]

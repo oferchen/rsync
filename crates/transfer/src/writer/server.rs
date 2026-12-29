@@ -143,7 +143,7 @@ impl<W: Write> ServerWriter<W> {
     /// frame codes are chosen for. A no-op in plain mode, where nothing is
     /// framed.
     ///
-    /// upstream: options.c:103 `msgs2stderr`, compat.c:654-655.
+    /// upstream: options.c:108 `msgs2stderr`, compat.c:661-662.
     pub fn set_message_routing(
         &mut self,
         route: super::MessageRoute,
@@ -166,8 +166,8 @@ impl<W: Write> ServerWriter<W> {
     /// Whether this server frames its error lines for the peer instead of
     /// writing them to its own stderr.
     ///
-    /// upstream: log.c:437 - `msgs2stderr` clear (compat.c:654-655,
-    /// clientserver.c:1178) and multiplexed output active (io.c:1094).
+    /// upstream: log.c:626 - `msgs2stderr` clear (compat.c:661-662,
+    /// clientserver.c:1218) and multiplexed output active (io.c:1174).
     pub(crate) fn frames_errors(&self) -> bool {
         self.is_multiplexed()
             && self
@@ -190,7 +190,7 @@ impl<W: Write> ServerWriter<W> {
     /// plain mode. Lines other threads queued earlier go first, local or
     /// framed, so every line keeps the order it was produced in.
     ///
-    /// upstream: log.c:437-446; the local write escapes like log.c:499
+    /// upstream: log.c:626-635; the local write escapes like log.c:691
     /// `filtered_fwrite(f, buf, len, !allow_8bit_chars, 0, ..)`.
     pub(crate) fn send_diagnostic(&mut self, code: MessageCode, line: &[u8]) -> io::Result<()> {
         if !self.is_multiplexed() {
@@ -228,8 +228,8 @@ impl<W: Write> ServerWriter<W> {
     /// (returns `false`) in plain mode, when no `--timeout` is configured, or
     /// when the lull has not yet elapsed.
     ///
-    /// upstream: `io.c:maybe_send_keepalive()` (io.c:1646-1674), invoked from the
-    /// generator/sender loop during an I/O lull (e.g. generator.c:2824).
+    /// upstream: `io.c:maybe_send_keepalive()` (io.c:1747-1779), invoked from the
+    /// generator/sender loop during an I/O lull (e.g. generator.c:3361).
     pub fn maybe_send_keepalive(&mut self) -> io::Result<bool> {
         match self {
             Self::Multiplex(mux) => mux.maybe_send_keepalive(),
@@ -237,12 +237,12 @@ impl<W: Write> ServerWriter<W> {
         }
     }
 
-    /// Answers a peer's protocol-29 keep-alive frame (`rsync.c:389-390`).
+    /// Answers a peer's protocol-29 keep-alive frame (`rsync.c:394-395`).
     ///
     /// Unlike [`Self::maybe_send_keepalive`], an unset lull counts as zero
     /// rather than "disabled": upstream's reply goes through
     /// `maybe_send_keepalive()` whose `allowed_lull` is 0 without `--timeout`
-    /// (io.c:83, io.c:1299), so the reply is immediate. A no-op in plain mode -
+    /// (io.c:84, io.c:1395), so the reply is immediate. A no-op in plain mode -
     /// the frame only exists on a multiplexed stream.
     pub fn answer_keepalive(&mut self) -> io::Result<bool> {
         match self {
@@ -255,7 +255,7 @@ impl<W: Write> ServerWriter<W> {
     /// `--timeout` is set or the stream is not multiplexed.
     ///
     /// Callers use this to derive upstream's `lull_mod = allowed_lull * 5`
-    /// cadence (sender.c:341) when poking keepalives inside a long read loop.
+    /// cadence (sender.c:354) when poking keepalives inside a long read loop.
     pub fn allowed_lull(&self) -> Option<Duration> {
         match self {
             Self::Multiplex(mux) => mux.allowed_lull(),
@@ -271,9 +271,9 @@ impl<W: Write> ServerWriter<W> {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:670,725,753`: `send_msg_int(MSG_NO_SEND, ndx)` when file open fails
+    /// - `sender.c:747,816,846`: `send_msg_int(MSG_NO_SEND, ndx)` when file open fails
     ///   and `protocol_version >= 30`.
-    /// - `io.c:1847-1856`: receiver-side handling of `MSG_NO_SEND`.
+    /// - `io.c:1959-1975`: receiver-side handling of `MSG_NO_SEND`.
     ///
     /// # Errors
     ///
@@ -290,8 +290,8 @@ impl<W: Write> ServerWriter<W> {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1375`: `send_msg_int(MSG_REDO, ndx)` on checksum failure
-    /// - `io.c:1733-1739`: generator-side handler queues index to `redo_list`
+    /// - `receiver.c:1537`: `send_msg_int(MSG_REDO, ndx)` on checksum failure
+    /// - `io.c:1845-1851`: generator-side handler queues index to `redo_list`
     ///
     /// # Errors
     ///
@@ -313,10 +313,10 @@ impl<W: Write> ServerWriter<W> {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:1194`: `send_msg_success()` -> `send_msg_int(MSG_SUCCESS, ndx)`.
-    /// - `receiver.c:1345-1347`: emitted on `recv_ok == 1` (finish_transfer succeeded).
-    /// - `generator.c:2257`: emitted for an already up-to-date source.
-    /// - `io.c:1831-1846`: sender-side handler runs `successful_send(ndx)`.
+    /// - `io.c:1280`: `send_msg_success()` -> `send_msg_int(MSG_SUCCESS, ndx)`.
+    /// - `receiver.c:1505-1509`: emitted on `recv_ok == 1` (finish_transfer succeeded).
+    /// - `generator.c:2739`: emitted for an already up-to-date source.
+    /// - `io.c:1943-1958`: sender-side handler runs `successful_send(ndx)`.
     ///
     /// # Errors
     ///
@@ -337,9 +337,9 @@ impl<W: Write> ServerWriter<W> {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:811-812`: `if (io_error != save_io_error && protocol_version >= 30)
+    /// - `sender.c:909-910`: `if (io_error != save_io_error && protocol_version >= 30)
     ///   send_msg_int(MSG_IO_ERROR, io_error);` immediately before `write_ndx(NDX_DONE)`.
-    /// - `io.c:1740-1747`: receiver handler ORs the value into `io_error`.
+    /// - `io.c:1852-1859`: receiver handler ORs the value into `io_error`.
     ///
     /// # Errors
     ///
@@ -359,9 +359,9 @@ impl<W: Write> ServerWriter<W> {
     ///
     /// # Upstream Reference
     ///
-    /// - `cleanup.c:250`: `send_msg_int(MSG_ERROR_EXIT, exit_code)` from
+    /// - `cleanup.c:271`: `send_msg_int(MSG_ERROR_EXIT, exit_code)` from
     ///   `_exit_cleanup()`, under `protocol_version >= 31 || am_receiver`.
-    /// - `io.c:1892-1930`: the peer's `read_a_msg()` handler ends in the
+    /// - `io.c:2031-2069`: the peer's `read_a_msg()` handler ends in the
     ///   NORETURN `_exit_cleanup(val, __FILE__, 0 - __LINE__)`.
     ///
     /// # Errors
@@ -398,7 +398,7 @@ impl<W: Write> ServerWriter<W> {
     /// A no-op without an attached recorder (`Plain` / `Taken` can never carry
     /// one), so the default transfer path stays byte-for-byte identical.
     ///
-    /// upstream: `sender.c:510` - `f_xfer = write_batch < 0 ? batch_fd : f_out`
+    /// upstream: `sender.c:557` - `f_xfer = write_batch < 0 ? batch_fd : f_out`
     pub fn set_batch_route(&mut self, route: BatchRoute) {
         match self {
             Self::Multiplex(mux) => mux.batch_route = route,
@@ -432,7 +432,7 @@ impl<W: Write> ServerWriter<W> {
     /// - `cleanup.c::handle_cleanup()` brackets the sender's final
     ///   `io_flush(FULL_FLUSH)` with the process exit so every user-space
     ///   byte hits the wire before the kernel queues `FIN`.
-    /// - `main.c:1007` calls `io_flush(FULL_FLUSH)` after
+    /// - `main.c:1064` calls `io_flush(FULL_FLUSH)` after
     ///   `read_final_goodbye()` returns, mirroring the same barrier intent.
     ///
     /// # Errors
@@ -534,9 +534,9 @@ impl<W: Write> Write for ServerWriter<W> {
 ///
 /// # Upstream Reference
 ///
-/// - `io.c:1066 noop_io_until_death()` keeps the sender's read side
+/// - `io.c:1145 noop_io_until_death()` keeps the sender's read side
 ///   open until the peer FINs.
-/// - `cleanup.c:265 close_all()` finally drops the fds; the kernel
+/// - `cleanup.c:286 close_all()` finally drops the fds; the kernel
 ///   queues `FIN` on the write side as a side effect of the exit.
 ///
 /// # Errors

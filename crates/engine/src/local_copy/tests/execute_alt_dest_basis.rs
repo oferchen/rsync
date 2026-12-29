@@ -1,9 +1,9 @@
 // A `--compare-dest` / `--copy-dest` / `--link-dest` file that differs from the
 // source is the delta basis for a destination that does not exist yet.
 //
-// upstream: generator.c:1119-1126 (the first basis dir holding a regular file is
-// match_level 1), :1230 (`return FNAMECMP_BASIS_DIR_LOW + j`), :2201-2205 (it
-// becomes `fnamecmp`); receiver.c:1094-1103 reads matched blocks from it.
+// upstream: generator.c:1399-1415 (the first basis dir holding a regular file is
+// match_level 1), :1505 (`return FNAMECMP_BASIS_DIR_LOW + j`), :2636-2640 (it
+// becomes `fnamecmp`); receiver.c:1231-1240 reads matched blocks from it.
 
 /// The basis holds the source's bytes from offset 100 on, so a delta against it
 /// matches most of the file while a whole-file copy matches nothing.
@@ -133,8 +133,8 @@ fn alt_dest_differing_file_is_ignored_by_a_whole_file_copy() {
     assert_eq!(summary.bytes_copied(), fixture.source_content.len() as u64);
 }
 
-// upstream: generator.c:2196 runs try_dests_reg with find_exact_for_existing
-// for an existing destination, and :1195-1196 drops anything below an exact
+// upstream: generator.c:2629 runs try_dests_reg with find_exact_for_existing
+// for an existing destination, and :1470-1471 drops anything below an exact
 // match, so the destination stays the basis.
 #[test]
 fn alt_dest_differing_file_never_replaces_an_existing_destination_as_basis() {
@@ -161,7 +161,7 @@ fn alt_dest_differing_file_never_replaces_an_existing_destination_as_basis() {
     );
 }
 
-// upstream: generator.c:1123-1126 - match_level 1 is set once, by the first
+// upstream: generator.c:1412-1415 - match_level 1 is set once, by the first
 // basis dir holding a regular file, so dir order decides.
 #[test]
 fn alt_dest_first_listed_differing_file_is_the_basis() {
@@ -197,7 +197,7 @@ fn alt_dest_basis_skips_a_dir_without_the_file() {
     assert!(summary.matched_bytes() >= 24 * 1024);
 }
 
-// upstream: generator.c:1121 skips a basis entry that is not S_ISREG under
+// upstream: generator.c:1312 skips a basis entry that is not S_ISREG under
 // lstat, so a symlink leaving the alt dir is never read as the basis.
 #[cfg(unix)]
 #[test]

@@ -7,7 +7,7 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:933-952` - daemon parses `filter`, `include from`, `include`,
+/// - `clientserver.c:973-992` - daemon parses `filter`, `include from`, `include`,
 ///   `exclude from`, `exclude` directives and builds `daemon_filter_list`
 /// - `exclude.c:1108-1121` - `name_is_excluded()` consults `daemon_filter_list` BEFORE
 ///   the user's `filter_list`, with first-match-wins semantics
@@ -191,8 +191,8 @@ fn daemon_exclude_directory_blocks_subtree() {
 ///
 /// # Upstream Reference
 ///
-/// - `loadparm.c:571-572` - `P_STRING` assigns with `string_set()`, last wins
-/// - `clientserver.c:945-948` - `include` is parsed with `FILTRULE_WORD_SPLIT`
+/// - `loadparm.c:589-590` - `P_STRING` assigns with `string_set()`, last wins
+/// - `clientserver.c:981-984` - `include` is parsed with `FILTRULE_WORD_SPLIT`
 /// - `exclude.c:308-314` - `XFLG_DIR2WILD3` applies to dir-exclude rules only
 #[cfg(unix)]
 #[test]

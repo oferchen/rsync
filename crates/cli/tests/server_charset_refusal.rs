@@ -1,11 +1,11 @@
 //! A `--server` refuses an `--iconv` charset it cannot open.
 //!
 //! The client numbers its files in unsorted order as soon as it sends
-//! `--iconv` (upstream options.c:2232-2236). A server that carried on without
+//! `--iconv` (upstream options.c:2516-2520). A server that carried on without
 //! a converter would sort its own list, and every file would receive another
 //! file's contents, with exit 0.
 //!
-//! upstream: rsync.c:131-135 `setup_iconv()` prints `iconv_open(...) failed`
+//! upstream: rsync.c:136-140 `setup_iconv()` prints `iconv_open(...) failed`
 //! and calls `exit_cleanup(RERR_UNSUPPORTED)` before any protocol byte.
 
 use std::process::{Command, Output, Stdio};
@@ -31,7 +31,7 @@ fn server(sender: bool, charset: &str) -> Output {
 
 #[test]
 fn a_server_refuses_a_charset_it_cannot_open() {
-    // `-` turns conversion off only on the client (upstream options.c:2233).
+    // `-` turns conversion off only on the client (upstream options.c:2517).
     for charset in ["bogus", "utf-16le", "-"] {
         for (sender, role) in [(false, "[Receiver="), (true, "[sender=")] {
             let output = server(sender, charset);

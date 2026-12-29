@@ -27,9 +27,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync.c:323-448` - `read_ndx_and_attrs()` frame dispatch
-//! - `io.c:1958-1994` - `wait_for_receiver()` one-frame fetch
-//! - `generator.c:2772-2841` - `generate_files()` on-demand fetch loop
+//! - `rsync.c:328-453` - `read_ndx_and_attrs()` frame dispatch
+//! - `io.c:2097-2133` - `wait_for_receiver()` one-frame fetch
+//! - `generator.c:3309-3378` - `generate_files()` on-demand fetch loop
 
 use std::io::{self, Read};
 
@@ -49,7 +49,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:330-391` - the `read_loop` this steps through
+    /// - `rsync.c:335-396` - the `read_loop` this steps through
     pub(in crate::receiver) fn read_next_frame<R: Read + ?Sized>(
         &mut self,
         reader: &mut R,
@@ -72,7 +72,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2835-2841` - fetch the next segment when the cursor
+    /// - `generator.c:3372-3378` - fetch the next segment when the cursor
     ///   reaches the end of the current one and `!flist_eof`.
     pub(in crate::receiver) fn ensure_flat_idx<R: Read + ?Sized>(
         &mut self,
@@ -426,8 +426,8 @@ mod tests {
     /// `0xFF` `NDX_FLIST_OFFSET` marker as a varint entry-flags byte (which trips
     /// `overflow in read_varint`, since `int_byte_extra[0xFF >> 2] = 5 > 4`).
     ///
-    /// upstream: flist.c:2675 `write_ndx(NDX_FLIST_OFFSET - dir_ndx)`,
-    /// io.c:2541 `write_ndx()`, flist.c:2624 `write_end_of_flist()`.
+    /// upstream: flist.c:2752 `write_ndx(NDX_FLIST_OFFSET - dir_ndx)`,
+    /// io.c:2676 `write_ndx()`, flist.c:2712 `write_end_of_flist()`.
     #[rustfmt::skip]
     const UPSTREAM_INC_RECURSE_FRAME: &[u8] = &[
         0xac, 0x01, 0x01, 0x2e, 0x00, 0x00, 0x10, 0x6a, 0x66, 0x1f, 0x52, 0xf0,
@@ -590,9 +590,9 @@ mod tests {
 
     /// `--debug=flist2` emissions across the REAL upstream multi-segment
     /// stream above: the initial list prints one `recv_file_name(%s)` per
-    /// entry (flist.c:3257), `received %d names` (flist.c:3263) and
-    /// `recv_file_list done` (flist.c:3332); each sub-list adds
-    /// `[receiver] receiving flist for dir %d` (rsync.c:374) plus its own
+    /// entry (flist.c:3360), `received %d names` (flist.c:3366) and
+    /// `recv_file_list done` (flist.c:3435); each sub-list adds
+    /// `[receiver] receiving flist for dir %d` (rsync.c:379) plus its own
     /// name/count/done set. Verbosity is installed through the same
     /// `apply_debug_flag` funnel the CLI's `--debug=` parser uses. Exact
     /// sequence, so a silenced or duplicated site cannot pass.
@@ -754,7 +754,7 @@ mod tests {
     /// WHY: upstream `hlink.c:128-141 match_gnums()` aborts on it; accepting it
     /// would let a hostile sender promote an undeclared back-reference to a
     /// group leader. With an empty initial list the first sub-list starts at
-    /// NDX 2 (`flist.c:3511` - `prev->ndx_start + prev->used + 1`).
+    /// NDX 2 (`flist.c:3614` - `prev->ndx_start + prev->used + 1`).
     #[test]
     fn sublist_hardlink_gnum_before_flist_start_is_refused() {
         let wire = encode_hardlink_segments(&[(0, 2, vec![hlinked("dir0/b.txt", 0)])]);
@@ -793,7 +793,7 @@ mod tests {
     /// A `dir_ndx` equal to, past, or absurdly beyond `dir_flist.used()` is
     /// untrusted wire data that references a directory the receiver never saw.
     ///
-    /// WHY: upstream `flist.c:3160-3163` aborts with `exit_cleanup(RERR_PROTOCOL)`
+    /// WHY: upstream `flist.c:3252-3255` aborts with `exit_cleanup(RERR_PROTOCOL)`
     /// on `dir_ndx >= dir_flist->used`. oc must fail closed - reject with a
     /// `ProtocolViolation` (RERR_PROTOCOL) and append nothing - rather than trust
     /// the sender's index or (for a huge value) panic on the framing arithmetic.
@@ -829,7 +829,7 @@ mod tests {
     /// A sub-list marker after the sender's `NDX_DONE` has freed the only flist
     /// is refused, whichever reader meets it.
     ///
-    /// WHY: upstream `flist.c:3148-3159` refuses a sub-flist once the
+    /// WHY: upstream `flist.c:3240-3251` refuses a sub-flist once the
     /// `NDX_DONE` chain has freed every flist, because `dir_flist` then points
     /// into a destroyed pool and accepting it was a use-after-free. oc keeps no
     /// such pool but must refuse with the same text and `RERR_PROTOCOL`; the
@@ -888,7 +888,7 @@ mod tests {
     /// accepted: one `NDX_DONE` frees only the oldest of two lists.
     ///
     /// WHY: upstream frees exactly one flist per `NDX_DONE`
-    /// (`receiver.c:858-864`) and refuses only once `first_flist` is NULL. A
+    /// (`receiver.c:923-932`) and refuses only once `first_flist` is NULL. A
     /// guard that fired on any `NDX_DONE` would break every multi-segment
     /// INC_RECURSE transfer, where the sender's echo of a mid-walk release
     /// routinely precedes the next sub-list.
@@ -941,7 +941,7 @@ mod tests {
     /// WHY: the receiver no longer waits for the echo after writing `NDX_DONE`
     /// (that cost one round trip per directory); upstream's generator never
     /// waits either and `recv_files` frees `first_flist` when the echo arrives
-    /// (`receiver.c:858-864`). If the read primitive did not absorb the owed
+    /// (`receiver.c:923-932`). If the read primitive did not absorb the owed
     /// echo, segment 0 would stay resident and the echo would be counted as a
     /// phase-boundary `NDX_DONE`.
     #[test]
@@ -995,7 +995,7 @@ mod tests {
 
     /// A second sub-list for a directory already served is a malicious duplicate.
     ///
-    /// WHY: upstream `flist.c:3176-3180` sets `FLAG_GOT_DIR_FLIST` and aborts with
+    /// WHY: upstream `flist.c:3268-3272` sets `FLAG_GOT_DIR_FLIST` and aborts with
     /// `RERR_PROTOCOL` on the second sub-list; without the guard a sender could
     /// replay sub-lists to grow `file_list` without bound. The first sub-list for
     /// dir_ndx 0 is accepted, the second is refused.
@@ -1054,9 +1054,9 @@ mod tests {
     /// in place, preserving the slot count so NDX stays aligned.
     ///
     /// WHY: upstream runs `flist_sort_and_clean()` on EACH INC_RECURSE sub-list
-    /// (send `flist.c:2702`, recv `flist.c:3308`), whose clean pass
-    /// (`flist.c:3576`, active for the receiver) drops duplicate names by
-    /// `clear_file()` (`flist.c:3634`) - a tombstone that keeps the entry's
+    /// (send `flist.c:2790`, recv `flist.c:3411`), whose clean pass
+    /// (`flist.c:3679`, active for the receiver) drops duplicate names by
+    /// `clear_file()` (`flist.c:3737`) - a tombstone that keeps the entry's
     /// array slot so following NDX values are unaffected. The receiver must NOT
     /// compact or renumber, or its numbering desyncs from the sender's full
     /// un-deduped array. The legitimate sender ships un-deduped sub-lists (a
@@ -1102,11 +1102,11 @@ mod tests {
     /// tombstoned directory.
     ///
     /// Upstream keeps the slot: the receiver appends every directory to
-    /// `dir_flist` as it READS it (`flist.c:3239-3242`, before any clean), and
+    /// `dir_flist` as it READS it (`flist.c:3342-3345`, before any clean), and
     /// `dir_flist->files[]` holds POINTERS into the same `file_struct`s as the
     /// transfer list. When `flist_sort_and_clean()` later `clear_file()`s the
     /// duplicate, the shared struct is zeroed but the `dir_flist` slot remains,
-    /// now inactive - which is precisely the slot `flist.c:3154-3161` refuses
+    /// now inactive - which is precisely the slot `flist.c:3257-3264` refuses
     /// with "refusing flist for cleared dir_ndx %d".
     ///
     /// [`DirFlist`] reproduces that by recording the directories BEFORE the
@@ -1161,8 +1161,8 @@ mod tests {
     /// | 2 | `x/d`          | `x/d` |
     /// | 3 | `x/d` CLEARED  | `x/z` |
     ///
-    /// Upstream refuses `dir_ndx` 3 at `flist.c:3165-3172`. oc's bounds check
-    /// (`flist.c:3149-3152`) cannot: 3 is in range. The peer's entries are
+    /// Upstream refuses `dir_ndx` 3 at `flist.c:3257-3264`. oc's bounds check
+    /// (`flist.c:3252-3255`) cannot: 3 is in range. The peer's entries are
     /// grafted under `x/z` instead. The `proto-cleared-dirflist` cell happens to
     /// put the duplicate LAST, where the bounds check does catch it - so that
     /// cell alone understates the defect.
@@ -1202,7 +1202,7 @@ mod tests {
 
     /// A sub-list entry whose dirname escapes its declared parent must be rejected.
     ///
-    /// WHY: upstream `flist.c:3230-3245` compares every sub-list entry's dirname
+    /// WHY: upstream `flist.c:3322-3337` compares every sub-list entry's dirname
     /// against `f_name(dir_flist->files[dir_ndx])` and, on a mismatch, aborts with
     /// `exit_cleanup(RERR_UNSUPPORTED)` ("ABORTING due to invalid path from
     /// sender"). Without this check a hostile sender could frame a sub-list for a
@@ -1265,7 +1265,7 @@ mod tests {
     /// the receiver sink and returns the real echo NDX. Both arms run the SAME
     /// bytes, so the contrast is the whole point.
     ///
-    /// upstream: rsync.c:323-448 `read_ndx_and_attrs()` - the marker loop the
+    /// upstream: rsync.c:328-453 `read_ndx_and_attrs()` - the marker loop the
     /// positional helper lacks.
     #[test]
     fn no_transfer_echo_read_absorbs_an_interleaved_segment_marker() {
@@ -1335,10 +1335,10 @@ mod tests {
         );
     }
 
-    /// upstream: rsync.c:359 and rsync.c:377-381 - once forked, the receiver
+    /// upstream: rsync.c:364 and rsync.c:382-386 - once forked, the receiver
     /// writes each sub-list on to its generator (the dir index as a 4-byte
-    /// int, then every byte the decoder consumed, io.c:1669-1672 and
-    /// io.c:2167-2188) and then NDX_FLIST_EOF as one more int. Back to back,
+    /// int, then every byte the decoder consumed, io.c:1781-1784 and
+    /// io.c:2302-2323) and then NDX_FLIST_EOF as one more int. Back to back,
     /// they share one MSG_DATA frame.
     #[test]
     fn a_forked_receiver_forwards_sub_lists_and_the_eof_marker() {
@@ -1385,7 +1385,7 @@ mod tests {
         assert_eq!(point.total_read_at_fork(), None);
     }
 
-    /// upstream: receiver.c:1341-1347 - a received file costs the generator one
+    /// upstream: receiver.c:1501-1509 - a received file costs the generator one
     /// MSG_SUCCESS when `remove_source_files || inc_recurse || F_IS_HLINKED`,
     /// and none when --delay-updates holds it back (`recv_ok == 2`).
     #[test]

@@ -148,7 +148,7 @@ fn lifecycle_list_modules() {
 ///
 /// The daemon receives the version (Greeting -> ModuleSelect), then the
 /// client requests a non-existent module. The daemon sends @ERROR and
-/// closes with no @RSYNCD: EXIT (upstream clientserver.c:428-434: the client
+/// closes with no @RSYNCD: EXIT (upstream clientserver.c:462-468: the client
 /// treats @ERROR as fatal), transitioning ModuleSelect -> Closing.
 #[test]
 fn lifecycle_unknown_module() {
@@ -187,7 +187,7 @@ fn lifecycle_unknown_module() {
     assert!(saw_error, "daemon should send @ERROR for unknown module");
     assert!(
         !saw_exit,
-        "upstream sends no @RSYNCD: EXIT after @ERROR (clientserver.c:385)"
+        "upstream sends no @RSYNCD: EXIT after @ERROR (clientserver.c:419)"
     );
 
     drop(writer);
@@ -292,7 +292,7 @@ fn lifecycle_multiple_sequential_connections() {
             if line.starts_with("@ERROR") {
                 saw_error = true;
             }
-            // upstream clientserver.c:428-434: the client treats @ERROR as fatal
+            // upstream clientserver.c:462-468: the client treats @ERROR as fatal
             // and returns, so the daemon sends no @RSYNCD: EXIT after a refusal.
             assert_ne!(
                 line.trim(),
@@ -372,7 +372,7 @@ fn lifecycle_max_connections_sequential_no_leak() {
             if line.starts_with("@ERROR") {
                 saw_error = true;
             }
-            // upstream clientserver.c:428-434: the client treats @ERROR as fatal
+            // upstream clientserver.c:462-468: the client treats @ERROR as fatal
             // and returns, so the daemon sends no @RSYNCD: EXIT after a refusal.
             assert_ne!(
                 line.trim(),
@@ -402,8 +402,8 @@ fn lifecycle_max_connections_sequential_no_leak() {
 ///
 /// upstream reads the version line exactly once, in `exchange_protocols()`,
 /// and the very next `read_line_old()` is the request whatever it contains
-/// (clientserver.c:1534-1538). A repeated banner is therefore a module name
-/// and draws `@ERROR: Unknown module` (:1567-1571), not a second version
+/// (clientserver.c:1631-1635). A repeated banner is therefore a module name
+/// and draws `@ERROR: Unknown module` (:1664-1668), not a second version
 /// exchange.
 ///
 /// This is the only lifecycle edge a peer can aim at the FSM: taking
@@ -438,7 +438,7 @@ fn lifecycle_repeated_version_line_is_a_module_name() {
     }
     assert!(
         response.contains("@ERROR: Unknown module"),
-        "a repeated banner is a module name (clientserver.c:1563), got: {response:?}"
+        "a repeated banner is a module name (clientserver.c:1660), got: {response:?}"
     );
     assert!(
         !response.contains("@RSYNCD: EXIT"),

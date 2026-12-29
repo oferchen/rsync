@@ -1,7 +1,7 @@
 //! A new device or special file is itemized to the peer with the flags rsync
 //! 3.5.2 sends.
 //!
-//! upstream: generator.c:2135-2136 passes `ITEM_LOCAL_CHANGE |
+//! upstream: generator.c:2538-2539 passes `ITEM_LOCAL_CHANGE |
 //! ITEM_REPORT_CHANGE` for a node it creates, and `itemize()` adds
 //! `ITEM_IS_NEW` for one that did not exist. The receiver left
 //! `ITEM_REPORT_CHANGE` out. The printed row is `cS+++++++++` either way, so

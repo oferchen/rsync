@@ -9,9 +9,9 @@ use protocol::xattr::XattrList;
 /// The file list sends one xattr list once and later entries refer to it by
 /// index. Upstream keeps the exchange state in those shared items: the
 /// generator flips an item it has asked for to `XSTATE_DONE`
-/// (`xattrs.c:676-677`) and the receiver replaces the digest with the value
-/// it reads (`xattrs.c:779-794`). The sender leaves the run when an item is
-/// asked for twice (`xattrs.c:769-772`), so the second entry must send an
+/// (`xattrs.c:679-680`) and the receiver replaces the digest with the value
+/// it reads (`xattrs.c:782-797`). The sender leaves the run when an item is
+/// asked for twice (`xattrs.c:772-775`), so the second entry must send an
 /// empty request and take the value the first one fetched.
 #[derive(Debug, Default)]
 pub(crate) struct XattrExchange {
@@ -71,7 +71,7 @@ mod tests {
     }
 
     /// A second request for an item makes a 3.5.2 sender exit with
-    /// "internal abbrev error" (`xattrs.c:769-772`), so an item one entry
+    /// "internal abbrev error" (`xattrs.c:772-775`), so an item one entry
     /// asked for must come back settled for the next entry, in that list
     /// only, and its value must reach every later entry once it has arrived.
     #[test]

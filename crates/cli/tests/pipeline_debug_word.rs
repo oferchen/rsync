@@ -2,7 +2,7 @@
 //! debug word.
 //!
 //! Upstream has no phase timings, call totals or segment lines, so no `-v`
-//! count may print them: its `-v` rows (options.c:244-252
+//! count may print them: its `-v` rows (options.c:269-277
 //! `debug_verbosity[]`) name only upstream's own words. `--debug=pipeline`
 //! still shows them, level 1 the summaries and level 2 the detail.
 #![cfg(unix)]
@@ -102,7 +102,7 @@ fn line_shapes(text: &str, root: &str) -> BTreeSet<String> {
 }
 
 /// Masks the random six-character suffix of the temp name in a receiver
-/// `renaming .<name>.XXXXXX to <name>` line (rsync.c:917), which differs on
+/// `renaming .<name>.XXXXXX to <name>` line (rsync.c:988), which differs on
 /// every run of either implementation.
 fn mask_temp_suffix(line: &str) -> String {
     match line

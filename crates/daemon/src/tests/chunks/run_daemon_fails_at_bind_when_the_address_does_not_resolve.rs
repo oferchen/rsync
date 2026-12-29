@@ -3,8 +3,8 @@
 /// the getaddrinfo line and exit 10. `.invalid` never resolves (RFC 6761).
 ///
 /// upstream: loadparm.c - `address` is P_STRING, stored as written;
-/// socket.c:574-578 open_socket_in() - `rprintf(FERROR, RSYNC_NAME
-/// ": getaddrinfo: bind address %s: %s\n", ...)`; socket.c:707
+/// socket.c:575-579 open_socket_in() - `rprintf(FERROR, RSYNC_NAME
+/// ": getaddrinfo: bind address %s: %s\n", ...)`; socket.c:708
 /// start_accept_loop() - `exit_cleanup(RERR_SOCKETIO)`.
 #[test]
 fn run_daemon_fails_at_bind_when_the_address_does_not_resolve() {

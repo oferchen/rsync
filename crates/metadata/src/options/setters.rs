@@ -176,7 +176,7 @@ impl MetadataOptions {
     /// default but conflicts with the explicit opt-in to follow dest-side
     /// symlinks-to-dirs that `--keep-dirlinks` represents.
     ///
-    /// upstream: generator.c:1782 - `gen_entry_stat` honors `keep_dirlinks` so
+    /// upstream: generator.c:2153 - `gen_entry_stat` honors `keep_dirlinks` so
     /// the canonical target path is what subsequent chmod/chown see.
     #[must_use]
     #[doc(alias = "--keep-dirlinks")]
@@ -205,9 +205,9 @@ impl MetadataOptions {
     /// Records the `--modify-window` tolerance used to decide whether an
     /// existing destination mtime already matches the entry.
     ///
-    /// upstream: rsync.c:733 - `set_file_attrs()` skips the utimes when
+    /// upstream: rsync.c:759 - `set_file_attrs()` skips the utimes when
     /// `same_mtime()` holds; without `ATTRS_ACCURATE_TIME` that is
-    /// `same_time()` under `modify_window` (util1.c:1744).
+    /// `same_time()` under `modify_window` (util1.c:1867).
     #[must_use]
     pub const fn with_modify_window(mut self, window: ModifyWindow) -> Self {
         self.modify_window = window;

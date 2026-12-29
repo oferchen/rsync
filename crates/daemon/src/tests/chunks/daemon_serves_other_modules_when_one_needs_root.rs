@@ -4,7 +4,7 @@
 ///
 /// A test process with root may take on uid 0, so there `z` is served as well.
 ///
-/// upstream: clientserver.c:1127-1133 rsync_module() calls setuid() per
+/// upstream: clientserver.c:1163-1169 rsync_module() calls setuid() per
 /// connection and answers `@ERROR: setuid failed`.
 #[cfg(unix)]
 #[test]

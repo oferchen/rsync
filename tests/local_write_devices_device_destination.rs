@@ -3,7 +3,7 @@
 //! Upstream keys the flag on the DESTINATION in exactly two places:
 //!
 //! ```text
-//! generator.c:2148-2153                      (a regular file is arriving)
+//! generator.c:2595-2623                      (a regular file is arriving)
 //! if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
 //!         if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
 //!                 goto cleanup;
@@ -11,7 +11,7 @@
 //!         stat_errno = ENOENT;
 //! }
 //!
-//! receiver.c:1187                            (the write itself)
+//! receiver.c:1328                            (the write itself)
 //! write_to_device = write_devices && IS_DEVICE(st.st_mode);
 //! ```
 //!
@@ -22,7 +22,7 @@
 //! predicate at all and reached the right answer only because its DEFAULT write
 //! strategy stages into a temp file and renames over whatever is there. Every
 //! strategy that opens the final name instead - `--inplace`, `--append`, and
-//! the `--inplace` that `--write-devices` itself implies (`options.c:2564`) -
+//! the `--inplace` that `--write-devices` itself implies (`options.c:3044`) -
 //! wrote THROUGH a device node the operator had not authorised writing through.
 //!
 //! # Measured against rsync 3.5.0
@@ -157,7 +157,7 @@ fn sibling_landed(fx: &Fixture) -> bool {
 /// and streamed the payload straight into the device, leaving the node in place
 /// and the operator's file unwritten at the destination.
 ///
-/// upstream: `generator.c:2189` - `write_devices` is false here, so a
+/// upstream: `generator.c:2595` - `write_devices` is false here, so a
 /// `stype == FT_DEVICE` destination fails the keep condition and
 /// `delete_item(..., DEL_FOR_FILE)` clears it.
 #[test]
@@ -184,7 +184,7 @@ fn inplace_without_write_devices_replaces_a_device_destination() {
 /// same decision. Keeping it separate from the `--inplace` cell above pins that
 /// the predicate lives in the make-way decision rather than in one strategy.
 ///
-/// upstream: `generator.c:2189`; `options.c:2619` is what makes `--append` and
+/// upstream: `generator.c:2595`; `options.c:3044` is what makes `--append` and
 /// `--write-devices` share the in-place write, which is exactly why the device
 /// question cannot be answered from `inplace` alone.
 #[test]
@@ -209,7 +209,7 @@ fn append_without_write_devices_replaces_a_device_destination() {
 /// This cell fails on a tree that removes the node but forgets the reset, which
 /// no filesystem assertion above can catch.
 ///
-/// upstream: `generator.c:2192-2193` - `statret = -1; stat_errno = ENOENT;`
+/// upstream: `generator.c:2612-2613` - `statret = -1; stat_errno = ENOENT;`
 #[test]
 fn a_replaced_device_destination_itemizes_as_a_creation() {
     let Some(fx) = device_fixture() else { return };
@@ -230,7 +230,7 @@ fn a_replaced_device_destination_itemizes_as_a_creation() {
 /// hard link first, which would leave the device standing at the destination
 /// and let the transfer write through it after all.
 ///
-/// upstream: `delete.c:227-238`.
+/// upstream: `delete.c:322-347`.
 #[test]
 fn a_replaced_device_destination_is_backed_up_not_unlinked() {
     let Some(fx) = device_fixture() else { return };
@@ -252,8 +252,8 @@ fn a_replaced_device_destination_is_backed_up_not_unlinked() {
 /// The negative control that stops the predicate degenerating into "always
 /// clear": with `--write-devices` the node survives and is written through.
 ///
-/// upstream: `generator.c:2189` - the `write_devices && stype == FT_DEVICE`
-/// half keeps the node; `receiver.c:1187` then writes into it.
+/// upstream: `generator.c:2595` - the `write_devices && stype == FT_DEVICE`
+/// half keeps the node; `receiver.c:1328` then writes into it.
 #[test]
 fn write_devices_keeps_a_device_destination() {
     let Some(fx) = device_fixture() else { return };
@@ -268,7 +268,7 @@ fn write_devices_keeps_a_device_destination() {
     );
 }
 
-/// The ordering control. `--ignore-existing` is tested at `generator.c:1780`,
+/// The ordering control. `--ignore-existing` is tested at `generator.c:2194`,
 /// BEFORE either make-way removal, so it leaves the device standing even though
 /// `--write-devices` was not given.
 #[test]

@@ -10,7 +10,7 @@ fn format_size_combined_uses_base_1024_no_exact() {
 
 #[test]
 fn format_progress_rate_zero_bytes_stays_kb_per_sec_in_every_mode() {
-    // upstream: progress.c:106-107 - the progress rate is always base-1024 and
+    // upstream: progress.c:112-115 - the progress rate is always base-1024 and
     // never honours `-h`/`-hh`; a zero rate falls into the `kB/s` tier in every
     // human-readable mode.
     for mode in [
@@ -27,7 +27,7 @@ fn format_progress_rate_zero_bytes_stays_kb_per_sec_in_every_mode() {
 
 #[test]
 fn format_progress_rate_is_base_1024_regardless_of_mode() {
-    // upstream: progress.c:106-107 - 1 MiB/s renders as `1.00MB/s` with base-1024
+    // upstream: progress.c:112-115 - 1 MiB/s renders as `1.00MB/s` with base-1024
     // divisors, never the base-1000 `1.05MB/s`, in every human-readable mode.
     for (mode, expected) in [
         (HumanReadableMode::Grouped, "1.05MB/s"),

@@ -64,7 +64,7 @@ fn bound_listener() -> (TcpListener, u16) {
 /// protocol version, so a client offering all five leaves the choice to the
 /// daemon's own preference order.
 ///
-/// upstream: compat.c:877-880 - `negotiate_daemon_auth()` walks the client's
+/// upstream: compat.c:893-896 - `negotiate_daemon_auth()` walks the client's
 /// list; checksum.c `valid_auth_checksums_items[]` holds the names.
 const CLIENT_DIGEST_LIST: &str = "sha512 sha256 sha1 md5 md4";
 
@@ -79,8 +79,8 @@ const CLIENT_DIGEST_LIST: &str = "sha512 sha256 sha1 md5 md4";
 /// `negotiate_daemon_auth()` substitutes `protocol_version >= 30 ? "md5" :
 /// "md4"`, which is the legacy path the protocol-29/30 tests below exercise.
 ///
-/// upstream: clientserver.c:233-245 - the `remote_protocol > 31` arm of
-/// `exchange_protocols()`; compat.c:868-871 - the no-list substitution.
+/// upstream: clientserver.c:260-272 - the `remote_protocol > 31` arm of
+/// `exchange_protocols()`; compat.c:893-896 - the no-list substitution.
 fn client_greeting(protocol: u32) -> String {
     if protocol > 31 {
         format!("@RSYNCD: {protocol}.0 {CLIENT_DIGEST_LIST}\n")
@@ -92,8 +92,8 @@ fn client_greeting(protocol: u32) -> String {
 /// Sends the client greeting for `protocol` and flushes it.
 ///
 /// Mandatory before any module request or `#list`: `handle_daemon_connection()`
-/// runs `exchange_protocols()` at clientserver.c:1534 and only then reads the
-/// command line at :1538. A test that jumps straight to `#list` is answered
+/// runs `exchange_protocols()` at clientserver.c:1631 and only then reads the
+/// command line at :1635. A test that jumps straight to `#list` is answered
 /// with a startup error, not a listing.
 fn send_client_greeting(stream: &mut TcpStream, protocol: u32) {
     stream
@@ -118,7 +118,7 @@ fn send_client_greeting(stream: &mut TcpStream, protocol: u32) {
 /// after the connect, never runs - all 25 tests reported PASSED with 14 such
 /// panics in place.
 ///
-/// upstream: clientserver.c:1844-1847 - `if (no_detach) create_pid_file(); else
+/// upstream: clientserver.c:1930-1933 - `if (no_detach) create_pid_file(); else
 /// become_daemon();` runs before the listener is set up, which is why
 /// `--no-detach` is the daemon's own opt-out rather than a test-only knob.
 fn no_detach() -> OsString {
@@ -171,8 +171,8 @@ fn server_lists_modules_on_request() {
     );
 
     // The version exchange is not optional, for `#list` either:
-    // `handle_daemon_connection()` runs `exchange_protocols()` (clientserver.c:1534)
-    // and only reads the command line afterwards (:1538).
+    // `handle_daemon_connection()` runs `exchange_protocols()` (clientserver.c:1631)
+    // and only reads the command line afterwards (:1635).
     send_client_greeting(&mut stream, 32);
     stream.write_all(b"#list\n").expect("send list request");
     stream.flush().expect("flush list request");
@@ -182,7 +182,7 @@ fn server_lists_modules_on_request() {
     // listing at all, so the reads that used to expect them consumed the module
     // rows this test then failed to find.
     //
-    // upstream: clientserver.c:1383-1395 - `send_listing()`.
+    // upstream: clientserver.c:1412-1444 - `send_listing()`.
     let mut modules = Vec::new();
     let mut got_exit = false;
     loop {
@@ -261,7 +261,7 @@ fn server_lists_empty_when_no_modules() {
     // parse": the previous loop skipped any line containing "OK", which
     // `@RSYNCD: OK` and a module named `ok` both satisfy.
     //
-    // upstream: clientserver.c:1383-1395 - `send_listing()`.
+    // upstream: clientserver.c:1412-1444 - `send_listing()`.
     line.clear();
     reader.read_line(&mut line).expect("listing terminator");
     assert_eq!(
@@ -328,7 +328,7 @@ fn server_filters_unlisted_modules() {
 
     // Read module rows until the terminator. There is no capability or OK line
     // to skip - `send_listing()` writes rows then `@RSYNCD: EXIT`
-    // (clientserver.c:1374-1386) - and the two reads that used to consume them
+    // (clientserver.c:1412-1444) - and the two reads that used to consume them
     // swallowed the single `public` row plus the terminator, after which this
     // loop spun on end-of-file forever. `read_line` returning 0 is EOF, not a
     // blank line, so the terminator check alone could never end the loop.
@@ -590,7 +590,7 @@ fn server_returns_error_for_unknown_module() {
     // refusal that this fixture used to trip on before it sent a valid
     // greeting, so the payload is pinned rather than the prefix.
     //
-    // upstream: clientserver.c:1580 - `@ERROR: Unknown module '%s'`.
+    // upstream: clientserver.c:1667 - `@ERROR: Unknown module '%s'`.
     line.clear();
     reader.read_line(&mut line).expect("error response");
     assert_eq!(
@@ -659,11 +659,11 @@ fn server_returns_error_for_access_denied() {
     // Pin the module name too: a refusal that named a different module, or a
     // generic error, would satisfy a bare "access denied" substring.
     //
-    // upstream: clientserver.c:784 -
+    // upstream: clientserver.c:820 -
     // `@ERROR: access denied to %s from %s (%s)`.
     assert!(
         line.starts_with("@ERROR: access denied to restricted from "),
-        "hosts-deny refusal must match clientserver.c:780, got: {line}"
+        "hosts-deny refusal must match clientserver.c:820, got: {line}"
     );
 
     drop(reader);
@@ -712,12 +712,12 @@ fn server_closes_connection_after_error() {
     assert_eq!(
         line.trim_end_matches(['\r', '\n']),
         "@ERROR: Unknown module 'fake_module'",
-        "unknown-module refusal must match clientserver.c:1570"
+        "unknown-module refusal must match clientserver.c:1667"
     );
 
     // Then EOF, not `@RSYNCD: EXIT`. That terminator has exactly one producer
-    // upstream - `send_listing()` at clientserver.c:1394 - and the
-    // unknown-module arm at :1567-1572 writes the error and returns -1, which
+    // upstream - `send_listing()` at clientserver.c:1443 - and the
+    // unknown-module arm at :1664-1669 writes the error and returns -1, which
     // drops the connection. Asserting a zero-length read is the discriminating
     // check: a daemon that kept the session open for more commands after
     // refusing one would block here instead.
@@ -774,7 +774,7 @@ fn server_handles_empty_module_request() {
     // The old assertion accepted `@ERROR:` *or* `@RSYNCD:`, which every line
     // the daemon can emit satisfies; it could not tell a listing from a refusal.
     //
-    // upstream: clientserver.c:1564-1568.
+    // upstream: clientserver.c:1651-1655.
     line.clear();
     reader.read_line(&mut line).expect("response");
     assert_eq!(
@@ -981,7 +981,7 @@ fn server_enforces_max_connections() {
     // The exact refusal, not merely "some @ERROR". `max connections = 1` is in
     // the module config, so the payload carries that limit.
     //
-    // upstream: clientserver.c:803 -
+    // upstream: clientserver.c:839 -
     // `@ERROR: max connections (%d) reached -- try again later`.
     assert_eq!(
         line.trim_end_matches(['\r', '\n']),
@@ -1033,7 +1033,7 @@ fn server_lists_modules_with_comments() {
 
     // Read the single module row. The two reads that used to precede this one
     // consumed a capability and an OK line the listing never contains
-    // (clientserver.c:1374-1386), so this read landed on end-of-file and the
+    // (clientserver.c:1412-1444), so this read landed on end-of-file and the
     // `if line.contains('\t')` guard below silently skipped every assertion -
     // the test went on passing while checking nothing at all.
     line.clear();
@@ -1101,7 +1101,7 @@ fn server_handles_invalid_greeting_response() {
     // connection skipped it, and the surviving disjunction accepted any line
     // the daemon is capable of writing.
     //
-    // upstream: clientserver.c:213-219 - the `sscanf(...) < 1` arm of
+    // upstream: clientserver.c:236-242 - the `sscanf(...) < 1` arm of
     // `exchange_protocols()` writes `@ERROR: protocol startup error`.
     line.clear();
     reader.read_line(&mut line).expect("refusal");
@@ -1229,7 +1229,7 @@ fn perform_auth_handshake(
     // Advertise exactly the digest under test above protocol 31, so the
     // daemon's negotiated choice is the one this handshake then computes with.
     // Sending no list would leave the daemon on the legacy fallback
-    // (compat.c:868-871) and the `digest` argument would only ever describe the
+    // (compat.c:893-896) and the `digest` argument would only ever describe the
     // client's own arithmetic - which is how these cases could name a digest
     // they never actually negotiated.
     let version_line = if client_protocol > 31 {
@@ -1327,7 +1327,7 @@ fn auth_flow_protocol_30_md5_succeeds() {
 }
 
 /// Tests that protocol 30 auth REJECTS MD4 responses.
-/// upstream: compat.c:867 -- protocol_version >= 30 uses MD5, not MD4.
+/// upstream: compat.c:883 -- protocol_version >= 30 uses MD5, not MD4.
 #[cfg(unix)]
 #[test]
 fn auth_flow_protocol_30_md4_rejected() {
@@ -1356,7 +1356,7 @@ fn auth_flow_protocol_29_md4_succeeds() {
     // `Md4Old`, not `Md4`. A protocol-29 client sends no digest list, so
     // `negotiate_daemon_auth()` takes the `md4` fallback with `md4_is_old = 1`
     // and then rewrites the negotiated item to `CSUM_MD4_OLD`
-    // (compat.c:888-891), which `sum_init()` seeds with four zero bytes that an
+    // (compat.c:913-916), which `sum_init()` seeds with four zero bytes that an
     // explicitly negotiated `md4` never gets. Computing plain `Md4` here
     // produces a response the daemon is correct to reject.
     let (port, _temp, handle) = start_auth_daemon();
@@ -1369,7 +1369,7 @@ fn auth_flow_protocol_29_md4_succeeds() {
 }
 
 /// Tests that protocol 29 auth REJECTS MD5 responses.
-/// upstream: compat.c:867 -- protocol_version < 30 uses MD4, not MD5.
+/// upstream: compat.c:883 -- protocol_version < 30 uses MD4, not MD5.
 #[cfg(unix)]
 #[test]
 fn auth_flow_protocol_29_md5_rejected() {

@@ -15,8 +15,8 @@
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:351-361` - `delete_in_dir()`, `dev_tbl` and `filesystem_dev`
-/// - `main.c:783` - `filesystem_dev` starts as the destination root's device
+/// - `generator.c:377-387` - `delete_in_dir()`, `dev_tbl` and `filesystem_dev`
+/// - `main.c:832` - `filesystem_dev` starts as the destination root's device
 #[derive(Clone, Debug)]
 pub struct DeleteDevices {
     /// Upstream's `filesystem_dev`.
@@ -58,7 +58,7 @@ impl DeleteDevices {
     /// The device of the directory admitted last. An entry on any other device
     /// is a mount point, which is never removed.
     ///
-    /// upstream: flist.c:1719-1729 - `st.st_dev != filesystem_dev` sets
+    /// upstream: flist.c:1778-1788 - `st.st_dev != filesystem_dev` sets
     /// `FLAG_MOUNT_DIR` on a listed directory.
     #[must_use]
     pub const fn current(&self) -> u64 {
@@ -90,7 +90,7 @@ impl MountBoundary {
     /// A removal can be measured against another directory than its own: a
     /// `--delete-delay` replay against the last one the pass listed, a missing
     /// argument or a directory in the way against the one the pass is in
-    /// (upstream: generator.c:300-313, :1790 and :2190). When that is on another
+    /// (upstream: generator.c:317-339, :2161 and :2610). When that is on another
     /// filesystem, plain subdirectories count as mount points and stay. `-x`
     /// asks to stay on one filesystem, so one that is mounted among them is not
     /// entered either, whichever it is.
@@ -104,7 +104,7 @@ impl MountBoundary {
 
     /// Whether a directory on `device` may be entered.
     ///
-    /// upstream: flist.c:1719 - `st.st_dev != filesystem_dev`.
+    /// upstream: flist.c:1778 - `st.st_dev != filesystem_dev`.
     #[must_use]
     pub const fn admits(self, device: u64) -> bool {
         !self.closed && device == self.device
@@ -117,7 +117,7 @@ impl MountBoundary {
     /// stays listed and so keeps its parent as not empty. Only one on another
     /// filesystem is left out.
     ///
-    /// upstream: flist.c:1719-1727 drops it; delete.c:144-152 lets one that is
+    /// upstream: flist.c:1778-1786 drops it; delete.c:206-214 lets one that is
     /// listed pin its parent.
     #[must_use]
     pub const fn lists(self, device: u64) -> bool {

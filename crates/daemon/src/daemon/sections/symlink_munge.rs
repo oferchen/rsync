@@ -2,7 +2,7 @@
 // The canonical implementation lives in `metadata::symlink_munge` so that
 // both the daemon and the client-side transfer path share the same logic.
 //
-// upstream: clientserver.c:1074-1075 - `munge_symlinks` defaults to
+// upstream: clientserver.c:1110-1111 - `munge_symlinks` defaults to
 // `!use_chroot || module_dirlen`.
 // When enabled, symlink targets are prefixed with `/rsyncd-munged/` on send
 // and the prefix is stripped on receive, preventing symlinks from escaping
@@ -178,7 +178,7 @@ mod symlink_munge_tests {
     /// symlinks from escaping the sanitized inner path. A bare `use chroot=yes`
     /// with a non-split path stays OFF (covered by `effective_munge_auto_chroot_on`).
     ///
-    /// upstream: clientserver.c:1075-1076 - `munge_symlinks = !use_chroot || module_dirlen`.
+    /// upstream: clientserver.c:1111-1112 - `munge_symlinks = !use_chroot || module_dirlen`.
     #[test]
     fn effective_munge_auto_chroot_partial_split_on() {
         let def = ModuleDefinition {
@@ -217,9 +217,9 @@ mod symlink_munge_tests {
     }
 
     /// WHY: upstream sanitizes received symlink targets only while the module
-    /// path survives the chroot (clientserver.c:1071-1072, `module_dirlen`):
+    /// path survives the chroot (clientserver.c:1107-1108, `module_dirlen`):
     /// outside a chroot unless the path is `/`, and under one only past a `/./`
-    /// split with a non-empty inner path (:907, :917, :920, :926-927). A module
+    /// split with a non-empty inner path (:943, :953, :956, :962-963). A module
     /// chrooted to its own root stores what the client sent - measured against
     /// rsync 3.5.2 as root, `/etc/passwd` stays `/etc/passwd`.
     #[test]
@@ -245,7 +245,7 @@ mod symlink_munge_tests {
         }
     }
 
-    /// `munge symlinks` does not feed `sanitize_paths`; flist.c:1557 is what
+    /// `munge symlinks` does not feed `sanitize_paths`; flist.c:1576 is what
     /// combines them, on the receiver.
     #[test]
     fn sanitize_paths_ignores_the_munge_directive() {

@@ -7,7 +7,7 @@
 //! that match upstream rsync's CPRES_LZ4 mode (token.c:send_compressed_token
 //! / recv_compressed_token, SUPPORT_LZ4 variant).
 //!
-//! ## Wire format (shared with zlib/zstd, upstream token.c lines 321-329)
+//! ## Wire format (shared with zlib/zstd, upstream token.c lines 324-332)
 //!
 //! ```text
 //! END_FLAG      = 0x00  - end of file marker
@@ -18,7 +18,7 @@
 //! TOKENRUN_REL  = 0xC0  - + 6-bit relative token + 16-bit LE run count
 //! ```
 //!
-//! ## LZ4-specific behavior (upstream token.c lines 881-1027)
+//! ## LZ4-specific behavior (upstream token.c lines 884-1029)
 //!
 //! - Each chunk compressed independently via `LZ4_compress_default`
 //! - No persistent compression state between chunks (stateless)
@@ -134,7 +134,7 @@ fn parse_wire_structure(data: &[u8]) -> (Vec<&'static str>, Vec<usize>) {
 /// The DEFLATED_DATA header uses the same 14-bit length encoding as zlib/zstd.
 /// LZ4 compresses each chunk independently - no persistent compression state.
 ///
-/// upstream: token.c:send_compressed_token() lines 965-994 (SUPPORT_LZ4)
+/// upstream: token.c:send_compressed_token() lines 929-999 (SUPPORT_LZ4)
 #[test]
 fn golden_lz4_literal_only_wire_structure() {
     let encoded = lz4_encode(&[Lz4TestToken::Literal(
@@ -177,7 +177,7 @@ fn golden_lz4_literal_only_wire_structure() {
 /// Verify exact DEFLATED_DATA header bytes for a small LZ4 literal.
 /// The header format is: byte0 = DEFLATED_DATA | (len >> 8), byte1 = len & 0xFF.
 ///
-/// upstream: token.c lines 938-939
+/// upstream: token.c lines 941-943
 #[test]
 fn golden_lz4_deflated_data_header_exact_bytes() {
     let encoded = lz4_encode(&[Lz4TestToken::Literal(b"test".to_vec())]);
@@ -217,7 +217,7 @@ fn golden_lz4_deflated_data_header_exact_bytes() {
 /// small inputs, LZ4 block compression adds a fixed overhead. The compressed
 /// payload must still be valid LZ4 data that roundtrips correctly.
 ///
-/// upstream: token.c line 924 - LZ4_compress_default
+/// upstream: token.c line 927 - LZ4_compress_default
 #[test]
 fn golden_lz4_payload_is_valid_lz4_data() {
     let input = b"Verify this data produces valid LZ4 compressed bytes on the wire";
@@ -246,7 +246,7 @@ fn golden_lz4_payload_is_valid_lz4_data() {
 /// A single block match at index 0 produces TOKEN_REL | 0 + END_FLAG.
 /// Token encoding is shared across all compression algorithms.
 ///
-/// upstream: token.c lines 889-915 (LZ4 uses same run encoding as zlib/zstd)
+/// upstream: token.c lines 892-918 (LZ4 uses same run encoding as zlib/zstd)
 #[test]
 fn golden_lz4_single_block_match_token_rel() {
     let encoded = lz4_encode(&[Lz4TestToken::BlockMatch(0)]);
@@ -271,7 +271,7 @@ fn golden_lz4_block_match_rel_42() {
 /// Block match at index 100 (> 63) requires TOKEN_LONG absolute encoding.
 /// r = 100 - 0 = 100 > 63, so TOKEN_LONG + 4-byte LE index.
 ///
-/// upstream: token.c line 391 TOKEN_LONG path
+/// upstream: token.c line 394 TOKEN_LONG path
 #[test]
 fn golden_lz4_block_match_token_long() {
     let encoded = lz4_encode(&[Lz4TestToken::BlockMatch(100)]);
@@ -299,7 +299,7 @@ fn golden_lz4_non_consecutive_blocks_separate_tokens() {
 /// Consecutive blocks 0,1,2 use TOKENRUN_REL encoding.
 /// run_start=0, last_token=2, n=2, r=0. All fit in relative encoding.
 ///
-/// upstream: token.c lines 889-915 (LZ4 uses same run detection as zlib/zstd)
+/// upstream: token.c lines 892-918 (LZ4 uses same run detection as zlib/zstd)
 #[test]
 fn golden_lz4_consecutive_blocks_tokenrun_rel() {
     let encoded = lz4_encode(&[
@@ -319,7 +319,7 @@ fn golden_lz4_consecutive_blocks_tokenrun_rel() {
 /// Consecutive blocks starting at 100 use TOKENRUN_LONG (r > 63).
 /// run_start=100, last_token=101, n=1, r=100 > 63.
 ///
-/// upstream: token.c lines 391-397
+/// upstream: token.c lines 394-400
 #[test]
 fn golden_lz4_consecutive_blocks_tokenrun_long() {
     let encoded = lz4_encode(&[Lz4TestToken::BlockMatch(100), Lz4TestToken::BlockMatch(101)]);
@@ -379,7 +379,7 @@ fn golden_lz4_run_then_separate_block() {
 /// Literal data followed by a block match: DEFLATED_DATA + TOKEN_REL + END_FLAG.
 /// Literals are compressed and emitted at the token boundary (block match).
 ///
-/// upstream: token.c lines 919-948 - compress_and_emit before writing token
+/// upstream: token.c lines 922-950 - compress_and_emit before writing token
 #[test]
 fn golden_lz4_mixed_literal_then_block() {
     let encoded = lz4_encode(&[
@@ -437,7 +437,7 @@ fn golden_lz4_mixed_block_then_literal() {
 /// Interleaved pattern: lit, block, lit, block, lit, end.
 /// Each literal is flushed before its following token.
 ///
-/// upstream: token.c lines 889-948 - has_literals triggers compress_and_emit
+/// upstream: token.c lines 892-950 - has_literals triggers compress_and_emit
 #[test]
 fn golden_lz4_interleaved_literal_block_literal() {
     let encoded = lz4_encode(&[
@@ -510,7 +510,7 @@ fn golden_lz4_mixed_with_run_encoding() {
 /// LZ4 compresses the entire buffered literal data in a single
 /// `LZ4_compress_default` call; small inputs fit in one DEFLATED_DATA block.
 ///
-/// upstream: token.c lines 923-946 - compress literal chunk
+/// upstream: token.c lines 926-948 - compress literal chunk
 #[test]
 fn golden_lz4_small_literal_single_deflated_block() {
     let encoded = lz4_encode(&[
@@ -536,7 +536,7 @@ fn golden_lz4_small_literal_single_deflated_block() {
 /// data typically expands slightly, triggering the halving retry loop and
 /// multiple output blocks.
 ///
-/// upstream: token.c lines 927-946 - compress in MAX_DATA_COUNT chunks with halving
+/// upstream: token.c lines 930-948 - compress in MAX_DATA_COUNT chunks with halving
 #[test]
 fn golden_lz4_large_literal_multiple_deflated_blocks() {
     // Generate incompressible data using xorshift64
@@ -578,7 +578,7 @@ fn golden_lz4_large_literal_multiple_deflated_blocks() {
 /// Verify END_FLAG is always a single 0x00 byte at the end of the stream.
 /// Shared across all compression algorithms.
 ///
-/// upstream: token.c line 462 write_byte(f, END_FLAG)
+/// upstream: token.c line 465 write_byte(f, END_FLAG)
 #[test]
 fn golden_lz4_end_flag_single_zero_byte() {
     // Empty stream (no literals, no blocks)
@@ -606,7 +606,7 @@ fn golden_lz4_end_flag_not_confused_with_other_flags() {
 /// LZ4 block-compressed data has no identifying header - it is just the raw
 /// compressed bytes from `LZ4_compress_default`.
 ///
-/// upstream: token.c line 924 - LZ4_compress_default(input, obuf+2, ...)
+/// upstream: token.c line 927 - LZ4_compress_default(input, obuf+2, ...)
 #[test]
 fn golden_lz4_payload_is_raw_block_data() {
     let input = b"Raw LZ4 block data without any framing header";
@@ -641,7 +641,7 @@ fn golden_lz4_payload_is_raw_block_data() {
 /// (LZ4 block compression has a minimum overhead). Verify the encoder handles
 /// this expansion correctly.
 ///
-/// upstream: token.c line 930 - halve input if compressed output too large
+/// upstream: token.c line 933 - halve input if compressed output too large
 #[test]
 fn golden_lz4_expansion_on_tiny_input() {
     // Very small input - LZ4 block compression adds overhead

@@ -5,7 +5,7 @@
 //!
 //! # Upstream Reference
 //!
-//! See `flist.c:recv_file_entry()` lines 839-948 for the metadata reading logic.
+//! See `flist.c:recv_file_entry()` lines 1176-1287 for the metadata reading logic.
 
 use std::io::{self, Read};
 
@@ -18,7 +18,7 @@ use super::FileListReader;
 /// Maximum wire-encoded nanosecond value accepted for `modtime_nsec`.
 ///
 /// upstream: rsync.h `#define MAX_WIRE_NSEC 999999999` - the inclusive upper
-/// bound `recv_file_entry()` passes to `read_varint_bounded()` (flist.c:1171/1173)
+/// bound `recv_file_entry()` passes to `read_varint_bounded()` (flist.c:1192/1194)
 /// when decoding the sub-second modification time. A wire value outside
 /// `[0, MAX_WIRE_NSEC]` is a protocol violation (`RERR_PROTOCOL`, exit 2).
 const MAX_WIRE_NSEC: i32 = 999_999_999;
@@ -75,7 +75,7 @@ impl FileListReader {
         flags: FileFlags,
     ) -> io::Result<MetadataResult> {
         // 1. Read mtime
-        // upstream: flist.c:1159-1172 - proto >= 30 uses read_varlong(f, 4),
+        // upstream: flist.c:1176-1189 - proto >= 30 uses read_varlong(f, 4),
         // proto < 30 uses read_uint(f) (fixed 4-byte unsigned)
         let mtime = if flags.same_time() {
             self.state.prev_mtime()
@@ -86,9 +86,9 @@ impl FileListReader {
         };
 
         // 2. Read nanoseconds if flag set (protocol 31+)
-        // upstream: flist.c:1175/1173 recv_file_entry() reads modtime_nsec via
+        // upstream: flist.c:1192/1173 recv_file_entry() reads modtime_nsec via
         // read_varint_bounded(f, 0, MAX_WIRE_NSEC, "modtime_nsec")
-        // (io.c:2112-2121), which aborts with exit_cleanup(RERR_PROTOCOL)
+        // (io.c:2247-2256), which aborts with exit_cleanup(RERR_PROTOCOL)
         // (exit 2) on a value outside [0, MAX_WIRE_NSEC]. Mirror that bound so a
         // hostile nsec yields RERR_PROTOCOL rather than being accepted unchecked.
         let nsec = if flags.mod_nsec() {
@@ -125,17 +125,17 @@ impl FileListReader {
             self.state.update_mode(mode);
             mode
         };
-        // upstream: flist.c:1196-1213 recv_file_entry() - reject any mode whose
+        // upstream: flist.c:1213-1232 recv_file_entry() - reject any mode whose
         // S_IFMT type bits are not one of the standard file types, so a garbage
         // or malicious mode cannot propagate into the downstream S_ISxxx checks.
         // Upstream validates the FINAL resolved mode, whether freshly read or
         // inherited via XMIT_SAME_MODE, so the check lives outside the branch.
         // mode 0 is the sole exception, and only under --delete-missing-args
-        // (missing_args == 2), the mode-0 sentinel for a vanished arg (flist.c:2951-2955).
+        // (missing_args == 2), the mode-0 sentinel for a vanished arg (flist.c:3044-3048).
         if !(mode == 0 && self.delete_missing_args)
             && crate::flist::FileType::from_mode(mode).is_none()
         {
-            // upstream: flist.c:1210 exit_cleanup(RERR_PROTOCOL) (exit 2). Tag the
+            // upstream: flist.c:1229 exit_cleanup(RERR_PROTOCOL) (exit 2). Tag the
             // error so the core exit-code mapper yields RERR_PROTOCOL, not
             // RERR_STREAMIO(12).
             return Err(crate::protocol_violation::protocol_violation(format!(
@@ -147,7 +147,7 @@ impl FileListReader {
         let is_dir = (mode & 0o170000) == 0o040000;
 
         // 5. Read atime if preserving atimes (AFTER mode, non-directories only).
-        // upstream: flist.c:1214-1215 - atime is a single `read_varlong(f, 4)`;
+        // upstream: flist.c:1233-1234 - atime is a single `read_varlong(f, 4)`;
         // there is no atime nsec field on the wire regardless of protocol
         // version (unlike mtime nsec which is gated by XMIT_MOD_NSEC).
         let (atime, atime_nsec) = if self.preserve_atimes && !is_dir {
@@ -163,7 +163,7 @@ impl FileListReader {
         };
 
         // 6. Read UID and optional user name
-        // upstream: flist.c:1228-1238 - XMIT_USER_NAME_FOLLOWS only exists in
+        // upstream: flist.c:1247-1257 - XMIT_USER_NAME_FOLLOWS only exists in
         // protocol >= 30. In protocol 28-29 that bit position is
         // XMIT_SAME_DEV_pre30, so we must not interpret it as name_follows.
         let uid_name_follows = self.protocol.as_u8() >= 30 && flags.user_name_follows();
@@ -182,7 +182,7 @@ impl FileListReader {
         };
 
         // 7. Read GID and optional group name
-        // upstream: flist.c:1239-1250 - XMIT_GROUP_NAME_FOLLOWS only exists in
+        // upstream: flist.c:1258-1269 - XMIT_GROUP_NAME_FOLLOWS only exists in
         // protocol >= 30. In protocol 28-29 that bit position is
         // XMIT_RDEV_MINOR_8_pre30.
         let gid_name_follows = self.protocol.as_u8() >= 30 && flags.group_name_follows();
@@ -230,7 +230,7 @@ impl FileListReader {
     /// - Protocol 30+: Variable-length encoding (varlong30)
     pub(super) fn read_size<R: Read + ?Sized>(&self, reader: &mut R) -> io::Result<u64> {
         let size = self.codec.read_file_size(reader)?;
-        // upstream: flist.c:1351-1354 exit_cleanup(RERR_UNSUPPORTED); the
+        // upstream: flist.c:1370-1373 exit_cleanup(RERR_UNSUPPORTED); the
         // `Unsupported` kind maps to exit 4.
         u64::try_from(size).map_err(|_| {
             io::Error::new(
@@ -247,7 +247,7 @@ impl FileListReader {
 /// value unchanged. Otherwise reads the ID using fixed or varint encoding,
 /// and optionally reads a name string if `name_follows` is set.
 ///
-/// upstream: flist.c:recv_file_entry() lines 908-938 - uid/gid reading
+/// upstream: flist.c:recv_file_entry() lines 1247-1277 - uid/gid reading
 fn read_owner_id<R: Read + ?Sized>(
     reader: &mut R,
     same: bool,
@@ -313,7 +313,7 @@ mod nsec_tests {
     fn modtime_nsec_in_range_still_parses() {
         // WHY: the new bound must not over-reject legitimate sub-second mtimes.
         // A value at exactly MAX_WIRE_NSEC is the largest upstream accepts
-        // (flist.c:1171/1173 read_varint_bounded(f, 0, MAX_WIRE_NSEC, ...)).
+        // (flist.c:1192/1173 read_varint_bounded(f, 0, MAX_WIRE_NSEC, ...)).
         let mut buf = Vec::new();
         write_varint(&mut buf, MAX_WIRE_NSEC).unwrap();
         // read_metadata continues to the 4-byte mode after nsec; supply a
@@ -329,8 +329,8 @@ mod nsec_tests {
 
     #[test]
     fn modtime_nsec_out_of_range_is_protocol_violation() {
-        // WHY: upstream flist.c:1175/1173 bounds modtime_nsec to [0, MAX_WIRE_NSEC]
-        // via read_varint_bounded (io.c:2112-2121), which
+        // WHY: upstream flist.c:1192/1173 bounds modtime_nsec to [0, MAX_WIRE_NSEC]
+        // via read_varint_bounded (io.c:2247-2256), which
         // exit_cleanup(RERR_PROTOCOL) (exit 2) on an out-of-range value. A
         // drop-in tool must exit 2 (protocol incompatibility) on a hostile nsec,
         // never accept it unchecked nor exit RERR_STREAMIO (12); the

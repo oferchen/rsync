@@ -25,13 +25,13 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1198-1201` - daemon `fake super = yes` demotes the
+/// - `clientserver.c:1238-1241` - daemon `fake super = yes` demotes the
 ///   receiver's `am_root` and forces fake-super semantics.
 /// - `loadparm.c` - `fake super` module parameter.
 /// - `rsync.c:set_file_attrs()` - fake-super stores ownership in xattrs.
 /// - `xattrs.c:set_stat_xattr()` - encodes mode/uid/gid into the
 ///   `user.rsync.%stat` xattr, and removes it when redundant
-///   (`xattrs.c:1325-1336`).
+///   (`xattrs.c:1387-1397`).
 #[cfg(unix)]
 #[test]
 fn daemon_fake_super_module_directive_stores_ownership_in_xattr() {
@@ -147,7 +147,7 @@ fn daemon_fake_super_module_directive_stores_ownership_in_xattr() {
     // receiver records the stat in the fake-super `%stat` xattr. The on-disk
     // attribute name is platform-dependent - `user.rsync.%stat` on Linux, bare
     // `rsync.%stat` elsewhere - so read it via the same platform constant the
-    // receiver wrote through (upstream: xattrs.c:64-76 RSYNC_PREFIX).
+    // receiver wrote through (upstream: xattrs.c:67-79 RSYNC_PREFIX).
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let source_meta = fs::metadata(&payload_path).expect("read source metadata");
     let read_stat = |path: &Path| {
@@ -159,7 +159,7 @@ fn daemon_fake_super_module_directive_stores_ownership_in_xattr() {
             )
         })
     };
-    // upstream: xattrs.c:1325-1336 - a 0644 file owned by the copier is
+    // upstream: xattrs.c:1387-1397 - a 0644 file owned by the copier is
     // represented by its real stat, so set_stat_xattr() writes no %stat.
     assert_eq!(
         read_stat(&dest_payload),
@@ -176,7 +176,7 @@ fn daemon_fake_super_module_directive_stores_ownership_in_xattr() {
             .mode()
             & 0o7777,
         0o644,
-        "the real mode gains owner rw (xattrs.c:1314-1315)"
+        "the real mode gains owner rw (xattrs.c:1365-1367)"
     );
     let stat_text = String::from_utf8(
         read_stat(&dest_readonly)

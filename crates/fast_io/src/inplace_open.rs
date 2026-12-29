@@ -2,7 +2,7 @@
 //! path resolution injected.
 //!
 //! Upstream opens an in-place output through a fixed sequence
-//! (`receiver.c:1212-1241`):
+//! (`receiver.c:1356-1385`):
 //!
 //! 1. `O_WRONLY|O_CREAT` at the target;
 //! 2. on Linux, a retry without `O_CREAT` when that returned `EACCES` - the
@@ -15,7 +15,7 @@
 //! Arm 3 is deliberately **not** `#ifdef linux`: a read-only destination is an
 //! `EACCES` everywhere.
 //!
-//! *Which* resolver each arm uses is upstream's second axis. `receiver.c:1221`
+//! *Which* resolver each arm uses is upstream's second axis. `receiver.c:1365`
 //! threads `one_inplace` into `secure_recv_open()` at every arm: the ordinary
 //! destination leaf is opened by path, but the `--partial-dir` staging target
 //! of a `one_inplace` update is an operator-supplied path walked component by
@@ -35,7 +35,7 @@ use std::path::Path;
 /// How an in-place output path is resolved at every arm of the open chain.
 ///
 /// upstream: the `one_inplace` argument to `secure_recv_open()`
-/// (`receiver.c:1221-1231`).
+/// (`receiver.c:1365-1375`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InplaceResolution {
     /// Resolve by path.
@@ -72,14 +72,14 @@ impl InplaceResolution {
         match self {
             Self::Direct => {
                 use std::os::unix::fs::OpenOptionsExt as _;
-                // upstream: receiver.c:229 - O_NOFOLLOW refuses a symlink at the
+                // upstream: receiver.c:250 - O_NOFOLLOW refuses a symlink at the
                 // leaf, so the mode dance below cannot be redirected.
                 fs::OpenOptions::new()
                     .read(true)
                     .custom_flags(libc::O_NOFOLLOW)
                     .open(path)
             }
-            // upstream: rsync-3.5.2/receiver.c:218-243 `open_readonly_inplace()`
+            // upstream: receiver.c:252-277 `open_readonly_inplace()`
             // - the walked parent and an `O_NOFOLLOW` leaf, the walked form of
             // exactly the same open.
             Self::OperatorWalk => crate::owner_walk::operator_open_basis_read(path),
@@ -100,7 +100,7 @@ impl InplaceResolution {
     ) -> io::Result<fs::File> {
         #[cfg(unix)]
         if self == Self::OperatorWalk {
-            // upstream: receiver.c:1222 - `secure_recv_open(fnametmp,
+            // upstream: receiver.c:1366 - `secure_recv_open(fnametmp,
             // O_WRONLY|O_CREAT, 0600, one_inplace)`. The final mode comes from
             // `set_file_attrs()` after the transfer, so 0600 is what the file
             // wears only while it is being written.
@@ -108,7 +108,7 @@ impl InplaceResolution {
         }
         let mut options = fs::OpenOptions::new();
         options.create(create).write(true).truncate(truncate);
-        // upstream: receiver.c:1224 - `do_open(fnametmp, O_WRONLY|O_CREAT,
+        // upstream: receiver.c:1368 - `do_open(fnametmp, O_WRONLY|O_CREAT,
         // 0600)`. A file this open creates stays owner-only until
         // `set_file_attrs()` applies its final mode.
         #[cfg(unix)]
@@ -126,7 +126,7 @@ impl InplaceResolution {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/receiver.c:1212-1241` - the chain in full.
+/// - `receiver.c:1356-1385` - the chain in full.
 ///
 /// # Errors
 ///
@@ -153,7 +153,7 @@ pub(crate) fn inplace_chain(
 ) -> io::Result<fs::File> {
     let opened = open_write(true);
 
-    // upstream: receiver.c:1228-1235 - "Maybe the error was due to
+    // upstream: receiver.c:1372-1379 - "Maybe the error was due to
     // protected_regular setting?" Under that sysctl the kernel refuses an
     // O_CREAT open of an existing file we do not own in a sticky,
     // world-writable directory. The file exists on this path, so drop O_CREAT.
@@ -163,7 +163,7 @@ pub(crate) fn inplace_chain(
         other => other,
     };
 
-    // upstream: receiver.c:1236-1241 - the read-only-destination arm. NOT
+    // upstream: receiver.c:1380-1385 - the read-only-destination arm. NOT
     // platform-gated: a read-only file is an EACCES everywhere.
     #[cfg(unix)]
     let opened = match opened {

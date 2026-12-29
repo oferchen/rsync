@@ -15,7 +15,7 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:933-935` - `parse_filter_str(&daemon_filter_list,
+/// - `clientserver.c:973-975` - `parse_filter_str(&daemon_filter_list,
 ///   lp_filter(i), rule_template(FILTRULE_WORD_SPLIT), ...)`
 /// - `exclude.c:1553-1590` - the `FILTRULE_MERGE_FILE` arm that reads the file
 /// - `exclude.c:1541-1550` - `FILTRULE_CLEAR_LIST` pops the accumulated list
@@ -117,7 +117,7 @@ fn daemon_filter_merge_applies_the_named_files_rules() {
 /// A merge file the daemon cannot read REFUSES the module.
 ///
 /// upstream: `XFLG_FATAL_ERRORS` makes the failed open `exit_cleanup(RERR_FILEIO)`
-/// (exclude.c:1703-1719). oc served the module with the operator's rules
+/// (exclude.c:1721-1737). oc served the module with the operator's rules
 /// silently absent, which is the same exposure as the row above with no
 /// configuration error to notice.
 #[cfg(unix)]

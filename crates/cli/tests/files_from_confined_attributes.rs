@@ -11,8 +11,8 @@
 //! `OC_RSYNC_UPSTREAM_COMPAT=1`), 3.5.2 runs each cell as well, at both ends
 //! and at one end each, against the same expectation.
 //!
-//! upstream: syscall.c:449-462 `ona_open()` reads `getcwd()` under
-//! `--confine-root`; flist.c:403-436 `filesfrom_link_stat()`; flist.c:2501-2505
+//! upstream: syscall.c:520-533 `ona_open()` reads `getcwd()` under
+//! `--confine-root`; flist.c:422-455 `filesfrom_link_stat()`; flist.c:2578-2582
 //! `send_implied_dirs()` keeps the walk on for the parents.
 #![cfg(unix)]
 

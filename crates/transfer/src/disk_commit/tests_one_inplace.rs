@@ -1,9 +1,9 @@
 //! The disk thread's `one_inplace` output: the partial-dir basis rewritten in
 //! place, sized to the received length and renamed onto the destination.
 //!
-//! upstream: receiver.c:1153-1155 (`one_inplace`), :1212-1244 (the output is
-//! `partialptr`, opened through `secure_recv_open(..., one_inplace)`), :668-671
-//! (`inplace_sizing` truncation) and :1302-1335 (the commit and the failure
+//! upstream: receiver.c:1294-1296 (`one_inplace`), :1356-1388 (the output is
+//! `partialptr`, opened through `secure_recv_open(..., one_inplace)`), :700-704
+//! (`inplace_sizing` truncation) and :1462-1495 (the commit and the failure
 //! arms).
 
 use std::fs;
@@ -98,7 +98,7 @@ fn one_inplace_rewrites_the_partial_file_and_renames_it_onto_the_destination() {
 
 /// WHY: the partial-dir path is opened through the ownership walk, which never
 /// follows a symlink at the leaf - even one the receiver owns
-/// (receiver.c:131-150 opens the leaf `O_NOFOLLOW`). Opening it by path would
+/// (receiver.c:141-171 opens the leaf `O_NOFOLLOW`). Opening it by path would
 /// write the received data through the link.
 #[test]
 fn one_inplace_refuses_a_symlink_at_the_partial_file() {
@@ -126,7 +126,7 @@ fn one_inplace_refuses_a_symlink_at_the_partial_file() {
 
 /// WHY: a one_inplace update that fails verification stays in the partial
 /// file it was written in, at its received length, and the destination is
-/// left alone (receiver.c:1318-1335 neither keeps nor unlinks it).
+/// left alone (receiver.c:1478-1495 neither keeps nor unlinks it).
 #[test]
 fn one_inplace_verification_failure_leaves_the_update_in_the_partial_file() {
     let _registry_lock = test_support::cleanup_registry_test_guard();

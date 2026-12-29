@@ -7,7 +7,7 @@
 //! headers for literal data, relative/absolute block-match tokens, and run-length
 //! encoding for consecutive blocks.
 //!
-//! ## Wire Format Reference (upstream token.c lines 321-329)
+//! ## Wire Format Reference (upstream token.c lines 334-341)
 //!
 //! ```text
 //! END_FLAG      = 0x00  - end of file marker
@@ -83,7 +83,7 @@ enum TestToken {
 // Section 1: Golden byte tests - verify decoder handles upstream wire format
 
 /// Upstream rsync signals end-of-file with a single END_FLAG (0x00) byte.
-/// Reference: token.c line 462 `write_byte(f, END_FLAG)`.
+/// Reference: token.c line 474 `write_byte(f, END_FLAG)`.
 #[test]
 fn golden_end_flag_is_single_zero_byte() {
     let data = [END_FLAG];
@@ -95,7 +95,7 @@ fn golden_end_flag_is_single_zero_byte() {
 }
 
 /// TOKEN_LONG (0x20) encodes an absolute block index as a 4-byte LE integer.
-/// Reference: token.c line 391 `write_byte(f, TOKEN_LONG); write_int(f, run_start)`.
+/// Reference: token.c lines 403-404 `write_byte(f, TOKEN_LONG); write_int(f, run_start)`.
 ///
 /// For block index 42: [0x20, 42, 0, 0, 0, END_FLAG]
 #[test]
@@ -122,7 +122,7 @@ fn golden_token_long_large_index() {
 
 /// TOKEN_REL (0x80 + offset) encodes a relative block index in the low 6 bits.
 /// rx_token starts at 0, so TOKEN_REL + 5 means block 5.
-/// Reference: token.c line 589 `rx_token += flag & 0x3f`.
+/// Reference: token.c lines 537-540 `incr = flag & 0x3f; rx_token += incr`.
 #[test]
 fn golden_token_rel_offset_5() {
     let data = [
@@ -159,7 +159,7 @@ fn golden_token_rel_max_offset_63() {
 /// by a 16-bit LE run count. The first token is run_start, then run_count
 /// additional consecutive tokens follow.
 ///
-/// Reference: token.c lines 391-397.
+/// Reference: token.c lines 403-409.
 ///
 /// Upstream sends: write_byte(f, TOKENRUN_LONG); write_int(f, run_start);
 /// write_byte(f, n); write_byte(f, n >> 8);
@@ -185,7 +185,7 @@ fn golden_tokenrun_long_3_consecutive_from_100() {
 }
 
 /// TOKENRUN_REL (0xC0 + offset) encodes a relative block index + 16-bit run count.
-/// Reference: token.c lines 589-598.
+/// Reference: token.c lines 537-556.
 ///
 /// rx_token starts at 0. TOKENRUN_REL + 10 means rx_token += 10 = 10,
 /// then read 2 bytes for run count.
@@ -206,7 +206,7 @@ fn golden_tokenrun_rel_from_10_count_2() {
 /// After receiving block N, the decoder increments rx_token to N+1.
 /// The next TOKEN_REL offset is relative to that new rx_token.
 ///
-/// Reference: token.c line 589 `rx_token += flag & 0x3f` then line 599
+/// Reference: token.c lines 537-540 `rx_token += incr` then line 556
 /// `return -1 - rx_token` (and rx_token is incremented after).
 #[test]
 fn golden_two_token_rel_accumulating() {
@@ -236,7 +236,7 @@ fn golden_token_rel_then_tokenrun_rel() {
 /// DEFLATED_DATA header format: first byte = 0x40 | (len >> 8),
 /// second byte = len & 0xFF. Maximum length is 16383 (14 bits).
 ///
-/// Reference: token.c lines 325, 451-453:
+/// Reference: token.c lines 337, 463-465:
 /// `obuf[0] = DEFLATED_DATA + (n >> 8); obuf[1] = n;`
 #[test]
 fn golden_deflated_data_header_length_encoding() {
@@ -257,7 +257,7 @@ fn golden_deflated_data_header_length_encoding() {
 /// Verify the DEFLATED_DATA flag byte is recognized correctly even when
 /// the length bits vary. The flag check is `(flag & 0xC0) == DEFLATED_DATA`.
 ///
-/// Reference: token.c line 535 `if ((flag & 0xC0) == DEFLATED_DATA)`.
+/// Reference: token.c line 605 `if ((flag & 0xC0) == DEFLATED_DATA)`.
 #[test]
 fn golden_deflated_data_flag_mask() {
     // DEFLATED_DATA = 0x40. Any byte with bits [7:6] == 01 is DEFLATED_DATA.
@@ -278,7 +278,7 @@ fn golden_deflated_data_flag_mask() {
 /// rsync sends: a DEFLATED_DATA header followed by raw deflate data (no zlib
 /// header), with the 4-byte sync marker stripped.
 ///
-/// Reference: token.c lines 440-455: compress with Z_SYNC_FLUSH, strip trailing
+/// Reference: token.c lines 445-466: compress with Z_SYNC_FLUSH, strip trailing
 /// 0x00 0x00 0xFF 0xFF, write DEFLATED_DATA header + compressed bytes.
 #[test]
 fn golden_deflated_data_with_real_compressed_content() {
@@ -377,7 +377,7 @@ fn golden_mixed_literal_and_block_match() {
 // Section 2: Encoder format tests - verify our encoder produces upstream format
 
 /// Verify the encoder writes END_FLAG (0x00) as the final byte.
-/// Reference: token.c line 462 `write_byte(f, END_FLAG)`.
+/// Reference: token.c line 474 `write_byte(f, END_FLAG)`.
 #[test]
 fn encoder_end_marker_is_zero_byte() {
     let mut encoder = CompressedTokenEncoder::new(CompressionLevel::Default, 31);
@@ -394,7 +394,7 @@ fn encoder_end_marker_is_zero_byte() {
 
 /// Verify single block match at index 0 uses TOKEN_REL encoding.
 /// When run_start=0 and last_run_end=0, relative offset r=0, which fits in 6 bits.
-/// Reference: token.c line 389 `if (r >= 0 && r <= 63)`.
+/// Reference: token.c line 400 `if (r >= 0 && r <= 63)`.
 #[test]
 fn encoder_single_block_uses_token_rel() {
     let mut encoder = CompressedTokenEncoder::new(CompressionLevel::Default, 31);
@@ -410,7 +410,7 @@ fn encoder_single_block_uses_token_rel() {
 
 /// Verify consecutive blocks use TOKENRUN_REL encoding.
 /// Blocks 0,1,2: run_start=0, last_token=2, n=2, r=0.
-/// Reference: token.c lines 389-397.
+/// Reference: token.c lines 400-409.
 #[test]
 fn encoder_consecutive_blocks_use_tokenrun_rel() {
     let mut encoder = CompressedTokenEncoder::new(CompressionLevel::Default, 31);
@@ -430,7 +430,7 @@ fn encoder_consecutive_blocks_use_tokenrun_rel() {
 
 /// Verify block with index > 63 from initial position uses TOKEN_LONG.
 /// When r = run_start - last_run_end > 63, absolute encoding is needed.
-/// Reference: token.c line 391 `write_byte(f, TOKEN_LONG); write_int(f, run_start)`.
+/// Reference: token.c lines 403-404 `write_byte(f, TOKEN_LONG); write_int(f, run_start)`.
 #[test]
 fn encoder_large_offset_uses_token_long() {
     let mut encoder = CompressedTokenEncoder::new(CompressionLevel::Default, 31);
@@ -507,7 +507,7 @@ fn encoder_literal_produces_deflated_data_header() {
 }
 
 /// Verify the encoder correctly handles the run length limit of 65536.
-/// Upstream: token.c line 384 `token >= run_start + 65536`.
+/// Upstream: token.c line 396 `token >= run_start + 65536`.
 /// A run of exactly 65536 consecutive blocks should fit in one TOKENRUN.
 /// A run of 65537 would need to be split.
 #[test]
@@ -704,7 +704,7 @@ fn roundtrip_mixed_relative_and_absolute_blocks() {
 /// Verify that encoder reuse across files produces valid streams.
 /// Upstream rsync reuses the same compressor across files in a transfer,
 /// calling deflateReset() between files.
-/// Reference: token.c lines 363-378.
+/// Reference: token.c lines 375-393.
 #[test]
 fn encoder_reuse_across_files() {
     let mut encoder = CompressedTokenEncoder::new(CompressionLevel::Default, 31);
@@ -795,7 +795,7 @@ fn roundtrip_two_full_chunks() {
 }
 
 /// All compression levels produce decodable output for the same input.
-/// Reference: token.c line 369 `deflateInit2(&tx_strm, per_file_default_level, ...)`.
+/// Reference: token.c line 381 `deflateInit2(&tx_strm, per_file_default_level, ...)`.
 #[test]
 fn all_compression_levels_roundtrip() {
     use std::num::NonZeroU8;
@@ -851,7 +851,7 @@ fn protocol_version_30_and_31_both_produce_valid_wire_format() {
 /// rx_token becomes N+1. Multiple TOKEN_REL encodings in sequence must
 /// each account for this increment.
 ///
-/// Reference: token.c line 599 `return -1 - rx_token;` - the decoder
+/// Reference: token.c line 566 `return -1 - rx_token;` - the decoder
 /// returns the token value and the caller (in upstream) knows that
 /// rx_token has already been incremented.
 #[test]
@@ -881,7 +881,7 @@ fn golden_rx_token_accumulation_chain() {
 /// Example: TOKENRUN_REL with rx_token=0 and n=4 produces blocks 0,1,2,3,4
 /// (5 total = 1 initial + 4 from run).
 ///
-/// Reference: token.c lines 594-598, 618-622.
+/// Reference: token.c lines 548-554, 559-567.
 #[test]
 fn golden_run_count_is_additional_tokens() {
     let data = [
@@ -913,7 +913,7 @@ fn golden_max_run_count_65535() {
 /// a 16-bit LE run count. This matches upstream's `write_int(f, run_start)`
 /// followed by `write_byte(f, n); write_byte(f, n >> 8)`.
 ///
-/// Reference: token.c lines 391-397.
+/// Reference: token.c lines 403-409.
 #[test]
 fn golden_tokenrun_long_wire_format() {
     // run_start = 0x00001000 = 4096, n = 0x0100 = 256
@@ -939,7 +939,7 @@ fn golden_tokenrun_long_wire_format() {
 /// and `(flag >> 6) & 1 = 0` means no run. For TOKENRUN_REL (0xC0-0xFF),
 /// flag >> 6 = 3, and `(flag >> 6) & 1 = 1` means there IS a run.
 ///
-/// Reference: token.c lines 589-598.
+/// Reference: token.c lines 536-554.
 #[test]
 fn golden_flag_bit_extraction() {
     // TOKEN_REL range: 0x80..=0xBF
@@ -960,7 +960,7 @@ fn golden_flag_bit_extraction() {
 /// Verify the upstream distinction between TOKEN_LONG (0x20) and
 /// TOKENRUN_LONG (0x21): they differ only in bit 0.
 ///
-/// Reference: token.c lines 323-324.
+/// Reference: token.c lines 335-336.
 #[test]
 fn golden_token_long_vs_tokenrun_long_bit0() {
     assert_eq!(TOKEN_LONG & 0xFE, TOKENRUN_LONG & 0xFE);

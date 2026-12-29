@@ -18,8 +18,8 @@ use super::types::SourceMetadataResult;
 /// Whether this operand's trailing DOTDIR marker still governs its own stat.
 ///
 /// Under `--relative` the marker rides on the name upstream stats directly
-/// (`flist.c:2892-2897` strips it and records it in `name_type`). Without
-/// `--relative` upstream splits the operand at its last `/` (`flist.c:2858-2869`),
+/// (`flist.c:2980-2985` strips it and records it in `name_type`). Without
+/// `--relative` upstream splits the operand at its last `/` (`flist.c:2935-2946`),
 /// so a trailing marker makes the WHOLE operand the directory
 /// `change_pathname()` chdir()s into before `.` is stat'd - and that chdir
 /// follows symlinks and demands a real directory, which is exactly what the
@@ -32,8 +32,8 @@ fn marker_governs_operand_stat(context: &CopyContext, source: &SourceSpec) -> bo
 /// trailing DOTDIR marker removed.
 ///
 /// Upstream keeps TWO facts about a command-line operand apart: the name it
-/// works on (`fbuf`, stripped of the marker at `flist.c:2892-2897`) and
-/// `name_type`, the marker itself (`flist.c:117-120` - `NORMAL_NAME`,
+/// works on (`fbuf`, stripped of the marker at `flist.c:2980-2985`) and
+/// `name_type`, the marker itself (`flist.c:121-124` - `NORMAL_NAME`,
 /// `SLASH_ENDING_NAME`, `DOTDIR_NAME`). `SourceSpec::copy_contents` is oc's
 /// `name_type != NORMAL_NAME`, so the marker survives the strip.
 ///
@@ -63,20 +63,20 @@ pub(super) fn operand_stat_path<'a>(
 
 /// Stats a source operand the way upstream's `link_stat()` does.
 ///
-/// `flist.c:2937` feeds the operand's marker into the stat as the second
+/// `flist.c:3030` feeds the operand's marker into the stat as the second
 /// disjunct of `follow_dirlinks`:
 ///
 /// ```text
 /// link_stat(fbuf, &st, copy_dirlinks || name_type != NORMAL_NAME)
 /// ```
 ///
-/// and `link_stat()` itself (`flist.c:511-526`) is a two-step, not one
+/// and `link_stat()` itself (`flist.c:533-548`) is a two-step, not one
 /// decision: it lstat()s first, and replaces that result with the stat ONLY
 /// when the target is a directory. A symlink to a file, a dangling symlink, or
 /// a plain non-directory operand therefore keeps its lstat result and is
 /// transferred as itself - which is what distinguishes this from `--copy-links`.
 ///
-/// Upstream's `copy_links` short-circuit (`flist.c:517`) is applied only to a
+/// Upstream's `copy_links` short-circuit (`flist.c:536`) is applied only to a
 /// marked operand. Every other operand keeps reaching
 /// [`resolve_effective_metadata`], which already reproduces both it and the
 /// dir-only `--copy-dirlinks` rule from the lstat result returned here; the
@@ -92,7 +92,7 @@ pub(super) fn operand_link_stat(
         // ENOENT, and ERROR_FILE_NOT_FOUND on Windows.
         return Err(io::Error::from_raw_os_error(2));
     }
-    // upstream: rsync-3.5.2/flist.c:468-469 `scan_link_stat()` - a
+    // upstream: flist.c:487-488 `scan_link_stat()` - a
     // `--files-from` entry is stat'd through the ownership walk, following a
     // leaf symlink only for a marked (directory) entry since the walk is
     // inactive under `--copy-dirlinks`.
@@ -125,7 +125,7 @@ pub(super) fn operand_link_stat(
 /// Call this only after the operand's own stat failed: one that succeeds has
 /// passed through the directory.
 ///
-/// upstream: flist.c:2860-2881 splits the operand, flist.c:2927-2938 enters the
+/// upstream: flist.c:2937-2958 splits the operand, flist.c:3004-3015 enters the
 /// directory.
 pub(super) fn operand_dir_failure(
     context: &CopyContext,
@@ -152,7 +152,7 @@ pub(super) fn fetch_source_metadata(
     relative_root: Option<&Path>,
     metadata_start: Instant,
 ) -> Result<SourceMetadataResult, LocalCopyError> {
-    // upstream: flist.c:2925-2932 - the operand's `dir` half is entered before
+    // upstream: flist.c:3002-3009 - the operand's `dir` half is entered before
     // its `.` half is stat'd, so this precedes `link_stat` and `--missing-args`.
     if !context.sender_options().relative_paths_enabled()
         && let Some((dir, error)) = operand_change_dir_failure(source.path())

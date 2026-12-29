@@ -7,14 +7,14 @@
 
 /// Extracts the client's forwarded `--timeout=N` from the transfer argv.
 ///
-/// upstream: `options.c:3034-3037` - `server_options()` emits `--timeout=%d` whenever the
+/// upstream: `options.c:3523-3526` - `server_options()` emits `--timeout=%d` whenever the
 /// client has `io_timeout` set, and the daemon's own `parse_arguments()` run
 /// over the received argv lands it in the global `io_timeout`, which
-/// `options.c:2520 set_io_timeout(io_timeout)` then arms. oc's daemon has no
+/// `options.c:2991 set_io_timeout(io_timeout)` then arms. oc's daemon has no
 /// such global, so the value is read back out of the argv here.
 ///
 /// A non-positive or unparsable value yields `None`: upstream parses `--timeout`
-/// as a plain `int`, and `io.c:1284-1289 set_io_timeout()` clamps a negative to
+/// as a plain `int`, and `io.c:1380-1385 set_io_timeout()` clamps a negative to
 /// `0`, which is "no timeout" - the same thing `None` means here.
 fn client_io_timeout_from_args(client_args: &[String]) -> Option<NonZeroU64> {
     client_args
@@ -28,7 +28,7 @@ fn client_io_timeout_from_args(client_args: &[String]) -> Option<NonZeroU64> {
 
 /// Reconciles the client's forwarded `--timeout` with the module's `timeout`.
 ///
-/// upstream: `clientserver.c:1297-1298` in `rsync_module()`:
+/// upstream: `clientserver.c:1333-1334` in `rsync_module()`:
 ///
 /// ```c
 /// if (lp_timeout(module_id) && (!io_timeout || lp_timeout(module_id) < io_timeout))
@@ -62,7 +62,7 @@ fn apply_io_timeout(stream: &DaemonStream, timeout: Option<NonZeroU64>) -> io::R
         stream.set_write_timeout(Some(duration))?;
     } else {
         // When the module sets no `timeout`, the data phase is untimed, matching
-        // upstream's `io_timeout = 0` default (options.c:107; io.c:244
+        // upstream's `io_timeout = 0` default (options.c:112; io.c:250
         // check_timeout() short-circuits the timeout check when unset). Clearing both directions
         // is defensive: it guarantees the accepted socket carries no inherited
         // I/O deadline into the delta phase, so a legitimately slow but live
@@ -86,7 +86,7 @@ fn apply_module_timeout(stream: &DaemonStream, module: &ModuleDefinition) -> io:
 /// Re-arms the connection with `min(client --timeout, module timeout)` and
 /// returns the value, for the handshake's keep-alive and `MSG_IO_TIMEOUT`.
 ///
-/// upstream: `clientserver.c:1297-1298` - see [`effective_io_timeout`].
+/// upstream: `clientserver.c:1333-1334` - see [`effective_io_timeout`].
 fn apply_effective_io_timeout(
     stream: &DaemonStream,
     module: &ModuleDefinition,
@@ -121,8 +121,8 @@ enum BindAddressFailure {
 impl BindAddressFailure {
     /// The exit-10 error rsync 3.5.2 reports for this failure.
     ///
-    /// upstream: socket.c:574-578 and :651-655 open_socket_in(), then
-    /// socket.c:706-707 start_accept_loop() `exit_cleanup(RERR_SOCKETIO)`.
+    /// upstream: socket.c:575-579 and :652-656 open_socket_in(), then
+    /// socket.c:707-708 start_accept_loop() `exit_cleanup(RERR_SOCKETIO)`.
     fn into_error(self, port: u16) -> DaemonError {
         let text = match self {
             Self::Lookup { address, reason } => {
@@ -288,14 +288,14 @@ fn parse_module_definition(
     // config-file module, kept in step here so the two parse entry points
     // cannot disagree about what a relative `path` means.
     //
-    // upstream: `normalize_path` (util1.c:1500-1521) makes a non-`/` path
+    // upstream: `normalize_path` (util1.c:1622-1643) makes a non-`/` path
     // absolute by joining it onto `curr_dir`, and `rsync_module()` routes both
-    // the chroot and no-chroot arms through it (clientserver.c:897-918).
+    // the chroot and no-chroot arms through it (clientserver.c:937-958).
     // Upstream's config parser has no absolute-path requirement at all.
     //
     // The bare root `/` is already absolute and is preserved verbatim:
     // upstream treats it as a legitimate module path under either `use chroot`
-    // setting (loadparm.c:562-568 P_PATH preserves it; clientserver.c serves from it
+    // setting (loadparm.c:580-586 P_PATH preserves it; clientserver.c serves from it
     // directly when chroot is off and chroots into it as a no-op when on).
     if !module_path_is_absolute(&module.path) {
         let current_dir = std::env::current_dir().map_err(|err| {
@@ -306,7 +306,7 @@ fn parse_module_definition(
         })?;
         // `normalize_path` cleans after it joins: `clean_fname(path,
         // CFN_COLLAPSE_DOT_DOT_DIRS | CFN_DROP_TRAILING_DOT_DIR)`
-        // (util1.c:1515). Without it `path = ./data` would resolve to
+        // (util1.c:1637). Without it `path = ./data` would resolve to
         // `<cwd>/./data` and carry the `.` into every derived path.
         module.path = filters::collapse_dot_dot_dirs(&current_dir.join(&module.path));
     }
@@ -410,7 +410,7 @@ fn apply_inline_module_options(
             .split_once('=')
             .ok_or_else(|| config_error(format!("module option '{option}' is missing '='")))?;
 
-        // upstream: loadparm.c:401 strwiEQ ignores case and whitespace, so
+        // upstream: loadparm.c:405 strwiEQ ignores case and whitespace, so
         // `read only`, `readonly` and `Read Only` name one parameter and
         // `read-only` names none.
         let key = normalize_param_name(key_raw);

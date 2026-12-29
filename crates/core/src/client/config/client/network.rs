@@ -15,7 +15,7 @@ impl ClientConfig {
     /// Returns the `--port=PORT` default for daemon targets that name no port.
     ///
     /// `None` means the operator supplied no `--port`, so the connection falls
-    /// back to 873 (upstream `RSYNC_PORT`, `main.c:1614`).
+    /// back to 873 (upstream `RSYNC_PORT`, `main.c:1804`).
     #[must_use]
     #[doc(alias = "--port")]
     pub const fn daemon_port(&self) -> Option<u16> {
@@ -155,7 +155,7 @@ impl ClientConfig {
     /// that many seconds. Upstream applies the same `io_timeout` uniformly to
     /// every transport (the SSH pipe included) via `set_io_timeout(io_timeout)`.
     ///
-    /// upstream: options.c:2575 `set_io_timeout(io_timeout)`, io.c:1291 `set_io_timeout()`.
+    /// upstream: options.c:2991 `set_io_timeout(io_timeout)`, io.c:1380 `set_io_timeout()`.
     #[must_use]
     pub fn ssh_io_timeout(&self) -> Option<std::time::Duration> {
         self.timeout
@@ -199,8 +199,8 @@ impl ClientConfig {
     /// `--rsh`/`-e` only. A shell that is merely the `RSYNC_RSH` default
     /// leaves a daemon operand on the TCP socket.
     ///
-    /// upstream: main.c:1505 `daemon_connection = shell_cmd ? 1 : -1`, where
-    /// only `-e` sets `shell_cmd` (options.c:840).
+    /// upstream: main.c:1633 `daemon_connection = shell_cmd ? 1 : -1`, where
+    /// only `-e` sets `shell_cmd` (options.c:889).
     pub fn daemon_remote_shell(&self) -> Option<&[OsString]> {
         if self.remote_shell_from_env {
             None
@@ -263,7 +263,7 @@ impl ClientConfig {
     /// old-args, and `None` uses the default (disabled unless `RSYNC_OLD_ARGS`
     /// is set in the environment).
     ///
-    /// upstream: options.c:1791 OPT_OLD_ARGS, `RSYNC_OLD_ARGS` env var.
+    /// upstream: options.c:2023 OPT_OLD_ARGS, `RSYNC_OLD_ARGS` env var.
     #[doc(alias = "--old-args")]
     #[doc(alias = "--no-old-args")]
     pub const fn old_args(&self) -> Option<u8> {
@@ -369,7 +369,7 @@ mod tests {
     fn ssh_io_timeout_maps_positive_timeout_to_seconds() {
         // WHY: --timeout N must reach the SSH stall watchdog so a hung remote
         // aborts after N seconds instead of hanging the client forever.
-        // upstream: options.c:832 --timeout sets io_timeout; options.c:2575
+        // upstream: options.c:881 --timeout sets io_timeout; options.c:2991
         // set_io_timeout applies it to every transport, the SSH pipe included.
         let mut config = default_config();
         config.timeout = TransferTimeout::Seconds(std::num::NonZeroU64::new(45).unwrap());
@@ -383,7 +383,7 @@ mod tests {
     fn ssh_io_timeout_absent_or_disabled_stays_off() {
         // WHY: io_timeout == 0 (unset or --no-timeout) disables the check, so
         // the SSH watchdog must remain in its default-off state and never abort
-        // an otherwise-healthy transfer. upstream: io.c:244 - `check_timeout()`
+        // an otherwise-healthy transfer. upstream: io.c:250 - `check_timeout()`
         // returns immediately on `if (!io_timeout)`.
         let default = default_config();
         assert_eq!(default.ssh_io_timeout(), None);
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn daemon_remote_shell_is_an_explicit_shell_only() {
-        // upstream: main.c:1505 `daemon_connection = shell_cmd ? 1 : -1` -
+        // upstream: main.c:1633 `daemon_connection = shell_cmd ? 1 : -1` -
         // RSYNC_RSH never sets shell_cmd, so it must not move a daemon
         // operand off the socket, while a spawned shell still uses it.
         let explicit = ClientConfig::builder().set_remote_shell(["rsh"]).build();

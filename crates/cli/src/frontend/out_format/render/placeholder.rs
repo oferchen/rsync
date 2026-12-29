@@ -21,7 +21,7 @@ use super::itemize::format_itemized_changes;
 
 /// Returns the `%L` connector for an event carrying a target in its metadata.
 ///
-/// upstream: log.c:760-776 - `%L` renders ` -> %s` when the entry itself is a
+/// upstream: log.c:955-971 - `%L` renders ` -> %s` when the entry itself is a
 /// symlink (`S_ISLNK`) and ` => %s` for a hard-link xname (`=> leader`). A
 /// hard-linked symlink is still a symlink, so it uses ` -> `; only a hard-linked
 /// regular file uses ` => `.
@@ -88,7 +88,7 @@ pub(super) fn render_placeholder_value(
             Some(format_out_format_permissions(event.metadata()).into_bytes())
         }
         OutFormatPlaceholder::SymlinkTarget => {
-            // upstream: log.c:761-763 - `%L` renders the hard-link leader
+            // upstream: log.c:956-958 - `%L` renders the hard-link leader
             // (`hlink`) before the symlink target: `if (hlink && *hlink) { n =
             // hlink; " => " }`. A remote pull carries the leader in
             // `hardlink_leader`; a local copy routes it through the metadata
@@ -108,7 +108,7 @@ pub(super) fn render_placeholder_value(
                         rendered.extend_from_slice(&escape_path(target, escape));
                         Some(rendered)
                     }
-                    // upstream: log.c:760-772 - the `case 'L'` else-branch sets n
+                    // upstream: log.c:955-967 - the `case 'L'` else-branch sets n
                     // = "" for a non-link/non-hardlink entry. With no width
                     // modifier upstream breaks with the empty string (matched here
                     // by returning None); with a width modifier it copies four
@@ -123,7 +123,7 @@ pub(super) fn render_placeholder_value(
             }
         }
         OutFormatPlaceholder::CurrentTime => Some(format_current_timestamp().into_bytes()),
-        // upstream: log.c:685-688 - `case 'U'` renders `uid_ndx ? F_OWNER : 0`,
+        // upstream: log.c:880-883 - `case 'U'` renders `uid_ndx ? F_OWNER : 0`,
         // so the numeric uid appears only under `-o`/`--owner`; otherwise `0`.
         OutFormatPlaceholder::OwnerUid => Some(
             if context.preserve_owner {
@@ -136,10 +136,10 @@ pub(super) fn render_placeholder_value(
             }
             .into_bytes(),
         ),
-        // upstream: log.c:691-693 - `case 'G'` renders the literal "DEFAULT"
+        // upstream: log.c:886-888 - `case 'G'` renders the literal "DEFAULT"
         // when `!gid_ndx || file->flags & FLAG_SKIP_GROUP`; only an available
         // gid under `-g`/`--group` is formatted numerically. This differs from
-        // `%U` (log.c:600-605), which renders 0 for an unavailable uid.
+        // `%U` (log.c:880-885), which renders 0 for an unavailable uid.
         OutFormatPlaceholder::OwnerGid => Some(
             if context.preserve_group {
                 event
@@ -175,14 +175,14 @@ pub(super) fn render_placeholder_value(
 /// local-copy path transfers are always whole-file, so the header is empty
 /// (count=0) and its size is the constant 16 bytes the sender reads back.
 ///
-/// upstream: rsync.h:1023 `struct sum_struct`; io.c:2302 `write_sum_head()`,
+/// upstream: rsync.h:1056 `struct sum_struct`; io.c:2430 `write_sum_head()`,
 /// which emits `s2length` only for `protocol_version >= 27` (always true for
 /// the protocol range oc-rsync speaks).
 const SUM_HEAD_WIRE_BYTES: u64 = 16;
 
 /// Resolves the byte count for `%b` / `%c`.
 ///
-/// upstream: log.c:789-796 - both render 0 unless the entry was transferred
+/// upstream: log.c:984-991 - both render 0 unless the entry was transferred
 /// (`iflags & ITEM_TRANSFER`). Otherwise `(!!am_sender) ^ (*p == 'c')` picks
 /// `total_data_written - initial_data_written` or `total_data_read -
 /// initial_data_read`, the logging role's payload bytes since
@@ -208,7 +208,7 @@ fn transfer_byte_count(
             transferred
         };
     }
-    // upstream: sender.c:645-648 - a dry run logs the item straight after
+    // upstream: sender.c:696-699 - a dry run logs the item straight after
     // remember_initial_stats(), before anything is read or written.
     if !matches!(event.kind(), ClientEventKind::DataCopied) || context.dry_run() {
         return 0;
@@ -221,8 +221,8 @@ fn transfer_byte_count(
 }
 
 /// Renders `%n`: the transfer-relative name, with a trailing slash for a
-/// directory (upstream `log.c:756-757`). It is the sender's name, which keeps
-/// the leading `/` of an absolute `--relative` operand (`flist.c:2887-2888`).
+/// directory (upstream `log.c:951-952`). It is the sender's name, which keeps
+/// the leading `/` of an absolute `--relative` operand (`flist.c:2964-2965`).
 fn render_name(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
     let mut rendered = escape_name(&event.sender_name(), escape);
     if rendered.last() != Some(&b'/')
@@ -241,7 +241,7 @@ fn render_name(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
 
 /// Renders `%f`: on a push the full source-side path the sender supplied
 /// (upstream `pathjoin(F_PATHNAME(file), f_name(file))` with a single leading
-/// `/` stripped, `log.c:640-663`), otherwise the transfer-relative name. Unlike `%n`, no
+/// `/` stripped, `log.c:920-943`), otherwise the transfer-relative name. Unlike `%n`, no
 /// trailing slash is appended for directories.
 fn render_full_path(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
     let path = match event.source_prefix() {
@@ -249,7 +249,7 @@ fn render_full_path(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
         None => event.relative_path(),
     };
     let mut rendered = escape_name(path, escape);
-    // upstream: log.c:747-748 - `%f` strips a single leading '/' from the joined path.
+    // upstream: log.c:942-943 - `%f` strips a single leading '/' from the joined path.
     if rendered.first() == Some(&b'/') {
         rendered.remove(0);
     }
@@ -291,7 +291,7 @@ fn format_out_format_permissions(metadata: Option<&ClientEntryMetadata>) -> Stri
 
 /// Maps a transfer event to upstream's `%o` operation word.
 ///
-/// upstream: log.c:716-718 `case 'o': n = op` - `op` is `"del."` for a deletion
+/// upstream: log.c:911-913 `case 'o': n = op` - `op` is `"del."` for a deletion
 /// (`log_delete`) and otherwise the transfer direction `s_or_r` from
 /// `log_item`: `"recv"` on the receiving client (a pull) and `"send"` otherwise
 /// (a push or a local copy). This split differs from the `<`/`>` itemize arrow -

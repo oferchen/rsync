@@ -1,8 +1,8 @@
 /// The `RSYNC_*` connection variables a daemon parameter can reference.
 ///
 /// Upstream sets these on the daemon process as the session reaches each one
-/// (clientserver.c:757 `RSYNC_MODULE_NAME`, :770-771 `RSYNC_HOST_NAME` and
-/// `RSYNC_HOST_ADDR`, :815 `RSYNC_USER_NAME`, :920 `RSYNC_MODULE_PATH`), and
+/// (clientserver.c:797 `RSYNC_MODULE_NAME`, :810-811 `RSYNC_HOST_NAME` and
+/// `RSYNC_HOST_ADDR`, :855 `RSYNC_USER_NAME`, :960 `RSYNC_MODULE_PATH`), and
 /// every string parameter is expanded through `getenv` when it is first read.
 /// oc does not modify its own environment, so it carries the values here; a
 /// field left `None` is one upstream has not set yet at that parameter's read
@@ -24,7 +24,7 @@ struct HookVariables<'a> {
 
 /// Expands `%NAME%` references in a daemon parameter that is not a shell hook.
 ///
-/// upstream: `loadparm.c:237-325` `expand_vars(str, shell_escape=0)` - values
+/// upstream: `loadparm.c:236-328` `expand_vars(str, shell_escape=0)` - values
 /// are substituted verbatim, and there are no built-in names, no single-letter
 /// escapes and no `%%` escape.
 fn expand_config_vars(template: &str, vars: &HookVariables<'_>) -> String {
@@ -73,7 +73,7 @@ const TYPED_PARAMETERS: &[&str] = &[
 /// Reports whether `key` names a parameter whose value is expanded while the
 /// config loads, before it is parsed.
 ///
-/// upstream: loadparm.c:525-534 do_parameter() - every type but P_PATH and
+/// upstream: loadparm.c:543-552 do_parameter() - every type but P_PATH and
 /// P_STRING runs `expand_vars(parmvalue, 0)` at once.
 fn is_typed_parameter(key: &str) -> bool {
     TYPED_PARAMETERS.contains(&key)
@@ -81,7 +81,7 @@ fn is_typed_parameter(key: &str) -> bool {
 
 /// Reports whether `value` holds a `%NAME%` reference upstream would look up.
 ///
-/// upstream: loadparm.c:250-252 - `%`, an uppercase letter, a later `%`.
+/// upstream: loadparm.c:249-251 - `%`, an uppercase letter, a later `%`.
 fn has_variable_reference(value: &str) -> bool {
     value
         .match_indices('%')
@@ -161,11 +161,11 @@ fn expand_path_params<const N: usize>(params: [&mut Option<PathBuf>; N], vars: &
 /// `RSYNC_USER_NAME` and `RSYNC_MODULE_PATH` are not set yet, so a reference
 /// to either stays verbatim, exactly as upstream caches it.
 ///
-/// upstream: `loadparm.c:330` `RETURN_EXPANDED` expands each string parameter
-/// on its first read - `charset` at clientserver.c:764 (only the module name is
-/// set), `hosts allow`/`hosts deny` at access.c:347-348, `lock file` at
-/// clientserver.c:795, `auth users`, `auth digest` and `secrets file` in
-/// `auth_server()` (authenticate.c:286, :308, :136).
+/// upstream: `loadparm.c:333` `RETURN_EXPANDED` expands each string parameter
+/// on its first read - `charset` at clientserver.c:800 (only the module name is
+/// set), `hosts allow`/`hosts deny` at access.c:357-358, `lock file` at
+/// clientserver.c:831, `auth users`, `auth digest` and `secrets file` in
+/// `auth_server()` (authenticate.c:355, :390, :203).
 ///
 fn expand_selected_module_vars(module: &mut ModuleDefinition, vars: &HookVariables<'_>) {
     let name_only = HookVariables {
@@ -190,12 +190,12 @@ fn expand_selected_module_vars(module: &mut ModuleDefinition, vars: &HookVariabl
 /// Expands the parameters upstream reads once its client has authenticated.
 ///
 /// `vars` adds `RSYNC_USER_NAME`. `log format`, `uid`, `gid` and `path` are
-/// read before `RSYNC_MODULE_PATH` is set (clientserver.c:828, :837, :848,
-/// :881); everything else is read after it (:924) - the filter parameters at
-/// :937-954, `log file` and `syslog tag` at :960 `log_init(1)`, `temp dir` at :1141, the chmod pair at :1305-1307, `refuse
-/// options` at options.c:1037 and `dont compress` at token.c:192.
+/// read before `RSYNC_MODULE_PATH` is set (clientserver.c:864, :873, :884,
+/// :917); everything else is read after it (:960) - the filter parameters at
+/// :973-990, `log file` and `syslog tag` at :996 `log_init(1)`, `temp dir` at :1181, the chmod pair at :1523-1525, `refuse
+/// options` at options.c:1087 and `dont compress` at token.c:192.
 ///
-/// upstream: `loadparm.c:330` `RETURN_EXPANDED`.
+/// upstream: `loadparm.c:333` `RETURN_EXPANDED`.
 fn expand_authenticated_module_vars(module: &mut ModuleDefinition, vars: &HookVariables<'_>) {
     let path_vars = HookVariables {
         module_path: None,
@@ -243,7 +243,7 @@ fn expand_authenticated_module_vars(module: &mut ModuleDefinition, vars: &HookVa
         }
     }
     if let Some(template) = module.deferred.take(DeferredParam::RefuseOptions) {
-        // upstream: options.c:1037 - an empty list refuses nothing.
+        // upstream: options.c:1087 - an empty list refuses nothing.
         module.refuse_options =
             parse_refuse_option_list(&expand_config_vars(&template, &later_vars));
     }
@@ -251,7 +251,7 @@ fn expand_authenticated_module_vars(module: &mut ModuleDefinition, vars: &HookVa
 
 /// Resolves a deferred `uid`/`gid` once its references are expanded.
 ///
-/// upstream: clientserver.c:837-874 - an empty value means the default, and a
+/// upstream: clientserver.c:873-910 - an empty value means the default, and a
 /// `uid` that does not resolve is reported before any `gid`.
 fn apply_deferred_ids(module: &mut ModuleDefinition, uid: Option<String>, gid: Option<String>) {
     if let Some(value) = uid.filter(|value| !value.is_empty()) {
@@ -273,7 +273,7 @@ fn apply_deferred_ids(module: &mut ModuleDefinition, uid: Option<String>, gid: O
 
 /// The shell quoting context a substituted value lands in.
 ///
-/// upstream: `loadparm.c:167-171` `enum shell_quote_context`.
+/// upstream: `loadparm.c:166-170` `enum shell_quote_context`.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 enum ShellQuoteContext {
     #[default]
@@ -287,7 +287,7 @@ enum ShellQuoteContext {
 /// Only template bytes are fed to it; a substituted value is never re-scanned,
 /// so a value cannot open or close a quoted run.
 ///
-/// upstream: `loadparm.c:289-310` - the tail of `expand_vars()` under
+/// upstream: `loadparm.c:288-309` - the tail of `expand_vars()` under
 /// `shell_escape`.
 #[derive(Default)]
 struct ShellQuoteScanner {
@@ -305,7 +305,7 @@ impl ShellQuoteScanner {
     fn advance(&mut self, ch: char) {
         if self.context == ShellQuoteContext::SingleQuoted {
             // Nothing is special inside '...', not even a backslash; only the
-            // closing quote ends it. upstream: loadparm.c:290-294
+            // closing quote ends it. upstream: loadparm.c:289-293
             if ch == '\'' {
                 self.context = ShellQuoteContext::Unquoted;
             }
@@ -317,7 +317,7 @@ impl ShellQuoteScanner {
             // A single quote inside "..." is literal and must not be taken as
             // opening a single-quoted run - doing so would de-sync the tracker
             // and escape a later value for the wrong context.
-            // upstream: loadparm.c:299-305
+            // upstream: loadparm.c:298-304
             if ch == '"' {
                 self.context = ShellQuoteContext::Unquoted;
             }
@@ -337,7 +337,7 @@ impl ShellQuoteScanner {
 /// that sees the value bare. Peer-supplied values carrying any of these are
 /// refused instead.
 ///
-/// upstream: `loadparm.c:179-195` `shell_unsafe_value()`.
+/// upstream: `loadparm.c:178-194` `shell_unsafe_value()`.
 fn shell_unsafe_value(value: &str) -> bool {
     // `!` negates in command position, `~` is tilde-expanded, and `{`/`}`
     // brace-expand in bash and zsh; none execute anything on their own, which
@@ -361,7 +361,7 @@ fn shell_unsafe_value(value: &str) -> bool {
 /// escaper - and dropping the escaper here would silently diverge if that
 /// refusal set were ever narrowed.
 ///
-/// upstream: `loadparm.c:197-235` `expand_vars_shell_escape()`.
+/// upstream: `loadparm.c:196-234` `expand_vars_shell_escape()`.
 fn shell_escape_value(value: &str, context: ShellQuoteContext) -> String {
     let wrap = context != ShellQuoteContext::SingleQuoted;
     let mut escaped = String::with_capacity(value.len() + 2);
@@ -391,7 +391,7 @@ fn shell_escape_value(value: &str, context: ShellQuoteContext) -> String {
 /// The hook may be an access check, so skipping it is not an option: the
 /// daemon fails closed and aborts the transfer.
 ///
-/// upstream: `loadparm.c:267-274` - `rprintf(FLOG, ...)` followed by
+/// upstream: `loadparm.c:266-273` - `rprintf(FLOG, ...)` followed by
 /// `exit_cleanup(RERR_UNSUPPORTED)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShellHookRefusal {
@@ -402,7 +402,7 @@ pub(crate) struct ShellHookRefusal {
 impl ShellHookRefusal {
     /// The daemon-log line upstream emits before aborting.
     ///
-    /// upstream: `loadparm.c:270-272`.
+    /// upstream: `loadparm.c:269-271`.
     pub(crate) fn log_line(&self) -> String {
         format!(
             "refusing to run shell hook: {} holds a shell metacharacter",
@@ -413,7 +413,7 @@ impl ShellHookRefusal {
 
 /// Splits a leading `NAME%` off `rest` when it is a variable reference.
 ///
-/// upstream: loadparm.c:250-252 - a reference is `%`, an uppercase letter,
+/// upstream: loadparm.c:249-251 - a reference is `%`, an uppercase letter,
 /// then anything up to the next `%`; the whole name is handed to `getenv`.
 fn delimited_variable(rest: &str) -> Option<(&str, &str)> {
     if !rest.as_bytes().first()?.is_ascii_uppercase() {
@@ -428,8 +428,8 @@ fn delimited_variable(rest: &str) -> Option<(&str, &str)> {
 /// A connection variable that has been set comes from `vars`; anything else is
 /// a plain `getenv`, as upstream. `RSYNC_PID`, `RSYNC_REQUEST` and `RSYNC_ARG#`
 /// are therefore left verbatim in the hook directives on both implementations:
-/// upstream sets them only after the directives were read (clientserver.c:966,
-/// :568).
+/// upstream sets them only after the directives were read (clientserver.c:1002,
+/// :606).
 fn resolve_hook_variable(name: &str, vars: &HookVariables<'_>) -> Option<String> {
     let set = match name {
         "RSYNC_MODULE_NAME" => vars.module_name,
@@ -445,7 +445,7 @@ fn resolve_hook_variable(name: &str, vars: &HookVariables<'_>) -> Option<String>
 /// Substitutes one resolved value, refusing or escaping it when peer-influenced.
 ///
 /// Upstream keys the rule on the `RSYNC_` name prefix rather than on where the
-/// value came from (`loadparm.c:266`); mirroring that keeps ordinary string
+/// value came from (`loadparm.c:265`); mirroring that keeps ordinary string
 /// params such as `path = /home/%RSYNC_USER_NAME%` verbatim while every value
 /// reaching a shell-executed hook is checked.
 fn substitute_hook_value(
@@ -467,7 +467,7 @@ fn substitute_hook_value(
 
 /// Expands a shell-executed hook command template.
 ///
-/// upstream: `loadparm.c:237-325` `expand_vars(str, shell_escape=1)`, reached
+/// upstream: `loadparm.c:236-328` `expand_vars(str, shell_escape=1)`, reached
 /// via `FN_LOCAL_STRING_SHELL` for `early exec`, `name converter`,
 /// `post-xfer exec` and `pre-xfer exec` (`daemon-parm.h:349/363/365/366`).
 fn expand_exec_command(
@@ -486,7 +486,7 @@ fn expand_exec_command(
 /// context it lands in, and refused outright when it carries a character a
 /// shell could act on.
 ///
-/// upstream: `loadparm.c:237-325`.
+/// upstream: `loadparm.c:236-328`.
 fn expand_vars(
     template: &str,
     vars: &HookVariables<'_>,
@@ -512,7 +512,7 @@ fn expand_vars(
                 )?);
                 rest = tail;
             }
-            // upstream: loadparm.c:311-312 - an unresolved `%` is copied and the
+            // upstream: loadparm.c:310-311 - an unresolved `%` is copied and the
             // scan resumes at the very next byte, so `%%RSYNC_X%` still
             // expands the reference after the first `%`.
             None => push_literal(&mut out, &mut scanner, "%"),
@@ -571,7 +571,7 @@ mod variable_expansion_tests {
             ..sample_hook_vars()
         };
         // Not a shell hook: a value is substituted as-is, never escaped or
-        // refused. upstream: loadparm.c:266 gates both on `shell_escape`.
+        // refused. upstream: loadparm.c:265 gates both on `shell_escape`.
         assert_eq!(
             expand_config_vars("/home/%RSYNC_USER_NAME%/%RSYNC_MODULE_NAME%", &vars),
             "/home/a b/backup"
@@ -602,7 +602,7 @@ mod variable_expansion_tests {
         );
     }
 
-    /// upstream: loadparm.c:250-312 - an unresolved `%FOO%` copies only its
+    /// upstream: loadparm.c:249-311 - an unresolved `%FOO%` copies only its
     /// first `%` and resumes at the next byte, so the `%` that closed `FOO` can
     /// open the next reference.
     #[test]
@@ -633,8 +633,8 @@ mod variable_expansion_tests {
     }
 
     /// Each parameter sees only the variables upstream has set when it reads
-    /// it: `secrets file` (clientserver.c:809) precedes `RSYNC_USER_NAME`
-    /// (:815), `path` (:877) precedes `RSYNC_MODULE_PATH` (:920), and the rest
+    /// it: `secrets file` (clientserver.c:849) precedes `RSYNC_USER_NAME`
+    /// (:855), `path` (:917) precedes `RSYNC_MODULE_PATH` (:960), and the rest
     /// follow both.
     #[test]
     fn module_vars_follow_upstream_set_env_order() {
@@ -703,7 +703,7 @@ mod variable_expansion_tests {
 
     /// Measured on rsync 3.5.2: `lock file = /nonexist/<template>` fails to
     /// open the name with the module and host variables expanded and the user
-    /// name still verbatim (clientserver.c:795 precedes :819).
+    /// name still verbatim (clientserver.c:831 precedes :855).
     #[test]
     fn selecting_a_module_expands_the_parameters_read_before_authentication() {
         let _lock = crate::test_env::ENV_LOCK
@@ -722,9 +722,9 @@ mod variable_expansion_tests {
         assert_eq!(module.lock_file, Some(PathBuf::from(SELECTED_EXPANSION)));
     }
 
-    /// `log file` and `syslog tag` are read by clientserver.c:960
-    /// `log_init(1)`, after RSYNC_USER_NAME (:819) and RSYNC_MODULE_PATH
-    /// (:924) are set, so both expand with the user name and the module path.
+    /// `log file` and `syslog tag` are read by clientserver.c:996
+    /// `log_init(1)`, after RSYNC_USER_NAME (:855) and RSYNC_MODULE_PATH
+    /// (:960) are set, so both expand with the user name and the module path.
     #[test]
     fn log_file_and_syslog_tag_expand_after_authentication() {
         let _lock = crate::test_env::ENV_LOCK
@@ -751,8 +751,8 @@ mod variable_expansion_tests {
     }
 
     /// Measured on rsync 3.5.2: `charset = <template>` reaches `iconv_open`
-    /// with only `RSYNC_MODULE_NAME` expanded, because clientserver.c:764 reads
-    /// it before the host variables are set (:774-775).
+    /// with only `RSYNC_MODULE_NAME` expanded, because clientserver.c:800 reads
+    /// it before the host variables are set (:810-811).
     #[test]
     fn charset_sees_only_the_module_name() {
         let mut module = ModuleDefinition {
@@ -786,7 +786,7 @@ mod variable_expansion_tests {
 
     /// Measured on rsync 3.5.2: `auth users = %RSYNC_MODULE_NAME%` admits the
     /// user named after the module, while `auth users = %RSYNC_USER_NAME%`
-    /// stays verbatim (authenticate.c:286 precedes clientserver.c:819) and
+    /// stays verbatim (authenticate.c:355 precedes clientserver.c:855) and
     /// refuses everyone with "no matching rule".
     #[test]
     fn auth_users_are_parsed_after_expansion() {
@@ -811,7 +811,7 @@ mod variable_expansion_tests {
     /// Measured on rsync 3.5.2: `uid = x<template>` answers `@ERROR: invalid
     /// uid xm-127.0.0.1-UNDETERMINED--%RSYNC_MODULE_PATH%-...` - the user name
     /// is expanded (empty for an anonymous module) and the module path is not,
-    /// because clientserver.c:837 sits between :819 and :924. `gid` likewise.
+    /// because clientserver.c:873 sits between :855 and :960. `gid` likewise.
     #[test]
     fn uid_and_gid_resolve_after_authentication() {
         let _lock = crate::test_env::ENV_LOCK
@@ -907,7 +907,7 @@ mod variable_expansion_tests {
         expand_exec_command(command, vars).expect("template must expand")
     }
 
-    /// upstream: loadparm.c:250 expands only `%NAME%` with an uppercase first
+    /// upstream: loadparm.c:249 expands only `%NAME%` with an uppercase first
     /// letter. Measured on 3.5.1: `pre-xfer exec = echo "%m %P %u %a %h %p"`
     /// runs with every token literal.
     #[test]
@@ -931,8 +931,8 @@ mod variable_expansion_tests {
         );
     }
 
-    /// upstream sets RSYNC_PID (clientserver.c:966) and RSYNC_REQUEST
-    /// (clientserver.c:568) only after the directives were expanded, so the
+    /// upstream sets RSYNC_PID (clientserver.c:1002) and RSYNC_REQUEST
+    /// (clientserver.c:606) only after the directives were expanded, so the
     /// references stay literal. Measured on 3.5.1.
     #[test]
     fn exec_command_leaves_later_set_variables_verbatim() {
@@ -952,7 +952,7 @@ mod variable_expansion_tests {
         );
     }
 
-    /// upstream: loadparm.c:250-252 takes everything after the uppercase first
+    /// upstream: loadparm.c:249-251 takes everything after the uppercase first
     /// letter up to the next `%` as the name, and a `%` that starts no
     /// reference is literal with the scan resuming at the next byte.
     #[test]
@@ -993,7 +993,7 @@ mod variable_expansion_tests {
         // is also in the refusal set, so a peer value never reaches that arm.
         // The arm is kept because upstream keeps it: `expand_vars_shell_escape`
         // is written for any value, not just the ones that survive
-        // `shell_unsafe_value`. upstream: `loadparm.c:197-235`.
+        // `shell_unsafe_value`. upstream: `loadparm.c:196-234`.
         assert!(expand_exec_command("echo \"%RSYNC_USER_NAME%\"", &vars).is_err());
     }
 
@@ -1011,7 +1011,7 @@ mod variable_expansion_tests {
         let vars = sample_hook_vars();
         // The `'` inside `"..."` must not open a single-quoted run, or the
         // value after it would be escaped for the wrong context.
-        // upstream: `loadparm.c:300-305`.
+        // upstream: `loadparm.c:299-304`.
         assert_eq!(
             expanded("echo \"it's\" %RSYNC_USER_NAME%", &vars),
             "echo \"it's\" 'alice'"
@@ -1049,7 +1049,7 @@ mod variable_expansion_tests {
         }
     }
 
-    /// upstream: loadparm.c:266 - the check is keyed on the `RSYNC_` name, so
+    /// upstream: loadparm.c:265 - the check is keyed on the `RSYNC_` name, so
     /// even the operator's own module path is refused when it holds a space.
     /// Measured on 3.5.1: `path = /srv/mod x` with a hook naming
     /// `%RSYNC_MODULE_PATH%` drops the connection before `@RSYNCD: OK`.

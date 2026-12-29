@@ -5,7 +5,7 @@
 //! The replacement happens in the record handler, right after a chosen file was
 //! copied, so no timing decides the result.
 //!
-//! upstream: flist.c:2261-2331 `secure_opendir()` and flist.c:346-388
+//! upstream: flist.c:2334-2404 `secure_opendir()` and flist.c:354-403
 //! `open_sender_source_path()` - every listing and every open is resolved
 //! beneath the operand, whatever its spelling.
 

@@ -1,7 +1,7 @@
 //! Per-connection session processes for the Windows daemon.
 //!
 //! Upstream forks a child for every accepted connection and the child serves
-//! the session after closing the listening sockets (socket.c:755-780). Windows
+//! the session after closing the listening sockets (socket.c:756-781). Windows
 //! has no `fork`, so the daemon starts a fresh `oc-rsync` process for each
 //! connection instead, and hands it the accepted socket.
 //!
@@ -11,7 +11,7 @@
 //! - Only the handles named in the spawn call are inherited
 //!   (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`). The listening sockets and every
 //!   other handle the daemon holds stay out of the child, as upstream closes
-//!   them in the child at socket.c:764-767.
+//!   them in the child at socket.c:765-768.
 //! - The socket itself is never inherited: [`duplicate_socket`](crate::session_process::duplicate_socket) produces a
 //!   `WSAPROTOCOL_INFOW` record valid only for the target process, and the
 //!   child rebuilds the socket from it with [`adopt_socket`](crate::session_process::adopt_socket).

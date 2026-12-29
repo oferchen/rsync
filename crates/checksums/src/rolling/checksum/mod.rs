@@ -72,9 +72,9 @@ fn simd_available_arch() -> bool {
 ///
 /// # Upstream Reference
 ///
-/// - `checksum.c:303` - `get_checksum1()` - Rolling checksum computation
+/// - `checksum.c:342` - `get_checksum1()` - Rolling checksum computation
 /// - `match.c:78` - `build_hash_table()` - Block hash table construction
-/// - `match.c:163` - `hash_search()` - Fast block lookup using rolling checksum
+/// - `match.c:182` - `hash_search()` - Fast block lookup using rolling checksum
 ///
 /// This implementation provides CPU-accelerated SIMD variants (AVX2, SSE2, NEON)
 /// with scalar fallback, maintaining byte-for-byte compatibility with upstream.
@@ -190,7 +190,7 @@ impl RollingChecksum {
     /// ```
     #[inline]
     pub fn update_byte(&mut self, byte: u8) {
-        // upstream: checksum.c:307 - schar *buf sign-extends bytes to int
+        // upstream: checksum.c:346 - schar *buf sign-extends bytes to int
         let b = i32::from(byte as i8) as u32;
         self.s1 = (self.s1.wrapping_add(b)) & 0xffff;
         self.s2 = (self.s2.wrapping_add(self.s1)) & 0xffff;
@@ -333,7 +333,7 @@ impl RollingChecksum {
     pub fn roll(&mut self, outgoing: u8, incoming: u8) -> Result<(), RollingError> {
         let window_len = self.window_len_u32()?;
 
-        // upstream: checksum.c:307 - schar interpretation sign-extends bytes to int
+        // upstream: checksum.c:346 - schar interpretation sign-extends bytes to int
         let out = i32::from(outgoing as i8) as u32;
         let inn = i32::from(incoming as i8) as u32;
 
@@ -408,7 +408,7 @@ impl RollingChecksum {
 
         let mut weight = count_i128;
         for (&out_b, &in_b) in outgoing.iter().zip(incoming.iter()) {
-            // upstream: checksum.c:307 - schar interpretation sign-extends bytes
+            // upstream: checksum.c:346 - schar interpretation sign-extends bytes
             let outgoing_val = i128::from(out_b as i8);
             let incoming_val = i128::from(in_b as i8);
             let delta = incoming_val - outgoing_val;

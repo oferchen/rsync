@@ -37,7 +37,7 @@ messages = [
     { pattern = "rsync error: error in rsync protocol data stream \\(code 12\\) at io\\.c\\(\\d+\\) \\[sender\\]", role = "sender" },
 ]
 
-# Build- and kernel-dependent: usage.c:110-124 prints "ACL-at, ACL-libacl-at"
+# Build- and kernel-dependent: usage.c:120-134 prints "ACL-at, ACL-libacl-at"
 # when libacl has the *_at calls (HAVE_LIBACL_AT), else "ACL-at" or "no ACL-at"
 # from xacl_at_available(); the extra token moves the line wrap.
 [[message_groups]]

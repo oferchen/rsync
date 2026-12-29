@@ -7,8 +7,8 @@
 //! # Upstream Reference
 //!
 //! - `generator.c:recv_generator()` - per-file quick-check and skip logic
-//! - `generator.c:1073` - `try_dests_reg()` for reference directory handling
-//! - `generator.c:630` - `quick_check_ok()` evaluation order
+//! - `generator.c:1388` - `try_dests_reg()` for reference directory handling
+//! - `generator.c:713` - `quick_check_ok()` evaluation order
 
 use std::collections::HashSet;
 use std::fs;
@@ -43,16 +43,16 @@ use crate::receiver::{ReceiverContext, apply_acls_from_receiver_cache};
 ///
 /// The entry is addressed by index, not borrowed: under INC_RECURSE the echo
 /// read that follows each request may append a sub-list segment to the file
-/// list (`rsync.c:323-448` `read_ndx_and_attrs`), so a plan must not pin it.
+/// list (`rsync.c:328-453` `read_ndx_and_attrs`), so a plan must not pin it.
 ///
-/// upstream: `generator.c:618-637` - `itemize()` writes `write_ndx(ndx)` plus
+/// upstream: `generator.c:664-683` - `itemize()` writes `write_ndx(ndx)` plus
 /// the `iflags` shortint for every entry whose flags are significant, so a
 /// dry-run plan is exactly "the entries upstream would put on the wire".
 pub(in crate::receiver) type DryRunItem = (usize, u32);
 
 /// The itemize seed for a regular file the generator is about to request.
 ///
-/// upstream: `generator.c:2421-2423`
+/// upstream: `generator.c:2874-2876`
 ///
 /// ```c
 /// int iflags = ITEM_TRANSFER;
@@ -73,10 +73,10 @@ const fn transfer_seed(always_checksum: bool) -> u32 {
 
 /// The destination's mtime as `(seconds, nanoseconds)`, the pair upstream's
 /// `mtime_differs()` reads out of `stp->st_mtime` / `stp->ST_MTIME_NSEC`
-/// (`generator.c:402-407`).
+/// (`generator.c:465-470`).
 ///
 /// The nanosecond component only participates when `--modify-window` is
-/// negative (`util1.c:1748-1749`), but it has to be carried so that mode works.
+/// negative (`util1.c:1871-1872`), but it has to be carried so that mode works.
 /// A destination whose mtime predates the epoch or cannot be read compares as
 /// `(0, 0)`, which differs from any real sender mtime and therefore reports the
 /// time as changed - the safe direction.
@@ -109,7 +109,7 @@ pub(super) fn dest_mtime(meta: &fast_io::EntryMetadata) -> (i64, u32) {
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:2148` - `if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE)))`
+/// - `generator.c:2595` - `if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE)))`
 #[cfg(unix)]
 fn dest_blocks_regular_file(meta: &fast_io::EntryMetadata, write_devices: bool) -> bool {
     let file_type = meta.file_type();
@@ -135,7 +135,7 @@ enum Decision {
     /// reference directory supplied the file.
     UpToDate,
     /// The file is left alone by a rule that passes a hard-link group on to
-    /// its next member. upstream: generator.c:2585 handle_skipped_hlink().
+    /// its next member. upstream: generator.c:3019 handle_skipped_hlink().
     SkippedHardLink,
     /// An identical `--compare-dest` file stands for it; the name stays absent.
     LeftInReference,
@@ -157,7 +157,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1318` - `list_file_entry()` renders one line per entry
+    /// - `generator.c:1633` - `list_file_entry()` renders one line per entry
     ///
     /// Covers the flat-index range `range`, for the per-segment INC_RECURSE
     /// walk; concatenating the ranges in order yields the whole-list listing.
@@ -169,8 +169,8 @@ impl ReceiverContext {
         range
             .clone()
             .zip(self.file_list[range].iter())
-            // upstream: generator.c:1677 - implied parents are not listed.
-            // upstream: generator.c:2892 - nor are inactive slots.
+            // upstream: generator.c:2018 - implied parents are not listed.
+            // upstream: generator.c:3343 - nor are inactive slots.
             .filter(|(_, entry)| entry.is_active() && !self.skips_implied_dir(entry))
             .map(|(idx, entry)| {
                 let is_symlink = entry.is_symlink();
@@ -188,9 +188,9 @@ impl ReceiverContext {
                     atime_nsec: entry.atime_nsec(),
                     crtime: entry.crtime(),
                     crtime_nsec: 0,
-                    // upstream: generator.c:1382 lists `F_SYMLINK(f)`, the target
+                    // upstream: generator.c:1660 lists `F_SYMLINK(f)`, the target
                     // as recv_file_entry() stored it, munge prefix and
-                    // sanitizing included (flist.c:1521-1524, :1553).
+                    // sanitizing included (flist.c:1544-1547, :1576).
                     symlink_target: if is_symlink {
                         self.stored_symlink_target(entry)
                             .map(std::borrow::Cow::into_owned)
@@ -270,7 +270,7 @@ impl ReceiverContext {
         acl_cache: Option<&crate::disk_commit::LiveAclCache>,
         acl_id_map: Option<&metadata::AclIdMapper>,
     ) -> io::Result<Vec<(usize, PathBuf, u32)>> {
-        // upstream: generator.c:1673-1674 - "recv_generator(%s,%d)" emitted at
+        // upstream: generator.c:2014-2015 - "recv_generator(%s,%d)" emitted at
         // the top of recv_generator() for every file the generator considers
         // (regular files, directories, symlinks, devices, specials). Skipping
         // the loop when the flag is off keeps the hot path allocation-free.
@@ -328,19 +328,19 @@ impl ReceiverContext {
             })
             .collect::<io::Result<_>>()?;
 
-        // upstream: generator.c:2319 - dry_run (!do_xfers) skips stat and data
+        // upstream: generator.c:2759 - dry_run (!do_xfers) skips stat and data
         // transfer but still builds the candidate list so NDX requests are sent
         // to the sender, which logs each file name for verbose output. List-only
         // also skips the destination stat/quick-check; its caller never issues
         // per-file NDX requests (the list_only branch in `run_pipelined`).
         if self.config.flags.skip_dest_writes() {
-            // upstream: generator.c:2419-2420 - dry-run still itemizes with
+            // upstream: generator.c:2872-2873 - dry-run still itemizes with
             // ITEM_TRANSFER; the dry-run loop writes the bare ITEM_TRANSFER
             // attrs over the wire and does not consume this precomputed value.
             return Ok(candidates
                 .into_iter()
                 .filter(|(_, entry)| {
-                    // upstream: generator.c:1794-1843 - the existence gate runs
+                    // upstream: generator.c:2165-2220 - the existence gate runs
                     // before the `do_xfers` split, so a dry run plans exactly
                     // the files the real run would request.
                     if has_existence_gate {
@@ -359,7 +359,7 @@ impl ReceiverContext {
                             return false;
                         }
                     }
-                    // upstream: generator.c:2159-2173 - the max/min-size skip
+                    // upstream: generator.c:2562-2576 - the max/min-size skip
                     // (`goto cleanup`) fires before the `do_xfers` gate, so a
                     // dry run still excludes out-of-range files and emits the
                     // SKIP-gated notice in flist order.
@@ -377,7 +377,7 @@ impl ReceiverContext {
                 .collect());
         }
 
-        // upstream: generator.c:685 - the quick-check mtime gate keys on
+        // upstream: generator.c:731 - the quick-check mtime gate keys on
         // ignore_times alone; -t/--times only governs whether mtime is applied.
         let ignore_times = self.config.flags.ignore_times;
         let size_only = self.config.file_selection.size_only;
@@ -395,7 +395,7 @@ impl ReceiverContext {
         // per-file method dispatch for the common no-itemize case.
         let emit_itemize = self.should_emit_itemize();
 
-        // upstream: generator.c:2421-2423 - the seed the generator hands to
+        // upstream: generator.c:2874-2876 - the seed the generator hands to
         // itemize() at `notify_others` is `ITEM_TRANSFER`, plus
         // `ITEM_REPORT_CHANGE` whenever `always_checksum > 0`. Under
         // `--checksum` every transferred file therefore carries the position-2
@@ -419,13 +419,13 @@ impl ReceiverContext {
 
         // A held destination answers every stat beneath the pinned root
         // through its held parent, one directory at a time, as upstream's
-        // do_stat_at() does through held_dfd_for() (syscall.c:3858-3871).
+        // do_stat_at() does through held_dfd_for() (syscall.c:4416-4433).
         //
-        // upstream: generator.c:1782 gen_entry_stat(.., keep_dirlinks && is_dir)
-        // reaches link_stat_at() (flist.c:538) or link_stat() (flist.c:514-526)
+        // upstream: generator.c:2153 gen_entry_stat(.., keep_dirlinks && is_dir)
+        // reaches link_stat_at() (flist.c:557) or link_stat() (flist.c:533-545)
         // - a file's destination is lstat'd (do_recv() zeroes copy_links,
-        // main.c:1024), so a symlink in its place is seen as one and removed
-        // below (generator.c:2189-2194) instead of being followed by the
+        // main.c:1082), so a symlink in its place is seen as one and removed
+        // below (generator.c:2595-2623) instead of being followed by the
         // alt-dest copy or link.
         #[cfg(unix)]
         let anchored = sandbox.map(|sandbox| {
@@ -489,7 +489,7 @@ impl ReceiverContext {
                     continue;
                 }
                 let decision = 'decide: {
-                    // upstream: generator.c:2196-2265 - a stat that failed for any
+                    // upstream: generator.c:2629-2703 - a stat that failed for any
                     // reason but ENOENT is reported and the file skipped, once
                     // the size bounds and try_dests_reg() have had their say;
                     // only a missing destination proceeds as new.
@@ -502,10 +502,10 @@ impl ReceiverContext {
                             None
                         }
                     };
-                    // upstream: generator.c:1430-1436 - under --fake-super the
+                    // upstream: generator.c:1709-1713 - under --fake-super the
                     // generator's link_stat() goes through x_lstat(), which folds the
                     // %stat record in; a record that does not parse is fatal
-                    // (xattrs.c:1253-1258).
+                    // (xattrs.c:1300-1305).
                     if self.config.fake_super
                         && let Some(meta) = dest_meta.take()
                     {
@@ -516,7 +516,7 @@ impl ReceiverContext {
                             })?,
                         );
                     }
-                    // upstream: generator.c:2908-2913 generate_files() - the per-file
+                    // upstream: generator.c:3359-3364 generate_files() - the per-file
                     // generate loop pokes maybe_send_keepalive once the I/O lull has
                     // elapsed so a remote sender's --timeout does not fire while the
                     // generator quick-checks a long run of up-to-date files without
@@ -525,7 +525,7 @@ impl ReceiverContext {
                     // and before the first write: the connection's first poke is the
                     // per-entry check where records are written (receiver::loopchk).
                     let _ = writer.maybe_send_keepalive_once_written();
-                    // upstream: generator.c:1794 - only ENOENT counts as missing.
+                    // upstream: generator.c:2165 - only ENOENT counts as missing.
                     if stat_error.is_none()
                         && self.skip_regular_by_existence_gate(
                             writer,
@@ -538,12 +538,12 @@ impl ReceiverContext {
                     {
                         break 'decide Decision::SkippedHardLink;
                     }
-                    // upstream: generator.c:2159-2173 - the max/min-size skip is
+                    // upstream: generator.c:2562-2576 - the max/min-size skip is
                     // tested per file after the `--ignore-existing` "exists" notice
                     // (1798) and before the `--update` "is newer" notice (2138), so
                     // the size notices interleave with the other skip notices in
                     // strict flist order rather than as a separate batch. An absent
-                    // file hits the same skip (generator.c:1741-1755, after the
+                    // file hits the same skip (generator.c:2082-2096, after the
                     // not-creating check at 1368).
                     if has_size_bounds
                         && self.emit_size_bound_skip(writer, entry, min_size, max_size)
@@ -555,13 +555,13 @@ impl ReceiverContext {
                             && dest_type_matches_source(&file_path, entry)
                             && dest_mtime_newer(meta, entry, modify_window)
                         {
-                            // upstream: generator.c:2176 - the `-u` skip is guarded by
+                            // upstream: generator.c:2579 - the `-u` skip is guarded by
                             // `stype == ftype`, so a newer destination only suppresses
                             // the transfer when it is the SAME file type as the source.
                             // A type mismatch (e.g. dest symlink vs source regular file)
                             // always transfers regardless of mtime.
                             //
-                            // upstream: generator.c:2178-2179 - `if (INFO_GTE(SKIP, 1))
+                            // upstream: generator.c:2581-2582 - `if (INFO_GTE(SKIP, 1))
                             // rprintf(FINFO, "%s is newer\n", fname)`. Report the skip on
                             // the same sink as itemize so the ordering matches upstream.
                             if logging::info_gte(logging::InfoFlag::Skip, 1) {
@@ -579,12 +579,12 @@ impl ReceiverContext {
                             always_checksum,
                             modify_window,
                         ) {
-                            // upstream: generator.c:2290 - itemize() with iflags=0 for an
+                            // upstream: generator.c:2730 - itemize() with iflags=0 for an
                             // up-to-date file; the attr-comparison may still surface a
                             // metadata-only row (perms/owner/group differing while
                             // size+mtime match).
                             // The `x` column is now part of itemize_existing_flags
-                            // itself (upstream generator.c:609-614).
+                            // itself (upstream generator.c:655-660).
                             let unchanged_iflags =
                                 self.itemize_existing_flags(entry, &file_path, Some(meta), 0);
                             self.apply_no_change_metadata(
@@ -603,11 +603,11 @@ impl ReceiverContext {
                                 has_acls,
                                 needs_metadata_apply,
                             );
-                            // upstream: generator.c:2295-2299
+                            // upstream: generator.c:2735-2739
                             self.send_generator_success(writer, idx, Settled::InPlace)?;
                             break 'decide Decision::UpToDate;
                         }
-                        // upstream: generator.c:2303 - after a failed quick check,
+                        // upstream: generator.c:2743 - after a failed quick check,
                         // `--append` leaves a regular destination that is already at
                         // least as long as the source untouched: no data request and
                         // no attribute update.
@@ -652,13 +652,13 @@ impl ReceiverContext {
                             BasisTrust::for_connection(&self.config.connection),
                             &mut xfer_errors,
                         );
-                        // upstream: generator.c:954-988 - copy_altdest_file()'s
+                        // upstream: generator.c:1016-1058 - copy_altdest_file()'s
                         // FERROR_XFER lines come from the generator.
                         for (what, error) in &xfer_errors {
                             let _ = self.emit_generator_error_xfer(writer, what, error);
                         }
                         match outcome {
-                            // upstream: generator.c:2197-2201 - try_dests_reg() == -2
+                            // upstream: generator.c:2631-2636 - try_dests_reg() == -2
                             ReferenceOutcome::Created => {
                                 self.send_generator_success(writer, idx, Settled::InPlace)?;
                                 break 'decide Decision::UpToDate;
@@ -667,13 +667,13 @@ impl ReceiverContext {
                                 self.send_generator_success(writer, idx, Settled::InPlace)?;
                                 break 'decide Decision::LeftInReference;
                             }
-                            // upstream: generator.c:2202-2206 - j >= 0 transfers
+                            // upstream: generator.c:2637-2641 - j >= 0 transfers
                             // against the alt basis with statret = 0.
                             ReferenceOutcome::Basis => stat_error = None,
                             ReferenceOutcome::Unmatched => {}
                         }
                     }
-                    // upstream: generator.c:2254-2264 - a member that is not the
+                    // upstream: generator.c:2689-2700 - a member that is not the
                     // last of its hard-link group waits for a later one before
                     // the errno is looked at.
                     if let Some(error) = stat_error {
@@ -691,7 +691,7 @@ impl ReceiverContext {
                         }
                         break 'decide Decision::StatFailed;
                     }
-                    // upstream: generator.c:2189-2194 -
+                    // upstream: generator.c:2595-2623 -
                     //   `if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
                     //        if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
                     //                goto cleanup;
@@ -727,14 +727,14 @@ impl ReceiverContext {
                         {
                             break 'decide Decision::Skipped;
                         }
-                        // upstream: generator.c:2192-2193 - `statret = -1; stat_errno =
+                        // upstream: generator.c:2612-2613 - `statret = -1; stat_errno =
                         // ENOENT;`. The obstacle is gone, so every decision below sees
                         // an absent destination: ITEM_IS_NEW on the itemize row and a
                         // created-file tally rather than a replacement.
                         dest_meta = None;
                     }
 
-                    // upstream: generator.c:558-621 itemize() - compute the base itemize
+                    // upstream: generator.c:599-667 itemize() - compute the base itemize
                     // flags before the data transfer so the row reflects attribute
                     // changes against the pre-transfer destination. A non-existent dest
                     // (statret < 0) is ITEM_IS_NEW; an existing one OR-s the per-attr
@@ -746,14 +746,14 @@ impl ReceiverContext {
                         transfer_seed,
                     );
                     if base_iflags & crate::generator::ItemFlags::ITEM_IS_NEW != 0 {
-                        // upstream: receiver.c:969-970 - a regular file being received
+                        // upstream: receiver.c:1043-1044 - a regular file being received
                         // whose destination was absent (ITEM_IS_NEW) bumps
                         // stats.created_files; reg is the implicit remainder of the
                         // "Number of created files" breakdown. Counts a new empty file
                         // too, since it is still requested and materialised.
                         self.record_created(entry.mode());
                     }
-                    // upstream: generator.c:2419-2431 - the generator emits the transfer
+                    // upstream: generator.c:2872-2884 - the generator emits the transfer
                     // itemize right after write_ndx(ndx), in flist order. With
                     // log_before_transfer (`!am_server`, i.e. client mode) the row is
                     // written to stdout before the data moves, so emit it here in the
@@ -771,12 +771,12 @@ impl ReceiverContext {
                     Decision::Transfer
                 };
                 match decision {
-                    // upstream: generator.c:2585-2606 handle_skipped_hlink() -
+                    // upstream: generator.c:3019-3052 handle_skipped_hlink() -
                     // the next member of the group is decided in this one's place.
                     Decision::SkippedHardLink => {
                         self.note_hardlink_skipped(idx, entry);
                         resweep |= entry.hlinked();
-                        // upstream: generator.c:2585-2606 - once the last member
+                        // upstream: generator.c:3019-3052 - once the last member
                         // is skipped, the ones that wait are decided again.
                         if self.hardlink_waits(entry) && !has_later_member(idx, entry) {
                             self.report_waiting_members(
@@ -788,7 +788,7 @@ impl ReceiverContext {
                             );
                         }
                     }
-                    // upstream: generator.c:2197-2202 - the name stays absent
+                    // upstream: generator.c:2631-2637 - the name stays absent
                     // without FLAG_SKIP_HLINK, so a later member is decided as
                     // usual and this one is linked to it.
                     Decision::LeftInReference | Decision::StatFailed => {
@@ -848,7 +848,7 @@ impl ReceiverContext {
         stats: &mut TransferStats,
         verbose_client: bool,
     ) -> io::Result<bool> {
-        // upstream: generator.c:1685-1695 - a file below a directory
+        // upstream: generator.c:2026-2036 - a file below a directory
         // --existing skipped returns early and silently, before the daemon
         // filter check; it is neither refused nor counted. A hard-linked one
         // is skipped as such.
@@ -856,15 +856,15 @@ impl ReceiverContext {
             self.note_hardlink_skipped(idx, entry);
             return Ok(false);
         }
-        // upstream: generator.c:1699-1713 - check_filter(&daemon_filter_list, ...)
+        // upstream: generator.c:2040-2054 - check_filter(&daemon_filter_list, ...)
         // rejects daemon-excluded files before accepting transfer data.
-        // The refusal is never silent: generator.c:1670-1672 reports
+        // The refusal is never silent: generator.c:2048-2050 reports
         // `ERROR: daemon refused to receive file "%s"` as FERROR_XFER,
         // which a server receiver forwards to the pushing client rather
         // than writing to the daemon's own stderr. Dropping the file
         // without that frame would let a push of module-excluded files
         // exit 0 with no diagnostic at all. A refused hard-linked file is
-        // skipped as such first (generator.c:1703-1706).
+        // skipped as such first (generator.c:2044-2047).
         if self.daemon_refuses_non_dir(daemon_filters, writer, entry)? {
             self.note_hardlink_skipped(idx, entry);
             stats.files_skipped += 1;
@@ -892,7 +892,7 @@ impl ReceiverContext {
     /// Stats the followers in `range` that now stand in for the skipped
     /// earlier members of their groups, for the candidate pass to decide.
     ///
-    /// upstream: generator.c:2585-2606 handle_skipped_hlink() - the generator
+    /// upstream: generator.c:3019-3052 handle_skipped_hlink() - the generator
     /// reaches the next member as it walks on; this pass has walked past it.
     #[allow(clippy::too_many_arguments)]
     fn stat_standing_in_followers<W: crate::writer::MsgInfoSender + ?Sized>(
@@ -946,8 +946,8 @@ impl ReceiverContext {
     /// drivers (`run_pipelined` and `run_pipelined_incremental`). Upstream runs
     /// the identical `recv_generator()` per-entry loop under `--dry-run`; only
     /// the data transfer and the filesystem mutation are suppressed
-    /// (`set_file_attrs()` returns early when `dry_run`, rsync.c:524-525;
-    /// `do_mkdir`/`do_unlink` are `if (dry_run) return 0;`, syscall.c:781, 2185).
+    /// (`set_file_attrs()` returns early when `dry_run`, rsync.c:532-533;
+    /// `do_mkdir`/`do_unlink` are `if (dry_run) return 0;`, syscall.c:1242, 2590).
     /// The `itemize()` call and the receiver's `created_files` tally always run,
     /// so `-ni` prints a row for every changing entry (`>f+++++++++`,
     /// `cd+++++++++`, `cL+++++++++`, ...) and `--stats` reports the counts a real
@@ -963,7 +963,7 @@ impl ReceiverContext {
     /// (no `-i`) and for a server-mode receiver (a push dry run, whose rows
     /// travel as wire iflags and are printed by the client's sender); the
     /// created-file tally is deliberately outside that gate because upstream
-    /// counts it in the receiver regardless of `-i` (receiver.c:1028-1041).
+    /// counts it in the receiver regardless of `-i` (receiver.c:1106-1120).
     ///
     /// `candidates` is the regular-file candidate list from
     /// [`Self::build_files_to_transfer`]; a regular file it dropped (daemon
@@ -979,13 +979,13 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1869-1872` - directory `itemize()` (runs under dry-run).
-    /// - `generator.c:2373-2385` - regular-file `itemize()` at `notify_others`,
+    /// - `generator.c:2305-2308` - directory `itemize()` (runs under dry-run).
+    /// - `generator.c:2869-2881` - regular-file `itemize()` at `notify_others`,
     ///   reached even when `!do_xfers`.
-    /// - `generator.c:2007` / `generator.c:2094` - symlink / special `itemize()`.
-    /// - `generator.c:581-600` - `itemize()` writes NDX + iflags for every entry
+    /// - `generator.c:2451` / `generator.c:2538` - symlink / special `itemize()`.
+    /// - `generator.c:670-689` - `itemize()` writes NDX + iflags for every entry
     ///   whose flags are significant, transfer or not.
-    /// - `receiver.c:956-970` / `sender.c:588-602` - `ITEM_IS_NEW` bumps
+    /// - `receiver.c:1030-1044` / `sender.c:647-661` - `ITEM_IS_NEW` bumps
     ///   `stats.created_files` plus the per-type counter.
     pub(in crate::receiver) fn plan_dry_run_in_range<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
@@ -994,7 +994,7 @@ impl ReceiverContext {
         dest_dir: &Path,
         candidates: &[(usize, PathBuf, u32)],
     ) -> Vec<DryRunItem> {
-        // upstream: generator.c:685 - the quick-check mtime gate keys on
+        // upstream: generator.c:731 - the quick-check mtime gate keys on
         // ignore_times alone; -t/--times only governs whether mtime is applied.
         let ignore_times = self.config.flags.ignore_times;
         let size_only = self.config.file_selection.size_only;
@@ -1011,11 +1011,11 @@ impl ReceiverContext {
             .enumerate()
             .map(|(i, e)| (range.start + i, e))
         {
-            // upstream: generator.c:2892 - `if (!F_IS_ACTIVE(file)) continue;`
+            // upstream: generator.c:3343 - `if (!F_IS_ACTIVE(file)) continue;`
             if !entry.is_active() {
                 continue;
             }
-            // upstream: generator.c:1786-1792 - a `--delete-missing-args`
+            // upstream: generator.c:2157-2163 - a `--delete-missing-args`
             // entry returns before any itemize(), so it is never requested.
             if self.config.file_selection.delete_missing_args && entry.mode() == 0 {
                 continue;
@@ -1030,7 +1030,7 @@ impl ReceiverContext {
             } else {
                 dest_dir.join(rel)
             };
-            // upstream: generator.c:1794-1843 - the existence gate precedes the
+            // upstream: generator.c:2165-2220 - the existence gate precedes the
             // `do_xfers` split for every file type; regular files were gated
             // in the candidate pass.
             if !entry.is_file()
@@ -1068,7 +1068,7 @@ impl ReceiverContext {
     /// recorded rows are the report - but still needs to know which updates
     /// this destination asks for.
     ///
-    /// upstream: generator.c:2286-2300 - `quick_check_ok()` runs before the
+    /// upstream: generator.c:2724-2740 - `quick_check_ok()` runs before the
     /// `do_xfers` split, so a dry run writes the same requests to
     /// `batch_gen_fd` as a real one.
     pub(in crate::receiver) fn retain_dry_run_transfers(
@@ -1099,7 +1099,7 @@ impl ReceiverContext {
             if iflags & ItemFlags::ITEM_TRANSFER == 0 {
                 return false;
             }
-            // upstream: generator.c:2196-2201 - try_dests_reg() settles an
+            // upstream: generator.c:2629-2636 - try_dests_reg() settles an
             // absent file from a reference directory without a transfer.
             iflags & ItemFlags::ITEM_IS_NEW == 0
                 || !reference_stands_in(
@@ -1118,7 +1118,7 @@ impl ReceiverContext {
     /// Counts the directories a `--dry-run` plan would create, for the
     /// summary's `directories_created` field.
     ///
-    /// upstream: `receiver.c:925-930` - `stats.created_dirs++` under
+    /// upstream: `receiver.c:999-1004` - `stats.created_dirs++` under
     /// `iflags & ITEM_IS_NEW`, which runs whether or not the mkdir happened.
     pub(in crate::receiver) fn new_dir_count(&self, plan: &[DryRunItem]) -> u64 {
         plan.iter()
@@ -1149,12 +1149,12 @@ impl ReceiverContext {
         modify_window: metadata::ModifyWindow,
     ) -> u32 {
         use crate::generator::ItemFlags;
-        // upstream: generator.c:616-621 - the `statret < 0` leg of itemize()
+        // upstream: generator.c:662-667 - the negative-statret leg of itemize()
         let new_iflags = |base: u32| self.itemize_existing_flags(entry, dest_path, None, base);
         if entry.is_dir() {
-            // upstream: generator.c:1907-1909 - new dir -> ITEM_LOCAL_CHANGE |
+            // upstream: generator.c:2306-2308 - new dir -> ITEM_LOCAL_CHANGE |
             // ITEM_IS_NEW; existing dir -> itemize() attribute diff.
-            // upstream: generator.c:1782, 1876-1880 - the stat follows a
+            // upstream: generator.c:2153, 2275-2279 - the stat follows a
             // symlink only under keep_dirlinks, and a non-directory in the way
             // leaves `statret = -1`, so the directory that replaces it is new.
             let found = fs::symlink_metadata(dest_path).is_ok_and(|meta| {
@@ -1169,12 +1169,12 @@ impl ReceiverContext {
                 new_iflags(ItemFlags::ITEM_LOCAL_CHANGE)
             }
         } else if entry.is_symlink() {
-            // upstream: generator.c:2001-2050 - an up-to-date symlink (same
+            // upstream: generator.c:2404-2453 - an up-to-date symlink (same
             // target) is metadata-only. A recreated one is itemized with base
-            // ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE (generator.c:2007-2008):
+            // ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE (generator.c:2451-2452):
             // when the existing destination is itself a symlink, `statret`
             // stays 0 and itemize() diffs the attributes against that lstat; a
-            // non-symlink obstacle flips `statret` to -1 (generator.c:2005-2006)
+            // non-symlink obstacle flips `statret` to -1 (generator.c:2449-2450)
             // and an absent destination arrives with it, so both are
             // ITEM_IS_NEW. Mirror the receiver's create_symlinks classification.
             let base = ItemFlags::ITEM_LOCAL_CHANGE | ItemFlags::ITEM_REPORT_CHANGE;
@@ -1188,7 +1188,7 @@ impl ReceiverContext {
                 Ok(_) | Err(_) => self.itemize_existing_flags(entry, dest_path, None, base),
             }
         } else if entry.is_device() || entry.is_special() {
-            // upstream: generator.c:2132-2136 - a node newly materialised via do_mknod
+            // upstream: generator.c:2535-2539 - a node newly materialised via do_mknod
             // is itemized from ITEM_LOCAL_CHANGE | ITEM_REPORT_CHANGE and is
             // ITEM_IS_NEW; an existing node of the same type is metadata-only.
             match fs::symlink_metadata(dest_path) {
@@ -1196,7 +1196,7 @@ impl ReceiverContext {
                 Err(_) => new_iflags(ItemFlags::ITEM_LOCAL_CHANGE | ItemFlags::ITEM_REPORT_CHANGE),
             }
         } else {
-            // upstream: generator.c:2416-2428 - regular file at notify_others:
+            // upstream: generator.c:2869-2881 - regular file at notify_others:
             // absent -> ITEM_TRANSFER | ITEM_IS_NEW; present and quick-check
             // match -> itemize(...,0,...); present and differing -> ITEM_TRANSFER
             // plus the attribute diff.
@@ -1223,12 +1223,12 @@ impl ReceiverContext {
     }
 
     /// Computes the itemize flags for `entry`, mirroring upstream `itemize()`
-    /// (`generator.c:511-579`).
+    /// (`generator.c:595-668`).
     ///
     /// `dest_meta` models upstream's `statret`: `Some(meta)` is the
-    /// `statret >= 0` leg (`generator.c:515`) where the pre-transfer
+    /// `statret >= 0` leg (`generator.c:599`) where the pre-transfer
     /// destination stat is compared attribute by attribute, and `None` is the
-    /// `statret < 0` leg (`generator.c:579-584`) where the destination is
+    /// negative-statret leg (`generator.c:662-667`) where the destination is
     /// absent and the row is simply `ITEM_IS_NEW`.
     ///
     /// `base` is `ITEM_TRANSFER` for a file being transferred, or `0` for an
@@ -1239,16 +1239,16 @@ impl ReceiverContext {
     /// and existing directories reach this path: the `ITEM_REPORT_SIZE` check
     /// is gated on `entry.is_file()` so it never fires for a directory, and
     /// `keep_time` follows upstream's per-type gating on `--omit-dir-times` /
-    /// `--omit-link-times` (`generator.c:525-529`).
+    /// `--omit-link-times` (`generator.c:603-612`).
     /// The iflags of a phase-2 redo request for `idx`, or `None` when the
     /// destination cannot be stat'd and the file is skipped.
     ///
-    /// upstream: generator.c:2711-2749 re-enters recv_generator() for the
-    /// redo index, which re-stats the destination (generator.c:2213-2223
+    /// upstream: generator.c:3157-3197 re-enters recv_generator() for the
+    /// redo index, which re-stats the destination (generator.c:2689-2703
     /// reports and skips any failure but ENOENT) and itemizes the request
-    /// against it (generator.c:2378-2384). The failed temp was discarded, so a
+    /// against it (generator.c:2874-2880). The failed temp was discarded, so a
     /// new file is still absent and goes out as `ITEM_IS_NEW`
-    /// (generator.c:584); an existing one carries its attribute report bits.
+    /// (generator.c:667); an existing one carries its attribute report bits.
     pub(in crate::receiver) fn redo_request_iflags<
         W: Write + crate::writer::MsgInfoSender + ?Sized,
     >(
@@ -1296,21 +1296,21 @@ impl ReceiverContext {
         use crate::generator::ItemFlags;
         let mut iflags = base;
         let Some(dest_meta) = dest_meta else {
-            // upstream: generator.c:615-619 - the `statret < 0` leg is not
+            // upstream: generator.c:661-665 - the negative-statret leg is not
             // ITEM_IS_NEW alone: it first runs `xattr_diff(file, NULL, 1)`,
             // which compares the sender's list against an empty destination
-            // (xattrs.c:583-589 sets `rec_cnt = 0` for a NULL `sxp`), so a
+            // (xattrs.c:586-592 sets `rec_cnt = 0` for a NULL `sxp`), so a
             // brand-new file carrying xattrs reports the `x` column too.
             if self.xattr_itemize_active() && self.dest_xattrs_differ(entry, None) {
                 iflags |= ItemFlags::ITEM_REPORT_XATTR;
             }
             return iflags | ItemFlags::ITEM_IS_NEW;
         };
-        // upstream: generator.c:564 - S_ISREG(file->mode) && F_LENGTH(file) != st_size
+        // upstream: generator.c:605 - S_ISREG(file->mode) && F_LENGTH(file) != st_size
         if entry.is_file() && entry.size() != dest_meta.len() {
             iflags |= ItemFlags::ITEM_REPORT_SIZE;
         }
-        // upstream: generator.c:569-573 - REPORT_TIME is a TWO-branch ternary,
+        // upstream: generator.c:615-619 - REPORT_TIME is a TWO-branch ternary,
         // not a single `keep_time &&` test:
         //
         //     } else if (keep_time
@@ -1324,7 +1324,7 @@ impl ReceiverContext {
         // changed, because the receiver is about to leave the destination mtime
         // at "now" instead of the sender's value - which is what makes a plain
         // `rsync -i src/ dst/` print `>f..T......` rather than `>f.........`.
-        // upstream: generator.c:556-560 - `keep_time` is not `preserve_mtimes`;
+        // upstream: generator.c:597-601 - `keep_time` is not `preserve_mtimes`;
         // it is type-gated:
         //
         //     int keep_time = !preserve_mtimes ? 0
@@ -1341,10 +1341,10 @@ impl ReceiverContext {
             && !(entry.is_dir() && self.config.effective_omit_dir_times())
             && !(entry.is_symlink() && self.config.flags.omit_link_times);
         let report_time = if keep_time {
-            // upstream: generator.c:439-446 - `mtime_differs()` is
+            // upstream: generator.c:465-472 - `mtime_differs()` is
             // `!same_time(...)`, which applies the `--modify-window` tolerance
             // and, for a negative window, compares nanoseconds too
-            // (util1.c:1744-1754). A raw `!=` on whole seconds ignored both.
+            // (util1.c:1867-1877). A raw `!=` on whole seconds ignored both.
             let (dest_secs, dest_nsec) = dest_mtime(dest_meta);
             !self.config.file_selection.modify_window.same_time(
                 dest_secs,
@@ -1353,9 +1353,9 @@ impl ReceiverContext {
                 entry.mtime_nsec(),
             )
         } else {
-            // upstream: generator.c:571-573 - all three conjuncts.
+            // upstream: generator.c:617-619 - all three conjuncts.
             //
-            // ITEM_MATCHED (rsync.h:264, log-only bit 18) is set by upstream's
+            // ITEM_MATCHED (rsync.h:268, log-only bit 18) is set by upstream's
             // `unchanged_attrs()`/hard-link bookkeeping; nothing in oc sets it
             // yet, so this conjunct cannot fire today. It is written out
             // anyway so the predicate stays a faithful transcription and
@@ -1373,7 +1373,7 @@ impl ReceiverContext {
         if report_time {
             iflags |= ItemFlags::ITEM_REPORT_TIME;
         }
-        // upstream: generator.c:572-577 - under `--crtimes` the generator reads
+        // upstream: generator.c:618-623 - under `--crtimes` the generator reads
         // the destination's creation time and reports a difference through
         // `same_time()`:
         //
@@ -1397,7 +1397,7 @@ impl ReceiverContext {
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_secs() as i64);
-            // upstream: util1.c:1744 - `same_time()` honours `--modify-window`,
+            // upstream: util1.c:1867 - `same_time()` honours `--modify-window`,
             // and both crtime arguments carry a zero nsec component.
             if !self.config.file_selection.modify_window.same_time(
                 dest_crtime,
@@ -1410,7 +1410,7 @@ impl ReceiverContext {
         }
         #[cfg(unix)]
         {
-            // upstream: generator.c:574-576 - `atimes_ndx && !S_ISDIR &&
+            // upstream: generator.c:620-622 - `atimes_ndx && !S_ISDIR &&
             // !S_ISLNK && !same_time(F_ATIME(file), 0, sxp->st.st_atime, 0)`.
             // Both nsec arguments are literal zeros upstream, but the
             // comparison still goes through `same_time()`, so a positive
@@ -1432,14 +1432,14 @@ impl ReceiverContext {
             // a link (`metadata::CAN_CHMOD_SYMLINK` = macOS/BSD), so a reported
             // `p` is always backed by an applied chmod. Upstream defines
             // `CAN_CHMOD_SYMLINK` whenever HAVE_LCHMOD or HAVE_SETATTRLIST
-            // (rsync.h:457-459, probed at configure.ac:911,918); where it is
-            // undefined the `#ifndef` at generator.c:548-550 skips the compare.
+            // (rsync.h:501-503, probed at configure.ac:911,918); where it is
+            // undefined the `#ifndef` at generator.c:631-633 skips the compare.
             // On Linux the const is false and a link's `st_mode` is a fixed
             // 0777, so nothing is reported or applied. The matching apply lives
             // in metadata::apply_symlink_permissions_from_entry, and the same
             // guard gates engine's local-copy change-set detection.
             //
-            // The compare itself is an if/else-if (generator.c:546-552), not a
+            // The compare itself is an if/else-if (generator.c:635-641), not a
             // lone `preserve_perms` test:
             //
             //     if (preserve_perms) {
@@ -1465,8 +1465,8 @@ impl ReceiverContext {
                     iflags |= ItemFlags::ITEM_REPORT_PERMS;
                 }
             }
-            // upstream: generator.c:596-597 - uid_ndx && am_root && uid differs,
-            // where am_root honours --super / --no-super (options.c:671-672).
+            // upstream: generator.c:642-643 - uid_ndx && am_root && uid differs,
+            // where am_root honours --super / --no-super (options.c:703-704).
             let am_root = self.config.super_mode.unwrap_or_else(metadata::am_root);
             if self.config.flags.owner
                 && am_root
@@ -1475,13 +1475,13 @@ impl ReceiverContext {
             {
                 iflags |= ItemFlags::ITEM_REPORT_OWNER;
             }
-            // upstream: generator.c:598-599 - `gid_ndx && !(file->flags &
+            // upstream: generator.c:644-645 - `gid_ndx && !(file->flags &
             // FLAG_SKIP_GROUP) && sxp->st.st_gid != (gid_t)F_GROUP(file)`.
             //
-            // FLAG_SKIP_GROUP is stamped on the mapped id at uidlist.c:284
+            // FLAG_SKIP_GROUP is stamped on the mapped id at uidlist.c:317
             // (`!am_root && !is_in_group(id2)`), so a non-root receiver that
             // does not belong to the sender's group neither chowns
-            // (rsync.c:656) nor reports the group as changed. Without this
+            // (rsync.c:668) nor reports the group as changed. Without this
             // test an unprivileged pull printed `g` on every file whose group
             // it could never set.
             if self.config.flags.group
@@ -1492,7 +1492,7 @@ impl ReceiverContext {
                 iflags |= ItemFlags::ITEM_REPORT_GROUP;
             }
         }
-        // upstream: generator.c:600-606 - with `preserve_acls` and a non-symlink
+        // upstream: generator.c:646-652 - with `preserve_acls` and a non-symlink
         // the generator reads the destination ACL (`get_acl`) and probes whether
         // applying the sender's cached ACL would change it
         // (`set_acl(NULL, file, sxp, file->mode)`); a non-zero return lights the
@@ -1501,7 +1501,7 @@ impl ReceiverContext {
         if self.acl_itemize_active() && !entry.is_symlink() && self.dest_acl_differs(entry, path) {
             iflags |= ItemFlags::ITEM_REPORT_ACL;
         }
-        // upstream: generator.c:558-565 - the last thing the `statret >= 0` leg
+        // upstream: generator.c:599-606 - the last thing the `statret >= 0` leg
         // does is a lazy `get_xattr(fnamecmp, sxp)` followed by
         // `xattr_diff(file, sxp, 1)`. It runs for every itemized entry, not
         // just for one that was skipped as up to date.
@@ -1514,9 +1514,9 @@ impl ReceiverContext {
     /// Whether the `x` column's destination read should run at all.
     ///
     /// `preserve_xattrs` is the only gate upstream places *inside* `itemize()`
-    /// (`generator.c:583`); the `itemizing` test sits at each of its call sites
-    /// (`generator.c:2248`, `:1939`). `itemizing` is 1 at protocol >= 29
-    /// whatever output the client asked for (`generator.c:2809-2810`), and the
+    /// (`generator.c:666`); the `itemizing` test sits at each of its call sites
+    /// (`generator.c:2730`, `:2873`). `itemizing` is 1 at protocol >= 29
+    /// whatever output the client asked for (`generator.c:3257-3258`), and the
     /// difference found here is what makes the generator request the values.
     /// Only a peer too old for iflags, with no local `-i`, skips the
     /// `listxattr`/`getxattr` pair.
@@ -1538,7 +1538,7 @@ impl ReceiverContext {
     /// without a second code path.
     ///
     /// `path` is `None` for upstream's `xattr_diff(file, NULL, 1)`
-    /// (`generator.c:579`): there is no destination to read, so the sender's
+    /// (`generator.c:662`): there is no destination to read, so the sender's
     /// list is compared against an empty one and the answer is simply "does
     /// the sender carry any xattrs".
     pub(in crate::receiver) fn dest_xattrs_differ(
@@ -1546,7 +1546,7 @@ impl ReceiverContext {
         entry: &FileEntry,
         path: Option<&Path>,
     ) -> bool {
-        // upstream: xattrs.c:262-264 - `saw_xattr_filter` is a global consulted
+        // upstream: xattrs.c:265-267 - `saw_xattr_filter` is a global consulted
         // on every `rsync_xal_get()` call, so the generator's destination read
         // screens names through the same `x`-modifier rules the sender applied
         // to its side. Without it an excluded name survives on the destination
@@ -1558,8 +1558,8 @@ impl ReceiverContext {
         let sender = self.resolve_xattr_list(entry).unwrap_or_default();
         match path {
             Some(path) => metadata::dest_xattrs_differ(&sender, path, &opts),
-            // upstream: xattrs.c:583-589 - a NULL `sxp` yields `rec_cnt = 0`,
-            // so the count test at :574 already decides the answer.
+            // upstream: xattrs.c:586-592 - a NULL `sxp` yields `rec_cnt = 0`,
+            // so the count test at :605 already decides the answer.
             None => protocol::xattr::xattr_diff(
                 &sender,
                 &protocol::xattr::XattrList::default(),
@@ -1574,7 +1574,7 @@ impl ReceiverContext {
     ///
     /// Shared by [`Self::dest_xattrs_differ`] and [`Self::build_xattr_request`]
     /// so both read the destination through the identical namespace/filter
-    /// screen upstream applies in `get_xattr` via `rsync_xal_get()` (`xattrs.c:263-268`).
+    /// screen upstream applies in `get_xattr` via `rsync_xal_get()` (`xattrs.c:266-271`).
     fn generator_xattr_opts<'f>(
         &self,
         filter: Option<&'f dyn Fn(&str) -> bool>,
@@ -1582,15 +1582,15 @@ impl ReceiverContext {
         metadata::XattrSendOptions {
             role: metadata::XattrRole::Generator,
             follow_symlinks: false,
-            // upstream: xattrs.c:249 - `user_only = am_sender ? 0 : !am_root`,
+            // upstream: xattrs.c:252 - `user_only = am_sender ? 0 : !am_root`,
             // so a non-root generator sees only the `user.*` namespace here. A
             // `security.*` or `trusted.*` difference it could never store must
             // not raise the itemize `x` column. When a filter is present
-            // upstream skips this test entirely (xattrs.c:250-257 are the two
+            // upstream skips this test entirely (xattrs.c:265-272 are the two
             // arms of one `if`/`else if`), which `read_xattrs_for_wire` honours.
             // `--fake-super` is `am_root == -1`, so it lifts the screen too.
             am_root: self.config.am_root(),
-            // upstream: xattrs.c:274 - the strip is gated on `am_sender`, so
+            // upstream: xattrs.c:277 - the strip is gated on `am_sender`, so
             // the generator keeps rsync.%FOO at either level.
             preserve_xattrs: self.config.flags.xattrs_level,
             filter,
@@ -1615,12 +1615,12 @@ impl ReceiverContext {
     /// `--link-dest`, `--compare-dest`, and `--partial-dir` bases in upstream's
     /// priority order. `None` (a brand-new file) compares against an empty list,
     /// marking every abbreviated entry TODO like `xattr_diff(file, NULL, 1)`
-    /// (`generator.c:581`).
+    /// (`generator.c:664`).
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:575`,`generator.c:575` - `xattr_diff(file, sxp, 1)` marks
-    ///   `XSTATE_TODO`; `generator.c:604` `send_xattr_request()` emits them.
+    /// - `generator.c:658`,`generator.c:658` - `xattr_diff(file, sxp, 1)` marks
+    ///   `XSTATE_TODO`; `generator.c:687` `send_xattr_request()` emits them.
     pub(in crate::receiver) fn build_xattr_request(
         &self,
         entry: &FileEntry,
@@ -1641,7 +1641,7 @@ impl ReceiverContext {
         });
         let opts = self.generator_xattr_opts(filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool));
 
-        // upstream: xattrs.c:1017 get_xattr_data(fnamecmp, ...) - the diff reads
+        // upstream: xattrs.c:1043 get_xattr_data(fnamecmp, ...) - the diff reads
         // the basis (fnamecmp) file. A missing basis or a read error yields an
         // empty list, so every abbreviated entry is not-same and lands in TODO
         // (the new-file path), never a fatal error.
@@ -1650,7 +1650,7 @@ impl ReceiverContext {
             .unwrap_or_default();
 
         if protocol::xattr::mark_xattr_requests(&mut sender, &basis, self.checksum_seed) {
-            // upstream: xattrs.c:676-677 - the shared item is done once asked for.
+            // upstream: xattrs.c:679-680 - the shared item is done once asked for.
             if let Some(ndx) = entry.xattr_ndx() {
                 self.xattr_exchange
                     .borrow_mut()
@@ -1665,7 +1665,7 @@ impl ReceiverContext {
     /// Whether the `a` column's destination ACL read should run at all.
     ///
     /// Mirrors the two gates upstream places on the ACL leg: `preserve_acls`
-    /// inside `itemize()` (`generator.c:564`) and the `itemizing` test at each
+    /// inside `itemize()` (`generator.c:647`) and the `itemizing` test at each
     /// call site. Folding both in here keeps the extra `getfacl` off the
     /// no-itemize scan path, matching [`Self::xattr_itemize_active`].
     fn acl_itemize_active(&self) -> bool {
@@ -1679,8 +1679,8 @@ impl ReceiverContext {
     /// default ACLs from the flist reader's ACL cache - the same cache the apply
     /// path reads - and hands both sides to [`metadata::dest_acl_differs`], which
     /// reads the pre-transfer destination ACL and probes it exactly as upstream's
-    /// `set_acl(NULL, file, sxp, mode)` does (`generator.c:567`,
-    /// `acls.c:1024-1054`). Named-entry ids are remapped through the same
+    /// `set_acl(NULL, file, sxp, mode)` does (`generator.c:650`,
+    /// `acls.c:1390-1420`). Named-entry ids are remapped through the same
     /// cross-host id map the apply path uses (`build_acl_id_mapper`), so the
     /// comparison sees the local ids the receiver would write and an identical
     /// ACL never lights the column.
@@ -1697,7 +1697,7 @@ impl ReceiverContext {
         if sender_access.is_none() && sender_default.is_none() {
             return false;
         }
-        // upstream: acls.c:1428-1450 match_acl_ids() - the cached ACL's named
+        // upstream: acls.c:1430-1452 match_acl_ids() - the cached ACL's named
         // entries are converted to local ids before use. Built per call because
         // the ACL itemize path is off unless `-A` and already dominated by the
         // `getfacl` syscall; the snapshot is otherwise identical to the one the
@@ -1723,8 +1723,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2118-2125` - `"%s is over max-size\n"`
-    /// - `generator.c:2126-2132` - `"%s is under min-size\n"`
+    /// - `generator.c:2562-2569` - `"%s is over max-size\n"`
+    /// - `generator.c:2570-2576` - `"%s is under min-size\n"`
     pub(in crate::receiver) fn emit_size_bound_skip<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -1757,7 +1757,7 @@ impl ReceiverContext {
     /// Reports whether a `--dry-run` receive skips `entry` at the `--append`
     /// size gate.
     ///
-    /// upstream: generator.c:2303 - the gate runs after a failed quick check
+    /// upstream: generator.c:2743 - the gate runs after a failed quick check
     /// and before the `do_xfers` split, so a dry run plans exactly the files the
     /// real run requests. An up-to-date file stays a candidate so `-ii` still
     /// itemizes it as unchanged.
@@ -1786,7 +1786,7 @@ impl ReceiverContext {
 
     /// Reports a destination stat that failed for a reason other than ENOENT.
     ///
-    /// upstream: generator.c:2263 `rsyserr(FERROR_XFER, stat_errno,
+    /// upstream: generator.c:2699 `rsyserr(FERROR_XFER, stat_errno,
     /// "recv_generator: failed to stat %s", full_fname(fname))`.
     fn report_dest_stat_failure<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
@@ -1799,7 +1799,7 @@ impl ReceiverContext {
             "recv_generator: failed to stat {}",
             self.full_fname_in_dest(dest_dir, file_path)
         );
-        // upstream: syscall.c:2991-3002 - a confinement refusal prints as ELOOP;
+        // upstream: syscall.c:3394-3405 - a confinement refusal prints as ELOOP;
         // EXDEV is oc's internal escape signal.
         let shown = fast_io::refusal_errno::reported_refusal(error);
         let _ = self.emit_generator_error_xfer(writer, &what, shown.as_ref().unwrap_or(error));
@@ -1808,7 +1808,7 @@ impl ReceiverContext {
     /// Reports the failed stat of every member of `last`'s hard-link group that
     /// waited for a later one, when the last member was not delivered either.
     ///
-    /// upstream: generator.c:2585-2606 `handle_skipped_hlink()` runs
+    /// upstream: generator.c:3019-3052 `handle_skipped_hlink()` runs
     /// `recv_generator()` again for the member that waits.
     fn report_waiting_members<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
@@ -1832,7 +1832,7 @@ impl ReceiverContext {
     /// Applies the `--existing` / `--ignore-existing` gate to a regular file and
     /// emits the SKIP notice, returning `true` when the file is skipped.
     ///
-    /// upstream: generator.c:1794-1843 - tested ahead of every other per-file
+    /// upstream: generator.c:2165-2220 - tested ahead of every other per-file
     /// skip, so a gated file never reaches the size, `--update` or quick-check
     /// notices.
     fn skip_regular_by_existence_gate<W: crate::writer::MsgInfoSender + ?Sized>(
@@ -1848,7 +1848,7 @@ impl ReceiverContext {
         {
             return false;
         }
-        // upstream: generator.c:2213 - the gate reads `link_stat()`, so a
+        // upstream: generator.c:2648 - the gate reads `link_stat()`, so a
         // dangling destination symlink the following stat missed still exists.
         let lstat = dest_meta
             .is_none()
@@ -1890,7 +1890,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1786-1796` - suffix selection cascade (type change ->
+    /// - `generator.c:2200-2210` - suffix selection cascade (type change ->
     ///   sum/file change -> attr change -> uptodate)
     #[allow(clippy::too_many_arguments)]
     fn ignore_existing_suffix(
@@ -1938,8 +1938,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2246` - `set_file_attrs()` on quick-check match
-    /// - `generator.c:2248` - `itemize()` on quick-check match
+    /// - `generator.c:2726` - `set_file_attrs()` on quick-check match
+    /// - `generator.c:2730` - `itemize()` on quick-check match
     #[allow(clippy::too_many_arguments)]
     fn apply_no_change_metadata<W: Write + crate::writer::MsgInfoSender + ?Sized>(
         &self,
@@ -1958,14 +1958,14 @@ impl ReceiverContext {
         has_acls: bool,
         needs_metadata_apply: bool,
     ) {
-        // upstream: generator.c:2290 - itemize() for an up-to-date file. The
+        // upstream: generator.c:2730 - itemize() for an up-to-date file. The
         // attr-comparison flags were computed against the pre-apply dest stat;
         // emit_itemize's own gate drops the row when nothing is significant
-        // unless the itemize level requests unchanged rows (generator.c:588-589).
+        // unless the itemize level requests unchanged rows (generator.c:671-672).
         // A daemon receiver with `transfer logging = yes` itemizes every
         // up-to-date file for its FLOG write even without a client `-i`
-        // (upstream receiver.c:823), and a push receiver forwards the row to the
-        // client's sender whatever the client asked for (generator.c:2725-2726).
+        // (upstream receiver.c:870), and a push receiver forwards the row to the
+        // client's sender whatever the client asked for (generator.c:3257-3258).
         // The client-visible emit stays on the original gate.
         if emit_itemize || self.forwards_itemize_to_sender() || self.daemon_log_active {
             let iflags = crate::generator::ItemFlags::from_raw(unchanged_iflags);
@@ -1976,14 +1976,14 @@ impl ReceiverContext {
             self.record_no_transfer_itemize(flist_idx, unchanged_iflags);
         }
 
-        // upstream: generator.c:511 unchanged_attrs() - fast-path check avoids
+        // upstream: generator.c:552 unchanged_attrs() - fast-path check avoids
         // the per-function-call overhead of apply_metadata when all attributes
         // already match. Skip entirely when no preservation flags are active.
         // On a no-change scan this eliminates ownership mapping, permission
         // comparison, and timestamp construction for every file.
         //
-        // upstream: generator.c:1683 + 2246 - under --checksum the call carries
-        // ATTRS_ACCURATE_TIME, so rsync.c:489 same_mtime() compares nanoseconds
+        // upstream: generator.c:2024 + 2246 - under --checksum the call carries
+        // ATTRS_ACCURATE_TIME, so rsync.c:494 same_mtime() compares nanoseconds
         // exactly and ignores modify_window; a negative window is that test.
         let mtime_window = if self.config.flags.checksum {
             metadata::ModifyWindow::from_secs(-1)
@@ -1996,7 +1996,7 @@ impl ReceiverContext {
             AttrsFlags::empty()
         };
         // unchanged_attrs() never compares atime, so the atime leg of
-        // set_file_attrs() (rsync.c:738-748) is checked on its own. Its
+        // set_file_attrs() (rsync.c:765-775) is checked on its own. Its
         // same_time() uses the plain --modify-window, not the -c exact window;
         // under -c ATTRS_ACCURATE_TIME forces the stamp anyway, restoring an
         // atime the checksum read may have moved.
@@ -2018,15 +2018,15 @@ impl ReceiverContext {
                 attrs_flags,
             )
         {
-            // upstream: generator.c:2288 set_file_attrs() on a quick-check
+            // upstream: generator.c:2726 set_file_attrs() on a quick-check
             // match; its chown/utimes/chmod arms are rsyserr(FERROR_XFER).
             let _ = self.emit_generator_attrs_failure(writer, dest_dir, &e);
         }
 
-        // upstream: generator.c:2288 passes fnamecmp NULL, so set_file_attrs()
-        // skips set_xattr() (rsync.c:715) for an up-to-date file. Differing
+        // upstream: generator.c:2726 passes fnamecmp NULL, so set_file_attrs()
+        // skips set_xattr() (rsync.c:739) for an up-to-date file. Differing
         // xattrs carry ITEM_REPORT_XATTR, and the receiver applies them when
-        // the sender echoes the item (receiver.c:918-920).
+        // the sender echoes the item (receiver.c:992-994).
         // upstream: rsync.c:set_file_attrs() -> set_acl() for ACL preservation
         if has_acls
             && let Err(e) = apply_acls_from_receiver_cache(
@@ -2043,11 +2043,11 @@ impl ReceiverContext {
             return;
         }
 
-        // upstream: rsync.c:824-829 set_file_attrs() - at INFO_GTE(NAME, 2)
+        // upstream: rsync.c:868-873 set_file_attrs() - at INFO_GTE(NAME, 2)
         // with ATTRS_REPORT the generator reports every quick-check match:
         // "%s is uptodate" when nothing changed, the bare name when only
         // attributes were retouched. ATTRS_REPORT is suppressed while itemize
-        // output is active (generator.c:2727 `stdout_format_has_i ? 0 :
+        // output is active (generator.c:3259 `stdout_format_has_i ? 0 :
         // ATTRS_REPORT`). The line is FCLIENT, so a server-side generator
         // frames it as MSG_INFO for the client to render and count
         // (log.c rwrite() under am_server).
@@ -2056,7 +2056,7 @@ impl ReceiverContext {
         // diagnostic buffer rather than straight to stdout, so it interleaves
         // in production order with the `delta-transmission` notice the same
         // generator emitted at setup (upstream prints that first, at
-        // generator.c:2764, before the per-file loop reaches rsync.c:828).
+        // generator.c:3301, before the per-file loop reaches rsync.c:872).
         // Writing directly to stdout here would jump the queue and invert the
         // two, since the setup notice is buffered.
         if !emit_itemize && logging::info_gte(logging::InfoFlag::Name, 2) {
@@ -2129,10 +2129,10 @@ mod itemize_order_tests {
         config
     }
 
-    /// upstream: generator.c:619-630 - on a push the server-side generator
+    /// upstream: generator.c:665-676 - on a push the server-side generator
     /// writes `NDX + write_shortint(iflags)` for a quick-check-matched file
     /// whose attributes still differ; the pushing client's sender renders the
-    /// `.f...p.....` row from those wire iflags (sender.c:587-588
+    /// `.f...p.....` row from those wire iflags (sender.c:646-647
     /// `maybe_log_item`). A server receiver that drops the record makes every
     /// metadata-only change invisible under `-i` on a push. A client receiver
     /// writes the same record on a pull (the generator does not ask which role
@@ -2205,7 +2205,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:685 `quick_check_ok()` - the mtime quick-check runs
+    /// upstream: generator.c:731 `quick_check_ok()` - the mtime quick-check runs
     /// whenever `ignore_times` is off; `-t`/`--times` only decides whether the
     /// mtime is *applied* to the destination, never whether the comparison runs.
     /// A bare `-r` (recursion, no `-t`, no `-I`) over an unchanged tree must
@@ -2302,9 +2302,9 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:1683 + 2246 - under `--checksum` the up-to-date
+    /// upstream: generator.c:2024 + 2246 - under `--checksum` the up-to-date
     /// path calls `set_file_attrs()` with `ATTRS_ACCURATE_TIME`, so
-    /// rsync.c:489 `same_mtime()` compares the nanoseconds exactly instead of
+    /// rsync.c:494 `same_mtime()` compares the nanoseconds exactly instead of
     /// through the whole-second `modify_window` test.
     ///
     /// Why it matters: below protocol 31 the file list carries no nanoseconds,
@@ -2465,8 +2465,8 @@ mod itemize_order_tests {
         (meta.atime(), meta.atime_nsec())
     }
 
-    /// upstream: generator.c:1683 + 2246 - a `-c` match calls set_file_attrs()
-    /// with ATTRS_ACCURATE_TIME, so rsync.c:741 re-stamps the sender's atime
+    /// upstream: generator.c:2024 + 2246 - a `-c` match calls set_file_attrs()
+    /// with ATTRS_ACCURATE_TIME, so rsync.c:768 re-stamps the sender's atime
     /// even when the pre-checksum stat already matched. The checksum read of
     /// the destination moves its atime; without the forced stamp `-cU` leaves
     /// the preserved atime clobbered by oc's own read.
@@ -2487,10 +2487,10 @@ mod itemize_order_tests {
         }
     }
 
-    /// upstream: rsync.c:741-745 - under ATTRS_ACCURATE_TIME the atime is set
+    /// upstream: rsync.c:768-772 - under ATTRS_ACCURATE_TIME the atime is set
     /// to the sender's whole second with nanoseconds 0, whether the difference
     /// was sub-second or whole seconds, and whether or not `-t` is active
-    /// (rsync.c:723-724 skips only the mtime without `-t`).
+    /// (rsync.c:749-750 skips only the mtime without `-t`).
     #[cfg(unix)]
     #[test]
     fn checksum_match_restamps_atime_to_whole_seconds() {
@@ -2505,7 +2505,7 @@ mod itemize_order_tests {
         }
     }
 
-    /// upstream: rsync.c:727-729 - without `-t` only ATTRS_SKIP_MTIME is set;
+    /// upstream: rsync.c:753-755 - without `-t` only ATTRS_SKIP_MTIME is set;
     /// `-U` still stamps an atime that differs by whole seconds.
     #[cfg(unix)]
     #[test]
@@ -2516,7 +2516,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: rsync.c:741 - without `-c` the atime compare is
+    /// upstream: rsync.c:768 - without `-c` the atime compare is
     /// `same_time(st_atime, 0, file_atime, 0)`, whole seconds only, so a
     /// sub-second-only difference is left exactly as it is.
     #[cfg(unix)]
@@ -2531,13 +2531,13 @@ mod itemize_order_tests {
         }
     }
 
-    /// upstream: generator.c:624-626 - `iflags &= 0xffff` puts the full low
+    /// upstream: generator.c:670-672 - `iflags &= 0xffff` puts the full low
     /// word on the wire, but the record is only emitted when a significant
     /// flag survives (or `-ii` / `-vv` force unchanged rows), and this
     /// no-trailing-fields path must never advertise `ITEM_BASIS_TYPE_FOLLOWS`
     /// or `ITEM_XNAME_FOLLOWS` - the peer's sender would block reading a basis
     /// byte or xname vstring that never arrives. `ITEM_REPORT_XATTR` stays,
-    /// because the xattr request follows the row (`generator.c:636-641`), and
+    /// because the xattr request follows the row (`generator.c:682-687`), and
     /// it alone keeps the row.
     #[test]
     fn record_no_transfer_itemize_strips_framing_and_gates_significance() {
@@ -2579,7 +2579,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:574-576. Under `--atimes` (`-U`), an otherwise
+    /// upstream: generator.c:620-622. Under `--atimes` (`-U`), an otherwise
     /// up-to-date regular file whose source atime differs from the destination's
     /// still itemizes an `ITEM_REPORT_ATIME` (`u`) row. Without `-U` the same
     /// atime difference is invisible, and matching mtimes must not add
@@ -2644,7 +2644,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:569-573. REPORT_TIME is a two-branch ternary. The
+    /// upstream: generator.c:615-619. REPORT_TIME is a two-branch ternary. The
     /// `!keep_time` branch is what makes a plain `rsync -i` (no `--times`)
     /// print `>f..T......` for every transferred file: the receiver is about to
     /// leave the destination mtime at "now", so the time column reports a
@@ -2732,7 +2732,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:558-565 (`statret >= 0`) and :573-575
+    /// upstream: generator.c:599-606 (`statret >= 0`) and :662-664
     /// (`statret < 0`). Both legs of `itemize()` compare xattrs, so the `x`
     /// column belongs on the *transfer* seed as much as on the up-to-date row.
     ///
@@ -2825,7 +2825,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:585-595. The permission compare is an
+    /// upstream: generator.c:631-641. The permission compare is an
     /// `if (preserve_perms) ... else if (preserve_executability ...)`, so `-E`
     /// without `-p` reports `p` only when the *executability* changes - the
     /// only bit the receiver is going to copy.
@@ -2911,7 +2911,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:598-599 + uidlist.c:284. FLAG_SKIP_GROUP is
+    /// upstream: generator.c:644-645 + uidlist.c:317. FLAG_SKIP_GROUP is
     /// stamped on any group a non-root process does not belong to, and the
     /// itemize test is `!(file->flags & FLAG_SKIP_GROUP)`.
     ///
@@ -2981,7 +2981,7 @@ mod itemize_order_tests {
         }
     }
 
-    /// upstream: generator.c:556-560. `keep_time` is type-gated, not simply
+    /// upstream: generator.c:597-601. `keep_time` is type-gated, not simply
     /// `preserve_mtimes`: under `--omit-dir-times` a directory and under
     /// `--omit-link-times` a symlink drop to the `!keep_time` branch, because
     /// the receiver is not going to set that type's mtime at all.
@@ -3051,7 +3051,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:439-446 + util1.c:1744-1754. `mtime_differs()` is
+    /// upstream: generator.c:465-472 + util1.c:1867-1877. `mtime_differs()` is
     /// `!same_time(...)`, so the mtime comparison honours `--modify-window`
     /// (and, for a negative window, nanoseconds). oc used a raw `!=` on whole
     /// seconds and so reported `t` for a difference the user asked it to
@@ -3103,7 +3103,7 @@ mod itemize_order_tests {
             "a 200s window tolerates a 120s difference: {inside:#06x}"
         );
 
-        // upstream: util1.c:1577 - a negative window compares nanoseconds too,
+        // upstream: util1.c:1699 - a negative window compares nanoseconds too,
         // which a whole-second `!=` could never express.
         entry.set_mtime(1_600_000_000, 900);
         config.file_selection.modify_window = metadata::ModifyWindow::from_secs(-1);
@@ -3116,10 +3116,10 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:572-577. Under `--crtimes` the row reports the
+    /// upstream: generator.c:618-623. Under `--crtimes` the row reports the
     /// destination's creation time against the sender's through `same_time()`.
     ///
-    /// Why it matters: the `n` glyph (log.c:763) was rendered but never
+    /// Why it matters: the `n` glyph (log.c:1043) was rendered but never
     /// produced on a network receive, so `-N -i` printed `.f.........` where
     /// upstream prints `.f......n..`. The column is gated on `--crtimes`: a run
     /// without it must never surface a birth-time difference.
@@ -3185,7 +3185,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:2421-2423. `--checksum` seeds every transfer with
+    /// upstream: generator.c:2874-2876. `--checksum` seeds every transfer with
     /// `ITEM_REPORT_CHANGE`, because the checksum - not the mtime - is what
     /// decided the file changed, so `rsync -rtci` prints `>fc........`.
     ///
@@ -3202,9 +3202,9 @@ mod itemize_order_tests {
         assert_eq!(transfer_seed(false), ItemFlags::ITEM_TRANSFER);
     }
 
-    /// upstream: generator.c:615-619. The `statret < 0` leg runs
+    /// upstream: generator.c:661-665. The negative-statret leg runs
     /// `xattr_diff(file, NULL, 1)` before adding ITEM_IS_NEW, and a NULL `sxp`
-    /// means an empty receiver list (xattrs.c:583-589). A sender entry with no
+    /// means an empty receiver list (xattrs.c:586-592). A sender entry with no
     /// xattrs must therefore leave the `x` column clear - otherwise every
     /// brand-new file under `-X` would print `x` instead of `+`.
     #[test]
@@ -3228,7 +3228,7 @@ mod itemize_order_tests {
         );
     }
 
-    /// upstream: generator.c:2135-2136 itemizes a node it creates from
+    /// upstream: generator.c:2538-2539 itemizes a node it creates from
     /// `ITEM_LOCAL_CHANGE | ITEM_REPORT_CHANGE`, and a dry run sends the same
     /// word (measured: 3.5.2 writes 0x6002 for a new FIFO under `-n`). The
     /// sender renders the row from it, so a missing bit changes what a push
@@ -3262,8 +3262,8 @@ mod itemize_order_tests {
     /// batch every directory ahead of every file.
     ///
     /// Upstream itemizes in a single flist-index-order walk: `generate_files`
-    /// (generator.c:2803-2818) calls `recv_generator` per `cur_flist->sorted[i]`
-    /// in index order, and `recv_generator` (generator.c:1884-1887) itemizes
+    /// (generator.c:3340-3355) calls `recv_generator` per `cur_flist->sorted[i]`
+    /// in index order, and `recv_generator` (generator.c:2320-2323) itemizes
     /// each directory at its own flist position. For the flist
     /// `a/ a/f1 b/ b/f2` upstream prints `.d a/`, `>f a/f1`, `.d b/`, `>f b/f2`.
     /// oc's two-phase receiver recorded every `.d` row in the directory-creation
@@ -3403,9 +3403,9 @@ mod itemize_order_tests {
     /// real run would - all without touching the destination.
     ///
     /// Upstream gates only the mutations: `do_mkdir` is `if (dry_run) return 0;`
-    /// (syscall.c:2185) and `set_file_attrs()` returns early (rsync.c:524),
-    /// while `itemize()` (generator.c:1869-1872) and `stats.created_files++`
-    /// (receiver.c:925-938) run unconditionally. oc's receive paths early-return
+    /// (syscall.c:2590) and `set_file_attrs()` returns early (rsync.c:532),
+    /// while `itemize()` (generator.c:2305-2308) and `stats.created_files++`
+    /// (receiver.c:999-1012) run unconditionally. oc's receive paths early-return
     /// out of the directory-creation, symlink, and candidate passes under
     /// `skip_dest_writes()`, so this shared pass is the only producer of all
     /// three - and it is shared precisely so the two drivers cannot answer
@@ -3464,7 +3464,7 @@ mod itemize_order_tests {
             vec![
                 (0, ItemFlags::ITEM_LOCAL_CHANGE | ItemFlags::ITEM_IS_NEW),
                 (1, ItemFlags::ITEM_TRANSFER | ItemFlags::ITEM_IS_NEW),
-                // upstream: generator.c:2048-2049 - the symlink create path
+                // upstream: generator.c:2451-2452 - the symlink create path
                 // passes ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE to itemize(), so
                 // the wire bits carry REPORT_CHANGE even when ITEM_IS_NEW makes
                 // the rendered row all `+`.
@@ -3479,7 +3479,7 @@ mod itemize_order_tests {
              the itemize flags a real run would have sent"
         );
 
-        // upstream: receiver.c:925-938 - created_files counts every ITEM_IS_NEW
+        // upstream: receiver.c:999-1012 - created_files counts every ITEM_IS_NEW
         // entry; reg is the derived remainder (3 - 1 dir - 1 link = 1).
         let created = ctx.created_stats.get();
         assert_eq!(created.files, 3, "created_files");
@@ -3502,7 +3502,7 @@ mod itemize_order_tests {
     /// and still plan the wire request.
     ///
     /// Upstream's `stats.created_files++` sits outside the itemize gate
-    /// (receiver.c:941 runs for every `ITEM_IS_NEW`, whether or not
+    /// (receiver.c:1015 runs for every `ITEM_IS_NEW`, whether or not
     /// `stdout_format_has_i`), so `-n --stats` without `-i` reports the same
     /// "Number of created files" as `-ni --stats`. Folding the tally into the
     /// `-i` gate is the easy mistake this pins.
@@ -3531,7 +3531,7 @@ mod itemize_order_tests {
     }
 
     /// A server-mode receiver (the remote end of a PUSH) records no local row -
-    /// upstream's `log.c:954` gates the `FCLIENT` write on `!am_server` and the
+    /// upstream's `log.c:1149` gates the `FCLIENT` write on `!am_server` and the
     /// client's sender prints instead - but it must still classify every entry,
     /// because those classifications ARE the push's output once they cross the
     /// wire as iflags.
@@ -3570,8 +3570,8 @@ mod itemize_order_tests {
 
     /// Dry-run leg: a destination symlink pointing elsewhere must
     /// classify as a CHANGE (`ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE`, statret
-    /// kept at 0 - generator.c:2002-2008), never ITEM_IS_NEW, and must not
-    /// bump the created tally (receiver.c:925-938 counts only ITEM_IS_NEW).
+    /// kept at 0 - generator.c:2446-2452), never ITEM_IS_NEW, and must not
+    /// bump the created tally (receiver.c:999-1012 counts only ITEM_IS_NEW).
     #[test]
     #[cfg(unix)]
     fn dry_run_plan_classifies_repointed_symlink_as_change() {
@@ -3734,7 +3734,7 @@ mod skip_notice_tests {
         writer.lines
     }
 
-    /// upstream: generator.c:2159-2173. A file over `--max-size` or under
+    /// upstream: generator.c:2562-2576. A file over `--max-size` or under
     /// `--min-size` is skipped with `"%s is over max-size"` / `"%s is under
     /// min-size"`, gated on `INFO_GTE(SKIP, 1)`. Below the gate the skip is
     /// silent. The order (over-max before under-min) mirrors upstream.
@@ -3771,7 +3771,7 @@ mod skip_notice_tests {
         assert!(run(cfg(), 0, files(), dest).is_empty());
     }
 
-    /// upstream: generator.c:2150-2174 recv_generator() - the max/min-size
+    /// upstream: generator.c:2553-2577 recv_generator() - the max/min-size
     /// tests run only after the `ftype != FT_REG` branch has returned, so they
     /// gate regular files alone. A directory, symlink or FIFO whose length is
     /// outside the window is still created and never draws a size notice; a
@@ -3806,7 +3806,7 @@ mod skip_notice_tests {
         );
     }
 
-    /// upstream: generator.c:1794-1820. With `--existing`, a regular file
+    /// upstream: generator.c:2165-2197. With `--existing`, a regular file
     /// absent at the destination is never created; upstream prints `not
     /// creating new file "%s"` (literal quotes) at `INFO_GTE(SKIP, 1)`, silent
     /// otherwise.
@@ -3830,7 +3830,7 @@ mod skip_notice_tests {
         assert!(run(cfg(), 0, files(), dest).is_empty());
     }
 
-    /// upstream: generator.c:1645-2500. `recv_generator` tests every
+    /// upstream: generator.c:1965-2939. `recv_generator` tests every
     /// per-file skip in one strictly sequential pass, so the max/min-size skip
     /// (2118-2133) is evaluated right after the `--existing` not-creating check
     /// (1757) for the *same* file. The notices therefore interleave in flist
@@ -3875,7 +3875,7 @@ mod skip_notice_tests {
         );
     }
 
-    /// upstream: generator.c:1821-1842. With `--ignore-existing`, a file
+    /// upstream: generator.c:2198-2219. With `--ignore-existing`, a file
     /// already present is skipped with `"%s exists%s"`. At SKIP1 the suffix is
     /// empty; at SKIP2 it names the reason. The suffix must NOT leak at SKIP1
     /// (else oc would out-chatter upstream).
@@ -3914,7 +3914,7 @@ mod skip_notice_tests {
         assert!(run(base_cfg(), 0, files(), dest).is_empty());
     }
 
-    /// Type-change branch - upstream: generator.c:1826-1827. When the
+    /// Type-change branch - upstream: generator.c:2203-2204. When the
     /// destination is a directory but the source is a regular file, the SKIP2
     /// suffix is " (type change)".
     #[test]
@@ -3937,10 +3937,10 @@ mod skip_notice_tests {
 
 /// Quick-check "is uptodate" reporting: upstream's generator reports every
 /// quick-check match at `INFO_GTE(NAME, 2)` through `set_file_attrs()`'s
-/// `ATTRS_REPORT` (rsync.c:824-829), and a server-side generator frames the
+/// `ATTRS_REPORT` (rsync.c:868-873), and a server-side generator frames the
 /// line as `MSG_INFO` so the far-end client renders it and counts its bytes
-/// in `received` (log.c:357-373). These tests pin the exact text, the NAME
-/// gate, and the itemize suppression (generator.c:2727).
+/// in `received` (log.c:626-642). These tests pin the exact text, the NAME
+/// gate, and the itemize suppression (generator.c:3259).
 #[cfg(test)]
 mod uptodate_notice_tests {
     use std::io;
@@ -4060,12 +4060,12 @@ mod uptodate_notice_tests {
         writer.lines
     }
 
-    /// upstream: syscall.c:3926-3939 `held_dfd_for()` - the generator stats a
+    /// upstream: syscall.c:4416-4433 `held_dfd_for()` - the generator stats a
     /// regular-file destination through the held parent beneath the pinned
     /// root, and its `link_stat()` fallback walks the same way, so a parent
     /// directory swapped for a symlink to a tree outside the destination is
     /// never followed. The refused stat is reported and the file skipped
-    /// (generator.c:2213-2223): a quick-check match out there neither makes
+    /// (generator.c:2689-2703): a quick-check match out there neither makes
     /// the file look up to date nor lets it be written through the symlink.
     /// Measured on 3.5.1: `recv_generator: failed to stat "dest/sub/f": Too
     /// many levels of symbolic links (40)`, exit 23.
@@ -4119,7 +4119,7 @@ mod uptodate_notice_tests {
             writer.errors
         );
     }
-    /// upstream: rsync.c:828 - at NAME2 every quick-check match is reported as
+    /// upstream: rsync.c:872 - at NAME2 every quick-check match is reported as
     /// `"%s is uptodate"`, framed as `MSG_INFO` by a server generator so the
     /// client both prints it and counts its bytes. A stale file (mtime
     /// mismatch) transfers instead and must NOT be reported uptodate.
@@ -4135,7 +4135,7 @@ mod uptodate_notice_tests {
         assert_eq!(lines, vec!["same is uptodate\n".to_owned()]);
     }
 
-    /// upstream: rsync.c:825-828 - the two arms are distinct: a quick-check
+    /// upstream: rsync.c:869-872 - the two arms are distinct: a quick-check
     /// match whose attributes were retouched reports the bare name (`updated`),
     /// while an untouched one reports `"is uptodate"`. Reporting "uptodate" for
     /// a file whose permissions just changed would tell the operator nothing
@@ -4157,7 +4157,7 @@ mod uptodate_notice_tests {
         assert_eq!(lines, vec!["perms\n".to_owned()]);
     }
 
-    /// upstream: rsync.c:824 - the report is gated on `INFO_GTE(NAME, 2)`;
+    /// upstream: rsync.c:868 - the report is gated on `INFO_GTE(NAME, 2)`;
     /// at `-v` (NAME1) and below, quiet transfers must stay byte-identical.
     #[test]
     fn uptodate_notice_silent_below_name2() {
@@ -4173,7 +4173,7 @@ mod uptodate_notice_tests {
     /// diagnostic buffer, NOT frame it and NOT write it straight to stdout.
     /// Framing would send generator chatter to the server; writing directly to
     /// stdout would jump ahead of the buffered `delta-transmission` notice and
-    /// invert upstream's order (generator.c:2850 before rsync.c:828).
+    /// invert upstream's order (generator.c:3301 before rsync.c:872).
     #[test]
     fn client_mode_routes_uptodate_through_event_buffer() {
         let dir = test_support::create_tempdir();
@@ -4201,7 +4201,7 @@ mod uptodate_notice_tests {
         );
     }
 
-    /// upstream: generator.c:2811 - `maybe_ATTRS_REPORT` is zeroed while
+    /// upstream: generator.c:3259 - `maybe_ATTRS_REPORT` is zeroed while
     /// itemize output is active (`stdout_format_has_i`), so `-i -vv` must not
     /// add uptodate lines on top of the itemize rows.
     #[test]
@@ -4222,12 +4222,12 @@ mod uptodate_notice_tests {
 
 /// A real hardlink follower decoded by a receiver running without -H.
 ///
-/// upstream: flist.c:1104-1105 reads the follower group-index varint under
+/// upstream: flist.c:1121-1122 reads the follower group-index varint under
 /// `protocol_version >= 30 && BITS_SETnUNSET(xflags, XMIT_HLINKED,
 /// XMIT_HLINK_FIRST)` with no `preserve_hard_links` check, so the no--H
 /// receiver consumes the same bytes a -H sender wrote or the flist stream
 /// desyncs. `recv_file_entry()` then records `FLAG_HLINKED` only under
-/// `preserve_hard_links` (flist.c:1400-1409) and generator.c:1943 re-checks
+/// `preserve_hard_links` (flist.c:1423-1432) and generator.c:2383 re-checks
 /// the option, so without -H the follower has no hardlink effect and must
 /// transfer normally. Pre-fix the decoded bit survived without -H,
 /// `is_hardlink_follower` (quick_check.rs) matched, and the receiver silently
@@ -4255,7 +4255,7 @@ mod hlink_wire_flag_tests {
     ///
     /// A -H sender emits a leader (`XMIT_HLINK_FIRST`, full metadata) followed
     /// by an abbreviated follower (`XMIT_HLINKED` + a group-index varint, no
-    /// metadata). upstream: flist.c:1104-1105 reads that varint on the flag bits
+    /// metadata). upstream: flist.c:1121-1122 reads that varint on the flag bits
     /// alone, so the no--H receiver consumes the same bytes or the stream
     /// desyncs; recv_file_entry() then clears the surviving `FLAG_HLINKED`
     /// interpretation when -H is off (read/mod.rs) so the follower stays a
@@ -4282,7 +4282,7 @@ mod hlink_wire_flag_tests {
 
         // Decode with the receiver's no--H reader, threading the growing
         // segment so the abbreviated follower resolves its leader
-        // (flist.c:1113-1150 `goto create_object`).
+        // (flist.c:1134-1171 `goto create_object`).
         let mut reader = FileListReader::new(protocol);
         let mut cursor = std::io::Cursor::new(&data[..]);
         let mut decoded: Vec<FileEntry> = Vec::new();
@@ -4467,7 +4467,7 @@ mod append_gate_tests {
         std::fs::write(dest.join("shorter"), b"12").unwrap();
     }
 
-    /// upstream: generator.c:2303 - `--append` only ever adds bytes past the
+    /// upstream: generator.c:2743 - `--append` only ever adds bytes past the
     /// destination's end, so a destination already as long as the source (or
     /// longer) has nothing to receive and is skipped. Requesting it instead
     /// rewrites the file from the sender's data and truncates a longer
@@ -4480,7 +4480,7 @@ mod append_gate_tests {
         assert_eq!(requested(dir.path(), false), vec!["shorter".to_owned()]);
     }
 
-    /// upstream: generator.c:2818 runs before the `do_xfers` split, so a dry
+    /// upstream: generator.c:3266 runs before the `do_xfers` split, so a dry
     /// run must plan exactly the files the real run would request.
     #[test]
     fn append_dry_run_plans_only_destinations_shorter_than_source() {

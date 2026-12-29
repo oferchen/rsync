@@ -228,7 +228,7 @@ impl VersionInfoReport {
 
     /// Writes the warranty notice with this binary's program name.
     ///
-    /// upstream: usage.c:337-339 - three lines, two spaces after each full
+    /// upstream: usage.c:357-359 - three lines, two spaces after each full
     /// stop, and the "Licence" spelling.
     fn write_gpl_footer<W: FmtWrite>(&self, writer: &mut W) -> fmt::Result {
         let program_name = self.metadata.program_name();
@@ -256,7 +256,7 @@ impl VersionInfoReport {
     ///
     /// Mirrors upstream rsync's `print_rsync_version(FNONE)` path, which emits
     /// a JSON object with capability flags, algorithm lists, and metadata fields.
-    /// upstream: usage.c:275 `print_rsync_version()` with f == FNONE
+    /// upstream: usage.c:295 `print_rsync_version()` with f == FNONE
     pub fn write_machine_readable<W: FmtWrite>(&self, writer: &mut W) -> fmt::Result {
         let metadata = self.metadata;
         let protocol = if metadata.subprotocol_version() != 0 {
@@ -310,7 +310,7 @@ impl VersionInfoReport {
     /// Writes JSON capability/optimization sections mirroring upstream's
     /// `print_info_flags(FNONE)`.
     ///
-    /// upstream: usage.c:222-238 - each section opens on its own line with
+    /// upstream: usage.c:241-257 - each section opens on its own line with
     /// its first letter lowered, the previous one closes with `  }`, and the
     /// entries are packed by the same line buffer as the text report.
     fn write_json_info_sections<W: FmtWrite>(&self, writer: &mut W) -> fmt::Result {
@@ -335,14 +335,14 @@ impl VersionInfoReport {
     }
 
     /// Writes a JSON array for an algorithm list.
-    /// upstream: usage.c:241-272 `output_nno_list()` with f == FNONE
+    /// upstream: usage.c:260-292 `output_nno_list()` with f == FNONE
     fn write_json_list<W: FmtWrite>(
         writer: &mut W,
         name: &str,
         entries: &[Cow<'static, str>],
     ) -> fmt::Result {
         write!(writer, ",\n  \"{name}\": [\n   ")?;
-        // upstream: usage.c:267 - `if (*tok != '(')` ignores the parenthetical
+        // upstream: usage.c:287 - `if (*tok != '(')` ignores the parenthetical
         // library-alias tokens (e.g. "(xxhash)") in the JSON output; they appear
         // only in the human-readable list. Emitting them as array entries would
         // advertise a bogus `--checksum-choice` value.
@@ -373,7 +373,7 @@ impl VersionInfoReport {
     /// before every section header and at the end. Both the text and the JSON
     /// report go through this one loop, as they do upstream.
     ///
-    /// upstream: usage.c:189-235 - print_info_flags() line_buf loop
+    /// upstream: usage.c:208-254 - print_info_flags() line_buf loop
     fn write_wrapped_info<W, F, H>(
         &self,
         writer: &mut W,
@@ -464,7 +464,7 @@ impl VersionInfoReport {
         items.push(capability_entry("inplace", config.supports_inplace));
         items.push(capability_entry("append", config.supports_append));
         items.push(capability_entry("ACLs", config.supports_acls));
-        // upstream: usage.c:110-125 - only a SUPPORT_ACL_FD build (Linux with
+        // upstream: usage.c:120-135 - only a SUPPORT_ACL_FD build (Linux with
         // POSIX ACLs) prints this token, as `ACL-at` or `no ACL-at`.
         if cfg!(target_os = "linux") && config.supports_acls {
             items.push(capability_entry("ACL-at", config.supports_acl_at));
@@ -477,7 +477,7 @@ impl VersionInfoReport {
         items.push(capability_entry("prealloc", config.supports_prealloc));
         items.push(capability_entry("stop-at", config.supports_stop_at));
         items.push(capability_entry("crtimes", config.supports_crtimes));
-        // upstream: usage.c:159-162
+        // upstream: usage.c:174-177
         items.push(capability_entry("IDN", config.supports_idn));
         items.push(InfoItem::Section("Optimizations"));
         items.push(capability_entry("SIMD-roll", config.supports_simd_roll));
@@ -511,14 +511,14 @@ pub(crate) fn default_checksum_algorithms() -> Vec<Cow<'static, str>> {
         Cow::Borrowed("xxh128"),
         Cow::Borrowed("xxh3"),
         Cow::Borrowed("xxh64"),
-        // upstream: usage.c:248 / compat.c:463 - the `(xxhash)` alias marks the
+        // upstream: usage.c:268 / compat.c:468 - the `(xxhash)` alias marks the
         // xxh* group's backing library in the human-readable list. It is
         // filtered out of the JSON `checksum_list` (see `write_json_list`).
         Cow::Borrowed("(xxhash)"),
         Cow::Borrowed("md5"),
         Cow::Borrowed("md4"),
         Cow::Borrowed("sha1"),
-        // upstream: compat.c:478-479 - get_default_nno_list() with a dup
+        // upstream: compat.c:483-484 - get_default_nno_list() with a dup
         // markup keeps the num-0 "none" entry, so both lists end with it.
         Cow::Borrowed("none"),
     ]
@@ -617,7 +617,7 @@ fn capability_entry(label: &'static str, supported: bool) -> InfoItem {
 /// Formats a text-report entry: a leading space, plus a comma when another
 /// entry of the same section follows.
 ///
-/// upstream: usage.c:212-213 - `" %s%s"` with `need_comma`
+/// upstream: usage.c:231-232 - `" %s%s"` with `need_comma`
 fn text_entry(text: &str, needs_comma: bool) -> String {
     let comma = if needs_comma { "," } else { "" };
     format!(" {text}{comma}")
@@ -625,13 +625,13 @@ fn text_entry(text: &str, needs_comma: bool) -> String {
 
 /// Converts a human-readable info entry into its JSON key-value representation.
 ///
-/// Mirrors upstream `print_info_flags` JSON branch (usage.c:195-211):
+/// Mirrors upstream `print_info_flags` JSON branch (usage.c:214-230):
 /// - `"64-bit files"` -> `"file_bits": 64`
 /// - `"no crtimes"` -> `"crtimes": false`
 /// - `"crtimes"` -> `"crtimes": true`
 /// - `"optional secluded-args"` -> `"secluded_args": "optional"`
 ///
-/// upstream: usage.c:195-211 - JSON entry formatting in `print_info_flags()`
+/// upstream: usage.c:214-230 - JSON entry formatting in `print_info_flags()`
 fn json_entry(text: &str, needs_comma: bool) -> String {
     let comma = if needs_comma { "," } else { "" };
     if let Some(space_pos) = text.find(' ') {
@@ -662,7 +662,7 @@ fn json_entry(text: &str, needs_comma: bool) -> String {
 
 /// Converts a capability name to a JSON key by replacing hyphens and spaces
 /// with underscores.
-/// upstream: usage.c:210-211 - strpbrk loop replacing ' ' and '-' with '_'
+/// upstream: usage.c:229-230 - strpbrk loop replacing ' ' and '-' with '_'
 fn json_key(s: &str) -> String {
     s.chars()
         .map(|c| if c == '-' || c == ' ' { '_' } else { c })
@@ -814,7 +814,7 @@ mod tests {
 
     #[test]
     fn human_readable_checksum_list_keeps_xxhash_alias() {
-        // upstream: usage.c:248 renders the `(xxhash)` library alias in the
+        // upstream: usage.c:268 renders the `(xxhash)` library alias in the
         // human-readable Checksum list.
         let report = VersionInfoReport::default();
         let output = report.human_readable();
@@ -826,7 +826,7 @@ mod tests {
 
     #[test]
     fn machine_readable_checksum_list_omits_parenthetical_aliases() {
-        // upstream: usage.c:267 filters `(...)` alias tokens out of the JSON
+        // upstream: usage.c:287 filters `(...)` alias tokens out of the JSON
         // checksum_list, since they are not valid `--checksum-choice` values.
         let report = VersionInfoReport::default();
         let json = report.machine_readable();
@@ -948,7 +948,7 @@ mod tests {
             .collect()
     }
 
-    /// upstream: usage.c:154-162 - `crtimes` is followed by `IDN`, the last
+    /// upstream: usage.c:169-177 - `crtimes` is followed by `IDN`, the last
     /// Capabilities token, so `rsync -V` output lines up token for token.
     #[test]
     fn capabilities_end_with_crtimes_then_idn() {

@@ -4,7 +4,7 @@
 ///
 /// upstream: daemon-parm.txt has no `bwlimit` parameter; loadparm.c
 /// map_parameter()/do_parameter() log it as unknown and carry on. The daemon's
-/// limit comes only from `--bwlimit` (options.c:876).
+/// limit comes only from `--bwlimit` (options.c:930).
 #[test]
 fn runtime_options_ignores_a_global_bwlimit_directive() {
     let mut file = NamedTempFile::new().expect("config file");

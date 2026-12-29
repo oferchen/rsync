@@ -4,9 +4,9 @@
 //! hardlink, implied-parent and missing-args passes once per segment and then
 //! reclaim that segment's heap, instead of one whole-list pass at the end.
 //! Upstream has no end-of-run pass at all: `recv_generator()` creates each
-//! node inline (generator.c:1948-2025 symlinks, :2091 specials, :1749-1755
+//! node inline (generator.c:2388-2469 symlinks, :2535 specials, :2157-2163
 //! missing-args sentinels) and resolves a hardlink follower through the
-//! `prior_hlinks` gnum table (hlink.c:281-291) after `flist_free()` dropped
+//! `prior_hlinks` gnum table (hlink.c:288-298) after `flist_free()` dropped
 //! the leader's segment.
 //!
 //! These tests pin the two properties the per-segment driver depends on:
@@ -298,8 +298,8 @@ fn whole_list_equals_concatenated_segment_ranges() {
             make_hlink_follower("d2/f1", 4, 3),
             FileEntry::new_symlink("d2/deep/ln2".into(), 0o777, "../f1".into()),
             // Top-level: without bindat(2) a NESTED socket is skipped on
-            // macOS/BSD (upstream: syscall.c:1577-1586 do_mknod_at EOPNOTSUPP,
-            // generator.c:2506-2521), which would leave nothing to compare.
+            // macOS/BSD (upstream: syscall.c:4851-4865 do_mknod_at EOPNOTSUPP,
+            // generator.c:2988-2998), which would leave nothing to compare.
             FileEntry::new_socket("sock".into(), 0o600),
             make_hlink_follower("d3/f2", 4, 3),
             FileEntry::new_file("d3/e/f/plain".into(), 1, 0o644),

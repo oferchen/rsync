@@ -1,4 +1,4 @@
-// upstream: loadparm.c:401 strwiEQ skips only whitespace, so a hyphen is
+// upstream: loadparm.c:405 strwiEQ skips only whitespace, so a hyphen is
 // significant and `read-only` names no parameter at all.
 #[test]
 fn runtime_options_module_definition_refuses_hyphenated_parameter_names() {

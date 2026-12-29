@@ -1,7 +1,7 @@
 //! A push to a daemon refuses a `--files-from` name that goes through a
 //! symlink of another user.
 //!
-//! upstream: 3.5.2 `filesfrom_owner_walk_active()` (syscall.c:149-154) tests
+//! upstream: 3.5.2 `filesfrom_owner_walk_active()` (syscall.c:168-173) tests
 //! `!am_daemon`, and a client that pushes to a daemon is not the daemon. Its
 //! `link_stat()` of the name therefore refuses the link, prints `Too many
 //! levels of symbolic links` and exits 23 after sending the other names. The

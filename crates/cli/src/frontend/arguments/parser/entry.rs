@@ -46,13 +46,13 @@ use super::{
 /// `--copy-dest`, and `--link-dest` combined.
 ///
 /// The three options share a single `basis_dir[]` array, so the cap is on their
-/// combined total. A separate conflict rule (upstream: options.c:1889-1895)
+/// combined total. A separate conflict rule (upstream: options.c:2146-2158)
 /// forbids mixing the types, so in practice the array only ever holds one
-/// type. upstream: rsync.h:204 `#define MAX_BASIS_DIRS 20`.
+/// type. upstream: rsync.h:206 `#define MAX_BASIS_DIRS 20`.
 const MAX_BASIS_DIRS: usize = 20;
 
 /// Maximum length of a `--write-batch`/`--only-write-batch`/`--read-batch`
-/// file name. upstream: options.c:232 `#define MAX_BATCH_NAME_LEN 256`
+/// file name. upstream: options.c:255 `#define MAX_BATCH_NAME_LEN 256`
 /// ("Must be less than MAXPATHLEN-13"). A longer name is rejected by
 /// `parse_arguments()` with `RERR_SYNTAX` (1). All three batch options write
 /// the same upstream `batch_name` variable, so the cap applies to whichever
@@ -77,12 +77,12 @@ fn last_given(matches: &clap::ArgMatches, ids: &[&str]) -> Option<usize> {
 /// options may not be mixed, and together they name at most
 /// [`MAX_BASIS_DIRS`] directories.
 ///
-/// upstream: options.c:1889-1903 runs both checks on every alt-dest arg as it
+/// upstream: options.c:2146-2167 runs both checks on every alt-dest arg as it
 /// is parsed, the type check first. The first arg fixes the type that
 /// `alt_dest_opt(0)` reports; an arg of another type is refused naming itself
 /// and then that type, and the arg that would push the shared `basis_dir[]`
 /// array past `MAX_BASIS_DIRS` is refused naming that type. Both exit
-/// `RERR_SYNTAX` (1) through option_error() (options.c:933), which prints
+/// `RERR_SYNTAX` (1) through option_error() (options.c:982), which prints
 /// them behind the program name.
 fn check_basis_dirs(matches: &clap::ArgMatches, program: &str) -> Result<(), clap::Error> {
     const ALT_DEST: [(&str, &str); 3] = [
@@ -181,7 +181,7 @@ fn parse_quic_window(value: &std::ffi::OsStr) -> Result<u64, clap::Error> {
 /// Long options upstream's `long_daemon_options[]` accepts, and whether each
 /// takes a value.
 ///
-/// upstream: options.c:878-901.
+/// upstream: options.c:927-950.
 const DAEMON_LONG_OPTIONS: &[(&str, bool)] = &[
     ("address", true),
     ("bwlimit", true),
@@ -207,13 +207,13 @@ const DAEMON_LONG_OPTIONS: &[(&str, bool)] = &[
 
 /// Client options that switch upstream's parser into daemon-option parsing.
 ///
-/// upstream: options.c:870-874 - each maps to `OPT_DAEMON`.
+/// upstream: options.c:919-923 - each maps to `OPT_DAEMON`.
 const DAEMON_TRIGGERS: &[&str] = &["config", "daemon", "dparam", "detach", "no-detach"];
 
 /// Refuses a client command line that names a daemon option, as upstream's
 /// option parser does.
 ///
-/// upstream: options.c:1556-1623 - a daemon option in the client table
+/// upstream: options.c:1788-1855 - a daemon option in the client table
 /// (`OPT_DAEMON`) re-parses the WHOLE argv with `long_daemon_options[]`. The
 /// first option that table lacks ends the parse with `rsync: <option>:
 /// unknown option (in daemon mode)`, a `--dparam`/`-M` value without `=`
@@ -352,9 +352,9 @@ fn check_remote_option_dashes(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/options.c:1805-1813` - each `-M` value is accumulated into
+/// - `options.c:2044-2052` - each `-M` value is accumulated into
 ///   `remote_options[]`.
-/// - `rsync-3.5.2/options.c:3251-3258` - `server_options()` appends that whole
+/// - `options.c:3751-3758` - `server_options()` appends that whole
 ///   array to the argv of the server the client starts.
 ///
 /// A local copy is NOT an exception there: `do_cmd()` still forks a server
@@ -374,7 +374,7 @@ fn check_remote_option_dashes(
 ///
 /// The values are appended after the untouched argv, mirroring upstream's
 /// append order: `server_options()` serializes every local option first and
-/// only then copies `remote_options[]` (options.c:3185-3192), so in the child
+/// only then copies `remote_options[]` (options.c:3751-3758), so in the child
 /// a `-M` payload that repeats a local option is parsed LAST and wins under
 /// popt's last-wins rule. [`check_remote_option_dashes`] has already
 /// guaranteed each value begins with `-`, so none can be mistaken for an
@@ -415,8 +415,8 @@ fn leftover_tokens(matches: &clap::ArgMatches) -> Vec<OsString> {
 /// Returns the first unknown option that only the `-M` fold introduced.
 ///
 /// upstream: the client refuses an unknown option of its own before it forks
-/// (main.c:1913), and only the local server child parses `remote_options[]`
-/// (pipe.c:143-148). So a direct unknown option keeps the client refusal, and
+/// (main.c:2130), and only the local server child parses `remote_options[]`
+/// (pipe.c:144-149). So a direct unknown option keeps the client refusal, and
 /// the child's refusal applies to the leftover tokens the re-parse added.
 fn refused_local_remote_option(direct: &[OsString], folded: &[OsString]) -> Option<ArgvRefusal> {
     if extract_operands(direct.to_vec()).is_err() {
@@ -456,11 +456,11 @@ fn given_unsupported_option(matches: &clap::ArgMatches) -> Option<&'static Platf
 /// Relaxes clap's duplicate-occurrence error to popt's last-wins rule.
 ///
 /// upstream: popt has no "used multiple times" diagnostic - each occurrence
-/// simply re-runs its `parse_arguments()` case (options.c:1508 `while ((opt =
+/// simply re-runs its `parse_arguments()` case (options.c:1757 `while ((opt =
 /// poptGetNextOpt(pc)) != -1)`), so a plainly repeated option (`--X --X`)
 /// resolves to the last value. The server child a local transfer forks
 /// likewise accepts the argv `server_options()` builds even when a `-M`
-/// payload repeats a local option (options.c:3185-3192 appends
+/// payload repeats a local option (options.c:3751-3758 appends
 /// `remote_options[]` after the serialized local set). clap instead errors for
 /// `Set`/`SetTrue`/`SetFalse` actions unless the arg overrides itself, which
 /// turned every repeat - plain or via `-M` - into a spurious "cannot be used
@@ -576,9 +576,9 @@ fn parsed_args_from_matches(
     let show_lsm_status = matches.get_flag("lsm-status");
 
     // Handle human-readable: `-h`/`--human-readable` take no argument and are
-    // repeatable, so we count occurrences. upstream: options.c:116 defaults
-    // `human_readable` to 1 (rendered as the None case here), options.c:1686
-    // increments it per -h, and options.c:626 resets it to 0 for --no-h. A
+    // repeatable, so we count occurrences. upstream: options.c:121 defaults
+    // `human_readable` to 1 (rendered as the None case here), options.c:1945
+    // increments it per -h, and options.c:657 resets it to 0 for --no-h. A
     // single -h selects base-1000 units; -hh (or more) selects base-1024.
     let mut human_readable = None;
     let h_count = matches.get_count("human-readable");
@@ -602,15 +602,15 @@ fn parsed_args_from_matches(
         tri_state_flag_negative_first(&matches, "omit-link-times", "no-omit-link-times");
     let atimes = leveled_flag_pair(&matches, "atimes", "no-atimes");
     let crtimes = tri_state_flag_negative_first(&matches, "crtimes", "no-crtimes");
-    // upstream: options.c:2572-2573 - only `dry_run` sets `do_xfers = 0` (and
-    // thus the compact `n` letter); `list_only` does NOT (options.c:2810 "Note:
+    // upstream: options.c:2988-2989 - only `dry_run` sets `do_xfers = 0` (and
+    // thus the compact `n` letter); `list_only` does NOT (options.c:3364 "Note:
     // NOT dry_run!"). The receiver skips destination writes under `list_only`
     // independently (see `run_client` mode selection and
     // `TransferFlags::skip_dest_writes`), so we must not conflate the two here.
     let explicit_remote_shell = matches
         .remove_one::<OsString>("rsh")
         .filter(|value| !value.is_empty());
-    // upstream: main.c:540-542 - RSYNC_RSH is only the default command for a
+    // upstream: main.c:562-564 - RSYNC_RSH is only the default command for a
     // remote shell that is being spawned anyway; it never sets `shell_cmd`.
     let remote_shell_from_env = explicit_remote_shell.is_none();
     let remote_shell = explicit_remote_shell
@@ -621,9 +621,9 @@ fn parsed_args_from_matches(
     let connect_program = matches
         .remove_one::<OsString>("connect-program")
         .filter(|value| !value.is_empty());
-    // upstream: options.c:855 reads --port into an int and nothing checks its
-    // range: main.c:1613-1614 turns a negative port into the default and
-    // socket.c:395 lets getaddrinfo() wrap a larger one. A port outside
+    // upstream: options.c:904 reads --port into an int and nothing checks its
+    // range: main.c:1803-1804 turns a negative port into the default and
+    // socket.c:396 lets getaddrinfo() wrap a larger one. A port outside
     // 0-65535 is refused here instead, a deliberate difference from 3.5.2.
     let daemon_port = match matches.remove_one::<OsString>("port") {
         Some(value) => {
@@ -694,7 +694,7 @@ fn parsed_args_from_matches(
     } else {
         None
     };
-    // upstream: options.c:1791-1796 OPT_OLD_ARGS increments `old_style_args`; the
+    // upstream: options.c:2023-2028 OPT_OLD_ARGS increments `old_style_args`; the
     // level (1 vs doubled 2) selects how much safe_arg escaping is skipped.
     let old_args = leveled_flag_pair(&matches, "old-args", "no-old-args");
     let (protect_args, old_args) = resolve_arg_protection(protect_args, old_args);
@@ -722,7 +722,7 @@ fn parsed_args_from_matches(
     let blocking_io = tri_state_flag_positive_first(&matches, "blocking-io", "no-blocking-io");
     let archive = matches.get_flag("archive");
     // Last command-line index of `-a`, used to resolve every archive-implied
-    // dimension in argv order (upstream: options.c:1686 `case 'a'`). Gated on
+    // dimension in argv order (upstream: options.c:1918 `case 'a'`). Gated on
     // `archive` because clap's `SetTrue` args carry an implicit default whose
     // synthetic index `indices_of` reports even when `-a` was never supplied.
     let archive_index = if archive {
@@ -730,23 +730,23 @@ fn parsed_args_from_matches(
     } else {
         None
     };
-    // upstream: options.c:641-642 - `--old-dirs`/`--old-d` set xfer_dirs=4, and
-    // options.c:2323-2325 resolves that to `recurse = xfer_dirs = 1`
+    // upstream: options.c:671-672 - `--old-dirs`/`--old-d` set xfer_dirs=4, and
+    // options.c:2774-2776 resolves that to `recurse = xfer_dirs = 1`
     // unconditionally (after the argv scan), so it forces recursion on even over
     // a `--no-recursive`, and appends the `- /*/*` filter rule (injected below).
     let old_dirs = matches.get_flag("old-dirs");
     // Recursion that survives `--files-from`. Upstream clears only the value
-    // `-a` implies (options.c:2314-2315 `if (recurse == 1) recurse = 0`), so
+    // `-a` implies (options.c:2765-2766 `if (recurse == 1) recurse = 0`), so
     // `Some(true)` here marks the two ways recursion outlives a files-from list:
-    // an explicit `-r` (recurse == 2, options.c:630) and `--old-dirs`, whose
-    // `xfer_dirs = 4` re-forces recursion (`recurse = xfer_dirs = 1`, options.c:2325) - after the
+    // an explicit `-r` (recurse == 2, options.c:661) and `--old-dirs`, whose
+    // `xfer_dirs = 4` re-forces recursion (`recurse = xfer_dirs = 1`, options.c:2776) - after the
     // files-from clearing has already run.
     let recursive_override = if old_dirs {
         Some(true)
     } else {
         tri_state_flag_negative_first(&matches, "recursive", "no-recursive")
     };
-    // upstream: options.c:1686 `case 'a'` runs `if (!recurse) recurse = 1` in
+    // upstream: options.c:1918 `case 'a'` runs `if (!recurse) recurse = 1` in
     // argv order, so a `--no-recursive` that precedes `-a` is re-enabled by the
     // later `-a`, while one that follows it wins.
     let recursive = if old_dirs {
@@ -774,7 +774,7 @@ fn parsed_args_from_matches(
     let max_delete = match matches.remove_one::<OsString>("max-delete") {
         Some(value) => {
             let s = value.to_string_lossy();
-            // upstream: options.c:751 parses --max-delete as POPT_ARG_INT; a
+            // upstream: options.c:791 parses --max-delete as POPT_ARG_INT; a
             // negative value is accepted here and clamped to 0 later.
             if s.parse::<i64>().is_err() {
                 return Err(clap::Error::raw(
@@ -794,7 +794,7 @@ fn parsed_args_from_matches(
     // gate here would pre-empt it and make upstream's whole size grammar
     // unreachable for this one option.
     //
-    // upstream: options.c:1844 `parse_size_arg(arg, 'b', "block-size", 0,
+    // upstream: options.c:2083 `parse_size_arg(arg, 'b', "block-size", 0,
     // max_blength, False)` - the same parser the three siblings use.
     let block_size = matches.remove_one::<OsString>("block-size");
 
@@ -805,9 +805,9 @@ fn parsed_args_from_matches(
     let modify_window = match matches.remove_one::<OsString>("modify-window") {
         Some(value) => {
             let s = value.to_string_lossy();
-            // upstream: options.c:670 parses `--modify-window`/`-@` as a signed
+            // upstream: options.c:702 parses `--modify-window`/`-@` as a signed
             // int (`POPT_ARG_INT`); a negative value is valid and requests
-            // nanosecond-exact comparison (util1.c:1744-1753), so accept any integer.
+            // nanosecond-exact comparison (util1.c:1867-1876), so accept any integer.
             match s.parse::<i32>() {
                 Ok(_) => Some(value),
                 Err(_) => {
@@ -821,10 +821,10 @@ fn parsed_args_from_matches(
         None => None,
     };
 
-    // upstream: options.c:2391 - the multiple-delete-WHEN check counts
+    // upstream: options.c:2787 - the multiple-delete-WHEN check counts
     // `delete_before + !!delete_during + delete_after`, where both
     // `--delete-during`/`--del` and `--delete-delay` write the single
-    // `delete_during` counter (options.c:735,738-739). Combining `--del` with
+    // `delete_during` counter (options.c:776,779-780). Combining `--del` with
     // `--delete-delay` therefore selects one "during" term and is NOT an error;
     // only distinct WHEN phases (before/during/after) conflict.
     let delete_mode_conflicts = [
@@ -844,7 +844,7 @@ fn parsed_args_from_matches(
         ));
     }
 
-    // upstream: options.c:2363-2366,2341-2355 - a negative `--max-delete` is
+    // upstream: options.c:2759-2762,2792-2806 - a negative `--max-delete` is
     // clamped to 0 ("no deletions") but NEVER enables deletion; delete mode is
     // turned on only by an explicit `--delete*`/`--delete-excluded`.
     let mut delete_mode = if delete_before_flag {
@@ -868,13 +868,13 @@ fn parsed_args_from_matches(
     let mut backup = matches.get_flag("backup");
     let backup_dir = matches.remove_one::<OsString>("backup-dir");
     let backup_suffix = matches.remove_one::<OsString>("suffix");
-    // upstream: options.c:2511-2513 - only `--backup-dir` implies `--backup`
+    // upstream: options.c:2927-2929 - only `--backup-dir` implies `--backup`
     // (`make_backups = 1`). `--suffix` alone merely sets the suffix string and
     // never enables backups, so it must not flip `backup` on here.
     if backup_dir.is_some() {
         backup = true;
     }
-    // upstream: options.c:2514-2527 - leading "./" pairs and a lone "." are
+    // upstream: options.c:2930-2943 - leading "./" pairs and a lone "." are
     // stripped; an empty remainder names the destination itself, so the
     // backup dir is dropped (backup_dir_len = -1) while --backup stays on.
     let backup_dir_given = backup_dir.is_some();
@@ -890,7 +890,7 @@ fn parsed_args_from_matches(
     let open_noatime = if no_open_noatime {
         false
     } else {
-        // upstream: options.c:1724-1726 `case 'U': if (++preserve_atimes > 1)
+        // upstream: options.c:1956-1958 `case 'U': if (++preserve_atimes > 1)
         // open_noatime = 1;` - a doubled `-U` (`-UU`, atimes level 2) implies
         // `--open-noatime`.
         open_noatime_flag || atimes == Some(2)
@@ -944,7 +944,7 @@ fn parsed_args_from_matches(
         compress = !setting.is_disabled();
     }
     let no_iconv = matches.get_flag("no-iconv");
-    // upstream: options.c:1509-1510 - `if (!am_daemon && protect_args <= 0 &&
+    // upstream: options.c:1740-1741 - `if (!am_daemon && protect_args <= 0 &&
     // (arg = getenv("RSYNC_ICONV")) != NULL && *arg) iconv_opt = strdup(arg);`
     // runs before popt parses the command line, so on a client `protect_args`
     // is still its initial -1 and neither `-s` nor RSYNC_PROTECT_ARGS can
@@ -1041,7 +1041,7 @@ fn parsed_args_from_matches(
     // Deliberately NOT derived from `archive_devices`: --drop-D is orthogonal to
     // -D. It withholds creation without touching the preserve_devices /
     // preserve_specials pair that frames the file list's rdev fields
-    // (upstream generator.c:2067-2074).
+    // (upstream generator.c:2470-2477).
     let drop_devices =
         tri_state_flag_positive_first(&matches, "drop-devices", "no-drop-devices").unwrap_or(false);
     let relative = tri_state_flag_positive_first(&matches, "relative", "no-relative");
@@ -1059,7 +1059,7 @@ fn parsed_args_from_matches(
     let implied_dirs = tri_state_flag_positive_first(&matches, "implied-dirs", "no-implied-dirs");
     let msgs_to_stderr = tri_state_flag_positive_first(&matches, "msgs2stderr", "no-msgs2stderr");
     let stderr_mode = matches.remove_one::<OsString>("stderr");
-    // upstream: options.c:2061-2078 OPT_STDERR rejects any value that is not a
+    // upstream: options.c:2353-2370 OPT_STDERR rejects any value that is not a
     // non-empty prefix of "errors", "all", or "client" with this exact message.
     if let Some(value) = stderr_mode.as_ref() {
         let valid = value
@@ -1077,7 +1077,7 @@ fn parsed_args_from_matches(
         }
     }
     let outbuf = matches.remove_one::<OsString>("outbuf");
-    // upstream: options.c:2103-2107 - `if (!max_alloc_arg) { max_alloc_arg =
+    // upstream: options.c:2395-2399 - `if (!max_alloc_arg) { max_alloc_arg =
     // getenv("RSYNC_MAX_ALLOC"); ... }`. RSYNC_MAX_ALLOC supplies the default
     // cap when --max-alloc is absent; an empty value is treated as unset.
     let max_alloc = matches
@@ -1085,7 +1085,7 @@ fn parsed_args_from_matches(
         .or_else(env_max_alloc_default);
     let stats = matches.get_flag("stats");
     let eight_bit_output = matches.get_flag("8-bit-output");
-    // upstream: options.c:789-790, :1765-1773 - `--partial`, `-P` and
+    // upstream: options.c:836-837, :1997-2005 - `--partial`, `-P` and
     // `--no-partial` assign the one `keep_partial`, so the last one wins.
     let keep_partial = last_given(&matches, &["partial", "partial-progress"])
         > last_given(&matches, &["no-partial"]);
@@ -1217,10 +1217,10 @@ fn parsed_args_from_matches(
         opts
     };
     let inplace = tri_state_flag_positive_first(&matches, "inplace", "no-inplace");
-    // upstream: options.c:1871-1876 - OPT_APPEND increments append_mode only on
+    // upstream: options.c:2126-2131 - OPT_APPEND increments append_mode only on
     // the server (`am_server`); a non-server invocation caps it at 1. A second
     // `--append` on the server wire is the encoding of `--append-verify`
-    // (append_mode == 2). `--append-verify` sets it directly (options.c:733).
+    // (append_mode == 2). `--append-verify` sets it directly (options.c:774).
     let append_count = matches.get_count("append");
     let append_verify_flag =
         matches.get_flag("append-verify") || (server_mode && append_count >= 2);
@@ -1234,14 +1234,14 @@ fn parsed_args_from_matches(
     let partial_dir_cli = matches
         .remove_one::<OsString>("partial-dir")
         .map(PathBuf::from);
-    // upstream: options.c:2606-2625 - `--append` and `--write-devices` set
+    // upstream: options.c:3031-3050 - `--append` and `--write-devices` set
     // `inplace`, before the partial directory is looked at.
     let writes_in_place =
         inplace == Some(true) || append == Some(true) || write_devices == Some(true);
     let partial_dir_given = if partial_dir_cli.is_some() || writes_in_place {
         partial_dir_cli
     } else if keep_partial && !server_mode {
-        // upstream: options.c:2654-2657 - RSYNC_PARTIAL_DIR is consulted only
+        // upstream: options.c:3079-3082 - RSYNC_PARTIAL_DIR is consulted only
         // when keep_partial is set (--partial/-P) and no explicit --partial-dir
         // was given, and never by a server. Upstream's own guard here is only
         // `*arg` (non-empty); a literal "." is rejected by the shared
@@ -1253,12 +1253,12 @@ fn parsed_args_from_matches(
     } else {
         None
     };
-    // upstream: options.c:2658-2667 - any partial directory turns on
+    // upstream: options.c:3083-3092 - any partial directory turns on
     // `keep_partial`, whatever `--no-partial` said, and does so after a "no
     // partial directory" spelling has become NULL: `.` means `--partial`. An
-    // in-place run clears it (:2645), so it is not sent to the server (:3133).
+    // in-place run clears it (:3070), so it is not sent to the server (:3628).
     let partial = !writes_in_place && (keep_partial || partial_dir_given.is_some());
-    // upstream: options.c:2630-2638 - an in-place run refuses the directory as
+    // upstream: options.c:3055-3063 - an in-place run refuses the directory as
     // it was given, so `.` is refused there too.
     let partial_dir = if writes_in_place {
         partial_dir_given
@@ -1272,7 +1272,7 @@ fn parsed_args_from_matches(
         .map(PathBuf::from);
     let log_file = matches.remove_one::<OsString>("log-file");
     let log_file_format = matches.remove_one::<OsString>("log-file-format");
-    // upstream: options.c:1816-1824 - both write forms assign the one
+    // upstream: options.c:2055-2063 - both write forms assign the one
     // `write_batch` mode (and `batch_name`), so the later of the two wins.
     let only_write_wins =
         last_index(&matches, "only-write-batch") > last_index(&matches, "write-batch");
@@ -1291,13 +1291,13 @@ fn parsed_args_from_matches(
     let link_destinations = link_dest_args;
     let remove_source_files =
         matches.get_flag("remove-source-files") || matches.get_flag("remove-sent-files");
-    // upstream: options.c:745,3163-3166 - the deprecated `--remove-sent-files`
+    // upstream: options.c:785,3731-3734 - the deprecated `--remove-sent-files`
     // spelling is forwarded verbatim. The two flags `.overrides_with` each other
     // (transfer_behavior_options.rs), so `get_flag` yields the effective
     // last-wins spelling, matching upstream's popt `remove_source_files = 2`.
     let remove_sent_files = matches.get_flag("remove-sent-files");
     let whole_file = tri_state_flag_positive_first(&matches, "whole-file", "no-whole-file");
-    // upstream: options.c:787-788, :1765-1773 - `--progress`, `-P` and
+    // upstream: options.c:834-835, :1997-2005 - `--progress`, `-P` and
     // `--no-progress` assign the one `do_progress`, so the last one wins.
     let no_progress = last_given(&matches, &["no-progress"]);
     let progress_setting = if last_given(&matches, &["progress", "partial-progress"]) > no_progress
@@ -1309,9 +1309,9 @@ fn parsed_args_from_matches(
         ProgressSetting::Unspecified
     };
     let itemize_changes_flag = matches.get_count("itemize-changes") > 0;
-    // upstream: options.c:1721 increments itemize_changes per `-i`, and
-    // options.c:2507 sets `stdout_format_has_i = itemize_changes`; the
-    // emit gate at generator.c:589 fires on `stdout_format_has_i > 1`, i.e.
+    // upstream: options.c:1953 increments itemize_changes per `-i`, and
+    // options.c:2978 sets `stdout_format_has_i = itemize_changes`; the
+    // emit gate at generator.c:672 fires on `stdout_format_has_i > 1`, i.e.
     // the `-i` flag given at least twice.
     let itemize_changes_repeated =
         matches.get_count("itemize-changes") > 1 && !matches.get_flag("no-itemize-changes");
@@ -1363,7 +1363,7 @@ fn parsed_args_from_matches(
     };
 
     let compress_level = matches.remove_one::<OsString>("compress-level");
-    // upstream: options.c:1778-1789 - `--old-compress`, `--new-compress` and
+    // upstream: options.c:2010-2021 - `--old-compress`, `--new-compress` and
     // `--compress-choice` each overwrite `compress_choice` in command-line
     // order, and `--no-compress` clears it.
     // Flag defaults carry an index too, so only command-line occurrences count.
@@ -1386,7 +1386,7 @@ fn parsed_args_from_matches(
     .max_by_key(|(index, _)| *index)
     .filter(|(index, _)| cleared_at.is_none_or(|cleared| cleared < *index))
     .map(|(_, choice)| choice)
-    // upstream: options.c:2167 - a repeated `-z` alone selects zlibx.
+    // upstream: options.c:2453 - a repeated `-z` alone selects zlibx.
     .or_else(|| (compress_count > 1).then(|| OsString::from("zlibx")));
     let compress_threads = matches.remove_one::<OsString>("compress-threads");
     let skip_compress = matches.remove_one::<OsString>("skip-compress");
@@ -1432,7 +1432,7 @@ fn parsed_args_from_matches(
             _ => None,
         })
         .collect();
-    // upstream: options.c:2378-2380 - once the argv scan is complete, xfer_dirs>=4
+    // upstream: options.c:2774-2776 - once the argv scan is complete, xfer_dirs>=4
     // (set by --old-dirs/--old-d) appends `- /*/*` to the TAIL of the filter list
     // via parse_filter_str(&filter_list, "- /*/*", ...). exclude.c:parse_filter_str
     // appends each rule at the end, so this rule evaluates AFTER every user
@@ -1454,7 +1454,7 @@ fn parsed_args_from_matches(
     let info: Vec<OsString> = matches
         .remove_many::<OsString>("info")
         .map_or_default(Iterator::collect);
-    // upstream: generator.c:625-626 - the itemize line for an unchanged entry
+    // upstream: generator.c:671-672 - the itemize line for an unchanged entry
     // is emitted only when `INFO_GTE(NAME, 2)` is in effect, which `-vv` and
     // `--info=name2` both set. Resolve the effective NAME info level the same
     // way the logging config does (verbose count + any `--info=` override) so
@@ -1472,7 +1472,7 @@ fn parsed_args_from_matches(
         cfg.info.get(logging::InfoFlag::Name)
     };
     let name_level = if itemize_changes_flag && !no_itemize_changes_flag {
-        // upstream: generator.c:625-626 - the itemize emit gate fires for an
+        // upstream: generator.c:671-672 - the itemize emit gate fires for an
         // unchanged entry when `stdout_format_has_i > 1` (i.e. `-i` given at
         // least twice, captured by `itemize_changes_repeated`) OR
         // `INFO_GTE(NAME, 2)` (`-vv` / `--info=name2`, captured by
@@ -1506,7 +1506,7 @@ fn parsed_args_from_matches(
     let itemize_changes = itemize_changes_flag && !no_itemize_changes_flag;
     let no_motd = matches.get_flag("no-motd") && !matches.get_flag("motd");
 
-    // upstream: options.c:2291-2302 - `--fake-super` (am_root < 0) conflicts with
+    // upstream: options.c:2674-2685 - `--fake-super` (am_root < 0) conflicts with
     // `-XX` (preserve_xattrs > 1); `-X`/`-XX` map to xattr levels 1/2 here.
     if fake_super == Some(true) && xattrs == Some(2) {
         return Err(option_error(
@@ -1516,7 +1516,7 @@ fn parsed_args_from_matches(
         ));
     }
 
-    // upstream: options.c:2446-2464 - `--confine-root` carries two validation
+    // upstream: options.c:2862-2880 - `--confine-root` carries two validation
     // rules, and their ORDER is observable: a relative root reports the
     // absolute-path error even when `--insecure-links` is also present.
     //
@@ -1542,7 +1542,7 @@ fn parsed_args_from_matches(
         }
     }
 
-    // upstream: options.c:2304-2308 - either write form with `--read-batch`.
+    // upstream: options.c:2687-2691 - either write form with `--read-batch`.
     if read_batch.is_some() && (write_batch.is_some() || only_write_batch.is_some()) {
         return Err(option_error(
             program_name.as_str(),
@@ -1551,7 +1551,7 @@ fn parsed_args_from_matches(
         ));
     }
 
-    // upstream: options.c:2323-2349 - `--read-batch` cannot be combined with
+    // upstream: options.c:2706-2745 - `--read-batch` cannot be combined with
     // `--files-from` or `--remove-source-files`/`--remove-sent-files`.
     if read_batch.is_some() {
         if !files_from.is_empty() {
@@ -1571,7 +1571,7 @@ fn parsed_args_from_matches(
         }
     }
 
-    // upstream: options.c:2350-2355 - the shared `batch_name` (set by
+    // upstream: options.c:2746-2751 - the shared `batch_name` (set by
     // --write-batch, --only-write-batch, or --read-batch) must be at most
     // MAX_BATCH_NAME_LEN bytes, else parse_arguments() aborts with
     // RERR_SYNTAX (1). Length is measured in bytes (strlen), matching
@@ -1589,7 +1589,7 @@ fn parsed_args_from_matches(
         ));
     }
 
-    // upstream: options.c:2319-2322 - `--dry-run` zeroes `write_batch` for both
+    // upstream: options.c:2702-2705 - `--dry-run` zeroes `write_batch` for both
     // write forms (after the name check above, which still sees `batch_name`),
     // so a dry run creates neither the batch file nor its `.sh`.
     let (write_batch, only_write_batch) = if dry_run {
@@ -1598,7 +1598,7 @@ fn parsed_args_from_matches(
         (write_batch, only_write_batch)
     };
 
-    // upstream: options.c:2505-2510 - a `--suffix` containing a slash is rejected
+    // upstream: options.c:2921-2926 - a `--suffix` containing a slash is rejected
     // regardless of `--backup-dir`.
     if let Some(suffix) = backup_suffix.as_ref()
         && suffix.to_string_lossy().contains('/')
@@ -1613,7 +1613,7 @@ fn parsed_args_from_matches(
         ));
     }
 
-    // upstream: options.c:2502-2503,2534-2541 - without a usable backup dir the
+    // upstream: options.c:2918-2919,2950-2957 - without a usable backup dir the
     // suffix must be non-empty. A `--backup-dir` that named the destination
     // itself leaves the suffix at its "" default, so it is refused too.
     if backup_dir.is_none()
@@ -1628,10 +1628,10 @@ fn parsed_args_from_matches(
         ));
     }
 
-    // upstream: options.c:2368-2384,2356-2360 - `--delete` needs `--recursive`
+    // upstream: options.c:2764-2780,2807-2811 - `--delete` needs `--recursive`
     // (-r) or `--dirs` (-d), gated on the RESOLVED xfer_dirs. When neither -r nor
-    // an explicit -d is given, `--files-from` (options.c:2316-2317) and
-    // `--list-only` (options.c:2328-2329) still set xfer_dirs, so `--delete` is
+    // an explicit -d is given, `--files-from` (options.c:2767-2768) and
+    // `--list-only` (options.c:2779-2780) still set xfer_dirs, so `--delete` is
     // permitted in those cases.
     if delete_mode.is_enabled() {
         let xfer_dirs = if recursive || old_dirs {

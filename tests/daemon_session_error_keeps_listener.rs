@@ -1,12 +1,12 @@
 //! One malformed client must not take the daemon's accept loop down with it.
 //!
 //! On Unix oc-rsync serves each accepted connection in a forked child, as
-//! upstream does at socket.c:760, and the parent reaps it with
-//! `waitpid(-1, NULL, WNOHANG)` (socket.c:687) - a NULL status pointer, so the
+//! upstream does at socket.c:761, and the parent reaps it with
+//! `waitpid(-1, NULL, WNOHANG)` (socket.c:688) - a NULL status pointer, so the
 //! child's outcome is discarded outright. The parent's `while (1)` accept loop
-//! (socket.c:732-786) has no error exit at all: `poll` failure, `accept`
+//! (socket.c:733-787) has no error exit at all: `poll` failure, `accept`
 //! failure and `fork` failure each `continue`. Only listener setup can end the
-//! daemon (`exit_cleanup(RERR_SOCKETIO)` at socket.c:707 and socket.c:723).
+//! daemon (`exit_cleanup(RERR_SOCKETIO)` at socket.c:708 and socket.c:724).
 //!
 //! This test pins that contract: client one drives a
 //! genuine session error, and client two must still complete a real transfer
@@ -15,7 +15,7 @@
 //! The provoked error is a non-UTF-8 request line. It has to be an error the
 //! daemon still raises: a repeated `@RSYNCD:` banner does NOT, because
 //! `start_daemon()` reads the version line exactly once and treats the next
-//! line as the request whatever it contains (clientserver.c:1534-1538), so a
+//! line as the request whatever it contains (clientserver.c:1631-1635), so a
 //! second banner is answered as an unknown module rather than refused as an
 //! out-of-order transition. Driving the FSM edge again would be fatal to the
 //! whole listener, which is precisely the shape a peer must not be able to

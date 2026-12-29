@@ -76,7 +76,7 @@ pub fn read_full(target: XattrTarget<'_>, name: &str) -> io::Result<Option<Vec<u
 /// instead, so every failure is reported at the stage and with the text
 /// those two calls give.
 ///
-/// upstream: xattrs.c:197-240 `get_xattr_data()` always makes both calls;
+/// upstream: xattrs.c:200-243 `get_xattr_data()` always makes both calls;
 /// the calls made here differ by design, what is reported does not.
 fn sized_read(
     expected_len: usize,
@@ -112,7 +112,7 @@ fn sized_read(
 /// upstream reports it, rather than read again. Every failure is a
 /// [`crate::xattr_staged::StagedRead`] stage.
 ///
-/// upstream: xattrs.c:197-240 `get_xattr_data()`.
+/// upstream: xattrs.c:200-243 `get_xattr_data()`.
 pub fn read_staged<N: rustix::path::Arg + Copy>(
     target: XattrTarget<'_>,
     name: N,
@@ -282,7 +282,7 @@ mod tests {
     /// The read stage never follows a symlinked leaf either, not only the
     /// size query before it: a leaf swapped for a symlink between the two
     /// calls must not hand back its target's value.
-    /// upstream: xattrs.c:197-240 get_xattr_data() - both calls are lgetxattr.
+    /// upstream: xattrs.c:200-243 get_xattr_data() - both calls are lgetxattr.
     #[test]
     fn a_no_follow_read_stage_never_follows_a_symlinked_leaf() {
         let (dir, path) = xattr_file();

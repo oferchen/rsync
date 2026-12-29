@@ -133,7 +133,7 @@ fn exdev_with_relative_partial_dir_stages_the_copy_then_renames() {
 }
 
 /// upstream passes `temp_copy_name` only for a relative `--partial-dir`
-/// (`rsync.c:889`); an absolute one may sit on yet another filesystem, so the
+/// (`rsync.c:945`); an absolute one may sit on yet another filesystem, so the
 /// copy goes straight to the destination.
 #[test]
 fn absolute_partial_dir_is_not_a_staging_target() {
@@ -298,7 +298,7 @@ fn swapped_sub(fx: &Fixture) -> (fast_io::DirSandbox, PathBuf) {
     std::os::unix::fs::symlink(&outside, fx.dest.join("sub")).unwrap();
     (sandbox, outside)
 }
-/// upstream: util1.c:1617-1627 handle_partial_dir(PDIR_DELETE) runs
+/// upstream: util1.c:1739-1749 handle_partial_dir(PDIR_DELETE) runs
 /// `do_rmdir_at`, which resolves beneath the destination, so an emptied
 /// partial dir reached through a swapped parent is never removed out of tree.
 #[test]
@@ -337,7 +337,7 @@ fn partial_dir_removal_beneath_the_sandbox_removes_an_intact_dir() {
     );
     assert!(!fx.dest.join("sub/.~partial").exists());
 }
-/// upstream: util1.c:1609-1615 handle_partial_dir(PDIR_CREATE) - the
+/// upstream: util1.c:1731-1737 handle_partial_dir(PDIR_CREATE) - the
 /// obstruction probe and unlink resolve beneath the destination, so a file
 /// reached through a swapped parent is never unlinked.
 #[test]
@@ -379,7 +379,7 @@ fn partial_dir_obstruction_beneath_the_sandbox_is_unlinked() {
 /// file. The copy is forced to fail by a destination directory that does not
 /// exist.
 ///
-/// upstream: util1.c:654-656, rsync.c:918-927.
+/// upstream: util1.c:787-789, rsync.c:999-1008.
 #[test]
 fn a_failed_exdev_copy_is_tagged_as_a_copy_of_the_temp_onto_the_destination() {
     let fx = fixture(b"received content");

@@ -30,7 +30,7 @@ where
     /// For a pre-formatted diagnostic that is not a [`Message`], such as the
     /// unprefixed `rprintf(FERROR, ...)` cause line ahead of `log_exit()`'s
     /// trailer: upstream's `rwrite()` escapes it like any other line
-    /// (log.c:476, log.c:499). A line with nothing to escape is written as is,
+    /// (log.c:666, log.c:691). A line with nothing to escape is written as is,
     /// without building a copy.
     ///
     /// # Errors
@@ -48,7 +48,7 @@ where
 
     /// Renders `message` as one escaped terminal line.
     ///
-    /// upstream: log.c:460 `rwrite()` peels one trailing newline and writes it
+    /// upstream: log.c:650 `rwrite()` peels one trailing newline and writes it
     /// raw after `filtered_fwrite()` has escaped the rest of the line, so a
     /// newline inside the text prints as `\#012` and cannot forge a line.
     fn render_escaped(
@@ -335,7 +335,7 @@ mod tests {
     ///
     /// A fresh test process starts without `-8` and without the client's
     /// `ic_chck` check, so the terminal style is upstream's `use_isprint`
-    /// byte rule (log.c:499 on a server or a `-8`-less client lacking iconv).
+    /// byte rule (log.c:691 on a server or a `-8`-less client lacking iconv).
     fn terminal_line(text: &'static str) -> Vec<u8> {
         let mut sink = make_sink();
         sink.set_terminal_escaping(true);
@@ -349,7 +349,7 @@ mod tests {
         sink.into_inner()
     }
 
-    /// upstream: log.c:288-291 `filtered_char_len()` escapes C0 bytes but
+    /// upstream: log.c:425-428 `filtered_char_len()` escapes C0 bytes but
     /// writes a tab raw. The rest of the line keeps the plain rendering.
     #[test]
     fn terminal_escaping_escapes_c0_but_keeps_a_tab() {
@@ -359,7 +359,7 @@ mod tests {
         );
     }
 
-    /// upstream: log.c:290-291 - DEL and the C1 range are escaped, and under
+    /// upstream: log.c:427-428 - DEL and the C1 range are escaped, and under
     /// `use_isprint` so is every other byte `isprint()` rejects, byte by byte.
     #[test]
     fn terminal_escaping_escapes_del_and_high_bytes() {
@@ -369,7 +369,7 @@ mod tests {
         );
     }
 
-    /// upstream: log.c:288-289 - a literal `\#ddd` in the text has its
+    /// upstream: log.c:425-426 - a literal `\#ddd` in the text has its
     /// backslash escaped, so it cannot pass for an escape the filter wrote.
     #[test]
     fn terminal_escaping_guards_a_literal_escape_sequence() {
@@ -379,7 +379,7 @@ mod tests {
         );
     }
 
-    /// upstream: log.c:460 peels only the trailing newline, so a newline
+    /// upstream: log.c:650 peels only the trailing newline, so a newline
     /// inside the text is escaped and cannot forge a second line.
     #[test]
     fn terminal_escaping_keeps_an_embedded_newline_on_one_line() {
@@ -389,7 +389,7 @@ mod tests {
     }
 
     /// The trailing newline of a text rendered without the sink's own newline
-    /// is the line terminator upstream writes raw (log.c:460).
+    /// is the line terminator upstream writes raw (log.c:650).
     #[test]
     fn terminal_escaping_writes_a_texts_trailing_newline_raw() {
         let mut sink = MessageSink::with_line_mode(Vec::new(), LineMode::WithoutNewline);
@@ -398,8 +398,8 @@ mod tests {
         assert!(sink.into_inner().ends_with(b"v\\#001\n"));
     }
 
-    /// upstream: xattrs.c:1253-1258 and the like print an unprefixed cause
-    /// line through `rprintf(FERROR, ...)`; log.c:499 escapes it before the
+    /// upstream: xattrs.c:1300-1305 and the like print an unprefixed cause
+    /// line through `rprintf(FERROR, ...)`; log.c:691 escapes it before the
     /// newline, and a tab stays raw.
     #[test]
     fn write_escaped_line_escapes_a_pre_formatted_cause_line() {

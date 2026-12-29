@@ -1,8 +1,8 @@
 //! Filter rules from an argv or a daemon module, parsed as upstream parses
 //! them.
 //!
-//! upstream: options.c:1647-1683 (`--filter`, `--exclude`, `--include` and the
-//! `-from` pair) and :1718-1727 (`-F`); clientserver.c:933-952 for a module's
+//! upstream: options.c:1879-1915 (`--filter`, `--exclude`, `--include` and the
+//! `-from` pair) and :1986-1995 (`-F`); clientserver.c:973-992 for a module's
 //! directives. The client, a remote-shell server and a daemon all parse through
 //! one parse_filter_str() (`filter_str`); only the `xflags` and where files
 //! are read from differ.
@@ -37,7 +37,7 @@ pub use server_argv::server_argv_filter_rules;
 
 /// Where the files that filter options name are read from.
 ///
-/// upstream: `parse_filter_file()` (exclude.c:1601-1719) is one function for
+/// upstream: `parse_filter_file()` (exclude.c:1616-1737) is one function for
 /// every caller, but what its open may reach depends on who supplied the name.
 /// The client and a remote-shell server open relative to their cwd through
 /// the ownership walk; a daemon resolves beneath its module and gates the open
@@ -49,7 +49,7 @@ pub trait FilterFileSource {
     fn base_dir(&self) -> PathBuf;
 
     /// Upstream's `who_am_i()` for the process parsing these rules, which a
-    /// refusal that names its process carries (exclude.c:1619-1623).
+    /// refusal that names its process carries (exclude.c:1634-1638).
     fn who(&self) -> Role;
 
     /// The path a merge-file `name` resolves to and is reported under:
@@ -75,12 +75,12 @@ pub trait FilterFileSource {
     ///
     /// `list` is the list this parse has built so far, upstream's `listp`.
     /// While a daemon parses its module's own directives that list IS
-    /// `daemon_filter_list`, which gates the open (exclude.c:1639-1664).
+    /// `daemon_filter_list`, which gates the open (exclude.c:1654-1679).
     ///
     /// # Errors
     ///
     /// The open failed. The parser reports it as upstream's open failure
-    /// under `XFLG_FATAL_ERRORS` (exclude.c:1703-1720).
+    /// under `XFLG_FATAL_ERRORS` (exclude.c:1721-1738).
     fn open(
         &self,
         path: &Path,
@@ -92,7 +92,7 @@ pub trait FilterFileSource {
 /// What a filter file is opened for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterFileKind {
-    /// A `--exclude-from` / `--include-from` list (options.c:1636-1655).
+    /// A `--exclude-from` / `--include-from` list (options.c:1895-1914).
     RuleList,
     /// A `merge` rule's file (exclude.c:1581-1590).
     MergeFile,

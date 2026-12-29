@@ -23,9 +23,9 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1070-1071` - daemon resolves `munge_symlinks` from
+/// - `clientserver.c:1110-1111` - daemon resolves `munge_symlinks` from
 ///   `lp_munge_symlinks()` before fork-and-serve.
-/// - `flist.c:1520-1524` - receiver prepends `SYMLINK_PREFIX` to the wire
+/// - `flist.c:1543-1547` - receiver prepends `SYMLINK_PREFIX` to the wire
 ///   target so the on-disk link cannot resolve outside the module root.
 /// - `rsync.h:36` - `SYMLINK_PREFIX "/rsyncd-munged/"` (trailing slash kept).
 #[cfg(unix)]
@@ -99,7 +99,7 @@ fn daemon_munge_symlinks_push_prepends_prefix() {
         std::path::Path::new("/rsyncd-munged//etc/passwd"),
         "absolute targets must carry the `/rsyncd-munged/` prefix verbatim \
          so the kernel cannot follow them out of the module root \
-         (upstream flist.c:1379-1383)",
+         (upstream flist.c:1398-1402)",
     );
 
     let rel_link = fs::read_link(dest_dir.join("rel_link")).expect("read rel_link target");
@@ -116,9 +116,9 @@ fn daemon_munge_symlinks_push_prepends_prefix() {
         std::path::Path::new("/rsyncd-munged/../escape"),
         "parent-escape targets must carry the prefix unmodified so a later \
          munging sender can strip it and restore the original target \
-         (upstream flist.c:502-506); note `--safe-links` does not evaluate \
+         (upstream flist.c:521-525); note `--safe-links` does not evaluate \
          munged links individually - the prefix is absolute, so a munging \
-         receiver under --safe-links skips every symlink (generator.c:1951)",
+         receiver under --safe-links skips every symlink (generator.c:2391)",
     );
 
     let real_content =

@@ -1,7 +1,7 @@
 //! Byte-neutrality of the lazy INC_RECURSE sender producer across the option
 //! and transport matrix.
 //!
-//! The lazy producer (upstream `flist.c:2647 send_extra_file_list()` /
+//! The lazy producer (upstream `flist.c:2724 send_extra_file_list()` /
 //! `send1extra()`) reads each directory only when its sub-list is due; the
 //! eager producer reads the whole tree first. Both must put the same bytes on
 //! the wire in both directions, for every option the lazy producer accepts,
@@ -200,7 +200,7 @@ fn assert_lazy_matches_eager(direction: Direction, opts: &[&str]) {
 }
 
 /// The `--stats` lines that count the file list, which must not depend on
-/// when the sender read each directory (upstream: flist.c:2720 adds each
+/// when the sender read each directory (upstream: flist.c:2797 adds each
 /// sub-list's `used` to `stats.num_files`). Empty without `--stats`.
 fn count_lines(output: &str) -> Vec<&str> {
     output
@@ -239,7 +239,7 @@ fn lazy_pull_is_byte_identical_to_eager_across_options() {
 }
 
 /// A server wrapper that adds `--debug=pipeline2`, which the client never
-/// forwards (upstream `options.c:3196` sends only `--info`).
+/// forwards (upstream `options.c:3696` sends only `--info`).
 fn debug_server(dir: &Path) -> PathBuf {
     let script = dir.join("oc-rsync-flist-debug");
     fs::write(
@@ -287,7 +287,7 @@ fn the_lazy_flag_engages_the_lazy_producer_in_both_directions() {
 }
 
 /// No deadlock past the 10000-entry `MAX_FILECNT_LOOKAHEAD` ceiling
-/// (rsync.h:152), in either direction: the sender must stop scanning at the
+/// (rsync.h:155), in either direction: the sender must stop scanning at the
 /// ceiling and resume as the receiver retires lists, never wait on a receiver
 /// that is itself waiting for the next sub-list. A hang here is caught by the
 /// test runner's slow-test timeout, not a wall-clock bound in the test.

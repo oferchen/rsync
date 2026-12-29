@@ -1,6 +1,6 @@
 // `--backup` must hard-link the existing destination into the backup
 // location when it stays on the same filesystem, mirroring upstream's
-// `link_or_rename()` HLINK branch (backup.c:239-246) - the default whenever
+// `link_or_rename()` HLINK branch (backup.c:770-777) - the default whenever
 // the caller doesn't prefer a rename outright. A plain rename would still
 // preserve the bytes, but a hard link is what upstream actually does, and it
 // matters: it keeps the backup coherent with any other name pointing at the
@@ -629,7 +629,7 @@ fn backup_preserves_symlinks_in_directory() {
     );
 }
 
-// upstream: backup.c:418-421 - after copying a regular file to the backup tree,
+// upstream: backup.c:961-964 - after copying a regular file to the backup tree,
 // make_backup runs set_file_attrs(buf, file, ...) so the backup carries the
 // source node's mode/owner/mtime rather than the copy defaults. When the
 // backup-dir is on a different filesystem the rename fails with EXDEV and
@@ -671,7 +671,7 @@ fn cross_device_file_backup_preserves_mode_and_mtime() {
         .group(true)
         .with_backup_directory(Some(backup_dir.clone()));
 
-    // The hard-link tier is tried first (backup.c:239-246); force it to fail
+    // The hard-link tier is tried first (backup.c:770-777); force it to fail
     // cross-device too so the rename override below is actually reached.
     with_hard_link_override(
         |_, _| Err(io::Error::from_raw_os_error(super::CROSS_DEVICE_ERROR_CODE)),
@@ -705,11 +705,11 @@ fn cross_device_file_backup_preserves_mode_and_mtime() {
     );
 }
 
-// upstream: backup.c:337-342 + backup.c:420 - the COPY tier reads the
+// upstream: backup.c:880-885 + backup.c:963 - the COPY tier reads the
 // PRE-IMAGE's access ACL (`get_acl_fdat`) and caches it against the backup's
 // file_struct (`cache_tmp_acl`) before `copy_file`, then `set_file_attrs`
-// stamps it onto the backup through `set_acl_fdat` (rsync.c:800-801). The hard-link
-// and rename tiers `goto success` at backup.c:317 and never reach that block:
+// stamps it onto the backup through `set_acl_fdat` (rsync.c:828-829). The hard-link
+// and rename tiers `goto success` at backup.c:848 and never reach that block:
 // they move or share the inode, so the ACL rides along with it for free. Only a
 // tier that creates a FRESH node can lose it, and `io::copy` in
 // `copy_pre_image_to_backup` carries the bytes plus the mode bits alone - so
@@ -809,7 +809,7 @@ fn cross_device_copy_tier_backup_acl_cell(
         .acls(preserve_acls)
         .with_backup_directory(Some(backup_dir.clone()));
 
-    // The hard-link tier is tried first (backup.c:239); force it and the
+    // The hard-link tier is tried first (backup.c:770); force it and the
     // rename to report EXDEV so the COPY tier is the one under test.
     with_hard_link_override(
         |_, _| Err(io::Error::from_raw_os_error(super::CROSS_DEVICE_ERROR_CODE)),
@@ -845,8 +845,8 @@ fn cross_device_file_backup_preserves_the_pre_image_acl() {
 }
 
 // The opposed control: upstream gates the whole cache/stamp pair on
-// `preserve_acls` - `backup.c:338` guards `get_acl_fdat`/`cache_tmp_acl`, and
-// `rsync.c:800-801` guards the `set_acl_fdat` that would apply it - so without
+// `preserve_acls` - `backup.c:881` guards `get_acl_fdat`/`cache_tmp_acl`, and
+// `rsync.c:828-829` guards the `set_acl_fdat` that would apply it - so without
 // `-A` the copy-tier backup must carry NO ACL. Without this cell the carry
 // above is equally satisfied by an ungated apply, which would have oc stamping
 // an ACL upstream leaves off and silently widening access on a `--backup-dir`
@@ -865,7 +865,7 @@ fn cross_device_file_backup_without_acls_carries_no_acl() {
     );
 }
 
-// upstream: backup.c:418-421 / rsync.c:set_file_attrs() - the same reapply runs
+// upstream: backup.c:961-964 / rsync.c:set_file_attrs() - the same reapply runs
 // for the SYMLINK branch, but chmod is skipped and ownership/times are applied
 // with AT_SYMLINK_NOFOLLOW. Across a filesystem boundary the symlink backup is
 // recreated with do_symlink and must then carry the original link's mtime.
@@ -902,7 +902,7 @@ fn cross_device_symlink_backup_preserves_target_and_mtime() {
         .group(true)
         .with_backup_directory(Some(backup_dir.clone()));
 
-    // The hard-link tier is tried first (backup.c:239-246); force it to fail
+    // The hard-link tier is tried first (backup.c:770-777); force it to fail
     // cross-device too so the rename override below is actually reached.
     with_hard_link_override(
         |_, _| Err(io::Error::from_raw_os_error(super::CROSS_DEVICE_ERROR_CODE)),
@@ -940,8 +940,8 @@ fn cross_device_symlink_backup_preserves_target_and_mtime() {
 }
 
 // The placement control for the ACL carry two cells up: upstream's
-// `!S_ISLNK(file->mode)` guard at backup.c:338 keeps the cache/stamp pair off
-// the SYMLINK tier entirely, and rsync.c:800 re-checks it before `set_acl_fdat`.
+// `!S_ISLNK(file->mode)` guard at backup.c:881 keeps the cache/stamp pair off
+// the SYMLINK tier entirely, and rsync.c:828 re-checks it before `set_acl_fdat`.
 // A symlink holds no ACL of its own, so an ACL apply aimed at one can only
 // resolve THROUGH it - which is why the carry belongs in the non-symlink arm and
 // not hoisted beside the shared metadata reapply.
@@ -1074,8 +1074,8 @@ fn replace_placeholder_with_cross_device_backup(
 /// device. Its backup on another filesystem must be a placeholder with the same
 /// record; judging the inode instead drops the only copy without a word.
 ///
-/// upstream: backup.c:275 `x_lstat()` reads the stored type, :358-365 recreates
-/// the node; testsuite/fake-super-backup-fifo-regression_test.py.
+/// upstream: backup.c:806 `x_lstat()` reads the stored type, :901-908 recreates
+/// the node; testsuite/tests/metadata/fake-super-backup-fifo.py.
 #[cfg(all(unix, feature = "xattr"))]
 #[test]
 fn cross_device_backup_keeps_a_fake_super_placeholder() {
@@ -1100,7 +1100,7 @@ fn cross_device_backup_keeps_a_fake_super_placeholder() {
 /// Without `--devices` and `--specials` the stored type is declined, so the
 /// placeholder must not be backed up as the regular file its inode is.
 ///
-/// upstream: backup.c:386-397 `make_bak: skipping non-regular file`.
+/// upstream: backup.c:929-940 `make_bak: skipping non-regular file`.
 #[cfg(all(unix, feature = "xattr"))]
 #[test]
 fn cross_device_backup_declines_a_placeholder_without_specials() {
@@ -1741,7 +1741,7 @@ fn backup_with_inplace_mode() {
 // LONGER than the new content so this also pins the final truncation: after an
 // in-place delta rewrite the destination must not retain trailing stale bytes.
 //
-// upstream: generator.c:2337 - copy_file(fname, backupptr, ...) copies the
+// upstream: generator.c:2766 - copy_file(fname, backupptr, ...) copies the
 // pre-image aside while the original inode stays put for the inplace rewrite.
 #[cfg(unix)]
 #[test]
@@ -1800,7 +1800,7 @@ fn backup_with_inplace_preserves_dest_inode_and_truncates() {
 //
 // upstream backup.test invocation 5:
 //   rsync -ai --inplace --no-whole-file --backup --backup-dir=$bak from/ to/
-// upstream receiver.c:1022-1023 sets fnamecmp = get_backup_name(fname)
+// upstream receiver.c:1100-1101 sets fnamecmp = get_backup_name(fname)
 // (FNAMECMP_BACKUP) so the basis is read from the backup path while the
 // writer overwrites the (now-empty) destination.
 /// Deterministic incompressible bytes, so every match is a real block match.
@@ -1822,8 +1822,8 @@ fn noise_bytes(seed: u64, len: usize) -> Vec<u8> {
 // has not yet overwritten. The destination is rewritten in place (same inode)
 // and the backup keeps the pre-image.
 //
-// upstream: generator.c:2371-2399 (FNAMECMP_BACKUP), sender.c:637-638
-// (`updating_basis_file` is off for that basis), receiver.c:1022-1024 (the
+// upstream: generator.c:2806-2825 (FNAMECMP_BACKUP), sender.c:688-689
+// (`updating_basis_file` is off for that basis), receiver.c:1100-1102 (the
 // receiver reads matched blocks from the backup).
 #[cfg(unix)]
 #[test]
@@ -1906,7 +1906,7 @@ fn backup_dir_with_inplace_no_whole_file_copies_matched_blocks() {
 
     let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
-    // upstream: options.c:2502-2503 - when --backup-dir is set without an
+    // upstream: options.c:2918-2919 - when --backup-dir is set without an
     // explicit --suffix, the suffix defaults to "" so the backup is placed
     // at $bakdir/<rel> rather than $bakdir/<rel>~. The CLI calls
     // `with_backup_suffix(None)` to apply this rule (see core/src/client/run/mod.rs);
@@ -1938,7 +1938,7 @@ fn backup_dir_with_inplace_no_whole_file_copies_matched_blocks() {
     // destination layout is `<dest>/source/payload.bin`. compute_backup_path
     // preserves the rsync-relative dirname under the backup directory, placing
     // the backup at `<backup_root>/source/payload.bin` (with empty suffix per
-    // upstream options.c:2502-2503).
+    // upstream options.c:2918-2919).
     let backup_path = backup_root.join("source").join("payload.bin");
     let backed_up = fs::read(&backup_path).expect("read backup");
     assert_eq!(
@@ -1949,9 +1949,9 @@ fn backup_dir_with_inplace_no_whole_file_copies_matched_blocks() {
 }
 
 // upstream: `--backup` turns the DEL_RECURSE peel into a set of in-place
-// renames. `delete_dir_contents()` (delete.c:141-163) calls `delete_item()` per
+// renames. `delete_dir_contents()` (delete.c:201-244) calls `delete_item()` per
 // child, and a non-directory child takes the `make_backup` arm
-// (delete.c:227-232); with a plain `~` suffix and no --backup-dir that renames
+// (delete.c:322-341); with a plain `~` suffix and no --backup-dir that renames
 // `inner.txt` to `inner.txt~` INSIDE the directory being cleared. The directory
 // never empties, the rmdir fails ENOTEMPTY, and upstream refuses the entry at
 // 23 with both diagnostics - even though --force was given.
@@ -2489,7 +2489,7 @@ fn backup_delete_recurses_into_extraneous_directory() {
     let options = LocalCopyOptions::default()
         .delete(true)
         .with_backup_directory(Some(backup_dir.clone()))
-        // Mirror upstream `--backup-dir`: an empty suffix (options.c:2502-2503).
+        // Mirror upstream `--backup-dir`: an empty suffix (options.c:2918-2919).
         .with_backup_suffix(None::<std::ffi::OsString>);
 
     plan.execute_with_options(LocalCopyExecution::Apply, options)
@@ -2523,7 +2523,7 @@ fn backup_delete_suffix_keeps_directory_holding_inplace_backup() {
     // Suffix backups (--backup without --backup-dir) rename an extraneous file to
     // name~ in place. The directory that held it is then non-empty and cannot be
     // removed - upstream delete_dir_contents reports the benign DR_NOT_EMPTY
-    // (delete.c:117): the directory and its ~ backup survive, and the run still
+    // (delete.c:260): the directory and its ~ backup survive, and the run still
     // exits 0 (no I/O error).
     let ctx = test_helpers::setup_copy_test();
     fs::create_dir_all(&ctx.dest).expect("create dest");
@@ -2694,7 +2694,7 @@ fn backup_with_checksum_mode() {
 /// Verifies that backing up a destination file emits the upstream
 /// `--info=BACKUP` notice through the diagnostic event queue.
 ///
-/// Mirrors `backup.c:432-433` in upstream rsync 3.5.1:
+/// Mirrors `backup.c:975-976` in upstream rsync 3.5.3:
 /// ```c
 /// if (INFO_GTE(BACKUP, 1))
 ///     rprintf(FINFO, "backed up %s to %s\n", fname, buf);
@@ -2722,7 +2722,7 @@ fn backup_emits_info_backup_notice() {
     let existing = dest_root.join("file.txt");
     write_stale_dest(&existing, b"original");
 
-    // upstream: backup.c:433 emits paths relative to the destination root, not
+    // upstream: backup.c:976 emits paths relative to the destination root, not
     // absolute filesystem paths. Capture the relative form before `ctx.dest` is
     // consumed by `into_os_string()` below so the assertion mirrors the
     // production emission in state.rs:700-711.
@@ -2767,7 +2767,7 @@ fn backup_emits_info_backup_notice() {
 
 /// Verifies that the default verbosity configuration (no `--info=BACKUP`)
 /// suppresses the notice, matching upstream's `INFO_GTE(BACKUP, 1)` gate
-/// (backup.c:432). BACKUP is not in `info_verbosity[0]`, so it stays silent
+/// (backup.c:975). BACKUP is not in `info_verbosity[0]`, so it stays silent
 /// unless explicitly enabled.
 #[test]
 fn backup_default_verbosity_suppresses_info_backup_notice() {
@@ -2814,7 +2814,7 @@ fn backup_default_verbosity_suppresses_info_backup_notice() {
 /// Verifies that the cross-device backup branch refuses to recreate an
 /// unsafe symlink and emits the `--info=SYMSAFE` notice.
 ///
-/// Mirrors `backup.c:370-374` in upstream rsync 3.5.1:
+/// Mirrors `backup.c:913-917` in upstream rsync 3.5.3:
 /// ```c
 /// if (safe_symlinks && unsafe_symlink(sl, fname)) {
 ///     if (INFO_GTE(SYMSAFE, 1)) {
@@ -2868,11 +2868,11 @@ fn symsafe_skip_backup_wording_matches_upstream() {
 /// The hard-link/rename fast path must not preserve an unsafe destination
 /// symlink into the backup area.
 ///
-/// upstream: `backup.c:289-310` runs the `--safe-links` check BEFORE
-/// `link_or_rename()`, and its own comment at `backup.c:282-288` explains why:
+/// upstream: `backup.c:820-841` runs the `--safe-links` check BEFORE
+/// `link_or_rename()`, and its own comment at `backup.c:813-819` explains why:
 /// the fast path would otherwise hard-link an escaping symlink into the backup
 /// area and `goto success`, never reaching the copy path's check at
-/// `backup.c:368-375`. oc only had the second check, so the escaping link
+/// `backup.c:911-918`. oc only had the second check, so the escaping link
 /// survived as `link~`.
 ///
 /// This drives a real copy rather than asserting the message format, because a
@@ -2930,7 +2930,7 @@ fn safe_links_blocks_backup_of_unsafe_destination_symlink() {
 
 /// Verifies the default verbosity (no `--info=SYMSAFE`) suppresses the
 /// notice, matching upstream's `INFO_GTE(SYMSAFE, 1)` gate at
-/// `backup.c:303` and `backup.c:371`. SYMSAFE is in `info_verbosity[1]`, so it
+/// `backup.c:834` and `backup.c:914`. SYMSAFE is in `info_verbosity[1]`, so it
 /// stays silent unless `-v` or `--info=SYMSAFE` raises it above zero.
 #[test]
 fn symsafe_default_verbosity_suppresses_notice() {
@@ -3025,7 +3025,7 @@ fn backup_with_no_whole_file_does_not_produce_vanished_error() {
 /// with `--delete --backup --backup-dir=$bakdir`. The destination file
 /// `$todir/dname` must be backed up over the pre-existing directory.
 ///
-/// upstream: backup.c:318-327 link_or_rename failure recovery treats EEXIST
+/// upstream: backup.c:857-870 link_or_rename failure recovery treats EEXIST
 /// and EISDIR identically by calling delete_item with DEL_RECURSE before
 /// retrying the rename.
 #[test]
@@ -3048,7 +3048,7 @@ fn backup_dir_replaces_preexisting_directory_at_target() {
 
     let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
-    // upstream: options.c:2502-2503 - when --backup-dir is set without an
+    // upstream: options.c:2918-2919 - when --backup-dir is set without an
     // explicit --suffix, the suffix defaults to "" so the backup is placed
     // at $bakdir/<rel> rather than $bakdir/<rel>~. The CLI calls
     // `with_backup_suffix(None)` to apply this rule (see core/src/client/run/mod.rs);
@@ -3079,7 +3079,7 @@ fn backup_dir_replaces_preexisting_directory_at_target() {
     );
 }
 
-/// upstream: delete.c:228-230 - under `--backup` with no `--backup-dir`, an
+/// upstream: delete.c:323-325 - under `--backup` with no `--backup-dir`, an
 /// extraneous file is backed up to `<name>~` before removal, but a name that
 /// already ends in the backup suffix is unlinked directly (no re-backup to
 /// `<name>~~`). Mirrors the `is_backup_file` leg of the upstream `delete-deep`
@@ -3240,10 +3240,10 @@ fn backup_dir_clears_nondir_obstruction() {
 /// A plain `--backup` (no `--backup-dir`) implies omit-dir-times, so an empty
 /// directory keeps its wall-clock mtime rather than the source mtime.
 ///
-/// upstream: options.c:2548-2549 - `if (make_backups && !backup_dir)
-/// omit_dir_times = -1;` feeds rsync.c:719-721, which adds `ATTRS_SKIP_MTIME` for
+/// upstream: options.c:2964-2965 - `if (make_backups && !backup_dir)
+/// omit_dir_times = -1;` feeds rsync.c:745-747, which adds `ATTRS_SKIP_MTIME` for
 /// directories. The implication is receiver/local-side only and is never
-/// advertised as the sender `-O` letter (options.c:2822 gates that on
+/// advertised as the sender `-O` letter (options.c:3376 gates that on
 /// `omit_dir_times > 0`).
 #[cfg(unix)]
 #[test]
@@ -3286,8 +3286,8 @@ fn backup_without_backup_dir_omits_directory_mtime() {
 /// With `--backup-dir` the omit-dir-times implication does NOT apply, so the
 /// source directory mtime is preserved as usual.
 ///
-/// upstream: options.c:2548 - the implication is gated on `!backup_dir`, so a
-/// `--backup-dir` transfer preserves directory mtimes (generator.c:2744
+/// upstream: options.c:2964 - the implication is gated on `!backup_dir`, so a
+/// `--backup-dir` transfer preserves directory mtimes (generator.c:3279
 /// `need_retouch_dir_times = preserve_mtimes && !omit_dir_times`).
 #[cfg(unix)]
 #[test]
@@ -3330,7 +3330,7 @@ fn backup_dir_preserves_directory_mtime() {
 /// Writes a destination fixture and backdates it so the quick check cannot
 /// call it up to date.
 ///
-/// upstream: generator.c:667-690 `quick_check_ok()` reports "unchanged" for a
+/// upstream: generator.c:713-736 `quick_check_ok()` reports "unchanged" for a
 /// regular file when the size matches AND the mtime matches - it never reads
 /// content, and `make_backups` is not one of its inputs. Writing both sides of
 /// a fixture back to back with equal-length payloads therefore describes a
@@ -3350,7 +3350,7 @@ fn write_stale_dest<P: AsRef<Path>>(path: P, contents: &[u8]) {
 /// Multi-sync fixtures write the source, sync, rewrite the source and sync
 /// again - all within the same wall-clock second. Upstream compares mtimes at
 /// whole-second granularity (`mtime_differs`, reached from `quick_check_ok`,
-/// generator.c:651), so without this the second sync sees size-equal and
+/// generator.c:734), so without this the second sync sees size-equal and
 /// mtime-equal and correctly SKIPS, transferring nothing and backing up
 /// nothing. Ageing the destination is how the fixture says "time passed".
 fn backdate_tree(dir: &Path) {
@@ -3401,7 +3401,7 @@ fn run_backup_copy(ctx: &test_helpers::CopyTestContext, options: LocalCopyOption
         .expect("copy succeeds");
 }
 
-// upstream: generator.c:667-690 `quick_check_ok()` FT_REG reads size,
+// upstream: generator.c:713-736 `quick_check_ok()` FT_REG reads size,
 // `always_checksum` (-c), `size_only`, `ignore_times` (-I) and then the
 // mtime. `make_backups` is not one of its inputs, so a file the quick check
 // calls up to date is not transferred and therefore not backed up - however
@@ -3433,7 +3433,7 @@ fn backup_does_not_override_the_quick_check() {
 
 // The companion that makes the assertion above non-vacuous: with -c the
 // content comparison is upstream's own rule (`always_checksum`,
-// generator.c:639), so the same fixture must transfer and back up. Without
+// generator.c:722), so the same fixture must transfer and back up. Without
 // this, `backup_does_not_override_the_quick_check` would also pass if the
 // fixture were simply incapable of producing a backup.
 #[test]
@@ -3466,15 +3466,15 @@ fn checksum_does_override_the_quick_check_on_the_same_fixture() {
 // `copy_pre_image_to_backup` (executor/file/backup.rs) calls
 // `operator_open_write_create_confined`, mirroring upstream's
 // `operator_path_resolve = 1` around the whole of `make_backup_inner`
-// (backup.c:445-447) and around the generator's in-place backup copy
-// (generator.c:2281-2302). Those three calls are what stops an operator-named
+// (backup.c:988-992) and around the generator's in-place backup copy
+// (generator.c:2763-2769). Those three calls are what stops an operator-named
 // `--backup-dir` from carrying a destination's pre-transfer bytes out of the
 // confinement root that `--confine-root` published.
 //
 // The escape shape is a TRUSTED-owned directory symlink standing where the
 // operator named the backup area. That matters for what these cells can and
 // cannot prove: the ownership half of the walk follows a symlink owned by uid 0
-// or our own euid by design (fast_io/owner_walk.rs, upstream syscall.c:560), and
+// or our own euid by design (fast_io/owner_walk.rs, upstream syscall.c:665), and
 // a single-uid test owns every symlink it plants, so it can never make the
 // ownership half REFUSE. What it can exercise is the CONFINEMENT-ROOT half,
 // which is the half that actually defends this shape - upstream's own note on
@@ -3598,7 +3598,7 @@ fn backup_confinement_fixture() -> BackupConfinementFixture {
 ///
 /// Both the hard-link tier and the rename tier have to refuse for this to hold,
 /// and they are separate call sites: the link tier runs FIRST
-/// (`link_or_rename()` with `prefer_rename = 0`, backup.c:230-247), so confining
+/// (`link_or_rename()` with `prefer_rename = 0`, backup.c:761-778), so confining
 /// only the rename leaves the escape wide open on the ordinary same-filesystem
 /// path, and confining only the link leaves it open the moment the link cannot
 /// be made. One cell kills either omission because the tiers are tried in
@@ -3609,8 +3609,8 @@ fn backup_confinement_fixture() -> BackupConfinementFixture {
 /// must still be where it was - a rename MOVES the inode, so a refusal that
 /// fired after the syscall would leave the destination empty.
 ///
-/// upstream: `backup.c:445-447` `make_backup()` raises `operator_path_resolve`
-/// around the WHOLE backup; `syscall.c:1100` `do_link_at()` and `syscall.c:2030`
+/// upstream: `backup.c:988-992` `make_backup()` raises `operator_path_resolve`
+/// around the WHOLE backup; `syscall.c:1572` `do_link_at()` and `syscall.c:2435`
 /// `do_rename_at()` each walk their endpoints while it is set.
 #[cfg(unix)]
 #[test]
@@ -3696,8 +3696,8 @@ fn backup_dir_leaving_an_unconfined_session_does_receive_the_pre_image() {
 /// confinement root so mis-anchored that nothing at all resolves inside it -
 /// would satisfy the witness above while breaking a legitimate `--backup-dir`.
 ///
-/// upstream: `syscall.c:560` follows a trusted-owned symlink;
-/// `syscall.c:245-291` `abspath_outside_confinement()` refuses only what lands
+/// upstream: `syscall.c:665` follows a trusted-owned symlink;
+/// `syscall.c:289-335` `abspath_outside_confinement()` refuses only what lands
 /// outside the root.
 #[cfg(unix)]
 #[test]
@@ -3746,7 +3746,7 @@ fn backup_dir_symlink_staying_inside_the_confinement_root_is_followed() {
 /// an OPEN FOR WRITING from resolving out of the root, and `std::fs::copy` has
 /// exactly the path-following behaviour that would let it.
 ///
-/// upstream: `generator.c:2323-2344` and `generator.c:2371-2400` - the in-place
+/// upstream: `generator.c:2763-2769` and `generator.c:2806-2826` - the in-place
 /// backup raises `operator_path_resolve` around `get_backup_name()` and the
 /// `copy_file()` / `do_open_at()` that follow.
 #[cfg(unix)]
@@ -3821,14 +3821,14 @@ fn inplace_backup_dir_leaving_an_unconfined_session_does_receive_the_pre_image()
 // tier have reported `EXDEV`.
 //
 // Upstream confines both. `make_backup()` raises `operator_path_resolve` around
-// the whole of `make_backup_inner` (backup.c:445-447), which covers
+// the whole of `make_backup_inner` (backup.c:988-992), which covers
 // `get_backup_name()` -> `copy_valid_path()`'s `do_lstat_at()` /
-// `delete_item()` / `do_mkdir_at()` (backup.c:69-128) and, further down, the
-// `do_symlink_at(sl, buf)` at backup.c:377 and the `copy_file(fname, buf, -1,
-// mode)` at backup.c:401 whose destination open is `do_open_at()`
-// (util1.c:369 `unlink_and_reopen`). Each of those wrappers takes the ownership
+// `delete_item()` / `do_mkdir_at()` (backup.c:323-412) and, further down, the
+// `do_symlink_at(sl, buf)` at backup.c:920 and the `copy_file(fname, buf, -1,
+// mode)` at backup.c:944 whose destination open is `do_open_at()`
+// (util1.c:374 `unlink_and_reopen`). Each of those wrappers takes the ownership
 // walk while the flag is set, and `owner_walk_parent()` judges the resolved
-// leaf against the confinement root (syscall.c:727-735).
+// leaf against the confinement root (syscall.c:965-973).
 //
 // As with the cells above, the escape shape is a symlink the test itself owns,
 // so these pin the CONFINEMENT-ROOT half of the walk, never the ownership half:
@@ -3851,9 +3851,9 @@ fn inplace_backup_dir_leaving_an_unconfined_session_does_receive_the_pre_image()
 /// at `outside/source/file.txt~` - so the subtree the assertion below forbids is
 /// demonstrably creatable when nothing forbids it.
 ///
-/// upstream: `backup.c:128` `do_mkdir_at(backup_dir_buf, ACCESSPERMS)` and
-/// `backup.c:69` `do_lstat_at()`, both inside `make_backup()`'s
-/// `operator_path_resolve = 1` window (backup.c:445-447).
+/// upstream: `backup.c:296` `do_mkdir_at(backup_dir_buf, ACCESSPERMS)` and
+/// `backup.c:323` `do_lstat_at()`, both inside `make_backup()`'s
+/// `operator_path_resolve = 1` window (backup.c:988-992).
 #[cfg(unix)]
 #[test]
 fn backup_dir_parents_cannot_be_created_outside_the_confinement_root() {
@@ -3947,9 +3947,9 @@ fn with_cross_device_backup_tiers<R>(
 /// OPEN FOR WRITING from resolving out of the root, and `std::fs::copy` has
 /// exactly the path-following behaviour that would let it.
 ///
-/// upstream: `backup.c:401` `copy_file(fname, buf, -1, file->mode)`, whose
+/// upstream: `backup.c:944` `copy_file(fname, buf, -1, file->mode)`, whose
 /// destination goes through `unlink_and_reopen()` -> `do_open_at()`
-/// (util1.c:369, syscall.c:1652) inside `make_backup()`'s
+/// (util1.c:374, syscall.c:2017) inside `make_backup()`'s
 /// `operator_path_resolve = 1` window.
 #[cfg(unix)]
 #[test]
@@ -4084,8 +4084,8 @@ fn backup_confinement_symlink_fixture() -> BackupConfinementFixture {
 /// post-validation flip. That is precisely the race upstream confines
 /// `do_symlink_at()` for.
 ///
-/// upstream: `backup.c:377` `do_symlink_at(sl, buf)` inside `make_backup()`'s
-/// `operator_path_resolve = 1` window (backup.c:445-447); `syscall.c:919`
+/// upstream: `backup.c:920` `do_symlink_at(sl, buf)` inside `make_backup()`'s
+/// `operator_path_resolve = 1` window (backup.c:988-992); `syscall.c:1389`
 /// resolves the parent with `owner_walk_parent()`.
 #[cfg(unix)]
 #[test]
@@ -4186,8 +4186,8 @@ fn cross_device_symlink_tier_inside_the_confinement_root_still_places_the_backup
 /// directory a trusted `--backup-dir` symlink aims at.
 ///
 /// The DEVICE tier is only reachable through the copy-tree fallback - the link
-/// and rename tiers have to fail with `EXDEV` first (backup.c:316-325 ->
-/// backup.c:358-365) - which a single-filesystem fixture cannot arrange, so
+/// and rename tiers have to fail with `EXDEV` first (backup.c:847-868 ->
+/// backup.c:901-908) - which a single-filesystem fixture cannot arrange, so
 /// these cells call the tier's entry point directly, as the other
 /// `copy_entry_to_backup` cells do.
 #[cfg(unix)]
@@ -4206,7 +4206,7 @@ struct DeviceTierFixture {
 /// A FIFO rather than a device node on purpose: `mknod(2)` for a character or
 /// block device needs privileges the test suite does not have, while
 /// `--specials` routes a FIFO down the SAME `copy_special_to_backup` call
-/// (backup.c:358 gates devices and specials in one condition and hands both to
+/// (backup.c:901 gates devices and specials in one condition and hands both to
 /// the same `do_mknod_at`). The tier is therefore exercised unprivileged.
 #[cfg(unix)]
 fn device_tier_fixture(target_outside: bool) -> DeviceTierFixture {
@@ -4246,10 +4246,10 @@ fn device_tier_fixture(target_outside: bool) -> DeviceTierFixture {
 /// and, through the metadata reapply that follows, the pre-image's mode, owner
 /// and times - outside the module a daemon serves.
 ///
-/// upstream: `backup.c:358-365` `make_backup_inner()` hands the DEVICE branch to
+/// upstream: `backup.c:901-908` `make_backup_inner()` hands the DEVICE branch to
 /// `do_mknod_at()`, inside the `operator_path_resolve = 1` window
-/// `make_backup()` raises around the whole backup (backup.c:445-447);
-/// `syscall.c:1409-1444` `do_mknod_at()` under that flag resolves the parent
+/// `make_backup()` raises around the whole backup (backup.c:988-992);
+/// `syscall.c:1907-1945` `do_mknod_at()` under that flag resolves the parent
 /// with `owner_walk_parent()` and creates the leaf with `mknodat`.
 #[cfg(unix)]
 #[test]
@@ -4351,7 +4351,7 @@ fn device_backup_staying_inside_the_confinement_root_is_created() {
 /// `mknod(2)`, so confining only the node-creating arm would leave the
 /// placeholder open to exactly the same redirection.
 ///
-/// upstream: `syscall.c:1484-1493` `do_mknod_at()` - the `am_root < 0` arm under
+/// upstream: `syscall.c:4830-4837` `do_mknod_at()` - the `am_root < 0` arm under
 /// `operator_path_resolve` creates the placeholder with `openat()` against the
 /// walked parent "so the confinement guarantee is unchanged".
 #[cfg(unix)]
@@ -4412,9 +4412,9 @@ fn fake_super_device_backup_leaving_an_unconfined_session_is_created_outside() {
 /// `--backup-dir=..` names the directory above the destination, and the
 /// backup is made there.
 ///
-/// upstream: options.c:2514-2530 keeps `..` as `../`; backup.c:206
+/// upstream: options.c:2930-2946 keeps `..` as `../`; backup.c:498
 /// `make_path("..")` reaches `mkdirat(dfd, "..")`, whose EEXIST is accepted
-/// for a directory (util1.c:244-246). Measured against rsync 3.5.2: exit 0,
+/// for a directory (util1.c:245-247). Measured against rsync 3.5.2: exit 0,
 /// `backed up f to ../f`.
 #[cfg(unix)]
 #[test]
@@ -4446,7 +4446,7 @@ fn backup_dir_naming_the_parent_directory_receives_the_backup() {
 /// accepting a trailing `..` must not let the backup tree be built above the
 /// root.
 ///
-/// upstream: syscall.c:232-291 `abspath_outside_confinement()`. Measured
+/// upstream: syscall.c:289-335 `abspath_outside_confinement()`. Measured
 /// against rsync 3.5.2 with `--confine-root=<dest> --backup-dir=..`: exit 11.
 #[cfg(unix)]
 #[test]
@@ -4475,8 +4475,8 @@ fn backup_dir_climbing_out_of_the_confinement_root_is_refused() {
 /// A `--backup-dir` that cannot be created ends the copy at the first file
 /// that needs backing up, with `RERR_FILEIO` rather than a partial transfer.
 ///
-/// upstream: backup.c:206-208 `get_backup_name()` returns NULL when
-/// `make_path()` fails; rsync.c:898-900 `finish_transfer()` then calls
+/// upstream: backup.c:498-500 `get_backup_name()` returns NULL when
+/// `make_path()` fails; rsync.c:957-959 `finish_transfer()` then calls
 /// `exit_cleanup(RERR_FILEIO)`. Measured against rsync 3.5.2 with a backup dir
 /// below an unwritable directory: exit 11, the destination file untouched.
 #[test]

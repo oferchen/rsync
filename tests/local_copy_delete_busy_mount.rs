@@ -1,8 +1,8 @@
 //! A `--delete` run that meets a busy mount point inside a doomed directory
 //! reports it and keeps going, the way upstream does.
 //!
-//! upstream: delete.c:141-164 `delete_dir_contents` deletes every sibling and
-//! marks the directory `DR_NOT_EMPTY` when one child fails; delete.c:264-266
+//! upstream: delete.c:201-246 `delete_dir_contents` deletes every sibling and
+//! marks the directory `DR_NOT_EMPTY` when one child fails; delete.c:373-375
 //! prints `delete_file: rmdir(%s) failed` for the `EBUSY`; the pass never
 //! aborts, so the transfer itself still runs and ends `RERR_PARTIAL` (23).
 //! Without `-x` the mount is not a boundary, so its contents are deleted too.

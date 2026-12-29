@@ -1,7 +1,7 @@
 //! A local copy reads each entry's ACL and xattrs once, as it lists the entry,
 //! and every later step applies those values.
 //!
-//! upstream: a local copy forks a sender and a receiver; flist.c:2054-2091
+//! upstream: a local copy forks a sender and a receiver; flist.c:2123-2164
 //! send_file_name() reads the ACL and xattrs into the file list and the
 //! receiver applies what the list carried. Each cell compares the destination
 //! oc writes with the one 3.5.2 writes, along one path the values travel: a
@@ -212,7 +212,7 @@ fn local_xattrs_land_like_upstream() {
     let user = Some("user.");
     // A link copied as its referent carries the link's own xattrs, none:
     // upstream's sender reads through sys_llistxattr/sys_lgetxattr
-    // (xattrs.c:162,200), never following the path.
+    // (xattrs.c:165,203), never following the path.
     assert_cells_match(
         &decorate,
         &[
@@ -237,7 +237,7 @@ fn local_xattrs_land_like_upstream() {
     );
 }
 
-/// upstream: generator.c:608-619 itemize() lights the `x` column when
+/// upstream: generator.c:654-665 itemize() lights the `x` column when
 /// xattr_diff() finds the sender's list and the destination's differ, on an
 /// up-to-date file too.
 #[test]
@@ -277,7 +277,7 @@ fn local_itemize_reports_xattr_drift_like_upstream() {
     }
 }
 
-/// upstream: xattrs.c:1074-1094 rsync_xal_set() removes a destination xattr
+/// upstream: xattrs.c:1100-1123 rsync_xal_set() removes a destination xattr
 /// the sender's list does not carry, on a directory updated in place.
 #[test]
 fn local_xattr_prune_like_upstream() {

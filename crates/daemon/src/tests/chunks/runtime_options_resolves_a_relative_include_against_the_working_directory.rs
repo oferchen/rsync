@@ -3,10 +3,10 @@
 /// operator who launches the daemon elsewhere gets the modules rsync 3.5.2
 /// would load, not a same-named file beside the config.
 ///
-/// upstream: params.c:413-427 include_config() - `do_stat(include, &sb)` and
+/// upstream: params.c:430-444 include_config() - `do_stat(include, &sb)` and
 /// `pm_process(include, ...)` take the value as written, and the daemon never
-/// changes directory before loading its config (clientserver.c:1726-1756
-/// become_daemon(), :1826 load_config()).
+/// changes directory before loading its config (clientserver.c:1815-1845
+/// become_daemon(), :1912 load_config()).
 #[test]
 fn runtime_options_resolves_a_relative_include_against_the_working_directory() {
     let config_dir = tempdir().expect("config dir");

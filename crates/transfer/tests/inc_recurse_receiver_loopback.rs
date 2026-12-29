@@ -9,7 +9,7 @@
 //! forces INC_RECURSE the way an upstream client would: the sender's compact
 //! flag string carries `-e.i...`, so the sender's `setup_protocol` sets
 //! `CF_INC_RECURSE` and the receiver honours the flag verbatim
-//! (upstream: compat.c:766). No production hook is involved.
+//! (upstream: compat.c:782). No production hook is involved.
 //!
 //! The tree holds 3 directories of 5,000 files plus a nested directory, well
 //! above upstream's `MIN_FILECNT_LOOKAHEAD` (1,000) and `MAX_FILECNT_LOOKAHEAD`
@@ -19,10 +19,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:2698` - `check_for_finished_files` writes `NDX_DONE`
+//! - `generator.c:3190` - `check_for_finished_files` writes `NDX_DONE`
 //!   for each completed flist during the walk.
-//! - `sender.c:525-545` - the sender echoes it and frees the flist.
-//! - `rsync.h:151-152` - `MIN_FILECNT_LOOKAHEAD` / `MAX_FILECNT_LOOKAHEAD`.
+//! - `sender.c:582-602` - the sender echoes it and frees the flist.
+//! - `rsync.h:154-155` - `MIN_FILECNT_LOOKAHEAD` / `MAX_FILECNT_LOOKAHEAD`.
 
 #![cfg(unix)]
 
@@ -129,7 +129,7 @@ fn forced_inc_recurse_pull_with(
     configure: impl FnOnce(&mut ServerConfig, &mut ServerConfig),
 ) -> TransferStats {
     // The `i` letter is what an upstream client sends to request INC_RECURSE
-    // (options.c:3221).
+    // (options.c:3789).
     loopback_pull(src, dst, opts, "iLsfxCIvu", configure)
 }
 
@@ -225,7 +225,7 @@ fn inc_recurse_receiver_loopback_pulls_multi_segment_tree() {
         "every regular file must be transferred exactly once"
     );
 
-    // upstream: flist.c:3247-3260 / flist.c:1617-1618 - the `--stats` tallies
+    // upstream: flist.c:3339-3352 / flist.c:1639-1640 - the `--stats` tallies
     // are bumped as each entry arrives, so segments released mid-walk must not
     // shrink them. Directories: `.`, `dir0..dir2`, `dir1/nested`, `.../deeper`.
     let expected_size: u64 = (0..DIRS)
@@ -272,7 +272,7 @@ fn inc_recurse_receiver_loopback_pulls_multi_segment_tree() {
 ///
 /// Under INC_RECURSE the sender numbers a group by the wire NDX of its first
 /// member *in send order*, and that NDX includes the one-slot gap each
-/// sub-list opens (flist.c:824-831, flist.c:3511). Numbering from the sorted
+/// sub-list opens (flist.c:845-852, flist.c:3614). Numbering from the sorted
 /// pre-partition list instead names the wrong entry: upstream's receiver
 /// aborts with `hard-link gnum N precedes flist start M` (hlink.c:125-141),
 /// and this receiver silently transfers the follower as a separate copy.
@@ -356,7 +356,7 @@ fn inc_recurse_zstd_pull_decodes_every_segment_with_one_stream() {
     }
 
     // `z` with the `v` capability on both sides negotiates the first shared
-    // entry of "zstd lz4 zlibx zlib" (compat.c:538 negotiate_the_strings()),
+    // entry of "zstd lz4 zlibx zlib" (compat.c:544 negotiate_the_strings()),
     // which is zstd.
     let stats = forced_inc_recurse_pull(&src, &dst, "rtz");
 
@@ -412,12 +412,12 @@ fn assert_streamed(stats: &TransferStats) {
 /// `--list-only` over a forced-INC_RECURSE pull of more than
 /// `MAX_FILECNT_LOOKAHEAD` entries must finish and list every entry once.
 ///
-/// upstream: generator.c:1675-1681 - `list_only` renders each entry inside
+/// upstream: generator.c:2016-2022 - `list_only` renders each entry inside
 /// recv_generator(), and generate_files() still calls
-/// check_for_finished_files() after every entry (generator.c:2820), so each
+/// check_for_finished_files() after every entry (generator.c:3357), so each
 /// finished sub-list is released with an NDX_DONE during the walk. An eager
 /// drain of the whole list first never frees the sender's window and both ends
-/// block (io.c:854-861).
+/// block (io.c:903-910).
 #[test]
 fn inc_recurse_list_only_streams_past_lookahead_window() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -457,10 +457,10 @@ fn inc_recurse_list_only_streams_past_lookahead_window() {
 /// `MAX_FILECNT_LOOKAHEAD` entries must finish, request every file once, and
 /// leave the destination untouched.
 ///
-/// upstream: generator.c:2410-2439 - the `!do_xfers` request is NDX + iflags;
-/// check_for_finished_files() (generator.c:2620-2714) still releases each
+/// upstream: generator.c:2836-2892 - the `!do_xfers` request is NDX + iflags;
+/// check_for_finished_files() (generator.c:3110-3204) still releases each
 /// finished sub-list mid-walk, and the sender's echo stream may carry the next
-/// sub-list ahead of a file echo (rsync.c:322-431 read_ndx_and_attrs).
+/// sub-list ahead of a file echo (rsync.c:327-436 read_ndx_and_attrs).
 #[test]
 fn inc_recurse_dry_run_streams_past_lookahead_window() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -486,9 +486,9 @@ fn inc_recurse_dry_run_streams_past_lookahead_window() {
 /// `MAX_FILECNT_LOOKAHEAD` entries must finish, drain every delta, and leave
 /// the destination untouched.
 ///
-/// upstream: main.c:1950-1951 forces `dry_run` with `do_xfers` still set, so the
+/// upstream: main.c:2163-2164 forces `dry_run` with `do_xfers` still set, so the
 /// generator sends real sum heads and a pull receiver drains each delta with
-/// discard_receive_data() (receiver.c:1001-1008); the per-sub-list NDX_DONE
+/// discard_receive_data() (receiver.c:1075-1086); the per-sub-list NDX_DONE
 /// release is the same check_for_finished_files() walk.
 #[test]
 fn inc_recurse_only_write_batch_streams_past_lookahead_window() {
@@ -515,7 +515,7 @@ fn inc_recurse_only_write_batch_streams_past_lookahead_window() {
 ///
 /// The directory's sub-list alone fills the sender's window, so the sender
 /// queues nothing behind it until the receiver releases the list ahead of it.
-/// upstream: generator.c:2889-2927 walks `cur_flist` on its own `used` count and
+/// upstream: generator.c:3340-3378 walks `cur_flist` on its own `used` count and
 /// only waits for the next list after finishing it; a receiver that waits for
 /// the next sub-list before walking the big one never sends that release.
 #[test]
@@ -579,9 +579,9 @@ fn pull_both_ways(
 /// `--list-only` rendered segment by segment lists the same entries, in the
 /// same order and with the same attributes, as the whole-list rendering.
 ///
-/// upstream: generator.c:1675-1681 lists each entry as recv_generator() reaches
+/// upstream: generator.c:2016-2022 lists each entry as recv_generator() reaches
 /// it, and generate_files() reaches them in file-list order one sub-list at a
-/// time (generator.c:2889-2928); the listing upstream 3.5.1 prints for an
+/// time (generator.c:3340-3379); the listing upstream 3.5.1 prints for an
 /// incremental pull is the same sorted-tree order as a non-incremental one.
 #[test]
 fn inc_recurse_list_only_matches_whole_list_listing() {
@@ -624,8 +624,8 @@ fn inc_recurse_list_only_matches_whole_list_listing() {
 /// `--dry-run` tallied segment by segment reports what the whole-list dry run
 /// reports: the same files requested, bytes, and created entries.
 ///
-/// upstream: receiver.c:975 counts each `!do_xfers` request and
-/// receiver.c:925-938 each ITEM_IS_NEW, whichever sub-list the entry is in.
+/// upstream: receiver.c:1049 counts each `!do_xfers` request and
+/// receiver.c:999-1012 each ITEM_IS_NEW, whichever sub-list the entry is in.
 #[test]
 fn inc_recurse_dry_run_matches_whole_list_tallies() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -711,8 +711,8 @@ fn build_bait_tree(src: &Path, dst: &Path) -> u64 {
 /// destination file whose sub-list has not arrived when the walk starts is
 /// never touched - not deleted and re-sent, but the same inode.
 ///
-/// upstream: generator.c:2866-2884 deletes in each sub-list's parent as that
-/// sub-list becomes `cur_flist`, and generator.c:347 probes only that list, so
+/// upstream: generator.c:3317-3335 deletes in each sub-list's parent as that
+/// sub-list becomes `cur_flist`, and generator.c:408 probes only that list, so
 /// a name is judged only once its directory's complete list is in hand.
 #[test]
 fn inc_recurse_delete_during_spares_a_wanted_file_of_a_later_segment() {
@@ -749,8 +749,8 @@ fn inc_recurse_delete_during_spares_a_wanted_file_of_a_later_segment() {
 /// `--delete-delay` decides per sub-list but unlinks after the walk; the end
 /// state and the tally match `--delete-during`.
 ///
-/// upstream: generator.c:387-388 remember_delete() inside the per-sub-list
-/// delete_in_dir(), generator.c:2899-2900 do_delayed_deletions() after it.
+/// upstream: generator.c:413-414 remember_delete() inside the per-sub-list
+/// delete_in_dir(), generator.c:3449-3450 do_delayed_deletions() after it.
 #[test]
 fn inc_recurse_delete_delay_matches_delete_during() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -780,7 +780,7 @@ fn inc_recurse_delete_delay_matches_delete_during() {
 /// An empty source directory still gets its (empty) sub-list, and walking it
 /// deletes every destination entry inside.
 ///
-/// upstream: generator.c:2866 runs delete_in_dir() for every sub-list with a
+/// upstream: generator.c:3317 runs delete_in_dir() for every sub-list with a
 /// parent, whatever its length.
 #[test]
 fn inc_recurse_delete_empties_a_directory_whose_sub_list_is_empty() {
@@ -809,8 +809,8 @@ fn inc_recurse_delete_empties_a_directory_whose_sub_list_is_empty() {
 /// before its first list, so the error is known before any directory is
 /// walked and every extraneous entry survives.
 ///
-/// upstream: generator.c:339-346 tests the global `io_error` as each
-/// delete_in_dir() starts, and flist.c:3190-3211 folds each list's trailer into it
+/// upstream: generator.c:365-372 tests the global `io_error` as each
+/// delete_in_dir() starts, and flist.c:3293-3314 folds each list's trailer into it
 /// as the list is read.
 #[test]
 fn inc_recurse_delete_skips_every_directory_after_a_source_io_error() {
@@ -856,8 +856,8 @@ fn inc_recurse_delete_skips_every_directory_after_a_source_io_error() {
 /// walk and deadlocks against the sender's window. Every directory's
 /// extraneous entry is deleted and every source file arrives.
 ///
-/// upstream: generator.c:2866-2884 deletes per sub-list inside the same walk
-/// that releases each finished list (generator.c:2820).
+/// upstream: generator.c:3317-3335 deletes per sub-list inside the same walk
+/// that releases each finished list (generator.c:3357).
 #[test]
 fn inc_recurse_delete_streams_past_lookahead_window() {
     let tmp = tempfile::tempdir().expect("tempdir");

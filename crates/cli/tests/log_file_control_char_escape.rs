@@ -10,15 +10,15 @@
 //! filtered_fwrite(logfile_fp, buf, len, 0, 1, trailing);
 //! ```
 //!
-//! (`log.c:133-136`). The `0, 1` pair is `use_isprint = 0, escape_c1 = 1`, so
-//! `filtered_fwrite` (`log.c:242-264`) escapes, as `\#ooo`:
+//! (`log.c:194-202`). The `0, 1` pair is `use_isprint = 0, escape_c1 = 1`, so
+//! `filtered_fwrite` (`log.c:457-488`) escapes, as `\#ooo`:
 //!
 //! - every byte below 0x20 except tab, which covers `LF` and `ESC`; and
 //! - the C1 range 0x80-0x9F, which covers the 8-bit `CSI` (0x9B).
 //!
 //! and leaves everything else - notably `DEL` (0x7F) and 0xA0-0xFF - verbatim,
 //! so a non-UTF-8 name stays readable in the log. The pair is fixed: unlike the
-//! terminal sink (`log.c:425`, `!allow_8bit_chars`), it is not reachable from
+//! terminal sink (`log.c:691`, `!allow_8bit_chars`), it is not reachable from
 //! `--8-bit-output`, so `-8` must not weaken the log file.
 //!
 //! Expectations below were captured byte-for-byte from rsync 3.5.0 running the
@@ -163,13 +163,13 @@ fn assert_no_raw_escape_or_c1(name: &[u8]) {
     }
 }
 
-/// upstream: log.c:140-143 - `LF`, `ESC` and the 8-bit `CSI` are escaped as
+/// upstream: log.c:194-202 - `LF`, `ESC` and the 8-bit `CSI` are escaped as
 /// `\#ooo`, so a filename cannot forge a log line or drive the terminal of an
 /// operator who later `cat`s the log; `DEL`, the high bytes above the C1 range
 /// and tab survive verbatim because the log sink runs with `use_isprint = 0`.
 /// In a UTF-8 locale, `locale_char_len` decodes `\xc2\x9b` as U+009B (C1)
 /// and escapes both bytes of the multibyte sequence (`\#302\#233`), matching
-/// upstream 3.5.2 `log.c:281-291`.
+/// upstream 3.5.2 `log.c:423-428`.
 #[test]
 fn log_file_escapes_utf8_c1_in_utf8_locale() {
     let tmp = named_tree(PORTABLE_NAME);
@@ -192,7 +192,7 @@ fn log_file_escapes_controls_and_c1_but_keeps_high_bytes() {
     assert_rendering(PORTABLE_NAME, PORTABLE_RENDERING);
 }
 
-/// upstream: log.c:143 passes a fixed `use_isprint = 0, escape_c1 = 1` pair, so
+/// upstream: log.c:202 passes a fixed `use_isprint = 0, escape_c1 = 1` pair, so
 /// the log-file rendering is identical with and without `--8-bit-output`. A
 /// name-supplied control byte must not become raw just because `-8` was given.
 #[test]
@@ -234,7 +234,7 @@ mod non_utf8_names {
     /// [`NON_UTF8_NAME`] as the log file must render it.
     const NON_UTF8_RENDERING: &[u8] = b"A\\#033B\\#012C\\#233D\\#177E\xffF\tG";
 
-    /// upstream: log.c:140-143 - the 8-bit `CSI` is escaped as `\#233` because
+    /// upstream: log.c:194-202 - the 8-bit `CSI` is escaped as `\#233` because
     /// `escape_c1 = 1`, while 0xFF survives verbatim because `use_isprint = 0`,
     /// keeping a non-UTF-8 name readable in the log.
     #[test]

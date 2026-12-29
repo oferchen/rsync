@@ -2,12 +2,12 @@
 //! window: one directory wider than the sender's lookahead ceiling, and a
 //! chain of nested directories each holding one sub-list.
 //!
-//! upstream: rsync.h:152-153 bounds the sender's lookahead at
+//! upstream: rsync.h:154-155 bounds the sender's lookahead at
 //! MIN_FILECNT_LOOKAHEAD (1000) and MAX_FILECNT_LOOKAHEAD (10000) entries. A
 //! directory of 12,000 files arrives as one sub-list above that ceiling, and a
 //! 1,000-deep chain makes the receiver free its oldest lists
-//! (generator.c:2691-2712 check_for_finished_files) while newer ones are still
-//! being sent (sender.c:525-545). Either shape deadlocks a transfer whose two
+//! (generator.c:3183-3202 check_for_finished_files) while newer ones are still
+//! being sent (sender.c:582-602). Either shape deadlocks a transfer whose two
 //! ends disagree on when a list may be released.
 //!
 //! The tests keep no clock of their own: a hang is ended by nextest's
@@ -28,7 +28,7 @@ use test_support::{
 const WIDE_FILES: usize = 12_000;
 /// The chain depth where the platform's path limit leaves room for it.
 const DEEP_LEVELS: usize = 1_000;
-/// upstream: rsync.h:777-779 - MAXPATHLEN is the system's value (4096 on
+/// upstream: rsync.h:805-807 - MAXPATHLEN is the system's value (4096 on
 /// Linux, 1024 on macOS and the BSDs); rsync supplies 1024 only without one.
 const MAX_PATH_LEN: usize = if cfg!(target_os = "linux") {
     4096

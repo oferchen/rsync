@@ -3,9 +3,9 @@
 /// Resolves the daemon module's `charset =` directive into a
 /// [`FilenameConverter`] that mirrors upstream rsync's iconv setup.
 ///
-/// Upstream `clientserver.c:rsync_module()` (lines 759-764) sets `iconv_opt = lp_charset(i)` and
+/// Upstream `clientserver.c:rsync_module()` (lines 799-804) sets `iconv_opt = lp_charset(i)` and
 /// calls `setup_iconv()` whenever the value is non-empty. `setup_iconv()`
-/// (`rsync.c:88-148`) then opens two iconv handles:
+/// (`rsync.c:93-153`) then opens two iconv handles:
 ///
 /// - `ic_send = iconv_open(UTF8, charset)` - convert local-charset bytes to
 ///   UTF-8 wire bytes when sending file lists.
@@ -14,9 +14,9 @@
 ///
 /// When the directive includes a comma (`charset = LOCAL,REMOTE`), this uses
 /// the segment after the comma, as upstream's `am_server` branch does
-/// (`rsync.c:118-123`). When no comma is present, the
+/// (`rsync.c:123-128`). When no comma is present, the
 /// whole value is the charset. The literal value `.` and the empty string
-/// both resolve to the locale default per `rsync.c:125-126`.
+/// both resolve to the locale default per `rsync.c:131-132`.
 ///
 /// Our [`FilenameConverter`] models the same direction pair: `local_to_remote`
 /// matches `ic_send` (local -> wire UTF-8), and `remote_to_local` matches
@@ -29,15 +29,15 @@
 /// # Errors
 ///
 /// Returns upstream's `iconv_open("UTF-8", "<charset>") failed` line when the
-/// charset cannot be opened (`rsync.c:131-135`). The caller must end the
+/// charset cannot be opened (`rsync.c:136-140`). The caller must end the
 /// session: a client that sent `--iconv` numbers its files in unsorted order
-/// (options.c:2232-2236), so serving it without a converter stores contents
+/// (options.c:2516-2520), so serving it without a converter stores contents
 /// under other files' names.
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:759-764` - `iconv_opt = lp_charset(i); setup_iconv();`
-/// - `rsync.c:88-148` - `setup_iconv()` opens `ic_send` and `ic_recv`.
+/// - `clientserver.c:799-804` - `iconv_opt = lp_charset(i); setup_iconv();`
+/// - `rsync.c:93-153` - `setup_iconv()` opens `ic_send` and `ic_recv`.
 /// - `daemon-parm.txt:21` - `charset` module parameter.
 fn resolve_module_charset_converter(
     charset: Option<&str>,
@@ -47,7 +47,7 @@ fn resolve_module_charset_converter(
         return Ok(None);
     }
 
-    // upstream: rsync.c:118-123 - on the server side, the segment after the
+    // upstream: rsync.c:123-128 - on the server side, the segment after the
     // comma is the effective local charset; the segment before the comma
     // describes the peer's local charset and is irrelevant to the daemon.
     let local_part = match raw.split_once(',') {
@@ -55,7 +55,7 @@ fn resolve_module_charset_converter(
         None => raw,
     };
 
-    // upstream: rsync.c:125-126 - empty or "." means "use locale default".
+    // upstream: rsync.c:131-132 - empty or "." means "use locale default".
     // Our converter treats UTF-8 as the locale default, matching
     // `converter_from_locale`.
     if local_part.is_empty() || local_part == "." {
@@ -69,7 +69,7 @@ fn resolve_module_charset_converter(
 
 /// Long options that take a value, which a client may send as the next arg.
 ///
-/// upstream: options.c:639-879 `long_options[]`, the `POPT_ARG_STRING` and
+/// upstream: options.c:669-928 `long_options[]`, the `POPT_ARG_STRING` and
 /// `POPT_ARG_INT` rows.
 const VALUE_OPTIONS: &[&str] = &[
     "address",
@@ -141,7 +141,7 @@ const VALUE_OPTIONS: &[&str] = &[
 
 /// Short options that take a value: the rest of their bundle, or the next arg.
 ///
-/// upstream: options.c:639-879 `long_options[]`, the same rows' short names.
+/// upstream: options.c:669-928 `long_options[]`, the same rows' short names.
 const SHORT_VALUE_OPTIONS: &[char] = &['@', 'B', 'M', 'T', 'e', 'f'];
 
 /// Reports whether a bundle of short options leaves its value to the next arg.
@@ -154,8 +154,8 @@ fn bundle_takes_next_arg(bundle: &str) -> bool {
 /// Reports whether the client asked for filename conversion: the last of
 /// `--iconv` and `--no-iconv` in its option args wins.
 ///
-/// upstream: options.c:843-844 and :1831-1835 - `--iconv=SPEC` stores
-/// `iconv_opt` and `--no-iconv` clears it; clientserver.c:1280 tests the result.
+/// upstream: options.c:892-893 and :2070-2074 - `--iconv=SPEC` stores
+/// `iconv_opt` and `--no-iconv` clears it; clientserver.c:1316 tests the result.
 ///
 /// The value of another option is never read as an option, even when it looks
 /// like one (`--backup-dir --no-iconv`). `--` and the `.` before the paths end
@@ -197,7 +197,7 @@ fn client_requests_iconv(client_args: &[String]) -> bool {
 /// # Upstream Reference
 ///
 /// - `chmod.c:parse_chmod()` - canonical chmod-spec grammar
-/// - `clientserver.c:1291-1304` - the sender reads only `outgoing chmod`, the
+/// - `clientserver.c:1336-1349` - the sender reads only `outgoing chmod`, the
 ///   receiver only `incoming chmod`; a bad spec logs `Invalid "<dir>ing chmod"
 ///   directive: <spec>` and `start_server()` still runs
 fn daemon_chmod_for_session(

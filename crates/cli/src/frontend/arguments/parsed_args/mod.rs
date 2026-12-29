@@ -65,7 +65,7 @@ pub struct ParsedArgs {
 
     /// No `--rsh`/`-e` was given, so `remote_shell` is at most the `RSYNC_RSH`
     /// default. Upstream reaches a daemon over a remote shell only for an
-    /// explicit `-e` (`main.c:1505`, `daemon_connection = shell_cmd ? 1 : -1`).
+    /// explicit `-e` (`main.c:1633`, `daemon_connection = shell_cmd ? 1 : -1`).
     pub remote_shell_from_env: bool,
 
     /// `--connect-program` - program for direct daemon connection.
@@ -95,7 +95,7 @@ pub struct ParsedArgs {
     ///
     /// Encodes the `old_style_args` level: `None` when unset, `Some(0)` for an
     /// explicit `--no-old-args`, and `Some(1)`/`Some(2)` for the counted
-    /// `--old-args` (doubled reaches level 2). upstream: options.c:1791-1796.
+    /// `--old-args` (doubled reaches level 2). upstream: options.c:2023-2028.
     pub old_args: Option<u8>,
 
     /// `--ipv4`, `-4` / `--ipv6`, `-6` - address family preference.
@@ -241,7 +241,7 @@ pub struct ParsedArgs {
 
     /// `--checksum-seed` - seed for reproducible checksums.
     ///
-    /// upstream: options.c:151 `int checksum_seed` - a signed value.
+    /// upstream: options.c:170 `int checksum_seed` - a signed value.
     pub checksum_seed: Option<i32>,
 
     /// `--size-only` - skip based on size only, ignore mtime.
@@ -287,7 +287,7 @@ pub struct ParsedArgs {
     /// (clap `overrides_with` mirrors upstream's last-wins popt semantics). The
     /// deprecated spelling is forwarded verbatim on the wire.
     ///
-    /// upstream: options.c:745, 3163-3166.
+    /// upstream: options.c:785, 3731-3734.
     pub remove_sent_files: bool,
 
     /// `--trust-sender` - trust the sending side's file list.
@@ -402,13 +402,13 @@ pub struct ParsedArgs {
 
     /// `--insecure-links` / `--no-insecure-links` - drop the ownership check on
     /// operator-supplied path symlinks. Local-only: it is never forwarded to a
-    /// peer (upstream options.c:3146) and a daemon hard-refuses it
-    /// (options.c:1084).
+    /// peer (upstream options.c:3641) and a daemon hard-refuses it
+    /// (options.c:1152).
     pub insecure_links: bool,
 
     /// `--confine-root=DIR` - confine every operator- and peer-supplied path
     /// beneath DIR. Validated absolute at parse time
-    /// (upstream options.c:2451-2453).
+    /// (upstream options.c:2867-2869).
     pub confine_root: Option<PathBuf>,
 
     /// `--devices` / `--no-devices` - preserve device files.
@@ -419,7 +419,7 @@ pub struct ParsedArgs {
 
     /// `--drop-D` / `--no-drop-D` - receiver refuses to CREATE devices and
     /// special files. Orthogonal to `devices`/`specials`, which frame the file
-    /// list's rdev fields (upstream options.c:689-690, generator.c:2067-2074).
+    /// list's rdev fields (upstream options.c:721-722, generator.c:2470-2477).
     pub drop_devices: bool,
 
     /// `--copy-devices` - copy device file contents as regular files.
@@ -628,7 +628,7 @@ pub struct ParsedArgs {
     ///
     /// Distinct from `verbosity == 0` (the default): captured separately so the
     /// server-arg builder can pack the compact `q` letter, which upstream
-    /// (`options.c:2804`) emits only when `quiet && msgs2stderr`.
+    /// (`options.c:3358`) emits only when `quiet && msgs2stderr`.
     pub quiet: bool,
 
     /// `--progress`, `--info=progress2` / `--no-progress`.
@@ -653,7 +653,7 @@ pub struct ParsedArgs {
     ///
     /// Forces the itemize line for entries whose `iflags == 0` (a quick-check
     /// match with no attribute drift), independently of `-vv`. See upstream
-    /// `generator.c:588-589` and `options.c:1694,2507`.
+    /// `generator.c:671-672` and `options.c:1953,2978`.
     pub itemize_repeated: bool,
 
     /// `--out-format` - format string for file transfer messages.

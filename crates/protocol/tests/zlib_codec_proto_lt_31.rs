@@ -179,7 +179,7 @@ fn rp28i_zlib_codec_protocol_30_diverges_from_protocol_31() {
         buf_30, buf_31,
         "protocol 30 must diverge from protocol 31 on the see_token >0xFFFF \
          path - this is the wire-byte signature of the upstream data-duplicating \
-         bug fixed at protocol 31 (token.c:473)"
+         bug fixed at protocol 31 (token.c:476)"
     );
 }
 
@@ -225,7 +225,7 @@ fn rp28i_zlib_codec_all_pre_31_protocols_diverge_from_modern() {
         assert_ne!(
             buf, modern,
             "protocol {protocol} must diverge from protocol 32 on the see_token \
-             >0xFFFF path (pre-31 data-duplicating bug, upstream token.c:473)"
+             >0xFFFF path (pre-31 data-duplicating bug, upstream token.c:476)"
         );
     }
 }

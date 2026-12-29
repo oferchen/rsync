@@ -36,8 +36,8 @@ pub(crate) fn destination_directory_metadata(
 /// Replaces the `lstat` of the entered transfer root by the stat of the
 /// directory it leads to; every other entry keeps its `lstat`.
 ///
-/// upstream: main.c:753 stats the destination with `do_stat()`, which follows a
-/// symlink, and main.c:775-781 enters it with `change_dir()`. The root is `.`
+/// upstream: main.c:782 stats the destination with `do_stat()`, which follows a
+/// symlink, and main.c:807-813 enters it with `change_dir()`. The root is `.`
 /// from then on: the directory itself, with or without `--keep-dirlinks`. A
 /// pinned root already names that directory. Without a pin (`--insecure-links`,
 /// and always on Windows) its path still names the symlink.
@@ -45,7 +45,7 @@ pub(crate) fn destination_directory_metadata(
 /// `entered_root` is `None` when the destination was not entered: a lone entry
 /// takes the destination's own name, and a dry run only pretends to create the
 /// root. A symlink found there appeared during the run and stays an obstacle, as
-/// in generator.c:1782 `gen_entry_stat()`.
+/// in generator.c:2153 `gen_entry_stat()`.
 pub(crate) fn follow_transfer_root(
     entered_root: Option<&Path>,
     path: &Path,

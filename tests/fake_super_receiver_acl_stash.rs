@@ -1,6 +1,6 @@
 //! A `--fake-super` receiver stashes every received ACL, pinned against 3.5.2.
 //!
-//! upstream: acls.c:1228 set_rsync_acl() - with `am_root < 0` the ACL goes
+//! upstream: acls.c:1230 set_rsync_acl() - with `am_root < 0` the ACL goes
 //! into the `%aacl`/`%dacl` xattrs instead of `sys_acl_set_file()`. Every
 //! set_file_attrs() caller reaches it: new and existing directories, and a
 //! file the quick check finds up to date.

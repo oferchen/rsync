@@ -86,7 +86,7 @@ fn upstream_binary(path: &str) -> io::Result<PathBuf> {
 ///   executed.
 /// - An upstream binary runs in inetd mode, once per accepted connection with
 ///   the socket as its stdin and stdout, because a binary cannot take a
-///   pre-bound listener. upstream: clientserver.c:1812
+///   pre-bound listener. upstream: clientserver.c:1896
 ///   `is_inetd_socket(STDIN_FILENO)`.
 #[allow(dead_code)]
 pub struct TestDaemon {
@@ -379,7 +379,7 @@ pub fn upstream_rsync() -> PathBuf {
 ///
 /// This is what makes a mid-transfer interrupt test deterministic. Throttling
 /// the client with `--bwlimit` does not work: upstream only throttles socket
-/// *writes* (`io.c:879`), so on a daemon pull the limit has to be applied by
+/// *writes* (`io.c:937`), so on a daemon pull the limit has to be applied by
 /// the daemon and is inert client-side. Capping the bytes instead means the
 /// transfer is structurally unable to complete, so the kill can be gated on
 /// observed on-disk progress rather than on a timing guess.
@@ -638,7 +638,7 @@ pub const TEST_FILE_SIZE: usize = 2 * 1024 * 1024;
 ///
 /// Large enough that the receiver has certainly opened its temp file and
 /// written literal data (which is what arms upstream's `cleanup_got_literal`
-/// gate, `cleanup.c:159`), small enough that no file is anywhere near
+/// gate, `cleanup.c:177`), small enough that no file is anywhere near
 /// complete.
 #[cfg(unix)]
 #[allow(dead_code)]
@@ -701,7 +701,7 @@ pub fn find_temp_files(dir: &Path) -> Vec<PathBuf> {
 ///
 /// The proxy is what makes the kill deterministic. `--bwlimit` cannot be used
 /// to open the window because upstream throttles socket *writes*
-/// (`io.c:879`), so on a daemon pull the limit belongs to the daemon and is
+/// (`io.c:937`), so on a daemon pull the limit belongs to the daemon and is
 /// inert client-side. Capping the forwarded bytes instead means the transfer
 /// cannot complete at all, so the signal can be gated on observed on-disk
 /// progress rather than on a timing guess.
@@ -761,7 +761,7 @@ impl StalledTransfer {
     /// progress, delivers `signal`, and asserts the client exits
     /// [`RERR_SIGNAL`].
     ///
-    /// upstream: `rsync.c:684 sig_int()` records the signal and lets the
+    /// upstream: `rsync.c:895 sig_int()` records the signal and lets the
     /// normal I/O path shut the transfer down via
     /// `cleanup.c:_exit_cleanup(RERR_SIGNAL)`.
     pub fn interrupt(&self, client: &Path, args: &[&str], signal: i32) -> ExitStatus {

@@ -1,9 +1,9 @@
 //! A relative `--partial-dir` that climbs with `..` on the disk thread: the
 //! post-commit removal and the `--delay-updates` staging rename.
 //!
-//! upstream: syscall.c:2965-2981 `path_has_dotdot_component()` and
-//! :3377-3381 `secure_relative_open()` refuse such a path with `EINVAL`
-//! before any syscall; receiver.c:1307-1316 removes the partial file only
+//! upstream: syscall.c:3368-3384 `path_has_dotdot_component()` and
+//! :3786-3790 `secure_relative_open()` refuse such a path with `EINVAL`
+//! before any syscall; receiver.c:1467-1476 removes the partial file only
 //! when it was the basis (`fnamecmp == partialptr`).
 
 use std::fs;
@@ -79,7 +79,7 @@ fn layout(root: &Path) -> (PathBuf, PathBuf) {
 }
 
 /// WHY: after a commit upstream unlinks the partial file only when it was
-/// the basis (receiver.c:1307 `fnamecmp == partialptr`). A `../out` partial
+/// the basis (receiver.c:1467 `fnamecmp == partialptr`). A `../out` partial
 /// dir is never the basis - the generator's lookup refuses it - so a removal
 /// keyed on the partial-dir setting alone deletes `out/f`, a file outside the
 /// destination the transfer never read.
@@ -125,7 +125,7 @@ fn commit_removes_the_partial_file_it_used_as_the_basis() {
 }
 
 /// WHY: `--delay-updates` stages the file at `partial_dir_fname(fname)`.
-/// Upstream creates the partial dir (util1.c:1609-1628, the ownership walk
+/// Upstream creates the partial dir (util1.c:1731-1750, the ownership walk
 /// takes `..`) and then fails the rename into it with `EINVAL`, because the
 /// rename resolves `../out/f` through the secure relative open. The file is
 /// not staged outside the destination and the run goes on (exit 23).

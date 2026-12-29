@@ -16,7 +16,7 @@
 //! - `capability` - Capability string building and parsing (`-e.xxx`)
 //! - `compat` - Compatibility flags exchange
 //! - `negotiator` - Trait abstractions and default implementation
-//! - `restrictions` - Protocol version feature restrictions (compat.c:641-709)
+//! - `restrictions` - Protocol version feature restrictions (compat.c:660-737)
 //! - `types` - Configuration and result types
 
 mod capability;
@@ -56,7 +56,7 @@ use std::io::{self, Read, Write};
 /// [`setup_protocol_with`] with a [`RsyncNegotiator`] instance, preserving
 /// full upstream rsync wire compatibility.
 ///
-/// Mirrors upstream rsync's `setup_protocol()` at `compat.c:573-645`.
+/// Mirrors upstream rsync's `setup_protocol()` at `compat.c:578-650`.
 ///
 /// # Arguments
 ///
@@ -82,9 +82,9 @@ pub fn setup_protocol(
 ///
 /// # Protocol phases (upstream compat.c order)
 ///
-/// 1. Compat flags exchange (protocol >= 30) - upstream compat.c:711-752
-/// 2. Capability negotiation (protocol >= 30) - upstream compat.c:535-586
-/// 3. Checksum seed exchange (ALL protocols) - upstream compat.c:759
+/// 1. Compat flags exchange (protocol >= 30) - upstream compat.c:727-768
+/// 2. Capability negotiation (protocol >= 30) - upstream compat.c:540-591
+/// 3. Checksum seed exchange (ALL protocols) - upstream compat.c:775
 ///
 /// # Arguments
 ///
@@ -100,18 +100,18 @@ pub fn setup_protocol_with(
 ) -> io::Result<SetupResult> {
     let mut stdin = safe_read::SafeRead::new(stdin);
     let stdin: &mut dyn Read = &mut stdin;
-    // upstream compat.c:600-608 - when remote_protocol != 0 (daemon mode),
+    // upstream compat.c:605-613 - when remote_protocol != 0 (daemon mode),
     // binary 4-byte protocol exchange was already done via @RSYNCD text protocol.
 
     let (compat_flags, negotiated_algorithms) =
         if config.protocol.uses_binary_negotiation() && !config.skip_compat_exchange {
             let (our_flags, client_info) = build_our_flags(config, negotiator);
-            // upstream: compat.c:544 - compression vstrings are only exchanged
+            // upstream: compat.c:549 - compression vstrings are only exchanged
             // when do_compression && !compress_choice. When --compress-choice is
             // specified, both sides already know the algorithm.
             let send_compression = config.do_compression && config.compress_choice.is_none();
 
-            // Compat flags exchange is UNIDIRECTIONAL (upstream compat.c:711-750):
+            // Compat flags exchange is UNIDIRECTIONAL (upstream compat.c:727-766):
             // Server writes, client reads.
             let compat_flags = if config.is_server {
                 let info_ref = client_info.as_deref().unwrap_or("");
@@ -121,10 +121,10 @@ pub fn setup_protocol_with(
             } else {
                 // The compat-flags exchange is unidirectional: the server writes
                 // the negotiated set and the client honours it verbatim.
-                // upstream: compat.c:754-755 recv side -
+                // upstream: compat.c:770-771 recv side -
                 //   `inc_recurse = compat_flags & CF_INC_RECURSE ? 1 : 0;`
                 // The server only sets CF_INC_RECURSE when the client advertised
-                // the 'i' capability (compat.c:713, gated by
+                // the 'i' capability (compat.c:749, gated by
                 // set_allow_inc_recurse), so a received CF_INC_RECURSE means this
                 // side opted in and must drain the per-directory sub-lists framed
                 // by NDX_FLIST_OFFSET. Masking the flag here (the old
@@ -136,21 +136,21 @@ pub fn setup_protocol_with(
                 negotiator.read_compat_flags(stdin)?
             };
 
-            // upstream: compat.c:760-762 - create-times ride the extended varint
-            // file-list flags (crtimes_ndx, compat.c:582-583). A peer that never
+            // upstream: compat.c:776-778 - create-times ride the extended varint
+            // file-list flags (crtimes_ndx, compat.c:591-592). A peer that never
             // advertised CF_VARINT_FLIST_FLAGS (rsync older than 3.2.0) cannot
             // parse that field, so upstream aborts with RERR_PROTOCOL here -
             // after the compat-flags exchange but before negotiate_the_strings()
-            // (compat.c:809). Abort at the same point so no negotiation strings
+            // (compat.c:845). Abort at the same point so no negotiation strings
             // are exchanged on failure.
             require_crtimes_capability(config.preserve_crtimes, compat_flags)?;
 
-            // upstream: compat.c:789-794 - checked after the crtimes abort and
+            // upstream: compat.c:805-810 - checked after the crtimes abort and
             // before negotiate_the_strings(), so nothing more is exchanged.
             refuse_incompatible_inc_recurse(config.options_allow_inc_recurse, compat_flags, false)?;
 
             // Names the negotiated incremental-recursion mode, which upstream
-            // sets silently (compat.c:757 `inc_recurse = compat_flags &
+            // sets silently (compat.c:782 `inc_recurse = compat_flags &
             // CF_INC_RECURSE`). Diagnostic only; the interop harness reads it to
             // verify the mode of each transfer instead of assuming it.
             logging::debug_log!(
@@ -163,7 +163,7 @@ pub fn setup_protocol_with(
             );
 
             // Determine whether capability negotiation should happen.
-            // upstream compat.c:749-751 - do_negotiated_strings requires CF_VARINT_FLIST_FLAGS.
+            // upstream compat.c:765-767 - do_negotiated_strings requires CF_VARINT_FLIST_FLAGS.
             let do_negotiation = should_negotiate(
                 config.is_server,
                 client_info.as_ref(),
@@ -171,7 +171,7 @@ pub fn setup_protocol_with(
                 compat_flags,
             );
 
-            // upstream: compat.c:828 parse_compress_choice(1) - when an
+            // upstream: compat.c:844 parse_compress_choice(1) - when an
             // explicit compress_choice is set (--compress-choice=ALGO,
             // --new-compress, --old-compress), pass it as a compression
             // override so the protocol layer uses it directly without
@@ -185,14 +185,14 @@ pub fn setup_protocol_with(
                     send_compression,
                     is_daemon_mode: config.is_daemon_mode,
                     is_server: config.is_server,
-                    // upstream: compat.c:828 parse_checksum_choice(1) - an
+                    // upstream: compat.c:844 parse_checksum_choice(1) - an
                     // explicit --checksum-choice=ALGO forces the algorithm and
-                    // skips the checksum vstring exchange (compat.c:541). Mirror
+                    // skips the checksum vstring exchange (compat.c:550). Mirror
                     // the compress_choice threading directly above.
                     checksum_override: config.checksum_choice,
                     compression_override: config.compress_choice,
                     compression_level: config.compression_level,
-                    // upstream: compat.c:413-415 getenv_nstr() - `write_batch`
+                    // upstream: compat.c:417-419 getenv_nstr() - `write_batch`
                     // overrides both lists with the old-style choice.
                     write_batch: config.write_batch,
                 },
@@ -218,7 +218,7 @@ pub fn setup_protocol_with(
             (None, legacy_algorithms)
         };
 
-    // Checksum seed exchange (ALL protocols, upstream compat.c:759)
+    // Checksum seed exchange (ALL protocols, upstream compat.c:775)
     let checksum_seed = if config.is_server {
         negotiator.write_seed(stdout, config.checksum_seed)?
     } else {
@@ -244,7 +244,7 @@ pub fn setup_protocol_with(
 ///
 /// # Upstream Reference
 ///
-/// `compat.c:751-753`:
+/// `compat.c:787-789`:
 /// ```c
 /// if (!xfer_flags_as_varint && preserve_crtimes) {
 ///     fprintf(stderr, "Both rsync versions must be at least 3.2.0 for --crtimes.\n");
@@ -279,7 +279,7 @@ fn require_crtimes_capability(
 ///
 /// # Upstream Reference
 ///
-/// `compat.c:780-785`:
+/// `compat.c:805-810`:
 /// ```c
 /// if (inc_recurse && !allow_inc_recurse) {
 ///     /* This should only be able to happen in a batch. */
@@ -315,16 +315,16 @@ pub fn refuse_incompatible_inc_recurse(
 ///
 /// Returns the flags and optionally the parsed client info string.
 ///
-/// upstream: compat.c:162-180 - `set_allow_inc_recurse()` sets `client_info`
+/// upstream: compat.c:167-185 - `set_allow_inc_recurse()` sets `client_info`
 /// from `shell_cmd` (SSH) or `maybe_add_e_option()` (local), then
-/// compat.c:712-732 uses `client_info` to build compat flags.
+/// compat.c:748-768 uses `client_info` to build compat flags.
 fn build_our_flags<'a>(
     config: &ProtocolSetupConfig<'a>,
     negotiator: &dyn ProtocolNegotiator,
 ) -> (CompatibilityFlags, Option<std::borrow::Cow<'a, str>>) {
     if let Some(args) = config.client_args {
         // Daemon server mode: parse client capabilities from -e option
-        // upstream: compat.c:713-741
+        // upstream: compat.c:729-757
         let client_info = negotiator.parse_client_info(args);
         let flags = negotiator.build_flags_from_client_info(&client_info, config.allow_inc_recurse);
         (flags, Some(client_info))
@@ -333,7 +333,7 @@ fn build_our_flags<'a>(
             // SSH server mode: extract capability string from the compact
             // flag string. Upstream sets `client_info = shell_cmd` where
             // `shell_cmd` is the value of the `-e` option parsed from the
-            // compact flag string (compat.c:163-164).
+            // compact flag string (compat.c:168-169).
             //
             // Wrap the flag string in a slice so parse_client_info can
             // scan it for the embedded `-e.xxx` capability chars.
@@ -357,7 +357,7 @@ fn build_our_flags<'a>(
         }
     } else {
         // Client mode: set all flags we support, matching upstream
-        // compat.c:712-732 which sets flags based on compile-time features
+        // compat.c:748-768 which sets flags based on compile-time features
         // and the capability string advertised to the peer.
         (build_default_flags(config.allow_inc_recurse), None)
     }
@@ -368,7 +368,7 @@ fn build_our_flags<'a>(
 /// Used when we are the client (advertising our capabilities) or when
 /// the server has no capability string from the remote.
 ///
-/// upstream: compat.c:713-741 - flags set based on compile-time features.
+/// upstream: compat.c:729-757 - flags set based on compile-time features.
 fn build_default_flags(allow_inc_recurse: bool) -> CompatibilityFlags {
     let mut flags = CompatibilityFlags::CHECKSUM_SEED_FIX
         | CompatibilityFlags::VARINT_FLIST_FLAGS
@@ -377,13 +377,13 @@ fn build_default_flags(allow_inc_recurse: bool) -> CompatibilityFlags {
         | CompatibilityFlags::INPLACE_PARTIAL_DIR
         | CompatibilityFlags::ID0_NAMES;
 
-    // upstream: CAN_SET_SYMLINK_TIMES at compat.c:714-715
+    // upstream: CAN_SET_SYMLINK_TIMES at compat.c:730-731
     #[cfg(unix)]
     {
         flags |= CompatibilityFlags::SYMLINK_TIMES;
     }
 
-    // upstream: compat.c:716-717 - CF_SYMLINK_ICONV is gated on
+    // upstream: compat.c:732-733 - CF_SYMLINK_ICONV is gated on
     // `#ifdef ICONV_OPTION`. Mirror that with the `iconv` cargo feature
     // so SSH/client builds without iconv neither set the flag locally
     // nor advertise 's' to the peer (see capability::CAPABILITY_MAPPINGS).
@@ -408,9 +408,9 @@ fn build_default_flags(allow_inc_recurse: bool) -> CompatibilityFlags {
 ///
 /// # Upstream reference
 ///
-/// - `compat.c:741-743` - the server sets `do_negotiated_strings` for `'v'` only
-/// - `compat.c:745-749` - `'V'` sets `CF_VARINT_FLIST_FLAGS` and nothing more
-/// - `compat.c:751-753` - the client negotiates when the server's flags carry
+/// - `compat.c:766-768` - the server sets `do_negotiated_strings` for `'v'` only
+/// - `compat.c:770-774` - `'V'` sets `CF_VARINT_FLIST_FLAGS` and nothing more
+/// - `compat.c:776-778` - the client negotiates when the server's flags carry
 ///   `CF_VARINT_FLIST_FLAGS`
 fn should_negotiate(
     is_server: bool,
@@ -425,7 +425,7 @@ fn should_negotiate(
         )
     } else {
         // Client checks SERVER's compat flags
-        // upstream: compat.c:749-751
+        // upstream: compat.c:765-767
         peer_flags.contains(CompatibilityFlags::VARINT_FLIST_FLAGS)
     }
 }

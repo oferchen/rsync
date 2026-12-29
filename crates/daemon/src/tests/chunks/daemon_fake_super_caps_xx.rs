@@ -7,9 +7,9 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1197-1200` - `if (lp_fake_super(module_id)) { if
+/// - `clientserver.c:1237-1240` - `if (lp_fake_super(module_id)) { if
 ///   (preserve_xattrs > 1) preserve_xattrs = 1; am_root = -1; }`.
-/// - `xattrs.c:902-906` - receive_xattr() drops `rsync.%FOO` below level 2.
+/// - `xattrs.c:905-909` - receive_xattr() drops `rsync.%FOO` below level 2.
 #[cfg(all(target_os = "linux", feature = "xattr"))]
 #[test]
 fn daemon_fake_super_module_drops_a_client_supplied_stat_under_double_x() {

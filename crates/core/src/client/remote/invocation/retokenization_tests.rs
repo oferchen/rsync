@@ -30,7 +30,7 @@
 //! `--secluded-args` (`-s`, formerly `--protect-args`), which stops emitting the
 //! path/option arguments on the command line entirely and ships them
 //! null-separated over the protocol stream after connection
-//! (`rsync.c:284-321 send_protected_args()`, `options.c:2920-2921` NULL cutoff). The
+//! (`rsync.c:289-326 send_protected_args()`, `options.c:3474-3475` NULL cutoff). The
 //! null-separated stream is immune to ANY shell/argv re-tokenizer.
 //!
 //! These tests pin, as a black-box contract over the invocation builder:
@@ -241,7 +241,7 @@ const HOSTILE_PATH: &str = r#"/remote/dir with\slash and"quote/file"#;
 fn default_command_line_survives_posix_but_not_windows_retokenization() {
     // Default config: protect_args unset -> oc emits the paths on the command
     // line, backslash-escaped exactly like upstream `options.c:safe_arg()`
-    // (`options.c:2139-2149`: both oc and upstream default protect_args to 0).
+    // (`options.c:2424-2434`: both oc and upstream default protect_args to 0).
     let config = ClientConfig::builder().build();
     let builder = RemoteInvocationBuilder::new(&config, RemoteRole::Sender);
     let cmd_args = builder.build_with_paths(&[OsStr::new(HOSTILE_PATH)]);

@@ -14,7 +14,7 @@ fn load_filter_file_patterns_skips_comments_and_trims_crlf() {
 
 /// A `;` comment must start in COLUMN ZERO; an indented one is a pattern.
 ///
-/// upstream: exclude.c:1806 - `if (*line && (word_split || (*line != ';' &&
+/// upstream: exclude.c:1826 - `if (*line && (word_split || (*line != ';' &&
 /// *line != '#')))` tests the FIRST BYTE of the line, with no trimming first.
 /// MEASURED against rsync 3.5.1: an `--exclude-from` file holding only `  #a`
 /// excludes a file literally named `  #a`; oc used to transfer it, because the

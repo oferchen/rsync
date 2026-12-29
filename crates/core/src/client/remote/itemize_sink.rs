@@ -37,7 +37,7 @@ impl ItemizeEventSink {
     /// Writes a client line through the session's diagnostic sink, so it
     /// interleaves with any trace line in production order.
     ///
-    /// upstream: log.c:352-453 rwrite() writes every client line and trace
+    /// upstream: log.c:548-642 rwrite() writes every client line and trace
     /// line to stdout the moment it is produced.
     fn write_line(line: &str) {
         logging::emit_line(logging::LogCode::Info, line.as_bytes());
@@ -70,7 +70,7 @@ impl crate::server::ItemizeCallback for ItemizeEventSink {
                 bytes_transferred: row.bytes_transferred,
                 bytes_checksummed: row.bytes_checksummed,
             });
-            // upstream: flist.c:3070 - a push's sender keeps the leading slash of
+            // upstream: flist.c:3162 - a push's sender keeps the leading slash of
             // an absolute `--relative` name in every row it prints.
             event.set_sender_name_rooted(row.name_rooted);
             self.events.push(event);

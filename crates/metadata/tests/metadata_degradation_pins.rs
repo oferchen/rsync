@@ -108,7 +108,7 @@ fn crtimes_entry_apply_sets_creation_time_on_windows() {
 /// There is no separate resource-fork subsystem: a macOS resource fork travels
 /// as the ordinary `com.apple.ResourceFork` xattr, so its fate on a
 /// non-supporting receiver is governed entirely by the generic xattr namespace
-/// rule. Upstream `xattrs.c:874-877` restricts a non-root receiver's stored xattrs
+/// rule. Upstream `xattrs.c:877-880` restricts a non-root receiver's stored xattrs
 /// to the `user.*` namespace: a non-`user.*` attribute is silently skipped,
 /// while a `user.*` attribute is applied. This pins both halves so a regression
 /// cannot (a) hard-error on the skipped attribute, nor (b) drop the preserved
@@ -147,7 +147,7 @@ fn non_root_receiver_skips_non_user_namespace_xattr_and_keeps_user_one() {
     let list = XattrList::with_entries(vec![
         XattrEntry::new(b"user.pin.kept".to_vec(), b"v".to_vec()),
         // A non-`user.*` stand-in for a resource fork / system attribute that a
-        // non-root receiver is not permitted to store (upstream `xattrs.c:874-877`).
+        // non-root receiver is not permitted to store (upstream `xattrs.c:877-880`).
         XattrEntry::new(b"security.pin.dropped".to_vec(), b"v".to_vec()),
     ]);
 
@@ -172,6 +172,6 @@ fn non_root_receiver_skips_non_user_namespace_xattr_and_keeps_user_one() {
     );
     assert!(
         !names.iter().any(|name| name == "security.pin.dropped"),
-        "a non-user.* xattr must be silently skipped for a non-root receiver (xattrs.c:830)",
+        "a non-user.* xattr must be silently skipped for a non-root receiver (xattrs.c:879)",
     );
 }

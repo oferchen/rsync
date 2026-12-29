@@ -18,12 +18,12 @@
 //!
 //! # Upstream Reference
 //!
-//! - `target/interop/upstream-src/rsync-3.5.2/generator.c:320-395`
+//! - `target/interop/upstream-src/rsync-3.5.3/generator.c:346-421`
 //!   (`delete_in_dir`): scans `get_dirlist(fbuf, ...)` then for every
 //!   item calls `flist_find_ignore_dirness(cur_flist, fp) < 0` to decide
 //!   whether to delete. We perform the same set subtraction in pure
 //!   Rust: hash the segment's basenames, then walk the dest directory.
-//! - `target/interop/upstream-src/rsync-3.5.2/flist.c:3463`
+//! - `target/interop/upstream-src/rsync-3.5.3/flist.c:3555`
 //!   (`flist_find_ignore_dirness`, which retries `flist_find` with the
 //!   opposite directory-ness).
 
@@ -86,7 +86,7 @@ pub fn compute_extras(
 /// the supplied [`CohortIndex`].
 ///
 /// The cohort tag has no effect on the unlink decision itself; matching
-/// upstream `delete.c:191-288`, every extras path is still unlinked
+/// upstream `delete.c:273-399`, every extras path is still unlinked
 /// unconditionally and the kernel reconciles ref counts. The tag exists
 /// so the [`super::DeleteEmitter`] can emit cohort-aware itemize lines
 /// without re-statting and so future diagnostics can distinguish a

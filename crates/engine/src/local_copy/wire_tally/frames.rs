@@ -1,9 +1,9 @@
 //! Multiplex frame schedule of a local copy's two halves.
 //!
 //! Every flush of a multiplexed output buffer becomes one `MSG_DATA` frame
-//! with a 4-byte header (`io.c:775-776`), and a process flushes whenever it
+//! with a 4-byte header (`io.c:814-815`), and a process flushes whenever it
 //! must wait for input (`io.c:perform_io()` writes buffered output before it
-//! polls) or its 64 KiB buffer fills (`io.c:1567`, `IO_BUFFER_SIZE * 2`).
+//! polls) or its 64 KiB buffer fills (`io.c:1675`, `IO_BUFFER_SIZE * 2`).
 //! This module assigns the counted payload to frames the way the two halves'
 //! wait points produce them when each half answers promptly.
 
@@ -11,8 +11,8 @@ use protocol::MESSAGE_HEADER_LEN;
 
 /// Payload one frame can carry before the 64 KiB buffer forces a flush.
 ///
-/// upstream: io.c:1574 sizes the output buffer `IO_BUFFER_SIZE * 2`, and
-/// io.c:795 reserves the next frame's header inside it.
+/// upstream: io.c:1675 sizes the output buffer `IO_BUFFER_SIZE * 2`, and
+/// io.c:834 reserves the next frame's header inside it.
 const FRAME_PAYLOAD: u64 = 2 * 32 * 1024 - MESSAGE_HEADER_LEN as u64;
 
 /// Running `sent`/`received` totals, one protocol round at a time.
@@ -36,9 +36,9 @@ pub(super) fn framed_for_test(payload: u64) -> u64 {
 impl FrameSchedule {
     /// Adds the sender's file-list rounds.
     ///
-    /// upstream: main.c:1402 `io_flush(NORMAL_FLUSH)` after `send_file_list()`
+    /// upstream: main.c:1520 `io_flush(NORMAL_FLUSH)` after `send_file_list()`
     /// closes the first round; the sub-lists `send_files()` sends before its
-    /// first read (sender.c:516) go out when that read blocks.
+    /// first read (sender.c:573) go out when that read blocks.
     pub(super) fn sender_flist(&mut self, rounds: [u64; 2]) {
         self.sent += rounds.iter().map(|&p| framed(p)).sum::<u64>();
     }
@@ -46,13 +46,13 @@ impl FrameSchedule {
     /// Adds the per-file exchanges and the NDX_DONE tail.
     ///
     /// Each round of the generator's requests is answered by one round of the
-    /// sender's replies. The tail follows generator.c:2698 (one NDX_DONE per
-    /// finished list) and generator.c:2861-2871 (three phase NDX_DONEs sent
-    /// together); the sender echoes each and adds sender.c:820's own, less the
+    /// sender's replies. The tail follows generator.c:3190 (one NDX_DONE per
+    /// finished list) and generator.c:3401-3415 (three phase NDX_DONEs sent
+    /// together); the sender echoes each and adds sender.c:918's own, less the
     /// one `read_final_goodbye()` consumes. With incremental recursion the
     /// generator declares the first list done on its own, the rest once the
     /// receiver finishes them; without it the list's NDX_DONE rides in the
-    /// same frame as the last request (generator.c:2832), and round one is
+    /// same frame as the last request (generator.c:3369), and round one is
     /// the `.` item alone. `done_width` is the
     /// encoded size of one NDX_DONE.
     pub(super) fn exchange_rounds(
@@ -82,11 +82,11 @@ impl FrameSchedule {
 
     /// Adds the generator's deletion reports to its phase tail.
     ///
-    /// upstream: generator.c:2953-2957 writes the delete statistics between
+    /// upstream: generator.c:3411-3415 writes the delete statistics between
     /// the phase NDX_DONEs, inside the same frame. A late delete pass
-    /// (`--delete-after`/`--delete-delay`, generator.c:2899-2916) holds the
+    /// (`--delete-after`/`--delete-delay`, generator.c:3449-3466) holds the
     /// last phase NDX_DONE back until after the pass, and the client caches
-    /// its totals (main.c:1401 `handle_stats()`) once the first two have
+    /// its totals (main.c:1523 `handle_stats()`) once the first two have
     /// arrived: the statistics, every `MSG_DELETED` and that NDX_DONE land
     /// outside the counted window.
     pub(super) fn generator_deletions(

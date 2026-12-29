@@ -1,7 +1,7 @@
 //! A basis block matches every source window that carries its content, as
 //! often as that content repeats.
 //!
-//! upstream: match.c:237-362 `hash_search()` never retires a chain entry
+//! upstream: match.c:256-381 `hash_search()` never retires a chain entry
 //! outside `--inplace`, so one basis copy of a block answers any number of
 //! source copies with a `Copy` token each. Sending the repeats as literals
 //! instead changes the token stream, the `--stats` Literal/Matched split and
@@ -115,7 +115,7 @@ fn one_basis_copy_answers_every_source_repeat() {
 /// random ones. The source carries more zero blocks than the basis.
 ///
 /// The expected sequence follows upstream's rules: the `want_i` hint (the
-/// block after the previous match) wins when it matches (match.c:321-334),
+/// block after the previous match) wins when it matches (match.c:355-368),
 /// otherwise the chain walk returns the HIGHEST matching index first, because
 /// `build_hash_table()` head-inserts (match.c:98-110). So zero windows off the
 /// hint all resolve to block 4, and none falls back to a literal.

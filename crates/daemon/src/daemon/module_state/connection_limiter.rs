@@ -30,7 +30,7 @@ const SLOT_LEN: u64 = 4;
 ///
 /// upstream: connection.c:26 `claim_connection()` opens the lock file and calls
 /// `lock_range(fd, i*4, 4)` for each slot, returning success on the first range
-/// it locks. util1.c:712-723 `lock_range()` issues `fcntl(fd, F_SETLK, &lock)` with
+/// it locks. util1.c:845-856 `lock_range()` issues `fcntl(fd, F_SETLK, &lock)` with
 /// `l_type = F_WRLCK`. Every platform takes the same ranges through
 /// `fast_io::range_lock`, whose locks the system likewise releases when the
 /// file closes or the process dies.

@@ -1,7 +1,7 @@
 //! A server a test drives, run as a process of its own, as upstream's is.
 //!
-//! upstream: main.c:1958 `daemon_main()` runs the daemon as its own process and
-//! socket.c:761 `start_accept_loop()` forks every session from it, so a client
+//! upstream: main.c:2171 `daemon_main()` runs the daemon as its own process and
+//! socket.c:762 `start_accept_loop()` forks every session from it, so a client
 //! is always another process and closing its socket delivers FIN.
 //!
 //! A server on a thread of the test process breaks that. Each session child is
@@ -46,7 +46,7 @@ use std::net::{SocketAddr, TcpListener};
 /// BSDs, that flag limits the bind-time conflict check to an exact address
 /// match, so `127.0.0.1:0` can be given a port another test's daemon already
 /// listens on at the wildcard (`0.0.0.0` or `[::]`), which that daemon binds
-/// with `SO_REUSEADDR` as upstream does (socket.c:605-606). A connection to
+/// with `SO_REUSEADDR` as upstream does (socket.c:606-607). A connection to
 /// `127.0.0.1` then reaches the more specific socket: the other test's client
 /// lands in this test's backlog, a `--once` daemon serves it and exits, and
 /// this test's own queued connection is reset before the greeting. Without
@@ -472,7 +472,7 @@ mod tests {
         use socket2::{Domain, Protocol, Socket, Type};
         use std::net::Ipv4Addr;
 
-        // The other daemon's listener, set up as upstream socket.c:605-606 does.
+        // The other daemon's listener, set up as upstream socket.c:606-607 does.
         let daemon = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).expect("socket");
         daemon.set_reuse_address(true).expect("SO_REUSEADDR");
         daemon

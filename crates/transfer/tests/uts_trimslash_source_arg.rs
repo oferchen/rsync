@@ -1,11 +1,11 @@
-//! Nextest port of the upstream `testsuite/trimslash_test.py` scenario.
+//! Nextest port of the upstream `testsuite/tests/path/trimslash.py` scenario.
 //!
 //! Upstream test source:
-//! `testsuite/trimslash_test.py`.
+//! `testsuite/tests/path/trimslash.py`.
 //!
 //! # Background
 //!
-//! Upstream's `trimslash_test.py` exercises rsync's tiny trailing-slash trimmer
+//! Upstream's `trimslash.py` exercises rsync's tiny trailing-slash trimmer
 //! (upstream `syscall.c:trim_trailing_slashes`) via a standalone `trimslash`
 //! helper. The rule it enforces: any run of trailing slashes on a path
 //! collapses to the semantics of a single trailing slash, except that a path
@@ -38,8 +38,8 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/trimslash_test.py` - the upstream script this file ports.
-//! - `syscall.c:2165` - `trim_trailing_slashes()`, the function under test.
+//! - `testsuite/tests/path/trimslash.py` - the upstream script this file ports.
+//! - `syscall.c:2570` - `trim_trailing_slashes()`, the function under test.
 //! - `flist.c` - trailing-slash handling of source args (`send_file_list`).
 
 #![cfg(unix)]

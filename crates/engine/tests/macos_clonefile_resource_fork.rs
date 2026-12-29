@@ -262,7 +262,7 @@ fn test_clonefile_resource_fork_and_finder_info_stripped_when_xattrs_off() {
 /// `-X`, so a fresh destination starts without the source's copy of it. The
 /// clone copied it, and `sync_xattrs` never deletes it.
 ///
-/// upstream: `xattrs.c:272-280` `rsync_xal_get()`
+/// upstream: `xattrs.c:275-283` `rsync_xal_get()`
 #[test]
 fn test_clonefile_strips_the_source_rsync_channel_when_xattrs_on() {
     let temp = tempdir().expect("tempdir");
@@ -381,8 +381,8 @@ fn fake_super_archive() -> LocalCopyOptions {
 /// oc's portable path keeps the source mode. That is a separate, pre-existing
 /// divergence; this test pins clone/portable parity.
 ///
-/// upstream: `rsync.c:713-714` `set_file_attrs()` calls `set_stat_xattr()`
-/// under `am_root < 0`; `xattrs.c:1273-1357` `set_stat_xattr()` formats
+/// upstream: `rsync.c:732-734` `set_file_attrs()` calls `set_stat_xattr()`
+/// under `am_root < 0`; `xattrs.c:1321-1423` `set_stat_xattr()` formats
 /// `"%o %u,%u %u:%u"` from the file-list entry.
 #[test]
 fn test_clonefile_matches_the_portable_copy_under_fake_super() {

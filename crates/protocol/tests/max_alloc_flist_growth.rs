@@ -8,8 +8,8 @@
 //! exits `RERR_MALLOC` (22). Without that bound a hostile sender can stream
 //! entries until the receiver runs out of memory.
 //!
-//! upstream: util2.c:73-81 my_alloc(), flist.c:595-643 flist_expand(),
-//! flist.c:3172-3179,3216,3239-3241 recv_file_list().
+//! upstream: util2.c:73-81 my_alloc(), flist.c:614-660 flist_expand(),
+//! flist.c:3275-3282,3319,3342-3344 recv_file_list().
 //!
 //! Each test sets the process-global `--max-alloc`; nextest runs every test in
 //! its own process, so the settings never leak between tests.
@@ -19,7 +19,7 @@ use std::io::{self, Cursor};
 use protocol::flist::{FileEntry, FileListReader, FileListWriter};
 use protocol::{CompatibilityFlags, MallocFailure, ProtocolVersion, set_max_alloc};
 
-/// The smallest `--max-alloc` upstream accepts (options.c:2109).
+/// The smallest `--max-alloc` upstream accepts (options.c:2401).
 const ONE_MIB: usize = 1024 * 1024;
 
 /// Largest list upstream receives under `--max-alloc=1M`.
@@ -132,7 +132,7 @@ fn flist_at_the_max_alloc_boundary_is_accepted() {
 #[test]
 fn inc_recurse_directory_list_bound_spans_sub_lists() {
     // WHY: under INC_RECURSE every sub-list gets a fresh flist, but the
-    // receiver's dir_flist keeps every directory it has seen (flist.c:3239).
+    // receiver's dir_flist keeps every directory it has seen (flist.c:3342).
     // A sender must not evade the bound by splitting directories across
     // sub-lists: the cumulative directory count trips it, in the forked
     // receiver ("receiver"), even though no single list is near the limit.
@@ -165,7 +165,7 @@ fn inc_recurse_directory_list_bound_spans_sub_lists() {
 #[test]
 fn file_list_bound_resets_for_each_sub_list() {
     // WHY: upstream frees nothing it does not have to, but each sub-list is
-    // its own flist (flist.c:3171-3172), so non-directory entries are bounded
+    // its own flist (flist.c:3274-3275), so non-directory entries are bounded
     // per list. Two sub-lists that together exceed the limit are accepted.
     set_max_alloc(ONE_MIB);
     let limit = largest_accepted_list();

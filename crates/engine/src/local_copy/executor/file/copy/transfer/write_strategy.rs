@@ -22,20 +22,20 @@ use super::super::super::paths::{partial_dir_fname, temp_name_with_suffix};
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/generator.c:2214-2220` - `partial_dir && (partialptr =
+/// - `generator.c:2649-2655` - `partial_dir && (partialptr =
 ///   partial_dir_fname(fname)) != NULL && link_stat(partialptr, &partial_st, 0)
 ///   == 0 && S_ISREG(partial_st.st_mode)`, otherwise `partialptr = NULL`.
 ///   `link_stat(..., 0)` is an `lstat`, so a symlink planted at the partial leaf
 ///   is not a regular file and is refused here exactly as it is there.
-/// - `rsync-3.5.2/receiver.c:1153-1155` - `one_inplace = inplace_partial &&
+/// - `receiver.c:1294-1296` - `one_inplace = inplace_partial &&
 ///   fnamecmp_type == FNAMECMP_PARTIAL_DIR && fd1 != -1`.
 ///
 /// The `inplace_partial` half of that conjunction is the protocol-30
-/// `CF_INPLACE_PARTIAL_DIR` capability (`compat.c:738`, `options.c:3231`), which
+/// `CF_INPLACE_PARTIAL_DIR` capability (`compat.c:763`, `options.c:3799`), which
 /// upstream negotiates with itself on a local transfer too - and this executor
 /// IS both ends, so it is unconditionally true here. The `fd1 != -1` half guards
 /// against a *peer* claiming a partial basis the receiver's confined open then
-/// rejects (`receiver.c:1109-1121`); nothing here is peer-supplied, the path is
+/// rejects (`receiver.c:1250-1262`); nothing here is peer-supplied, the path is
 /// derived locally from the operator's own `--partial-dir`, so the remaining
 /// condition is upstream's `partialptr != NULL` alone.
 pub(in crate::local_copy) fn one_inplace_partial_file(
@@ -43,15 +43,15 @@ pub(in crate::local_copy) fn one_inplace_partial_file(
     destination: &Path,
 ) -> Option<PathBuf> {
     let dir = context.partial_directory_path()?;
-    // upstream: receiver.c:1082-1086 opens a relative partial-dir basis with
+    // upstream: receiver.c:1214-1225 opens a relative partial-dir basis with
     // secure_relative_open(), which refuses a `..` component
-    // (syscall.c:3377-3381); receiver.c:1109-1123 then drops it as the basis.
+    // (syscall.c:3786-3790); receiver.c:1250-1264 then drops it as the basis.
     if crate::partial_dir_climbs(dir) {
         return None;
     }
     let candidate = partial_dir_fname(destination, dir);
-    // upstream: generator.c:2215 `link_stat()` resolves a relative partial dir
-    // with the secure walk (syscall.c:2471 `do_lstat_at()`), so a partial dir
+    // upstream: generator.c:2650 `link_stat()` resolves a relative partial dir
+    // with the secure walk (syscall.c:2807 `do_lstat_at()`), so a partial dir
     // that is a symlink out of the destination is no `partialptr` at all.
     let is_file = if dir.is_absolute() {
         fs::symlink_metadata(&candidate).ok()?.is_file()
@@ -78,7 +78,7 @@ pub(in crate::local_copy) enum WriteStrategy {
     /// upstream's `one_inplace`: write straight into the `--partial-dir` entry
     /// and rename that entry onto the destination on commit.
     ///
-    /// upstream: `receiver.c:1212-1213` - `fnametmp = one_inplace ? partialptr
+    /// upstream: `receiver.c:1356-1357` - `fnametmp = one_inplace ? partialptr
     /// : fname`. The in-place target is the file inside the partial dir, never
     /// the live destination.
     InplacePartialDir,
@@ -118,19 +118,19 @@ pub(in crate::local_copy) enum WriteStrategy {
 ///
 /// `one_inplace_partial_dir` outranks plain `--inplace` for the same reason
 /// upstream's `fnametmp = one_inplace ? partialptr : fname`
-/// (`receiver.c:1213`) resolves the ternary before consulting `inplace`: when a
+/// (`receiver.c:1357`) resolves the ternary before consulting `inplace`: when a
 /// partial-dir entry is the update target it IS the target, whichever other
 /// in-place mode is also on. `--inplace`/`--append` and `--partial-dir` are in
 /// fact rejected together during config validation
-/// (`core/src/client/config/builder`, upstream `options.c:2630-2637`), so the
+/// (`core/src/client/config/builder`, upstream `options.c:3055-3062`), so the
 /// precedence is not observable through the CLI; it is written this way so it
 /// stays upstream's if the two are ever wired together.
 ///
 /// ⚠ **Append is the one exception, and it is deliberate.** Upstream's ternary
-/// picks the *target*; the append seek (`receiver.c:524-545`) is a separate
+/// picks the *target*; the append seek (`receiver.c:551-572`) is a separate
 /// decision that upstream applies to whichever fd it opened, and its offset
 /// comes from `sx.st`, which the generator has already replaced with
-/// `partial_st` (`generator.c:2271`) - i.e. from the PARTIAL file's length. This
+/// `partial_st` (`generator.c:2753`) - i.e. from the PARTIAL file's length. This
 /// executor derives `append_offset` from the destination's length instead, which
 /// is not the file `one_inplace` writes into, so honouring it here would seek to
 /// the wrong offset in the wrong file. Append keeps its own strategy until that
@@ -187,7 +187,7 @@ pub(in crate::local_copy) fn can_use_anonymous_tmpfile(destination: &Path) -> bo
 /// Wraps a failed open of the destination itself (`--inplace`, `--append`),
 /// tagged so the receiver reports it as upstream's per-file `open %s failed`.
 ///
-/// upstream: receiver.c:1242-1261 - `rsyserr(FERROR_XFER, errno, "open %s
+/// upstream: receiver.c:1386-1407 - `rsyserr(FERROR_XFER, errno, "open %s
 /// failed", full_fname(fnametmp))`, then `discard_receive_data()` and
 /// `continue`.
 fn open_failure(destination: &Path, error: io::Error) -> LocalCopyError {
@@ -204,11 +204,11 @@ fn open_failure(destination: &Path, error: io::Error) -> LocalCopyError {
 ///
 /// # Upstream Reference
 ///
-/// - `syscall.c:3655-3659` `secure_mkstemp()` - a parent that cannot be opened
-///   fails before a name is chosen, so `receiver.c:465-468` prints the
+/// - `syscall.c:4074-4078` `secure_mkstemp()` - a parent that cannot be opened
+///   fails before a name is chosen, so `receiver.c:486-489` prints the
 ///   template's `XXXXXX`.
-/// - `receiver.c:1242-1261` - `--inplace` and `--append` open the file itself.
-/// - `rsync.c:918-927` - with `--temp-dir` only the rename needs the parent.
+/// - `receiver.c:1386-1407` - `--inplace` and `--append` open the file itself.
+/// - `rsync.c:999-1008` - with `--temp-dir` only the rename needs the parent.
 pub(in crate::local_copy) fn missing_parent_failure(
     context: &CopyContext,
     destination: &Path,
@@ -298,7 +298,7 @@ pub(in crate::local_copy) fn open_destination_writer(
                 .truncate(false)
                 .open(destination)
                 .map_err(|error| open_failure(destination, error))?;
-            // upstream: receiver.c:545-548 - a failed seek to the --append
+            // upstream: receiver.c:572-575 - a failed seek to the --append
             // offset is `lseek of %s returned ...` and exit_cleanup(RERR_FILEIO).
             file.seek(SeekFrom::Start(append_offset)).map_err(|error| {
                 LocalCopyError::io(
@@ -315,7 +315,7 @@ pub(in crate::local_copy) fn open_destination_writer(
             Ok(file)
         }
         WriteStrategy::Inplace => {
-            // upstream: receiver.c:1212-1241 - the whole three-arm chain, owned
+            // upstream: receiver.c:1356-1385 - the whole three-arm chain, owned
             // by `fast_io`, without O_TRUNC in any arm: the old contents are
             // the delta basis, or the source itself when both names are one
             // file. `Direct` because this is the destination leaf, already
@@ -324,10 +324,10 @@ pub(in crate::local_copy) fn open_destination_writer(
                 .map_err(|error| open_failure(destination, error))
         }
         WriteStrategy::InplacePartialDir => {
-            // upstream: receiver.c:1213 - `fnametmp = one_inplace ? partialptr
+            // upstream: receiver.c:1357 - `fnametmp = one_inplace ? partialptr
             // : fname`. The reconstruction goes into the partial-dir entry; the
             // guard's commit rename is upstream's
-            // `finish_transfer(fname, fnametmp, ...)` (receiver.c:1305).
+            // `finish_transfer(fname, fnametmp, ...)` (receiver.c:1465).
             let Some(partial_file) = one_inplace_partial_file else {
                 return Err(LocalCopyError::io(
                     "copy file",
@@ -348,7 +348,7 @@ pub(in crate::local_copy) fn open_destination_writer(
                     ),
                 ));
             };
-            // upstream: generator.c:2312-2315 makes `partialptr` the delta basis
+            // upstream: generator.c:2752-2755 makes `partialptr` the delta basis
             // (`fnamecmp = partialptr; fnamecmp_type = FNAMECMP_PARTIAL_DIR`) as
             // well as the in-place target, so the reconstruction reads the entry
             // it is rewriting and a final `ftruncate` sizes the result.
@@ -405,7 +405,7 @@ pub(in crate::local_copy) fn open_destination_writer(
                 Err(error) => {
                     // upstream has no direct open to fail: it stages through
                     // mkstemp, so a destination it cannot create reports as
-                    // `mkstemp %s failed` (receiver.c:465-468). Retrying once
+                    // `mkstemp %s failed` (receiver.c:486-489). Retrying once
                     // through that path reproduces upstream's outcome and line.
                     debug_log!(
                         Io,
@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn existing_partial_dir_entry_selects_one_inplace_staging() {
-        // upstream: receiver.c:1212-1213 - `fnametmp = one_inplace ? partialptr
+        // upstream: receiver.c:1356-1357 - `fnametmp = one_inplace ? partialptr
         // : fname`. Without this the same inputs pick TempFileRename and the
         // partial-dir entry is never opened at all.
         assert_eq!(

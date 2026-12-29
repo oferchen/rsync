@@ -5,7 +5,7 @@
 //!
 //! Upstream's generator reads every destination through `x_lstat()`, which
 //! folds the `user.rsync.%stat` record into the stat it compares and itemizes
-//! against (xattrs.c:1372, generator.c:1745). oc compared the owner-writable
+//! against (xattrs.c:1438, generator.c:2153). oc compared the owner-writable
 //! placeholder mode instead, so a rerun itemized `.f...p.....` for every
 //! 0444, setuid and setgid file, and a record that did not parse was ignored
 //! with exit 0 where upstream exits `RERR_FILEIO` (11).
@@ -203,7 +203,7 @@ fn mode_sequence(root: &Path, driver: &dyn Fn(&Path) -> Outcome) -> Vec<Outcome>
     vec![first, rerun, backdated]
 }
 
-/// upstream: generator.c:1782 -> xattrs.c:1372 x_lstat(). A rerun itemizes
+/// upstream: generator.c:2153 -> xattrs.c:1438 x_lstat(). A rerun itemizes
 /// nothing; a backdated run reports only the time.
 #[test]
 fn a_fake_super_rerun_itemizes_like_upstream_locally_and_over_a_pull() {
@@ -251,7 +251,7 @@ fn corrupt_fixture(root: &Path, corrupt: &str) {
     xattr::set(root.join(corrupt), FAKE_SUPER_XATTR, b"garbage").expect("plant %stat");
 }
 
-/// upstream: xattrs.c:1253-1258 - a record that does not parse is printed
+/// upstream: xattrs.c:1300-1305 - a record that does not parse is printed
 /// with its full_fname() and ends the run with RERR_FILEIO (11), tagged with
 /// the role that read it: the generator for a destination, the sender for a
 /// local source.
@@ -365,8 +365,8 @@ fn plant_mid_delta(root: &Path) {
 ///
 /// The daemon's stdout and stderr are pipes of its own, as under inetd setups
 /// that hand over only the socket on stdin: upstream serves stdin alone
-/// (clientserver.c:1759 `start_daemon(STDIN_FILENO, STDIN_FILENO)`) and first
-/// points stdout and stderr at /dev/null (clientserver.c:1749-1757), so both
+/// (clientserver.c:1909 `start_daemon(STDIN_FILENO, STDIN_FILENO)`) and first
+/// points stdout and stderr at /dev/null (clientserver.c:1899-1907), so both
 /// pipes must stay empty.
 fn inetd_session(
     client: &Path,
@@ -419,19 +419,19 @@ fn daemon_pull(binary: &Path, root: &Path) -> Outcome {
     inetd_session(binary, binary, root, &config, &["-a", "URL", "dst/"])
 }
 
-/// upstream: cleanup.c:245-254 exit_cleanup() queues MSG_ERROR_EXIT and then
-/// runs io.c:1066-1075 noop_io_until_death(), which returns before draining
-/// while `msgs2stderr` is set (options.c:103). Only a socket daemon clears it
-/// (clientserver.c:1178), so an rsh server sender never delivers the frame
+/// upstream: cleanup.c:265-274 exit_cleanup() queues MSG_ERROR_EXIT and then
+/// runs io.c:1145-1154 noop_io_until_death(), which returns before draining
+/// while `msgs2stderr` is set (options.c:108). Only a socket daemon clears it
+/// (clientserver.c:1218), so an rsh server sender never delivers the frame
 /// and its client exits 12, while a daemon sender's client exits with the
 /// sender's own code.
 ///
 /// The remote-shell cells compare exit codes only: their trailer role name is
 /// a separate residual. The daemon cell compares the whole outcome: a daemon
 /// forwards its cause and log_exit() trailer as MSG_ERROR frames
-/// (log.c:357-367 rwrite(), clientserver.c:1178), and the client, exiting on
-/// the peer's MSG_ERROR_EXIT, prints no trailer of its own (io.c:1928-1930,
-/// cleanup.c:221-226).
+/// (log.c:626-636 rwrite(), clientserver.c:1218), and the client, exiting on
+/// the peer's MSG_ERROR_EXIT, prints no trailer of its own (io.c:2067-2069,
+/// cleanup.c:242-247).
 #[test]
 fn a_failing_server_sender_exits_like_upstream() {
     let Some(pair) = pair() else { return };
@@ -475,7 +475,7 @@ fn a_failing_server_sender_exits_like_upstream() {
 
     // The client's own exit races the remote shell's: it reports either the
     // broken pipe (10) or, once it has reaped the server, the server's
-    // RERR_MALLOC (22). upstream: cleanup.c:146-153.
+    // RERR_MALLOC (22). upstream: cleanup.c:165-171.
     let mid_delta = ["-a", "--no-whole-file", "-B", "1024", "-M--max-alloc=1M"];
     for binary in [&pair.upstream, &pair.oc] {
         plant_mid_delta(root);
@@ -509,18 +509,18 @@ fn a_failing_server_sender_exits_like_upstream() {
     assert_eq!(outcomes[1], outcomes[0], "daemon file list");
 }
 
-/// The devices-fake sequence from upstream's testsuite (devices_test.py):
+/// The devices-fake sequence from upstream's testsuite (devices.py):
 /// two placeholders copied to fresh names, then a single placeholder operand
 /// copied with `-Di` onto an existing placeholder for another device. The
 /// operand is listed through `x_lstat()`, so it takes the device branch and
 /// the destination, read the same way, is an existing device whose rdev
-/// differs: `cDc.T......`, not a creation (generator.c:2048-2063,
-/// generator.c:674-679). A final `-aiH` pass adds a hard-linked placeholder,
+/// differs: `cDc.T......`, not a creation (generator.c:2492-2507,
+/// generator.c:757-762). A final `-aiH` pass adds a hard-linked placeholder,
 /// whose follower itemizes `hD` and leaves the shared inode's `%stat` naming
 /// the device (hlink.c finish_hard_link() -> xattrs.c set_stat_xattr()).
 /// A `--link-dest` pass over the result links every placeholder as an exact
 /// match, `hD`, because the basis is read through its `%stat` too
-/// (generator.c:1254 basis_link_stat()).
+/// (generator.c:1569 basis_link_stat()).
 #[test]
 fn a_device_placeholder_operand_updates_an_existing_device() {
     let Some(pair) = pair() else { return };
@@ -665,15 +665,15 @@ fn a_failing_daemon_sender_closes_cleanly_for_an_upstream_client() {
 /// A daemon receiver's generator reads the destination through `x_lstat()`,
 /// so a corrupt record there is fatal on the daemon side, and the socket
 /// daemon forwards its cause and `[generator]` trailer to the client as
-/// MSG_ERROR frames (log.c:357-367, log.c:937-963). Both daemons serve the
+/// MSG_ERROR frames (log.c:626-636, log.c:1220-1246). Both daemons serve the
 /// same upstream client, so only the daemon differs between the runs. The
 /// source is a regular file in one cell and a FIFO in the other, which reach
 /// the generator's regular-file and special-file branches
-/// (generator.c:1393-1399, generator.c:2048-2063).
+/// (generator.c:1709-1713, generator.c:2492-2507).
 ///
 /// The client then reports `read error: Connection reset by peer`: the
-/// daemon's generator never reads the socket (main.c:1150-1157), so it closes
-/// it with the client's `MSG_ERROR_EXIT` echo unread (cleanup.c:262-265).
+/// daemon's generator never reads the socket (main.c:1248-1255), so it closes
+/// it with the client's `MSG_ERROR_EXIT` echo unread (cleanup.c:283-286).
 #[test]
 fn a_failing_daemon_receiver_reports_like_upstream() {
     let Some(pair) = pair() else { return };
@@ -730,7 +730,7 @@ fn a_failing_daemon_receiver_reports_like_upstream() {
 /// An inetd daemon's config diagnostics go nowhere: upstream redirects stdout
 /// and stderr to /dev/null before it reads rsyncd.conf, so an unknown
 /// parameter and a badly formed line reach neither descriptor
-/// (clientserver.c:1749-1757). `inetd_session` asserts both stay empty.
+/// (clientserver.c:1899-1907). `inetd_session` asserts both stay empty.
 #[test]
 fn an_inetd_daemon_keeps_config_diagnostics_off_its_descriptors() {
     let Some(pair) = pair() else { return };
@@ -750,8 +750,8 @@ fn an_inetd_daemon_keeps_config_diagnostics_off_its_descriptors() {
 }
 
 /// An inetd daemon parses its options before it redirects stderr, so a bad
-/// option is still reported there and exits 1 (main.c:1911 runs before
-/// clientserver.c:1749-1757).
+/// option is still reported there and exits 1 (main.c:2128 runs before
+/// clientserver.c:1899-1907).
 #[test]
 fn an_inetd_daemon_reports_a_bad_option_on_stderr() {
     let Some(pair) = pair() else { return };
@@ -900,10 +900,10 @@ fn special_sequence(root: &Path, driver: &dyn Fn(&Path) -> Outcome) -> Vec<(Outc
     runs
 }
 
-/// upstream: xattrs.c:1216-1265 get_stat_xattr() folds the `%stat` type,
+/// upstream: xattrs.c:1263-1312 get_stat_xattr() folds the `%stat` type,
 /// rdev, mode and ids into every x_lstat(), on the source and on the
 /// destination alike, so placeholders follow recv_generator()'s device and
-/// special branch (generator.c:2031-2100): the same type that passes
+/// special branch (generator.c:2475-2544): the same type that passes
 /// quick_check_ok() only has its attributes set (`.D..t` when backdated),
 /// another rdev is recreated as `cDc`, and the record survives every pass.
 #[test]

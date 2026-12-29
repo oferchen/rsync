@@ -38,7 +38,7 @@ mod reader_creation_tests {
     /// A character device at the read-batch path must be refused.
     ///
     /// `/dev/null` is the fixture upstream's own testsuite clones with
-    /// `mknod` (`batch-file-symlink_test.py`): it is openable by anyone, so
+    /// `mknod` (`batch-file-symlink.py`): it is openable by anyone, so
     /// the safe open succeeds and the refusal has to come from the mode check
     /// on the opened descriptor. Without that check the reader consumes zero
     /// bytes from the device and reports a generic header failure, treating
@@ -48,7 +48,7 @@ mod reader_creation_tests {
     /// this same open path accepts a regular file, so a refusal here cannot be
     /// the open failing for an unrelated reason.
     ///
-    /// upstream: batch.c:274-283
+    /// upstream: batch.c:275-284
     #[test]
     #[cfg(unix)]
     fn read_batch_refuses_a_character_device() {
@@ -68,7 +68,7 @@ mod reader_creation_tests {
     /// Both batch-file refusals must carry the variant that maps to
     /// `RERR_FILEIO`, not the generic I/O variant.
     ///
-    /// upstream: batch.c:270,279 - the failed open and the `!S_ISREG` refusal
+    /// upstream: batch.c:271,280 - the failed open and the `!S_ISREG` refusal
     /// both `exit_cleanup(RERR_FILEIO)`. oc renders the exit code from the
     /// error variant, so a refusal filed as `BatchError::Io` reports exit 1
     /// under a "batch replay failed" prefix - naming a phase that never ran.
@@ -102,7 +102,7 @@ mod reader_creation_tests {
     /// device node cannot be opened at all (a `nodev` mount), and an operator
     /// reads the errno - paraphrasing loses both.
     ///
-    /// upstream: batch.c:269-272
+    /// upstream: batch.c:270-273
     #[test]
     #[cfg(unix)]
     fn a_failed_open_reports_upstreams_wording_and_errno() {
@@ -220,7 +220,7 @@ mod stdin_source_tests {
     /// sockets. The FIFO cannot seek, so the replay must decode it exactly as
     /// the buffered `-` source does.
     ///
-    /// upstream: `rsync-3.5.2/batch.c:274-283` - `!S_ISREG && !S_ISFIFO`.
+    /// upstream: `batch.c:275-284` - `!S_ISREG && !S_ISFIFO`.
     #[test]
     #[cfg(unix)]
     fn read_batch_replays_a_fifo() {
@@ -302,7 +302,7 @@ mod header_tests {
         reader.read_header().unwrap();
 
         // The reader lowers itself to the batch's recorded protocol (30), as
-        // upstream compat.c:609-610 lowers protocol_version to remote_protocol.
+        // upstream compat.c:614-615 lowers protocol_version to remote_protocol.
         // Only a protocol above the ceiling is rejected (see
         // read_header_rejects_batch_from_newer_protocol).
         assert_eq!(reader.config().protocol_version, 30);
@@ -716,11 +716,11 @@ mod flist_deserialization_tests {
     }
 
     /// Under `--numeric-ids` the sender emits no post-flist id-lists
-    /// (upstream `flist.c:3074` requires `numeric_ids <= 0`), so the reader
+    /// (upstream `flist.c:3166` requires `numeric_ids <= 0`), so the reader
     /// must not try to consume them even though `preserve_uid`/`preserve_gid`
     /// are set. Reading them would decode the following delta bytes as a
     /// varint id-list and desync the stream. WHY: this guards the exact
-    /// upstream `uidlist.c:467,475` `numeric_ids <= 0` gate.
+    /// upstream `uidlist.c:500,508` `numeric_ids <= 0` gate.
     #[test]
     fn numeric_ids_skips_id_list_reads() {
         let temp_dir = test_support::create_tempdir();
@@ -785,7 +785,7 @@ mod flist_deserialization_tests {
     }
 
     /// Without `--numeric-ids`, the sender emits empty uid/gid id-lists after
-    /// the flist (`uidlist.c:467,475` with `numeric_ids <= 0`), so the reader
+    /// the flist (`uidlist.c:500,508` with `numeric_ids <= 0`), so the reader
     /// must consume them to stay aligned for delta replay. WHY: proves the
     /// `numeric_ids` gate does not regress the default id-list-consuming path.
     #[test]
@@ -861,7 +861,7 @@ mod flist_deserialization_tests {
     /// in the flist carries a trailing checksum. If the reader doesn't consume
     /// these bytes, subsequent entries will be deserialized incorrectly.
     ///
-    /// upstream: flist.c:994 writes checksum bytes, flist.c:1605 reads them
+    /// upstream: flist.c:1011 writes checksum bytes, flist.c:1624 reads them
     #[test]
     fn protocol_flist_roundtrip_with_always_checksum() {
         let temp_dir = test_support::create_tempdir();
@@ -1438,7 +1438,7 @@ mod compressed_delta_tests {
 }
 
 /// A protocol-29 batch has no content-dir bit; the replay infers it from the
-/// batch's recorded `recurse` flag (upstream flist.c:1486-1505
+/// batch's recorded `recurse` flag (upstream flist.c:1505-1524
 /// `in_del_hier = recurse`). A `-d` batch must not mark a listed
 /// subdirectory as content, or `--delete` empties it on replay.
 mod legacy_content_dir {

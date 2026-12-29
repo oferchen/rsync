@@ -1,8 +1,8 @@
 //! Oracle: a remote `-v` client prints each file's name before that file's
 //! data moves, as upstream does.
 //!
-//! upstream: sender.c:771-785 logs the name (`log_before_transfer`) before
-//! `match_sums()` sends the data on a push, and receiver.c:1254-1264 logs it
+//! upstream: sender.c:860-874 logs the name (`log_before_transfer`) before
+//! `match_sums()` sends the data on a push, and receiver.c:1398-1410 logs it
 //! once the temp file opens, before `receive_data()`, on a pull.
 //!
 //! The run is throttled and killed while the destination temp file is part

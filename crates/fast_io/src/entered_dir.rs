@@ -40,7 +40,7 @@ impl EnteredDir {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/util1.c:1451-1455` `change_dir()` - the plain `chdir()`
+    /// - `util1.c:1573-1577` `change_dir()` - the plain `chdir()`
     pub fn enter(path: &Path) -> io::Result<Self> {
         let path = if path.as_os_str().is_empty() {
             Path::new(".")
@@ -95,7 +95,7 @@ impl EnteredDir {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/xattrs.c:197-200` `get_xattr_data()` - follows every
+    /// - `xattrs.c:200-203` `get_xattr_data()` - follows every
     ///   directory symlink from the directory the sender is in
     pub fn parent_in_root(&self, relative: &Path) -> io::Result<(OwnedFd, OsString)> {
         match (self.parent_of(relative), &self.physical) {
@@ -135,9 +135,9 @@ impl EnteredDir {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/sender.c:103-156` `secure_sender_parent_fd()` - the opt-out
+/// - `sender.c:106-159` `secure_sender_parent_fd()` - the opt-out
 ///   and the non-daemon walk from the working directory
-/// - `rsync-3.5.2/syscall.c:3812-3884` `dpc_dir_fd()`
+/// - `syscall.c:4238-4325` `dpc_dir_fd()`
 pub fn source_parent_beneath(
     dir: BorrowedFd<'_>,
     relative: &Path,

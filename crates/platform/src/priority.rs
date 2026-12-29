@@ -39,7 +39,7 @@ pub fn set_io_priority(_kernel_class: u8, _data: u8) -> io::Result<()> {
 
 /// Sets the calling process's CPU scheduling priority (nice value).
 ///
-/// upstream: `niceness.c:279` - `setpriority(PRIO_PROCESS, 0, priority)`;
+/// upstream: `niceness.c:267` - `setpriority(PRIO_PROCESS, 0, priority)`;
 /// the OS error is returned unchanged. Returns `io::ErrorKind::Unsupported`
 /// on targets without `setpriority`.
 #[cfg(unix)]

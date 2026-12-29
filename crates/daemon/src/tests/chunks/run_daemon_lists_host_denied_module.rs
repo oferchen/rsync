@@ -45,10 +45,10 @@ fn run_daemon_lists_host_denied_module() {
     stream.write_all(b"#list\n").expect("send list request");
     stream.flush().expect("flush list request");
 
-    // upstream: clientserver.c:1383-1395 send_listing() lists every module with
+    // upstream: clientserver.c:1412-1444 send_listing() lists every module with
     // `list = yes` and applies NO hosts allow/deny filtering. The host-denied
     // `private` module therefore appears alongside `public`; the deny only
-    // takes effect on the module-open path (clientserver.c:773 allow_access).
+    // takes effect on the module-open path (clientserver.c:813 allow_access).
     line.clear();
     reader.read_line(&mut line).expect("public module");
     assert_eq!(line, "public         \t\n");

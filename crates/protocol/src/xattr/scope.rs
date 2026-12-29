@@ -9,7 +9,7 @@ use crate::flist::FileEntry;
 /// or device carries them only while its own type is preserved, since an entry
 /// the receiver will not create has nothing to put them on.
 ///
-/// upstream: `xattrs.c:322-345 get_xattr()`
+/// upstream: `xattrs.c:325-348 get_xattr()`
 #[must_use]
 pub fn entry_carries_xattrs(
     entry: &FileEntry,

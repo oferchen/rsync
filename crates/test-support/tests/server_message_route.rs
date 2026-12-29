@@ -4,15 +4,15 @@
 //! rsync 3.5.1's routing:
 //!
 //! ```c
-//! /* options.c:103 */      int msgs2stderr = 2;
-//! /* compat.c:653-654 */   if (!saw_stderr_opt && protocol_version <= 28 && am_server)
+//! /* options.c:108 */      int msgs2stderr = 2;
+//! /* compat.c:661-662 */   if (!saw_stderr_opt && protocol_version <= 28 && am_server)
 //!                                  msgs2stderr = 0;
-//! /* log.c:357 */          if (am_server && msgs2stderr != 1 && (msgs2stderr != 2 || f != stderr)) {
+//! /* log.c:626 */          if (am_server && msgs2stderr != 1 && (msgs2stderr != 2 || f != stderr)) {
 //!                                  ... send_msg(msg, buf, len, !is_utf8) ...
 //! ```
 //!
 //! The remote shell hands the server's stderr to the client's terminal, and
-//! the client takes its exit code from the remote-shell child (main.c:1405),
+//! the client takes its exit code from the remote-shell child (main.c:1527),
 //! so the run still prints the line and ends with 23 either way. What differs
 //! is the wire, which this test reads directly: the teeing `capture-rsh`
 //! records every byte the server sends, and the demultiplexed message frames
@@ -30,7 +30,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use test_support::transcript::TranscriptRecorder;
 
-/// upstream: rsync.h:264-268 - `MSG_ERROR_XFER = 1`, `MSG_ERROR = 3`,
+/// upstream: rsync.h:268-272 - `MSG_ERROR_XFER = 1`, `MSG_ERROR = 3`,
 /// `MSG_WARNING = 4`.
 const ERROR_CODES: [u8; 3] = [1, 3, 4];
 
@@ -128,7 +128,7 @@ fn no_msgs2stderr_frames_the_error_line() {
 }
 
 /// Protocol 28 without an explicit option: framed, because that client may
-/// not have a stderr set up for the server (compat.c:653-654).
+/// not have a stderr set up for the server (compat.c:661-662).
 #[test]
 fn protocol_28_frames_the_error_line() {
     let Some(outcome) = push(&["--protocol=28"]) else {

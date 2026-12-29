@@ -22,7 +22,7 @@ mod missing_args;
 /// Removal of a destination entry obstructing the incoming one.
 ///
 /// `pub(in crate::receiver)` so the regular-file candidate pass can name
-/// `MakeWayFor` for its `DEL_FOR_FILE` removal (generator.c:2149).
+/// `MakeWayFor` for its `DEL_FOR_FILE` removal (generator.c:2610).
 pub(in crate::receiver) mod obstacle;
 mod special;
 
@@ -41,7 +41,7 @@ pub(in crate::receiver) fn dest_lstat(
     match path.strip_prefix(dest_dir) {
         // The destination root is the directory change_dir() entered, so a
         // symlink naming it is followed: upstream stats "." there.
-        // upstream: main.c:776-781, generator.c:1782 gen_entry_stat()
+        // upstream: main.c:808-813, generator.c:2153 gen_entry_stat()
         Ok(relative) if follow || relative.as_os_str().is_empty() => {
             fast_io::stat_via_sandbox_or_fallback(sandbox, dest_dir, relative, path)
         }
@@ -102,7 +102,7 @@ pub(in crate::receiver) fn dest_set_mtime(
     )
 }
 
-/// upstream `make_path()` (`util1.c:189-240`): create the missing parents of an
+/// upstream `make_path()` (`util1.c:190-241`): create the missing parents of an
 /// entry beneath the destination sandbox.
 #[cfg(unix)]
 pub(in crate::receiver) fn dest_create_dir_all(
@@ -168,7 +168,7 @@ impl FailedDirectories {
 
     /// Marks a directory as skipped because `--existing` found it missing.
     ///
-    /// upstream: generator.c:1794-1799 `recv_generator()` - sets `skip_dir` and
+    /// upstream: generator.c:2165-2176 `recv_generator()` - sets `skip_dir` and
     /// `FLAG_MISSING_DIR` without touching `io_error`.
     pub(in crate::receiver) fn mark_missing(&mut self, path: impl AsRef<std::path::Path>) {
         self.missing.insert(path.as_ref().to_path_buf());
@@ -177,7 +177,7 @@ impl FailedDirectories {
     /// Marks a directory as skipped because `--ignore-existing` keeps the entry
     /// that has its name.
     ///
-    /// upstream: generator.c:1821-1841 `recv_generator()` - goes to `cleanup`
+    /// upstream: generator.c:2198-2218 `recv_generator()` - goes to `cleanup`
     /// without `skip_dir` or `FLAG_MISSING_DIR`, so the entries below are tried
     /// and fail, or not, on their own.
     pub(in crate::receiver) fn mark_kept(&mut self, path: impl AsRef<std::path::Path>) {
@@ -193,7 +193,7 @@ impl FailedDirectories {
     /// Checks if an entry path, or any of its ancestors, is a directory
     /// skipped as missing under `--existing`.
     ///
-    /// upstream: generator.c:1685-1696 - `is_below(file, skip_dir)` returns
+    /// upstream: generator.c:2026-2037 - `is_below(file, skip_dir)` returns
     /// early, silently, for every entry below the skipped directory.
     pub(in crate::receiver) fn is_missing_or_below(
         &self,

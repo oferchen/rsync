@@ -2,10 +2,10 @@
 //!
 //! Mirrors upstream rsync's buffering behavior in `io.c` where a single buffer
 //! accumulates data before flushing to the socket, sized like upstream's
-//! `iobuf.out` (io.c:1567) and flushed by the same rule (io.c:2487-2488).
+//! `iobuf.out` (io.c:1675) and flushed by the same rule (io.c:2622-2623).
 //!
 //! The frame header is reserved *inside* that buffer and back-filled at flush
-//! time (upstream io.c:2701-2702 and io.c:775-776), so a header and its payload
+//! time (upstream io.c:2829-2830 and io.c:814-815), so a header and its payload
 //! are adjacent bytes of one buffer before any syscall runs. Nothing can be
 //! scheduled between them and no partial write can leave a header on the wire
 //! without its payload queued behind it.
@@ -13,7 +13,7 @@
 //! The buffer itself lives in [`MuxOut`], apart from the writer that fills it,
 //! so the connection's transport core can drain it too: upstream's
 //! `perform_io()` writes `iobuf.out` whenever it is about to wait for input
-//! (io.c:766-768), not only when the writer asks.
+//! (io.c:805-807), not only when the writer asks.
 
 use std::cell::RefCell;
 use std::io::{self, IoSlice, Write};
@@ -28,14 +28,14 @@ use protocol::{MESSAGE_HEADER_LEN, MessageCode, MessageHeader};
 ///
 /// Upstream keeps two distinct batch wirings and this enum names them:
 /// `--write-batch` tees every socket write into `batch_fd`
-/// (`io.c:2505-2506 write_batch_monitor_out`), while `--only-write-batch` sends the
+/// (`io.c:2640-2641 write_batch_monitor_out`), while `--only-write-batch` sends the
 /// token stream to `batch_fd` *instead of* the socket
-/// (`sender.c:502 f_xfer = write_batch < 0 ? batch_fd : f_out`).
+/// (`sender.c:557 f_xfer = write_batch < 0 ? batch_fd : f_out`).
 ///
 /// # Upstream Reference
 ///
-/// - `io.c:2505-2506` - `if (f == write_batch_monitor_out) safe_write(batch_fd, ...)`
-/// - `sender.c:502` - `int f_xfer = write_batch < 0 ? batch_fd : f_out;`
+/// - `io.c:2640-2641` - `if (f == write_batch_monitor_out) safe_write(batch_fd, ...)`
+/// - `sender.c:557` - `int f_xfer = write_batch < 0 ? batch_fd : f_out;`
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BatchRoute {
     /// Write to the wire and copy into the batch (upstream's tee monitor).
@@ -46,35 +46,35 @@ pub enum BatchRoute {
 }
 
 /// Payload bytes one buffered run holds: upstream's `iobuf.out` less the
-/// `MSG_DATA` header reserved at its front (io.c:1567, io.c:2690).
+/// `MSG_DATA` header reserved at its front (io.c:1675, io.c:2825).
 const DEFAULT_BUFFER_SIZE: usize = OUT_BUFFER_SIZE - MESSAGE_HEADER_LEN;
 
 /// Capacity the control-frame staging buffer is allowed to retain.
 ///
 /// A single oversized frame must not pin its staging allocation for the rest of
 /// the run; upstream keeps steady-state memory bounded by never growing its
-/// buffers at all (io.c:582-598 `restore_iobuf_size()`).
+/// buffers at all (io.c:601-617 `restore_iobuf_size()`).
 const SCRATCH_RETAIN: usize = DEFAULT_BUFFER_SIZE + MESSAGE_HEADER_LEN;
 
-/// Size of the message queue. upstream: io.c:2695
+/// Size of the message queue. upstream: io.c:2823
 /// `alloc_xbuf(&iobuf.msg, ROUND_UP_1024(IO_BUFFER_SIZE))`.
 const MSG_BUFFER_SIZE: usize = 32 * 1024;
 
 /// Room `send_msg()` reserves beyond the payload: the 4-byte header plus up to
-/// 3 bytes lost when a header would straddle the circular end (io.c:1101-1114).
+/// 3 bytes lost when a header would straddle the circular end (io.c:1185-1198).
 const MSG_FRAME_SLACK: usize = MESSAGE_HEADER_LEN + 3;
 
 /// The buffered output of a multiplexed stream. upstream: `iobuf.out` and
-/// `iobuf.msg` (io.c:101-115).
+/// `iobuf.msg` (io.c:104-121).
 pub(crate) struct MuxOut {
     /// Circular output buffer whose first four bytes are the reserved
-    /// `MSG_DATA` header. upstream: `iobuf.out` (io.c:101-115).
+    /// `MSG_DATA` header. upstream: `iobuf.out` (io.c:104-121).
     buffer: OutBuf,
     /// Payload bytes buffered before a flush is forced. Matches upstream's
     /// `IO_BUFFER_SIZE`-derived output sizing pattern.
     buffer_size: usize,
     /// Framed messages waiting to be written; they leave ahead of buffered
-    /// data. upstream: `iobuf.msg`, filled by `send_msg()` (io.c:1088).
+    /// data. upstream: `iobuf.msg`, filled by `send_msg()` (io.c:1167).
     msgs: Vec<u8>,
     /// Reusable staging area for the oversized `MSG_DATA` frames that do not
     /// fit the circular buffer, and for keepalives.
@@ -89,15 +89,15 @@ pub(crate) struct MuxOut {
     /// The keep-alive lull interval, `None` when `--timeout` is not set.
     ///
     /// upstream: `io.c:set_io_timeout()` sets `allowed_lull = (io_timeout + 1) / 2`
-    /// (io.c:1299); a keepalive is due once this much time has passed with no
-    /// output (io.c:1659).
+    /// (io.c:1388); a keepalive is due once this much time has passed with no
+    /// output (io.c:1765).
     allowed_lull: Option<Duration>,
 }
 
 /// When output last reached the sink: upstream's `last_io_out`.
 #[derive(Clone, Copy, Debug)]
 enum LastWrite {
-    /// Nothing written yet. Upstream's `last_io_out` starts at 0 (io.c:113),
+    /// Nothing written yet. Upstream's `last_io_out` starts at 0 (io.c:116),
     /// so a connection's first lull check always finds the lull passed.
     Never,
     /// The most recent write.
@@ -121,7 +121,7 @@ pub(crate) type SharedMuxOut = Rc<RefCell<MuxOut>>;
 impl MuxOut {
     fn new() -> Self {
         let mut buffer = OutBuf::new(DEFAULT_BUFFER_SIZE);
-        // upstream: io.c:2697-2702 io_start_multiplex_out() reserves the first
+        // upstream: io.c:2825-2830 io_start_multiplex_out() reserves the first
         // MSG_DATA header before a single payload byte is buffered.
         buffer.start_multiplex();
         Self {
@@ -140,8 +140,8 @@ impl MuxOut {
     /// Nothing is written here: the frame leaves with the next write-out.
     ///
     /// upstream: perform_io() calls `maybe_send_keepalive(last_io_in, 0)`
-    /// after each such read (io.c:933-936); without `MSK_ALLOW_FLUSH` it only
-    /// queues the frame (io.c:1665-1668). Since `last_io_out` is still 0
+    /// after each such read (io.c:997-1000); without `MSK_ALLOW_FLUSH` it only
+    /// queues the frame (io.c:1771-1773). Since `last_io_out` is still 0
     /// before the first write, a sender whose first act is to read puts this
     /// frame ahead of everything else it sends.
     pub(crate) fn keepalive_after_read(&mut self) -> io::Result<()> {
@@ -163,12 +163,12 @@ impl MuxOut {
     }
 
     /// Writes everything buffered, in perform_io()'s priority order
-    /// (io.c:628-636): the rest of a `MSG_DATA` frame whose write stalled
+    /// (io.c:667-675): the rest of a `MSG_DATA` frame whose write stalled
     /// part-way, then every queued message, then the buffered data as one
     /// `MSG_DATA` frame.
     ///
     /// The data frame's header is back-filled into the four bytes reserved at
-    /// the front of the buffered run (upstream io.c:775-776) and the whole
+    /// the front of the buffered run (upstream io.c:814-815) and the whole
     /// frame leaves through one drain loop, so a short write can never separate
     /// the header from its payload.
     pub(crate) fn flush_buffer<W: Write + ?Sized>(&mut self, sink: &mut W) -> io::Result<()> {
@@ -181,7 +181,7 @@ impl MuxOut {
     }
 
     /// Writes the queued messages, after finishing a stalled data frame.
-    /// upstream: perform_io() with `PIO_NEED_MSGROOM` (io.c:768-803).
+    /// upstream: perform_io() with `PIO_NEED_MSGROOM` (io.c:807-842).
     fn write_messages<W: Write + ?Sized>(&mut self, sink: &mut W) -> io::Result<()> {
         if self.buffer.is_flushing() {
             self.buffer.finish_flush(sink)?;
@@ -197,8 +197,8 @@ impl MuxOut {
 
     /// Queues one message frame without writing anything, unless the queue
     /// lacks room for it, in which case the queued messages are written first.
-    /// upstream: io.c:1088-1187 `send_msg()`; the sender's
-    /// `perform_io(needed, PIO_NEED_MSGROOM)` at io.c:1115-1117.
+    /// upstream: io.c:1167-1266 `send_msg()`; the sender's
+    /// `perform_io(needed, PIO_NEED_MSGROOM)` at io.c:1199-1201.
     fn queue_message<W: Write + ?Sized>(
         &mut self,
         sink: &mut W,
@@ -231,7 +231,7 @@ impl MuxOut {
 
     /// Writes one frame whose header and payload are staged contiguously.
     ///
-    /// upstream: `send_msg()` (io.c:1088) builds every non-`MSG_DATA` frame
+    /// upstream: `send_msg()` (io.c:1167) builds every non-`MSG_DATA` frame
     /// header-then-payload in one shot inside `iobuf.msg`; the same treatment is
     /// applied to a `MSG_DATA` payload too large for the circular buffer, which
     /// would otherwise be the one place a header and its body could be split
@@ -263,13 +263,13 @@ impl MuxOut {
     }
 
     /// Buffers `buf` as `MSG_DATA` payload, writing the buffered run first
-    /// when it does not fit. upstream: io.c:2494-2495 write_buf() reaches
+    /// when it does not fit. upstream: io.c:2622-2623 write_buf() reaches
     /// perform_io() only when the bytes do not fit, so a write that fits
     /// costs no syscall at all.
     ///
     /// A payload that cannot fit the circular buffer is staged contiguously
     /// and sent as its own `MSG_DATA` frame. upstream splits such a write into
-    /// buffer-sized chunks instead (io.c:2465-2476 write_bigbuf); keeping the
+    /// buffer-sized chunks instead (io.c:2600-2611 write_bigbuf); keeping the
     /// single frame preserves the bytes already on the wire while still
     /// guaranteeing the header and payload leave together.
     fn write_data<W: Write + ?Sized>(&mut self, sink: &mut W, buf: &[u8]) -> io::Result<()> {
@@ -317,11 +317,11 @@ pub(crate) struct MultiplexWriter<W> {
     /// upstream: `io.c` `write_batch_monitor_out` + `safe_write(batch_fd, buf, len)`
     pub(crate) batch_recorder: Option<Arc<Mutex<dyn Write + Send>>>,
     /// Selects whether recorded bytes are also framed onto the wire.
-    /// upstream: `sender.c:510` `f_xfer = write_batch < 0 ? batch_fd : f_out`
+    /// upstream: `sender.c:557` `f_xfer = write_batch < 0 ? batch_fd : f_out`
     pub(crate) batch_route: BatchRoute,
     /// Payload bytes accepted through the `Write` trait and bound for the
     /// wire; bytes diverted to the batch file are not counted.
-    /// upstream: io.c:2509 `total_data_written += len` in `write_buf()`.
+    /// upstream: io.c:2637 `total_data_written += len` in `write_buf()`.
     data_written: u64,
     /// Where this server's diagnostic lines go, and the peer protocol their
     /// frame codes are chosen for. `None` until a server sets it: a client
@@ -329,13 +329,13 @@ pub(crate) struct MultiplexWriter<W> {
     message_routing: Option<(super::MessageRoute, protocol::ProtocolVersion)>,
     /// Diagnostic lines a server session queued from any thread; they join
     /// the message queue ahead of the next bytes this writer handles.
-    /// upstream: log.c:437-446.
+    /// upstream: log.c:626-635.
     outbox: Option<Arc<super::peer_sink::PeerOutbox>>,
 }
 
 impl<W: Write> MultiplexWriter<W> {
     /// Creates a new multiplex writer whose buffer is sized like upstream's
-    /// `iobuf.out` (io.c:1567).
+    /// `iobuf.out` (io.c:1675).
     pub(crate) fn new(inner: W) -> Self {
         Self {
             inner,
@@ -381,9 +381,9 @@ impl<W: Write> MultiplexWriter<W> {
     /// on a server: to this process's stderr when the route keeps it local,
     /// else into the message queue with the code downgraded for a pre-30 peer.
     ///
-    /// upstream: log.c:437-446 (the msgs2stderr branch runs before any
-    /// send_msg()); the local write escapes like log.c:425; the queued frame
-    /// leaves ahead of buffered data (io.c:628-636).
+    /// upstream: log.c:626-635 (the msgs2stderr branch runs before any
+    /// send_msg()); the local write escapes like log.c:691; the queued frame
+    /// leaves ahead of buffered data (io.c:667-675).
     fn send_routed(&mut self, code: MessageCode, line: &[u8]) -> io::Result<()> {
         let code = match self.message_routing {
             Some((route, _)) if route.writes_locally(code) => {
@@ -410,7 +410,7 @@ impl<W: Write> MultiplexWriter<W> {
     }
 
     /// Sets where this server's diagnostic lines go and the peer protocol their
-    /// frame codes are chosen for. upstream: options.c:103, compat.c:654-655.
+    /// frame codes are chosen for. upstream: options.c:108, compat.c:661-662.
     pub(crate) fn set_message_routing(
         &mut self,
         route: super::MessageRoute,
@@ -429,7 +429,7 @@ impl<W: Write> MultiplexWriter<W> {
     /// Configures the keep-alive lull interval.
     ///
     /// upstream: `io.c:set_io_timeout()` derives `allowed_lull = (io_timeout + 1) / 2`
-    /// (io.c:1299) and leaves `last_io_out` alone. Passing `None` (no
+    /// (io.c:1388) and leaves `last_io_out` alone. Passing `None` (no
     /// `--timeout`) disables lull keepalives, so the default transfer path
     /// stays byte-for-byte identical.
     pub(crate) fn set_allowed_lull(&mut self, lull: Option<Duration>) {
@@ -440,7 +440,7 @@ impl<W: Write> MultiplexWriter<W> {
     /// `--timeout` is not set.
     ///
     /// Callers use this to derive upstream's `lull_mod = allowed_lull * 5`
-    /// cadence (sender.c:341) when poking keepalives inside a long read loop.
+    /// cadence (sender.c:354) when poking keepalives inside a long read loop.
     pub(crate) fn allowed_lull(&self) -> Option<Duration> {
         self.out.borrow().allowed_lull
     }
@@ -450,11 +450,11 @@ impl<W: Write> MultiplexWriter<W> {
     ///
     /// Returns `true` when an empty `MSG_DATA` keepalive was written.
     ///
-    /// Mirrors upstream `io.c:maybe_send_keepalive()` (io.c:1646-1674): the
+    /// Mirrors upstream `io.c:maybe_send_keepalive()` (io.c:1747-1779): the
     /// keepalive is emitted only when a full `allowed_lull` has passed since the
     /// last output and the output buffer sits at a frame boundary. When data is
     /// still buffered, flushing it is itself output activity, so upstream flushes
-    /// instead of emitting the empty frame (io.c:1665-1672).
+    /// instead of emitting the empty frame (io.c:1771-1777).
     pub(crate) fn maybe_send_keepalive(&mut self) -> io::Result<bool> {
         let Some(lull) = self.allowed_lull() else {
             return Ok(false);
@@ -471,12 +471,12 @@ impl<W: Write> MultiplexWriter<W> {
         self.maybe_send_keepalive()
     }
 
-    /// Answers a peer's protocol-29 keep-alive frame (`rsync.c:389-390`).
+    /// Answers a peer's protocol-29 keep-alive frame (`rsync.c:394-395`).
     ///
     /// Upstream routes the reply through `maybe_send_keepalive()` even when
-    /// `--timeout` is not set: `allowed_lull` starts at 0 (io.c:83) and
-    /// `set_io_timeout(0)` recomputes it as `(0 + 1) / 2 == 0` (io.c:1299), so
-    /// the `now - last_io_out >= allowed_lull` test (io.c:1659) passes
+    /// `--timeout` is not set: `allowed_lull` starts at 0 (io.c:84) and
+    /// `set_io_timeout(0)` recomputes it as `(0 + 1) / 2 == 0` (io.c:1395), so
+    /// the `now - last_io_out >= allowed_lull` test (io.c:1765) passes
     /// unconditionally and the reply goes out immediately. With `--timeout`
     /// the configured half-interval gates the reply exactly as it gates a
     /// spontaneous keepalive, so this treats an unset lull as zero rather
@@ -488,19 +488,19 @@ impl<W: Write> MultiplexWriter<W> {
 
     /// The shared body of [`Self::maybe_send_keepalive`] and
     /// [`Self::answer_keepalive`]: upstream `io.c:maybe_send_keepalive()`
-    /// (io.c:1646-1674) with `allowed_lull` supplied by the caller.
+    /// (io.c:1747-1779) with `allowed_lull` supplied by the caller.
     fn send_keepalive_after_lull(&mut self, lull: Duration) -> io::Result<bool> {
         let mut out = self.out.borrow_mut();
         if !out.last_io_out.lull_passed(lull) {
             return Ok(false);
         }
 
-        // upstream: io.c:1665-1672 - pending output is written rather than
+        // upstream: io.c:1771-1777 - pending output is written rather than
         // emitting a keepalive; the write itself is the I/O that resets the
         // lull. Queued messages go alone (PIO_NEED_MSGROOM), buffered data
         // only when no message is queued. "Empty" data is `out.len ==
         // out_empty_len`, not `len == 0`: the reserved header occupies the
-        // first four bytes (io.c:2694-2695).
+        // first four bytes (io.c:2829-2830).
         if !out.msgs.is_empty() {
             out.write_messages(&mut self.inner)?;
             self.inner.flush()?;
@@ -516,7 +516,7 @@ impl<W: Write> MultiplexWriter<W> {
             return Ok(false);
         }
 
-        // upstream: io.c:1665-1666 - only at a frame boundary, emit an empty
+        // upstream: io.c:1771-1771 - only at a frame boundary, emit an empty
         // MSG_DATA that the peer absorbs as a no-op keepalive.
         out.write_frame(&mut self.inner, MessageCode::Data, 0, std::iter::empty())?;
         self.inner.flush()?;
@@ -534,9 +534,9 @@ impl<W: Write> MultiplexWriter<W> {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:2482-2485` - `write_buf()` with `f != iobuf.out_fd` bypasses the
+    /// - `io.c:2617-2620` - `write_buf()` with `f != iobuf.out_fd` bypasses the
     ///   multiplex buffer and writes straight to the fd (here, the batch).
-    /// - `io.c:2505-2506` - the tee into `batch_fd` for `--write-batch`.
+    /// - `io.c:2640-2641` - the tee into `batch_fd` for `--write-batch`.
     fn record_to_batch<'b>(&self, chunks: impl Iterator<Item = &'b [u8]>) -> io::Result<bool> {
         let Some(recorder) = self.batch_recorder.as_ref() else {
             return Ok(false);
@@ -554,7 +554,7 @@ impl<W: Write> MultiplexWriter<W> {
     /// pass before any byte is buffered or written. Returns `true` when the
     /// payload was diverted to the batch file and must not reach the wire.
     ///
-    /// upstream: io.c:997 - perform_io() checks got_kill_signal after each
+    /// upstream: io.c:1067 - perform_io() checks got_kill_signal after each
     /// output flush too, so a sender that never reads (a pull server streaming
     /// one large file) still stops at the next frame. Control frames
     /// (`send_message`) stay open so the exit path can still report the signal
@@ -580,8 +580,8 @@ impl<W: Write> MultiplexWriter<W> {
     /// allows sending other message types like `MSG_IO_TIMEOUT`.
     ///
     /// The frame is queued, not written: upstream's `send_msg()` appends to
-    /// `iobuf.msg` (io.c:1088), and the queue leaves at the next write-out
-    /// ahead of any buffered data (io.c:628-636). No message code is written
+    /// `iobuf.msg` (io.c:1167), and the queue leaves at the next write-out
+    /// ahead of any buffered data (io.c:667-675). No message code is written
     /// at once.
     pub(crate) fn send_message(&mut self, code: MessageCode, payload: &[u8]) -> io::Result<()> {
         self.send_outbox()?;
@@ -648,8 +648,8 @@ impl<W: Write> Write for MultiplexWriter<W> {
 /// A pending signal stops every `MSG_DATA` write before it reaches the wire,
 /// whichever `Write` entry point carries it.
 ///
-/// upstream: io.c:997 checks got_kill_signal on the output side of
-/// perform_io(), io.c:600-605 handle_kill_signal() then exits RERR_SIGNAL.
+/// upstream: io.c:1067 checks got_kill_signal on the output side of
+/// perform_io(), io.c:619-624 handle_kill_signal() then exits RERR_SIGNAL.
 #[cfg(test)]
 mod signal_tests {
     use super::*;
@@ -666,7 +666,7 @@ mod signal_tests {
             .write_vectored(&[IoSlice::new(b"da"), IoSlice::new(b"ta")])
             .expect_err("write_vectored must stop");
         // Control frames stay open for the exit path's MSG_ERROR_EXIT: the
-        // frame is queued (io.c:1088 send_msg()) and the flush that sends it
+        // frame is queued (io.c:1167 send_msg()) and the flush that sends it
         // is not gated either.
         let control = w
             .send_message(MessageCode::ErrorExit, &20i32.to_le_bytes())
@@ -706,7 +706,7 @@ mod keepalive_tests {
 
     /// A lull that has not yet elapsed since the last write produces no
     /// keepalive (upstream gates on `now - last_io_out >= allowed_lull`,
-    /// io.c:1659).
+    /// io.c:1765).
     #[test]
     fn lull_not_elapsed_emits_nothing() {
         let mut out: Vec<u8> = Vec::new();
@@ -723,7 +723,7 @@ mod keepalive_tests {
         );
     }
 
-    /// WHY: upstream's `last_io_out` starts at 0 (io.c:113), so before the
+    /// WHY: upstream's `last_io_out` starts at 0 (io.c:116), so before the
     /// first write any lull has passed: a connection that has written
     /// nothing sends its keepalive at once, however long the lull.
     #[test]
@@ -736,8 +736,8 @@ mod keepalive_tests {
     }
 
     /// WHY: a read that needed input queues the keepalive upstream's
-    /// `maybe_send_keepalive(last_io_in, 0)` would (io.c:933-936,
-    /// io.c:1665-1668): one frame, written with the next output and not
+    /// `maybe_send_keepalive(last_io_in, 0)` would (io.c:997-1000,
+    /// io.c:1771-1773): one frame, written with the next output and not
     /// before, and only while nothing else is queued.
     #[test]
     fn a_read_queues_one_keepalive_before_the_first_write() {
@@ -754,8 +754,8 @@ mod keepalive_tests {
         assert_eq!(out, [0, 0, 0, 7, 2, 0, 0, 7, b'a', b'b']);
     }
 
-    /// WHY: io.c:1665 queues the empty frame only when `iobuf.msg` is empty
-    /// and `iobuf.out` holds no data, and io.c:933 only with `--timeout`.
+    /// WHY: io.c:1771 queues the empty frame only when `iobuf.msg` is empty
+    /// and `iobuf.out` holds no data, and io.c:997 only with `--timeout`.
     #[test]
     fn a_read_queues_no_keepalive_behind_pending_output_or_without_timeout() {
         let mut out: Vec<u8> = Vec::new();
@@ -777,7 +777,7 @@ mod keepalive_tests {
     }
 
     /// Once the lull has elapsed at a frame boundary, an empty MSG_DATA keepalive
-    /// is emitted, matching upstream `send_msg(MSG_DATA, "", 0, 0)` (io.c:1666).
+    /// is emitted, matching upstream `send_msg(MSG_DATA, "", 0, 0)` (io.c:629).
     #[test]
     fn lull_elapsed_emits_empty_msg_data() {
         let mut out: Vec<u8> = Vec::new();
@@ -802,7 +802,7 @@ mod keepalive_tests {
 
     /// When output is still buffered, the lull flushes the pending data instead
     /// of emitting an empty frame; the flush is itself the I/O that resets the
-    /// lull (upstream io.c:1667-1672).
+    /// lull (upstream io.c:1772-1777).
     #[test]
     fn lull_with_pending_data_flushes_instead_of_keepalive() {
         let mut out: Vec<u8> = Vec::new();
@@ -819,8 +819,8 @@ mod keepalive_tests {
     }
 
     /// Answering a protocol-29 keep-alive frame without `--timeout` replies
-    /// immediately: upstream's `allowed_lull` is 0 in that case (io.c:83,
-    /// io.c:1299), so `maybe_send_keepalive()` at rsync.c:389-390 always sends.
+    /// immediately: upstream's `allowed_lull` is 0 in that case (io.c:84,
+    /// io.c:1395), so `maybe_send_keepalive()` at rsync.c:394-395 always sends.
     #[test]
     fn answer_keepalive_without_timeout_replies_immediately() {
         let mut out: Vec<u8> = Vec::new();
@@ -833,7 +833,7 @@ mod keepalive_tests {
     }
 
     /// With `--timeout` configured, the reply is gated on the same lull as a
-    /// spontaneous keepalive (`now - last_io_out >= allowed_lull`, io.c:1659):
+    /// spontaneous keepalive (`now - last_io_out >= allowed_lull`, io.c:1765):
     /// nothing goes out before the half-interval elapses.
     #[test]
     fn answer_keepalive_with_unelapsed_lull_stays_silent() {
@@ -848,7 +848,7 @@ mod keepalive_tests {
     }
 
     /// Like the spontaneous path, an answer with data still buffered flushes
-    /// that data instead of emitting an empty frame (io.c:1665-1672).
+    /// that data instead of emitting an empty frame (io.c:1771-1777).
     #[test]
     fn answer_keepalive_flushes_pending_data_instead_of_empty_frame() {
         let mut out: Vec<u8> = Vec::new();
@@ -867,7 +867,7 @@ mod keepalive_tests {
     fn keepalive_resets_lull_timer() {
         let mut out: Vec<u8> = Vec::new();
         let mut w = MultiplexWriter::new(&mut out);
-        // A writer that never wrote has passed any lull (io.c:113), so the
+        // A writer that never wrote has passed any lull (io.c:116), so the
         // first call fires; the long lull makes the reset observable.
         w.set_allowed_lull(Some(Duration::from_secs(3600)));
         assert!(w.maybe_send_keepalive().unwrap(), "first call fires");
@@ -881,8 +881,8 @@ mod keepalive_tests {
 /// Tests for the framing guarantees the reserved-header buffer provides.
 ///
 /// The contract under test is upstream's, from io.c: the `MSG_DATA` header is
-/// back-filled inside the buffer before any syscall (io.c:775-776), a write
-/// that fits does no I/O (io.c:2478-2507), and nothing can be scheduled between
+/// back-filled inside the buffer before any syscall (io.c:814-815), a write
+/// that fits does no I/O (io.c:2613-2642), and nothing can be scheduled between
 /// a header and the end of its payload.
 #[cfg(test)]
 mod framing_tests {
@@ -950,7 +950,7 @@ mod framing_tests {
 
     /// Requirement 13: a write whose bytes fit performs no I/O at all, so N
     /// small writes cost exactly one underlying write at flush, not N.
-    /// upstream: io.c:2494-2495 - `write_buf()` reaches `perform_io()` only when
+    /// upstream: io.c:2622-2623 - `write_buf()` reaches `perform_io()` only when
     /// `out.len + len > out.size`.
     #[test]
     fn small_writes_cost_one_underlying_write_at_flush() {
@@ -1009,7 +1009,7 @@ mod framing_tests {
 
     /// WHY: upstream queues messages in `iobuf.msg`, apart from the data in
     /// `iobuf.out`, and writes the whole queue before the buffered data
-    /// (io.c:628-636 rule 2). A message neither ends the data run it was sent
+    /// (io.c:667-675 rule 2). A message neither ends the data run it was sent
     /// in nor waits behind it, so 3.5.1 frames messages ahead of earlier data.
     #[test]
     fn queued_messages_leave_ahead_of_buffered_data() {
@@ -1035,7 +1035,7 @@ mod framing_tests {
     }
 
     /// WHY: a data frame whose write stalled part-way is finished before any
-    /// queued message (io.c:628-636 rule 1), or the message would land inside
+    /// queued message (io.c:667-675 rule 1), or the message would land inside
     /// the frame and the peer would read it as payload.
     #[test]
     fn a_stalled_data_frame_finishes_before_queued_messages() {
@@ -1056,7 +1056,7 @@ mod framing_tests {
     }
 
     /// WHY: a sender whose message queue lacks room writes the queued
-    /// messages out and nothing else (io.c:1115-1117 `PIO_NEED_MSGROOM`); the
+    /// messages out and nothing else (io.c:1199-1201 `PIO_NEED_MSGROOM`); the
     /// buffered data keeps accumulating in its own run.
     #[test]
     fn a_full_message_queue_writes_only_the_messages() {
@@ -1098,7 +1098,7 @@ mod framing_tests {
     }
 
     /// The oversized-frame staging buffer must not stay resident: upstream keeps
-    /// steady-state memory bounded by never growing its buffers (io.c:582-598).
+    /// steady-state memory bounded by never growing its buffers (io.c:601-617).
     #[test]
     fn oversized_staging_buffer_is_released() {
         let mut writer = MultiplexWriter::new(StallingWriter::new(usize::MAX));
@@ -1112,8 +1112,8 @@ mod framing_tests {
     }
 
     /// WHY: upstream's run holds `iobuf.out`'s 65536 bytes, header included
-    /// (io.c:1567), and each write_buf() call is fit-checked on its own
-    /// (io.c:2487-2488). A literal's length prefix that still fits stays in
+    /// (io.c:1675), and each write_buf() call is fit-checked on its own
+    /// (io.c:2622-2623). A literal's length prefix that still fits stays in
     /// the current frame while its bytes open the next one, as 3.5.1 frames
     /// a whole-file send (token.c:323-324).
     #[test]

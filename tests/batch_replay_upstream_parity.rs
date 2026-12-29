@@ -1,6 +1,6 @@
 //! Cross-implementation parity suite for `--read-batch` replay.
 //!
-//! Upstream's batch model (batch.c, main.c:652-664): `--write-batch` records
+//! Upstream's batch model (batch.c, main.c:674-686): `--write-batch` records
 //! the stream-flags bitmap, the file list and every delta the receiver
 //! requested; `--read-batch` replays the file as `f_in` through the ordinary
 //! receiver with a local generator on a pipe. Equivalence therefore has two
@@ -43,7 +43,7 @@ const SEED_MTIME: i64 = 1_500_000_000;
 const SRC_MTIME: i64 = 1_600_000_000;
 
 /// An xattr a cell sets with a value over 32 bytes: the file list holds only
-/// its digest and the value follows the entry's record (xattrs.c:49, :651-703).
+/// its digest and the value follows the entry's record (xattrs.c:52, :654-706).
 const LONG_XATTR: &str = "user.oc_long";
 /// An xattr a cell sets with a value the file list holds whole.
 const SHORT_XATTR: &str = "user.oc_short";
@@ -494,7 +494,7 @@ fn replay_delete_parity_matches_upstream() {
 
 /// `--dirs` lists a subdirectory without its contents, so `--delete` leaves
 /// what it holds alone, in the replay of a batch as in the copy itself
-/// (flist.c:735-741, generator.c:417).
+/// (flist.c:752-758, generator.c:443).
 #[test]
 fn replay_delete_keeps_the_contents_of_directories_listed_by_dirs() {
     let build_src = |src: &Path| {
@@ -534,7 +534,7 @@ fn replay_delete_keeps_the_contents_of_directories_listed_by_dirs() {
 /// NOT replay one implementation's batch under the other: oc's local
 /// `--write-batch` re-encodes a synthetic flist (batch_setup.rs) whose hardlink
 /// group index uses base 0, whereas upstream's local `-aH` batch reserves ndx 0
-/// (`flist.c:3503`, incremental-recursion `ndx_start == 1`), so the group index
+/// (`flist.c:3606`, incremental-recursion `ndx_start == 1`), so the group index
 /// bases differ and cross-implementation replay of a hardlink batch is a
 /// distinct, pre-existing gap tracked separately. Each self cell is fully
 /// upstream-faithful and is what the reunified replay regressed.
@@ -723,7 +723,7 @@ fn replay_stats_transfer_totals_match_upstream() {
 /// the created-files count and the wire byte accounting.
 ///
 /// The byte counters and file-list times come from the recorded trailer
-/// (main.c:366-376), so both replays of one batch print the same values.
+/// (main.c:388-398), so both replays of one batch print the same values.
 #[test]
 fn replay_stats_file_counts_and_bytes_match_upstream() {
     let Some(harness) = ParityHarness::new(&build_basic_src, &build_basic_seed) else {
@@ -813,7 +813,7 @@ fn replay_up_to_date_is_a_noop_on_both() {
 }
 
 /// Upstream announces every batched update its local generator no longer
-/// wants: `(Skipping batched update for "NAME")` per receiver.c:980-991,
+/// wants: `(Skipping batched update for "NAME")` per receiver.c:1054-1065,
 /// printed at default verbosity with exit 0.
 #[test]
 fn replay_up_to_date_skipping_notices_match_upstream() {
@@ -854,7 +854,7 @@ fn redo_basis() -> Vec<u8> {
 /// `f2`'s source: the basis with four bytes moved so the rolling checksum is
 /// unchanged and, under `--checksum-seed=1`, so are the first two bytes of
 /// the seeded MD5 block sum - all of the strong sum a 700-byte file carries in
-/// the first pass (generator.c:784-791). The recording sender matches the
+/// the first pass (generator.c:838-845). The recording sender matches the
 /// stale block, the rebuilt file fails verification, and the file is redone
 /// with full-length sums, so the batch holds a resend row for `f2`.
 fn redo_source() -> Vec<u8> {
@@ -952,8 +952,8 @@ fn assert_replays_agree(
 }
 
 /// A recorded update that fails verification on replay is discarded and the
-/// recorded resend applies, as receiver.c:1342-1376 and we_want_redo()
-/// (receiver.c:753-770) do: exit 0 with `f2` holding the source. Under `-i`
+/// recorded resend applies, as receiver.c:1502-1538 and we_want_redo()
+/// (receiver.c:800-817) do: exit 0 with `f2` holding the source. Under `-i`
 /// the failure prints upstream's "(may try again)" warning.
 #[test]
 fn replay_applies_the_recorded_resend_after_a_failed_verification() {
@@ -978,7 +978,7 @@ fn replay_applies_the_recorded_resend_after_a_failed_verification() {
 }
 
 /// A resend row for a file the replaying generator did not want is skipped
-/// with upstream's "resend of" notice (receiver.c:980-991).
+/// with upstream's "resend of" notice (receiver.c:1054-1065).
 #[test]
 fn replay_skips_an_unwanted_resend_like_upstream() {
     let Some(harness) = redo_harness(REDO_RECORD_FLAGS) else {
@@ -994,7 +994,7 @@ fn replay_skips_an_unwanted_resend_like_upstream() {
 }
 
 /// A file the replaying generator asks for that the batch never updated is
-/// reported by no_batched_update() (receiver.c:738-751), exit 23. Recorded
+/// reported by no_batched_update() (receiver.c:785-798), exit 23. Recorded
 /// without INC_RECURSE: there rsync 3.5.2 hangs after the report.
 #[test]
 fn replay_reports_a_requested_file_the_batch_lacks_like_upstream() {
@@ -1016,7 +1016,7 @@ fn replay_reports_a_requested_file_the_batch_lacks_like_upstream() {
 
 /// A file that fails verification on replay, when the batch carries no
 /// resend for it, is reported as the next resend row passes it (we_want_redo,
-/// receiver.c:753-770), exit 23.
+/// receiver.c:800-817), exit 23.
 #[test]
 fn replay_reports_a_failed_file_the_batch_never_resends_like_upstream() {
     let Some(harness) = redo_harness(REDO_RECORD_FLAGS) else {
@@ -1210,7 +1210,7 @@ fn cross_impl_hardlink_batch_triple_parity() {
 /// size, and `new` is absent. Only the up-to-date files show a missing sum:
 /// the replay asks for them, and the batch holds no update for them.
 ///
-/// 0, 64 and 1024 bytes are exact MD4 block multiples (checksum.c:542).
+/// 0, 64 and 1024 bytes are exact MD4 block multiples (checksum.c:630).
 const CHECKSUM_SAME: &[(&str, usize)] = &[
     ("block", 64),
     ("empty", 0),
@@ -1219,7 +1219,7 @@ const CHECKSUM_SAME: &[(&str, usize)] = &[
 ];
 
 /// `sub` sorts before `sub-x` and `zz`, files of its own level: the order in
-/// which a protocol 28 list differs from a later one (flist.c:3814).
+/// which a protocol 28 list differs from a later one (flist.c:3906).
 fn build_checksum_src(src: &Path) {
     for name in ["sub-x", "zz"] {
         fs::write(src.join(name), b"after sub").expect("write after sub");
@@ -1286,7 +1286,7 @@ fn assert_checksum_batches_replay(harness: &ParityHarness, record_flags: &[&str]
 }
 
 /// The file list of a `-c` batch carries each file's sum, MD5 whatever the
-/// seed (flist.c:986-994, compat.c:414-416, checksum.c:419-554).
+/// seed (flist.c:1003-1011, compat.c:418-420, checksum.c:513-642).
 #[test]
 fn checksum_batch_replays_with_up_to_date_files() {
     for flags in [&[][..], &["--protocol=30"], &["--checksum-seed=7"]] {
@@ -1351,7 +1351,7 @@ fn checksum_batch_of_file_operands_replays_when_up_to_date() {
 
 /// Each record of a batch names its file by its place in the sorted list, and
 /// below protocol 29 that list sorts a directory as a plain name
-/// (flist.c:3796-3814). A record numbered by the later order names a directory.
+/// (flist.c:3888-3906). A record numbered by the later order names a directory.
 #[test]
 fn batch_file_numbers_follow_the_recorded_protocol() {
     let build = |src: &Path| {
@@ -1390,9 +1390,9 @@ fn build_relative_src(src: &Path) {
 }
 
 /// A `-R` operand puts each of its parent directories in the file list, once
-/// per operand prefix, and a leading `./` adds the root's "." (flist.c:2455-2513
-/// send_implied_dirs(), flist.c:2940-2942). A reader refuses a name whose
-/// parent the list does not hold (generator.c:1735-1758).
+/// per operand prefix, and a leading `./` adds the root's "." (flist.c:2532-2590
+/// send_implied_dirs(), flist.c:3017-3019). A reader refuses a name whose
+/// parent the list does not hold (generator.c:2076-2107).
 #[test]
 fn batch_of_relative_operands_replays() {
     for operands in [
@@ -1478,7 +1478,7 @@ fn batch_of_overlapping_relative_operands_replays() {
     }
 }
 
-/// No filter rule keeps an implied parent out of the list (flist.c:2468).
+/// No filter rule keeps an implied parent out of the list (flist.c:2545).
 #[test]
 fn batch_of_relative_operand_below_an_excluded_parent_replays() {
     for protocol in ["28", "29", "30", "32"] {
@@ -1494,8 +1494,8 @@ fn batch_of_relative_operand_below_an_excluded_parent_replays() {
 }
 
 /// From protocol 30 on `--no-implied-dirs` still lists the parents, flagged so
-/// that a reader leaves their attributes alone (flist.c:2780-2781,
-/// generator.c:1848). Below 30 rsync 3.5.2 cannot make this copy at all.
+/// that a reader leaves their attributes alone (flist.c:2857-2858,
+/// generator.c:2238). Below 30 rsync 3.5.2 cannot make this copy at all.
 #[test]
 fn batch_without_implied_dir_attributes_replays() {
     for protocol in ["30", "31", "32"] {
@@ -1531,7 +1531,7 @@ fn batch_without_implied_dir_attributes_replays() {
 
 /// `--delete` on a replay sweeps the operand's directory and never a parent it
 /// only implied: that parent goes out flagged as holding no content
-/// (flist.c:738-739).
+/// (flist.c:755-756).
 #[test]
 fn delete_on_replay_leaves_implied_parents_alone() {
     let seed = |seed: &Path| {
@@ -1664,9 +1664,9 @@ fn assert_harness_batches_replay(
 
 /// Operands that hold the same name put it in the file list twice. The reader
 /// clears one of the two and refuses a record that names the cleared one
-/// (flist.c:3609-3646, receiver.c:890-898); two `dir/` operands always share
+/// (flist.c:3701-3738, receiver.c:964-972); two `dir/` operands always share
 /// the name ".". A shared directory sends one merged list, under the first of
-/// the two (flist.c:2683-2697).
+/// the two (flist.c:2760-2774).
 ///
 /// The operand directories are old: a second "." whose time matches the
 /// destination's to the second changes nothing, so no record names it.
@@ -1720,7 +1720,7 @@ fn batch_of_operands_with_a_common_name_replays() {
 /// The entry the reader clears as a duplicate still brings its xattr list,
 /// and its long value has no record to follow. Each kept entry must get its
 /// own values, not those of a neighbour or of the cleared name
-/// (flist.c:2053-2074, receiver.c:890-898).
+/// (flist.c:2122-2143, receiver.c:964-972).
 #[cfg(feature = "xattr")]
 #[test]
 fn batch_of_operands_with_a_common_name_replays_each_files_xattrs() {

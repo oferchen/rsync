@@ -1,6 +1,6 @@
 //! Below protocol 30 the receiver infers content dirs from `--recursive`.
 //!
-//! upstream: flist.c:1486-1505 `recv_file_entry()` - an `XMIT_TOP_DIR` entry
+//! upstream: flist.c:1505-1524 `recv_file_entry()` - an `XMIT_TOP_DIR` entry
 //! sets `in_del_hier = recurse`, and only while it holds are the directories
 //! after it content dirs. `--delete` sweeps content dirs only, so a `-d`
 //! receiver that took every directory as content would empty the

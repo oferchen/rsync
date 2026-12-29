@@ -1,8 +1,8 @@
 //! A root daemon serves a module whose PARENT the drop identity cannot search.
 //!
 //! Upstream enters the module before it drops privileges: `change_dir()` into
-//! the module (clientserver.c:1059) and `module_dirfd = open(".")` (:1065) both
-//! run above the `setgid()`/`setuid()` at clientserver.c:1098/1123, and the
+//! the module (clientserver.c:1099) and `module_dirfd = open(".")` (:1105) both
+//! run above the `setgid()`/`setuid()` at clientserver.c:1138/1163, and the
 //! receiver then works with names relative to that working directory. A module
 //! owned by the drop identity (`nobody` for a root daemon with no `uid =`) is
 //! therefore served even when it sits under a 0700 directory `nobody` cannot
@@ -141,7 +141,7 @@ fn run_cell(cell: Cell) {
     );
     // The configured spelling. The link-dest cell reaches the module through
     // the operator's own (root-owned) symlink, which upstream follows
-    // (`open_no_attacker_symlinks`, util1.c:1351-1360) but never resolves in
+    // (`open_no_attacker_symlinks`, util1.c:1473-1482) but never resolves in
     // `module_dir`, so the real `module_dir` differs from the resolved
     // working directory the transfer is served from.
     let module_path = if matches!(cell, Cell::AbsoluteLinkDest) {
@@ -209,9 +209,9 @@ fn run_cell(cell: Cell) {
          0700 parent must not stop the push\nstderr:\n{stderr}"
     );
     if matches!(cell, Cell::AbsoluteLinkDest) {
-        // upstream: util1.c:1242-1249 re-roots the value at `module_dir`, the
+        // upstream: util1.c:1364-1371 re-roots the value at `module_dir`, the
         // configured path that entering the module leaves unchanged, and
-        // main.c:914 warns with it. Neither the served `.` nor the working
+        // main.c:971 warns with it. Neither the served `.` nor the working
         // directory it resolves to is the root an operator path is sanitized
         // against.
         let want = format!(
@@ -285,7 +285,7 @@ fn an_absolute_link_dest_is_re_rooted_at_the_real_module_dir() {
 /// directory `nobody` cannot search: opened that way the file would be passed
 /// over as unreadable, the files it hides sent, and those it protects deleted.
 ///
-/// upstream: exclude.c:785-847 setup_merge_file(), clientserver.c:1059
+/// upstream: exclude.c:785-847 setup_merge_file(), clientserver.c:1095
 #[test]
 fn rules_above_the_request_are_read_under_a_parent_nobody_cannot_search() {
     let Some(prefix) = as_root() else {
@@ -358,8 +358,8 @@ fn rules_above_the_request_are_read_under_a_parent_nobody_cannot_search() {
 /// served at all (`@ERROR: chdir failed`). Falling back to the absolute path
 /// instead reached the module through the very link the walk refused.
 ///
-/// upstream: util1.c:1351-1360 (`open_no_attacker_symlinks_dirfd`),
-/// clientserver.c:1059-1060 `path_failure()`
+/// upstream: util1.c:1473-1482 (`open_no_attacker_symlinks_dirfd`),
+/// clientserver.c:1099-1100 `path_failure()`
 #[test]
 fn a_module_path_through_another_uids_symlink_is_refused() {
     let Some(prefix) = as_root() else {

@@ -523,7 +523,7 @@ mod rsyncd_conf_corpus_tests {
 
         // tools/ci/rsyncd_conf_corpus.py captures each dump with the entry as
         // the working directory, which is where a relative `&include` /
-        // `&merge` resolves (params.c:419), so oc parses from there too.
+        // `&merge` resolves (params.c:436), so oc parses from there too.
         let original_cwd = std::env::current_dir().expect("cwd");
         let mut report = String::new();
         for entry in &entries {

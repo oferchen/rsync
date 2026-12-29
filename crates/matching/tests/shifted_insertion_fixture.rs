@@ -38,7 +38,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `target/interop/upstream-src/rsync-3.5.2/match.c:163-414` -
+//! - `target/interop/upstream-src/rsync-3.5.3/match.c:182-433` -
 //!   `hash_search()` and the `want_i` adjacent-block hint that aligned
 //!   shifted inserts must continue to satisfy.
 

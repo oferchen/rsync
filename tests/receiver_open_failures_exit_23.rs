@@ -3,15 +3,15 @@
 //! does:
 //!
 //! ```c
-//! /* receiver.c:465-468 - open_tmpfile() */
+//! /* receiver.c:486-489 - open_tmpfile() */
 //!         rsyserr(FERROR_XFER, errno, "mkstemp %s failed", full_fname(fnametmp));
 //!         return -1;
-//! /* receiver.c:1242-1261 - recv_files() */
+//! /* receiver.c:1386-1407 - recv_files() */
 //!         rsyserr(FERROR_XFER, errno, "open %s failed", full_fname(fnametmp));
 //!         ...
 //!         discard_receive_data(f_in, file);
 //!         continue;
-//! /* rsync.c:918-927 - finish_transfer() */
+//! /* rsync.c:999-1008 - finish_transfer() */
 //!         rsyserr(FERROR_XFER, errno, "%s %s -> \"%s\"", "rename", full_fname(fnametmp), fname);
 //!         return 0;
 //! ```

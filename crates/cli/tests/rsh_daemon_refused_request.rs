@@ -1,15 +1,15 @@
 //! A daemon started through a remote shell (`--server --daemon .`) that
 //! refuses its client before any transfer exits like rsync 3.5.2.
 //!
-//! upstream: every refusal in `exchange_protocols()` (clientserver.c:213-244)
+//! upstream: every refusal in `exchange_protocols()` (clientserver.c:236-267)
 //! and in `start_daemon()` - an invalid `#early_input=` length
-//! (clientserver.c:1551-1554), an unknown `#` command (:1568-1572) and an
-//! unknown module (:1574-1579) - writes its `@ERROR` line and returns -1, which
-//! `main()` returns (main.c:1978): the process exits 255 with nothing on
+//! (clientserver.c:1638-1641), an unknown `#` command (:1655-1659) and an
+//! unknown module (:1661-1666) - writes its `@ERROR` line and returns -1, which
+//! `main()` returns (main.c:2191): the process exits 255 with nothing on
 //! stderr. `start_daemon()` has no case for `@RSYNCD: EXIT`, so as a request
 //! line it is an unknown module. EOF inside the `#early_input=` payload is
-//! different: `read_buf()` (clientserver.c:1556) reaches `whine_about_eof()`
-//! (io.c:299-303), which prints one line and exits `RERR_STREAMIO` (12).
+//! different: `read_buf()` (clientserver.c:1643) reaches `whine_about_eof()`
+//! (io.c:305-309), which prints one line and exits `RERR_STREAMIO` (12).
 //!
 //! Every cell asserts the 3.5.2 result measured on glibc. When the 3.5.2
 //! oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required under
@@ -82,7 +82,7 @@ const EARLY_INPUT_EOF: [(&str, &[u8]); 2] = [
     ),
 ];
 
-/// upstream: io.c:299-301 - `stats.total_read` is still 0 because the lines
+/// upstream: io.c:305-307 - `stats.total_read` is still 0 because the lines
 /// before the payload were read by `read_line_old()`.
 const EOF_LINE: &str = "rsync: connection unexpectedly closed (0 bytes received so far) [Receiver]";
 

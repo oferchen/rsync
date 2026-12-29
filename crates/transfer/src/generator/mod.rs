@@ -54,16 +54,16 @@
 //!
 //! ## Upstream Reference
 //!
-//! - `flist.c:2739 send_file_list()` - top-level + initial segment dispatch.
+//! - `flist.c:2827 send_file_list()` - top-level + initial segment dispatch.
 //! - `flist.c:send_extra_file_list()` - per-directory sub-segments,
 //!   `MIN_FILECNT_LOOKAHEAD` throttling, `NDX_FLIST_EOF` finalization.
-//! - `sender.c:488 send_files()` - main send loop, calls into segment
+//! - `sender.c:542 send_files()` - main send loop, calls into segment
 //!   scheduling at the top and bottom of each iteration (lines 516 and 550).
-//! - `generator.c:2716 generate_files()` - peer side that consumes the
+//! - `generator.c:3246 generate_files()` - peer side that consumes the
 //!   segmented stream and drives signature/data exchange.
-//! - `receiver.c:811 recv_files()` - receiver-side counterpart to the
+//! - `receiver.c:858 recv_files()` - receiver-side counterpart to the
 //!   sender's segmented dispatch.
-//! - `compat.c:162 set_allow_inc_recurse()` - capability negotiation gate
+//! - `compat.c:167 set_allow_inc_recurse()` - capability negotiation gate
 //!   (`allow_inc_recurse` is cleared when `!recurse || use_qsort`, on a
 //!   receiver with `--delete-before`/`--delete-after`/`--delay-updates`/
 //!   `--prune-empty-dirs`, or on a server whose client did not send `i`).

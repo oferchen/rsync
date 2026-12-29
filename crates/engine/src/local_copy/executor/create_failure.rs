@@ -7,11 +7,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:2261-2265` - `recv_generator: failed to stat %s`
-//! - `generator.c:2490-2493` - `symlink %s -> "%s" failed`
-//! - `generator.c:2521-2522` - `mknod %s failed`
-//! - `hlink.c:486-487` - `link %s => %s failed`
-//! - `log.c:337-338` - `FERROR_XFER` sets `got_xfer_error`
+//! - `generator.c:2697-2703` - `recv_generator: failed to stat %s`
+//! - `generator.c:2972-2975` - `symlink %s -> "%s" failed`
+//! - `generator.c:2998-2999` - `mknod %s failed`
+//! - `hlink.c:500-501` - `link %s => %s failed`
+//! - `log.c:606-607` - `FERROR_XFER` sets `got_xfer_error`
 
 use std::io;
 use std::path::Path;

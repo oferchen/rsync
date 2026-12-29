@@ -267,7 +267,7 @@ fn a_special_file_is_creatable_under_the_worker_filter() {
 /// the worker filter.
 ///
 /// `--delay-updates` substitutes the implicit `.~tmp~` partial directory
-/// (upstream `options.c:2627-2628`), which puts the receiver on a strictly
+/// (upstream `options.c:3052-3053`), which puts the receiver on a strictly
 /// larger set of operations than a plain push: it creates a staging
 /// directory, opens the temp through the operator-path fallback rather
 /// than the destination sandbox, moves the pre-image aside for
@@ -330,7 +330,7 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
             step
         };
 
-        // upstream: util1.c:1614-1629 handle_partial_dir(PDIR_CREATE).
+        // upstream: util1.c:1736-1751 handle_partial_dir(PDIR_CREATE).
         // The receiver creates this through the ownership walk, so the probe
         // calls the same primitive rather than `std::fs::create_dir_all`:
         // glibc lowers `mkdir()` to the legacy `mkdir(2)` on x86_64, which
@@ -340,7 +340,7 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
         if let Err(e) = fast_io::operator_mkdir(&staging, 0o777) {
             return report(10, &e);
         }
-        // upstream: receiver.c:448 open_tmpfile() -> secure_mkstemp().
+        // upstream: receiver.c:469 open_tmpfile() -> secure_mkstemp().
         // The temp's parent is the staging dir, not the destination root,
         // so this takes the operator-path fallback rather than the
         // destination `DirSandbox` the plain push uses.
@@ -351,7 +351,7 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
         ) {
             return report(11, &e);
         }
-        // upstream: receiver.c:710 make_backup(fname, False) - the delayed
+        // upstream: receiver.c:755 make_backup(fname, False) - the delayed
         // sweep's own backup tier. `operator_rename` is the ownership walk
         // plus `renameat`, which is the syscall shape the allowlist has to
         // admit; the confinement variant the sweep uses adds a root check in
@@ -359,7 +359,7 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
         if let Err(e) = fast_io::operator_rename(&destination, &backup, true) {
             return report(12, &e);
         }
-        // upstream: receiver.c:723 do_rename_at(partialptr, fname). The sweep
+        // upstream: receiver.c:768 do_rename_at(partialptr, fname). The sweep
         // issues this through the ownership walk (`operator_rename`), so the
         // probe does too: a bare `std::fs::rename` reaches glibc's wrapper,
         // lowered to the legacy `rename(2)` on x86_64, which this allowlist
@@ -430,7 +430,7 @@ fn drop_root_to_probe_identity() -> io::Result<(u32, u32)> {
 ///
 /// The receiver decides whether it may set a file's group from
 /// `metadata::group_is_settable`, which mirrors upstream `is_in_group()`
-/// (uidlist.c:195-239) and lists the groups with `getgroups(2)`. Under the
+/// (uidlist.c:236-280) and lists the groups with `getgroups(2)`. Under the
 /// worker filter a missing `getgroups` rule fails that call with `EPERM`, the
 /// gate concludes "not a member", and every chown to a supplementary group is
 /// skipped while the transfer still exits 0.

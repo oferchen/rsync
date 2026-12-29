@@ -29,8 +29,8 @@ use super::apply_acls_from_receiver_cache;
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:1943` - `F_HLINK_NOT_FIRST(file)` check
-/// - `hlink.c:300` - `hard_link_check()` called for non-first entries
+/// - `generator.c:2383` - `F_HLINK_NOT_FIRST(file)` check
+/// - `hlink.c:307` - `hard_link_check()` called for non-first entries
 pub(super) fn is_hardlink_follower(entry: &FileEntry) -> bool {
     entry.hlinked() && !entry.hlink_first()
 }
@@ -39,7 +39,7 @@ pub(super) fn is_hardlink_follower(entry: &FileEntry) -> bool {
 ///
 /// Returns `true` when the destination file matches the source entry (skip transfer).
 ///
-/// Follows upstream `generator.c:667 quick_check_ok()` evaluation order:
+/// Follows upstream `generator.c:713 quick_check_ok()` evaluation order:
 /// 1. Size mismatch - always needs transfer
 /// 2. `always_checksum` - compute file checksum and compare (ignores mtime)
 /// 3. `size_only` - size matched, skip transfer
@@ -48,7 +48,7 @@ pub(super) fn is_hardlink_follower(entry: &FileEntry) -> bool {
 ///
 /// Note: `-t`/`--times` affects only whether mtime is *applied* to the
 /// destination, never whether this quick-check compares it (upstream
-/// `generator.c:648` gates solely on `ignore_times`).
+/// `generator.c:731` gates solely on `ignore_times`).
 pub(super) fn quick_check_matches(
     entry: &FileEntry,
     dest_path: &Path,
@@ -58,11 +58,11 @@ pub(super) fn quick_check_matches(
     always_checksum: Option<protocol::ChecksumAlgorithm>,
     modify_window: ModifyWindow,
 ) -> bool {
-    // upstream: generator.c:671 - size check first
+    // upstream: generator.c:717 - size check first
     if dest_meta.len() != entry.size() {
         return false;
     }
-    // upstream: generator.c:676-680 - always_checksum compares file checksums
+    // upstream: generator.c:722-726 - always_checksum compares file checksums
     // instead of relying on mtime. Takes priority over size_only and ignore_times.
     if let Some(algorithm) = always_checksum {
         return match entry.checksum() {
@@ -72,17 +72,17 @@ pub(super) fn quick_check_matches(
             None => false,
         };
     }
-    // upstream: generator.c:682-683 - `if (size_only) return 1;` after size match
+    // upstream: generator.c:728-729 - `if (size_only) return 1;` after size match
     if size_only {
         return true;
     }
-    // upstream: generator.c:685-686 - `if (ignore_times) return 0;` forces transfer
+    // upstream: generator.c:731-732 - `if (ignore_times) return 0;` forces transfer
     if ignore_times {
         return false;
     }
-    // upstream: generator.c:688 - `mtime_differs()` -> `same_time()` applies the
+    // upstream: generator.c:734 - `mtime_differs()` -> `same_time()` applies the
     // `--modify-window` tolerance. A negative window compares nanoseconds too
-    // (util1.c:1748), so pass the sub-second component from both sides.
+    // (util1.c:1871), so pass the sub-second component from both sides.
     #[cfg(unix)]
     {
         modify_window.same_time(
@@ -150,7 +150,7 @@ pub(super) fn dest_mtime_newer(
 /// devices both count as `FT_DEVICE` and fifo vs socket both count as
 /// `FT_SPECIAL`.
 ///
-/// upstream: generator.c:651 - `get_file_type()`.
+/// upstream: generator.c:697 - `get_file_type()`.
 fn file_type_category(mode: u32) -> Option<u8> {
     use protocol::flist::FileType;
     FileType::from_mode(mode).map(|ft| match ft {
@@ -172,7 +172,7 @@ fn file_type_category(mode: u32) -> Option<u8> {
 /// source; a type mismatch (e.g. dest symlink vs source regular file) always
 /// transfers.
 ///
-/// upstream: generator.c:2176-2177 - `update_only > 0 && statret == 0
+/// upstream: generator.c:2579-2580 - `update_only > 0 && statret == 0
 /// && stype == ftype && file->modtime - sx.st.st_mtime < modify_window`.
 pub(super) fn dest_type_matches_source(dest_path: &Path, source_entry: &FileEntry) -> bool {
     let Some(source_category) = file_type_category(source_entry.mode()) else {
@@ -215,7 +215,7 @@ fn mode_from_metadata(meta: &fs::Metadata) -> u32 {
 
 /// The strength of an alternate-basis match, mirroring upstream's `match_level`.
 ///
-/// Upstream `try_dests_reg` (generator.c:1110) tracks a `match_level` while
+/// Upstream `try_dests_reg` (generator.c:1388) tracks a `match_level` while
 /// scanning `basis_dir[]`. Level 0 (nothing found) is the absence of a match:
 ///
 /// - [`MatchLevel::Basis`] = upstream match_level 1: a regular file that fails
@@ -231,7 +231,7 @@ fn mode_from_metadata(meta: &fs::Metadata) -> u32 {
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:1082-1102` - the `match_level` state machine and `best_match`
+/// - `generator.c:1399-1421` - the `match_level` state machine and `best_match`
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum MatchLevel {
     /// upstream match_level 1: a regular file that fails the quick check.
@@ -259,7 +259,7 @@ struct ReferenceMatch<'a> {
 /// the basis path is absolute, and the symlink opt-out. The first two are
 /// session facts and are answered here; the third is per-path and is answered
 /// by [`BasisTrust::arm_for`]; the fourth is answered inside the walk itself,
-/// exactly where upstream answers it (`syscall.c:434-436`, at the top of
+/// exactly where upstream answers it (`syscall.c:505-507`, at the top of
 /// `ona_open()`), so it is deliberately not restated at this predicate.
 ///
 /// Spelled as a three-state type rather than a `bool` because the middle state
@@ -268,23 +268,23 @@ struct ReferenceMatch<'a> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/generator.c:999-1102` `basis_link_stat()` - the arm selection.
+/// - `generator.c:1094-1207` `basis_link_stat()` - the arm selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BasisTrust {
     /// Not a daemon: a local, SSH-server, or `rsync://`-CLIENT receiver.
     ///
-    /// upstream: `generator.c:1016` - the `!am_daemon && am_root >= 0 &&
+    /// upstream: `generator.c:1111` - the `!am_daemon && am_root >= 0 &&
     /// !symlink_optout_allowed()` arm.
     LocalReceiver,
     /// A daemon serving a module WITHOUT a per-module `chroot()`.
     ///
-    /// upstream: `generator.c:1041` - `am_daemon && !am_chrooted && path[0] ==
+    /// upstream: `generator.c:1144` - `am_daemon && !am_chrooted && path[0] ==
     /// '/' && !symlink_optout_allowed()`.
     NonChrootedDaemon,
     /// A daemon serving a module inside a per-module `chroot()`.
     ///
-    /// upstream: `generator.c:1083` selects `secure_relative_dirfd()` for a
-    /// RELATIVE basis here, and `generator.c:1064` the plain `link_stat()` for
+    /// upstream: `generator.c:1188` selects `secure_relative_dirfd()` for a
+    /// RELATIVE basis here, and `generator.c:1206` the plain `link_stat()` for
     /// an absolute one. oc models only the latter; see [`BasisArm::PlainStat`].
     ChrootedDaemon,
 }
@@ -310,7 +310,7 @@ pub(super) enum BasisArm {
     /// Stat the basis by path (arm 4, the trailing plain `link_stat()`).
     ///
     /// oc reaches this for a chrooted daemon on BOTH an absolute and a relative
-    /// basis. Upstream's arm 3 (`generator.c:1083` - a chrooted daemon with an
+    /// basis. Upstream's arm 3 (`generator.c:1188` - a chrooted daemon with an
     /// inner `/./` module boundary resolving a RELATIVE basis through
     /// `secure_relative_open()`) has no oc counterpart yet; that gap is a
     /// separate, named one and is not what this type papers over.
@@ -333,7 +333,7 @@ impl BasisTrust {
     /// directory and so is a property of the process - unlike a module's
     /// `insecure links` directive, which is per-connection policy.
     ///
-    /// upstream: `generator.c:1016` / `:1004` / `:1046` - the three guarded arms.
+    /// upstream: `generator.c:1111` / `:1144` / `:1188` - the three guarded arms.
     #[must_use]
     pub(super) const fn for_receiver(am_daemon: bool, am_chrooted: bool) -> Self {
         if !am_daemon {
@@ -367,8 +367,8 @@ impl BasisTrust {
     /// `link-dest-relative-basis` regression, whose manifest row passes on both
     /// pipe legs.
     ///
-    /// upstream: `generator.c:1034-1038` - the comment that spells out exactly
-    /// this split, and the `path[0] == '/'` term at `generator.c:1004`.
+    /// upstream: `generator.c:1137-1141` - the comment that spells out exactly
+    /// this split, and the `path[0] == '/'` term at `generator.c:1144`.
     #[must_use]
     #[cfg(unix)]
     pub(super) fn arm_for(self, path: &Path) -> BasisArm {
@@ -399,7 +399,7 @@ mod basis_trust_tests {
     /// like. This covers the `rsync://` CLIENT too: `am_daemon` is false there,
     /// even though the transfer is a daemon connection.
     ///
-    /// upstream: `rsync-3.5.2/generator.c:1016` - `!am_daemon` selects the
+    /// upstream: `generator.c:1111` - `!am_daemon` selects the
     /// ownership walk.
     #[test]
     fn a_non_daemon_receiver_walks_the_basis_parent() {
@@ -415,7 +415,7 @@ mod basis_trust_tests {
     /// symlink pointing out of the module and so is trusted-OWNED - the
     /// ownership rule alone cannot refuse it.
     ///
-    /// upstream: `rsync-3.5.2/generator.c:1041-1055`.
+    /// upstream: `generator.c:1144-1158`.
     #[test]
     fn a_non_chrooted_daemon_confines_an_absolute_basis_to_the_module() {
         let trust = BasisTrust::for_receiver(true, false);
@@ -431,7 +431,7 @@ mod basis_trust_tests {
     /// "confine everything" predicate would pass the test above and break
     /// `--link-dest=../01` (#915/#930).
     ///
-    /// upstream: `rsync-3.5.2/generator.c:1041` - the `path[0] == '/'` term.
+    /// upstream: `generator.c:1144` - the `path[0] == '/'` term.
     #[test]
     fn a_non_chrooted_daemon_keeps_the_plain_stat_for_a_relative_basis() {
         let trust = BasisTrust::for_receiver(true, false);
@@ -444,8 +444,8 @@ mod basis_trust_tests {
     /// chroot is the confinement there. Without this the ownership walk would
     /// start applying to a shape upstream leaves alone.
     ///
-    /// upstream: `rsync-3.5.2/generator.c:1041` (`!am_chrooted`) and
-    /// `generator.c:1064` (the fall-through).
+    /// upstream: `generator.c:1144` (`!am_chrooted`) and
+    /// `generator.c:1206` (the fall-through).
     #[test]
     fn a_chrooted_daemon_falls_through_to_the_plain_stat() {
         let trust = BasisTrust::for_receiver(true, true);
@@ -463,8 +463,8 @@ mod basis_trust_tests {
     /// `served_module_root()` is the fact that distinguishes them: `None` on the
     /// client, `Some(root)` in the serving process.
     ///
-    /// upstream: `clientserver.c:1097` - `am_daemon` is the serving process
-    /// only; `rsync-3.5.2/generator.c:1016` reads that same global.
+    /// upstream: `clientserver.c:1133` - `am_daemon` is the serving process
+    /// only; `generator.c:1111` reads that same global.
     #[test]
     fn an_rsync_client_is_not_a_daemon_receiver() {
         install_local_session(LocalInsecureLinks::from_local_flag(false), None);
@@ -555,20 +555,20 @@ mod basis_trust_tests {
 /// The symlink opt-out (`insecure links = yes` / `--insecure-links`) is not
 /// tested here. Upstream tests it at each arm, but it reads the same global the
 /// walk itself reads: `ona_open()` short-circuits to a legacy symlink-following
-/// open before any root is consulted (`syscall.c:380-382`), which
+/// open before any root is consulted (`syscall.c:505-507`), which
 /// `fast_io::owner_walk` mirrors. Under an opt-out every walking arm therefore
 /// already degenerates to the plain resolution arm 4 performs, and restating
 /// the test here would be a second copy of one policy.
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/generator.c:1016-1027` `basis_link_stat()` arm 1 - the
+/// - `generator.c:1111-1130` `basis_link_stat()` arm 1 - the
 ///   non-daemon receiver: `owner_walk_parent()` for the parent components, then
 ///   `link_stat_at()` on the leaf through the returned descriptor.
-/// - `rsync-3.5.2/generator.c:1041-1055` arm 2 - the same walk with
+/// - `generator.c:1144-1158` arm 2 - the same walk with
 ///   `operator_path_resolve = 1`, for a non-chrooted daemon's ABSOLUTE basis.
-/// - `rsync-3.5.2/generator.c:1101` - the trailing plain `link_stat()`.
-/// - `rsync-3.5.2/syscall.c:773` `owner_walk_parent()` - the walk itself.
+/// - `generator.c:1206` - the trailing plain `link_stat()`.
+/// - `syscall.c:980` `owner_walk_parent()` - the walk itself.
 #[cfg(unix)]
 fn basis_stat(path: &Path, trust: BasisTrust) -> Option<fs::Metadata> {
     match trust.arm_for(path) {
@@ -593,7 +593,7 @@ fn basis_stat(path: &Path, _trust: BasisTrust) -> Option<fs::Metadata> {
 ///
 /// Upstream keeps the FIRST directory that reaches the highest `match_level`: a
 /// later directory only wins by strictly exceeding the current level, and a
-/// level-3 (attrs-exact) match ends the scan immediately (generator.c:1096-1099).
+/// level-3 (attrs-exact) match ends the scan immediately (generator.c:1416-1417).
 /// Directories whose basis file is missing, non-regular, or fails
 /// `quick_check_ok` contribute at most match_level 1 and are ignored here.
 ///
@@ -601,18 +601,18 @@ fn basis_stat(path: &Path, _trust: BasisTrust) -> Option<fs::Metadata> {
 /// never followed - not even under `--copy-links`. `basis_link_stat()` does
 /// call `link_stat_at()`, which dispatches to `stat` when `copy_links` is set,
 /// but it only ever runs on the receiving side, and `do_recv()` clears
-/// `copy_links` before forking the generator (main.c:1024). The flag is
+/// `copy_links` before forking the generator (main.c:1082). The flag is
 /// therefore unobservable here: a basis symlink makes the basis look absent and
 /// the file transfers normally, which is also what keeps a peer-named entry
 /// from turning an operator's basis dir into a read oracle.
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:1082-1102` - the `do { ... } while (basis_dir[++j])` scan
-/// - `generator.c:1084` - `basis_link_stat()` + `!S_ISREG` filter
-/// - `generator.c:1090` - `quick_check_ok` gate (below it stays match_level 1)
-/// - `generator.c:1096` - `unchanged_attrs()` promotes to match_level 3
-/// - `main.c:1024` - `do_recv()` zeroes `copy_links` for the receiving side
+/// - `generator.c:1399-1421` - the `do { ... } while (basis_dir[++j])` scan
+/// - `generator.c:1189` - `basis_link_stat()` + `!S_ISREG` filter
+/// - `generator.c:1314` - `quick_check_ok` gate (below it stays match_level 1)
+/// - `generator.c:1316` - `unchanged_attrs()` promotes to match_level 3
+/// - `main.c:1082` - `do_recv()` zeroes `copy_links` for the receiving side
 #[allow(clippy::too_many_arguments)]
 fn best_reference_match<'a>(
     entry: &FileEntry,
@@ -633,7 +633,7 @@ fn best_reference_match<'a>(
             _ => continue,
         };
 
-        // upstream: generator.c:1121-1127 - a basis that fails quick_check_ok is
+        // upstream: generator.c:1312-1314 - a basis that fails quick_check_ok is
         // match_level 1 (a delta basis). unchanged_attrs() then distinguishes
         // level 3 (every preserved attr equal) from level 2 (content matches,
         // attrs differ). `metadata_unchanged` is oc's `unchanged_attrs`.
@@ -653,7 +653,7 @@ fn best_reference_match<'a>(
             MatchLevel::Content
         };
 
-        // upstream: generator.c:1123-1136 - best_match keeps the first dir at the
+        // upstream: generator.c:1412-1417 - best_match keeps the first dir at the
         // highest level; only a strictly higher level replaces it.
         if best.as_ref().is_none_or(|b| level > b.level) {
             let exact = level == MatchLevel::Exact;
@@ -662,7 +662,7 @@ fn best_reference_match<'a>(
                 ref_path,
                 level,
             });
-            // upstream: generator.c:1136 - break as soon as a level-3 match is found.
+            // upstream: generator.c:1417 - break as soon as a level-3 match is found.
             if exact {
                 break;
             }
@@ -674,7 +674,7 @@ fn best_reference_match<'a>(
 /// Reports whether a reference directory holds `entry`'s content, so that
 /// [`try_reference_dest`] would settle it without a transfer. Reads only.
 ///
-/// upstream: generator.c:1151-1226 - `try_dests_reg()` returns -2 from
+/// upstream: generator.c:1436-1500 - `try_dests_reg()` returns -2 from
 /// match_level 2 up, in a dry run too.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reference_stands_in(
@@ -739,11 +739,11 @@ pub(super) enum ReferenceOutcome {
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:1073` - `try_dests_reg()` iterates `basis_dir[]`
-/// - `generator.c:1114` - match_level 3 (non-`COPY_DEST`): link-dest hard-links,
+/// - `generator.c:1388` - `try_dests_reg()` iterates `basis_dir[]`
+/// - `generator.c:1436` - match_level 3 (non-`COPY_DEST`): link-dest hard-links,
 ///   compare-dest skips; `COPY_DEST` falls through to the copy path
-/// - `generator.c:1136-1137` - hard-link failure does `goto try_a_copy`
-/// - `generator.c:1161-1190` - match_level >= 2 copies via `copy_altdest_file()`
+/// - `generator.c:1456-1457` - hard-link failure does `goto try_a_copy`
+/// - `generator.c:1473-1501` - match_level >= 2 copies via `copy_altdest_file()`
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_reference_dest(
     entry: &FileEntry,
@@ -778,7 +778,7 @@ pub(super) fn try_reference_dest(
     ) else {
         return ReferenceOutcome::Unmatched;
     };
-    // upstream: generator.c:1226 - a level-1 match is returned as a basis.
+    // upstream: generator.c:1500 - a level-1 match is returned as a basis.
     if best.level == MatchLevel::Basis {
         return ReferenceOutcome::Basis;
     }
@@ -797,7 +797,7 @@ pub(super) fn try_reference_dest(
                 acl_id_map,
             );
         };
-    // upstream: rsync.c:905-918 - finish_transfer() runs set_file_attrs() on
+    // upstream: rsync.c:965-999 - finish_transfer() runs set_file_attrs() on
     // the temp with no prior stat, as for any newly received file.
     let copy = |apply: &mut dyn FnMut(&Path, Option<fast_io::EntryMetadata>, &mut XferErrors),
                 errors: &mut XferErrors| {
@@ -812,7 +812,7 @@ pub(super) fn try_reference_dest(
     };
     let created = match best.ref_dir.kind {
         ReferenceDirectoryKind::Compare => {
-            // upstream: generator.c:1186-1192 - a COMPARE_DEST match at level 3 is
+            // upstream: generator.c:1463-1467 - a COMPARE_DEST match at level 3 is
             // already correct, so the file finishes with no local copy and the
             // destination stays absent. At level 2 (attrs differ) it falls
             // through to copy_altdest_file so the destination reflects the
@@ -823,9 +823,9 @@ pub(super) fn try_reference_dest(
             copy(&mut apply, xfer_errors)
         }
         ReferenceDirectoryKind::Link => {
-            // upstream: generator.c:1151-1183 - LINK_DEST hard-links only at
+            // upstream: generator.c:1436-1461 - LINK_DEST hard-links only at
             // level 3 (unchanged_attrs). A level-2 match, or a hard-link that
-            // fails, copies instead (generator.c:1136-1137 `goto try_a_copy`),
+            // fails, copies instead (generator.c:1456-1457 `goto try_a_copy`),
             // leaving the read-only reference inode untouched.
             if best.level == MatchLevel::Exact
                 && link_reference(target, &best.ref_path, relative_path)
@@ -843,7 +843,7 @@ pub(super) fn try_reference_dest(
             }
         }
         ReferenceDirectoryKind::Copy => {
-            // upstream: generator.c:1151 (COPY_DEST bypasses the level-3 skip)
+            // upstream: generator.c:1436 (COPY_DEST bypasses the level-3 skip)
             // + 1161 - COPY_DEST copies the basis file at both level 2 and 3.
             copy(&mut apply, xfer_errors)
         }
@@ -860,11 +860,11 @@ pub(super) fn try_reference_dest(
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:656-665` - `FT_SYMLINK`: `do_readlink()` then `strcmp()`
+/// - `generator.c:739-748` - `FT_SYMLINK`: `do_readlink()` then `strcmp()`
 ///   against `F_SYMLINK(file)`.
-/// - `generator.c:670-673` - `FT_SPECIAL`: `BITS_EQUAL(file->mode, st_mode,
+/// - `generator.c:753-756` - `FT_SPECIAL`: `BITS_EQUAL(file->mode, st_mode,
 ///   _S_IFMT)` distinguishes fifo from socket.
-/// - `generator.c:674-679` - `FT_DEVICE`: `st_rdev == MAKEDEV(major, minor)`.
+/// - `generator.c:757-762` - `FT_DEVICE`: `st_rdev == MAKEDEV(major, minor)`.
 #[cfg(unix)]
 pub(super) enum NonRegularBasis<'a> {
     /// A symlink entry: identical when the basis link resolves to `target`.
@@ -888,7 +888,7 @@ pub(super) enum NonRegularBasis<'a> {
 /// source non-regular entry, mirroring upstream `quick_check_ok` for the
 /// matching `filetype` plus the preceding `get_file_type()` category test.
 ///
-/// The category test (`generator.c:1229` - `ftype != get_file_type(st_mode)`)
+/// The category test (`generator.c:1543` - `ftype != get_file_type(st_mode)`)
 /// requires the basis be the same coarse type; `quick_check_ok` then applies the
 /// per-type identity comparison. Any read failure (missing basis, unreadable
 /// link) reports `false`.
@@ -902,12 +902,12 @@ fn nonregular_identity_matches(
 
     let ft = ref_meta.file_type();
     match *basis {
-        // upstream: generator.c:693-702 - a symlink basis must itself be a
+        // upstream: generator.c:739-748 - a symlink basis must itself be a
         // symlink whose target string equals the source link's target.
         NonRegularBasis::Symlink { target } => {
             ft.is_symlink() && fs::read_link(ref_path).is_ok_and(|t| t == target)
         }
-        // upstream: generator.c:707-710 - fifo vs socket is distinguished by the
+        // upstream: generator.c:753-756 - fifo vs socket is distinguished by the
         // S_IFMT bits, so a socket source never matches a fifo basis (or vice
         // versa) even though both collapse to FT_SPECIAL.
         NonRegularBasis::Special { is_socket } => {
@@ -917,7 +917,7 @@ fn nonregular_identity_matches(
                 ft.is_fifo()
             }
         }
-        // upstream: generator.c:711-716 - a device basis matches on rdev alone;
+        // upstream: generator.c:757-762 - a device basis matches on rdev alone;
         // both block and char nodes share the FT_DEVICE category, so the type
         // test only requires the basis be some device node.
         NonRegularBasis::Device { rdev } => {
@@ -952,12 +952,12 @@ fn nonregular_identity_matches(
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:1205-1316` - `try_dests_non()`
-/// - `generator.c:1225-1315` - the `basis_dir[]` match_level scan and `-2`
+/// - `generator.c:1518-1631` - `try_dests_non()`
+/// - `generator.c:1538-1630` - the `basis_dir[]` match_level scan and `-2`
 ///   (compare-dest skip / link-dest done) versus `>= 0` return
-/// - `generator.c:1261-1293` - `do_link_at()` hard-links the basis node at
+/// - `generator.c:1576-1608` - `do_link_at()` hard-links the basis node at
 ///   match_level 3 then `goto cleanup` (no `set_file_attrs`, attrs already equal)
-/// - `generator.c:1979` (symlinks), `2065` (specials/devices) - the
+/// - `generator.c:2419` (symlinks), `2065` (specials/devices) - the
 ///   `else if (basis_dir[0] != NULL)` call site, reached only when the
 ///   destination is absent (`statret != 0`)
 #[cfg(unix)]
@@ -975,19 +975,19 @@ pub(super) fn try_reference_dest_non(
     }
 
     let relative_path = entry.path();
-    // upstream: generator.c:1262-1283 - scan basis_dir[] and keep the strongest
+    // upstream: generator.c:1538-1560 - scan basis_dir[] and keep the strongest
     // match. For a non-regular file only match_level 3 (identity + every
     // preserved attribute equal) alters the on-disk result, so find the first
     // basis dir reaching it. Levels 1 and 2 fall through to normal creation.
     let matched = reference_directories.iter().find_map(|ref_dir| {
         let ref_path = ref_dir.path.join(relative_path);
-        // upstream: generator.c:1264 - basis_link_stat(cmpbuf, &sxp->st) lstats the
+        // upstream: generator.c:1541 - basis_link_stat(cmpbuf, &sxp->st) lstats the
         // basis so a basis symlink is inspected, not its target.
         let ref_meta = fs::symlink_metadata(&ref_path).ok()?;
         if !nonregular_identity_matches(basis, &ref_path, &ref_meta) {
             return None;
         }
-        // upstream: generator.c:1278 - unchanged_attrs() promotes to match_level
+        // upstream: generator.c:1555 - unchanged_attrs() promotes to match_level
         // 3; `metadata_unchanged` is oc's equivalent.
         if !metadata_unchanged(
             entry,
@@ -1004,11 +1004,11 @@ pub(super) fn try_reference_dest_non(
     };
 
     match kind {
-        // upstream: generator.c:1349 - a COMPARE_DEST level-3 match returns -2;
+        // upstream: generator.c:1627 - a COMPARE_DEST level-3 match returns -2;
         // `if (alt_dest_type != COPY_DEST) goto cleanup` leaves the destination
         // absent because the file is already correct in the reference tree.
         ReferenceDirectoryKind::Compare => true,
-        // upstream: generator.c:1298-1330 - LINK_DEST hard-links the basis node.
+        // upstream: generator.c:1576-1608 - LINK_DEST hard-links the basis node.
         ReferenceDirectoryKind::Link => {
             let dest_path = dest_dir.join(relative_path);
             fast_io::linkat_via_sandbox_or_fallback(
@@ -1020,7 +1020,7 @@ pub(super) fn try_reference_dest_non(
             )
             .is_ok()
         }
-        // upstream: generator.c:2016/2065 - COPY_DEST (and any non-level-3 match)
+        // upstream: generator.c:2419/2509 - COPY_DEST (and any non-level-3 match)
         // falls through to atomic_create, which materialises the node from the
         // flist entry. There is no payload to copy for a non-regular file.
         ReferenceDirectoryKind::Copy => false,
@@ -1046,10 +1046,10 @@ pub(super) fn try_reference_dest_non(
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:984-987` - `finish_transfer()` on the copy
-/// - `rsync.c:685-687`, `:784`, `:814-816` - `set_file_attrs()`'s
+/// - `generator.c:1054-1057` - `finish_transfer()` on the copy
+/// - `rsync.c:697-699`, `:812`, `:845-847` - `set_file_attrs()`'s
 ///   `rsyserr(FERROR_XFER, ...)` arms
-/// - `rsync.c:582-597`, `:800` - `set_acl()` runs off the held fd
+/// - `rsync.c:585-600`, `:828` - `set_acl()` runs off the held fd
 #[allow(clippy::too_many_arguments)]
 fn apply_altdest_metadata(
     entry: &FileEntry,
@@ -1086,7 +1086,7 @@ fn apply_altdest_metadata(
 /// Used by `--checksum` (`-c`) mode to compare file contents instead of
 /// mtime+size quick-check. Returns `true` when checksums match (skip transfer).
 ///
-/// upstream: checksum.c:419 `file_checksum()` - plain hash, no seed
+/// upstream: checksum.c:513 `file_checksum()` - plain hash, no seed
 fn file_checksum_matches(
     path: &Path,
     file_size: u64,
@@ -1097,7 +1097,7 @@ fn file_checksum_matches(
         return false;
     };
     let mut hasher = ChecksumVerifier::for_algorithm(algorithm);
-    // upstream: rsync.h:160 MAX_MAP_SIZE = 256*1024
+    // upstream: rsync.h:162 MAX_MAP_SIZE = 256*1024
     let mut buf = vec![0u8; 256 * 1024];
     let mut remaining = file_size;
     while remaining > 0 {
@@ -1163,10 +1163,10 @@ mod io_uring_linkat_tests {
 
 /// Pinning tests for `--info=COPY` emissions on `--copy-dest` failures.
 ///
-/// upstream: generator.c:973 - `INFO_GTE(COPY, 1)` gates an `rsyserr` call in
+/// upstream: generator.c:1043 - `INFO_GTE(COPY, 1)` gates an `rsyserr` call in
 /// `copy_altdest_file()` whose wording reads:
 ///   `copy_file SRC => DST: STRERROR (ERRNO)`
-/// COPY sits in `info_verbosity[1]` (options.c:257) so the flag is enabled at
+/// COPY sits in `info_verbosity[1]` (options.c:282) so the flag is enabled at
 /// `-v` and any explicit `--info=COPY`.
 #[cfg(unix)]
 #[cfg(test)]
@@ -1256,8 +1256,8 @@ mod info_copy_emission_tests {
     }
 
     /// An unreadable basis fails inside copy_file: the `open` error goes to
-    /// the peer and the COPY notice names the copy, as util1.c:441-444 and
-    /// generator.c:975-981 do.
+    /// the peer and the COPY notice names the copy, as util1.c:550-553 and
+    /// generator.c:1045-1051 do.
     #[test]
     fn copy_dest_failure_emits_info_copy_notice() {
         if rustix::process::geteuid().is_root() {
@@ -1286,7 +1286,7 @@ mod info_copy_emission_tests {
 
     /// An unwritable destination fails at the temp file, before copy_file:
     /// upstream reports `mkstemp ... failed` and prints no COPY notice
-    /// (generator.c:961-963).
+    /// (generator.c:1024-1026).
     #[test]
     fn copy_dest_unwritable_dest_reports_mkstemp_without_copy_notice() {
         if rustix::process::geteuid().is_root() {
@@ -1328,11 +1328,11 @@ mod info_copy_emission_tests {
 /// Regression tests for symlink handling in basis-dir lookups under
 /// `--copy-dest` / `--link-dest` / `--compare-dest`.
 ///
-/// upstream: `generator.c:1121` - `basis_link_stat(cmpbuf, &sxp->st)` followed by
+/// upstream: `generator.c:1312` - `basis_link_stat(cmpbuf, &sxp->st)` followed by
 /// `!S_ISREG(sxp->st.st_mode)` filters out a basis-dir entry that is itself a
 /// symlink. `--copy-links` does not lift the filter: `link_stat_at()` honours
 /// `copy_links`, but `do_recv()` zeroes that flag before the generator runs
-/// (main.c:1024), so on the receiving side it is always clear. Without
+/// (main.c:1082), so on the receiving side it is always clear. Without
 /// this gate the receiver would silently copy or hard-link from a symlink
 /// target it should not have consumed, diverging from upstream over
 /// remote-shell transports where the upstream `alt-dest.test` exercises the
@@ -1479,8 +1479,8 @@ mod symlink_basis_tests {
     /// needs root to construct; it is pinned at the predicate instead, by
     /// `fast_io::owner_walk`'s `refuses_an_owner_that_is_neither_root_nor_the_euid`.
     ///
-    /// upstream: `generator.c:1016-1027` `basis_link_stat()` ARM 1 resolves the
-    /// basis parent with `owner_walk_parent()`; `syscall.c:499` is the
+    /// upstream: `generator.c:1111-1130` `basis_link_stat()` ARM 1 resolves the
+    /// basis parent with `owner_walk_parent()`; `syscall.c:665` is the
     /// `st_uid != 0 && st_uid != trusted_uid` refusal this cell stays clear of.
     #[test]
     fn copy_dest_traverses_a_self_owned_symlinked_parent() {
@@ -1583,8 +1583,8 @@ mod symlink_basis_tests {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/generator.c:1028-1040` - the comment naming this exact cell.
-/// - `rsync-3.5.2/generator.c:1041-1055` - the arm itself.
+/// - `generator.c:1131-1143` - the comment naming this exact cell.
+/// - `generator.c:1144-1158` - the arm itself.
 #[cfg(unix)]
 #[cfg(test)]
 mod daemon_module_confined_basis_tests {
@@ -1765,7 +1765,7 @@ mod daemon_module_confined_basis_tests {
 
 /// Regression tests pinning the `--update` (`-u`) same-type skip guard.
 ///
-/// upstream: generator.c:2176-2179 - the "newer dest -> skip" logic is guarded by
+/// upstream: generator.c:2579-2582 - the "newer dest -> skip" logic is guarded by
 /// `stype == ftype`, so a newer destination only suppresses the transfer when
 /// it is the SAME file type as the source. A type mismatch (e.g. a newer dest
 /// symlink over a source regular file) always transfers regardless of mtime.
@@ -1850,7 +1850,7 @@ mod update_type_guard_tests {
 /// Regression tests pinning `--modify-window` in the receiver quick-check.
 ///
 /// upstream: generator.c:quick_check_ok() consults `mtime_differs()` ->
-/// `util1.c:1744 same_time()` for EVERY transfer, so a remote/daemon pull or
+/// `util1.c:1867 same_time()` for EVERY transfer, so a remote/daemon pull or
 /// push must tolerate `--modify-window` seconds of whole-second mtime drift
 /// exactly like the local-copy path. Without threading the window into the
 /// receiver, a content-identical file whose mtime differs by <= window is
@@ -1967,7 +1967,7 @@ mod modify_window_tests {
     }
 
     /// With `--modify-window=-1` the quick-check requires nanosecond-exact
-    /// equality (upstream `modify_window < 0`, util1.c:1748): two files sharing
+    /// equality (upstream `modify_window < 0`, util1.c:1871): two files sharing
     /// a whole second but differing in the sub-second component are DIFFERENT
     /// and must be transferred, whereas any non-negative window skips them.
     #[test]
@@ -1996,7 +1996,7 @@ mod modify_window_tests {
 /// Regression tests pinning `--modify-window` in the `--update` (`-u`) skip on
 /// the remote/daemon receiver path.
 ///
-/// upstream: generator.c:2176-2179 - the "%s is newer" skip is guarded by
+/// upstream: generator.c:2579-2582 - the "%s is newer" skip is guarded by
 /// `file->modtime - sx.st.st_mtime < modify_window` (source mtime minus dest
 /// mtime, strict `<`). With `--modify-window` the destination is still treated
 /// as newer (and the transfer skipped) even when its whole-second mtime is up to
@@ -2094,7 +2094,7 @@ mod update_modify_window_tests {
 }
 
 /// Regression tests pinning upstream's `try_dests_reg` match-level matrix for
-/// regular files (`generator.c:1073-1198`).
+/// regular files (`generator.c:1388-1511`).
 ///
 /// The core data-integrity invariant: `--link-dest` may only hard-link a basis
 /// file when EVERY preserved attribute matches (match_level 3). When the content
@@ -2256,9 +2256,9 @@ mod alt_dest_match_level_tests {
     }
 
     /// `-U --link-dest` on a basis that differs from the source only in atime
-    /// must still hard-link. upstream: generator.c:511-552 unchanged_attrs()
+    /// must still hard-link. upstream: generator.c:552-593 unchanged_attrs()
     /// compares mtime, perms, ownership, ACLs and xattrs but never atime, so the
-    /// basis reaches match_level 3 (generator.c:1096). Treating atime as an
+    /// basis reaches match_level 3 (generator.c:1316). Treating atime as an
     /// attribute demotes it to level 2 and copies, wasting the space
     /// `--link-dest` exists to save.
     #[test]
@@ -2423,11 +2423,11 @@ mod alt_dest_match_level_tests {
 
 /// Regression tests pinning upstream's `try_dests_non` alternate-basis matrix
 /// for non-regular files - symlinks, fifos/sockets, and devices
-/// (`generator.c:1205-1316`).
+/// (`generator.c:1518-1631`).
 ///
 /// The core fidelity invariant: alt-dest applies to non-regular files too, not
 /// just regular files. Upstream `try_dests_non` is called for symlinks
-/// (generator.c:1979), devices, and specials (generator.c:2065). Only a full
+/// (generator.c:2419), devices, and specials (generator.c:2509). Only a full
 /// match_level-3 basis (identity plus every preserved attribute equal) changes
 /// what reaches disk:
 ///
@@ -2827,7 +2827,7 @@ mod altdest_acl_confinement_tests {
     /// root, like every other receiver ACL site. The unconfined run is the
     /// control: it proves the fixture redirects a path-based apply, so a
     /// clean victim in the confined run is the pin refusing, not a no-op.
-    /// upstream: rsync.c:582-597,800 - `xattr_refuse` skips set_acl_fdat().
+    /// upstream: rsync.c:585-600,828 - `xattr_refuse` skips set_acl_fdat().
     #[test]
     fn altdest_acl_is_not_applied_through_a_swapped_parent() {
         if !acl_reaches_outside(false) {

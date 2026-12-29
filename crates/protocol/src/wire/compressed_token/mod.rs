@@ -67,7 +67,7 @@ pub use self::encoder::CompressedTokenEncoder;
 /// failed codec init is `RERR_PROTOCOL`.
 ///
 /// upstream: token.c:449-450, :505-507, :626-628, :641-643, :667-668,
-/// :723-724, :803-804, :902-903, :980-981, :1046-1047
+/// :723-724, :803-804, :902-903, :980-981, :1045-1046
 #[derive(Debug)]
 pub struct CodecFailure(String);
 

@@ -18,7 +18,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `sender.c:360-420` - the per-file open + `do_fstat` + `map_file` this
+//! - `sender.c:373-434` - the per-file open + `do_fstat` + `map_file` this
 //!   batches; the size check mirrors upstream preferring `st.st_size`.
 
 use std::path::Path;

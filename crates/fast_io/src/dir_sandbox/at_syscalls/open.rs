@@ -69,7 +69,7 @@ pub fn openat(dirfd: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> io:
 /// open and no error. `ConfinedFallback::open_at` issues a real `openat(2)`,
 /// which honours the whole flag word on both arms, and on arm 2 adds
 /// `O_NOFOLLOW` the way upstream does
-/// (`rsync-3.5.2/syscall.c:1727`).
+/// (`syscall.c:2023`).
 ///
 /// Typical temp-file creation passes
 /// `flags = libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW`,
@@ -84,7 +84,7 @@ pub fn openat(dirfd: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> io:
 /// verbatim: `ELOOP` when the parent lies behind a symlink that leaves the
 /// destination, and when the leaf is a symlink.
 ///
-/// upstream: syscall.c:1007-1053 `do_symlink_at()` - the `--fake-super` file is
+/// upstream: syscall.c:1408-1454 `do_symlink_at()` - the `--fake-super` file is
 /// opened in the directory `secure_relative_dirfd()` returned.
 pub fn openat_via_sandbox_or_fallback(
     sandbox: Option<&crate::dir_sandbox::DirSandbox>,
@@ -103,7 +103,7 @@ pub fn openat_via_sandbox_or_fallback(
     // that descriptor instead of walking the whole path again. The leaf gets
     // `O_NOFOLLOW` as the confined arm below gives it; any failure goes to
     // that arm, whose verdict is the one reported.
-    // upstream: rsync-3.5.2/syscall.c:3926 held_dfd_for() + do_mkstemp_atfd().
+    // upstream: syscall.c:4416 held_dfd_for() + do_mkstemp_atfd().
     if let Some(sandbox) = sandbox
         && let Some((dirfd, leaf)) =
             super::nested::held_leaf(sandbox, dest_dir, relative_path, link_path)
@@ -131,7 +131,7 @@ pub fn openat_via_sandbox_or_fallback(
 /// sandbox, or for a path outside `dest_dir`, it falls back to
 /// [`open_basis_nofollow`](crate::open_basis_nofollow).
 ///
-/// upstream: rsync-3.5.2/receiver.c:1086-1093 - a basis in the entry's own
+/// upstream: receiver.c:1225-1230 - a basis in the entry's own
 /// directory opens via `held_dfd_for()` + `do_open_atfd()`.
 ///
 /// # Errors
@@ -164,7 +164,7 @@ pub fn open_basis_via_sandbox_or_fallback(
 /// `--write-devices` target. Without a sandbox, or for a path outside
 /// `dest_dir`, it opens `full_path` for writing by path.
 ///
-/// upstream: rsync-3.5.2/syscall.c:3926-3939 held_dfd_for()
+/// upstream: syscall.c:4416-4433 held_dfd_for()
 ///
 /// # Errors
 ///
@@ -199,10 +199,10 @@ pub fn open_write_via_sandbox_or_fallback(
 /// outside `dest_dir`, the parent is resolved by
 /// [`ConfinedFallback::transfer_relative`](crate::ConfinedFallback::transfer_relative).
 ///
-/// upstream: rsync-3.5.2/receiver.c:441-451 `open_tmpfile()` -
+/// upstream: receiver.c:462-472 `open_tmpfile()` -
 /// `held_dfd_for()` + `do_mkstemp_atfd()`, else `secure_mkstemp()`, whose
 /// transfer-path arm takes the parent from `secure_relative_dirfd()`
-/// (syscall.c:3606-3660).
+/// (syscall.c:4024-4079).
 ///
 /// # Errors
 ///
@@ -237,7 +237,7 @@ pub fn create_new_via_sandbox_or_fallback(
 /// redirect. Without a sandbox, or for a path outside `dest_dir`, it runs the
 /// path-based chain of [`open_inplace_output`](crate::open_inplace_output).
 ///
-/// upstream: rsync-3.5.2/receiver.c:1212-1241 - `secure_recv_open()` and its
+/// upstream: receiver.c:1356-1385 - `secure_recv_open()` and its
 /// `EACCES` recovery arms, all through the same resolver.
 ///
 /// # Errors
@@ -263,7 +263,7 @@ pub fn open_inplace_output_via_sandbox_or_fallback(
             crate::inplace_open::inplace_chain(
                 |create| {
                     let create = if create { libc::O_CREAT } else { 0 };
-                    // upstream: receiver.c:1222 - created 0600 until
+                    // upstream: receiver.c:1366 - created 0600 until
                     // set_file_attrs() applies the final mode.
                     openat(dirfd, leaf, write_flags | create, 0o600)
                 },

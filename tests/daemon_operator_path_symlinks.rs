@@ -1,17 +1,17 @@
 //! Operator-named daemon and batch paths must not be followed through a symlink
 //! planted by another user.
 //!
-//! Upstream opens these through `open_no_attacker_symlinks()` (syscall.c:744),
+//! Upstream opens these through `open_no_attacker_symlinks()` (syscall.c:861),
 //! which follows a symlink only when it is owned by uid 0 or the caller's euid:
 //!
-//! - `params.c:586` - `--config`
-//! - `log.c:169` - daemon `log file`, which then falls back to syslog
-//!   (log.c:175-182)
-//! - `batch.c:267` - `--read-batch`
-//! - `clientserver.c:188` - `motd file`, which the oc-only `--motd-file` /
+//! - `params.c:603` - `--config`
+//! - `log.c:259` - daemon `log file`, which then falls back to syslog
+//!   (log.c:268-281)
+//! - `batch.c:268` - `--read-batch`
+//! - `clientserver.c:200` - `motd file`, which the oc-only `--motd-file` /
 //!   `--motd` flags name as well
 //!
-//! The PID file takes a different route. `clientserver.c:1636-1652`
+//! The PID file takes a different route. `clientserver.c:1760-1776`
 //! unlinks a leaf that is not a regular file, then opens the leaf `O_NOFOLLOW`
 //! and checks that the opened file is the one `lstat` names. A planted symlink
 //! is replaced by a regular file instead of being written through.
@@ -162,7 +162,7 @@ fn config_through_untrusted_symlink_is_refused() {
         Daemon::Exited(result) => assert!(result.is_err(), "refusal must be an error exit"),
         Daemon::Listening(_) => panic!(
             "the daemon read its config through a symlink owned by uid {owner} \
-             (params.c:586 opens it with open_no_attacker_symlinks())"
+             (params.c:603 opens it with open_no_attacker_symlinks())"
         ),
     }
 
@@ -179,11 +179,11 @@ fn config_through_untrusted_symlink_is_refused() {
 /// A `log file` behind a foreign-owned symlink is refused, never written
 /// through, and the daemon falls back to syslog and keeps serving.
 ///
-/// upstream: log.c:176 refuses the symlink through
-/// `open_no_attacker_symlinks()`; log.c:175-182 then switches to syslog, logs
+/// upstream: log.c:259 refuses the symlink through
+/// `open_no_attacker_symlinks()`; log.c:268-281 then switches to syslog, logs
 /// the failure and `Ignoring "log file" setting.`, and the daemon carries on.
 /// The upstream 3.5.1 control on this fixture serves the transfer and leaves
-/// the victim untouched. Like upstream's own log-file-symlink_test.py, this
+/// the victim untouched. Like upstream's own log-file-symlink.py, this
 /// checks the victim, not syslog; `log_file_open_failure_falls_back_to_syslog`
 /// pins the two fallback lines.
 #[test]
@@ -200,7 +200,7 @@ fn log_file_through_untrusted_symlink_falls_back_to_syslog() {
 
     let Daemon::Listening(daemon) = start_daemon(port, &[format!("--config={}", conf.display())])
     else {
-        panic!("a refused log file must not stop the daemon (log.c:175-182)");
+        panic!("a refused log file must not stop the daemon (log.c:268-281)");
     };
     let dest = root.path().join("pulled");
     let status = Command::new(oc_binary())
@@ -219,7 +219,7 @@ fn log_file_through_untrusted_symlink_falls_back_to_syslog() {
     assert_eq!(
         fs::read_to_string(&victim).expect("victim"),
         VICTIM,
-        "log.c:169 must not append through a symlink owned by uid {owner}"
+        "log.c:259 must not append through a symlink owned by uid {owner}"
     );
     assert!(
         fs::symlink_metadata(&link)
@@ -270,7 +270,7 @@ fn pid_file_symlink_is_replaced_not_written_through() {
 
     let Daemon::Listening(daemon) = start_daemon(port, &[format!("--config={}", conf.display())])
     else {
-        panic!("upstream starts and replaces the planted leaf (clientserver.c:1672)");
+        panic!("upstream starts and replaces the planted leaf (clientserver.c:1761)");
     };
     let leaf = fs::symlink_metadata(&pid_path).expect("pid file");
     let recorded = fs::read_to_string(&pid_path).unwrap_or_default();
@@ -294,7 +294,7 @@ fn pid_file_symlink_is_replaced_not_written_through() {
 }
 
 /// The oc-only `--motd-file` flag reads its path with the same ownership walk
-/// as the `motd file` directive (clientserver.c:188).
+/// as the `motd file` directive (clientserver.c:200).
 #[test]
 fn motd_file_flag_through_untrusted_symlink_is_never_greeted() {
     let Some(owner) = attacker_uid() else { return };
@@ -335,7 +335,7 @@ fn motd_file_flag_through_untrusted_symlink_is_never_greeted() {
 }
 
 /// `--read-batch` through a foreign-owned symlink is refused with upstream's
-/// exit 11 (batch.c:267-278); the same batch named directly replays.
+/// exit 11 (batch.c:268-279); the same batch named directly replays.
 #[test]
 fn read_batch_through_untrusted_symlink_is_refused() {
     let Some(owner) = attacker_uid() else { return };

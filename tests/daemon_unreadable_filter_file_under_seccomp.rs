@@ -5,7 +5,7 @@
 //! whether the modes or its own sandbox refused the read. A filter that refuses
 //! the question itself would end every such transfer.
 //!
-//! upstream: exclude.c:1703-1722 parse_filter_file()
+//! upstream: exclude.c:1721-1741 parse_filter_file()
 
 #![cfg(all(target_os = "linux", feature = "daemon-seccomp"))]
 

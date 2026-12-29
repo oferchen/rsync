@@ -68,7 +68,7 @@ impl UnlinkFlags {
 }
 
 /// Outcome of a recursive `unlinkat` descent, mirroring upstream
-/// `delete.c`'s `delete_dir_contents` return contract (`delete.c:86-210`).
+/// `delete.c`'s `delete_dir_contents` return contract (`delete.c:201-384`).
 ///
 /// The descent never aborts on a per-child failure - it logs the entry and
 /// steps over it - so these two flags let the caller reconstruct the
@@ -97,7 +97,7 @@ pub struct UnlinkResidue {
 
 /// One entry a recursive descent could not remove and stepped over.
 ///
-/// upstream: delete.c:264-266 - `delete_item()` reports each one as
+/// upstream: delete.c:373-375 - `delete_item()` reports each one as
 /// `delete_file: %s(%s) failed` and lets `delete_dir_contents()` go on.
 #[derive(Debug)]
 pub struct UnlinkFailure {
@@ -167,10 +167,10 @@ pub fn unlinkat(dirfd: BorrowedFd<'_>, name: &OsStr, flags: UnlinkFlags) -> io::
 /// out of (`insecure links = yes` / `--insecure-links`) or when there is no
 /// parent to anchor at. `successful_send()` spells that arm as the
 /// `do_unlink(fname)` half of its `dfd >= 0 ? ... : ...` removal ternary
-/// (`sender.c:454`); its confined half resolves the parent once with
-/// `secure_sender_parent_fd()` (`sender.c:417`), re-stats fd-relative
-/// (`sender.c:427-429`) and removes with `secure_remove_source_file()`
-/// (`sender.c:204-206`, itself `do_unlink_atfd`).
+/// (`sender.c:468`); its confined half resolves the parent once with
+/// `secure_sender_parent_fd()` (`sender.c:431`), re-stats fd-relative
+/// (`sender.c:441-443`) and removes with `secure_remove_source_file()`
+/// (`sender.c:215-217`, itself `do_unlink_atfd`).
 ///
 /// So a site that has a parent to anchor at should not reach here directly.
 /// Callers holding a `DirSandbox` should prefer [`unlinkat`] against the
@@ -235,7 +235,7 @@ pub fn unlink_via_sandbox_or_fallback(
 /// `--delete` recursive-fallback site (audit row #27) and on the
 /// receiver's `delete_extraneous_files` recursive branch (audit row
 /// #6). Mirrors upstream rsync's `delete_dir_contents` + `delete_item`
-/// pair (see `delete.c:48-176`) while pinning every level of the
+/// pair (see `delete.c:151-348`) while pinning every level of the
 /// descent on its own dirfd:
 ///
 /// 1. When `sandbox` is `Some`, `target_path` equals
@@ -260,7 +260,7 @@ pub fn unlink_via_sandbox_or_fallback(
 /// `am_root` is the caller's upstream `am_root != 0` (root, `--super` or
 /// `--fake-super`, each overridable by a later `--no-super`); it decides
 /// whether an owned directory without owner-write is granted `u+w` before
-/// it is emptied (delete.c:155, `DEL_NO_UID_WRITE`).
+/// it is emptied (delete.c:229, `DEL_NO_UID_WRITE`).
 ///
 /// `target_path` must point at a directory; a non-directory leaf is
 /// surfaced verbatim from the kernel as `ENOTDIR`. A symlink at the
@@ -329,7 +329,7 @@ fn residue_to_legacy_result(residue: UnlinkResidue) -> io::Result<()> {
 /// Tries the plain `remove_dir_all` first so the common (already-writable)
 /// case pays no extra syscalls. On `EACCES` - which upstream avoids by
 /// proactively chmodding `DEL_NO_UID_WRITE` candidates before ever
-/// attempting the unlink (`delete.c:155-156`) - this walks the
+/// attempting the unlink (`delete.c:229-230`) - this walks the
 /// subtree once, grants owner-write on every directory this process owns
 /// but cannot write to, and retries exactly once. Best-effort: a failed
 /// chmod during the walk is swallowed and surfaces later as the retry's
@@ -434,13 +434,13 @@ fn effective_uid() -> u32 {
 /// lacks the owner-write bit, we own it, and `am_root` is zero. `am_root` is
 /// the caller's upstream tri-state collapsed to "non-zero": real root,
 /// `--super` and `--fake-super` all withhold the grant, and `--no-super`
-/// restores it even for root (options.c:671-673, main.c:1877).
+/// restores it even for root (options.c:703-705, main.c:2090).
 ///
 /// # Upstream Reference
 ///
-/// - `delete.c:155` / `generator.c:348` -
+/// - `delete.c:229` / `generator.c:409` -
 ///   `!(fp->mode & S_IWUSR) && !am_root && fp->flags & FLAG_OWNED_BY_US`
-/// - `flist.c:1899-1900` - `FLAG_OWNED_BY_US` is set when
+/// - `flist.c:1972-1973` - `FLAG_OWNED_BY_US` is set when
 ///   `am_generator && st.st_uid == our_uid`.
 fn needs_uid_write_fix(mode: u32, uid: u32, am_root: bool) -> bool {
     mode & S_IWUSR == 0 && !am_root && uid == effective_uid()
@@ -512,9 +512,9 @@ fn recursive_unlinkat_inner(
         return Err(io::Error::from_raw_os_error(libc::ELOOP));
     }
 
-    // upstream: delete.c:100-101 `delete_dir_contents()` chmods a doomed
+    // upstream: delete.c:229-230 `delete_dir_contents()` chmods a doomed
     // directory it owns but cannot write to (mode lacks S_IWUSR) before
-    // descending into it, and delete.c:141-142 `delete_item()` does the
+    // descending into it, and delete.c:291-292 `delete_item()` does the
     // same for the top-level candidate before recursing. This function
     // serves both call sites (it is entered once for the top-level
     // directory and again for every nested subdirectory), so a single
@@ -585,7 +585,7 @@ fn recursive_unlinkat_inner(
     // `UnlinkResidue::not_empty` (upstream `DR_NOT_EMPTY`) rather than as an
     // error. Any other errno on a nested directory (`EBUSY` on a mount point,
     // say) is recorded and stepped over so the parent keeps peeling its
-    // siblings (upstream: delete.c:160-161 marks the parent DR_NOT_EMPTY and
+    // siblings (upstream: delete.c:234-240 marks the parent DR_NOT_EMPTY and
     // moves on); on the descent root it is returned to the caller verbatim.
     let not_empty = match unlinkat(parent_dirfd, leaf, UnlinkFlags::Dir) {
         Ok(()) => false,
@@ -613,7 +613,7 @@ fn recursive_unlinkat_inner(
 /// classify-vs-act race once with [`UnlinkFlags::Dir`] when the kernel
 /// reports a swapped-to-directory entry (`EISDIR` on Linux, `EPERM`
 /// elsewhere). `EACCES` is logged and stepped over per upstream
-/// `delete.c:48-176`; `ENOENT` is treated as idempotent success since
+/// `delete.c:151-348`; `ENOENT` is treated as idempotent success since
 /// the entry already vanished.
 ///
 /// Returns `Ok(Some(error))` when a genuine child error (`EACCES`) was

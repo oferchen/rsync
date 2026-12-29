@@ -1,10 +1,10 @@
 //! A `--files-from` list carried over the connection is converted with
 //! `--iconv` only under `--protect-args` (`-s`).
 //!
-//! upstream: compat.c:820-827 - `if (protect_args && files_from)` sets
+//! upstream: compat.c:836-843 - `if (protect_args && files_from)` sets
 //! `filesfrom_convert` (`filesfrom_host && ic_send != -1` on the sender,
 //! `!filesfrom_host && ic_recv != -1` on the receiver). Without it the
-//! forwarding side (io.c:502) and the reading side (flist.c:2766) leave the
+//! forwarding side (io.c:521) and the reading side (flist.c:2843) leave the
 //! names as written, so the sender looks up the unconverted spelling.
 //!
 //! The client runs `--iconv=UTF-8,ISO-8859-1`: its tree and list are UTF-8,
@@ -45,7 +45,7 @@ enum Leg {
     DaemonPull,
     /// [`Leg::Push`] with the charsets swapped (`--iconv=ISO-8859-1,UTF-8`):
     /// the client tree is ISO-8859-1 and the server forwards a UTF-8 list, so
-    /// the client sender itself must convert what it reads (flist.c:2766).
+    /// the client sender itself must convert what it reads (flist.c:2843).
     PushFromLatin1Client,
 }
 
@@ -209,17 +209,17 @@ fn a_push_without_protect_args_forwards_the_remote_list_unconverted() {
 }
 
 /// Under `-s` the server receiver converts the list it opened before
-/// forwarding it (io.c:502), so the client sender finds its UTF-8 file.
+/// forwarding it (io.c:521), so the client sender finds its UTF-8 file.
 #[test]
 fn a_push_with_protect_args_converts_the_remote_list() {
     check(Leg::Push, true, (Some(0), vec![LATIN1_NAME.to_vec()]));
 }
 
-/// A daemon learns protect_args from the client's `-s` (clientserver.c:1165)
+/// A daemon learns protect_args from the client's `-s` (clientserver.c:1201)
 /// and applies its module `charset` the same way. The client must not repeat
 /// `--server` in its protected args: a 3.5.2 daemon would parse it again,
-/// clear `iconv_opt` (options.c:1535-1547) and close the module converters
-/// (clientserver.c:1279-1289), reading the list unconverted.
+/// clear `iconv_opt` (options.c:1766-1779) and close the module converters
+/// (clientserver.c:1315-1325), reading the list unconverted.
 #[test]
 fn a_daemon_pull_without_protect_args_sends_the_list_unconverted() {
     check(Leg::DaemonPull, false, (Some(23), Vec::new()));

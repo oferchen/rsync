@@ -16,9 +16,9 @@
 /// # Upstream Reference
 ///
 /// - `generator.c:do_delete_pass()` - full tree walk deletion sweep
-/// - `generator.c:2868` - `delete_mode || force_delete || read_batch`
+/// - `generator.c:3412` - `delete_mode || force_delete || read_batch`
 ///   gate for early `write_del_stats()`
-/// - `main.c:229-242` - `write_del_stats()` wire format
+/// - `main.c:251-264` - `write_del_stats()` wire format
 #[cfg(unix)]
 #[test]
 fn daemon_delete_push_reports_delete_stats() {

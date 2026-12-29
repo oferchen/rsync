@@ -157,7 +157,7 @@ pub fn restrict_to_module_paths(allowed_roots: &[&Path]) -> LandlockOutcome {
 /// Restricts the current thread like [`restrict_to_module_paths`], and also
 /// grants a receiver's basis directories the least each one needs.
 ///
-/// upstream: generator.c:1110 `try_dests_reg()` opens a `--compare-dest` or
+/// upstream: generator.c:1388 `try_dests_reg()` opens a `--compare-dest` or
 /// `--copy-dest` file as a basis or copies it (`copy_altdest_file()`), and
 /// hard-links a `--link-dest` file into the destination. None of them is
 /// ever created in, removed from or renamed within.
@@ -212,7 +212,7 @@ pub fn restrict_to_paths(
         // warns on failure, so the module would then be served with no sandbox
         // at all: the hardening would disappear on precisely the layout it
         // exists for. Anchoring the open on the root the daemon pinned while
-        // still privileged (`clientserver.c:1059-1065`) is what keeps the rule
+        // still privileged (`clientserver.c:1099-1105`) is what keeps the rule
         // installable there.
         let fd = match crate::pinned_root::open_o_path(root) {
             Ok(fd) => fd,

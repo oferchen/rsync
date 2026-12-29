@@ -5,9 +5,9 @@
 //! keeps the old files. That holds only when the directory is opened beneath
 //! its anchor: listing it by path succeeds and finds it empty.
 //!
-//! upstream: flist.c:2261-2331 `secure_opendir()`, used by flist.c:2368-2372
+//! upstream: flist.c:2334-2404 `secure_opendir()`, used by flist.c:2410-2412
 //! unless `--copy-links`, `--copy-dirlinks`, `--copy-unsafe-links` or
-//! `--insecure-links` is given; generator.c:339-346 stops the deletion.
+//! `--insecure-links` is given; generator.c:365-372 stops the deletion.
 
 #![cfg(unix)]
 

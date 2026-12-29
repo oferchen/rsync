@@ -99,7 +99,7 @@ pub fn write_token_block_match<W: Write>(writer: &mut W, block_index: u32) -> io
 ///
 /// Returns an error if writing to the underlying stream fails.
 ///
-/// upstream: `match.c:485` `matched(f, s, buf, len, -1)`,
+/// upstream: `match.c:504` `matched(f, s, buf, len, -1)`,
 /// `token.c:simple_send_token()` lines 329-330
 #[inline]
 pub fn write_token_end<W: Write>(writer: &mut W) -> io::Result<()> {
@@ -121,7 +121,7 @@ pub fn write_token_end<W: Write>(writer: &mut W) -> io::Result<()> {
 ///
 /// Returns an error if writing to the underlying stream fails.
 ///
-/// upstream: `match.c:match_sums()` lines 443-449 (whole file case)
+/// upstream: `match.c:match_sums()` lines 498-504 (whole file case)
 pub fn write_whole_file_delta<W: Write>(writer: &mut W, data: &[u8]) -> io::Result<()> {
     write_token_literal(writer, data)?;
     write_token_end(writer)

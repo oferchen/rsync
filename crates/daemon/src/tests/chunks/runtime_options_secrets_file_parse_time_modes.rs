@@ -1,6 +1,6 @@
 /// Config parsing stores `secrets file` without judging its mode, exactly as
 /// upstream's params.c does. The permission rules belong to `check_secret()`
-/// (authenticate.c:168-181), which applies them per-authentication behind
+/// (authenticate.c:228-241), which applies them per-authentication behind
 /// `lp_strict_modes(module)` - see the `verify_secret_*` tests. Rejecting here
 /// would make `strict modes = no` unhonourable, because the daemon would refuse
 /// to load the config instead of serving the file the operator opted into.
@@ -95,7 +95,7 @@ fn runtime_options_accepts_other_writable_secrets_file_at_parse_time() {
 }
 
 /// A secrets path that is not a regular file is still stored: upstream only
-/// opens it when a client authenticates (authenticate.c:155-165), so the
+/// opens it when a client authenticates (authenticate.c:215-225), so the
 /// failure is a refused login, not a config error.
 #[test]
 fn runtime_options_stores_a_secrets_path_that_is_not_a_regular_file() {

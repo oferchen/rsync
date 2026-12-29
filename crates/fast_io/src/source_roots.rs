@@ -7,11 +7,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/flist.c:235-307` `remember_sender_source_root()` /
+//! - `flist.c:239-313` `remember_sender_source_root()` /
 //!   `remember_sender_source_arg()` - which roots are recorded
-//! - `rsync-3.5.2/flist.c:309-339` `sender_source_root_fd_for()` - one held
+//! - `flist.c:315-347` `sender_source_root_fd_for()` - one held
 //!   root at a time, refused with `ELOOP` on a dev/ino change
-//! - `rsync-3.5.2/flist.c:346-388` `open_sender_source_path()` - the longest
+//! - `flist.c:354-403` `open_sender_source_path()` - the longest
 //!   matching root, then `secure_relative_open_at()` beneath it
 use std::fs::File;
 use std::io;
@@ -40,7 +40,7 @@ struct Inner {
 ///
 /// Built while the file list is scanned and consulted for every content open.
 /// Only one root is held open at a time, so a long operand list cannot exhaust
-/// the descriptor limit (`flist.c:308-309`).
+/// the descriptor limit (`flist.c:315-316`).
 #[derive(Debug, Default)]
 pub struct SourceRoots {
     inner: Mutex<Inner>,
@@ -78,7 +78,7 @@ impl SourceRoots {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/flist.c:285-307` `remember_sender_source_arg()`
+    /// - `flist.c:291-313` `remember_sender_source_arg()`
     pub fn remember_operand(
         &self,
         path: &Path,
@@ -100,7 +100,7 @@ impl SourceRoots {
         Ok(())
     }
 
-    /// upstream: `flist.c:263-283` `remember_sender_source_root()` - the first
+    /// upstream: `flist.c:269-289` `remember_sender_source_root()` - the first
     /// identity recorded for a path wins.
     fn remember_root(&self, path: PathBuf, dev: u64, ino: u64) {
         let mut inner = self.lock();
@@ -126,7 +126,7 @@ impl SourceRoots {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/flist.c:346-376` `open_sender_source_path()`'s root
+    /// - `flist.c:354-384` `open_sender_source_path()`'s root
     ///   match and `sender_source_root_fd_for()`
     #[must_use]
     pub fn held_root(&self, path: &Path) -> Option<io::Result<HeldRoot>> {
@@ -162,7 +162,7 @@ impl SourceRoots {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/flist.c:377-380` `secure_relative_open_at(rootfd, rel, ...)`
+    /// - `flist.c:386-388` `secure_relative_open_at(rootfd, rel, ...)`
     #[must_use]
     pub fn open(&self, path: &Path, noatime: bool) -> Option<io::Result<File>> {
         #[cfg(unix)]
@@ -192,7 +192,7 @@ impl SourceRoots {
 /// The held descriptor for root `index`, reopened and re-checked when a
 /// different root was held.
 ///
-/// upstream: `flist.c:312-339` `sender_source_root_fd_for()`
+/// upstream: `flist.c:318-347` `sender_source_root_fd_for()`
 #[cfg(unix)]
 fn anchor(inner: &mut Inner, index: usize) -> io::Result<Arc<File>> {
     use std::os::unix::fs::MetadataExt;
@@ -223,7 +223,7 @@ fn anchor(_inner: &mut Inner, _index: usize) -> io::Result<Arc<File>> {
 
 /// The identity of `path` when it names a directory, following symlinks.
 ///
-/// upstream: `flist.c:303-306` - `do_stat(full, &parent_st) == 0 &&
+/// upstream: `flist.c:309-312` - `do_stat(full, &parent_st) == 0 &&
 /// S_ISDIR(parent_st.st_mode)`
 #[cfg(unix)]
 fn directory_identity(path: &Path) -> Option<(u64, u64)> {
@@ -241,7 +241,7 @@ fn directory_identity(_path: &Path) -> Option<(u64, u64)> {
 /// `..` collapsed lexically, so a root and the file paths beneath it compare
 /// component-wise.
 ///
-/// upstream: `flist.c:244-258` `sender_source_full_path()` - `pathjoin(curr_dir,
+/// upstream: `flist.c:249-264` `sender_source_full_path()` - `pathjoin(curr_dir,
 /// path)` then `clean_fname(CFN_COLLAPSE_DOT_DOT_DIRS | CFN_DROP_TRAILING_DOT_DIR)`
 ///
 /// # Errors

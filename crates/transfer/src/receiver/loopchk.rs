@@ -1,11 +1,11 @@
 //! The generator's keepalive checks while it walks the file list.
 //!
-//! upstream: generate_files() starts `next_loopchk` at 0 (generator.c:2802)
+//! upstream: generate_files() starts `next_loopchk` at 0 (generator.c:3248)
 //! and, after each entry's recv_generator(), pokes
 //! `maybe_send_keepalive(time(NULL), MSK_ALLOW_FLUSH)` once the entry's index
-//! reaches it, then adds `loopchk_limit = allowed_lull * 5` (generator.c:2829,
-//! :2904-2913). The poke after the first entry always finds the lull passed,
-//! since `last_io_out` is still 0 (io.c:113): it flushes what that entry
+//! reaches it, then adds `loopchk_limit = allowed_lull * 5` (generator.c:3280,
+//! :3355-3364). The poke after the first entry always finds the lull passed,
+//! since `last_io_out` is still 0 (io.c:116): it flushes what that entry
 //! buffered, or sends an empty `MSG_DATA` when the entry buffered nothing.
 //!
 //! This receiver decides entries in passes and writes their records later, in
@@ -24,7 +24,7 @@ use crate::writer::MsgInfoSender;
 pub(in crate::receiver) struct LoopChk {
     /// `next_loopchk`: the next flat index whose check pokes.
     next: usize,
-    /// touch_up_dirs()'s static `counter` (generator.c:2625).
+    /// touch_up_dirs()'s static `counter` (generator.c:3071).
     touch_up: usize,
 }
 
@@ -53,7 +53,7 @@ impl LoopChk {
     }
 
     /// Counts one entry of the directory touch-up walk and pokes once the
-    /// count reaches the limit (generator.c:2654-2659).
+    /// count reaches the limit (generator.c:3100-3105).
     fn touch_up_tick<W: MsgInfoSender + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
         let Some(limit) = loopchk_limit(writer) else {
             return Ok(());
@@ -67,7 +67,7 @@ impl LoopChk {
     }
 }
 
-/// `loopchk_limit = allowed_lull * 5` (generator.c:2829), or `None` without
+/// `loopchk_limit = allowed_lull * 5` (generator.c:3280), or `None` without
 /// `--timeout`.
 fn loopchk_limit<W: MsgInfoSender + ?Sized>(writer: &W) -> Option<usize> {
     writer.keepalive_lull().map(|lull| {

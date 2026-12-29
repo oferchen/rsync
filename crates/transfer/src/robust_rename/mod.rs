@@ -10,15 +10,15 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/util1.c:599` `robust_rename()`.
-//! - `rsync-3.5.2/rsync.c:882` `finish_transfer()`.
+//! - `util1.c:730` `robust_rename()`.
+//! - `rsync.c:935` `finish_transfer()`.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// Attempts `robust_rename()` makes before giving up on a busy target.
 ///
-/// upstream: `util1.c:602` `int tries = 4;`
+/// upstream: `util1.c:733` `int tries = 4;`
 const RENAME_TRIES: u32 = 4;
 
 /// How [`robust_rename`] put the file in place.
@@ -43,7 +43,7 @@ pub(crate) struct CommitAnchor<'a> {
     /// The destination root `sandbox` is anchored on.
     pub(crate) root: &'a Path,
     /// Whether `--fsync` syncs the cross-filesystem copy.
-    /// upstream: `util1.c:502-508` `copy_file()`.
+    /// upstream: `util1.c:637-643` `copy_file()`.
     pub(crate) fsync: bool,
 }
 
@@ -65,9 +65,9 @@ impl<'a> CommitAnchor<'a> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/util1.c:609-635` - the retry loop and its `ETXTBSY` arm,
+/// - `util1.c:740-768` - the retry loop and its `ETXTBSY` arm,
 ///   which unlinks the busy target and tries again.
-/// - `rsync-3.5.2/util1.c:634-660` - the `EXDEV` arm: `handle_partial_dir(
+/// - `util1.c:767-793` - the `EXDEV` arm: `handle_partial_dir(
 ///   partialptr, PDIR_CREATE)` and `to = partialptr`, then `copy_file()` and
 ///   `do_unlink_at(from)`.
 ///
@@ -107,8 +107,8 @@ pub(crate) fn robust_rename(
             }
             None => to,
         };
-        // upstream: util1.c:654-656 - a failed copy_file() returns -2, which
-        // finish_transfer() reports as `copy %s -> "%s"` (rsync.c:919-921).
+        // upstream: util1.c:787-789 - a failed copy_file() returns -2, which
+        // finish_transfer() reports as `copy %s -> "%s"` (rsync.c:1000-1002).
         fast_io::confined_copy_then_unlink(
             anchor.sandbox.map(|_| anchor.root),
             from,
@@ -137,11 +137,11 @@ pub(crate) fn robust_rename(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/rsync.c:889` - `temp_copy_name` is `partialptr` only for a
+/// - `rsync.c:945` - `temp_copy_name` is `partialptr` only for a
 ///   relative `--partial-dir`.
-/// - `rsync-3.5.2/rsync.c:918` - `robust_rename(fnametmp, fname,
+/// - `rsync.c:999` - `robust_rename(fnametmp, fname,
 ///   temp_copy_name, ...)`.
-/// - `rsync-3.5.2/rsync.c:940-946` - the staged copy is renamed onto `fname`
+/// - `rsync.c:1027-1033` - the staged copy is renamed onto `fname`
 ///   and `handle_partial_dir(temp_copy_name, PDIR_DELETE)` removes its dir.
 ///
 /// # Errors
@@ -170,7 +170,7 @@ pub(crate) fn finish_rename(
 
 /// Creates the partial directory `partial` lives in.
 ///
-/// upstream: `util1.c:1596` `handle_partial_dir(..., PDIR_CREATE)` -
+/// upstream: `util1.c:1718` `handle_partial_dir(..., PDIR_CREATE)` -
 /// clear a non-directory at the name, then create it.
 fn create_partial_dir(anchor: CommitAnchor<'_>, partial: &Path) -> io::Result<()> {
     let Some(dir) = partial.parent() else {
@@ -183,7 +183,7 @@ fn create_partial_dir(anchor: CommitAnchor<'_>, partial: &Path) -> io::Result<()
 /// [`engine::clear_partial_dir_obstruction`] with the probe and the unlink
 /// resolved beneath the destination sandbox when `dir` lies under its root.
 ///
-/// upstream: util1.c:1609-1615 handle_partial_dir(PDIR_CREATE) - `do_lstat_at`
+/// upstream: util1.c:1731-1737 handle_partial_dir(PDIR_CREATE) - `do_lstat_at`
 /// then `do_unlink_at` of a non-directory at the partial-dir name.
 pub(crate) fn clear_partial_dir_obstruction(
     anchor: CommitAnchor<'_>,
@@ -209,7 +209,7 @@ pub(crate) fn clear_partial_dir_obstruction(
 /// [`engine::remove_partial_dir`] with the rmdir resolved beneath the
 /// destination sandbox when the partial dir lies under its root.
 ///
-/// upstream: util1.c:1617-1627 handle_partial_dir(PDIR_DELETE) - an absolute
+/// upstream: util1.c:1739-1749 handle_partial_dir(PDIR_DELETE) - an absolute
 /// `--partial-dir` is never removed; a relative one is `do_rmdir_at`'d.
 pub(crate) fn remove_partial_dir(
     anchor: CommitAnchor<'_>,
@@ -233,7 +233,7 @@ pub(crate) fn remove_partial_dir(
 }
 /// Removes a busy rename target so the next try can succeed.
 ///
-/// upstream: `util1.c:625-631` - `robust_unlink(to)`, reporting `ETXTBSY`
+/// upstream: `util1.c:758-764` - `robust_unlink(to)`, reporting `ETXTBSY`
 /// when that fails.
 fn unlink_busy_target(anchor: CommitAnchor<'_>, to: &Path) -> io::Result<()> {
     let relative = to.strip_prefix(anchor.root).unwrap_or(to);

@@ -266,8 +266,8 @@ fn nstr_messages_during<F: FnOnce()>(f: F) -> Vec<String> {
 
 /// A local `-z --debug=NSTR` copy must emit the upstream `checksum:` and
 /// `compress: <name> (level N)` NSTR summary lines even though the wire
-/// negotiator never runs for a local copy. upstream: checksum.c:206-211 and
-/// compat.c:213-219 - the forked local_child server prints these.
+/// negotiator never runs for a local copy. upstream: checksum.c:242-247 and
+/// compat.c:218-224 - the forked local_child server prints these.
 #[test]
 fn local_copy_emits_nstr_summaries_under_debug_nstr() {
     run_with_timeout(LOCAL_TIMEOUT, || {
@@ -297,7 +297,7 @@ fn local_copy_emits_nstr_summaries_under_debug_nstr() {
         // which for a modern local copy is xxh128 - matching upstream's
         // negotiated `file_sum_nni` (checksum.c parse_checksum_choice). No
         // --checksum-choice was forced, so upstream's local child negotiates
-        // the algorithm and renders the " negotiated" qualifier (checksum.c:209).
+        // the algorithm and renders the " negotiated" qualifier (checksum.c:245).
         assert!(
             messages
                 .iter()
@@ -305,7 +305,7 @@ fn local_copy_emits_nstr_summaries_under_debug_nstr() {
             "expected NSTR checksum summary for local copy: {messages:?}"
         );
         // Compress fires because -z is active. upstream calls
-        // init_compression_level() before the compat.c:216 print, so when no
+        // init_compression_level() before the compat.c:221 print, so when no
         // --compress-level is given the (level N) clause shows the algorithm's
         // resolved default (zstd -> 3, zlib -> 6) - never the raw
         // CLVL_NOT_SPECIFIED sentinel. upstream: token.c:55-105.
@@ -370,7 +370,7 @@ fn local_copy_nstr_compress_summary_renders_explicit_level() {
 /// `--compress-choice=zlibx` must report `zlibx` (not `zlib`) in the local-copy
 /// NSTR compress summary. The algorithm enum folds `zlibx` onto `Zlib`, so the
 /// raw choice name is preserved separately; upstream prints the verbatim
-/// `compress_choice` string (compat.c:208-219). Because zlibx shares zlib's
+/// `compress_choice` string (compat.c:213-224). Because zlibx shares zlib's
 /// codec, the resolved default level is 6 (token.c:62-70).
 #[test]
 fn local_copy_nstr_compress_summary_preserves_zlibx_name() {

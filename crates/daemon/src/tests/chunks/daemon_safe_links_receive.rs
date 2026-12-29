@@ -4,9 +4,9 @@
 /// WHY: the receiver evaluates `--safe-links` on the target as stored in its
 /// file list, not on the wire bytes. A module with `use chroot = false` and
 /// `munge symlinks = false` sanitizes every received target while decoding
-/// the file list (flist.c:1557), which strips the leading `/` and every `..`
+/// the file list (flist.c:1576), which strips the leading `/` and every `..`
 /// that would climb above the module root. By the time the generator runs
-/// `unsafe_symlink()` (generator.c:1988) the stored target is relative and
+/// `unsafe_symlink()` (generator.c:2391) the stored target is relative and
 /// in-tree, so no link is skipped and none can resolve outside the module.
 /// This cell fails if the check moves ahead of the sanitize step (the links
 /// with rewritten targets would vanish) or if the sanitize step is lost (the
@@ -29,13 +29,13 @@
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:1071-1075` - `sanitize_paths` is set for a module whose
+/// - `clientserver.c:1107-1111` - `sanitize_paths` is set for a module whose
 ///   path survives the chroot; `munge_symlinks` comes from the module.
-/// - `flist.c:1557` - `sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`
+/// - `flist.c:1576` - `sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`
 ///   rewrites the target when `sanitize_paths && !munge_symlinks`.
-/// - `generator.c:1988` - `safe_symlinks && unsafe_symlink(sl, fname)` reads
+/// - `generator.c:2391` - `safe_symlinks && unsafe_symlink(sl, fname)` reads
 ///   the stored target.
-/// - `util1.c:1664` - `unsafe_symlink(dest, src)` classification.
+/// - `util1.c:1786` - `unsafe_symlink(dest, src)` classification.
 #[cfg(unix)]
 #[test]
 fn daemon_safe_links_receive() {

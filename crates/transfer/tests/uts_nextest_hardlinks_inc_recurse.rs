@@ -1,4 +1,4 @@
-//! UTS-NEXTEST-EDGE.j: nextest port of the upstream `testsuite/hardlinks_test.py`
+//! UTS-NEXTEST-EDGE.j: nextest port of the upstream `testsuite/tests/metadata/hard-links.py`
 //! INC_RECURSE end-to-end scenario.
 //!
 //! Upstream test source:
@@ -8,7 +8,7 @@
 //!
 //! # Background
 //!
-//! Upstream's `hardlinks_test.py` exercises `-aH` (preserve hard links) under
+//! Upstream's `hard-links.py` exercises `-aH` (preserve hard links) under
 //! incremental recursion (INC_RECURSE) with three escalating shapes:
 //!
 //! 1. A simple flat hardlink pair (`name1` + `name2` in the same directory)
@@ -21,7 +21,7 @@
 //!
 //! oc-rsync ships INC_RECURSE on both the sender and the receiver under
 //! ISI.h (sender default) and IFX-7 (hardlink wire encoding parity). The
-//! runtests.py harness exercises the upstream `hardlinks_test.py` script
+//! runtests.py harness exercises the upstream `hard-links.py` script
 //! through `continue-on-error: true` CI plumbing - a per-test regression on
 //! that path does not block a PR. The UTS-NEXTEST-EDGE family lifts the
 //! upstream scenario into a native nextest integration test so it runs as
@@ -52,7 +52,7 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/hardlinks_test.py` - the upstream script this file ports.
+//! - `testsuite/tests/metadata/hard-links.py` - the upstream script this file ports.
 //! - `hlink.c::match_hard_links()` - leader/follower assignment after the
 //!   file list sort that the INC_RECURSE path relies on (see also
 //!   `crates/daemon/src/tests/chunks/daemon_hardlinks_relative_receive.rs`).
@@ -113,7 +113,7 @@ fn trailing_slash(dir: &Path) -> std::ffi::OsString {
 
 /// Scenario 1: two-file flat hardlink pair.
 ///
-/// Mirrors the opening block of upstream `hardlinks_test.py`, quoted here in
+/// Mirrors the opening block of upstream `hard-links.py`, quoted here in
 /// the 3.4.x `hardlinks.test` shell form it was rewritten from:
 ///
 /// ```sh
@@ -222,7 +222,7 @@ fn flat_hardlink_pair_survives_inc_recurse_roundtrip() {
 
 /// Scenario 2: hardlink spanning a deep subdirectory under INC_RECURSE.
 ///
-/// Mirrors the middle block of upstream `hardlinks_test.py`, quoted here in
+/// Mirrors the middle block of upstream `hard-links.py`, quoted here in
 /// the 3.4.x `hardlinks.test` shell form it was rewritten from:
 ///
 /// ```sh
@@ -336,7 +336,7 @@ fn deep_subdir_hardlink_survives_inc_recurse_roundtrip() {
 
 /// Scenario 3: `--link-dest` re-run hardlinks every locally-inherited entry.
 ///
-/// Mirrors the `--link-dest` block of upstream `hardlinks_test.py`, quoted
+/// Mirrors the `--link-dest` block of upstream `hard-links.py`, quoted
 /// here in the 3.4.x `hardlinks.test` shell form it was rewritten from:
 ///
 /// ```sh

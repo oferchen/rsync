@@ -1,28 +1,28 @@
 //! The bound on each peer-driven daemon handshake phase.
 //!
-//! upstream: clientserver.c:91-104 + io.c:151-179, 1316-1322.
+//! upstream: clientserver.c:91-104 + io.c:157-185, 1412-1418.
 //!
 //! Upstream arms one deadline for the whole handshake phase and consults it
 //! inside its single I/O wait. Three properties make it what it is, and all
 //! three are load-bearing:
 //!
 //! 1. It is an ABSOLUTE deadline, not a per-read idle timeout. Upstream stamps
-//!    `time(NULL) + secs` once at arm time (io.c:1316-1322), so a peer that
+//!    `time(NULL) + secs` once at arm time (io.c:1412-1418), so a peer that
 //!    trickles one byte at a time cannot hold the phase open indefinitely. A
 //!    timer restarted on every read would be a different mechanism wearing the
 //!    same name, and a trickling client defeats it by construction.
 //! 2. A `timeout` may only ever SHORTEN the phase, never extend it
-//!    (clientserver.c:92-100). The non-positive arm exists because `timeout` is
+//!    (clientserver.c:96-104). The non-positive arm exists because `timeout` is
 //!    parsed with `atoi()`, so zero and negative values are reachable from
 //!    config; both mean "no configured bound", not "no bound".
-//! 3. On expiry upstream DIAGNOSES then exits `RERR_TIMEOUT` (io.c:162-165),
+//! 3. On expiry upstream DIAGNOSES then exits `RERR_TIMEOUT` (io.c:168-171),
 //!    rather than dropping the socket silently.
 //!
 //! ⚠ This mechanism arrived in upstream 3.5.0; 3.4.x leaves the greeting
 //! exchange untimed, so a 3.4.x-era reading of upstream does not apply.
 //!
 //! ⚠ Do NOT re-derive "upstream leaves the handshake untimed" from the fact
-//! that `io_timeout` stays 0 until a module is selected (options.c:107). That
+//! that `io_timeout` stays 0 until a module is selected (options.c:112). That
 //! is still true at 3.5.1 and is IRRELEVANT: the handshake deadline is a
 //! SEPARATE mechanism from `io_timeout`, so the premise does not carry the
 //! conclusion.
@@ -54,8 +54,8 @@ pub(crate) fn handshake_timeout(configured: Option<NonZeroU64>) -> Duration {
 
 /// The absolute deadline for one handshake phase.
 ///
-/// upstream: `daemon_handshake_deadline` (io.c:118, set at io.c:1323-1329)
-/// plus the check in `handshake_poll_timeout_ms()` (io.c:151-179). Upstream clamps its poll
+/// upstream: `daemon_handshake_deadline` (io.c:124, set at io.c:1412-1418)
+/// plus the check in `handshake_poll_timeout_ms()` (io.c:157-185). Upstream clamps its poll
 /// timeout down to the remaining time; [`state`](Self::state) is that clamp,
 /// and [`DeadlineBufRead`] applies it to oc's blocking reads.
 ///
@@ -70,7 +70,7 @@ pub(crate) struct HandshakeDeadline {
 
 /// What the deadline says about the wait a caller is about to enter.
 ///
-/// upstream: io.c:160-167 distinguishes exactly these two live cases -
+/// upstream: io.c:166-173 distinguishes exactly these two live cases -
 /// `left <= 0` diagnoses and exits, otherwise the wait is clamped to `left`.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum DeadlineState {
@@ -83,7 +83,7 @@ pub(crate) enum DeadlineState {
 impl HandshakeDeadline {
     /// Arms the deadline for `timeout` from now.
     ///
-    /// upstream: io.c:1325-1326 - `secs > 0` stamps `time(NULL) + secs`.
+    /// upstream: io.c:1414-1415 - `secs > 0` stamps `time(NULL) + secs`.
     pub(crate) fn armed(timeout: Duration) -> Self {
         Self {
             deadline: Instant::now() + timeout,
@@ -149,7 +149,7 @@ pub(crate) mod test_clock {
 
 /// The diagnostic upstream prints when the handshake deadline elapses.
 ///
-/// upstream: io.c:163-164 - `rprintf(FERROR, "[%s] daemon handshake timeout --
+/// upstream: io.c:169-170 - `rprintf(FERROR, "[%s] daemon handshake timeout --
 /// exiting\n", who_am_i())`, then `exit_cleanup(RERR_TIMEOUT)`.
 pub(crate) fn handshake_timeout_message(who: &str) -> String {
     format!("[{who}] daemon handshake timeout -- exiting")
@@ -157,7 +157,7 @@ pub(crate) fn handshake_timeout_message(who: &str) -> String {
 
 /// A [`BufRead`] that refuses to read past a [`HandshakeDeadline`].
 ///
-/// upstream: io.c:151-179 `handshake_poll_timeout_ms()` is consulted INSIDE the
+/// upstream: io.c:157-185 `handshake_poll_timeout_ms()` is consulted INSIDE the
 /// I/O wait, before every `poll()`, not once per protocol line. That placement
 /// is the whole mechanism: a peer that trickles one byte every fraction of a
 /// second keeps a per-line timer alive forever, and only a check on each

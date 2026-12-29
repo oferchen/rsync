@@ -77,7 +77,7 @@ impl Drop for EnvGuard {
 ///
 /// Must run before any thread is spawned: it mutates the process environment.
 ///
-/// upstream: main.c:1879-1881 - `if (!getenv("SSH_ASKPASS")) unset_env_var("DISPLAY")`.
+/// upstream: main.c:2092-2094 - `if (!getenv("SSH_ASKPASS")) unset_env_var("DISPLAY")`.
 #[allow(unsafe_code)]
 pub fn unset_display_without_askpass() {
     if env::var_os("SSH_ASKPASS").is_none() {

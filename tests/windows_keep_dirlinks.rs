@@ -1,7 +1,7 @@
 //! `--keep-dirlinks` and a directory link that leaves the destination, on
 //! Windows.
 //!
-//! upstream: syscall.c:3103-3177 `ds_descend()` follows a relative link that
+//! upstream: syscall.c:3506-3580 `ds_descend()` follows a relative link that
 //! stays below the destination and refuses an absolute target and a rise above
 //! it. Nothing behind a refused link may be written, renamed or deleted. The
 //! rows were measured with rsync 3.5.2 on Linux. A backup is refused as well. A
@@ -237,7 +237,7 @@ fn no_delete_removes_a_symlink_behind_the_link() {
 /// single file whose destination has no directory part enters no directory, so
 /// nothing but the start of the run replaces the earlier destination.
 ///
-/// upstream: main.c:843-868 `get_local_name()`.
+/// upstream: main.c:897-922 `get_local_name()`.
 #[test]
 fn a_second_copy_in_the_same_process_has_its_own_destination() {
     let copy = |source: &str, dest: &str| {
@@ -315,7 +315,7 @@ fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
 /// A dry run lists what it would delete and prints no removal error, although
 /// the real run is refused.
 ///
-/// upstream: delete.c:221-242 `delete_item()` - in a dry run the removals
+/// upstream: delete.c:312-351 `delete_item()` - in a dry run the removals
 /// return success, so each entry gets its row.
 #[test]
 fn a_dry_run_lists_the_entries_behind_the_link() {
@@ -357,7 +357,7 @@ fn a_dry_run_lists_the_entries_behind_the_link() {
 /// A directory whose contents were refused is reported as not empty and its
 /// removal is not tried; the removal of an empty one is refused.
 ///
-/// upstream: delete.c:157-180 `delete_dir_contents()` and delete.c:205-213
+/// upstream: delete.c:231-262 `delete_dir_contents()` and delete.c:294-303
 /// `delete_item()`.
 #[test]
 fn a_directory_behind_the_link_is_reported_by_its_contents() {
@@ -665,7 +665,7 @@ fn links_that_may_be_followed_are_followed() {
 /// of the directory outside is touched or reported. A row that called it
 /// existing would tell the user that the parent is in the destination.
 ///
-/// upstream: generator.c:1873-1887.
+/// upstream: generator.c:2272-2286.
 #[test]
 fn a_parent_directory_behind_the_link_is_not_an_existing_one() {
     let mut wrong = Vec::new();

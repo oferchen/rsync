@@ -4,7 +4,7 @@ use crate::stats::{DeleteStats, TransferStats, flist_buildtime_ms};
 use crate::version::ProtocolVersion;
 
 /// A sub-millisecond build must still reach the peer as non-zero, or an
-/// upstream client drops its "File list generation time" line (main.c:453).
+/// upstream client drops its "File list generation time" line (main.c:478).
 #[test]
 fn flist_buildtime_ms_reports_a_zero_measurement_as_one() {
     assert_eq!(flist_buildtime_ms(std::time::Duration::ZERO), 1);
@@ -363,7 +363,7 @@ fn delete_stats_total() {
     assert_eq!(empty.total(), 0);
 }
 
-/// upstream: rsync.h:182-188 - MAX_WIRE_DEL_STAT = (int32)1 << 28.
+/// upstream: rsync.h:184-190 - MAX_WIRE_DEL_STAT = (int32)1 << 28.
 #[test]
 fn delete_stats_rejects_oversized_wire_value() {
     use crate::varint::write_varint;
@@ -397,7 +397,7 @@ fn delete_stats_rejects_oversized_wire_value() {
     );
 }
 
-/// upstream: rsync.h:182-188 - MAX_WIRE_DEL_STAT = (int32)1 << 28.
+/// upstream: rsync.h:184-190 - MAX_WIRE_DEL_STAT = (int32)1 << 28.
 #[test]
 fn delete_stats_rejects_negative_wire_value() {
     use crate::varint::write_varint;
@@ -427,7 +427,7 @@ fn delete_stats_rejects_negative_wire_value() {
 
 /// Values at exactly MAX_WIRE_DEL_STAT must be accepted.
 ///
-/// upstream: rsync.h:182-188 sets MAX_WIRE_DEL_STAT = `(int32)1 << 28`.
+/// upstream: rsync.h:184-190 sets MAX_WIRE_DEL_STAT = `(int32)1 << 28`.
 #[test]
 fn delete_stats_accepts_value_at_cap() {
     use crate::varint::write_varint;
@@ -449,7 +449,7 @@ fn delete_stats_accepts_value_at_cap() {
 ///
 /// This is the security-tightening WHY: read_del_stats() accumulates 5
 /// wire-supplied counts into the signed int32 `stats.deleted_files`
-/// accumulator (rsync.h:181-187). The former `0x3FFF_FFFF` cap let a hostile
+/// accumulator (rsync.h:184-190). The former `0x3FFF_FFFF` cap let a hostile
 /// peer supplying 3+ near-max counts overflow that accumulator (signed-int UB).
 /// Holding the per-field cap at `1 << 28` keeps `5 * 2^28 = 1.34 GB` under
 /// `INT32_MAX` with margin. Values that oc formerly accepted are now rejected,

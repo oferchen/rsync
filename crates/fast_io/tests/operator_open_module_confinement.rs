@@ -22,7 +22,7 @@
 //! # Root ownership is not a separate branch
 //!
 //! Upstream refuses only `st_uid != 0 && st_uid != trusted_uid`
-//! (`syscall.c:499`), so uid 0 and the euid take one identical follow path and
+//! (`syscall.c:665`), so uid 0 and the euid take one identical follow path and
 //! reach one identical confinement check. A plant owned by our own euid
 //! exercises the same code as a root-owned one and needs no privilege, which is
 //! why these run unprivileged. The distinct third-uid REFUSAL - the arm that
@@ -32,15 +32,15 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/syscall.c:424` `ona_open()` - the walk; `abspath` is seeded
-//!   from `module_dir` for a daemon at `:308-310`.
-//! - `rsync-3.5.2/syscall.c:560` - the ownership test that follows a trusted
+//! - `syscall.c:494` `ona_open()` - the walk; `abspath` is seeded
+//!   from `module_dir` for a daemon at `:513-515`.
+//! - `syscall.c:665` - the ownership test that follows a trusted
 //!   symlink.
-//! - `rsync-3.5.2/syscall.c:662-670` - the leaf arm: `abspath_step()` then
+//! - `syscall.c:767-779` - the leaf arm: `abspath_step()` then
 //!   `abspath_outside_confinement()` -> `ELOOP`.
-//! - `rsync-3.5.2/syscall.c:232-291` `abspath_outside_confinement()` - refuses
+//! - `syscall.c:289-335` `abspath_outside_confinement()` - refuses
 //!   only when `operator_path_resolve` is set.
-//! - `rsync-3.5.2/exclude.c:1668-1684` `parse_filter_file()` - the merge-file
+//! - `exclude.c:1683-1699` `parse_filter_file()` - the merge-file
 //!   open that sets `operator_path_resolve = 1`, exempting only the daemon's
 //!   own `filter`/`include from`/`exclude from` parameters.
 
@@ -186,8 +186,8 @@ fn a_plain_path_inside_the_module_opens() {
 /// out-of-module TEXT to the peer; this one WRITES an in-module file's contents
 /// to a path outside the module, so both entry points have to carry the check.
 ///
-/// upstream: `rsync-3.5.2/backup.c:443-449` `make_backup()` and
-/// `generator.c:2281-2301` - `operator_path_resolve = 1` around the backup and
+/// upstream: `backup.c:986-994` `make_backup()` and
+/// `generator.c:2719-2741` - `operator_path_resolve = 1` around the backup and
 /// around the in-place copy that bypasses it.
 #[test]
 fn a_confined_create_leaving_the_module_is_refused() {
@@ -245,7 +245,7 @@ fn a_confined_create_staying_inside_the_module_is_followed() {
 /// Pinned because a blanket confinement would satisfy every assertion above
 /// while creating a new divergence in the opposite direction.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:282-290` - "other opens (--log-file,
+/// upstream: `syscall.c:326-334` - "other opens (--log-file,
 /// --*-from, lock/motd) may legitimately live elsewhere".
 #[test]
 fn an_ancillary_open_may_still_leave_the_module() {
@@ -264,7 +264,7 @@ fn an_ancillary_open_may_still_leave_the_module() {
 /// open behaves exactly like an unconfined one. This is the plain local client:
 /// upstream's `confinement_root()` returns `confine_root`, which is unset.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:145-171` `confinement_root()`.
+/// upstream: `syscall.c:164-191` `confinement_root()`.
 #[test]
 fn without_a_confinement_root_a_confined_open_still_follows() {
     let fixture = fixture();
@@ -294,8 +294,8 @@ fn without_a_confinement_root_a_confined_open_still_follows() {
 /// inode, so a refusal that fired after the syscall would leave nothing behind
 /// to read back.
 ///
-/// upstream: `rsync-3.5.2/backup.c:443-449` `make_backup()` -
-/// `operator_path_resolve = 1` around the whole backup; `syscall.c:2030`
+/// upstream: `backup.c:986-994` `make_backup()` -
+/// `operator_path_resolve = 1` around the whole backup; `syscall.c:2435`
 /// `do_rename_at()` walks each side with `owner_walk_parent()` while it is set.
 #[test]
 fn a_confined_rename_through_a_symlinked_dir_leaving_the_module_is_refused() {
@@ -332,8 +332,8 @@ fn a_confined_rename_through_a_symlinked_dir_leaving_the_module_is_refused() {
 /// leaves the escape open wherever the link succeeds - which is the ordinary
 /// same-filesystem case.
 ///
-/// upstream: `rsync-3.5.2/backup.c:226-247` `link_or_rename()`;
-/// `syscall.c:1100` `do_link_at()` under `operator_path_resolve`.
+/// upstream: `backup.c:757-778` `link_or_rename()`;
+/// `syscall.c:1572` `do_link_at()` under `operator_path_resolve`.
 #[test]
 fn a_confined_link_through_a_symlinked_dir_leaving_the_module_is_refused() {
     let fixture = fixture();
@@ -394,9 +394,9 @@ fn a_confined_rename_through_a_symlinked_dir_staying_inside_the_module_is_follow
 ///
 /// This is the cell that fails if the leaf half of the check is dropped.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:796-804` `owner_walk_parent()` - the
+/// upstream: `syscall.c:965-973` `owner_walk_parent()` - the
 /// `snprintf(leafabs, "%s/%s", pabs, *bname)` before
-/// `abspath_outside_confinement()`; `syscall.c:284-289` - the ancestor arm that
+/// `abspath_outside_confinement()`; `syscall.c:328-333` - the ancestor arm that
 /// makes the parent-only answer permissive.
 #[test]
 fn a_confined_rename_into_the_roots_own_ancestor_is_refused() {
@@ -427,7 +427,7 @@ fn a_confined_rename_into_the_roots_own_ancestor_is_refused() {
 /// shared parent walk - which would satisfy every refusal above - is visible as
 /// the new divergence it would be.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:282-290`; `syscall.c:2101` - `do_rename_at`
+/// upstream: `syscall.c:326-334`; `syscall.c:2435` - `do_rename_at`
 /// takes the ownership walk only while `operator_path_resolve` is set.
 #[test]
 fn an_ancillary_rename_may_still_leave_the_module() {
@@ -463,7 +463,7 @@ fn plant_out_of_module_backup_dir(fixture: &Fixture) -> (PathBuf, PathBuf) {
 /// that precedes it is pinned by
 /// `a_confined_unlink_through_a_symlinked_dir_leaving_the_module_is_refused`.
 ///
-/// upstream: `rsync-3.5.2/generator.c:2391` `do_open_at(backupptr,
+/// upstream: `generator.c:2809` `do_open_at(backupptr,
 /// O_WRONLY|O_CREAT|O_TRUNC|O_EXCL, 0600)`, inside the `operator_path_resolve =
 /// 1` window the in-place backup opens because it bypasses `make_backup()`.
 #[test]
@@ -504,9 +504,9 @@ fn a_confined_exclusive_create_never_writes_through_an_existing_leaf() {
 /// reaches - and creating the subtree is already an escape, whatever the tiers
 /// decide afterwards.
 ///
-/// upstream: `rsync-3.5.2/backup.c:128` `do_mkdir_at(backup_dir_buf,
+/// upstream: `backup.c:412` `do_mkdir_at(backup_dir_buf,
 /// ACCESSPERMS)` inside `make_backup()`'s `operator_path_resolve = 1` window
-/// (backup.c:437-449); `syscall.c:2221` `do_mkdir_at()` walks the parent with
+/// (backup.c:980-994); `syscall.c:2626` `do_mkdir_at()` walks the parent with
 /// `owner_walk_parent()` while it is set.
 #[test]
 fn a_confined_mkdir_through_a_symlinked_dir_leaving_the_module_is_refused() {
@@ -560,8 +560,8 @@ fn a_confined_mkdir_inside_the_module_still_creates_the_subtree() {
 /// A path ending in `..` names a directory that already exists, so creating
 /// it succeeds without making anything: this is `--backup-dir=..`.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:779` `owner_walk_parent()` hands
-/// `mkdirat()` the `..` after the last slash, and `util1.c:244-246`
+/// upstream: `syscall.c:948` `owner_walk_parent()` hands
+/// `mkdirat()` the `..` after the last slash, and `util1.c:245-247`
 /// `make_path()` accepts the resulting `EEXIST` for a directory.
 #[test]
 fn a_confined_mkdir_of_a_dot_dot_path_inside_the_module_is_accepted() {
@@ -588,7 +588,7 @@ fn a_confined_mkdir_of_a_dot_dot_path_leaving_the_module_is_refused() {
 /// A missing directory followed by `..` is made and then reported as
 /// existing, which fails the whole path.
 ///
-/// upstream: `rsync-3.5.2/util1.c:280-281` `make_path()` - after it has made
+/// upstream: `util1.c:281-282` `make_path()` - after it has made
 /// an ancestor, the `EEXIST` of the trailing `..` is an error. Measured against
 /// rsync 3.5.2 with `--backup-dir=x/..`: `x` is created and the run exits 11.
 #[test]
@@ -607,8 +607,8 @@ fn a_confined_mkdir_of_a_dot_dot_below_a_missing_directory_fails_after_making_it
 /// follows its own leaf - an occupied name is `EEXIST` - so the whole exposure
 /// is the PARENT chain, which is what the walk resolves.
 ///
-/// upstream: `rsync-3.5.2/backup.c:377` `do_symlink_at(sl, buf)` inside
-/// `make_backup()`'s `operator_path_resolve = 1` window; `syscall.c:919`
+/// upstream: `backup.c:920` `do_symlink_at(sl, buf)` inside
+/// `make_backup()`'s `operator_path_resolve = 1` window; `syscall.c:1389`
 /// `do_symlink_at()` walks the parent while it is set.
 #[test]
 fn a_confined_symlink_through_a_symlinked_dir_leaving_the_module_is_refused() {
@@ -651,9 +651,9 @@ fn a_confined_symlink_inside_the_module_is_still_created() {
 /// confined `lstat` that decided it does not protect the unlink itself: the
 /// component can be flipped in between. Both take the walk for that reason.
 ///
-/// upstream: `rsync-3.5.2/backup.c:65-80` `validate_backup_dir()` -
+/// upstream: `backup.c:319-348` `validate_backup_dir()` -
 /// `do_lstat_at()`, then `delete_item(..., DEL_FOR_BACKUP | DEL_RECURSE)`;
-/// `syscall.c:812` `do_unlink_at()` under `operator_path_resolve`.
+/// `syscall.c:1265` `do_unlink_at()` under `operator_path_resolve`.
 #[test]
 fn a_confined_unlink_through_a_symlinked_dir_leaving_the_module_is_refused() {
     let fixture = fixture();

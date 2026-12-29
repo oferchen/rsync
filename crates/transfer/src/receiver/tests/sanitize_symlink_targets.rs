@@ -10,7 +10,7 @@
 //!
 //! Both transforms belong to the daemon server process. `sanitize_paths` is
 //! set only there, and only for a module whose path survives the chroot
-//! (clientserver.c:1071-1072 is the only assignment). The client end of a
+//! (clientserver.c:1107-1108 is the only assignment). The client end of a
 //! daemon connection stores received targets verbatim, so a pull client keeps
 //! `abs_link -> /etc/hostname` byte-for-byte and its own `--safe-links` check
 //! reads that raw value. A module chrooted to its own root stores them verbatim
@@ -39,13 +39,13 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:1554` - `if (sanitize_paths && !munge_symlinks && *bp)
+//! - `flist.c:1577` - `if (sanitize_paths && !munge_symlinks && *bp)
 //!   sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`
-//! - `clientserver.c:1068` - `if (module_dirlen) sanitize_paths = 1`, so
+//! - `clientserver.c:1108` - `if (module_dirlen) sanitize_paths = 1`, so
 //!   the guard is live for a daemon module serving a path.
-//! - `flist.c:1092` - `lastdir_depth = count_dir_elements(lastdir)`, the
+//! - `flist.c:1113` - `lastdir_depth = count_dir_elements(lastdir)`, the
 //!   budget of leading `..` the sanitize preserves.
-//! - `generator.c:1951` - the `--safe-links` check reads `F_SYMLINK(file)`,
+//! - `generator.c:2391` - the `--safe-links` check reads `F_SYMLINK(file)`,
 //!   i.e. the *already* sanitized target, which is why the transform has to
 //!   happen before the safety evaluation rather than at creation time.
 
@@ -145,7 +145,7 @@ fn create_one_symlink_at(
 
 #[test]
 fn daemon_receiver_sanitizes_an_escaping_symlink_target_when_munging_is_off() {
-    // upstream: flist.c:1558 - with munging off, `sanitize_paths` still
+    // upstream: flist.c:1577 - with munging off, `sanitize_paths` still
     // strips the leading `../`, so the stored link cannot resolve above the
     // module root. Without this, a client holding only write access plants
     // `escape -> ../outside` and reaches outside the module on the next
@@ -156,7 +156,7 @@ fn daemon_receiver_sanitizes_an_escaping_symlink_target_when_munging_is_off() {
         on_disk.as_deref(),
         Some(std::path::Path::new("outside")),
         "a daemon receiver with `munge symlinks = false` must sanitize the \
-         received target (upstream flist.c:1558); storing `../outside` \
+         received target (upstream flist.c:1577); storing `../outside` \
          verbatim lets the link resolve outside the module root",
     );
 }
@@ -164,7 +164,7 @@ fn daemon_receiver_sanitizes_an_escaping_symlink_target_when_munging_is_off() {
 #[test]
 fn the_client_end_of_a_daemon_pull_stores_the_target_verbatim() {
     // upstream: `sanitize_paths` is set only in the daemon server process
-    // (clientserver.c:1067-1068); the client end of a daemon connection never
+    // (clientserver.c:1107-1108); the client end of a daemon connection never
     // sanitizes a received target. Measured against rsync 3.5.1: a pull
     // client stores `abs_link -> /etc/hostname` byte-for-byte. Rewriting the
     // target on the client corrupts the user's data and (below) defeats the
@@ -180,7 +180,7 @@ fn the_client_end_of_a_daemon_pull_stores_the_target_verbatim() {
         Some(std::path::Path::new("../outside")),
         "the client end of a daemon pull must store the wire target verbatim \
          (upstream sanitize_paths is daemon-server-side only, \
-         clientserver.c:1067-1068)",
+         clientserver.c:1107-1108)",
     );
 }
 
@@ -191,7 +191,7 @@ fn a_pull_clients_safe_links_check_reads_the_verbatim_target() {
     // relative one, so the client's --safe-links check would pass and create
     // a link upstream skips. Measured against rsync 3.5.1: the pull client
     // reports `ignoring unsafe symlink` and creates nothing
-    // (generator.c:1951 / util1.c:1664 "all absolute ... are unsafe").
+    // (generator.c:2391 / util1.c:1786 "all absolute ... are unsafe").
     let mut config = daemon_receiver_without_munging();
     config.connection.client_mode = true;
     config.sanitize_paths = false;
@@ -209,7 +209,7 @@ fn a_pull_clients_safe_links_check_reads_the_verbatim_target() {
 #[test]
 fn a_non_daemon_receiver_leaves_the_target_alone() {
     // Negative control for the gate. Upstream keys the transform on
-    // `sanitize_paths`, which `clientserver.c:1068` sets only when serving
+    // `sanitize_paths`, which `clientserver.c:1108` sets only when serving
     // a daemon module - an ordinary local or SSH receiver must keep the
     // target byte-for-byte. Without this, the fix would silently rewrite
     // legitimate `../` targets on every non-daemon transfer.
@@ -223,17 +223,17 @@ fn a_non_daemon_receiver_leaves_the_target_alone() {
         on_disk.as_deref(),
         Some(std::path::Path::new("../outside")),
         "only a daemon receiver has `sanitize_paths` set upstream \
-         (clientserver.c:1068); a non-daemon receiver must store the \
+         (clientserver.c:1108); a non-daemon receiver must store the \
          target verbatim",
     );
 }
 
 #[test]
 fn a_module_chrooted_to_its_root_stores_targets_verbatim() {
-    // upstream: clientserver.c:1071-1072 sets `sanitize_paths` only when
+    // upstream: clientserver.c:1107-1108 sets `sanitize_paths` only when
     // `module_dirlen` is non-zero, and a module chrooted to its own root (no
-    // `/./` split) has `module_dirlen == 0` (:917, :926-927). With munging off
-    // as well - the default for such a module (:1074-1075) - flist.c:1557 does
+    // `/./` split) has `module_dirlen == 0` (:953, :962-963). With munging off
+    // as well - the default for such a module (:1110-1111) - flist.c:1576 does
     // nothing and the daemon stores what the client sent. Measured against
     // rsync 3.5.2 as root in that configuration: `/etc/passwd`, `../escape`
     // and `../../x` land unchanged, where a module outside a chroot stores
@@ -247,7 +247,7 @@ fn a_module_chrooted_to_its_root_stores_targets_verbatim() {
             on_disk.as_deref(),
             Some(std::path::Path::new(target)),
             "a module chrooted to its root has no `sanitize_paths`, so the \
-             daemon stores {target} verbatim (clientserver.c:1071-1072)",
+             daemon stores {target} verbatim (clientserver.c:1107-1108)",
         );
     }
     assert_eq!(
@@ -259,7 +259,7 @@ fn a_module_chrooted_to_its_root_stores_targets_verbatim() {
 
 #[test]
 fn munging_still_wins_when_it_is_enabled() {
-    // The two transforms are mutually exclusive upstream (`flist.c:1558` is
+    // The two transforms are mutually exclusive upstream (`flist.c:1577` is
     // guarded by `!munge_symlinks`). With munging on, the target must carry
     // the prefix and must NOT have been sanitized first - sanitizing as well
     // would strip the `../` that the munge prefix already neutralises, and
@@ -272,7 +272,7 @@ fn munging_still_wins_when_it_is_enabled() {
     assert_eq!(
         on_disk.as_deref(),
         Some(std::path::Path::new("/rsyncd-munged/../outside")),
-        "munging and sanitization are mutually exclusive (flist.c:1554 is \
+        "munging and sanitization are mutually exclusive (flist.c:1577 is \
          gated on !munge_symlinks); with munging on the target keeps its \
          `../` behind the prefix",
     );
@@ -311,9 +311,9 @@ fn a_non_utf8_target_is_sanitized_byte_exactly() {
 #[test]
 fn sanitization_precedes_the_safe_links_check() {
     // Placement, not just presence. Upstream sanitizes during the file-list
-    // decode (`flist.c:1554`), so by the time the generator evaluates
+    // decode (`flist.c:1577`), so by the time the generator evaluates
     // `--safe-links` it reads the *sanitized* target
-    // (`generator.c:1951` passes `F_SYMLINK(file)`). A target of
+    // (`generator.c:2391` passes `F_SYMLINK(file)`). A target of
     // `../outside` therefore becomes `outside`, which is in-tree, and the
     // link is created.
     //
@@ -331,15 +331,15 @@ fn sanitization_precedes_the_safe_links_check() {
         Some(std::path::Path::new("outside")),
         "sanitization must run before the --safe-links evaluation so the \
          check sees the same in-tree target upstream sees \
-         (flist.c:1554 decode, then generator.c:1951); sanitizing later \
+         (flist.c:1577 decode, then generator.c:2391); sanitizing later \
          would skip an entry upstream creates",
     );
 }
 
 #[test]
 fn a_target_reaching_no_further_than_the_transfer_root_survives_intact() {
-    // upstream: flist.c:1558 passes `lastdir_depth`, not 0 - the depth of the
-    // entry's own directory (flist.c:1092). A link in `sub/dir/` may therefore
+    // upstream: flist.c:1577 passes `lastdir_depth`, not 0 - the depth of the
+    // entry's own directory (flist.c:1113). A link in `sub/dir/` may therefore
     // carry `../..`, which lands exactly on the transfer root and is in-tree.
     //
     // This is the arm the root-level tests above cannot reach: at the root the
@@ -361,8 +361,8 @@ fn a_target_reaching_no_further_than_the_transfer_root_survives_intact() {
         on_disk.as_deref(),
         Some(std::path::Path::new("../../hello.txt")),
         "a target that walks back no further than the transfer root is within \
-         the `lastdir_depth` budget and must survive verbatim (flist.c:1554 \
-         with flist.c:1092); collapsing it to `hello.txt` points the link at a \
+         the `lastdir_depth` budget and must survive verbatim (flist.c:1577 \
+         with flist.c:1113); collapsing it to `hello.txt` points the link at a \
          file that does not exist",
     );
 }
@@ -385,7 +385,7 @@ fn a_target_reaching_past_the_transfer_root_is_collapsed_to_it() {
     assert_eq!(
         on_disk.as_deref(),
         Some(std::path::Path::new("../../escape.txt")),
-        "only the `..` beyond the entry's depth is dropped (flist.c:1554 with \
+        "only the `..` beyond the entry's depth is dropped (flist.c:1577 with \
          lastdir_depth); flattening to `escape.txt` would both lose the \
          in-budget prefix and hide that the peer asked to escape",
     );

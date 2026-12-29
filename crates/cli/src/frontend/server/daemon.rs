@@ -63,7 +63,7 @@ pub(crate) fn server_mode_requested(args: &[OsString]) -> bool {
 /// remote shell wrappers (e.g., `lsh.sh`) that invoke rsync as:
 ///   `rsync --config=<file> --server --daemon .`
 ///
-/// upstream: main.c:1978-1979 - when both `am_server` and `am_daemon` are set,
+/// upstream: main.c:2191-2192 - when both `am_server` and `am_daemon` are set,
 /// `start_daemon(STDIN_FILENO, STDOUT_FILENO)` is called.
 pub(crate) fn server_daemon_mode_requested(args: &[OsString]) -> bool {
     let mut has_server = false;
@@ -117,7 +117,7 @@ pub(crate) fn daemon_session_requested(args: &[OsString]) -> bool {
 
 /// Serves the one connection a Windows daemon handed to this process.
 ///
-/// upstream: socket.c:761-773 - the forked child runs `start_daemon()` on the
+/// upstream: socket.c:762-774 - the forked child runs `start_daemon()` on the
 /// accepted socket. Windows has no `fork`, so the daemon starts this process
 /// and passes the connection over its standard input.
 #[cfg(windows)]
@@ -180,7 +180,7 @@ where
 /// inherited file descriptors. Used by remote shells (e.g., SSH) that invoke:
 ///   `oc-rsync --config=<file> --server --daemon .`
 ///
-/// upstream: main.c:1979 - `start_daemon(STDIN_FILENO, STDOUT_FILENO)`.
+/// upstream: main.c:2192 - `start_daemon(STDIN_FILENO, STDOUT_FILENO)`.
 #[cfg(unix)]
 pub(crate) fn run_server_daemon_mode<Err>(args: &[OsString], stderr: &mut Err) -> i32
 where

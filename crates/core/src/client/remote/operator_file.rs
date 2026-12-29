@@ -15,11 +15,11 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/syscall.c:744` `open_no_attacker_symlinks()` - walk each
+//! - `syscall.c:861` `open_no_attacker_symlinks()` - walk each
 //!   component without following it; follow a symlink only when it is owned by
-//!   uid 0 or our euid, refuse any other-uid one (`syscall.c:499`).
-//! - `rsync-3.5.2/options.c:2719` - `--files-from`.
-//! - `rsync-3.5.2/clientserver.c:307` - `--early-input`.
+//!   uid 0 or our euid, refuse any other-uid one (`syscall.c:665`).
+//! - `options.c:3184` - `--files-from`.
+//! - `clientserver.c:330` - `--early-input`.
 
 use std::fs::File;
 use std::io;

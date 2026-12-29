@@ -2,11 +2,11 @@
 //! one notice per operand occurrence, in command-line order, before anything
 //! is transferred.
 //!
-//! upstream: flist.c:2816-2977 - `send_file_list()` walks the operands in the
+//! upstream: flist.c:2893-3064 - `send_file_list()` walks the operands in the
 //! order given. A directory that is not sent without `-r` or `-d` is reported
-//! right there (flist.c:2975 `rprintf(FINFO, "skipping directory %s\n", fbuf)`),
-//! as is an operand `link_stat()` cannot read (flist.c:2956). Both sit in the
-//! same loop, ahead of the sort (flist.c:3070) and of the duplicate removal it
+//! right there (flist.c:3062 `rprintf(FINFO, "skipping directory %s\n", fbuf)`),
+//! as is an operand `link_stat()` cannot read (flist.c:3038). Both sit in the
+//! same loop, ahead of the sort (flist.c:3162) and of the duplicate removal it
 //! performs, so a repeated operand is reported each time and the notices keep
 //! operand order whatever the names sort to. Measured with rsync 3.5.2:
 //!
@@ -104,7 +104,7 @@ fn skipped_directories_are_noticed_in_command_line_order_not_sorted() {
     assert_eq!(
         skipped_directory_notices(),
         ["zdir", "adir"],
-        "the notice is printed while the operands are walked, before the sort (flist.c:3070)"
+        "the notice is printed while the operands are walked, before the sort (flist.c:3162)"
     );
 }
 
@@ -122,7 +122,7 @@ fn a_skipped_directory_given_twice_is_noticed_twice_as_upstream_checks_each_oper
     assert_eq!(
         skipped_directory_notices(),
         ["dir", "dir"],
-        "the skip is decided per operand, before duplicates are removed (flist.c:2975)"
+        "the skip is decided per operand, before duplicates are removed (flist.c:3062)"
     );
 }
 
@@ -159,7 +159,7 @@ fn a_skipped_directory_is_noticed_before_a_file_that_sorts_ahead_of_it_is_copied
 fn a_readable_operand_given_twice_is_still_copied_once_in_sorted_order() {
     // The control for the tests above: only an operand that reaches no file
     // list is replayed per occurrence. A listed one keeps upstream's duplicate
-    // removal (flist.c:3070 flist_sort_and_clean) and its sorted position.
+    // removal (flist.c:3162 flist_sort_and_clean) and its sorted position.
     let temp = tempdir().expect("tempdir");
     let dst = temp.path().join("dst");
     fs::create_dir(&dst).expect("create dst");

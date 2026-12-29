@@ -16,19 +16,19 @@
 //! Both upstream call sites reach `delete_item()` unconditionally:
 //!
 //! ```text
-//! generator.c:2148-2153                      (a regular file is arriving)
+//! generator.c:2595-2623                      (a regular file is arriving)
 //! if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE))) {
 //!         if (delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE) != 0)
 //!                 goto cleanup;
 //!
-//! generator.c:2477-2483                      (atomic_create(), symlink/special)
+//! generator.c:2959-2965                      (atomic_create(), symlink/special)
 //! } else if (skip_atomic) {
 //!         int del_opts = delete_mode || force_delete ? DEL_RECURSE : 0;
 //!         if (delete_item(fname, sxp->st.st_mode, del_opts | del_for_flag) != 0)
 //!                 return 0;
 //! ```
 //!
-//! `del_opts` selects the RECURSION, not the removal - `delete.c:207-209`,
+//! `del_opts` selects the RECURSION, not the removal - `delete.c:296-298`,
 //! "If DEL_RECURSE is not set, this just reports emptiness". oc gated the whole
 //! removal on `--force` / `--delete` instead, so on the local path:
 //!
@@ -144,7 +144,7 @@ fn sibling_landed(fx: &Fixture) -> bool {
 /// upstream `rmdir`s it and writes the file at exit 0. oc exited 0 having
 /// written nothing at all.
 ///
-/// upstream: `generator.c:2189-2194` -> `delete.c:221-226`, the `rmdir` arm.
+/// upstream: `generator.c:2595-2623` -> `delete.c:312-321`, the `rmdir` arm.
 #[test]
 fn an_empty_directory_obstacle_is_removed_for_a_regular_file() {
     let fx = fixture(Source::Regular, false);
@@ -164,10 +164,10 @@ fn an_empty_directory_obstacle_is_removed_for_a_regular_file() {
 /// a POPULATED directory must be refused AUDIBLY at 23, with the rest of the
 /// batch still landing.
 ///
-/// upstream: `delete.c:260-262` `cannot delete non-empty directory: %s` at
-/// `FINFO` (stdout), then `delete.c:283-285` `could not make way for %s %s: %s`
+/// upstream: `delete.c:369-371` `cannot delete non-empty directory: %s` at
+/// `FINFO` (stdout), then `delete.c:394-396` `could not make way for %s %s: %s`
 /// at `FERROR_XFER` (stderr), whose `got_xfer_error` lifts the exit to 23
-/// (`log.c:310-311`, `cleanup.c:217-218`).
+/// (`log.c:586-587`, `cleanup.c:236-237`).
 #[test]
 fn a_populated_directory_obstacle_is_refused_at_23_for_a_regular_file() {
     let fx = fixture(Source::Regular, true);
@@ -205,7 +205,7 @@ fn a_populated_directory_obstacle_is_refused_at_23_for_a_regular_file() {
 /// argument error (`cannot replace existing directory with special file`) that
 /// has no upstream analogue - upstream never aborts a run for an obstacle.
 ///
-/// upstream: `generator.c:2512-2526` `atomic_create()`.
+/// upstream: `generator.c:2951-2965` `atomic_create()`.
 #[test]
 fn an_empty_directory_obstacle_is_removed_for_a_fifo() {
     let fx = fixture(Source::Fifo, false);
@@ -242,8 +242,8 @@ fn an_empty_directory_obstacle_is_removed_for_a_symlink() {
 
 /// The noun in the refusal comes from the NEW entry's type, not the obstacle's.
 ///
-/// upstream: `generator.c:2082-2088` picks `DEL_FOR_DEVICE` or
-/// `DEL_FOR_SPECIAL`; `delete.c:275-282` turns it into the printed noun.
+/// upstream: `generator.c:2485-2491` picks `DEL_FOR_DEVICE` or
+/// `DEL_FOR_SPECIAL`; `delete.c:386-393` turns it into the printed noun.
 #[test]
 fn the_refusal_names_the_new_entrys_kind() {
     let fifo = fixture(Source::Fifo, true);
@@ -265,7 +265,7 @@ fn the_refusal_names_the_new_entrys_kind() {
 }
 
 /// `dir_in_the_way` excludes a directory from `make_backup` in BOTH modes
-/// (`generator.c:2469-2477`), so under `--backup` the empty directory is still
+/// (`generator.c:2951-2959`), so under `--backup` the empty directory is still
 /// `rmdir`'d, the entry still lands at exit 0, and NO `obstacle~` appears.
 ///
 /// This is the non-vacuity companion: a change that only added diagnostics
@@ -290,7 +290,7 @@ fn a_directory_obstacle_is_never_backed_up() {
 }
 
 /// `--delete` supplies `DEL_RECURSE` just as `--force` does
-/// (`generator.c:2481` `delete_mode || force_delete`). oc honoured only
+/// (`generator.c:2963` `delete_mode || force_delete`). oc honoured only
 /// `--force` at the special/symlink sites, so this shape was refused at 23.
 #[test]
 fn delete_recurses_a_populated_obstacle_like_force() {
@@ -311,7 +311,7 @@ fn delete_recurses_a_populated_obstacle_like_force() {
 /// The `--backup --force` shape, where upstream refuses even WITH `--force`.
 ///
 /// `DEL_RECURSE` peels the directory by calling `delete_item()` per child, and
-/// a child takes the `make_backup` arm under `--backup` (`delete.c:227-232`).
+/// a child takes the `make_backup` arm under `--backup` (`delete.c:322-341`).
 /// With a plain `~` suffix the child is renamed IN PLACE, so the directory
 /// never empties and the caller's `rmdir` fails: upstream leaves `occupant~`
 /// inside the surviving directory and exits 23. A peel implemented as a plain
@@ -348,9 +348,9 @@ fn backup_leaves_the_peeled_child_in_place_and_refuses() {
 /// destination state AFTER the removal makes `--ignore-existing` clear a
 /// directory it was asked to leave alone.
 ///
-/// upstream: `generator.c:1817-1841` - the `ignore_existing` test is at
-/// `statret == 0` and `goto cleanup`s ahead of `generator.c:2149` /
-/// `generator.c:2477-2483`.
+/// upstream: `generator.c:2194-2218` - the `ignore_existing` test is at
+/// `statret == 0` and `goto cleanup`s ahead of `generator.c:2610` /
+/// `generator.c:2959-2965`.
 #[test]
 fn ignore_existing_leaves_the_directory_obstacle_standing() {
     for source in [Source::Regular, Source::Fifo, Source::Symlink] {
@@ -375,7 +375,7 @@ fn ignore_existing_leaves_the_directory_obstacle_standing() {
 /// leaving NEITHER the directory NOR the file - a strictly worse outcome than
 /// the silent skip this whole change set replaced.
 ///
-/// upstream: `generator.c:1795-1803` - `ignore_non_existing` is tested at
+/// upstream: `generator.c:2172-2180` - `ignore_non_existing` is tested at
 /// `statret == -1 && stat_errno == ENOENT`.
 #[test]
 fn existing_only_still_replaces_a_directory_obstacle() {
@@ -400,7 +400,7 @@ fn existing_only_still_replaces_a_directory_obstacle() {
 /// A make-way implemented purely on the `rmdir` errno reports success here and
 /// itemizes a transfer that the real run refuses.
 ///
-/// upstream: `delete.c:110-118` and `delete.c:204-209`.
+/// upstream: `delete.c:170-178` and `delete.c:293-298`.
 #[test]
 fn a_dry_run_refuses_a_populated_obstacle_too() {
     let fx = fixture(Source::Regular, true);
@@ -467,7 +467,7 @@ fn a_non_directory_destination_is_untouched_by_the_make_way_decision() {
 /// The number of sources does not change the answer. `other/` holds nothing
 /// that touches `obstacle`. The file used to be skipped, exit 0, without a word.
 ///
-/// upstream: `generator.c:2189-2194` - no operand count in the condition.
+/// upstream: `generator.c:2595-2623` - no operand count in the condition.
 #[test]
 fn a_second_source_does_not_silence_the_refusal() {
     for (flag, status, landed) in [(None, 23, false), (Some("--delete"), 0, true)] {

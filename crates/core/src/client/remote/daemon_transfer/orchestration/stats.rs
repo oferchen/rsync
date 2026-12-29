@@ -21,7 +21,7 @@ pub(crate) fn convert_server_stats_to_summary(
     use crate::server::ServerStats;
     use engine::local_copy::LocalCopySummary;
 
-    // upstream: generator.c:1675-1681 - in list-only mode the receiver captures every
+    // upstream: generator.c:2016-2022 - in list-only mode the receiver captures every
     // flist entry's metadata instead of requesting file data; convert those into
     // metadata-bearing events so the client can render the listing.
     let list_only_events: Vec<ClientEvent> = match stats {
@@ -75,7 +75,7 @@ pub(crate) fn convert_server_stats_to_summary(
                 transfer_stats.flist_buildtime_ms,
                 transfer_stats.flist_xfertime_ms,
             );
-            // upstream: main.c:446-448 prints stats.touched_blocks_4k at protocol 33+.
+            // upstream: main.c:468-470 prints stats.touched_blocks_4k at protocol 33+.
             let s = s.with_touched_blocks_4k(transfer_stats.touched_blocks_4k);
             (s, transfer_stats.io_error, transfer_stats.got_xfer_error)
         }
@@ -107,7 +107,7 @@ pub(crate) fn convert_server_stats_to_summary(
                 generator_stats.flist_buildtime_ms,
                 generator_stats.flist_xfertime_ms,
             );
-            // upstream: main.c:446-448 prints stats.touched_blocks_4k at protocol 33+.
+            // upstream: main.c:468-470 prints stats.touched_blocks_4k at protocol 33+.
             let s = s.with_touched_blocks_4k(generator_stats.touched_blocks_4k);
             (s, generator_stats.io_error, generator_stats.got_xfer_error)
         }
@@ -118,7 +118,7 @@ pub(crate) fn convert_server_stats_to_summary(
         summary = summary.with_events(list_only_events);
     }
 
-    // The io_error->RERR_* rule (cleanup.c:210-218, incl. the `|| got_xfer_error`
+    // The io_error->RERR_* rule (cleanup.c:229-237, incl. the `|| got_xfer_error`
     // lift to RERR_PARTIAL) has one owner in the exit funnel; both the daemon
     // and SSH stat converters route through it so the rule cannot drift.
     if let Some(exit_code) = crate::exit_code::io_error_exit_code(io_error, got_xfer_error) {
@@ -141,7 +141,7 @@ mod tests {
     /// the SSH leg's, this turns RED - the two legs can no longer disagree
     /// silently.
     ///
-    /// upstream: cleanup.c:218-219.
+    /// upstream: cleanup.c:236-237.
     #[test]
     fn got_xfer_error_lifts_a_clean_run_to_partial() {
         let stats = ServerStats::Receiver(TransferStats {
@@ -154,7 +154,7 @@ mod tests {
 
     /// A daemon pull adopts the sender's flist times, so `--stats` prints
     /// "File list generation time" exactly when the sender sent a non-zero
-    /// value (main.c:375-376, main.c:453).
+    /// value (main.c:397-398, main.c:475).
     #[test]
     fn pull_summary_carries_the_senders_flist_times() {
         let stats = ServerStats::Receiver(TransferStats {

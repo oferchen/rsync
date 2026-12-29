@@ -4,7 +4,7 @@
 //! upstream: token.c - an inflate or ZSTD failure on the receiver is
 //! `exit_cleanup(RERR_STREAMIO)` (token.c:664-668, token.c:902-903), and
 //! `_exit_cleanup()` reaps the remote-shell child with `WNOHANG` before
-//! exiting (cleanup.c:146-153), so the closed descriptors let the remote side
+//! exiting (cleanup.c:165-171), so the closed descriptors let the remote side
 //! see EOF. Measured on 3.5.1 with the same rsh rewrite: exit 12 at once for a
 //! pull and for a push.
 //!
@@ -15,8 +15,8 @@
 //! Both cells pass `--timeout=5`, which reaches the server. A client that
 //! failed to close its end would leave the server waiting for input until
 //! that timeout ends it with an `io timeout after 5 seconds` line
-//! (upstream: io.c:264-266 check_timeout()). The client still exits with
-//! its own 12 (cleanup.c:113-117), so the cells assert that no side reported
+//! (upstream: io.c:270-272 check_timeout()). The client still exits with
+//! its own 12 (cleanup.c:129-134), so the cells assert that no side reported
 //! the timeout, not only the exit code.
 //!
 //! The receiver's report is the codec's own line, then log_exit()'s trailer:
@@ -25,10 +25,10 @@
 //! installed, compare them with 3.5.2 at both ends.
 //!
 //! On a push the dying server sends the client nothing but the end of its
-//! stream: its receiver exits without flushing (cleanup.c:242-257) and its
+//! stream: its receiver exits without flushing (cleanup.c:262-277) and its
 //! generator's report goes to its own stderr. So the pushing client's code
 //! depends only on what it meets first - the end of the stream while it waits
-//! for input (`whine_about_eof()`, 12) or a write that fails (io.c:961-967,
+//! for input (`whine_about_eof()`, 12) or a write that fails (io.c:1031-1037,
 //! 10) - and rsync itself goes either way with timing. The push cells fix the
 //! order with `order-rsh` and pin each.
 //!
@@ -51,7 +51,7 @@ const ORDER_RSH_BIN: &str = "order-rsh";
 /// A 300 KB pseudo-random file, so the stream holds several compressed blocks.
 ///
 /// Written once per root: a rewrite would change the mtime, whose nanoseconds
-/// go on the wire as a varint (flist.c:907-908), and with them the byte count
+/// go on the wire as a varint (flist.c:928-929), and with them the byte count
 /// the generator reports.
 fn source(root: &Path) -> PathBuf {
     let src = root.join("src");
@@ -218,7 +218,7 @@ fn report(out: &CliOutput, role: &str) -> (String, String) {
 fn assert_pull_desync_report(client_choice: &str, server_option: &str, expected: &str) {
     require_binaries!("oc-rsync", LSH_STUB_BIN);
     let tmp = create_tempdir();
-    // upstream: options.c:3059-3064 server_options() - a zlib choice is sent
+    // upstream: options.c:3548-3553 server_options() - a zlib choice is sent
     // as --old-compress, any other codec as --compress-choice=NAME.
     let sent = if client_choice == "zlib" {
         "--old-compress".to_owned()
@@ -282,10 +282,10 @@ fn pull_zlib_client_of_a_zstd_stream_reports_the_inflate_failure() {
 /// A push client still writing when the dying server's stream ends: its next
 /// write fails, and it reports that write and exits `RERR_SOCKETIO`.
 ///
-/// upstream: io.c:961-967 perform_io() - `rsyserr(FERROR_SOCKET, errno,
+/// upstream: io.c:1031-1037 perform_io() - `rsyserr(FERROR_SOCKET, errno,
 /// "write error")`, then `exit_cleanup(RERR_SOCKETIO)`. While it writes,
-/// perform_io() only marks the end of the input (io.c:905-911); the drain of
-/// io.c:966 finds no message, since the server sent none.
+/// perform_io() only marks the end of the input (io.c:969-975); the drain of
+/// io.c:1036 finds no message, since the server sent none.
 #[test]
 fn push_whose_write_fails_first_reports_the_write_error() {
     require_binaries!("oc-rsync", ORDER_RSH_BIN);
@@ -318,7 +318,7 @@ fn push_whose_write_fails_first_reports_the_write_error() {
 /// A push client whose writes never fail meets the end of the dying server's
 /// stream when it next waits for input, and exits `RERR_STREAMIO`.
 ///
-/// upstream: io.c:282-304 whine_about_eof() - `connection unexpectedly closed
+/// upstream: io.c:288-310 whine_about_eof() - `connection unexpectedly closed
 /// (N bytes received so far)`, then `exit_cleanup(RERR_STREAMIO)`.
 #[test]
 fn push_that_meets_the_end_of_the_stream_first_reports_it() {
@@ -346,8 +346,8 @@ fn push_that_meets_the_end_of_the_stream_first_reports_it() {
         let reference = run_from(upstream.binary(), tmp.path(), &src, "zlib", &rsh, false);
         reference.assert_exit(12);
         // The byte count is compared too: both servers run with --timeout
-        // flush their first entry's record on its own (generator.c:2904-2913,
-        // io.c:1670-1672), so the client has received the same frames.
+        // flush their first entry's record on its own (generator.c:3355-3364,
+        // io.c:1775-1777), so the client has received the same frames.
         assert_eq!(
             report(&reference, "sender"),
             (cause, message),

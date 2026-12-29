@@ -74,7 +74,7 @@ fn progress_implies_name_shows_directory_names() {
     assert_eq!(code, 0);
     assert!(stderr.is_empty());
     let rendered = String::from_utf8(stdout).expect("stdout utf8");
-    // upstream options.c:2566-2570: the `--progress`/`-P` flag sets do_progress,
+    // upstream options.c:2982-2986: the `--progress`/`-P` flag sets do_progress,
     // which bumps NAME to 1, so created directories print their name line even
     // without `-v`. `--info=progress2` (Overall) does NOT set do_progress and
     // stays name-free (info_progress2_enables_progress_output).
@@ -109,7 +109,7 @@ fn info_rejects_unknown_flag() {
     assert_eq!(code, 1);
     assert!(stdout.is_empty());
     let rendered = String::from_utf8(stderr).expect("stderr utf8");
-    // upstream: options.c:484-487 - a bare rprintf(FERROR) with no program-name
+    // upstream: options.c:511-514 - a bare rprintf(FERROR) with no program-name
     // prefix, then exit_cleanup(RERR_SYNTAX) prints the trailer on its own line.
     let mut lines = rendered.lines();
     assert_eq!(
@@ -261,7 +261,7 @@ fn debug_flist_levels() {
     let settings = parse_debug_flags(&flags).expect("flags parse");
     assert_eq!(settings.flist, Some(4));
 
-    // upstream: options.c:464-465 - levels above MAX_OUT_LEVEL (4) are clamped, not rejected
+    // upstream: options.c:491-492 - levels above MAX_OUT_LEVEL (4) are clamped, not rejected
     let flags = vec![OsString::from("flist5")];
     let settings = parse_debug_flags(&flags).expect("flags parse");
     assert_eq!(settings.flist, Some(4));
@@ -281,7 +281,7 @@ fn debug_io_levels() {
     let settings = parse_debug_flags(&flags).expect("flags parse");
     assert_eq!(settings.io, Some(4));
 
-    // upstream: options.c:464-465 - levels above MAX_OUT_LEVEL (4) are clamped, not rejected
+    // upstream: options.c:491-492 - levels above MAX_OUT_LEVEL (4) are clamped, not rejected
     let flags = vec![OsString::from("io5")];
     let settings = parse_debug_flags(&flags).expect("flags parse");
     assert_eq!(settings.io, Some(4));
@@ -339,7 +339,7 @@ fn info_name_emits_filenames_without_verbose() {
     assert!(stderr.is_empty());
     let rendered = String::from_utf8(stdout).expect("stdout utf8");
     assert!(rendered.contains("name.txt"));
-    // upstream: main.c:466-475 output_summary - the `sent ... total size`
+    // upstream: main.c:488-497 output_summary - the `sent ... total size`
     // trailer prints only under `--stats` or `-v` (INFO_GTE(STATS, 1)).
     // `--info=name` sets INFO_NAME alone, so the trailer is absent; verified
     // against rsync 3.4.4 which emits just the filename line.
@@ -380,7 +380,7 @@ fn info_name0_suppresses_verbose_output() {
 
 #[test]
 fn info_flist0_suppresses_incremental_banner_at_verbose() {
-    // upstream: flist.c:2775 gates "sending incremental file list" on
+    // upstream: flist.c:2852 gates "sending incremental file list" on
     // `inc_recurse && INFO_GTE(FLIST, 1) && !am_server`. `-v` raises FLIST to 1
     // (options.c info_verbosity[1]), so the banner normally prints; a following
     // `--info=flist0` drops FLIST back to 0 and must suppress the banner even
@@ -424,7 +424,7 @@ fn info_flist0_suppresses_incremental_banner_at_verbose() {
 
 #[test]
 fn info_name0_suppresses_created_directory_notice_at_verbose() {
-    // upstream: main.c:829-830 gates `created directory %s` on
+    // upstream: main.c:883-884 gates `created directory %s` on
     // `INFO_GTE(NAME, 1) || stdout_format_has_i`. `-v` raises NAME to 1, so the
     // notice normally prints; `--info=name0` drops NAME to 0 and must suppress
     // it even at `-v`. The incremental-file-list banner stays because it is
@@ -561,7 +561,7 @@ fn debug_rejects_unknown_flag() {
         run_with_args([OsStr::new(RSYNC), OsStr::new("--debug=notaflag")]);
     assert_eq!(code, 1);
     let rendered = String::from_utf8(stderr).expect("stderr utf8");
-    // upstream: options.c:484-487 - a bare rprintf(FERROR) with no program-name
+    // upstream: options.c:511-514 - a bare rprintf(FERROR) with no program-name
     // prefix, then exit_cleanup(RERR_SYNTAX) prints the trailer on its own line.
     let mut lines = rendered.lines();
     assert_eq!(
@@ -581,8 +581,8 @@ fn debug_rejects_unknown_flag() {
 // `execution::flags::tests::a_whitespace_padded_word_is_an_unknown_item_not_a_trimmed_one`:
 // no layer between argv and `parse_debug_flags` may re-introduce a trim.
 //
-// upstream: options.c:449-455 skips only ZERO-LENGTH comma segments and
-// options.c:475 then compares the raw bytes, so ` flist` is an unknown item.
+// upstream: options.c:476-482 skips only ZERO-LENGTH comma segments and
+// options.c:503 then compares the raw bytes, so ` flist` is an unknown item.
 // MEASURED: `rsync --debug=" flist"` from rsync 3.5.0 prints
 // `Unknown --debug item: " flist"` and exits 1.
 #[test]

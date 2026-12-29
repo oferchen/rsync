@@ -2403,7 +2403,7 @@ mod tests {
     }
 
     /// `Match user`/`localuser` lists split on commas only and compare
-    /// case-sensitively (openssh/readconf.c:831, :836, match.c:122-172).
+    /// case-sensitively (openssh/readconf.c:831, :836, match.c:122-193).
     #[test]
     fn match_user_lists_split_on_commas_only() {
         let port = |criteria: &str| {

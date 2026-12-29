@@ -14,15 +14,15 @@ use std::io;
 use crate::flist::ProcessRole;
 use crate::max_alloc::{effective_max_alloc, malloc_failure};
 
-/// upstream: rsync.h:982 `#define FLIST_START (32)`.
+/// upstream: rsync.h:1015 `#define FLIST_START (32)`.
 const FLIST_START: usize = 32;
 /// Capacity `send_file_list()` and `recv_file_list()` reserve up front.
 ///
-/// upstream: rsync.h:983 `#define FLIST_START_LARGE (32 * 1024)`.
+/// upstream: rsync.h:1016 `#define FLIST_START_LARGE (32 * 1024)`.
 pub const FLIST_START_LARGE: usize = 32 * 1024;
-/// upstream: rsync.h:984 `#define FLIST_LINEAR (FLIST_START_LARGE * 512)`.
+/// upstream: rsync.h:1017 `#define FLIST_LINEAR (FLIST_START_LARGE * 512)`.
 const FLIST_LINEAR: usize = FLIST_START_LARGE * 512;
-/// upstream: flist.c:595-643 does its overflow arithmetic in `int`.
+/// upstream: flist.c:614-660 does its overflow arithmetic in `int`.
 const INT_MAX: usize = i32::MAX as usize;
 
 /// Why `flist_expand()` refused to grow a list.
@@ -59,7 +59,7 @@ impl FlistGrowth {
     /// Reserves room for `count` entries at once and counts them, as
     /// `add_dirs_to_tree()` does for the sender's `dir_flist`.
     ///
-    /// upstream: flist.c:2202,2207.
+    /// upstream: flist.c:2275,2284.
     pub fn append(&mut self, count: usize, role: ProcessRole) -> io::Result<()> {
         self.expand(count, role)?;
         self.used += count;
@@ -68,7 +68,7 @@ impl FlistGrowth {
 
     /// Mirrors `flist_expand(flist, extra)`.
     ///
-    /// upstream: flist.c:595-643.
+    /// upstream: flist.c:614-660.
     pub fn expand(&mut self, extra: usize, role: ProcessRole) -> io::Result<()> {
         self.grow(extra, effective_max_alloc())
             .map_err(|refusal| refusal_error(refusal, role))
@@ -103,7 +103,7 @@ impl FlistGrowth {
         self.malloced = self.malloced.max(wanted);
         // upstream: util2.c:75 `if (num >= max_alloc/size)` for the
         // realloc_array(flist->files, struct file_struct *, malloced) at
-        // flist.c:626.
+        // flist.c:647.
         if self.malloced >= max_alloc / size_of::<*const u8>() {
             return Err(Refusal::MaxAlloc);
         }
@@ -115,12 +115,12 @@ impl FlistGrowth {
 fn refusal_error(refusal: Refusal, role: ProcessRole) -> io::Error {
     match refusal {
         // upstream: util2.c:78-79 names the realloc_array() call site, which
-        // for a file list is always flist_expand()'s at flist.c:626.
+        // for a file list is always flist_expand()'s at flist.c:647.
         Refusal::MaxAlloc => malloc_failure(format!(
             "[{role}] exceeded --max-alloc={} setting (file=flist.c, line=626)",
             effective_max_alloc()
         )),
-        // upstream: flist.c:642-644.
+        // upstream: flist.c:659-661.
         Refusal::TooLarge => {
             malloc_failure(format!("[{role}] file list has grown too large to expand"))
         }
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn small_lists_grow_by_four() {
-        // upstream: flist.c:615-618 - below FLIST_START_LARGE/16 the array
+        // upstream: flist.c:634-635 - below FLIST_START_LARGE/16 the array
         // quadruples.
         let mut list = FlistGrowth::default();
         list.grow(1, usize::MAX).unwrap();
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn int_overflow_is_refused_before_max_alloc() {
-        // upstream: flist.c:603-604,608-617 - past INT_MAX the list is "too
+        // upstream: flist.c:622-623,631-638 - past INT_MAX the list is "too
         // large to expand" whatever --max-alloc allows.
         let mut list = FlistGrowth {
             used: INT_MAX,

@@ -2,7 +2,7 @@
 //! the client-supplied destination path.
 //!
 //! The daemon's operator named only the module; every component below it
-//! comes from the peer. Upstream confines that tail (`clientserver.c:1097`
+//! comes from the peer. Upstream confines that tail (`clientserver.c:1133`
 //! `use_secure_symlinks = am_daemon && ...`), and its `chdir-symlink-race`
 //! cell plants `<module>/subdir -> <outside>` and pushes a single file to
 //! `subdir/target.txt` with `-tp --size-only`: no data moves, only the
@@ -107,7 +107,7 @@ fn a_symlinked_tail_component_cannot_redirect_the_attribute_apply() {
 }
 
 /// The other half of upstream's rule: a relative symlink that stays inside
-/// the module is followed (syscall.c:3102 splices it into the walk), so a
+/// the module is followed (syscall.c:3576 splices it into the walk), so a
 /// push through it applies the destination's attributes and exits 0. This
 /// is the shape of macOS's `/var -> private/var` under a `path = /` module
 /// (upstream's link-dest-pathroot cell).

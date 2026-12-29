@@ -65,7 +65,7 @@ pub struct ClientSummary {
     ///
     /// Defaults to the newest supported version for local copies.
     /// Set to the actual negotiated version for remote/daemon transfers.
-    /// upstream: main.c:434-437 gates stats lines on protocol version.
+    /// upstream: main.c:456-459 gates stats lines on protocol version.
     protocol_version: u8,
     /// Whether the events came from a local copy that recursed incrementally,
     /// which decides how upstream interleaves their lines.
@@ -125,7 +125,7 @@ impl ClientSummary {
     /// Builds a summary from raw statistics at a given protocol version.
     ///
     /// Exposed so downstream crates can test `--stats` rendering, whose lines
-    /// are protocol-gated (upstream `main.c:434-448`), without running a
+    /// are protocol-gated (upstream `main.c:456-470`), without running a
     /// transfer.
     #[doc(hidden)]
     #[must_use]
@@ -258,7 +258,7 @@ impl ClientSummary {
     /// `reg:` sub-count. Distinct from [`Self::files_copied`], which also
     /// counts in-place updates.
     ///
-    /// upstream: receiver.c:925-938 / sender.c:595-608 - the reg portion of
+    /// upstream: receiver.c:999-1012 / sender.c:646-659 - the reg portion of
     /// `stats.created_files`.
     #[must_use]
     pub const fn created_regular_files(&self) -> u64 {
@@ -268,7 +268,7 @@ impl ClientSummary {
     /// Returns the number of newly created symbolic links for the `link:`
     /// sub-count of "Number of created files".
     ///
-    /// upstream: receiver.c:932-933 `stats.created_symlinks++`.
+    /// upstream: receiver.c:1006-1007 `stats.created_symlinks++`.
     #[must_use]
     pub const fn created_symlinks(&self) -> u64 {
         self.stats.created_symlinks()
@@ -277,7 +277,7 @@ impl ClientSummary {
     /// Returns the number of newly created device nodes for the `dev:`
     /// sub-count of "Number of created files".
     ///
-    /// upstream: receiver.c:935-936 `stats.created_devices++`.
+    /// upstream: receiver.c:1009-1010 `stats.created_devices++`.
     #[must_use]
     pub const fn created_devices(&self) -> u64 {
         self.stats.created_devices()
@@ -286,7 +286,7 @@ impl ClientSummary {
     /// Returns the number of newly created special files (FIFOs, sockets) for
     /// the `special:` sub-count of "Number of created files".
     ///
-    /// upstream: receiver.c:937-938 `stats.created_specials++`.
+    /// upstream: receiver.c:1011-1012 `stats.created_specials++`.
     #[must_use]
     pub const fn created_specials(&self) -> u64 {
         self.stats.created_specials()
@@ -348,7 +348,7 @@ impl ClientSummary {
     /// protocol is 33 or newer; 0 when a protocol-33 peer sent no
     /// `MSG_BLOCK_STATS`.
     ///
-    /// upstream: `main.c:446-448` `output_summary()`, `rsync.h:1100`
+    /// upstream: `main.c:468-470` `output_summary()`, `rsync.h:1137`
     /// `stats.touched_blocks_4k`.
     #[must_use]
     pub const fn touched_blocks_4k(&self) -> u64 {
@@ -358,8 +358,8 @@ impl ClientSummary {
     /// Returns the number of basis blocks the delta matcher reused, reported as
     /// `matches=` on the `-vv` `total:` line.
     ///
-    /// upstream: `match.c:512` `total_matches`, printed by `match_report()`
-    /// (`match.c:480-489`).
+    /// upstream: `match.c:535` `total_matches`, printed by `match_report()`
+    /// (`match.c:539-548`).
     #[must_use]
     pub const fn delta_matches(&self) -> u64 {
         self.stats.delta_matches()
@@ -368,7 +368,7 @@ impl ClientSummary {
     /// Returns the delta matcher's cumulative hash hits, reported as
     /// `hash_hits=` on the `-vv` `total:` line.
     ///
-    /// upstream: `match.c:510` `total_hash_hits`.
+    /// upstream: `match.c:533` `total_hash_hits`.
     #[must_use]
     pub const fn delta_hash_hits(&self) -> u64 {
         self.stats.delta_hash_hits()
@@ -377,7 +377,7 @@ impl ClientSummary {
     /// Returns the delta matcher's cumulative false alarms, reported as
     /// `false_alarms=` on the `-vv` `total:` line.
     ///
-    /// upstream: `match.c:511` `total_false_alarms`.
+    /// upstream: `match.c:534` `total_false_alarms`.
     #[must_use]
     pub const fn delta_false_alarms(&self) -> u64 {
         self.stats.delta_false_alarms()
@@ -484,7 +484,7 @@ impl ClientSummary {
     ///
     /// Used by the CLI to emit upstream's `created directory <dest>` notice
     /// before per-entry itemize lines when itemize-changes is enabled.
-    /// upstream: main.c:828-829 - `rprintf(FINFO, "created directory %s\n", dest_path)`
+    /// upstream: main.c:882-883 - `rprintf(FINFO, "created directory %s\n", dest_path)`
     /// gated on `INFO_GTE(NAME, 1) || stdout_format_has_i`.
     #[must_use]
     pub const fn destination_root_created(&self) -> bool {
@@ -512,7 +512,7 @@ impl ClientSummary {
     ///
     /// Defaults to the newest supported version for local copies.
     /// For remote/daemon transfers, reflects the actual negotiated version.
-    /// upstream: main.c:434-437 gates stats lines on this value.
+    /// upstream: main.c:456-459 gates stats lines on this value.
     #[must_use]
     pub const fn protocol_version(&self) -> u8 {
         self.protocol_version

@@ -29,7 +29,7 @@ pub fn decode_hardlink_idx<R: Read>(reader: &mut R, flags: u32) -> io::Result<Op
             // upstream C uses unsigned int for hlink_flist indices.
             //
             // The value is range-checked by the caller against the entries
-            // received so far (upstream: flist.c:1106-1111, `first_hlink_ndx < 0
+            // received so far (upstream: flist.c:1123-1128, `first_hlink_ndx < 0
             // || first_hlink_ndx >= flist->ndx_start + flist->used`) - see
             // `FileListReader::read_entry_with_flist`. Decoding here stays
             // context-free because `ndx_start`/`used` live in the reader state.
@@ -52,7 +52,7 @@ pub fn decode_hardlink_idx<R: Read>(reader: &mut R, flags: u32) -> io::Result<Op
 ///
 /// # Upstream Reference
 ///
-/// See `flist.c:recv_file_entry()` lines 1575-1577
+/// See `flist.c:recv_file_entry()` lines 1598-1600
 pub fn decode_hardlink_dev_ino<R: Read>(
     reader: &mut R,
     flags: u32,
@@ -61,7 +61,7 @@ pub fn decode_hardlink_dev_ino<R: Read>(
     let dev = if flags & (u32::from(XMIT_SAME_DEV_PRE30) << 8) != 0 {
         prev_dev
     } else {
-        // Read dev + 1 and subtract 1 (upstream: flist.c:970-971 sends dev + 1)
+        // Read dev + 1 and subtract 1 (upstream: flist.c:987-988 sends dev + 1)
         read_longint(reader)? - 1
     };
 

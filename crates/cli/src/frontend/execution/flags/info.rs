@@ -10,13 +10,13 @@ use super::output_words::{self, OutputWord, TokenFlow};
 
 /// Per-flag descriptor for an `--info=` token.
 ///
-/// upstream: options.c:276-283 `output_struct`. `max_level` is the per-flag
+/// upstream: options.c:300-307 `output_struct`. `max_level` is the per-flag
 /// ceiling used when `--info=all<N>` fans out across every flag (it caps each
 /// flag at its highest meaningful level). The `-v` verbosity grouping lives in
 /// the single `logging::VerbosityConfig::from_verbose_level` table.
 ///
 /// Deviation from upstream: `output_struct` has no per-flag ceiling; `all<N>`
-/// sets every flag to `N`, capped only at `MAX_OUT_LEVEL` 4 (options.c:261, 463-464).
+/// sets every flag to `N`, capped only at `MAX_OUT_LEVEL` 4 (options.c:286, 491-492).
 #[derive(Clone, Copy)]
 pub(crate) struct InfoFlagSpec {
     pub(crate) name: &'static str,
@@ -154,7 +154,7 @@ impl InfoFlagSettings {
         apply("symsafe", self.symsafe);
     }
 
-    /// upstream: options.c:476 matches the table with `strncasecmp`, so the
+    /// upstream: options.c:503 matches the table with `strncasecmp`, so the
     /// lookup is case-insensitive.
     fn spec_for(name: &str) -> Option<&'static InfoFlagSpec> {
         INFO_FLAG_SPECS
@@ -168,7 +168,7 @@ impl InfoFlagSettings {
     /// `stats` is intentionally omitted: oc conflates `--stats` and
     /// `--info=stats` into a single stats level and forwards it via the
     /// standalone `--stats` flag (upstream `if (do_stats) --stats`,
-    /// options.c:3032-3033), so re-emitting `--info=stats` here would double-send.
+    /// options.c:3592-3593), so re-emitting `--info=stats` here would double-send.
     /// The remote builders apply upstream's role `where` filter to this list.
     pub(crate) fn iter_enabled_flags(&self) -> Vec<(&'static str, u8)> {
         let mut out: Vec<(&'static str, u8)> = Vec::new();
@@ -177,7 +177,7 @@ impl InfoFlagSettings {
                 out.push((name, level));
             }
         };
-        // upstream: options.c:287-302 info_words[] order.
+        // upstream: options.c:311-326 info_words[] order.
         push("backup", self.backup);
         push("copy", self.copy);
         push("del", self.del);
@@ -213,16 +213,16 @@ impl InfoFlagSettings {
     ///
     /// When `am_server` is `true`, an unrecognised token is silently
     /// accepted instead of producing an error, mirroring upstream rsync's
-    /// `parse_output_words()` (options.c:484) where the
+    /// `parse_output_words()` (options.c:512) where the
     /// `if (len && !words[j].name && !am_server)` guard skips the
     /// `RERR_SYNTAX` exit. This preserves cross-version compatibility when a
     /// newer client forwards info tokens this server build does not know.
     ///
     /// Returns [`TokenFlow::Stop`] for a `help` token: upstream prints the
-    /// word table and calls `exit_cleanup(0)` right there (options.c:465-468),
+    /// word table and calls `exit_cleanup(0)` right there (options.c:493-496),
     /// so every later token in the list is never examined.
     ///
-    /// upstream: options.c:444-491 parse_output_words
+    /// upstream: options.c:471-518 parse_output_words
     pub(super) fn apply_with_mode(
         &mut self,
         token: &str,
@@ -258,10 +258,10 @@ impl InfoFlagSettings {
 
 /// Builds the unknown-item diagnostic for `--info=`.
 ///
-/// upstream: options.c:485-489 -
+/// upstream: options.c:512-516 -
 /// `rprintf(FERROR, "Unknown %s item: \"%.*s\"\n", words[j].help, len, str);`
 /// followed by `exit_cleanup(RERR_SYNTAX)`. `words[j]` is the table's NULL
-/// sentinel, whose `help` field is the literal `"--info"` (options.c:300), and
+/// sentinel, whose `help` field is the literal `"--info"` (options.c:325), and
 /// `len` is the token length with the level suffix already stripped. The text
 /// goes to `FERROR` (stderr) and the exit code is `RERR_SYNTAX` = 1
 /// (errcode.h:25).
@@ -277,7 +277,7 @@ pub(crate) fn parse_info_flags(values: &[OsString]) -> Result<InfoFlagSettings, 
 /// Parses `--info` flag values in server mode, silently ignoring unknown tokens.
 ///
 /// Upstream rsync's `parse_output_words()` checks `!am_server` before raising
-/// `Unknown --info item` (`options.c:484-486`). The server side accepts whatever
+/// `Unknown --info item` (`options.c:512-514`). The server side accepts whatever
 /// the (possibly newer) client forwards so the connection survives across
 /// version skew. The client-side parser still rejects unknown tokens via
 /// [`parse_info_flags`] so typos surface at the source.
@@ -310,13 +310,13 @@ fn parse_info_flags_inner(
 
 /// Body of `--info=help`, reproduced byte-for-byte from upstream.
 ///
-/// upstream: options.c:494-530 output_item_help(). The text is
+/// upstream: options.c:521-558 output_item_help(). The text is
 /// reproduced byte-for-byte from upstream's runtime output so `--info=help`
 /// matches `rsync --info=help`. The format string is `"%-10s %s\n"`: each
 /// name is left-padded to 10 columns, followed by a single space and the
 /// help text. ALL/NONE descriptions inline the sentinel's `--info` help
-/// (options.c:508-514). The per-verbosity summary block is rendered by
-/// upstream's `make_output_option` over `info_verbosity[]` (options.c:256-260)
+/// (options.c:537-543). The per-verbosity summary block is rendered by
+/// upstream's `make_output_option` over `info_verbosity[]` (options.c:280-284)
 /// and emits one line per non-empty level in `info_words[]` order.
 pub(crate) const INFO_HELP_TEXT: &str = "\
 Use OPT or OPT1 for level 1 output, OPT2 for level 2, etc.; OPT0 silences.\n\

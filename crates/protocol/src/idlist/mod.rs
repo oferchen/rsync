@@ -21,8 +21,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `uidlist.c:373-407` - `send_one_name()` / `send_one_list()`
-//! - `uidlist.c:462-481` - `recv_id_list()`
+//! - `uidlist.c:406-440` - `send_one_name()` / `send_one_list()`
+//! - `uidlist.c:495-514` - `recv_id_list()`
 //! - `io.h:21-43` - `read_varint30()`/`write_varint30()` inline functions
 
 pub mod trace;
@@ -170,7 +170,7 @@ impl IdList {
     /// Only ids that carried a name on the wire are included. Used by the
     /// receiver to key `--usermap`/`--groupmap` rules on the sender-transmitted
     /// name while it rewrites the file list, mirroring upstream `recv_add_id`'s
-    /// use of the wire `name` (uidlist.c:255-270) rather than a receiver-local
+    /// use of the wire `name` (uidlist.c:296-311) rather than a receiver-local
     /// reverse lookup of the raw id.
     #[must_use]
     pub fn names_snapshot(&self) -> HashMap<u32, Vec<u8>> {
@@ -206,7 +206,7 @@ impl IdList {
     ///
     /// # Upstream Reference
     ///
-    /// - `uidlist.c:382` - `send_one_name()` uses `write_varint30()`
+    /// - `uidlist.c:415` - `send_one_name()` uses `write_varint30()`
     /// - `io.h:37` - `write_varint30()` switches between int and varint at protocol 30
     pub fn write<W: Write>(
         &self,
@@ -269,7 +269,7 @@ impl IdList {
     ///
     /// # Upstream Reference
     ///
-    /// - `uidlist.c:469` - `recv_id_list()` uses `read_varint30()`
+    /// - `uidlist.c:502` - `recv_id_list()` uses `read_varint30()`
     /// - `io.h:21` - `read_varint30()` switches between int and varint at protocol 30
     pub fn read<R: Read + ?Sized, F>(
         &mut self,
@@ -293,7 +293,7 @@ impl IdList {
     ///
     /// # Upstream Reference
     ///
-    /// - `uidlist.c:243-294` - `recv_add_id()` performs the resolution and
+    /// - `uidlist.c:284-327` - `recv_add_id()` performs the resolution and
     ///   emits `"%sid %u(%s) maps to %u"` at level 2 (line 288).
     pub fn read_with_kind<R: Read + ?Sized, F>(
         &mut self,
@@ -329,7 +329,7 @@ impl IdList {
             let id = id_signed as u32;
 
             let (name, local_id) = self.read_name_and_resolve(reader, id, &name_to_id)?;
-            // upstream: uidlist.c:287-291 - `"%sid %u(%s) maps to %u"`.
+            // upstream: uidlist.c:320-324 - `"%sid %u(%s) maps to %u"`.
             if let Some(k) = kind {
                 trace_id_maps_to(k, id, name.as_deref(), local_id);
             }
@@ -338,11 +338,11 @@ impl IdList {
         }
 
         // With ID0_NAMES, read id=0's name. It is recorded but never resolved:
-        // upstream: uidlist.c:273 `else if (*name && id)` keeps id 0 as 0, so
+        // upstream: uidlist.c:314 `else if (*name && id)` keeps id 0 as 0, so
         // no name lookup (or `name converter` answer) can re-own root's files.
         if id0_names {
             let (name, local_id) = self.read_name_and_resolve(reader, 0, &|_: &[u8]| Ok(None))?;
-            // upstream: uidlist.c:287-291 - the id=0 entry is processed by the
+            // upstream: uidlist.c:320-324 - the id=0 entry is processed by the
             // same `recv_add_id` path and therefore also fires the level-2 trace.
             if let Some(k) = kind {
                 trace_id_maps_to(k, 0, name.as_deref(), local_id);
@@ -376,7 +376,7 @@ impl IdList {
         reader.read_exact(&mut name)?;
 
         // Try to resolve the name to a local ID. A resolver that cannot answer
-        // (upstream: a name converter that has died, clientserver.c:1336-1341)
+        // (upstream: a name converter that has died, clientserver.c:1381-1386)
         // propagates instead of degrading into "keep the sender's id".
         let local_id = name_to_id(&name)?.unwrap_or(remote_id);
 
@@ -398,8 +398,8 @@ impl IdList {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1230` - `uid = recv_user_name(f, uid)` on the entry decode
-    /// - `uidlist.c:418-436` - `recv_user_name()` -> `recv_add_id()`
+    /// - `flist.c:1253` - `uid = recv_user_name(f, uid)` on the entry decode
+    /// - `uidlist.c:451-469` - `recv_user_name()` -> `recv_add_id()`
     pub fn register_inline_name<F>(&mut self, id: u32, name: &[u8], name_to_id: F) -> io::Result<()>
     where
         F: Fn(&[u8]) -> io::Result<Option<u32>>,
@@ -407,7 +407,7 @@ impl IdList {
         if self.entries.contains_key(&id) {
             return Ok(());
         }
-        // upstream: uidlist.c:429 - an empty name is `name = NULL`, i.e. "no
+        // upstream: uidlist.c:462 - an empty name is `name = NULL`, i.e. "no
         // name was sent", which keeps the sender's numeric id.
         if name.is_empty() {
             self.add_id(id, None);
@@ -416,7 +416,7 @@ impl IdList {
         // A resolver that cannot answer propagates rather than degrading into
         // "keep the sender's id" - the same rule `read_name_and_resolve`
         // applies, and the reason the guard in the name converter is reachable
-        // at all from this path. Id 0 is never resolved (uidlist.c:273).
+        // at all from this path. Id 0 is never resolved (uidlist.c:314).
         let local_id = if id == 0 {
             0
         } else {
@@ -445,8 +445,8 @@ impl IdList {
 /// Under INC_RECURSE a sender names an owner inline only the first time its id
 /// is seen, whether as a file's owner or in a named ACL entry: upstream's
 /// `add_uid()` / `add_gid()` return a name only when they insert the id into
-/// the one shared list (uidlist.c:340-371), and both `send_file_entry()`
-/// (flist.c:783-800) and `send_ida_entries()` (acls.c:821-826) send only what
+/// the one shared list (uidlist.c:373-404), and both `send_file_entry()`
+/// (flist.c:804-821) and `send_ida_entries()` (acls.c:823-828) send only what
 /// they return.
 #[derive(Debug, Default, Clone)]
 pub struct IdSightings {
@@ -620,7 +620,7 @@ mod tests {
         assert_eq!(list.match_id(0), 0);
     }
 
-    /// upstream: uidlist.c:273 `else if (*name && id)` - id 0 keeps 0 whatever
+    /// upstream: uidlist.c:314 `else if (*name && id)` - id 0 keeps 0 whatever
     /// its name resolves to, so a `name converter` answer for "root" (or an
     /// NSS entry that maps it elsewhere) can never re-own root's files.
     #[test]
@@ -727,7 +727,7 @@ mod tests {
 
     #[test]
     fn read_with_kind_emits_per_entry_trace() {
-        // upstream: uidlist.c:287-291 - "%sid %u(%s) maps to %u" fires for
+        // upstream: uidlist.c:320-324 - "%sid %u(%s) maps to %u" fires for
         // every recv_add_id, including the id=0 entry under ID0_NAMES.
         use logging::{DebugFlag, DiagnosticEvent, VerbosityConfig, drain_events, init};
 

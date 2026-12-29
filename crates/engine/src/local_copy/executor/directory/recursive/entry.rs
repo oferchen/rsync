@@ -50,7 +50,7 @@ pub(super) fn process_planned_entry(
             // the built flist, which still holds non-regular entries (symlinks,
             // FIFOs, devices) even when their preservation flag (-l/-D) is off.
             // The generator only skips transferring them later
-            // (generator.c:2109-2114 "skipping non-regular file"), so the entry
+            // (generator.c:2553-2558 "skipping non-regular file"), so the entry
             // still reprieves its parent directory from pruning and the (empty)
             // parent is created. Ensure the directory exists and count it as
             // kept so `--prune-empty-dirs` does not over-prune the parent.
@@ -58,7 +58,7 @@ pub(super) fn process_planned_entry(
             return Ok(true);
         }
         EntryAction::SkipMountPoint => {
-            // upstream: flist.c:1722-1725 - INFO_GTE(MOUNT, 1) gates
+            // upstream: flist.c:1781-1784 - INFO_GTE(MOUNT, 1) gates
             // `rprintf(FINFO, "[%s] skipping mount-point dir %s", who_am_i(), thisname)`
             // when `-xx` prunes a cross-device directory; `thisname` is the
             // file-list name and the local sender is `[sender]`.
@@ -71,7 +71,7 @@ pub(super) fn process_planned_entry(
             context.record_skipped_mount_point(record_relative);
             return Ok(false);
         }
-        // upstream: flist.c:3677-3741 - `-m` drops every directory with nothing
+        // upstream: flist.c:3769-3833 - `-m` drops every directory with nothing
         // below it from the list, and a `-x` mount point is listed without its
         // contents. It never reaches the generator, so neither its parent nor
         // an entry of its name in the destination is touched.
@@ -79,7 +79,7 @@ pub(super) fn process_planned_entry(
         _ => {}
     }
 
-    // upstream: flist.c:2004-2027 (sender) + flist.c:1062-1076 (receiver) -
+    // upstream: flist.c:2073-2096 (sender) + flist.c:1079-1093 (receiver) -
     // the receiver opens the file with the iconv-converted name. For
     // local-copy the two contexts compose to LOCAL -> REMOTE; apply that
     // transcoding here before joining onto the destination directory.
@@ -115,7 +115,7 @@ fn dispatch_copy_action(
     ensure_directory: &mut impl FnMut(&mut CopyContext) -> Result<(), LocalCopyError>,
     root_device: Option<u64>,
 ) -> Result<bool, LocalCopyError> {
-    // upstream: flist.c:3618-3636 flist_sort_and_clean() - a later duplicate
+    // upstream: flist.c:3710-3728 flist_sort_and_clean() - a later duplicate
     // name in the merged multi-source list is dropped ("Otherwise keep the
     // first one"): the first operand's copy wins and the duplicate is neither
     // transferred, itemized, counted, nor batch-captured. oc walks each
@@ -137,8 +137,8 @@ fn dispatch_copy_action(
     ensure_directory(context)?;
     let source = planned.entry.path.as_path();
     if let Some(rel_path) = record_relative {
-        // upstream: flist.c:2762 - FLAG_CONTENT_DIR is set only with `-r`;
-        // flist.c:1729-1730 - and not for a `-x` mount point.
+        // upstream: flist.c:2839 - FLAG_CONTENT_DIR is set only with `-r`;
+        // flist.c:1788-1789 - and not for a `-x` mount point.
         let origin = match planned.action {
             EntryAction::CopyMountPoint => EntryOrigin::WithoutContents,
             EntryAction::CopyDirectory if !context.recursive_enabled() => {

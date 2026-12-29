@@ -826,7 +826,7 @@ fn filter_segment_perishable_exclude_protects_top_level_deletion() {
     );
 
     // Deletion: the top-level scan runs with `ignore_perishable` unset
-    // (upstream exclude.c:1193 / delete.c:208), so a perishable exclude
+    // (upstream exclude.c:1193 / delete.c:297), so a perishable exclude
     // protects a matching candidate just like a plain exclude.
     let mut deletion_outcome = FilterOutcome::default();
     segment.apply(
@@ -858,7 +858,7 @@ fn filter_segment_perishable_protect_applies_in_deletion() {
         None,
     );
     // A perishable protect is honoured at the top-level delete scan (upstream
-    // exclude.c:1193 / delete.c:208), so the path is protected.
+    // exclude.c:1193 / delete.c:297), so the path is protected.
     assert!(
         !outcome.allows_deletion(),
         "perishable protect must protect a matching entry from deletion"

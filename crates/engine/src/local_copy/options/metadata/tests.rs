@@ -149,7 +149,7 @@ fn fake_super_round_trip() {
     assert!(!disabled.fake_super_enabled());
 }
 
-// upstream: options.c:95 - am_root tri-state, -1 is "fake-super"
+// upstream: options.c:100 - am_root tri-state, -1 is "fake-super"
 // upstream: syscall.c do_mknod() - am_root<0 sentinel substitutes placeholder
 #[test]
 fn effective_am_root_super_true_fake_super_true_is_false() {
@@ -197,7 +197,7 @@ fn fake_super_demotes_am_root_when_super_explicit() {
 }
 
 /// The spec is kept as given: upstream resolves it only when the copy starts
-/// (main.c:253-318), so an unknown name is refused there, not dropped here.
+/// (main.c:275-340), so an unknown name is refused there, not dropped here.
 #[test]
 fn copy_as_keeps_the_spec_until_the_copy_starts() {
     assert!(LocalCopyOptions::new().copy_as().is_none());
@@ -212,8 +212,8 @@ fn copy_as_keeps_the_spec_until_the_copy_starts() {
 /// The `am_root` gate must read the identity oc-rsync believes it has, not the
 /// kernel's raw answer.
 ///
-/// upstream: `main.c:1875` `our_uid = MY_UID()` - the **libc** `geteuid()`
-/// (`rsync.h:1457`) - and `become_copy_as_user()`, which re-samples it after
+/// upstream: `main.c:2088` `our_uid = MY_UID()` - the **libc** `geteuid()`
+/// (`rsync.h:1520`) - and `become_copy_as_user()`, which re-samples it after
 /// the permanent `--copy-as` drop. Two consequences a raw `geteuid` syscall
 /// cannot reproduce: `fakeroot` interposes the libc symbol and not the
 /// syscall, so on the upstream testsuite's fakeroot legs a raw answer reports

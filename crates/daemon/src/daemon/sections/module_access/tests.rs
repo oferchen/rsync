@@ -92,7 +92,7 @@ mod module_access_tests {
         assert!(args.is_empty());
     }
 
-    // upstream: io.c:1474-1483 unbackslash_arg().
+    // upstream: io.c:1575-1584 unbackslash_arg().
     #[test]
     fn unbackslash_arg_collapses_backslash_escapes() {
         assert_eq!(unbackslash_arg("plain"), "plain");
@@ -109,7 +109,7 @@ mod module_access_tests {
         assert_eq!(unbackslash_arg("\\\\"), "\\");
     }
 
-    // upstream: io.c:1520-1542 - unescape applies only to args before the `.`
+    // upstream: io.c:1621-1643 - unescape applies only to args before the `.`
     // CWD marker; file args after the dot pass through verbatim because the
     // upstream loop dispatches them through glob_expand() instead.
     #[test]
@@ -132,7 +132,7 @@ mod module_access_tests {
         );
     }
 
-    // upstream: clientserver.c:1158 - first read_args() call passes
+    // upstream: clientserver.c:1194 - first read_args() call passes
     // `unescape=1` so a non-protect daemon receiver round-trips shell-escaped
     // option values. Without this, --groupmap=*:1234 sent under non-protect
     // arrives at the daemon as the literal "\*:1234".
@@ -152,7 +152,7 @@ mod module_access_tests {
         );
     }
 
-    // upstream: clientserver.c:1158,1164 - the daemon parses BOTH phase 1
+    // upstream: clientserver.c:1194,1204 - the daemon parses BOTH phase 1
     // (cmdline) and phase 2 (stdin / secluded-args) and the union of their
     // options drives the transfer. The compact flag string (`-slogDtprIzxe...`)
     // and the role marker `--sender` live in phase 1; long-form options such
@@ -221,7 +221,7 @@ mod module_access_tests {
     }
 
     // Phase 2 wire output drops the "rsync" arg0 only when it really is at
-    // index 0 (upstream `rsync.c:296` `args[i] = "rsync"`). A legitimate
+    // index 0 (upstream `rsync.c:301` `args[i] = "rsync"`). A legitimate
     // user-visible arg literally equal to "rsync" never appears at index 0
     // of phase 2 because upstream emits it only as the synthetic arg0; the
     // first arg the client supplies is `--server`, so the heuristic is safe.
@@ -243,7 +243,7 @@ mod module_access_tests {
 
     // upstream issue #829: under secluded-args mode the client emits
     // `--groupmap=*:GID` literally on the phase 2 wire (`safe_arg()` skips
-    // the WILD_CHARS escape when `protect_args` is set, `options.c:2715`).
+    // the WILD_CHARS escape when `protect_args` is set, `options.c:3258`).
     // After `merge_secluded_args` the daemon's `apply_long_form_args` sees
     // the wildcard intact and `GroupMapping::parse` consumes it without
     // rejecting the `*` matcher.
@@ -271,15 +271,15 @@ mod module_access_tests {
         assert_eq!(mapping.spec(), "*:1234");
     }
 
-    // upstream: options.c:2553-2562 - the daemon parses the client-forwarded
+    // upstream: options.c:2969-2978 - the daemon parses the client-forwarded
     // --log-format to set stdout_format_has_i. `%i` enables itemize of
     // significant items; `%i%I` is the `-ii` level that also itemizes unchanged
     // entries. Without the `%I` -> itemize_unchanged mapping a `-ii` push to an
     // oc daemon drops every unchanged row.
-    // upstream: compat.c:175-177 - set_allow_inc_recurse() keys on an explicit
+    // upstream: compat.c:179-181 - set_allow_inc_recurse() keys on an explicit
     // --delete-before, so a daemon receiver must keep it apart from the plain
     // --delete / --delete-during it used to fold it into.
-    /// options.c:671-673 last-wins tri-state; clientserver.c:1206-1207
+    /// options.c:703-705 last-wins tri-state; clientserver.c:1242-1243
     /// turns a client's --fake-super into --super on the daemon.
     #[test]
     fn apply_long_form_args_records_super_mode() {
@@ -349,10 +349,10 @@ mod module_access_tests {
     // expose phase 2's real compact flag string as the first short-form
     // arg so the daemon's option region parser sees both correctly.
     //
-    // upstream: clientserver.c:443-455 phase 1 wire layout
-    // upstream: clientserver.c:349-352 `.` and module path land in phase 2
-    // upstream: options.c:2986 NULL marker between phase 1 and phase 2
-    // upstream: options.c:821 `--secluded-args` long-form alias of `-s`
+    // upstream: clientserver.c:477-489 phase 1 wire layout
+    // upstream: clientserver.c:383-386 `.` and module path land in phase 2
+    // upstream: options.c:3475 NULL marker between phase 1 and phase 2
+    // upstream: options.c:870 `--secluded-args` long-form alias of `-s`
     //
     // Windows lacks POSIX user/group concepts so the metadata crate ships a
     // `GroupMapping::parse` stub that always returns `Err` (see
@@ -460,7 +460,7 @@ mod module_access_tests {
 
     /// A lookup that was ATTEMPTED and produced nothing renders `UNKNOWN`.
     ///
-    /// upstream: clientname.c:112 `strlcpy(name_buf, default_name, ...)`.
+    /// upstream: clientname.c:114 `strlcpy(name_buf, default_name, ...)`.
     #[test]
     fn peer_host_display_reports_unknown_when_the_lookup_failed() {
         assert_eq!(peer_host_display(None, true), "UNKNOWN");
@@ -470,7 +470,7 @@ mod module_access_tests {
     /// string. Collapsing the two is the divergence this replaces: oc printed
     /// one lowercase `unknown` for both, and the bare IP in the access lines.
     ///
-    /// upstream: clientserver.c:130 + :1525.
+    /// upstream: clientserver.c:126 + :1622.
     #[test]
     fn peer_host_display_reports_undetermined_when_no_lookup_ran() {
         assert_eq!(peer_host_display(None, false), "UNDETERMINED");
@@ -516,7 +516,7 @@ mod module_access_tests {
         assert!(matches!(determine_server_role(&args), ServerRole::Receiver));
     }
 
-    // upstream: clientserver.c:1383-1390 governs the format_daemon_module_listing
+    // upstream: clientserver.c:1412-1439 governs the format_daemon_module_listing
     // wire layout exercised below.
 
     #[test]
@@ -648,7 +648,7 @@ mod module_access_tests {
             ..Default::default()
         };
 
-        // upstream: authenticate.c:162-177 check_secret() - a strict-modes
+        // upstream: authenticate.c:229-244 check_secret() - a strict-modes
         // violation is an auth denial, not a fatal error, so the daemon emits
         // `@ERROR: auth failed on module X` rather than dropping the socket.
         let result = verify_secret_response(
@@ -737,8 +737,8 @@ mod module_access_tests {
     /// readable secrets file that holds it. Reading the global file here would
     /// let in a client that rsync 3.5.2 turns away.
     ///
-    /// upstream: loadparm.c:348 `FN_LOCAL_STRING` returns the module's `""`;
-    /// authenticate.c:149-150 `if (!fname || !*fname) return "no secrets file";`.
+    /// upstream: loadparm.c:351 `FN_LOCAL_STRING` returns the module's `""`;
+    /// authenticate.c:216-217 `if (!fname || !*fname) return "no secrets file";`.
     #[test]
     fn empty_module_secrets_file_refuses_the_password_the_global_file_holds() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -788,7 +788,7 @@ mod module_access_tests {
     /// for every member - without this, a `auth users = @grp` + `@grp:pass`
     /// config would authorize the user then wrongly deny at the secret lookup.
     ///
-    /// upstream: authenticate.c:192-199 - an `@`-prefixed secrets key is matched
+    /// upstream: authenticate.c:260-267 - an `@`-prefixed secrets key is matched
     /// against the authorizing group rather than the username.
     #[test]
     fn verify_secret_matches_group_line_for_group_member() {
@@ -821,7 +821,7 @@ mod module_access_tests {
             "group member must authenticate via @devs shared secret"
         );
 
-        // upstream: authenticate.c:411 - a plain-username authorization passes a
+        // upstream: authenticate.c:502 - a plain-username authorization passes a
         // NULL group, so `@group:` lines are never consulted. Denied here.
         let denied = verify_secret_response(
             &module,
@@ -844,7 +844,7 @@ mod module_access_tests {
     /// correct-password line for the same user cannot flip the denial. This
     /// mirrors upstream setting the name pointer to NULL on mismatch.
     ///
-    /// upstream: authenticate.c:207-208 - on password mismatch `err =
+    /// upstream: authenticate.c:275-276 - on password mismatch `err =
     /// "password mismatch"; *ptr = NULL;` ends the search for that name.
     #[test]
     fn verify_secret_first_username_match_wins() {
@@ -902,7 +902,7 @@ mod module_access_tests {
     /// line each keep their own reason: an operator reads the log to tell a
     /// missing or rejected secrets file from an unknown user.
     ///
-    /// upstream: authenticate.c:150-158, :179-183, :186.
+    /// upstream: authenticate.c:217-225, :246-250, :253.
     #[test]
     fn verify_secret_names_each_check_secret_refusal() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -999,7 +999,7 @@ mod module_access_tests {
         );
     }
 
-    /// upstream: options.c:3089-3090 / generator.c:2524 - a daemon receiver
+    /// upstream: options.c:3584-3585 / generator.c:2963 - a daemon receiver
     /// invoked with `--force` must set the second term of `delete_mode ||
     /// force_delete`, which is what lets a POPULATED directory obstacle be
     /// cleared. This is the SECOND server-arg parser: the stdio `--server` path
@@ -1189,7 +1189,7 @@ mod module_access_tests {
         assert!(config.reference_directories.is_empty());
     }
 
-    // upstream: options.c:3009-3020 - server_options() sends --log-format=%i
+    // upstream: options.c:3498-3509 - server_options() sends --log-format=%i
     // when the client uses -i/--itemize-changes. The daemon must parse this
     // to set info_flags.itemize so the receiver emits MSG_INFO itemize frames.
 
@@ -1505,8 +1505,8 @@ mod module_access_tests {
 
     // The daemon arg parser must fail loud on a client-only batch
     // flag instead of silently dropping it. Upstream rsync at
-    // `options.c:1574-1579` emits `rsync: <BAD>: <err> (in daemon mode)` and
-    // exits `RERR_SYNTAX` via `daemon_error:` (options.c:1594-1596). We
+    // `options.c:1833-1838` emits `rsync: <BAD>: <err> (in daemon mode)` and
+    // exits `RERR_SYNTAX` via `daemon_error:` (options.c:1853-1855). We
     // mirror that surface: the parser returns the offending arg so the
     // caller can write an `@ERROR` frame and reject the connection.
     #[test]
@@ -1544,16 +1544,16 @@ mod module_access_tests {
     }
 
     // `--only-write-batch` is the one member of the batch family upstream
-    // deliberately forwards to the server: `options.c:3026-3027` emits the
+    // deliberately forwards to the server: `options.c:3586-3587` emits the
     // literal `--only-write-batch=X` inside `server_options()`'s `am_sender`
-    // block, and `options.c:812` accepts it into the same popt table the daemon
+    // block, and `options.c:864` accepts it into the same popt table the daemon
     // runs. Refusing it here turned away a conforming upstream 3.5.0 client with
     // `@ERROR: --only-write-batch=X: unrecognized option (in daemon mode)` and
     // exit 4, where upstream's own daemon completes the push writing nothing.
     //
     // The daemon must take the mode switch from it, not the value: the `X` is a
-    // placeholder (`main.c:1939` gates `open_batch_files()` on `!am_server`),
-    // while `clientserver.c:1196` sets `dry_run = 1` and `receiver.c:1003-1009`
+    // placeholder (`main.c:2156` gates `open_batch_files()` on `!am_server`),
+    // while `clientserver.c:1236` sets `dry_run = 1` and `receiver.c:1081-1087`
     // logs each item without touching the destination.
     #[test]
     fn apply_long_form_args_accepts_only_write_batch_and_forces_dry_run() {
@@ -1571,7 +1571,7 @@ mod module_access_tests {
         );
         assert!(
             config.flags.dry_run,
-            "upstream clientserver.c:1199 forces dry_run when write_batch < 0"
+            "upstream clientserver.c:1235 forces dry_run when write_batch < 0"
         );
     }
 
@@ -1596,10 +1596,10 @@ mod module_access_tests {
         assert!(!config.flags.dry_run);
     }
 
-    // upstream: options.c:3073-3076 - `server_options()` forwards
+    // upstream: options.c:3568-3571 - `server_options()` forwards
     // `--min-size`/`--max-size` only under `if (am_sender)`, i.e. only to a
     // daemon that is RECEIVING a push, because enforcement lives in the
-    // generator (generator.c:2118-2133) on the receiving side. Dropping the
+    // generator (generator.c:2562-2577) on the receiving side. Dropping the
     // value made a push deposit exactly the files the client asked to
     // exclude - measured against real rsync 3.5.1, which lands only the small
     // file where oc landed both.
@@ -1649,7 +1649,7 @@ mod module_access_tests {
     // family), so each of these was a live behaviour difference between the two
     // transports rather than a diagnostic.
 
-    // upstream: options.c:2989 - `if (list_only > 1) args[ac++] = "--list-only"`.
+    // upstream: options.c:3478 - `if (list_only > 1) args[ac++] = "--list-only"`.
     #[test]
     fn apply_long_form_args_honours_a_forwarded_list_only() {
         let args = daemon_argv("-logDtpr", &["--list-only"]);
@@ -1665,8 +1665,8 @@ mod module_access_tests {
     // default would let a missing arm pass, since the default is already the
     // value being asserted.
 
-    // upstream: options.c:2992-2994 - `-d --delete` on the client emits `--no-r`
-    // so the remote may delete without `-r`; options.c:632 clears the same
+    // upstream: options.c:3481-3483 - `-d --delete` on the client emits `--no-r`
+    // so the remote may delete without `-r`; options.c:663 clears the same
     // `recurse` global the compact `r` letter set.
     #[test]
     fn apply_long_form_args_honours_a_forwarded_no_r() {
@@ -1677,7 +1677,7 @@ mod module_access_tests {
         assert!(!config.flags.recursive);
     }
 
-    // upstream: options.c:3001-3005 - `-D` covers devices only, so a client that
+    // upstream: options.c:3490-3494 - `-D` covers devices only, so a client that
     // preserves devices but not specials sends `--no-specials`.
     #[test]
     fn apply_long_form_args_honours_a_forwarded_no_specials() {
@@ -1688,7 +1688,7 @@ mod module_access_tests {
         assert!(!config.flags.specials);
     }
 
-    // upstream: options.c:3006-3007 - `--specials` without `-D` is the other
+    // upstream: options.c:3495-3496 - `--specials` without `-D` is the other
     // half of the same branch: specials preserved, devices not.
     #[test]
     fn apply_long_form_args_honours_a_forwarded_specials() {
@@ -1698,7 +1698,7 @@ mod module_access_tests {
         assert!(config.flags.specials);
     }
 
-    // upstream: options.c:3023-3026 - the two spellings set the same global to 1
+    // upstream: options.c:3512-3515 - the two spellings set the same global to 1
     // and 0. Feeding both in order proves the negation arm exists and wins,
     // which asserting the default alone could not.
     #[test]
@@ -1714,7 +1714,7 @@ mod module_access_tests {
         assert!(!config.flags.msgs_to_stderr);
     }
 
-    // upstream: options.c:3134-3135 - `else if (keep_partial && am_sender)`
+    // upstream: options.c:3629-3630 - `else if (keep_partial && am_sender)`
     // sends the bare `--partial` to a daemon receiver.
     #[test]
     fn apply_long_form_args_honours_a_forwarded_partial() {
@@ -1724,8 +1724,8 @@ mod module_access_tests {
         assert!(config.flags.partial);
     }
 
-    // upstream: options.c:3206-3208 - an `--inplace --sparse` sender emits
-    // `--no-W` so the receiver still asks for a delta; options.c:760 clears the
+    // upstream: options.c:3706-3708 - an `--inplace --sparse` sender emits
+    // `--no-W` so the receiver still asks for a delta; options.c:801 clears the
     // same `whole_file` global the compact `W` letter set.
     #[test]
     fn apply_long_form_args_honours_a_forwarded_no_whole_file() {
@@ -1736,8 +1736,8 @@ mod module_access_tests {
         assert!(!config.flags.whole_file);
     }
 
-    // upstream: options.c:3221-3222 - a `--files-from` transfer with relative
-    // paths off sends `--no-relative`; options.c:707-708 spell it both ways.
+    // upstream: options.c:3721-3722 - a `--files-from` transfer with relative
+    // paths off sends `--no-relative`; options.c:740-741 spell it both ways.
     #[test]
     fn apply_long_form_args_honours_both_no_relative_spellings() {
         for spelling in ["--no-relative", "--no-R"] {
@@ -1749,7 +1749,7 @@ mod module_access_tests {
         }
     }
 
-    // upstream: options.c:3231-3234 - the daemon SENDER unlinks each source file
+    // upstream: options.c:3731-3734 - the daemon SENDER unlinks each source file
     // once the receiver acknowledges it. Dropping this left every source in
     // place on a daemon pull that asked for them to be moved.
     #[test]
@@ -1765,7 +1765,7 @@ mod module_access_tests {
         }
     }
 
-    // upstream: options.c:3239-3240 - forwarded to a daemon receiver so it
+    // upstream: options.c:3739-3740 - forwarded to a daemon receiver so it
     // fallocate()s each destination file before writing.
     #[test]
     fn apply_long_form_args_honours_a_forwarded_preallocate() {
@@ -1775,7 +1775,7 @@ mod module_access_tests {
         assert!(config.flags.preallocate);
     }
 
-    // upstream: options.c:3242-3243 - forwarded so the daemon sender opens
+    // upstream: options.c:3742-3743 - forwarded so the daemon sender opens
     // source files O_NOATIME.
     #[test]
     fn apply_long_form_args_honours_a_forwarded_open_noatime() {
@@ -1785,7 +1785,7 @@ mod module_access_tests {
         assert!(config.write.open_noatime);
     }
 
-    // upstream: compat.c:545 - the checksum vstring is sent only when
+    // upstream: compat.c:550 - the checksum vstring is sent only when
     // `!checksum_choice`. A daemon that dropped the option kept sending a list
     // its peer had already decided not to read, which desyncs the exchange;
     // this is the wire-affecting member of the set, not a preference.
@@ -1800,7 +1800,7 @@ mod module_access_tests {
         );
     }
 
-    // upstream: checksum.c:196-202 - a comma splits the spec into the transfer
+    // upstream: checksum.c:214-220 - a comma splits the spec into the transfer
     // sum and the whole-file sum; only the transfer half reaches the wire
     // negotiation, so taking the whole string would reject a legal spec.
     #[test]
@@ -1814,7 +1814,7 @@ mod module_access_tests {
         );
     }
 
-    // upstream: checksum.c:127-140 parse_csum_name() - `auto` is a legal name
+    // upstream: checksum.c:145-158 parse_csum_name() - `auto` is a legal name
     // that resolves to md5, not an error. oc's client resolves `auto,<file>` to
     // MD5 before forwarding it, so the daemon must land on the same algorithm
     // or the two ends disagree about a checksum neither of them negotiated.
@@ -1829,7 +1829,7 @@ mod module_access_tests {
         );
     }
 
-    // upstream: checksum.c:156 - an unknown name is `RERR_UNSUPPORTED`, not a
+    // upstream: checksum.c:174 - an unknown name is `RERR_UNSUPPORTED`, not a
     // silent fallback. Falling back would pick an algorithm the peer is not
     // using, which corrupts the comparison rather than failing it.
     #[test]
@@ -1844,7 +1844,7 @@ mod module_access_tests {
         );
     }
 
-    // upstream: options.c:3121-3124 + compat.c:832-834 - the SERVER picks the
+    // upstream: options.c:3616-3619 + compat.c:848-850 - the SERVER picks the
     // seed and writes it on the wire, so a daemon that drops the client's value
     // makes `--checksum-seed` a no-op over a daemon while it works over ssh.
     #[test]
@@ -1855,7 +1855,7 @@ mod module_access_tests {
         assert_eq!(config.checksum_seed, Some(12345));
     }
 
-    // upstream: options.c:864 is POPT_ARG_INT and options.c:3122 prints `%d`, so
+    // upstream: options.c:913 is POPT_ARG_INT and options.c:3617 prints `%d`, so
     // the value can be negative. `write_seed` puts it back on the wire as the
     // same 32 bits, so a u32-only parse would drop exactly the values upstream
     // can emit.
@@ -1882,8 +1882,8 @@ mod module_access_tests {
         assert_eq!(config.file_selection.max_file_size, None);
     }
 
-    // upstream: options.c:1850-1859 - a `parse_size_arg` failure aborts option
-    // parsing, and options.c:1260 renders `--%s=%s is %s`. Silently ignoring
+    // upstream: options.c:2089-2098 - a `parse_size_arg` failure aborts option
+    // parsing, and options.c:1364 renders `--%s=%s is %s`. Silently ignoring
     // the value would re-open the drop this arm exists to close, so the
     // rejection carries the value's own message rather than the
     // unknown-option one.
@@ -1902,7 +1902,7 @@ mod module_access_tests {
 
     // Boundary MEASURED against real rsync 3.5.1, not derived from the C by
     // reading: upstream's range check compares the strtod `double` with a
-    // strict `dsize >= size_max` (options.c:1222-1227), and
+    // strict `dsize >= size_max` (options.c:1339-1340), and
     // `(double)(SIZE_MAX / 2)` rounds to 2^63 - so `i64::MAX` itself is
     // already "too large" and the largest accepted value is 2^63 - 1024.
     // An integer comparison would accept that whole band.
@@ -1981,8 +1981,8 @@ mod module_access_tests {
     }
 
     // WHY: a client's `--max-delete=0` reaches a daemon as `--max-delete=-1`
-    // (options.c:3067-3072) and any negative value means "no deletions"
-    // (options.c:2363-2366). Dropping it lets a push delete without a limit.
+    // (options.c:3562-3567) and any negative value means "no deletions"
+    // (options.c:2759-2762). Dropping it lets a push delete without a limit.
     #[test]
     fn apply_long_form_args_reads_a_negative_max_delete_as_no_deletions() {
         for (value, limit) in [("-1", 0), ("-7", 0), ("0", 0), ("3", 3)] {
@@ -2000,7 +2000,7 @@ mod module_access_tests {
 
     // Positional path arguments past the `.` separator must not be
     // mis-classified as unknown options - they are dispatched through
-    // upstream's `glob_expand_module()` (util1.c:807), not popt.
+    // upstream's `glob_expand_module()` (util1.c:940), not popt.
     #[test]
     fn apply_long_form_args_positional_paths_are_not_classified() {
         let args = vec![
@@ -2032,7 +2032,7 @@ mod module_access_tests {
 
     #[test]
     fn reopen_module_log_sink_targets_each_modules_log_file() {
-        // upstream: log.c:193-228 `log_init(1)` at clientserver.c:960 - selecting
+        // upstream: log.c:285-320 `log_init(1)` at clientserver.c:996 - selecting
         // a module reopens the daemon log to that module's `log file`, so two
         // modules with distinct `log file` directives write their diagnostics to
         // distinct files rather than sharing one sink.
@@ -2090,7 +2090,7 @@ mod module_access_tests {
 
     /// `insecure links = yes` must actually reach the ownership walk's opt-out.
     ///
-    /// upstream: `syscall.c:134-143` - for a daemon, `symlink_optout_allowed()`
+    /// upstream: `syscall.c:153-162` - for a daemon, `symlink_optout_allowed()`
     /// IS `module_id >= 0 && lp_insecure_links(module_id)`. Without this pin the
     /// directive could parse and be stored while the walk stayed fully engaged:
     /// an inert change that every parse-only test would still call green.
@@ -2279,8 +2279,8 @@ mod module_access_tests {
     /// Landlock rule overrides a shallower one, so a module tree containing
     /// `etc/` or `var/` would silently become read-only.
     ///
-    /// upstream: clientserver.c:916-929 sets `module_dir = "/"` then zeroes
-    /// `module_dirlen`, so clientserver.c:1093
+    /// upstream: clientserver.c:952-965 sets `module_dir = "/"` then zeroes
+    /// `module_dirlen`, so clientserver.c:1133
     /// `use_secure_symlinks = am_daemon && (!am_chrooted || module_dirlen)`
     /// is false here - upstream reaches the same conclusion for its own
     /// path-confinement layer.
@@ -2308,7 +2308,7 @@ mod module_access_tests {
     /// lands on the OUTER path, so nothing kernel-side confines the inner
     /// module boundary. Pin the post-chroot inner directory as the root.
     ///
-    /// upstream: clientserver.c:1088-1097 - "the kernel chroot confines the
+    /// upstream: clientserver.c:1124-1133 - "the kernel chroot confines the
     /// outer path but not the inner module", which is why upstream keeps its
     /// own secure-symlink path active for exactly this configuration.
     #[test]
@@ -2563,7 +2563,7 @@ mod module_access_tests {
         });
         let rules = build_daemon_filter_rules(&module).unwrap();
 
-        // upstream: clientserver.c:937-956 - order is:
+        // upstream: clientserver.c:973-992 - order is:
         // filter, include_from, include, exclude_from, exclude
         assert_eq!(rules.len(), 5);
         assert_eq!(rules[0].pattern, "*.tmp");
@@ -2642,9 +2642,9 @@ mod module_access_tests {
         });
         let rules = build_daemon_filter_rules(&module).unwrap();
         assert_eq!(rules.len(), 3);
-        // filter rules are processed first (upstream: clientserver.c:937)
+        // filter rules are processed first (upstream: clientserver.c:973)
         assert_eq!(rules[0].pattern, "*.bak");
-        // then excludes (upstream: clientserver.c:954)
+        // then excludes (upstream: clientserver.c:990)
         assert_eq!(rules[1].pattern, "*.tmp");
         assert_eq!(rules[2].pattern, "*.log");
         // All should be excludes
@@ -2656,7 +2656,7 @@ mod module_access_tests {
     /// Comments and EMPTY records are skipped - a whitespace-only record is
     /// neither.
     ///
-    /// upstream: `exclude.c:1806` tests `*line` and `line[0]` on the untrimmed
+    /// upstream: `exclude.c:1826` tests `*line` and `line[0]` on the untrimmed
     /// record, so `  ` is not empty and becomes a pattern matching a file
     /// literally named `  `. MEASURED against an rsync 3.5.1 daemon whose
     /// `exclude from` file holds the single line `   `: the module's file named
@@ -2712,7 +2712,7 @@ mod module_access_tests {
 
     /// A leading `- ` in an `exclude from` file is an ACTION PREFIX.
     ///
-    /// upstream: `clientserver.c:950-952` reads `exclude from` with
+    /// upstream: `clientserver.c:990-992` reads `exclude from` with
     /// `XFLG_OLD_PREFIXES`, and `exclude.c:1277-1279` strips the two bytes.
     ///
     /// MEASURED against real rsync 3.5.0 and oc daemons on loopback (module
@@ -2743,7 +2743,7 @@ mod module_access_tests {
     /// The prefix OVERRIDES the template, it does not merely decorate it.
     ///
     /// upstream: `exclude.c:1278` clears `FILTRULE_INCLUDE` on the rule even
-    /// though `include from`'s template (`clientserver.c:937-939`) sets it.
+    /// though `include from`'s template (`clientserver.c:977-979`) sets it.
     #[test]
     fn include_from_dash_prefix_overrides_the_include_template() {
         let dir = tempfile::tempdir().unwrap();
@@ -2814,13 +2814,13 @@ mod module_access_tests {
     /// A FILE record left empty by the strip is upstream's fatal syntax error.
     ///
     /// This cell is reachable only because the reader hands the record over
-    /// UNTRIMMED (`exclude.c:1772-1774`) and the strip then consumes its two
+    /// UNTRIMMED (`exclude.c:1786-1788`) and the strip then consumes its two
     /// bytes: `"- "` becomes `""`. Trim or split before stripping and the
     /// refusal goes unreachable, so this pins the ORDER as much as the check.
     ///
     /// upstream: `exclude.c:1474-1475` -> `filter_rule_err()` -> exit
     /// `RERR_SYNTAX` (`exclude.c:133-137`), fatal because the two `* from`
-    /// parameters carry `XFLG_FATAL_ERRORS` (`clientserver.c:937-939,946-948`).
+    /// parameters carry `XFLG_FATAL_ERRORS` (`clientserver.c:977-979,986-988`).
     #[test]
     fn exclude_from_empty_after_the_prefix_is_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -2837,7 +2837,7 @@ mod module_access_tests {
     /// (`exclude.c:133-136`), and while `parse_filter_file` reads an
     /// `exclude from` file `rule_src_file` is the file's GIVEN name and
     /// `rule_src_line` counts PHYSICAL lines, comments and blanks included
-    /// (`exclude.c:1754-1760`). MEASURED against rsync 3.5.1: a
+    /// (`exclude.c:1772-1778`). MEASURED against rsync 3.5.1: a
     /// module whose `exclude from` file holds `- ` is refused with
     /// `unexpected end of filter rule: <rule from FILE line 1>` at
     /// `RERR_SYNTAX`. Only the TEXT is in scope here; the delivery shape
@@ -2894,7 +2894,7 @@ mod module_access_tests {
     /// A LATER record carries its own prefix - the strip is re-run per record.
     ///
     /// upstream: `parse_filter_file` calls `parse_rule_tok` once per line
-    /// (`exclude.c:1772-1774`), and that re-runs the whole `XFLG_OLD_PREFIXES`
+    /// (`exclude.c:1786-1788`), and that re-runs the whole `XFLG_OLD_PREFIXES`
     /// block (`exclude.c:1276-1284`) at each new cursor. So record 2's `- `
     /// overrides the template exactly as record 1's `+ ` did, rather than
     /// inheriting record 1's polarity.
@@ -2990,7 +2990,7 @@ mod module_access_tests {
     ///
     /// upstream: `exclude.c:1474-1475` calls `filter_rule_err()`, which exits
     /// with `RERR_SYNTAX`; the two FILE spellings additionally pass
-    /// `XFLG_FATAL_ERRORS` (`clientserver.c:937-939` and `:946-948`), which the
+    /// `XFLG_FATAL_ERRORS` (`clientserver.c:977-979` and `:986-988`), which the
     /// string parameters do not. The caller turns this error
     /// into a module abort - dropping the rule instead would serve everything
     /// it named.
@@ -2999,7 +2999,7 @@ mod module_access_tests {
     /// `read_patterns_from_file` trims each record (`helpers.rs`), so a `"- "`
     /// LINE reaches the prefix strip as `"-"` and becomes the literal pattern
     /// `-` instead - the empty-after-prefix state is unreachable through the
-    /// file spellings today. Upstream's `parse_filter_file` (`exclude.c:1774`)
+    /// file spellings today. Upstream's `parse_filter_file` (`exclude.c:1788`)
     /// only stops at the newline and keeps the trailing space, so it does
     /// refuse that line; that trim is a separate, pre-existing divergence and
     /// is deliberately not changed here.
@@ -3021,7 +3021,7 @@ mod module_access_tests {
     /// upstream: `rule_text()` redacts only text that came out of a file's
     /// contents (`TEXT_FROM_FILE`, `exclude.c:67-69,110-117`);
     /// `rule_src_in_file` is 0 while `parse_filter_str` runs on the daemon's
-    /// string parameters (clientserver.c:933-952), so a bad `filter =` value
+    /// string parameters (clientserver.c:973-992), so a bad `filter =` value
     /// is echoed as typed with no `<rule from ...>` envelope. This is the
     /// non-vacuity companion to the file cells above: a blanket "wrap
     /// everything" implementation passes those and fails here.
@@ -3051,7 +3051,7 @@ mod module_access_tests {
     /// The STRING parameters carry `XFLG_OLD_PREFIXES` too - and they are
     /// word-split, so the prefix binds to the next token only.
     ///
-    /// upstream: `clientserver.c:954-956` passes both `FILTRULE_WORD_SPLIT`
+    /// upstream: `clientserver.c:990-992` passes both `FILTRULE_WORD_SPLIT`
     /// (via the template) and `XFLG_OLD_PREFIXES`; `exclude.c:1458-1462` ends
     /// the pattern at the next whitespace, so `bar` falls back to the template.
     #[test]
@@ -3215,7 +3215,7 @@ mod module_access_tests {
     /// ⚠ FLIPPED from `..._bare_pattern_defaults_to_exclude`, which asserted an
     /// exclude of the literal `*.bak`. There is no bare-pattern reading on this
     /// directive: `filter` is the one of the five module parameters upstream does
-    /// not give `XFLG_OLD_PREFIXES` (clientserver.c:933-935), so `*` reaches the
+    /// not give `XFLG_OLD_PREFIXES` (clientserver.c:973-975), so `*` reaches the
     /// `default:` arm as a RULE CHARACTER, fails the second `switch (ch)`, and
     /// exits `RERR_SYNTAX` (`exclude.c:1363`).
     ///
@@ -3616,8 +3616,8 @@ mod module_access_tests {
     /// `hide`/`show` are dropped when the daemon list is BUILT, not kept for a
     /// match-time side test: `add_rule` frees a sender-side rule under
     /// XFLG_ABS_IF_SLASH with `am_sender` still 0 (exclude.c:279-285;
-    /// clientserver.c:933 parses the directives 227 lines before
-    /// parse_arguments at :1160 can set `am_sender`).
+    /// clientserver.c:973 parses the directives 227 lines before
+    /// parse_arguments at :1200 can set `am_sender`).
     ///
     /// MEASURED against rsync 3.5.1: `filter = hide bar` on a module holding
     /// `bar` + `keep` serves BOTH files upstream; oc served only `keep` while
@@ -3636,7 +3636,7 @@ mod module_access_tests {
     /// receiver-side rule at add time (exclude.c:279-285 drops only the
     /// sender side) and never side-tests the daemon list at match time - the
     /// only match-time side mechanism, `elide` (exclude.c:1010), is armed
-    /// exclusively by `send_rules` (exclude.c:1912) and the daemon list is
+    /// exclusively by `send_rules` (exclude.c:1932) and the daemon list is
     /// never transmitted.
     ///
     /// MEASURED against rsync 3.5.0: `filter = protect bar` HIDES `bar` from
@@ -3760,7 +3760,7 @@ mod module_access_tests {
     /// upstream: `add_rule` drops a rule whose side flags equal
     /// `am_sender ? FILTRULE_RECEIVER_SIDE : FILTRULE_SENDER_SIDE`
     /// (exclude.c:279-285). Every daemon module directive passes
-    /// XFLG_ABS_IF_SLASH (clientserver.c:933-952) and parses before
+    /// XFLG_ABS_IF_SLASH (clientserver.c:973-992) and parses before
     /// `parse_arguments` runs, so `am_sender` is still its static 0 whatever
     /// role the transfer later takes - the same drop `hide`/`show` and the `s`
     /// modifier already take on a non-merge rule.
@@ -4144,7 +4144,7 @@ mod module_access_tests {
     #[test]
     fn a_merge_file_carries_the_full_rule_grammar() {
         // Records are parsed as rules, not as bare patterns: a leading `+` is
-        // an include and a `;`/`#` record is a comment (`exclude.c:1806`).
+        // an include and a `;`/`#` record is a comment (`exclude.c:1826`).
         let dir = tempfile::tempdir().expect("temp dir");
         let path = merge_file(dir.path(), "rules", "# note\n; note\n\n+ keep\n- *\n");
         let rules = filter_rules(dir.path(), &format!("merge {path}")).expect("merge refused");
@@ -4225,7 +4225,7 @@ mod module_access_tests {
 
     #[test]
     fn a_merge_file_that_cannot_be_read_refuses_the_module() {
-        // XFLG_FATAL_ERRORS (exclude.c:1714-1719). MEASURED: rc 5 upstream,
+        // XFLG_FATAL_ERRORS (exclude.c:1732-1737). MEASURED: rc 5 upstream,
         // where oc served the module with the operator's rules silently absent.
         let dir = tempfile::tempdir().expect("temp dir");
         let missing = dir.path().join("nosuch").display().to_string();
@@ -4252,7 +4252,7 @@ mod module_access_tests {
 
     #[test]
     fn a_self_naming_merge_file_hits_the_depth_limit() {
-        // upstream: exclude.c:1619-1628, fatal under XFLG_FATAL_ERRORS.
+        // upstream: exclude.c:1634-1643, fatal under XFLG_FATAL_ERRORS.
         // MEASURED: rc 5 upstream, where oc-base served the module.
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("rules").display().to_string();
@@ -4298,7 +4298,7 @@ mod module_access_tests {
         // upstream: exclude.c:1557-1567 - `e` adds an exclude of the merge
         // file's BASENAME before the file is read, and that rule lands in the
         // SAME list `parse_filter_file`'s pre-open gate consults
-        // (exclude.c:1639-1664). The file is therefore hidden from the very
+        // (exclude.c:1654-1679). The file is therefore hidden from the very
         // parse that was about to read it, and `filter = .e FILE` adds the
         // basename exclude and reads NOTHING.
         //
@@ -4339,7 +4339,7 @@ mod module_access_tests {
     #[test]
     fn the_first_merge_rule_in_a_module_is_never_gated() {
         // upstream guards the whole block on `if (daemon_filter_list.head)`
-        // (exclude.c:1639), so a merge that is the module's FIRST filter rule
+        // (exclude.c:1654), so a merge that is the module's FIRST filter rule
         // has no list to be hidden by and is always opened. Without this row a
         // gate that fired unconditionally would still pass the `.e` cell.
         let dir = tempfile::tempdir().expect("temp dir");
@@ -4354,7 +4354,7 @@ mod module_access_tests {
     fn a_self_excluded_merge_file_that_does_not_exist_is_not_a_refusal() {
         // The gate returns BEFORE the open, so `XFLG_FATAL_ERRORS` is never
         // reached and an absent file cannot refuse the module
-        // (exclude.c:1639-1664 returns as if the file did not exist).
+        // (exclude.c:1654-1679 returns as if the file did not exist).
         //
         // MEASURED against rsync 3.5.1: `filter = .e NOSUCHFILE` is rc 0 with
         // every file served, while `filter = merge NOSUCHFILE` is rc 5.
@@ -4393,7 +4393,7 @@ mod module_access_tests {
     fn the_exclude_self_basename_does_not_split_on_a_backslash() {
         // upstream: exclude.c:1557-1567 finds the basename with
         // `strrchr(name, '/')` - `/` is the ONLY separator, so a backslash is
-        // pattern text. Same rule as the daemon glob expander (util1.c:752).
+        // pattern text. Same rule as the daemon glob expander (util1.c:885).
         // This is what makes `merge_file`'s `/` spelling load-bearing rather
         // than cosmetic: split on the host separator instead and a Windows-
         // spelled path yields no basename at all.
@@ -4448,9 +4448,9 @@ mod module_access_tests {
     fn the_w_modifier_word_splits_the_merge_files_records() {
         // upstream: `w` raises `FILTRULE_WORD_SPLIT` (exclude.c:1433-1437), and
         // `parse_filter_file` reads that flag off the merge rule
-        // (exclude.c:1606) to change BOTH halves of its record loop: a record
-        // ends at any `isspace` (exclude.c:1772-1773) instead of at a newline,
-        // and the `word_split ||` disjunct (exclude.c:1806) stops treating a
+        // (exclude.c:1621) to change BOTH halves of its record loop: a record
+        // ends at any `isspace` (exclude.c:1786-1787) instead of at a newline,
+        // and the `word_split ||` disjunct (exclude.c:1826) stops treating a
         // leading `;`/`#` as a comment.
         //
         // `_` is upstream's in-word separator (exclude.c:1218-1227), so
@@ -4509,7 +4509,7 @@ mod module_access_tests {
 
     #[test]
     fn a_w_merge_file_has_no_comments() {
-        // upstream: exclude.c:1806 - the comment test is `word_split || (*line
+        // upstream: exclude.c:1826 - the comment test is `word_split || (*line
         // != ';' && *line != '#')`, so under `w` a leading `#` is rule text,
         // and a bare word in a merge file is `Unknown filter rule`
         // (exclude.c:1363). The SAME file therefore reads as a comment without
@@ -4552,9 +4552,9 @@ mod module_access_tests {
     /// upstream: exclude.c:1558-1571 - FILTRULE_EXCLUDE_SELF adds an exclude
     /// of the merge file's basename (exclude.c:1568-1570) to the CONTAINING
     /// list before the file is ever read; for a module `filter` directive that
-    /// list is `daemon_filter_list` (clientserver.c:934-936). That one rule is
+    /// list is `daemon_filter_list` (clientserver.c:974-976). That one rule is
     /// what hides the merge file from the served set, refuses it as an
-    /// incoming name, and - through the exclude.c:1639-1665 open gate - stops
+    /// incoming name, and - through the exclude.c:1654-1680 open gate - stops
     /// the daemon's own dir-merge from reading its file.
     ///
     /// MEASURED against a real rsync 3.5.1 daemon, module holding
@@ -4736,9 +4736,9 @@ mod module_access_tests {
 
     /// A rule's trailing whitespace is PATTERN TEXT, not decoration.
     ///
-    /// upstream: `clientserver.c:951` reads `exclude from` with
+    /// upstream: `clientserver.c:987` reads `exclude from` with
     /// `parse_filter_file()`, whose reader stops at the terminator and hands the
-    /// record over verbatim (`exclude.c:1794-1808`); `parse_rule_tok` then takes
+    /// record over verbatim (`exclude.c:1806-1828`); `parse_rule_tok` then takes
     /// `len = strlen(s)` (`exclude.c:1465`). No end is trimmed.
     ///
     /// MEASURED against rsync 3.5.1: a module whose `exclude from` file holds
@@ -4754,7 +4754,7 @@ mod module_access_tests {
 
     /// A whitespace-only record is a PATTERN, not a blank line.
     ///
-    /// upstream: `exclude.c:1806` tests `*line` - the FIRST BYTE - so `   ` is
+    /// upstream: `exclude.c:1826` tests `*line` - the FIRST BYTE - so `   ` is
     /// not empty and becomes a rule matching a file literally named `   `.
     #[test]
     fn exclude_from_keeps_a_whitespace_only_record() {
@@ -4763,7 +4763,7 @@ mod module_access_tests {
 
     /// `#`/`;` open a comment only in COLUMN ZERO.
     ///
-    /// upstream: `exclude.c:1806` tests `*line != ';' && *line != '#'` on the
+    /// upstream: `exclude.c:1826` tests `*line != ';' && *line != '#'` on the
     /// untrimmed record, so ` #a` is a pattern.
     #[test]
     fn exclude_from_comment_marker_counts_only_in_column_zero() {
@@ -4775,7 +4775,7 @@ mod module_access_tests {
 
     /// A lone `\r` ends a record, and `\r\n` ends exactly one.
     ///
-    /// upstream: `exclude.c:1774-1793`.
+    /// upstream: `exclude.c:1788-1805`.
     #[test]
     fn exclude_from_splits_on_a_lone_carriage_return() {
         assert_eq!(
@@ -4784,8 +4784,8 @@ mod module_access_tests {
         );
     }
 
-    /// upstream: `clientserver.c:950-952` passes XFLG_FATAL_ERRORS, so a
-    /// missing file refuses the module (exclude.c:1703-1720).
+    /// upstream: `clientserver.c:990-992` passes XFLG_FATAL_ERRORS, so a
+    /// missing file refuses the module (exclude.c:1721-1738).
     #[test]
     fn exclude_from_a_missing_file_refuses() {
         let err = exclude_from_file_patterns(Path::new("/nonexistent/file.txt"))
@@ -4940,7 +4940,7 @@ mod module_access_tests {
 
     #[test]
     fn apply_long_form_args_backup_dir_effective_suffix_is_empty() {
-        // upstream: options.c:2502-2503 - when --backup-dir is set and no
+        // upstream: options.c:2918-2919 - when --backup-dir is set and no
         // explicit --suffix is sent, the default suffix is "" (empty).
         let args = vec![
             "--server".to_owned(),
@@ -4976,7 +4976,7 @@ mod module_access_tests {
     ///
     /// upstream: `exclude.c:1363` `filter_rule_err("Unknown filter rule")` ->
     /// `RERR_SYNTAX`. `filter` is the one of the five module directives upstream
-    /// does not give `XFLG_OLD_PREFIXES` (clientserver.c:933-935), so no
+    /// does not give `XFLG_OLD_PREFIXES` (clientserver.c:973-975), so no
     /// bare-pattern reading is available to it.
     ///
     /// ⚠ The tokenizer cells above cannot show this. Splitting `- foo bar` in
@@ -5107,7 +5107,7 @@ mod module_access_tests {
         assert_eq!(rules[3].rule_type, protocol::filters::RuleType::Exclude);
     }
 
-    // upstream: util1.c:816-817 (glob_expand_module) - parity tests for the
+    // upstream: util1.c:949-950 (glob_expand_module) - parity tests for the
     // chdir-symlink-race fix that wires the client's positional dest through
     // to the receiver, instead of silently routing every write into the
     // module root.
@@ -5169,7 +5169,7 @@ mod module_access_tests {
     // of the component. oc used to split on it, which relocated the file: with
     // `a` present the request landed at `a/b`, and without it the open failed
     // ENOENT and the connection died. MEASURED against real upstream 3.5.1.
-    // upstream main.c:755 `get_local_name()`: `trailing_slash = cp && !cp[1]`,
+    // upstream main.c:784 `get_local_name()`: `trailing_slash = cp && !cp[1]`,
     // and `file_total > 1 || trailing_slash` takes the make-a-directory branch
     // (mkdir + chdir + NULL local_name), so a single source file lands INSIDE.
     // Without the slash the dest names the file itself. oc's local path already
@@ -5310,7 +5310,7 @@ mod module_access_tests {
 
     #[test]
     fn resolve_receiver_dest_collapses_parent_dir_under_module_root() {
-        // upstream util1.c:1280 with depth 0: a `..` with nothing to pop is
+        // upstream util1.c:1402 with depth 0: a `..` with nothing to pop is
         // DISCARDED, not refused, so the escape clamps at the module root and
         // is served. Refusing here rejected a request both 3.4.4 and 3.5.0
         // accept.
@@ -5333,7 +5333,7 @@ mod module_access_tests {
     #[test]
     fn resolve_receiver_dest_collapses_to_module_root_when_fully_consumed() {
         // Every component popped: upstream's `if (sanp == dest) *sanp++ = '.'`
-        // (util1.c:1302) yields the module root itself.
+        // (util1.c:1424) yields the module root itself.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/a/../..".to_owned()];
         let dest = resolve_receiver_dest(module_path, &args, "upload", false);
@@ -5398,14 +5398,14 @@ mod module_access_tests {
         // root (a sibling path `<module>/../linkdest-ref-daemon`). The
         // daemon must silently drop the basis so the receiver re-transfers
         // instead of aborting with `@ERROR` - aborting broke the standalone
-        // suite on master. upstream `main.c:880 check_alt_basis_dirs` warns
+        // suite on master. upstream `main.c:934 check_alt_basis_dirs` warns
         // on a missing/out-of-tree basis but never aborts.
         let module = tempfile::TempDir::new().expect("module tempdir");
         let outside = tempfile::TempDir::new().expect("outside tempdir");
         let module_root = module.path().canonicalize().expect("canonicalise module");
         let outside_root = outside.path().canonicalize().expect("canonicalise outside");
 
-        // upstream rewrites rather than refuses: util1.c:1242-1249 re-roots an
+        // upstream rewrites rather than refuses: util1.c:1364-1371 re-roots an
         // absolute arg at `module_dir` with depth forced to 0, so the basis
         // lands under the module and check_alt_basis_dirs then warns that it
         // does not exist. The out-of-module directory is never reached.
@@ -5423,7 +5423,7 @@ mod module_access_tests {
     #[test]
     fn confine_basis_re_roots_absolute_in_module_the_way_upstream_does() {
         // An ABSOLUTE basis is re-rooted at the module unconditionally -
-        // upstream `util1.c:1242-1249` takes the `*p == '/'` branch, sets
+        // upstream `util1.c:1364-1371` takes the `*p == '/'` branch, sets
         // `rootdir = module_dir` and `depth = 0`, with no
         // already-under-the-root special case. So even a path that already
         // names an in-module directory gets the module prefix a second time
@@ -5496,7 +5496,7 @@ mod module_access_tests {
     #[test]
     fn confine_basis_joins_relative_under_resolve_base() {
         // Relative basis paths still resolve under the receiver's dest dir
-        // (the `resolve_base`), matching upstream `main.c:1248-1259`
+        // (the `resolve_base`), matching upstream `main.c:1362-1373`
         // post-`get_local_name` chdir behaviour. This pins the legacy
         // relative branch so the absolute-path extension doesn't regress it.
         let module = tempfile::TempDir::new().expect("module tempdir");
@@ -5547,8 +5547,8 @@ mod module_access_tests {
     //
     // Behavioural divergence from the upstream test: upstream's daemon never
     // emits a literal "outside the module" `@ERROR` for these scenarios. Its
-    // `util1.c:1235 sanitize_path` collapses `..` against the module root
-    // depth (rewriting the path under the module) and `main.c:880
+    // `util1.c:1357 sanitize_path` collapses `..` against the module root
+    // depth (rewriting the path under the module) and `main.c:934
     // check_alt_basis_dirs` only warns when the resulting basis is missing.
     // PR #5778 aligned the oc-rsync daemon with that contract by switching
     // from a hard `@ERROR` reject to a silent drop. These tests pin the
@@ -5592,7 +5592,7 @@ mod module_access_tests {
         // above. A relative basis that resolves to an in-module sibling
         // must survive so operator-permitted snapshot layouts (e.g. the
         // upstream `dest/00 + --link-dest=../01` pattern from
-        // main.c:898-911) still hard-link instead of re-transferring.
+        // main.c:955-968) still hard-link instead of re-transferring.
         let module = tempfile::TempDir::new().expect("module tempdir");
         let module_root = module.path().canonicalize().expect("canonicalise module");
         let dest = module_root.join("00");
@@ -5682,11 +5682,11 @@ mod module_access_tests {
 
     #[test]
     fn resolve_sender_sources_returns_module_root_without_positional() {
-        // upstream: clientserver.c:1158 - bare module request (no sub-path)
+        // upstream: clientserver.c:1194 - bare module request (no sub-path)
         // means the sender walks the module root directly. The trailing `/`
         // signals "transfer the module contents" so the engine's
         // non_relative_walk_base keeps base == path and the walk emits a
-        // `.` entry with FLAG_TOP_DIR (upstream `flist.c:2835-2845`
+        // `.` entry with FLAG_TOP_DIR (upstream `flist.c:2912-2922`
         // `DOTDIR_NAME` branch). Without the trailing slash, the engine
         // would split on the last `/` and emit `upload`/`upload/...`
         // instead of `./...`.
@@ -5698,7 +5698,7 @@ mod module_access_tests {
 
     #[test]
     fn resolve_sender_sources_returns_module_root_for_empty_subpath() {
-        // upstream: util1.c:816-817 - `module/` strips to "" after
+        // upstream: util1.c:949-950 - `module/` strips to "" after
         // glob_expand_module; the daemon sender should still walk the module
         // root and emit "." with FLAG_TOP_DIR. The trailing slash is the
         // engine-side `DOTDIR_NAME` signal (see the bare-module test).
@@ -5710,15 +5710,15 @@ mod module_access_tests {
 
     /// The `/./` pivot survives the daemon's argv sanitize under `--relative`.
     ///
-    /// upstream: `options.c:2469` sanitizes every daemon positional with
-    /// `SP_KEEP_DOT_DIRS`, and `util1.c:1240` turns that into
+    /// upstream: `options.c:2885` sanitizes every daemon positional with
+    /// `SP_KEEP_DOT_DIRS`, and `util1.c:1362` turns that into
     /// `drop_dot_dirs = !relative_paths`. Under `--relative` the `.` component
-    /// therefore survives all the way to `flist.c:2863`'s
+    /// therefore survives all the way to `flist.c:2951`'s
     /// `strstr(fbuf, "/./")`, which splits the operand into `dir = sub` and
     /// `fn = file.txt` - so the wire name is `file.txt`.
     ///
     /// Dropping it here shipped `sub/file.txt` instead, and the receiver's
-    /// `flist.c:1370` "rejecting unrequested file-list name: sub" killed the
+    /// `flist.c:1393` "rejecting unrequested file-list name: sub" killed the
     /// transfer with exit 4. Measured against the 3.5.1 daemon over
     /// `rsync://host/mod/sub/./file.txt`.
     #[test]
@@ -5739,7 +5739,7 @@ mod module_access_tests {
 
     /// Without `--relative` the same operand loses the pivot, because
     /// upstream's `drop_dot_dirs` is `!relative_paths` and nothing downstream
-    /// reads a `/./` split when `relative_paths` is off (`flist.c:2848` takes
+    /// reads a `/./` split when `relative_paths` is off (`flist.c:2936` takes
     /// the `strrchr(fbuf, '/')` arm instead).
     #[test]
     fn resolve_sender_sources_drops_the_dot_pivot_without_relative() {
@@ -5756,7 +5756,7 @@ mod module_access_tests {
 
     /// The axis is `--relative`, never the module root: a `..` is still
     /// collapsed under `--relative`, so `SP_KEEP_DOT_DIRS` cannot be read as
-    /// "sanitize less". upstream: `util1.c:1280` - the `..` arm sits outside
+    /// "sanitize less". upstream: `util1.c:1402` - the `..` arm sits outside
     /// the `drop_dot_dirs` guard entirely.
     #[test]
     fn resolve_sender_sources_still_collapses_dotdot_under_relative() {
@@ -5778,14 +5778,14 @@ mod module_access_tests {
         let args = vec![".".to_owned(), "upload".to_owned()];
         let sources = resolve_sender_sources(module_path, &args, "upload", true);
         // Raw bytes: `components()` also drops a TRAILING separator, and that
-        // slash is the DOTDIR marker the engine reads (flist.c:2829-2834).
+        // slash is the DOTDIR marker the engine reads (flist.c:2917-2922).
         let rendered: Vec<&std::ffi::OsStr> = sources.iter().map(|p| p.as_os_str()).collect();
         assert_eq!(rendered, vec![std::ffi::OsStr::new("/srv/upload/")]);
     }
 
     /// The receiver's destination rides the same axis - upstream sanitizes
-    /// EVERY positional at `options.c:2411-2414`, dest included, so a
-    /// `--relative` push keeps the dot component that `main.c:738`
+    /// EVERY positional at `options.c:2882-2885`, dest included, so a
+    /// `--relative` push keeps the dot component that `main.c:767`
     /// (`get_local_name`) then re-reads with `SP_KEEP_DOT_DIRS` as well.
     #[test]
     fn resolve_receiver_dest_keeps_the_dot_component_under_relative() {
@@ -5798,7 +5798,7 @@ mod module_access_tests {
 
     #[test]
     fn resolve_sender_sources_joins_single_file_subpath_with_module_root() {
-        // upstream: flist.c:2831-2857 - a single-file sub-path positional is
+        // upstream: flist.c:2908-2934 - a single-file sub-path positional is
         // joined with module_path so the sender walks exactly that one path
         // and the per-positional dir/fn split emits the basename.
         let module_path = std::path::Path::new("/srv/upload");
@@ -5812,7 +5812,7 @@ mod module_access_tests {
 
     #[test]
     fn resolve_sender_sources_preserves_trailing_slash_on_subdir() {
-        // upstream: flist.c:2835-2845 - a trailing slash promotes the source
+        // upstream: flist.c:2912-2922 - a trailing slash promotes the source
         // to DOTDIR_NAME; we must keep the slash intact so the sender's walk
         // emits "." with FLAG_TOP_DIR for the sub-directory's contents.
         let module_path = std::path::Path::new("/srv/upload");
@@ -5826,12 +5826,12 @@ mod module_access_tests {
     }
 
     // Upstream's `sanitize_path` copies each component THROUGH its trailing
-    // slash (util1.c:1298) and only then examines the next one, so discarding a
-    // `.` (util1.c:1260-1269) leaves that slash in the output: `d1/.` sanitizes
+    // slash (util1.c:1420) and only then examines the next one, so discarding a
+    // `.` (util1.c:1382-1391) leaves that slash in the output: `d1/.` sanitizes
     // to `d1/`, not `d1`. The surviving slash is upstream's DOTDIR marker
-    // (flist.c:2829-2834), and it is the `name_type != NORMAL_NAME` disjunct of
+    // (flist.c:2917-2922), and it is the `name_type != NORMAL_NAME` disjunct of
     // `link_stat(fbuf, &st, copy_dirlinks || name_type != NORMAL_NAME)`
-    // (flist.c:2937) - so losing it makes a symlinked directory ship as a
+    // (flist.c:3030) - so losing it makes a symlinked directory ship as a
     // symlink instead of its contents. oc split on `/`, dropped the `.` segment
     // AND its separator, and re-attached a slash only when the RAW tail ended in
     // one, which `d1/.` does not.
@@ -5853,7 +5853,7 @@ mod module_access_tests {
     }
 
     // Same rule reached through the `..` arm: upstream backs `sanp` up to just
-    // past the previous separator (util1.c:1283-1287), so `d1/d2/..` also ends
+    // past the previous separator (util1.c:1405-1409), so `d1/d2/..` also ends
     // in a slash and also carries the marker.
     #[test]
     fn resolve_sender_sources_keeps_the_dotdir_marker_through_a_dotdot_collapse() {
@@ -5901,14 +5901,14 @@ mod module_access_tests {
                 lossy,
                 vec!["/srv/upload/".to_owned()],
                 "`{tail}` names the module root with upstream's DOTDIR marker \
-                 (flist.c:2841-2844); an empty list is the stripped-to-nothing \
+                 (flist.c:2929-2932); an empty list is the stripped-to-nothing \
                  shape the note claimed"
             );
         }
     }
 
     // Receiver-side counterpart of the sender pin: the same `sanitize_path`
-    // rule feeds `get_local_name()`'s `trailing_slash` (main.c:755), which
+    // rule feeds `get_local_name()`'s `trailing_slash` (main.c:784), which
     // decides whether a single incoming file lands INSIDE the destination or
     // renames it.
     #[test]
@@ -5939,7 +5939,7 @@ mod module_access_tests {
     #[test]
     fn resolve_sender_sources_collapses_mid_path_parent_dir() {
         // `d1/../../secret`: `d1` is popped by the first `..`, the second has
-        // nothing to pop and is discarded - upstream util1.c:1280-1288.
+        // nothing to pop and is discarded - upstream util1.c:1402-1410.
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/d1/../../secret".to_owned()];
         let sources = resolve_sender_sources(module_path, &args, "upload", false);
@@ -5983,7 +5983,7 @@ mod module_access_tests {
         );
     }
 
-    // Glob expansion - upstream util1.c:807 glob_expand_module + util1.c:758
+    // Glob expansion - upstream util1.c:940 glob_expand_module + util1.c:891
     // glob_expand. These tests cover the regression that surfaced as the
     // upstream `daemon` testsuite hanging on subtest 4 (`test-from/f*`):
     // without glob expansion the daemon walked a literal `<mod>/f*` that
@@ -6008,7 +6008,7 @@ mod module_access_tests {
 
     #[test]
     fn resolve_sender_sources_glob_keeps_literal_when_no_match() {
-        // upstream: util1.c:867 - `glob.argc == save_argc` branch preserves
+        // upstream: util1.c:1000 - `glob.argc == save_argc` branch preserves
         // the literal arg when nothing matches so the sender surfaces a
         // normal link_stat failure (exit 23) instead of dropping silently.
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -6051,7 +6051,7 @@ mod module_access_tests {
 
     #[test]
     fn resolve_sender_sources_glob_matches_dotfiles_like_upstream() {
-        // upstream: util1.c:763-769 - the daemon glob is wildmatch() over a
+        // upstream: util1.c:896-902 - the daemon glob is wildmatch() over a
         // readdir() loop that skips ONLY `.` and `..`, never other dotfiles
         // (it is not POSIX glob(3)). Measured against upstream 3.5.0: a
         // daemon pull of `mod/*` serves `.hidden` alongside `visible`.
@@ -6073,7 +6073,7 @@ mod module_access_tests {
     #[cfg(unix)]
     #[test]
     fn resolve_sender_sources_glob_backslash_escapes_star() {
-        // upstream: util1.c:768 - the daemon glob matches each dirent with
+        // upstream: util1.c:901 - the daemon glob matches each dirent with
         // wildmatch(), where a pattern `\` escapes the next char
         // (lib/wildmatch.c:86). `a\*` must match only the literal name `a*`.
         // Measured against upstream 3.5.0: a daemon pull of `mod/a\*` serves
@@ -6117,7 +6117,7 @@ mod module_access_tests {
     // It was `#[cfg(unix)]` while `expand_relative_glob` walked
     // `std::path::Component`s, because on Windows that split `[\]]*` at the
     // `\` into the segments `[` and `]]*` and the pattern never reached the
-    // matcher intact. Splitting on `/` alone (upstream util1.c:752) closes
+    // matcher intact. Splitting on `/` alone (upstream util1.c:885) closes
     // that, so the gate comes off and the Windows CI cell now executes it.
     #[test]
     fn resolve_sender_sources_glob_class_with_escaped_bracket() {
@@ -6150,7 +6150,7 @@ mod module_access_tests {
 
     #[test]
     fn resolve_sender_sources_glob_expands_a_nested_segment() {
-        // upstream: util1.c:752 - `glob_match()` peels one `/`-separated
+        // upstream: util1.c:885 - `glob_match()` peels one `/`-separated
         // segment per recursion, so a metacharacter in a LATER segment expands
         // against the directory the earlier literal segments reached. Runs on
         // every platform: `/` is a separator everywhere, so this pins that
@@ -6176,13 +6176,13 @@ mod module_access_tests {
     #[cfg(windows)]
     #[test]
     fn resolve_sender_sources_glob_backslash_is_escape_not_separator_windows() {
-        // upstream: util1.c:752 `glob_match()` finds segment boundaries with
+        // upstream: util1.c:885 `glob_match()` finds segment boundaries with
         // `strchr(arg, '/')` and has no `\` arm on any platform, while
         // lib/wildmatch.c:86 makes `\` escape the following pattern byte. So
         // `a\*` is ONE segment denoting the literal name `a*`. A Windows
         // filesystem cannot hold a file named `a*`, so upstream matches
         // nothing and `glob_expand()` preserves the literal arg
-        // (util1.c:867, the `glob.argc == save_argc` branch).
+        // (util1.c:1000, the `glob.argc == save_argc` branch).
         //
         // `Path::components()` splits on `\` as well as `/` on Windows, so the
         // previous implementation read `a\*` as the segments `a` and `*`,
@@ -6223,7 +6223,7 @@ mod module_access_tests {
     // host OS (upstream `util1.c pathjoin()`), and Windows accepts mixed `/`
     // and `\` separators inside Win32 paths. The asserts below lock the exact
     // byte sequence the resolver must emit so the trailing-slash preservation
-    // (upstream `flist.c:2835-2845 DOTDIR_NAME`) and the leading-separator
+    // (upstream `flist.c:2912-2922 DOTDIR_NAME`) and the leading-separator
     // strip both survive Windows path encodings.
     //
     // This is the Windows cross-platform parity attestation - no wire-format change, no
@@ -6250,7 +6250,7 @@ mod module_access_tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn resolve_sender_sources_preserves_trailing_slash_on_windows_module_root() {
-        // Trailing-slash promotion to DOTDIR_NAME (upstream flist.c:2835-2845)
+        // Trailing-slash promotion to DOTDIR_NAME (upstream flist.c:2912-2922)
         // must survive on Windows hosts. The resolver detects the trailing
         // separator via byte-level check that already accepts both `/` and
         // `\` (client_args.rs:478), so a Windows client request like
@@ -6653,7 +6653,7 @@ mod module_access_tests {
         }
         for &byte in value.as_bytes() {
             if byte == b'\\' {
-                // upstream options.c:2812-2814 - option args
+                // upstream options.c:3300-3302 - option args
                 // (is_filename_arg=0) always double a literal backslash.
                 out.push('\\');
             } else if WILD_CHARS.contains(&byte) || SHELL_CHARS.contains(&byte) {
@@ -6673,8 +6673,8 @@ mod module_access_tests {
     // option parsing, or `--groupmap=\*:GID` reaches `parse_name_map()`
     // and the wildcard silently mismatches.
     //
-    // upstream: options.c:2758-2822 safe_arg() (client-side escape)
-    // upstream: io.c:1474-1483 unbackslash_arg() (daemon-side un-escape)
+    // upstream: options.c:3246-3310 safe_arg() (client-side escape)
+    // upstream: io.c:1575-1584 unbackslash_arg() (daemon-side un-escape)
     #[test]
     fn unbackslash_arg_reverses_upstream_safe_arg_groupmap_wildcard() {
         let original = "--groupmap=*:42";
@@ -6683,7 +6683,7 @@ mod module_access_tests {
         assert_eq!(unbackslash_arg(&escaped), original);
     }
 
-    // upstream: options.c:2763 - `escapes = WILD_CHARS SHELL_CHARS`
+    // upstream: options.c:3251 - `escapes = WILD_CHARS SHELL_CHARS`
     // for option args. The daemon's `unbackslash_arg` must reverse every
     // member of that set: `*?[]` (wildcards) plus `!#$&;|<>(){}\"'` \t\\`
     // (shell). A regression that drops any character from the un-escape
@@ -6714,7 +6714,7 @@ mod module_access_tests {
     }
 
     // Round-trip parity for the wildcard family across `--usermap` and
-    // `--groupmap` together. Mirrors upstream `options.c:3162-3165` which
+    // `--groupmap` together. Mirrors upstream `options.c:3657-3660` which
     // routes both options through `safe_arg("--usermap"|"--groupmap", ...)`.
     #[test]
     fn unbackslash_arg_round_trips_usermap_groupmap_wildcards() {
@@ -6735,7 +6735,7 @@ mod module_access_tests {
         }
     }
 
-    // upstream: authenticate.c:433-436 - an authenticated user's `:ro` suffix
+    // upstream: authenticate.c:529-532 - an authenticated user's `:ro` suffix
     // forces read_only=1, `:rw` forces read_only=0. The per-user override must
     // win over the module's own `read only` for the session; otherwise a
     // `name:rw` user could never push to a `read only = yes` module and, worse,
@@ -6771,7 +6771,7 @@ mod module_access_tests {
         assert!(access_effective_read_only(true, UserAccessLevel::Deny));
     }
 
-    // upstream: clientserver.c:1197-1198 - `if (lp_ignore_errors(module_id))
+    // upstream: clientserver.c:1233-1234 - `if (lp_ignore_errors(module_id))
     // ignore_errors = 1;` forces error-tolerant deletion for the session.
     #[test]
     fn module_ignore_errors_forces_config_flag() {
@@ -6793,7 +6793,7 @@ mod module_access_tests {
         assert!(!cfg.deletion.ignore_errors);
     }
 
-    // upstream: clientserver.c:1175-1177 - "The default is to use the user's
+    // upstream: clientserver.c:1211-1213 - "The default is to use the user's
     // setting unless the module sets True or False": an unset `open noatime`
     // keeps the client's --open-noatime / --no-open-noatime, while yes and no
     // both replace it. Rows: (module value, client flag, session flag).
@@ -6821,7 +6821,7 @@ mod module_access_tests {
         }
     }
 
-    // upstream: clientserver.c:1292-1295 - `numeric ids = yes` forces
+    // upstream: clientserver.c:1328-1331 - `numeric ids = yes` forces
     // `numeric_ids = -1` for the session (NOT `1`), except under chroot when a
     // `name converter` is configured (the converter maps names inside the
     // chroot). The `-1` sentinel is load-bearing: it suppresses local name
@@ -6832,7 +6832,7 @@ mod module_access_tests {
     // name-list read and misreads those bytes as the next NDX. This test pins
     // the daemon-forced state to `DaemonForced` so a future refactor cannot
     // silently reintroduce the wire desync.
-    /// upstream: clientserver.c:886-899, 1292-1295 - a rootless daemon whose
+    /// upstream: clientserver.c:922-935, 1328-1331 - a rootless daemon whose
     /// chroot probe fails runs the module unchrooted, so an unset `numeric ids`
     /// is not forced and names still map.
     #[test]
@@ -6871,7 +6871,7 @@ mod module_access_tests {
 
     // A client that explicitly passed --numeric-ids is already in the Explicit
     // state; the daemon directive must not downgrade it and the wire list stays
-    // dropped (upstream `!numeric_ids` at clientserver.c:1292 is false for `1`).
+    // dropped (upstream `!numeric_ids` at clientserver.c:1328 is false for `1`).
     #[test]
     fn client_explicit_numeric_ids_not_downgraded_by_module() {
         let module = ModuleDefinition {
@@ -6928,7 +6928,7 @@ mod module_access_tests {
         assert!(cfg.flags.numeric_ids.is_off());
     }
 
-    // upstream: clientserver.c:1292-1295 - under chroot the BOOL3 test is
+    // upstream: clientserver.c:1328-1331 - under chroot the BOOL3 test is
     // `lp_numeric_ids(module_id) != False`, so an UNSET `numeric ids`
     // (`None`, the daemon default) forces numeric ids on. Inside the chroot
     // there is no `/etc/passwd`, so name<->id resolution is impossible and the
@@ -6951,7 +6951,7 @@ mod module_access_tests {
         );
     }
 
-    // upstream: clientserver.c:1292-1295 - an explicit `numeric ids = no`
+    // upstream: clientserver.c:1328-1331 - an explicit `numeric ids = no`
     // (BOOL3 `False`) is NOT overridden even under chroot, because
     // `lp_numeric_ids(module_id) != False` is false for an explicit `False`.
     #[test]
@@ -6967,7 +6967,7 @@ mod module_access_tests {
         assert!(cfg.flags.numeric_ids.is_off());
     }
 
-    // upstream: clientserver.c:1292-1295 - without chroot the BOOL3 test is
+    // upstream: clientserver.c:1328-1331 - without chroot the BOOL3 test is
     // `lp_numeric_ids(module_id) == True`, so an UNSET `numeric ids` stays at
     // the client's default and is NOT forced on.
     #[test]
@@ -6986,7 +6986,7 @@ mod module_access_tests {
 
 /// Pins upstream's `MAX_DAEMON_ARGS` ceiling on the phase-1 argument read.
 ///
-/// upstream: `io.c:1509-1512` - `if (mod_name && argc >= MAX_DAEMON_ARGS - 1)`
+/// upstream: `io.c:1610-1613` - `if (mod_name && argc >= MAX_DAEMON_ARGS - 1)`
 /// then `rprintf(FERROR, "too many daemon arguments\n")` and
 /// `exit_cleanup(RERR_PROTOCOL)`.
 #[cfg(test)]
@@ -7028,13 +7028,13 @@ mod daemon_argv_limit_tests {
     }
 
     /// Bytes of one argument the daemon keeps: upstream `read_line()` stores at
-    /// most `bufsiz - 1` of them (`io.c:1428,1440-1441`).
+    /// most `bufsiz - 1` of them (`io.c:1536,1548-1549`).
     const ARG_CAP: usize = protocol::secluded_args::BIGPATHBUFLEN - 1;
 
     /// An oversized argument is cut to the daemon line buffer, and the bytes
     /// past the cut are still consumed so the next argument stays aligned.
     ///
-    /// upstream: `io.c:1437-1448` - `read_line()` reads on to the terminator
+    /// upstream: `io.c:1538-1549` - `read_line()` reads on to the terminator
     /// whatever the length and drops what does not fit; it never refuses.
     #[test]
     fn read_client_arguments_truncates_an_oversized_arg_and_stays_aligned() {
@@ -7095,7 +7095,7 @@ mod daemon_argv_limit_tests {
 /// Pins what a peer can and cannot get appended to the operator's log file
 /// through the daemon's per-request line.
 ///
-/// upstream: io.c:1519-1528 - `request` is assembled from the argv entries
+/// upstream: io.c:1620-1629 - `request` is assembled from the argv entries
 /// AFTER the `.` cwd marker, so a client's OPTION args never reach the log at
 /// any verbosity, while its file operands do, exactly as upstream writes them.
 #[cfg(test)]

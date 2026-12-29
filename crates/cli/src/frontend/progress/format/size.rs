@@ -21,7 +21,7 @@ pub(crate) fn format_size(bytes: u64, human_readable: HumanReadableMode) -> Stri
         return format_human_bytes(bytes, human_readable.unit_base());
     }
 
-    // upstream: lib/compat.c:241 inserts the separator only when human_flag != 0
+    // upstream: lib/compat.c:256 inserts the separator only when human_flag != 0
     // (level 1); level 0 (--no-h) emits the raw digit run.
     if human_readable.uses_separators() {
         format_decimal_bytes(bytes)
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn format_list_size_pads_to_14() {
-        // upstream: generator.c:1359 size_width = 14 (human_readable defaults to 1).
+        // upstream: generator.c:1637 size_width = 14 (human_readable defaults to 1).
         let result = format_list_size(123, HumanReadableMode::Grouped);
         assert_eq!(result.len(), 14);
         assert!(result.trim_start().starts_with("123"));
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn format_list_size_raw_is_width_11_no_commas() {
-        // upstream: generator.c:1359 size_width = 11 for level 0; the value is
+        // upstream: generator.c:1637 size_width = 11 for level 0; the value is
         // right-justified raw digits, matching `-rw-r--r--     1234567 ...`.
         let result = format_list_size(1_234_567, HumanReadableMode::Raw);
         assert_eq!(result, "    1234567");
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn format_list_size_default_is_width_14_with_commas() {
-        // upstream: generator.c:1359 size_width = 14 for level 1.
+        // upstream: generator.c:1637 size_width = 14 for level 1.
         let result = format_list_size(1_234_567, HumanReadableMode::Grouped);
         assert_eq!(result, "     1,234,567");
         assert_eq!(result.len(), 14);

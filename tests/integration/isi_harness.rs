@@ -178,7 +178,7 @@ pub fn pull_both(
 }
 
 /// A multiplex header is `((MPLEX_BASE + tag) << 24) + len`, little-endian
-/// (io.c:1180); tag 0 is MSG_DATA.
+/// (io.c:1259); tag 0 is MSG_DATA.
 pub const MPLEX_BASE: u32 = 7;
 
 /// The stats record is five `write_varlong30(f, x, 3)` values; each takes
@@ -235,9 +235,9 @@ fn frames_from(wire: &[u8], start: usize) -> Option<Demuxed> {
 }
 
 /// Splits the closing stats record off `data`: total_read, total_written,
-/// total_size, flist_buildtime, flist_xfertime (main.c:353-358). The last
+/// total_size, flist_buildtime, flist_xfertime (main.c:375-380). The last
 /// byte after it is the NDX_DONE the sender echoes in read_final_goodbye
-/// (main.c:933-935); it stays with the returned records.
+/// (main.c:990-992); it stays with the returned records.
 fn split_stats(data: &[u8]) -> (Vec<u8>, [u64; 5]) {
     assert!(
         data.len() > STATS_LEN,
@@ -281,9 +281,9 @@ fn hex_window(bytes: &[u8], at: usize) -> String {
 ///   NDX_DONE arrives. Only the concatenated MSG_DATA payload and the other
 ///   messages are compared.
 /// - total_read and total_written in the stats record count raw bytes
-///   including frame headers (io.c:938, io.c:977).
+///   including frame headers (io.c:1002, io.c:1047).
 /// - flist_buildtime and flist_xfertime are wall-clock milliseconds
-///   (flist.c:3028-3031, flist.c:3054).
+///   (flist.c:3120-3123, flist.c:3146).
 ///
 /// Everything else, including total_size, must match exactly.
 pub fn assert_same_records(oc: &[u8], up: &[u8]) {

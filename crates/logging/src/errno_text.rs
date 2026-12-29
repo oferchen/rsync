@@ -1,6 +1,6 @@
 //! Upstream's `rsyserr()`: an OS error rendered as `strerror(errno) (errno)`.
 //!
-//! upstream: log.c:565-585 `rsyserr(code, errcode, format, ...)` writes
+//! upstream: log.c:760-780 `rsyserr(code, errcode, format, ...)` writes
 //! `RSYNC_NAME ": [" who_am_i() "] "`, the formatted message, then
 //! `": %s (%d)\n"` with `strerror(errcode)` and `errcode`. Every site that
 //! reports a failed system call goes through it, so the errno text is built at
@@ -86,7 +86,7 @@ pub fn upstream_errno_text(error: &io::Error) -> String {
 }
 
 /// `strerror(errno)` alone, for the upstream sites that print the text without
-/// the number (e.g. main.c:1071 `Failed to stat temp-dir %s: %s`).
+/// the number (e.g. main.c:1130 `Failed to stat temp-dir %s: %s`).
 #[must_use]
 pub fn upstream_strerror(error: &io::Error) -> String {
     match upstream_errno(error) {

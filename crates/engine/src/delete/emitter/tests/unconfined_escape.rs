@@ -30,8 +30,8 @@
 //! companion an escape assertion would also pass if the fixture were
 //! simply unable to remove anything at all.
 //!
-//! upstream: `rsync-3.5.2/syscall.c:3103` `ds_descend()` - upstream
-//! resolves a deletion path per component, and at `syscall.c:3094`
+//! upstream: `syscall.c:3506` `ds_descend()` - upstream
+//! resolves a deletion path per component, and at `syscall.c:3568`
 //! refuses an absolute symlink target rather than walking through it.
 
 use std::fs;

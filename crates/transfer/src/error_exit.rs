@@ -1,13 +1,13 @@
 //! The `MSG_ERROR_EXIT` exchange that ends a failed transfer.
 //!
 //! A side that hits a fatal error sends its code and then reads the peer until
-//! the peer is gone (cleanup.c:242-253, io.c:1066-1085 noop_io_until_death()).
+//! the peer is gone (cleanup.c:263-274, io.c:1145-1164 noop_io_until_death()).
 //! A side that receives the code answers it and exits through the same path
-//! (io.c:1892-1930). Both ends therefore close with nothing unread, so neither
+//! (io.c:2031-2069). Both ends therefore close with nothing unread, so neither
 //! sees a reset.
 //!
 //! Upstream splits the receiving side into a generator and a receiver after
-//! do_recv() forks (main.c:1077). The receiver reads the socket, but its
+//! do_recv() forks (main.c:1141). The receiver reads the socket, but its
 //! `send_msg()` goes to the generator over a pipe, and the generator repeats a
 //! code on the socket only from its own read_a_msg(). oc runs one process, so
 //! the answer is chosen from where upstream's socket reader would stand.
@@ -35,7 +35,7 @@ pub(crate) enum ExitReader {
 }
 
 impl ExitReader {
-    /// The name upstream's who_am_i() gives this process (rsync.c:987-995).
+    /// The name upstream's who_am_i() gives this process (rsync.c:1074-1082).
     pub(crate) const fn who(self) -> &'static str {
         match self {
             Self::Sender => "sender",
@@ -49,7 +49,7 @@ impl ExitReader {
     /// raised `error`, else the receiver, forked or not.
     ///
     /// A per-directory filter file is the generator's to read, for `--delete`
-    /// (upstream: generator.c:349 delete_in_dir()).
+    /// (upstream: generator.c:375 delete_in_dir()).
     pub(crate) fn for_receiver(error: &io::Error, forked: bool) -> Self {
         let generator = error
             .get_ref()
@@ -67,7 +67,7 @@ impl ExitReader {
 /// The code _exit_cleanup() runs with for a failure of this side's own.
 ///
 /// A read that outlived a socket's receive timeout is `--timeout` expiring,
-/// RERR_TIMEOUT, however the socket reported it (upstream: io.c:259-266
+/// RERR_TIMEOUT, however the socket reported it (upstream: io.c:265-272
 /// check_timeout()).
 pub(crate) fn local_exit_code(error: &io::Error) -> i32 {
     match error.kind() {
@@ -82,16 +82,16 @@ const RERR_TIMEOUT: i32 = 30;
 /// How the wait for the peer's exit failed, in upstream's words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExitWaitFailure {
-    /// io.c:918-925 `rsyserr(FERROR_SOCKET, errno, "read error")`: the text
-    /// after the `RSYNC_NAME ": "` prefix log.c:483-500 puts in front of it.
+    /// io.c:982-989 `rsyserr(FERROR_SOCKET, errno, "read error")`: the text
+    /// after the `RSYNC_NAME ": "` prefix log.c:763-780 puts in front of it.
     ReadError(String),
-    /// io.c:261-262 `[who] io timeout after N seconds -- exiting`, unprefixed.
+    /// io.c:267-268 `[who] io timeout after N seconds -- exiting`, unprefixed.
     Timeout(String),
 }
 
 impl ExitWaitFailure {
     /// The line as a daemon logs it, with the `rsync: ` prefix a read error
-    /// carries (log.c:483-500).
+    /// carries (log.c:763-780).
     #[must_use]
     pub fn log_line(&self) -> String {
         match self {
@@ -103,7 +103,7 @@ impl ExitWaitFailure {
 
 /// A client transfer's error carried together with the failed wait that
 /// followed it, so the caller prints the wait's line after the `rsync error:`
-/// trailer the error produces, as _exit_cleanup() does (cleanup.c:221-253:
+/// trailer the error produces, as _exit_cleanup() does (cleanup.c:242-274:
 /// log_exit() runs before noop_io_until_death()).
 #[derive(Debug)]
 struct AfterExitWait {
@@ -160,7 +160,7 @@ pub(crate) enum Echo {
 /// What reaches the socket when `reader` receives a `MSG_ERROR_EXIT` carrying
 /// `received` (`None` for the zero-length frame), at `protocol`.
 ///
-/// upstream: io.c:1911-1933 read_a_msg(). A zero-length frame is answered only
+/// upstream: io.c:2043-2065 read_a_msg(). A zero-length frame is answered only
 /// by a process that is neither sender nor generator; after the fork that is
 /// the receiver child, whose answer goes to the generator, which does not
 /// repeat a zero-length frame. A code is answered at protocol 31 and up: a
@@ -183,12 +183,12 @@ pub(crate) const fn echo_for(
 /// Whether a side exiting with `code` waits for the peer to go before it
 /// closes the connection.
 ///
-/// upstream: cleanup.c:243-254 - a nonzero code that is not a transport failure
+/// upstream: cleanup.c:263-274 - a nonzero code that is not a transport failure
 /// (`RERR_SOCKETIO`, `RERR_STREAMIO`, `RERR_SIGNAL1`, `RERR_TIMEOUT`) calls
 /// noop_io_until_death() when `protocol_version >= 31 || am_receiver`; that
 /// returns at once unless the connection is a daemon socket
-/// (io.c:1073-1075, `msgs2stderr` is clear only there, clientserver.c:1178).
-/// upstream: main.c:1150-1157 - the generator reads its receiver, not the
+/// (io.c:1152-1154, `msgs2stderr` is clear only there, clientserver.c:1218).
+/// upstream: main.c:1248-1255 - the generator reads its receiver, not the
 /// peer, so its noop_io_until_death() never waits for the peer.
 pub(crate) const fn waits_for_peer(
     code: i32,
@@ -208,7 +208,7 @@ pub(crate) const fn waits_for_peer(
 /// Whether a side exiting with `code` flushes the messages it still has queued
 /// for the peer, at any protocol version.
 ///
-/// upstream: cleanup.c:243-258 - every process but the sender runs
+/// upstream: cleanup.c:263-278 - every process but the sender runs
 /// `io_flush(MSG_FLUSH)`, below protocol 31 through the `else if (!am_sender)`
 /// arm. After the fork the receiver's messages leave through the generator,
 /// which flushes them the same way.
@@ -217,7 +217,7 @@ pub(crate) const fn flushes_queued_messages(code: i32, reader: ExitReader) -> bo
 }
 
 /// Whether `code` is a failure the connection can still carry: nonzero and not
-/// one of the transport failures cleanup.c:243-244 excludes.
+/// one of the transport failures cleanup.c:263-264 excludes.
 const fn is_reportable(code: i32) -> bool {
     const RERR_SOCKETIO: i32 = 10;
     const RERR_STREAMIO: i32 = 12;
@@ -230,9 +230,9 @@ const fn is_reportable(code: i32) -> bool {
 
 /// Writes `echo` and flushes it.
 ///
-/// upstream: io.c:1917-1918 sends the zero-length frame with
+/// upstream: io.c:2049-2050 sends the zero-length frame with
 /// `io_flush(FULL_FLUSH)`; the code is flushed by _exit_cleanup()'s
-/// `io_flush(MSG_FLUSH)` (cleanup.c:251-252).
+/// `io_flush(MSG_FLUSH)` (cleanup.c:272-273).
 pub(crate) fn send_echo<W: Write>(writer: &mut ServerWriter<W>, echo: Echo) -> io::Result<()> {
     match echo {
         Echo::Empty => writer.send_message(MessageCode::ErrorExit, &[])?,
@@ -249,9 +249,9 @@ pub(crate) fn send_echo<W: Write>(writer: &mut ServerWriter<W>, echo: Echo) -> i
 /// seconds when none is set, through the transport the reader sits on.
 ///
 /// Returns how the wait itself failed, if it did: a read error or the
-/// `--timeout` expiry (io.c:261-262, already worded so by the transport).
+/// `--timeout` expiry (io.c:267-268, already worded so by the transport).
 ///
-/// upstream: io.c:1066-1085 noop_io_until_death(); io.c:828 - end of input
+/// upstream: io.c:1145-1164 noop_io_until_death(); io.c:877 - end of input
 /// there is a quiet exit (`kluge_around_eof == 2`); a `MSG_ERROR_EXIT` read
 /// there re-enters _exit_cleanup(), which leaves without waiting again.
 pub(crate) fn drain_until_peer_exits<R: Read, W: Write>(
@@ -275,7 +275,7 @@ pub(crate) fn drain_until_peer_exits<R: Read, W: Write>(
             // truncated header; both are the peer's exit.
             Ok(0) => return None,
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return None,
-            // upstream: io.c:915-916 - an interrupted or not-ready read is
+            // upstream: io.c:979-980 - an interrupted or not-ready read is
             // retried; only the transport's --timeout ends the wait.
             Err(error)
                 if matches!(
@@ -301,7 +301,7 @@ pub(crate) fn drain_until_peer_exits<R: Read, W: Write>(
 mod tests {
     use super::*;
 
-    /// The rows of io.c:1904-1926 for every socket reader, frame length and
+    /// The rows of io.c:2043-2065 for every socket reader, frame length and
     /// protocol side of the 31 boundary.
     #[test]
     fn echo_follows_read_a_msg() {
@@ -331,7 +331,7 @@ mod tests {
         }
     }
 
-    /// cleanup.c:243-258: a refusal that is only queued never reaches the
+    /// cleanup.c:263-278: a refusal that is only queued never reaches the
     /// client, so every receiving process flushes it. A sender does not, and a
     /// failed transport has nothing left to carry it.
     #[test]
@@ -350,7 +350,7 @@ mod tests {
 
     /// WHY: a socket receive timeout surfacing at the exit is `--timeout`
     /// expiring; graded as anything else it would hold the side open waiting
-    /// on a peer that has gone silent, which cleanup.c:242 never does for
+    /// on a peer that has gone silent, which cleanup.c:263 never does for
     /// RERR_TIMEOUT.
     #[test]
     fn a_socket_read_timeout_exits_as_rerr_timeout() {
@@ -368,9 +368,9 @@ mod tests {
         );
     }
 
-    /// cleanup.c:242-253 with io.c:1073-1075: only a daemon socket waits, only
+    /// cleanup.c:263-274 with io.c:1152-1154: only a daemon socket waits, only
     /// for a nonzero code that is not a transport failure, and below protocol
-    /// 31 only the forked receiver. The generator never waits (main.c:1150-1157):
+    /// 31 only the forked receiver. The generator never waits (main.c:1248-1255):
     /// a client that stays silent would otherwise hold the session.
     #[test]
     fn waiting_follows_exit_cleanup() {
@@ -488,7 +488,7 @@ mod tests {
     }
 
     /// WHY: a sender and a forked receiver leave the zero-length frame
-    /// unanswered on the socket (io.c:1904-1912), so adding an answer would put
+    /// unanswered on the socket (io.c:2043-2051), so adding an answer would put
     /// a frame on the wire 3.5.1 never sends.
     #[test]
     fn sender_and_forked_receiver_leave_the_empty_frame_unanswered() {

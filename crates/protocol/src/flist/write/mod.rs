@@ -101,8 +101,8 @@ pub struct FileListWriter {
     /// Against a proto-30 / pre-3.1 peer that lacks the capability, targets are
     /// sent as raw local bytes even while filenames are transcoded.
     ///
-    /// upstream: compat.c:785-787 `sender_symlink_iconv = iconv_opt && (...)`,
-    /// applied at flist.c:2028.
+    /// upstream: compat.c:801-803 `sender_symlink_iconv = iconv_opt && (...)`,
+    /// applied at flist.c:2101.
     symlink_iconv: bool,
     /// Cached: whether varint flag encoding is enabled (computed once at construction).
     use_varint_flags: bool,
@@ -113,7 +113,7 @@ pub struct FileListWriter {
     /// Used to distinguish abbreviated vs unabbreviated hardlink followers.
     /// Abbreviated followers (leader in same segment, idx >= first_ndx) have
     /// metadata skipped on wire. Unabbreviated followers carry full metadata.
-    /// upstream: flist.c:send_file_entry() line 572
+    /// upstream: flist.c:send_file_entry() line 901
     first_ndx: i32,
     /// ACL cache for deduplication across entries.
     /// upstream: acls.c - sender maintains cache of sent ACLs.
@@ -129,19 +129,19 @@ pub struct FileListWriter {
     /// Owner names for the next `write_entry` call, looked up by the caller
     /// on the owner ids' first sighting (see [`Self::needs_user_name`]).
     ///
-    /// upstream: uidlist.c:340-371 add_uid()/add_gid() - the name lives in the
+    /// upstream: uidlist.c:373-404 add_uid()/add_gid() - the name lives in the
     /// per-transfer id list, not in each file entry. Reset after every entry.
     pending_owner_names: (Option<String>, Option<String>),
     /// Whether to write user/group name strings for named ACL entries.
     ///
     /// Upstream writes ACL names only when `inc_recurse && !numeric_ids`
-    /// (`acls.c:827`); otherwise the receiver remaps ids through the id-list.
+    /// (`acls.c:829`); otherwise the receiver remaps ids through the id-list.
     acl_send_names: bool,
     /// Whether to emit inline `XMIT_USER_NAME_FOLLOWS`/`XMIT_GROUP_NAME_FOLLOWS`
     /// owner names in each file entry.
     ///
     /// Upstream sets these flags only under incremental recursion
-    /// (`flist.c:789-790,799-800`: `if (inc_recurse && user_name)`). Without
+    /// (`flist.c:810-811,820-821`: `if (inc_recurse && user_name)`). Without
     /// `inc_recurse` the names ride exclusively in the trailing id-list
     /// (`send_id_lists`/`recv_id_list`, uidlist.c), so emitting them inline as
     /// well diverges from upstream's wire encoding. Defaults to `false`; the
@@ -150,7 +150,7 @@ pub struct FileListWriter {
     /// Owner ids already named on the wire, shared by the inline owner names
     /// and the named ACL entries.
     ///
-    /// upstream: uidlist.c:340-371 add_uid()/add_gid() - one list per
+    /// upstream: uidlist.c:373-404 add_uid()/add_gid() - one list per
     /// transfer, so a name crosses the wire once even across sub-lists.
     id_sightings: IdSightings,
     /// Xattr cache for sender-side deduplication across entries.
@@ -158,7 +158,7 @@ pub struct FileListWriter {
     xattr_cache: XattrCache,
     /// The `xattr_cache` index of the list the last `write_entry` sent or
     /// referenced, `None` when xattrs are not sent.
-    /// upstream: flist.c:2090 - `F_XATTR(file) = send_xattr(f, &sx)`.
+    /// upstream: flist.c:2163 - `F_XATTR(file) = send_xattr(f, &sx)`.
     written_xattr_index: Option<u32>,
     /// Checksum seed for xattr abbreviated value digests.
     /// upstream: xattrs.c - `sum_init(xattr_sum_nni, checksum_seed)`
@@ -310,7 +310,7 @@ impl FileListWriter {
     /// Sets whether user/group name strings are written for named ACL entries.
     ///
     /// Upstream sends ACL names only when `inc_recurse && !numeric_ids`
-    /// (`acls.c:827`); otherwise the receiver remaps ids through the id-list.
+    /// (`acls.c:829`); otherwise the receiver remaps ids through the id-list.
     #[inline]
     #[must_use]
     pub const fn with_acl_send_names(mut self, send_names: bool) -> Self {
@@ -322,7 +322,7 @@ impl FileListWriter {
     /// `XMIT_GROUP_NAME_FOLLOWS`) are emitted per file entry.
     ///
     /// Upstream sets these flags only under incremental recursion
-    /// (`flist.c:789-790,799-800`: `if (inc_recurse && user_name)`). Callers
+    /// (`flist.c:810-811,820-821`: `if (inc_recurse && user_name)`). Callers
     /// pass the negotiated `inc_recurse` value. When `false`, owner names are
     /// carried solely by the trailing id-list (`send_id_lists`), matching
     /// upstream's non-incremental encoding.
@@ -337,7 +337,7 @@ impl FileListWriter {
     ///
     /// Used to feed named-entry user/group ids into the shared uid/gid id-list
     /// before it is transmitted, mirroring upstream `add_uid`/`add_gid` in
-    /// `send_ida_entries` (`acls.c:821-825`).
+    /// `send_ida_entries` (`acls.c:823-827`).
     #[inline]
     #[must_use]
     pub const fn acl_cache(&self) -> &AclCache {
@@ -347,7 +347,7 @@ impl FileListWriter {
     /// Reports whether the next entry owned by `uid` sends its user name
     /// inline: names are on, `uid` is preserved, and no earlier entry named it.
     ///
-    /// upstream: flist.c:791-794 - `user_name = add_uid(uid)` is non-NULL only
+    /// upstream: flist.c:808-811 - `user_name = add_uid(uid)` is non-NULL only
     /// on the id's first sighting, and only then is `XMIT_USER_NAME_FOLLOWS`
     /// set under `inc_recurse`.
     #[inline]
@@ -361,7 +361,7 @@ impl FileListWriter {
 
     /// Group counterpart of [`Self::needs_user_name`].
     ///
-    /// upstream: flist.c:801-804 - `group_name = add_gid(gid)`.
+    /// upstream: flist.c:818-821 - `group_name = add_gid(gid)`.
     #[inline]
     #[must_use]
     pub fn needs_group_name(&self, gid: u32) -> bool {
@@ -400,8 +400,8 @@ impl FileListWriter {
     /// later request reaches the list without searching for it. `None` when
     /// xattrs are not sent.
     ///
-    /// upstream: flist.c:2090 - `F_XATTR(file) = send_xattr(f, &sx)`;
-    /// xattrs.c:721 - `glst += F_XATTR(file)`.
+    /// upstream: flist.c:2163 - `F_XATTR(file) = send_xattr(f, &sx)`;
+    /// xattrs.c:724 - `glst += F_XATTR(file)`.
     #[must_use]
     pub fn written_xattr_index(&self) -> Option<u32> {
         self.written_xattr_index
@@ -478,7 +478,7 @@ impl FileListWriter {
     /// `--iconv`. When `false`, symlink targets are written as raw local bytes
     /// even if a filename converter is attached.
     ///
-    /// upstream: compat.c:785-787 `sender_symlink_iconv`, applied at flist.c:2032.
+    /// upstream: compat.c:801-803 `sender_symlink_iconv`, applied at flist.c:2101.
     #[inline]
     #[must_use]
     pub const fn with_symlink_iconv(mut self, symlink_iconv: bool) -> Self {
@@ -526,12 +526,12 @@ impl FileListWriter {
     ///
     /// Abbreviation is a protocol 30+ feature: upstream only skips metadata
     /// after writing `first_hlink_ndx` (`goto the_end`), and `first_hlink_ndx`
-    /// is set only when `protocol_version >= 30` (flist.c:823-852). For
+    /// is set only when `protocol_version >= 30` (flist.c:844-873). For
     /// protocols 28-29 hardlinks are identified by trailing `(dev, ino)` pairs
     /// and every entry carries full metadata; abbreviating a follower there
     /// desyncs the receiver (it still reads full metadata + dev/ino).
     ///
-    /// upstream: flist.c:send_file_entry() lines 585-587 (`goto the_end`)
+    /// upstream: flist.c:send_file_entry() lines 914-916 (`goto the_end`)
     #[inline]
     fn is_abbreviated_follower(&self, entry: &FileEntry, xflags: u32) -> bool {
         if self.protocol.as_u8() < 30 {
@@ -565,12 +565,12 @@ impl FileListWriter {
     ///
     /// # Upstream Reference
     ///
-    /// See `flist.c:send_file_entry()` lines 470-750 for the complete wire encoding.
+    /// See `flist.c:send_file_entry()` lines 799-1079 for the complete wire encoding.
     pub fn write_entry<W: Write>(&mut self, writer: &mut W, entry: &FileEntry) -> io::Result<()> {
         self.written_xattr_index = None;
-        // upstream: flist.c:2887-2888 - an absolute `--relative` operand's
+        // upstream: flist.c:2964-2965 - an absolute `--relative` operand's
         // names are sent with their leading slash (`fn = fbuf`), and
-        // flist.c:3070 never strips it on the sender. The entry stores the
+        // flist.c:3162 never strips it on the sender. The entry stores the
         // name without it, so it is put back here, ahead of the iconv and
         // prefix-compression steps that work on the sent bytes.
         let raw_name = if entry.is_rooted() {
@@ -599,7 +599,7 @@ impl FileListWriter {
 
         // Abbreviated followers (leader in same flist segment) have metadata
         // copied from the leader; unabbreviated followers carry full metadata.
-        // upstream: flist.c:send_file_entry() line 572
+        // upstream: flist.c:send_file_entry() line 901
         let abbreviated = self.is_abbreviated_follower(entry, xflags);
         if !abbreviated {
             self.write_metadata(writer, entry, xflags)?;
@@ -613,7 +613,7 @@ impl FileListWriter {
             self.write_checksum(writer, entry)?;
         }
 
-        // upstream: flist.c:send_file_entry() line 654 - send_acl() called for
+        // upstream: flist.c:send_file_entry() line 983 - send_acl() called for
         // all non-symlink entries, including abbreviated hardlink followers.
         if self.preserve.acls && !entry.is_symlink() {
             let (mut access_acl, default_acl) = self
@@ -621,7 +621,7 @@ impl FileListWriter {
                 .take()
                 .unwrap_or_else(|| (RsyncAcl::from_mode(entry.mode()), None));
 
-            // upstream: acls.c:142,888 rsync_acl_strip_perms() - strip base entries
+            // upstream: acls.c:144,890 rsync_acl_strip_perms() - strip base entries
             // derivable from mode
             access_acl.strip_perms_for_send(entry.mode());
 
@@ -637,7 +637,7 @@ impl FileListWriter {
             self.pending_acl = None;
         }
 
-        // upstream: flist.c:send_file_entry() line 656 - send_xattr() called
+        // upstream: flist.c:send_file_entry() line 985 - send_xattr() called
         // for ALL entries including abbreviated hardlink followers.
         if self.preserve.xattrs {
             let list = entry.xattr_list().cloned().unwrap_or_default();
@@ -647,10 +647,10 @@ impl FileListWriter {
             self.written_xattr_index = Some(match cached_index {
                 Some(index) => index,
                 None => {
-                    // upstream: xattrs.c:566 - rsync_xal_store() adds to cache.
+                    // upstream: xattrs.c:569 - rsync_xal_store() adds to cache.
                     // The stored copy is the one list every entry with these
                     // xattrs shares, so it carries the request state: a long
-                    // value starts abbreviated (xattrs.c:329-331, rsync_xal_get).
+                    // value starts abbreviated (xattrs.c:332-334, rsync_xal_get).
                     let mut list = list;
                     for item in list.entries_mut() {
                         if item.should_abbreviate() {

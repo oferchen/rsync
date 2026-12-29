@@ -1,7 +1,7 @@
 //! A perishable (`p`) filter rule must NOT make a receiver refuse a pre-30 peer.
 //!
 //! ```c
-//! /* exclude.c:1872-1877, get_rule_prefix() */
+//! /* exclude.c:1892-1897, get_rule_prefix() */
 //! if (rule->rflags & FILTRULE_PERISHABLE) {
 //!     if (!for_xfer || protocol_version >= 30)
 //!         *op++ = 'p';
@@ -30,7 +30,7 @@
 //! ⚠ THE SENDER HALF IS DELIBERATELY NOT TESTED HERE, because it is NOT
 //! implemented. oc does not abort a protocol-28 PUSH carrying a perishable
 //! rule where upstream would. Making it abort is NOT a one-line hoist: see
-//! `send_rules` (exclude.c:1905-1912), where a rule elided as `LOCAL_RULE`
+//! `send_rules` (exclude.c:1925-1932), where a rule elided as `LOCAL_RULE`
 //! `continue`s BEFORE `get_rule_prefix` is ever called, and exclude.c:1499,
 //! where upstream marks a rule perishable ONLY when `protocol_version >= 30`.
 //! An earlier revision of this branch hoisted the sender check without either

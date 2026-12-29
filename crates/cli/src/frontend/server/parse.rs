@@ -10,7 +10,7 @@ use super::flags::{
 
 /// The lone `.` that stands for the remote working directory.
 ///
-/// upstream: main.c:630 `do_cmd()` and clientserver.c:349
+/// upstream: main.c:652 `do_cmd()` and clientserver.c:383
 /// `start_inband_exchange()` push it right after `server_options()`, ahead of
 /// the paths, and `main.c` `do_server_sender()` / `do_server_recv()` take `argv[0]`
 /// as the directory to change into, so it is consumed there and never appears
@@ -24,8 +24,8 @@ use super::flags::{
 /// `.` as the DESTINATION. Dropping every `.` leaves the server with no
 /// operand: MEASURED as an empty file list and a silent rc=0 no-op.
 ///
-/// upstream: `main.c:979-988` `do_server_sender()` - `dir = argv[0];` then
-/// `argc--; argv++;`; `main.c:1210-1212` `do_server_recv()` - the same pair.
+/// upstream: `main.c:1036-1045` `do_server_sender()` - `dir = argv[0];` then
+/// `argc--; argv++;`; `main.c:1320-1322` `do_server_recv()` - the same pair.
 const CWD_PLACEHOLDER: &str = ".";
 
 /// Parses the flag string and positional arguments from server-mode argument list.
@@ -44,13 +44,13 @@ const CWD_PLACEHOLDER: &str = ".";
 ///   `--temp-dir`) that `server_options()` emits as two argv slots via
 ///   `safe_arg("", value)` - recognised by [`is_two_arg_server_long_flag`],
 ///   whose following value slot is skipped.
-/// - The short `-e` (`POPT_ARG_STRING`, options.c:837) whose `.`-capability
+/// - The short `-e` (`POPT_ARG_STRING`, options.c:889) whose `.`-capability
 ///   value can split off the compact flag string when a remote shell
 ///   re-tokenizes the joined exec line - rebound by
 ///   [`compact_flag_string_expects_split_value`].
 pub(super) fn parse_server_flag_string_and_args(args: &[OsString]) -> (String, Vec<OsString>) {
     // popt consumes a bare `--` and returns everything after it as operands,
-    // never as flags (options.c:1497). Split first so the option scan below
+    // never as flags (options.c:1746). Split first so the option scan below
     // cannot claim a path, and so the marker itself never reaches the path
     // list - upstream never delivers it to `link_stat()`, and neither may we.
     let (args, operands) = split_at_end_of_options(args);
@@ -102,7 +102,7 @@ pub(super) fn parse_server_flag_string_and_args(args: &[OsString]) -> (String, V
             flag_string = arg_str.into_owned();
             found_flags = true;
             // popt value-in-next-token arity for the short `-e`
-            // (`POPT_ARG_STRING`, options.c:837). When a remote shell
+            // (`POPT_ARG_STRING`, options.c:889). When a remote shell
             // re-tokenized the joined `-...e.<caps>` exec line, `-e`'s
             // capability value became a separate argv token. Rebind it onto
             // the compact flag string so it is consumed as the `-e` value
@@ -123,7 +123,7 @@ pub(super) fn parse_server_flag_string_and_args(args: &[OsString]) -> (String, V
 
         // upstream uses "." as a placeholder separator between flags and paths.
         // It does not wait for a flag string: server_options() omits the
-        // compact string when no short option is set (options.c:2906), so a
+        // compact string when no short option is set (options.c:3460), so a
         // flagless push arrives as `--server . DEST`.
         if !cwd_placeholder_spent && arg_str == CWD_PLACEHOLDER {
             cwd_placeholder_spent = true;
@@ -154,10 +154,10 @@ pub(super) fn parse_server_flag_string_and_args(args: &[OsString]) -> (String, V
 
 /// Parses a `--checksum-seed=NUM` value from the server argument list.
 ///
-/// upstream: options.c:151 declares `int checksum_seed`, a signed global.
-/// The popt entry at options.c:861 binds it with `POPT_ARG_INT`, so the server
+/// upstream: options.c:170 declares `int checksum_seed`, a signed global.
+/// The popt entry at options.c:913 binds it with `POPT_ARG_INT`, so the server
 /// side accepts the full signed range, and the client emits it at
-/// options.c:3057 with `"--checksum-seed=%d"`. A negative seed therefore
+/// options.c:3617 with `"--checksum-seed=%d"`. A negative seed therefore
 /// reaches us as `--checksum-seed=-1` and must not be refused.
 pub(super) fn parse_server_checksum_seed(value: &str) -> Result<i32, String> {
     let trimmed = value.trim();
@@ -176,7 +176,7 @@ pub(super) fn parse_server_checksum_seed(value: &str) -> Result<i32, String> {
 /// Parses a `--min-size=SIZE` or `--max-size=SIZE` value from the server argument list.
 ///
 /// Delegates to the shared size parser used by the client-side CLI.
-/// upstream: options.c:3073-3076 - `--min-size` / `--max-size` in `server_options()`.
+/// upstream: options.c:3568-3571 - `--min-size` / `--max-size` in `server_options()`.
 pub(super) fn parse_server_size_limit(value: &str, flag: &str) -> Result<u64, String> {
     let os_value = OsStr::new(value);
     super::super::execution::parse_size_limit_argument(os_value, flag)
@@ -187,7 +187,7 @@ pub(super) fn parse_server_size_limit(value: &str, flag: &str) -> Result<u64, St
 ///
 /// Delegates to the shared stop-at parser.
 /// Deviation from upstream: `server_options()` never forwards `--stop-at`; a
-/// server only sees it via `-M` (popt entry at options.c:836).
+/// server only sees it via `-M` (popt entry at options.c:888).
 pub(super) fn parse_server_stop_at(value: &str) -> Result<SystemTime, String> {
     let os_value = OsStr::new(value);
     super::super::execution::parse_stop_at_argument(os_value).map_err(|msg| msg.to_string())
@@ -197,7 +197,7 @@ pub(super) fn parse_server_stop_at(value: &str) -> Result<SystemTime, String> {
 ///
 /// Converts minutes to an absolute deadline (now + minutes).
 /// Deviation from upstream: `server_options()` never forwards `--stop-after`;
-/// a server only sees it via `-M` (popt entries at options.c:834-835).
+/// a server only sees it via `-M` (popt entries at options.c:886-887).
 pub(super) fn parse_server_stop_after(value: &str) -> Result<SystemTime, String> {
     let os_value = OsStr::new(value);
     super::super::execution::parse_stop_after_argument(os_value).map_err(|msg| msg.to_string())

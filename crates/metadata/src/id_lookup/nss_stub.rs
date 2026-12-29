@@ -34,7 +34,7 @@ pub fn lookup_user_name(uid: u32) -> LookupResult<Vec<u8>> {
 /// Delegates to the thread-local name converter if installed, otherwise
 /// returns `Ok(None)`.
 pub fn lookup_user_by_name(name: &[u8]) -> LookupResult<u32> {
-    // upstream: uidlist.c:146-147 `user_to_uid()` - `if (!name || !*name)
+    // upstream: uidlist.c:158-159 `user_to_uid()` - `if (!name || !*name)
     // return 0;`. The guard is in the caller, not in the converter protocol
     // (`namecvt_safe_token("")` is happily True), so it has to be repeated on
     // every platform's lookup or an empty name reaches the converter as the
@@ -70,7 +70,7 @@ pub fn lookup_group_name(gid: u32) -> LookupResult<Vec<u8>> {
 /// Delegates to the thread-local name converter if installed, otherwise
 /// returns `Ok(None)`.
 pub fn lookup_group_by_name(name: &[u8]) -> LookupResult<u32> {
-    // upstream: uidlist.c:172-173 `group_to_gid()` - the same empty-name rule
+    // upstream: uidlist.c:184-185 `group_to_gid()` - the same empty-name rule
     // as `user_to_uid()`, decided before any back end is consulted.
     if name.is_empty() {
         return Ok(None);
@@ -172,7 +172,7 @@ mod tests {
         assert!(result.is_none());
     }
 
-    /// upstream: uidlist.c:146-147 / :172-173 - an empty name is decided
+    /// upstream: uidlist.c:158-159 / :184-185 - an empty name is decided
     /// before any back end is consulted, so no request is framed for it.
     #[test]
     fn an_empty_name_never_reaches_the_converter() {

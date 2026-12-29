@@ -2,14 +2,14 @@
 //! a run that owes `RERR_PARTIAL` closes with upstream's summary line.
 //!
 //! ```c
-//! /* generator.c:2490-2522 - atomic_create() */
+//! /* generator.c:2972-2999 - atomic_create() */
 //!         rsyserr(FERROR_XFER, errno, "symlink %s -> \"%s\" failed", ...);
 //!         rsyserr(FERROR_XFER, e, "mknod %s failed", full_fname(create_name));
-//! /* hlink.c:486-487 - hard_link_one() */
+//! /* hlink.c:500-501 - hard_link_one() */
 //!         rsyserr(code, errno, "link %s => %s failed", full_fname(fname), oldname);
-//! /* delete.c:265 - delete_item(), reached from the generator */
+//! /* delete.c:374 - delete_item(), reached from the generator */
 //!         rsyserr(FERROR_XFER, errno, "delete_file: %s(%s) failed", what, fbuf);
-//! /* log.c:959-960 - log_exit() */
+//! /* log.c:1242-1243 - log_exit() */
 //!         rprintf(FERROR, "rsync error: %s (code %d) at %s(%d) [%s=%s]\n", ...);
 //! ```
 //!

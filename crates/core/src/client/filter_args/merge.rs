@@ -18,7 +18,7 @@ use super::sources::read_merge_file;
 ///
 /// Upstream keeps the two apart: `parse_filter_file` opens `open_path` but
 /// reports `src_name`, a verbatim copy of the name it was handed
-/// (exclude.c:1727). That name comes from `parse_merge_name`, which "return\[s\]
+/// (exclude.c:1745). That name comes from `parse_merge_name`, which "return\[s\]
 /// the name unchanged \[if\] it doesn't have any slashes" (exclude.c:704-715)
 /// and otherwise cleans it and joins it onto `dirbuf` (exclude.c:732-745).
 /// Filter arguments are parsed before set_filter_dir() fills `dirbuf`, so
@@ -36,7 +36,7 @@ fn reported_merge_name(source: &OsStr) -> String {
 /// `source` says who named this merge file: the operator (`--filter='. FILE'`,
 /// `RuleSource::Argument`) or another filter file's contents (a nested `. FILE`
 /// line). Upstream keys its open-failure diagnostic on exactly that distinction
-/// (exclude.c:1703-1720), so it has to travel with the directive rather than be
+/// (exclude.c:1721-1738), so it has to travel with the directive rather than be
 /// re-derived at the open.
 pub(crate) fn apply_merge_directive(
     directive: MergeDirective,
@@ -68,7 +68,7 @@ pub(crate) fn apply_merge_directive(
         resolved_path.clone()
     };
 
-    // upstream: exclude.c:1619-1627 parse_filter_file() bounds the nesting DEPTH
+    // upstream: exclude.c:1634-1642 parse_filter_file() bounds the nesting DEPTH
     // at MAX_MERGE_DEPTH (exclude.c:168) instead of detecting a cycle, and under
     // XFLG_FATAL_ERRORS - which every operator-supplied merge carries - reports
     // the limit and exits RERR_FILEIO.
@@ -79,7 +79,7 @@ pub(crate) fn apply_merge_directive(
     // grow it.
     if visited.len() >= filters::MAX_MERGE_DEPTH {
         // upstream renders the offending directive with rule_text() and prefixes
-        // who_am_i() (exclude.c:1619-1623).
+        // who_am_i() (exclude.c:1634-1638).
         let text = filters::depth_limit_exceeded(files.who().as_str(), &display);
         return Err(rsync_error!(11, text));
     }
@@ -93,7 +93,7 @@ pub(crate) fn apply_merge_directive(
     // the naming rule's own list, so a `!` inside it empties every rule ahead
     // of it too (`pop_filter_list(listp); listp->head = NULL`,
     // exclude.c:1542-1551).
-    // upstream: exclude.c:1735-1755 - `named_by_file = TEXT_FROM_FILE(template)`.
+    // upstream: exclude.c:1753-1773 - `named_by_file = TEXT_FROM_FILE(template)`.
     // When a rule we READ named this file, the file's OWN path is file content
     // too, so upstream clears `rule_src_file` and reports only the LOCATION that
     // named it (`rule_src_named_at`), snapshotted once for the whole file. An
@@ -110,7 +110,7 @@ pub(crate) fn apply_merge_directive(
     }
 
     let result = (|| -> Result<(), Message> {
-        // upstream: exclude.c:1711,1716 - the include/exclude wording of a
+        // upstream: exclude.c:1729,1734 - the include/exclude wording of a
         // failed open follows FILTRULE_INCLUDE, which a `+` modifier on the
         // merge rule (`.+ FILE`, `merge,+ FILE`) sets.
         let contents = read_merge_file(
@@ -168,10 +168,10 @@ fn parse_merge_contents(
                 continue;
             }
 
-            // upstream: exclude.c:1772 - a word-split file ends every rule at
+            // upstream: exclude.c:1786 - a word-split file ends every rule at
             // whitespace, so `exclude foo` is a bare `exclude` (an unexpected
             // end of filter rule) followed by `foo`.
-            // upstream: rule_src_line = word_split ? -1 : 0 (exclude.c:1754) -
+            // upstream: rule_src_line = word_split ? -1 : 0 (exclude.c:1772) -
             // a word-split merge file yields tokens, not lines, so there is no
             // line number to report and rule_src_where returns the name alone.
             process_merge_directive(
@@ -192,14 +192,14 @@ fn parse_merge_contents(
     }
 
     // upstream counts PHYSICAL lines: rule_src_line increments once per read
-    // iteration (exclude.c:1759-1760), before the comment and empty-token
-    // filter at :1806, so comments and blank lines advance the count.
+    // iteration (exclude.c:1777-1778), before the comment and empty-token
+    // filter at :1826, so comments and blank lines advance the count.
     // Records split via the single owner `filters::filter_file_records`
-    // (exclude.c:1774-1793): a lone `\r` ends a record and CRLF ends exactly
+    // (exclude.c:1788-1805): a lone `\r` ends a record and CRLF ends exactly
     // one, which `str::lines` gets wrong for the former.
     for (index, line) in filters::filter_file_records(contents).enumerate() {
         let line_number = index + 1;
-        // upstream: exclude.c:1806 parse_filter_file. `filter_file_line_is_rule`
+        // upstream: exclude.c:1826 parse_filter_file. `filter_file_line_is_rule`
         // is the single owner of that test: whitespace is never stripped, so
         // leading whitespace and whitespace-only lines fall through to the rule
         // parser and error, while trailing whitespace stays part of the pattern
@@ -296,10 +296,10 @@ pub(crate) fn process_merge_directive(
             let nested = nested.with_options(effective_options);
             // This merge file was named by ANOTHER filter file's contents, so
             // `source` travels down: it selects upstream's redacted open-failure
-            // arm (exclude.c:1708-1712) for the nested file.
+            // arm (exclude.c:1726-1730) for the nested file.
             //
             // The nested failure is reported as the inner site raised it, code
-            // and text: upstream's open failure (exclude.c:1708-1719) and
+            // and text: upstream's open failure (exclude.c:1726-1737) and
             // filter_rule_err() (exclude.c:133-137) exit straight away, with no
             // word from the file that named the nested one.
             apply_merge_directive(nested, base_dir, destination, visited, source, cvs, files)?;

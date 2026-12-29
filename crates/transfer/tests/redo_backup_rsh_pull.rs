@@ -1,9 +1,9 @@
 //! A file that fails whole-file verification and is resent by the phase-2
 //! redo must still leave its `--backup` copy of the original destination.
 //!
-//! upstream: receiver.c:949-952 negates `make_backups` for the redo pass only
+//! upstream: receiver.c:1023-1026 negates `make_backups` for the redo pass only
 //! under `--partial` without a partial-dir; there the failed first pass has
-//! already backed up the original (rsync.c:897-900 `finish_transfer()` with
+//! already backed up the original (rsync.c:956-959 `finish_transfer()` with
 //! `overwriting_basis`) before keeping the partial over it. In every other mode
 //! the redo commit is the one that replaces the original, so it backs it up.
 //!
@@ -132,7 +132,7 @@ fn redo_commit_backs_up_the_original() {
 
 /// `--partial`: the failed first pass keeps the partial over the original and
 /// backs the original up first; the redo then skips the backup so the partial
-/// does not overwrite it (receiver.c:949-952).
+/// does not overwrite it (receiver.c:1023-1026).
 #[test]
 fn partial_keep_backs_up_the_original_before_the_redo() {
     pull_leaves_backup_of_original(&["--partial"]);

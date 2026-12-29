@@ -3,7 +3,7 @@
 //!
 //! upstream: exclude.c:589, 619 and 664 print the name, parent and `/**`
 //! rules from `add_implied_include()`; exclude.c:444 prints each
-//! literal-bracket twin. `io.c:549` records every forwarded `--files-from`
+//! literal-bracket twin. `io.c:568` records every forwarded `--files-from`
 //! entry before the receiving side forks, so the tag is `Receiver`.
 //!
 //! The cell asserts the lines measured with a 3.5.2 client. When the 3.5.2

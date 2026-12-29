@@ -2,7 +2,7 @@ use super::common::*;
 use super::*;
 
 /// Asserts the upstream log-file line prefix shape
-/// `^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \[\d+\] ` (upstream: log.c:142).
+/// `^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \[\d+\] ` (upstream: log.c:200).
 fn assert_upstream_log_prefix(line: &str) -> &str {
     let bytes = line.as_bytes();
     let shape_ok = bytes.len() > 21
@@ -16,7 +16,7 @@ fn assert_upstream_log_prefix(line: &str) -> &str {
         && bytes[20] == b'[';
     assert!(
         shape_ok,
-        "log line missing upstream `%Y/%m/%d %H:%M:%S [pid] ` prefix (log.c:134): {line:?}"
+        "log line missing upstream `%Y/%m/%d %H:%M:%S [pid] ` prefix (log.c:181): {line:?}"
     );
     let (pid, body) = line[21..].split_once("] ").expect("prefix `] ` separator");
     assert!(
@@ -86,9 +86,9 @@ fn local_transfer_respects_custom_log_format() {
     assert!(stderr.is_empty());
 
     // upstream routing for a verbosity-0 `--log-file` run: the FLOG banner
-    // (flist.c:2760), the per-file logfile-format line (log.c:871-872), and
-    // the FLOG totals trailer (log.c:943-948 via the cleanup.c:222-226
-    // `!INFO_GTE(STATS, 1)` gate) - each stamped by logit() (log.c:125-141).
+    // (flist.c:2848), the per-file logfile-format line (log.c:1151-1152), and
+    // the FLOG totals trailer (log.c:1226-1231 via the cleanup.c:243-247
+    // `!INFO_GTE(STATS, 1)` gate) - each stamped by logit() (log.c:179-204).
     let logged = std::fs::read_to_string(&log_path).expect("read log file");
     let bodies: Vec<&str> = logged.lines().map(assert_upstream_log_prefix).collect();
     assert_eq!(bodies.len(), 3, "unexpected log lines: {logged:?}");
@@ -96,7 +96,7 @@ fn local_transfer_respects_custom_log_format() {
     assert_eq!(bodies[1], "custom.txt 6");
     assert!(
         bodies[2].starts_with("sent ") && bodies[2].contains("  total size "),
-        "missing FLOG totals trailer (log.c:895): {logged:?}"
+        "missing FLOG totals trailer (log.c:1225): {logged:?}"
     );
 }
 
@@ -152,8 +152,8 @@ fn log_file_multiple_files_produce_multiple_entries() {
     let mut source_trailing = source_dir.into_os_string();
     source_trailing.push(std::path::MAIN_SEPARATOR.to_string());
 
-    // upstream: options.c:117 defaults `recurse = 0`; for a directory operand
-    // without -r/-a/-d, flist.c:2964 prints `skipping directory %s`, so a
+    // upstream: options.c:122 defaults `recurse = 0`; for a directory operand
+    // without -r/-a/-d, flist.c:3062 prints `skipping directory %s`, so a
     // trailing-slash directory source must be paired with --recursive to fan
     // out into the per-child %f log entries this test verifies.
     let (code, _stdout, _stderr) = run_with_args([
@@ -302,9 +302,9 @@ fn log_file_successive_transfers_append() {
 }
 
 /// upstream: rwrite() mirrors FINFO to the log when `--log-file` is active
-/// (log.c:312-329): a `-v` run logs the `bytes/sec` + `speedup` trailer pair
-/// instead of the FLOG totals line, which cleanup.c:222-226 suppresses once
-/// `INFO_GTE(STATS, 1)` holds. FLOG lines never reach stdout (log.c:331-334).
+/// (log.c:588-598): a `-v` run logs the `bytes/sec` + `speedup` trailer pair
+/// instead of the FLOG totals line, which cleanup.c:243-247 suppresses once
+/// `INFO_GTE(STATS, 1)` holds. FLOG lines never reach stdout (log.c:600-603).
 #[test]
 fn verbose_log_file_mirrors_info_trailer_and_keeps_flog_off_stdout() {
     let temp = test_support::create_tempdir();
@@ -328,7 +328,7 @@ fn verbose_log_file_mirrors_info_trailer_and_keeps_flog_off_stdout() {
     let stdout = String::from_utf8_lossy(&stdout);
     assert!(
         !stdout.contains("building file list"),
-        "FLOG banner must never reach stdout (log.c:304-307): {stdout:?}"
+        "FLOG banner must never reach stdout (log.c:600-603): {stdout:?}"
     );
 
     let logged = std::fs::read_to_string(&log_path).expect("read log file");
@@ -336,7 +336,7 @@ fn verbose_log_file_mirrors_info_trailer_and_keeps_flog_off_stdout() {
     assert_eq!(bodies.first(), Some(&"building file list"));
     assert!(
         bodies.iter().any(|body| body.contains(" bytes/sec")),
-        "FINFO trailer must be mirrored into the log (log.c:290-303): {logged:?}"
+        "FINFO trailer must be mirrored into the log (log.c:588-599): {logged:?}"
     );
     assert!(
         bodies.iter().any(|body| body.starts_with("total size is ")),
@@ -344,10 +344,10 @@ fn verbose_log_file_mirrors_info_trailer_and_keeps_flog_off_stdout() {
     );
     assert!(
         !bodies.iter().any(|body| body.contains("  total size ")),
-        "the FLOG totals line is suppressed when STATS >= 1 (cleanup.c:222-226): {logged:?}"
+        "the FLOG totals line is suppressed when STATS >= 1 (cleanup.c:243-247): {logged:?}"
     );
     assert!(
         logged.lines().all(|line| !line.trim().is_empty()),
-        "FCLIENT blank separators never reach the log (log.c:288-289): {logged:?}"
+        "FCLIENT blank separators never reach the log (log.c:586-587): {logged:?}"
     );
 }

@@ -35,7 +35,7 @@ use std::os::unix::fs::MetadataExt;
 /// dest-side symlinks-to-dirs, so the sandbox refusal is wrong: fall back to
 /// the path-based `nix` chown (through `AT_FDCWD`) which resolves symlinked
 /// parents like upstream's `gen_entry_stat(..., keep_dirlinks && is_dir)`
-/// (generator.c:1745).
+/// (generator.c:2153).
 ///
 /// Both branches perform the ownership change through the libc
 /// `chown`/`lchown`/`fchownat` symbol rather than a raw syscall. This is
@@ -89,8 +89,8 @@ fn chown_path(
 /// Names a failed ownership change after what it altered, as upstream does:
 /// `chown` when the owner changes, `chgrp` when only the group does.
 ///
-/// upstream: rsync.c:685-687 - `change_uid ? "chown" : "chgrp"`, where
-/// `change_uid` compares the wanted owner with the current one (rsync.c:655).
+/// upstream: rsync.c:697-699 - `change_uid ? "chown" : "chgrp"`, where
+/// `change_uid` compares the wanted owner with the current one (rsync.c:667).
 #[cfg(unix)]
 fn ownership_context(owner: Option<u32>, current: Option<&fast_io::EntryMetadata>) -> &'static str {
     let changes_owner = owner.is_some_and(|uid| current.is_none_or(|meta| meta.uid() != uid));
@@ -117,7 +117,7 @@ fn chown_fd(
 
 /// Emits the upstream level-1 `set uid of`/`set gid of` traces for a chown.
 ///
-/// upstream: `rsync.c:664-674` - `DEBUG_GTE(OWN, 1)` block emitted from
+/// upstream: `rsync.c:676-686` - `DEBUG_GTE(OWN, 1)` block emitted from
 /// `set_file_attrs` before `do_lchown`. The trace fires only for the fields
 /// that actually change against `existing`; when `existing` is unknown we
 /// emit using `from = 0` to match upstream's behaviour for fresh inodes
@@ -155,7 +155,7 @@ const IMPOSSIBLE_ID: u32 = u32::MAX;
 ///
 /// Kept pure so the exact wording can be pinned in a unit test. The path is
 /// quoted like upstream `full_fname`, and `kind` is `"uid"` or `"gid"`.
-/// upstream: rsync.c:690-693 - "uid 4294967295 (-1) is impossible to set on %s".
+/// upstream: rsync.c:702-705 - "uid 4294967295 (-1) is impossible to set on %s".
 #[cfg(unix)]
 fn impossible_id_message(kind: &str, destination: &Path) -> String {
     format!(
@@ -174,7 +174,7 @@ fn warn_impossible_id(kind: &str, destination: &Path) {
 
 /// Returns `true` when a resolved id of `(uid_t)-1` cannot be applied because
 /// the destination is not already owned by `-1`.
-/// upstream: rsync.c:690-692 - `uid == (uid_t)-1 && sxp->st.st_uid != (uid_t)-1`.
+/// upstream: rsync.c:702-704 - `uid == (uid_t)-1 && sxp->st.st_uid != (uid_t)-1`.
 #[cfg(unix)]
 fn id_is_impossible(resolved: Option<u32>, pre_chown_id: Option<u32>) -> bool {
     matches!(resolved, Some(IMPOSSIBLE_ID)) && pre_chown_id.unwrap_or(0) != IMPOSSIBLE_ID
@@ -183,7 +183,7 @@ fn id_is_impossible(resolved: Option<u32>, pre_chown_id: Option<u32>) -> bool {
 /// Returns `true` when the pre-chown mode carried setuid/setgid, so the caller
 /// must re-stat: `chown` clears those bits on many systems and the later mode
 /// compare must observe the post-chown state to restore them.
-/// upstream: rsync.c:697-704 - `if (sxp->st.st_mode & (S_ISUID | S_ISGID)) link_stat(...)`.
+/// upstream: rsync.c:709-716 - `if (sxp->st.st_mode & (S_ISUID | S_ISGID)) link_stat(...)`.
 #[cfg(unix)]
 fn suid_sgid_needs_restat(pre_chown_mode: Option<u32>) -> bool {
     pre_chown_mode.is_some_and(|mode| mode & (0o4000 | 0o2000) != 0)
@@ -191,13 +191,13 @@ fn suid_sgid_needs_restat(pre_chown_mode: Option<u32>) -> bool {
 
 /// Performs upstream's post-`do_lchown` bookkeeping from `set_file_attrs()`.
 ///
-/// After the chown succeeds upstream does two things (rsync.c:690-704): warns
+/// After the chown succeeds upstream does two things (rsync.c:702-716): warns
 /// when a resolved uid/gid is `(uid_t)-1`, and re-stats the destination when it
 /// carried setuid/setgid bits. `pre_chown` is the destination's stat captured
 /// before the chown. Returns `true` when the caller should refresh its cached
 /// destination stat before the permission comparison so the dropped
 /// setuid/setgid bits get re-applied.
-/// upstream: rsync.c:690-704 set_file_attrs() - impossible-id warning + suid/sgid re-stat.
+/// upstream: rsync.c:702-716 set_file_attrs() - impossible-id warning + suid/sgid re-stat.
 #[cfg(unix)]
 fn post_chown_bookkeeping(
     destination: &Path,
@@ -216,7 +216,7 @@ fn post_chown_bookkeeping(
 
 /// Returns `true` when the current process may set a file's group to `gid`
 /// without privilege: it is the effective gid or one of the supplementary
-/// groups. Mirrors upstream `is_in_group()` (uidlist.c:195-239), the test that
+/// groups. Mirrors upstream `is_in_group()` (uidlist.c:236-280), the test that
 /// gates `FLAG_SKIP_GROUP` for a non-root sender.
 ///
 /// The effective-gid check uses `nix` (libc `getegid`) so the identity matches
@@ -224,7 +224,7 @@ fn post_chown_bookkeeping(
 /// where `gate_preserved_group` short-circuits on the faked-root euid.
 ///
 /// A failing `getgroups` falls back to the effective gid alone, as upstream
-/// does (`ngroups = 0`, uidlist.c:202-203), but is reported once on stderr: a
+/// does (`ngroups = 0`, uidlist.c:243-244), but is reported once on stderr: a
 /// denied call (for example by a seccomp allowlist) would otherwise turn every
 /// supplementary-group chown into a silent skip.
 #[cfg(unix)]
@@ -266,9 +266,9 @@ fn getgroups_failed_message(err: &io::Error) -> String {
 
 /// Gates a resolved owner UID against process privilege, whether it came from
 /// the *preserve* path (`-o`/`-a`) or an explicit `--chown`/`--usermap`
-/// override. Mirrors upstream `change_uid = am_root && ...` (rsync.c:655):
+/// override. Mirrors upstream `change_uid = am_root && ...` (rsync.c:667):
 /// `preserve_uid` is set identically by `-o`, `--chown`, and `--usermap`
-/// (options.c:674,1906,1946), and upstream's gate makes no distinction
+/// (options.c:706,2227,2267), and upstream's gate makes no distinction
 /// between them - a non-root process never sets a file's owner uid, so the
 /// chown is skipped rather than attempted and failed. Before this gate
 /// oc-rsync attempted it and surfaced the resulting `EPERM` as a fatal
@@ -281,9 +281,9 @@ pub(super) fn gate_preserved_owner(owner: Option<u32>, am_root: bool) -> Option<
 
 /// Gates a resolved group GID against process privilege, whether it came from
 /// the *preserve* path (`-g`/`-a`) or an explicit `--chown`/`--groupmap`
-/// override. Mirrors upstream's `FLAG_SKIP_GROUP` gate (uidlist.c:284), which
+/// override. Mirrors upstream's `FLAG_SKIP_GROUP` gate (uidlist.c:317), which
 /// is set on the mapped id regardless of whether it was reached via
-/// `preserve_gid`, `--chown`, or `--groupmap` (options.c:676,1922,1962): a
+/// `preserve_gid`, `--chown`, or `--groupmap` (options.c:709,2243,2283): a
 /// non-root process may only set a group it belongs to, so a non-member group
 /// is skipped rather than attempted and failed.
 #[cfg(unix)]
@@ -294,11 +294,11 @@ pub(super) fn gate_preserved_group(group: Option<u32>, am_root: bool) -> Option<
 /// Whether this process may set a file's group to `gid`, i.e. whether upstream
 /// would leave `FLAG_SKIP_GROUP` clear for it.
 ///
-/// upstream: `uidlist.c:284` - `flag = idlist_ptr == &gidlist && !am_root
+/// upstream: `uidlist.c:317` - `flag = idlist_ptr == &gidlist && !am_root
 /// && !is_in_group(id2) ? FLAG_SKIP_GROUP : 0`. The flag is the negation of
 /// this predicate, and its consumers test `!(file->flags & FLAG_SKIP_GROUP)`:
-/// the group chown itself (`rsync.c:656`), the itemize `g` column
-/// (`generator.c:440`, `:561`), and the `-vv` name line (`log.c:607`). A
+/// the group chown itself (`rsync.c:668`), the itemize `g` column
+/// (`generator.c:518`, `:644`), and the `-vv` name line (`log.c:887`). A
 /// non-root process that does not belong to `gid` can never set it, so
 /// upstream neither attempts the chown nor reports the group as changed.
 ///
@@ -329,14 +329,14 @@ pub fn group_is_settable(gid: u32, am_root: bool) -> bool {
 /// `getpwuid(raw)` - which is wrong when the raw sender id is absent or bound to
 /// a different name locally. Without an inline name (local copy) the raw id is
 /// round-tripped through the receiver's database exactly as before.
-/// upstream: flist.c:1234 recv_user_name / uidlist.c:297 match_uid
+/// upstream: flist.c:1253 recv_user_name / uidlist.c:330 match_uid
 #[cfg(unix)]
 fn resolve_owner_uid(entry: &protocol::flist::FileEntry, options: &MetadataOptions) -> Option<u32> {
     entry.uid().and_then(|uid| {
         let numeric = options.numeric_ids_enabled();
         let raw = uid;
         let name = entry.user_name();
-        // upstream: uidlist.c:255-280 recv_add_id - a `--usermap` rule is scanned
+        // upstream: uidlist.c:296-315 recv_add_id - a `--usermap` rule is scanned
         // FIRST, keyed on the sender-transmitted name (name/wildcard rules) or
         // the raw sender id (numeric rules), before any receiver-local name
         // resolution. The name-list path (non-INC_RECURSE) resolves entries in
@@ -349,7 +349,7 @@ fn resolve_owner_uid(entry: &protocol::flist::FileEntry, options: &MetadataOptio
         {
             return Some(target);
         }
-        // upstream: uidlist.c:273-280 - no map rule matched; fall back to
+        // upstream: uidlist.c:314-315 - no map rule matched; fall back to
         // user_to_uid(name), i.e. resolve the sender name against the receiver's
         // user database so ownership follows the name across differing id
         // namespaces. Skipped under --numeric-ids (the sender omits names).
@@ -370,14 +370,14 @@ fn resolve_owner_uid(entry: &protocol::flist::FileEntry, options: &MetadataOptio
 /// The group counterpart of [`resolve_owner_uid`]: `--groupmap` first, then the
 /// sender-transmitted group name (INC_RECURSE `XMIT_GROUP_NAME_FOLLOWS`) resolved
 /// against the receiver's group database.
-/// upstream: flist.c:1246 recv_group_name / uidlist.c:317 match_gid
+/// upstream: flist.c:1265 recv_group_name / uidlist.c:350 match_gid
 #[cfg(unix)]
 fn resolve_group_gid(entry: &protocol::flist::FileEntry, options: &MetadataOptions) -> Option<u32> {
     entry.gid().and_then(|gid| {
         let numeric = options.numeric_ids_enabled();
         let raw = gid;
         let name = entry.group_name();
-        // upstream: uidlist.c:255-280 recv_add_id - see `resolve_owner_uid`; the
+        // upstream: uidlist.c:296-315 recv_add_id - see `resolve_owner_uid`; the
         // group `--groupmap` scan is keyed on the sender-transmitted group name
         // (or the raw sender gid for numeric rules) before receiver-local
         // resolution. Consulted per-entry only for the INC_RECURSE inline-name
@@ -488,7 +488,7 @@ pub(super) fn ownership_matches(
 ///
 /// Returns `true` when the destination carried setuid/setgid bits that the
 /// chown may have cleared, so the caller must re-stat before the permission
-/// comparison (upstream rsync.c:697-704). Returns `false` when no chown ran.
+/// comparison (upstream rsync.c:709-716). Returns `false` when no chown ran.
 /// upstream: rsync.c:set_file_attrs() - chownat with conditional AT_SYMLINK_NOFOLLOW
 pub(super) fn set_owner_like(
     metadata: &fs::Metadata,
@@ -499,7 +499,7 @@ pub(super) fn set_owner_like(
 ) -> Result<bool, MetadataError> {
     #[cfg(unix)]
     {
-        // upstream: rsync.c:655-714 - under fake-super no chown runs; the
+        // upstream: rsync.c:667-734 - under fake-super no chown runs; the
         // permission step's set_stat_xattr() records uid/gid. Symlinks are
         // excluded because lsetxattr on a symlink is not portable; a Linux
         // placeholder link takes the regular-file path.
@@ -519,7 +519,7 @@ pub(super) fn set_owner_like(
             return Ok(false);
         }
 
-        // upstream: rsync.c:664-675 - DEBUG_GTE(OWN, 1) fires before do_lchown.
+        // upstream: rsync.c:676-687 - DEBUG_GTE(OWN, 1) fires before do_lchown.
         trace_chown_change(destination, owner, group, existing);
 
         chown_path(
@@ -532,7 +532,7 @@ pub(super) fn set_owner_like(
         )
         .map_err(|error| error.with_context(ownership_context(owner, existing)))?;
 
-        // upstream: rsync.c:690-704 - impossible-id warning + suid/sgid re-stat.
+        // upstream: rsync.c:702-716 - impossible-id warning + suid/sgid re-stat.
         Ok(post_chown_bookkeeping(destination, owner, group, existing))
     }
 
@@ -581,13 +581,13 @@ pub(super) fn set_owner_like_with_fd(
         return Ok(false);
     }
 
-    // upstream: rsync.c:664-675 - DEBUG_GTE(OWN, 1) fires before do_lchown.
+    // upstream: rsync.c:676-687 - DEBUG_GTE(OWN, 1) fires before do_lchown.
     trace_chown_change(destination, owner, group, existing);
 
     chown_fd(fd, destination, owner, group)
         .map_err(|error| error.with_context(ownership_context(owner, existing)))?;
 
-    // upstream: rsync.c:690-704 - impossible-id warning + suid/sgid re-stat.
+    // upstream: rsync.c:702-716 - impossible-id warning + suid/sgid re-stat.
     Ok(post_chown_bookkeeping(destination, owner, group, existing))
 }
 
@@ -599,7 +599,7 @@ pub(super) fn set_owner_like_with_fd(
 ///
 /// Returns `true` when the destination carried setuid/setgid bits that the
 /// chown may have cleared, so the caller must re-stat before applying
-/// permissions (upstream rsync.c:697-704). Returns `false` when no chown ran.
+/// permissions (upstream rsync.c:709-716). Returns `false` when no chown ran.
 /// upstream: rsync.c:set_file_attrs() - chown path for receiver-side file entries
 #[cfg(unix)]
 pub(super) fn apply_ownership_from_entry(
@@ -669,7 +669,7 @@ pub(super) fn apply_ownership_from_entry(
         };
 
         if needs_chown {
-            // upstream: rsync.c:664-675 - DEBUG_GTE(OWN, 1) fires before do_lchown.
+            // upstream: rsync.c:676-687 - DEBUG_GTE(OWN, 1) fires before do_lchown.
             trace_chown_change(destination, owner, group, cached_meta);
 
             chown_path(
@@ -682,7 +682,7 @@ pub(super) fn apply_ownership_from_entry(
             )
             .map_err(|error| error.with_context(ownership_context(owner, cached_meta)))?;
 
-            // upstream: rsync.c:690-704 - impossible-id warning + suid/sgid re-stat.
+            // upstream: rsync.c:702-716 - impossible-id warning + suid/sgid re-stat.
             return Ok(post_chown_bookkeeping(
                 destination,
                 owner,
@@ -769,7 +769,7 @@ pub(super) fn apply_symlink_ownership_from_entry(
         )
         .map_err(|error| error.with_context(ownership_context(owner, cached_meta)))?;
 
-        // upstream: rsync.c:690-693 - impossible-id warning also fires for
+        // upstream: rsync.c:702-705 - impossible-id warning also fires for
         // symlink chowns. The suid/sgid re-stat is irrelevant here because
         // symlinks are never chmod'd, so the returned signal is discarded.
         let _ = post_chown_bookkeeping(destination, owner, group, cached_meta);
@@ -816,7 +816,7 @@ fn apply_ownership_via_fake_super(
     };
 
     // upstream: xattrs.c:set_stat_xattr() compares the existing xattr
-    // (xattrs.c:1338-1339) so an unchanged stat skips the rewrite. Mirrors
+    // (xattrs.c:1399-1400) so an unchanged stat skips the rewrite. Mirrors
     // `set_file_attrs()`'s "no-op when current state already matches" fast path.
     if let Ok(Some(existing)) = load_fake_super(destination)
         && existing == stat
@@ -853,7 +853,7 @@ mod own_debug_tests {
     //! These exercise the trace path without performing a real `chownat`
     //! (which would require root). The helper resolves the uid/gid pair
     //! and decides whether each side changed against `existing`; the
-    //! pinning is on the upstream wire shapes from `rsync.c:664-675`.
+    //! pinning is on the upstream wire shapes from `rsync.c:676-687`.
 
     use super::*;
     use logging::{DebugFlag, DiagnosticEvent, VerbosityConfig, drain_events, init};
@@ -888,7 +888,7 @@ mod own_debug_tests {
 
     #[test]
     fn level1_set_uid_emits_with_destination_path() {
-        // upstream: rsync.c:666-668 - "set uid of %s from %u to %u".
+        // upstream: rsync.c:678-680 - "set uid of %s from %u to %u".
         init_at(1);
 
         let tmp = test_support::create_tempdir();
@@ -915,7 +915,7 @@ mod own_debug_tests {
 
     #[test]
     fn level1_set_gid_emits_with_destination_path() {
-        // upstream: rsync.c:671-673 - "set gid of %s from %u to %u".
+        // upstream: rsync.c:683-685 - "set gid of %s from %u to %u".
         init_at(1);
 
         let tmp = test_support::create_tempdir();
@@ -942,7 +942,7 @@ mod own_debug_tests {
 
     #[test]
     fn level1_no_emission_when_uid_unchanged() {
-        // upstream: rsync.c:665-669 - `if (change_uid)` gates the uid trace.
+        // upstream: rsync.c:677-681 - `if (change_uid)` gates the uid trace.
         init_at(1);
 
         let tmp = test_support::create_tempdir();
@@ -979,7 +979,7 @@ mod own_debug_tests {
     #[test]
     #[cfg(unix)]
     fn resolves_inline_owner_name_to_local_id() {
-        // upstream: flist.c:1234 recv_user_name - the receiver resolves the
+        // upstream: flist.c:1253 recv_user_name - the receiver resolves the
         // SENDER-transmitted user name to a LOCAL id so ownership follows the
         // NAME across hosts with differing id namespaces. A raw sender id that
         // does not exist locally must not leak through as the file owner.
@@ -1012,7 +1012,7 @@ mod own_debug_tests {
     #[test]
     #[cfg(unix)]
     fn usermap_matches_sender_inline_name_not_raw_id() {
-        // upstream: uidlist.c:255-268 recv_add_id - a `--usermap` NAME rule is
+        // upstream: uidlist.c:296-309 recv_add_id - a `--usermap` NAME rule is
         // keyed on the sender-transmitted (inline, INC_RECURSE) name, not a name
         // re-derived from the raw sender id on the receiver. Sender uid 1500 does
         // not exist locally; the inline name "deploy" drives the rule. Target 0
@@ -1037,7 +1037,7 @@ mod own_debug_tests {
     #[test]
     #[cfg(unix)]
     fn usermap_numeric_rule_keys_on_raw_sender_id() {
-        // upstream: uidlist.c:262-267 - a numeric `--usermap` rule matches the
+        // upstream: uidlist.c:303-308 - a numeric `--usermap` rule matches the
         // raw sender id regardless of the transmitted name.
         use protocol::flist::FileEntry;
 
@@ -1059,7 +1059,7 @@ mod own_debug_tests {
     #[test]
     #[cfg(unix)]
     fn usermap_wildcard_matches_sender_inline_name() {
-        // upstream: uidlist.c:256-258 - NFLAGS_WILD_NAME_MATCH wildmatch on the
+        // upstream: uidlist.c:297-299 - NFLAGS_WILD_NAME_MATCH wildmatch on the
         // transmitted name.
         use protocol::flist::FileEntry;
 
@@ -1081,7 +1081,7 @@ mod own_debug_tests {
     #[test]
     #[cfg(unix)]
     fn groupmap_matches_sender_inline_name_symmetric() {
-        // upstream: uidlist.c:317-337 match_gid - group counterpart keyed on the
+        // upstream: uidlist.c:350-370 match_gid - group counterpart keyed on the
         // sender-transmitted group name.
         use protocol::flist::FileEntry;
 
@@ -1104,7 +1104,7 @@ mod own_debug_tests {
 #[cfg(all(test, unix))]
 mod post_chown_tests {
     //! Decision-path pins for the post-`do_lchown` bookkeeping upstream runs in
-    //! `set_file_attrs()` (rsync.c:690-704). These exercise the pure predicates
+    //! `set_file_attrs()` (rsync.c:702-716). These exercise the pure predicates
     //! without needing root so the setuid re-stat and impossible-id warning
     //! logic is covered on CI as well as under a privileged run.
 
@@ -1113,7 +1113,7 @@ mod post_chown_tests {
 
     #[test]
     fn setuid_or_setgid_mode_forces_restat() {
-        // upstream: rsync.c:697-704 - a destination carrying setuid/setgid must
+        // upstream: rsync.c:709-716 - a destination carrying setuid/setgid must
         // be re-stat'd after chown because the chown clears those bits; the mode
         // apply then restores them. Without the re-stat a `-p` transfer of a
         // setuid binary whose owner changes would silently drop the setuid bit,
@@ -1129,7 +1129,7 @@ mod post_chown_tests {
 
     #[test]
     fn plain_mode_skips_restat() {
-        // upstream: rsync.c:697 - the re-stat is gated on `S_ISUID | S_ISGID`
+        // upstream: rsync.c:709 - the re-stat is gated on `S_ISUID | S_ISGID`
         // only; ordinary and sticky-only modes take the cheap path.
         assert!(
             !suid_sgid_needs_restat(Some(0o0755)),
@@ -1144,7 +1144,7 @@ mod post_chown_tests {
 
     #[test]
     fn resolved_minus_one_is_impossible_unless_dest_already_minus_one() {
-        // upstream: rsync.c:690-691 - chown treats (uid_t)-1 as "no change", so
+        // upstream: rsync.c:702-703 - chown treats (uid_t)-1 as "no change", so
         // an owner that resolves to -1 can never be applied and upstream warns,
         // but only when the destination is not already owned by -1.
         assert!(id_is_impossible(Some(u32::MAX), Some(1000)));
@@ -1165,7 +1165,7 @@ mod post_chown_tests {
 
     #[test]
     fn warning_wording_matches_upstream_verbatim() {
-        // upstream: rsync.c:690-691 - "uid 4294967295 (-1) is impossible to set
+        // upstream: rsync.c:702-703 - "uid 4294967295 (-1) is impossible to set
         // on %s\n" with the path quoted by full_fname.
         assert_eq!(
             impossible_id_message("uid", Path::new("/tmp/x")),
@@ -1246,9 +1246,9 @@ mod post_chown_tests {
     }
 }
 
-/// WHY: rsync 3.5.2 gates the chown on `am_root` (rsync.c:655) and the chgrp
-/// on FLAG_SKIP_GROUP (uidlist.c:284), and `--super` / `--no-super` set
-/// `am_root` (options.c:671-672). A non-root `--super` receiver must attempt
+/// WHY: rsync 3.5.2 gates the chown on `am_root` (rsync.c:667) and the chgrp
+/// on FLAG_SKIP_GROUP (uidlist.c:317), and `--super` / `--no-super` set
+/// `am_root` (options.c:703-704). A non-root `--super` receiver must attempt
 /// the chown and report its failure, and a root `--no-super` receiver must
 /// leave ownership alone; gating on the euid did the opposite of both.
 #[cfg(all(test, unix))]

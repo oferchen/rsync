@@ -19,7 +19,7 @@ use crate::server::ServerConfig;
 
 /// Most 'v' letters the compact server flag string carries.
 ///
-/// upstream: options.c:2863-2867 - `for (i = 0; i < verbose && i < 9; i++)
+/// upstream: options.c:3352-3356 - `for (i = 0; i < verbose && i < 9; i++)
 /// argstr[x++] = 'v';`
 const MAX_SERVER_VERBOSE_LETTERS: u8 = 9;
 
@@ -32,7 +32,7 @@ pub(crate) fn push_verbose_letters(flags: &mut String, verbosity: u8) {
 
 /// Appends `H` once per hard-link level, doubled for `-HH`.
 ///
-/// upstream: options.c:2909-2913 - `if (preserve_hard_links) { argstr[x++] = 'H';
+/// upstream: options.c:3398-3402 - `if (preserve_hard_links) { argstr[x++] = 'H';
 /// if (preserve_hard_links > 1) argstr[x++] = 'H'; }`
 pub(crate) fn push_hard_link_letters(flags: &mut String, level: u8) {
     flags.extend(std::iter::repeat_n('H', usize::from(level.min(2))));
@@ -43,7 +43,7 @@ pub(crate) fn push_hard_link_letters(flags: &mut String, level: u8) {
 /// A lone `-` is no option: a daemon takes it for the first path and the `.`
 /// behind it for the next one, so a push went to the root of the module.
 ///
-/// upstream: options.c:2971-2972 - `if (x > 1) ADD_SERVER_ARG(argstr);`
+/// upstream: options.c:3460-3461 - `if (x > 1) ADD_SERVER_ARG(argstr);`
 pub(crate) fn short_option_word(flags: String) -> Option<String> {
     (flags.len() > 1).then_some(flags)
 }
@@ -63,16 +63,16 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
     // and honours the 'v' count too, redundantly with apply_common_server_flags.
     push_verbose_letters(&mut flags, config.verbosity());
 
-    // upstream: options.c:2869-2870 - `if (quiet && msgs2stderr) 'q'`. The
+    // upstream: options.c:3358-3359 - `if (quiet && msgs2stderr) 'q'`. The
     // default `msgs2stderr` is 2 (nonzero), so plain `-q` packs 'q';
     // `--no-msgs2stderr` (msgs2stderr == 0) suppresses it. The server sets
     // `ParsedServerFlags::quiet` from it and drops its FINFO lines before
-    // framing them (upstream: log.c:424-426).
+    // framing them (upstream: log.c:613-615).
     if config.quiet() && config.msgs2stderr() != Some(false) {
         flags.push('q');
     }
 
-    // upstream: options.c:2871-2872 - `make_backups` rides in the compact
+    // upstream: options.c:3360-3361 - `make_backups` rides in the compact
     // flag string as `b`. Emitting `--backup` as a separate long arg lands
     // as a positional path on upstream server arg parsers that do not
     // consult popt for long flags.
@@ -83,7 +83,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
         flags.push('u');
     }
     // upstream: 'n' = dry_run (!do_xfers), NOT numeric_ids.
-    // numeric_ids is always sent as long-form --numeric-ids (options.c:3086-3087).
+    // numeric_ids is always sent as long-form --numeric-ids (options.c:3649-3650).
     if config.dry_run() {
         flags.push('n');
     }
@@ -91,7 +91,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
         flags.push('l');
     }
 
-    // upstream: options.c:2368-2373 - `if (files_from) { if (recurse == 1)
+    // upstream: options.c:2764-2769 - `if (files_from) { if (recurse == 1)
     // recurse = 0; if (xfer_dirs < 0) xfer_dirs = 1; }`. Only the recursion `-a`
     // implies is cleared; an explicit `-r` (recurse == 2) survives --files-from.
     // That resolution happens once at the CLI, so `config.recursive()` is
@@ -99,25 +99,25 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
     // re-cleared here - doing so dropped the compact `r` letter AND, because the
     // local half re-parses this same string, stopped the sender from recursing
     // into a directory named in the list at all.
-    // options.c:2331-2332 - --files-from defaults relative_paths=1.
+    // options.c:2782-2783 - --files-from defaults relative_paths=1.
     let effective_recursive = config.recursive();
-    // upstream: options.c:2954-2955 - `if (relative_paths) argstr[x++] = 'R';`
+    // upstream: options.c:3443-3444 - `if (relative_paths) argstr[x++] = 'R';`
     // packs the compact `R` for the RESOLVED relative_paths. `relative_paths()`
-    // already folds in the --files-from default (options.c:2331-2332: relative
+    // already folds in the --files-from default (options.c:2782-2783: relative
     // defaults to 1 under --files-from) at the CLI layer, so it must NOT be
     // re-forced with `|| files_from_active` - that wrongly packs `R` even when
     // the user passed --no-relative, telling the remote peer relative is on and
-    // making the client-sender flatten (flist.c:2821-2840) diverge from the
+    // making the client-sender flatten (flist.c:2909-2928) diverge from the
     // wire signal (`sub/file` implied dir instead of the flattened `file`).
     let effective_relative = config.relative_paths();
 
-    // upstream: options.c:2879-2881 - `if ((xfer_dirs >= 2 && xfer_dirs < 4) ||
+    // upstream: options.c:3368-3370 - `if ((xfer_dirs >= 2 && xfer_dirs < 4) ||
     // (xfer_dirs && !recurse && (list_only || (delete_mode && am_sender))))
     // argstr[x++] = 'd';`. The letter tracks an EXPLICIT `-d` (xfer_dirs == 2),
     // not the `xfer_dirs = 1` that --files-from or recursion implies - packing
     // it for the implied level told the peer `--dirs` for every --files-from
     // transfer. `d` = --dirs; the delete variants always travel long-form
-    // (options.c:3011-3023).
+    // (options.c:3571-3583).
     if config.dirs_explicit()
         || (config.dirs()
             && !effective_recursive
@@ -127,7 +127,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
         flags.push('d');
     }
 
-    // upstream: options.c:2882-2901 - `if (am_sender) { ... } else { if
+    // upstream: options.c:3371-3390 - `if (am_sender) { ... } else { if
     // (copy_links) 'L'; if (copy_dirlinks) 'k'; }`. The compact L/k letters are
     // role-specific: server_options() emits them ONLY when the local side is
     // NOT the sender (a pull), because copy_links/copy_dirlinks dereference
@@ -138,7 +138,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
     // `flags.copy_dirlinks` directly in apply_common_server_flags so a push
     // generator still dereferences.
 
-    // upstream: options.c:2903-2908 - only send 'W' when explicitly set
+    // upstream: options.c:3392-3397 - only send 'W' when explicitly set
     // (whole_file > 0). The default for remote transfers is no-whole-file
     // (delta mode); upstream never sends --no-whole-file because it is the
     // default. Sending 'W' unconditionally when the tri-state defaults to
@@ -155,7 +155,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
     if config.preserve_group() {
         flags.push('g');
     }
-    // upstream: options.c:2918-2919 - `if (preserve_devices) argstr[x++] = 'D';
+    // upstream: options.c:3407-3408 - `if (preserve_devices) argstr[x++] = 'D';
     // /* ignore preserve_specials here */`. The compact 'D' tracks devices only;
     // specials ride as long-form --specials/--no-specials on the wire.
     if config.preserve_devices() {
@@ -164,7 +164,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
     if config.preserve_times() {
         flags.push('t');
     }
-    // upstream: options.c:2922-2926 - `-UU` doubles the letter at level 2.
+    // upstream: options.c:3411-3415 - `-UU` doubles the letter at level 2.
     for _ in 0..config.preserve_atimes_level().min(2) {
         flags.push('U');
     }
@@ -179,7 +179,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
         flags.push('A');
     }
     #[cfg(all(unix, feature = "xattr"))]
-    // upstream: options.c:2940-2944 - `-XX` doubles the letter at level 2.
+    // upstream: options.c:3429-3433 - `-XX` doubles the letter at level 2.
     for _ in 0..config.preserve_xattrs_level().min(2) {
         flags.push('X');
     }
@@ -189,7 +189,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
     if config.checksum() {
         flags.push('c');
     }
-    // upstream: options.c:2950-2951 - `if (cvs_exclude) 'C'`. Forwarded so the
+    // upstream: options.c:3439-3440 - `if (cvs_exclude) 'C'`. Forwarded so the
     // remote peer runs get_cvs_excludes() itself; duplicate excludes are
     // idempotent with the transmitted CVS filter rules.
     if config.cvs_exclude() {
@@ -214,7 +214,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
     // long-form --partial (daemon: build_full_daemon_args; local ServerConfig:
     // propagated via server_config.flags.partial in the *_server_config sites).
 
-    // upstream: options.c:3009-3021 - itemize-changes is forwarded via
+    // upstream: options.c:3498-3510 - itemize-changes is forwarded via
     // --log-format=%i in the long-form args, not as a compact flag.
 
     flags
@@ -223,7 +223,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
 /// Sender-only `--super`/`--stats` server args, shared by the SSH and
 /// daemon-push argument builders.
 ///
-/// upstream: options.c:3093-3094 server_options() - `args[ac++] = "--super"`
+/// upstream: options.c:3588-3589 server_options() - `args[ac++] = "--super"`
 /// when `am_root > 1` (an explicit `--super`, never mere root) and
 /// `args[ac++] = "--stats"` when `do_stats`, both inside the am_sender block.
 /// Both are forwarded only on a push,
@@ -263,7 +263,7 @@ pub(crate) fn sender_super_stats_args(config: &ClientConfig) -> impl Iterator<It
 /// encodes that default as no side flag at all. A naive copy of both booleans
 /// would serialize a plain `--exclude` as `-sr` instead of `- `.
 ///
-/// upstream: exclude.c:1864-1870 (`get_rule_prefix`) emits `s` iff
+/// upstream: exclude.c:1884-1890 (`get_rule_prefix`) emits `s` iff
 /// `FILTRULE_SENDER_SIDE` and `r` iff `FILTRULE_RECEIVER_SIDE`; a both-sides
 /// rule has neither bit set (exclude.c:1479-1481 tests `FILTRULES_SIDES`).
 /// A rule that [names its sides](FilterRuleSpec::names_sides) carries
@@ -301,7 +301,7 @@ pub fn build_wire_format_rules(
 
 /// Converts the rules a server holds itself - a daemon module's and those on
 /// its own argv, which upstream parses with the client's code
-/// (options.c:1647-1683) - to the form the transfer matches.
+/// (options.c:1879-1915) - to the form the transfer matches.
 ///
 /// A per-directory merge rule keeps its name as written: a `/` in it asks for
 /// the files in the directories above the transfer too (exclude.c:785-847).
@@ -319,11 +319,11 @@ pub(crate) fn build_server_rules(
         // upstream: exclude.c:1479-1481 add_rule() applies an implicit
         // FILTRULE_SENDER_SIDE when --delete-excluded is active and the
         // rule carries neither FILTRULES_SIDES nor merge/dir-merge. The
-        // flag drives `get_rule_prefix()` (exclude.c:1864-1866) to emit
-        // the `s` modifier on the wire and `send_filter_list()` (exclude.c:1906-1913) to
+        // flag drives `get_rule_prefix()` (exclude.c:1884-1886) to emit
+        // the `s` modifier on the wire and `send_filter_list()` (exclude.c:1926-1933) to
         // elide the rule from the receiver's view because it has already
         // been applied locally on the sender. A rule given before the option
-        // is elided the same way but carries no `s` (exclude.c:1908-1911).
+        // is elided the same way but carries no `s` (exclude.c:1928-1931).
         let mut spec_owned;
         let mut sender_side_by_elision = false;
         let spec_ref = if delete_excluded {
@@ -368,7 +368,7 @@ pub(crate) fn build_server_rules(
             receiver_side: wire_receiver_side(spec),
             perishable: spec.is_perishable(),
             negate: spec.is_negated(),
-            // upstream: exclude.c:1906-1922 send_filter_list() gates `-C` rules
+            // upstream: exclude.c:1926-1942 send_filter_list() gates `-C` rules
             // on the sending role and protocol; carry the origin so the wire
             // projection (transfer::wire_rule_crosses_wire) can reproduce it.
             cvs_origin: spec.is_cvs_origin(),
@@ -381,7 +381,7 @@ pub(crate) fn build_server_rules(
             wire_rule.word_split = options.uses_whitespace();
             // upstream: exclude.c:1421 - `p` on a merge rule sets
             // FILTRULE_PERISHABLE on the rule itself, which get_rule_prefix()
-            // sends like any other rule's (exclude.c:1872-1876).
+            // sends like any other rule's (exclude.c:1892-1896).
             wire_rule.perishable |= options.perishable();
             wire_rule.exclude_from_merge = options.excludes_self();
             // upstream: exclude.c:1381-1390 - the `-`/`+` modifier on a
@@ -406,7 +406,7 @@ pub(crate) fn build_server_rules(
             // default the empty pattern to `.cvsignore` nor activate
             // CVS-style whitespace parsing of the per-directory file.
             wire_rule.cvs_exclude = options.is_cvs_mode();
-            // upstream: exclude.c:1864-1870 get_rule_prefix() emits `s`/`r` for a
+            // upstream: exclude.c:1884-1890 get_rule_prefix() emits `s`/`r` for a
             // side-restricted dir-merge. A `:s`/`:r` dir-merge's side lives in
             // DirMergeOptions, NOT in the spec's applies_to_* booleans that
             // wire_sender_side()/wire_receiver_side() read (FilterRuleSpec::dir_merge
@@ -445,7 +445,7 @@ fn split_pattern_modifiers(raw: &str) -> (String, bool, bool) {
 /// Carries `--only-write-batch` onto a PUSH sender's config.
 ///
 /// Upstream binds `f_xfer` once per `send_files()` run from the global
-/// `write_batch` (`sender.c:502`); oc's sender reads the same decision off its
+/// `write_batch` (`sender.c:557`); oc's sender reads the same decision off its
 /// in-process `ServerConfig`, which is parsed from the compact flag string and
 /// so never sees this long-form-only option. Without it the sender would keep
 /// streaming tokens at a remote receiver that `--only-write-batch=X` has just
@@ -457,8 +457,8 @@ fn split_pattern_modifiers(raw: &str) -> (String, bool, bool) {
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:3091-3092` - `if (write_batch < 0) "--only-write-batch=X"`
-/// - `main.c:1950` - `if (write_batch < 0) dry_run = 1`
+/// - `options.c:3586-3587` - `if (write_batch < 0) "--only-write-batch=X"`
+/// - `main.c:2163` - `if (write_batch < 0) dry_run = 1`
 pub(crate) fn apply_only_write_batch_for_sender(
     config: &ClientConfig,
     server_config: &mut ServerConfig,
@@ -470,13 +470,13 @@ pub(crate) fn apply_only_write_batch_for_sender(
 ///
 /// On a pull the local client IS the receiver, and upstream never forwards the
 /// option to the remote sender (`server_options()` emits the `X` placeholder
-/// inside its `am_sender` block, options.c:3026-3027). Instead `main.c:1946` turns
+/// inside its `am_sender` block, options.c:3586-3587). Instead `main.c:2163` turns
 /// `write_batch < 0` into `dry_run = 1` on this side - suppressing every
 /// filesystem mutation via the `do_mkdir`/`do_open`/`do_unlink` guards - while
 /// `do_xfers` stays 1 (it was computed before that assignment), so the remote
 /// sender is an ordinary one that still streams sum head, delta and file
 /// checksum. The receiver logs the item and calls `discard_receive_data()` to
-/// drain that stream without writing anything (receiver.c:1003-1010).
+/// drain that stream without writing anything (receiver.c:1081-1088).
 ///
 /// Both flags are needed: `only_write_batch` selects the drain-and-discard loop
 /// (which is checked ahead of `dry_run` in the receiver's dispatch), and
@@ -487,9 +487,9 @@ pub(crate) fn apply_only_write_batch_for_sender(
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:1946` - `if (write_batch < 0) dry_run = 1`
-/// - `options.c:3026-3027` - placeholder forwarded on a push only
-/// - `receiver.c:1003-1010` - log the item, `discard_receive_data()`, no write
+/// - `main.c:2163` - `if (write_batch < 0) dry_run = 1`
+/// - `options.c:3586-3587` - placeholder forwarded on a push only
+/// - `receiver.c:1081-1088` - log the item, `discard_receive_data()`, no write
 pub(crate) fn apply_only_write_batch_for_receiver(
     config: &ClientConfig,
     server_config: &mut ServerConfig,
@@ -506,7 +506,7 @@ pub(crate) fn apply_only_write_batch_for_receiver(
 /// for both receiver and generator roles: `trust_sender`, `qsort`, `inplace`,
 /// `min_file_size`, `max_file_size`, `do_stats`, `late_delete`, and `itemize`.
 pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &mut ServerConfig) {
-    // upstream: options.c:863 / compat.c:609-610 - `--protocol=N` lowers the
+    // upstream: options.c:912 / compat.c:614-615 - `--protocol=N` lowers the
     // advertised `protocol_version`, capping the negotiated version. Carry the
     // requested ceiling onto the in-process ServerConfig so the SSH handshake
     // clamps to it (the daemon path reads config.protocol_version() directly).
@@ -516,12 +516,12 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
         .unwrap_or(protocol::ProtocolVersion::NEWEST);
     server_config.trust_sender = config.trust_sender();
     server_config.qsort = config.qsort();
-    // upstream: generator.c:757-758 - `-B` is honoured by whichever side runs
+    // upstream: generator.c:811-812 - `-B` is honoured by whichever side runs
     // the generator, so the client half needs it for a pull exactly as the
     // server half needs the forwarded `-B%u` for a push. Both roles share this
     // function, so one assignment covers SSH, daemon and embedded-SSH.
     server_config.block_size = config.block_size_override();
-    // upstream: options.c:691 / syscall.c:163-171 - `--confine-root` is a
+    // upstream: options.c:723 / syscall.c:183-191 - `--confine-root` is a
     // LOCAL global consulted by `confinement_root()` on whichever side parsed
     // it; it is never forwarded, so the client's own in-process sender/receiver
     // half must carry it. Both roles share this function, so one assignment
@@ -529,13 +529,13 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // construction (`GeneratorContext::source_open` reads the module root
     // instead), matching upstream's `am_daemon ? module_dir : confine_root`.
     server_config.connection.confine_root = config.confine_root().map(std::path::Path::to_path_buf);
-    // upstream: main.c:1393, main.c:1428 - `--copy-as` is never forwarded;
+    // upstream: main.c:1511, main.c:1546 - `--copy-as` is never forwarded;
     // the client applies it to its own sender or receiver half.
     server_config.connection.copy_as = config.copy_as().map(ToOwned::to_owned);
-    // upstream: options.c:2368-2385 - `xfer_dirs` is resolved locally by each
+    // upstream: options.c:2764-2781 - `xfer_dirs` is resolved locally by each
     // side (`--files-from`, recursion and `--list-only` all imply level 1), and
     // the compact `d` letter is packed only for an EXPLICIT `-d`
-    // (options.c:2814-2816), so the peer re-derives the implied level itself and
+    // (options.c:3368-3370), so the peer re-derives the implied level itself and
     // it never needs to ride the wire.
     //
     // oc's in-process half is parsed back out of that same flag string, so the
@@ -544,23 +544,23 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // directory in the file list at all. Carry the resolved value directly.
     server_config.flags.dirs = config.dirs();
     server_config.write.inplace = config.inplace();
-    // upstream: compat.c:691-731 - setup_protocol() refuses --fuzzy, basis
+    // upstream: compat.c:706-747 - setup_protocol() refuses --fuzzy, basis
     // dirs and --prune-empty-dirs below protocol 29 on every peer, the sender
     // included, from globals both sides parsed. The compact flag string omits
     // these on a push, so carry them onto both roles for that refusal.
-    // upstream: exclude.c:1946-1949 - a push sender also needs
+    // upstream: exclude.c:1966-1969 - a push sender also needs
     // prune_empty_dirs to send the filter list the receiver will read.
     server_config.flags.fuzzy_level = config.fuzzy_level();
     server_config.flags.prune_empty_dirs = config.prune_empty_dirs();
     server_config.write.delay_symlinks = config.delay_symlinks();
     server_config.reference_directories = config.reference_directories().to_vec();
-    // upstream: options.c:2605-2617 - append mode implies inplace; the sum_head
-    // block-skip (generator.c:792) and flength derivation (sender.c:354-358) on both
+    // upstream: options.c:3030-3042 - append mode implies inplace; the sum_head
+    // block-skip (generator.c:882) and flength derivation (sender.c:367-371) on both
     // the local sender (push) and receiver (pull) roles gate on these flags, so
     // they must be carried onto the in-process ServerConfig for SSH and daemon.
     server_config.flags.append = config.append();
     server_config.flags.append_verify = config.append_verify();
-    // upstream: receiver.c:492 - `--preallocate` (preallocate_files) is a
+    // upstream: receiver.c:518 - `--preallocate` (preallocate_files) is a
     // long-form-only flag with no compact letter, so build_server_flag_string
     // never packs it into the capability string this local ServerConfig is
     // parsed from. On a remote-shell/daemon pull the LOCAL client is the
@@ -568,14 +568,14 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // receiver never fallocate()s its destination files. Inert on a push (the
     // remote receiver picks it up from the forwarded --preallocate arg).
     server_config.flags.preallocate = config.preallocate();
-    // upstream: options.c:745-746 - `--remove-source-files` is a long-form-only
+    // upstream: options.c:785-786 - `--remove-source-files` is a long-form-only
     // flag with no compact letter, so build_server_flag_string never packs it
     // into the capability string this local ServerConfig is parsed from. It
     // governs the local half of BOTH roles: on a push the local client is the
     // sender and must run the deferred unlink of its own sources once the remote
-    // receiver confirms each commit with MSG_SUCCESS (sender.c:396); on a
+    // receiver confirms each commit with MSG_SUCCESS (sender.c:410); on a
     // pull the local client is the generator/receiver and must emit MSG_SUCCESS
-    // to the remote sender so it can unlink the remote sources (receiver.c:1347).
+    // to the remote sender so it can unlink the remote sources (receiver.c:1509).
     // Without carrying it here the removal is silently skipped for every remote
     // transfer, so it must ride onto the local config exactly like `--preallocate`.
     server_config.flags.remove_source_files = config.remove_source_files();
@@ -593,17 +593,17 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
         ::metadata::ModifyWindow::ZERO,
         ::metadata::ModifyWindow::from_secs,
     );
-    // upstream: options.c:2226-2228 - do_stats sets INFO_STATS to level 2+
+    // upstream: options.c:2510-2512 - do_stats sets INFO_STATS to level 2+
     server_config.do_stats = config.stats();
-    // upstream: generator.c:158 - EARLY_DELETE_DONE_MSG = !(delete_during==2 || delete_after)
+    // upstream: generator.c:173 - EARLY_DELETE_DONE_MSG = !(delete_during==2 || delete_after)
     server_config.deletion.late_delete =
         matches!(config.delete_mode(), DeleteMode::Delay | DeleteMode::After);
-    // upstream: generator.c:2993 - only --delete-after defers the delete
+    // upstream: generator.c:3451 - only --delete-after defers the delete
     // *decision* to after the transfer (so a per-dir `.rsync-filter` protects at
-    // delete time). --delete-delay decides during the walk (generator.c:351-352),
+    // delete time). --delete-delay decides during the walk (generator.c:412-413),
     // deferring only the unlink, so it is NOT flagged here.
     server_config.deletion.delete_after = matches!(config.delete_mode(), DeleteMode::After);
-    // upstream: compat.c:175-177 - set_allow_inc_recurse() keys on an explicit
+    // upstream: compat.c:179-181 - set_allow_inc_recurse() keys on an explicit
     // --delete-before; bare --delete (DuringDefault) is not one.
     server_config.deletion.delete_before = matches!(config.delete_mode(), DeleteMode::Before);
     // upstream: options.c `delete_excluded` - the receiver's delete pass must
@@ -613,7 +613,7 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // config (the wire-side sender conversion in build_wire_format_rules only
     // affects what the remote sender hides, not local delete protection).
     server_config.deletion.delete_excluded = config.delete_excluded();
-    // upstream: generator.c:339 delete_in_dir() - `io_error & IOERR_GENERAL &&
+    // upstream: generator.c:365 delete_in_dir() - `io_error & IOERR_GENERAL &&
     // !ignore_errors` skips the whole delete pass, so `--ignore-errors` is what
     // lets deletions proceed after a source-scan error. Like `--preallocate` and
     // `--remove-source-files` above, it is long-form-only with no compact letter,
@@ -621,9 +621,9 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // parsed from that string never sees it. On a pull the LOCAL client is the
     // receiver and owns the delete pass, so the flag has to be carried here; on
     // a push the remote receiver picks it up from the forwarded `--ignore-errors`
-    // arg (options.c:3072), which is why only the pull direction was affected.
+    // arg (options.c:3635), which is why only the pull direction was affected.
     server_config.deletion.ignore_errors = config.ignore_errors();
-    // upstream: delete.c:217 - `--max-delete` is enforced by the generator,
+    // upstream: delete.c:307 - `--max-delete` is enforced by the generator,
     // which for a remote-shell pull runs on the local client (the receiver).
     // The `--max-delete=NUM` server arg is forwarded to the remote sender too,
     // but a pull sender never deletes, so the cap must be carried onto this
@@ -637,14 +637,14 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
         config.delete_mode(),
         config.max_delete()
     );
-    // upstream: flist.c:2994 / options.c:3225-3226 - `--no-implied-dirs` is
+    // upstream: flist.c:3081 / options.c:3725-3726 - `--no-implied-dirs` is
     // forwarded to the remote peer, but the in-process sender half (SSH/daemon
     // push) builds the wire flist locally and must honour the flag too. Its
     // generator emits implied parent dirs only when implied_dirs is on OR the
     // protocol >= 30 forces them. `implied_dirs()` defaults true, so this stays
     // false (implied dirs on) unless the client passed --no-implied-dirs.
     server_config.flags.no_implied_dirs = !config.implied_dirs();
-    // upstream: options.c:2882-2901 - `if (!am_sender) { if (copy_links) 'L';
+    // upstream: options.c:3371-3390 - `if (!am_sender) { if (copy_links) 'L';
     // if (copy_dirlinks) 'k'; }`. The compact L/k letters are wire-role-gated
     // (see build_server_flag_string, which no longer packs them). The in-process
     // half still needs the flags set directly: on a push the LOCAL generator IS
@@ -654,10 +654,10 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // sender does the dereferencing.
     server_config.flags.copy_links = config.copy_links();
     server_config.flags.copy_dirlinks = config.copy_dirlinks();
-    // upstream: options.c:3143-3152 - copy_unsafe_links and safe_links are long-form only
+    // upstream: options.c:3638-3647 - copy_unsafe_links and safe_links are long-form only
     server_config.flags.copy_unsafe_links = config.copy_unsafe_links();
     server_config.flags.safe_links = config.safe_links();
-    // upstream: flist.c:1794 / options.c:3236-3237 - `--copy-devices` converts device
+    // upstream: flist.c:1859 / options.c:3736-3737 - `--copy-devices` converts device
     // entries into regular files on the SENDER so their contents stream like a
     // file. The flag is long-form only; on a push the local client IS the sender
     // and never sends `--copy-devices` over the wire (`if (copy_devices &&
@@ -671,11 +671,11 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     server_config.flags.parallel_delta_scan = config.parallel_delta_scan();
     // upstream: syscall.c do_open / do_open_nofollow propagate O_NOATIME when set.
     server_config.write.open_noatime = config.open_noatime();
-    // upstream: options.c:3009-3021 - itemize_changes is forwarded to the remote
+    // upstream: options.c:3498-3510 - itemize_changes is forwarded to the remote
     // as --log-format=%i, but the local ServerConfig also needs the flag set so
     // the generator's maybe_emit_itemize() produces client-side output via callback.
     server_config.flags.info_flags.itemize = config.itemize_changes();
-    // upstream: generator.c:1179,1298 - `-ii` (stdout_format_has_i > 1) and
+    // upstream: generator.c:1327,1613 - `-ii` (stdout_format_has_i > 1) and
     // `--info=name2` make the generator emit itemize rows for unchanged
     // entries too; the local receiver-generator needs the same gate.
     server_config.flags.info_flags.itemize_unchanged = config.itemize_unchanged();
@@ -706,25 +706,25 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // for top-level source paths and --files-from entries.
     server_config.file_selection.ignore_missing_args = config.ignore_missing_args();
     server_config.file_selection.delete_missing_args = config.delete_missing_args();
-    // upstream: generator.c:2524 - `int del_opts = delete_mode || force_delete ?
+    // upstream: generator.c:2963 - `int del_opts = delete_mode || force_delete ?
     // DEL_RECURSE : 0`. On a pull the local client IS the receiver, so the
-    // `--force` it forwards to the remote sender (options.c:3024-3025) has to
+    // `--force` it forwards to the remote sender (options.c:3584-3585) has to
     // land on this config too; otherwise the DEL_RECURSE term is only ever set
     // on a push and a populated directory obstacle is refused locally at 23.
     server_config.flags.force = config.force_replacements();
-    // upstream: options.c:93 do_compression_threads, token.c:752 ZSTD_c_nbWorkers
+    // upstream: options.c:98 do_compression_threads, token.c:752 ZSTD_c_nbWorkers
     server_config.connection.compression_threads = config.compression_threads();
-    // upstream: compat.c:839 parse_checksum_choice(1) - an explicit
+    // upstream: compat.c:855 parse_checksum_choice(1) - an explicit
     // --checksum-choice=ALGO forces the negotiated checksum for the transfer.
     // Carry it onto this local ServerConfig so the in-process generator/receiver
     // half (SSH and daemon transfers alike) forwards it into the capability
     // negotiator's checksum_override; without this the choice is silently
     // dropped at protocol >= 30 (binary negotiation).
     server_config.checksum_choice = config.checksum_protocol_override();
-    // upstream: checksum.c:548-551 - a push's local sender refuses a `none`
+    // upstream: checksum.c:636-639 - a push's local sender refuses a `none`
     // file sum under `--checksum` at the first regular file it would sum.
     server_config.file_checksum_choice = config.checksum_choice().file().to_protocol_algorithm();
-    // upstream: compat.c:548 - `if (do_compression && !compress_choice)`
+    // upstream: compat.c:553 - `if (do_compression && !compress_choice)`
     // gates the compression vstring list, so an explicit --compress-choice (also
     // its --new-compress/--old-compress aliases) sets compress_choice and
     // suppresses the list. Carry that explicit choice onto the local half here so
@@ -751,8 +751,8 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // remote-shell/daemon transfer even though the local-copy path (and the
     // daemon's own `fake super = yes` module directive) honoured it.
     server_config.fake_super = config.fake_super();
-    // upstream: options.c:671-673 - --super/--no-super set the same am_root
-    // the in-process role reads for its delete grant (delete.c:155).
+    // upstream: options.c:703-705 - --super/--no-super set the same am_root
+    // the in-process role reads for its delete grant (delete.c:229).
     server_config.super_mode = config.super_mode();
 }
 
@@ -771,7 +771,7 @@ mod tests {
         assert!(!flags.contains('P'), "must not pack compact 'P': {flags}");
     }
 
-    // upstream: options.c:2918-2919 - the compact 'D' tracks preserve_devices
+    // upstream: options.c:3407-3408 - the compact 'D' tracks preserve_devices
     // only. specials-only must NOT pack 'D' (it rides as --specials long-form).
     #[test]
     fn server_flag_string_specials_only_omits_d() {
@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn server_flag_string_includes_z_for_default_compression() {
-        // upstream: options.c:2963-2964 - plain `-z` (no explicit --compress-choice)
+        // upstream: options.c:3452-3453 - plain `-z` (no explicit --compress-choice)
         // defaults to zlib, so the compact 'z' is packed. Note default_algorithm()
         // is the best-available codec (zstd), which is NOT zlib - an explicit
         // choice of it would omit 'z' (see the zstd test) - so the default case
@@ -831,7 +831,7 @@ mod tests {
     #[cfg(feature = "lz4")]
     #[test]
     fn server_flag_string_omits_z_for_lz4() {
-        // upstream: options.c:2963-2964 - 'z' NOT sent for non-default algorithms.
+        // upstream: options.c:3452-3453 - 'z' NOT sent for non-default algorithms.
         // LZ4 uses --compress-choice=lz4 as a long-form arg instead.
         let config = ClientConfig::builder()
             .compress(true)
@@ -844,7 +844,7 @@ mod tests {
     #[cfg(feature = "zstd")]
     #[test]
     fn server_flag_string_omits_z_for_zstd() {
-        // upstream: options.c:2963-2964 - 'z' NOT sent for zstd; the codec rides as
+        // upstream: options.c:3452-3453 - 'z' NOT sent for zstd; the codec rides as
         // the long-form --compress-choice=zstd instead.
         let config = ClientConfig::builder()
             .compress(true)
@@ -873,7 +873,7 @@ mod tests {
         );
     }
 
-    // upstream: options.c:2866-2867 - `for (i = 0; i < verbose; i++)
+    // upstream: options.c:3355-3356 - `for (i = 0; i < verbose; i++)
     // argstr[x++] = 'v';` packs one 'v' per verbosity level, and none at all
     // when verbose == 0. server_options() sends the count to the remote so its
     // half emits matching verbose diagnostics; a builder that dropped 'v'
@@ -895,7 +895,7 @@ mod tests {
         );
     }
 
-    /// upstream: options.c:2866 - `i < verbose && i < 9` caps the packed 'v's
+    /// upstream: options.c:3355 - `i < verbose && i < 9` caps the packed 'v's
     /// at nine. The daemon path sends this string verbatim, so an uncapped
     /// count diverges from upstream's server argv past `-v` x 9.
     #[test]
@@ -925,7 +925,7 @@ mod tests {
         );
     }
 
-    // upstream: options.c:2882-2901 - L/k live in the `!am_sender` (else) branch
+    // upstream: options.c:3371-3390 - L/k live in the `!am_sender` (else) branch
     // of server_options(), so they are role-specific and must NOT be packed by
     // this role-agnostic builder. Packing them unconditionally sent 'L'/'k' to a
     // remote RECEIVER on a push, diverging from upstream which only sends them to
@@ -947,7 +947,7 @@ mod tests {
         );
     }
 
-    // upstream: options.c:2882-2901 - the in-process half no longer learns
+    // upstream: options.c:3371-3390 - the in-process half no longer learns
     // copy_links/copy_dirlinks from the compact string (build_server_flag_string
     // dropped L/k), so apply_common_server_flags must carry them directly. On a
     // push the local generator IS the sender and must dereference symlinks.
@@ -1027,7 +1027,7 @@ mod tests {
     }
 
     /// The local half of a transfer keeps its own `--super`/`--no-super`
-    /// (options.c:671-672), which decides the delete grant (delete.c:155).
+    /// (options.c:703-704), which decides the delete grant (delete.c:229).
     #[test]
     fn apply_common_server_flags_propagates_super_mode() {
         for mode in [None, Some(true), Some(false)] {
@@ -1048,7 +1048,7 @@ mod tests {
 
     #[test]
     fn server_flag_string_omits_itemize_compact_flag() {
-        // upstream: options.c:3009-3021 - itemize is sent via --log-format=%i,
+        // upstream: options.c:3498-3510 - itemize is sent via --log-format=%i,
         // not as a compact flag character in the flag string.
         let config = ClientConfig::builder().itemize_changes(true).build();
         let flags = build_server_flag_string(&config);
@@ -1075,7 +1075,7 @@ mod tests {
     }
 
     /// `--ignore-errors` governs the receiver's delete pass
-    /// (upstream: generator.c:339 `io_error & IOERR_GENERAL && !ignore_errors`).
+    /// (upstream: generator.c:365 `io_error & IOERR_GENERAL && !ignore_errors`).
     /// On a pull the LOCAL client is the receiver, and the flag is long-form-only
     /// so it never rides the compact flag string this config is parsed from -
     /// exactly like `--preallocate` and `--remove-source-files`. Without this the
@@ -1160,7 +1160,7 @@ mod tests {
         assert!(server_config.file_selection.delete_missing_args);
     }
 
-    /// upstream: generator.c:2524 - on a PULL the local client is the receiver,
+    /// upstream: generator.c:2963 - on a PULL the local client is the receiver,
     /// so the `--force` it forwards to the remote sender must also land on the
     /// local config; otherwise the `delete_mode || force_delete` term is only
     /// ever set on a push and a populated directory obstacle is refused at 23.
@@ -1178,7 +1178,7 @@ mod tests {
 
     /// A push sender's config is parsed from a flag string that omits `-m`,
     /// `-y` and the basis dirs, yet upstream's sender still refuses them below
-    /// protocol 29 (compat.c:690-722). Without them here the oc client pushed
+    /// protocol 29 (compat.c:706-747). Without them here the oc client pushed
     /// on and died mid-stream with RERR_STREAMIO instead of RERR_PROTOCOL.
     #[test]
     fn apply_common_server_flags_carries_protocol_gated_options_to_a_sender() {
@@ -1243,7 +1243,7 @@ mod tests {
 
     #[test]
     fn apply_common_server_flags_wires_explicit_compress_choice() {
-        // upstream: compat.c:548 - an explicit --compress-choice sets
+        // upstream: compat.c:553 - an explicit --compress-choice sets
         // compress_choice, which suppresses the compression vstring list. Carry
         // it onto the local half so the client-sender's send_compression gate
         // (transfer/src/lib.rs: do_compression && compress_choice.is_none())
@@ -1317,7 +1317,7 @@ mod tests {
     }
 
     /// Only a leading `/` anchors; the `/` modifier is upstream's
-    /// FILTRULE_ABS_PATH prefix byte (exclude.c:1392-1393, :1843), which
+    /// FILTRULE_ABS_PATH prefix byte (exclude.c:1392-1393, :1863), which
     /// matches against the absolute path instead (exclude.c:1022-1027).
     #[test]
     fn abs_path_modifier_is_distinct_from_a_leading_slash() {
@@ -1475,7 +1475,7 @@ mod tests {
     /// `-f:C` (and `--filter=:C`) is parsed locally into a DirMerge spec with
     /// the `cvs_mode` option set. The wire encoder must forward that as
     /// `cvs_exclude=true` so the remote sender can default the empty pattern
-    /// to `.cvsignore` (upstream `exclude.c:1404-1408`) and enable CVS-style
+    /// to `.cvsignore` (upstream `exclude.c:1553-1557`) and enable CVS-style
     /// whitespace parsing of the merge file. Without this, `-f:C` reached the
     /// remote rsync with the `C` modifier stripped, producing an empty merge
     /// filename and silently disabling per-directory `.cvsignore` lookup.
@@ -1500,7 +1500,7 @@ mod tests {
         assert!(rules[0].word_split);
     }
 
-    /// upstream: exclude.c:1906-1922 send_filter_list() - `-C` rules are gated by
+    /// upstream: exclude.c:1926-1942 send_filter_list() - `-C` rules are gated by
     /// the sending role and protocol. build_wire_format_rules must forward the
     /// spec's cvs-origin marker onto the wire rule so transfer::wire_rule_crosses_wire
     /// can keep them local on a receiving client (and gate `:C` on protocol >= 29).
@@ -1553,7 +1553,7 @@ mod tests {
     }
 
     /// A rule that explicitly carries a side hint (`s`, `r`, `show`, `hide`)
-    /// must be left untouched - upstream `exclude.c:1331` masks against
+    /// must be left untouched - upstream `exclude.c:1480` masks against
     /// `FILTRULES_SIDES` and only applies the implicit flag when neither
     /// side bit is set.
     #[test]
@@ -1578,7 +1578,7 @@ mod tests {
     }
 
     /// Protect/Risk and DirMerge rules must not gain the implicit flag.
-    /// `exclude.c:1331` excludes merge rules from the mask; Protect/Risk
+    /// `exclude.c:1480` excludes merge rules from the mask; Protect/Risk
     /// already restrict to the receiver side, so neither match the
     /// "no FILTRULES_SIDES bit" precondition.
     #[test]
@@ -1612,7 +1612,7 @@ mod tests {
     /// which upstream serializes with neither FILTRULES_SIDES bit (`- *.tmp`,
     /// not `-sr *.tmp`); the wire encoder must carry no side flag.
     ///
-    /// upstream: exclude.c:1864-1870 - a both-sides rule emits no `s`/`r`.
+    /// upstream: exclude.c:1884-1890 - a both-sides rule emits no `s`/`r`.
     #[test]
     fn no_delete_excluded_leaves_bare_rule_untouched() {
         let spec = FilterRuleSpec::exclude("*.tmp");
@@ -1628,12 +1628,12 @@ mod tests {
     /// wire. This is the byte stream upstream rsync 3.4.4 emits for the same
     /// CLI input.
     ///
-    /// upstream: exclude.c:1864-1866 `get_rule_prefix()` emits `s` when
+    /// upstream: exclude.c:1884-1886 `get_rule_prefix()` emits `s` when
     /// `FILTRULE_SENDER_SIDE` is set and (`!for_xfer` or proto >= 29).
     /// upstream: exclude.c:1478-1481 parse_rule_tok() - a rule given before
     /// --delete-excluded is parsed without FILTRULE_SENDER_SIDE, so it is
     /// sent as `- a`, yet send_rules() still elides it as sender-only
-    /// (exclude.c:1908-1911), which keeps it off a push.
+    /// (exclude.c:1928-1931), which keeps it off a push.
     #[test]
     fn delete_excluded_rule_given_before_the_option_has_no_s_modifier() {
         use protocol::ProtocolVersion;
@@ -1672,7 +1672,7 @@ mod tests {
     /// carries neither FILTRULES_SIDES bit, so a naive copy would emit the
     /// divergent `-sr ` prefix instead of `- `.
     ///
-    /// upstream: exclude.c:1864-1870 - `get_rule_prefix()` emits no side
+    /// upstream: exclude.c:1884-1890 - `get_rule_prefix()` emits no side
     /// modifier when neither `FILTRULE_SENDER_SIDE` nor `FILTRULE_RECEIVER_SIDE`
     /// is set.
     #[test]
@@ -1691,14 +1691,14 @@ mod tests {
 
     #[test]
     fn server_flag_string_files_from_keeps_explicit_r_and_omits_d() {
-        // upstream: options.c:2368-2373 - `if (files_from) { if (recurse == 1)
+        // upstream: options.c:2764-2769 - `if (files_from) { if (recurse == 1)
         // recurse = 0; if (xfer_dirs < 0) xfer_dirs = 1; }`. Only the recursion
         // `-a` implies (recurse == 1) is cleared; an explicit `-r` sets
-        // recurse == 2 (options.c:630) and survives, so the compact `r` is still
-        // packed (options.c:2881-2882). The implied `xfer_dirs = 1` is NOT the
+        // recurse == 2 (options.c:661) and survives, so the compact `r` is still
+        // packed (options.c:3435-3436). The implied `xfer_dirs = 1` is NOT the
         // explicit `-d` level (xfer_dirs >= 2), so no `d` is packed
-        // (options.c:2814-2816). `--files-from` defaults relative_paths=1
-        // (options.c:2331-2332), resolved by the CLI before this stage.
+        // (options.c:3368-3370). `--files-from` defaults relative_paths=1
+        // (options.c:2782-2783), resolved by the CLI before this stage.
         //
         // `recursive(true)` here models the post-resolution `recurse != 0` the
         // CLI hands over for an explicit `-r --files-from`.
@@ -1730,7 +1730,7 @@ mod tests {
         // upstream: a bare `--files-from` (no `-r`, no `-d`) resolves recurse=0
         // and xfer_dirs=1, so neither letter is packed - `d` needs the explicit
         // level (xfer_dirs >= 2) or `list_only`/`delete_mode && am_sender`
-        // (options.c:2814-2816).
+        // (options.c:3368-3370).
         use crate::client::config::FilesFromSource;
 
         // `ClientConfig::builder()` presets `recursive(true)`, so a bare
@@ -1752,7 +1752,7 @@ mod tests {
 
     #[test]
     fn server_flag_string_explicit_dirs_packs_d() {
-        // upstream: options.c:638 `-d` sets xfer_dirs = 2, and options.c:2879
+        // upstream: options.c:668 `-d` sets xfer_dirs = 2, and options.c:3368
         // packs `d` for `xfer_dirs >= 2 && xfer_dirs < 4`.
         use crate::client::config::FilesFromSource;
 
@@ -1773,13 +1773,13 @@ mod tests {
 
     #[test]
     fn server_flag_string_files_from_no_relative_omits_r_upper() {
-        // upstream: options.c:2954-2955 - `if (relative_paths) argstr[x++] =
+        // upstream: options.c:3443-3444 - `if (relative_paths) argstr[x++] =
         // 'R';` packs the compact `R` only for the RESOLVED relative_paths.
         // Under --no-relative --files-from the CLI resolves relative_paths=0
-        // (options.c:706-707, 2331-2332), so no `R` is packed even though files-from
+        // (options.c:739-740, 2782-2783), so no `R` is packed even though files-from
         // is active. This is the PUSH client-sender wire signal: without `R`
         // the peer knows relative is off and no implied `sub` parent dir is
-        // expected, matching the client-sender flatten (flist.c:2821-2840) that
+        // expected, matching the client-sender flatten (flist.c:2909-2928) that
         // splits each entry on its last `/` down to the basename.
         use crate::client::config::FilesFromSource;
 
@@ -1800,7 +1800,7 @@ mod tests {
         );
         // The `d`/`r` letters are independent of `--no-relative`: the implied
         // `xfer_dirs = 1` never packs `d`, and the explicit `-r` modelled here
-        // survives --files-from (options.c:2314, 2814-2816, 2881-2882).
+        // survives --files-from (options.c:2765, 3368-3370, 3435-3436).
         assert!(
             !flags.contains('d'),
             "implied xfer_dirs=1 must not pack 'd': {flags}"
@@ -1827,7 +1827,7 @@ mod tests {
 
     #[test]
     fn server_flag_string_explicit_dirs_with_recursion_packs_d_and_r() {
-        // upstream: options.c:2879 - clause 1 `(xfer_dirs >= 2 && xfer_dirs
+        // upstream: options.c:3368 - clause 1 `(xfer_dirs >= 2 && xfer_dirs
         // < 4)` packs `d` for an explicit `-d` (xfer_dirs == 2) regardless of
         // recursion, so `-d -r` (xfer_dirs == 2, recurse == 1) emits BOTH letters.
         // The `!recurse` guard belongs only to clause 2, not to clause 1; gating
@@ -1847,7 +1847,7 @@ mod tests {
 
     #[test]
     fn server_flag_string_files_from_delete_sender_packs_d() {
-        // upstream: options.c:2880 - clause 2 `(xfer_dirs && !recurse &&
+        // upstream: options.c:3369 - clause 2 `(xfer_dirs && !recurse &&
         // (list_only || (delete_mode && am_sender)))` packs `d` when the implied
         // `xfer_dirs = 1` (here from --files-from) rides with a delete sweep on
         // the sender. A plain --files-from omits `d`, but --files-from --delete on
@@ -1872,7 +1872,7 @@ mod tests {
         );
     }
 
-    // upstream: options.c:2903-2908 - 'W' is only sent when whole_file > 0
+    // upstream: options.c:3392-3397 - 'W' is only sent when whole_file > 0
     // (explicitly forced). The default for remote transfers is auto (-1),
     // which does NOT send 'W'. Sending 'W' unconditionally causes the
     // remote generator to skip basis-file checksums, defeating delta.
@@ -1906,7 +1906,7 @@ mod tests {
         );
     }
 
-    /// upstream: options.c:2909-2913 - `-HH` doubles the letter in the
+    /// upstream: options.c:3398-3402 - `-HH` doubles the letter in the
     /// compact cluster; `-H` sends one and no `-H` sends none.
     #[test]
     fn server_flag_string_doubles_h_for_level_two() {
@@ -1929,7 +1929,7 @@ mod tests {
     /// own client - packet captures, `--server` invocation logs, and
     /// interop diffing all compare this string byte-for-byte. Exercising one
     /// flag from each upstream `server_options()` grouping pins the full
-    /// emission sequence (options.c:2795-2899) so a future edit cannot
+    /// emission sequence (options.c:3349-3453) so a future edit cannot
     /// silently reorder it back out of parity.
     #[test]
     fn server_flag_string_matches_upstream_letter_order() {

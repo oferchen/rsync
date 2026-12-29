@@ -18,7 +18,7 @@ fn delete_modes_are_mutually_exclusive_two_flags() {
     let result = parse_test_args(["-r", "--delete-before", "--delete-after", "src/", "dst/"]);
     assert!(result.is_err());
     let err = result.unwrap_err();
-    // upstream: options.c:2391-2393 exact wording.
+    // upstream: options.c:2787-2789 exact wording.
     assert!(
         err.to_string()
             .contains("You may not combine multiple --delete-WHEN options.")
@@ -72,7 +72,7 @@ fn delete_excluded_activates_delete_mode() {
 
 #[test]
 fn max_delete_does_not_activate_delete_mode() {
-    // upstream: options.c:2363-2366 - `--max-delete` never enables deletion; it
+    // upstream: options.c:2759-2762 - `--max-delete` never enables deletion; it
     // only caps the count once an explicit `--delete*` has enabled it.
     let result = parse_test_args(["-r", "--max-delete=10", "src/", "dst/"]);
     assert!(result.is_ok());
@@ -160,7 +160,7 @@ fn omit_link_times_flag() {
     assert_eq!(parsed.omit_link_times, Some(true));
 }
 
-// upstream: options.c:2572-2573 - `--list-only` does NOT set dry_run (only -n
+// upstream: options.c:2988-2989 - `--list-only` does NOT set dry_run (only -n
 // does). The receiver skips destination writes under list_only independently
 // (run_client mode selection + TransferFlags::skip_dest_writes), so the two
 // must stay decoupled or the server args wrongly pack the compact 'n' letter.
@@ -207,7 +207,7 @@ fn backup_dir_implies_backup() {
 
 #[test]
 fn backup_suffix_does_not_imply_backup() {
-    // upstream: options.c:2511-2513 - only `--backup-dir` implies `--backup`; a
+    // upstream: options.c:2927-2929 - only `--backup-dir` implies `--backup`; a
     // bare `--suffix` sets the suffix string without enabling backups.
     let result = parse_test_args(["--suffix=.bak", "src/", "dst/"]);
     assert!(result.is_ok());
@@ -374,7 +374,7 @@ fn human_readable_long_flag_is_enabled() {
 
 #[test]
 fn human_readable_explicit_argument_is_rejected() {
-    // upstream: options.c:626 declares -h/--human-readable as POPT_ARG_NONE, so
+    // upstream: options.c:656 declares -h/--human-readable as POPT_ARG_NONE, so
     // `--human-readable=N` errors with "option does not take an argument".
     assert!(parse_test_args(["--human-readable=2", "src/", "dst/"]).is_err());
     assert!(parse_test_args(["--human-readable=0", "src/", "dst/"]).is_err());
@@ -382,7 +382,7 @@ fn human_readable_explicit_argument_is_rejected() {
 
 #[test]
 fn human_readable_no_flag_is_raw_level_zero() {
-    // upstream: options.c:627 resets human_readable to 0 (raw digits, width 11).
+    // upstream: options.c:657 resets human_readable to 0 (raw digits, width 11).
     let parsed = parse_test_args(["--no-human-readable", "src/", "dst/"]).expect("parse");
     assert_eq!(parsed.human_readable, Some(HumanReadableMode::Raw));
 }
@@ -861,7 +861,7 @@ fn alt_dest_args(flag: &str, count: usize) -> Vec<String> {
     args
 }
 
-/// upstream: options.c:1898-1903 accepts up to `MAX_BASIS_DIRS` (rsync.h:204)
+/// upstream: options.c:2162-2167 accepts up to `MAX_BASIS_DIRS` (rsync.h:206)
 /// alt-dest args; the boundary itself must not be rejected.
 #[test]
 fn alt_dest_limit_accepts_twenty() {
@@ -869,7 +869,7 @@ fn alt_dest_limit_accepts_twenty() {
     assert!(result.is_ok(), "20 alt-dest dirs must be accepted");
 }
 
-/// upstream: options.c:1899-1901 rejects the 21st alt-dest arg with the verbatim
+/// upstream: options.c:2163-2165 rejects the 21st alt-dest arg with the verbatim
 /// `ERROR: at most 20 <opt> args may be specified` message and RERR_SYNTAX. The
 /// exact wording matters because it is observable output a drop-in must mirror.
 #[test]
@@ -905,7 +905,7 @@ fn alt_dest_limit_enforced_for_each_type() {
 }
 
 /// The `basis_dir[]` array is shared, but upstream forbids mixing the three
-/// alt-dest types (options.c:1889-1895). So a "combined" total spanning types
+/// alt-dest types (options.c:2146-2158). So a "combined" total spanning types
 /// (here 10 `--compare-dest` + 11 `--link-dest`) can never reach the count
 /// check - the first arg of a second type is refused before it. This proves
 /// only one type ever populates the shared array, which is why the cap is
@@ -925,7 +925,7 @@ fn alt_dest_types_cannot_be_mixed() {
     );
 }
 
-/// upstream: options.c:1889-1903 checks each alt-dest arg as it is parsed, the
+/// upstream: options.c:2146-2167 checks each alt-dest arg as it is parsed, the
 /// type first and the count second, so the refusal a user sees is the one the
 /// earliest offending arg triggers. The type line names the offending arg's
 /// option and then the option the first alt-dest arg fixed
@@ -973,12 +973,12 @@ fn alt_dest_refusals_follow_command_line_order() {
 /// A `clap` failure that popt also refuses is reworded as popt's line, naming
 /// the token as typed, so a script that matches rsync's stderr keeps working.
 ///
-/// upstream: options.c:2087-2090 formats `poptBadOption()`: `poptStrerror()`,
-/// and option_error() (options.c:933) prints it behind `rsync: `. A value
-/// joined to a switch is `POPT_ERROR_UNWANTEDARG` (popt/popt.c:1367-1369,
-/// text at popt.c:1640); a value-taking option with no token left is
-/// `POPT_ERROR_NOARG` (popt.c:1392-1394, text at popt.c:1638), and
-/// `poptBadOption()` (popt.c:1627) names the whole cluster it sat in. Each
+/// upstream: options.c:2379-2382 formats `poptBadOption()`: `poptStrerror()`,
+/// and option_error() (options.c:982) prints it behind `rsync: `. A value
+/// joined to a switch is `POPT_ERROR_UNWANTEDARG` (popt/popt.c:1385-1387,
+/// text at popt.c:1645); a value-taking option with no token left is
+/// `POPT_ERROR_NOARG` (popt.c:1410-1412, text at popt.c:1643), and
+/// `poptBadOption()` (popt.c:1632) names the whole cluster it sat in. Each
 /// line was measured on rsync 3.5.2.
 #[test]
 fn popt_refusals_replace_clap_wording() {
@@ -1012,14 +1012,14 @@ fn popt_refusals_replace_clap_wording() {
 /// Every option popt converts to a number is refused with popt's line, so a
 /// script that matches rsync's stderr sees the same text from oc.
 ///
-/// upstream: options.c:670, 751, 782-785, 832, 834, 855, 863 and 864 are the
-/// `POPT_ARG_INT` rows of `long_options[]`. popt/popt.c:1081-1096 reads the
+/// upstream: options.c:702, 791, 829-832, 881, 883, 904, 912 and 864 are the
+/// `POPT_ARG_INT` rows of `long_options[]`. popt/popt.c:1099-1114 reads the
 /// value with `strtoll(val, &end, 0)` and answers `POPT_ERROR_BADNUMBER`
-/// (text at popt.c:1652) for an unread tail; popt.c:1149-1152 answers
-/// `POPT_ERROR_OVERFLOW` (popt.c:1654) outside `int`. `poptBadOption()`
-/// (popt.c:1627) names the last token popt read: the option when the value is
+/// (text at popt.c:1657) for an unread tail; popt.c:1167-1170 answers
+/// `POPT_ERROR_OVERFLOW` (popt.c:1659) outside `int`. `poptBadOption()`
+/// (popt.c:1632) names the last token popt read: the option when the value is
 /// joined to it, the value when it is a token of its own - whatever that
-/// token looks like (popt.c:1392-1412), so `--port --verbose` names
+/// token looks like (popt.c:1410-1430), so `--port --verbose` names
 /// `--verbose`. Each line was measured on rsync 3.5.2.
 #[test]
 fn popt_number_refusals_name_the_token_popt_read() {
@@ -1080,7 +1080,7 @@ fn popt_number_refusals_name_the_token_popt_read() {
 /// The spellings and the argv order popt's refusal depends on, each line
 /// measured on rsync 3.5.2: trailing garbage, a bare `0x` or sign and a `9`
 /// after an octal `0` are unread tails (`strtoll` base 0); `-@` is
-/// `--modify-window` (options.c:670) and its token is the whole cluster; the
+/// `--modify-window` (options.c:702) and its token is the whole cluster; the
 /// first refusal in command-line order is the one reported.
 #[test]
 fn popt_number_refusals_follow_strtoll_and_argv_order() {
@@ -1128,9 +1128,9 @@ fn popt_number_refusals_follow_strtoll_and_argv_order() {
 }
 
 /// popt accepts every spelling `strtoll(val, &end, 0)` reads to the end
-/// (popt/popt.c:1081-1096): leading whitespace, a sign, hex, octal and the
+/// (popt/popt.c:1099-1114): leading whitespace, a sign, hex, octal and the
 /// empty string, which is 0, and it takes the next token as the value even
-/// when that token starts with a dash (popt.c:1392-1412). rsync 3.5.2 exits 0
+/// when that token starts with a dash (popt.c:1410-1430). rsync 3.5.2 exits 0
 /// for each spelling here. The parsers behind the option table see the number
 /// popt stored.
 #[test]
@@ -1178,9 +1178,9 @@ fn popt_number_spellings_are_read_as_popt_reads_them() {
 
 /// A `--port` that popt accepts but that is not a TCP port is refused, so a
 /// typo cannot silently dial a different port. This is a deliberate
-/// difference from rsync 3.5.2: options.c:855 reads `--port` into an int that
-/// nothing range-checks, main.c:1613-1614 replaces a negative port with the
-/// default, and socket.c:395 passes any other value to getaddrinfo() in
+/// difference from rsync 3.5.2: options.c:904 reads `--port` into an int that
+/// nothing range-checks, main.c:1803-1804 replaces a negative port with the
+/// default, and socket.c:396 passes any other value to getaddrinfo() in
 /// decimal, where glibc keeps its low 16 bits (`--port=70000` dials 4464).
 /// The refusal borrows popt's overflow text and names the token as typed.
 #[test]
@@ -1214,7 +1214,7 @@ fn port_outside_u16_is_refused() {
     }
 }
 
-/// upstream: options.c:2350 uses `strlen(batch_name) > MAX_BATCH_NAME_LEN`, so a
+/// upstream: options.c:2746 uses `strlen(batch_name) > MAX_BATCH_NAME_LEN`, so a
 /// name of exactly MAX_BATCH_NAME_LEN (256) bytes is the boundary and must be
 /// accepted. This is observable behaviour a drop-in must not regress: rejecting
 /// a legal name would break scripts that upstream rsync accepts.
@@ -1232,7 +1232,7 @@ fn batch_name_at_max_len_accepted() {
     );
 }
 
-/// upstream: options.c:2350-2355 rejects a batch name longer than
+/// upstream: options.c:2746-2751 rejects a batch name longer than
 /// MAX_BATCH_NAME_LEN with the verbatim message
 /// `the batch-file name must be 256 characters or less.` and exits
 /// `RERR_SYNTAX` (1). The exact wording and the syntax exit code are both
@@ -1257,7 +1257,7 @@ fn batch_name_over_max_len_rejected_with_exact_message() {
     );
 }
 
-/// upstream: options.c:813-815 - `--write-batch`, `--only-write-batch`, and
+/// upstream: options.c:862-864 - `--write-batch`, `--only-write-batch`, and
 /// `--read-batch` all set the same `batch_name`, so the length cap fires for
 /// whichever one is present. `--read-batch` takes a dest-only operand.
 #[test]
@@ -1288,7 +1288,7 @@ fn batch_name_cap_enforced_for_each_option() {
 /// A local `--X -M--X` pairing of a FLAG option parses, with the `-M` payload
 /// applying rather than colliding with the local occurrence.
 ///
-/// upstream: options.c:3251-3258 appends `remote_options[]` after the
+/// upstream: options.c:3751-3758 appends `remote_options[]` after the
 /// serialized local options in the child's argv, and popt has no
 /// duplicate-occurrence error, so the child of a local transfer accepts the
 /// repeat with the last occurrence winning. clap's "cannot be used multiple
@@ -1302,7 +1302,7 @@ fn remote_option_repeating_a_local_flag_is_accepted() {
 
 /// A local `--X=a -M--X=b` pairing of a VALUE option parses, and the `-M`
 /// payload wins: upstream's child sees the remote option LAST
-/// (options.c:3185-3192), and popt's last-wins occurrence handling makes it
+/// (options.c:3751-3758), and popt's last-wins occurrence handling makes it
 /// authoritative on the applying side.
 #[test]
 fn remote_option_repeating_a_local_value_option_last_wins() {
@@ -1334,7 +1334,7 @@ fn repeated_remote_options_duplicating_local_options_are_accepted() {
             std::ffi::OsString::from("--partial"),
             std::ffi::OsString::from("--stats"),
         ],
-        "the -M payloads stay stored verbatim (options.c:1769-1777)"
+        "the -M payloads stay stored verbatim (options.c:2044-2052)"
     );
 }
 
@@ -1384,7 +1384,7 @@ fn no_long_option_rejects_its_own_remote_option_duplicate() {
 /// A plainly repeated flag (`--X --X`, no `-M` involved) parses on the
 /// primary command.
 ///
-/// upstream: popt has no duplicate-occurrence diagnostic - options.c:1526
+/// upstream: popt has no duplicate-occurrence diagnostic - options.c:1757
 /// re-runs the option's case per occurrence - so `rsync --partial --partial`
 /// exits 0. clap's "cannot be used multiple times" rejection was oc-invented.
 #[test]
@@ -1462,7 +1462,7 @@ fn count_actions_still_accumulate_across_repeats() {
     assert_eq!(
         parsed.old_args,
         Some(2),
-        "--old-args --old-args must still reach level 2 (options.c:1648)"
+        "--old-args --old-args must still reach level 2 (options.c:1907)"
     );
 }
 
@@ -1471,7 +1471,7 @@ fn count_actions_still_accumulate_across_repeats() {
 ///
 /// upstream: the rsync 3.5.0 binary contains no such diagnostic at all -
 /// popt re-runs the option's `parse_arguments()` case per occurrence
-/// (options.c:1508), so every plain repeat is accepted with the last value
+/// (options.c:1757), so every plain repeat is accepted with the last value
 /// winning. Any other rejection (conflicts, invalid values, mode checks) is
 /// allowed here because upstream has those too. Iterating the live option
 /// table keeps newly added options inside the invariant.

@@ -100,8 +100,8 @@ pub fn copy_file_contents(source: &File, destination: &File, length: u64) -> io:
 
 /// Which side of a buffered copy failed, carrying that side's error.
 ///
-/// Upstream reads a local copy's source in the sender (`fileio.c:401-409`
-/// `map_ptr`) and writes it in the receiver (`fileio.c:252-256` `write_file`),
+/// Upstream reads a local copy's source in the sender (`fileio.c:525-533`
+/// `map_ptr`) and writes it in the receiver (`fileio.c:270-274` `write_file`),
 /// and each side reports its own failure in its own words, so the caller has to
 /// know which one failed. The error is returned unwrapped inside the variant,
 /// keeping its OS error code.
@@ -717,7 +717,7 @@ mod tests {
 
     /// A destination that cannot be written fails on the write side, so the
     /// caller names the destination as upstream's receiver does
-    /// (`receiver.c:658-660`, `write failed on %s`).
+    /// (`receiver.c:690-692`, `write failed on %s`).
     #[test]
     fn buffered_copy_reports_a_destination_failure_as_the_write_side() {
         let source = create_temp_file(b"sixteen bytes!!!").unwrap();

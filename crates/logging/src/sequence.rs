@@ -2,7 +2,7 @@
 //!
 //! Upstream never needs one: `rwrite()` writes immediately, so the order
 //! messages appear in *is* the order they were produced (upstream:
-//! log.c:269 `rwrite()`). oc buffers its messages in two places that are
+//! log.c:545 `rwrite()`). oc buffers its messages in two places that are
 //! drained at different times, so it has to carry the ordering explicitly.
 //! This module is the single source of that key.
 

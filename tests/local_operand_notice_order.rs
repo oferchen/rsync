@@ -1,12 +1,12 @@
 //! A local copy reports its source operands in upstream's order and number.
 //!
 //! upstream's sender walks the operands in the order given
-//! (`flist.c:2816-2977`, `send_file_list()`). In that one loop an operand
+//! (`flist.c:2893-3064`, `send_file_list()`). In that one loop an operand
 //! `link_stat()` cannot read is reported on stderr and skipped:
 //!
 //! ```c
 //! rsyserr(FERROR_XFER, errno, "link_stat %s failed", full_fname(fbuf));
-//! continue;                                              /* flist.c:2956 */
+//! continue;                                              /* flist.c:3038 */
 //! ```
 //!
 //! and a directory that is not sent without `-r` or `-d` is reported on
@@ -15,12 +15,12 @@
 //! ```c
 //! if (S_ISDIR(st.st_mode) && !xfer_dirs) {
 //!         rprintf(FINFO, "skipping directory %s\n", fbuf);
-//!         continue;                                      /* flist.c:2975 */
+//!         continue;                                      /* flist.c:3062 */
 //! }
 //! ```
 //!
-//! Every line is flushed as it is written (`log.c:499-501`), the loop runs
-//! before the list is sorted and its duplicates removed (`flist.c:3070`), and
+//! Every line is flushed as it is written (`log.c:691-695`), the loop runs
+//! before the list is sorted and its duplicates removed (`flist.c:3162`), and
 //! nothing is transferred until it has finished. Captured from rsync 3.5.2 with
 //! stdout and stderr merged into one pipe:
 //!
@@ -166,7 +166,7 @@ fn a_missing_operand_given_twice_is_reported_twice_as_upstream_stats_each_operan
     assert_eq!(
         oc_operand_lines(&["-r", "a", "missing", "missing"], RERR_PARTIAL),
         ["link_stat missing", "link_stat missing"],
-        "rsync 3.5.2 prints one `link_stat ... failed` line per operand (flist.c:2956)"
+        "rsync 3.5.2 prints one `link_stat ... failed` line per operand (flist.c:3038)"
     );
 }
 
@@ -184,7 +184,7 @@ fn missing_operands_are_reported_in_command_line_order_not_sorted_or_grouped() {
             "link_stat aa_missing",
             "link_stat zz_missing"
         ],
-        "the report is made while the operands are walked, before the sort (flist.c:3070)"
+        "the report is made while the operands are walked, before the sort (flist.c:3162)"
     );
 }
 
@@ -197,8 +197,8 @@ fn skipping_directory_and_link_stat_keep_operand_order_across_stdout_and_stderr(
             "link_stat missing",
             "skipping directory d"
         ],
-        "flist.c:2975 and flist.c:2956 report from one loop and rwrite() flushes each \
-         line (log.c:499-501), so a reader of both streams sees operand order"
+        "flist.c:3062 and flist.c:3038 report from one loop and rwrite() flushes each \
+         line (log.c:691-695), so a reader of both streams sees operand order"
     );
 }
 
@@ -207,7 +207,7 @@ fn a_skipped_directory_given_twice_is_noticed_twice() {
     assert_eq!(
         oc_operand_lines(&["d", "d", "a"], 0),
         ["skipping directory d", "skipping directory d"],
-        "the skip is decided per operand, before duplicates are removed (flist.c:2975)"
+        "the skip is decided per operand, before duplicates are removed (flist.c:3062)"
     );
 }
 

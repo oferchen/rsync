@@ -72,7 +72,7 @@ const WINDOWS_SDDL_XATTR_NAME: &[u8] = b"user.win32.security_descriptor";
 /// transmits xattr names verbatim from `listxattr(2)`, so on Linux the
 /// wire form keeps the `user.` prefix. On macOS / BSD the wire form
 /// adds `user.` because non-Linux peers insert that prefix on the
-/// sender side (`xattrs.c:546-558`).
+/// sender side (`xattrs.c:549-561`).
 ///
 /// Only referenced from `#[cfg(unix)]` tests below, so gate the
 /// constant the same way to keep the Windows build's `-D dead_code`

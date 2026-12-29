@@ -240,7 +240,7 @@ fn max_alloc_rejects_non_numeric() {
 
 #[test]
 fn max_alloc_argument_resolution_resolves_zero_to_the_ceiling() {
-    // upstream: options.c:2121-2122 - `--max-alloc=0` means the largest limit
+    // upstream: options.c:2406-2406 - `--max-alloc=0` means the largest limit
     // this build supports, SIZE_MAX/2: bounded, never unlimited.
     use crate::frontend::execution::parse_max_alloc_argument;
     use ::protocol::max_alloc::SIZE_ARG_MAX;
@@ -255,7 +255,7 @@ fn max_alloc_argument_resolution_resolves_zero_to_the_ceiling() {
 
 #[test]
 fn max_alloc_argument_resolution_rejects_below_one_mib() {
-    // upstream: options.c:2109 - parse_size_arg min value is 1 MiB, so "512K"
+    // upstream: options.c:2401 - parse_size_arg min value is 1 MiB, so "512K"
     // (below the minimum) is rejected as "too small".
     use crate::frontend::execution::parse_max_alloc_argument;
     let error = parse_max_alloc_argument(OsStr::new("512K")).expect_err("below 1 MiB rejected");
@@ -294,7 +294,7 @@ fn max_alloc_argument_resolution_rejects_invalid() {
 
 #[test]
 fn max_alloc_argument_resolution_rejects_excessive_value() {
-    // upstream: options.c:1239-1245 - with no explicit maximum the ceiling is
+    // upstream: options.c:1338-1340 - with no explicit maximum the ceiling is
     // SIZE_ARG_MAX, and reaching it is "too large". Accepting 0 must not bring
     // back an unbounded value: 8191P is the last P step below SIZE_MAX/2 on a
     // 64-bit build, 8192P reaches it, and a value that overflows u64 while
@@ -379,7 +379,7 @@ fn max_alloc_non_zero_value_still_transfers() {
 
 #[test]
 fn max_alloc_zero_from_the_environment_transfers() {
-    // upstream: options.c:2103-2122 - RSYNC_MAX_ALLOC seeds `max_alloc_arg`,
+    // upstream: options.c:2395-2406 - RSYNC_MAX_ALLOC seeds `max_alloc_arg`,
     // so an environment-supplied zero resolves exactly like the flag.
     let _lock = ENV_LOCK
         .lock()
@@ -393,7 +393,7 @@ fn max_alloc_zero_from_the_environment_transfers() {
 
 #[test]
 fn max_alloc_below_one_mib_produces_error_exit() {
-    // upstream: options.c:2109 - a non-zero `--max-alloc` below 1 MiB is a
+    // upstream: options.c:2401 - a non-zero `--max-alloc` below 1 MiB is a
     // syntax error (exit 1).
     let _guard = clear_rsync_rsh();
     let (code, _stdout, stderr) = run_with_args([
@@ -404,7 +404,7 @@ fn max_alloc_below_one_mib_produces_error_exit() {
     ]);
     let stderr_text = String::from_utf8_lossy(&stderr);
     assert_eq!(code, 1, "below-minimum --max-alloc should exit 1");
-    // upstream: options.c:933 option_error() prints the cause on its own line,
+    // upstream: options.c:982 option_error() prints the cause on its own line,
     // then exit_cleanup(RERR_SYNTAX) prints the trailer below it.
     let mut lines = stderr_text.lines();
     assert_eq!(

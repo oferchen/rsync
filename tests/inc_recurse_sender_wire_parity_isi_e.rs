@@ -22,7 +22,7 @@ use std::fs;
 use std::path::Path;
 use test_support::{UpstreamVersion, require_upstream_rsync};
 const SIZES: [usize; 10] = [0, 1, 7, 64, 256, 1024, 4096, 4097, 8192, 12345];
-/// `--checksum-choice` keeps the checksum list off the wire (compat.c:545-546
+/// `--checksum-choice` keeps the checksum list off the wire (compat.c:550-551
 /// sends it only without one), so the stream does not depend on whether the
 /// oracle was built with xxhash; CI's builds it with `--disable-xxhash`.
 const ARGS: [&str; 3] = ["-rt", "--checksum-seed=12345", "--checksum-choice=md5"];

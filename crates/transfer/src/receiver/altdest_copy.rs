@@ -10,9 +10,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:957-990` `copy_altdest_file()`
-//! - `util1.c:347-376` `unlink_and_reopen()`, `util1.c:391-530` `copy_file()`
-//! - `rsync.c:882-920` `finish_transfer()`
+//! - `generator.c:1020-1060` `copy_altdest_file()`
+//! - `util1.c:352-381` `unlink_and_reopen()`, `util1.c:529-657` `copy_file()`
+//! - `rsync.c:935-1001` `finish_transfer()`
 //! - `hlink.c:489-503` `hard_link_one()`
 
 use std::fs;
@@ -69,7 +69,7 @@ enum CopyTo {
 /// at the name after the absence check fails the link with `EEXIST` and the
 /// caller copies instead.
 ///
-/// upstream: generator.c:1170-1172 - `hard_link_one(file, fname, cmpbuf, 1)`,
+/// upstream: generator.c:1454-1455 - `hard_link_one(file, fname, cmpbuf, 1)`,
 /// a terse `FINFO` notice under `INFO_GTE(NAME, 1)` on failure.
 pub(super) fn link_reference(target: &AltDestTarget<'_>, ref_path: &Path, relative: &Path) -> bool {
     let dest_path = target.dest_dir.join(relative);
@@ -109,7 +109,7 @@ pub(super) fn link_reference(target: &AltDestTarget<'_>, ref_path: &Path, relati
 /// in the order upstream prints them; a failed copy also prints the
 /// `INFO_GTE(COPY, 1)` notice, and the caller then requests a transfer.
 ///
-/// upstream: generator.c:957-990 `copy_altdest_file()`
+/// upstream: generator.c:1020-1060 `copy_altdest_file()`
 pub(super) fn copy_reference(
     target: &AltDestTarget<'_>,
     ref_path: &Path,
@@ -122,12 +122,12 @@ pub(super) fn copy_reference(
     let (copy_to, output) = if target.inplace {
         (dest_path.clone(), CopyTo::InPlace(mode))
     } else {
-        // upstream: generator.c:966 - open_tmpfile() before the source opens
+        // upstream: generator.c:1029 - open_tmpfile() before the source opens
         match create_temp(target, &dest_path) {
             Ok((file, temp)) => (temp, CopyTo::Temp(file)),
             Err(error) => {
                 let name = crate::temp_guard::attempted_temp_path(&error).unwrap_or(&dest_path);
-                // upstream: receiver.c:466
+                // upstream: receiver.c:487
                 errors.push((
                     format!("mkstemp {} failed", (target.full_fname)(name)),
                     error,
@@ -137,7 +137,7 @@ pub(super) fn copy_reference(
         }
     };
     if let Err(error) = copy_file(target, ref_path, &copy_to, output, errors) {
-        // upstream: generator.c:972-980 - the notice, then unlink copy_to
+        // upstream: generator.c:1041-1050 - the notice, then unlink copy_to
         info_log!(
             Copy,
             1,
@@ -149,7 +149,7 @@ pub(super) fn copy_reference(
         unlink_quietly(target, &copy_to);
         return false;
     }
-    // upstream: rsync.c:905-918 - attributes before the rename
+    // upstream: rsync.c:965-999 - attributes before the rename
     apply_attrs(&copy_to, errors);
     if target.inplace {
         return true;
@@ -162,7 +162,7 @@ pub(super) fn copy_reference(
             true
         }
         Err(error) => {
-            // upstream: rsync.c:919-924
+            // upstream: rsync.c:1000-1005
             errors.push((
                 format!(
                     "rename {} -> \"{}\"",
@@ -179,7 +179,7 @@ pub(super) fn copy_reference(
 
 /// Copies the basis contents (and, under `-X`, its xattrs) into `copy_to`.
 ///
-/// upstream: util1.c:391-530 `copy_file()`
+/// upstream: util1.c:529-657 `copy_file()`
 fn copy_file(
     target: &AltDestTarget<'_>,
     source_path: &Path,
@@ -188,7 +188,7 @@ fn copy_file(
     errors: &mut XferErrors,
 ) -> io::Result<()> {
     let source = open_source(source_path).inspect_err(|error| {
-        // upstream: util1.c:441-444
+        // upstream: util1.c:550-553
         errors.push((
             format!("open {}", (target.full_fname)(source_path)),
             duplicate(error),
@@ -207,7 +207,7 @@ fn copy_file(
     }
     #[cfg(unix)]
     if let Some(xattrs) = &target.xattrs {
-        // upstream: util1.c:512-518 - the return value is not checked
+        // upstream: util1.c:630-636 - the return value is not checked
         if let Err(failure) =
             metadata::copy_xattrs_at(&source, &output, xattrs.filter, xattrs.am_root)
         {
@@ -220,7 +220,7 @@ fn copy_file(
 /// Removes the destination and creates it again exclusively, with no follow
 /// on its leaf, for an `--inplace` copy.
 ///
-/// upstream: util1.c:347-376 `unlink_and_reopen()`
+/// upstream: util1.c:352-381 `unlink_and_reopen()`
 fn unlink_and_reopen(
     target: &AltDestTarget<'_>,
     dest: &Path,
@@ -237,7 +237,7 @@ fn unlink_and_reopen(
         }
         _ => {}
     }
-    // upstream: util1.c:358-362 - S_IWUSR under -X, masked to INITACCESSPERMS
+    // upstream: util1.c:363-367 - S_IWUSR under -X, masked to INITACCESSPERMS
     #[cfg(unix)]
     let mode = (if target.xattrs.is_some() {
         mode | 0o200
@@ -254,7 +254,7 @@ fn unlink_and_reopen(
 
 /// Renders a failed `-X` copy as upstream's diagnostic.
 ///
-/// upstream: xattrs.c:170-172 (list), :205-207 (read), :391-393 (set)
+/// upstream: xattrs.c:173-175 (list), :208-210 (read), :394-396 (set)
 #[cfg(unix)]
 fn xattr_failure(
     target: &AltDestTarget<'_>,
@@ -315,7 +315,7 @@ fn unlink_quietly(target: &AltDestTarget<'_>, path: &Path) {
 
 /// Opens the basis with no follow on its leaf.
 ///
-/// upstream: util1.c:432 - `do_open_nofollow(source, O_RDONLY)`
+/// upstream: util1.c:518 - `do_open_nofollow(source, O_RDONLY)`
 fn open_source(path: &Path) -> io::Result<fs::File> {
     fast_io::open_basis_nofollow(path)
 }
@@ -354,7 +354,7 @@ fn unlink(_target: &AltDestTarget<'_>, path: &Path) -> io::Result<()> {
 /// Creates the in-place destination with its parent resolved beneath the
 /// destination, so a parent swapped for a symlink is refused.
 ///
-/// upstream: util1.c:369 - `do_open_at(dest, O_WRONLY | O_CREAT | O_TRUNC | O_EXCL, mode)`
+/// upstream: util1.c:374 - `do_open_at(dest, O_WRONLY | O_CREAT | O_TRUNC | O_EXCL, mode)`
 /// through the strict transfer-path resolver (syscall.c `secure_relative_open`).
 #[cfg(unix)]
 fn create_exclusive(target: &AltDestTarget<'_>, dest: &Path, mode: u32) -> io::Result<fs::File> {
@@ -378,7 +378,7 @@ fn create_exclusive(_target: &AltDestTarget<'_>, dest: &Path, _mode: u32) -> io:
 /// Renames the finished temp over the destination, returning `true` when a
 /// cross-filesystem rename copied it instead.
 ///
-/// upstream: rsync.c:918 `robust_rename()`
+/// upstream: rsync.c:999 `robust_rename()`
 #[cfg(unix)]
 fn rename_into_place(target: &AltDestTarget<'_>, temp: &Path, dest: &Path) -> io::Result<bool> {
     let anchor = crate::robust_rename::CommitAnchor {
@@ -535,8 +535,8 @@ mod tests {
     /// follows replaces the symlink through a temp and a rename, leaving the
     /// symlink's target untouched.
     ///
-    /// upstream: hlink.c:500-502 returns 0, generator.c:1174 `goto try_a_copy`,
-    /// generator.c:957-990
+    /// upstream: hlink.c:500-502 returns 0, generator.c:1457 `goto try_a_copy`,
+    /// generator.c:1020-1060
     #[test]
     fn link_onto_planted_symlink_fails_eexist_then_copies_through_temp() {
         let fx = fixture();
@@ -580,8 +580,8 @@ mod tests {
     /// followed and the link lands in `outside`, as 3.5.2 does (rc 0, nlink 2
     /// outside). This is less strict than refusing it, by mirroring.
     ///
-    /// upstream: generator.c:1167-1171 `op = !am_daemon`;
-    /// syscall.c:1166-1184 `owner_walk_parent()` on both sides.
+    /// upstream: generator.c:1449-1455 `op = !am_daemon`;
+    /// syscall.c:1569-1697 `owner_walk_parent()` on both sides.
     #[test]
     fn non_daemon_link_follows_a_self_owned_parent_symlink() {
         let fx = fixture();
@@ -601,7 +601,7 @@ mod tests {
     /// A daemon receiver keeps the new name anchored beneath the module, so
     /// the same swap fails the link and nothing lands outside.
     ///
-    /// upstream: generator.c:1159-1165 - a daemon keeps `do_link_at()`'s
+    /// upstream: generator.c:1446-1448 - a daemon keeps `do_link_at()`'s
     /// module-anchored `secure_relpath_active()` arm.
     #[test]
     fn daemon_link_refuses_a_swapped_parent() {
@@ -642,10 +642,10 @@ mod tests {
     /// owned by another user that stays inside the module still gets the
     /// link. The ownership walk would refuse that symlink.
     ///
-    /// upstream: generator.c:1159-1165 - a daemon keeps `do_link_at()`'s
-    /// module-anchored arm; syscall.c:1246-1260 `secure_relative_dirfd()`
-    /// follows in-tree symlinks (:3413-3417), where `owner_walk_parent()`
-    /// (:773) follows only uid 0 and euid symlinks.
+    /// upstream: generator.c:1446-1448 - a daemon keeps `do_link_at()`'s
+    /// module-anchored arm; syscall.c:1662-1676 `secure_relative_dirfd()`
+    /// follows in-tree symlinks (:3822-3826), where `owner_walk_parent()`
+    /// (:980) follows only uid 0 and euid symlinks.
     #[test]
     fn daemon_link_follows_a_foreign_parent_symlink_inside_the_module() {
         let fx = fixture();
@@ -681,7 +681,7 @@ mod tests {
     /// lands, so a self-owned symlink that leaves the root is refused and the
     /// caller copies instead.
     ///
-    /// upstream: syscall.c:1166-1184 - `owner_walk_parent()` then
+    /// upstream: syscall.c:1569-1697 - `owner_walk_parent()` then
     /// `check_abspath_leaf()` against the confinement root.
     #[test]
     fn non_daemon_link_under_confine_root_refuses_an_escaping_parent() {
@@ -703,8 +703,8 @@ mod tests {
     /// `--insecure-links` turns the secure resolver off: a plain `link()`,
     /// which follows the parent even where `--confine-root` would refuse it.
     ///
-    /// upstream: syscall.c:1160-1161 and :1168-1169 - `do_link()` when
-    /// `symlink_optout_allowed()`, which syscall.c:139-144 decides from
+    /// upstream: syscall.c:1563-1564 and :1571-1572 - `do_link()` when
+    /// `symlink_optout_allowed()`, which syscall.c:158-163 decides from
     /// `insecure_links` alone.
     #[test]
     fn opted_out_link_is_a_plain_link() {
@@ -729,7 +729,7 @@ mod tests {
     /// `--inplace` unlinks a symlink planted at the name and re-creates the
     /// file exclusively with no follow, so the symlink's target is untouched.
     ///
-    /// upstream: util1.c:347-376 `unlink_and_reopen()`
+    /// upstream: util1.c:352-381 `unlink_and_reopen()`
     #[test]
     fn inplace_copy_replaces_planted_symlink_without_following_it() {
         let fx = fixture();
@@ -758,7 +758,7 @@ mod tests {
 
     /// `--inplace` through a swapped parent writes nothing outside: the
     /// unlink is refused first, and upstream reports it as `unlink %s`
-    /// (util1.c:350-355).
+    /// (util1.c:355-360).
     #[test]
     fn inplace_copy_through_swapped_parent_writes_nothing_outside() {
         let fx = fixture();
@@ -784,7 +784,7 @@ mod tests {
     /// destination with the strict transfer-path walk, which does not follow
     /// a symlink the receiving user owns.
     ///
-    /// upstream: util1.c:369 through syscall.c `secure_relative_open()`
+    /// upstream: util1.c:374 through syscall.c `secure_relative_open()`
     #[test]
     fn inplace_create_refuses_a_parent_swapped_after_the_unlink() {
         let fx = fixture();
@@ -801,7 +801,7 @@ mod tests {
     /// the rename: both names resolve beneath the destination, so nothing is
     /// moved outside and the temp stays where it was.
     ///
-    /// upstream: rsync.c:918 `robust_rename()` through `do_rename_at()`
+    /// upstream: rsync.c:999 `robust_rename()` through `do_rename_at()`
     #[test]
     fn rename_refuses_a_parent_swapped_after_the_temp_is_written() {
         let fx = fixture();
@@ -822,7 +822,7 @@ mod tests {
     /// temp they are set on starts private: the final name is never visible
     /// with a mode wider than the target's.
     ///
-    /// upstream: rsync.c:905-918 - set_file_attrs() on the temp, then rename
+    /// upstream: rsync.c:965-999 - set_file_attrs() on the temp, then rename
     #[test]
     fn final_name_never_visible_wider_than_target_mode() {
         let fx = fixture();
@@ -894,7 +894,7 @@ mod tests {
     }
 
     /// Under `-X` the basis xattrs are copied through the held descriptors
-    /// with the data, as upstream's copy_file does (util1.c:512-518).
+    /// with the data, as upstream's copy_file does (util1.c:630-636).
     #[test]
     fn xattrs_copied_from_basis_with_the_data() {
         let fx = fixture();

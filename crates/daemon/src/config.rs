@@ -246,7 +246,7 @@ impl DaemonConfigBuilder {
     /// Names the program a Windows daemon starts for each accepted connection.
     ///
     /// The program is run as `PROGRAM --daemon-session` and serves exactly one
-    /// connection, as upstream's forked child does (socket.c:755-780). The
+    /// connection, as upstream's forked child does (socket.c:756-781). The
     /// `oc-rsync` front end passes its own executable; leaving this unset
     /// serves sessions on threads. Unix daemons fork and ignore it.
     #[must_use]

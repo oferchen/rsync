@@ -1,5 +1,5 @@
 //! Tests for the in-place output open chain, in particular upstream's read-only
-//! recovery arm (`receiver.c:1236-1241`).
+//! recovery arm (`receiver.c:1380-1385`).
 
 use std::fs;
 use std::io::Write;
@@ -42,7 +42,7 @@ fn plant_readonly(dir: &Path, name: &str, contents: &[u8]) -> PathBuf {
 /// A read-only in-place destination must still be updated, as upstream 3.5.0
 /// does through the third arm of its open chain. Without that arm oc failed the
 /// whole transfer with `Permission denied (13)` and left the file untouched.
-/// upstream: receiver.c:1236-1241.
+/// upstream: receiver.c:1380-1385.
 #[test]
 fn a_read_only_inplace_destination_is_opened_for_writing() {
     let dir = tempfile::tempdir().unwrap();
@@ -68,7 +68,7 @@ fn a_read_only_inplace_destination_is_opened_for_writing() {
 /// part-way through the transfer - peer EOF, checksum failure, a signal - cannot
 /// strand the file owner-writable. That is what makes a cleanup path unnecessary,
 /// and why the restore must never be deferred to commit time.
-/// upstream: receiver.c:213-219.
+/// upstream: receiver.c:234-240.
 #[test]
 fn the_prior_mode_is_restored_before_the_descriptor_is_returned() {
     let dir = tempfile::tempdir().unwrap();
@@ -92,7 +92,7 @@ fn the_prior_mode_is_restored_before_the_descriptor_is_returned() {
 
 /// `--inplace --backup` delta path: when the generator already created the
 /// backup and selected it as the delta basis (`FNAMECMP_BACKUP`, upstream
-/// generator.c:2328-2356; carried here as `xattr_basis`), the disk thread must
+/// generator.c:2806-2825; carried here as `xattr_basis`), the disk thread must
 /// NOT copy again - re-copying would `O_TRUNC` the very file the network
 /// thread is resolving matched blocks from mid-transfer.
 #[test]
@@ -138,7 +138,7 @@ fn make_inplace_backup_skips_when_the_delta_basis_is_the_backup() {
 
 /// Sibling control: with no delta basis carried (whole-file transfer, or a
 /// basis that IS the destination), the disk thread still owns the pre-image
-/// copy - upstream's whole-file/read-batch branch (generator.c:2322-2343).
+/// copy - upstream's whole-file/read-batch branch (generator.c:2762-2768).
 #[test]
 fn make_inplace_backup_still_copies_when_no_backup_basis_is_carried() {
     use std::ffi::OsString;
@@ -192,7 +192,7 @@ fn sandboxed_config_then_swap(root: &Path) -> (DiskCommitConfig, PathBuf, PathBu
     (config, dest.join("a/f"), outside.join("f"))
 }
 
-/// upstream: receiver.c:1212-1235 - the in-place output opens beneath the
+/// upstream: receiver.c:1356-1379 - the in-place output opens beneath the
 /// destination the receiver entered, so a parent swapped for a symlink after
 /// entry cannot carry the write outside the tree.
 #[test]
@@ -222,7 +222,7 @@ fn device_target_under_a_swapped_parent_is_not_opened() {
     );
 }
 
-/// upstream: receiver.c:353 set_file_length(fd) - the post-transfer truncate
+/// upstream: receiver.c:374 set_file_length(fd) - the post-transfer truncate
 /// and hole punch reopen the destination beneath the sandbox.
 #[test]
 fn destination_reopen_under_a_swapped_parent_is_refused() {
@@ -254,7 +254,7 @@ fn routed_destination_opens_reach_an_intact_nested_target() {
 
 /// A destination that cannot be positioned at the `--append` offset ends the
 /// transfer: upstream's `lseek of %s returned %s, not %s` and RERR_FILEIO
-/// (`receiver.c:545-548`). A pipe stands in for a file `lseek(2)` refuses.
+/// (`receiver.c:572-575`). A pipe stands in for a file `lseek(2)` refuses.
 #[test]
 fn a_failed_append_seek_is_tagged_with_the_offset_sought() {
     let (_reader, writer) = std::io::pipe().expect("pipe");
@@ -288,7 +288,7 @@ fn sender_sum(data: &[u8], len: usize) -> super::ExpectedChecksum {
     super::ExpectedChecksum { bytes, len }
 }
 
-/// upstream: receiver.c:687-691 compares `xfer_sum_len` bytes, so a received
+/// upstream: receiver.c:722-726 compares `xfer_sum_len` bytes, so a received
 /// sum is accepted only when it is the computed digest exactly. A sum that
 /// agrees on the shorter length but differs in length must still fail, or a
 /// truncated or overlong sender sum would put an unverified file into place.
@@ -316,8 +316,8 @@ fn whole_file_sum_of_another_length_fails_verification() {
 
 /// WHY: the abort sweep (a second signal) keeps a temp by moving it to
 /// `partial_dir_fname(fname)`. Upstream makes the partial dir first
-/// (cleanup.c:169-170) and its rename of a relative name with a `..`
-/// component then fails `EINVAL` (syscall.c:2090-2091, :3377-3381), so the
+/// (cleanup.c:187-188) and its rename of a relative name with a `..`
+/// component then fails `EINVAL` (syscall.c:2424-2425, :3786-3790), so the
 /// sweep must be told to make the dir and refuse the move, not to keep the
 /// file outside the destination.
 #[test]
@@ -347,7 +347,7 @@ fn abort_sweep_refuses_the_move_into_a_climbing_partial_dir() {
 
 /// WHY: on a pull abort 3.5.2 prints the refused move before unlinking the
 /// temp - `rsync: [receiver] rename "<dest>/.f.XXXXXX" -> "../out/f":
-/// Invalid argument (22)` (cleanup.c:183-184 -> rsync.c:919-921). The temp is
+/// Invalid argument (22)` (cleanup.c:201-202 -> rsync.c:1000-1002). The temp is
 /// named through full_fname and the partial path relative to the
 /// destination, exactly as the receiver spelled it.
 #[cfg(unix)]

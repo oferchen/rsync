@@ -522,7 +522,7 @@ fn chmod_matrix_covers_the_full_grid() {
 ///
 /// upstream: rsync 3.5.0 NEWS.md - "--chmod=a+s now sets both the setuid and
 /// setgid bits, matching chmod(1) (it previously set setuid only)"; pinned by
-/// upstream's own testsuite/chmod-setid_test.py.
+/// upstream's own testsuite/tests/metadata/chmod-setid.py.
 #[test]
 fn a_plus_s_sets_both_setid_bits() {
     let apply = |spec: &str| {

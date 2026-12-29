@@ -8,9 +8,9 @@
 //! # Architecture
 //!
 //! Upstream rsync uses two parallel arrays of per-category verbosity levels:
-//! `info_verbosity[]` and `debug_verbosity[]` (upstream: options.c:245-260).
+//! `info_verbosity[]` and `debug_verbosity[]` (upstream: options.c:269-284).
 //! The `-v` flag increments a global verbose counter, and
-//! `set_output_verbosity()` (upstream: options.c:533) walks both tables
+//! `set_output_verbosity()` (upstream: options.c:561) walks both tables
 //! cumulatively from level 0 through the requested level, setting individual
 //! flags. Fine-grained overrides are available via `--info=FLAGS` and
 //! `--debug=FLAGS` (upstream: options.c:parse_output_words()).

@@ -1,9 +1,9 @@
 //! `-q` must silence the daemon MOTD and the module listing, like every other
 //! `FINFO` line.
 //!
-//! upstream: clientserver.c:436-439 - `start_inband_exchange()` prints each
+//! upstream: clientserver.c:470-473 - `start_inband_exchange()` prints each
 //! line between the greeting and `@RSYNCD: OK`/`EXIT` (MOTD or module row; the
-//! two are indistinguishable) with `rprintf(FINFO, ...)`, and log.c:344-345
+//! two are indistinguishable) with `rprintf(FINFO, ...)`, and log.c:613-614
 //! `rwrite()` drops every `FINFO` line under `quiet`. So `rsync -q rsync://host/`
 //! prints nothing, and `rsync -q --list-only rsync://host/mod/` prints no MOTD.
 //! Ground truth, rsync 3.5.1 against a daemon with `motd file` set: both print

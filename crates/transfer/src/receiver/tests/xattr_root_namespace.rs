@@ -1,6 +1,6 @@
 //! A root receiver keeps the peer's non-`user.*` xattrs.
 //!
-//! upstream: `xattrs.c:receive_xattr()` line 876 -
+//! upstream: `xattrs.c:receive_xattr()` line 879 -
 //! `if (am_root <= 0 && !HAS_PREFIX(name, USER_PREFIX))` drops (or, with an
 //! xattr filter or --fake-super, disguises) every other namespace. A real
 //! root receiver skips that branch, so `security.*` and `trusted.*` reach the
@@ -57,7 +57,7 @@ fn root_receiver_keeps_non_user_xattr_names() {
     let names = received_xattr_names(false);
     assert!(
         names.iter().any(|n| n == b"trusted.oc_probe"),
-        "root receiver must keep trusted.* (xattrs.c:876): {names:?}"
+        "root receiver must keep trusted.* (xattrs.c:879): {names:?}"
     );
     assert!(names.iter().any(|n| n == b"user.keep"), "{names:?}");
 }

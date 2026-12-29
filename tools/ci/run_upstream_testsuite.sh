@@ -153,8 +153,8 @@ testrun_timeout="${TESTRUN_TIMEOUT:-300}"
 # How many tests runtests.py runs at once (its own --parallel/-j). Default 1
 # keeps the historical serial behaviour so no REQUIRED context changes timing
 # or flakiness unless a caller opts in. runtests.py is built for this: each
-# test gets a unique per-testbase scratchdir and a private env copy (3.5.0
-# runtests.py:565-576, 906-919), and daemon tests serialise on the host-wide
+# test gets a unique per-testbase scratchdir and a private env copy (runtests.py
+# run_one_test() and main()), and daemon tests serialise on the host-wide
 # port registry /tmp/rsync_test.lck rather than a fixed port (rsyncfns.py
 # claim_ports/claim_free_port), so N cells in ONE runtests process never
 # collide. This is the harness's OWN supported parallelism, preferred over
@@ -287,8 +287,8 @@ build_upstream_helpers() {
 }
 
 find_setfacl_nodef() {
-    # upstream: runtests.py find_setfacl_nodef() (3.5.0 runtests.py:146-161,
-    # 3.4.4 runtests.py:67-82) - detect the platform's command for removing
+    # upstream: runtests.py find_setfacl_nodef() (since 3.4.4)
+    # - detect the platform's command for removing
     # default ACLs from a directory.  The ACL tests rely on this variable being
     # exported into their environment.  Anchored on the function name because
     # the line offsets move between releases.
@@ -357,7 +357,7 @@ prep_scratch() {
     local sd=$1
     [[ -d "$sd" ]] && chmod -R u+rwX "$sd" 2>/dev/null && rm -rf "$sd"
     mkdir -p "$sd"
-    # upstream: runtests.py prep_scratch() (3.5.0 runtests.py:230-241) - clear
+    # upstream: runtests.py prep_scratch() - clear
     # default ACLs and setgid to avoid confusing tests that depend on
     # inheritable permission state.
     $setfacl_nodef "$sd" 2>/dev/null || true
@@ -643,7 +643,7 @@ path_world_traversable() {
 # Publish the oc-rsync binary to a world-traversable path and echo that path.
 #
 # WHY (root leg, setpriv): the 3.5.0dev fake-super/uid tests run rsync via
-# setpriv with CAP_DAC_OVERRIDE dropped (partial_nowrite_test.py:65
+# setpriv with CAP_DAC_OVERRIDE dropped (partial_nowrite_test.py
 # "setpriv --inh-caps -all --bounding-set -all"). The default binary lives at
 # $GITHUB_WORKSPACE/target/release/oc-rsync, i.e. under /home/runner, which is
 # mode 0750 and owned by the runner user. Without CAP_DAC_OVERRIDE even root
@@ -671,9 +671,9 @@ publish_oc_rsync_bin() {
         # cap-dropped root leg.
         #
         # The basename is `rsync`, as upstream's own suite runs it
-        # (runtests.py:682 defaults --rsync-bin to $tooldir/rsync), because a
+        # (runtests.py main() defaults --rsync-bin to $tooldir/rsync), because a
         # test may locate the binary inside $RSYNC by that name:
-        # rrsync-userns-procfs_test.py:32-42 stages a copy into a user
+        # rrsync-userns-procfs_test.py stages a copy into a user
         # namespace and fails "cannot locate the rsync executable" otherwise.
         # argv[0] also selects oc-rsync's brand, so run_python_suite_mode pins
         # OC_RSYNC_BRAND=oc to keep every other cell on the oc brand.
@@ -730,7 +730,7 @@ cleanup_published_bin() {
 # of partial-protected-regular-retry-{policy,linux}_test.py match the partial
 # dir against fcntl(F_GETPATH) / readlink(/proc/self/fd) with strcmp(). Upstream
 # 3.5.1 itself fails all three under a symlinked scratch and passes under the
-# canonical one; its own default scratch (runtests.py:709, the build tree) has
+# canonical one; its own default scratch (runtests.py main(), the build tree) has
 # no symlinked component.
 world_traversable_scratch_base() {
     local fallback=$1
@@ -756,9 +756,9 @@ physical_dir_path() {
 # WHY (macOS, non-root): BSD file systems give a new file its PARENT's group,
 # not the creator's egid, so everything under /private/tmp (root:wheel) is
 # group wheel, which the runner is not a member of, and the kernel then drops
-# an ungrantable S_ISGID from chmod() (upstream syscall.c:1794-1797 documents
+# an ungrantable S_ISGID from chmod() (upstream syscall.c:2186-2189 documents
 # the same macOS rule). chmod-setid_test.py's --chmod=a+s thus yields 4644 for
-# upstream 3.5.1 too. Upstream's default scratch (runtests.py:709) lives in the
+# upstream 3.5.1 too. Upstream's default scratch (runtests.py main()) lives in the
 # build tree, owned by the caller's own group, where the bit is grantable; this
 # restores that. On Linux the creator's egid is already the group, so it is a
 # no-op there.
@@ -819,7 +819,7 @@ uts_scratch_home_path() {
 # drift - and a drifted count makes the guard below accept a manifest that
 # covers less than the run, which is the one thing it exists to prevent. Fails
 # loud rather than falling back: a silent 0 would disable the guard outright.
-# upstream: runtests.py select_daemon_tests() (3.5.0 runtests.py:311-327)
+# upstream: runtests.py select_daemon_tests()
 selected_test_count() {
     if [[ "${DAEMON_TESTS_ONLY:-no}" != "yes" ]]; then
         find "${upstream_src_dir}/testsuite" -maxdepth 1 -name '*_test.py' \
@@ -866,8 +866,8 @@ python_suite_available() {
 #           want, src = attempt(url_oracle, ...)[0], '327'
 #           want, src = static_followed(...),        'contract'
 #       SILENT: which one ran is printed only on the test's own stdout, and
-#       runtests.py shows that just when a test does NOT pass (3.5.0
-#       runtests.py:621 `show_log = always_log or (result not in (Exit.PASS,
+#       runtests.py shows that just when a test does NOT pass (runtests.py
+#       run_one_test() `show_log = always_log or (result not in (Exit.PASS,
 #       Exit.SKIP, Exit.XFAIL))`). A green leg therefore cannot be read to say
 #       which contract it enforced.
 #
@@ -903,7 +903,7 @@ python_suite_available() {
 #
 # daemon-symlink-escape-matrix does not only read old_versions/. It prefers the
 # --rsync-bin2 peer whenever one differs from the binary under test
-# (3.5.0 testsuite/daemon-symlink-escape-matrix_test.py:75-79):
+# (3.5.0 testsuite/daemon-symlink-escape-matrix_test.py):
 #
 #     ORACLE_BIN = None
 #     if RSYNC_PEER != RSYNC:
@@ -1291,7 +1291,7 @@ run_python_suite_mode() {
     # repeat themselves." Selecting it WITHOUT --use-tcp would run a strict
     # subset of a pass already covered, so refuse rather than silently shrink
     # coverage - the same failure mode the manifest guard below defends.
-    # upstream: runtests.py --daemon-tests-only (3.5.0 runtests.py:130-136)
+    # upstream: runtests.py parse_args() --daemon-tests-only
     if [[ "${DAEMON_TESTS_ONLY:-no}" == "yes" ]]; then
         if [[ "${USE_TCP:-no}" != "yes" ]]; then
             echo "ERROR: DAEMON_TESTS_ONLY=yes requires USE_TCP=yes." >&2

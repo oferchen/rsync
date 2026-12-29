@@ -1,10 +1,10 @@
 //! Filter options on a remote-shell server's own argv.
 //!
-//! upstream: options.c:1647-1683 and :1718-1727 - the server parses them in
+//! upstream: options.c:1879-1915 and :1986-1995 - the server parses them in
 //! the same `parse_arguments()` as the client, relative to its cwd and
 //! unsanitized (only a daemon module sets `sanitize_paths`,
-//! clientserver.c:1068). They land in `filter_list` ahead of the rules
-//! `recv_filter_list()` then appends from the wire (exclude.c:1971-1986).
+//! clientserver.c:1108). They land in `filter_list` ahead of the rules
+//! `recv_filter_list()` then appends from the wire (exclude.c:1991-2006).
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -34,13 +34,13 @@ pub(super) fn server_argv_filter_rules(
 /// Prints a refused server-argv filter as upstream does and returns its exit.
 ///
 /// upstream: the server parses these before the roles split, where
-/// who_am_i() is "server" (rsync.c:989-990).
+/// who_am_i() is "server" (rsync.c:1076-1077).
 pub(super) fn write_filter_refusal<Err: Write>(
     stderr: &mut Err,
     brand: core::branding::Brand,
     message: &Message,
 ) -> i32 {
-    // upstream: log.c:499 - the server writes this before multiplexing starts,
+    // upstream: log.c:691 - the server writes this before multiplexing starts,
     // through filtered_fwrite(.., !allow_8bit_chars, ..).
     core::client::filter_args::write_refusal(
         stderr,

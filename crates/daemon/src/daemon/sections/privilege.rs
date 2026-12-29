@@ -5,25 +5,25 @@
 /// isolation.
 ///
 /// On success, fires the `--debug=CHDIR` emission to mirror upstream
-/// `util1.c:1493` (`[%s] change_dir(%s)`). Upstream's
-/// `clientserver.c:1059` calls `change_dir(module_chdir, CD_NORMAL)`
+/// `util1.c:1615` (`[%s] change_dir(%s)`). Upstream's
+/// `clientserver.c:1099` calls `change_dir(module_chdir, CD_NORMAL)`
 /// immediately after `chroot(module_chdir)`; in oc-rsync the
 /// `platform::privilege::apply_chroot` call performs both the chroot and the
 /// follow-up `chdir("/")`, so the post-syscall `curr_dir` is `"/"` (the new
 /// root). The emission carries the upstream `who_am_i()` role string for the
-/// daemon's pre-fork code path (`"Receiver"`, see `rsync.c:987` `who_am_i()`).
+/// daemon's pre-fork code path (`"Receiver"`, see `rsync.c:1074` `who_am_i()`).
 ///
 /// Caveat: chroot is process-wide. On Unix each session runs in its own
 /// forked child, so the chroot is confined to that session. See
 /// `docs/DAEMON_PROCESS_MODEL.md`.
 ///
-/// upstream: `clientserver.c:1044-1063` `rsync_module()` - `chroot(module_chdir)`
+/// upstream: `clientserver.c:1080-1099` `rsync_module()` - `chroot(module_chdir)`
 /// then `change_dir(module_chdir, CD_NORMAL)` after sanitising the module
 /// path; `@ERROR: chroot failed` returned to the client when chroot fails.
 fn apply_chroot(module_path: &Path, log_sink: &SharedLogSink) -> io::Result<()> {
     let shown = fast_io::plain_path(module_path);
     if let Err(err) = enter_chroot(module_path) {
-        // upstream: clientserver.c:1055 rsyserr(FLOG, errno, "chroot(\"%s\") failed", ...)
+        // upstream: clientserver.c:1089 rsyserr(FLOG, errno, "chroot(\"%s\") failed", ...)
         let text = logging::rsyserr_io(
             "rsync",
             "Receiver",
@@ -83,9 +83,9 @@ fn cygwin_chroot_root(path: &Path) -> io::Result<PathBuf> {
 /// Under Cygwin that call succeeds whenever the root is a directory, so an
 /// unset `use chroot` resolves to yes there. Upstream's `chdir("/")` after a
 /// successful probe is not repeated on Windows: the module `change_dir()` at
-/// clientserver.c:1059 supersedes it.
+/// clientserver.c:1099 supersedes it.
 ///
-/// upstream: clientserver.c:890 `chroot("/") < 0`.
+/// upstream: clientserver.c:926 `chroot("/") < 0`.
 fn probe_chroot_capability() -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -101,7 +101,7 @@ fn probe_chroot_capability() -> io::Result<()> {
 ///
 /// Delegates to `platform::privilege::drop_privileges()`. The underlying call
 /// sequence is `setgid` -> `setgroups` -> `setuid` (upstream
-/// clientserver.c:1096-1134), with the irreversible `setuid` last. Any failure
+/// clientserver.c:1136-1174), with the irreversible `setuid` last. Any failure
 /// is propagated; the
 /// daemon must refuse to serve rather than continue as root.
 ///
@@ -109,7 +109,7 @@ fn probe_chroot_capability() -> io::Result<()> {
 /// every thread). On Unix each session runs in its own forked child, so the
 /// drop is confined to that session.
 ///
-/// upstream: `clientserver.c:1100-1138` `rsync_module()` - `setgid`/
+/// upstream: `clientserver.c:1136-1174` `rsync_module()` - `setgid`/
 /// `setgroups`/`setuid` after chroot. Each failure returns `@ERROR: setgid
 /// failed`, `@ERROR: setgroups failed`, or `@ERROR: setuid failed` and the
 /// connection is dropped.
@@ -141,7 +141,7 @@ fn drop_privileges(
 
 /// The log line for a failed privilege-drop call.
 ///
-/// upstream: clientserver.c:1103, :1110, :1132 `rsyserr(FLOG, errno, ...)`
+/// upstream: clientserver.c:1139, :1146, :1168 `rsyserr(FLOG, errno, ...)`
 fn drop_failure_line(error: &platform::privilege::PrivilegeDropError) -> String {
     logging::rsyserr_io(
         "rsync",
@@ -153,7 +153,7 @@ fn drop_failure_line(error: &platform::privilege::PrivilegeDropError) -> String 
 
 /// The reply for a failed privilege-drop call.
 ///
-/// upstream: clientserver.c:1104, :1111, :1133
+/// upstream: clientserver.c:1140, :1147, :1169
 fn drop_failure_reply(call: platform::privilege::DropCall) -> AtError {
     use platform::privilege::DropCall;
     match call {
@@ -173,7 +173,7 @@ fn drop_failure_reply(call: platform::privilege::DropCall) -> AtError {
 /// of the inner directory reachable inside the jail for modules that need
 /// to share a parent directory with other served paths.
 ///
-/// upstream: clientserver.c:901-922 `rsync_module()` - `strstr(module_dir,
+/// upstream: clientserver.c:937-958 `rsync_module()` - `strstr(module_dir,
 /// "/./")` locates the marker; the outer half becomes `module_chdir` (the
 /// chroot target) and the normalized remainder becomes `module_dir` (the
 /// post-chroot `change_dir` target).
@@ -202,7 +202,7 @@ fn split_chroot_path(path: &Path) -> (PathBuf, PathBuf) {
 ///   rootless-daemon case) resolves to `no` with a log notice matching
 ///   upstream's wording.
 ///
-/// upstream: clientserver.c:755,883-895 `rsync_module()`.
+/// upstream: clientserver.c:790,923-935 `rsync_module()`.
 fn resolve_use_chroot(
     module: &ModuleDefinition,
     log_sink: Option<&SharedLogSink>,
@@ -233,9 +233,9 @@ fn resolve_use_chroot(
 /// Returns `definition` with its `use chroot` settled, the value every later
 /// step of the session reads.
 ///
-/// upstream: clientserver.c:886-899 settles an unset `use_chroot` once, before
-/// the module is entered; the chroot (:1044), the `munge symlinks` default
-/// (:1074-1075) and the forced `numeric ids` (:1292-1295) all read the settled
+/// upstream: clientserver.c:922-935 settles an unset `use_chroot` once, before
+/// the module is entered; the chroot (:1080), the `munge symlinks` default
+/// (:1110-1111) and the forced `numeric ids` (:1328-1331) all read the settled
 /// value, so a rootless daemon whose probe fails munges symlinks and keeps
 /// names, as an unchrooted module does.
 fn settle_use_chroot(
@@ -269,7 +269,7 @@ fn module_confines_its_session(definition: &ModuleDefinition) -> bool {
 /// half of a `/./` path - for a chrooted module, and the host's root entry
 /// otherwise; never one inside an unchrooted module.
 ///
-/// upstream: clientserver.c:1044-1052 (the chroot), :1076-1081 (the stat).
+/// upstream: clientserver.c:1080-1084 (the chroot), :1112-1117 (the stat).
 fn munge_prefix_dir(definition: &ModuleDefinition) -> PathBuf {
     let name = ::metadata::SYMLINK_MUNGE_PREFIX.trim_matches('/');
     if definition.use_chroot {
@@ -282,7 +282,7 @@ fn munge_prefix_dir(definition: &ModuleDefinition) -> PathBuf {
 /// The refusal `munge symlinks` ends a session with when `prefix_dir` exists
 /// as a directory, and the status that session exits with.
 ///
-/// upstream: clientserver.c:1080-1084 - `@ERROR: daemon security issue --
+/// upstream: clientserver.c:1116-1120 - `@ERROR: daemon security issue --
 /// contact admin`, then `exit_cleanup(RERR_UNSUPPORTED)`.
 fn munge_prefix_refusal(prefix_dir: &Path) -> Option<(AtError, SessionExit)> {
     std::fs::metadata(prefix_dir)
@@ -317,7 +317,7 @@ enum ChrootDecision {
 /// matching upstream's unconditional `@ERROR: chroot failed` once the
 /// tri-state is settled.
 ///
-/// upstream: clientserver.c:887-1063 `rsync_module()`.
+/// upstream: clientserver.c:923-1099 `rsync_module()`.
 fn chroot_or_fallback(
     module: &ModuleDefinition,
     log_sink: &SharedLogSink,
@@ -348,7 +348,7 @@ fn anchor_below(outer: &Path, inner: &Path) -> PathBuf {
 
 /// The uid and complete group set the daemon will drop to for a connection.
 ///
-/// upstream: clientserver.c:835-879 `rsync_module()` resolves the effective
+/// upstream: clientserver.c:871-915 `rsync_module()` resolves the effective
 /// identity before `setgid`/`setgroups`/`setuid`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DropTarget {
@@ -364,21 +364,21 @@ struct DropTarget {
 /// Upstream distinguishes two failure points with two different strings: a
 /// `user_to_uid()`/`group_to_gid()` NAME lookup that returns no match yields
 /// `@ERROR: invalid uid <name>` / `@ERROR: invalid gid <name>`
-/// (clientserver.c:835-838 / 698-703), which is separate from the later
-/// `setuid`/`setgid` SYSCALL failures (clientserver.c:1123-1129 / 1098-1100). oc-rsync
+/// (clientserver.c:875-878 / 736-741), which is separate from the later
+/// `setuid`/`setgid` SYSCALL failures (clientserver.c:1163-1169 / 1138-1140). oc-rsync
 /// resolves configured `uid`/`gid` names at parse time, so the only NAME that
 /// reaches connection-time resolution is the `nobody` default a root daemon
 /// falls back to when the module sets no explicit identity.
 #[derive(Debug)]
 enum DropResolutionError {
     /// A user NAME (the `nobody` default) failed to resolve.
-    /// upstream: clientserver.c:841 `@ERROR: invalid uid %s`.
+    /// upstream: clientserver.c:877 `@ERROR: invalid uid %s`.
     InvalidUid(String),
     /// A group NAME (the `nobody` default) failed to resolve.
-    /// upstream: clientserver.c:707 `@ERROR: invalid gid %s`.
+    /// upstream: clientserver.c:741 `@ERROR: invalid gid %s`.
     InvalidGid(String),
     /// A `gid = *` group enumeration failed - not a name lookup.
-    /// upstream: clientserver.c:853-856 `want_all_groups`.
+    /// upstream: clientserver.c:889-892 `want_all_groups`.
     GroupEnumeration(io::Error),
 }
 
@@ -390,8 +390,8 @@ impl DropResolutionError {
     /// `invalid uid/gid` and `setuid/setgid failed` strings can never be
     /// collapsed again.
     ///
-    /// upstream: clientserver.c:840-842 (`Invalid uid %s` / `@ERROR: invalid
-    /// uid %s`) and clientserver.c:702-703 (`Invalid gid %s` / `@ERROR: invalid
+    /// upstream: clientserver.c:876-878 (`Invalid uid %s` / `@ERROR: invalid
+    /// uid %s`) and clientserver.c:740-741 (`Invalid gid %s` / `@ERROR: invalid
     /// gid %s`).
     fn upstream_reply(&self) -> (String, AtError) {
         match self {
@@ -430,7 +430,7 @@ impl From<DropResolutionError> for io::Error {
 /// Delegates to the `platform` crate, which owns the `nix` dependency on every
 /// Unix target (the daemon crate links `nix` only on Linux).
 ///
-/// upstream: clientserver.c:835 `am_root = (uid == ROOT_UID)`. Non-Unix
+/// upstream: clientserver.c:871 `am_root = (uid == ROOT_UID)`. Non-Unix
 /// platforms have no root uid and use the impersonation path instead.
 fn daemon_is_root() -> bool {
     platform::privilege::is_effective_root()
@@ -440,15 +440,15 @@ fn daemon_is_root() -> bool {
 /// default-to-`nobody` policy when the daemon runs as root.
 ///
 /// - An explicit module `uid` always wins; otherwise a root daemon defaults to
-///   the `nobody` user (upstream clientserver.c:837
+///   the `nobody` user (upstream clientserver.c:873
 ///   `am_root ? NOBODY_USER : NULL`).
 /// - An explicit module `gid` list wins; `gid = *` expands to the target user's
-///   full group set (clientserver.c:849-852 `want_all_groups`); otherwise a root
-///   daemon defaults to the `nobody` group (clientserver.c:872-873).
+///   full group set (clientserver.c:889-892 `want_all_groups`); otherwise a root
+///   daemon defaults to the `nobody` group (clientserver.c:912-913).
 /// - When the daemon is not root and the module sets no `uid`/`gid`, nothing is
 ///   dropped, matching `set_uid = 0` with an empty `gid_list`.
 ///
-/// upstream: clientserver.c:835-879 `rsync_module()`.
+/// upstream: clientserver.c:871-915 `rsync_module()`.
 fn resolve_drop_target(
     module: &ModuleDefinition,
     am_root: bool,
@@ -486,7 +486,7 @@ fn resolve_drop_target(
 
 /// Resolves the `nobody` user to its uid via NSS.
 ///
-/// upstream: clientserver.c:837-839 `user_to_uid(NOBODY_USER, ...)`; NOBODY_USER is
+/// upstream: clientserver.c:873-875 `user_to_uid(NOBODY_USER, ...)`; NOBODY_USER is
 /// `"nobody"` (config.h). Errors when the account is absent, mirroring
 /// upstream's `@ERROR: invalid uid nobody`.
 #[cfg(unix)]
@@ -521,7 +521,7 @@ fn resolve_nobody_uid() -> io::Result<u32> {
 /// faithful mirror: it resolves to exactly what upstream would have baked in on
 /// the host actually running the daemon, and it keeps working if the binary is
 /// moved between distributions.
-/// upstream: clientserver.c:877 `add_a_group(f_out, NOBODY_GROUP)`
+/// upstream: clientserver.c:913 `add_a_group(f_out, NOBODY_GROUP)`
 #[cfg(unix)]
 const NOBODY_GROUP_CANDIDATES: [&[u8]; 2] = [b"nobody", b"nogroup"];
 
@@ -572,8 +572,8 @@ fn resolve_nobody_gid() -> io::Result<u32> {
 /// non-root, no-explicit-uid case), matching upstream's use of the resolved
 /// `uid` variable in `want_all_groups`.
 ///
-/// upstream: clientserver.c:853 `want_all_groups(f_out, uid)` ->
-/// uidlist.c:578 `getallgroups()`.
+/// upstream: clientserver.c:889 `want_all_groups(f_out, uid)` ->
+/// uidlist.c:645 `getallgroups()`.
 #[cfg(unix)]
 fn resolve_all_user_groups(uid: Option<u32>) -> io::Result<Vec<u32>> {
     let target = uid.unwrap_or_else(platform::privilege::effective_uid);
@@ -706,9 +706,9 @@ mod privilege_tests {
             .expect("no candidate uid lacks a passwd entry; the fixture cannot discriminate")
     }
 
-    /// WHY: upstream resolves the drop identity at clientserver.c:837-879
+    /// WHY: upstream resolves the drop identity at clientserver.c:873-915
     /// (`user_to_uid`, `want_all_groups`, `add_a_group`) and does not
-    /// `chroot()` until clientserver.c:1050. Every impure arm of
+    /// `chroot()` until clientserver.c:1088. Every impure arm of
     /// `resolve_drop_target` is an NSS lookup, so a jail without
     /// `/etc/passwd`, `/etc/group` and the NSS modules cannot answer it -
     /// resolving after the chroot turns the `nobody` default a root daemon
@@ -746,7 +746,7 @@ mod privilege_tests {
         assert!(
             !reply.contains(AtError::ChrootFailed.line().as_ref()),
             "the chroot ran before the identity was resolved; \
-             identity resolution must precede it (clientserver.c:851-875 vs :1050), got: {reply:?}"
+             identity resolution must precede it (clientserver.c:891-915 vs :1088), got: {reply:?}"
         );
         assert_eq!(
             reply,
@@ -787,7 +787,7 @@ mod privilege_tests {
     }
 
     /// WHY: upstream opens `module_dirfd` on the served root at
-    /// clientserver.c:1065, AFTER `chroot()` at :1050 - the root it pins is the
+    /// clientserver.c:1105, AFTER `chroot()` at :1088 - the root it pins is the
     /// post-chroot one. oc publishes the same root through
     /// `fast_io::confinement`, so hoisting that publish above the chroot would
     /// install a pre-chroot absolute path as the session root and would install
@@ -816,7 +816,7 @@ mod privilege_tests {
             fast_io::confinement::session_confinement_root(),
             None,
             "a refused chroot must leave no session root published; the publish \
-             belongs below the chroot (clientserver.c:1050 then :1065)"
+             belongs below the chroot (clientserver.c:1088 then :1105)"
         );
     }
 
@@ -866,7 +866,7 @@ mod privilege_tests {
     }
 
     /// Chroot failure must propagate so the daemon refuses to serve rather
-    /// than continuing as root. Mirrors upstream `clientserver.c:1054-1057`
+    /// than continuing as root. Mirrors upstream `clientserver.c:1088-1091`
     /// where `@ERROR: chroot failed` is sent and the connection returns -1.
     #[cfg(unix)]
     #[test]
@@ -879,7 +879,7 @@ mod privilege_tests {
         assert!(result.is_err(), "chroot to missing path must fail");
     }
 
-    /// WHY: upstream clientserver.c:837,872-873 - a root daemon whose module sets
+    /// WHY: upstream clientserver.c:873,912-913 - a root daemon whose module sets
     /// no `uid`/`gid` MUST drop to `nobody:nobody`, not keep serving as root.
     /// A regression here re-exposes the HIGH-severity default-root-worker gap.
     /// Asserts the resolver picks the `nobody` account, not that we perform a
@@ -913,7 +913,7 @@ mod privilege_tests {
         );
     }
 
-    /// WHY: upstream clientserver.c:834-835 recomputes `am_root` from the live
+    /// WHY: upstream clientserver.c:870-871 recomputes `am_root` from the live
     /// uid; a non-root daemon with an unconfigured module leaves the identity
     /// untouched (`set_uid = 0`, empty `gid_list`). Guarantees we never attempt
     /// a spurious drop that would EPERM and break unprivileged daemons.
@@ -929,7 +929,7 @@ mod privilege_tests {
         assert!(target.gids.is_empty());
     }
 
-    /// WHY: upstream clientserver.c:1102,1105 - `setgid(gid_array[0])` then
+    /// WHY: upstream clientserver.c:1138,1145 - `setgid(gid_array[0])` then
     /// `setgroups(gid_list)` install EXACTLY the configured list, clearing every
     /// inherited supplementary group. The resolver must hand `drop_privileges`
     /// the full list verbatim so the `setgroups` call replaces the group set.
@@ -949,7 +949,7 @@ mod privilege_tests {
         assert_eq!(target.uid, None);
     }
 
-    /// WHY: upstream clientserver.c:837 - an explicit module `uid` overrides the
+    /// WHY: upstream clientserver.c:873 - an explicit module `uid` overrides the
     /// nobody default even on a root daemon. Preserves existing deployments.
     #[cfg(unix)]
     #[test]
@@ -964,7 +964,7 @@ mod privilege_tests {
         assert_eq!(target.gids, vec![5678]);
     }
 
-    /// WHY: upstream clientserver.c:887-899 - when `use_chroot` is UNSET and the
+    /// WHY: upstream clientserver.c:923-935 - when `use_chroot` is UNSET and the
     /// runtime `chroot()` probe fails (rootless daemon), the daemon switches to
     /// no-chroot instead of aborting. Non-root callers cannot chroot, so this
     /// reproduces the rootless case and asserts the connection is not refused.
@@ -1064,7 +1064,7 @@ mod privilege_tests {
     }
 
     /// WHY: rsync 3.5.2 tells the client which call of the privilege drop
-    /// failed (clientserver.c:1104 setgid, :1111 setgroups, :1133 setuid). An
+    /// failed (clientserver.c:1140 setgid, :1147 setgroups, :1169 setuid). An
     /// operator debugging a refused module reads that word, so a setgroups or
     /// setuid failure must not be reported as `setgid failed`.
     #[test]
@@ -1082,7 +1082,7 @@ mod privilege_tests {
     /// WHY: the daemon log is where an operator finds which id and which errno
     /// a refused module failed on. The first two lines are the ones an rsync
     /// 3.5.2 daemon wrote for a gid and a group list it could not set
-    /// (clientserver.c:1103, :1110); the third has the same form (:1132).
+    /// (clientserver.c:1139, :1146); the third has the same form (:1168).
     #[cfg(unix)]
     #[test]
     fn a_failed_drop_call_is_logged_as_upstream_logs_it() {
@@ -1114,9 +1114,9 @@ mod privilege_tests {
         }
     }
 
-    /// WHY: upstream clientserver.c:702-707 / 833-838 - a uid/gid NAME that
+    /// WHY: upstream clientserver.c:736-741 / 873-878 - a uid/gid NAME that
     /// fails to resolve is a DISTINCT failure point from the setgid/setuid
-    /// SYSCALL failures (clientserver.c:1098 / 1123). The resolution failure
+    /// SYSCALL failures (clientserver.c:1138 / 1163). The resolution failure
     /// must reply `@ERROR: invalid uid/gid <name>` (FLOG `Invalid uid/gid
     /// <name>`), never `@ERROR: setuid failed`. Collapsing the two hides which
     /// stage failed from the operator and diverges from upstream's wire output.
@@ -1142,7 +1142,7 @@ mod privilege_tests {
         );
     }
 
-    /// WHY: upstream clientserver.c:837-842 - when a root daemon's `nobody`
+    /// WHY: upstream clientserver.c:873-878 - when a root daemon's `nobody`
     /// default user does not resolve, `user_to_uid()` fails and the daemon
     /// replies `@ERROR: invalid uid nobody`. This drives the real
     /// `resolve_drop_target` path (not just the mapping helper) on hosts that
@@ -1170,7 +1170,7 @@ mod privilege_tests {
         assert_ne!(error.line(), SETUID_FAILED_PAYLOAD);
     }
 
-    /// WHY: upstream clientserver.c:887 - an EXPLICIT `use chroot = yes` has no
+    /// WHY: upstream clientserver.c:923 - an EXPLICIT `use chroot = yes` has no
     /// unset-fallback escape; a chroot failure must abort so the operator's
     /// isolation guarantee is never silently dropped.
     #[cfg(unix)]
@@ -1192,7 +1192,7 @@ mod privilege_tests {
         );
     }
 
-    /// WHY: upstream clientserver.c:901-922 - a module path without `/./`
+    /// WHY: upstream clientserver.c:937-958 - a module path without `/./`
     /// chroots into the whole path and starts the session at the new root.
     /// Pure path-string logic, no syscall involved.
     #[test]
@@ -1202,7 +1202,7 @@ mod privilege_tests {
         assert_eq!(inner, PathBuf::from("/"));
     }
 
-    /// WHY: upstream clientserver.c:902-911 - a `/./` marker splits the path
+    /// WHY: upstream clientserver.c:938-947 - a `/./` marker splits the path
     /// into the outer chroot root and the inner post-chroot working
     /// directory, e.g. `path = /var/data/./module` chroots to `/var/data`
     /// then starts the session at `/module` (still reachable: siblings of
@@ -1234,7 +1234,7 @@ mod privilege_tests {
         assert_eq!(inner, PathBuf::from("/b/./c"));
     }
 
-    /// WHY: upstream clientserver.c:887-889 - `strstr(module_dir, "/./") !=
+    /// WHY: upstream clientserver.c:923-925 - `strstr(module_dir, "/./") !=
     /// NULL` short-circuits the tri-state straight to enabled, with no
     /// `chroot("/")` probe at all. This must hold even on an unprivileged
     /// runner (no root guard needed), because the marker check happens
@@ -1336,7 +1336,7 @@ mod privilege_tests {
         );
     }
 
-    /// upstream: clientserver.c:1076-1081 - after the chroot, `/rsyncd-munged`
+    /// upstream: clientserver.c:1112-1117 - after the chroot, `/rsyncd-munged`
     /// is the jail's own entry, at the outer half of a `/./` path.
     #[test]
     fn munge_prefix_dir_is_the_chroot_jails_entry() {
@@ -1360,7 +1360,7 @@ mod privilege_tests {
         );
     }
 
-    /// upstream: clientserver.c:1076-1081 - without a chroot the stat of the
+    /// upstream: clientserver.c:1112-1117 - without a chroot the stat of the
     /// absolute `/rsyncd-munged` reaches the host root, never the module.
     #[test]
     fn munge_prefix_dir_is_the_host_root_entry_without_chroot() {
@@ -1372,7 +1372,7 @@ mod privilege_tests {
         assert_eq!(munge_prefix_dir(&module), Path::new("/rsyncd-munged"));
     }
 
-    /// upstream: clientserver.c:1080-1084 - an existing prefix directory ends
+    /// upstream: clientserver.c:1116-1120 - an existing prefix directory ends
     /// the session with the fixed line and `exit_cleanup(RERR_UNSUPPORTED)`;
     /// a missing one, or a file of that name, does not.
     #[test]
@@ -1393,7 +1393,7 @@ mod privilege_tests {
         assert!(matches!(exit, SessionExit::Refused(_)));
     }
 
-    /// upstream: clientserver.c:886-899, 1074-1075 - a failed probe switches
+    /// upstream: clientserver.c:922-935, 1110-1111 - a failed probe switches
     /// an unset `use chroot` to false before the munge default reads it.
     #[test]
     fn settle_use_chroot_takes_the_probe_result_for_an_unset_use_chroot() {

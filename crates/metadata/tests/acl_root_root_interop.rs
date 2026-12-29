@@ -6,7 +6,7 @@
 //! named UID/GID in the wire ACL stream IS resolvable through the local
 //! `getpwnam_r`/`getgrnam_r` paths (root can read `/etc/passwd` and
 //! `/etc/group` and `recv_add_id` therefore goes through the "name
-//! resolved" branch at `uidlist.c:273-280`). The ACL-1 fix should be a
+//! resolved" branch at `uidlist.c:314-315`). The ACL-1 fix should be a
 //! no-op vs upstream in this configuration: the on-disk ACL on the
 //! destination must be byte-identical to the source for both transfer
 //! directions.
@@ -45,7 +45,7 @@
 //! does not exist on the host. They exercise the ACL-1 wire path where
 //! the receiver-side `getpwnam_r`/`getgrnam_r` lookup must fail and the
 //! numeric id must be preserved verbatim on the destination, matching
-//! upstream's `recv_add_id()` fallback at `uidlist.c:282`.
+//! upstream's `recv_add_id()` fallback at `uidlist.c:315`.
 //!
 //! ## Companion: ACL-2.c reverse-direction leg
 //!
@@ -507,7 +507,7 @@ fn id_is_resolvable(database: &str, id: u32) -> bool {
 /// pins a named-user ACE to `uid`. The wire-level invariant under test
 /// is that the receiver writes that exact numeric id into the
 /// destination ACL when `getpwnam_r("<uid>")` returns "no such user",
-/// matching upstream `recv_add_id()` at `uidlist.c:282`.
+/// matching upstream `recv_add_id()` at `uidlist.c:315`.
 fn install_fixture_unmappable_user_acl(src: &Path, uid: u32) -> Result<(), String> {
     let flat = src.join("unmappable_user.txt");
     fs::write(&flat, b"unmappable-user-content")
@@ -619,7 +619,7 @@ fn non_root_sender_unmappable_uid_remap_matches_upstream() {
     // verbatim. The receiver must call getpwnam_r("1500000") and, when
     // it fails, fall back to the numeric id from the wire. ACL-1
     // installed that fallback on the oc-rsync receiver,
-    // matching upstream's `recv_add_id()` at `uidlist.c:282`.
+    // matching upstream's `recv_add_id()` at `uidlist.c:315`.
     //
     // The byte-identical assertion is two-pronged:
     //   1. oc-rsync push src -> dst preserves the numeric uid
@@ -739,7 +739,7 @@ impl ReverseHarness {
 /// single file. The mappable entries (`root` user, `root` group) exercise
 /// the `getpwnam_r`/`getgrnam_r` "name resolved" branch. The unmappable
 /// entries (`UNMAPPABLE_UID`, `UNMAPPABLE_GID`) exercise the ACL-1 fix
-/// path: upstream `uidlist.c:282` `id2 = id` fallback when name resolution
+/// path: upstream `uidlist.c:315` `id2 = id` fallback when name resolution
 /// fails on the receiver.
 fn install_fixture_mixed_acls(src: &Path) -> Result<(), String> {
     let mixed = src.join("mixed.txt");
@@ -757,10 +757,10 @@ fn install_fixture_mixed_acls(src: &Path) -> Result<(), String> {
         // upstream: acls.c::recv_ida_entries - mappable named group, name
         // resolution succeeds via getgrnam_r("root").
         AclEntry::allow_group("root", Perm::READ, None),
-        // upstream: uidlist.c:282 recv_add_id - unmappable named user,
+        // upstream: uidlist.c:315 recv_add_id - unmappable named user,
         // getpwnam_r fails, fallback to numeric id on the wire.
         AclEntry::allow_user(&uid_name, Perm::READ | Perm::WRITE, None),
-        // upstream: uidlist.c:282 recv_add_id - unmappable named group.
+        // upstream: uidlist.c:315 recv_add_id - unmappable named group.
         AclEntry::allow_group(&gid_name, Perm::READ, None),
         AclEntry::allow_mask(Perm::READ | Perm::WRITE, None),
     ];
@@ -780,7 +780,7 @@ fn acl_2c_upstream_sender_oc_receiver() {
     // entries. Per ACL-1 the oc-rsync receiver must:
     //   - keep mappable named entries with their resolved local id;
     //   - keep unmappable named entries with their raw wire id verbatim
-    //     (no silent drop), matching upstream uidlist.c:282 `id2 = id`.
+    //     (no silent drop), matching upstream uidlist.c:315 `id2 = id`.
     //
     // The assertion compares the oc-rsync-written destination ACL against
     // both the source (must round-trip byte-for-byte) and the upstream-
@@ -788,7 +788,7 @@ fn acl_2c_upstream_sender_oc_receiver() {
     // upstream's own receiver, cross-validating the ACL-1 fix).
     //
     // upstream: acls.c::recv_ida_entries (3.4.2 am_root gate removal),
-    // uidlist.c::recv_add_id, uidlist.c:287-291 DEBUG_GTE(OWN, 2)
+    // uidlist.c::recv_add_id, uidlist.c:320-324 DEBUG_GTE(OWN, 2)
     // mapping-line emission.
     let Some(h) = ReverseHarness::try_new() else {
         return;

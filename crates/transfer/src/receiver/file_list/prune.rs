@@ -1,6 +1,6 @@
 //! Receiver-side `--prune-empty-dirs` pass.
 //!
-//! Mirrors upstream `flist.c:flist_sort_and_clean()` lines 3666-3729:
+//! Mirrors upstream `flist.c:flist_sort_and_clean()` lines 3769-3832:
 //! after the receiver has sorted its file list, directories
 //! whose subtree contains no non-directory entries are cleared. The sender
 //! ships every directory unconditionally; only the receiver runs this prune
@@ -32,7 +32,7 @@ use super::filter_recheck::is_unnamed;
 
 /// Walks the receiver's sorted `file_list` and clears directories whose
 /// subtrees contain no kept non-directory entries, mirroring upstream
-/// `flist.c:3666-3729`.
+/// `flist.c:3769-3832`.
 ///
 /// `filter_chain` is consulted via [`FilterChain::allows_deletion`] with
 /// `is_dir=true` to mirror upstream's `is_excluded(name, NAME_IS_DIR,
@@ -77,12 +77,12 @@ pub(in crate::receiver) fn prune_empty_dirs_pass(
     let mut cleared: Vec<bool> = vec![false; n];
 
     let mut prev_depth: i64 = 0;
-    // upstream: flist.c:3680 - "It's OK that this isn't really true."
+    // upstream: flist.c:3772 - "It's OK that this isn't really true."
     let mut prev_i: usize = 0;
 
     for i in 0..n {
         let entry = &file_list[i];
-        // upstream: flist.c:3587-3594 - an entry left unnamed by a failed --iconv
+        // upstream: flist.c:3679-3686 - an entry left unnamed by a failed --iconv
         // conversion sorts below `flist->low`, so this walk never reaches it. A
         // cleared duplicate (mode 0) lies inside the range and counts as a
         // non-directory.
@@ -93,7 +93,7 @@ pub(in crate::receiver) fn prune_empty_dirs_pass(
         let depth = entry_depth(entry) as i64;
 
         if is_dir && depth > 0 {
-            // upstream: flist.c:3689-3696 - "Dump empty dirs when coming back
+            // upstream: flist.c:3781-3788 - "Dump empty dirs when coming back
             // down." Walk back through the candidate chain via prev_i,
             // clearing any candidates whose depth is at or below the current
             // dir's depth that were never reprieved.
@@ -116,7 +116,7 @@ pub(in crate::receiver) fn prune_empty_dirs_pass(
 
             prev_depth = depth;
 
-            // upstream: flist.c:3698 - is_excluded(name, 1, ALL_FILTERS).
+            // upstream: flist.c:3790 - is_excluded(name, 1, ALL_FILTERS).
             // Returns 1 when the dir is excluded by the receiver's filter
             // chain. In that branch, upstream reprieves the chain. ALL_FILTERS
             // is the receiver-side view, so use allows_deletion (which honours
@@ -126,7 +126,7 @@ pub(in crate::receiver) fn prune_empty_dirs_pass(
             let dir_is_excluded = !filter_chain.allows_deletion(entry.path().as_path(), true);
 
             if dir_is_excluded {
-                // upstream: flist.c:3699-3706 - "Keep dirs through this dir."
+                // upstream: flist.c:3791-3798 - "Keep dirs through this dir."
                 // Walk the chain restoring F_DEPTH to descending depths.
                 let mut j = prev_depth - 1;
                 loop {
@@ -140,14 +140,14 @@ pub(in crate::receiver) fn prune_empty_dirs_pass(
                     j -= 1;
                 }
             } else {
-                // upstream: flist.c:3707-3708 - mark this dir as a candidate
+                // upstream: flist.c:3799-3800 - mark this dir as a candidate
                 // whose F_DEPTH points back to the prior chain head.
                 marker[i] = -(prev_i as i64) - 1;
             }
 
             prev_i = i;
         } else {
-            // upstream: flist.c:3711-3718 - "Keep dirs through this non-dir."
+            // upstream: flist.c:3803-3810 - "Keep dirs through this non-dir."
             // Any non-dir (or depth-0 dir) entry proves its ancestor candidate
             // chain is non-empty; reprieve them all.
             let mut j = prev_depth;
@@ -164,7 +164,7 @@ pub(in crate::receiver) fn prune_empty_dirs_pass(
         }
     }
 
-    // upstream: flist.c:3721-3728 - "Dump all remaining empty dirs."
+    // upstream: flist.c:3813-3820 - "Dump all remaining empty dirs."
     loop {
         let m = marker[prev_i];
         if m >= 0 {
@@ -176,7 +176,7 @@ pub(in crate::receiver) fn prune_empty_dirs_pass(
         prev_i = next_prev;
     }
 
-    // upstream: flist.c:3730-3739 retightens flist->low/high after clearing
+    // upstream: flist.c:3822-3831 retightens flist->low/high after clearing
     // entries. We do not maintain a low/high range; instead, mirror upstream's
     // `clear_file()` in place so flat indices keep mapping to wire NDX. The
     // downstream receiver iteration filters by `is_dir()` / `is_file()`, both
@@ -191,7 +191,7 @@ pub(in crate::receiver) fn prune_empty_dirs_pass(
 
 /// Returns the upstream `F_DEPTH(file)` value for an entry.
 ///
-/// upstream: flist.c:1450-1454 - depth is 1 + number of intermediate directory
+/// upstream: flist.c:1469-1473 - depth is 1 + number of intermediate directory
 /// separators in the relative path, decremented by 1 for dir entries whose
 /// basename is `.`.
 fn entry_depth(entry: &FileEntry) -> usize {
@@ -326,7 +326,7 @@ mod tests {
     }
 
     /// A receiver-only rule must reprieve an otherwise-empty directory,
-    /// mirroring upstream `flist.c:3698` `is_excluded(name, 1, ALL_FILTERS)`.
+    /// mirroring upstream `flist.c:3790` `is_excluded(name, 1, ALL_FILTERS)`.
     ///
     /// A `protect`/`P` rule is receiver-side only: the sender never applies it
     /// and ships the empty directory, so the prune pass is the only place the

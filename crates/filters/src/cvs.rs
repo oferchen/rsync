@@ -122,9 +122,9 @@ pub struct CvsIgnorePattern {
 /// parsed word-split with no prefixes, so a bare `!` clears everything
 /// collected so far, defaults included (exclude.c:1273-1275, 1472-1473,
 /// 1541-1551), while `!foo` is a literal pattern. `$HOME/.cvsignore` is opened
-/// like any other merge file (exclude.c:1680-1684), and a missing, unreadable
+/// like any other merge file (exclude.c:1695-1699), and a missing, unreadable
 /// or refused one adds nothing, as `parse_filter_file` without
-/// XFLG_FATAL_ERRORS returns quietly (exclude.c:1703-1722).
+/// XFLG_FATAL_ERRORS returns quietly (exclude.c:1721-1740).
 ///
 /// Every call reads the sources again; a session reads them once through
 /// [`CvsSession::ignore_list`].
@@ -367,7 +367,7 @@ mod tests {
     /// CVS source a bare `!` keeps FILTRULE_CLEAR_LIST and pops the whole list,
     /// built-in defaults included (exclude.c:1541-1551), while `!foo` and
     /// `#foo` are literal patterns: the comment test is skipped when word
-    /// splitting (exclude.c:1806).
+    /// splitting (exclude.c:1826).
     #[test]
     fn cvsignore_words_honour_a_bare_bang_and_keep_literals() {
         let mut list = vec![CvsIgnorePattern {

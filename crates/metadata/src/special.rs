@@ -72,7 +72,7 @@ pub fn create_device_node_with_fake_super(
 /// The walk's refusal (`ELOOP`), or the creation errno. A nested socket that
 /// cannot be created is `EOPNOTSUPP`, whatever the kernel said.
 ///
-/// upstream: syscall.c:1461-1596 do_mknod_at()
+/// upstream: syscall.c:1886-1949 do_mknod_at()
 #[cfg(unix)]
 pub fn create_node_beneath(
     sandbox: Option<&fast_io::DirSandbox>,
@@ -195,7 +195,7 @@ pub fn create_device_node_from_parts(
 ///
 /// Always `false` where `mknodat(2)` handles `S_IFSOCK` directly (Linux),
 /// matching the platform split the rest of this module already draws.
-// upstream: syscall.c:1577-1586 do_mknod_at() - the socket arm
+// upstream: syscall.c:4851-4865 do_mknod_at() - the socket arm
 #[must_use]
 #[cfg(all(
     unix,
@@ -214,7 +214,7 @@ pub fn socket_creation_unsupported(relative: &Path) -> bool {
 
 /// Reports whether a socket node named `relative` cannot be created on this
 /// platform. `mknodat(2)` materialises `S_IFSOCK` here, so nothing is refused.
-// upstream: syscall.c:1570 do_mknod_at() - mknodat handles every type on Linux
+// upstream: syscall.c:4844 do_mknod_at() - mknodat handles every type on Linux
 #[must_use]
 #[cfg(not(all(
     unix,
@@ -234,7 +234,7 @@ pub fn socket_creation_unsupported(_relative: &Path) -> bool {
 ///
 /// `destination` is the full name, matching upstream's `full_fname()`, which
 /// wraps the path in double quotes.
-/// upstream: generator.c:2559-2562 - rprintf(FWARNING, "skipping socket ...")
+/// upstream: generator.c:2993-2996 - rprintf(FWARNING, "skipping socket ...")
 #[must_use]
 pub fn format_skipped_socket_message(destination: &Path) -> String {
     format!(
@@ -249,7 +249,7 @@ pub fn format_skipped_socket_message(destination: &Path) -> String {
 /// beneath its confined parent, so neither a planted leaf symlink nor a
 /// swapped parent component can redirect the create. The caller has already
 /// removed any obstacle, as upstream's generator does before `do_mknod()`.
-// upstream: syscall.c:1484-1496 do_mknod_at() - the `am_root < 0` arm opens
+// upstream: syscall.c:4830-4847 do_mknod_at() - the `am_root < 0` arm opens
 // the leaf with openat(dfd, bname, O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW, 0600).
 fn create_fake_super_placeholder(
     destination: &Path,
@@ -330,7 +330,7 @@ fn create_fifo_parts_inner(
 /// final: one about the name or its directory, and any for a socket on Linux,
 /// where `mknod` makes every type and a bind could only go to a wrong place.
 /// `mknod` is the first attempt, passed in so tests can make it fail.
-// upstream: syscall.c:1393-1431 do_mknod()
+// upstream: syscall.c:1819-1857 do_mknod()
 #[cfg(unix)]
 fn create_special_node(
     destination: &Path,
@@ -373,7 +373,7 @@ fn create_special_node(
 /// Upstream unlinks an entry of that name first. This does not: the caller has
 /// already made way for the node, so an entry that is here now came later, or
 /// lies behind a swapped directory, and the bind fails instead.
-// upstream: syscall.c:1407-1430 do_mknod() - the S_ISSOCK fallback
+// upstream: syscall.c:1833-1856 do_mknod() - the S_ISSOCK fallback
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 fn bind_socket_node(destination: &Path, mode_bits: u16) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -655,7 +655,7 @@ mod tests {
     // nested one is refused. Pinned on the platforms that HAVE the refusal,
     // so a regression that widens or narrows it is caught rather than merely
     // observed through a testsuite cell.
-    // upstream: syscall.c:1577-1586 do_mknod_at() - the socket arm
+    // upstream: syscall.c:4851-4865 do_mknod_at() - the socket arm
     #[cfg(all(
         unix,
         any(
@@ -674,7 +674,7 @@ mod tests {
 
     // `mknodat(2)` materialises S_IFSOCK where it is available, so nothing is
     // refused there and the caller must never skip.
-    // upstream: syscall.c:1570 do_mknod_at() - mknodat handles every type
+    // upstream: syscall.c:4844 do_mknod_at() - mknodat handles every type
     #[cfg(not(all(
         unix,
         any(
@@ -692,7 +692,7 @@ mod tests {
 
     // The wording is upstream's verbatim, including `full_fname()`'s quotes:
     // the testsuite cell greps stderr, so the text is part of the contract.
-    // upstream: generator.c:2559-2562
+    // upstream: generator.c:2993-2996
     #[test]
     fn the_skipped_socket_notice_matches_upstream_wording() {
         assert_eq!(
@@ -752,7 +752,7 @@ mod tests {
         Err(io::Error::from_raw_os_error(fast_io::errno::EPERM))
     }
 
-    // upstream: syscall.c:1402-1404 do_mknod() - mkfifo() when mknod() fails
+    // upstream: syscall.c:1828-1830 do_mknod() - mkfifo() when mknod() fails
     #[cfg(unix)]
     #[test]
     fn a_fifo_mknod_refuses_is_made_by_mkfifo() {
@@ -771,7 +771,7 @@ mod tests {
         );
     }
 
-    // upstream: syscall.c:1407-1430 do_mknod() - socket()+bind()+do_chmod()
+    // upstream: syscall.c:1833-1856 do_mknod() - socket()+bind()+do_chmod()
     #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
     #[test]
     fn a_socket_mknod_refuses_is_bound_with_the_requested_mode() {
@@ -871,7 +871,7 @@ mod tests {
         );
     }
 
-    // upstream: syscall.c:1410-1414 - the sun_path length check runs before
+    // upstream: syscall.c:1836-1840 - the sun_path length check runs before
     // anything else, so an over-long name is refused and an existing file
     // there is left in place.
     #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
@@ -1103,7 +1103,7 @@ mod tests {
         assert!(kind(&sock).is_socket());
     }
 
-    // upstream: syscall.c:1525-1572 do_mknod_at() - the parent directory is
+    // upstream: syscall.c:1914-1936 do_mknod_at() - the parent directory is
     // resolved below the destination, so a directory swapped for a symlink
     // during a local copy does not lead the placeholder outside.
     #[cfg(unix)]
@@ -1129,7 +1129,7 @@ mod tests {
         assert_eq!(fs::read(outside.join("null")).expect("outside"), b"kept");
     }
 
-    // upstream: syscall.c:1484-1496 do_mknod_at() - the fake-super placeholder
+    // upstream: syscall.c:4830-4847 do_mknod_at() - the fake-super placeholder
     // is opened with O_NOFOLLOW, so a symlink planted at the leaf cannot
     // redirect the create into the file it names.
     #[cfg(unix)]

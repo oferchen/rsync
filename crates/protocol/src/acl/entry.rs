@@ -21,7 +21,7 @@ use super::constants::NO_ENTRY;
 ///
 /// # Upstream Reference
 ///
-/// Corresponds to `id_access` struct in `acls.c` lines 61-64.
+/// Corresponds to `id_access` struct in `acls.c` lines 63-66.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct IdAccess {
     /// User ID or group ID for this entry.
@@ -40,7 +40,7 @@ pub struct IdAccess {
     /// # Upstream Reference
     ///
     /// Upstream resolves names via `add_uid()` / `add_gid()` (`uidlist.c`)
-    /// inside `send_ida_entries()` (`acls.c:821-826`). The receiver uses names
+    /// inside `send_ida_entries()` (`acls.c:823-828`). The receiver uses names
     /// for UID/GID remapping on the destination system.
     pub name: Option<Vec<u8>>,
 }
@@ -101,7 +101,7 @@ impl IdAccess {
 
 /// List of named user/group ACL entries.
 ///
-/// Corresponds to upstream's `ida_entries` struct in `acls.c` lines 66-69.
+/// Corresponds to upstream's `ida_entries` struct in `acls.c` lines 68-71.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct IdaEntries {
     entries: Vec<IdAccess>,
@@ -149,7 +149,7 @@ impl IdaEntries {
     /// Computes the combined mask bits from all entries.
     ///
     /// Same OR as upstream's `computed_mask_bits` in `recv_ida_entries()`
-    /// (`acls.c:955-958`).
+    /// (`acls.c:957-960`).
     #[must_use]
     pub fn computed_mask_bits(&self) -> u8 {
         let mut mask: u8 = 0;
@@ -175,7 +175,7 @@ impl FromIterator<IdAccess> for IdaEntries {
 ///
 /// # Upstream Reference
 ///
-/// Corresponds to `rsync_acl` struct in `acls.c` lines 76-83.
+/// Corresponds to `rsync_acl` struct in `acls.c` lines 78-85.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct RsyncAcl {
     /// Named user and group entries.
@@ -193,7 +193,7 @@ pub struct RsyncAcl {
 impl Default for RsyncAcl {
     /// Creates an empty ACL with all entries set to `NO_ENTRY`.
     ///
-    /// Matches upstream's `empty_rsync_acl` at `acls.c` lines 90-92.
+    /// Matches upstream's `empty_rsync_acl` at `acls.c` lines 92-94.
     fn default() -> Self {
         Self {
             names: IdaEntries::new(),
@@ -281,7 +281,7 @@ impl RsyncAcl {
     /// # Upstream Reference
     ///
     /// Mirrors the blob written by the `am_root < 0` branch of `set_rsync_acl()`
-    /// (`acls.c` lines 1228-1250) via `set_xattr_acl()` (`xattrs.c` lines
+    /// (`acls.c` lines 1230-1252) via `set_xattr_acl()` (`xattrs.c` lines
     /// 1196-1207).
     #[must_use]
     pub fn to_fake_super_bytes(&self) -> Vec<u8> {
@@ -301,7 +301,7 @@ impl RsyncAcl {
     ///
     /// Returns `None` when `buf` is shorter than the 16-byte base header or
     /// its length is not `16 + 8*n` for some named-entry count `n`, mirroring
-    /// `get_rsync_acl()`'s length validation (`acls.c` lines 609-611).
+    /// `get_rsync_acl()`'s length validation (`acls.c` lines 611-613).
     ///
     /// # Upstream Reference
     ///
@@ -350,8 +350,8 @@ impl RsyncAcl {
 ///
 /// # Upstream Reference
 ///
-/// Same bit positions as `rsync_acl_fake_perms()` (`acls.c` lines 162-167)
-/// and its inverse `rsync_acl_get_perms()` (`acls.c` lines 133-138).
+/// Same bit positions as `rsync_acl_fake_perms()` (`acls.c` lines 164-169)
+/// and its inverse `rsync_acl_get_perms()` (`acls.c` lines 135-140).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AclTagType {
     /// Owner permissions - bits 8-6 of mode.
@@ -375,12 +375,12 @@ pub enum AclTagType {
 ///
 /// Upstream has no single counterpart: `rsync_acl_fake_perms()` (`acls.c`
 /// lines 162-167) does the same shifts inline, and `rsync_acl_get_perms()`
-/// (`acls.c` lines 133-138) performs the inverse, ACL to mode.
+/// (`acls.c` lines 135-140) performs the inverse, ACL to mode.
 #[must_use]
 pub const fn get_perms(mode: u32, tag_type: AclTagType) -> u8 {
     let shift = match tag_type {
         AclTagType::UserObj => 6,
-        // upstream: acls.c:136 - mask uses same bits as group per POSIX.1e
+        // upstream: acls.c:138 - mask uses same bits as group per POSIX.1e
         AclTagType::GroupObj | AclTagType::MaskObj => 3,
         AclTagType::OtherObj => 0,
     };
@@ -404,7 +404,7 @@ impl RsyncAcl {
     ///
     /// # Upstream Reference
     ///
-    /// Mirrors `rsync_acl_fake_perms()` in `acls.c` lines 162-167. Upstream
+    /// Mirrors `rsync_acl_fake_perms()` in `acls.c` lines 164-169. Upstream
     /// only ever applies it to a freshly created ACL, so it leaves the mask
     /// and names alone; this method resets them explicitly.
     pub fn fake_perms(&mut self, mode: u32) {
@@ -423,7 +423,7 @@ impl RsyncAcl {
     ///
     /// # Upstream Reference
     ///
-    /// Equivalent to `rsync_acl_fake_perms()` in `acls.c` lines 162-167,
+    /// Equivalent to `rsync_acl_fake_perms()` in `acls.c` lines 164-169,
     /// but as a standalone constructor.
     #[must_use]
     pub fn from_mode(mode: u32) -> Self {
@@ -471,31 +471,31 @@ impl RsyncAcl {
     ///
     /// # Upstream Reference
     ///
-    /// Mirrors `rsync_acl_strip_perms()` in `acls.c` lines 142-159.
+    /// Mirrors `rsync_acl_strip_perms()` in `acls.c` lines 144-161.
     ///
     /// Deviation from upstream: the mask strip is applied unconditionally;
     /// upstream compiles it out under `HAVE_SOLARIS_ACLS`.
     pub fn strip_perms_for_send(&mut self, mode: u32) {
-        // upstream: acls.c:146 - user_obj always stripped
+        // upstream: acls.c:148 - user_obj always stripped
         self.user_obj = NO_ENTRY;
 
         if self.mask_obj == NO_ENTRY {
-            // upstream: acls.c:147-148 - no mask means group_obj is redundant
+            // upstream: acls.c:149-150 - no mask means group_obj is redundant
             self.group_obj = NO_ENTRY;
         } else {
             let group_perms = ((mode >> 3) & 7) as u8;
-            // upstream: acls.c:150-152
+            // upstream: acls.c:152-154
             if self.group_obj == group_perms {
                 self.group_obj = NO_ENTRY;
             }
-            // upstream: acls.c:153-156 - mask stripped when it matches group perms
+            // upstream: acls.c:155-158 - mask stripped when it matches group perms
             // and named entries exist
             if !self.names.is_empty() && self.mask_obj == group_perms {
                 self.mask_obj = NO_ENTRY;
             }
         }
 
-        // upstream: acls.c:158 - other_obj always stripped
+        // upstream: acls.c:160 - other_obj always stripped
         self.other_obj = NO_ENTRY;
     }
 
@@ -503,16 +503,16 @@ impl RsyncAcl {
     /// `--fake-super` `%aacl` xattr.
     ///
     /// Upstream never condenses at the storage site: `set_rsync_acl()` writes
-    /// `duo_item->racl` verbatim (`acls.c:1235-1238`). The `NO_ENTRY` slots in a
+    /// `duo_item->racl` verbatim (`acls.c:1237-1240`). The `NO_ENTRY` slots in a
     /// stored `%aacl` are the residue of the *wire* round trip the ACL took to
     /// reach the receiver, so an implementation that stores an ACL it never sent
     /// over the wire has to reproduce that round trip explicitly. It is exactly
     /// two steps:
     ///
-    /// 1. the sender's strip (`acls.c:888` `send_acl()` calling
+    /// 1. the sender's strip (`acls.c:890` `send_acl()` calling
     ///    `rsync_acl_strip_perms()`), which blanks the slots recoverable from
     ///    the file mode, and
-    /// 2. the receiver's mask restoration (`acls.c:1000-1007`
+    /// 2. the receiver's mask restoration (`acls.c:1002-1009`
     ///    `recv_rsync_acl()`), which puts back a mask that named entries
     ///    require - for an access ACL from the mode's group bits.
     ///
@@ -530,7 +530,7 @@ impl RsyncAcl {
     /// Default ACLs take no condensing: `send_acl()` strips only `acc_acl`, so
     /// a `%dacl` blob holds the fully populated ACL.
     pub fn condense_for_fake_super_store(&mut self, mode: u32) {
-        // upstream: acls.c:1000-1007 recv_rsync_acl() - "Mask must be non-empty
+        // upstream: acls.c:1002-1009 recv_rsync_acl() - "Mask must be non-empty
         // with lists", and for SMB_ACL_TYPE_ACCESS the replacement value is
         // `(mode >> 3) & 7` rather than the OR of the named entries' bits.
         let restore_mask = |acl: &mut Self| {
@@ -550,10 +550,10 @@ impl RsyncAcl {
     ///
     /// # Upstream Reference
     ///
-    /// Mirrors `rsync_acl_equal()` in `acls.c` lines 195-202.
+    /// Mirrors `rsync_acl_equal()` in `acls.c` lines 197-204.
     #[must_use]
     pub fn equal(&self, other: &Self) -> bool {
-        // upstream: acls.c:197-201 - all four permission objects plus the named
+        // upstream: acls.c:199-203 - all four permission objects plus the named
         // entries must match (ida_entries_equal compares count and each
         // (access, id) pair in order).
         self.user_obj == other.user_obj
@@ -583,20 +583,20 @@ impl RsyncAcl {
     ///
     /// # Upstream Reference
     ///
-    /// Mirrors `rsync_acl_equal_enough()` in `acls.c` lines 209-228.
+    /// Mirrors `rsync_acl_equal_enough()` in `acls.c` lines 211-230.
     #[must_use]
     pub fn equal_enough(&self, other: &Self, mode: u32) -> bool {
-        // upstream: acls.c:212-213 - one has a mask and the other doesn't.
+        // upstream: acls.c:214-215 - one has a mask and the other doesn't.
         // NO_ENTRY (0x80) is the sole bit distinguishing a real perm (0-7)
         // from an absent entry, so the XOR isolates a mask/no-mask mismatch.
         if (self.mask_obj ^ other.mask_obj) & NO_ENTRY != 0 {
             return false;
         }
 
-        // upstream: acls.c:215-226 - when there's a mask, the group_obj
+        // upstream: acls.c:217-228 - when there's a mask, the group_obj
         // becomes an extended entry and must be compared.
         if self.mask_obj != NO_ENTRY {
-            // upstream: acls.c:217-225 - a condensed ACL with a mask omits
+            // upstream: acls.c:219-227 - a condensed ACL with a mask omits
             // group_obj only when it equalled the mask, hence also the mode's
             // group bits; recover that comparison from the mode. Otherwise
             // compare the group_obj values directly.
@@ -609,7 +609,7 @@ impl RsyncAcl {
             }
         }
 
-        // upstream: acls.c:227 - ida_entries_equal: the named user/group
+        // upstream: acls.c:229 - ida_entries_equal: the named user/group
         // entries must have equal count and equal (access, id) pairs. The
         // resolved name is not part of the comparison.
         if self.names.len() != other.names.len() {
@@ -679,7 +679,7 @@ impl AclCache {
     ///
     /// # Upstream Reference
     ///
-    /// See `acls.c:find_matching_rsync_acl()` lines 452-474 - the same
+    /// See `acls.c:find_matching_rsync_acl()` lines 454-476 - the same
     /// resume-at-last-match cursor over `racl_list`, matching with
     /// [`RsyncAcl::equal`] (`rsync_acl_equal()`), which ignores entry names.
     fn find_matching(
@@ -753,7 +753,7 @@ impl AclCache {
     /// taken from `source` keeps up as `source` grows.
     ///
     /// Both caches only ever append, like upstream's `access_acl_list` and
-    /// `default_acl_list` (`acls.c:94-95`), so the entries this copy holds are
+    /// `default_acl_list` (`acls.c:96-97`), so the entries this copy holds are
     /// `source`'s first ones and only the tail is new.
     pub fn extend_from(&mut self, source: &Self) {
         let access = source.access_acls.get(self.access_acls.len()..);
@@ -768,7 +768,7 @@ impl AclCache {
     ///
     /// Used by the sender to feed each named entry's user/group id into the
     /// shared uid/gid id-list, mirroring upstream `add_uid`/`add_gid` in
-    /// `send_ida_entries` (`acls.c:821-826`).
+    /// `send_ida_entries` (`acls.c:823-828`).
     pub fn iter_acls(&self) -> impl Iterator<Item = &RsyncAcl> {
         self.access_acls.iter().chain(self.default_acls.iter())
     }

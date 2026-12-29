@@ -134,8 +134,8 @@ mod tests {
     /// (under implied `--relative`) mirroring its absolute path on the
     /// destination.
     ///
-    /// upstream: `options.c:2719 filesfrom_fd = open_no_attacker_symlinks(files_from, ...)`,
-    /// `flist.c:2787-2809` send_file_list() walking the open fd.
+    /// upstream: `options.c:3184 filesfrom_fd = open_no_attacker_symlinks(files_from, ...)`,
+    /// `flist.c:2875-2897` send_file_list() walking the open fd.
     #[test]
     fn generator_config_sets_files_from_path_for_local_file_push() {
         use super::super::super::config::FilesFromSource;
@@ -160,7 +160,7 @@ mod tests {
 
     /// SSH push with stdin-sourced `--files-from`: the local sender reads
     /// filenames from its standard input. The transfer crate signals this with
-    /// the sentinel path "-" mirroring upstream's `options.c:2677-2678
+    /// the sentinel path "-" mirroring upstream's `options.c:3142-3143
     /// filesfrom_fd = 0` assignment.
     #[test]
     fn generator_config_sets_files_from_path_for_stdin_push() {
@@ -185,7 +185,7 @@ mod tests {
     /// SSH push with remote-sourced `--files-from`: the local sender consumes
     /// the list bytes forwarded by the remote receiver over the wire. The
     /// transfer crate's protocol stream is the "-" sentinel here too;
-    /// upstream wires this via `main.c:1387-1388 filesfrom_fd = f_in`.
+    /// upstream wires this via `main.c:1505-1506 filesfrom_fd = f_in`.
     #[test]
     fn generator_config_sets_files_from_stdin_for_remote_push() {
         use super::super::super::config::FilesFromSource;
@@ -291,7 +291,7 @@ mod tests {
         #[cfg(unix)]
         #[test]
         fn maps_exit_255_raw_not_command_failed() {
-            // upstream: main.c:226 wait_process_with_flush() returns
+            // upstream: main.c:248 wait_process_with_flush() returns
             // WEXITSTATUS raw. An SSH connection failure exits 255, which must
             // propagate as 255, not collapse to RERR_CMD_FAILED (124).
             let status = exit_status_for_code(255);
@@ -317,7 +317,7 @@ mod tests {
         #[cfg(unix)]
         #[test]
         fn maps_unknown_exit_code_to_raw_other() {
-            // upstream: main.c:226 - an arbitrary remote status (e.g. a remote
+            // upstream: main.c:248 - an arbitrary remote status (e.g. a remote
             // rsync/command exiting 42) is propagated verbatim, not collapsed
             // to RERR_PARTIAL (23).
             let status = exit_status_for_code(42);
@@ -329,7 +329,7 @@ mod tests {
         #[cfg(unix)]
         #[test]
         fn maps_signal_killed_to_terminated() {
-            // upstream: main.c:221-222 - a child killed by a signal without a
+            // upstream: main.c:243-244 - a child killed by a signal without a
             // core dump maps to RERR_TERMINATED (16), not RERR_CMD_KILLED.
             let mut child = std::process::Command::new("sh")
                 .arg("-c")
@@ -342,7 +342,7 @@ mod tests {
 
         #[test]
         fn cleanup_ignores_a_signal_killed_child() {
-            // upstream: cleanup.c:146-152 - an aborting client folds in
+            // upstream: cleanup.c:165-170 - an aborting client folds in
             // WEXITSTATUS(status), which is 0 for a signalled child, so the
             // local failure code (e.g. RERR_STREAMIO) stands instead of
             // RERR_TERMINATED.
@@ -356,7 +356,7 @@ mod tests {
 
         #[test]
         fn cleanup_keeps_a_normal_exit_status_raw() {
-            // upstream: cleanup.c:148-152 - a normal exit still competes
+            // upstream: cleanup.c:167-170 - a normal exit still competes
             // worst-wins with its raw status.
             for code in [12, 23, 255] {
                 assert_eq!(

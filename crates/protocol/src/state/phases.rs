@@ -17,10 +17,10 @@ pub struct Negotiation {
     pub protocol_version: Option<u32>,
     /// The checksum seed, if set.
     ///
-    /// upstream: `options.c:151` declares `int checksum_seed`, so the seed is
+    /// upstream: `options.c:170` declares `int checksum_seed`, so the seed is
     /// signed end to end and half its domain is negative.
-    /// `options.c:861` parses it with POPT_ARG_INT.
-    /// `compat.c:825` puts it on the wire with `write_int(f_out, checksum_seed)`.
+    /// `options.c:913` parses it with POPT_ARG_INT.
+    /// `compat.c:850` puts it on the wire with `write_int(f_out, checksum_seed)`.
     pub checksum_seed: Option<i32>,
 }
 
@@ -31,7 +31,7 @@ pub struct FileList {
     pub protocol_version: u32,
     /// The checksum seed for the session.
     ///
-    /// upstream: `options.c:151` `int checksum_seed` - signed.
+    /// upstream: `options.c:170` `int checksum_seed` - signed.
     pub checksum_seed: i32,
     /// The number of files in the list, if known.
     pub file_count: Option<usize>,
@@ -44,7 +44,7 @@ pub struct Transfer {
     pub protocol_version: u32,
     /// The checksum seed for the session.
     ///
-    /// upstream: `options.c:151` `int checksum_seed` - signed.
+    /// upstream: `options.c:170` `int checksum_seed` - signed.
     pub checksum_seed: i32,
     /// The total number of files to transfer.
     pub file_count: usize,

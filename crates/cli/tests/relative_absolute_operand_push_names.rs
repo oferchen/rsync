@@ -2,10 +2,10 @@
 //! their leading slash, and prints them that way.
 //!
 //! Without a `/./` pivot the whole cleaned operand is the name sent
-//! (`flist.c:2887-2888`, `fn = fbuf`), so `-R /a/src/` sends `/a`, `/a/src`
+//! (`flist.c:2964-2965`, `fn = fbuf`), so `-R /a/src/` sends `/a`, `/a/src`
 //! and `/a/src/f`. The sender sorts without stripping the root
-//! (`flist.c:3070`), and the receiver sorts the names as they arrived and
-//! strips the slash afterwards (`flist.c:3316-3319`, `flist.c:3662-3674`). On a
+//! (`flist.c:3162`), and the receiver sorts the names as they arrived and
+//! strips the slash afterwards (`flist.c:3408-3411`, `flist.c:3754-3766`). On a
 //! push the client is the sender, so its `-i` rows and `--out-format` `%n`
 //! read `/a/src/f`; on a pull the client is the receiver and prints `a/src/f`.
 //! Either way the files land at `dst/a/src/f`.
@@ -179,7 +179,7 @@ fn push_rows_keep_the_leading_slash() {
     }
 }
 
-/// `%n` is the sender's name; `%f` drops one leading slash (`log.c:747-748`).
+/// `%n` is the sender's name; `%f` drops one leading slash (`log.c:942-943`).
 #[test]
 fn push_out_format_name_keeps_the_slash_and_full_path_drops_it() {
     for (pairing, client, server) in pairings() {
@@ -226,7 +226,7 @@ fn pull_rows_show_the_stripped_names() {
 }
 
 /// NON-VACUITY: a `/./` pivot moves the name past the marker
-/// (`flist.c:2874-2884`), so the same absolute operand sends unrooted names.
+/// (`flist.c:2951-2961`), so the same absolute operand sends unrooted names.
 /// Without this cell the push cells would also pass if every `-R` name gained
 /// a slash.
 #[test]
@@ -256,7 +256,7 @@ fn a_pivoted_absolute_operand_sends_unrooted_names() {
 /// An absolute and a relative operand in one push: the two sides must sort the
 /// list the same way or every index past the first difference names another
 /// file. rsync 3.5.2 sorts with the slashes in place, which puts the rooted
-/// names ahead of `abc` (`flist.c:3319`, `flist.c:3861-3864`); sorting the
+/// names ahead of `abc` (`flist.c:3411`, `flist.c:3953-3956`); sorting the
 /// stripped names would put `abc` first. Checked with and without incremental
 /// recursion, which number the list differently.
 #[test]

@@ -93,8 +93,8 @@ impl LocalCopyOptions {
 
     /// Reports whether extraneous destination files should be removed.
     ///
-    /// Always `false` under `--list-only`: upstream generator.c:406
-    /// `do_delete_pass()` returns early on `list_only` and generator.c:2789
+    /// Always `false` under `--list-only`: upstream generator.c:432
+    /// `do_delete_pass()` returns early on `list_only` and generator.c:3326
     /// skips the during sweep, so a listing never examines the destination.
     #[must_use]
     pub const fn delete_extraneous(&self) -> bool {
@@ -122,10 +122,10 @@ impl LocalCopyOptions {
     /// receiver's phase-2 `MSG_DONE`, by which point `handle_delayed_updates()`
     /// has renamed everything and dropped each staging directory.
     ///
-    /// upstream: compat.c:684-689 - `delete_mode` with no `--delete-WHEN`
+    /// upstream: compat.c:699-704 - `delete_mode` with no `--delete-WHEN`
     /// resolves to `delete_during = 1` at protocol >= 30, and `delay_updates`
-    /// is not consulted; generator.c:2873-2893 is the barrier and 2899-2902
-    /// the late passes it guards; generator.c:1924-1928 is the during sweep.
+    /// is not consulted; generator.c:3417-3443 is the barrier and 2899-2902
+    /// the late passes it guards; generator.c:2362-2366 is the during sweep.
     pub const fn delete_timing(&self) -> Option<DeleteTiming> {
         if self.delete_extraneous() {
             Some(self.delete_timing)
@@ -331,7 +331,7 @@ mod tests {
     /// `--delay-updates` must not change the delete schedule.
     ///
     /// Upstream resolves a bare `--delete` to delete-during without consulting
-    /// `delay_updates` (compat.c:683-688), so `--delete --delay-updates` sweeps
+    /// `delay_updates` (compat.c:699-704), so `--delete --delay-updates` sweeps
     /// exactly like `--delete`. Promoting it to `After` here would silently
     /// give the user `--delete-after` semantics they did not ask for, which is
     /// observable: the `deleting` lines move to the end of the output.

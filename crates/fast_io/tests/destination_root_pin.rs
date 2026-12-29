@@ -2,7 +2,7 @@
 //! every later open of it by its spelling is answered with the descriptor the
 //! walk produced - oc's form of upstream's `fchdir()` into the destination.
 //!
-//! upstream: `rsync-3.5.2/util1.c:1363-1393` and `:1450-1466` `change_dir()`.
+//! upstream: `util1.c:1485-1515` and `:1572-1588` `change_dir()`.
 #![cfg(unix)]
 
 use std::fs;
@@ -135,7 +135,7 @@ impl Drop for PinGuard {
 /// A basis named beneath the pinned destination opens from the entered
 /// directory after a swap, never from where the swapped-in symlink points:
 /// upstream opens it by a name relative to the cwd `change_dir()` entered
-/// (`rsync-3.5.2/receiver.c:1086-1093`). This is the `--partial-dir`,
+/// (`receiver.c:1225-1230`). This is the `--partial-dir`,
 /// `--fuzzy` and backup basis open of the network receiver.
 #[test]
 fn a_basis_beneath_the_pin_opens_from_the_entered_directory() {
@@ -178,8 +178,8 @@ fn open_read_resolves_from_the_entered_directory() {
 }
 
 /// `open_read` refuses a symlink leaf, as upstream's basis and pre-image
-/// opens carry `O_NOFOLLOW` (`rsync-3.5.2/syscall.c:4084`,
-/// `rsync-3.5.2/util1.c:411-412`): a planted leaf link cannot hand the reader
+/// opens carry `O_NOFOLLOW` (`syscall.c:4662`,
+/// `util1.c:497-498`): a planted leaf link cannot hand the reader
 /// a file outside the entered directory.
 #[test]
 fn open_read_refuses_a_symlink_leaf() {
@@ -197,7 +197,7 @@ fn open_read_refuses_a_symlink_leaf() {
 
 /// `read_dir` lists the entered directory after a swap, with each entry's own
 /// `lstat`, as upstream's `--fuzzy` dirlist does
-/// (`rsync-3.5.2/generator.c:2230`).
+/// (`generator.c:2665`).
 #[test]
 fn read_dir_lists_the_entered_directory() {
     let (_temp, base, dest) = layout();
@@ -281,7 +281,7 @@ fn outside_entries(base: &Path) -> usize {
 /// A single-file destination's confinement root is the file itself, so its
 /// temp file and final name are not beneath it. They are entries of the
 /// parent the receiver entered and pinned (upstream `change_dir#3`,
-/// `rsync-3.5.2/main.c:865-868`), and resolve from it: after that parent is
+/// `main.c:919-922`), and resolve from it: after that parent is
 /// swapped for the operator's own symlink - which the ownership walk would
 /// follow - the commit still lands in the parent that was entered.
 #[test]

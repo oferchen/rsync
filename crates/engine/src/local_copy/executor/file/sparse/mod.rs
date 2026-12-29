@@ -148,10 +148,10 @@ impl SparseRegion {
 /// Shortest zero run inside a written chunk that becomes a hole.
 ///
 /// Upstream `write_sparse()` scans the whole chunk it is handed and defers an
-/// interior zero run only when it is at least this long (`fileio.c:163`,
+/// interior zero run only when it is at least this long (`fileio.c:169`,
 /// `if (z < SPARSE_WRITE_SIZE)`); shorter runs stay in the surrounding data
 /// span, which goes out in one write. The chunk's leading and trailing runs
-/// are deferred at any length (`fileio.c:134-137`). Using the same threshold
+/// are deferred at any length (`fileio.c:137-140`). Using the same threshold
 /// is what gives allocated-block parity with upstream.
 ///
 /// Matches upstream rsync's `SPARSE_WRITE_SIZE` (1024) in `rsync.h`.

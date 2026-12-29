@@ -5,10 +5,10 @@
 //! that sends them also sends the files, so a name they match is no sign of a
 //! misbehaving sender.
 //!
-//! upstream: options.c:2730-2731 sets `trust_sender_filter` for `trust_sender
-//! || am_server || read_batch`, and flist.c:1367-1371 refuses an excluded name
+//! upstream: options.c:3218-3219 sets `trust_sender_filter` for `trust_sender
+//! || am_server || read_batch`, and flist.c:1386-1390 refuses an excluded name
 //! only without it. The refusal stays for a client that pulls, and a module's
-//! own `exclude` still refuses each file it hides (generator.c:1700-1711).
+//! own `exclude` still refuses each file it hides (generator.c:2041-2052).
 //!
 //! Every cell asserts the rsync 3.5.2 result. When the 3.5.2 oracle resolves
 //! (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required under `OC_RSYNC_UPSTREAM_COMPAT=1`),

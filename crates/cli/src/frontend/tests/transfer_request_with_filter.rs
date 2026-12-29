@@ -13,7 +13,7 @@ fn transfer_request_with_filter_excludes_patterns() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); -r walks source/ so the
+        // recurse defaults to 0 (options.c:122); -r walks source/ so the
         // filter rules are actually exercised, mirroring upstream.
         OsString::from("--recursive"),
         OsString::from("--filter"),
@@ -43,7 +43,7 @@ fn transfer_request_with_filter_clear_resets_rules() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); -r walks source/ so the
+        // recurse defaults to 0 (options.c:122); -r walks source/ so the
         // filter rules are actually exercised, mirroring upstream.
         OsString::from("--recursive"),
         OsString::from("--filter"),
@@ -80,7 +80,7 @@ fn transfer_request_with_filter_merge_applies_rules() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); -r walks source/ so the
+        // recurse defaults to 0 (options.c:122); -r walks source/ so the
         // filter rules are actually exercised, mirroring upstream.
         OsString::from("--recursive"),
         OsString::from("--filter"),
@@ -116,7 +116,7 @@ fn transfer_request_with_filter_merge_clear_resets_rules() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); -r walks source/ so the
+        // recurse defaults to 0 (options.c:122); -r walks source/ so the
         // filter rules are actually exercised, mirroring upstream.
         OsString::from("--recursive"),
         OsString::from("--filter"),
@@ -165,7 +165,7 @@ fn transfer_request_with_filter_protect_preserves_destination_entry() {
     assert!(copied_root.join("keep.txt").exists());
 }
 
-/// upstream: exclude.c:1619-1627 `parse_filter_file()` bounds the merge nesting
+/// upstream: exclude.c:1634-1642 `parse_filter_file()` bounds the merge nesting
 /// DEPTH at `MAX_MERGE_DEPTH` (exclude.c:168) rather than detecting a cycle, and
 /// exits `RERR_FILEIO` under `XFLG_FATAL_ERRORS`.
 ///
@@ -198,7 +198,7 @@ fn transfer_request_with_filter_merge_bounds_include_depth() {
 
     assert_eq!(
         code, 11,
-        "upstream: exclude.c:1626 exit_cleanup(RERR_FILEIO)"
+        "upstream: exclude.c:1641 exit_cleanup(RERR_FILEIO)"
     );
     assert!(stdout.is_empty());
     let rendered = String::from_utf8_lossy(&stderr);
@@ -305,7 +305,7 @@ fn transfer_request_with_filter_merge_bang_clears_parent_cli_rule() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); -r walks source/ so the
+        // recurse defaults to 0 (options.c:122); -r walks source/ so the
         // filter rules are actually exercised, mirroring upstream.
         OsString::from("--recursive"),
         OsString::from("--filter"),
@@ -351,7 +351,7 @@ fn transfer_request_with_filter_nested_merge_bang_clears_outer_scope() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); -r walks source/ so the
+        // recurse defaults to 0 (options.c:122); -r walks source/ so the
         // filter rules are actually exercised, mirroring upstream.
         OsString::from("--recursive"),
         OsString::from("--filter"),
@@ -391,7 +391,7 @@ fn transfer_request_with_exclude_from_bang_clears_parent_cli_rule() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); -r walks source/ so the
+        // recurse defaults to 0 (options.c:122); -r walks source/ so the
         // filter rules are actually exercised, mirroring upstream.
         OsString::from("--recursive"),
         OsString::from("--filter"),
@@ -438,7 +438,7 @@ fn transfer_request_with_cvsignore_bang_wipes_default_cvs_patterns() {
 
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        // recurse defaults to 0 (options.c:117); -r walks source/ so the
+        // recurse defaults to 0 (options.c:122); -r walks source/ so the
         // cvs-exclude rules are actually exercised, mirroring upstream.
         OsString::from("--recursive"),
         OsString::from("--cvs-exclude"),

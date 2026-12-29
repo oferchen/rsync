@@ -100,7 +100,7 @@ impl FilterSet {
             // upstream: exclude.c:1013 rule_matches() - an `x`-modifier rule
             // matches xattr names only, never a path. Route it into its own
             // chain instead of dropping it so `--filter='-x user.foo'` can be
-            // honoured by xattr-name matching (upstream: xattrs.c:262-263).
+            // honoured by xattr-name matching (upstream: xattrs.c:265-266).
             if rule.is_xattr_only() {
                 // `CompiledXattrRule` owns which actions carry an xattr
                 // decision: the four side-bound spellings all collapse onto
@@ -194,7 +194,7 @@ impl FilterSet {
     ///
     /// Callers gate xattr-name filtering on this so a transfer without any `x`
     /// rules keeps upstream's "no `saw_xattr_filter`" fast path (upstream:
-    /// xattrs.c:262 only calls `name_is_excluded` when `saw_xattr_filter`).
+    /// xattrs.c:265 only calls `name_is_excluded` when `saw_xattr_filter`).
     #[must_use]
     pub fn has_xattr_rules(&self) -> bool {
         !self.inner.xattr.is_empty()
@@ -207,7 +207,7 @@ impl FilterSet {
     /// never affect the verdict. Evaluation is first-match-wins and a name that
     /// matches no rule is allowed. Mirrors upstream rsync's
     /// `name_is_excluded(name, NAME_IS_XATTR, ALL_FILTERS)` (exclude.c:1109,
-    /// consulted from xattrs.c:263).
+    /// consulted from xattrs.c:266).
     #[must_use]
     pub fn xattr_name_allowed(&self, name: &str, side: XattrSide) -> bool {
         self.inner.xattr_name_allowed(name, side)
@@ -233,7 +233,7 @@ impl FilterSet {
     /// This is the predicate for a one-shot check against a name no traversal
     /// will revisit - upstream's `check_filter()` over the daemon filter list,
     /// as `get_local_name()` applies it to the client's destination argument
-    /// (main.c:713-750). A name matching no rule is allowed, matching
+    /// (main.c:742-779). A name matching no rule is allowed, matching
     /// upstream's `return 0`.
     ///
     /// Unlike [`Self::allows`] (which assumes a single-path API caller with no
@@ -272,7 +272,7 @@ impl FilterSet {
     /// [`Self::allows_during_traversal`] for a name held as raw bytes - a
     /// received file-list name. The bytes are matched as given on every
     /// platform: upstream's `check_server_filter()` sees the received
-    /// `thisname` itself (flist.c:1371), so a `\` in it is a name byte.
+    /// `thisname` itself (flist.c:1390), so a `\` in it is a name byte.
     #[must_use]
     pub fn allows_name_during_traversal(&self, name: &[u8], is_dir: bool) -> bool {
         self.inner.transfer_allowed_name(name, is_dir)

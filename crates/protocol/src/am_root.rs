@@ -2,10 +2,10 @@
 
 /// Upstream's `am_root`, reduced to the three cases its code tests.
 ///
-/// upstream: options.c:671-673 - `--super` stores 2, `--no-super` 0 and
+/// upstream: options.c:703-705 - `--super` stores 2, `--no-super` 0 and
 /// `--fake-super` -1 in the same variable, so the last one given wins;
-/// main.c:1877 sets the euid default and main.c:315 resets it to the euid
-/// after `--copy-as`; clientserver.c:1202-1207 forces -1 for a daemon module
+/// main.c:2090 sets the euid default and main.c:337 resets it to the euid
+/// after `--copy-as`; clientserver.c:1238-1243 forces -1 for a daemon module
 /// with `fake super = yes`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AmRoot {
@@ -60,7 +60,7 @@ impl AmRoot {
 mod tests {
     use super::AmRoot;
 
-    /// options.c:671-673 and main.c:1877: the flags pick the value and the
+    /// options.c:703-705 and main.c:2090: the flags pick the value and the
     /// euid only fills in when neither `--super` nor `--no-super` was given;
     /// `--fake-super` is negative whatever the euid.
     #[test]

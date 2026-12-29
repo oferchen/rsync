@@ -13,7 +13,7 @@ use std::sync::Once;
 
 /// Emits a one-time warning that ACLs are not supported on this platform.
 ///
-/// upstream: `options.c:2019` - "ACLs are not supported on this %s\n".
+/// upstream: `options.c:2304` - "ACLs are not supported on this %s\n".
 fn warn_acl_unsupported() {
     static WARN_ONCE: Once = Once::new();
     WARN_ONCE.call_once(|| {
@@ -102,7 +102,7 @@ pub fn store_acls_via_fake_super(
 /// Platforms without POSIX default-ACL support fall straight through to the
 /// `ACCESSPERMS & ~umask` baseline; no `--debug=ACL` line is emitted because
 /// upstream guards `default_perms_for_dir` behind `#ifdef SUPPORT_ACLS`
-/// (`generator.c:1738-1741`).
+/// (`generator.c:2123-2126`).
 #[allow(clippy::module_name_repetitions)]
 #[must_use]
 pub fn default_perms_for_dir(_dir: &Path, orig_umask: u32) -> u32 {

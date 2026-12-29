@@ -1,7 +1,7 @@
 // Which directories a recorded batch marks as listed without their contents.
 //
 // A replay with `--delete` empties every directory that lacks the mark of what
-// the batch does not list (generator.c:417), so a missing mark loses files.
+// the batch does not list (generator.c:443), so a missing mark loses files.
 
 /// Records a copy of `operand` (below the source) and returns
 /// `(name, top_dir, content_dir)` for every directory of the batch. The source
@@ -84,8 +84,8 @@ fn directory_flags(name: &str, top_dir: bool, content_dir: bool) -> (String, boo
     (name.to_string(), top_dir, content_dir)
 }
 
-/// Without `-r` only an operand that ends in a slash is entered (flist.c:2762,
-/// :3003-3024).
+/// Without `-r` only an operand that ends in a slash is entered (flist.c:2839,
+/// :3090-3116).
 #[test]
 fn a_batch_marks_directories_that_dirs_does_not_enter() {
     let options = || LocalCopyOptions::default().recursive(false).dirs(true);
@@ -116,11 +116,11 @@ fn a_batch_marks_directories_that_dirs_does_not_enter() {
         );
     }
     // Below protocol 30 there is no such mark: the directory is just not a top
-    // directory, which is where a replay starts to delete (flist.c:1486-1505).
+    // directory, which is where a replay starts to delete (flist.c:1505-1524).
     assert!(!recorded_directory_flags(29, "/sub", options())[0].1);
 }
 
-/// A single `-x` lists a mount point without its contents (flist.c:1727-1730).
+/// A single `-x` lists a mount point without its contents (flist.c:1786-1789).
 #[test]
 fn a_batch_marks_a_mount_point_that_one_file_system_does_not_enter() {
     let options = LocalCopyOptions::default().one_file_system(true);

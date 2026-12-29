@@ -175,7 +175,7 @@ impl ChannelReader {
     /// period, a budget of [`SSH_GOODBYE_TIMEOUT`] never expires before it
     /// reports.
     ///
-    /// upstream: `main.c:198` `wait_process_with_flush()` reaps the ssh child;
+    /// upstream: `main.c:220` `wait_process_with_flush()` reaps the ssh child;
     /// this is the embedded transport's equivalent.
     #[must_use]
     pub fn wait_for_remote_exit(&mut self, budget: Duration) -> Option<RemoteExit> {
@@ -303,7 +303,7 @@ pub fn connect_and_exec(
 ///
 /// The peer `rsync --server` writes the diagnostics it does not frame into the
 /// multiplexed protocol stream - notably the `--append-verify` phase-1 `failed
-/// verification` warning, which upstream routes to fd2 (`log.c:421` maps
+/// verification` warning, which upstream routes to fd2 (`log.c:610` maps
 /// `FWARNING` to stderr) rather than sending a `MSG_WARNING` - to its stderr,
 /// which arrives on the channel as extended data. Forwarding the stderr stream
 /// verbatim mirrors the subprocess transport, whose ssh child inherits our
@@ -903,7 +903,7 @@ mod tests {
     /// forwarded to the local stderr verbatim: this is the byte the embedded
     /// (russh) push transport dropped, so upstream's `--append-verify` phase-1
     /// `failed verification` warning never reached the operator while the
-    /// subprocess ssh transport surfaced it (`log.c:341` routes `FWARNING` to
+    /// subprocess ssh transport surfaced it (`log.c:610` routes `FWARNING` to
     /// fd2). Pins that parity at the routing boundary that carries the warning.
     #[test]
     fn forward_remote_stderr_writes_stderr_stream_verbatim() {
@@ -1643,7 +1643,7 @@ mod remote_exit_tests {
         (exit, stderr)
     }
 
-    /// upstream: main.c:226 - a remote rsync exiting 23 (RERR_PARTIAL) is
+    /// upstream: main.c:248 - a remote rsync exiting 23 (RERR_PARTIAL) is
     /// reported verbatim; the status arrives after EOF, so this also pins that
     /// the bridge keeps reading past EOF.
     #[tokio::test]
@@ -1755,7 +1755,7 @@ mod remote_exit_tests {
         assert_eq!(exit, Some(RemoteExit::Status(127)));
     }
 
-    /// upstream: main.c:215-224 - a command killed by a signal is reported as
+    /// upstream: main.c:237-246 - a command killed by a signal is reported as
     /// such, with its core-dump flag.
     #[tokio::test]
     async fn exit_signal_is_recorded_with_core_dump_flag() {

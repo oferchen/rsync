@@ -10,7 +10,7 @@
 ///
 /// upstream: loadparm.c `Vars` - one block shared by every file the parse
 /// reads. `Clone` is upstream's `]push`: `&include` saves a copy and restores it
-/// afterwards (loadparm.c:do_section:598-614).
+/// afterwards (loadparm.c:do_section:616-632).
 #[derive(Clone)]
 struct GlobalParseState {
     global_refuse_directives: Vec<(Vec<String>, ConfigDirectiveOrigin)>,
@@ -22,14 +22,14 @@ struct GlobalParseState {
     /// also seeds. Upstream's `log file` is `P_LOCAL` (daemon-parm.txt:35) but
     /// `FN_LOCAL_STRING(lp_log_file, log_file)` falls back to the global value
     /// at `module_id < 0`, and `daemon_main` calls `log_init(0)`
-    /// (clientserver.c:1789) at STARTUP - so the global value opens a
+    /// (clientserver.c:1940) at STARTUP - so the global value opens a
     /// daemon-wide log before any module is selected. Recording it only as a
     /// module default would lose every pre-module diagnostic.
     log_file: Option<(PathBuf, ConfigDirectiveOrigin)>,
     /// Daemon-wide `timeout`, kept separately from the per-module default it
     /// also seeds. `timeout` is `P_LOCAL` (daemon-parm.txt:52), but
     /// `daemon_handshake_timeout(-1)` reads `lp_timeout(-1)`, the GLOBAL value,
-    /// at clientserver.c:1441, before any module has been selected, to bound the
+    /// at clientserver.c:1535, before any module has been selected, to bound the
     /// pre-module handshake. Recording it only as a module default leaves that
     /// phase with nothing to read and silently falls back to the 60s built-in
     /// bound.
@@ -126,9 +126,9 @@ impl GlobalParseState {
     /// Converts the final `Vars` into the parsed result, finalizing every
     /// module section in `sections` against it.
     ///
-    /// upstream: loadparm.c:347-348 - `FN_LOCAL_STRING` falls back to
+    /// upstream: loadparm.c:350-351 - `FN_LOCAL_STRING` falls back to
     /// `Vars.l.<param>` when the section's own copy is NULL, and
-    /// clientserver.c:739 `rsync_module()` performs that lookup when a client picks the
+    /// clientserver.c:777 `rsync_module()` performs that lookup when a client picks the
     /// module, i.e. after `lp_load()` has read the whole file. A global
     /// declared below a `[section]` therefore still supplies a string the
     /// section never had, but never replaces one the section copied or set.

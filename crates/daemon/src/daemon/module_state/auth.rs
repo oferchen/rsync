@@ -5,7 +5,7 @@ use metadata::id_lookup::UserGroupsError;
 /// When a username in `auth users` includes a suffix (`:ro`, `:rw`, or `:deny`),
 /// the access level overrides the module's default read_only/write_only settings.
 ///
-/// upstream: authenticate.c:353-366 `auth_server()` - an `auth users` token
+/// upstream: authenticate.c:435-448 `auth_server()` - an `auth users` token
 /// may carry a `:ro`, `:rw` or `:deny` suffix that controls per-user access
 /// independently of the module's `read only` and `write only` settings.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -17,7 +17,7 @@ pub(crate) enum UserAccessLevel {
     ReadOnly,
     /// Read-write access regardless of module settings.
     ReadWrite,
-    /// Deny access; upstream refuses with "denied by rule" (authenticate.c:408-409).
+    /// Deny access; upstream refuses with "denied by rule" (authenticate.c:499-500).
     Deny,
 }
 
@@ -48,7 +48,7 @@ impl AuthUser {
     ///
     /// It is the bare `@` token: a group rule with an empty pattern, which
     /// upstream tries against the user's group names and never matches
-    /// (authenticate.c:391). A plain empty name would match an empty username.
+    /// (authenticate.c:481). A plain empty name would match an empty username.
     pub(crate) fn nobody() -> Self {
         Self::with_access("@".to_owned(), UserAccessLevel::Default)
     }
@@ -118,7 +118,7 @@ impl GroupMembership for SystemGroupMembership {
 /// not the pattern - to `check_secret()` when looking up an `@group:` secret
 /// line. It is `None` for a plain-username match.
 ///
-/// upstream: authenticate.c:411 `auth_server()` -
+/// upstream: authenticate.c:502 `auth_server()` -
 /// `group_match >= 0 ? auth_uid_groups[group_match] : NULL`.
 pub(crate) struct AuthMatch<'a> {
     /// The matched `auth users` entry, carrying its `:ro`/`:rw`/`:deny` suffix.

@@ -71,7 +71,7 @@ impl NameMapping {
             rules.push(MappingRule { matcher, target });
         }
 
-        // upstream: uidlist.c:550-564 parse_name_map - each rule's target name is
+        // upstream: uidlist.c:583-587 parse_name_map - each rule's target name is
         // resolved on the receiver at parse time via user_to_uid/group_to_gid and
         // stored as a concrete id in the idmap list. An unknown name prints
         // "Unknown --usermap name on receiver: NAME" (FERROR) and the rule is
@@ -94,7 +94,7 @@ impl NameMapping {
     /// is. A name target is looked up on the receiver via the kind-appropriate
     /// NSS call; on success the target is rewritten to the resolved id, on
     /// failure the upstream warning is printed and the caller drops the rule.
-    /// upstream: uidlist.c:550-564 - user_to_uid/group_to_gid, drop on failure.
+    /// upstream: uidlist.c:583-587 - user_to_uid/group_to_gid, drop on failure.
     fn resolve_target(kind: MappingKind, target: &mut MappingTarget) -> bool {
         let MappingTarget::Name(name) = target else {
             return true;
@@ -176,7 +176,7 @@ impl NameMapping {
     /// against `name` - the user/group name the sender carried on the id-list
     /// wire (or inline under INC_RECURSE) - rather than a name re-derived from
     /// the raw id via the receiver's `getpwuid`/`getgrgid`. This mirrors
-    /// upstream `recv_add_id` (uidlist.c:255-270), whose `uidmap`/`gidmap` scan
+    /// upstream `recv_add_id` (uidlist.c:296-311), whose `uidmap`/`gidmap` scan
     /// does `wildmatch(node->u.name, name)` / `strcmp(node->u.name, name)`
     /// against the transmitted `name`, not a receiver-local reverse lookup. A
     /// missing name is normalized to `""` (upstream: `if (!name) name = ""`), so
@@ -216,7 +216,7 @@ impl NameMapping {
     /// See [`Self::resolve_rule_named`]: numeric rules match on the raw sender
     /// id, name/wildcard rules on the wire name. Used by the receiver's id-list
     /// remap and per-entry ownership resolution, mirroring upstream `match_uid`
-    /// (uidlist.c:297-315) which folds the `--usermap` scan into `recv_add_id`.
+    /// (uidlist.c:330-348) which folds the `--usermap` scan into `recv_add_id`.
     pub(crate) fn map_uid_named(
         &self,
         uid: u32,
@@ -231,7 +231,7 @@ impl NameMapping {
     /// Applies the mapping to a GID keyed on the sender-transmitted `name`.
     ///
     /// Group counterpart of [`Self::map_uid_named`], mirroring upstream
-    /// `match_gid` (uidlist.c:317-337).
+    /// `match_gid` (uidlist.c:350-370).
     pub(crate) fn map_gid_named(
         &self,
         gid: u32,

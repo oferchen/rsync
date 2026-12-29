@@ -185,7 +185,7 @@ pub fn check_batch_flags(
 
     // upstream: batch.c:151-156 - `if (recurse) xfer_dirs |= 1; else if
     // (xfer_dirs < 2) xfer_dirs = 0;`. parse_arguments() leaves xfer_dirs at 2
-    // only for `-d` without `-r` (options.c:2323-2329).
+    // only for `-d` without `-r` (options.c:2774-2780).
     if protocol_version < 29 {
         flags.xfer_dirs = flags.recurse || (active.xfer_dirs && !active.recurse);
     }
@@ -226,8 +226,8 @@ pub struct BatchFlags {
     ///
     /// When true, the batch body carries compressed token data and the reader
     /// must decompress it. The codec is always zlib: upstream
-    /// `compat.c:414 getenv_nstr()` pins the compression list to "zlib" while
-    /// `write_batch` is set, and `compat.c:195-196 parse_compress_choice()`
+    /// `compat.c:419 getenv_nstr()` pins the compression list to "zlib" while
+    /// `write_batch` is set, and `compat.c:200-201 parse_compress_choice()`
     /// resolves a bare `do_compression` to CPRES_ZLIB on `--read-batch`.
     pub do_compression: bool,
     /// Bit 9: --iconv [protocol >= 30] - upstream: batch.c:69 `&tweaked_iconv`

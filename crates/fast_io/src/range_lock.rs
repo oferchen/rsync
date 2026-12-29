@@ -1,7 +1,7 @@
 //! Non-blocking exclusive byte-range locks on an open file.
 //!
 //! The daemon claims `max connections` slots with these locks, as upstream
-//! does with `fcntl(F_SETLK)` (util1.c:712-723 `lock_range()`). Every form is
+//! does with `fcntl(F_SETLK)` (util1.c:845-856 `lock_range()`). Every form is
 //! released when the file closes, including when the owning process dies.
 //!
 //! - Linux: an open file description lock (`F_OFD_SETLK`). Upstream's
@@ -11,7 +11,7 @@
 //!   OFD lock belongs to the open file instead: two opens in one process
 //!   conflict, and OFD and `F_SETLK` locks conflict with each other, so an
 //!   upstream daemon sharing the lock file is still excluded.
-//! - Other Unix systems: `F_SETLK`, exactly as upstream (util1.c:722).
+//! - Other Unix systems: `F_SETLK`, exactly as upstream (util1.c:855).
 //! - Windows: `LockFileEx`, whose lock belongs to the file handle, so two
 //!   handles in one process contend like two processes.
 //!
@@ -29,7 +29,7 @@ use std::io;
 /// until `file` is closed. The range may lie beyond the end of the file. A
 /// request interrupted by a signal is retried.
 ///
-/// upstream: util1.c:712-723 `lock_range()` - `F_WRLCK` over `SEEK_SET`,
+/// upstream: util1.c:845-856 `lock_range()` - `F_WRLCK` over `SEEK_SET`,
 /// `offset`, `len`; a held range fails with `EACCES` or `EAGAIN`.
 ///
 /// # Errors

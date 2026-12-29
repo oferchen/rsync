@@ -3,11 +3,11 @@
 //!
 //! `src/./a/b/c` names only `a/b/c`; `a` and `a/b` are sent because the path
 //! needs them. Below protocol 30 `XMIT_TOP_DIR` alone tells the receiver to
-//! delete in a directory (flist.c:1486-1497), so a sender that puts it on an
+//! delete in a directory (flist.c:1505-1516), so a sender that puts it on an
 //! implied parent destroys every other file there, with exit code 0.
 //!
 //! upstream: `send_file_entry()` sends the bit for an implied parent only from
-//! protocol 30 on, together with `XMIT_NO_CONTENT_DIR` (flist.c:735-743).
+//! protocol 30 on, together with `XMIT_NO_CONTENT_DIR` (flist.c:752-760).
 //!
 //! Every cell asserts the rsync 3.5.2 result. When the 3.5.2 oracle resolves
 //! (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required under

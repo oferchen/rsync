@@ -64,7 +64,7 @@ pub(super) fn add_device_args(command: ClapCommand) -> ClapCommand {
         )
         // Paired with `overrides_with` rather than `conflicts_with` because
         // upstream declares both as POPT_ARG_VAL assignments to one variable
-        // (options.c:688-689), so a repeated pair is last-wins, not an error -
+        // (options.c:721-722), so a repeated pair is last-wins, not an error -
         // the same shape `-D` / `--no-D` already uses above.
         .arg(
             Arg::new("drop-devices")

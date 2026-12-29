@@ -3,12 +3,12 @@
 //! Under INC_RECURSE a directory's names arrive in its own sub-list, possibly
 //! long after the walk started. Upstream deletes in a directory only when that
 //! sub-list becomes `cur_flist` and probes only that list
-//! (generator.c:2780-2798, generator.c:347), so a name is never judged before
+//! (generator.c:3317-3335, generator.c:408), so a name is never judged before
 //! its directory's complete list is in hand. These tests pin that scope, the
 //! gates upstream applies before `delete_in_dir()` touches a directory, and the
 //! run-wide state the per-directory deletes share: one `--max-delete` budget
-//! reported once (generator.c:2904-2909), one `NDX_DEL_STATS` tally, and the
-//! sticky `IOERR_GENERAL` guard (generator.c:304-311).
+//! reported once (generator.c:3454-3459), one `NDX_DEL_STATS` tally, and the
+//! sticky `IOERR_GENERAL` guard (generator.c:365-372).
 //!
 //! Every fixture is the same four-segment tree: segment 0 is the root's
 //! sub-list (`.`, `a`, `b`, `c`), and segments 1-3 hold `a/k`, `b/k` and `c/k`,
@@ -131,7 +131,7 @@ fn root_segment_deletes_only_in_the_root() {
 /// A name protects only the entry of the same directory: an `x` the segment
 /// lists under another directory does not shield `a/x`.
 ///
-/// upstream: generator.c:382 `flist_find_ignore_dirness()` compares full
+/// upstream: generator.c:408 `flist_find_ignore_dirness()` compares full
 /// names through `f_name_cmp()`, dirname included.
 #[test]
 fn a_same_named_entry_of_another_directory_protects_nothing() {
@@ -154,8 +154,8 @@ fn a_same_named_entry_of_another_directory_protects_nothing() {
 /// Each segment deletes in its own parent only, and the counts accumulate into
 /// the single tally the goodbye `NDX_DEL_STATS` frame carries.
 ///
-/// upstream: delete.c:241-256 bumps one global `stats.deleted_*`, written once
-/// by main.c:229-242 `write_del_stats()`.
+/// upstream: delete.c:350-365 bumps one global `stats.deleted_*`, written once
+/// by main.c:251-264 `write_del_stats()`.
 #[test]
 fn segment_deletions_accumulate_into_one_tally() {
     let tmp = tempfile::tempdir().unwrap();
@@ -181,8 +181,8 @@ fn segment_deletions_accumulate_into_one_tally() {
 /// counted as skipped, and nothing is reported until the walk ends - then one
 /// warning and `IOERR_DEL_LIMIT`.
 ///
-/// upstream: delete.c:217-218 tests the run-wide `stats.deleted_files`, and
-/// generator.c:2904-2909 reports `skipped_deletes` once after every deletion.
+/// upstream: delete.c:307-308 tests the run-wide `stats.deleted_files`, and
+/// generator.c:3454-3459 reports `skipped_deletes` once after every deletion.
 #[test]
 fn max_delete_budget_spans_segments_and_reports_once() {
     logging::init(logging::VerbosityConfig::from_verbose_level(0));
@@ -254,7 +254,7 @@ impl crate::writer::MsgInfoSender for WarningCapture {
 /// deletion, earlier ones stand, and the notice prints once; `--ignore-errors`
 /// keeps deleting.
 ///
-/// upstream: generator.c:339-346 - the sticky `io_error & IOERR_GENERAL &&
+/// upstream: generator.c:365-372 - the sticky `io_error & IOERR_GENERAL &&
 /// !ignore_errors` test with its static `already_warned`.
 #[test]
 fn io_error_before_a_segment_stops_later_deletes() {
@@ -299,8 +299,8 @@ fn io_error_before_a_segment_stops_later_deletes() {
 /// I/O error: `a`, walked before `b`, is still deleted in. `--hard-links`
 /// reads lists ahead, so there the error counts for `a` too.
 ///
-/// upstream: generator.c:2925-2926 reads the next list only once the current
-/// one is done; generator.c:2858-2864 is the `--hard-links` lookahead.
+/// upstream: generator.c:3376-3377 reads the next list only once the current
+/// one is done; generator.c:3309-3315 is the `--hard-links` lookahead.
 #[test]
 fn a_later_lists_trailer_error_does_not_stop_an_earlier_directory() {
     logging::init(logging::VerbosityConfig::from_verbose_level(0));
@@ -368,7 +368,7 @@ fn a_later_lists_trailer_error_does_not_stop_an_earlier_directory() {
 /// A parent that is not a content directory (an implied `--relative` parent)
 /// is never scanned, and neither is one whose creation failed.
 ///
-/// upstream: generator.c:2877-2886 - `FLAG_MISSING_DIR` skips the directory,
+/// upstream: generator.c:3328-3337 - `FLAG_MISSING_DIR` skips the directory,
 /// and without `FLAG_CONTENT_DIR` it only gets change_local_filter_dir().
 #[test]
 fn non_content_and_failed_parents_are_not_scanned() {
@@ -471,7 +471,7 @@ fn whole_list_sweep_after_reclaim_fails_and_deletes_nothing() {
 /// the root protects a matching entry of a later segment's directory; with the
 /// merge file absent the same entry is deleted (the opposed control).
 ///
-/// upstream: generator.c:349 delete_in_dir() -> change_local_filter_dir()
+/// upstream: generator.c:375 delete_in_dir() -> change_local_filter_dir()
 /// reloads the destination merge files as each sub-list is walked, so a merge
 /// file the walk has already transferred governs every later directory.
 #[test]
@@ -505,8 +505,8 @@ fn rsync_filter_landed_by_an_earlier_segment_protects_a_later_child() {
 /// `--delete-delay` records each segment's victims without unlinking them;
 /// the late site unlinks them all after the walk.
 ///
-/// upstream: generator.c:387-388 remember_delete() inside delete_in_dir(),
-/// generator.c:2899-2900 do_delayed_deletions() after generate_files()'s walk.
+/// upstream: generator.c:413-414 remember_delete() inside delete_in_dir(),
+/// generator.c:3449-3450 do_delayed_deletions() after generate_files()'s walk.
 #[test]
 fn delete_delay_collects_per_segment_and_unlinks_late() {
     let tmp = tempfile::tempdir().unwrap();
@@ -578,9 +578,9 @@ fn per_directory_delete_needs_a_during_walk_mode() {
 /// kept. Gating the delay execution on the error leaves the recorded victims
 /// behind, diverging from upstream.
 ///
-/// upstream: generator.c:339-346 gates delete_in_dir(), which is where
-/// generator.c:351-353 remember_delete() records a delay victim;
-/// generator.c:265-278 do_delayed_deletions() replays every record with no
+/// upstream: generator.c:365-372 gates delete_in_dir(), which is where
+/// generator.c:412-414 remember_delete() records a delay victim;
+/// generator.c:317-339 do_delayed_deletions() replays every record with no
 /// io_error test.
 #[test]
 fn io_error_mid_walk_keeps_delay_victims_recorded_before_it() {

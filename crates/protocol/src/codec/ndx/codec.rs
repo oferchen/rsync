@@ -23,7 +23,7 @@ enum NdxLead {
 
 /// Classifies the leading byte of a modern NDX value.
 ///
-/// Upstream `io.c:2605-2612` - `read_ndx()` first-byte dispatch.
+/// Upstream `io.c:2733-2740` - `read_ndx()` first-byte dispatch.
 #[inline]
 fn classify_ndx_lead(lead: u8) -> NdxLead {
     if lead == 0xFF {
@@ -40,17 +40,17 @@ fn classify_ndx_lead(lead: u8) -> NdxLead {
 ///
 /// This is the single owner of upstream's bound. `read_ndx` accumulates every
 /// arm into a `uint32` and refuses anything above `MAX_INT32` before narrowing
-/// (`io.c:2620-2624`), because the result is used unchecked as a file-list
-/// index; upstream states that reason in its own comment at `io.c:2624-2626`.
+/// (`io.c:2755-2759`), because the result is used unchecked as a file-list
+/// index; upstream states that reason in its own comment at `io.c:2752-2754`.
 ///
 /// The UNSIGNED accumulation is as load-bearing as the bound. Upstream's
-/// operands are `uint32` (`io.c:2612-2616`), where overflow is defined and
+/// operands are `uint32` (`io.c:2747-2751`), where overflow is defined and
 /// wraps into the range this guard then rejects. Performing the same addition
 /// in `i32` panics under Rust's debug overflow checks on bytes a peer fully
 /// controls, so the arithmetic must be unsigned even though the result is not.
 ///
 /// Tagged as a protocol violation so the exit-code mapper yields
-/// `RERR_PROTOCOL` (2), matching `exit_cleanup(RERR_PROTOCOL)` at `io.c:2623`.
+/// `RERR_PROTOCOL` (2), matching `exit_cleanup(RERR_PROTOCOL)` at `io.c:2758`.
 #[inline]
 fn ndx_from_unsigned(unum: u32) -> io::Result<i32> {
     if unum > i32::MAX as u32 {
@@ -64,7 +64,7 @@ fn ndx_from_unsigned(unum: u32) -> io::Result<i32> {
 /// Reconstructs the full 4-byte modern NDX value from the `0xFE`/high-bit form.
 ///
 /// `tag` is the byte whose high bit was set; `b0`, `b1`, `b2` are the three
-/// following bytes. Upstream `io.c:2615-2619`.
+/// following bytes. Upstream `io.c:2743-2747`.
 ///
 /// The masked tag caps this arm at `i32::MAX`, so the bound can never fire
 /// here; it is routed through [`ndx_from_unsigned`] anyway because upstream
@@ -78,7 +78,7 @@ fn decode_ndx_extended_full(tag: u8, b0: u8, b1: u8, b2: u8) -> io::Result<i32> 
 
 /// Reconstructs a modern NDX value from the `0xFE` 2-byte diff form.
 ///
-/// Upstream `io.c:2621`.
+/// Upstream `io.c:2749`.
 #[inline]
 fn decode_ndx_extended_diff(hi: u8, lo: u8, prev_val: i32) -> io::Result<i32> {
     let diff = (u32::from(hi) << 8) | u32::from(lo);
@@ -87,7 +87,7 @@ fn decode_ndx_extended_diff(hi: u8, lo: u8, prev_val: i32) -> io::Result<i32> {
 
 /// Reconstructs a modern NDX value from the single-byte short-diff form.
 ///
-/// Upstream `io.c:2623`.
+/// Upstream `io.c:2751`.
 #[inline]
 fn decode_ndx_short(diff_byte: u8, prev_val: i32) -> io::Result<i32> {
     ndx_from_unsigned(u32::from(diff_byte).wrapping_add(prev_val as u32))
@@ -151,7 +151,7 @@ pub trait NdxCodec {
 ///
 /// # Upstream Reference
 ///
-/// `io.c:2595-2596` (`read_ndx()`; `write_ndx()` does the same at `io.c:2547-2550`):
+/// `io.c:2730-2731` (`read_ndx()`; `write_ndx()` does the same at `io.c:2682-2685`):
 /// ```c
 /// if (protocol_version < 30)
 ///     return read_int(f);
@@ -224,8 +224,8 @@ impl NdxCodec for LegacyNdxCodec {
 ///
 /// # Upstream Reference
 ///
-/// `io.c:2541-2585` - `write_ndx()` function
-/// `io.c:2588-2630` - `read_ndx()` function
+/// `io.c:2676-2720` - `write_ndx()` function
+/// `io.c:2723-2765` - `read_ndx()` function
 #[derive(Debug, Clone)]
 pub struct ModernNdxCodec {
     protocol_version: u8,
@@ -338,11 +338,11 @@ impl NdxCodec for ModernNdxCodec {
             (diff, ndx)
         } else if ndx == NDX_DONE {
             // NDX_DONE is sent as single-byte 0 with no side effects
-            // Upstream io.c:2564-2567
+            // Upstream io.c:2692-2695
             return writer.write_all(&[0x00]);
         } else {
             // All negative index bytes start with 0xFF
-            // Upstream io.c:2568-2573
+            // Upstream io.c:2696-2701
             buf[cnt] = 0xFF;
             cnt += 1;
             let ndx_abs = ndx.wrapping_neg();
@@ -352,12 +352,12 @@ impl NdxCodec for ModernNdxCodec {
         };
 
         // Encode the diff value
-        // Upstream io.c:2575-2590
+        // Upstream io.c:2703-2718
         if diff > 0 && diff < 0xFE {
             buf[cnt] = diff as u8;
         } else if !(0..=0x7FFF).contains(&diff) {
             // Full 4-byte encoding with high bit set
-            // Upstream io.c:2580-2585
+            // Upstream io.c:2708-2713
             buf[cnt] = 0xFE;
             cnt += 1;
             buf[cnt] = ((ndx_positive >> 24) as u8) | 0x80;
@@ -369,7 +369,7 @@ impl NdxCodec for ModernNdxCodec {
             buf[cnt] = (ndx_positive >> 16) as u8;
         } else {
             // 2-byte diff encoding
-            // Upstream io.c:2586-2590
+            // Upstream io.c:2714-2718
             buf[cnt] = 0xFE;
             cnt += 1;
             buf[cnt] = (diff >> 8) as u8;
@@ -402,11 +402,11 @@ impl NdxCodec for ModernNdxCodec {
 
         let num = if b[0] == 0xFE {
             // Extended encoding
-            // Upstream io.c:2613-2621
+            // Upstream io.c:2741-2749
             reader.read_exact(&mut b[..1])?;
             if b[0] & 0x80 != 0 {
                 // 4-byte full value
-                // Upstream io.c:2615-2619
+                // Upstream io.c:2743-2747
                 let high = b[0];
                 reader.read_exact(&mut b[..3])?;
                 decode_ndx_extended_full(high, b[0], b[1], b[2])
@@ -537,9 +537,9 @@ pub fn create_ndx_codec(protocol_version: u8) -> NdxCodecEnum {
 /// are excluded.
 ///
 /// A redo pass legitimately re-emits an already-sent index: upstream
-/// `io.c:write_ndx` imposes no ordering, and `sender.c:469-486` echoes the redo
+/// `io.c:write_ndx` imposes no ordering, and `sender.c:483-500` echoes the redo
 /// NDX via the same `write_ndx_and_attrs` path used for the first send
-/// (`generator.c:2647-2673` `check_for_finished_files()` re-requests the file
+/// (`generator.c:3137-3165` `check_for_finished_files()` re-requests the file
 /// on the redo). Once such a
 /// re-emission is seen the guard latches off, since no monotonic invariant
 /// holds across redo. The tracking is `debug_assert`-only, so release builds
@@ -602,7 +602,7 @@ impl NdxCodec for MonotonicNdxWriter {
     fn write_ndx<W: Write + ?Sized>(&mut self, writer: &mut W, ndx: i32) -> io::Result<()> {
         // Only check positive file indices - negative values are sentinels
         // (NDX_DONE, NDX_FLIST_EOF, NDX_DEL_STATS, NDX_FLIST_OFFSET). A redo
-        // pass re-emits an already-sent index (sender.c:469-486 echoes the redo NDX
+        // pass re-emits an already-sent index (sender.c:483-500 echoes the redo NDX
         // via write_ndx_and_attrs), so a non-increasing value latches the guard
         // off rather than tripping it.
         #[cfg(debug_assertions)]

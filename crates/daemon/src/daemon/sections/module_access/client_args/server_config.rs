@@ -20,11 +20,11 @@ fn determine_server_role(client_args: &[String]) -> ServerRole {
 /// so the `-e.<caps>` capability payload it carries reaches the capability
 /// decoder byte-for-byte.
 ///
-/// upstream: clientserver.c:1232 `limit_output_verbosity(lp_max_verbosity(module_id))`
+/// upstream: clientserver.c:1268 `limit_output_verbosity(lp_max_verbosity(module_id))`
 /// runs after `parse_arguments()` and only lowers the entries of the
-/// `info_levels[]` / `debug_levels[]` output arrays (options.c:546-572); it
+/// `info_levels[]` / `debug_levels[]` output arrays (options.c:575-601); it
 /// leaves `verbose` and the parsed argv untouched. A `level` above
-/// `MAX_VERBOSITY` returns early (options.c:551-552), applying no limit at all.
+/// `MAX_VERBOSITY` returns early (options.c:580-581), applying no limit at all.
 fn limit_output_verbosity(requested: u8, max_verbosity: i32) -> u8 {
     if max_verbosity > i32::from(logging::MAX_VERBOSITY) {
         return requested;
@@ -38,11 +38,11 @@ fn limit_output_verbosity(requested: u8, max_verbosity: i32) -> u8 {
 ///
 /// The requested level is whatever `ParsedServerFlags` counted, and that scan
 /// stops at the `-e` capability separator, so the `v` that
-/// `maybe_add_e_option()` (options.c:3232) always appends inside `-e.<caps>` is
+/// `maybe_add_e_option()` (options.c:3799) always appends inside `-e.<caps>` is
 /// never mistaken for a `-v`. That letter is the client's
 /// `CF_VARINT_FLIST_FLAGS` / negotiated-strings advertisement
-/// (compat.c:750-753); upstream's popt hands everything after `-e` to
-/// `shell_cmd` (options.c:837 `{"rsh", 'e', POPT_ARG_STRING, &shell_cmd, ...}`)
+/// (compat.c:766-769); upstream's popt hands everything after `-e` to
+/// `shell_cmd` (options.c:889 `{"rsh", 'e', POPT_ARG_STRING, &shell_cmd, ...}`)
 /// and only ever `strchr`es it, so nothing here may read it as option letters
 /// and nothing may rewrite it - `cfg.flag_string` stays byte-identical to what
 /// the client sent.
@@ -62,10 +62,10 @@ fn apply_output_verbosity_limit(cfg: &mut ServerConfig, max_verbosity: i32) -> u
 /// forwards `--info=`; `--debug=` arrives only via `-M`) to this
 /// worker's output levels, then clamps them to the module's `max verbosity`.
 ///
-/// upstream: clientserver.c:1164 parses the client argv with
+/// upstream: clientserver.c:1200 parses the client argv with
 /// `parse_arguments()`, whose `OPT_INFO` / `OPT_DEBUG` arms feed
-/// `parse_output_words()` (options.c:1883-1891); as a server it tolerates
-/// words it does not know (options.c:484 `!am_server`). clientserver.c:1223
+/// `parse_output_words()` (options.c:2204-2212); as a server it tolerates
+/// words it does not know (options.c:512 `!am_server`). clientserver.c:1268
 /// then runs `limit_output_verbosity()`, which caps every level - explicit
 /// words included - at what the module's `max verbosity` allows.
 fn apply_forwarded_output_words(client_args: &[String], max_verbosity: i32) -> bool {
@@ -80,9 +80,9 @@ fn apply_forwarded_output_words(client_args: &[String], max_verbosity: i32) -> b
             }
         }
     }
-    // upstream: clientserver.c:1226-1230 - remember an explicit deletion
+    // upstream: clientserver.c:1262-1266 - remember an explicit deletion
     // output request before `max verbosity` clamps `INFO_DEL`; the
-    // `stdout_format` that `INFO_GTE(NAME, 1)` sets (options.c:2576-2579) is
+    // `stdout_format` that `INFO_GTE(NAME, 1)` sets (options.c:2992-2995) is
     // likewise fixed before the clamp.
     let deletions_requested = logging::info_gte(logging::InfoFlag::Del, 1)
         || logging::info_gte(logging::InfoFlag::Name, 1);
@@ -94,10 +94,10 @@ fn apply_forwarded_output_words(client_args: &[String], max_verbosity: i32) -> b
 /// applies in `rsync_module()` after the client argv is parsed.
 ///
 /// - `ignore errors = yes` forces error-tolerant deletion regardless of the
-///   client's flags. upstream: clientserver.c:1197-1198 -
+///   client's flags. upstream: clientserver.c:1233-1234 -
 ///   `if (lp_ignore_errors(module_id)) ignore_errors = 1;`.
 /// - `numeric ids` forces `numeric_ids = -1` for the session. upstream:
-///   clientserver.c:1283-1286 -
+///   clientserver.c:1328-1331 -
 ///   `if (!numeric_ids && (use_chroot ? lp_numeric_ids(module_id) != False &&
 ///   !*lp_name_converter(module_id) : lp_numeric_ids(module_id) == True))
 ///   numeric_ids = -1;`. The directive is a BOOL3 tri-state: under chroot an
@@ -110,21 +110,21 @@ fn apply_forwarded_output_words(client_args: &[String], max_verbosity: i32) -> b
 ///   `NumericIds::DaemonForced`, distinct from the client's explicit
 ///   `NumericIds::Explicit` which also drops the wire list.
 fn apply_module_transfer_directives(module: &ModuleDefinition, cfg: &mut ServerConfig) {
-    // upstream: clientserver.c:825 `module_id = i` - selecting a module makes
+    // upstream: clientserver.c:861 `module_id = i` - selecting a module makes
     // `module_id >= 0` for the rest of the server process, and that is the sole
-    // condition under which `full_fname()` (util1.c:1548-1550) appends
+    // condition under which `full_fname()` (util1.c:1670-1672) appends
     // ` (in MODULE)` after the closing quote of every path it renders into an
     // error or warning. Record the name so the transfer layer reproduces it.
     cfg.connection.daemon_module = Some(module.name.clone());
 
-    // upstream: clientserver.c:904-922,1059 - `module_chdir` is the normalized
+    // upstream: clientserver.c:940-958,1099 - `module_chdir` is the normalized
     // module path and the server `chdir()`s into it before serving, which is
-    // why `full_fname()` (util1.c:1543) only ever prints the part of a path
+    // why `full_fname()` (util1.c:1665) only ever prints the part of a path
     // below `module_dirlen`. oc-rsync keeps absolute paths, so record the root
     // and let the transfer layer strip it.
     cfg.connection.daemon_module_root = Some(module.path.clone());
 
-    // upstream: syscall.c:139-144 `symlink_optout_allowed()` - the `am_daemon`
+    // upstream: syscall.c:158-163 `symlink_optout_allowed()` - the `am_daemon`
     // arm is `module_id >= 0 && lp_insecure_links(module_id)`, so the opt-out
     // is a property of the SERVED MODULE and never of the forwarded argv.
     // Recording it on the connection is what makes it per-connection: upstream
@@ -137,12 +137,12 @@ fn apply_module_transfer_directives(module: &ModuleDefinition, cfg: &mut ServerC
     // forwards --parallel-delta-scan, so the daemon decides for its sender.
     cfg.flags.parallel_delta_scan = module.parallel_delta_scan;
 
-    // upstream: clientserver.c:1197-1198
+    // upstream: clientserver.c:1233-1234
     if module.ignore_errors {
         cfg.deletion.ignore_errors = true;
     }
 
-    // upstream: clientserver.c:1292-1295
+    // upstream: clientserver.c:1328-1331
     //   if (!numeric_ids
     //    && (use_chroot ? lp_numeric_ids(module_id) != False
     //                       && !*lp_name_converter(module_id)
@@ -167,7 +167,7 @@ fn apply_module_transfer_directives(module: &ModuleDefinition, cfg: &mut ServerC
         cfg.flags.numeric_ids = core::server::NumericIds::DaemonForced;
     }
 
-    // upstream: clientserver.c:1175-1177 - `open noatime` (a BOOL3,
+    // upstream: clientserver.c:1211-1213 - `open noatime` (a BOOL3,
     // daemon-parm.txt:70) keeps the client's choice while unset and replaces it
     // when set, so an explicit no also clears a client's --open-noatime.
     if let Some(open_noatime) = module.open_noatime {
@@ -188,10 +188,10 @@ fn apply_module_transfer_directives(module: &ModuleDefinition, cfg: &mut ServerC
 /// Returns the configuration on success, or sends an error and returns `None`.
 /// The diagnostic route a daemon's transfer runs with.
 ///
-/// upstream: clientserver.c:1181-1182 - a daemon not run over a remote shell
+/// upstream: clientserver.c:1217-1218 - a daemon not run over a remote shell
 /// (`am_daemon > 0`) has no stderr the client can see, so it frames every
 /// line; a remote-shell daemon keeps the client's forwarded `--msgs2stderr` /
-/// `--no-msgs2stderr` (options.c:619-620), the last one winning, and otherwise
+/// `--no-msgs2stderr` (options.c:650-651), the last one winning, and otherwise
 /// the default.
 fn daemon_message_route(remote_shell: bool, client_args: &[String]) -> Option<MessageRoute> {
     if !remote_shell {
@@ -216,11 +216,11 @@ fn build_server_config(
 
     let flag_string = letter_word(client_args).to_owned();
 
-    // upstream: io.c:1530 + util1.c:884 (glob_expand_module) - receivers
+    // upstream: io.c:1631 + util1.c:1017 (glob_expand_module) - receivers
     // resolve their destination by joining the module path with the client's
     // module-relative tail (e.g. `upload/realdir/` -> module + `realdir/`).
     // Senders (pull requests) split each positional the same way so the
-    // sender's per-source `dir/fn` (flist.c:2850-2861) walks the requested
+    // sender's per-source `dir/fn` (flist.c:2938-2949) walks the requested
     // sub-tree instead of the entire module root. The original argv[0] is
     // always the module root; legacy tests that push straight into the module
     // root keep that behaviour.
@@ -228,17 +228,17 @@ fn build_server_config(
     // `sanitize_path` does at depth 0, so no traversing SPELLING survives and
     // there is no "resolves outside module root" rejection to represent.
     // Upstream has no such daemon error either - a traversing tail is
-    // rewritten and served (util1.c:1283).
+    // rewritten and served (util1.c:1405).
     // ⚠ Total is not confined. The collapse is a string operation and says
     // nothing about where the path resolves; a symlink beneath the module root
     // still points wherever it points. Resolved containment is enforced where
     // the syscalls are issued - the confined source open and the file-list
     // scan anchored on the transfer's confinement root - not by these
     // resolvers.
-    // upstream: options.c:2466-2469 - the daemon sanitizes EVERY positional with
-    // `SP_KEEP_DOT_DIRS`, and `util1.c:1238` then reduces that flag to
+    // upstream: options.c:2882-2885 - the daemon sanitizes EVERY positional with
+    // `SP_KEEP_DOT_DIRS`, and `util1.c:1360` then reduces that flag to
     // `drop_dot_dirs = !relative_paths`. The axis is the transfer's `--relative`
-    // (`options.c:2890` packs it into the compact argstr as `R`), not the role
+    // (`options.c:3444` packs it into the compact argstr as `R`), not the role
     // and not the daemon-ness, so it is decided once here and handed to both
     // resolvers. `ParsedServerFlags::parse` is the single decoder of that
     // string - it already stops at the `-e` capability separator, so a
@@ -263,14 +263,14 @@ fn build_server_config(
 
     match ServerConfig::from_flag_string_and_args(role, flag_string, positional_args) {
         Ok(mut cfg) => {
-            // upstream: clientserver.c:1232 `limit_output_verbosity(lp_max_verbosity(module_id))`
+            // upstream: clientserver.c:1268 `limit_output_verbosity(lp_max_verbosity(module_id))`
             // caps the per-connection log verbosity once the module is selected.
             // Each oc-rsync connection runs on its own worker thread whose
             // thread-local `logging::VerbosityConfig` starts at level 0, so seed
             // it here; without that, daemon-side `info_log!`/`debug_log!`
             // emissions stay silent regardless of the client's `-v`, since the
             // daemon's startup `apply_verbosity` only seeded the accept loop.
-            // upstream: clientserver.c:1226-1230 runs before
+            // upstream: clientserver.c:1262-1266 runs before
             // limit_output_verbosity(), so a `-v` the module clamps still asks
             // for deletion names.
             let verbose_requested = cfg.flags.verbose_level > 0;
@@ -280,12 +280,12 @@ fn build_server_config(
             ));
             let levels_request_deletions =
                 apply_forwarded_output_words(client_args, module.max_verbosity);
-            // upstream: log.c:424-426 - a quiet server drops FINFO before
+            // upstream: log.c:613-615 - a quiet server drops FINFO before
             // framing it.
             logging::set_quiet(cfg.flags.quiet);
 
             // Parse long-form arguments that upstream rsync sends via server_options()
-            // (options.c:2778-3200). The compact flag string only covers single-char
+            // (options.c:3321-3768). The compact flag string only covers single-char
             // flags; these long-form options must be parsed separately.
             //
             // Rule 12 fail-loud: when a client-only batch flag slips past the
@@ -294,11 +294,11 @@ fn build_server_config(
             // path that closes mid file-list framing.
             //
             // upstream: an unparseable client arg makes `parse_arguments()` fill
-            // `err_buf` (options.c:2051-2054), and `rsync_module()` reports it via
+            // `err_buf` (options.c:2379-2382), and `rsync_module()` reports it via
             // `option_error()` and exits `RERR_UNSUPPORTED`
-            // (clientserver.c:1254-1267). The `(in daemon mode)` wording used
+            // (clientserver.c:1299-1312). The `(in daemon mode)` wording used
             // below comes from upstream's `--daemon` command-line parser
-            // (options.c:1574-1579), not from this path.
+            // (options.c:1833-1838), not from this path.
             if let Some(rejection) = apply_long_form_args(client_args, &mut cfg) {
                 let (log_text, error_text) = match rejection {
                     ClientArgRejection::Unrecognized(offender) => (
@@ -308,7 +308,7 @@ fn build_server_config(
                         ),
                         format!("{offender}: unrecognized option (in daemon mode)"),
                     ),
-                    // upstream: options.c:925-936 `option_error()` reports the
+                    // upstream: options.c:974-985 `option_error()` reports the
                     // parser's own `err_buf` text, so the value's own message
                     // is what reaches the client - not the unknown-option one.
                     ClientArgRejection::InvalidValue(message) => {
@@ -321,7 +321,7 @@ fn build_server_config(
                 }
                 // `@RSYNCD: OK` is already on the wire, so the client is
                 // reading multiplexed frames; the rejection has to travel as
-                // one. upstream: clientserver.c:1235-1277.
+                // one. upstream: clientserver.c:1271-1313.
                 let error = AtError::message(error_text);
                 handle_client_arg_rejection_post_handshake(
                     ctx,
@@ -344,7 +344,7 @@ fn build_server_config(
                 cfg.connection.compression_level = Some(compress::zlib::CompressionLevel::Default);
             }
 
-            // upstream: main.c:1248-1259 calls `check_alt_basis_dirs()` after
+            // upstream: main.c:1362-1373 calls `check_alt_basis_dirs()` after
             // `get_local_name(flist, argv[0])` chdir's into the dest directory,
             // so relative basis paths like `--link-dest=../01` resolve against
             // the receiver's destination (a sibling of `dest/00/`), not against
@@ -364,10 +364,10 @@ fn build_server_config(
             // `module_dir`, not `module.path`: a module entered before its
             // privilege drop is served as `.`, but upstream still sanitizes
             // operator paths against the real `module_dir`
-            // (util1.c:1242-1248), and canonicalizing `.` would depend on the
+            // (util1.c:1364-1370), and canonicalizing `.` would depend on the
             // working directory.
             // The receiver strips this same root when it matches those paths
-            // against the module's filter (main.c:1272 `clean + module_dirlen`).
+            // against the module's filter (main.c:1386 `clean + module_dirlen`).
             let module_root_canonical = served_root.canonical().to_path_buf();
             let resolve_base: std::path::PathBuf = if role == ServerRole::Receiver {
                 cfg.args.first().map_or_else(
@@ -378,10 +378,10 @@ fn build_server_config(
                 std::path::PathBuf::from(&module.path)
             };
             cfg.reference_directories.retain_mut(|ref_dir| {
-                // upstream prints the SANITIZED value verbatim (main.c:898
+                // upstream prints the SANITIZED value verbatim (main.c:955
                 // skips the `curr_dir` join under `sanitize_paths`), which is
                 // relative for a relative arg and absolute for an absolute one
-                // - `util1.c:1242-1248` re-roots the latter at `module_dir`
+                // - `util1.c:1364-1370` re-roots the latter at `module_dir`
                 // during the sanitize itself. oc has no chdir, so it keeps the
                 // absolute form for the basis lookup and reproduces upstream's
                 // spelling only for the diagnostic.
@@ -405,13 +405,13 @@ fn build_server_config(
                 // daemon-link-dest-escape exists to detect.
                 //
                 // ⚠ Opted out of by `insecure links = yes`. upstream:
-                // `generator.c:1004` and `:1046` - BOTH confining arms of
+                // `generator.c:1144` and `:1188` - BOTH confining arms of
                 // `basis_link_stat()` carry `&& !symlink_optout_allowed()`, so
                 // an opted-out module falls through to the plain `link_stat()`
-                // at `generator.c:1064` and FOLLOWS a basis that resolves out
+                // at `generator.c:1206` and FOLLOWS a basis that resolves out
                 // of the module tree. The lexical clamp above is
                 // `sanitize_path()` and stays unconditional - upstream applies
-                // it whatever the opt-out says (`util1.c:1242-1248`); only this
+                // it whatever the opt-out says (`util1.c:1364-1370`); only this
                 // symlink-escape refusal is opted out of.
                 if !module.insecure_links
                     && basis_resolves_outside_module(&clamped, &module_root_canonical)
@@ -419,7 +419,7 @@ fn build_server_config(
                     return false;
                 }
 
-                // upstream: main.c:1259 - the server receiver runs
+                // upstream: main.c:1373 - the server receiver runs
                 // `check_alt_basis_dirs()` immediately after that sanitize
                 // loop. Warn-only; the exit code is untouched.
                 if role == ServerRole::Receiver {
@@ -438,11 +438,11 @@ fn build_server_config(
                 true
             });
 
-            // upstream: options.c:2466-2473 - the same `if (sanitize_paths)`
+            // upstream: options.c:2882-2889 - the same `if (sanitize_paths)`
             // block that sanitises the alt-dest dirs also runs `backup_dir`
             // through `sanitize_path(NULL, backup_dir, NULL, 0, SP_DEFAULT)`.
             // An ABSOLUTE --backup-dir therefore re-roots at `module_dir`
-            // (util1.c:1242-1248, the `if (!rootdir) rootdir = module_dir`
+            // (util1.c:1364-1370, the `if (!rootdir) rootdir = module_dir`
             // arm), while a RELATIVE one stays relative for the receiver to
             // anchor at its own destination - see `sanitize_backup_dir` for why
             // the relative arm must not go through `clamp_basis_to_module`.
@@ -450,7 +450,7 @@ fn build_server_config(
             // Without the absolute arm the daemon resolved `/backup/` against
             // the filesystem root and the backup silently failed. That is not a
             // cosmetic loss: `atomic_create()` makes the backup a PRECONDITION
-            // (generator.c:2477-2479 `if (!make_backup(...)) return 0`), so the
+            // (generator.c:2959-2961 `if (!make_backup(...)) return 0`), so the
             // failure SKIPPED the entry entirely, leaving the destination stale
             // while still exiting 0.
             // These options are quoted in messages, so they stay plain until the
@@ -460,12 +460,12 @@ fn build_server_config(
                 let sanitized = sanitize_backup_dir(dir, &option_root);
                 cfg.backup_dir = Some(sanitized);
             }
-            // upstream: main.c:1252-1258 - the server receiver runs the very
+            // upstream: main.c:1366-1372 - the server receiver runs the very
             // same `if (sanitize_paths)` block over `partial_dir`
             // (`sanitize_path(NULL, partial_dir, NULL, curr_dir_depth,
-            // SP_DEFAULT)`), and clientserver.c:1067-1068 sets `sanitize_paths`
+            // SP_DEFAULT)`), and clientserver.c:1107-1108 sets `sanitize_paths`
             // whenever the module root is not the chroot root. An ABSOLUTE
-            // `--partial-dir` therefore re-roots at `module_dir` (util1.c:1242-1248) instead of naming a
+            // `--partial-dir` therefore re-roots at `module_dir` (util1.c:1364-1370) instead of naming a
             // filesystem-absolute path, exactly as `--backup-dir` above.
             //
             // Without it an absolute `--partial-dir=/pdir` resolved against the
@@ -482,11 +482,11 @@ fn build_server_config(
                 cfg.partial_dir = Some(sanitize_partial_dir(dir, &resolve_base, &option_root));
             }
 
-            // upstream: clientserver.c:1141-1149 sets `tmpdir` from the
+            // upstream: clientserver.c:1177-1185 sets `tmpdir` from the
             // module's `temp dir` before parse_arguments() reads the client's
             // argv, so a client --temp-dir replaces it. Either value then goes
             // through the same `sanitize_path(NULL, tmpdir, NULL, 0,
-            // SP_DEFAULT)` as --backup-dir (options.c:2415-2416): an absolute
+            // SP_DEFAULT)` as --backup-dir (options.c:2886-2887): an absolute
             // value is re-rooted at the module, a relative one stays relative
             // for the receiver to anchor at its destination.
             if cfg.temp_dir.is_none()
@@ -497,10 +497,10 @@ fn build_server_config(
             if let Some(dir) = cfg.temp_dir.take() {
                 cfg.temp_dir = Some(sanitize_backup_dir(&dir, &option_root));
             }
-            // upstream: options.c:2696-2697 - a server-local `--files-from`
+            // upstream: options.c:3161-3162 - a server-local `--files-from`
             // goes through the same `sanitize_path(NULL, files_from, NULL, 0,
             // SP_DEFAULT)` and is then opened relative to the module root the
-            // daemon `chdir()`ed into (clientserver.c:1059). `-` is the socket.
+            // daemon `chdir()`ed into (clientserver.c:1099). `-` is the socket.
             if let Some(path) = cfg.file_selection.files_from_path.as_deref()
                 && path != "-"
             {
@@ -529,10 +529,10 @@ fn build_server_config(
                 .split(|arg| arg == ".")
                 .next()
                 .unwrap_or_default();
-            // upstream: clientserver.c:763-768 opens the module's `charset =`
-            // converter, and :1279-1290 closes it again unless the client sent
+            // upstream: clientserver.c:799-804 opens the module's `charset =`
+            // converter, and :1315-1326 closes it again unless the client sent
             // --iconv. How files are numbered is the first arg pass's choice
-            // (options.c:2232-2237) and must match the client's, or contents
+            // (options.c:2516-2521) and must match the client's, or contents
             // land under the wrong names.
             //
             // Deviation: 3.5.2 opens the charset at module selection, so one
@@ -559,12 +559,12 @@ fn build_server_config(
                     }
                 }
             }
-            // upstream: clientserver.c:1165-1167 - `-s` in the first arg pass
-            // sets protect_args, which compat.c:820 consults.
+            // upstream: clientserver.c:1201-1203 - `-s` in the first arg pass
+            // sets protect_args, which compat.c:836 consults.
             cfg.connection.protect_args = has_secluded_args_flag(option_args);
 
             // upstream: `use_secure_symlinks = am_daemon && (!am_chrooted ||
-            // module_dirlen) && !symlink_optout_allowed()` (clientserver.c:1093-1094). Mark the server-side daemon connection so
+            // module_dirlen) && !symlink_optout_allowed()` (clientserver.c:1133-1134). Mark the server-side daemon connection so
             // the receiver's DirSandbox open enforces the symlink-refusal
             // policy instead of silently falling back to path-based syscalls -
             // that fall-back is what reopened the chdir-symlink-race attack
@@ -574,34 +574,34 @@ fn build_server_config(
             cfg.connection.msgs2stderr =
                 daemon_message_route(ctx.reader.get_ref().is_remote_shell(), client_args);
 
-            // upstream: options.c:2598-2604 - the daemon sender paces its own
-            // outbound socket writes (io.c:952-953,979-980) at the client's forwarded
+            // upstream: options.c:3023-3029 - the daemon sender paces its own
+            // outbound socket writes (io.c:1022-1023,1049-1050) at the client's forwarded
             // `--bwlimit` capped by the daemon-wide bwlimit. `ctx.limiter`
             // already holds that daemon-side cap, and it is the SAME limiter that
             // throttles the pre-transfer `@RSYNCD:` text phase
             // (session_runtime.rs `write_limited`); the bulk phase runs on the
             // separate `run_server_with_handshake` writer stack, so carrying the
             // rate here installs one limiter per phase with no double-throttle.
-            // A receiver ignores this (main.c:1096), so it is set unconditionally.
+            // A receiver ignores this (main.c:1176), so it is set unconditionally.
             {
                 let daemon_cap = ctx.limiter.as_ref().map(BandwidthLimiter::limit_bytes);
                 cfg.connection.bwlimit = bandwidth_limit_in_force(client_args, daemon_cap)
                     .map(|rate| BandwidthLimitComponents::new(Some(rate)));
             }
 
-            // upstream: clientserver.c:1201-1206 - `fake super = yes` on the
+            // upstream: clientserver.c:1237-1242 - `fake super = yes` on the
             // daemon module forces fake-super semantics and caps -XX at -X, so
             // the receiver drops a client's own rsync.%FOO xattrs
-            // (xattrs.c:902-906) and only set_stat_xattr() writes %stat. A
+            // (xattrs.c:905-909) and only set_stat_xattr() writes %stat. A
             // client's --fake-super on any other module is taken as --super
-            // (clientserver.c:1206-1207), recorded as `super_mode` by
+            // (clientserver.c:1242-1243), recorded as `super_mode` by
             // `apply_long_form_args`, so it never sets fake_super here.
             cfg.fake_super = module.fake_super;
             if module.fake_super {
                 cfg.flags.xattrs_level = cfg.flags.xattrs_level.min(1);
             }
 
-            // upstream: clientserver.c:1303-1311 - `daemon_chmod_modes` is armed
+            // upstream: clientserver.c:1339-1347 - `daemon_chmod_modes` is armed
             // from the one directive for this session's direction, applied at
             // flist build time (sender) or file finalize time (receiver). A
             // spec that does not parse is logged and the session continues
@@ -617,18 +617,18 @@ fn build_server_config(
                 }
             }
 
-            // upstream: clientserver.c:1074-1075 - `munge_symlinks = lp_munge_symlinks(module_id)`
+            // upstream: clientserver.c:1110-1111 - `munge_symlinks = lp_munge_symlinks(module_id)`
             // with `!use_chroot || module_dirlen` as the auto default. The bit is
             // purely daemon-config-driven (no client-side override) and travels
             // through the transfer layer so the sender strips `/rsyncd-munged/`
             // on `readlink()` and the receiver prepends it on `symlink()` writes.
             cfg.munge_symlinks = module.effective_munge_symlinks();
-            // upstream: clientserver.c:1071-1072 - `sanitize_paths` is on only
+            // upstream: clientserver.c:1107-1108 - `sanitize_paths` is on only
             // while the module path survives the chroot.
             cfg.sanitize_paths = module.sanitize_paths();
 
-            // upstream: clientserver.c:1197-1198 (`ignore errors`) and
-            // clientserver.c:1283-1286 (`numeric ids`) - module directives that
+            // upstream: clientserver.c:1233-1234 (`ignore errors`) and
+            // clientserver.c:1328-1331 (`numeric ids`) - module directives that
             // force transfer behavior for the session once client args are known.
             apply_module_transfer_directives(module, &mut cfg);
             cfg.connection.served_root = Some(served_root.clone());

@@ -16,8 +16,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `acls.c` lines 837-877: `send_rsync_acl()`
-//! - `acls.c` lines 961-1014: `recv_rsync_acl()`
+//! - `acls.c` lines 839-879: `send_rsync_acl()`
+//! - `acls.c` lines 963-1016: `recv_rsync_acl()`
 
 use std::io::{self, Read};
 
@@ -49,7 +49,7 @@ use super::types::{AclEntry, AclPerms, AclTag};
 /// Deviation from upstream: when named entries arrive without a mask, the
 /// mask is the union of the named-entry permissions. Upstream uses the mode's
 /// group bits for an access ACL and adds `group_obj` to the union for a
-/// default ACL (`acls.c:999-1008`).
+/// default ACL (`acls.c:1001-1010`).
 pub fn read_acl_definition<R: Read>(reader: &mut R) -> io::Result<AclDefinition> {
     let mut flags_buf = [0u8; 1];
     reader.read_exact(&mut flags_buf)?;

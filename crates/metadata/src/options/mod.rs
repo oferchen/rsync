@@ -37,8 +37,8 @@ pub struct MetadataOptions {
     /// `--super` (`Some(true)`) or `--no-super` (`Some(false)`); `None`
     /// leaves `am_root` to the effective uid.
     ///
-    /// upstream: options.c:671-672 set `am_root` to 2 or 0, and rsync.c:655
-    /// and uidlist.c:284 gate the chown and chgrp on it, not on the euid.
+    /// upstream: options.c:703-704 set `am_root` to 2 or 0, and rsync.c:667
+    /// and uidlist.c:317 gate the chown and chgrp on it, not on the euid.
     pub(crate) super_mode: Option<bool>,
     pub(crate) owner_override: Option<u32>,
     pub(crate) group_override: Option<u32>,
@@ -52,7 +52,7 @@ pub struct MetadataOptions {
     /// When true, `--keep-dirlinks` is active: dest-side symlinks pointing to
     /// real directories are followed instead of being replaced.
     ///
-    /// upstream: generator.c:1782 - `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`
+    /// upstream: generator.c:2153 - `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`
     /// resolves symlinked dest dirs at stat time, so subsequent chmod/chown
     /// operations land on the canonical real path. We mirror that by bypassing
     /// the dirfd-anchored sandbox in `secure_chmod_at` when this flag is set:
@@ -63,7 +63,7 @@ pub struct MetadataOptions {
     /// The operator-named destination root, when the caller knows it.
     ///
     /// Upstream resolves the destination exactly once, before any entry is
-    /// touched: `main.c:778` calls `change_dir(dest_path, CD_NORMAL)`. For a
+    /// touched: `main.c:810` calls `change_dir(dest_path, CD_NORMAL)`. For a
     /// non-daemon receiver that is a plain `chdir`; for a daemon it walks the
     /// path with `open_no_attacker_symlinks` and `fchdir`s the result
     /// (`util1.c` `change_dir`). Either way the root never reappears as a path
@@ -79,7 +79,7 @@ pub struct MetadataOptions {
     /// Tolerance for deciding whether an existing destination already carries
     /// the entry's mtime, so the timestamp apply can be skipped.
     ///
-    /// upstream: rsync.c:489 `same_mtime()` compares through util1.c:1744
+    /// upstream: rsync.c:494 `same_mtime()` compares through util1.c:1867
     /// `same_time()` under `modify_window` unless `ATTRS_ACCURATE_TIME` is set.
     /// Defaults to nanosecond-exact so a caller that does not model the window
     /// still stamps any sub-second difference.

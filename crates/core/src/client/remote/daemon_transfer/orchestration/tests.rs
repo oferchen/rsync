@@ -84,12 +84,12 @@ mod protect_args_daemon_tests {
             .build()
     }
 
-    /// upstream: options.c:2850-2986 server_options() - under `-s` the args
+    /// upstream: options.c:3339-3475 server_options() - under `-s` the args
     /// before the `NULL` are `--server`, `--sender`, the flag string carrying
-    /// the `s` and `--iconv`; clientserver.c:443-450 sends exactly those in
+    /// the `s` and `--iconv`; clientserver.c:477-484 sends exactly those in
     /// phase 1. The daemon is sent the LOCAL charset because the client's
     /// setup_iconv() truncates `iconv_opt` at the comma first
-    /// (clientserver.c:171-172, rsync.c:119-123).
+    /// (clientserver.c:168-169, rsync.c:124-128).
     #[test]
     fn protected_pull_sends_flags_and_local_iconv_in_phase_one() {
         let config = utf8_to_latin1(true);
@@ -105,10 +105,10 @@ mod protect_args_daemon_tests {
         );
     }
 
-    /// rsync.c:284-296 send_protected_args() sends `rsync` and only the args
+    /// rsync.c:289-301 send_protected_args() sends `rsync` and only the args
     /// after the `NULL`. A repeated `--server` makes an rsync 3.5.2 daemon
-    /// clear `iconv_opt` (options.c:1535-1547) and close the module `charset`
-    /// converters (clientserver.c:1279-1289), so the list goes unconverted.
+    /// clear `iconv_opt` (options.c:1766-1779) and close the module `charset`
+    /// converters (clientserver.c:1315-1325), so the list goes unconverted.
     #[test]
     fn protected_pull_repeats_nothing_from_phase_one_in_phase_two() {
         let (_, phase2) = wire_phases(&utf8_to_latin1(true), true);
@@ -123,7 +123,7 @@ mod protect_args_daemon_tests {
         assert_eq!(phase2, ["rsync", ".", "test/"]);
     }
 
-    /// options.c:2975-2983 - without `-s`, `--iconv` still directly follows
+    /// options.c:3464-3472 - without `-s`, `--iconv` still directly follows
     /// the flag string and names the local charset.
     #[test]
     fn unprotected_pull_sends_local_iconv_after_the_flag_string() {
@@ -143,7 +143,7 @@ mod protect_args_daemon_tests {
         assert!(phase2.is_empty());
     }
 
-    /// upstream: options.c:2909-2913, :2969 - the daemon argv for `-HH` is the
+    /// upstream: options.c:3398-3402, :3458 - the daemon argv for `-HH` is the
     /// `-H` argv with one more `H`; the capability suffix, with oc's private
     /// `Z` letter when OC_CONSECUTIVE_MATCH=1, keeps the same bytes.
     #[test]
@@ -198,9 +198,9 @@ mod protect_args_daemon_tests {
         assert!(last.starts_with(&request.module));
     }
 
-    /// upstream: clientserver.c:354-392 sends every pull source after `.`,
+    /// upstream: clientserver.c:388-426 sends every pull source after `.`,
     /// in operand order, and the first operand's bare module name as
-    /// `modname/` (:360-361).
+    /// `modname/` (:394-395).
     /// A single-source pull sends exactly the argument list it sent before
     /// later sources were supported: the extra-operand step adds nothing
     /// (pinned byte for byte; the CLI capture against a master build agrees).
@@ -248,8 +248,8 @@ mod protect_args_daemon_tests {
 
     /// `-M` / `--remote-option` values must reach a DAEMON peer, not only a
     /// remote-shell one: upstream builds both argvs with the same
-    /// `server_options()` (`options.c:3185-3192` appends `remote_options[]`;
-    /// called from `clientserver.c:340` for a daemon and `main.c:624` for a
+    /// `server_options()` (`options.c:3751-3758` appends `remote_options[]`;
+    /// called from `clientserver.c:378` for a daemon and `main.c:646` for a
     /// remote shell). Before this, every `-M` was silently dropped on an
     /// `rsync://` transfer - which also made the daemon's `--insecure-links`
     /// refusal unreachable, since `-M` is the only way to inject it.
@@ -272,7 +272,7 @@ mod protect_args_daemon_tests {
         );
 
         // upstream appends them AFTER the options and BEFORE the caller's `.`
-        // and module path (clientserver.c:340-357), so a peer parsing the argv
+        // and module path (clientserver.c:378-395), so a peer parsing the argv
         // still sees them as options rather than operands.
         let dot = args.iter().position(|a| a == ".").expect("cwd operand");
         let last_remote_option = args
@@ -306,7 +306,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_capability_flags_protocol30() {
-        // upstream: options.c:2969 - capability string is embedded in the
+        // upstream: options.c:3458 - capability string is embedded in the
         // compact flag string for protocol >= 30.
         let config = ClientConfig::default();
         let request = test_daemon_request();
@@ -412,8 +412,8 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_push_omits_inc_recurse_without_recursion() {
-        // upstream: compat.c:173 set_allow_inc_recurse() clears
-        // allow_inc_recurse when `!recurse || use_qsort`, and options.c:3220-3221
+        // upstream: compat.c:177 set_allow_inc_recurse() clears
+        // allow_inc_recurse when `!recurse || use_qsort`, and options.c:3788-3789
         // only emits 'i' when it survives. Verified against rsync 3.4.4 (3.5.1
         // keeps the same rule): a non-recursive push sends `-e.LsfxCIvu` and `-r --qsort` sends
         // `-re.LsfxCIvu`, while `-r` alone sends `-re.iLsfxCIvu`.
@@ -464,7 +464,7 @@ mod protect_args_daemon_tests {
         );
     }
 
-    // upstream: options.c:2882-2901 - `if (am_sender) { ... } else { if
+    // upstream: options.c:3371-3390 - `if (am_sender) { ... } else { if
     // (copy_links) 'L'; if (copy_dirlinks) 'k'; }`. On a PULL the daemon is the
     // sender (is_sender=true, we_are_sender=false), so L/k ride the wire to it -
     // copy_links/copy_dirlinks dereference symlinks on the SENDER. A builder that
@@ -493,7 +493,7 @@ mod protect_args_daemon_tests {
         );
     }
 
-    // upstream: options.c:2882-2895 - on a PUSH the local client is the sender
+    // upstream: options.c:3371-3384 - on a PUSH the local client is the sender
     // (is_sender=false, we_are_sender=true), so server_options() takes the
     // `am_sender` branch and never packs L/k. The local sender dereferences
     // symlinks itself; the remote receiver must not receive copy-links.
@@ -519,7 +519,7 @@ mod protect_args_daemon_tests {
         );
     }
 
-    // upstream: options.c:2866-2867 - `for (i = 0; i < verbose && i < 9; i++)
+    // upstream: options.c:3355-3356 - `for (i = 0; i < verbose && i < 9; i++)
     // argstr[x++] = 'v';`. The daemon wire must carry one 'v' per verbosity
     // level so the remote half emits matching verbose diagnostics. The `e.`
     // capability suffix also contains a 'v', so the count is checked against
@@ -583,11 +583,11 @@ mod protect_args_daemon_tests {
         );
     }
 
-    // upstream: options.c:3109-3110 - --delete-missing-args is always
+    // upstream: options.c:3604-3605 - --delete-missing-args is always
     // forwarded to the daemon because deleting a missing arg needs both
     // sides to cooperate: the sender emits the mode-0 sentinel and the
-    // receiver must have missing_args==2 to accept it (flist.c:1197-1200) and
-    // run delete_item (generator.c:1749-1753). Without this the daemon rejects
+    // receiver must have missing_args==2 to accept it (flist.c:1218-1222) and
+    // run delete_item (generator.c:2157-2161). Without this the daemon rejects
     // the mode-0 entry with "invalid file mode 00" (upstream #910) or,
     // against an oc daemon, silently keeps the stale destination path.
     #[test]
@@ -620,7 +620,7 @@ mod protect_args_daemon_tests {
         );
     }
 
-    // upstream: options.c:3111-3112 - --ignore-missing-args is forwarded
+    // upstream: options.c:3679-3680 - --ignore-missing-args is forwarded
     // only when the local side is the receiver (`!am_sender`); a sender can
     // honour ignore by itself and never tells the receiver. Here
     // is_sender=true means the daemon is the sender, so the local side is
@@ -648,8 +648,8 @@ mod protect_args_daemon_tests {
     }
 
     // Mutual exclusivity: with both flags set the builder emits only the
-    // delete form (upstream options.c:3109-3112's `if/else if` gives
-    // --delete-missing-args precedence, matching options.c:2362-2363 where
+    // delete form (upstream options.c:3604-3607's `if/else if` gives
+    // --delete-missing-args precedence, matching options.c:2813-2814 where
     // missing_args==3 is simplified to 2).
     #[test]
     fn build_full_args_delete_wins_over_ignore_missing_args() {
@@ -668,7 +668,7 @@ mod protect_args_daemon_tests {
         );
     }
 
-    // upstream: options.c:3093-3094 - `if (am_root > 1) --super`, inside the
+    // upstream: options.c:3588-3589 - `if (am_root > 1) --super`, inside the
     // am_sender block. On a daemon push the client is the sender, so --super is
     // forwarded to the remote receiver which performs the privileged operations.
     // Shared with the SSH builder via flags::sender_super_stats_args.
@@ -699,7 +699,7 @@ mod protect_args_daemon_tests {
         assert!(!args.iter().any(|a| a == "--super"));
     }
 
-    // upstream: options.c:3097-3098 - `if (do_stats) --stats`, inside the
+    // upstream: options.c:3592-3593 - `if (do_stats) --stats`, inside the
     // am_sender block. Forwarded only on a daemon push, where the remote
     // receiver/generator computes the transfer statistics.
     #[test]
@@ -806,7 +806,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_omits_reference_dirs_in_pull_mode() {
-        // upstream: options.c:3182-3191 - reference dirs are inside if(am_sender).
+        // upstream: options.c:3682-3691 - reference dirs are inside if(am_sender).
         let config = ClientConfig::builder()
             .compare_destination("/tmp/compare")
             .link_destination("/prev")
@@ -825,7 +825,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_includes_log_format_for_itemize_push() {
-        // upstream: options.c:2559-2563,2948-2951 - `-i` alone installs the
+        // upstream: options.c:2975-2979,3502-3505 - `-i` alone installs the
         // default "%i %n%L" format, so `stdout_format_has_i` is set and the
         // server arg is --log-format=%i on a push. The CLI models this by
         // setting `out_format_forwards_i`.
@@ -846,7 +846,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_omits_log_format_for_itemize_pull() {
-        // upstream: options.c:3011 - --log-format only sent when am_sender.
+        // upstream: options.c:3500 - --log-format only sent when am_sender.
         // In pull mode (daemon is sender), client handles itemize locally.
         let config = ClientConfig::builder()
             .itemize_changes(true)
@@ -865,7 +865,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_uses_ii_log_format_for_itemize_unchanged_push() {
-        // upstream: options.c:3013-3014 server_options() - `-ii`
+        // upstream: options.c:3502-3503 server_options() - `-ii`
         // (stdout_format_has_i > 1) forwards `--log-format=%i%I` so the daemon
         // receiver also itemizes unchanged entries. `-i` alone forwards `%i`.
         let config = ClientConfig::builder()
@@ -902,7 +902,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_forwards_log_format_o_for_operation_push() {
-        // upstream: options.c:3017-3018 - an out-format with `%o` (no `%i`)
+        // upstream: options.c:3506-3507 - an out-format with `%o` (no `%i`)
         // forwards `--log-format=%o` on a push so the daemon emits operation
         // output.
         let config = ClientConfig::builder()
@@ -920,7 +920,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_omits_log_format_o_on_pull() {
-        // upstream: options.c:3011 - the chain is gated on `am_sender`; a pull
+        // upstream: options.c:3500 - the chain is gated on `am_sender`; a pull
         // (daemon is sender) never forwards a --log-format arg.
         let config = ClientConfig::builder()
             .out_format_has_operation(true)
@@ -937,7 +937,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_out_format_without_i_forwards_o_not_i_with_dash_i() {
-        // upstream: options.c:2551-2563 - `stdout_format_has_i` is derived from
+        // upstream: options.c:2967-2979 - `stdout_format_has_i` is derived from
         // the resolved out-format string, not the `-i` flag. `--out-format="%o"
         // -i` keeps the explicit "%o" format (no `%i`), so has_i stays 0 and the
         // server arg must be `--log-format=%o`, NOT `%i`. The CLI models this by
@@ -963,7 +963,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_explicit_out_format_with_i_forwards_log_format_i() {
-        // upstream: options.c:2551-2555 - an explicit `--out-format="%i"` sets
+        // upstream: options.c:2967-2971 - an explicit `--out-format="%i"` sets
         // `stdout_format_has_i` even without `-i`, so the server arg is
         // --log-format=%i. The CLI models this via `out_format_forwards_i`.
         let config = ClientConfig::builder().out_format_forwards_i(true).build();
@@ -979,7 +979,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_forwards_log_format_placeholder_when_not_verbose() {
-        // upstream: options.c:3019-3020 - an out-format with neither `%i` nor
+        // upstream: options.c:3508-3509 - an out-format with neither `%i` nor
         // `%o` forwards the placeholder `--log-format=X` for a non-verbose push.
         let config = ClientConfig::builder().out_format_placeholder(true).build();
         let request = test_daemon_request();
@@ -994,7 +994,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_omits_log_format_placeholder_when_verbose() {
-        // upstream: options.c:3019 - the `X` placeholder only forwards when the
+        // upstream: options.c:3508 - the `X` placeholder only forwards when the
         // client is not verbose.
         let config = ClientConfig::builder()
             .out_format_placeholder(true)
@@ -1012,7 +1012,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_forwards_deprecated_remove_sent_files() {
-        // upstream: options.c:3231-3234 - the deprecated `--remove-sent-files`
+        // upstream: options.c:3731-3734 - the deprecated `--remove-sent-files`
         // spelling is forwarded verbatim; the canonical form must not appear.
         let config = ClientConfig::builder()
             .remove_source_files(true)
@@ -1034,7 +1034,7 @@ mod protect_args_daemon_tests {
 
     #[test]
     fn build_full_args_forwards_canonical_remove_source_files() {
-        // upstream: options.c:3231-3232 - the canonical spelling is forwarded
+        // upstream: options.c:3731-3732 - the canonical spelling is forwarded
         // when the user did not type the deprecated alias.
         let config = ClientConfig::builder().remove_source_files(true).build();
         let request = test_daemon_request();
@@ -1054,7 +1054,7 @@ mod protect_args_daemon_tests {
     #[cfg(unix)]
     #[test]
     fn build_full_args_forwards_groupmap_wildcard_verbatim() {
-        // upstream: options.c:3164-3165 - --groupmap value is shipped verbatim
+        // upstream: options.c:3659-3660 - --groupmap value is shipped verbatim
         // through the daemon secluded-args byte stream. Wildcards like `*`
         // must survive so the receiver's `uidlist.c:parse_name_map()` sees
         // `strpbrk(cp, "*[?")` and installs a `NFLAGS_WILD_NAME_MATCH` rule.
@@ -1162,7 +1162,7 @@ mod protect_args_daemon_tests {
 
     // UTS-15.b: the client-side daemon argv builder must never emit
     // `--write-batch` / `--read-batch` / `--only-write-batch`. They are
-    // client-local flags (upstream `options.c:813-815`) that drive batch-
+    // client-local flags (upstream `options.c:862-864`) that drive batch-
     // file tee or replay on the client; routing them to the daemon caused
     // a silent connection close at protocol byte ~2241725 because the
     // daemon rejects them in daemon mode.
@@ -1235,7 +1235,7 @@ mod protect_args_daemon_tests {
     fn build_full_args_default_path_emits_no_batch_flags() {
         // upstream: options.c:server_options() never emits write-batch /
         // read-batch tokens; the only related token is the literal
-        // `--only-write-batch=X` placeholder at options.c:3026-3027 which
+        // `--only-write-batch=X` placeholder at options.c:3586-3587 which
         // upstream only writes when `write_batch < 0`. The default path of
         // our builder must mirror that.
         let config = ClientConfig::default();
@@ -1338,7 +1338,7 @@ mod server_config_reference_dirs {
     /// On a daemon pull the local client IS the receiver and runs
     /// backup.c:make_backup() itself. `make_backups` rides in the compact 'b'
     /// letter, but --backup-dir / --suffix are long-form values (upstream
-    /// options.c:2448-2493) that must be carried onto the receiver config, else
+    /// options.c:2919-2964) that must be carried onto the receiver config, else
     /// effective_backup_suffix() falls back to "~" and the backup lands beside the
     /// file instead of in --backup-dir.
     #[test]
@@ -1379,8 +1379,8 @@ mod server_config_reference_dirs {
     }
 
     /// On a daemon pull the local client IS the receiver and applies
-    /// --ignore-existing itself (upstream generator.c:1821 skips existing dest
-    /// files). options.c:3099-3100 forwards the flag to the remote only when
+    /// --ignore-existing itself (upstream generator.c:2198 skips existing dest
+    /// files). options.c:3662-3663 forwards the flag to the remote only when
     /// am_sender, so on a pull it never rides the wire and must be carried onto
     /// the receiver config. Regression guard for the daemon pull that overwrote
     /// an existing destination file instead of skipping it.
@@ -1413,9 +1413,9 @@ mod server_config_reference_dirs {
 
     /// On a daemon (rsync://) pull the local client IS the receiver and applies
     /// `--chmod` itself. `--chmod` is never forwarded to the remote daemon
-    /// (upstream options.c:1909 parses it into `chmod_modes`, absent from
+    /// (upstream options.c:2181 parses it into `chmod_modes`, absent from
     /// server_options), so the receiver applies it as it reads each flist entry
-    /// (flist.c:1222). The receiver config must carry the parsed modifiers,
+    /// (flist.c:1245). The receiver config must carry the parsed modifiers,
     /// distinct from the module `incoming chmod` the far side applies.
     #[test]
     fn receiver_config_propagates_chmod() {
@@ -1449,7 +1449,7 @@ mod server_config_reference_dirs {
     }
 
     /// On a daemon pull the local client IS the receiver and applies --usermap
-    /// itself as it reads the incoming id list. Upstream options.c:3160-3162
+    /// itself as it reads the incoming id list. Upstream options.c:3655-3657
     /// forwards --usermap to the remote only when am_sender, so on a pull it
     /// never rides the wire and must be carried onto the receiver config.
     /// Regression guard for the daemon pull that ignored --usermap.
@@ -1470,7 +1470,7 @@ mod server_config_reference_dirs {
         assert_eq!(server_config.user_mapping.as_ref(), Some(&mapping));
     }
 
-    /// The gid counterpart of --usermap (upstream options.c:3164-3165).
+    /// The gid counterpart of --usermap (upstream options.c:3659-3660).
     #[cfg(unix)]
     #[test]
     fn receiver_config_propagates_groupmap() {
@@ -1505,7 +1505,7 @@ mod server_config_reference_dirs {
 
     /// On a daemon pull the local client IS the receiver and writes file content
     /// in-place into an existing device node under --write-devices. Upstream
-    /// options.c:3160-3161 forwards it to the remote only when am_sender, so on a
+    /// options.c:3728-3729 forwards it to the remote only when am_sender, so on a
     /// pull it must be carried onto the receiver config.
     #[test]
     fn receiver_config_propagates_write_devices() {
@@ -1521,7 +1521,7 @@ mod server_config_reference_dirs {
     }
 
     /// On a daemon pull the local client IS the receiver and follows a
-    /// symlink-to-dir at the destination under -K. Upstream options.c:2882-2884
+    /// symlink-to-dir at the destination under -K. Upstream options.c:3371-3373
     /// packs the compact 'K' only when am_sender, so on a pull it must be carried
     /// onto the receiver config.
     #[test]
@@ -1538,7 +1538,7 @@ mod server_config_reference_dirs {
     }
 
     /// On a daemon pull the local client IS the receiver and picks a fuzzy basis
-    /// under -y/--fuzzy. Upstream options.c:2891-2895 packs the compact 'y' only
+    /// under -y/--fuzzy. Upstream options.c:3380-3384 packs the compact 'y' only
     /// when am_sender, so on a pull the fuzzy level must be carried onto the
     /// receiver config.
     #[test]
@@ -1555,8 +1555,8 @@ mod server_config_reference_dirs {
     }
 
     /// On a daemon pull the local client IS the receiver and stages the temp
-    /// file itself (upstream receiver.c:328 get_tmpname() honours tmpdir).
-    /// options.c:3106-3109 forwards --temp-dir to the remote only when am_sender,
+    /// file itself (upstream receiver.c:349 get_tmpname() honours tmpdir).
+    /// options.c:3674-3677 forwards --temp-dir to the remote only when am_sender,
     /// so on a pull it never rides the wire and must be carried onto the receiver
     /// config, distinct from the module `temp dir` directive the far side
     /// applies. Regression guard for the daemon pull that staged temps in the
@@ -1594,8 +1594,8 @@ mod server_config_reference_dirs {
     }
 
     /// On a daemon pull the local client IS the receiver and applies
-    /// --omit-dir-times itself (upstream rsync.c:719 skips a directory's mtime,
-    /// generator.c:2744 gates the retouch pass). options.c:2822-2823 packs the
+    /// --omit-dir-times itself (upstream rsync.c:745 skips a directory's mtime,
+    /// generator.c:3279 gates the retouch pass). options.c:3376-3377 packs the
     /// compact 'O' only when am_sender, so on a pull it never rides the wire and
     /// must be carried onto the receiver config. Regression guard for the daemon
     /// pull that set directory mtimes from the source.
@@ -1627,7 +1627,7 @@ mod server_config_reference_dirs {
     }
 
     /// On a daemon (rsync://) pull the local client IS the receiver and applies
-    /// --omit-link-times itself (upstream rsync.c:720). options.c:2889-2890
+    /// --omit-link-times itself (upstream rsync.c:746). options.c:3378-3379
     /// packs the compact 'J' only when am_sender, so on a pull it must be
     /// carried onto the receiver config.
     #[test]
@@ -1658,7 +1658,7 @@ mod server_config_reference_dirs {
     }
 
     /// On a daemon (rsync://) pull the local client IS the receiver and applies
-    /// -E itself (upstream rsync.c:472 dest_mode()). options.c:2933-2934 packs the
+    /// -E itself (upstream rsync.c:477 dest_mode()). options.c:3422-3423 packs the
     /// compact 'E' only when am_sender, so on a pull it must be carried onto the
     /// receiver config.
     #[test]
@@ -1690,8 +1690,8 @@ mod server_config_reference_dirs {
 
     /// On a daemon (rsync://) pull the local client IS the receiver and creates
     /// the dest-arg path chain itself. `--mkpath` is never forwarded to the
-    /// remote daemon (upstream options.c:3245-3246 gates it on am_sender), so the
-    /// receiver config must carry it (main.c:759 make_path). Regression guard for
+    /// remote daemon (upstream options.c:3745-3746 gates it on am_sender), so the
+    /// receiver config must carry it (main.c:791 make_path). Regression guard for
     /// the rsync:// pull that failed with "failed to create destination root ...
     /// No such file or directory" against a missing deep destination.
     #[test]
@@ -1708,7 +1708,7 @@ mod server_config_reference_dirs {
     }
 
     /// Without `--mkpath` the receiver config leaves the flag clear, so a missing
-    /// destination parent stays a fatal error, matching upstream main.c:817-821.
+    /// destination parent stays a fatal error, matching upstream main.c:871-875.
     #[test]
     fn receiver_config_without_mkpath_stays_clear() {
         let config = ClientConfig::default();
@@ -1741,7 +1741,7 @@ mod server_config_reference_dirs {
 
     /// On a daemon (rsync://) push the local client IS the sender and applies
     /// `--chmod` itself as it builds each outgoing flist entry (upstream
-    /// flist.c:1967 send_file_name() -> tweak_mode()). `--chmod` is never
+    /// flist.c:2040 send_file_name() -> tweak_mode()). `--chmod` is never
     /// forwarded to the remote daemon receiver, so the generator config must
     /// carry the parsed modifiers, distinct from the module `incoming chmod` the
     /// daemon applies. Regression guard for the daemon push that left every file
@@ -1792,7 +1792,7 @@ mod server_config_reference_dirs {
 
     #[test]
     fn generator_config_sets_files_from_for_local_file_push() {
-        // upstream: options.c:3211 - when the client is the sender and
+        // upstream: options.c:3711 - when the client is the sender and
         // --files-from points to a local file, the generator reads filenames
         // directly from the file (not via the protocol stream).
         let config = ClientConfig::builder()
@@ -1837,7 +1837,7 @@ mod server_config_reference_dirs {
 
     #[test]
     fn generator_config_propagates_itemize_flag() {
-        // upstream: options.c:3011-3021 - the local ServerConfig must have
+        // upstream: options.c:3500-3510 - the local ServerConfig must have
         // info_flags.itemize set so the generator's maybe_emit_itemize()
         // produces client-side output via the callback.
         let config = ClientConfig::builder().itemize_changes(true).build();
@@ -1957,7 +1957,7 @@ mod files_from_daemon_args_tests {
 
     #[test]
     fn push_with_local_file_omits_files_from_arg() {
-        // upstream: options.c:3211 - when client is sender and files_from
+        // upstream: options.c:3711 - when client is sender and files_from
         // is local, the arg is NOT sent to the daemon.
         let config = ClientConfig::builder()
             .files_from(FilesFromSource::LocalFile(PathBuf::from("/tmp/list.txt")))
@@ -1995,7 +1995,7 @@ mod files_from_daemon_args_tests {
 
     #[test]
     fn pull_with_local_file_sends_files_from_stdin() {
-        // upstream: options.c:3211-3220 - when client is receiver (pull), local
+        // upstream: options.c:3711-3720 - when client is receiver (pull), local
         // files are forwarded as --files-from=- with --from0.
         let config = ClientConfig::builder()
             .files_from(FilesFromSource::LocalFile(PathBuf::from("/tmp/list.txt")))
@@ -2171,8 +2171,8 @@ mod files_from_forwarding_tests {
 
         let data = read_files_from_for_forwarding(&config).unwrap().wire;
 
-        // upstream: io.c:464 ends the list with `ff_lastchar ? 2 : 1` NULs, and
-        // `ff_lastchar` starts as NUL (io.c:132), so an empty list is one byte.
+        // upstream: io.c:484 ends the list with `ff_lastchar ? 2 : 1` NULs, and
+        // `ff_lastchar` starts as NUL (io.c:138), so an empty list is one byte.
         assert_eq!(data, b"\0");
 
         let mut reader = Cursor::new(&data);
@@ -2407,7 +2407,7 @@ mod iconv_bridge {
             .connection
             .iconv
             .expect("--iconv=utf-8,latin1 must produce a converter on the receiver path");
-        // upstream: rsync.c:127-139 setup_iconv() - wire is always UTF-8. When the local
+        // upstream: rsync.c:132-144 setup_iconv() - wire is always UTF-8. When the local
         // charset matches the wire charset, this peer's converter is
         // identity (no transcoding on the local->wire direction). The
         // `remote` half of LOCAL,REMOTE is the peer's local charset and is
@@ -2500,7 +2500,7 @@ mod raw_byte_local_paths {
 
 /// A pulling client whose options need the whole file list up front must
 /// refuse a server-set CF_INC_RECURSE instead of receiving an inc-recursive
-/// stream it would mis-process (upstream compat.c:175-177, 780-785). Drives the
+/// stream it would mis-process (upstream compat.c:179-181, 805-810). Drives the
 /// real client receiver-config builder so the option plumbing is under test,
 /// not just the predicate.
 mod inc_recurse_incompatible_options {
@@ -2553,7 +2553,7 @@ mod inc_recurse_incompatible_options {
     }
 
     /// Opposed control: bare --delete resolves to delete_during from protocol
-    /// 30 on (compat.c:683-688) and --delete-delay is a during-delete, so both
+    /// 30 on (compat.c:699-704) and --delete-delay is a during-delete, so both
     /// stay compatible - refusing them would break every inc-recursive pull
     /// with --delete.
     #[test]

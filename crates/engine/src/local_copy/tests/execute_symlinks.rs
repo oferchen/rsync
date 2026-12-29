@@ -98,7 +98,7 @@ fn execute_with_copy_links_materialises_symlink_to_directory() {
     plan.execute_with_options(LocalCopyExecution::Apply, options)
         .expect("copy succeeds");
 
-    // upstream: main.c:808 - the followed directory and its child make
+    // upstream: main.c:857 - the followed directory and its child make
     // file_total 2, so the destination is created and the operand keeps its
     // name under it (rsync 3.5.1 builds `dest-dir/link-dir/inner.txt`).
     let metadata = fs::symlink_metadata(dest_dir.join("link-dir")).expect("dest metadata");
@@ -128,7 +128,7 @@ fn execute_with_copy_dirlinks_follows_directory_symlink() {
     plan.execute_with_options(LocalCopyExecution::Apply, options)
         .expect("copy succeeds");
 
-    // upstream: main.c:808 - the followed directory and its child make
+    // upstream: main.c:857 - the followed directory and its child make
     // file_total 2, so the destination is created and the operand keeps its
     // name under it (rsync 3.5.1 builds `dest-dir/dir-link/inner.txt`).
     let metadata = fs::symlink_metadata(dest_dir.join("dir-link")).expect("dest metadata");
@@ -1501,7 +1501,7 @@ fn execute_symlink_tree_stats_match_upstream() {
         .execute_with_options(LocalCopyExecution::Apply, options.clone())
         .expect("copy succeeds");
 
-    // upstream flist.c:1002-1003/1613-1614 - `stats.total_size` sums the F_LENGTH of
+    // upstream flist.c:1019-1020/1639-1640 - `stats.total_size` sums the F_LENGTH of
     // regular files AND symlinks; a symlink's F_LENGTH is its lstat st_size,
     // i.e. the target byte length (5). Without it the total is 50, not the
     // upstream 55, and both `--stats` "Total file size" and "total size is N"
@@ -1512,7 +1512,7 @@ fn execute_symlink_tree_stats_match_upstream() {
         "3 regular files (50 bytes) + symlink target length (5 bytes)"
     );
 
-    // upstream receiver.c:925-932 - a fresh recursive copy creates the
+    // upstream receiver.c:999-1006 - a fresh recursive copy creates the
     // destination root plus `sub`; both entries set ITEM_IS_NEW, so
     // `Number of created files` reports dir:2, link:1.
     assert_eq!(
@@ -1543,10 +1543,10 @@ fn execute_symlink_tree_stats_match_upstream() {
 /// A NEW symlink copied WITHOUT `-p` must land on upstream's `dest_mode()`
 /// result, not on the umask default that `symlink(2)` leaves behind.
 ///
-/// upstream: generator.c:1974-1977 rewrites `file->mode = dest_mode(file->mode,
+/// upstream: generator.c:2375-2378 rewrites `file->mode = dest_mode(file->mode,
 /// sx.st.st_mode, dflt_perms, exists)` for EVERY type - the rewrite sits above
-/// the `preserve_links && ftype == FT_SYMLINK` branch at generator.c:1948 - and
-/// `set_file_attrs()` then chmods the link to it (rsync.c:510 + 806-822). This
+/// the `preserve_links && ftype == FT_SYMLINK` branch at generator.c:2388 - and
+/// `set_file_attrs()` then chmods the link to it (rsync.c:517 + 806-822). This
 /// covers the `with_destination_is_new` plumbing at the local-copy symlink
 /// create site, which the `symlink_target_mode()` unit pins cannot reach.
 ///
@@ -1589,7 +1589,7 @@ fn execute_new_symlink_without_perms_takes_the_dest_mode_reduction() {
 
     // Derive `dflt_perms` from the OS rather than from the implementation:
     // mkdir(2) applies exactly `0o777 & ~umask`, which is upstream's
-    // `ACCESSPERMS & ~orig_umask` (generator.c:2770). A fresh symlink gets the
+    // `ACCESSPERMS & ~orig_umask` (generator.c:3307). A fresh symlink gets the
     // same bits, so this doubles as the mode the link would have kept had the
     // dest_mode() chmod never run.
     let probe = temp.path().join("umask-probe");
@@ -1609,7 +1609,7 @@ fn execute_new_symlink_without_perms_takes_the_dest_mode_reduction() {
 
 /// An EXISTING symlink re-synced WITHOUT `-p` must keep its own bits:
 /// `dest_mode()`'s `exists` arm returns `(flist_mode & ~CHMOD_BITS) |
-/// (stat_mode & CHMOD_BITS)` (rsync.c:470-480), so `BITS_EQUAL` at rsync.c:807
+/// (stat_mode & CHMOD_BITS)` (rsync.c:475-485), so `BITS_EQUAL` at rsync.c:838
 /// holds and upstream issues no chmod at all. This is the control for the test
 /// above: the same source link, the same flags, opposite arm.
 #[cfg(target_os = "macos")]
@@ -1705,7 +1705,7 @@ fn landed_symlink_mode_over_obstacle(
         .mode()
         & 0o7777;
 
-    // upstream's `dflt_perms` = `ACCESSPERMS & ~orig_umask` (generator.c:2856),
+    // upstream's `dflt_perms` = `ACCESSPERMS & ~orig_umask` (generator.c:3307),
     // recovered from the OS via mkdir(2) exactly as the fresh-dest test above.
     let probe = temp.path().join("umask-probe");
     fs::create_dir(&probe).expect("mkdir probe");
@@ -1720,9 +1720,9 @@ fn landed_symlink_mode_over_obstacle(
 /// The formerly-diverging cell of the obstacle matrix: dest holds a REGULAR
 /// FILE (0o600), source is a symlink (0o711), `-rl` and no `-p`.
 ///
-/// upstream: generator.c:1975 - `exists = statret == 0 && stype != FT_DIR` on
-/// the lstat taken BEFORE `atomic_create` (generator.c:2002) removes the
-/// obstacle, so `dest_mode()`'s exists arm (rsync.c:470-471) keeps the
+/// upstream: generator.c:2376 - `exists = statret == 0 && stype != FT_DIR` on
+/// the lstat taken BEFORE `atomic_create` (generator.c:2446) removes the
+/// obstacle, so `dest_mode()`'s exists arm (rsync.c:475-476) keeps the
 /// OBSTACLE's 0o600. Reading the fresh link's own stat instead lands the
 /// umask default `symlink(2)` produced (0o755 under 022) - the divergence this
 /// pins shut. Only meaningful where `CAN_CHMOD_SYMLINK` holds; on Linux a
@@ -1762,9 +1762,9 @@ fn execute_symlink_over_different_target_link_obstacle_without_perms_keeps_the_o
 }
 
 /// A DIRECTORY obstacle is the one replacement upstream excludes from the
-/// exists arm: `exists = statret == 0 && stype != FT_DIR` (generator.c:1938)
+/// exists arm: `exists = statret == 0 && stype != FT_DIR` (generator.c:2376)
 /// is false, so the link takes the new-destination reduction
-/// `source & dflt_perms` (rsync.c:481-485) even though something WAS there.
+/// `source & dflt_perms` (rsync.c:486-490) even though something WAS there.
 /// This pins the `destination_is_new` decision to "was a non-directory there",
 /// not "was anything there".
 #[cfg(target_os = "macos")]
@@ -1786,7 +1786,7 @@ fn execute_symlink_over_directory_obstacle_without_perms_takes_the_dest_mode_red
 
 /// Non-vacuity companion: the SAME regular-file obstacle under `-rlp` was
 /// correct before the pre-transfer plumbing and must stay so - with `-p`,
-/// `dest_mode()` never runs (generator.c:1937 gates on `!preserve_perms`), so
+/// `dest_mode()` never runs (generator.c:2375 gates on `!preserve_perms`), so
 /// the obstacle's stat must not leak into the landed mode.
 #[cfg(target_os = "macos")]
 #[test]

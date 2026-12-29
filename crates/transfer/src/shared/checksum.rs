@@ -140,7 +140,7 @@ impl ChecksumFactory {
         let seed_u64 = self.seed as u64;
 
         match self.algorithm {
-            // upstream: checksum.c:376-396 get_checksum2() - MD4 appends the 4-byte LE seed
+            // upstream: checksum.c:447-467 get_checksum2() - MD4 appends the 4-byte LE seed
             // after the data when `checksum_seed != 0`. A zero seed is the
             // "no seed" case and produces an unseeded digest.
             ChecksumAlgorithm::None => {
@@ -165,7 +165,7 @@ impl ChecksumFactory {
                 };
                 SignatureAlgorithm::Md5 { seed_config }
             }
-            // upstream: checksum.c:324-337 get_checksum2() - SHA-1 hashes the
+            // upstream: checksum.c:395-408 get_checksum2() - SHA-1 hashes the
             // 4-byte LE seed before the data when `checksum_seed != 0`.
             ChecksumAlgorithm::SHA1 => SignatureAlgorithm::Sha1Seeded { seed: self.seed },
             ChecksumAlgorithm::XXH64 => SignatureAlgorithm::Xxh64 { seed: seed_u64 },
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn signature_algorithm_md4_with_seed_returns_md4_seeded() {
-        // upstream: checksum.c:376-396 - MD4 appends checksum_seed when != 0
+        // upstream: checksum.c:447-467 - MD4 appends checksum_seed when != 0
         let factory = ChecksumFactory::new(ChecksumAlgorithm::MD4, 0x12345678, false);
         let sig = factory.signature_algorithm();
 
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn signature_algorithm_md4_with_zero_seed_returns_unseeded_md4() {
-        // upstream: checksum.c:394 - `if (checksum_seed)` skips append when 0
+        // upstream: checksum.c:465 - `if (checksum_seed)` skips append when 0
         let factory = ChecksumFactory::new(ChecksumAlgorithm::MD4, 0, false);
         assert!(matches!(
             factory.signature_algorithm(),
@@ -397,7 +397,7 @@ mod tests {
 
     /// The negotiated seed must reach the SHA-1 block sum; an unseeded sum
     /// matches no block against an rsync 3.5.2 peer, whose seed is non-zero
-    /// unless `--checksum-seed=0` (upstream: checksum.c:331-334).
+    /// unless `--checksum-seed=0` (upstream: checksum.c:402-405).
     #[test]
     fn signature_algorithm_sha1_carries_the_seed() {
         use std::fmt::Write as _;

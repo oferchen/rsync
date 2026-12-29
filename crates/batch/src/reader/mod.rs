@@ -140,11 +140,11 @@ impl BatchReader {
             })?;
             Ok(BatchSource::Stdin(Cursor::new(buf)))
         } else {
-            // upstream: batch.c:267 opens the read-batch file through
+            // upstream: batch.c:268 opens the read-batch file through
             // `open_no_attacker_symlinks()`. The path is operator-supplied and
             // may transit attacker-writable parents, so a planted symlink would
             // feed the replay a batch stream the operator never named.
-            // upstream: batch.c:269-272 - `rsyserr(FERROR, errno, "Batch file %s
+            // upstream: batch.c:270-273 - `rsyserr(FERROR, errno, "Batch file %s
             // open error", full_fname(batch_name))` then
             // `exit_cleanup(RERR_FILEIO)`. `full_fname` double-quotes the name
             // and `rsyserr` appends `strerror(errno) (errno)`, so the rendered
@@ -190,7 +190,7 @@ impl BatchReader {
     /// failing `fstat` is not itself a refusal - upstream only rejects when the
     /// stat succeeds and reports another mode.
     ///
-    /// upstream: `rsync-3.5.2/batch.c:274-283`
+    /// upstream: `batch.c:275-284`
     fn classify(file: &File, path: &Path) -> BatchResult<BatchInput> {
         let Ok(meta) = file.metadata() else {
             return Ok(BatchInput::Regular);
@@ -202,7 +202,7 @@ impl BatchReader {
         if std::os::unix::fs::FileTypeExt::is_fifo(&meta.file_type()) {
             return Ok(BatchInput::Fifo);
         }
-        // upstream: batch.c:279-280 - full_fname(batch_name).
+        // upstream: batch.c:280-281 - full_fname(batch_name).
         Err(BatchError::BatchFileUnusable(format!(
             "Batch file {} is neither a regular file nor a FIFO",
             logging::full_fname(path)
@@ -252,11 +252,11 @@ impl BatchReader {
             // A batch recorded at a newer protocol than the reader runs cannot
             // be replayed correctly. The ceiling is the configured protocol,
             // which `--protocol` lowers below this build's newest.
-            // upstream: compat.c:612-616 setup_protocol() - `remote_protocol >
+            // upstream: compat.c:617-621 setup_protocol() - `remote_protocol >
             // protocol_version` under read_batch exits RERR_PROTOCOL.
             let ceiling = self.config.protocol_version;
             if header.protocol_version > ceiling {
-                // upstream: compat.c:613 rprintf(FERROR, "The protocol
+                // upstream: compat.c:618 rprintf(FERROR, "The protocol
                 // version in the batch file is too new (%d > %d).\n", ...) -
                 // match the diagnostic text, including the trailing period.
                 return Err(BatchError::Io(protocol::protocol_violation(format!(
@@ -363,7 +363,7 @@ impl BatchReader {
     /// Mirrors upstream `--read-batch`, where the batch fd itself becomes the
     /// receiving client's `f_in` once `read_stream_flags()` and
     /// `setup_protocol()` have consumed the header values
-    /// (`main.c:652-664`, `compat.c:602-615`).
+    /// (`main.c:674-686`, `compat.c:608-621`).
     ///
     /// # Errors
     ///

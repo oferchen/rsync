@@ -324,11 +324,11 @@ mod tests {
         assert_eq!(summary.files_transferred, 3);
     }
 
-    /// upstream: `options.c:151` declares `int checksum_seed`, so half the
+    /// upstream: `options.c:170` declares `int checksum_seed`, so half the
     /// seed domain is negative.
-    /// `options.c:861` parses --checksum-seed with POPT_ARG_INT.
-    /// `compat.c:825` puts it on the wire with `write_int(f_out, checksum_seed)`.
-    /// `compat.c:823` guards with `if (!checksum_seed)`, so every non-zero
+    /// `options.c:913` parses --checksum-seed with POPT_ARG_INT.
+    /// `compat.c:850` puts it on the wire with `write_int(f_out, checksum_seed)`.
+    /// `compat.c:848` guards with `if (!checksum_seed)`, so every non-zero
     /// seed - negative ones included - is treated as explicit.
     ///
     /// A seed with the high bit set is the discriminating input: `-1` is

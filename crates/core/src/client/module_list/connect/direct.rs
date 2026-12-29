@@ -19,7 +19,7 @@ use crate::message::Role;
 /// Resolves the daemon address, iterates through candidates filtered by
 /// `address_mode`, and returns the first successful connection. I/O timeouts
 /// are applied to the resulting stream. `sockopts`, when given, is applied to
-/// each candidate socket before `connect(2)` (upstream: socket.c:434 `open_socket_out()`), so
+/// each candidate socket before `connect(2)` (upstream: socket.c:435 `open_socket_out()`), so
 /// options that shape the SYN (e.g. `SO_SNDBUF`/`SO_RCVBUF`) take effect.
 /// `role` names the process a failure reports from.
 #[allow(clippy::too_many_arguments)]
@@ -61,7 +61,7 @@ pub(crate) fn connect_direct(
 /// Iterates `candidates` in order, calling `attempt` for each and returning
 /// the first success.
 ///
-/// Mirrors upstream's per-address connect loop (upstream: socket.c:413-462
+/// Mirrors upstream's per-address connect loop (upstream: socket.c:414-463
 /// `open_socket_out()`), including one easy-to-miss subtlety: an ordinary
 /// connect failure (e.g. `ECONNREFUSED`) falls through to the next address,
 /// but a `--contimeout` expiry does not.
@@ -77,7 +77,7 @@ pub(crate) fn connect_direct(
 /// remaining candidates with a fresh timeout budget.
 ///
 /// On failure every attempted candidate comes back with its error, in order,
-/// because upstream reports each one (socket.c:464-475).
+/// because upstream reports each one (socket.c:465-476).
 pub(crate) fn try_candidates<T>(
     candidates: &[SocketAddr],
     connect_timeout: Option<Duration>,
@@ -109,7 +109,7 @@ pub(crate) fn try_candidates<T>(
 /// Connects to the first reachable candidate, preserving upstream's
 /// "try every address" contract.
 ///
-/// upstream: socket.c:413-416 - "Try to connect to all addresses for this machine
+/// upstream: socket.c:414-417 - "Try to connect to all addresses for this machine
 /// until we get through. It might e.g. be multi-homed, or have both IPv4 and
 /// IPv6 addresses." The fallback is what makes a dual-stack host reachable when
 /// only one family is served, so nothing may quietly truncate the walk.
@@ -164,7 +164,7 @@ fn fastopen_mode_for(candidates: &[SocketAddr], requested: TcpFastOpenMode) -> T
 /// OS SYN timeout when no `--contimeout` was requested - reports each address
 /// and keeps the generic socket-I/O code (10).
 ///
-/// upstream: socket.c:436-437 - `if (connect_timeout < 0) exit_cleanup(RERR_CONTIMEOUT);`
+/// upstream: socket.c:437-438 - `if (connect_timeout < 0) exit_cleanup(RERR_CONTIMEOUT);`
 pub(crate) fn map_connect_failure(
     connect_timeout: Option<Duration>,
     host: &str,
@@ -247,7 +247,7 @@ pub(crate) fn resolve_daemon_addresses(
 /// when `tfo` requests it, and so `sockopts` (`--sockopts`), when given, can
 /// be applied before `connect(2)` too.
 ///
-/// upstream: socket.c:417-435 `open_socket_out()` - `try_bind_local()` runs
+/// upstream: socket.c:418-436 `open_socket_out()` - `try_bind_local()` runs
 /// first, then `set_socket_options(s, sockopts)`, then `connect(s, ...)`.
 /// Applying `--sockopts` after `connect(2)` returns is a no-op for options
 /// that shape the SYN (e.g. `SO_SNDBUF`/`SO_RCVBUF` window scaling), so the
@@ -282,7 +282,7 @@ pub(crate) fn connect_with_optional_bind(
         socket.bind(&SockAddr::from(bind_addr))?;
     }
 
-    // upstream: socket.c:434 - set_socket_options(s, sockopts) runs here,
+    // upstream: socket.c:435 - set_socket_options(s, sockopts) runs here,
     // after the optional bind and before connect(2).
     if let Some(options) = sockopts {
         apply_socket_options(&socket, options);
@@ -367,7 +367,7 @@ mod tests {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 873)
     }
 
-    // upstream: socket.c:435-437 - a --contimeout expiry mid-connect exits with
+    // upstream: socket.c:436-438 - a --contimeout expiry mid-connect exits with
     // RERR_CONTIMEOUT (35). When a connect bound was requested and connect(2)
     // times out, oc must report 35, not the generic socket-I/O code 10.
     #[test]
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(mapped.exit_code(), 10);
     }
 
-    // upstream: socket.c:413-416 - the address loop exists so a multi-homed or
+    // upstream: socket.c:414-417 - the address loop exists so a multi-homed or
     // dual-stack host stays reachable when only one address is served. TFO
     // defers the SYN, so connect(2) cannot observe the refusal and the loop
     // would stop at the first, dead candidate. With more than one candidate
@@ -483,7 +483,7 @@ mod tests {
             .collect()
     }
 
-    // upstream: socket.c:413-462 - the address loop tries each getaddrinfo()
+    // upstream: socket.c:414-463 - the address loop tries each getaddrinfo()
     // result in order; a success on the first candidate must never attempt
     // the rest.
     #[test]
@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(attempted, vec![addrs[0]]);
     }
 
-    // upstream: socket.c:438-442 - an ordinary connect() failure (e.g.
+    // upstream: socket.c:439-443 - an ordinary connect() failure (e.g.
     // ECONNREFUSED) `close(s)`s and falls through to the next
     // `res->ai_next` address rather than aborting.
     #[test]
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(attempted, addrs);
     }
 
-    // upstream: socket.c:435-437 - once the contimeout alarm has fired,
+    // upstream: socket.c:436-438 - once the contimeout alarm has fired,
     // `exit_cleanup(RERR_CONTIMEOUT)` runs immediately inside the current
     // address's iteration; `res->ai_next` is never reached, even though a
     // second (perhaps reachable) address remains.
@@ -562,7 +562,7 @@ mod tests {
         assert_eq!(attempted, addrs);
     }
 
-    // upstream: socket.c:464-475 - when every address fails, upstream reports
+    // upstream: socket.c:465-476 - when every address fails, upstream reports
     // each one, in resolution order.
     #[test]
     fn try_candidates_all_fail_returns_every_failure_in_order() {
@@ -578,7 +578,7 @@ mod tests {
         assert_eq!(tried, addrs);
     }
 
-    // upstream: socket.c:471 and clientserver.c:168-169 - one line per failed
+    // upstream: socket.c:472 and clientserver.c:165-166 - one line per failed
     // address, named by the host as given and the numeric address, then the
     // RERR_SOCKETIO trailer from the process that dialled.
     #[test]
@@ -605,7 +605,7 @@ mod tests {
         assert!(mapped.to_string().contains("[sender="), "{mapped}");
     }
 
-    // upstream: socket.c:402-406 - an unresolvable host is
+    // upstream: socket.c:403-407 - an unresolvable host is
     // `RSYNC_NAME ": getaddrinfo: %s %s: %s"` with gai_strerror()'s text and
     // no role, then RERR_SOCKETIO.
     #[test]
@@ -627,7 +627,7 @@ mod tests {
             .unwrap_or(if cfg!(windows) { 10061 } else { 111 })
     }
 
-    // upstream: socket.c:434-435 - set_socket_options(s, sockopts) runs before
+    // upstream: socket.c:435-436 - set_socket_options(s, sockopts) runs before
     // connect(s, ...), so options that shape the SYN (e.g. SO_SNDBUF/SO_RCVBUF
     // window scaling) take effect. connect_with_optional_bind applies sockopts
     // to the socket2::Socket before either connect() or connect_timeout() is

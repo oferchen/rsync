@@ -1,9 +1,9 @@
 //! `-K` alone must not widen a receiving server's Landlock sandbox.
 //!
 //! rsync 3.5.2 opens the parent of a nested entry with
-//! `secure_relative_open()` (`syscall.c:3314`), which refuses a directory
+//! `secure_relative_open()` (`syscall.c:3723`), which refuses a directory
 //! symlink that leaves the destination, `-K` or not. Only `--insecure-links`
-//! turns that off (`syscall.c:139-144` `symlink_optout_allowed()`), so only then
+//! turns that off (`syscall.c:158-163` `symlink_optout_allowed()`), so only then
 //! does the sandbox need a write rule for the directory behind such a symlink.
 //! `--delete` lists that directory in both cases, which needs a read rule.
 //!

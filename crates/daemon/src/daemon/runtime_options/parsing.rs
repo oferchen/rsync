@@ -32,9 +32,9 @@ impl RuntimeOptions {
     /// Checks `arguments` alone, reading no `rsyncd.conf`, so an inetd daemon
     /// can report a bad option before it redirects stderr.
     ///
-    /// upstream: main.c:1915 parse_arguments() runs before main.c:1958
+    /// upstream: main.c:2128 parse_arguments() runs before main.c:2171
     /// daemon_main() redirects stderr and reads the config
-    /// (clientserver.c:1749-1760).
+    /// (clientserver.c:1899-1910).
     pub(crate) fn check_arguments(arguments: &[OsString], brand: Brand) -> Result<(), DaemonError> {
         Self::parse_arguments(arguments, brand, false, false).map(drop)
     }
@@ -87,7 +87,7 @@ impl RuntimeOptions {
                 options.sockopts = Some(value.to_string_lossy().into_owned());
             } else if let Some(value) = take_option_value(argument, &mut iter, "--port")? {
                 options.port = parse_port(&value)?;
-                // upstream: clientserver.c:1849 - `--port 0` is treated as
+                // upstream: clientserver.c:1935 - `--port 0` is treated as
                 // "unspecified": it does not override a config `port` directive
                 // and falls through to the 873 default below. Only a non-zero
                 // CLI port suppresses the config value.
@@ -138,7 +138,7 @@ impl RuntimeOptions {
                 let max = parse_max_connections(&value)?;
                 options.set_max_connections(max)?;
             } else if argument == "--ipv4" || argument == "-4" {
-                // upstream: options.c:885-886 `long_daemon_options` maps both
+                // upstream: options.c:934-935 `long_daemon_options` maps both
                 // `--ipv4`/`-4` and `--ipv6`/`-6` onto `default_af_hint`.
                 options.force_address_family(AddressFamily::Ipv4)?;
             } else if argument == "--ipv6" || argument == "-6" {
@@ -147,7 +147,7 @@ impl RuntimeOptions {
                 options.set_tcp_fastopen(parse_tcp_fastopen_mode(&value, brand)?);
             } else if let Some(value) = take_option_value(argument, &mut iter, "--log-file-format")?
             {
-                // upstream: options.c:890 - a repeated option simply
+                // upstream: options.c:939 - a repeated option simply
                 // overwrites `logfile_format`, so the last value wins.
                 options.log_file_format = Some(value.to_string_lossy().into_owned());
             } else if let Some(value) = take_option_value(argument, &mut iter, "--log-file")? {
@@ -203,7 +203,7 @@ impl RuntimeOptions {
             module.zero_copy_policy = options.zero_copy_policy;
         }
 
-        // upstream: clientserver.c:1849-1850 `daemon_main()` -
+        // upstream: clientserver.c:1935-1936 `daemon_main()` -
         //   `if (rsync_port == 0 && (rsync_port = lp_rsync_port()) == 0)
         //        rsync_port = RSYNC_PORT;`
         // After CLI and config resolution, a still-zero port coerces to the
@@ -237,8 +237,8 @@ impl RuntimeOptions {
         // Windows has no setuid/setgid, only account-name impersonation, so a
         // numeric uid/gid drop cannot be honoured. Refuse to start rather than
         // serve with the privileges the operator asked to drop. Upstream has no
-        // Windows build: rsync_module() (clientserver.c:1096-1131) and
-        // start_daemon() (clientserver.c:1496-1520) always perform the drop.
+        // Windows build: rsync_module() (clientserver.c:1136-1171) and
+        // start_daemon() (clientserver.c:1593-1617) always perform the drop.
         #[cfg(windows)]
         if let Some(directive) = options.configured_privilege_drop_directive() {
             return Err(config_error(format!(
@@ -278,7 +278,7 @@ impl RuntimeOptions {
 /// Returns `true` when `arg` is `-v`, `-vv`, `-vvv`, ... (a hyphen followed
 /// by one or more `v` characters and nothing else).
 ///
-/// upstream: options.c:1588-1590 - popt delivers each stacked `v` as its own
+/// upstream: options.c:1820-1822 - popt delivers each stacked `v` as its own
 /// `'v'` option, so `-vvv` increments `verbose` by three. The daemon accepts the same stacked form via popt's short-option
 /// dispatch.
 fn is_stacked_short_verbose(arg: &OsString) -> bool {
@@ -288,9 +288,9 @@ fn is_stacked_short_verbose(arg: &OsString) -> bool {
 
 /// Collects the `--dparam`/`-M` overrides from the daemon's arguments.
 ///
-/// upstream: options.c:1576-1586 - each value must contain `=`, otherwise
+/// upstream: options.c:1808-1818 - each value must contain `=`, otherwise
 /// "--dparam value is missing an '='" ends the parse (`RERR_SYNTAX`); after
-/// the whole command line is read, options.c:1583 set_dparams(1) refuses a
+/// the whole command line is read, options.c:1842 set_dparams(1) refuses a
 /// name that is not a daemon parameter with `Unknown parameter "<name>"`. The
 /// overrides are collected before any config file is read because
 /// `--config` loads its file as it is parsed here, and upstream applies the

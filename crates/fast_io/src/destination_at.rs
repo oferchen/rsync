@@ -21,10 +21,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/main.c:865` - `get_local_name()` enters the destination.
-//! - `rsync-3.5.2/util1.c:1448-1466` - `change_dir()` `fchdir()`s to the walked
+//! - `main.c:919` - `get_local_name()` enters the destination.
+//! - `util1.c:1570-1588` - `change_dir()` `fchdir()`s to the walked
 //!   descriptor.
-//! - `rsync-3.5.2/receiver.c:413` - `open_tmpfile()` creates the temp file by
+//! - `receiver.c:434` - `open_tmpfile()` creates the temp file by
 //!   a name relative to that cwd.
 
 use std::io;
@@ -188,14 +188,14 @@ fn openat_name(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:3103-3177` `ds_descend()` - the per-component rule.
-/// - `rsync-3.5.2/syscall.c:3196-3311` `secure_walk_at()`.
+/// - `syscall.c:3506-3580` `ds_descend()` - the per-component rule.
+/// - `syscall.c:3614-3720` `secure_walk_at()`.
 #[cfg(unix)]
 pub(crate) fn secure_parent(
     path: &Path,
 ) -> io::Result<Option<(std::os::fd::OwnedFd, std::ffi::OsString)>> {
     use std::os::fd::AsFd;
-    // upstream: syscall.c:126-127 secure_relpath_active() - the opt-out turns
+    // upstream: syscall.c:145-146 secure_relpath_active() - the opt-out turns
     // the secure resolver off and the name resolves as a plain path.
     if crate::confinement::session_optout_allowed() {
         return Ok(None);
@@ -215,9 +215,9 @@ pub(crate) fn secure_parent(
 /// influence, resolved through the secure walk beneath the pinned
 /// destination (see `secure_parent`). Unpinned, it is [`symlink_metadata`].
 ///
-/// upstream: `rsync-3.5.2/generator.c:2214-2216` checks `partialptr` with
-/// `link_stat()`, an `x_lstat()` (`flist.c:519`) that goes through
-/// `do_lstat_at()` (`syscall.c:2471`) and so resolves the relative partial-dir
+/// upstream: `generator.c:2649-2651` checks `partialptr` with
+/// `link_stat()`, an `x_lstat()` (`flist.c:538`) that goes through
+/// `do_lstat_at()` (`syscall.c:2807`) and so resolves the relative partial-dir
 /// parent with the secure walk; a refusal leaves `partialptr` NULL.
 ///
 /// # Errors
@@ -239,9 +239,9 @@ pub fn symlink_metadata_secure(path: &Path) -> io::Result<EntryMetadata> {
 /// destination (see `secure_parent`) and the leaf is followed. Unpinned, it
 /// is [`metadata`].
 ///
-/// upstream: `rsync-3.5.2/flist.c:514-526` `link_stat()` follows a `-K`
+/// upstream: `flist.c:533-545` `link_stat()` follows a `-K`
 /// dirlink with `x_stat()`, which goes through `do_stat_at()`
-/// (`syscall.c:2466`): the parent by the secure walk, the leaf followed.
+/// (`syscall.c:2802`): the parent by the secure walk, the leaf followed.
 ///
 /// # Errors
 ///
@@ -263,7 +263,7 @@ pub fn metadata_secure(path: &Path) -> io::Result<EntryMetadata> {
 /// that is a symlink out of the destination is refused instead of having a
 /// file outside the tree removed.
 ///
-/// upstream: `rsync-3.5.2/receiver.c:1307-1314` removes a consumed
+/// upstream: `receiver.c:1467-1474` removes a consumed
 /// `--partial-dir` basis with `do_unlink_at()` under `operator_path_resolve`,
 /// never by a path that follows a symlinked partial dir out of the tree.
 ///
@@ -291,9 +291,9 @@ pub fn remove_file_secure(path: &Path) -> io::Result<()> {
 /// `flags | O_NOFOLLOW`.
 /// `None` when nothing is pinned or `path` is not beneath the pin.
 ///
-/// upstream: `rsync-3.5.2/receiver.c:1083-1087` opens a relative
+/// upstream: `receiver.c:1222-1226` opens a relative
 /// `--partial-dir` basis with `secure_relative_open(NULL, fnamecmp,
-/// O_RDONLY, 0)` (`syscall.c:3314`).
+/// O_RDONLY, 0)` (`syscall.c:3723`).
 ///
 /// # Errors
 ///
@@ -337,9 +337,9 @@ pub fn open_dir(path: &Path) -> io::Result<std::os::fd::OwnedFd> {
 /// redirect the read to another directory's file. A symlink leaf is refused,
 /// as upstream opens both with `O_NOFOLLOW`.
 ///
-/// upstream: `rsync-3.5.2/receiver.c:1086-1093` opens the basis by its
-/// relative name (`do_open_atfd()` adds `O_NOFOLLOW`, syscall.c:4084);
-/// `rsync-3.5.2/util1.c:411-412` `copy_file()` opens the pre-image the same
+/// upstream: `receiver.c:1225-1230` opens the basis by its
+/// relative name (`do_open_atfd()` adds `O_NOFOLLOW`, syscall.c:4662);
+/// `util1.c:497-498` `copy_file()` opens the pre-image the same
 /// way.
 ///
 /// # Errors
@@ -363,7 +363,7 @@ pub fn open_read(path: &Path) -> io::Result<std::fs::File> {
 /// whose `lstat` fails - removed between the listing and the stat - is left
 /// out, as a vanished candidate is of no use to the caller.
 ///
-/// upstream: `rsync-3.5.2/generator.c:2230` reads the `--fuzzy` dirlist by a
+/// upstream: `generator.c:2665` reads the `--fuzzy` dirlist by a
 /// name relative to the entered destination (`get_dirlist(dn, -1, ...)`), so a
 /// swapped destination cannot offer another directory's files as candidates.
 ///
@@ -430,8 +430,8 @@ pub fn set_permissions(path: &Path, mode: u32) -> io::Result<()> {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/generator.c:1449` `gen_entry_chmod()`
-/// - `rsync-3.5.2/syscall.c:1842` `do_fchmodat_nofollow()`
+/// - `generator.c:1754` `gen_entry_chmod()`
+/// - `syscall.c:2162` `do_fchmodat_nofollow()`
 ///
 /// # Errors
 ///

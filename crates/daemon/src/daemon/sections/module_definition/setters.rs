@@ -5,7 +5,7 @@
 // `last_wins_setters!` expansion below is the one place that assignment
 // happens, so no directive can drift into a different duplicate policy.
 //
-// upstream: loadparm.c:498 do_parameter() - the parameter pointer is
+// upstream: loadparm.c:516 do_parameter() - the parameter pointer is
 // resolved from parm_table and assigned unconditionally (`case P_INTEGER:
 // *(int *)parm_ptr = atoi(parmvalue)`, `case P_STRING: string_set(parm_ptr,
 // parmvalue)`). There is no seen-set and no duplicate check, so the last
@@ -119,7 +119,7 @@ last_wins_overriding_setters! {
 /// The `Vec` holds ONE entry, the directive's whole value with its whitespace
 /// intact, rather than one entry per directive occurrence. Upstream keeps a
 /// single string per slot and `string_set()` frees the previous one
-/// (loadparm.c:382 string_set(), loadparm.c:571-572 do_parameter()), so a
+/// (loadparm.c:385 string_set(), loadparm.c:589-590 do_parameter()), so a
 /// second occurrence replaces the first rather than extending it. Splitting a
 /// value into individual rules happens later, at rule-parse time, not here.
 macro_rules! last_wins_rule_setters {
@@ -161,7 +161,7 @@ impl ModuleDefinitionBuilder {
     /// Stores the `auth users` list. An empty list is an explicit "no
     /// restriction" that also overrides an inherited global list.
     ///
-    /// upstream: authenticate.c:297-298 auth_server() - `if (!users || !*users)
+    /// upstream: authenticate.c:379-380 auth_server() - `if (!users || !*users)
     /// return "";` lets anyone in.
     fn set_auth_users(&mut self, users: Vec<AuthUser>) {
         self.auth_users = Some(users);
@@ -173,7 +173,7 @@ impl ModuleDefinitionBuilder {
     /// Infallible by design: upstream accepts any string here (STRING,
     /// daemon-parm.txt:19) and only discovers an unsupported name when a client
     /// connects, refusing that one module rather than the daemon
-    /// (authenticate.c:313-323 auth_server()).
+    /// (authenticate.c:390-400 auth_server()).
     fn set_auth_digest(&mut self, digest: &str) {
         self.auth_digest = Some(normalize_auth_digest(digest));
     }
@@ -181,7 +181,7 @@ impl ModuleDefinitionBuilder {
     /// Stores the `refuse options` list.
     ///
     /// Infallible: upstream stores the value as a plain string and a list that
-    /// names no option refuses nothing (options.c:1079-1093).
+    /// names no option refuses nothing (options.c:1129-1143).
     fn set_refuse_options(&mut self, options: Vec<String>) {
         self.refuse_options = Some(options);
     }

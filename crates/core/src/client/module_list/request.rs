@@ -39,8 +39,8 @@ impl ModuleListRequest {
     /// remote shell the port is never dialled, only exported as `RSYNC_PORT`,
     /// and with no `--port` that export is 0 rather than 873.
     ///
-    /// upstream: main.c:1474 captures `env_port = rsync_port` (the `--port`
-    /// value) before parsing operands, and main.c:1613-1616 applies the
+    /// upstream: main.c:1596 captures `env_port = rsync_port` (the `--port`
+    /// value) before parsing operands, and main.c:1803-1806 applies the
     /// `RSYNC_PORT` (873) fallback to `rsync_port` only.
     #[must_use]
     pub const fn default_port(configured: Option<u16>, over_remote_shell: bool) -> u16 {
@@ -86,7 +86,7 @@ impl ModuleListRequest {
             return Self::parse_daemon_url(rest, default_port, super::types::Transport::default());
         }
 
-        // upstream: main.c:1480 - a `HOST::` operand with an empty path lists
+        // upstream: main.c:1608 - a `HOST::` operand with an empty path lists
         // the daemon's modules.
         let bytes = operand_bytes(operand);
         match double_colon_split(operand) {
@@ -504,7 +504,7 @@ impl Default for ModuleListOptions {
 mod default_port_tests {
     use super::ModuleListRequest;
 
-    /// upstream: main.c:1474 + main.c:1613-1616 - over a remote shell the
+    /// upstream: main.c:1596 + main.c:1803-1806 - over a remote shell the
     /// child sees `RSYNC_PORT` as the port the user named, or 0 when none was
     /// named; the 873 fallback belongs to the socket path only. A helper that
     /// keys off `RSYNC_PORT` must not be told 873 when nobody asked for it.

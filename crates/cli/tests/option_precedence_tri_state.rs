@@ -90,7 +90,7 @@ fn test_times_last_wins_negative() {
 // Clap-mutually-exclusive rather than overridable tri-state flags, so there
 // are no last-wins precedence tests for them here.
 
-// upstream: options.c:692-694 - `--links`/`--no-links` share one
+// upstream: options.c:724-726 - `--links`/`--no-links` share one
 // POPT_ARG_VAL target, so the last one on the command line wins.
 #[test]
 fn test_links_last_wins_positive() {

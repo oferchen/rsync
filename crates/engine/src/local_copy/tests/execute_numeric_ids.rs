@@ -460,7 +460,7 @@ fn numeric_ids_with_permissions_and_times() {
     assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
     let dest_atime = ::test_support::file_times::atime_of(&metadata);
     let dest_mtime = ::test_support::file_times::mtime_of(&metadata);
-    // upstream: rsync.c:725-726 - --times alone leaves the access time unchanged.
+    // upstream: rsync.c:751-752 - --times alone leaves the access time unchanged.
     assert_ne!(dest_atime, atime, "atime must not be preserved without -U");
     assert_eq!(dest_mtime, mtime);
     assert_eq!(summary.files_copied(), 1);

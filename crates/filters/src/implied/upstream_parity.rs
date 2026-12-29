@@ -269,7 +269,7 @@ fn model_is_parent_only(list: &[ModelRule], name: &[u8]) -> bool {
     parent_match
 }
 
-/// The receiver checks wire names through the byte API (flist.c:1368 sees
+/// The receiver checks wire names through the byte API (flist.c:1387 sees
 /// `thisname` itself), so parity is held on that API.
 fn oc_covers(implied: &ImpliedIncludes, name: &[u8], is_dir: bool) -> bool {
     let by_name = implied.covers_name(name, is_dir);
@@ -322,8 +322,8 @@ fn candidates(args: &[&[u8]]) -> BTreeSet<Vec<u8>> {
     out
 }
 
-/// A received file-list name reaches the implied check (flist.c:1368) only
-/// after `clean_fname(thisname, CFN_REFUSE_DOT_DOT_DIRS)` (flist.c:1081), so it
+/// A received file-list name reaches the implied check (flist.c:1387) only
+/// after `clean_fname(thisname, CFN_REFUSE_DOT_DOT_DIRS)` (flist.c:1098), so it
 /// never holds an empty, `.` or `..` segment.
 fn is_clean_received_name(name: &[u8]) -> bool {
     !name.is_empty()

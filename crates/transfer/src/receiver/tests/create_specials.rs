@@ -59,7 +59,7 @@ fn special_receiver_config() -> ServerConfig {
     }
 }
 
-/// upstream: generator.c:2130 - `FT_SPECIAL` entries are materialised via
+/// upstream: generator.c:2533 - `FT_SPECIAL` entries are materialised via
 /// `atomic_create -> do_mknod_at`. Without `create_specials` the receiver
 /// dropped the FIFO entirely; this test fails (dest is empty) on the pre-fix
 /// receiver and passes once the node is created.
@@ -92,7 +92,7 @@ fn receiver_creates_fifo_from_flist_entry() {
 /// the process can actually create a device node (root), degrading gracefully
 /// otherwise so CI on unprivileged runners stays green.
 ///
-/// upstream: generator.c:2132 - `FT_DEVICE` entries are created via do_mknod().
+/// upstream: generator.c:2535 - `FT_DEVICE` entries are created via do_mknod().
 #[test]
 fn receiver_creates_char_device_from_flist_entry() {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -136,7 +136,7 @@ fn receiver_creates_char_device_from_flist_entry() {
 /// With `--backup`, an existing destination entry must be preserved to the
 /// backup location before the receiver replaces it with a fresh special node.
 /// Here a regular file sits where a FIFO is about to be created: upstream's
-/// `atomic_create` (generator.c:2477-2479) calls `make_backup` before removing
+/// `atomic_create` (generator.c:2959-2961) calls `make_backup` before removing
 /// it, so the old content must survive at `pipe~` and the new FIFO must land at
 /// `pipe`. Without the backup wiring the receiver would unlink the old file and
 /// lose it silently.
@@ -202,7 +202,7 @@ fn receiver_skips_fifo_without_specials_flag() {
     );
 }
 
-/// upstream: generator.c:1980-1982 - a hard-link follower goes through
+/// upstream: generator.c:2383-2385 - a hard-link follower goes through
 /// `hard_link_check()` before the `FT_SPECIAL` branch is reached, so it is
 /// linked to its leader and never `mknod`ed on its own.
 ///
@@ -265,8 +265,8 @@ fn receiver_links_hardlinked_fifo_follower_instead_of_creating_it() {
 /// pinned through an `O_NONBLOCK` fd; without the apply in the special-file
 /// pass the node was created with its mode and no ACL at all.
 ///
-/// upstream: rsync.c:563-571,800 set_file_attrs() -> set_acl(), and
-/// acls.c:1315-1321 for the held-fd arm.
+/// upstream: rsync.c:566-574,828 set_file_attrs() -> set_acl(), and
+/// acls.c:1317-1323 for the held-fd arm.
 #[cfg(all(target_os = "linux", feature = "acl"))]
 #[test]
 fn receiver_applies_the_acl_to_a_fifo_entry() {
@@ -348,8 +348,8 @@ impl MsgInfoSender for Reports {
 /// the exit code clear; a top-level one is an error like any other node. The
 /// name is too long for any filesystem, so the create itself fails.
 ///
-/// upstream: syscall.c:1577-1586 do_mknod_at() turns the errno of a nested
-/// socket into `EOPNOTSUPP`; generator.c:2551-2565 atomic_create() prints the
+/// upstream: syscall.c:4851-4865 do_mknod_at() turns the errno of a nested
+/// socket into `EOPNOTSUPP`; generator.c:2990-2999 atomic_create() prints the
 /// notice for that errno and `mknod %s failed` for every other.
 #[test]
 fn only_a_nested_socket_that_fails_is_skipped_with_a_warning() {
@@ -386,10 +386,10 @@ fn only_a_nested_socket_that_fails_is_skipped_with_a_warning() {
 /// notice for a skipped socket leaves the exit code clear, so a lost file must
 /// not go with it.
 ///
-/// upstream: generator.c:2512-2571 atomic_create() makes the node under a
+/// upstream: generator.c:2951-3005 atomic_create() makes the node under a
 /// temporary name first, so without `--temp-dir` a file that stood there stays.
 /// A directory is removed before that, and one that is not empty is an error
-/// (delete.c:272-285).
+/// (delete.c:381-396).
 #[test]
 fn a_nested_socket_that_fails_never_loses_a_file_without_an_error() {
     for old in ["file", "empty directory", "full directory"] {
@@ -441,7 +441,7 @@ fn a_nested_socket_that_fails_never_loses_a_file_without_an_error() {
 /// The set-ID and sticky bits of a source socket are not taken over without
 /// `--perms`. Nothing removes them later, so the create must not set them.
 ///
-/// upstream: rsync.c:482-484 dest_mode(), which generator.c:1976 calls before
+/// upstream: rsync.c:487-489 dest_mode(), which generator.c:2377 calls before
 /// the node is created
 #[test]
 fn a_new_socket_without_perms_has_no_set_id_bits() {

@@ -4,7 +4,7 @@
 /// Refuses a client whose greeting protocol lies outside the supported window,
 /// at the point upstream's setup_protocol() checks it. Returns whether it did.
 ///
-/// upstream: compat.c:622-626 - `remote_protocol` outside [MIN_PROTOCOL_VERSION,
+/// upstream: compat.c:627-631 - `remote_protocol` outside [MIN_PROTOCOL_VERSION,
 /// MAX_PROTOCOL_VERSION] logs the shell-clean lines and exits RERR_PROTOCOL.
 /// The daemon has not started multiplexing yet, so the text goes only to its
 /// log and the client sees the connection close. The post-xfer hook still runs,
@@ -45,7 +45,7 @@ fn refuse_unsupported_peer_protocol(
 /// Runs the module's `post-xfer exec` hook, once it has been armed, with the
 /// given transfer `exit_status`.
 ///
-/// upstream: clientserver.c:968-995 - the daemon forks a child that runs the
+/// upstream: clientserver.c:1004-1031 - the daemon forks a child that runs the
 /// whole module session while the parent waits for the child's exit status and
 /// then runs `post-xfer exec` with it. Because the parent waits for *any* child
 /// outcome, the hook fires regardless of transfer success - including a refused
@@ -114,7 +114,7 @@ fn client_socket_fd(stream: &DaemonStream) -> Option<i32> {
 /// The session has no other thread here: the drain reader, the signal watcher
 /// and the transfer's own threads all start after the module is confined.
 ///
-/// upstream: clientserver.c:968-995
+/// upstream: clientserver.c:1004-1031
 #[cfg(unix)]
 fn fork_transfer_process(
     ctx: &mut ModuleRequestContext<'_>,
@@ -171,7 +171,7 @@ fn fork_transfer_process(
 
 /// Refuses the client's options with `cause`, then runs the post-xfer hook.
 ///
-/// upstream: options.c:925-936 option_error() and the exit_cleanup() behind it.
+/// upstream: options.c:974-985 option_error() and the exit_cleanup() behind it.
 fn refuse_client_options(
     ctx: &mut ModuleRequestContext<'_>,
     module: &ModuleRuntime,
@@ -205,7 +205,7 @@ fn refuse_client_options(
 /// skipping it. Upstream sends the peer nothing: `exit_cleanup()` closes the
 /// connection, and a client reports "didn't get server startup line".
 ///
-/// upstream: `loadparm.c:267-274` - `rprintf(FLOG, ...)` then
+/// upstream: `loadparm.c:266-273` - `rprintf(FLOG, ...)` then
 /// `exit_cleanup(RERR_UNSUPPORTED)`.
 fn refuse_shell_hook(ctx: &mut ModuleRequestContext<'_>, refusal: &ShellHookRefusal) {
     let exit = ExitCode::from_raw(RERR_UNSUPPORTED_EXIT_CODE);
@@ -220,7 +220,7 @@ fn refuse_shell_hook(ctx: &mut ModuleRequestContext<'_>, refusal: &ShellHookRefu
 /// One of a module's exec-hook directives.
 ///
 /// The discriminants are upstream's read order in the `||` chain at
-/// clientserver.c:959-960.
+/// clientserver.c:999-1000.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hook {
     EarlyExec,
@@ -231,7 +231,7 @@ enum Hook {
 
 /// Ends a session whose hook process could not be started.
 ///
-/// upstream: clientserver.c:1021-1025, :1030-1034
+/// upstream: clientserver.c:1057-1061, :1066-1070
 fn abort_hook_start(
     ctx: &mut ModuleRequestContext<'_>,
     module: &ModuleRuntime,
@@ -269,7 +269,7 @@ fn abort_hook_start(
 
 /// A module's exec-hook directives, each expanded at most once.
 ///
-/// upstream: loadparm.c:333 `RETURN_EXPANDED` expands a directive on its first
+/// upstream: loadparm.c:336 `RETURN_EXPANDED` expands a directive on its first
 /// read and caches the result, so a directive that expanded once is never
 /// refused later.
 struct HookDirectives<'m> {
@@ -326,7 +326,7 @@ impl<'m> HookDirectives<'m> {
 ///
 /// upstream: rsync_module() checks these after authentication and before the
 /// post-xfer exec fork, in this order: `@ERROR: invalid uid`/`invalid gid`
-/// (clientserver.c:833-870), then `@ERROR: no path setting.` (:877-881).
+/// (clientserver.c:873-910), then `@ERROR: no path setting.` (:917-921).
 /// Returns `false` after sending the reply; no hook runs.
 fn module_settings_usable(
     ctx: &mut ModuleRequestContext<'_>,
@@ -374,7 +374,7 @@ fn process_approved_module(
     selected_vars: &HookVariables<'_>,
     negotiated_protocol: Option<ProtocolVersion>,
 ) -> io::Result<()> {
-    // upstream: clientserver.c:787-790 - access is logged before the slot is
+    // upstream: clientserver.c:823-826 - access is logged before the slot is
     // claimed, so a refusal by the cap or the lock file follows the line. Only
     // a listening daemon logs it (`am_daemon > 0`); a daemon over a remote
     // shell does not.
@@ -406,7 +406,7 @@ fn process_approved_module(
             None => return Ok(()),
         };
 
-    // upstream: clientserver.c:819 - RSYNC_USER_NAME is set once auth has
+    // upstream: clientserver.c:855 - RSYNC_USER_NAME is set once auth has
     // passed, and the module's other path-type parameters are read after it.
     let authed_module = {
         let mut definition = module.definition.clone();
@@ -419,22 +419,22 @@ fn process_approved_module(
     };
     let module = &authed_module;
 
-    // upstream: clientserver.c:837-885 - uid/gid and path are checked after
-    // authentication and before the daemon filter parse (:930).
+    // upstream: clientserver.c:873-921 - uid/gid and path are checked after
+    // authentication and before the daemon filter parse (:970).
     if !module_settings_usable(ctx, module)? {
         return Ok(());
     }
 
-    // upstream: clientserver.c:937-956 - the five daemon filter parameters
+    // upstream: clientserver.c:973-992 - the five daemon filter parameters
     // (`filter`, `include from`, `include`, `exclude from`, `exclude`) are
     // parsed HERE, and the ordering is the substance of this placement:
     //
-    //   :934-951  parse_filter_str / parse_filter_file  <- the reads
-    //   :1050     chroot(module_chdir)
-    //   :1059     change_dir(module_chdir)
-    //   :1098     setgid
-    //   :1123     setuid
-    //   :1152     `@RSYNCD: OK`
+    //   :974-991  parse_filter_str / parse_filter_file  <- the reads
+    //   :1088     chroot(module_chdir)
+    //   :1099     change_dir(module_chdir)
+    //   :1138     setgid
+    //   :1163     setuid
+    //   :1192     `@RSYNCD: OK`
     //
     // ⚠ ALL THREE OF chroot, THE UID DROP AND THE CWD CHANGE LAND AFTER THE
     // PARSE UPSTREAM, AND EACH ONE BREAKS A DIFFERENT CONFIGURATION IF THE
@@ -448,7 +448,7 @@ fn process_approved_module(
     //   becomes unreadable, which breaks it with no chroot involved at all;
     // - after `change_dir`, a RELATIVE path resolves against the module root
     //   rather than the daemon's launch directory, which is where upstream
-    //   resolves it because :1059 has not run yet.
+    //   resolves it because :1099 has not run yet.
     //
     // Reading them here reproduces all three. The rules are enforced
     // server-side regardless of what filters the client later sends.
@@ -462,7 +462,7 @@ fn process_approved_module(
     // `daemon_filter_list` - so the split is an oc structural artefact, not a
     // behavioural difference.
     //
-    // The parse precedes the post-xfer fork (:967), so a refusal here runs no
+    // The parse precedes the post-xfer fork (:1007), so a refusal here runs no
     // hook at all. It also precedes `@RSYNCD: OK`, and upstream's refusal is
     // exit_cleanup() with the cause in the daemon log only, so the client sees
     // the connection close with nothing sent. MEASURED against rsync 3.5.1:
@@ -475,7 +475,7 @@ fn process_approved_module(
             let cause = refusal.to_string();
             // upstream: exclude.c:136 - the cause is rprintf(FERROR) as is,
             // then exit_cleanup(RERR_SYNTAX) logs the trailer through
-            // log_exit() (log.c:1025-1051). who_am_i() is still Receiver: the
+            // log_exit() (log.c:1220-1246). who_am_i() is still Receiver: the
             // server arguments have not been parsed.
             if let Some(log) = ctx.log_sink {
                 log_message(log, &rsync_info!(cause.clone()).with_role(Role::Daemon));
@@ -490,7 +490,7 @@ fn process_approved_module(
         }
     };
 
-    // upstream: clientserver.c:960 `log_init(1)` - the module's own log takes
+    // upstream: clientserver.c:996 `log_init(1)` - the module's own log takes
     // over only now; every line above went to the daemon's log.
     ctx.reopen_module_log(module);
     // Reconfigure the process-wide syslog handle for this connection when the
@@ -498,7 +498,7 @@ fn process_approved_module(
     // inherited global-section value). The guard restores the daemon-global
     // logger on drop, so it is held for the module's whole session. In log-file
     // mode (`log_sink` is Some) syslog is inactive, so the reconfiguration is
-    // skipped. upstream: log.c:193-212 log_init(1) reopens syslog per module.
+    // skipped. upstream: log.c:285-304 log_init(1) reopens syslog per module.
     #[cfg(unix)]
     let _module_syslog_guard = if ctx.log_sink.is_none() {
         module.reconfigure_syslog()
@@ -506,17 +506,17 @@ fn process_approved_module(
         None
     };
 
-    // upstream: clientserver.c:963-1036 - the hook directives are read, and so
-    // expanded, after authentication (RSYNC_USER_NAME is set at :815) and the
-    // daemon filter parse (:930-954), and before the post-xfer fork, the early
+    // upstream: clientserver.c:999-1072 - the hook directives are read, and so
+    // expanded, after authentication (RSYNC_USER_NAME is set at :855) and the
+    // daemon filter parse (:970-994), and before the post-xfer fork, the early
     // exec and the chroot:
     //
-    // - the `||` chain at :959-960 reads them in `Hook` order and stops at the
+    // - the `||` chain at :999-1000 reads them in `Hook` order and stops at the
     //   first configured one, expanding it even when RSYNC_NO_XFER_EXEC then
     //   disables every hook (the name converter included);
-    // - post-xfer is read next, before the fork (:967);
+    // - post-xfer is read next, before the fork (:1007);
     // - early exec, pre-xfer and the name converter are read after the fork
-    //   (:996, :1015, :1024), so their refusal is a child exit the post-xfer
+    //   (:1036, :1055, :1064), so their refusal is a child exit the post-xfer
     //   parent still observes, and a pre-xfer or name-converter refusal comes
     //   only after early exec has run.
     let hook_module_path = module.path.display().to_string();
@@ -547,7 +547,7 @@ fn process_approved_module(
         if let Err(error) =
             fork_transfer_process(ctx, module, &hook_host_name, auth_user.as_deref())
         {
-            // upstream: clientserver.c:969-973
+            // upstream: clientserver.c:1005-1009
             if let Some(log) = ctx.log_sink {
                 let text = logging::rsyserr_io("rsync", "Receiver", "fork failed", &error);
                 log_message(log, &rsync_info!(text).with_role(Role::Daemon));
@@ -583,7 +583,7 @@ fn process_approved_module(
             user_name: auth_user.as_deref(),
             // Early exec runs before the client names a request, so
             // upstream passes NULL and the hook sees "(NONE)" with no
-            // RSYNC_ARG<n>. upstream: clientserver.c:1008 -
+            // RSYNC_ARG<n>. upstream: clientserver.c:1044 -
             // write_pre_exec_args(arg_fd, NULL, NULL, NULL, 1).
             request: EARLY_EXEC_REQUEST,
             client_args: &[],
@@ -595,12 +595,12 @@ fn process_approved_module(
         ) {
             Ok(Ok(())) => {}
             Ok(Err(_)) => {
-                // upstream: clientserver.c:1009-1012 - a hook that ran and
+                // upstream: clientserver.c:1045-1048 - a hook that ran and
                 // exited non-zero logs `rsyserr(FLOG, errno, "early exec
                 // failed")` and sends the fixed `@ERROR: early exec failed`
                 // line. finish_pre_exec()'s description of the exit is
                 // discarded, and errno is the ECHILD its waitpid() met because
-                // the SIGCHLD handler had already reaped the hook (main.c:152-166).
+                // the SIGCHLD handler had already reaped the hook (main.c:174-188).
                 if let Some(log) = ctx.log_sink {
                     let text = logging::rsyserr("rsync", "Receiver", "early exec failed", ECHILD);
                     log_message(log, &rsync_info!(text).with_role(Role::Daemon));
@@ -613,7 +613,7 @@ fn process_approved_module(
                     SessionExit::Aborted,
                     ctx.session_exit_code,
                 )?;
-                // upstream: clientserver.c:998-1014 - early exec runs after
+                // upstream: clientserver.c:1034-1050 - early exec runs after
                 // the post-xfer-exec fork point, so its failure is a
                 // child exit the waiting parent still observes.
                 let host_owned = ctx.host_display().to_owned();
@@ -628,7 +628,7 @@ fn process_approved_module(
                 return Ok(());
             }
             Err(err) => {
-                // upstream: clientserver.c:1003-1006 - a hook that could not
+                // upstream: clientserver.c:1039-1042 - a hook that could not
                 // be started logs `rsyserr(FLOG, errno, "early exec
                 // preparation failed")` and sends the fixed `@ERROR: early
                 // exec preparation failed` line; the OS error detail stays
@@ -710,23 +710,23 @@ fn process_approved_module(
         }
     }
 
-    // upstream: clientserver.c:1054-1127 - chroot + setgid + setuid run BEFORE
-    // `@RSYNCD: OK` (:1152), so their `@ERROR: chroot/setgid/setuid failed`
+    // upstream: clientserver.c:1088-1163 - chroot + setgid + setuid run BEFORE
+    // `@RSYNCD: OK` (:1192), so their `@ERROR: chroot/setgid/setuid failed`
     // replies are raw pre-OK lines the client reads before it switches to the
     // multiplexed input stream. Run them here, then emit OK, so a failure can
     // never desync the client's multiplex decoder. Client args are not yet
     // available (the client blocks on OK before sending its argv), so the
     // post-xfer-exec hook fires with an empty arg list - matching upstream's
-    // pre-read_args fork position (clientserver.c:967-968).
+    // pre-read_args fork position (clientserver.c:1007-1008).
     //
     // ⚠ The daemon filter parameters are read ABOVE this point, not below it -
     // see the ordering table there for why each of the three steps in this
     // block would break a different working configuration.
-    // upstream: clientserver.c:886-899 settles an unset use chroot before
+    // upstream: clientserver.c:922-935 settles an unset use chroot before
     // the module path is entered, so the refusal below knows which step fails.
     let settled = settle_use_chroot(&module.definition, ctx.log_sink, probe_chroot_capability);
     let Some(module_root) = validate_module_path(ctx, module, settled.use_chroot)? else {
-        // upstream: clientserver.c:1063-1064 - the change_dir() into the module
+        // upstream: clientserver.c:1099-1100 - the change_dir() into the module
         // path is post-fork, so a missing/unreachable path still hooks.
         let host_owned = ctx.host_display().to_owned();
         run_post_xfer_finalizer(
@@ -741,7 +741,7 @@ fn process_approved_module(
     };
     // From here the session works in the resolved module root, as upstream's
     // child does after change_dir(); the hook variables above keep the module
-    // path as configured (RSYNC_MODULE_PATH, clientserver.c:770).
+    // path as configured (RSYNC_MODULE_PATH, clientserver.c:810).
     let resolved_module = ModuleRuntime::new(
         ModuleDefinition {
             path: module_root,
@@ -795,7 +795,7 @@ fn process_approved_module(
         None => return Ok(()),
     };
 
-    // upstream: clientserver.c:1156 - emit `@RSYNCD: OK` now that chroot and the
+    // upstream: clientserver.c:1192 - emit `@RSYNCD: OK` now that chroot and the
     // privilege drop have succeeded; the client then switches to multiplexed
     // input and sends its argv, which we read next.
     send_daemon_ok(ctx.reader.get_mut(), ctx.limiter, ctx.messages)?;
@@ -836,10 +836,10 @@ fn process_approved_module(
         client_args: &hook_request.arguments,
     };
 
-    // upstream: clientserver.c:1184-1187 - the pre-xfer hook is handed the
+    // upstream: clientserver.c:1220-1223 - the pre-xfer hook is handed the
     // request and argv as soon as read_args() has them, and its verdict is
     // taken before any other use of the argv. Its failure shares the single
-    // post-OK fatal exit with a refused option (:1254-1268), and wins over it:
+    // post-OK fatal exit with a refused option (:1299-1313), and wins over it:
     // `err_msg` is printed in preference to option_error(). So the hook runs
     // here, ahead of the refuse-options and read-only/write-only checks.
     let pre_xfer = pre_xfer.map(|hook| match hook {
@@ -847,8 +847,8 @@ fn process_approved_module(
         PreparedHook::Waiting(hook) => hook.finish(&hook_request),
         PreparedHook::Deferred(command) => run_pre_xfer_exec(&command, &xfer_ctx),
     });
-    // upstream: clientserver.c:1189-1190 - the converter gets its arguments
-    // here, before the hook's verdict (:1263) or any later refusal is reported,
+    // upstream: clientserver.c:1225-1226 - the converter gets its arguments
+    // here, before the hook's verdict (:1299) or any later refusal is reported,
     // so it also runs for a client that is refused.
     #[cfg(unix)]
     let name_converter = name_converter.map(|hook| match hook {
@@ -858,7 +858,7 @@ fn process_approved_module(
     if let Some(outcome) = pre_xfer {
         let failure = match outcome {
             Ok(failure) => failure,
-            // upstream: clientserver.c:1021-1024 - a hook that cannot be started
+            // upstream: clientserver.c:1057-1060 - a hook that cannot be started
             // is logged with its errno and reported by this fixed text.
             Err(io_err) => {
                 if let Some(log) = ctx.log_sink {
@@ -873,7 +873,7 @@ fn process_approved_module(
             }
         };
         if let Some(text) = failure {
-            // upstream: clientserver.c:1241 - the failure path finishes
+            // upstream: clientserver.c:1277 - the failure path finishes
             // setup_protocol() first, so an unsupported peer is refused there.
             if refuse_unsupported_peer_protocol(
                 ctx,
@@ -884,12 +884,12 @@ fn process_approved_module(
             ) {
                 return Ok(());
             }
-            // upstream: clientserver.c:1235-1277 - finish the protocol setup so
+            // upstream: clientserver.c:1271-1313 - finish the protocol setup so
             // the error can travel multiplexed, send the text as FERROR, and
             // exit RERR_UNSUPPORTED. Nothing is written raw after `@RSYNCD: OK`.
             let payload = text.strip_suffix('\n').unwrap_or(&text);
             // upstream: a daemon's rwrite() also logs every FERROR line
-            // (log.c:312-332) before sending it.
+            // (log.c:588-601) before sending it.
             if let Some(log) = ctx.log_sink {
                 for line in payload.lines() {
                     log_message(log, &rsync_info!(line.to_owned()).with_role(Role::Daemon));
@@ -920,7 +920,7 @@ fn process_approved_module(
 
     // upstream: every path past the pre-xfer hook runs setup_protocol() before
     // its first message - the refused-option and pre-xfer error path
-    // (clientserver.c:1226-1232) and start_server() (main.c:1308) alike - so an
+    // (clientserver.c:1271-1277) and start_server() (main.c:1422) alike - so an
     // unsupported peer is refused ahead of them all.
     if refuse_unsupported_peer_protocol(
         ctx,
@@ -939,7 +939,7 @@ fn process_approved_module(
     // to multiplexed input. A listening daemon's error must travel as `MSG_ERROR_XFER` +
     // `MSG_ERROR_EXIT` frames; raw `@ERROR:` text would surface on the
     // receiver as `unexpected tag 77` (the 'T' from "The server ..." minus
-    // `MPLEX_BASE = 7`). upstream: clientserver.c:1260 io_start_multiplex_out
+    // `MPLEX_BASE = 7`). upstream: clientserver.c:1296 io_start_multiplex_out
     // immediately followed by `rwrite(FERROR, ...)`.
     if let Some(refused) = refused_client_arg(module, &client_args) {
         let host_owned = ctx.host_display().to_owned();
@@ -950,7 +950,7 @@ fn process_approved_module(
             negotiated_protocol,
             &client_args,
         );
-        // upstream: clientserver.c:1164-1170 - parse_arguments() rejecting a
+        // upstream: clientserver.c:1200-1206 - parse_arguments() rejecting a
         // refused option runs after the post-xfer-exec fork point and exits
         // via exit_cleanup(RERR_UNSUPPORTED), which the waiting parent
         // observes and still hooks.
@@ -967,7 +967,7 @@ fn process_approved_module(
 
     // Every reader from here on takes `folded_args`, one letter word whichever
     // words the client used. `client_args` stays as sent, for the hooks.
-    // upstream: options.c:1526 - one popt loop reads them all.
+    // upstream: options.c:1757 - one popt loop reads them all.
     let folded_args = match fold_option_words(&client_args) {
         Ok(folded) => folded,
         Err(text) => {
@@ -982,15 +982,15 @@ fn process_approved_module(
         }
     };
 
-    // upstream: clientserver.c:1297-1298 - the client's forwarded `--timeout`
+    // upstream: clientserver.c:1333-1334 - the client's forwarded `--timeout`
     // has now been read, so the connection is re-armed with the minimum of it
     // and the module's `timeout` directive (0 on either side meaning "no
     // timeout"). Before this point only the module value is known.
     let io_timeout = apply_effective_io_timeout(ctx.reader.get_mut(), module, &folded_args)?;
 
     // Enforce read-only / write-only access restrictions.
-    // upstream: main.c:1201-1205 `do_server_recv()` rejects a read-only push
-    // and main.c:962-965 `do_server_sender()` rejects a write-only pull, both
+    // upstream: main.c:1311-1315 `do_server_recv()` rejects a read-only push
+    // and main.c:1019-1022 `do_server_sender()` rejects a write-only pull, both
     // via `rprintf(FERROR, "ERROR: module is ...\n")` + `exit_cleanup(
     // RERR_SYNTAX)`. When --sender is absent the client is pushing (server =
     // Receiver); a read-only module must reject pushes and a write-only module
@@ -1007,15 +1007,15 @@ fn process_approved_module(
     // setup, then reports the error and exit code by the route the daemon has
     // (`refuse_post_handshake`).
     //
-    // upstream: clientserver.c:809 seeds `read_only = lp_read_only(i)`;
-    // auth_server() (authenticate.c:436-441) then overrides it from the
+    // upstream: clientserver.c:845 seeds `read_only = lp_read_only(i)`;
+    // auth_server() (authenticate.c:527-532) then overrides it from the
     // authenticated user's `:ro` / `:rw` suffix. Apply that override here so a
     // `name:rw` user may push to a `read only = yes` module and a `name:ro`
     // user is refused writes to a `read only = no` module. The `write only`
     // check is unaffected: upstream's auth override only touches `read_only`.
     let role = determine_server_role(&folded_args);
     let effective_read_only = access_effective_read_only(module.read_only, auth_access_level);
-    // upstream: clientserver.c:968-995 - the post-xfer parent waits for the
+    // upstream: clientserver.c:1004-1031 - the post-xfer parent waits for the
     // module child and runs `post-xfer exec` regardless of outcome. A refused
     // read-only push / write-only pull exits `RERR_SYNTAX` (1) in the child, so
     // the hook still fires with `RSYNC_EXIT_STATUS=1`. Emit the framed
@@ -1057,7 +1057,7 @@ fn process_approved_module(
         );
         return result;
     }
-    // upstream: main.c:966-971 `do_server_sender()` - a sender in a read-only
+    // upstream: main.c:1023-1028 `do_server_sender()` - a sender in a read-only
     // module refuses to remove its sources, straight after the write-only
     // check and before any file is listed or opened. `read_only` is the same
     // auth-adjusted value the push refusal above tests.
@@ -1084,7 +1084,7 @@ fn process_approved_module(
     // operator's configuration permits, so the Landlock allowlist below can
     // be widened to cover them (URV-5.b.REOPEN). Out-of-module paths are
     // silently dropped here and again in `build_server_config`'s ref_dir
-    // retain block - upstream `main.c:880 check_alt_basis_dirs` warns on
+    // retain block - upstream `main.c:934 check_alt_basis_dirs` warns on
     // a missing/out-of-tree basis but never aborts, and the standalone
     // link-dest / copy-dest interop fixtures rely on that contract.
     //
@@ -1118,7 +1118,7 @@ fn process_approved_module(
                     SessionExit::Aborted,
                     ctx.session_exit_code,
                 )?;
-                // upstream: clientserver.c:968-996 - the name-converter spawn
+                // upstream: clientserver.c:1004-1032 - the name-converter spawn
                 // runs after the post-xfer-exec fork point, so its failure
                 // is a child exit the waiting parent still observes.
                 let host_owned = ctx.host_display().to_owned();
@@ -1147,7 +1147,7 @@ fn process_approved_module(
     // process is not chrooted, so the real absolute module path must be
     // preserved. The inner directory is "/" unless the module path carried a
     // `/./` marker, in which case it is the normalized remainder after it.
-    // upstream: clientserver.c:901-918 - `module_dir` after the `/./` split.
+    // upstream: clientserver.c:937-954 - `module_dir` after the `/./` split.
     let effective_module;
     // An unchrooted module whose root is now the working directory is served
     // as `.`; see `enter_pinned_module_root`.
@@ -1159,7 +1159,7 @@ fn process_approved_module(
         module
     };
 
-    // upstream's `module_dir`: the chroot rewrites it (clientserver.c:901-918),
+    // upstream's `module_dir`: the chroot rewrites it (clientserver.c:937-954),
     // entering the module as the working directory does not - the process is
     // served from `.`, but `module_dir` stays the module's real path.
     let module_dir = if privilege_outcome.served_root.is_some() {
@@ -1208,7 +1208,7 @@ fn process_approved_module(
     // or the uid drop has since taken away.
     config.daemon_filter_rules = daemon_filter_rules;
     config.connection.dry_run_is_one_sided = dry_run_is_one_sided(&client_args, &folded_args);
-    // upstream: options.c:1647-1683 - the daemon's `parse_arguments()` applies
+    // upstream: options.c:1879-1915 - the daemon's `parse_arguments()` applies
     // the filter options a client puts in the server argv (reachable with
     // `-M`). It runs after the module root is entered and privileges are
     // dropped, which is when these files are read here too, and every one is
@@ -1311,13 +1311,13 @@ fn process_approved_module(
     // stamped onto the module), never the client's. `Disabled` and the
     // default `Auto` never dispatch SEND_ZC; only `Enabled` does.
     let zero_copy_policy = config.write.zero_copy_policy;
-    // upstream: io.c:229-268 `check_timeout()`. The reconciled `io_timeout` is
+    // upstream: io.c:235-274 `check_timeout()`. The reconciled `io_timeout` is
     // armed on the socket as `SO_RCVTIMEO`/`SO_SNDTIMEO`, but that option lives
     // on the shared socket and the drain thread's own 50 ms poll cadence
     // overwrites it on a `try_clone`d fd - so the session timeout needs a
     // userspace clock of its own. See `io_progress.rs`.
     //
-    // upstream: io.c:257-258 `if (am_receiver) return;`. A receiver can spend a
+    // upstream: io.c:263-264 `if (am_receiver) return;`. A receiver can spend a
     // long time hashing without touching the socket; upstream leaves the timing
     // decision to the generator process sharing that socket. oc fuses both roles
     // into one thread, so honouring the gate means a daemon RECEIVING a push has
@@ -1341,7 +1341,7 @@ fn process_approved_module(
             }
         };
 
-    // upstream: clientserver.c:1212-1223 - the per-request line, emitted once
+    // upstream: clientserver.c:1248-1259 - the per-request line, emitted once
     // the argv is parsed, the refusals have been applied and the pre-xfer hook
     // has run, and before the transfer's own output starts.
     log_daemon_request(ctx, &folded_args, role, auth_user.as_deref());
@@ -1367,7 +1367,7 @@ fn process_approved_module(
         auth_user.as_deref(),
     );
     let exit_status = outcome.unwrap_or_else(|code| code);
-    // upstream: cleanup.c:265 - the session's process exits with that code.
+    // upstream: cleanup.c:286 - the session's process exits with that code.
     if exit_status != 0 {
         *ctx.session_exit_code = Some(SessionExit::Transferred(ExitCode::from_raw(exit_status)));
     }
@@ -1455,17 +1455,17 @@ fn process_approved_module(
     // Every drain is bounded by a read timeout so a wedged peer can never
     // pin the connection thread (never an unbounded blocking read).
     //
-    // upstream: io.c:1066-1085 noop_io_until_death() loops on read_buf() until
-    // the peer sends FIN; cleanup.c:265 then calls close_all(). Our
+    // upstream: io.c:1145-1164 noop_io_until_death() loops on read_buf() until
+    // the peer sends FIN; cleanup.c:286 then calls close_all(). Our
     // sequence collapses that pattern to fit the threaded daemon model.
     //
     // For stdio streams (remote-shell daemon mode), TCP shutdown is not
     // applicable - the pipe/fd closes naturally when dropped.
 
     // upstream: a failing daemon receiver closes without the drain. Its
-    // generator reads only the receiver child's pipe (main.c:1150-1157), so
-    // noop_io_until_death() (io.c:1066-1085) never consumes the client's
-    // socket data; cleanup.c:262-265 sleeps 100 ms and close_all() closes the
+    // generator reads only the receiver child's pipe (main.c:1248-1255), so
+    // noop_io_until_death() (io.c:1145-1164) never consumes the client's
+    // socket data; cleanup.c:283-286 sleeps 100 ms and close_all() closes the
     // socket with that data unread, which the client sees as a reset.
     // Bytes the drain thread read but the transfer never consumed are that
     // same unread data, so a zero linger gives the close the reset the kernel
@@ -1514,7 +1514,7 @@ fn process_approved_module(
         // on the implicit Drop-time close. The companion SO_LINGER set
         // above is the catastrophic-failure fallback.
         //
-        // upstream: cleanup.c:_exit_cleanup() -> close_all() (cleanup.c:266) emits the
+        // upstream: cleanup.c:_exit_cleanup() -> close_all() (cleanup.c:286) emits the
         // kernel FIN as the process exits; the threaded daemon collapses
         // that pattern into the explicit shutdown here.
         if let Some(tcp) = stream.tcp_stream()
@@ -1551,7 +1551,7 @@ fn process_approved_module(
     // delivery of any in-flight TX bytes.
     drop(streams);
 
-    // upstream: clientserver.c:979-992 - the post-xfer parent runs the hook
+    // upstream: clientserver.c:1015-1028 - the post-xfer parent runs the hook
     // once the transfer child has exited, whatever its outcome.
     if let Some(command) = ctx.post_xfer_command.as_deref() {
         run_post_xfer_exec(command, &xfer_ctx, exit_status, ctx.log_sink);
@@ -1567,13 +1567,13 @@ fn process_approved_module(
 ///
 /// The path becomes the post-chroot inner directory: `/` unless the configured
 /// path carried a `/./` marker, in which case it is the normalized remainder
-/// after it. upstream: clientserver.c:901-918 - `module_dir` after the split.
+/// after it. upstream: clientserver.c:937-954 - `module_dir` after the split.
 ///
 /// Any decision that reads the *pre-chroot* path must be resolved here, before
 /// the rewrite consumes its input. `munge symlinks` is such a decision: upstream
 /// captures `module_dirlen` while normalising the configured path
-/// (clientserver.c:897-923), rewrites `module_chdir` only afterwards (:1056),
-/// and defaults munging from the captured length (:1070-1071,
+/// (clientserver.c:937-963), rewrites `module_chdir` only afterwards (:1096),
+/// and defaults munging from the captured length (:1110-1111,
 /// `munge_symlinks = !use_chroot || module_dirlen`). oc re-derives that quantity
 /// textually from the `/./` marker, so evaluating it after the rewrite reports
 /// "no inside-chroot split" for every partial-chroot module - turning munging
@@ -1584,8 +1584,8 @@ fn process_approved_module(
 /// Only the option region before the standalone `.` is read, and the last
 /// spelling given decides the text, as it decides `remove_source_files`.
 ///
-/// upstream: options.c:745-746 - `--remove-sent-files` stores 2 and
-/// `--remove-source-files` stores 1; main.c:969 names the option by that
+/// upstream: options.c:785-786 - `--remove-sent-files` stores 2 and
+/// `--remove-source-files` stores 1; main.c:1026 names the option by that
 /// value.
 fn source_removal_refusal(client_args: &[String]) -> Option<&'static str> {
     client_args
@@ -1625,8 +1625,8 @@ mod source_removal_refusal_tests {
     /// for removal; a file operand that merely looks like the option, after
     /// the `.` separator, asks for nothing.
     ///
-    /// upstream: main.c:966-971 - `remove_source_files == 1 ? "source" :
-    /// "sent"`; options.c:745-746 - the last spelling given sets the value.
+    /// upstream: main.c:1023-1028 - `remove_source_files == 1 ? "source" :
+    /// "sent"`; options.c:785-786 - the last spelling given sets the value.
     #[test]
     fn names_the_spelling_the_client_asked_for() {
         let cases: [(&[&str], Option<&str>); 6] = [
@@ -1692,7 +1692,7 @@ mod chroot_adjusted_definition_tests {
     /// A module served at its own root chroots to `/`, so `module_dirlen`
     /// collapses to 0 and munging defaults OFF.
     ///
-    /// upstream: clientserver.c:915-927 then :1070-1071.
+    /// upstream: clientserver.c:951-963 then :1110-1111.
     #[test]
     fn whole_module_chroot_keeps_munging_off() {
         let adjusted = chroot_adjusted_definition(&chrooted_module("/srv/mod"), None);
@@ -1708,7 +1708,7 @@ mod chroot_adjusted_definition_tests {
     /// This is the pin: reading the default off the rewritten `/sub` path finds
     /// no marker and answers OFF, which is the defect.
     ///
-    /// upstream: clientserver.c:907-911 then :1070-1071.
+    /// upstream: clientserver.c:943-947 then :1110-1111.
     #[test]
     fn inside_chroot_split_keeps_munging_on_after_the_rewrite() {
         let adjusted = chroot_adjusted_definition(
@@ -1723,7 +1723,7 @@ mod chroot_adjusted_definition_tests {
     /// WHY: `sanitize_paths` is decided by the configured path, which the
     /// rewrite replaces. A module chrooted to its root keeps it off; a `/./`
     /// module keeps it on after the rewritten `/sub` no longer carries the
-    /// marker (clientserver.c:907-920 then :1071-1072).
+    /// marker (clientserver.c:943-956 then :1107-1108).
     #[test]
     fn sanitize_paths_is_pinned_from_the_configured_path() {
         let whole = chroot_adjusted_definition(&chrooted_module("/srv/mod"), None);

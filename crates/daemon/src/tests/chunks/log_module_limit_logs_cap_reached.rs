@@ -1,7 +1,7 @@
 /// A module refused by its `max connections` cap logs upstream's line, with
 /// the configured number and nothing oc-specific.
 ///
-/// upstream: clientserver.c:801-802 - `max connections (%d) reached`.
+/// upstream: clientserver.c:837-838 - `max connections (%d) reached`.
 #[test]
 fn log_module_limit_logs_cap_reached() {
     let dir = tempdir().expect("log dir");
@@ -16,7 +16,7 @@ fn log_module_limit_logs_cap_reached() {
     drop(log);
 
     let contents = fs::read_to_string(&path).expect("read log");
-    // upstream: log.c:132-142 logit() stamps `%Y/%m/%d %H:%M:%S [pid] ` ahead
+    // upstream: log.c:179-200 logit() stamps `%Y/%m/%d %H:%M:%S [pid] ` ahead
     // of the rendered body.
     let bodies: Vec<&str> = contents
         .lines()

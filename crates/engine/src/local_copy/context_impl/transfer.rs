@@ -14,7 +14,7 @@ pub(crate) fn take_limiter_bytes_charged() -> u64 {
 /// Words a per-directory merge file that ends the run as rsync words a filter
 /// file it cannot open, with exit code 11. Any other error passes unchanged.
 ///
-/// upstream: exclude.c:1711-1716 parse_filter_file().
+/// upstream: exclude.c:1729-1734 parse_filter_file().
 fn name_merge_stop(error: LocalCopyError, side: LocalCopySide) -> LocalCopyError {
     let role = match side {
         LocalCopySide::Sender => "sender",
@@ -123,7 +123,7 @@ impl CopyContext<'_> {
     /// merge file that cannot be read is passed over, and the others in the
     /// directory still apply.
     ///
-    /// upstream: exclude.c:1703-1721 `parse_filter_file()` returns without an
+    /// upstream: exclude.c:1721-1739 `parse_filter_file()` returns without an
     /// error unless a rule file named it.
     pub(super) fn enter_directory_for_listing(
         &self,
@@ -139,12 +139,12 @@ impl CopyContext<'_> {
     /// per-directory filter stacks and returning a guard that pops them (and
     /// restores any inherited entries a `clear` directive wiped) on drop.
     ///
-    /// upstream: delete.c:106 - `delete_dir_contents()` calls
+    /// upstream: delete.c:166 - `delete_dir_contents()` calls
     /// `push_local_filters(fname, dlen)` with the destination directory so the
     /// receiver applies any `: filter` rules found in the directory being
     /// scanned for extraneous entries. The returned guard pops the loaded rules
     /// when it drops, mirroring the matching `pop_local_filters()` call on
-    /// `delete.c:176`.
+    /// `delete.c:258`.
     ///
     /// # Incremental isolation (PEX, #333)
     ///
@@ -224,8 +224,8 @@ impl CopyContext<'_> {
     /// the directories above an operand are listed without their contents. The
     /// delete pass reads their rules and deletes nothing in them.
     ///
-    /// upstream: generator.c:417-420 `do_delete_pass()`, generator.c:1965-1966
-    /// `recv_generator()` and generator.c:2885-2886 `generate_files()` call
+    /// upstream: generator.c:443-446 `do_delete_pass()`, generator.c:2366-2367
+    /// `recv_generator()` and generator.c:3336-3337 `generate_files()` call
     /// `change_local_filter_dir()` for a directory without `FLAG_CONTENT_DIR`.
     fn enter_delete_parents(&self, destination: &Path, name: &Path) -> Result<(), LocalCopyError> {
         let reads_rule_files = self
@@ -590,15 +590,15 @@ impl CopyContext<'_> {
         // output channels are drained at different times.
         record.stamp();
 
-        // upstream: flist.c:3070 - the sender never strips the leading slash
+        // upstream: flist.c:3162 - the sender never strips the leading slash
         // of an absolute `--relative` name, so every row it logs carries it.
-        // A deletion is logged by the generator (log.c:977 log_delete()),
-        // whose list had the slash stripped (flist.c:3316-3319).
+        // A deletion is logged by the generator (log.c:1172 log_delete()),
+        // whose list had the slash stripped (flist.c:3408-3411).
         if self.sender_names_rooted && !matches!(record.action(), LocalCopyAction::EntryDeleted) {
             record.mark_sender_name_rooted();
         }
 
-        // upstream: receiver.c:924-938 / sender.c:595-608 - every ITEM_IS_NEW
+        // upstream: receiver.c:998-1012 / sender.c:646-659 - every ITEM_IS_NEW
         // entry bumps `stats.created_*` for its type, whether or not file data
         // moved. `was_created()` is the ITEM_IS_NEW mirror; classify by action
         // to hit the right per-type counter. Directories are counted separately
@@ -625,16 +625,16 @@ impl CopyContext<'_> {
         // (".") counts too: 3.5.1 batches carry `cd+++++++++ ./` for a root the
         // copy created. Without this an upstream `--read-batch` peer
         // under-counts created dirs/symlinks and, for a special, aborts with
-        // exit 23 (receiver.c:738 no_batched_update).
+        // exit 23 (receiver.c:785 no_batched_update).
         if record.was_created() {
             const ITEM_REPORT_CHANGE: u16 = 1 << 1;
             const ITEM_IS_NEW: u16 = 1 << 13;
             const ITEM_LOCAL_CHANGE: u16 = 1 << 14;
             let iflags = match record.action() {
-                // upstream: generator.c:1906-1908 - a created directory is
+                // upstream: generator.c:2305-2307 - a created directory is
                 // itemized ITEM_LOCAL_CHANGE, and itemize() ORs in ITEM_IS_NEW.
                 LocalCopyAction::DirectoryCreated => Some(ITEM_LOCAL_CHANGE | ITEM_IS_NEW),
-                // upstream: generator.c:2045-2050 / :2093-2096 - a created
+                // upstream: generator.c:2448-2453 / :2537-2540 - a created
                 // symlink or special is itemized
                 // ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE + ITEM_IS_NEW.
                 LocalCopyAction::SymlinkCopied
@@ -648,7 +648,7 @@ impl CopyContext<'_> {
                 self.record_batch_metadata_item(iflags);
             }
         }
-        // upstream: generator.c:554-623 itemize() ALSO writes an NDX + iflags
+        // upstream: generator.c:595-669 itemize() ALSO writes an NDX + iflags
         // word for a metadata-only change to an EXISTING non-regular entry (a
         // dir, symlink, or special the quick-check kept but whose attributes
         // changed), the transfer root (".") included, carrying only the
@@ -674,9 +674,9 @@ impl CopyContext<'_> {
                 self.record_batch_metadata_item(batch_report_iflags(&record.change_set(), false));
             }
         }
-        // upstream: generator.c:554-585 itemize() - a regular file sent over an
+        // upstream: generator.c:595-631 itemize() - a regular file sent over an
         // existing destination carries the same report bits in the iflags word
-        // ahead of its data (sender.c:477 write_ndx_and_attrs()), so an upstream
+        // ahead of its data (sender.c:483 write_ndx_and_attrs()), so an upstream
         // `--read-batch -i` prints `>f.st......` for it, not `>f.........`.
         if self.batch_report_slot.is_some()
             && !record.was_created()
@@ -721,10 +721,10 @@ impl CopyContext<'_> {
     ///
     /// # Upstream Reference
     ///
-    /// - `fileio.c:404`: `map->status = nread ? errno : ENODATA` - a `read()`
+    /// - `fileio.c:528`: `map->status = nread ? errno : ENODATA` - a `read()`
     ///   that returns 0 with the window unfilled is reported as `ENODATA`,
     ///   which `strerror` renders as "No data available".
-    /// - `fileio.c:25-26`: `#ifndef ENODATA / #define ENODATA EAGAIN` - the
+    /// - `fileio.c:28-29`: `#ifndef ENODATA / #define ENODATA EAGAIN` - the
     ///   same fallback shape for platforms that lack the code.
     #[cfg(unix)]
     fn premature_eof_error() -> io::Error {
@@ -755,11 +755,11 @@ impl CopyContext<'_> {
     ///
     /// # Upstream Reference
     ///
-    /// - `fileio.c:401-407`: `map_ptr()` records `ENODATA` when a `read()`
+    /// - `fileio.c:525-531`: `map_ptr()` records `ENODATA` when a `read()`
     ///   returns 0 with the window unfilled ("the file has changed mid
     ///   transfer"), or `errno` when the read fails outright; the first status
     ///   wins.
-    /// - `sender.c:789-797`: `j = unmap_file(mbuf); if (j) { io_error |=
+    /// - `sender.c:886-894`: `j = unmap_file(mbuf); if (j) { io_error |=
     ///   IOERR_GENERAL; rsyserr(FERROR_XFER, j, "read errors mapping %s",
     ///   full_fname(fname)); }` - one line, then the loop moves to the next
     ///   file-list entry, and the run finishes `RERR_PARTIAL` (23).
@@ -844,7 +844,7 @@ impl CopyContext<'_> {
         //
         // The default local copy keeps the fast path: upstream forces
         // `whole_file = 1` for a local transfer that did not ask otherwise
-        // (main.c:666-670, `if (whole_file < 0 && !write_batch) whole_file = 1;`),
+        // (main.c:688-691, `if (whole_file < 0 && !write_batch) whole_file = 1;`),
         // so only an explicit --no-whole-file, --append or --write-batch lands
         // in the read loop below.
         if whole_file_enabled
@@ -857,7 +857,7 @@ impl CopyContext<'_> {
             && !self.inplace_enabled()
         {
             // The kernel mover writes as it reads, so the data counts as
-            // literal before the call. upstream: receiver.c:575.
+            // literal before the call. upstream: receiver.c:602.
             if expected_remaining > 0 {
                 self.note_literal();
             }
@@ -883,7 +883,7 @@ impl CopyContext<'_> {
                 self.notify_progress(relative, Some(total_size), progressed, start.elapsed());
             }
             // upstream writes these bytes through write_file(), which credits
-            // every block they span (fileio.c:251-252).
+            // every block they span (fileio.c:269-270).
             return Ok(FileCopyOutcome::new(copied, MATCHED_NONE, None)
                 .with_touched_blocks(BlockTouchTracker::blocks_spanned(initial_bytes, copied)));
         }
@@ -976,7 +976,7 @@ impl CopyContext<'_> {
         let outcome = FileCopyOutcome::new(literal_bytes, MATCHED_NONE, None);
 
         // The dense loop writes one contiguous run starting at the append
-        // offset. upstream: fileio.c:251-252 credits each write_file() call.
+        // offset. upstream: fileio.c:269-270 credits each write_file() call.
         Ok(
             outcome.with_touched_blocks(BlockTouchTracker::blocks_spanned(
                 initial_bytes,
@@ -1093,8 +1093,8 @@ impl CopyContext<'_> {
 
 /// Maps an itemized change set onto upstream's `ITEM_REPORT_*` iflags bits.
 ///
-/// upstream: generator.c:554-585 itemize(), rsync.h:245-255. `ITEM_REPORT_SIZE`
-/// is set only for a regular file (generator.c:527 `S_ISREG`); the same bit is
+/// upstream: generator.c:595-631 itemize(), rsync.h:249-259. `ITEM_REPORT_SIZE`
+/// is set only for a regular file (generator.c:605 `S_ISREG`); the same bit is
 /// `ITEM_REPORT_TIMEFAIL` for a symlink, so it must not reach other kinds.
 fn batch_report_iflags(cs: &crate::local_copy::LocalCopyChangeSet, regular_file: bool) -> u16 {
     [

@@ -4,13 +4,13 @@
 //! ` => <leader>` for a file hard-linked to an earlier-transferred entry:
 //!
 //! ```c
-//! /* log.c:643-646 - the hlink form wins over the symlink arrow */
+//! /* log.c:955-958 - the hlink form wins over the symlink arrow */
 //! case 'L':
 //!         if (hlink && *hlink) {
 //!                 n = hlink;
 //!                 strlcpy(buf2, " => ", sizeof buf2);
 //!
-//! /* hlink.c:232-234 - each linked follower itemizes with the leader name */
+//! /* hlink.c:246-248 - each linked follower itemizes with the leader name */
 //! itemize(fname, file, ndx, statret, sxp,
 //!         ITEM_LOCAL_CHANGE | ITEM_XNAME_FOLLOWS, 0,
 //!         realname);
@@ -198,7 +198,7 @@ fn assert_follower_rows(push: bool) {
          suffix; got:\n{stdout}"
     );
 
-    // upstream: hlink.c:232-234 + log.c:728-731 - each follower renders
+    // upstream: hlink.c:246-248 + log.c:923-926 - each follower renders
     // `hf+++++++++ <name> => <leader>`.
     for follower in ["bbb", "ccc"] {
         let follower_row = format!("hf+++++++++ {follower} => aaa");

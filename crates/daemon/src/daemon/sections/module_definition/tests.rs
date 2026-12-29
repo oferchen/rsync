@@ -62,7 +62,7 @@ fn set_path_stores_value() {
 }
 
 /// Repeating a directive inside one module section is not an error: upstream
-/// loadparm.c:498 do_parameter() resolves the parameter pointer and assigns
+/// loadparm.c:516 do_parameter() resolves the parameter pointer and assigns
 /// unconditionally, so the last assignment is the one the module serves. The
 /// real rsync 3.5.1 daemon starts and serves `path = b` for `path = a` followed
 /// by `path = b`; rejecting the config would refuse a daemon upstream runs.
@@ -142,7 +142,7 @@ fn set_auth_users_stores_users() {
 /// An empty `auth users` list is stored as an explicit empty list - not
 /// rejected and not left unset - so it overrides an inherited default.
 ///
-/// upstream: authenticate.c:297-298 - an empty list lets anyone in.
+/// upstream: authenticate.c:379-380 - an empty list lets anyone in.
 #[test]
 fn set_auth_users_stores_empty_as_explicit_no_restriction() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
@@ -550,7 +550,7 @@ fn finish_succeeds_with_minimal_config() {
 #[test]
 fn finish_keeps_a_missing_path_empty() {
     // upstream: a section with no path loads; rsync_module() refuses it with
-    // `@ERROR: no path setting.` when selected (clientserver.c:877-881 rsync_module()).
+    // `@ERROR: no path setting.` when selected (clientserver.c:917-921 rsync_module()).
     let builder = ModuleDefinitionBuilder::new("testmod".to_owned(), 1);
     let defaults = GlobalModuleDefaults::default();
     let def = builder
@@ -560,9 +560,9 @@ fn finish_keeps_a_missing_path_empty() {
 }
 
 /// A relative path under `use chroot` is RESOLVED against the current
-/// directory, not refused. upstream: `normalize_path` (util1.c:1504-1511)
+/// directory, not refused. upstream: `normalize_path` (util1.c:1626-1633)
 /// makes a non-`/` path absolute by joining it onto `curr_dir`, and
-/// `rsync_module()` routes the chroot arm through it (clientserver.c:897-914).
+/// `rsync_module()` routes the chroot arm through it (clientserver.c:937-954).
 #[test]
 fn finish_resolves_a_relative_path_with_chroot() {
     let mut builder = ModuleDefinitionBuilder::new("testmod".to_owned(), 1);
@@ -579,7 +579,7 @@ fn finish_resolves_a_relative_path_with_chroot() {
 }
 
 /// The no-chroot arm takes the SAME rule: upstream normalizes both arms
-/// identically (clientserver.c:915-918), so resolution is not gated on
+/// identically (clientserver.c:955-958), so resolution is not gated on
 /// `use chroot`. Keeping both arms asserted is what stops the two from
 /// drifting apart again.
 #[test]
@@ -597,7 +597,7 @@ fn finish_resolves_a_relative_path_without_chroot() {
     assert_eq!(def.path, expected);
 }
 
-/// Root path `/` is a legitimate module root: upstream loadparm.c:562-568 P_PATH
+/// Root path `/` is a legitimate module root: upstream loadparm.c:580-586 P_PATH
 /// preserves the bare slash (its trailing-slash strip only fires when
 /// `len > 1`), and clientserver.c chroot's into it as a no-op when
 /// `use chroot = yes`. The `is_absolute()` gate must pass for `/` so the
@@ -652,7 +652,7 @@ fn finish_accepts_auth_users_without_secrets() {
     builder.set_path(PathBuf::from("/data"));
     builder.set_auth_users(vec![AuthUser::new("alice".to_owned())]);
     let defaults = GlobalModuleDefaults::default();
-    // upstream: authenticate.c:148-150 check_secret() - every login fails with "no secrets
+    // upstream: authenticate.c:215-217 check_secret() - every login fails with "no secrets
     // file"; the module itself still loads.
     let def = builder
         .finish(&test_config_path(), None, &defaults)

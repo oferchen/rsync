@@ -1,9 +1,9 @@
 //! Sender-side `--checksum` sums for the file list.
 //!
-//! upstream: flist.c:1819 - `always_checksum && am_sender && S_ISREG(st.st_mode)`
-//! makes `make_file()` call `file_checksum()` (checksum.c:419, unseeded) and
+//! upstream: flist.c:1884 - `always_checksum && am_sender && S_ISREG(st.st_mode)`
+//! makes `make_file()` call `file_checksum()` (checksum.c:513, unseeded) and
 //! store the result in `F_SUM(file)`, which `send_file_entry()` writes into the
-//! flist (flist.c:1228). The receiver's quick check (generator.c:639,
+//! flist (flist.c:1251). The receiver's quick check (generator.c:722,
 //! `quick_check_ok`) compares its own `file_checksum()` of the basis against
 //! this value to decide the file is unchanged.
 //!
@@ -35,8 +35,8 @@ impl GeneratorContext {
     ///
     /// `--checksum-choice` named `none` for the file sum and a regular file in
     /// `range` opens: upstream's `file_checksum()` opens the file first
-    /// (checksum.c:426-430) and only then reaches the default case that
-    /// refuses `none` (checksum.c:548-551), so a range whose files are all
+    /// (checksum.c:520-524) and only then reaches the default case that
+    /// refuses `none` (checksum.c:636-639), so a range whose files are all
     /// unreadable, or that has none, is not refused.
     pub(in crate::generator) fn fill_flist_checksums(
         &mut self,
@@ -84,7 +84,7 @@ impl GeneratorContext {
 
 /// The refusal of a `none` whole-file checksum under `--checksum`.
 ///
-/// upstream: checksum.c:548-551 - `file_checksum()` has no `CSUM_NONE` arm, so
+/// upstream: checksum.c:636-639 - `file_checksum()` has no `CSUM_NONE` arm, so
 /// it prints this text and exits `RERR_UNSUPPORTED`.
 #[derive(Debug)]
 struct InvalidFileChecksum;
@@ -237,7 +237,7 @@ mod tests {
     }
 
     /// A `none` file checksum is refused at the first regular file that
-    /// opens (checksum.c:426-430 then :548-551), with upstream's text and
+    /// opens (checksum.c:520-524 then :636-639), with upstream's text and
     /// the `Unsupported` kind that grades as exit 4; a range whose only file
     /// is gone is not refused.
     #[test]

@@ -2,9 +2,9 @@
 //! choice of files to delete in every later directory. The files chosen before it
 //! are still deleted at the end of the run.
 //!
-//! upstream: `generator.c:339-346` `delete_in_dir()` makes the choice for
+//! upstream: `generator.c:365-372` `delete_in_dir()` makes the choice for
 //! `--delete-delay` too and returns once `io_error` holds `IOERR_GENERAL`, which
-//! `flist.c:2384` sets for the failed `opendir()`.
+//! `flist.c:2461` sets for the failed `opendir()`.
 //!
 //! Each cell checks oc and, when it is available, rsync 3.5.2 on the same tree.
 

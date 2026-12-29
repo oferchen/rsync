@@ -21,7 +21,7 @@ fn fill(directory: &Path) {
 /// `remove_dir_all` when a doomed directory was gone while it was listed and is
 /// back when it is removed.
 ///
-/// upstream: syscall.c:3103-3177 `ds_descend()`.
+/// upstream: syscall.c:3506-3580 `ds_descend()`.
 #[test]
 fn no_method_removes_an_entry_behind_a_link_that_leaves_the_destination() {
     type Method = fn(&RealDeleteFs, &Path) -> io::Result<()>;

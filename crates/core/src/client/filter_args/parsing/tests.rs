@@ -1049,7 +1049,7 @@ fn clear_token_grid_covers_both_spellings_and_every_separator() {
 }
 
 /// An over-long pattern, built the way upstream's cell does
-/// (`filter-merge-content-echo_test.py`): `MAXPATHLEN + 200`, so the refusal is
+/// (`filter-merge-content-echo.py`): `MAXPATHLEN + 200`, so the refusal is
 /// unambiguous and the full-length assertion has room to fail.
 fn over_long_pattern() -> String {
     "Q".repeat(fast_io::path_limit::max_path_len() + 200)

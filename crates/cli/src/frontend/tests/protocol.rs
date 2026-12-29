@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn protocol_option_accepted_on_local_copy() {
-    // upstream: setup_protocol (compat.c:632-641) runs for local copies too, so
+    // upstream: setup_protocol (compat.c:637-646) runs for local copies too, so
     // `--protocol=N` (20..=33) is accepted on a local transfer (exit 0) and the
     // copy proceeds. This build ignores the value for a local copy.
     let temp = test_support::create_tempdir();
@@ -20,8 +20,8 @@ fn protocol_option_accepted_on_local_copy() {
     assert!(destination.exists());
 }
 
-/// upstream: popt/popt.c:1081-1096 reads a `POPT_ARG_INT` with
-/// `strtoll(val, &end, 0)`, and compat.c:601-641 accepts `20..=33` on a local
+/// upstream: popt/popt.c:1099-1114 reads a `POPT_ARG_INT` with
+/// `strtoll(val, &end, 0)`, and compat.c:606-646 accepts `20..=33` on a local
 /// copy. Every spelling below exits 0 on rsync 3.5.2, measured.
 #[test]
 fn protocol_values_rsync_accepts_are_classified() {
@@ -45,7 +45,7 @@ fn protocol_values_rsync_accepts_are_classified() {
     }
 }
 
-/// upstream: compat.c:609-610 lowers a `--protocol` above the peer's version
+/// upstream: compat.c:614-615 lowers a `--protocol` above the peer's version
 /// to it, so a push or pull with `--protocol=34` or `--protocol=40` runs and
 /// exits 0 on rsync 3.5.2 (measured over a remote shell and against a daemon).
 /// Refusing it, as a local copy must, would fail a transfer rsync completes.
@@ -76,7 +76,7 @@ const NO_MORE_THAN: [&str; 1] = ["--protocol must be no more than 33 on the Clie
 /// A `--protocol` value `setup_protocol()` refuses prints the client's lines
 /// and the `protocol incompatibility` trailer under the client's role, exit 2.
 ///
-/// upstream: compat.c:622-640. Every row is the client's own output on rsync
+/// upstream: compat.c:627-645. Every row is the client's own output on rsync
 /// 3.5.2, measured: the local rows from a local copy (whose forked server
 /// prints the same refusal a second time under `[Receiver=...]`), the push and
 /// pull rows over a remote shell and against a daemon. A script that greps
@@ -127,8 +127,8 @@ fn a_refused_protocol_prints_rsyncs_lines_and_role() {
 /// cause line names the option as typed and the trailer is the client's
 /// `syntax or usage error`, exit 1.
 ///
-/// upstream: options.c:2087-2090 and main.c:1916-1917, with popt's text from
-/// popt/popt.c:1651-1654. Each line is rsync 3.5.2's, measured.
+/// upstream: options.c:2379-2382 and main.c:2129-2130, with popt's text from
+/// popt/popt.c:1656-1659. Each line is rsync 3.5.2's, measured.
 #[test]
 fn a_protocol_popt_cannot_read_is_an_option_error() {
     let rows = [

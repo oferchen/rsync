@@ -1,7 +1,7 @@
 //! Regression: a remote pull's file-list banner must follow upstream
-//! `recv_file_list()` (flist.c:3119-3122) - `receiving incremental file list`
+//! `recv_file_list()` (flist.c:3222-3225) - `receiving incremental file list`
 //! only when INC_RECURSE was negotiated, otherwise `receiving file list ...
-//! done` under `xfer_dirs` (flist.c:172), and only for a client-side receiver
+//! done` under `xfer_dirs` (flist.c:176), and only for a client-side receiver
 //! (`!am_server`) with the FLIST info category at level >= 1.
 //!
 //! The banner is written straight to the client's stdout at file-list-receive

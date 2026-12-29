@@ -1,9 +1,9 @@
 // Multi-source `--delete` convergence pins, measured against upstream rsync
-// 3.5.0 (flist.c:2739 send_file_list folds every operand into ONE flist;
-// flist.c:3607-3625 flist_sort_and_clean keeps the FIRST duplicate;
-// generator.c:1924-1927 delete_in_dir sweeps each merged-flist directory once,
-// during the walk; generator.c:364-396 do_delete_pass for --delete-before;
-// generator.c:2901-2902 for --delete-after).
+// 3.5.0 (flist.c:2827 send_file_list folds every operand into ONE flist;
+// flist.c:3710-3728 flist_sort_and_clean keeps the FIRST duplicate;
+// generator.c:2362-2365 delete_in_dir sweeps each merged-flist directory once,
+// during the walk; generator.c:425-457 do_delete_pass for --delete-before;
+// generator.c:3451-3452 for --delete-after).
 //
 // Each test pins a cell of the measured upstream matrix that oc formerly
 // diverged on, plus two already-correct control cells that must not move.
@@ -61,7 +61,7 @@ fn record_index(
 /// Upstream matrix cell `--delete srcA/ srcB/ dest/`: the merged flist
 /// protects every source's entries from the sweep, deletes exactly the two
 /// extraneous names, and the FIRST source's copy of a duplicate name wins at
-/// every depth (flist.c:3607-3625 "keep the first one").
+/// every depth (flist.c:3710-3728 "keep the first one").
 #[test]
 fn multi_source_delete_protects_siblings_and_first_source_wins() {
     let temp = tempdir().expect("tempdir");
@@ -92,12 +92,12 @@ fn multi_source_delete_protects_siblings_and_first_source_wins() {
     assert_eq!(
         fs::read(dest.join("common.txt")).expect("read common"),
         b"contentA",
-        "duplicate root name: FIRST source wins (flist.c:3607-3625)"
+        "duplicate root name: FIRST source wins (flist.c:3710-3728)"
     );
     assert_eq!(
         fs::read(dest.join("sub/shared.txt")).expect("read shared"),
         b"sharedA",
-        "duplicate nested name: FIRST source wins (flist.c:3607-3625)"
+        "duplicate nested name: FIRST source wins (flist.c:3710-3728)"
     );
 
     // Upstream itemizes a duplicate name once - the later copy is dropped
@@ -117,7 +117,7 @@ fn multi_source_delete_protects_siblings_and_first_source_wins() {
 }
 
 /// Upstream `--delete` (delete-during) sweeps a directory as the generator
-/// reaches it, BEFORE that directory's transfers (generator.c:1924-1927) -
+/// reaches it, BEFORE that directory's transfers (generator.c:2362-2365) -
 /// never as one deferred pass after every transfer. Formerly oc downgraded a
 /// multi-source during sweep to an end-of-run pass.
 #[test]
@@ -161,7 +161,7 @@ fn multi_source_delete_during_sweeps_each_directory_before_its_transfers() {
 }
 
 /// Upstream matrix cell `--delete-before srcA/ srcB/ dest/`: one delete pass
-/// over the merged flist (generator.c:364-396 do_delete_pass) - a later
+/// over the merged flist (generator.c:425-457 do_delete_pass) - a later
 /// source's pass must never remove what an earlier source just copied.
 /// Formerly oc ran an unprotected pass per source and srcB's pass deleted
 /// srcA's freshly copied `a.txt` and `sub/fileA.txt`.
@@ -199,7 +199,7 @@ fn multi_source_delete_before_preserves_earlier_sources_copies() {
 }
 
 /// Upstream matrix cell `--delete-after srcA/ srcB/ dest/`: deletions run
-/// after every transfer (generator.c:2901-2902) and the duplicate-name winner
+/// after every transfer (generator.c:3451-3452) and the duplicate-name winner
 /// is still the FIRST source.
 #[test]
 fn multi_source_delete_after_keeps_end_phase_and_first_source_wins() {
@@ -360,7 +360,7 @@ fn single_source_delete_cell_unchanged() {
 }
 
 /// Dry-run cell: upstream reports each deletion once because the merged
-/// flist's directory is swept once (generator.c:1924-1927). Two operands
+/// flist's directory is swept once (generator.c:2362-2365). Two operands
 /// visiting the same destination directory must not re-report the sweep the
 /// first visit already decided - observable only under `--dry-run`, where no
 /// unlink empties the directory between visits.
@@ -427,7 +427,7 @@ fn named_operands_without_contents_copy_leave_destination_root_alone() {
 /// `--delete` with several operands when one of them cannot be read: what is
 /// left of the extra files in the directories of the others.
 ///
-/// upstream: generator.c:339-347 deletes nothing once IOERR_GENERAL is known.
+/// upstream: generator.c:365-373 deletes nothing once IOERR_GENERAL is known.
 mod delete_with_a_failing_operand {
     use super::*;
 
@@ -501,7 +501,7 @@ mod delete_with_a_failing_operand {
             .collect()
     }
 
-    /// upstream: flist.c:2951-2955 - ENOENT is a transfer error only.
+    /// upstream: flist.c:3033-3037 - ENOENT is a transfer error only.
     #[test]
     fn a_missing_operand_stops_no_deletion() {
         for timing in TIMINGS {
@@ -523,7 +523,7 @@ mod delete_with_a_failing_operand {
     /// The missing operand hides no read error further down: where upstream has
     /// the whole list first, or reads ahead for hard links, nothing is deleted.
     ///
-    /// upstream: generator.c:339-347 and generator.c:2858-2864.
+    /// upstream: generator.c:365-373 and generator.c:3309-3315.
     #[cfg(unix)]
     #[test]
     fn a_missing_operand_hides_no_later_read_error() {
@@ -555,7 +555,7 @@ mod delete_with_a_failing_operand {
     /// deletes in `a`, without them only when it reaches `b/sub`. When `b/sub`
     /// can be read, `--hard-links` stops no deletion.
     ///
-    /// upstream: generator.c:2858-2864 and generator.c:339-347.
+    /// upstream: generator.c:3309-3315 and generator.c:365-373.
     #[cfg(unix)]
     #[test]
     fn hard_links_make_a_later_read_error_known_first() {
@@ -610,7 +610,7 @@ mod delete_with_a_failing_operand {
     /// waits for the first 50 of them and hears of the error meanwhile. A dry
     /// run does not wait, there or here, and names the deletion.
     ///
-    /// upstream: generator.c:2411-2412 and io.c:1371-1386.
+    /// upstream: generator.c:2864-2865 and io.c:1460-1475.
     #[cfg(unix)]
     #[test]
     fn a_read_error_arrives_early_when_source_files_are_removed() {
@@ -730,7 +730,7 @@ mod delete_with_a_failing_operand {
     /// copied, and nobody is told that deletions were skipped.
     ///
     /// upstream: exclude.c:132-136 exits without setting `io_error`, so
-    /// generator.c:339-347 has nothing to report.
+    /// generator.c:365-373 has nothing to report.
     #[test]
     fn a_bad_merge_file_in_a_later_operand_ends_the_run() {
         fatal_merge_file("bogus rule\n", |error, cell| {
@@ -746,7 +746,7 @@ mod delete_with_a_failing_operand {
 
     /// The same for a merge file that names a file which does not exist.
     ///
-    /// upstream: exclude.c:1703-1719. The exit code there is 11 (#9308).
+    /// upstream: exclude.c:1721-1737. The exit code there is 11 (#9308).
     #[test]
     fn a_missing_nested_merge_file_in_a_later_operand_ends_the_run() {
         fatal_merge_file(". missing\n", |_, _| {});
@@ -803,7 +803,7 @@ mod delete_with_a_failing_operand {
     /// so the operands ahead of it are neither swept nor copied, whether or not
     /// the name exists and whatever a missing argument would do.
     ///
-    /// upstream: flist.c:2909-2918.
+    /// upstream: flist.c:2986-2995.
     #[test]
     fn a_parent_dir_in_a_later_relative_operand_ends_the_run() {
         refused_relative_operand("b/../no", "b/../no", |options| options);
@@ -819,7 +819,7 @@ mod delete_with_a_failing_operand {
     /// A `..` ahead of the `/./` only says where the name starts, and the
     /// source directory of `--files-from` is no name at all.
     ///
-    /// upstream: flist.c:2822 and flist.c:2874-2884.
+    /// upstream: flist.c:2899 and flist.c:2951-2961.
     #[test]
     fn a_parent_dir_outside_the_relative_name_is_accepted() {
         let run = |operand: &str, files_from: bool| {
@@ -867,8 +867,8 @@ mod delete_with_a_failing_operand {
         /// The second operand supplies the same destination directory as the
         /// first, so its error is known before that directory is swept.
         ///
-        /// upstream: flist.c:2682-2700 reads directories of one name into one
-        /// list; flist.c:3010-3018 reads those of `b/` with the first list.
+        /// upstream: flist.c:2759-2777 reads directories of one name into one
+        /// list; flist.c:3097-3105 reads those of `b/` with the first list.
         #[test]
         fn a_merged_operand_with_a_read_error_ends_the_pass() {
             for timing in TIMINGS {
@@ -918,7 +918,7 @@ mod delete_with_a_failing_operand {
         /// is deleted with everything in it. `a.b` sorts ahead of `a`: its error
         /// comes after the sweep of the destination itself, before any other.
         ///
-        /// upstream: flist.c:2837-2845, flist.c:3600-3637, generator.c:339-347.
+        /// upstream: flist.c:2914-2922, flist.c:3692-3729, generator.c:365-373.
         #[test]
         fn a_directory_named_with_its_contents_is_kept_after_a_read_error() {
             for (timing, expected) in [
@@ -952,7 +952,7 @@ mod delete_with_a_failing_operand {
         /// stops every deletion. With hard links to keep, upstream reads more
         /// lists ahead and nothing is deleted in a tree as small as this one.
         ///
-        /// upstream: generator.c:2839-2840, :2858-2864 and :2877-2886.
+        /// upstream: generator.c:3290-3291, :3309-3315 and :3328-3337.
         #[test]
         fn a_read_error_ends_the_pass_at_its_directory() {
             let all = vec![".", "a", "b", "z"];
@@ -1000,7 +1000,7 @@ mod delete_with_a_failing_operand {
         /// in the one sorted list: `b/sub` and `b/z` are supplied by the first
         /// operand too, and `z` sorts behind `b` and behind `sub`.
         ///
-        /// upstream: flist.c:2682-2700, generator.c:339-347.
+        /// upstream: flist.c:2759-2777, generator.c:365-373.
         #[test]
         fn a_read_error_below_an_operand_ends_the_pass_at_its_directory() {
             for timing in [Timing::Before, Timing::During, Timing::Delay] {
@@ -1039,7 +1039,7 @@ mod delete_with_a_failing_operand {
         /// or without `--delete-missing-args`; `--ignore-errors` lets the pass
         /// go on.
         ///
-        /// upstream: flist.c:686-694 and flist.c:2951-2955.
+        /// upstream: flist.c:703-711 and flist.c:3033-3037.
         #[test]
         fn an_unreachable_operand_stops_every_deletion() {
             for timing in TIMINGS {
@@ -1076,7 +1076,7 @@ mod delete_with_a_failing_operand {
         /// so when it does not exist the operand is no missing argument.
         /// Without a `/./`, or with one behind an existing directory, it is.
         ///
-        /// upstream: flist.c:2874-2881 and flist.c:2927-2938.
+        /// upstream: flist.c:2951-2958 and flist.c:3004-3015.
         #[test]
         fn a_missing_directory_before_the_relative_pivot_stops_every_deletion() {
             let missing_args: [fn(LocalCopyOptions) -> LocalCopyOptions; 3] = [
@@ -1108,7 +1108,7 @@ mod delete_with_a_failing_operand {
 
         /// An entry the rules exclude is not examined, so it is no error.
         ///
-        /// upstream: flist.c:1656-1701.
+        /// upstream: flist.c:1710-1760.
         #[test]
         fn an_excluded_entry_with_a_read_error_does_not_end_the_pass() {
             let temp = fixture();
@@ -1136,7 +1136,7 @@ mod delete_with_a_failing_operand {
 /// `--delete-missing-args` it is still deleted, whichever comes first.
 ///
 /// Measured with rsync 3.5.2: `-rR OPTION --delete-missing-args b b/x dst/`,
-/// exit 0. upstream: flist.c:2962-2966 and generator.c:1786-1793.
+/// exit 0. upstream: flist.c:3044-3048 and generator.c:2157-2164.
 #[test]
 fn a_missing_relative_operand_below_another_operand_is_deleted() {
     let base = || {

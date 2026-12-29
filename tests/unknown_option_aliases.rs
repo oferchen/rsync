@@ -1,7 +1,7 @@
 //! `--tmp-dir`, `--no-b` and `--no-fake-super` are not rsync options.
 //!
 //! upstream: options.c spells them `temp-dir`, `no-backup` and (for the
-//! negation) nothing at all - `fake-super` has no `no-` form (options.c:670-672).
+//! negation) nothing at all - `fake-super` has no `no-` form (options.c:703-705).
 //! popt reports `<opt>: unknown option` and the process exits RERR_SYNTAX (1),
 //! on the client and on a server reached through `-M` alike.
 
@@ -72,7 +72,7 @@ fn client_rejects_option_spellings_upstream_does_not_have() {
         let output = run(&["-a", option, &src_arg, &dest_arg]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{option}: {stderr}");
-        // upstream: options.c:933 option_error() then main.c:1917 exit_cleanup.
+        // upstream: options.c:982 option_error() then main.c:2130 exit_cleanup.
         let mut lines = stderr.lines();
         assert_eq!(
             lines.next(),
@@ -95,10 +95,10 @@ fn client_rejects_option_spellings_upstream_does_not_have() {
 ///
 /// upstream: pipe.c:144-149 - the local child runs `parse_arguments()` on
 /// `remote_options[]` with am_server set, so popt's text carries the
-/// `on remote machine: ` prefix (options.c:2053) and the child exits
-/// RERR_SYNTAX as the unforked `Receiver` (rsync.c:994; 3.5.2 prints
+/// `on remote machine: ` prefix (options.c:2381) and the child exits
+/// RERR_SYNTAX as the unforked `Receiver` (rsync.c:1081; 3.5.2 prints
 /// `at pipe.c(149) [Receiver=3.5.2]`). The parent then reads EOF on the pipe
-/// and exits RERR_STREAMIO from whine_about_eof() (io.c:303).
+/// and exits RERR_STREAMIO from whine_about_eof() (io.c:309).
 #[test]
 fn local_transfer_refuses_an_unknown_remote_option_in_the_child() {
     let temp = tempfile::tempdir().expect("tempdir");

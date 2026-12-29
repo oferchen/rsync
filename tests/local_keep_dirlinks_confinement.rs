@@ -1,9 +1,9 @@
 //! A destination symlink that `--keep-dirlinks` follows out of the destination
 //! never lets a local copy create, replace or remove anything behind it.
 //!
-//! upstream: generator.c:1782-1783 recv_generator() stats the destination with
+//! upstream: generator.c:2153-2154 recv_generator() stats the destination with
 //! `gen_entry_stat()`, which resolves the parent through `ds_descend()`
-//! (syscall.c:3103-3177). A symlink that leaves the tree refuses with `ELOOP`.
+//! (syscall.c:3506-3580). A symlink that leaves the tree refuses with `ELOOP`.
 //! The entry then counts as missing and the step that creates it fails through
 //! the same walk: `symlink %s -> "%s" failed`, `mknod %s failed`,
 //! `recv_generator: failed to stat %s` or `recv_generator: mkdir %s failed`.
@@ -401,7 +401,7 @@ const OPERANDS: [&str; 7] = [
     "dst/",
 ];
 
-/// upstream: generator.c:1873-1887 - the implied directory `sub/new` is one
+/// upstream: generator.c:2309-2323 - the implied directory `sub/new` is one
 /// entry; its failed `mkdir` is reported once and drops what lies below it.
 #[test]
 fn a_parent_directory_is_not_created_or_replaced_outside() {
@@ -459,7 +459,7 @@ fn a_parent_directory_is_not_created_or_replaced_outside() {
     }
 }
 
-/// upstream: generator.c:1757-1763 - without implied directories the parent is
+/// upstream: generator.c:2106-2111 - without implied directories the parent is
 /// made on demand for the first entry in it, and every entry fails by itself.
 #[test]
 fn without_implied_directories_every_entry_is_reported() {
@@ -492,7 +492,7 @@ fn without_implied_directories_every_entry_is_reported() {
     }
 }
 
-/// upstream: flist.c:519-524 link_stat() - a link that leads nowhere is not a
+/// upstream: flist.c:538-543 link_stat() - a link that leads nowhere is not a
 /// directory, so `--keep-dirlinks` replaces it like any other obstruction.
 #[test]
 fn a_dangling_link_in_a_parents_place_is_replaced() {
@@ -507,7 +507,7 @@ fn a_dangling_link_in_a_parents_place_is_replaced() {
     assert_eq!(copied, "new");
 }
 
-/// Without implied directories a dangling link stays. upstream: util1.c:241-251
+/// Without implied directories a dangling link stays. upstream: util1.c:242-252
 /// make_path() takes the link for an existing directory and reports nothing, so
 /// the first failure is the one of the entry itself.
 #[test]

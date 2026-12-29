@@ -10,7 +10,7 @@
 //! that with configurable batching strategies to balance durability against
 //! performance. Only regular files are synced, mirroring upstream, which
 //! fsyncs the received file and never its parent directory.
-//! upstream: receiver.c:679 receive_data(), util1.c:502 copy_file()
+//! upstream: receiver.c:714 receive_data(), util1.c:637 copy_file()
 //!
 //! # Strategies
 //!

@@ -10,8 +10,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `main.c:1294` - `recv_filter_list()` in server mode
-//! - `flist.c:2476-2503` - `--files-from` filename reading and resolution
+//! - `main.c:1408` - `recv_filter_list()` in server mode
+//! - `flist.c:2564-2591` - `--files-from` filename reading and resolution
 //! - `exclude.c:push_local_filters()` - per-directory merge file loading
 
 use std::fs;
@@ -32,7 +32,7 @@ use ::filters::{FilterAction, FilterRule};
 
 /// A resolved `--files-from` entry split into a walk base and a full path.
 ///
-/// Upstream rsync's `flist.c:2874-2887` splits each `--files-from` line on its
+/// Upstream rsync's `flist.c:2951-2964` splits each `--files-from` line on its
 /// first `/./` anchor: characters before the anchor name the directory the
 /// sender chdirs into, and characters after become the transmitted relative
 /// name. Entries without an anchor share the original source argument as
@@ -53,25 +53,25 @@ pub struct FilesFromEntry {
     /// Full filesystem path of the entry, i.e. `base` joined with the
     /// transmitted relative name.
     pub path: PathBuf,
-    /// Upstream's `name_type` for the line (`flist.c:2833-2908`), decided
+    /// Upstream's `name_type` for the line (`flist.c:2910-2985`), decided
     /// before the marker that set it is cleaned off the name. The walk uses
     /// it to follow a leaf symlink, list directory contents although
-    /// `--files-from` clears `-r` (`flist.c:2948`, `:3003`,
-    /// `options.c:2368-2373`) and exempt a `DOTDIR_NAME` from exclusion.
+    /// `--files-from` clears `-r` (`flist.c:3030`, `:3090`,
+    /// `options.c:2764-2769`) and exempt a `DOTDIR_NAME` from exclusion.
     pub name_type: NameType,
     /// True when the transmitted relative name (after any `/./` split) begins
     /// with a leading `./` anchor followed by more path, mirroring upstream's
-    /// `implied_dot_dir` trigger (`flist.c:2880`:
+    /// `implied_dot_dir` trigger (`flist.c:2968`:
     /// `*fn == '.' && fn[1] == '/' && fn[2]`). In `--relative` mode this makes
     /// the sender emit a single transfer-root `.` entry with `FLAG_IMPLIED_DIR`
-    /// (`flist.c:2897-2899`). Plain entries without a leading `./` leave it
+    /// (`flist.c:2985-2987`). Plain entries without a leading `./` leave it
     /// unset so no root `.` is emitted.
     pub implied_dot: bool,
 }
 
 /// Returns true when a transmitted relative name carries a leading `./`
 /// anchor with content after it, mirroring upstream's `implied_dot_dir`
-/// detection at `flist.c:2880` (`*fn == '.' && fn[1] == '/' && fn[2]`). The
+/// detection at `flist.c:2968` (`*fn == '.' && fn[1] == '/' && fn[2]`). The
 /// third-byte requirement excludes a bare `.` or `./`.
 fn has_leading_dot_anchor(name: &[u8]) -> bool {
     name.len() > 2 && name[0] == b'.' && name[1] == b'/'
@@ -135,7 +135,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 ///
 /// # Upstream Reference
 ///
-/// - `util1.c:1134-1212` - `clean_fname()`
+/// - `util1.c:1256-1334` - `clean_fname()`
 fn clean_files_from_name(name: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(name.len());
     let mut rest = name;
@@ -146,17 +146,17 @@ fn clean_files_from_name(name: &[u8]) -> Vec<u8> {
         }
         if first == b'.' {
             match tail.first() {
-                // upstream: util1.c:1166-1169 - discard an interior "." dir.
+                // upstream: util1.c:1288-1291 - discard an interior "." dir.
                 Some(b'/') => {
                     rest = &tail[1..];
                     continue;
                 }
-                // upstream: util1.c:1170-1171 - CFN_DROP_TRAILING_DOT_DIR.
+                // upstream: util1.c:1292-1293 - CFN_DROP_TRAILING_DOT_DIR.
                 None => break,
                 Some(_) => {}
             }
         }
-        // upstream: util1.c:1197 - copy one component through its slash.
+        // upstream: util1.c:1319 - copy one component through its slash.
         let end = rest
             .iter()
             .position(|&b| b == b'/')
@@ -175,15 +175,15 @@ fn clean_files_from_name(name: &[u8]) -> Vec<u8> {
 ///
 /// Mirrors upstream `send_file_list()` for a line read from the list, in
 /// upstream's order. The line has already been through `sanitize_path(fbuf,
-/// fbuf, "", 0, SP_KEEP_DOT_DIRS)` (`flist.c:2822`), which keeps `.`
-/// components only under `--relative` (`util1.c:1238`), keeps a trailing
-/// slash and removes every `..` (`util1.c:1283-1295`).
+/// fbuf, "", 0, SP_KEEP_DOT_DIRS)` (`flist.c:2899`), which keeps `.`
+/// components only under `--relative` (`util1.c:1360`), keeps a trailing
+/// slash and removes every `..` (`util1.c:1405-1417`).
 ///
-/// - Without `--relative` (`flist.c:2833-2872`): a trailing `/` makes the line
+/// - Without `--relative` (`flist.c:2910-2949`): a trailing `/` makes the line
 ///   `X/.`, and it or a bare `.` is a `DOTDIR_NAME`; the line then splits at its LAST `/`, the head
 ///   naming the directory the sender changes into and the tail the
 ///   transmitted name, so nested names flatten.
-/// - With `--relative` (`flist.c:2874-2908`): the line splits at its FIRST
+/// - With `--relative` (`flist.c:2951-2985`): the line splits at its FIRST
 ///   `/./`; the tail is cleaned with
 ///   `clean_fname(fn, CFN_KEEP_TRAILING_SLASH | CFN_DROP_TRAILING_DOT_DIR)`.
 ///   A bare `.` is a `DOTDIR_NAME`; a name left ending in `/` loses it and is
@@ -194,8 +194,8 @@ fn clean_files_from_name(name: &[u8]) -> Vec<u8> {
 /// cleaned path no longer shows it: `d/.` and `d/` both reach the walk as `d`.
 ///
 /// A sanitized line holds no `..`: at depth 0 `sanitize_path()` drops every
-/// `..` component (`util1.c:1281-1292`). So the `found ".." dir in relative
-/// path` refusal (`flist.c:2909-2916`) fires only for command-line operands,
+/// `..` component (`util1.c:1403-1414`). So the `found ".." dir in relative
+/// path` refusal (`flist.c:2986-2993`) fires only for command-line operands,
 /// and it and the `..`-ending and leading-`/` branches have no counterpart
 /// here.
 pub(super) fn split_files_from_entry(
@@ -204,7 +204,7 @@ pub(super) fn split_files_from_entry(
     relative_paths: bool,
 ) -> FilesFromEntry {
     if !relative_paths {
-        // upstream: flist.c:2833-2856 - outside --relative the sanitizer has
+        // upstream: flist.c:2910-2933 - outside --relative the sanitizer has
         // dropped every `.` component, so only a trailing `/` or a bare `.`
         // makes a DOTDIR_NAME.
         let mut name = fbuf.to_vec();
@@ -216,7 +216,7 @@ pub(super) fn split_files_from_entry(
         } else {
             NameType::Normal
         };
-        // upstream: flist.c:2861-2872 - `p = strrchr(fbuf, '/'); dir = fbuf;
+        // upstream: flist.c:2938-2949 - `p = strrchr(fbuf, '/'); dir = fbuf;
         // fn = p + 1;`
         let (dir, fname) = match name.iter().rposition(|&b| b == b'/') {
             Some(i) => (&name[..i], &name[i + 1..]),
@@ -236,12 +236,12 @@ pub(super) fn split_files_from_entry(
             base,
             path,
             name_type,
-            // upstream: flist.c:2891-2892 - `implied_dot_dir` is relative-only.
+            // upstream: flist.c:2968-2969 - `implied_dot_dir` is relative-only.
             implied_dot: false,
         };
     }
 
-    // upstream: flist.c:2874-2887 - split at the first `/./`; the head is
+    // upstream: flist.c:2951-2964 - split at the first `/./`; the head is
     // cleaned with clean_fname(dir, 0), the tail skips extra slashes.
     let (base, fname) = match find_subslice(fbuf, b"/./") {
         Some(anchor) => {
@@ -255,10 +255,10 @@ pub(super) fn split_files_from_entry(
         }
         None => (base_dir.to_path_buf(), fbuf),
     };
-    // upstream: flist.c:2890-2892 - a leading `./` on the name sets
+    // upstream: flist.c:2967-2969 - a leading `./` on the name sets
     // implied_dot_dir before clean_fname() removes it.
     let implied_dot = has_leading_dot_anchor(fname);
-    // upstream: flist.c:2893-2908 - DOTDIR_NAME for `.`, SLASH_ENDING_NAME
+    // upstream: flist.c:2970-2985 - DOTDIR_NAME for `.`, SLASH_ENDING_NAME
     // for a name that still ends in `/`, NORMAL_NAME otherwise.
     let cleaned = clean_files_from_name(fname);
     let (name, name_type) = match cleaned.strip_suffix(b"/") {
@@ -289,8 +289,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - Server mode: `recv_filter_list()` at `main.c:1294`
-    /// - Client mode: `send_filter_list()` at `main.c:1344` (done in mod.rs)
+    /// - Server mode: `recv_filter_list()` at `main.c:1408`
+    /// - Client mode: `send_filter_list()` at `main.c:1461` (done in mod.rs)
     pub(super) fn receive_filter_list_if_server<R: Read>(
         &mut self,
         reader: &mut R,
@@ -298,7 +298,7 @@ impl GeneratorContext {
         if self.config.connection.client_mode {
             // Client mode: apply filters from config for local file list building.
             // Filter rules were already sent to the daemon in mod.rs.
-            // upstream: flist.c:1814 - is_excluded() applied during make_file()
+            // upstream: flist.c:1879 - is_excluded() applied during make_file()
             if !self.config.connection.filter_rules.is_empty() {
                 let (filter_set, merge_configs) =
                     self.parse_received_filters(&self.config.connection.filter_rules.clone())?;
@@ -316,14 +316,14 @@ impl GeneratorContext {
 
         // upstream: clientserver.c:rsync_module() - daemon_filter_list is applied
         // on top of client filters. Daemon rules take precedence (prepended).
-        // upstream: options.c:1647-1683 - rules the client passed in the
+        // upstream: options.c:1879-1915 - rules the client passed in the
         // server argv (via `-M`) sit in `filter_list` ahead of these.
         let mut combined = self.config.server_filter_rules(wire_rules);
 
-        // upstream: exclude.c:1988-1993 recv_filter_list() - once the client's
+        // upstream: exclude.c:2008-2013 recv_filter_list() - once the client's
         // rules are read, a server that IS the sender (a pull; upstream's
         // `am_sender`) re-derives the CVS-ignore rules locally, because a
-        // pulling client does NOT transmit them (`exclude.c:1951` sends them
+        // pulling client does NOT transmit them (`exclude.c:1971` sends them
         // only when the client is itself the sender). Append the per-directory
         // `.cvsignore` merge (`:C`) and then the built-in CVS exclude set
         // (`-C`), in that order, after the received rules so they take the same
@@ -351,7 +351,7 @@ impl GeneratorContext {
                 self.filter_chain
                     .add_merge_config(config.with_scan_for_every_source(index < of_module));
             }
-            // upstream: exclude.c:1639-1665 - every merge-file open is gated
+            // upstream: exclude.c:1654-1680 - every merge-file open is gated
             // on daemon_filter_list, so the chain must be able to consult the
             // daemon's rules ALONE (client rules never gate an open). The
             // daemon list already carries the basename exclude an `e`-modified
@@ -382,7 +382,7 @@ impl GeneratorContext {
     ///
     /// Each filename is resolved relative to the first positional argument (the
     /// base source directory). Entries containing a `/./` anchor are split per
-    /// upstream `flist.c:2874`: the prefix before the anchor is joined onto the
+    /// upstream `flist.c:2951`: the prefix before the anchor is joined onto the
     /// base to form the entry's effective walk base, and the suffix becomes the
     /// transmitted relative name. Entries without an anchor share `base_dir` as
     /// their effective base.
@@ -393,9 +393,9 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2809` - `read_line(filesfrom_fd, ...)` reads one name at a time
-    /// - `flist.c:2863-2876` - `/./` anchor split for relative-name emission
-    /// - `main.c:694-698` - `filesfrom_fd` set to `STDIN_FILENO` for `--files-from=-`
+    /// - `flist.c:2897` - `read_line(filesfrom_fd, ...)` reads one name at a time
+    /// - `flist.c:2951-2964` - `/./` anchor split for relative-name emission
+    /// - `main.c:715-719` - `filesfrom_fd` set to `STDIN_FILENO` for `--files-from=-`
     /// - `io.c:start_filesfrom_forwarding()` - client forwards local file over socket
     pub fn resolve_files_from_paths<R: Read>(
         &self,
@@ -408,7 +408,7 @@ impl GeneratorContext {
         };
 
         // Determine base directory: use the first positional arg (source dir).
-        // upstream: flist.c:2799-2803 - change_dir(argv[0]) before reading filenames.
+        // upstream: flist.c:2876-2880 - change_dir(argv[0]) before reading filenames.
         let base_dir = original_paths
             .first()
             .cloned()
@@ -417,17 +417,17 @@ impl GeneratorContext {
         let filenames = if let Some(names) = &self.config.file_selection.files_from_names {
             names.clone()
         } else if self.config.file_selection.files_from_stdin {
-            // upstream: options.c:2678-2679 - the pushing client's own stdin,
-            // read with the local-file rules (flist.c:2790 leaves
+            // upstream: options.c:3143-3144 - the pushing client's own stdin,
+            // read with the local-file rules (flist.c:2867 leaves
             // `reading_remotely` false).
             read_local_files_from(io::stdin().lock(), self.config.file_selection.from0)?
         } else if files_from_path == "-" {
             // Read from protocol stream (stdin). The client forwards the file
             // list as NUL-separated entries with a double-NUL terminator.
-            // upstream: main.c:694 - filesfrom_fd = STDIN_FILENO
+            // upstream: main.c:715 - filesfrom_fd = STDIN_FILENO
             // upstream: io.c:read_line(RL_CONVERT) - wire bytes are UTF-8 and
             // are transcoded to the local charset via ic_recv only when
-            // protect_args && --iconv are both in effect (compat.c:820-827);
+            // protect_args && --iconv are both in effect (compat.c:836-843);
             // otherwise the names are looked up as sent.
             // UTS-V3.D defensive timeout: cap the receiver-side wait at
             // FILES_FROM_RECV_DEFAULT_DEADLINE (30 s) so a client-side
@@ -441,7 +441,7 @@ impl GeneratorContext {
             )?
         } else {
             // Read from a local file on the server.
-            // upstream: main.c:688-692 - open(files_from, O_RDONLY)
+            // upstream: main.c:709-713 - open(files_from, O_RDONLY)
             // The file lives in the server's local charset, so no wire iconv
             // applies - read it as-is, mirroring upstream's omission of
             // RL_CONVERT for the local-file fd.
@@ -450,20 +450,20 @@ impl GeneratorContext {
             read_files_from_local_path(&files_from_path, from0, am_daemon)?
         };
 
-        // upstream: flist.c:2487-2514 - chdir to argv[0] then read relative
+        // upstream: flist.c:2564-2591 - chdir to argv[0] then read relative
         // filenames. Each entry's effective base is base_dir plus any prefix
-        // before its `/./` anchor (upstream's `dir` variable in flist.c:2874),
+        // before its `/./` anchor (upstream's `dir` variable in flist.c:2951),
         // so the wire-side relative name is the path after the anchor.
         let mut resolved = Vec::with_capacity(filenames.len());
         for name in &filenames {
             if name.is_empty() {
                 continue;
             }
-            // upstream: flist.c:2822 - sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)
+            // upstream: flist.c:2899 - sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)
             // Always sanitize files_from entries to prevent directory traversal.
             // This collapses ".." components and strips leading "/" to confine
             // paths within the transfer root. `SP_KEEP_DOT_DIRS` keeps `.`
-            // components only under --relative (util1.c:1238), so the `/./`
+            // components only under --relative (util1.c:1360), so the `/./`
             // anchor survives there and nowhere else. The byte variants keep
             // non-UTF-8 names intact (upstream carries the name as raw `char*`).
             let relative = self.config.flags.relative;
@@ -669,7 +669,7 @@ fn is_order_bearing(rule: &FilterRule) -> bool {
 /// client requested `--cvs-exclude`. The empty pattern defaults to
 /// `.cvsignore` in `wire_rule_to_dir_merge_config`.
 ///
-/// upstream: exclude.c:1990 recv_filter_list() `parse_filter_str(":C")`.
+/// upstream: exclude.c:2010 recv_filter_list() `parse_filter_str(":C")`.
 fn cvs_dir_merge_wire_rule() -> FilterRuleWireFormat {
     FilterRuleWireFormat {
         rule_type: RuleType::DirMerge,
@@ -683,7 +683,7 @@ fn cvs_dir_merge_wire_rule() -> FilterRuleWireFormat {
 /// expansion (static defaults + `$HOME/.cvsignore` + `$CVSIGNORE`) in
 /// `parse_received_filters`.
 ///
-/// upstream: exclude.c:1992 recv_filter_list() `parse_filter_str("-C")`.
+/// upstream: exclude.c:2012 recv_filter_list() `parse_filter_str("-C")`.
 fn cvs_exclude_wire_rule() -> FilterRuleWireFormat {
     FilterRuleWireFormat {
         rule_type: RuleType::Exclude,
@@ -795,7 +795,7 @@ fn wire_rule_to_dir_merge_config(
 
     // `w` modifier: FILTRULE_WORD_SPLIT. The per-directory merge file is
     // tokenised on any whitespace, with each token parsed as its own rule
-    // (exclude.c:1433-1437, tokenised at exclude.c:1772). Without carrying
+    // (exclude.c:1433-1437, tokenised at exclude.c:1786). Without carrying
     // this on the sender's merge load, a `:w .filt` whose file holds
     // whitespace-separated patterns is parsed one-rule-per-line, so a line
     // like `-_a -_b -_c` collapses into a single malformed rule instead of
@@ -862,9 +862,9 @@ fn cvs_template(wire_rule: &FilterRuleWireFormat) -> Option<filters::CvsTemplate
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:2661-2665` - `operator_path_resolve = am_daemon ? 1 : 0;`
+/// - `options.c:3181-3185` - `operator_path_resolve = am_daemon ? 1 : 0;`
 ///   around `open_no_attacker_symlinks(files_from, O_RDONLY|O_BINARY, 0)`
-/// - `flist.c:2809` - `read_line(filesfrom_fd, ...)` reads lines
+/// - `flist.c:2897` - `read_line(filesfrom_fd, ...)` reads lines
 pub(super) fn read_files_from_local_path(
     path: &str,
     from0: bool,
@@ -880,11 +880,11 @@ fn read_local_files_from(mut reader: impl io::BufRead, from0: bool) -> io::Resul
     if from0 {
         // NUL-delimited: use the wire format reader which handles NUL separators.
         // The local file is already in the server's local charset; upstream
-        // reads it without RL_CONVERT (compat.c:811-818 only sets
+        // reads it without RL_CONVERT (compat.c:836-843 only sets
         // filesfrom_convert when the file is being forwarded over the wire).
         //
-        // upstream: flist.c:2764 sets RL_DUMP_COMMENTS independent of eol_nulls
-        // (it is gated only on reading_remotely), and io.c:1446 read_line()
+        // upstream: flist.c:2841 sets RL_DUMP_COMMENTS independent of eol_nulls
+        // (it is gated only on reading_remotely), and io.c:1554 read_line()
         // strips leading '#'/';' comment lines even with NUL delimiters. A
         // local file open is not "reading remotely", so comments are stripped.
         let mut filenames = protocol::read_files_from_stream(&mut reader, None)?;
@@ -908,8 +908,8 @@ fn read_local_files_from(mut reader: impl io::BufRead, from0: bool) -> io::Resul
             if line.is_empty() {
                 continue;
             }
-            // upstream: io.c:1453 - RL_DUMP_COMMENTS strips leading '#'/';'
-            // comment lines for local files (flist.c:2753, reading_remotely
+            // upstream: io.c:1554 - RL_DUMP_COMMENTS strips leading '#'/';'
+            // comment lines for local files (flist.c:2841, reading_remotely
             // false), regardless of eol_nulls.
             if matches!(line.first(), Some(b'#' | b';')) {
                 continue;
@@ -1106,7 +1106,7 @@ mod tests {
 
     #[test]
     fn split_files_from_entry_no_relative_flattens_to_basename() {
-        // upstream flist.c:2861-2872 - under --no-relative the entry
+        // upstream flist.c:2938-2949 - under --no-relative the entry
         // splits on its LAST `/`, so the walk base absorbs every parent
         // component and only the basename is transmitted. `sub/file` must
         // resolve to base `/src/sub`, path `/src/sub/file`, wire name `file` -
@@ -1137,7 +1137,7 @@ mod tests {
 
         // A trailing slash names a directory whose contents flatten into the
         // transfer root: base is the whole dir, path == base (transmit `.`),
-        // and it is a DOTDIR_NAME, so its contents are sent (flist.c:2835-2846).
+        // and it is a DOTDIR_NAME, so its contents are sent (flist.c:2912-2923).
         let dir = split_files_from_entry(&base, b"sub/", false);
         assert_eq!(dir.base, PathBuf::from("/src/sub"));
         assert_eq!(dir.path, PathBuf::from("/src/sub"));
@@ -1156,7 +1156,7 @@ mod tests {
         // UTS-21.REOPEN regression: `from/./dir/subdir` must split so that
         // the wire-side relative name (path.strip_prefix(base)) is just
         // `dir/subdir`. Otherwise upstream's `implied_filter_list` check
-        // (flist.c:1368) rejects `from/dir/subdir` as "unrequested".
+        // (flist.c:1391) rejects `from/dir/subdir` as "unrequested".
         let base = PathBuf::from("/src");
         let split = split_files_from_entry(&base, b"from/./dir/subdir", true);
         assert_eq!(split.base, PathBuf::from("/src/from"));
@@ -1168,7 +1168,7 @@ mod tests {
 
     #[test]
     fn split_files_from_entry_with_trailing_anchor_keeps_base_as_path() {
-        // upstream: flist.c:2874-2887 - `from/./` (trailing `/.`) emits the
+        // upstream: flist.c:2951-2964 - `from/./` (trailing `/.`) emits the
         // anchor directory itself, with the relative name collapsing to `.`,
         // and is always recursed into.
         let base = PathBuf::from("/src");
@@ -1197,7 +1197,7 @@ mod tests {
         let base = PathBuf::from("/src");
         let split = split_files_from_entry(&base, b"dir/././sub", true);
         assert_eq!(split.base, PathBuf::from("/src/dir"));
-        // upstream: flist.c:2893 - clean_fname() drops the second `./`.
+        // upstream: flist.c:2970 - clean_fname() drops the second `./`.
         assert_eq!(split.path, PathBuf::from("/src/dir/sub"));
         // The wire-relative name is computed via `Path::components` which
         // normalizes the leading `.`, so the receiver sees `sub`.
@@ -1214,7 +1214,7 @@ mod tests {
 
     #[test]
     fn split_files_from_entry_plain_name_is_not_implied_dot() {
-        // upstream: flist.c:2891 - `implied_dot_dir` only trips on a leading
+        // upstream: flist.c:2968 - `implied_dot_dir` only trips on a leading
         // `./`; a plain relative name never emits the transfer-root `.`.
         let base = PathBuf::from("/src");
         let split = split_files_from_entry(&base, b"dir/file.txt", true);
@@ -1223,7 +1223,7 @@ mod tests {
 
     #[test]
     fn split_files_from_entry_leading_dot_anchor_sets_implied_dot() {
-        // upstream: flist.c:2891 - `*fn == '.' && fn[1] == '/' && fn[2]`. A
+        // upstream: flist.c:2968 - `*fn == '.' && fn[1] == '/' && fn[2]`. A
         // leading `./foo` files-from line (no embedded `/./`) marks the entry
         // so `--relative` mode emits a single FLAG_IMPLIED_DIR root `.`.
         let base = PathBuf::from("/src");
@@ -1241,7 +1241,7 @@ mod tests {
 
     #[test]
     fn split_files_from_entry_anchor_then_leading_dot_sets_implied_dot() {
-        // upstream: flist.c:2610-2619 - after the `/./` split, `fn` is the
+        // upstream: flist.c:2687-2696 - after the `/./` split, `fn` is the
         // suffix; `dir/././sub` leaves `rest == "./sub"`, which still trips
         // `implied_dot_dir`.
         let base = PathBuf::from("/src");

@@ -1,7 +1,7 @@
 //! Resolution of the connecting peer's address for the two stdio daemon entry
 //! points, mirroring upstream's `client_addr()`.
 //!
-//! upstream: clientname.c:55-84 - `client_addr(int fd)` has two arms, chosen by
+//! upstream: clientname.c:54-86 - `client_addr(int fd)` has two arms, chosen by
 //! the sign of `am_daemon`:
 //!
 //! ```c
@@ -20,7 +20,7 @@
 //! getnameinfo(..., NI_NUMERICHOST);
 //! ```
 //!
-//! and `client_sockaddr()` (clientname.c:319-327) does NOT invent a fallback
+//! and `client_sockaddr()` (clientname.c:79-82) does NOT invent a fallback
 //! when the socket cannot name its peer - it aborts the connection:
 //!
 //! ```c
@@ -42,9 +42,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// The connecting peer as the daemon reports and checks it.
 ///
-/// upstream: clientname.c:55-84 `client_addr()` keeps the peer as a string;
-/// clientserver.c:775 exports it as `RSYNC_HOST_ADDR`, the log and `@ERROR`
-/// lines print it (clientserver.c:778-791), and `allow_access()` parses it
+/// upstream: clientname.c:54-86 `client_addr()` keeps the peer as a string;
+/// clientserver.c:811 exports it as `RSYNC_HOST_ADDR`, the log and `@ERROR`
+/// lines print it (clientserver.c:814-827), and `allow_access()` parses it
 /// again for the `hosts allow`/`hosts deny` match (access.c:84-130). This
 /// value carries both facts so no consumer re-derives one from the other: the
 /// text that is shown and, when the text names one, the address that is
@@ -75,7 +75,7 @@ impl PeerAddress {
     /// accepted. The string is kept exactly as given and the address is
     /// whatever this platform's numeric-host reading makes of it.
     ///
-    /// upstream: clientname.c:76 returns `ipaddr_buf` itself, so
+    /// upstream: clientname.c:75 returns `ipaddr_buf` itself, so
     /// `RSYNC_HOST_ADDR` and the log lines show `010.1.2.3` or `fe80::1%eth0`
     /// verbatim. A string the reading rejects has no address at all - never a
     /// stand-in such as `0.0.0.0` - and the access check decides it by the
@@ -120,7 +120,7 @@ impl std::fmt::Display for PeerAddress {
 /// upstream's order. The first one that is set wins, even if a later one would
 /// parse and it does not.
 ///
-/// upstream: clientname.c:66-69 - the `||` chain assigns `env_str` from the
+/// upstream: clientname.c:65-68 - the `||` chain assigns `env_str` from the
 /// first non-NULL `getenv`, so ordering is significant.
 const REMOTE_SHELL_PEER_ENV: [&str; 4] =
     ["REMOTE_HOST", "SSH_CONNECTION", "SSH_CLIENT", "SSH2_CLIENT"];
@@ -133,7 +133,7 @@ const REMOTE_SHELL_PEER_ENV: [&str; 4] =
 /// peer information in its environment fails CLOSED. `127.0.0.1` failed open
 /// against exactly the rule an operator writes to mean "local only".
 ///
-/// upstream: clientname.c:65 - `strlcpy(ipaddr_buf, "0.0.0.0", ...)`.
+/// upstream: clientname.c:64 - `strlcpy(ipaddr_buf, "0.0.0.0", ...)`.
 pub(in crate::daemon) const REMOTE_SHELL_DEFAULT_ADDR: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
 
 /// Capacity of upstream's `ipaddr_buf`; `strlcpy` keeps at most one byte less.
@@ -154,7 +154,7 @@ const IPADDR_BUF_LEN: usize = 100;
 /// whatever address this platform reads from it - see
 /// [`PeerAddress::from_remote_shell`].
 ///
-/// upstream: clientname.c:70-77 plus `valid_ipaddr(buf, True)`.
+/// upstream: clientname.c:69-76 plus `valid_ipaddr(buf, True)`.
 fn parse_peer_env_value(value: &str) -> Option<PeerAddress> {
     let field = peer_env_field(value);
     if !valid_ipaddr(field, true) {
@@ -168,7 +168,7 @@ fn parse_peer_env_value(value: &str) -> Option<PeerAddress> {
 /// The part of an environment value upstream keeps in `ipaddr_buf`: at most 99
 /// bytes, cut at the first space.
 ///
-/// upstream: clientname.c:71-74.
+/// upstream: clientname.c:70-73.
 fn peer_env_field(value: &str) -> &[u8] {
     let bytes = value.as_bytes();
     let copied = &bytes[..bytes.len().min(IPADDR_BUF_LEN - 1)];
@@ -181,7 +181,7 @@ fn peer_env_field(value: &str) -> &[u8] {
 /// digits, `::` may appear once, a trailing dotted quad is allowed only in the
 /// last 32 bits, and with `allow_scope` a `%` suffix of alphanumerics follows.
 ///
-/// upstream: clientname.c:469-536 `valid_ipaddr()`.
+/// upstream: clientname.c:461-528 `valid_ipaddr()`.
 fn valid_ipaddr(s: &[u8], allow_scope: bool) -> bool {
     let at = |i: usize| s.get(i).copied().unwrap_or(0);
     let hex = |i: usize| at(i).is_ascii_hexdigit();
@@ -447,7 +447,7 @@ pub(in crate::daemon) enum RemoteShellPeer {
 
 /// Resolves the peer address for a daemon started behind a remote shell.
 ///
-/// upstream: clientname.c:63-78 (`am_daemon < 0`).
+/// upstream: clientname.c:62-77 (`am_daemon < 0`).
 pub(in crate::daemon) fn remote_shell_peer_addr() -> RemoteShellPeer {
     let Some(raw) = REMOTE_SHELL_PEER_ENV
         .iter()
@@ -472,7 +472,7 @@ pub(in crate::daemon) fn remote_shell_peer_addr() -> RemoteShellPeer {
 /// lookup, so the normalisation is part of the ACL contract rather than
 /// cosmetic.
 ///
-/// upstream: clientname.c:329-356 - `client_sockaddr()` rewrites a V4MAPPED
+/// upstream: clientname.c:318-345 - `client_sockaddr()` rewrites a V4MAPPED
 /// `sockaddr_in6` into a `sockaddr_in` before any lookup or comparison.
 ///
 /// Gated to Unix because its only caller is [`stdin_socket_peer`], which is
@@ -491,15 +491,15 @@ fn normalize_v4_mapped(addr: IpAddr) -> IpAddr {
 /// Reads the peer of fd 0 for a remote-shell daemon whose environment named no
 /// usable address.
 ///
-/// upstream: clientname.c:80-81 - `client_sockaddr(fd)` then
+/// upstream: clientname.c:79-83 - `client_sockaddr(fd)` then
 /// `getnameinfo(NI_NUMERICHOST)` into `ipaddr_buf`, which still holds the
 /// environment field. An IP peer becomes its numeric address (an IPv4-mapped
-/// IPv6 one is rewritten to IPv4 first, clientname.c:329-356). A peer that is
+/// IPv6 one is rewritten to IPv4 first, clientname.c:318-345). A peer that is
 /// not an IP socket - the `AF_UNIX` socketpair a local `-e` command hands its
 /// child - is rendered by the C library's own `getnameinfo(NI_NUMERICHOST)`
 /// through `platform::peer_name::peer_numeric_host`: glibc writes
 /// `localhost`, and a library that refuses the family leaves the buffer
-/// holding the environment field (clientname.c:71-74, :81).
+/// holding the environment field (clientname.c:70-73, :83).
 ///
 /// `socket2::SockRef::from(&io::Stdin)` borrows the descriptor through `AsFd`
 /// without taking ownership, so nothing closes stdin and no `unsafe` is needed.
@@ -508,7 +508,7 @@ fn normalize_v4_mapped(addr: IpAddr) -> IpAddr {
 ///
 /// Returns the `getpeername` error unchanged when stdin is not a socket (a
 /// pipe, as sshd hands a command). The caller must abort the session, as
-/// upstream does with `RERR_SOCKETIO` (clientname.c:323-327).
+/// upstream does with `RERR_SOCKETIO` (clientname.c:79-82).
 #[cfg(unix)]
 pub(in crate::daemon) fn stdin_socket_peer(env_field: &str) -> std::io::Result<PeerAddress> {
     use std::os::fd::AsFd;
@@ -553,7 +553,7 @@ mod tests {
         parse_peer_env_value(value).map(|peer| peer.text().to_owned())
     }
 
-    /// upstream: clientname.c:73-74 - `SSH_CONNECTION` carries four
+    /// upstream: clientname.c:72-73 - `SSH_CONNECTION` carries four
     /// space-separated fields and only the first is the peer.
     #[test]
     fn env_value_truncates_at_the_first_space() {
@@ -577,7 +577,7 @@ mod tests {
 
     /// upstream passes `allow_scope = True` to `valid_ipaddr`, so a link-local
     /// address carrying an interface scope is usable, and the scope stays in
-    /// the peer string `RSYNC_HOST_ADDR` and the logs show (clientname.c:76).
+    /// the peer string `RSYNC_HOST_ADDR` and the logs show (clientname.c:75).
     #[test]
     fn env_value_accepts_a_scoped_ipv6_address() {
         assert_eq!(
@@ -604,7 +604,7 @@ mod tests {
         assert_eq!(ip_of("192.0.2.7%eth0 22"), None);
     }
 
-    /// upstream: clientname.c:521-522 - the scope must be non-empty and
+    /// upstream: clientname.c:513-514 - the scope must be non-empty and
     /// alphanumeric (`!*s && s[-1] != '%'`).
     #[test]
     fn env_value_rejects_an_empty_or_non_alphanumeric_scope() {
@@ -612,7 +612,7 @@ mod tests {
         assert_eq!(ip_of("fe80::1%eth-0"), None);
     }
 
-    /// upstream: clientname.c:476-483 - a scope is legal mid-address only after
+    /// upstream: clientname.c:468-475 - a scope is legal mid-address only after
     /// a `::` was seen; a full 8-group address may still carry one at the end.
     #[test]
     fn env_value_scope_placement_follows_upstream() {
@@ -627,7 +627,7 @@ mod tests {
 
     /// upstream reads IPv4 octets with `strtol`, so `010` and `+2` pass
     /// `valid_ipaddr` and the daemon keeps the value as the peer string instead
-    /// of consulting the socket (clientname.c:76).
+    /// of consulting the socket (clientname.c:75).
     #[test]
     fn env_value_keeps_strtol_octets_as_the_peer_string() {
         assert_eq!(text_of("010.1.2.3 22").as_deref(), Some("010.1.2.3"));
@@ -687,7 +687,7 @@ mod tests {
         }
     }
 
-    /// upstream: clientname.c:71 - `strlcpy` into the 100-byte buffer drops
+    /// upstream: clientname.c:70 - `strlcpy` into the 100-byte buffer drops
     /// everything past byte 99, so an over-long scope is cut back to valid.
     #[test]
     fn env_value_is_truncated_to_upstreams_buffer() {
@@ -698,7 +698,7 @@ mod tests {
         assert_eq!(text_of(&value).as_deref(), Some(kept));
     }
 
-    /// upstream: clientname.c:478-485 - a dotted quad may only fill the last
+    /// upstream: clientname.c:470-477 - a dotted quad may only fill the last
     /// 32 bits of an IPv6 address.
     #[test]
     fn env_value_ipv6_with_embedded_ipv4_follows_upstream() {
@@ -715,7 +715,7 @@ mod tests {
     /// environment chain is read, so this also proves the earlier variables in
     /// upstream's order are absent rather than shadowing it.
     ///
-    /// upstream: clientname.c:66-74.
+    /// upstream: clientname.c:65-73.
     #[test]
     fn ssh_connection_names_the_remote_shell_peer() {
         let _env_lock = crate::test_env::ENV_LOCK.lock().expect("lock environment");
@@ -731,7 +731,7 @@ mod tests {
         assert_eq!(peer.text(), "10.1.2.3");
     }
 
-    /// upstream: clientname.c:65 - with no variable set the seed survives.
+    /// upstream: clientname.c:64 - with no variable set the seed survives.
     #[test]
     fn no_peer_environment_yields_the_unspecified_seed() {
         let _env_lock = crate::test_env::ENV_LOCK.lock().expect("lock environment");
@@ -743,7 +743,7 @@ mod tests {
         assert_eq!(peer.text(), "0.0.0.0");
     }
 
-    /// upstream: clientname.c:66 - the FIRST set variable wins even when it is
+    /// upstream: clientname.c:65 - the FIRST set variable wins even when it is
     /// invalid; a later valid one is never consulted.
     #[test]
     fn an_invalid_first_variable_is_unusable_even_if_a_later_one_parses() {
@@ -766,7 +766,7 @@ mod tests {
         assert_ne!(REMOTE_SHELL_DEFAULT_ADDR, IpAddr::V4(Ipv4Addr::LOCALHOST));
     }
 
-    /// upstream: clientname.c:329-356 - a V4MAPPED peer is rewritten to IPv4
+    /// upstream: clientname.c:318-345 - a V4MAPPED peer is rewritten to IPv4
     /// before any ACL comparison, so `hosts allow = 192.0.2.0/24` matches an
     /// IPv4 client arriving on a dual-stack listener.
     /// Unix-only for the same reason the function is: it has no Windows caller.

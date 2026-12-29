@@ -11,7 +11,7 @@
 /// parsed modules inherit via `init_section()` / `copy_section()`.
 ///
 /// For the string parameters `Some(None)` (or `Some(vec![])` for the rule
-/// lists) is an explicit empty value: loadparm.c:382-385 `string_set()`
+/// lists) is an explicit empty value: loadparm.c:385-388 `string_set()`
 /// stores `""`, which is set, so it replaces the built-in default and an
 /// earlier global value alike.
 #[derive(Clone, Default)]
@@ -59,9 +59,9 @@ struct GlobalModuleDefaults {
     ///
     /// upstream: daemon-parm.txt `Locals:` - `uid`/`gid` are P_LOCAL. A value in
     /// the global section is the default `lp_uid(i)`/`lp_gid(i)` every module
-    /// inherits (clientserver.c:833,844 read the per-module value). These are
+    /// inherits (clientserver.c:873,884 read the per-module value). These are
     /// distinct from the P_GLOBAL `daemon uid`/`daemon gid` process-wide drop
-    /// (clientserver.c:1496,1509 `lp_daemon_gid`/`lp_daemon_uid`).
+    /// (clientserver.c:1593,1606 `lp_daemon_gid`/`lp_daemon_uid`).
     uid: Option<Option<Result<u32, String>>>,
     /// Global-section default for the module `gid`; see `uid`.
     gid: Option<Option<Result<GidSetting, String>>>,
@@ -69,7 +69,7 @@ struct GlobalModuleDefaults {
     ///
     /// upstream: daemon-parm.txt:20 marks `auth users` P_LOCAL, so a
     /// global-section `auth users` becomes every module's default via loadparm.c
-    /// init_section()/copy_section(). authenticate.c:288 auth_server() then reads
+    /// init_section()/copy_section(). authenticate.c:352 auth_server() then reads
     /// lp_auth_users(module) and requires authentication whenever it is non-empty,
     /// so a module inheriting the default authenticates like one with its own list.
     auth_users: Option<Vec<AuthUser>>,
@@ -95,16 +95,16 @@ impl GlobalModuleDefaults {
     /// the globals in force when its `[name]` header was read (`snapshot`) and
     /// the globals in force once the whole config has been parsed (`latest`).
     ///
-    /// upstream: loadparm.c:394-398 init_section() copies `Vars.l` into the new
-    /// section, and loadparm.c:347-348 `FN_LOCAL_STRING(fn, val)` expands to
+    /// upstream: loadparm.c:397-401 init_section() copies `Vars.l` into the new
+    /// section, and loadparm.c:350-351 `FN_LOCAL_STRING(fn, val)` expands to
     /// `if (LP_SNUM_OK(i) && iSECTION(i).val) RETURN_EXPANDED(iSECTION(i).val)
-    /// else RETURN_EXPANDED(Vars.l.val)`. clientserver.c:739 `rsync_module()` calls it only
+    /// else RETURN_EXPANDED(Vars.l.val)`. clientserver.c:777 `rsync_module()` calls it only
     /// when a client selects the module - long after `lp_load()` finished. So
     /// a string-typed P_LOCAL parameter whose default is NULL takes the copied
     /// value when there is one, and the final global value only when there is
     /// not. A string whose built-in default is non-NULL (`dont compress`,
     /// `log format`, `syslog tag`) always has a copied value, as do the
-    /// `FN_LOCAL_BOOL`/`FN_LOCAL_INTEGER` ones (loadparm.c:351-356): those keep
+    /// `FN_LOCAL_BOOL`/`FN_LOCAL_INTEGER` ones (loadparm.c:354-359): those keep
     /// creation-time semantics.
     fn resolve(snapshot: &Self, latest: &Self) -> Self {
         fn copied_or_latest<T: Clone>(copied: Option<&T>, latest: Option<&T>) -> Option<T> {

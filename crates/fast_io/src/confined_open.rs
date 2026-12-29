@@ -21,16 +21,16 @@
 //! component, so [`LeafPolicy`] carries that choice as a parameter rather
 //! than letting one arm silently answer for both:
 //!
-//! - `rsync-3.5.2/sender.c:220-258` `sender_open_confined()` - the default.
+//! - `sender.c:231-269` `sender_open_confined()` - the default.
 //!   Intermediate in-tree symlinks are followed, the leaf is opened
 //!   `O_NOFOLLOW` so a raced leaf-symlink swap is refused.
-//! - `rsync-3.5.2/sender.c:261-339` `sender_open_copylinks_confined()` -
+//! - `sender.c:275-353` `sender_open_copylinks_confined()` -
 //!   `--copy-links` / `--copy-unsafe-links` / `--copy-dirlinks`. The leaf
 //!   symlink is resolved deliberately, still beneath the root.
 //!
 //! # Platform behaviour
 //!
-//! upstream: `sender.c:687-691`, which selects these helpers when
+//! upstream: `sender.c:756-760`, which selects these helpers when
 //! `secure_relpath_active()` (a non-chroot daemon, or the `/./` inner-module
 //! chroot).
 //!
@@ -64,14 +64,14 @@ pub enum LeafPolicy {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/sender.c:220-258` `sender_open_confined()`
+    /// - `sender.c:231-269` `sender_open_confined()`
     Nofollow,
     /// Resolve a symlinked leaf, still confined beneath the root: an absolute
     /// target is refused, a relative one is re-resolved through the walk.
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/sender.c:261-339` `sender_open_copylinks_confined()`
+    /// - `sender.c:275-353` `sender_open_copylinks_confined()`
     FollowConfined,
 }
 
@@ -103,7 +103,7 @@ pub enum LeafPolicy {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/sender.c:687-691` `send_files()` - the call site that picks
+/// - `sender.c:756-760` `send_files()` - the call site that picks
 ///   between the two helpers this function's `leaf` argument names.
 pub fn open_source_confined(
     root: &Path,
@@ -131,10 +131,10 @@ pub fn open_source_confined(
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/sender.c:217-260` `sender_open_confined()` -
+/// - `sender.c:228-271` `sender_open_confined()` -
 ///   `held_dir_path_fd(anchor, dir)` then `openat(dfd, bname, flags |
 ///   O_NOFOLLOW)`, falling back to the full walk when the cache declines.
-/// - `rsync-3.5.2/syscall.c:3812-3884` `dpc_dir_fd()`.
+/// - `syscall.c:4238-4325` `dpc_dir_fd()`.
 #[derive(Debug)]
 pub struct ConfinedSourceRoot {
     root: std::path::PathBuf,
@@ -194,7 +194,7 @@ impl ConfinedSourceRoot {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/util1.c:1430-1452` `change_dir()` - a daemon enters a
+    /// - `util1.c:1552-1574` `change_dir()` - a daemon enters a
     ///   directory below the module through `secure_relative_dirfd()`.
     #[cfg(unix)]
     pub fn check_dir(&self, relative: &Path) -> io::Result<()> {
@@ -215,7 +215,7 @@ impl ConfinedSourceRoot {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/util1.c:1430-1450` `change_dir()` -
+    /// - `util1.c:1552-1572` `change_dir()` -
     ///   `secure_relative_dirfd()`, then `fchdir()`
     #[cfg(unix)]
     pub fn enter_dir(&self, relative: &Path) -> io::Result<crate::EnteredDir> {
@@ -324,7 +324,7 @@ pub enum DestLeaf {
 /// - `EISDIR` when the final component of `relative` is `.` or `..`. An
 ///   empty (or all-slash) `relative` names `root` itself, which is pinned
 ///   through the root's own trusted descriptor: upstream applies the root's
-///   attributes as `set_file_attrs(".")` from inside it (`main.c:778`).
+///   attributes as `set_file_attrs(".")` from inside it (`main.c:810`).
 /// - `ELOOP` when a symlink is refused - the leaf itself, an absolute or
 ///   escaping target in the parent walk, or an exhausted hop budget.
 /// - `ENOENT` when the leaf does not exist beneath `root`.
@@ -335,11 +335,11 @@ pub enum DestLeaf {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/rsync.c:555-571` the held-fd pin, gated on
+/// - `rsync.c:558-574` the held-fd pin, gated on
 ///   `S_ISREG || S_ISDIR || S_ISFIFO`
-/// - `rsync-3.5.2/rsync.c:573-599` `set_file_attrs()`'s secure re-pin, and
+/// - `rsync.c:576-602` `set_file_attrs()`'s secure re-pin, and
 ///   the `xattr_refuse` fallback when the re-pin also fails
-/// - `rsync-3.5.2/xattrs.c:386-390` `fsetxattr` vs `lsetxattr` on `fd >= 0`
+/// - `xattrs.c:389-393` `fsetxattr` vs `lsetxattr` on `fd >= 0`
 pub fn pin_dest_leaf_confined(root: &Path, relative: &Path) -> io::Result<DestLeaf> {
     validate_relative(relative)?;
     imp::pin_dest_leaf_confined(root, relative)
@@ -371,12 +371,12 @@ pub fn pin_dest_leaf_confined(root: &Path, relative: &Path) -> io::Result<DestLe
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/flist.c:473-483` `scan_readlink()` - reads the leaf with
+/// - `flist.c:492-502` `scan_readlink()` - reads the leaf with
 ///   `do_readlink_atfd(scan_dirfd, ...)` against the already-open scan dir.
-/// - `rsync-3.5.2/flist.c:2260-2306` `secure_opendir()` - the daemon arm that
+/// - `flist.c:2338-2390` `secure_opendir()` - the daemon arm that
 ///   obtains that dirfd through `secure_relative_open_at()`, which is what makes
 ///   the subsequent `readlinkat` race-free.
-/// - `rsync-3.5.2/util1.c:1313` `change_dir()` - the same confinement applied to
+/// - `util1.c:1435` `change_dir()` - the same confinement applied to
 ///   the per-argument directory descent, so a named `dir/link` operand is
 ///   covered even when no directory scan is running.
 pub fn read_link_confined(root: &Path, relative: &Path) -> io::Result<std::path::PathBuf> {
@@ -390,7 +390,7 @@ pub fn read_link_confined(root: &Path, relative: &Path) -> io::Result<std::path:
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:3502-3505` `secure_relative_open_at()`
+/// - `syscall.c:3911-3914` `secure_relative_open_at()`
 #[cfg(unix)]
 pub(crate) fn open_source_beneath(
     anchor: std::os::fd::BorrowedFd<'_>,
@@ -452,7 +452,7 @@ mod imp {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/sender.c:275` `int hops = 32;`
+    /// - `sender.c:278` `int hops = 32;`
     const COPYLINKS_MAXHOPS: u32 = 32;
 
     pub(super) fn open_source_confined(
@@ -479,7 +479,7 @@ mod imp {
             // gets the same `dup(module_dirfd)` shortcut the walk arm below
             // gets: re-opening the absolute root after a daemon's privilege
             // drop `EACCES`es on an unsearchable ancestor.
-            // upstream: `syscall.c:102-107` `open_anchor_dirfd()`.
+            // upstream: `syscall.c:121-126` `open_anchor_dirfd()`.
             use std::os::fd::AsFd;
             let root_dir = crate::secure_dir::open_trusted_dir(root)?;
             if let Some(file) = linux::openat2_confined(root_dir.as_fd(), trimmed, leaf, noatime)? {
@@ -501,7 +501,7 @@ mod imp {
         // the same resolver either way - only the syscall count differs, and
         // this is a once-per-file metadata pin, not the data path.
         //
-        // upstream: rsync.c:596 - O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_NOCTTY|
+        // upstream: rsync.c:599 - O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_NOCTTY|
         // O_CLOEXEC, plus O_DIRECTORY for a directory leaf. O_NONBLOCK is
         // load-bearing: without it, pinning a FIFO blocks until a writer
         // appears. O_NOCTTY keeps a raced device leaf from becoming this
@@ -530,11 +530,11 @@ mod imp {
         let Some(parents) = crate::confinement::pinned_parents_for(root) else {
             return pin(&resolve_parent(root, dir)?.root_arc());
         };
-        // upstream: syscall.c:3770-3788 `dpc_dir_fd()` - a run of entries in
+        // upstream: syscall.c:4273-4291 `dpc_dir_fd()` - a run of entries in
         // one directory resolves it once. A miss through the held parent
         // (the directory was replaced since it was resolved) falls back to a
         // fresh walk, as upstream's held-fd pin falls back to
-        // `secure_relative_open()` (rsync.c:573-599).
+        // `secure_relative_open()` (rsync.c:576-602).
         let walk = || {
             resolve_parent(root, dir)?
                 .root_arc()
@@ -552,7 +552,7 @@ mod imp {
 
     /// Pins `leaf` beneath the already-confined `parent`.
     fn pin_leaf_beneath(parent: &OwnedFd, leaf: &OsStr, flags: i32) -> io::Result<DestLeaf> {
-        // upstream: rsync.c:563-564 - only a regular file, directory or FIFO
+        // upstream: rsync.c:566-567 - only a regular file, directory or FIFO
         // is opened. The type is read through the confined parent, so a flip
         // after the walk cannot change which arm is taken.
         let stat = rustix::fs::statat(parent, leaf, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
@@ -569,7 +569,7 @@ mod imp {
                 leaf: leaf.to_os_string(),
             });
         }
-        // upstream: rsync.c:588-591 - O_DIRECTORY from the entry's own type,
+        // upstream: rsync.c:591-594 - O_DIRECTORY from the entry's own type,
         // read here through the confined parent rather than by path.
         let flags = if file_type == rustix::fs::FileType::Directory {
             flags | libc::O_DIRECTORY
@@ -625,8 +625,8 @@ mod imp {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/sender.c:220-258` `sender_open_confined()`
-    /// - `rsync-3.5.2/syscall.c:3252-3266` `secure_walk_at()`'s file-leaf arm
+    /// - `sender.c:231-269` `sender_open_confined()`
+    /// - `syscall.c:3670-3675` `secure_walk_at()`'s file-leaf arm
     fn walk_then_open_leaf(root: &Path, relative: &Path, noatime: bool) -> io::Result<File> {
         let (_, dir, leaf) = split_leaf(relative)?;
         let parent = resolve_parent(root, dir)?;
@@ -643,7 +643,7 @@ mod imp {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/sender.c:261-339` `sender_open_copylinks_confined()`
+    /// - `sender.c:275-353` `sender_open_copylinks_confined()`
     fn walk_following_leaf(root: &Path, relative: &Path, noatime: bool) -> io::Result<File> {
         let mut cur = relative.to_path_buf();
         for _ in 0..COPYLINKS_MAXHOPS {
@@ -652,7 +652,7 @@ mod imp {
             let target = match readlinkat(parent.root_dirfd(), leaf) {
                 Ok(target) => target,
                 // EINVAL means "not a symlink", so this is the resolved
-                // target file. upstream: sender.c:317-326.
+                // target file. upstream: sender.c:320-331.
                 Err(error) if error.raw_os_error() == Some(libc::EINVAL) => {
                     return open_leaf(parent.root_dirfd(), leaf, noatime);
                 }
@@ -694,10 +694,10 @@ mod imp {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync-3.5.2/sender.c:223-237` `sender_open_confined()`'s `strrchr`
-    /// - `rsync-3.5.2/syscall.c:3214-3218` `secure_walk_at()`'s slash trim
-    /// - `rsync-3.5.2/syscall.c:3237-3248` a final `.` / `..` -> `EISDIR`
-    /// - `rsync-3.5.2/syscall.c:3294-3304` no component at all -> `EISDIR`
+    /// - `sender.c:226-240` `sender_open_confined()`'s `strrchr`
+    /// - `syscall.c:3632-3636` `secure_walk_at()`'s slash trim
+    /// - `syscall.c:3655-3666` a final `.` / `..` -> `EISDIR`
+    /// - `syscall.c:3703-3713` no component at all -> `EISDIR`
     pub(super) fn split_leaf(relative: &Path) -> io::Result<(&Path, &Path, &OsStr)> {
         let bytes = relative.as_os_str().as_bytes();
         let end = bytes.iter().rposition(|byte| *byte != b'/');
@@ -775,7 +775,7 @@ mod imp {
         /// system races the resolution of a `..` in a followed symlink
         /// (openat2(2)). That is not a verdict on the path, and on a busy host
         /// it failed in-module `../` targets intermittently. The walk is
-        /// upstream's own resolver (`syscall.c:3103-3186`); it pops a pinned
+        /// upstream's own resolver (`syscall.c:3506-3589`); it pops a pinned
         /// parent descriptor for `..`, so it has no such race.
         pub(super) fn openat2_confined(
             root_fd: BorrowedFd<'_>,
@@ -949,7 +949,7 @@ mod tests {
     /// platform.
     ///
     /// WHY: upstream's `ds_descend()` follows a relative in-tree symlink
-    /// (`rsync-3.5.2/syscall.c:3149-3173`) - the behaviour restored for issue
+    /// (`syscall.c:3552-3576`) - the behaviour restored for issue
     /// #715, so a module whose layout uses a symlinked subdirectory keeps
     /// serving. Before this walk was routed through the shared resolver the
     /// portable arm opened every component `O_NOFOLLOW` and refused, which
@@ -974,7 +974,7 @@ mod tests {
     /// target is in-tree.
     ///
     /// WHY: upstream opens the file leaf `O_NOFOLLOW`
-    /// (`rsync-3.5.2/syscall.c:3259`, `sender.c:256`) so an attacker who wins
+    /// (`syscall.c:3674`, `sender.c:259`) so an attacker who wins
     /// the race between the file-list scan and the content open cannot swap
     /// the leaf for a symlink and redirect the read. Confinement alone does
     /// not close that: the swapped target may be a *different in-module file*
@@ -1003,7 +1003,7 @@ mod tests {
     /// `--copy-links` resolves that same leaf, still beneath the root.
     ///
     /// WHY: upstream keeps a second entry point rather than dropping the
-    /// `O_NOFOLLOW` (`rsync-3.5.2/sender.c:261-339`
+    /// `O_NOFOLLOW` (`sender.c:264-344`
     /// `sender_open_copylinks_confined`), because a symlink-following mode is
     /// an operator instruction that must not be silently downgraded. Collapse
     /// the two and either `-L` stops working or the raced-leaf defence above
@@ -1029,7 +1029,7 @@ mod tests {
     /// A symlink chain is resolved to its end, then opened.
     ///
     /// WHY: upstream loops rather than resolving one hop
-    /// (`rsync-3.5.2/sender.c:276-339`), and each hop is re-anchored, so a
+    /// (`sender.c:279-344`), and each hop is re-anchored, so a
     /// chain cannot walk out of the module one link at a time.
     #[test]
     fn follow_confined_resolves_a_symlink_chain() {
@@ -1049,7 +1049,7 @@ mod tests {
     /// An absolute leaf target is refused under `--copy-links`.
     ///
     /// WHY: upstream refuses an absolute target outright
-    /// (`rsync-3.5.2/sender.c:326-329`) rather than testing where it lands -
+    /// (`sender.c:331-334`) rather than testing where it lands -
     /// it names a path the module does not contain, even when it happens to
     /// resolve back inside.
     #[test]
@@ -1075,7 +1075,7 @@ mod tests {
     /// WHY: this is the case an absolute-target check alone would miss, and
     /// the one a naive "join and open" would let through. The walk resolves
     /// `..` by popping its held-fd stack and refuses a pop above the anchor
-    /// (`rsync-3.5.2/syscall.c:3108-3113`), so the climb cannot be laundered
+    /// (`syscall.c:3511-3516`), so the climb cannot be laundered
     /// through a symlink.
     #[test]
     fn follow_confined_refuses_a_relative_leaf_target_that_climbs_out() {
@@ -1097,7 +1097,7 @@ mod tests {
 
     /// A self-referential symlink terminates instead of spinning.
     ///
-    /// WHY: upstream caps the chain at 32 hops (`rsync-3.5.2/sender.c:275`).
+    /// WHY: upstream caps the chain at 32 hops (`sender.c:278`).
     /// Without the cap a module operator - or an attacker with write access
     /// to the tree - hangs the daemon's sender with two symlinks.
     #[test]
@@ -1146,7 +1146,7 @@ mod tests {
         );
     }
 
-    /// upstream: `rsync-3.5.2/syscall.c:3781-3784` - a held directory swapped
+    /// upstream: `syscall.c:4200-4203` - a held directory swapped
     /// for a symlink resolves to the inode the fd holds. A file the held inode
     /// lacks falls back to the full confined walk, which refuses the escape;
     /// either way the outside file is never read.
@@ -1221,7 +1221,7 @@ mod tests {
     /// leaving the root is refused, while one pointing inside it passes.
     ///
     /// WHY: rsync 3.5.2's daemon re-enters an operand's directory through its
-    /// secure resolver (util1.c:1430-1452); answering from the held directory
+    /// secure resolver (util1.c:1552-1574); answering from the held directory
     /// would miss the replacement.
     #[cfg(unix)]
     #[test]
@@ -1311,7 +1311,7 @@ mod tests {
     /// The front-door `..` rejection applies to the *caller's* input only.
     ///
     /// WHY: upstream skips it for a path it re-anchored itself
-    /// (`rsync-3.5.2/syscall.c:3371-3385`, the `reanchored` guard) because a
+    /// (`syscall.c:3780-3794`, the `reanchored` guard) because a
     /// followed symlink's target legitimately contains parent-relative
     /// components - `secure_relative_open_at_beneath()` exists for exactly
     /// that. Applying the front-door check to a derived path would make
@@ -1388,7 +1388,7 @@ mod tests {
 
         // A leading slash is still the front door's EINVAL, not EISDIR - it is
         // tested before the leaf is classified, exactly as upstream tests
-        // `relpath[0] == '/'` before entering the walk (syscall.c:3252-3256).
+        // `relpath[0] == '/'` before entering the walk (syscall.c:3732-3736).
         for absolute in ["/", "///"] {
             let err = open_source_confined(&root, Path::new(absolute), LeafPolicy::Nofollow, false)
                 .expect_err("an absolute path must be refused");
@@ -1500,7 +1500,7 @@ mod tests {
     }
 
     /// A socket cannot be opened and a device must not be: upstream pins
-    /// neither (rsync.c:563-564). The pin hands back the confined parent and
+    /// neither (rsync.c:566-567). The pin hands back the confined parent and
     /// the leaf name instead of attempting an open.
     #[test]
     fn a_socket_leaf_yields_its_parent_instead_of_an_open() {
@@ -1545,7 +1545,7 @@ mod tests {
 
     /// The destination root's own attributes are applied through a held
     /// descriptor too. Upstream applies them as `set_file_attrs(".")` from
-    /// inside the root it entered (`main.c:778`); a path-based write would
+    /// inside the root it entered (`main.c:810`); a path-based write would
     /// follow the root's name, which after the pin may no longer mean it.
     #[test]
     fn the_root_itself_pins_the_pinned_root_not_its_current_name() {
@@ -1656,7 +1656,7 @@ mod tests {
     /// raced parent puts the *outside* link's target on the wire - an
     /// information leak from a tree the module does not contain. Upstream
     /// resolves the parent once through `secure_relative_open()` and reads the
-    /// leaf against the held fd (`flist.c:470-480`, `util1.c:1313`); a
+    /// leaf against the held fd (`flist.c:492-502`, `util1.c:1435`); a
     /// path-based `readlink` re-walks the parent on every call and has no such
     /// window closed.
     #[test]
@@ -1684,7 +1684,7 @@ mod tests {
     /// layout keeps working.
     ///
     /// WHY: upstream's walk refuses escapes, not symlinks (`ds_descend`,
-    /// `syscall.c:3102`). A helper that refused every symlinked parent would
+    /// `syscall.c:3576`). A helper that refused every symlinked parent would
     /// break ordinary modules while passing the escape test above - which is
     /// exactly the over-refusal this pins against.
     #[test]

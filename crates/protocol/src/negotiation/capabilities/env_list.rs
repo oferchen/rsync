@@ -21,12 +21,12 @@
 //!
 //! # Upstream reference
 //!
-//! - `compat.c:409-424 getenv_nstr()` - reads the variable and applies the
+//! - `compat.c:414-429 getenv_nstr()` - reads the variable and applies the
 //!   server-side `&` split.
-//! - `compat.c:281-331 parse_nni_str()` - validates, de-duplicates and reorders
+//! - `compat.c:286-336 parse_nni_str()` - validates, de-duplicates and reorders
 //!   the names, canonicalising aliases and emitting `INVALID` when no name
 //!   survives.
-//! - `compat.c:506-536 send_negotiate_str()` - advertises the parsed list,
+//! - `compat.c:512-542 send_negotiate_str()` - advertises the parsed list,
 //!   falling back to `get_default_nno_list()` when the value is empty.
 
 use std::{error::Error, fmt, io};
@@ -40,7 +40,7 @@ const COMPRESS_LIST_ENV: &str = "RSYNC_COMPRESS_LIST";
 
 /// Sentinel emitted when a value held names but none were recognised.
 ///
-/// upstream: compat.c:328-329 `parse_nni_str()`.
+/// upstream: compat.c:332-333 `parse_nni_str()`.
 const INVALID: &str = "INVALID";
 
 /// An environment override applied to a negotiation candidate list.
@@ -60,7 +60,7 @@ pub(super) struct EnvOverride {
 /// `write_batch` replaces the variable outright with the single old-style
 /// choice, so a `--write-batch` recording is decodable by a `--read-batch`
 /// replay - which negotiates nothing and has only the batch header to go on.
-/// upstream: `compat.c:414-416 getenv_nstr()`.
+/// upstream: `compat.c:418-420 getenv_nstr()`.
 pub(super) fn checksum_candidates(
     is_server: bool,
     write_batch: bool,
@@ -78,7 +78,7 @@ pub(super) fn checksum_candidates(
 ///
 /// `write_batch` pins the list to `zlib` for the same reason
 /// [`checksum_candidates`] pins the checksum.
-/// upstream: `compat.c:414-416 getenv_nstr()`.
+/// upstream: `compat.c:418-420 getenv_nstr()`.
 pub(super) fn compression_candidates(is_server: bool, write_batch: bool) -> Option<EnvOverride> {
     if write_batch {
         return parse_list("zlib", resolve_compression_name);
@@ -91,7 +91,7 @@ pub(super) fn compression_candidates(is_server: bool, write_batch: bool) -> Opti
 ///
 /// Only the server validates, and only when the client explicitly forced the
 /// choice - the caller gates on `is_server` and `checksum_override.is_some()`,
-/// mirroring `checksum.c:203-204 parse_checksum_choice`
+/// mirroring `checksum.c:221-222 parse_checksum_choice`
 /// (`if (am_server && checksum_choice) validate_choice_vs_env(...)`). When the
 /// variable is unset or holds only whitespace this is a no-op and any choice is
 /// accepted, so the default (unset-env) path is unchanged.
@@ -100,15 +100,15 @@ pub(super) fn compression_candidates(is_server: bool, write_batch: bool) -> Opti
 ///
 /// Upstream keeps four distinct MD4 name-num slots (`CSUM_MD4`,
 /// `CSUM_MD4_OLD`, `CSUM_MD4_BUSTED`, `CSUM_MD4_ARCHAIC`) and, when `md4` is in
-/// the env list, marks all four as seen (`compat.c:443-444`). oc-rsync collapses
+/// the env list, marks all four as seen (`compat.c:448-449`). oc-rsync collapses
 /// the whole MD4 family into a single `ChecksumAlgorithm::MD4` whose wire name
 /// is `md4`, so a forced MD4 choice matches iff `md4` is a candidate - the
 /// special case is subsumed by the collapsed representation.
 ///
 /// # Upstream reference
 ///
-/// - `compat.c:426-455 validate_choice_vs_env()` - the refusal check itself.
-/// - `checksum.c:203-204` - the server-only call site.
+/// - `compat.c:431-460 validate_choice_vs_env()` - the refusal check itself.
+/// - `checksum.c:221-222` - the server-only call site.
 pub(super) fn validate_checksum_choice(
     choice: &str,
     write_batch: bool,
@@ -125,13 +125,13 @@ pub(super) fn validate_checksum_choice(
 /// the server's `RSYNC_COMPRESS_LIST`.
 ///
 /// The compression counterpart of [`validate_checksum_choice`], mirroring
-/// `compat.c:193-194 parse_compress_choice`
+/// `compat.c:198-199 parse_compress_choice`
 /// (`if (am_server) validate_choice_vs_env(NSTR_COMPRESS, do_compression, -1)`).
 ///
 /// # Upstream reference
 ///
-/// - `compat.c:426-455 validate_choice_vs_env()`.
-/// - `compat.c:193-194` - the server-only call site.
+/// - `compat.c:431-460 validate_choice_vs_env()`.
+/// - `compat.c:198-199` - the server-only call site.
 pub(super) fn validate_compress_choice(choice: &str, write_batch: bool) -> io::Result<()> {
     validate_choice(
         "compress",
@@ -143,12 +143,12 @@ pub(super) fn validate_compress_choice(choice: &str, write_batch: bool) -> io::R
 /// Refuses the forced fallback default checksum on the non-negotiated path when
 /// `RSYNC_CHECKSUM_LIST` excludes it.
 ///
-/// upstream: `compat.c:545-559 negotiate_the_strings` - when the peer is too old
+/// upstream: `compat.c:550-564 negotiate_the_strings` - when the peer is too old
 /// to negotiate (`do_negotiated_strings == 0`) and no `--checksum-choice` is
 /// forced, `send_negotiate_str` still parses the env list into `nno->saw`, then
 /// `recv_negotiate_str` runs `parse_negotiate_str` with the prefilled default
 /// (`"md5"` for protocol >= 30, else `"md4"`). When `saw` lacks the default the
-/// parse fails and upstream aborts with `RERR_UNSUPPORTED` (`compat.c:407`).
+/// parse fails and upstream aborts with `RERR_UNSUPPORTED` (`compat.c:411`).
 /// Unlike [`validate_checksum_choice`] this runs on both sides, so pass the
 /// caller's `is_server`; the `&` split then selects the caller's half.
 pub(super) fn validate_default_checksum(default: &str, is_server: bool) -> io::Result<()> {
@@ -165,9 +165,9 @@ pub(super) fn validate_default_checksum(default: &str, is_server: bool) -> io::R
 /// path when `RSYNC_COMPRESS_LIST` excludes it.
 ///
 /// The compression counterpart of [`validate_default_checksum`], mirroring the
-/// `valid_compressions.saw` / `"zlib"` prefill branch (`compat.c:560-568`). Only
+/// `valid_compressions.saw` / `"zlib"` prefill branch (`compat.c:566-574`). Only
 /// reached when compression is active (`do_compression`), matching upstream's
-/// gate on `send_negotiate_str` at `compat.c:547`.
+/// gate on `send_negotiate_str` at `compat.c:553`.
 pub(super) fn validate_default_compress(default: &str, is_server: bool) -> io::Result<()> {
     validate_default(
         COMPRESS_LIST_ENV,
@@ -217,7 +217,7 @@ fn env_membership(
 ///
 /// On refusal, fails with [`choice_refused_error`].
 fn validate_choice(kind: &str, choice: &str, list: Option<EnvOverride>) -> io::Result<()> {
-    // upstream: compat.c:433-446 - unset/blank accepts; saw[num] must be set.
+    // upstream: compat.c:437-450 - unset/blank accepts; saw[num] must be set.
     match list {
         Some(list) if !list.candidates.contains(&choice) => Err(choice_refused_error(kind, choice)),
         _ => Ok(()),
@@ -228,7 +228,7 @@ fn validate_choice(kind: &str, choice: &str, list: Option<EnvOverride>) -> io::R
 ///
 /// Displays as the line `validate_choice_vs_env()` prints before its
 /// `RERR_UNSUPPORTED` exit, so a server's fatal report can print it as the
-/// cause line under its startup role (`compat.c:448-451`).
+/// cause line under its startup role (`compat.c:452-455`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChoiceRefused(String);
 
@@ -244,11 +244,11 @@ impl Error for ChoiceRefused {}
 ///
 /// The [`io::ErrorKind::Unsupported`] kind is what the core exit-code mapper
 /// turns into `RERR_UNSUPPORTED` (exit 4) - the code `validate_choice_vs_env`
-/// passes to `exit_cleanup` (`compat.c:450`). The payload is a
+/// passes to `exit_cleanup` (`compat.c:455`). The payload is a
 /// [`ChoiceRefused`].
 #[must_use]
 pub fn choice_refused_error(kind: &str, choice: &str) -> io::Error {
-    // upstream: compat.c:448-450 rprintf(FERROR, "Your --%s-choice value
+    // upstream: compat.c:452-454 rprintf(FERROR, "Your --%s-choice value
     // (%s) was refused by the server.\n", ...). The trailing newline is
     // added by the diagnostic layer, not embedded in the message.
     io::Error::new(
@@ -265,10 +265,10 @@ pub fn choice_refused_error(kind: &str, choice: &str) -> io::Error {
 /// A no-op when the variable is unset or the default is a member. On refusal,
 /// emits upstream's full `recv_negotiate_str` block via
 /// [`super::failure::negotiation_failure`] - the `Failed to negotiate a %s
-/// choice.` line plus the offered Server/Client lists (`compat.c:384-403`) -
+/// choice.` line plus the offered Server/Client lists (`compat.c:389-408`) -
 /// with [`io::ErrorKind::Unsupported`], which the core exit-code mapper turns
 /// into `RERR_UNSUPPORTED` (exit 4), matching `exit_cleanup(RERR_UNSUPPORTED)`
-/// at `compat.c:406`. The non-negotiated path prints the lists on both sides.
+/// at `compat.c:411`. The non-negotiated path prints the lists on both sides.
 fn validate_default(
     key: &str,
     kind: &str,
@@ -276,8 +276,8 @@ fn validate_default(
     is_server: bool,
     resolve: impl Fn(&str) -> Option<&'static str>,
 ) -> io::Result<()> {
-    // upstream: compat.c:370-407 recv_negotiate_str - the non-negotiated path
-    // prefills `tmpbuf` with the old-style default (compat.c:553-566) and, when
+    // upstream: compat.c:374-411 recv_negotiate_str - the non-negotiated path
+    // prefills `tmpbuf` with the old-style default (compat.c:559-572) and, when
     // the env-parsed saw list rejects it, prints the offered lists on BOTH
     // sides (do_negotiated_strings == 0 makes `!am_server || ...` always true).
     match env_membership(key, is_server, default, &resolve) {
@@ -312,9 +312,9 @@ fn parse_env(
 ) -> Option<EnvOverride> {
     let raw = std::env::var(key).ok()?;
 
-    // upstream: compat.c:418-422 getenv_nstr - the server uses only the portion
+    // upstream: compat.c:422-426 getenv_nstr - the server uses only the portion
     // after the first '&', while the client stops at it because parse_nni_str
-    // treats '&' as a token terminator (compat.c:291-292). A value without '&'
+    // treats '&' as a token terminator (compat.c:296-297). A value without '&'
     // is used whole by both sides.
     let scoped = match raw.split_once('&') {
         Some((before, after)) => {
@@ -336,20 +336,20 @@ fn parse_env(
 /// through the same `parse_nni_str()` semantics upstream applies to the
 /// environment value.
 fn parse_list(scoped: &str, resolve: impl Fn(&str) -> Option<&'static str>) -> Option<EnvOverride> {
-    // upstream: compat.c:436-439 / 512,519 - an empty or all-whitespace value is
+    // upstream: compat.c:440-443 / 518,525 - an empty or all-whitespace value is
     // treated as unset, leaving the built-in default order in place.
     scoped.split_whitespace().next()?;
 
     let mut candidates: Vec<&'static str> = Vec::new();
     let mut advertised: Vec<String> = Vec::new();
     for token in scoped.split_whitespace() {
-        // upstream: compat.c:296-307 - unrecognised names are dropped and the
+        // upstream: compat.c:300-311 - unrecognised names are dropped and the
         // first occurrence of each algorithm wins (duplicates removed).
         if let Some(canonical) = resolve(token)
             && !candidates.contains(&canonical)
         {
             candidates.push(canonical);
-            // upstream: compat.c:299-305 - only a recognised alias (an entry
+            // upstream: compat.c:303-309 - only a recognised alias (an entry
             // whose main_nni points elsewhere) is rewritten to its canonical
             // spelling; every other name keeps the operator's original bytes
             // verbatim on the wire, including casing. A token that differs
@@ -362,7 +362,7 @@ fn parse_list(scoped: &str, resolve: impl Fn(&str) -> Option<&'static str>) -> O
         }
     }
 
-    // upstream: compat.c:328-329 - names were seen but none were valid, so the
+    // upstream: compat.c:332-333 - names were seen but none were valid, so the
     // parsed list collapses to "INVALID", which is advertised verbatim and
     // subsequently fails to negotiate a mutual algorithm.
     if candidates.is_empty() {

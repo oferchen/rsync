@@ -3,7 +3,7 @@
 //! Applies permissions, ownership, timestamps, ACLs, and xattrs to the
 //! committed file, mirroring upstream `set_file_attrs()` in receiver.c.
 //! Metadata is applied to the temp file before rename to match upstream
-//! `rsync.c:finish_transfer()` line 748: "Change permissions before putting
+//! `rsync.c:finish_transfer()` line 974: "Change permissions before putting
 //! the file into place."
 
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ use super::super::config::DiskCommitConfig;
 /// Applies metadata, ACLs, and xattrs to the given path.
 ///
 /// Called with the temp file path before rename (upstream
-/// `rsync.c:finish_transfer()` line 748), or with the final destination
+/// `rsync.c:finish_transfer()` line 974), or with the final destination
 /// path for inplace writes and after cross-device copy fallback.
 ///
 /// Skips metadata for device targets: changing perms/ownership on a device
@@ -31,7 +31,7 @@ use super::super::config::DiskCommitConfig;
 /// mtime its writes gave it rather than the sender's, so a later quick check
 /// does not take the damaged file for an up-to-date one.
 ///
-/// upstream: rsync.c:911-912, :937-938 - `ok_to_set_time ? ATTRS_ACCURATE_TIME
+/// upstream: rsync.c:974-974, :1021-1021 - `ok_to_set_time ? ATTRS_ACCURATE_TIME
 /// : ATTRS_SKIP_MTIME | ATTRS_SKIP_ATIME | ATTRS_SKIP_CRTIME`
 pub(super) fn apply_file_metadata(
     target_path: &Path,
@@ -49,7 +49,7 @@ pub(super) fn apply_file_metadata(
     } else if let Some(refused) = refused_operator_temp(target_path, config) {
         Some(refused)
     } else {
-        // upstream: receiver.c:1158-1208 - dest_mode()'s `stat_mode`/`exists`
+        // upstream: receiver.c:1299-1350 - dest_mode()'s `stat_mode`/`exists`
         // inputs come from the basis the receiver opened, captured before any
         // write (see `BeginMessage::dest_mode_basis`).
         let pre_transfer_meta = begin.dest_mode_basis.clone();
@@ -64,7 +64,7 @@ pub(super) fn apply_file_metadata(
                 xattr_filter: config.xattr_filter.as_deref(),
                 am_root: config.am_root,
                 pre_transfer_meta,
-                // upstream: xattrs.c:1175 rsync_xal_set(fname, ..., fnamecmp) -
+                // upstream: xattrs.c:1222 rsync_xal_set(fname, ..., fnamecmp) -
                 // an abbreviated entry the generator left unrequested resolves
                 // against the basis (fnamecmp) actually used. `xattr_basis`
                 // carries the --fuzzy / --link-dest / --compare-dest /
@@ -95,7 +95,7 @@ pub(super) fn apply_file_metadata(
 /// The line is printed here, ahead of the rename that the same walk refuses
 /// next: a refused rename returns only its own error to the session.
 ///
-/// upstream: rsync.c:529-537 set_file_attrs() - link_stat(), then return 0
+/// upstream: rsync.c:537-544 set_file_attrs() - link_stat(), then return 0
 #[cfg(unix)]
 pub(super) fn refused_operator_temp(
     path: &Path,
@@ -201,7 +201,7 @@ fn apply_metadata_acls_and_xattrs(
         attrs_flags,
         pre_transfer_meta,
     ) {
-        // upstream: rsync.c:685-687, 784, 814-816 - set_file_attrs() reports
+        // upstream: rsync.c:697-699, 812, 845-847 - set_file_attrs() reports
         // the failed step in rsyserr() wording, naming the file it was handed
         // (the temp file before the rename) through full_fname().
         let fname = full_fname_path(e.path(), fname_paths);
@@ -211,10 +211,10 @@ fn apply_metadata_acls_and_xattrs(
         return Some((file_path.to_path_buf(), text));
     }
 
-    // upstream: rsync.c:716 set_xattr() runs before set_acl_fdat()
-    // (rsync.c:801). rsync_xal_set() removes every name missing from the
-    // list except %stat (xattrs.c:1087), so under --fake-super an ACL
-    // stash written first would be removed here. rsync.c:716 ignores
+    // upstream: rsync.c:740 set_xattr() runs before set_acl_fdat()
+    // (rsync.c:829). rsync_xal_set() removes every name missing from the
+    // list except %stat (xattrs.c:1114), so under --fake-super an ACL
+    // stash written first would be removed here. rsync.c:740 ignores
     // set_xattr()'s result, so a failed list still reaches the ACL step and
     // the first failure is reported afterwards.
     let mut first_error = None;
@@ -232,7 +232,7 @@ fn apply_metadata_acls_and_xattrs(
             true,
             Some(basis_path),
             filter_ref,
-            // upstream: rsync.c:582-597 - a confined receiver re-pins the leaf
+            // upstream: rsync.c:585-600 - a confined receiver re-pins the leaf
             // and refuses rather than falling back to a path-based lsetxattr.
             dest_root,
             am_root,
@@ -247,7 +247,7 @@ fn apply_metadata_acls_and_xattrs(
     {
         let cache = &*cache.read().expect("ACL cache lock poisoned");
         let follow = !entry.is_symlink();
-        // upstream: acls.c:1181 - under `--fake-super`, set_rsync_acl()
+        // upstream: acls.c:1183 - under `--fake-super`, set_rsync_acl()
         // stashes the ACL in an xattr instead of calling sys_acl_set_file(),
         // since an unprivileged account cannot reliably apply an arbitrary
         // ACL (particularly named user/group entries).
@@ -269,7 +269,7 @@ fn apply_metadata_acls_and_xattrs(
                 follow,
                 Some(entry.mode()),
                 acl_id_map,
-                // upstream: rsync.c:582-597,800 - the ACL rides the same
+                // upstream: rsync.c:585-600,828 - the ACL rides the same
                 // confined leaf pin as the xattrs above.
                 dest_root,
             )
@@ -415,7 +415,7 @@ mod tests {
     }
 
     // WHY: without --perms upstream's dest_mode() keeps the opened basis's
-    // own bits (rsync.c:470-480, exists == 1). The basis can be a
+    // own bits (rsync.c:475-485, exists == 1). The basis can be a
     // --partial-dir, --fuzzy or alt-dest file, so the commit must use the
     // stat the receiver captured, not re-stat the final path.
     #[cfg(unix)]
@@ -432,7 +432,7 @@ mod tests {
         assert_eq!(staged_mode(None, 0o666, false), 0o644);
     }
 
-    // WHY: with --perms upstream never calls dest_mode() (receiver.c:1197),
+    // WHY: with --perms upstream never calls dest_mode() (receiver.c:1338),
     // so the entry mode lands whatever basis was opened.
     #[cfg(unix)]
     #[test]
@@ -558,7 +558,7 @@ mod tests {
     /// the received ACL outside the tree. The unconfined run is the control:
     /// it proves this fixture really redirects a path-based apply, so the
     /// confined run's clean victim is the pin refusing, not a no-op.
-    /// upstream: rsync.c:582-597,800 - `xattr_refuse` skips set_acl_fdat().
+    /// upstream: rsync.c:585-600,828 - `xattr_refuse` skips set_acl_fdat().
     #[cfg(all(target_os = "linux", feature = "acl"))]
     #[test]
     fn commit_path_acl_apply_is_pinned_beneath_the_destination_root() {
@@ -574,8 +574,8 @@ mod tests {
 
     /// #9094: a `--fake-super` receiver stores the ACL in `user.rsync.%aacl`,
     /// a name the sender's xattr list never carries. Applying the list removes
-    /// every unlisted name but `%stat` (upstream xattrs.c:1087), so upstream
-    /// applies it first (rsync.c:716) and the ACL after (rsync.c:801). In the
+    /// every unlisted name but `%stat` (upstream xattrs.c:1114), so upstream
+    /// applies it first (rsync.c:740) and the ACL after (rsync.c:829). In the
     /// other order the commit deletes the stash it just wrote and the file's
     /// ACL is lost.
     #[cfg(all(target_os = "linux", feature = "acl"))]
@@ -629,7 +629,7 @@ mod tests {
         );
     }
 
-    /// rsync.c:716 ignores set_xattr()'s result, so a list the kernel refuses
+    /// rsync.c:740 ignores set_xattr()'s result, so a list the kernel refuses
     /// still leaves the ACL step to run: the file keeps its ACL and the xattr
     /// failure is what the commit reports.
     #[cfg(all(target_os = "linux", feature = "acl"))]

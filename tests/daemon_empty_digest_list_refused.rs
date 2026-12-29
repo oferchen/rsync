@@ -3,10 +3,10 @@
 //!
 //! Upstream splits the list off with
 //! `daemon_auth_choices = strchr(buf + 9, ' ')` and keeps
-//! `strdup(daemon_auth_choices + 1)` (clientserver.c:199-203). For
+//! `strdup(daemon_auth_choices + 1)` (clientserver.c:255-259). For
 //! `@RSYNCD: 31.0 ` - well formed, one trailing space - that `strchr` succeeds,
 //! so `daemon_auth_choices` is a **non-NULL empty string**.
-//! `negotiate_daemon_auth()` (compat.c:849-882) therefore skips its no-list
+//! `negotiate_daemon_auth()` (compat.c:885-918) therefore skips its no-list
 //! substitute, `parse_negotiate_str()` returns 0 walking the empty list, and the
 //! daemon answers
 //! `@ERROR: your client does not support one of our daemon-auth checksums: <list>`
@@ -25,7 +25,7 @@
 //! listener deliberately keeps running after refusing one client, exactly as
 //! upstream's parent survives a child's `exit_cleanup()`. So this test drives
 //! the shipped binary in inetd mode - stdin is a real socket, which is upstream's
-//! own `is_a_socket(STDIN_FILENO)` trigger (clientserver.c:1548) - and reads the
+//! own `is_a_socket(STDIN_FILENO)` trigger (clientserver.c:1896) - and reads the
 //! process exit status directly. A normal client never produces the trailing
 //! space, so the greeting is written by hand.
 //!
@@ -100,7 +100,7 @@ fn loopback_pair() -> (TcpStream, TcpStream) {
 ///
 /// `request_module` must be false for a greeting the daemon refuses in
 /// `exchange_protocols()`: it writes its `@ERROR` and closes the socket without
-/// reading anything further (upstream clientserver.c:205-217). Over TCP, data
+/// reading anything further (upstream clientserver.c:228-240). Over TCP, data
 /// still unread at that close makes the kernel answer with an RST, and on Linux
 /// an RST discards the `@ERROR` already queued in our receive buffer, so the
 /// read below fails with `ECONNRESET` instead of seeing the refusal. Not sending
@@ -115,7 +115,7 @@ fn run_session(greeting: &str, request_module: bool) -> (String, Option<i32>) {
     // A connected loopback TCP stream handed over as fd 0 is what makes the
     // daemon take upstream's `is_inetd_socket(STDIN_FILENO)` branch and serve
     // exactly one session over stdio; a local socketpair is not an inetd peer
-    // (clientserver.c:1740-1743 accepts only AF_INET/AF_INET6).
+    // (clientserver.c:1865-1867 accepts only AF_INET/AF_INET6).
     let (ours, theirs) = loopback_pair();
     theirs
         .set_read_timeout(Some(HANDSHAKE_DEADLINE))
@@ -208,7 +208,7 @@ fn an_empty_digest_list_is_refused_with_exit_code_4() {
 /// The one-byte-different contrast: no space at all is an ABSENT list, which
 /// upstream substitutes for and authenticates.
 ///
-/// upstream: compat.c:866-871 - `daemon_auth_choices == NULL` selects
+/// upstream: compat.c:882-887 - `daemon_auth_choices == NULL` selects
 /// `protocol_version >= 30 ? "md5" : "md4"`. Protocol 31 is the newest version
 /// that can reach it; at 32 the absent list is refused earlier, by
 /// `exchange_protocols()`, with a different diagnostic.
@@ -230,7 +230,7 @@ fn an_absent_digest_list_still_reaches_the_auth_challenge() {
 /// upstream's other diagnostic. Pinning it here keeps the two refusals from
 /// being conflated when the empty-list case is fixed.
 ///
-/// upstream: clientserver.c:207-215.
+/// upstream: clientserver.c:230-238.
 #[test]
 fn an_absent_digest_list_past_protocol_31_is_refused_by_the_presence_gate() {
     let (answer, _code) = run_session("@RSYNCD: 32.0\n", false);

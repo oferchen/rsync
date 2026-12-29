@@ -12,8 +12,8 @@
 /// continues with the previous configuration.
 ///
 /// Deviation from upstream: upstream has no reload. SIGHUP terminates the
-/// daemon (main.c:1920 `sig_int`), and each connection re-reads the config
-/// itself (clientserver.c:1434 `load_config(0)` in `start_daemon()`).
+/// daemon (main.c:2137 `sig_int`), and each connection re-reads the config
+/// itself (clientserver.c:1527 `load_config(0)` in `start_daemon()`).
 #[allow(clippy::too_many_arguments)]
 fn reload_daemon_config(
     config_path: Option<&Path>,

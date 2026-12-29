@@ -61,8 +61,8 @@ impl UnsupportedOption {
 
     /// Renders the refusal line naming the offending token.
     ///
-    /// upstream: options.c:2087-2090 formats `"%s%s: %s\n"` from `poptBadOption()` and
-    /// `poptStrerror()`, and option_error() (options.c:915) prints it behind
+    /// upstream: options.c:2379-2382 formats `"%s%s: %s\n"` from `poptBadOption()` and
+    /// `poptStrerror()`, and option_error() (options.c:982) prints it behind
     /// the program name.
     pub(crate) fn refusal_line(&self, program: &str) -> String {
         format!(
@@ -78,7 +78,7 @@ impl UnsupportedOption {
 
     /// Renders the exit trailer that follows the refusal line.
     ///
-    /// upstream: main.c:1917 `exit_cleanup(RERR_SYNTAX)` after option_error().
+    /// upstream: main.c:2130 `exit_cleanup(RERR_SYNTAX)` after option_error().
     #[track_caller]
     pub(crate) fn to_message(&self) -> Message {
         exit_trailer(SYNTAX_ERROR, Role::Client)

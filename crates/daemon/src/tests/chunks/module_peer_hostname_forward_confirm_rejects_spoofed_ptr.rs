@@ -4,8 +4,8 @@
 /// name is forward-confirmed against the peer address; an unconfirmed name is
 /// treated as no hostname, so the allow-rule fails closed.
 ///
-/// upstream: clientname.c:425 `check_name` - a name whose forward lookup does
-/// not match the peer address is replaced with "UNKNOWN"; access.c:60
+/// upstream: clientname.c:417 `check_name` - a name whose forward lookup does
+/// not match the peer address is replaced with "UNKNOWN"; access.c:64
 /// `allow_forward_dns` gates this on the `forward lookup` parameter.
 #[test]
 fn module_peer_hostname_forward_confirm_rejects_spoofed_ptr() {

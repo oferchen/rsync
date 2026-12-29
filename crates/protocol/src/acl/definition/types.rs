@@ -6,7 +6,7 @@
 //! # Upstream Reference
 //!
 //! Maps to the `SMB_ACL_*` tag constants (`lib/sysacls.h`) and the
-//! `rsync_acl` / `id_access` structs in upstream rsync's `acls.c` lines 61-84.
+//! `rsync_acl` / `id_access` structs in upstream rsync's `acls.c` lines 63-86.
 
 /// POSIX ACL tag identifying the type and scope of an ACL entry.
 ///

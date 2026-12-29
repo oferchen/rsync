@@ -1,11 +1,11 @@
 //! A `--server` process whose `--max-delete` limit cut the delete pass short
 //! must exit `RERR_DEL_LIMIT` (25), not 0.
 //!
-//! upstream `generator.c:2992-2997` sets `IOERR_DEL_LIMIT` when deletions were
-//! skipped, and `cleanup.c:210-218` turns the accumulated `io_error` bits into
+//! upstream `generator.c:3450-3455` sets `IOERR_DEL_LIMIT` when deletions were
+//! skipped, and `cleanup.c:229-237` turns the accumulated `io_error` bits into
 //! the process exit code for EVERY role, a server included: a clean finish with
 //! `IOERR_DEL_LIMIT` set exits 25. The remote shell hands that status to the
-//! client (`main.c:1412`), which is how a push learns the limit was hit.
+//! client (`main.c:1534`), which is how a push learns the limit was hit.
 //!
 //! Measured against rsync 3.5.1 over this fixture: the server exits 25. oc's
 //! server returned a flat 0 for every successful run, so a push through an oc

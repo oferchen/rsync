@@ -13,16 +13,16 @@
 //! Level anchors (measured on upstream 3.5.1, same fixture shape):
 //!
 //! - FLIST1 sender/receiver flist paths emit NOTHING (the only level-1 line,
-//!   `delta-transmission %s` from generator.c:2764, belongs to transfer setup
+//!   `delta-transmission %s` from generator.c:3301, belongs to transfer setup
 //!   and is pinned by `receiver/transfer/phases.rs` tests).
 //! - FLIST2 sender: one `[sender] make_file(%s,*,%d)` per walked entry
-//!   (flist.c:1768; filter level 0 for the named source, 2 for recursed
-//!   entries) and one `send_file_list done` (flist.c:3082).
-//! - FLIST2 receiver: one `recv_file_name(%s)` per entry (flist.c:3257), one
-//!   `received %d names` (flist.c:3263), one `recv_file_list done`
-//!   (flist.c:3332).
-//! - FLIST3 adds `[%s] flist_eof=1` (flist.c:3094/3105) and the
-//!   `output_flist()` dump (flist.c:3732).
+//!   (flist.c:1837; filter level 0 for the named source, 2 for recursed
+//!   entries) and one `send_file_list done` (flist.c:3185).
+//! - FLIST2 receiver: one `recv_file_name(%s)` per entry (flist.c:3360), one
+//!   `received %d names` (flist.c:3366), one `recv_file_list done`
+//!   (flist.c:3435).
+//! - FLIST3 adds `[%s] flist_eof=1` (flist.c:3197/3208) and the
+//!   `output_flist()` dump (flist.c:3835).
 
 #![cfg(unix)]
 
@@ -100,7 +100,7 @@ fn build_fixture(scratch: &TempDir) -> PathBuf {
 /// The fixture's names in upstream's send order: the root's children as
 /// readdir returns them, then `sub/b.txt` once the root scan is done.
 ///
-/// upstream: flist.c:2408-2450 send_directory() - children go out in readdir
+/// upstream: flist.c:2485-2527 send_directory() - children go out in readdir
 /// order and subdirectories are recursed into only after the scan.
 fn send_order(src: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(src)
@@ -186,7 +186,7 @@ fn flist2_sender_emissions_exact() {
     assert_eq!(flist_messages(), expected);
 }
 
-/// upstream: flist.c:3090/3105 - at level 3 the sender additionally dumps the
+/// upstream: flist.c:3182/3208 - at level 3 the sender additionally dumps the
 /// flist and prints `[sender] flist_eof=1` (non-incremental list).
 #[test]
 fn flist3_sender_adds_dump_and_eof() {
@@ -208,7 +208,7 @@ fn flist3_sender_adds_dump_and_eof() {
         4,
         "one output_flist line per entry: {messages:?}"
     );
-    // upstream: flist.c:3770 - the sender's root column is F_PATHNAME (the
+    // upstream: flist.c:3862 - the sender's root column is F_PATHNAME (the
     // source base, without the operand's trailing slash), and a directory
     // prints a trailing slash after its name.
     let base = src.display().to_string();
@@ -282,8 +282,8 @@ fn flist2_receiver_emissions_exact() {
     assert_eq!(flist_messages(), expected);
 }
 
-/// upstream: flist.c:3313/3329 - level 3 adds `[Receiver] flist_eof=1` (the
-/// pre-forked receiver capitalizes, rsync.c:994) and the output_flist dump.
+/// upstream: flist.c:3405/3432 - level 3 adds `[Receiver] flist_eof=1` (the
+/// pre-forked receiver capitalizes, rsync.c:1081) and the output_flist dump.
 #[test]
 fn flist3_receiver_adds_dump_and_eof() {
     let scratch = TempDir::new().expect("tempdir");
@@ -315,7 +315,7 @@ fn flist3_receiver_adds_dump_and_eof() {
         4,
         "one output_flist line per entry: {messages:?}"
     );
-    // upstream: flist.c:3770 - the receiver's root column is the entry depth;
+    // upstream: flist.c:3862 - the receiver's root column is the entry depth;
     // with neither -o nor root, no uid column appears.
     assert_eq!(
         count(&|m| m.starts_with("[Receiver] i=1 1 a.txt mode=0100644 len=6")),

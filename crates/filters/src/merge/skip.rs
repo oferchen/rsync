@@ -2,7 +2,7 @@
 //!
 //! Every reader that turns a filter FILE into rules has to answer this, and
 //! upstream answers it in exactly one place - the tail of `parse_filter_file`'s
-//! read loop (`exclude.c:1806`):
+//! read loop (`exclude.c:1826`):
 //!
 //! ```c
 //! /* Skip an empty token and (when line parsing) comments. */

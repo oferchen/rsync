@@ -181,18 +181,18 @@ pub fn run_client_with_observer(
 
 /// The directory the receiver resolves relative operator paths against.
 ///
-/// upstream: main.c:781-873 `get_local_name()` chdirs the receiver before any
+/// upstream: main.c:813-927 `get_local_name()` chdirs the receiver before any
 /// transfer runs - into `dest_path` itself when the destination is (or is
-/// created as) a directory (`change_dir` at main.c:778/836), and into the
-/// destination's parent when a single file is being written (main.c:865). A
-/// destination with no path component leaves the cwd alone (main.c:851).
+/// created as) a directory (`change_dir` at main.c:810/890), and into the
+/// destination's parent when a single file is being written (main.c:919). A
+/// destination with no path component leaves the cwd alone (main.c:905).
 ///
 /// oc never chdirs, so anything upstream resolves *after* that chdir has to be
 /// joined onto this directory explicitly, or a relative value silently means
 /// something different than it does upstream.
 fn receiver_working_directory(dest: &Path) -> PathBuf {
     // A trailing separator names a directory even when it does not exist yet -
-    // upstream creates it and chdirs in (main.c:817-836). Checking the lossy
+    // upstream creates it and chdirs in (main.c:871-890). Checking the lossy
     // rendering is safe for this predicate specifically: the separators are
     // ASCII, and lossy conversion never turns a non-UTF-8 byte into one, so a
     // path whose final byte is a separator still ends with one afterwards.
@@ -200,7 +200,7 @@ fn receiver_working_directory(dest: &Path) -> PathBuf {
         return dest.to_path_buf();
     }
     match dest.parent() {
-        // Upstream substitutes "/" when the destination is rooted (main.c:849).
+        // Upstream substitutes "/" when the destination is rooted (main.c:903).
         Some(parent) if parent.as_os_str().is_empty() => PathBuf::from("."),
         Some(parent) => parent.to_path_buf(),
         None => PathBuf::from("."),
@@ -213,8 +213,8 @@ fn receiver_working_directory(dest: &Path) -> PathBuf {
 /// A listing stays in the working directory, also with a single operand, which
 /// is then the source.
 ///
-/// upstream: main.c:725-726 - `get_local_name()` returns before it enters the
-/// destination under `list_only`; options.c:2376 sets that for one operand.
+/// upstream: main.c:754-755 - `get_local_name()` returns before it enters the
+/// destination under `list_only`; options.c:2772 sets that for one operand.
 fn local_receiver_directory(config: &ClientConfig) -> Option<PathBuf> {
     let (last, sources) = config.transfer_args().split_last()?;
     let lists_one_operand = config.list_only() && sources.is_empty();
@@ -253,21 +253,21 @@ fn run_client_internal(
 
     apply_max_alloc(&config);
 
-    // upstream: main.c:1059-1074 do_recv() - the receiver validates --temp-dir
+    // upstream: main.c:1118-1133 do_recv() - the receiver validates --temp-dir
     // exists and is a directory before transferring. tmpdir is a receiver-only
-    // option (options.c:2935 forwards it only when am_sender), so the check
+    // option (options.c:3489 forwards it only when am_sender), so the check
     // fires only when the local process receives: a local copy or a pull (local
     // destination), never a push (remote destination).
     //
     // do_recv() runs AFTER get_local_name() has chdir'd the receiver into the
-    // destination (main.c:778/836/865), so upstream stats - and later creates
+    // destination (main.c:810/890/919), so upstream stats - and later creates
     // its temp files under - a relative --temp-dir resolved against the
     // DESTINATION, not the process cwd. oc never chdirs, so the value is
     // anchored explicitly here, once, before the check: doing it later would
     // let the validation and the temp-file placement disagree about which
     // directory the operator named.
     //
-    // upstream: main.c:1036-1057 - the same do_recv() stats --backup-dir first,
+    // upstream: main.c:1094-1115 - the same do_recv() stats --backup-dir first,
     // against the same directory.
     if let Some(working_dir) = local_receiver_directory(&config) {
         if let Some(backup_dir) = config.backup_directory() {
@@ -289,7 +289,7 @@ fn run_client_internal(
         if let Some(result) = batch::handle_batch_read(batch_cfg, &config) {
             return result;
         }
-        // upstream: compat.c:414-416 - only a local copy's server child shares
+        // upstream: compat.c:418-420 - only a local copy's server child shares
         // the client's `write_batch`; a remote server is never told about a
         // `--write-batch` and validates against its own environment.
         if !config.transfer_args().iter().any(operand_names_peer) {
@@ -301,11 +301,11 @@ fn run_client_internal(
     };
 
     // upstream: send_file_list() announces the walk with an FLOG-only
-    // `rprintf(FLOG, "building file list\n")` (flist.c:2484), and the first
+    // `rprintf(FLOG, "building file list\n")` (flist.c:2572), and the first
     // recv_file_list() mirrors it with `rprintf(FLOG, "receiving file list\n")`
-    // (flist.c:2848). Both are unconditional (no verbosity gate): rwrite()
+    // (flist.c:2936). Both are unconditional (no verbosity gate): rwrite()
     // routes FLOG to the log file when one is active and discards it
-    // otherwise (log.c:290-307), so the event is emitted here regardless of
+    // otherwise (log.c:588-603), so the event is emitted here regardless of
     // `-v` and the sink decides its fate by consuming the FLOG code.
     logging::emit_info_coded(
         logging::InfoFlag::Flist,
@@ -350,7 +350,7 @@ fn run_client_internal(
     });
 
     if has_daemon_url {
-        // upstream: main.c:1615-1630 - when `-e`/`--rsh` is active with `::`,
+        // upstream: main.c:1805-1820 - when `-e`/`--rsh` is active with `::`,
         // the client spawns SSH with `rsync --server --daemon .` as the remote
         // command, then speaks the daemon protocol over the SSH pipes.
         let summary = if config.daemon_remote_shell().is_some() {
@@ -444,9 +444,9 @@ fn run_client_internal(
         return Ok(summary);
     }
 
-    // upstream: compat.c:685-714 - a local copy still runs setup_protocol() at
+    // upstream: compat.c:700-730 - a local copy still runs setup_protocol() at
     // the requested `--protocol=N`, so the protocol < 29 refusals apply;
-    // `local_server` exempts only --acls/--xattrs (compat.c:667,674).
+    // `local_server` exempts only --acls/--xattrs (compat.c:683,690).
     if let Some(protocol) = config.protocol_version() {
         crate::server::setup::refuse_unsupported_options(
             protocol,
@@ -467,7 +467,7 @@ fn run_client_internal(
             )
         })?;
     }
-    // upstream: checksum.c:548-551 - the local sender refuses a `none` file
+    // upstream: checksum.c:636-639 - the local sender refuses a `none` file
     // checksum under `--checksum` while it builds the file list, so only when
     // that list sums a file, and before anything is copied. A push refuses in
     // its own sender and a pull leaves it to the remote one.
@@ -486,7 +486,7 @@ fn run_client_internal(
     {
         return Err(ClientError::new(4, message));
     }
-    // upstream: main.c:666-667 - a local copy forks a `--server` child that
+    // upstream: main.c:688-689 - a local copy forks a `--server` child that
     // receives while the parent sends. oc-rsync forks only for a role trace.
     if local_child::local_copy_uses_server_child(&config) {
         return remote::run_local_child_transfer(config, observer, batch_writer);
@@ -495,7 +495,7 @@ fn run_client_internal(
     let mut niceness = *config.niceness();
     niceness.apply_local(crate::niceness::ProcessRole::Client);
 
-    // upstream: main.c:721 `get_local_name()` returns NULL when `list_only` is
+    // upstream: main.c:750 `get_local_name()` returns NULL when `list_only` is
     // set, so a local listing needs no destination operand. oc-rsync's local
     // plan always requires source+destination, so for `--list-only` with a
     // single source we synthesize a placeholder destination. List-only output
@@ -514,7 +514,7 @@ fn run_client_internal(
         .unwrap_or_else(|| config.transfer_args());
 
     // `--relative` scopes upstream's trailing-`..` DOTDIR rule
-    // (flist.c:2835-2842 sits in the arm flist.c:2821-2823 short-circuits past),
+    // (flist.c:2923-2930 sits in the arm flist.c:2909-2911 short-circuits past),
     // so the plan has to be built with the flag in hand.
     let plan = match plan_operands {
         [base, destination] if config.empty_file_list() => {
@@ -525,7 +525,7 @@ fn run_client_internal(
     .map_err(map_local_copy_error)?;
 
     // The engine enters the destination after the file list is built, as
-    // upstream's get_local_name() does (main.c:1444); a pin left by an earlier
+    // upstream's get_local_name() does (main.c:1562); a pin left by an earlier
     // run in this process must not answer for this one.
     #[cfg(unix)]
     fast_io::confinement::clear_destination_root();
@@ -541,10 +541,10 @@ fn run_client_internal(
 
     // A local copy bypasses the wire, so the capability negotiator - the only
     // place trace_checksum_summary/trace_compress_summary fire on the wire path
-    // - never runs. Upstream forks a real local_child server (main.c:662-667)
+    // - never runs. Upstream forks a real local_child server (main.c:684-689)
     // whose parse_checksum_choice/parse_compress_choice still emit the NSTR
     // summary lines, so reproduce them here from the resolved algorithms.
-    // upstream: checksum.c:206-211, compat.c:214-220 (DEBUG_GTE(NSTR, 1) client).
+    // upstream: checksum.c:242-247, compat.c:218-224 (DEBUG_GTE(NSTR, 1) client).
     emit_local_copy_nstr_summaries(&config);
 
     let batch_writer_for_options = if let Some(ref writer) = batch_writer {
@@ -558,7 +558,7 @@ fn run_client_internal(
         options = options.batch_writer(Some(writer_arc.clone()));
     }
 
-    // upstream: main.c:1872-1873 - `--only-write-batch` forces dry_run=1 so
+    // upstream: main.c:2085-2086 - `--only-write-batch` forces dry_run=1 so
     // that the transfer runs (populating the batch file) without creating the
     // destination directory or writing any files.
     let mode = if config.dry_run() || config.list_only() || config.only_write_batch() {
@@ -630,14 +630,14 @@ fn run_client_internal(
             None => return Err(map_local_copy_error(error)),
         },
     };
-    // upstream: a local copy runs at `--protocol=N` when given (compat.c:630-638),
-    // which gates the protocol-dependent --stats lines (main.c:434-448).
+    // upstream: a local copy runs at `--protocol=N` when given (compat.c:635-643),
+    // which gates the protocol-dependent --stats lines (main.c:456-470).
     if let Some(protocol) = config.protocol_version() {
         summary.set_protocol_version(protocol.as_u8());
     }
     summary.set_incremental_listing(config.local_inc_recurse());
 
-    // upstream: receiver.c:690-692 - emit the progress2 end-of-transfer summary
+    // upstream: receiver.c:725-727 - emit the progress2 end-of-transfer summary
     // line when the transfer moved no file data (a lone special/symlink or a
     // no-change run), which the per-file path never produces.
     if let Some(adapter) = handler_adapter.as_mut() {
@@ -677,13 +677,13 @@ fn run_client_internal(
 /// buffers are deallocated and counted via the pool's overflow counter;
 /// subsequent acquires allocate fresh outside the pool.
 ///
-/// Mirrors upstream rsync `options.c:1985-1992`, where `max_alloc` is set
+/// Mirrors upstream rsync `options.c:2270-2277`, where `max_alloc` is set
 /// once during option processing and consumed by allocation paths thereafter.
 fn apply_max_alloc(config: &ClientConfig) {
     let Some(limit) = config.max_alloc() else {
         return;
     };
-    // upstream: options.c:2121-2122 - the CLI parser resolves 0 to
+    // upstream: options.c:2406-2406 - the CLI parser resolves 0 to
     // SIZE_ARG_MAX before it reaches here, so only a library caller can
     // supply it; that leaves the standing ceiling in place rather than
     // lifting it, matching `protocol::set_max_alloc`'s own contract.
@@ -698,7 +698,7 @@ fn apply_max_alloc(config: &ClientConfig) {
         // simply remains uncapped.
         return;
     };
-    // upstream: options.c:2001-2007 rewrites the `max_alloc` global, which then
+    // upstream: options.c:2286-2292 rewrites the `max_alloc` global, which then
     // bounds every attacker-controlled wire allocation (util2.c:75), including
     // the xattr datum decoders. Publish it before any transfer decodes xattrs.
     protocol::set_max_alloc(limit_usize);
@@ -715,7 +715,7 @@ fn apply_max_alloc(config: &ClientConfig) {
 /// Maps the engine's strong-checksum choice to the NSTR wire name upstream
 /// prints in the `parse_checksum_choice` summary. Names match
 /// `protocol::ChecksumAlgorithm::as_str` / upstream `valid_checksums_items[]`
-/// (checksum.c:49-64).
+/// (checksum.c:55-82).
 const fn signature_checksum_nstr_name(
     algorithm: engine::signature::SignatureAlgorithm,
 ) -> &'static str {
@@ -732,7 +732,7 @@ const fn signature_checksum_nstr_name(
 
 /// Names the checksum the NSTR summary reports for a local copy.
 ///
-/// upstream: checksum.c:219-222 prints the negotiated name, else the whole
+/// upstream: checksum.c:237-240 prints the negotiated name, else the whole
 /// `checksum_choice` string, so a split choice such as `xxh3,md4` shows both
 /// components rather than only the file sum.
 fn local_copy_checksum_nstr_name(config: &ClientConfig, negotiated: bool) -> String {
@@ -758,13 +758,13 @@ fn local_copy_checksum_nstr_name(config: &ClientConfig, negotiated: bool) -> Str
 /// helpers self-gate on the NSTR debug level, so this is a no-op unless
 /// `--debug=NSTR` is active.
 ///
-/// upstream: checksum.c:206-211 (`"%s%s checksum: %s"`),
-/// compat.c:213-219 (`"%s%s compress: %s (level %d)"`), both at
+/// upstream: checksum.c:242-247 (`"%s%s checksum: %s"`),
+/// compat.c:218-224 (`"%s%s compress: %s (level %d)"`), both at
 /// `DEBUG_GTE(NSTR, am_server ? 3 : 1)` - the client side is level 1.
 fn emit_local_copy_nstr_summaries(config: &ClientConfig) {
     use protocol::nstr::{NstrSide, trace_checksum_summary, trace_compress_summary};
 
-    // upstream: checksum.c:209 - the qualifier renders iff negotiated_nni is
+    // upstream: checksum.c:245 - the qualifier renders iff negotiated_nni is
     // set, which happens when no --checksum-choice forced the algorithm.
     let checksum_negotiated = config.checksum_protocol_override().is_none();
     trace_checksum_summary(
@@ -773,8 +773,8 @@ fn emit_local_copy_nstr_summaries(config: &ClientConfig) {
         &local_copy_checksum_nstr_name(config, checksum_negotiated),
     );
 
-    // upstream: compat.c:201-202 calls init_compression_level() before the
-    // debug print whenever `do_compression != CPRES_NONE`, and compat.c:215
+    // upstream: compat.c:205-206 calls init_compression_level() before the
+    // debug print whenever `do_compression != CPRES_NONE`, and compat.c:220
     // only emits the line when `do_compression != CPRES_NONE ||
     // do_compression_level != CLVL_NOT_SPECIFIED`. A local copy performs no
     // compression, so the line fires solely when the user enabled it.
@@ -783,14 +783,14 @@ fn emit_local_copy_nstr_summaries(config: &ClientConfig) {
     }
 
     let algorithm = config.compression_algorithm();
-    // upstream prints the verbatim `compress_choice` string (compat.c:209-212,
-    // 216-219); the algorithm enum folds `zlibx` onto `Zlib`, so prefer the
+    // upstream prints the verbatim `compress_choice` string (compat.c:213-216,
+    // 221-224); the algorithm enum folds `zlibx` onto `Zlib`, so prefer the
     // preserved raw name and fall back to the enum name for the default case.
     let name = config
         .compress_choice_name()
         .unwrap_or_else(|| algorithm.name());
     let level = resolve_nstr_compress_level(algorithm, config.compression_level());
-    // upstream: compat.c:219 - the compress " negotiated" qualifier renders
+    // upstream: compat.c:223 - the compress " negotiated" qualifier renders
     // when do_negotiated_strings selected the codec, i.e. when no explicit
     // --compress-choice (compress_choice_name) forced it.
     let compress_negotiated = config.compress_choice_name().is_none();
@@ -804,7 +804,7 @@ fn emit_local_copy_nstr_summaries(config: &ClientConfig) {
 /// (`CLVL_NOT_SPECIFIED`), the level becomes the algorithm's `def_level` -
 /// `6` for zlib/zlibx, `ZSTD_CLEVEL_DEFAULT` (3) for zstd, and `0` for lz4.
 /// A user-supplied level is clamped into the algorithm's valid range. The
-/// forked local-copy server runs this before the compat.c:216 print, so the
+/// forked local-copy server runs this before the compat.c:221 print, so the
 /// summary never shows the raw `CLVL_NOT_SPECIFIED` sentinel.
 fn resolve_nstr_compress_level(
     algorithm: compress::algorithm::CompressionAlgorithm,
@@ -931,7 +931,7 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     /// present. This is the composition of the sender and receiver
     /// iconv contexts upstream rsync opens when both processes share an
     /// address space: see `IconvSetting::resolve_local_copy_converter`
-    /// for the derivation against `rsync.c:118-140`. The SSH/daemon
+    /// for the derivation against `rsync.c:124-146`. The SSH/daemon
     /// invocation builder already forwards the user's `--iconv=` string
     /// to the remote CLI verbatim, so the bare-`LOCAL` form keeps
     /// behaving as today on the wire.
@@ -944,12 +944,12 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:118-140` `setup_iconv()` - LOCAL/REMOTE split and
+    /// - `rsync.c:124-146` `setup_iconv()` - LOCAL/REMOTE split and
     ///   `ic_send`/`ic_recv` `iconv_open` calls.
-    /// - `flist.c:1804-1828` `send_file_name()` sender filename transcode.
-    /// - `flist.c:963-979` `recv_file_entry()` receiver filename transcode.
+    /// - `flist.c:2102-2126` `send_file_name()` sender filename transcode.
+    /// - `flist.c:1209-1227` `recv_file_entry()` receiver filename transcode.
     /// - `options.c::recv_iconv_settings`
-    /// - `compat.c:716-718`
+    /// - `compat.c:752-754`
     fn apply_iconv(options: LocalCopyOptions, config: &ClientConfig) -> LocalCopyOptions {
         options.with_iconv(config.iconv().resolve_local_copy_converter())
     }
@@ -971,7 +971,7 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
             DeleteMode::During | DeleteMode::DuringDefault | DeleteMode::Disabled => options,
         };
 
-        // upstream: generator.c:339 delete_in_dir() - `--ignore-errors` lets the
+        // upstream: generator.c:365 delete_in_dir() - `--ignore-errors` lets the
         // delete pass run after a source-scan I/O error instead of skipping it
         // with a notice. The local-copy engine reads the flag from its own
         // options, so it has to be carried across this bridge exactly as the
@@ -1016,8 +1016,8 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
             .with_default_compression_level(config.compression_setting().level_or_default())
             .compress(config.compress())
             .with_compression_level_override(config.compression_level())
-            // upstream: options.c:89 do_compression_threads, plumbed into
-            // ZSTD_c_nbWorkers by token.c:701 when zstd is selected.
+            // upstream: options.c:98 do_compression_threads, plumbed into
+            // ZSTD_c_nbWorkers by token.c:704 when zstd is selected.
             .with_compression_threads(config.compression_threads())
     }
 
@@ -1038,7 +1038,7 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
             // instead of chown/mknod. Without this the flag was a silent no-op on
             // the local path and every fake-super round-trip lost its metadata.
             .fake_super(config.fake_super())
-            // upstream: options.c:671-672 - --super / --no-super set am_root to 2 / 0,
+            // upstream: options.c:703-704 - --super / --no-super set am_root to 2 / 0,
             // which decides mknod attempts and the --delete owner-write grant.
             .super_mode(config.super_mode())
             .with_copy_as(config.copy_as().map(ToOwned::to_owned))
@@ -1112,16 +1112,16 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
             .fuzzy_level(config.fuzzy_level())
             .prune_empty_dirs(config.prune_empty_dirs())
             .inplace(config.inplace())
-            // upstream: generator.c:2189 - the local executor needs the flag
-            // itself, not just the `--inplace` it implies (options.c:2564):
+            // upstream: generator.c:2595 - the local executor needs the flag
+            // itself, not just the `--inplace` it implies (options.c:3044):
             // whether an existing DEVICE destination is cleared or written
             // through is decided by `write_devices`, and `--inplace` alone
             // never authorises writing through a device node.
             .write_devices(config.write_devices())
             .append(config.append())
-            // upstream: compat.c:665-667 - below protocol 30 `--append` checks
+            // upstream: compat.c:672-682 - below protocol 30 `--append` checks
             // the data that is already there. The batch header is written
-            // before that (main.c:1948), so it keeps the option as given.
+            // before that (main.c:2161), so it keeps the option as given.
             .append_verify(
                 config.append_verify()
                     || config.append()
@@ -1218,8 +1218,8 @@ mod transfer_checksum_wiring_tests {
     }
 
     /// The local delta must hash blocks with what upstream's local child
-    /// negotiates (compat.c:538) or what `--checksum-choice` forces
-    /// (checksum.c:192-207), seeded as get_checksum2 seeds it (checksum.c:322).
+    /// negotiates (compat.c:544) or what `--checksum-choice` forces
+    /// (checksum.c:210-225), seeded as get_checksum2 seeds it (checksum.c:393).
     #[test]
     fn local_copy_delta_uses_the_negotiated_or_forced_transfer_checksum() {
         assert_eq!(
@@ -1242,7 +1242,7 @@ mod transfer_checksum_wiring_tests {
         );
     }
 
-    /// upstream: checksum.c:219-228 - `Client negotiated checksum: xxh128` for
+    /// upstream: checksum.c:237-246 - `Client negotiated checksum: xxh128` for
     /// an unforced local copy, else the full choice string.
     #[test]
     fn nstr_summary_names_the_checksum_in_use() {
@@ -1273,9 +1273,9 @@ mod super_mode_wiring_tests {
         build_local_copy_options(&config, None)
     }
 
-    /// upstream: options.c:671-672 - --super sets am_root=2 and --no-super 0
+    /// upstream: options.c:703-704 - --super sets am_root=2 and --no-super 0
     /// whatever the euid, and a non-zero am_root withholds the --delete
-    /// owner-write grant (delete.c:155). Without the wiring a non-root
+    /// owner-write grant (delete.c:229). Without the wiring a non-root
     /// --super run deleted read-only trees 3.5.2 keeps.
     #[test]
     fn super_and_no_super_override_the_euid_on_a_local_copy() {
@@ -1331,7 +1331,7 @@ mod iconv_wiring_tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn local_copy_options_iconv_explicit_yields_converter() {
-        // upstream: rsync.c:118-140 - in local-copy mode the sender opens
+        // upstream: rsync.c:124-146 - in local-copy mode the sender opens
         // ic_send=iconv_open(UTF8, LOCAL) and the receiver opens
         // ic_recv=iconv_open(REMOTE, UTF8). Composing both is equivalent
         // to a single LOCAL -> REMOTE converter, which is what the engine
@@ -1650,7 +1650,7 @@ mod run_client_tests {
         assert_eq!(dest_metadata.permissions().mode() & 0o777, mode);
         let dest_atime = test_support::file_times::atime_of(&dest_metadata);
         let dest_mtime = test_support::file_times::mtime_of(&dest_metadata);
-        // upstream: rsync.c:588-589 - without --atimes/-U the access time is left
+        // upstream: rsync.c:750-751 - without --atimes/-U the access time is left
         // unchanged (ATTRS_SKIP_ATIME); permissions and mtime are preserved.
         assert_ne!(dest_atime, atime, "atime must not be preserved without -U");
         assert_eq!(dest_mtime, mtime);
@@ -1692,7 +1692,7 @@ mod run_client_tests {
         assert_eq!(dest_metadata.permissions().mode() & 0o777, mode);
         let dest_atime = test_support::file_times::atime_of(&dest_metadata);
         let dest_mtime = test_support::file_times::mtime_of(&dest_metadata);
-        // upstream: rsync.c:588-589 - directories always skip atime (S_ISDIR sets
+        // upstream: rsync.c:750-751 - directories always skip atime (S_ISDIR sets
         // ATTRS_SKIP_ATIME); permissions and mtime are preserved.
         assert_ne!(dest_atime, atime, "directory atime must never be preserved");
         assert_eq!(dest_mtime, mtime);
@@ -1749,7 +1749,7 @@ mod run_client_tests {
         assert_eq!(copied_metadata.permissions().mode() & 0o777, source_mode);
         let copied_atime = test_support::file_times::atime_of(&copied_metadata);
         let copied_mtime = test_support::file_times::mtime_of(&copied_metadata);
-        // upstream: rsync.c:588-589 - directories always skip atime; the existing
+        // upstream: rsync.c:750-751 - directories always skip atime; the existing
         // directory's permissions and mtime are updated to the source values.
         assert_ne!(
             copied_atime, source_atime,
@@ -1985,7 +1985,7 @@ mod local_copy_option_wiring_tests {
     }
 
     /// `--ignore-errors` lets the delete pass run despite a general I/O error
-    /// (upstream: generator.c:339). The local-copy engine reads it from
+    /// (upstream: generator.c:365). The local-copy engine reads it from
     /// `LocalCopyOptions`, so it has to be carried across this bridge - without
     /// it the engine sees the default `false` and prints the upstream skip
     /// notice on a run where upstream stays silent and deletes.
@@ -2109,9 +2109,9 @@ mod temp_dir_anchor_tests {
         run_client_with_observer(config, None).map(|_| ())
     }
 
-    /// upstream: `do_recv()` stats `tmpdir` (main.c:1059-1074) only after
+    /// upstream: `do_recv()` stats `tmpdir` (main.c:1118-1133) only after
     /// `get_local_name()` has chdir'd the receiver into the destination
-    /// (main.c:778/836/865), so a relative `--temp-dir` names a directory
+    /// (main.c:810/890/919), so a relative `--temp-dir` names a directory
     /// under the DESTINATION. oc has no chdir; before the anchoring fix it
     /// resolved the value against the process cwd and died with
     /// "The temp-dir does not exist".
@@ -2153,7 +2153,7 @@ mod temp_dir_anchor_tests {
         assert_eq!(receiver_working_directory(&dest), dest);
     }
 
-    /// upstream main.c:865 chdirs to the parent when a single file is written.
+    /// upstream main.c:919 chdirs to the parent when a single file is written.
     #[test]
     fn working_directory_is_the_parent_for_a_file_destination() {
         let base = test_support::create_tempdir();
@@ -2165,7 +2165,7 @@ mod temp_dir_anchor_tests {
     }
 
     /// A trailing separator names a directory even before it exists: upstream
-    /// creates it and chdirs in (main.c:817-836).
+    /// creates it and chdirs in (main.c:871-890).
     #[test]
     fn working_directory_honours_a_trailing_separator_on_a_missing_directory() {
         let base = test_support::create_tempdir();
@@ -2173,7 +2173,7 @@ mod temp_dir_anchor_tests {
         assert_eq!(receiver_working_directory(&absent), absent);
     }
 
-    /// upstream main.c:851 returns without chdir'ing when the destination has
+    /// upstream main.c:905 returns without chdir'ing when the destination has
     /// no path component, leaving relative values on the process cwd.
     #[test]
     fn working_directory_is_the_cwd_for_a_bare_destination_name() {
@@ -2187,8 +2187,8 @@ mod temp_dir_anchor_tests {
 /// A relative `--link-dest` is checked from inside the destination, once the
 /// run has created it.
 ///
-/// upstream: `main.c:1446` calls `check_alt_basis_dirs()` after
-/// `get_local_name()` (`main.c:1444`) made and entered the destination, so
+/// upstream: `main.c:1564` calls `check_alt_basis_dirs()` after
+/// `get_local_name()` (`main.c:1562`) made and entered the destination, so
 /// `rsync -a --link-dest=../basis src/ dst/` with no `dst` yet finds `basis`
 /// through the new directory and prints nothing. Checking before the mkdir
 /// reported `--link-dest arg does not exist: <dst>/../basis` and then linked
@@ -2248,7 +2248,7 @@ mod alt_basis_check_timing_tests {
     }
 
     /// Non-vacuity for the silent rows: the check still runs, and it names the
-    /// basis through the destination it entered (`main.c:898-911`).
+    /// basis through the destination it entered (`main.c:955-968`).
     #[test]
     fn a_missing_basis_is_reported_through_the_new_destination() {
         let base = test_support::create_tempdir();
@@ -2261,7 +2261,7 @@ mod alt_basis_check_timing_tests {
         );
     }
 
-    /// upstream: `main.c:900-908` - a dry run did not create the destination
+    /// upstream: `main.c:957-965` - a dry run did not create the destination
     /// (`dry_run > 1`), so one leading `../` is dropped and the sibling is
     /// reached without it.
     #[test]

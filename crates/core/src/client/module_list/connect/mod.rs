@@ -225,8 +225,8 @@ impl DaemonStreamWriter {
 /// so either updates the pair). Returns `None` for connect-program transports,
 /// which have no socket timeout to adjust.
 ///
-/// upstream: io.c:1291-1321 `set_io_timeout()` - the client-side effect of
-/// adopting a daemon `MSG_IO_TIMEOUT` (io.c:1750-1769 `read_a_msg()`).
+/// upstream: io.c:1380-1410 `set_io_timeout()` - the client-side effect of
+/// adopting a daemon `MSG_IO_TIMEOUT` (io.c:1862-1881 `read_a_msg()`).
 pub(crate) fn build_io_timeout_reapply(
     reader: &DaemonStreamReader,
     writer: &DaemonStreamWriter,
@@ -261,7 +261,7 @@ pub(crate) fn build_io_timeout_reapply(
 /// path. Returns `None` for connect-program (pipe) transports, which own no
 /// socket to shut down.
 ///
-/// upstream: io.c:849-850 polls `got_kill_signal` from `perform_io()` once its
+/// upstream: io.c:898-899 polls `got_kill_signal` from `perform_io()` once its
 /// `poll()` returns; a multi-threaded process cannot rely on the signal
 /// reaching the thread that is blocked on the wire, so the socket is closed
 /// from the watcher instead.
@@ -546,8 +546,8 @@ fn open_tcp_daemon_stream(
 /// phase - it only governs per-read/write I/O on an established stream. Hence a
 /// connect is bounded only when `--contimeout=N` (`N > 0`) was given.
 ///
-/// upstream: socket.c:429-432 `open_socket_out()` installs `alarm(connect_timeout)`
-/// solely for `connect_timeout > 0`; options.c:130 defaults `connect_timeout = 0`.
+/// upstream: socket.c:430-433 `open_socket_out()` installs `alarm(connect_timeout)`
+/// solely for `connect_timeout > 0`; options.c:140 defaults `connect_timeout = 0`.
 pub(crate) const fn resolve_connect_timeout(connect_timeout: TransferTimeout) -> Option<Duration> {
     match connect_timeout {
         // --contimeout=N (N > 0): bound the connect phase.
@@ -703,7 +703,7 @@ impl DaemonStreamGuard {
     ///
     /// Returns the child's wait result, or `None` when the guard owns no child.
     ///
-    /// upstream: socket.c:1054-1084 `sock_exec()` forks the connect program and
+    /// upstream: socket.c:1117-1147 `sock_exec()` forks the connect program and
     /// never signals it; the child ends when the socket closes.
     pub(crate) fn finish(mut self) -> Option<io::Result<std::process::ExitStatus>> {
         let Self::Child(child) = &mut self else {
@@ -1288,7 +1288,7 @@ mod connect_timeout_tests {
 
     #[test]
     fn resolve_connect_timeout_prefers_explicit_setting() {
-        // --contimeout=N bounds the connect phase (upstream: socket.c:429-432).
+        // --contimeout=N bounds the connect phase (upstream: socket.c:430-433).
         let explicit = TransferTimeout::Seconds(NonZeroU64::new(5).unwrap());
         assert_eq!(
             resolve_connect_timeout(explicit),
@@ -1306,7 +1306,7 @@ mod connect_timeout_tests {
     #[test]
     fn resolve_connect_timeout_disables_when_requested() {
         // --contimeout=0 (Disabled) and the unset default both leave connect
-        // unbounded, matching upstream's default connect_timeout=0 (options.c:130).
+        // unbounded, matching upstream's default connect_timeout=0 (options.c:140).
         assert!(resolve_connect_timeout(TransferTimeout::Disabled).is_none());
         assert!(resolve_connect_timeout(TransferTimeout::Default).is_none());
     }

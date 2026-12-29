@@ -26,10 +26,10 @@
 //!
 //! # Upstream Reference
 //!
-//! - `target/interop/upstream-src/rsync-3.5.2/generator.c:320-437`
+//! - `target/interop/upstream-src/rsync-3.5.3/generator.c:346-463`
 //!   (`delete_in_dir`, `do_delete_pass`) - emits unlinks per directory in
 //!   reverse `f_name_cmp` order.
-//! - `target/interop/upstream-src/rsync-3.5.2/delete.c:191-288`
+//! - `target/interop/upstream-src/rsync-3.5.3/delete.c:273-399`
 //!   (`delete_item`) - dispatches the actual `unlink`/`rmdir` syscall.
 
 #![cfg(unix)]

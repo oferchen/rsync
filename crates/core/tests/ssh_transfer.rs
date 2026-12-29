@@ -335,7 +335,7 @@ fn ssh_command_not_found_exit_code() {
 /// timeout. ssh exits 255 on any connection failure, which upstream rsync
 /// propagates verbatim: the setup read hits EOF (RERR_STREAMIO = 12) and
 /// exit_cleanup() takes the worst of that base and ssh's raw 255
-/// (main.c:194 wait_process_with_flush, cleanup.c:150). The result must be
+/// (main.c:220 wait_process_with_flush, cleanup.c:169). The result must be
 /// 255, not the old collapsed RERR_CMD_FAILED (124).
 #[test]
 fn ssh_connection_failure_exit_code() {
@@ -370,7 +370,7 @@ fn ssh_connection_failure_exit_code() {
         let err = result.expect_err("transfer to unreachable host should fail");
         let code = err.code().as_i32();
         // upstream: ssh exits 255 on any connection failure. The client's
-        // WNOHANG poll (cleanup.c:146-153) folds that raw code over the
+        // WNOHANG poll (cleanup.c:165-171) folds that raw code over the
         // RERR_STREAMIO (12) EOF base only when ssh is already reapable, which
         // races its EOF: 3.5.1 exits either. RERR_SOCKETIO (10) is accepted for
         // the direct rsync:// TCP path when no ssh child is involved.
@@ -427,7 +427,7 @@ fn ssh_rsync_path_not_found() {
         let code = err.code().as_i32();
         // The remote shell finds the command missing and ssh exits 127, but
         // only after the client has read EOF. The client's WNOHANG poll
-        // (cleanup.c:146-153) takes that status only if ssh is already
+        // (cleanup.c:165-171) takes that status only if ssh is already
         // reapable, so RERR_STREAMIO (12) usually stands: 3.5.1 exited 12 in
         // 12 of 12 runs against this host's sshd.
         assert!(
@@ -495,7 +495,7 @@ fn ssh_stderr_not_reappended_to_error_message() {
         let err = result.expect_err("connection with fake SSH should fail");
         let err_msg = err.to_string();
 
-        // ssh exits 255. The client's WNOHANG poll (cleanup.c:146-153) takes
+        // ssh exits 255. The client's WNOHANG poll (cleanup.c:165-171) takes
         // that raw code only when ssh is already reapable after its EOF, so
         // 3.5.1 exits 255 or 12 for this stub. Either way the diagnostic is
         // tagged with the local role - never the invented "SSH stderr:" echo.

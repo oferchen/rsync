@@ -23,7 +23,7 @@ use std::os::fd::BorrowedFd;
 /// daemon chmod paths all compute one identical result (DRY). `am_root` is
 /// sampled through the same libc `geteuid` the ownership gate uses so
 /// `fakeroot`'s faked identity is honoured.
-/// upstream: generator.c:1941-1949 fixup + generator.c:2609-2655 touch_up_dirs.
+/// upstream: generator.c:2341-2350 fixup + generator.c:3055-3101 touch_up_dirs.
 #[cfg(unix)]
 fn tweak_directory_transfer_mode(mode: u32, file_type: fs::FileType) -> u32 {
     if !file_type.is_dir() {
@@ -121,7 +121,7 @@ static ORIG_UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:1904` - `umask(orig_umask = umask(0));` runs in `main()` before
+/// - `main.c:2121` - `umask(orig_umask = umask(0));` runs in `main()` before
 ///   any privilege drop or sandbox setup.
 #[cfg(unix)]
 pub fn init_orig_umask() {
@@ -168,14 +168,14 @@ fn cached_umask() -> u32 {
 
 /// Returns the default permission seed for a child created under `parent`.
 ///
-/// Mirrors upstream `generator.c:1775-1778` which calls `default_perms_for_dir(dn)`
+/// Mirrors upstream `generator.c:2123-2126` which calls `default_perms_for_dir(dn)`
 /// when `--perms` is off. The helper folds the parent directory's POSIX default
 /// ACL `user_obj`/`group_obj`/`other_obj` entries into the seed; when there is
 /// no default ACL (or the filesystem does not support POSIX default ACLs) it
 /// returns the umask-derived `ACCESSPERMS & ~orig_umask`.
 ///
-/// upstream: `acls.c:1453-1508` `default_perms_for_dir`
-/// upstream: `generator.c:1775-1778` per-parent `dflt_perms` lookup
+/// upstream: `acls.c:1455-1513` `default_perms_for_dir`
+/// upstream: `generator.c:2123-2126` per-parent `dflt_perms` lookup
 #[cfg(unix)]
 fn default_perms_seed(parent: Option<&Path>) -> u32 {
     let umask = cached_umask();
@@ -213,9 +213,9 @@ fn default_perms_seed(parent: Option<&Path>) -> u32 {
 /// [`default_perms_seed`] when the `acl` feature is enabled. Falls back to the
 /// umask-derived seed when the parent is unknown or no default ACL is present.
 ///
-/// upstream: rsync.c:464-487 `dest_mode()`
-/// upstream: generator.c:1777-1779 `dflt_perms = default_perms_for_dir(dn)`
-/// upstream: generator.c:2856 `dflt_perms = (ACCESSPERMS & ~orig_umask)`
+/// upstream: rsync.c:469-492 `dest_mode()`
+/// upstream: generator.c:2125-2127 `dflt_perms = default_perms_for_dir(dn)`
+/// upstream: generator.c:3307 `dflt_perms = (ACCESSPERMS & ~orig_umask)`
 #[cfg(unix)]
 fn compute_dest_mode(
     source_mode: u32,
@@ -229,7 +229,7 @@ fn compute_dest_mode(
         let dflt_perms = default_perms_seed(dest_parent);
         let mut new_mode = source_mode & (!0o7777 | dflt_perms);
         if let Some(existing) = existing {
-            // upstream: rsync.c:641-645 - a freshly-created directory that
+            // upstream: rsync.c:653-657 - a freshly-created directory that
             // inherited S_ISGID from a setgid parent keeps that bit even when
             // !preserve_perms strips it out of the dest_mode() result:
             // `if (inherit && S_ISDIR(new_mode) && sxp->st.st_mode & S_ISGID)`.
@@ -271,11 +271,11 @@ fn compute_dest_mode(
 /// Returns without acting when `-p` is in effect: that path drives the
 /// chmod through `metadata.permissions().mode()` directly. A `--chmod`
 /// without `--perms` stays on this path: upstream tweaks the flist mode at
-/// build time (flist.c:1966-1967) and `dest_mode()` then still collapses it
+/// build time (flist.c:2039-2040) and `dest_mode()` then still collapses it
 /// against the pre-transfer destination, so the tweak must feed the exists
 /// split here rather than bypass it.
 ///
-/// upstream: receiver.c:1208 (`dest_mode()` invocation) + rsync.c:464-487
+/// upstream: receiver.c:1350 (`dest_mode()` invocation) + rsync.c:469-492
 /// (`dest_mode()` body)
 #[cfg(unix)]
 pub fn apply_dest_mode_pre_transfer(
@@ -293,7 +293,7 @@ pub fn apply_dest_mode_pre_transfer(
         return Ok(());
     }
 
-    // upstream: receiver.c:1191-1208 - the basis file is opened with O_NOFOLLOW
+    // upstream: receiver.c:1332-1350 - the basis file is opened with O_NOFOLLOW
     // and the fd is dropped again unless it is a regular file, so a symlink /
     // fifo / device obstacle leaves `exists = fd1 != -1` false and the incoming
     // file takes the new-destination rule (its lstat mode - 0o755 for a symlink
@@ -337,7 +337,7 @@ pub fn apply_dest_mode_pre_transfer(
 /// upstream's unconditional `set_file_attrs()` chmod) and by the `-E`
 /// without `-p` path.
 ///
-/// upstream: rsync.c:464-487 `dest_mode()`
+/// upstream: rsync.c:469-492 `dest_mode()`
 #[cfg(unix)]
 fn dest_mode_for_existing_or_new(
     entry: &protocol::flist::FileEntry,
@@ -429,7 +429,7 @@ pub(super) fn permissions_match(target_mode: u32, existing: &fast_io::EntryMetad
 /// intended ones, and written otherwise. See [`apply_fake_super_stat`].
 ///
 /// [`fake_super_ids`]: crate::fake_super::fake_super_ids
-/// upstream: xattrs.c:1273-1357 set_stat_xattr()
+/// upstream: xattrs.c:1321-1423 set_stat_xattr()
 #[cfg(unix)]
 fn apply_fake_super_mode(
     destination: &Path,
@@ -483,7 +483,7 @@ const fn fake_super_type_bits(fmode: u32, is_dir: bool) -> u32 {
 /// and no special bits. The type comes from the file on disk, never from the
 /// intended mode, so a regular placeholder for a FIFO, socket or device never
 /// compares equal to its recorded stat.
-/// upstream: xattrs.c:1313-1315 set_stat_xattr()
+/// upstream: xattrs.c:1364-1367 set_stat_xattr()
 #[cfg(unix)]
 const fn fake_super_real_mode(on_disk_mode: u32, fmode: u32, is_dir: bool) -> u32 {
     const ACCESSPERMS: u32 = 0o777;
@@ -505,7 +505,7 @@ const fn fake_super_real_mode(on_disk_mode: u32, fmode: u32, is_dir: bool) -> u3
 ///
 /// Returns an error when the destination cannot be re-stat'ed, chmod'ed, or
 /// its xattr cannot be read, written or removed.
-/// upstream: xattrs.c:1304-1356 set_stat_xattr()
+/// upstream: xattrs.c:1354-1420 set_stat_xattr()
 #[cfg(all(unix, feature = "xattr"))]
 pub fn apply_fake_super_stat(
     destination: &Path,
@@ -514,7 +514,7 @@ pub fn apply_fake_super_stat(
     current: Option<&fast_io::EntryMetadata>,
 ) -> Result<(), MetadataError> {
     let re_stat = |error| MetadataError::new("re-stat", destination, error);
-    // upstream: rsync.c:563-570 - a regular file, directory or FIFO is pinned
+    // upstream: rsync.c:566-573 - a regular file, directory or FIFO is pinned
     // with openat(O_NOFOLLOW|O_NONBLOCK) and every %stat op goes through it.
     let pinnable = current.is_none_or(|current| {
         current.is_file() || current.is_dir() || current.file_type().is_fifo()
@@ -540,7 +540,7 @@ pub fn apply_fake_super_stat(
             _ => None,
         };
         let Some(found) = found else {
-            // upstream: rsync.c:581-596 - when neither the held pin nor the
+            // upstream: rsync.c:584-599 - when neither the held pin nor the
             // secure re-pin opens the leaf, xattr_refuse skips the %stat ops
             // rather than re-resolving the path; the chmod keeps its secure
             // path wrapper.
@@ -566,7 +566,7 @@ pub fn apply_fake_super_stat(
 }
 /// The `fd < 0` arm of set_stat_xattr(): a symlink, device or socket, whose
 /// `%stat` ops go through the l-variant calls.
-// upstream: xattrs.c:1298-1302,1316-1350 - x_lstat(), do_chmod_at() and
+// upstream: xattrs.c:1348-1352,1377-1411 - x_lstat(), do_chmod_at() and
 // sys_l{set,remove}xattr().
 #[cfg(all(unix, feature = "xattr"))]
 fn apply_fake_super_stat_by_path(
@@ -587,7 +587,7 @@ fn apply_fake_super_stat_by_path(
     };
     let plan = StatPlan::new(current, intended);
     if plan.chmod {
-        // upstream: syscall.c:1980 do_chmod_at() - a symlink goes to
+        // upstream: syscall.c:2362 do_chmod_at() - a symlink goes to
         // do_chmod(), which uses lchmod() where it exists and never follows
         // the link.
         if current.is_symlink() {
@@ -634,7 +634,7 @@ struct StatPlan {
 }
 #[cfg(all(unix, feature = "xattr"))]
 impl StatPlan {
-    // upstream: xattrs.c:1313-1326 set_stat_xattr() - decided on the real
+    // upstream: xattrs.c:1364-1388 set_stat_xattr() - decided on the real
     // stat (`fst`), never on one a `%stat` record was folded into.
     fn new(current: &fast_io::EntryMetadata, intended: &crate::fake_super::FakeSuperStat) -> Self {
         const S_IFMT: u32 = 0o170000;
@@ -654,7 +654,7 @@ impl StatPlan {
 
     /// Applies the plan through `file`, a held `O_NOFOLLOW` descriptor:
     /// fgetxattr, then fchmod and fsetxattr or fremovexattr as needed.
-    // upstream: xattrs.c:1288-1350 set_stat_xattr() with fd >= 0.
+    // upstream: xattrs.c:1338-1411 set_stat_xattr() with fd >= 0.
     fn apply_held(
         &self,
         file: &fs::File,
@@ -721,7 +721,7 @@ fn lstat_held_leaf(
 ///
 /// Returns the open error: `ELOOP` for a symlink leaf, or the confined
 /// walk's refusal of a parent.
-// upstream: rsync.c:563-596 set_file_attrs() - the held pin, then the secure
+// upstream: rsync.c:566-599 set_file_attrs() - the held pin, then the secure
 // re-pin, of a regular file, directory or FIFO.
 #[cfg(all(unix, feature = "xattr"))]
 fn open_held_stat_target(destination: &Path, options: &MetadataOptions) -> io::Result<fs::File> {
@@ -773,7 +773,7 @@ fn open_held_stat_target(destination: &Path, options: &MetadataOptions) -> io::R
 /// # Errors
 ///
 /// Returns an error when [`apply_fake_super_stat`] fails.
-/// upstream: rsync.c:713-714 set_file_attrs() - `am_root < 0` always calls
+/// upstream: rsync.c:732-734 set_file_attrs() - `am_root < 0` always calls
 /// set_stat_xattr() with the dest_mode()'d `new_mode` and F_OWNER/F_GROUP.
 #[cfg(all(unix, feature = "xattr"))]
 pub(super) fn apply_fake_super_from_entry(
@@ -795,8 +795,8 @@ pub(super) fn apply_fake_super_from_entry(
         ),
         (None, None) => None,
     };
-    // upstream: generator.c:1974-1977, receiver.c:1197-1208 - dest_mode()
-    // runs only without --perms, after flist.c:1221 applied --chmod.
+    // upstream: generator.c:2375-2378, receiver.c:1338-1350 - dest_mode()
+    // runs only without --perms, after flist.c:1244 applied --chmod.
     let mode = chmod_tweaked_dest_mode_from(
         options.chmod(),
         destination,
@@ -832,7 +832,7 @@ pub(super) fn apply_permissions_with_chmod(
     options: &MetadataOptions,
     existing: Option<&fast_io::EntryMetadata>,
 ) -> Result<(), MetadataError> {
-    // upstream: rsync.c:808 set_file_attrs() - under fake-super (am_root<0)
+    // upstream: rsync.c:841 set_file_attrs() - under fake-super (am_root<0)
     // the intended mode is deflected into the xattr and the real mode is forced
     // self-accessible; the normal chmod is skipped.
     #[cfg(unix)]
@@ -892,21 +892,21 @@ pub(super) fn apply_permissions_with_chmod(
         use std::os::unix::fs::PermissionsExt;
         let source_mode = metadata.permissions().mode();
         if metadata.file_type().is_dir() {
-            // upstream: generator.c:1893 - even when !preserve_perms the
+            // upstream: generator.c:2292 - even when !preserve_perms the
             // generator rewrites `file->mode = dest_mode(...)` for a
             // directory, judging `exists` by the pre-mkdir `statret`, and
-            // set_file_attrs() (rsync.c:812) chmods the directory to it. The
+            // set_file_attrs() (rsync.c:843) chmods the directory to it. The
             // caller's `existing` carries that pre-transfer stat: a fresh
             // directory takes the source mode masked by dflt_perms
-            // (rsync.c:481-485) instead of the mkdir umask default, while a
-            // pre-existing one keeps its own bits (rsync.c:470-480). The
-            // during-transfer owner-rwx raise (generator.c:1904-1912) and its
-            // touch_up_dirs restore (generator.c:2594) belong to the caller
+            // (rsync.c:486-490) instead of the mkdir umask default, while a
+            // pre-existing one keeps its own bits (rsync.c:475-485). The
+            // during-transfer owner-rwx raise (generator.c:2341-2350) and its
+            // touch_up_dirs restore (generator.c:3084) belong to the caller
             // that owns transfer ordering, not to this apply.
             let mut new_mode = directory_dest_mode(destination, source_mode, options, existing);
             if let Ok(current_meta) = fast_io::destination_at::metadata(destination) {
                 let current_mode = current_meta.mode();
-                // upstream: rsync.c:641-645 - a freshly-created directory that
+                // upstream: rsync.c:653-657 - a freshly-created directory that
                 // inherited S_ISGID from a setgid parent keeps that bit even
                 // though dest_mode() dropped it.
                 if existing.is_none() && current_mode & 0o2000 != 0 {
@@ -963,7 +963,7 @@ pub(super) fn apply_permissions_with_chmod_fd(
 ) -> Result<(), MetadataError> {
     use std::os::unix::fs::PermissionsExt;
 
-    // upstream: rsync.c:808 set_file_attrs() - fake-super deflects the mode
+    // upstream: rsync.c:841 set_file_attrs() - fake-super deflects the mode
     // into the xattr and forces a self-accessible real mode; the open fd (which
     // could be a regular-file placeholder) is not used for the chmod so the
     // deflection stays path-based, matching set_stat_xattr().
@@ -1070,7 +1070,7 @@ pub(super) fn apply_permissions_with_chmod_fd(
 /// parent in our test path is a symlink to a real directory and the chmod must
 /// land on the canonical file. Falls back to `std::fs::set_permissions`, which
 /// resolves symlinks through the OS path walk like upstream
-/// `generator.c:1745`'s `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`.
+/// `generator.c:2153`'s `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`.
 ///
 /// Both branches remain visible to `fakeroot`: `secure_chmod_at` performs the
 /// mode change with the libc `fchmodat(2)` symbol (only the parent-directory
@@ -1080,7 +1080,7 @@ pub(super) fn apply_permissions_with_chmod_fd(
 /// interposed by fakeroot's LD_PRELOAD wrapper, so no raw-syscall path bypasses
 /// the faked mode here.
 ///
-/// upstream: rsync.c:set_file_attrs() / generator.c:1782 gen_entry_stat()
+/// upstream: rsync.c:set_file_attrs() / generator.c:2153 gen_entry_stat()
 ///
 /// `parent_dirfd` optionally carries the destination's parent directory,
 /// already resolved through the SAME `secure_open_dir` walk `secure_chmod_at`
@@ -1132,14 +1132,14 @@ fn chmod_symlink_leaf(destination: &Path, mode: u32, options: &MetadataOptions) 
 /// Both symlink apply paths run AFTER the link is on disk, so their own lstat
 /// cannot tell "was here before" from "we just made it". `destination_is_new`
 /// carries that answer down from the executor, which knows it: upstream's
-/// `exists` is `statret == 0 && stype != FT_DIR` (generator.c:1938), the
+/// `exists` is `statret == 0 && stype != FT_DIR` (generator.c:2376), the
 /// generator's lstat from BEFORE `do_symlink` ran.
 ///
 /// When the link is not new, its current stat IS the pre-transfer stat - except
 /// for a destination that was REPLACED, where the fresh link's stat says
 /// nothing about what upstream measured. `explicit` carries the caller's
 /// pre-replace lstat for that case; upstream's `statret`/`sx.st` pair at
-/// generator.c:1937-1940 is taken before `atomic_create` deletes the obstacle,
+/// generator.c:2375-2378 is taken before `atomic_create` deletes the obstacle,
 /// so a replaced destination - symlink or not - still feeds `dest_mode()` the
 /// OLD mode. Callers that never replace anything pass `None` and get the
 /// current stat.
@@ -1167,26 +1167,26 @@ fn symlink_pre_transfer_stat<'a>(
 /// * **`modifiers = None` - the `!S_ISLNK` gate.** `--chmod` reaches
 ///   `tweak_mode()` at exactly three places and every one of them excludes a
 ///   link, so a link's mode is never tweaked:
-///   - `flist.c:1966-1967` `send_file_name()` -
+///   - `flist.c:2039-2040` `send_file_name()` -
 ///     `if (chmod_modes && !S_ISLNK(file->mode) && file->mode)`
-///   - `flist.c:1221-1222` `recv_file_entry()` -
+///   - `flist.c:1244-1245` `recv_file_entry()` -
 ///     `if (chmod_modes && !S_ISLNK(mode) && mode)`
-///   - `rsync.c:647-648` `set_file_attrs()` (daemon `outgoing chmod`) -
+///   - `rsync.c:659-660` `set_file_attrs()` (daemon `outgoing chmod`) -
 ///     `if (daemon_chmod_modes && !S_ISLNK(new_mode))`
 /// * **`source_is_regular = false` - the `S_ISREG` gate.** `dest_mode()`'s
 ///   `-E` tweak is `if (preserve_executability && S_ISREG(flist_mode))`
-///   (rsync.c:472), so `-E` contributes NOTHING to a link's mode. (`-E` still
+///   (rsync.c:477), so `-E` contributes NOTHING to a link's mode. (`-E` still
 ///   drives the `p` COLUMN through `perms_differ()`; that is the caller's
 ///   business, not this one's.)
 ///
 /// The `dest_mode()` collapse itself is not symlink-specific either:
-/// `generator.c:1937-1940` runs
+/// `generator.c:2375-2378` runs
 /// `file->mode = dest_mode(file->mode, sx.st.st_mode, dflt_perms, exists)` for
 /// every type, sitting ABOVE the `preserve_links && ftype == FT_SYMLINK` branch
-/// at generator.c:1948, so a link takes the same two arms as a file - keep the
-/// destination's own bits when it already existed (rsync.c:470-480), else mask
+/// at generator.c:2388, so a link takes the same two arms as a file - keep the
+/// destination's own bits when it already existed (rsync.c:475-485), else mask
 /// the sender's bits with `dflt_perms` and drop the special bits
-/// (rsync.c:481-485).
+/// (rsync.c:486-490).
 ///
 /// `pre_transfer` is the destination's PRE-transfer stat, exactly as
 /// [`chmod_tweaked_dest_mode`] means it: `None` says the link is new.
@@ -1194,7 +1194,7 @@ fn symlink_pre_transfer_stat<'a>(
 /// The result is the full `CHMOD_BITS` the link should end up with; when it
 /// already matches, the caller's `current != target` test turns the whole thing
 /// into the no-op `BITS_EQUAL(sxp->st.st_mode, new_mode, CHMOD_BITS)` produces
-/// upstream (rsync.c:807).
+/// upstream (rsync.c:838).
 #[cfg(unix)]
 fn symlink_target_mode(
     destination: &Path,
@@ -1221,9 +1221,9 @@ fn symlink_target_mode(
 /// `fchmodat(AT_SYMLINK_NOFOLLOW)` via [`chmod_symlink_leaf`]
 /// (`follow_symlinks = false`) so the link itself, not its target, is modified.
 ///
-/// upstream: rsync.c:806-822 (`set_file_attrs()` chmods every file type with
+/// upstream: rsync.c:837-853 (`set_file_attrs()` chmods every file type with
 /// no `S_ISLNK` gate) + syscall.c `do_chmod_at()`. The symlink chmod is a SOFT
-/// outcome (`rsync.c:819`, `ret == 1`), so any failure is swallowed and never
+/// outcome (`rsync.c:850`, `ret == 1`), so any failure is swallowed and never
 /// propagated - exactly as an unsupported symlink chmod is on any platform
 /// that compiled the const to `true` but hit a filesystem that refuses it at
 /// runtime.
@@ -1278,7 +1278,7 @@ pub(super) fn apply_symlink_permissions_from_entry(
 /// see [`symlink_pre_transfer_stat`] for why the fresh link's own stat cannot
 /// stand in for it.
 ///
-/// upstream: rsync.c:806-822 + syscall.c `do_chmod_at()`.
+/// upstream: rsync.c:837-853 + syscall.c `do_chmod_at()`.
 pub(super) fn apply_symlink_permissions_like(
     destination: &Path,
     source_metadata: &fs::Metadata,
@@ -1317,7 +1317,7 @@ pub(super) fn apply_symlink_permissions_like(
 /// source mode passes through; without `--perms` or `--chmod` the plain
 /// [`compute_dest_mode`] reduction supplies the mode, so the recorded xattr
 /// reflects the same mode a privileged transfer would have applied on disk.
-/// upstream: rsync.c:641-648 set_file_attrs() new_mode / dest_mode + tweak_mode
+/// upstream: rsync.c:653-660 set_file_attrs() new_mode / dest_mode + tweak_mode
 #[cfg(unix)]
 fn intended_fake_super_mode(
     destination: &Path,
@@ -1340,7 +1340,7 @@ fn intended_fake_super_mode(
     } else {
         let source_mode = metadata.permissions().mode();
         // The directory appliers pass the pre-mkdir stat, so `None` marks a
-        // new directory (generator.c:1856 judges `exists` by that statret).
+        // new directory (generator.c:2292 judges `exists` by that statret).
         let is_new = options.destination_is_new() || (metadata.is_dir() && existing.is_none());
         match compute_dest_mode(source_mode, is_new, existing, destination.parent()) {
             Some(new_mode) => new_mode,
@@ -1356,7 +1356,7 @@ fn intended_fake_super_mode(
             // The type bits stay the source's, and the destination's bits are
             // the ones its `%stat` records, as upstream's generator reads
             // them through x_lstat().
-            // upstream: rsync.c:469-471 dest_mode() existing-file branch.
+            // upstream: rsync.c:474-476 dest_mode() existing-file branch.
             None => {
                 (source_mode & !0o7777)
                     | (existing_fake_super_mode(destination).unwrap_or(source_mode) & 0o7777)
@@ -1385,7 +1385,7 @@ fn existing_fake_super_mode(destination: &Path) -> Option<u32> {
 /// `!preserve_perms` - BEFORE upstream's during-transfer owner-`rwx` fixup.
 ///
 /// `existing` is the directory's PRE-transfer stat: an existing destination
-/// directory keeps its own bits when `--perms` is off (rsync.c:470-471), so
+/// directory keeps its own bits when `--perms` is off (rsync.c:475-476), so
 /// only a fresh directory (or a `--perms` transfer) can self-lock on the
 /// tweaked mode.
 ///
@@ -1393,7 +1393,7 @@ fn existing_fake_super_mode(destination: &Path) -> Option<u32> {
 /// executor uses this to detect a transfer-root directory whose tweaked mode
 /// strips owner execute and therefore self-locks (see
 /// [`crate::transfer_root_self_locks`]).
-/// upstream: rsync.c:set_file_attrs() new_mode, pre generator.c:1941-1949 fixup.
+/// upstream: rsync.c:set_file_attrs() new_mode, pre generator.c:2341-2350 fixup.
 #[cfg(unix)]
 pub(super) fn chmod_directory_target_mode(
     destination: &Path,
@@ -1421,20 +1421,20 @@ pub(super) fn chmod_directory_target_mode(
 /// A directory walks the same `tweak_mode()`-then-`dest_mode()` pipeline every
 /// other type walks, so this is a thin adapter over
 /// [`chmod_tweaked_dest_mode`] supplying the two directory facts: `--chmod`
-/// DOES reach a directory (the `!S_ISLNK` gates at flist.c:1966-1967 and
-/// flist.c:1221-1222 pass it through, with `is_dir = true` selecting the `D`
+/// DOES reach a directory (the `!S_ISLNK` gates at flist.c:2039-2040 and
+/// flist.c:1244-1245 pass it through, with `is_dir = true` selecting the `D`
 /// clauses), and `dest_mode()`'s `-E` tweak never fires
-/// (`S_ISREG(flist_mode)`, rsync.c:472).
+/// (`S_ISREG(flist_mode)`, rsync.c:477).
 ///
 /// `pre_transfer` is the destination's PRE-transfer stat - upstream judges a
-/// directory's `exists` by the pre-mkdir `statret` (generator.c:1856), so a
+/// directory's `exists` by the pre-mkdir `statret` (generator.c:2292), so a
 /// fresh directory takes `flist_mode & (~CHMOD_BITS | dflt_perms)`
-/// (rsync.c:481-485) and a pre-existing one keeps its own bits
-/// (rsync.c:470-480). With `--perms` the (tweaked) source bits pass through.
+/// (rsync.c:486-490) and a pre-existing one keeps its own bits
+/// (rsync.c:475-485). With `--perms` the (tweaked) source bits pass through.
 ///
 /// The result deliberately EXCLUDES the during-transfer raise
-/// (generator.c:1904-1912) and its `touch_up_dirs` restore
-/// (generator.c:2594): those belong to the transfer-ordering owner - the
+/// (generator.c:2341-2350) and its `touch_up_dirs` restore
+/// (generator.c:3084): those belong to the transfer-ordering owner - the
 /// local-copy executor and the network receiver each drive them from this one
 /// target value.
 #[cfg(unix)]
@@ -1459,9 +1459,9 @@ pub(super) fn directory_dest_mode(
 /// tweak FIRST, collapse SECOND.
 ///
 /// Upstream applies `--chmod` (CLI or daemon `incoming chmod = ...`) to the
-/// flist mode when the list is built (flist.c:1966-1967 sender,
-/// flist.c:1221-1222 `recv_file_entry`). Only then, when `!preserve_perms`,
-/// does `dest_mode()` (rsync.c:464-486) collapse the result: an existing
+/// flist mode when the list is built (flist.c:2039-2040 sender,
+/// flist.c:1244-1245 `recv_file_entry`). Only then, when `!preserve_perms`,
+/// does `dest_mode()` (rsync.c:469-491) collapse the result: an existing
 /// destination keeps its own permission bits - the tweak is discarded -
 /// while a fresh one masks the tweaked mode by `dflt_perms` and drops the
 /// special bits. Inverting the order would apply the tweak to the
@@ -1509,18 +1509,18 @@ fn chmod_tweaked_dest_mode_from(
         None => source_mode,
     };
     if options.permissions() {
-        // upstream: receiver.c:1198 / generator.c:1892 - `dest_mode()` only
+        // upstream: receiver.c:1339 / generator.c:2291 - `dest_mode()` only
         // runs when `!preserve_perms`; with `--perms` the tweaked mode is
         // applied as-is.
         return tweaked;
     }
 
     if let Some(existing_mode) = existing_mode {
-        // upstream: rsync.c:470-480 - an existing destination keeps its own
+        // upstream: rsync.c:475-485 - an existing destination keeps its own
         // permission bits with the type bits from the (tweaked) flist mode.
         let mut new_mode = (tweaked & !0o7777) | (existing_mode & 0o7777);
         if options.executability() && source_is_regular {
-            // upstream: rsync.c:472-480 dest_mode() - for existing regular
+            // upstream: rsync.c:477-485 dest_mode() - for existing regular
             // files only, copy the (tweaked) source's exec presence: if it
             // has no exec bits, clear them on dest; else if dest has no exec
             // bits, grant exec to everyone who can already read
@@ -1534,9 +1534,9 @@ fn chmod_tweaked_dest_mode_from(
         }
         new_mode
     } else {
-        // upstream: rsync.c:483-485 - fresh destination: mask by
+        // upstream: rsync.c:488-490 - fresh destination: mask by
         // `dflt_perms = default_perms_for_dir(dn)`, which folds the parent's
-        // POSIX default ACL when one is present (acls.c:1453) and otherwise
+        // POSIX default ACL when one is present (acls.c:1455) and otherwise
         // reduces to `ACCESSPERMS & ~orig_umask`; special bits drop out.
         tweaked & (!0o7777 | default_perms_seed(destination.parent()))
     }
@@ -1577,7 +1577,7 @@ fn apply_permissions_without_chmod(
                     .mode()
             };
 
-            // upstream: rsync.c:472-480 dest_mode() - if source has no exec
+            // upstream: rsync.c:477-485 dest_mode() - if source has no exec
             // bits, clear them on dest; else if dest has no exec bits, grant
             // exec to everyone who can already read (`new_mode & 0444 >> 2`).
             // When dest already has some exec bits they are preserved
@@ -1635,7 +1635,7 @@ pub(super) fn apply_permissions_from_entry(
     #[cfg(unix)]
     {
         if !options.permissions() && !options.executability() && options.chmod().is_none() {
-            // upstream: receiver.c:1198-1209 - even when `!preserve_perms` and
+            // upstream: receiver.c:1339-1351 - even when `!preserve_perms` and
             // `!preserve_executability`, the receiver mutates `file->mode` via
             // `dest_mode()` and `set_file_attrs()` chmods the post-rename
             // destination to it. For an existing destination this preserves
@@ -1693,9 +1693,9 @@ pub(super) fn apply_permissions_from_entry(
                     );
                 }
             } else if entry.file_type().is_dir() {
-                // upstream: generator.c:1893 - even when !preserve_perms
+                // upstream: generator.c:2292 - even when !preserve_perms
                 // the generator runs `file->mode = dest_mode(...)` for
-                // directories, and set_file_attrs() (rsync.c:812) chmods
+                // directories, and set_file_attrs() (rsync.c:843) chmods
                 // the dir to it. A new dir therefore lands the source mode
                 // masked by dflt_perms (so a source 0700 dir stays 0700 rather
                 // than the mkdir umask default); an existing dir keeps its own
@@ -1723,19 +1723,19 @@ pub(super) fn apply_permissions_from_entry(
                     &fresh_meta
                 };
                 let current_mode = current_meta.mode();
-                // upstream: rsync.c:641-645 - a freshly-created dir (no
+                // upstream: rsync.c:653-657 - a freshly-created dir (no
                 // pre-transfer stat) that inherited S_ISGID from a setgid
                 // parent keeps that bit even though dest_mode() dropped it.
                 if pre_transfer_meta.is_none() && (current_mode & 0o2000) != 0 {
                     new_mode |= 0o2000;
                 }
-                // upstream: generator.c:1941-1949 - a non-root transfer raises
+                // upstream: generator.c:2341-2350 - a non-root transfer raises
                 // a directory lacking full owner-rwx to `mode | S_IRWXU` at its
                 // first visit so its contents can still be written; the gate is
                 // `!am_root && (file->mode & S_IRWXU) != S_IRWXU &&
                 // dir_tweaking` with NO --perms condition (dir_tweaking =
-                // !(list_only || solo_file || dry_run), generator.c:2743).
-                // touch_up_dirs (generator.c:2594) later restores the strict
+                // !(list_only || solo_file || dry_run), generator.c:3275).
+                // touch_up_dirs (generator.c:3084) later restores the strict
                 // mode only when `!(file->mode & S_IWUSR)`; the receiver
                 // records that restore, so the raised mode is what lands here.
                 if !options.fake_super_enabled()
@@ -1778,7 +1778,7 @@ pub(super) fn apply_permissions_from_entry(
                 // symlink swapped into any parent component cannot redirect
                 // the chmod outside the receiver's confinement (testsuite
                 // chdir-symlink-race). Under `--keep-dirlinks` the helper
-                // follows symlinked parents to mirror upstream `generator.c:1782`.
+                // follows symlinked parents to mirror upstream `generator.c:2153`.
                 chmod_path_honoring_keep_dirlinks(
                     destination,
                     mode,
@@ -1791,9 +1791,9 @@ pub(super) fn apply_permissions_from_entry(
         }
 
         if let Some(chmod) = options.chmod() {
-            // upstream: flist.c:1225-1226 - `recv_file_entry` runs
+            // upstream: flist.c:1244-1245 - `recv_file_entry` runs
             // `tweak_mode(mode, chmod_modes)` while the flist is built, and
-            // `dest_mode()` (rsync.c:464-486) then collapses the TWEAKED
+            // `dest_mode()` (rsync.c:469-491) then collapses the TWEAKED
             // mode when `!preserve_perms`. The chmod baseline is therefore
             // the entry's mode, NEVER the destination's tempfile mode -
             // reading the destination would feed back the `O_TMPFILE` 0o600
@@ -1815,7 +1815,7 @@ pub(super) fn apply_permissions_from_entry(
             let current_mode = current_meta.mode();
 
             // The exists split consumes the PRE-transfer destination stat
-            // (upstream receiver.c:1198-1209 judges `exists` by the basis
+            // (upstream receiver.c:1339-1351 judges `exists` by the basis
             // fd). When the caller tracked none (quick-check skip, public
             // `apply_metadata_from_file_entry` API), no rename happened and
             // the cached current stat IS the pre-transfer stat.
@@ -1831,7 +1831,7 @@ pub(super) fn apply_permissions_from_entry(
             if (new_mode & 0o7777) != (current_mode & 0o7777) {
                 // upstream: syscall.c:do_chmod_at() symlink-race-safe variant.
                 // Helper follows symlinked parents under `--keep-dirlinks` to
-                // mirror upstream `generator.c:1782`.
+                // mirror upstream `generator.c:2153`.
                 settle_mode_update(
                     chmod_path_honoring_keep_dirlinks(
                         destination,
@@ -1847,7 +1847,7 @@ pub(super) fn apply_permissions_from_entry(
             && !options.permissions()
             && entry.file_type().is_regular()
         {
-            // upstream: rsync.c:472-480 dest_mode() - `-E` without `-p` and
+            // upstream: rsync.c:477-485 dest_mode() - `-E` without `-p` and
             // without `--chmod` transfers only the executability bits from
             // source to destination, layered on top of the pre-transfer
             // destination mode (or the source-mode-masked-by-dflt-perms when
@@ -1880,7 +1880,7 @@ pub(super) fn apply_permissions_from_entry(
             if (current_meta.mode() & 0o7777) != destination_permissions {
                 // upstream: syscall.c:do_chmod_at() symlink-race-safe variant.
                 // Helper follows symlinked parents under `--keep-dirlinks` to
-                // mirror upstream `generator.c:1782`.
+                // mirror upstream `generator.c:2153`.
                 chmod_path_honoring_keep_dirlinks(
                     destination,
                     destination_permissions,
@@ -1933,7 +1933,7 @@ mod tests {
     /// its `%stat` reports the recorded ids, so judging faithfulness on it
     /// would drop a record the real inode still needs.
     ///
-    /// upstream: xattrs.c:1298 x_lstat(fname, &fst, &xst), then xattrs.c:1325
+    /// upstream: xattrs.c:1348 x_lstat(fname, &fst, &xst), then xattrs.c:1387
     /// compares `fst.st_uid` / `fst.st_gid`, never `xst`.
     #[cfg(all(unix, feature = "xattr"))]
     #[test]
@@ -2177,9 +2177,9 @@ mod tests {
     /// collapse, NOT the raw source mode, whenever `--perms` is off.
     ///
     /// Upstream mutates `file->mode = dest_mode(...)` when `!preserve_perms`
-    /// (generator.c:1856/1939) and feeds that collapsed mode into
+    /// (generator.c:2292/2377) and feeds that collapsed mode into
     /// `set_stat_xattr()`; the existing-file branch of `dest_mode()` returns the
-    /// destination's own permission bits (rsync.c:469-471), dropping the
+    /// destination's own permission bits (rsync.c:474-476), dropping the
     /// source's special/permission bits. A non-`-p` fake-super update over an
     /// existing destination that carried the raw source mode into `%stat` would
     /// diverge from upstream. This pins the mode source against `-p`:
@@ -2288,7 +2288,7 @@ mod tests {
     }
 
     /// upstream: `dest_mode()` only runs under `!preserve_perms`
-    /// (generator.c:1937), so with `-p` the link takes the sender's bits
+    /// (generator.c:2375), so with `-p` the link takes the sender's bits
     /// verbatim - no umask reduction, and no `--chmod`.
     #[test]
     fn symlink_target_mode_under_preserve_perms_is_the_source_bits_verbatim() {
@@ -2308,17 +2308,17 @@ mod tests {
                 symlink_target_mode(&link, 0o120000 | source, &with_chmod, None),
                 source,
                 "--chmod must not reach a link (upstream gates tweak_mode on \
-                 !S_ISLNK at flist.c:1966-1967); go-rwx would have given {:o}",
+                 !S_ISLNK at flist.c:2039-2040); go-rwx would have given {:o}",
                 source & 0o700
             );
         }
     }
 
-    /// upstream: rsync.c:470-480 - `dest_mode()`'s `exists` arm returns
+    /// upstream: rsync.c:475-485 - `dest_mode()`'s `exists` arm returns
     /// `(flist_mode & ~CHMOD_BITS) | (stat_mode & CHMOD_BITS)`, so a link that
-    /// was already there keeps its own bits and `BITS_EQUAL` at rsync.c:807
+    /// was already there keeps its own bits and `BITS_EQUAL` at rsync.c:838
     /// makes the chmod a no-op. `-E` cannot change that: its tweak is nested
-    /// under `S_ISREG(flist_mode)` (rsync.c:472).
+    /// under `S_ISREG(flist_mode)` (rsync.c:477).
     ///
     /// Both `-E` directions are exercised, because each fires only one of
     /// upstream's two branches and a fixture that trips neither would pass
@@ -2364,11 +2364,11 @@ mod tests {
         }
     }
 
-    /// upstream: rsync.c:481-485 - the new arm is
+    /// upstream: rsync.c:486-490 - the new arm is
     /// `flist_mode & (~CHMOD_BITS | dflt_perms)`. Two umask-independent
     /// consequences are pinned here: the mask can only remove bits the source
     /// had, and the special bits always drop out ("turn off special
-    /// permissions", rsync.c:482-483).
+    /// permissions", rsync.c:487-488).
     #[test]
     fn symlink_target_mode_new_link_masks_the_source_and_drops_special_bits() {
         let dir = test_support::create_tempdir();
@@ -2387,7 +2387,7 @@ mod tests {
     }
 
     /// `-E` alone must not synthesise a mode for a link: upstream's `-E` tweak
-    /// lives inside `dest_mode()` under `S_ISREG(flist_mode)` (rsync.c:472), so
+    /// lives inside `dest_mode()` under `S_ISREG(flist_mode)` (rsync.c:477), so
     /// a link under `-E` takes the plain arm, never an exec blend of the
     /// destination's bits with the source's.
     #[test]
@@ -2405,8 +2405,8 @@ mod tests {
         );
     }
 
-    /// upstream: generator.c:1974-1977 reads `sx.st.st_mode` BEFORE
-    /// `atomic_create` (generator.c:2002) deletes an obstacle, so a link that
+    /// upstream: generator.c:2375-2378 reads `sx.st.st_mode` BEFORE
+    /// `atomic_create` (generator.c:2446) deletes an obstacle, so a link that
     /// replaced one must feed `dest_mode()` the OBSTACLE's old bits, not the
     /// umask default the fresh `symlink(2)` left behind. `explicit` carries
     /// that pre-replace lstat; absent it, the current stat stands in; and a
@@ -2457,8 +2457,8 @@ mod tests {
     /// DO reach it (contrast with a link), and that the result excludes the
     /// during-transfer owner-rwx raise.
     ///
-    /// upstream: generator.c:1893 (`exists` judged by the pre-mkdir statret) +
-    /// rsync.c:464-486 dest_mode().
+    /// upstream: generator.c:2292 (`exists` judged by the pre-mkdir statret) +
+    /// rsync.c:469-491 dest_mode().
     #[test]
     fn directory_dest_mode_new_dir_masks_the_source_and_drops_special_bits() {
         let dir = test_support::create_tempdir();
@@ -2474,12 +2474,12 @@ mod tests {
             assert_eq!(got & !source, 0, "the mask can only remove bits");
         }
 
-        // upstream: rsync.c:482-483 - "turn off special permissions".
+        // upstream: rsync.c:487-488 - "turn off special permissions".
         let got = directory_dest_mode(&dest, 0o042755, &opts, None);
         assert_eq!(got & 0o7000, 0, "setgid/setuid/sticky must not survive");
     }
 
-    /// upstream: rsync.c:470-480 - the exists arm keeps the destination
+    /// upstream: rsync.c:475-485 - the exists arm keeps the destination
     /// directory's own permission bits; the raise/restore dance is the
     /// caller's business and must not leak into this value.
     #[test]
@@ -2504,10 +2504,10 @@ mod tests {
         std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).expect("unlock");
     }
 
-    /// upstream: flist.c:1970-1971 gates `tweak_mode()` on `!S_ISLNK`, so a
+    /// upstream: flist.c:2039-2040 gates `tweak_mode()` on `!S_ISLNK`, so a
     /// directory IS tweaked (with `is_dir` selecting the `D` clauses), and with
     /// `--perms` the tweaked mode passes through with no collapse
-    /// (generator.c:1856 runs only under `!preserve_perms`).
+    /// (generator.c:2292 runs only under `!preserve_perms`).
     #[test]
     fn directory_dest_mode_chmod_reaches_a_directory() {
         let dir = test_support::create_tempdir();
@@ -2532,13 +2532,13 @@ mod tests {
         assert_eq!(
             directory_dest_mode(&dest, 0o040755, &no_perms, None),
             0o700 & dflt,
-            "tweak FIRST, dest_mode() collapse SECOND (flist.c:1966-1967)"
+            "tweak FIRST, dest_mode() collapse SECOND (flist.c:2039-2040)"
         );
     }
 
     /// A regular placeholder whose recorded `%stat` names a FIFO, socket or
     /// device owned by the copier must keep that `%stat`: upstream builds the
-    /// compared mode from the ON-DISK type (xattrs.c:1314), so `S_IFREG` never
+    /// compared mode from the ON-DISK type (xattrs.c:1365), so `S_IFREG` never
     /// equals the recorded special type. Taking the type from the intended mode
     /// makes a FIFO or socket look faithful and silently drops its type.
     #[cfg(all(target_os = "linux", feature = "xattr"))]

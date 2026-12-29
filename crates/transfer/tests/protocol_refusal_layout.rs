@@ -1,14 +1,14 @@
 //! A protocol refusal prints upstream's two-line layout: the refusal itself on
 //! a bare line, then log_exit()'s `protocol incompatibility (code 2)` trailer.
 //!
-//! upstream: exclude.c:1924-1926 send_filter_list() - a rule that needs a
+//! upstream: exclude.c:1944-1946 send_filter_list() - a rule that needs a
 //! newer protocol than the one negotiated is `rprintf(FERROR, "filter rules are
 //! too modern for remote rsync.\n")` then `exit_cleanup(RERR_PROTOCOL)`. `-FF`
 //! adds a `dir-merge` rule, which has no protocol-28 spelling. Measured with
 //! 3.5.2 at both ends over a remote shell and against a 3.5.2 daemon: the same
 //! two lines on a push (`[sender=...]`) and a pull (`[Receiver=...]`), and
 //! nothing from the server, whose messages are framed to the departed client
-//! at protocol 28 (compat.c:653-654).
+//! at protocol 28 (compat.c:661-662).
 #![cfg(unix)]
 use std::fs;
 use std::path::Path;
@@ -60,7 +60,7 @@ fn normalised(out: &CliOutput) -> Vec<String> {
 }
 
 /// The client's own lines. An oc server still reports its EOF on its stderr
-/// where 3.5.2 frames it at protocol 28 (compat.c:653-654), so its
+/// where 3.5.2 frames it at protocol 28 (compat.c:661-662), so its
 /// `[server]` line is left out here; the 3.5.2-server cell holds the whole
 /// stream.
 fn client_lines(out: &CliOutput) -> Vec<String> {

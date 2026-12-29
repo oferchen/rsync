@@ -12,7 +12,7 @@
 //! pid whose parent is the daemon. Serving QUIC inside the parent again would
 //! add the endpoint threads to it and fail the thread count.
 //!
-//! upstream: socket.c:761-773 `start_accept_loop()` forks per connection from
+//! upstream: socket.c:762-774 `start_accept_loop()` forks per connection from
 //! a single-threaded parent.
 #![cfg(all(target_os = "linux", feature = "quic"))]
 

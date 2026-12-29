@@ -153,7 +153,7 @@ fn parse_range_source() {
 #[test]
 fn parse_pattern_source() {
     // `root` is universally present, so the name target resolves and the rule
-    // survives parse-time resolution (upstream uidlist.c:550-564).
+    // survives parse-time resolution (upstream uidlist.c:583-587).
     let mapping = NameMapping::parse(MappingKind::User, "test*:root").expect("parse mapping");
     assert_eq!(mapping.len(), 1);
 }
@@ -196,7 +196,7 @@ const UNRESOLVABLE_NAME: &str = "oc_rsync_nonexistent_map_target_00000000";
 
 #[test]
 fn parse_unknown_user_target_drops_rule_non_fatally() {
-    // upstream: uidlist.c:550-564 - an unknown --usermap target name is warned
+    // upstream: uidlist.c:583-587 - an unknown --usermap target name is warned
     // about once and the rule is skipped; parse still succeeds (non-fatal).
     let spec = format!("100:{UNRESOLVABLE_NAME}");
     let mapping = NameMapping::parse(MappingKind::User, &spec).expect("parse must not fail");
@@ -742,11 +742,11 @@ fn parse_target_empty_fails() {
     assert!(error.to_string().contains("No name found after colon"));
 }
 
-// Sender-name-keyed resolution (upstream recv_add_id, uidlist.c:255-270)
+// Sender-name-keyed resolution (upstream recv_add_id, uidlist.c:296-311)
 
 #[test]
 fn map_uid_named_matches_sender_name_not_receiver_lookup() {
-    // upstream: uidlist.c:257-261 - a NAME/WILD rule is compared against the
+    // upstream: uidlist.c:298-302 - a NAME/WILD rule is compared against the
     // name the SENDER transmitted, not a name re-derived from the raw id on the
     // receiver. The raw sender uid (1500) need not exist locally; the rule keys
     // on "deploy". Target 0 is numeric so the assertion needs no /etc/passwd.
@@ -769,7 +769,7 @@ fn map_uid_named_matches_sender_name_not_receiver_lookup() {
 
 #[test]
 fn map_uid_named_wildcard_matches_sender_name() {
-    // upstream: uidlist.c:256-258 - NFLAGS_WILD_NAME_MATCH uses wildmatch on the
+    // upstream: uidlist.c:297-299 - NFLAGS_WILD_NAME_MATCH uses wildmatch on the
     // transmitted name. `dep*` matches "deploy".
     let mapping = UserMapping::parse("dep*:0").unwrap();
     assert_eq!(
@@ -784,7 +784,7 @@ fn map_uid_named_wildcard_matches_sender_name() {
 
 #[test]
 fn map_uid_named_numeric_rule_keys_on_raw_id_regardless_of_name() {
-    // upstream: uidlist.c:262-267 - a numeric (max_id / exact-id) rule matches on
+    // upstream: uidlist.c:303-308 - a numeric (max_id / exact-id) rule matches on
     // the raw sender id, independent of the transmitted name. This is the case a
     // premature local-name F_OWNER rewrite would break (the id would no longer be
     // 1500 by the time the map ran).
@@ -847,7 +847,7 @@ fn map_gid_named_matches_sender_name_symmetric() {
 
 #[test]
 fn map_uid_named_empty_name_matcher_matches_nameless_id() {
-    // upstream: uidlist.c:252-253 + 259-261 - `if (!name) name = ""`, so an
+    // upstream: uidlist.c:293-294 + 259-261 - `if (!name) name = ""`, so an
     // empty-name matcher (`:7`) matches a nameless id and remaps it.
     let mapping = UserMapping::parse(":7").unwrap();
     assert_eq!(mapping.map_uid_named(4242, None, false).unwrap(), Some(7));
@@ -864,7 +864,7 @@ fn map_uid_named_empty_name_matcher_matches_nameless_id() {
 
 #[test]
 fn map_uid_named_first_match_wins() {
-    // upstream: uidlist.c:255-269 - recv_add_id breaks on the first matching
+    // upstream: uidlist.c:296-310 - recv_add_id breaks on the first matching
     // node; rules are stored in declaration order.
     let mapping = UserMapping::parse("dep*:1,deploy:2").unwrap();
     assert_eq!(

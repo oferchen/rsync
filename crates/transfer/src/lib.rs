@@ -276,8 +276,8 @@ fn compression_level_to_i32(level: compress::zlib::CompressionLevel) -> i32 {
 /// Each cluster goes through [`ParsedServerFlags::parse`], which stops at the
 /// first `e`: popt binds the rest of the cluster as the `-e` value, so a `z`
 /// among the capability letters is not the compress option.
-// upstream: options.c:server_options() - `z` (options.c:2963) precedes the
-// `e` + capability letters that maybe_add_e_option() (options.c:3202) appends.
+// upstream: options.c:server_options() - `z` (options.c:3452) precedes the
+// `e` + capability letters that maybe_add_e_option() (options.c:3770) appends.
 fn client_args_request_zlib(args: &[String]) -> bool {
     args.iter()
         .filter(|arg| arg.starts_with('-') && !arg.starts_with("--"))
@@ -289,8 +289,8 @@ fn client_args_request_zlib(args: &[String]) -> bool {
 /// (`token.c:93-98`).
 ///
 /// Upstream calls `init_compression_level()` from `parse_compress_choice(1)`
-/// (`compat.c:831`), which runs *after* `negotiate_the_strings()`
-/// (`compat.c:820`) has selected the codec. Only then is the meaning of a raw
+/// (`compat.c:856`), which runs *after* `negotiate_the_strings()`
+/// (`compat.c:845`) has selected the codec. Only then is the meaning of a raw
 /// level known: zlib/zlibx have `off_level == Z_NO_COMPRESSION` (`0`), so a
 /// literal `0` sets `do_compression = CPRES_NONE`; zstd/lz4 have
 /// `off_level == CLVL_NOT_SPECIFIED` and map a literal `0` to their default
@@ -332,7 +332,7 @@ fn negotiated_level_disables_compression(
 ///
 /// # Upstream Reference
 ///
-/// `exclude.c:1946-1947` / `exclude.c:1975-1976` -
+/// `exclude.c:1966-1967` / `exclude.c:1995-1996` -
 /// `receiver_wants_list = prune_empty_dirs || (delete_mode && (!delete_excluded || protocol_version >= 29))`
 pub(crate) const fn receiver_wants_filter_list(
     prune_empty_dirs: bool,
@@ -355,9 +355,9 @@ pub(crate) const fn receiver_wants_filter_list(
 ///
 /// # Upstream Reference
 ///
-/// - `exclude.c:1944-1949` - `send_filter_list()`: `f_out = -1` when
+/// - `exclude.c:1964-1969` - `send_filter_list()`: `f_out = -1` when
 ///   `local_server || (am_sender && !receiver_wants_list)`.
-/// - `exclude.c:1971-1983` - `recv_filter_list()`: the server reads when
+/// - `exclude.c:1991-2003` - `recv_filter_list()`: the server reads when
 ///   `am_sender || receiver_wants_list`.
 pub(crate) fn client_sends_filter_list(
     config: &ServerConfig,
@@ -399,8 +399,8 @@ pub(crate) fn client_sends_filter_list(
 ///
 /// # Upstream Reference
 ///
-/// `exclude.c:1903-1912` (`send_rules`); `exclude.c:1478-1481` (`parse_rule_tok`);
-/// `exclude.c:1951-1968` (`send_filter_list`, the CVS role/protocol gate).
+/// `exclude.c:1923-1932` (`send_rules`); `exclude.c:1478-1481` (`parse_rule_tok`);
+/// `exclude.c:1971-1988` (`send_filter_list`, the CVS role/protocol gate).
 fn wire_rule_crosses_wire(
     rule: &protocol::filters::FilterRuleWireFormat,
     client_is_sender: bool,
@@ -408,22 +408,22 @@ fn wire_rule_crosses_wire(
     protocol: protocol::ProtocolVersion,
 ) -> bool {
     if rule.cvs_origin {
-        // upstream: exclude.c:1951 send_filter_list() - `if (cvs_exclude && am_sender)`
+        // upstream: exclude.c:1971 send_filter_list() - `if (cvs_exclude && am_sender)`
         // adds the `-C` rules before send_rules(); a receiving client adds them
-        // only afterwards (exclude.c:1962-1967), so they never cross the wire.
+        // only afterwards (exclude.c:1982-1987), so they never cross the wire.
         if !client_is_sender {
             return false;
         }
-        // upstream: exclude.c:1952 send_filter_list() - the `:C` per-directory
+        // upstream: exclude.c:1972 send_filter_list() - the `:C` per-directory
         // merge is added to the transmitted list only when protocol_version >= 29;
-        // on a legacy peer it is kept local (exclude.c:1963-1964) instead.
+        // on a legacy peer it is kept local (exclude.c:1983-1984) instead.
         if matches!(rule.rule_type, protocol::filters::RuleType::DirMerge)
             && protocol.uses_old_prefixes()
         {
             return false;
         }
     }
-    // upstream: exclude.c:1904-1914 - a rule naming only this side is
+    // upstream: exclude.c:1924-1934 - a rule naming only this side is
     // LOCAL_RULE and stays home; naming both sides cancels the elision.
     if rule.sender_side != rule.receiver_side {
         return rule.sender_side != client_is_sender;
@@ -436,7 +436,7 @@ fn wire_rule_crosses_wire(
 
 /// Fatal diagnostic emitted when a filter rule cannot be represented on a
 /// pre-30 peer's wire, matching upstream `send_rules()` byte-for-byte
-/// (exclude.c:1925). oc's error layer appends the standard `(code 2) at ...`
+/// (exclude.c:1945). oc's error layer appends the standard `(code 2) at ...`
 /// trailer, mirroring upstream's `exclude.c(1926) [sender=<ver>]`.
 pub(crate) const TOO_MODERN_FILTER_RULES_MSG: &str =
     "filter rules are too modern for remote rsync.";
@@ -444,15 +444,15 @@ pub(crate) const TOO_MODERN_FILTER_RULES_MSG: &str =
 /// Reports whether the transmitted filter list is too modern for the peer and
 /// the transfer must abort, mirroring upstream `send_rules()`.
 ///
-/// Upstream `get_rule_prefix()` (exclude.c:1872-1876) returns NULL for a
+/// Upstream `get_rule_prefix()` (exclude.c:1892-1896) returns NULL for a
 /// perishable rule when building the wire form (`for_xfer`) at a protocol below
 /// 30 **and** the local side is the sender: the pre-30 wire has no `p` modifier,
-/// so the rule cannot be represented. `send_rules()` (exclude.c:1923-1927)
+/// so the rule cannot be represented. `send_rules()` (exclude.c:1943-1947)
 /// treats that NULL as fatal - it prints "filter rules are too modern for remote
 /// rsync." and calls `exit_cleanup(RERR_PROTOCOL)` (exit code 2) rather than
 /// silently dropping the rule. A receiver at a pre-30 protocol instead omits the
 /// `p` char and keeps the rule (the `else if (am_sender)` guard at
-/// exclude.c:1875 does not fire), so this predicate never aborts on a pull.
+/// exclude.c:1895 does not fire), so this predicate never aborts on a pull.
 ///
 /// The check runs over `wire_rules` - the rules that survive
 /// [`wire_rule_crosses_wire`] - because those are exactly the rules that reach
@@ -461,7 +461,7 @@ pub(crate) const TOO_MODERN_FILTER_RULES_MSG: &str =
 ///
 /// # Upstream Reference
 ///
-/// `exclude.c:1872-1876` (`get_rule_prefix`, the NULL return); `exclude.c:1923-1927`
+/// `exclude.c:1892-1896` (`get_rule_prefix`, the NULL return); `exclude.c:1943-1947`
 /// (`send_rules`, the fatal abort).
 fn perishable_rules_too_modern(
     wire_rules: &[protocol::filters::FilterRuleWireFormat],
@@ -486,8 +486,8 @@ fn perishable_rules_too_modern(
 ///
 /// # Upstream Reference
 ///
-/// `exclude.c:1824-1885` (`get_rule_prefix`, NULL at :1833, :1876, :1879);
-/// `exclude.c:1921-1926` (`send_rules`, the fatal abort).
+/// `exclude.c:1844-1905` (`get_rule_prefix`, NULL at :1853, :1896, :1899);
+/// `exclude.c:1941-1946` (`send_rules`, the fatal abort).
 fn filter_rules_too_modern(
     wire_rules: &[protocol::filters::FilterRuleWireFormat],
     client_is_sender: bool,
@@ -506,7 +506,7 @@ fn filter_rules_too_modern(
         if matches!(rule.rule_type, RuleType::Clear) {
             return false;
         }
-        // upstream: exclude.c:1868-1871 - `r` is written below protocol 29 only
+        // upstream: exclude.c:1888-1891 - `r` is written below protocol 29 only
         // for a --delete-excluded sender; a protect/risk rule carries
         // FILTRULE_RECEIVER_SIDE implicitly.
         let writes_receiver_side = client_is_sender
@@ -534,9 +534,9 @@ fn filter_rules_too_modern(
 ///
 /// # Upstream Reference
 ///
-/// - `exclude.c:1888-1941` - `send_rules()`: elision, then the fatal
+/// - `exclude.c:1908-1961` - `send_rules()`: elision, then the fatal
 ///   `get_rule_prefix()` NULL check, then `if (f_out < 0) continue`.
-/// - `exclude.c:1944-1956` - `send_filter_list()`: `f_out = -1` when
+/// - `exclude.c:1964-1976` - `send_filter_list()`: `f_out = -1` when
 ///   `am_sender && !receiver_wants_list`, yet `send_rules()` still runs.
 fn send_client_filter_list<W: Write>(
     writer: &mut W,
@@ -551,7 +551,7 @@ fn send_client_filter_list<W: Write>(
         .filter(|rule| wire_rule_crosses_wire(rule, client_is_sender, delete_excluded, protocol))
         .map(|rule| {
             let mut rule = rule.clone();
-            // upstream: compat.c:812-816 - the implied relative --partial-dir
+            // upstream: compat.c:828-832 - the implied relative --partial-dir
             // exclude is perishable only for a receiver or at protocol >= 30,
             // so a pre-30 sender sends it as a plain directory exclude.
             if rule.implied_partial_dir {
@@ -560,7 +560,7 @@ fn send_client_filter_list<W: Write>(
             // upstream: exclude.c:1498-1500 get_cvs_excludes() - the built-in
             // default_cvsignore() list is perishable only at protocol >= 30.
             // It is parsed from send_filter_list() once the protocol is known
-            // (exclude.c:1951-1954), so a pre-30 `-C` push sends plain excludes.
+            // (exclude.c:1971-1974), so a pre-30 `-C` push sends plain excludes.
             // oc builds the list before negotiation; drop the flag here.
             if rule.cvs_origin && !protocol.supports_perishable_modifier() {
                 rule.perishable = false;
@@ -569,7 +569,7 @@ fn send_client_filter_list<W: Write>(
         })
         .collect();
     if filter_rules_too_modern(&wire_rules, client_is_sender, delete_excluded, protocol) {
-        // upstream: exclude.c:1924-1926 send_rules() - exit_cleanup(RERR_PROTOCOL).
+        // upstream: exclude.c:1944-1946 send_rules() - exit_cleanup(RERR_PROTOCOL).
         return Err(protocol::protocol_violation(TOO_MODERN_FILTER_RULES_MSG));
     }
     if send {
@@ -584,11 +584,11 @@ fn send_client_filter_list<W: Write>(
 /// Upstream rsync activates multiplex output differently depending on
 /// the execution context:
 ///
-/// - **Server mode** (`--server`): always for protocol >= 23 (main.c:1309-1310).
-/// - **Client sender** (push): always for protocol >= 30 (main.c:1374-1375).
+/// - **Server mode** (`--server`): always for protocol >= 23 (main.c:1423-1424).
+/// - **Client sender** (push): always for protocol >= 30 (main.c:1496-1497).
 /// - **Client receiver** (pull): when `need_messages_from_generator` is set
-///   (main.c:1422-1423). Upstream sets this unconditionally for protocol >= 30
-///   (compat.c:788), so the client always activates multiplex output for pull.
+///   (main.c:1540-1541). Upstream sets this unconditionally for protocol >= 30
+///   (compat.c:813), so the client always activates multiplex output for pull.
 fn requires_multiplex_output(
     client_mode: bool,
     _role: ServerRole,
@@ -597,9 +597,9 @@ fn requires_multiplex_output(
 ) -> bool {
     if client_mode {
         // upstream: the sender activates multiplex output at protocol >= 30
-        // (main.c:1374) and the receiver when need_messages_from_generator is
-        // set (main.c:1418), which is unconditional for protocol >= 30
-        // (compat.c:788).
+        // (main.c:1496) and the receiver when need_messages_from_generator is
+        // set (main.c:1540), which is unconditional for protocol >= 30
+        // (compat.c:813).
         protocol.supports_generator_messages()
     } else {
         protocol.supports_multiplex_io()
@@ -611,14 +611,14 @@ fn requires_multiplex_output(
 /// Returns `Some` only when the local role is the sender
 /// ([`ServerRole::Generator`], i.e. an SSH `--server --sender`, a client push,
 /// or a daemon-sender on a pull) and a non-zero `--bwlimit` is in effect. The
-/// receiver always returns `None`: upstream `main.c:1096` sets
+/// receiver always returns `None`: upstream `main.c:1176` sets
 /// `bwlimit_writemax = 0` on the receiver, so it never paces its own writes. A
 /// `None` result makes the sender's socket writer a zero-overhead passthrough.
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:1096` - the receiver disables its own bwlimit.
-/// - `io.c:952-953,979-980` / `options.c:2546-2548` - the sender clamps each write to
+/// - `main.c:1176` - the receiver disables its own bwlimit.
+/// - `io.c:1022-1023,1049-1050` / `options.c:3026-3028` - the sender clamps each write to
 ///   `bwlimit_writemax` then `sleep_for_bwlimit(n)`.
 fn sender_bandwidth_limiter(config: &ServerConfig) -> Option<bandwidth::BandwidthLimiter> {
     if config.role != ServerRole::Generator {
@@ -677,11 +677,11 @@ pub fn run_server_stdio<'p>(
 
 /// [`run_server_stdio`] over the process's own standard input and output
 /// descriptors, which the transport core polls together (upstream:
-/// main.c:1304-1305 sets both non-blocking for perform_io()).
+/// main.c:1418-1419 sets both non-blocking for perform_io()).
 ///
 /// `stdin` and `stdout` are handles on descriptors 0 and 1. Every byte from
 /// the version exchange on crosses the one transport core, so `--timeout`
-/// bounds the handshake as well as the transfer (upstream: io.c:335
+/// bounds the handshake as well as the transfer (upstream: io.c:341
 /// safe_read() checks it too).
 ///
 /// # Errors
@@ -726,7 +726,7 @@ pub fn run_server_fds<'p>(
 }
 
 /// The role name `--timeout` reports, as upstream's who_am_i() does before the
-/// receiver side forks (upstream: rsync.c:991-994).
+/// receiver side forks (upstream: rsync.c:1078-1081).
 fn io_timeout_who(role: ServerRole) -> &'static str {
     match role {
         ServerRole::Generator => "sender",
@@ -739,7 +739,7 @@ fn io_timeout_who(role: ServerRole) -> &'static str {
 /// file list. Every refusal exits `RERR_SYNTAX`; a switch resets `am_root`
 /// to the new uid's verdict.
 ///
-/// upstream: main.c:1393, main.c:1428 - `become_copy_as_user()` in `client_run()`
+/// upstream: main.c:1511, main.c:1546 - `become_copy_as_user()` in `client_run()`
 fn become_copy_as_client(config: &mut ServerConfig) -> io::Result<()> {
     let Some(spec) = config.connection.copy_as.as_deref() else {
         return Ok(());
@@ -757,7 +757,7 @@ fn server_stdio_handshake(
     stdin: &mut dyn Read,
     stdout: &mut dyn Write,
 ) -> io::Result<HandshakeResult> {
-    // upstream: compat.c:603-605 - the non-local server reconciles the client's
+    // upstream: compat.c:608-610 - the non-local server reconciles the client's
     // pre-release subprotocol (carried in its `-e` capability string) before it
     // writes its protocol version. For a stock release peer this is a no-op and
     // the version exchange is byte-identical to a plain `perform_handshake`.
@@ -766,7 +766,7 @@ fn server_stdio_handshake(
         .unwrap_or_else(|| i32::from(protocol::ProtocolVersion::NEWEST.as_u8()));
     let mut handshake =
         perform_server_handshake(stdin, stdout, &config.flag_string, protocol_version)?;
-    // upstream: options.c:2575 - the server's own `parse_arguments()` run over
+    // upstream: options.c:2991 - the server's own `parse_arguments()` run over
     // the argv the client forwarded ends in `set_io_timeout(io_timeout)`, so a
     // `--timeout=N` on the client arms this process too. The CLI's server-mode
     // parser lands the value in `connection.io_timeout`; carrying it onto the
@@ -831,9 +831,9 @@ pub fn run_server_with_handshake<W: Write>(
 ///
 /// Supplied by the daemon (via [`ServerTransferHooks`]) whenever it has a log
 /// sink. Diagnostics reach the sink regardless of `transfer logging`, since
-/// upstream's `rwrite()` logs on `am_daemon` alone (`log.c:392`); per-entry
+/// upstream's `rwrite()` logs on `am_daemon` alone (`log.c:588`); per-entry
 /// rows are collected only when `transfer_logging` is set. `format_has_i`
-/// mirrors upstream's `logfile_format_has_i` (`clientserver.c:830`): the daemon
+/// mirrors upstream's `logfile_format_has_i` (`clientserver.c:866`): the daemon
 /// logs non-transfer items (dirs, up-to-date files) only when the `log format`
 /// contains a `%i` escape, while transferred files are always logged.
 pub struct DaemonLog {
@@ -860,24 +860,24 @@ pub struct ServerTransferHooks<'p, 'i> {
     pub itemize: Option<&'i mut dyn ItemizeCallback>,
     /// Re-applies a daemon-advertised `MSG_IO_TIMEOUT` to the live socket.
     /// `Some` only on the daemon-pull (client receiver) path.
-    /// upstream: io.c:1757 `read_a_msg()` case `MSG_IO_TIMEOUT`.
+    /// upstream: io.c:1862 `read_a_msg()` case `MSG_IO_TIMEOUT`.
     pub io_timeout_reapply: Option<IoTimeoutReapply>,
     /// Per-entry daemon transfer-log hook. `Some` only when a daemon module has
     /// `transfer logging = yes`; drives the per-file `log_item(FLOG)` writes.
     pub daemon_log: Option<DaemonLog>,
     /// Caller-owned counter for the raw bytes read once `setup_protocol` is
     /// done, so the caller can name them when the transfer fails.
-    /// upstream: io.c:938 counts `stats.total_read` only through perform_io,
-    /// which setup_protocol's reads bypass (io.c:2158-2161, main.c:1308).
+    /// upstream: io.c:1002 counts `stats.total_read` only through perform_io,
+    /// which setup_protocol's reads bypass (io.c:2293-2296, main.c:1422).
     pub bytes_read: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Marked when a pulling client crosses upstream's receiver/generator
     /// fork, so the caller can name the role that reports a failure.
-    /// upstream: main.c:1077 `do_recv()`.
+    /// upstream: main.c:1141 `do_recv()`.
     pub fork_point: Option<Arc<ForkPoint>>,
     /// Renders the lines a daemon sender reports for a fatal failure with the
     /// given `RERR_*`. `Some` only on the daemon path, whose messages go to
     /// the client as `MSG_ERROR` frames ahead of its `MSG_ERROR_EXIT`.
-    /// upstream: clientserver.c:1182 `msgs2stderr = 0`, log.c:1025-1051 log_exit()
+    /// upstream: clientserver.c:1218 `msgs2stderr = 0`, log.c:1220-1246 log_exit()
     pub fatal_report: Option<&'p FatalReport<'p>>,
 }
 
@@ -891,7 +891,7 @@ pub type FatalReport<'a> = dyn Fn(&io::Error, i32) -> Vec<Vec<u8>> + Sync + 'a;
 /// is the client receiver of a daemon transfer
 /// (`config.connection.client_mode && role == Receiver`) and a hook is supplied,
 /// the demultiplexer adopts a daemon-advertised timeout and re-applies it to the
-/// live socket, mirroring upstream `io.c:1757` (`read_a_msg()`). Every other caller passes
+/// live socket, mirroring upstream `io.c:1862` (`read_a_msg()`). Every other caller passes
 /// `None` through the thin wrapper above, so the default path is unchanged and
 /// wire-identical.
 #[cfg_attr(feature = "tracing", instrument(skip(stdin, stdout, hooks), fields(role = ?config.role, protocol = %handshake.protocol)))]
@@ -916,9 +916,9 @@ pub fn run_server_with_handshake_adopting<W: Write>(
 /// The handshake has already happened; whatever its reader buffered past the
 /// greeting travels in `handshake.buffered` and is served first. Protocol
 /// setup reads exactly what it parses, then input buffering starts (upstream:
-/// main.c:1308 start_server() -> setup_protocol(), io.c:1573
+/// main.c:1422 start_server() -> setup_protocol(), io.c:1681
 /// io_start_buffering_in()), and from there every read and write goes through
-/// one transport core (upstream: io.c:647 perform_io()).
+/// one transport core (upstream: io.c:1118 perform_io()).
 ///
 /// # Errors
 ///
@@ -956,7 +956,7 @@ fn run_server_on_core(
         fork_point,
         fatal_report,
     } = hooks;
-    // upstream: options.c:2606-2616 - `--append` implies `--inplace`, applied by the
+    // upstream: options.c:3031-3041 - `--append` implies `--inplace`, applied by the
     // same parse_arguments() every peer runs. This is the one path shared by
     // the client's in-process half, the `--server` process and the daemon, so
     // the implication lands before setup_protocol()'s protocol < 29 checks.
@@ -970,7 +970,7 @@ fn run_server_on_core(
     let mut stdin = iobuf::CoreReader::new(&core);
     let mut stdout = iobuf::CoreWriter::new(&core);
 
-    // upstream: main.c:1308 start_server() → setup_protocol(f_out, f_in)
+    // upstream: main.c:1422 start_server() → setup_protocol(f_out, f_in)
     // Performs compat flags exchange + capability negotiation in RAW mode,
     // before multiplex activation.
     let is_server = !config.connection.client_mode;
@@ -981,7 +981,7 @@ fn run_server_on_core(
 
     // upstream: compat.c - do_compression is set by -z (short option) or by
     // --new-compress, --old-compress, --compress-choice=ALGO (long options).
-    // upstream: options.c:2964 only puts 'z' in argstr for CPRES_ZLIB.
+    // upstream: options.c:3453 only puts 'z' in argstr for CPRES_ZLIB.
     // For zlibx, zstd, lz4, upstream sends long options instead.
     let (do_compression, compress_choice) = if config.connection.client_mode {
         // upstream: compat.c - client knows its own compress_choice from CLI args.
@@ -995,7 +995,7 @@ fn run_server_on_core(
 
         let has_z = client_args_request_zlib(args);
 
-        // upstream: options.c:3059-3064 - long options for non-ZLIB compression:
+        // upstream: options.c:3548-3553 - long options for non-ZLIB compression:
         //   CPRES_ZLIBX → --new-compress
         //   CPRES_ZLIB with explicit choice → --old-compress
         //   other (zstd/lz4) → --compress-choice=ALGO
@@ -1018,21 +1018,21 @@ fn run_server_on_core(
         // compression intent from the parsed flag string (`config.flags.compress`
         // for `-z`) and the explicit `--compress-choice` / `--new-compress` /
         // `--old-compress` long options preserved on `config.connection`.
-        // upstream: options.c:2833 server_options() emits `-z` in the
+        // upstream: options.c:3321 server_options() emits `-z` in the
         // compact arg string for CPRES_ZLIB, and the long-form variants for
         // other algorithms. Both flow through to ServerConfig here.
         let choice = config.connection.compress_choice.map(|algo| algo.as_str());
         (config.flags.compress || choice.is_some(), choice)
     };
 
-    // upstream: options.c:2174-2176 - a `--compress-level` alone turns
+    // upstream: options.c:2460-2462 - a `--compress-level` alone turns
     // compression on (CPRES_AUTO), with the codec left to negotiation.
     let do_compression = do_compression || config.connection.compression_level.is_some();
-    // upstream: compat.c:548 - compression vstrings are only exchanged when
+    // upstream: compat.c:553 - compression vstrings are only exchanged when
     // do_compression is active AND no explicit compress_choice was given.
     // When --compress-choice=ALGO is specified, both sides know the algorithm
     // and skip the vstring negotiation for compression.
-    // upstream: compat.c:188 get_nni_by_name() - the lookup is case-insensitive.
+    // upstream: compat.c:192 get_nni_by_name() - the lookup is case-insensitive.
     let compress_choice_algo = compress_choice
         .map(|name| protocol::CompressionAlgorithm::parse(&name.to_ascii_lowercase()))
         .transpose()
@@ -1043,20 +1043,20 @@ fn run_server_on_core(
             )
         })?;
 
-    // upstream: compat.c:163-179 set_allow_inc_recurse() - the server grants
+    // upstream: compat.c:167-183 set_allow_inc_recurse() - the server grants
     // INC_RECURSE in either direction, gated only on the transfer options.
     let allow_inc_recurse = config.allows_inc_recurse();
 
     // In SSH server mode (client_args is None), pass the compact flag string
     // so setup_protocol can extract the `-e.xxx` capability string from it.
-    // upstream: compat.c:165-166 - `client_info = shell_cmd` for SSH mode.
+    // upstream: compat.c:170-171 - `client_info = shell_cmd` for SSH mode.
     let flag_str_ref = if handshake.client_args.is_none() && is_server {
         Some(config.flag_string.as_str())
     } else {
         None
     };
 
-    // upstream: options.c:92,781 - do_compression_level is CLVL_NOT_SPECIFIED
+    // upstream: options.c:97,829 - do_compression_level is CLVL_NOT_SPECIFIED
     // unless the user passed --compress-level=N. The NSTR compress summary
     // renders it verbatim, so map an absent override to CLVL_NOT_SPECIFIED.
     let compression_level = config
@@ -1078,15 +1078,15 @@ fn run_server_on_core(
         checksum_seed: config.checksum_seed,
         allow_inc_recurse,
         options_allow_inc_recurse: config.allows_inc_recurse(),
-        // upstream: compat.c:771-773 - abort when --crtimes is requested but the
+        // upstream: compat.c:787-789 - abort when --crtimes is requested but the
         // negotiated peer lacks CF_VARINT_FLIST_FLAGS (rsync < 3.2.0).
         preserve_crtimes: config.flags.crtimes,
-        // upstream: compat.c:413-415 getenv_nstr() - the recording client sets
+        // upstream: compat.c:417-419 getenv_nstr() - the recording client sets
         // `write_batch`; a server is told only by `--only-write-batch=X`, which
-        // a push forwards to its receiver (options.c:3091-3092).
+        // a push forwards to its receiver (options.c:3586-3587).
         write_batch: batch.is_some() || config.flags.only_write_batch,
     };
-    // upstream: compat.c:664-714 - every peer refuses options the negotiated
+    // upstream: compat.c:671-730 - every peer refuses options the negotiated
     // protocol cannot carry before any further exchange. `local_server` is
     // only set for a local copy, which oc runs through the engine instead.
     setup::refuse_unsupported_options(
@@ -1104,7 +1104,7 @@ fn run_server_on_core(
     )?;
     let setup_result = setup::setup_protocol(&mut stdout, &mut stdin, &setup_config)?;
 
-    // upstream: main.c:1360-1368 start_server() - fd 2 is set blocking only
+    // upstream: main.c:1478-1486 start_server() - fd 2 is set blocking only
     // after setup_protocol(), once ssh is done twiddling its descriptors. Like
     // upstream's void set_blocking(), a failure here is not an error.
     if is_server {
@@ -1121,9 +1121,9 @@ fn run_server_on_core(
     handshake.compat_flags = setup_result.compat_flags;
     handshake.checksum_seed = setup_result.checksum_seed;
 
-    // upstream: compat.c:840 parse_compress_choice(1) -> token.c:55
+    // upstream: compat.c:856 parse_compress_choice(1) -> token.c:55
     // init_compression_level(), which runs AFTER negotiate_the_strings()
-    // (compat.c:820) and "might turn compression off". The meaning of
+    // (compat.c:845) and "might turn compression off". The meaning of
     // `--compress-level=0` depends on the codec's off_level, pinned or
     // negotiated, so it can only be resolved here. zlib/zlibx have
     // off_level 0, so a literal 0 sets do_compression = CPRES_NONE and the
@@ -1132,7 +1132,7 @@ fn run_server_on_core(
     // off case needs handling: every non-off level already reaches the encoder
     // correctly through the negotiated codec's own clamp. This runs identically
     // on both peers (each holds the negotiated codec and the forwarded
-    // do_compression_level, options.c:2931), so the framing decision stays
+    // do_compression_level, options.c:3485), so the framing decision stays
     // symmetric.
     if do_compression
         && let Some(negotiated) = handshake.negotiated_algorithms.as_mut()
@@ -1142,10 +1142,10 @@ fn run_server_on_core(
         config.connection.compression_level = None;
     }
 
-    // upstream: compat.c:798-799 - CF_INPLACE_PARTIAL_DIR sets inplace_partial
+    // upstream: compat.c:814-815 - CF_INPLACE_PARTIAL_DIR sets inplace_partial
     // for every role. Only the receiver also requires a partial dir
-    // (receiver.c:1153); the sender's updating_basis_file (sender.c:629) does
-    // not, because a pull client never forwards --partial-dir (options.c:3062)
+    // (receiver.c:1294); the sender's updating_basis_file (sender.c:688) does
+    // not, because a pull client never forwards --partial-dir (options.c:3622)
     // yet still writes its partial-dir resume in place.
     if let Some(flags) = setup_result.compat_flags
         && flags.contains(protocol::CompatibilityFlags::INPLACE_PARTIAL_DIR)
@@ -1153,17 +1153,17 @@ fn run_server_on_core(
         config.write.inplace_partial = true;
     }
 
-    // upstream: compat.c:743,758 - CF_AVOID_XATTR_OPTIM only signals
+    // upstream: compat.c:759,783 - CF_AVOID_XATTR_OPTIM only signals
     // "avoid the xattr hardlink optimization" (want_xattr_optim) and is
     // gated on protocol_version >= 31. Its absence does NOT mean the peer
     // lacks xattr support: proto-30 peers (rsync 3.0.x) never define the
     // flag yet fully preserve xattrs, and the 'x' capability that drives it
-    // is emitted unconditionally (options.c:3229). A remote genuinely built
+    // is emitted unconditionally (options.c:3799). A remote genuinely built
     // without SUPPORT_XATTRS rejects -X at option-parse time instead. So we
     // must NOT disable xattr preservation here - doing so half-disabled the
     // sender and desynced the proto-30 flist ("xa index out of range").
 
-    // upstream: options.c:2007-2032 - when compiled without SUPPORT_ACLS or
+    // upstream: options.c:2292-2317 - when compiled without SUPPORT_ACLS or
     // SUPPORT_XATTRS, the server rejects -A/-X from the client.
     // Deviation from upstream: oc clears the feature-gated flags and warns
     // instead of failing, so the transfer proceeds without that metadata type.
@@ -1183,21 +1183,21 @@ fn run_server_on_core(
     // Flush raw-mode data before wrapping in multiplexed writer.
     stdout.flush()?;
 
-    // upstream: io.c:647 perform_io() - every byte in or out crosses one core,
-    // which owns the fixed 32KB iobuf.in (io.c:1587, never resized: io.c:663)
+    // upstream: io.c:1118 perform_io() - every byte in or out crosses one core,
+    // which owns the fixed 32KB iobuf.in (io.c:1695, never resized: io.c:702)
     // beneath the multiplex demuxer, so no decoder touches the descriptor
-    // (io.c:314), and which counts raw transport reads below the demuxer and
-    // token decompression, as upstream's `stats.total_read` (io.c:938).
+    // (io.c:320), and which counts raw transport reads below the demuxer and
+    // token decompression, as upstream's `stats.total_read` (io.c:1002).
     let bytes_received_counter = bytes_read.unwrap_or_default();
     iobuf::Core::start_buffering(&core, std::sync::Arc::clone(&bytes_received_counter));
     let mut reader = reader::ServerReader::new_plain(stdin);
 
-    // upstream: io.c:1757-1758 - only the client receiver adopts a
+    // upstream: io.c:1862-1863 - only the client receiver adopts a
     // daemon-advertised MSG_IO_TIMEOUT (`am_server || am_generator` treat it as
     // an invalid message). The re-apply hook is supplied only on the daemon-pull
     // path, so its presence plus the client-receiver role gates adoption exactly
     // as upstream does. The client's own --timeout is the current value the
-    // adoption test compares against (upstream io.c:1771 `!io_timeout || io_timeout > val`).
+    // adoption test compares against (upstream io.c:1876 `!io_timeout || io_timeout > val`).
     if let Some(reapply) = io_timeout_reapply
         && config.connection.client_mode
         && config.role == crate::role::ServerRole::Receiver
@@ -1205,13 +1205,13 @@ fn run_server_on_core(
         reader.enable_io_timeout_adoption(handshake.io_timeout.map(|secs| secs as u32), reapply);
     }
 
-    // upstream: io.c:1785 MSG_DELETED -> log.c:1002-1010 log_delete() - the client
+    // upstream: io.c:1890 MSG_DELETED -> log.c:1197-1205 log_delete() - the client
     // (a push client is the sender/generator role) renders each MSG_DELETED the
     // remote receiver forwards, gating on its own info=del / itemize verbosity.
     // Capture the gate now, on the setup thread where the verbosity
     // thread-local is valid, so the read loop never depends on its own
     // thread's state. `-v` sets INFO_GTE(DEL, 1)
-    // (options.c:257), so verbose_level covers the common case even if the
+    // (options.c:282), so verbose_level covers the common case even if the
     // read loop runs elsewhere; --info=del without -v is caught by info_gte.
     if config.connection.client_mode && config.role == crate::role::ServerRole::Generator {
         reader.enable_deleted_render(reader::DeletedRender {
@@ -1221,11 +1221,11 @@ fn run_server_on_core(
         });
     }
 
-    // upstream: io.c:977 - stats.total_written counts every byte the raw
+    // upstream: io.c:1047 - stats.total_written counts every byte the raw
     // descriptor accepts, multiplex frame headers included, in perform_io();
-    // the sender samples it at its handle_stats point (main.c:334-335) and
+    // the sender samples it at its handle_stats point (main.c:356-357) and
     // reports it as "Total bytes sent". Only the sender paces its outbound
-    // writes; the receiver sets `bwlimit_writemax = 0` (upstream: main.c:1096).
+    // writes; the receiver sets `bwlimit_writemax = 0` (upstream: main.c:1176).
     // On this server body that is the Generator role
     // (SSH `--server --sender`, a client push, or a daemon-sender on a pull).
     let bytes_sent_counter = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -1235,7 +1235,7 @@ fn run_server_on_core(
         sender_bandwidth_limiter(&config),
     );
 
-    // upstream: log.c:437-446 rwrite() - a server frames each diagnostic for
+    // upstream: log.c:626-635 rwrite() - a server frames each diagnostic for
     // its peer the moment it is produced. Installed before the writer exists
     // so the multiplex writer it becomes sends the queue in production order.
     let _peer_diagnostics = (!config.connection.client_mode).then(|| {
@@ -1253,8 +1253,8 @@ fn run_server_on_core(
     );
     if mplex_out {
         writer = writer.activate_multiplex()?;
-        // upstream: log.c:437 - a server routes its diagnostic lines by
-        // msgs2stderr, resolved once the protocol is known (compat.c:653-654).
+        // upstream: log.c:626 - a server routes its diagnostic lines by
+        // msgs2stderr, resolved once the protocol is known (compat.c:661-662).
         if !config.connection.client_mode {
             writer.set_message_routing(
                 writer::MessageRoute::resolve(config.connection.msgs2stderr, handshake.protocol),
@@ -1267,7 +1267,7 @@ fn run_server_on_core(
     }
 
     // upstream: io.c:set_io_timeout() derives allowed_lull = (io_timeout + 1) / 2
-    // (io.c:1299). Once configured, the generator/sender loop emits an empty
+    // (io.c:1395). Once configured, the generator/sender loop emits an empty
     // MSG_DATA keepalive during an I/O lull so the peer's timeout does not fire.
     // Without --timeout there is no lull tracking and the wire stays identical.
     if let Some(timeout_secs) = handshake.io_timeout {
@@ -1275,7 +1275,7 @@ fn run_server_on_core(
         let allowed_lull = std::time::Duration::from_secs(timeout_secs.div_ceil(2));
         writer.set_allowed_lull(Some(allowed_lull));
         // upstream: the sender's reads queue a keepalive while nothing has
-        // been written (io.c:933-936 with last_io_out still 0, io.c:113).
+        // been written (io.c:997-1000 with last_io_out still 0, io.c:116).
         // The receiving side's generator starts unwritten too, but its pokes
         // come from its per-entry checks and file-list waits
         // (receiver::loopchk), not from reads of the delta stream.
@@ -1297,7 +1297,7 @@ fn run_server_on_core(
             client_sends_filter_list(&config, handshake.protocol),
         )?;
     }
-    // upstream: main.c:1430-1435 - after sending filter list, forward
+    // upstream: main.c:1548-1553 - after sending filter list, forward
     // pre-read --files-from data to the remote daemon's generator so it
     // can build the file list from the forwarded filenames.
     // This applies only in client-mode pull (Receiver), where the daemon's
@@ -1306,10 +1306,10 @@ fn run_server_on_core(
         && config.role == ServerRole::Receiver
         && let Some(data) = config.connection.files_from_data.take()
     {
-        // upstream: io.c:1405 start_filesfrom_forwarding - below protocol 31
+        // upstream: io.c:1494 start_filesfrom_forwarding - below protocol 31
         // the client-receiver forwards its files-from names un-multiplexed
         // (MPLX_TO_BUFFERED). At protocol 30 the client's output IS
-        // multiplexed (need_messages_from_generator, main.c:1418-1419), so
+        // multiplexed (need_messages_from_generator, main.c:1540-1541), so
         // without this bypass the names would be MSG_DATA-framed while a
         // real upstream sender reads them raw. At protocol >= 31 they stay
         // framed; below 30 the stream is already plain so both paths match.
@@ -1324,7 +1324,7 @@ fn run_server_on_core(
         become_copy_as_client(&mut config)?;
     }
 
-    // upstream: main.c:1311-1316 - `if (am_daemon && io_timeout &&
+    // upstream: main.c:1425-1430 - `if (am_daemon && io_timeout &&
     // protocol_version >= 31) send_msg_int(MSG_IO_TIMEOUT, io_timeout)`. The
     // gate is `am_daemon`, not "server": an SSH server process has an
     // `io_timeout` of its own once the client forwards `--timeout`, and it must
@@ -1344,7 +1344,7 @@ fn run_server_on_core(
     // but before file list data flows. The callback writes the batch header with
     // negotiated protocol values, then the recorder is attached at the multiplex layer.
     let mut chained_reader = reader;
-    // upstream: main.c:377-387 - a client sender writes the batch stats trailer
+    // upstream: main.c:399-409 - a client sender writes the batch stats trailer
     // straight to `batch_fd`, so keep a second handle on the batch file for the
     // generator role. `None` on a pull: there the whole trailer arrives over the
     // wire and the read tee already records it.
@@ -1380,16 +1380,16 @@ fn run_server_on_core(
     let over_daemon_socket = config.connection.is_daemon_connection;
     let death_log = daemon_log.as_ref().map(|dl| dl.log.clone());
     let role = config.role;
-    // upstream: main.c:1077 - the receiving side forks once its file list is
+    // upstream: main.c:1141 - the receiving side forks once its file list is
     // in; where a failure struck decides who answers the peer's exit frame.
     let fork_point = fork_point.unwrap_or_default();
 
     let outcome: ServerResult = 'dispatch: {
         match config.role {
             ServerRole::Receiver => {
-                // upstream: main.c:1198-1199 do_server_recv() - only a server
+                // upstream: main.c:1308-1309 do_server_recv() - only a server
                 // receiver prints this. Its argc still counts the chdir slot,
-                // the `.` that do_cmd() always sends (main.c:630) and the
+                // the `.` that do_cmd() always sends (main.c:652) and the
                 // server argv parse has already consumed from `config.args`.
                 if !client_mode {
                     logging::debug_log!(
@@ -1401,7 +1401,7 @@ fn run_server_on_core(
                     );
                 }
                 let mut ctx = ReceiverContext::new(&handshake, config, pipeline);
-                // upstream: receiver.c:823 - a daemon receiver's `itemizing` is
+                // upstream: receiver.c:870 - a daemon receiver's `itemizing` is
                 // `logfile_format_has_i`, and every processed entry reaches
                 // `maybe_log_item()`/`log_item(FLOG)` for the module log file. Arm
                 // the per-entry FLOG collection before the transfer runs.
@@ -1411,11 +1411,11 @@ fn run_server_on_core(
                         ctx.enable_daemon_log(dl.format_has_i);
                     }
                 }
-                // upstream: flist.c:3141/3334 - recv_file_list() measures its span
+                // upstream: flist.c:3233/3437 - recv_file_list() measures its span
                 // against the raw read counter to accumulate stats.flist_size.
                 ctx.set_raw_read_counter(std::sync::Arc::clone(&bytes_received_counter));
                 ctx.set_fork_point(Arc::clone(&fork_point));
-                // upstream: io.c:977 - stats.total_written tracking
+                // upstream: io.c:1047 - stats.total_written tracking
                 let mut counting_writer = writer::CountingWriter::new(&mut writer);
                 let mut stats = match ctx.run(&mut chained_reader, &mut counting_writer, progress) {
                     Ok(stats) => stats,
@@ -1423,26 +1423,26 @@ fn run_server_on_core(
                 };
                 stats.flist_size = ctx.flist_size();
                 stats.bytes_sent = counting_writer.bytes_written();
-                // upstream: io.c:938 - stats.total_read counts raw bytes read off the
+                // upstream: io.c:1002 - stats.total_read counts raw bytes read off the
                 // socket (mux frames + compressed tokens), below decompression. Source
                 // bytes_received from the wire counter so --stats reports compressed
                 // wire bytes, not the post-decompression literal byte total.
                 stats.bytes_received =
                     bytes_received_counter.load(std::sync::atomic::Ordering::Relaxed);
 
-                // upstream: main.c:329-389 handle_stats() - the sender is the only
+                // upstream: main.c:351-411 handle_stats() - the sender is the only
                 // process with the authoritative byte totals. A client receiver reads
-                // the sender's cached raw counters over the wire (main.c:368-376) and
+                // the sender's cached raw counters over the wire (main.c:390-398) and
                 // swaps their meaning: it prints the sender's total_read as "Total
                 // bytes sent" and the sender's total_written as "Total bytes received".
                 // Its own wire tally diverges by the trailing stats/goodbye bytes the
                 // sender wrote after sampling, so prefer the transmitted figures.
                 // Absent (empty file list, no stats trailer) keeps the local tally,
-                // matching upstream's `if (f < 0 && !am_sender)` no-op (main.c:366).
+                // matching upstream's `if (f < 0 && !am_sender)` no-op (main.c:388).
                 if client_mode && let Some(sender_stats) = ctx.sender_stats() {
                     stats.bytes_sent = sender_stats.total_read;
                     stats.bytes_received = sender_stats.total_written;
-                    // upstream: main.c:373-376 - the flist times are adopted too.
+                    // upstream: main.c:395-398 - the flist times are adopted too.
                     stats.flist_buildtime_ms = sender_stats.flist_buildtime_ms.unwrap_or(0);
                     stats.flist_xfertime_ms = sender_stats.flist_xfertime_ms.unwrap_or(0);
                 }
@@ -1466,7 +1466,7 @@ fn run_server_on_core(
 
                 let mut ctx = GeneratorContext::new(&handshake, config, pipeline);
                 ctx.batch_stats_sink = batch_stats_sink;
-                // upstream: sender.c:508/585 - a daemon sender's `itemizing` is
+                // upstream: sender.c:555/644 - a daemon sender's `itemizing` is
                 // `logfile_format_has_i`, and every processed entry reaches
                 // `maybe_log_item()`/`log_item(FLOG)` for the module log file.
                 if let Some(dl) = daemon_log.as_ref() {
@@ -1475,15 +1475,15 @@ fn run_server_on_core(
                         ctx.enable_daemon_log(dl.format_has_i);
                     }
                 }
-                // upstream: io.c:938/977 - the sender's handle_stats() reports the raw
+                // upstream: io.c:1002/1047 - the sender's handle_stats() reports the raw
                 // descriptor counters. Hand the generator the transport-level wire
                 // counters so it samples total_written/total_read at its handle_stats
-                // point (main.c:334-335), below multiplex framing, matching upstream.
+                // point (main.c:356-357), below multiplex framing, matching upstream.
                 ctx.set_wire_counters(
                     std::sync::Arc::clone(&bytes_sent_counter),
                     std::sync::Arc::clone(&bytes_received_counter),
                 );
-                // upstream: io.c:101-110 - one `iobuf` owns both directions. The
+                // upstream: io.c:104-113 - one `iobuf` owns both directions. The
                 // output comes back after the role ends, for the error report
                 // `announce_error_exit` sends on it.
                 let mut io = iobuf::IoBuf::new(chained_reader, writer.take());
@@ -1495,7 +1495,7 @@ fn run_server_on_core(
                 };
 
                 // upstream: the daemon sender's per-file `log_item(FLOG)` writes
-                // (sender.c:585 maybe_log_item / sender.c:787 log_item).
+                // (sender.c:644 maybe_log_item / sender.c:884 log_item).
                 if let Some(dl) = daemon_log {
                     for (_idx, rows) in ctx.drain_daemon_log_rows() {
                         for row in rows {
@@ -1512,8 +1512,8 @@ fn run_server_on_core(
     match outcome {
         Ok(stats) => Ok(stats),
         Err(error) => {
-            // upstream: generator.c:1750-1752 - the parent-dir abort exits from
-            // the generator process, so cleanup.c:247 sees `am_receiver` clear.
+            // upstream: generator.c:2091-2093 - the parent-dir abort exits from
+            // the generator process, so cleanup.c:267 sees `am_receiver` clear.
             let exit_reader = match role {
                 ServerRole::Generator => error_exit::ExitReader::Sender,
                 ServerRole::Receiver => error_exit::ExitReader::for_receiver(
@@ -1522,7 +1522,7 @@ fn run_server_on_core(
                 ),
             };
             let exit_code = match remote_exit_code(&error) {
-                // upstream: io.c:1899-1937 - the peer's code is answered, then
+                // upstream: io.c:2031-2069 - the peer's code is answered, then
                 // _exit_cleanup(val) runs with it.
                 Some(received) => {
                     let received = (received != 0).then_some(received);
@@ -1548,7 +1548,7 @@ fn run_server_on_core(
                         negotiated_protocol,
                         error_exit_reaches_peer,
                     );
-                    // upstream: cleanup.c:257-258 - a receiving side that sends
+                    // upstream: cleanup.c:277-278 - a receiving side that sends
                     // no MSG_ERROR_EXIT still flushes the messages it queued.
                     let exit_code = error_exit::local_exit_code(&error);
                     if error_exit::flushes_queued_messages(exit_code, exit_reader) {
@@ -1563,7 +1563,7 @@ fn run_server_on_core(
                 exit_reader,
                 over_daemon_socket,
             ) {
-                // upstream: io.c:1079-1081 - with no `--timeout` the wait is
+                // upstream: io.c:1158-1160 - with no `--timeout` the wait is
                 // bounded at 60 seconds.
                 iobuf::Core::arm_timeout_if_unset(&core, DEATH_WAIT_SECS);
                 if let Some(failure) = error_exit::drain_until_peer_exits(
@@ -1572,9 +1572,9 @@ fn run_server_on_core(
                     exit_reader,
                     negotiated_protocol,
                 ) {
-                    // upstream: log.c:390-407 - a daemon logit()s the line; a
-                    // client's FERROR goes to stderr (log.c:357-366), after
-                    // the trailer its caller prints (cleanup.c:221-253).
+                    // upstream: log.c:586-598 - a daemon logit()s the line; a
+                    // client's FERROR goes to stderr (log.c:626-635), after
+                    // the trailer its caller prints (cleanup.c:242-274).
                     match &death_log {
                         Some(log) => log.write(failure.log_line().as_bytes()),
                         None if client_mode => {
@@ -1590,7 +1590,7 @@ fn run_server_on_core(
 }
 
 /// The bound noop_io_until_death() puts on its wait when no `--timeout` is set
-/// (upstream: io.c:1080-1081 `set_io_timeout(60)`).
+/// (upstream: io.c:1159-1160 `set_io_timeout(60)`).
 const DEATH_WAIT_SECS: u64 = 60;
 
 /// Tells the peer which `RERR_*` this side is exiting with, so it exits with the
@@ -1610,7 +1610,7 @@ const DEATH_WAIT_SECS: u64 = 60;
 /// The four excluded codes are the ones whose own failure mode is the transport,
 /// so writing another frame down it is pointless. `line > 0` is upstream's guard
 /// against echoing an exit that a *received* `MSG_ERROR_EXIT` caused
-/// (io.c:1930 re-enters `_exit_cleanup` with a negative line); oc's equivalent
+/// (io.c:2069 re-enters `_exit_cleanup` with a negative line); oc's equivalent
 /// is a [`RemoteExitError`] anywhere in the failure's source chain.
 ///
 /// Upstream's gate reads `protocol_version >= 31 || am_receiver`, but only the
@@ -1629,7 +1629,7 @@ const DEATH_WAIT_SECS: u64 = 60;
 ///
 /// # Upstream Reference
 ///
-/// - `cleanup.c:242-258` - the gate and `send_msg_int(MSG_ERROR_EXIT, exit_code)`.
+/// - `cleanup.c:263-279` - the gate and `send_msg_int(MSG_ERROR_EXIT, exit_code)`.
 /// - `errcode.h` - `RERR_SOCKETIO`/`RERR_STREAMIO`/`RERR_SIGNAL1`/`RERR_TIMEOUT`.
 ///
 /// `reaches_peer` is [`error_exit_reaches_peer`]: a frame upstream would queue
@@ -1642,7 +1642,7 @@ fn announced_exit_code(error: &io::Error, protocol_version: u8, reaches_peer: bo
         return None;
     }
     let exit_code = crate::error::rerr_for_io_error(error);
-    // upstream: cleanup.c:243-244 - a transport-class failure is not announced over
+    // upstream: cleanup.c:263-264 - a transport-class failure is not announced over
     // that same transport.
     const RERR_SOCKETIO: i32 = 10;
     const RERR_STREAMIO: i32 = 12;
@@ -1686,9 +1686,9 @@ fn announce_error_exit<W: Write>(
 /// stderr exits (such as a forked receiver's `RERR_STREAMIO`) stay with the
 /// caller so the generator's EOF line stands alone.
 ///
-/// upstream: log.c:437-447 rwrite(); compat.c:654-655 and clientserver.c:1182
-/// clear `msgs2stderr`; cleanup.c:221-226 prints nothing for an exit the peer
-/// asked for; log.c:937-963 before cleanup.c:250 send_msg_int(MSG_ERROR_EXIT).
+/// upstream: log.c:626-636 rwrite(); compat.c:661-662 and clientserver.c:1218
+/// clear `msgs2stderr`; cleanup.c:242-247 prints nothing for an exit the peer
+/// asked for; log.c:1220-1246 before cleanup.c:271 send_msg_int(MSG_ERROR_EXIT).
 fn queue_fatal_report<W: Write>(
     writer: &mut writer::ServerWriter<W>,
     error: &io::Error,
@@ -1726,8 +1726,8 @@ fn queue_fatal_report<W: Write>(
 /// broken stream; a daemon server sender's frame arrives and the client exits
 /// with its code. A daemon reached over a remote shell is not told apart here.
 ///
-/// upstream: cleanup.c:245-254 _exit_cleanup(), io.c:1066-1075
-/// noop_io_until_death(), options.c:103 msgs2stderr, clientserver.c:1178
+/// upstream: cleanup.c:265-274 _exit_cleanup(), io.c:1145-1154
+/// noop_io_until_death(), options.c:108 msgs2stderr, clientserver.c:1218
 const fn error_exit_reaches_peer(role: ServerRole, over_daemon_socket: bool) -> bool {
     !matches!(role, ServerRole::Generator) || over_daemon_socket
 }
@@ -1735,7 +1735,7 @@ const fn error_exit_reaches_peer(role: ServerRole, over_daemon_socket: bool) -> 
 /// Walks the source chain of an `io::Error` looking for a [`RemoteExitError`],
 /// which marks a failure that a peer's own `MSG_ERROR_EXIT` produced.
 ///
-/// upstream: io.c:1937 - the handler re-enters `_exit_cleanup` with a negative
+/// upstream: io.c:2069 - the handler re-enters `_exit_cleanup` with a negative
 /// line so the same code is not sent straight back out.
 ///
 /// The client side reads the same chain to exit with the peer's code rather than

@@ -2,7 +2,7 @@
 //! list is.
 //!
 //! rsync 3.5.2 carries one path from line to line, the `lastpath` of
-//! `send_implied_dirs()` (flist.c:2455-2540). A sender that copied the set of
+//! `send_implied_dirs()` (flist.c:2532-2617). A sender that copied the set of
 //! every directory sent so far for each line did quadratic work, and a
 //! 20,000-line list ran for minutes. Allocated bytes grow with that work and
 //! do not depend on the speed or load of the machine, so they are measured

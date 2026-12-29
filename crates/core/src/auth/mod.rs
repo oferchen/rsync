@@ -32,9 +32,9 @@ pub enum DaemonAuthDigest {
     ///
     /// Not an advertisable name: upstream's table carries a single `md4` entry
     /// and `negotiate_daemon_auth()` rewrites the *negotiated* item to
-    /// `CSUM_MD4_OLD` (compat.c:890-893) only when the peer sent no digest list
+    /// `CSUM_MD4_OLD` (compat.c:915-918) only when the peer sent no digest list
     /// and the protocol-keyed fallback landed on `md4`. `sum_init()`
-    /// (checksum.c:622-628) then prefixes the seed as four bytes - zero here,
+    /// (checksum.c:710-716) then prefixes the seed as four bytes - zero here,
     /// because both `gen_challenge()` and `generate_hash()` pass seed `0` - which
     /// an explicitly negotiated `md4` does not get.
     Md4Old,
@@ -57,7 +57,7 @@ impl DaemonAuthDigest {
 
     /// Returns this digest's strength rank, where 0 is the strongest.
     ///
-    /// upstream: checksum.c:94-106 `auth_digest_rank()` walks
+    /// upstream: checksum.c:112-124 `auth_digest_rank()` walks
     /// `valid_auth_checksums_items[]` - which is written strongest-first - and
     /// returns the index, or -1 for a name it cannot resolve.
     /// [`SUPPORTED_DAEMON_DIGESTS`] carries that same order, and the
@@ -72,7 +72,7 @@ impl DaemonAuthDigest {
     ///
     /// ⚠ `Md4Old` ranks as `md4`. Upstream ranks
     /// `valid_auth_checksums.negotiated_nni->name`, and the `CSUM_MD4_OLD`
-    /// rewrite leaves that name `"md4"` (compat.c:890-893). Ranking it as
+    /// rewrite leaves that name `"md4"` (compat.c:915-918). Ranking it as
     /// unknown would refuse exactly the pre-3.2.0 clients that land on the
     /// no-list fallback - the ones an `auth digest = md4` floor must still
     /// admit.
@@ -116,9 +116,9 @@ impl DaemonAuthDigest {
             Self::Sha1 => digest!(Sha1),
             Self::Md5 => digest!(Md5),
             Self::Md4 => digest!(Md4),
-            // upstream: checksum.c:622-628 `sum_init()` - the MD4_OLD family seeds the digest
+            // upstream: checksum.c:710-716 `sum_init()` - the MD4_OLD family seeds the digest
             // with `SIVAL(s, 0, seed); sum_update(s, 4)`. Daemon auth always
-            // passes seed 0 (authenticate.c:104, :128), so the prefix is four zero
+            // passes seed 0 (authenticate.c:164, :188), so the prefix is four zero
             // bytes.
             Self::Md4Old => {
                 let mut hasher = Md4::new();
@@ -133,7 +133,7 @@ impl DaemonAuthDigest {
 
     /// Returns the unpadded base64 encoding of this digest over `parts`.
     ///
-    /// upstream: authenticate.c:111,133 - both `gen_challenge()` and
+    /// upstream: authenticate.c:178,193 - both `gen_challenge()` and
     /// `generate_hash()` finish with `base64_encode(digest, len, out, 0)`, whose
     /// trailing `0` suppresses `=` padding.
     #[must_use]
@@ -156,12 +156,12 @@ pub const SUPPORTED_DAEMON_DIGESTS: &[DaemonAuthDigest; 5] = &[
 /// Resolves a wire/config digest token to the digest it names.
 ///
 /// Matching is case-insensitive, mirroring upstream's `strcasecmp` in
-/// `auth_digest_rank()` (checksum.c:94-106) and `get_nni_by_name()`.
+/// `auth_digest_rank()` (checksum.c:112-124) and `get_nni_by_name()`.
 ///
 /// Returns `None` for any name outside [`SUPPORTED_DAEMON_DIGESTS`]. Note that
 /// [`DaemonAuthDigest::Md4Old`] is deliberately not producible here: it is not
 /// an advertisable name, only the post-negotiation rewrite of `md4`
-/// (compat.c:890-893).
+/// (compat.c:915-918).
 #[must_use]
 pub fn daemon_auth_digest_by_name(name: &str) -> Option<DaemonAuthDigest> {
     SUPPORTED_DAEMON_DIGESTS
@@ -173,7 +173,7 @@ pub fn daemon_auth_digest_by_name(name: &str) -> Option<DaemonAuthDigest> {
 /// Parses the whitespace-separated digest list advertised in a greeting.
 ///
 /// Names this build does not implement are dropped while the peer's ordering is
-/// preserved, mirroring how `parse_negotiate_str()` (compat.c:333-366) skips
+/// preserved, mirroring how `parse_negotiate_str()` (compat.c:338-371) skips
 /// entries `get_nni_by_name()` cannot resolve.
 #[must_use]
 pub fn parse_daemon_digest_list(list: &str) -> Vec<DaemonAuthDigest> {
@@ -185,14 +185,14 @@ pub fn parse_daemon_digest_list(list: &str) -> Vec<DaemonAuthDigest> {
 /// Negotiates the daemon-auth digest from the client's point of view.
 ///
 /// `server_digests` is the list the daemon advertised in its `@RSYNCD:`
-/// greeting (upstream's `daemon_auth_choices`, clientserver.c:232-237).
+/// greeting (upstream's `daemon_auth_choices`, clientserver.c:255-260).
 ///
-/// upstream: authenticate.c:448 `auth_client()` calls
-/// `negotiate_daemon_auth(-1, 1)` (compat.c:859). `parse_negotiate_str()`
-/// (compat.c:333-366) walks the *server's* list and keeps the entry with the
+/// upstream: authenticate.c:544 `auth_client()` calls
+/// `negotiate_daemon_auth(-1, 1)` (compat.c:884). `parse_negotiate_str()`
+/// (compat.c:338-371) walks the *server's* list and keeps the entry with the
 /// lowest ordinal in *our* table, so our preference order decides. An absent
 /// list is replaced by `protocol_version >= 30 ? "md5" : "md4"`
-/// (compat.c:867-872), which always negotiates.
+/// (compat.c:892-897), which always negotiates.
 ///
 /// # Errors
 ///
@@ -200,7 +200,7 @@ pub fn parse_daemon_digest_list(list: &str) -> Vec<DaemonAuthDigest> {
 /// empty included - that names no digest this build implements. Upstream aborts
 /// there rather than substituting a default: `recv_negotiate_str()` reports
 /// `Failed to negotiate a daemon auth checksum choice.` and calls
-/// `exit_cleanup(RERR_UNSUPPORTED)` (compat.c:384-406).
+/// `exit_cleanup(RERR_UNSUPPORTED)` (compat.c:389-411).
 pub fn negotiate_client_daemon_digest(
     server_digests: AdvertisedDigests<'_>,
     protocol_version: u8,
@@ -214,10 +214,10 @@ pub fn negotiate_client_daemon_digest(
 
 /// Picks, from a peer's advertised list, the name ranked best in our own table.
 ///
-/// upstream: compat.c:334-366 `parse_negotiate_str()` walks the peer's names and
+/// upstream: compat.c:338-370 `parse_negotiate_str()` walks the peer's names and
 /// keeps the one with the lowest ordinal in `nno->saw`, which
 /// `get_default_nno_list()` filled in `valid_auth_checksums_items[]` order
-/// (checksum.c:71-83). Both roles run it, so the peer's order never decides.
+/// (checksum.c:89-101). Both roles run it, so the peer's order never decides.
 fn strongest_mutual_digest(peer_list: &str) -> Option<DaemonAuthDigest> {
     parse_daemon_digest_list(peer_list)
         .into_iter()
@@ -226,10 +226,10 @@ fn strongest_mutual_digest(peer_list: &str) -> Option<DaemonAuthDigest> {
 
 /// Returns the digest to use when the peer advertised no list at all.
 ///
-/// upstream: compat.c:880 - the substitute list is
+/// upstream: compat.c:896 - the substitute list is
 /// `protocol_version >= 30 ? "md5" : "md4"`, and because that branch also sets
 /// `md4_is_old`, the `md4` outcome is rewritten to `CSUM_MD4_OLD`
-/// (compat.c:890-893). An `md4` the peer named explicitly stays plain `CSUM_MD4`.
+/// (compat.c:915-918). An `md4` the peer named explicitly stays plain `CSUM_MD4`.
 #[must_use]
 pub const fn default_legacy_digest(protocol_version: u8) -> DaemonAuthDigest {
     if protocol_version >= 30 {
@@ -241,7 +241,7 @@ pub const fn default_legacy_digest(protocol_version: u8) -> DaemonAuthDigest {
 
 /// Computes the base64-encoded daemon authentication response using the provided digest.
 ///
-/// upstream: authenticate.c:116-128 `generate_hash()` hashes the secret followed by
+/// upstream: authenticate.c:183-195 `generate_hash()` hashes the secret followed by
 /// the challenge with the negotiated digest.
 #[must_use]
 pub fn compute_daemon_auth_response(
@@ -257,10 +257,10 @@ pub fn compute_daemon_auth_response(
 /// This is the *only* advertised-list producer: the `@RSYNCD:` greeting, the
 /// daemon's refusal line, and the client's abort diagnostic all render it.
 ///
-/// upstream: compat.c:463 `get_default_nno_list()` walks
-/// `valid_auth_checksums_items[]` (checksum.c:71-83) in table order and joins the
+/// upstream: compat.c:468 `get_default_nno_list()` walks
+/// `valid_auth_checksums_items[]` (checksum.c:89-101) in table order and joins the
 /// names with a single space. The list is never filtered by protocol version -
-/// `output_daemon_greeting()` (compat.c:844-856) emits it verbatim, so an
+/// `output_daemon_greeting()` (compat.c:869-881) emits it verbatim, so an
 /// rsync 3.4.4 daemon forced to `--protocol=28` still greets with
 /// `@RSYNCD: 28.0 sha512 sha256 sha1 md5 md4`.
 ///
@@ -277,8 +277,8 @@ pub fn supported_daemon_digest_list() -> String {
 ///
 /// Both roles treat this as fatal with `RERR_UNSUPPORTED`, differing only in the
 /// diagnostic: the daemon writes `@ERROR: your client does not support one of
-/// our daemon-auth checksums: <list>` (compat.c:882-886) and the client prints
-/// `Failed to negotiate a daemon auth checksum choice.` (compat.c:384-406).
+/// our daemon-auth checksums: <list>` (compat.c:907-911) and the client prints
+/// `Failed to negotiate a daemon auth checksum choice.` (compat.c:389-411).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("failed to negotiate a daemon auth checksum choice")]
 pub struct NoMutualDaemonAuthDigest;
@@ -286,15 +286,15 @@ pub struct NoMutualDaemonAuthDigest;
 /// Negotiates the daemon-auth digest from the server's point of view.
 ///
 /// `client_digests` is the raw digest name list captured from the client's
-/// `@RSYNCD:` greeting (upstream's `daemon_auth_choices`, clientserver.c:232-243).
+/// `@RSYNCD:` greeting (upstream's `daemon_auth_choices`, clientserver.c:255-266).
 ///
-/// upstream: authenticate.c:300 `auth_server()` calls
-/// `negotiate_daemon_auth(f_out, 0)` (compat.c:868), whose
-/// `parse_negotiate_str()` (compat.c:334-366) keeps the client-listed name
+/// upstream: authenticate.c:382 `auth_server()` calls
+/// `negotiate_daemon_auth(f_out, 0)` (compat.c:884), whose
+/// `parse_negotiate_str()` (compat.c:338-370) keeps the client-listed name
 /// ranked best in the *server's* table, so the daemon's own strongest mutual
 /// digest wins whatever order the client listed its names in. When the client
 /// advertised no list at all (only reachable at protocol <= 31) upstream
-/// substitutes `protocol_version >= 30 ? "md5" : "md4"` (compat.c:880) and
+/// substitutes `protocol_version >= 30 ? "md5" : "md4"` (compat.c:896) and
 /// negotiates against that, which always succeeds because both names are
 /// compiled in.
 ///
@@ -322,7 +322,7 @@ pub fn negotiate_server_daemon_digest(
 ///
 /// `digest` must be the digest fixed by [`negotiate_server_daemon_digest`]: upstream
 /// derives both halves of the exchange from the single `valid_auth_checksums.
-/// negotiated_nni` (authenticate.c:104 `gen_challenge`, :128 `generate_hash`), so the
+/// negotiated_nni` (authenticate.c:164 `gen_challenge`, :188 `generate_hash`), so the
 /// challenge and the verification can never disagree. Inferring the algorithm from
 /// the response instead would let a client pick which digest it is checked against.
 ///
@@ -332,7 +332,7 @@ pub fn negotiate_server_daemon_digest(
 /// cannot determine how many bytes of their response matched by measuring response time.
 ///
 /// Deviation from upstream: `check_secret()` compares with `strcmp()`
-/// (authenticate.c:210), which is timing-dependent; this uses a constant-time comparison.
+/// (authenticate.c:271), which is timing-dependent; this uses a constant-time comparison.
 #[must_use]
 pub fn verify_daemon_auth_response(
     secret: &[u8],
@@ -376,7 +376,7 @@ mod tests {
     use super::*;
 
     // The drift guard for `strength_rank`. Upstream derives the rank by walking
-    // `valid_auth_checksums_items[]` in `auth_digest_rank()` (checksum.c:94-106),
+    // `valid_auth_checksums_items[]` in `auth_digest_rank()` (checksum.c:112-124),
     // so rank and advertised preference are the same table by construction. Here
     // they are two pieces of code, and this is what keeps them one fact: reorder
     // either without the other and this fails.
@@ -394,7 +394,7 @@ mod tests {
     }
 
     // upstream ranks `negotiated_nni->name`, and the CSUM_MD4_OLD rewrite leaves
-    // that name "md4" (compat.c:890-893). Ranking Md4Old as anything else would
+    // that name "md4" (compat.c:915-918). Ranking Md4Old as anything else would
     // refuse the pre-3.2.0 clients that an `auth digest = md4` floor must admit -
     // exactly the peers that reach the no-list fallback in the first place.
     #[test]
@@ -436,7 +436,7 @@ mod tests {
         );
     }
 
-    // upstream: compat.c:334-367 with `am_server == 0` - the client scans the
+    // upstream: compat.c:338-371 with `am_server == 0` - the client scans the
     // whole server list and keeps the entry ranked highest in OUR table, so our
     // preference decides rather than the server's ordering.
     #[test]
@@ -447,9 +447,9 @@ mod tests {
         );
     }
 
-    // upstream: compat.c:876-881 - only an ABSENT list is substituted, and the
+    // upstream: compat.c:892-897 - only an ABSENT list is substituted, and the
     // substitute is protocol-keyed. `md4_is_old` is set on that path, so the
-    // pre-protocol-30 outcome is the seeded CSUM_MD4_OLD (compat.c:890-893).
+    // pre-protocol-30 outcome is the seeded CSUM_MD4_OLD (compat.c:915-918).
     #[test]
     fn client_negotiation_substitutes_only_for_an_absent_list() {
         assert_eq!(
@@ -470,7 +470,7 @@ mod tests {
         );
     }
 
-    // upstream: compat.c:385-407 - a server list with no mutual name makes the
+    // upstream: compat.c:389-411 - a server list with no mutual name makes the
     // client ABORT with RERR_UNSUPPORTED. Falling back to the protocol-keyed
     // default would send a hash upstream never sends, and at protocol < 30 that
     // hash is the seeded CSUM_MD4_OLD. Verified against rsync 3.4.4, which
@@ -553,7 +553,7 @@ mod tests {
     fn server_negotiation_takes_its_own_strongest_mutual_digest() {
         // A client that lists a weak digest first must not downgrade the
         // exchange: rsync 3.5.2's daemon answers each of these lists with the
-        // digest ranked best in its own table (compat.c:334-366).
+        // digest ranked best in its own table (compat.c:338-370).
         for (client_list, expected) in [
             ("md5 sha512", DaemonAuthDigest::Sha512),
             ("md4 md5 sha1 sha256 sha512", DaemonAuthDigest::Sha512),
@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn server_negotiation_falls_back_when_the_client_offered_no_list() {
-        // upstream: compat.c:880 - the absent-list substitute is protocol-keyed.
+        // upstream: compat.c:896 - the absent-list substitute is protocol-keyed.
         assert_eq!(
             negotiate_server_daemon_digest(AdvertisedDigests::Absent, 31),
             Ok(DaemonAuthDigest::Md5)
@@ -711,7 +711,7 @@ mod tests {
         }
     }
 
-    // upstream: compat.c:853-865 `output_daemon_greeting()` renders
+    // upstream: compat.c:869-881 `output_daemon_greeting()` renders
     // `get_default_nno_list(&valid_auth_checksums, ...)` with no protocol
     // filtering whatsoever, so this single producer serves the greeting, the
     // daemon refusal, and the client abort alike. Confirmed against rsync

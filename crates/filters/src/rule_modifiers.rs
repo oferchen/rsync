@@ -141,7 +141,7 @@ pub fn is_c_isspace(ch: char) -> bool {
 /// upstream: exclude.c:1249-1255 parse_rule_tok() skips leading `isspace`
 /// bytes and exclude.c:1458-1462 ends the token at the next one;
 /// parse_filter_file() cuts a word-split file at the same set
-/// (exclude.c:1772). `str::split_whitespace` also splits at non-ASCII Unicode
+/// (exclude.c:1786). `str::split_whitespace` also splits at non-ASCII Unicode
 /// spaces such as U+00A0, which upstream keeps as ordinary pattern bytes.
 pub fn split_c_whitespace(text: &str) -> impl Iterator<Item = &str> {
     text.split(is_c_isspace).filter(|word| !word.is_empty())
@@ -199,7 +199,7 @@ fn apply_modifier(mods: &mut RuleModifiers, ch: char, scope: ModifierScope) -> b
 mod tests {
     use super::*;
 
-    /// upstream: exclude.c:1772 cuts a word-split file at C `isspace` - space,
+    /// upstream: exclude.c:1786 cuts a word-split file at C `isspace` - space,
     /// tab, newline, vertical tab, form feed and carriage return - and nothing
     /// else, so a non-breaking space stays inside the word.
     #[test]

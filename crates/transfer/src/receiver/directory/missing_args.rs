@@ -1,7 +1,7 @@
 //! Receiver-side handler for `--delete-missing-args` mode-0 sentinel entries.
 //!
 //! When the sender emits a mode-0 sentinel entry for a vanished top-level
-//! source (`flist.c:2951-2955`), the receiver must delete the corresponding
+//! source (`flist.c:3044-3048`), the receiver must delete the corresponding
 //! destination path if it exists and skip any further processing for that
 //! entry. Without this handler the sentinel survives in the file list but
 //! triggers no filesystem action, leaving stale destination state behind
@@ -10,9 +10,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:1749-1755` - `if (missing_args == 2 && file->mode == 0)`:
+//! - `generator.c:2157-2163` - `if (missing_args == 2 && file->mode == 0)`:
 //!   apply the filter list, then `delete_item()` when `statret == 0`.
-//! - `flist.c:2951-2955` `send_file_list()` - `missing_args == 2` branch that emits
+//! - `flist.c:3044-3048` `send_file_list()` - `missing_args == 2` branch that emits
 //!   the mode-0 sentinel this handler consumes.
 
 use std::io;
@@ -38,14 +38,14 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1786-1792` - `missing_args == 2 && file->mode == 0`
+    /// - `generator.c:2157-2163` - `missing_args == 2 && file->mode == 0`
     ///   branch that calls `delete_item()` for an existing destination
     ///   and falls through (no creation) for a missing destination.
-    /// - `generator.c:1666` - `del_opts` carries `DEL_RECURSE` only for
+    /// - `generator.c:1995` - `del_opts` carries `DEL_RECURSE` only for
     ///   `delete_mode || force_delete`.
-    /// - `delete.c:113-118`, `delete.c:176-179` - without `DEL_RECURSE` a
+    /// - `delete.c:173-178`, `delete.c:258-261` - without `DEL_RECURSE` a
     ///   populated directory is `DR_NOT_EMPTY`, reported at `FINFO` and kept.
-    /// - `syscall.c:848-850`, `syscall.c:1598-1600` - the unlink and rmdir
+    /// - `syscall.c:1240-1242`, `syscall.c:1951-1953` - the unlink and rmdir
     ///   succeed without acting under `dry_run`.
     pub(in crate::receiver) fn process_missing_args_sentinels<
         W: crate::writer::MsgInfoSender + ?Sized,
@@ -66,7 +66,7 @@ impl ReceiverContext {
 
     /// [`process_missing_args_sentinels`](Self::process_missing_args_sentinels)
     /// restricted to the flat-index range `[range.start, range.end)`. Upstream
-    /// handles each sentinel inline in `recv_generator()` (generator.c:1786-1792).
+    /// handles each sentinel inline in `recv_generator()` (generator.c:2157-2163).
     pub(in crate::receiver) fn process_missing_args_sentinels_in_range<
         W: crate::writer::MsgInfoSender + ?Sized,
     >(
@@ -79,7 +79,7 @@ impl ReceiverContext {
         if !self.config.file_selection.delete_missing_args || self.config.flags.list_only {
             return Ok(());
         }
-        // upstream: generator.c:1786 - the sentinel is identified by mode == 0.
+        // upstream: generator.c:2157 - the sentinel is identified by mode == 0.
         // The implicit root entry is never one to act on.
         let mut sentinels = self.file_list[range]
             .iter()

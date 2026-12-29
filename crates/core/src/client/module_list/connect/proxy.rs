@@ -17,8 +17,8 @@ use crate::rsync_error;
 ///
 /// `sockopts`, when given, is applied to the socket used to reach the proxy
 /// before `connect(2)` - upstream `open_socket_out()` resolves and connects to
-/// the proxy host in place of the daemon host (socket.c:355-397), so
-/// `set_socket_options(s, sockopts)` at socket.c:434 runs against that same
+/// the proxy host in place of the daemon host (socket.c:356-398), so
+/// `set_socket_options(s, sockopts)` at socket.c:435 runs against that same
 /// proxy-bound socket before its `connect(2)`.
 pub(crate) fn connect_via_proxy(
     addr: &DaemonAddress,
@@ -47,7 +47,7 @@ pub(crate) fn connect_via_proxy(
         ));
     }
 
-    // upstream: socket.c:413-462 - open_socket_out() resolves and connects to
+    // upstream: socket.c:414-463 - open_socket_out() resolves and connects to
     // the proxy host in place of the daemon host, so the same per-address
     // --contimeout semantics (try each address, but abort immediately - not
     // move to the next address - once the alarm fires) apply here too.
@@ -83,7 +83,7 @@ pub(crate) fn establish_proxy_tunnel(
     addr: &DaemonAddress,
     proxy: &ProxyConfig,
 ) -> Result<(), ClientError> {
-    // upstream: socket.c:63-70 rejects the host before it can be
+    // upstream: socket.c:64-71 rejects the host before it can be
     // interpolated into the CONNECT request line. A control byte in the host
     // would otherwise close the request line early and let the remainder be
     // read as attacker-chosen HTTP headers (CRLF request/header injection).
@@ -100,7 +100,7 @@ pub(crate) fn establish_proxy_tunnel(
         )));
     }
 
-    // upstream: socket.c:77-81 refuses before base64-encoding, on the length
+    // upstream: socket.c:78-82 refuses before base64-encoding, on the length
     // the encoding *would* reach. Upstream writes that as `(len*8 + 5) / 6`,
     // which is `(len*8).div_ceil(6)` - the same value, and the spelling clippy
     // requires. The comparison is `>= PROXY_BUF_SIZE - 3`,
@@ -127,9 +127,9 @@ pub(crate) fn establish_proxy_tunnel(
 
     request.push_str("\r\n");
 
-    // upstream: socket.c:90-94 assembles the request with `snprintf(buffer,
+    // upstream: socket.c:91-95 assembles the request with `snprintf(buffer,
     // PROXY_BUF_SIZE, ...)` and refuses on the WOULD-BE length before the
-    // `write()` at socket.c:95, so an oversized request never reaches the
+    // `write()` at socket.c:96, so an oversized request never reaches the
     // proxy. Without this the peer closes mid-negotiation and oc reports the
     // close - the peer's symptom - instead of its own refusal.
     //
@@ -189,7 +189,7 @@ pub(crate) fn establish_proxy_tunnel(
 
 pub(crate) fn load_daemon_proxy() -> Result<Option<ProxyConfig>, ClientError> {
     match env::var("RSYNC_PROXY") {
-        // upstream: socket.c:357-358 - `proxied = h != NULL && *h != '\0';`
+        // upstream: socket.c:358-359 - `proxied = h != NULL && *h != '\0';`
         // only a zero-length value is treated as "unset"; a whitespace-only
         // value is proxied (and then fails to parse), not silently ignored.
         Ok(value) => {
@@ -208,7 +208,7 @@ pub(crate) fn load_daemon_proxy() -> Result<Option<ProxyConfig>, ClientError> {
 /// Parses an `RSYNC_PROXY` value into a [`ProxyConfig`].
 ///
 /// Mirrors upstream's raw buffer-splitting parser exactly (upstream:
-/// socket.c:360-389 `open_socket_out()`): `[USER:PASS@]HOST:PORT`. There is
+/// socket.c:361-390 `open_socket_out()`): `[USER:PASS@]HOST:PORT`. There is
 /// no URL scheme, no percent-decoding, and no bracketed-IPv6 syntax in
 /// upstream's C parser - those all belong to the separate `rsync://` URL
 /// grammar, not `RSYNC_PROXY`. The `USER:PASS@` prefix is found by the LAST
@@ -249,7 +249,7 @@ pub(crate) fn parse_proxy_spec(spec: &str) -> Result<ProxyConfig, ClientError> {
 }
 
 /// Splits a `HOST:PORT` string at the first `:`, matching upstream's
-/// `strchr(h, ':')` (upstream: socket.c:383-389).
+/// `strchr(h, ':')` (upstream: socket.c:384-390).
 fn parse_proxy_host_port(input: &str) -> Result<(String, u16), ClientError> {
     let idx = input.find(':').ok_or_else(|| {
         proxy_configuration_error("invalid proxy specification: should be HOST:PORT")
@@ -290,7 +290,7 @@ impl ProxyConfig {
 
     /// Length of the plaintext `user:pass` the credentials were built from, if
     /// any - the input to upstream's `authentication information is too long`
-    /// predicate (socket.c:77-81).
+    /// predicate (socket.c:78-82).
     fn credentials_plaintext_len(&self) -> Option<usize> {
         self.credentials
             .as_ref()
@@ -334,12 +334,12 @@ impl ProxyCredentials {
 /// Upstream's single stack buffer for the whole CONNECT exchange: the request
 /// it writes and every response line it reads are all bounded by this size.
 ///
-/// upstream: socket.c:52 `#define PROXY_BUF_SIZE 1024`.
+/// upstream: socket.c:53 `#define PROXY_BUF_SIZE 1024`.
 const PROXY_BUF_SIZE: usize = 1024;
 
 /// Maximum size of a single CONNECT response line, matching upstream rsync's
 /// `PROXY_BUF_SIZE - 1` loop bound in `establish_proxy_connection()`
-/// (socket.c:100). Upstream's stack buffer is 1024 bytes, but its read loop
+/// (socket.c:101). Upstream's stack buffer is 1024 bytes, but its read loop
 /// (`cp < &buffer[PROXY_BUF_SIZE - 1]`) writes at most positions 0..=1022,
 /// then rejects when the post-loop cursor lands at `&buffer[1023]`. The
 /// effective cap is therefore 1023 non-newline bytes.
@@ -349,14 +349,14 @@ const MAX_PROXY_LINE_BYTES: usize = PROXY_BUF_SIZE - 1;
 ///
 /// Upstream reads the status line and the header lines in two separate loops
 /// that share the `PROXY_BUF_SIZE - 1` bound but report *different*
-/// diagnostics on overflow (socket.c:110 vs socket.c:141). Only the message
+/// diagnostics on overflow (socket.c:111 vs socket.c:142). Only the message
 /// differs, so the read itself stays a single owner and the caller names the
 /// line it asked for.
 #[derive(Clone, Copy)]
 enum ProxyLineKind {
-    /// The `HTTP/1.x NNN` status line - upstream socket.c:100-112.
+    /// The `HTTP/1.x NNN` status line - upstream socket.c:101-113.
     Status,
-    /// One line of the response header block - upstream socket.c:130-148.
+    /// One line of the response header block - upstream socket.c:131-149.
     Header,
 }
 
@@ -435,7 +435,7 @@ mod tests {
         assert!(config.credentials.is_none());
     }
 
-    // upstream: socket.c:360-389 - RSYNC_PROXY has no URL-scheme concept at
+    // upstream: socket.c:361-390 - RSYNC_PROXY has no URL-scheme concept at
     // all; getenv()'s raw value is split directly on '@' and ':'. A
     // "scheme://" prefix is just more HOST text to upstream's parser, and
     // (since strchr(':') finds the FIRST ':', which lands right after the
@@ -478,7 +478,7 @@ mod tests {
         assert!(result.is_err());
     }
 
-    // upstream: socket.c:357-358 - a whitespace-only value is non-empty, so
+    // upstream: socket.c:358-359 - a whitespace-only value is non-empty, so
     // it is "proxied" and fed to the parser (where it then fails to find a
     // ':' and errors), unlike an actually-empty value which upstream treats
     // as "no proxy configured" before ever reaching this parser.
@@ -676,7 +676,7 @@ mod tests {
 
         // Upstream `establish_proxy_connection()` exits its read loop and
         // rejects "too long" once the cursor reaches `&buffer[PROXY_BUF_SIZE -
-        // 1]` (socket.c:100-112), i.e. after 1023 non-newline bytes. A
+        // 1]` (socket.c:101-113), i.e. after 1023 non-newline bytes. A
         // 1024-byte newline-free response must therefore be refused.
         assert_eq!(MAX_PROXY_LINE_BYTES, 1023);
         let payload = vec![b'A'; MAX_PROXY_LINE_BYTES + 1];
@@ -927,7 +927,7 @@ mod tests {
     ///
     /// WHY: upstream assembles the request with `snprintf(buffer,
     /// PROXY_BUF_SIZE, ...)` and rejects on the WOULD-BE length at
-    /// socket.c:90-94, *before* the `write()` at socket.c:95. Without that
+    /// socket.c:91-95, *before* the `write()` at socket.c:96. Without that
     /// bound oc sends the oversized request, the proxy closes on it, and oc
     /// reports "proxy closed the connection during CONNECT negotiation" - the
     /// peer's symptom rather than its own refusal. Asserting the socket saw
@@ -960,7 +960,7 @@ mod tests {
     /// Oversized credentials must be refused before the request is built.
     ///
     /// WHY: upstream checks the length the base64 encoding *would* reach and
-    /// bails at socket.c:77-81, before `base64_encode`. The predicate is stated
+    /// bails at socket.c:78-82, before `base64_encode`. The predicate is stated
     /// on the `user:pass` plaintext, which is why oc retains that length rather
     /// than measuring its own stored (padded) encoding - a padded measurement
     /// would refuse up to two bytes earlier than upstream.
@@ -1005,8 +1005,8 @@ mod tests {
     ///
     /// WHY: upstream reads the status line and the header lines in two loops
     /// sharing one bound but reporting different messages - "proxy response
-    /// line too long" (socket.c:110) versus "proxy response header line too
-    /// long" (socket.c:141). oc had a single bound serving both, so an
+    /// line too long" (socket.c:111) versus "proxy response header line too
+    /// long" (socket.c:142). oc had a single bound serving both, so an
     /// over-long header reported the *status-line* text. This is the test that
     /// separates them; `read_proxy_line` still owns the read and the bound.
     #[test]

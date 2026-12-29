@@ -17,7 +17,7 @@ pub(in crate::receiver) enum ReplayStage {
     /// Not started: errors keep their own form.
     #[default]
     Setup,
-    /// The file list. upstream: main.c:1396 reads it before do_recv() forks.
+    /// The file list. upstream: main.c:1514 reads it before do_recv() forks.
     FileList,
     /// The recorded rows, in a replay that writes them. Only the end of the
     /// batch is reported from here; other errors keep their own form.
@@ -27,7 +27,7 @@ pub(in crate::receiver) enum ReplayStage {
     Rows,
     /// The generator was handed a sub-list after it had freed all its lists.
     ListForwardedTooLate,
-    /// The end of run. upstream: main.c:927 sets `shutting_down`.
+    /// The end of run. upstream: main.c:984 sets `shutting_down`.
     Goodbye,
 }
 

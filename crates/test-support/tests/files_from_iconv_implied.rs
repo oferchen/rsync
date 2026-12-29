@@ -1,11 +1,11 @@
 //! A pull with `-s --iconv` and a local `--files-from` list accepts the names
 //! the list requested.
 //!
-//! upstream: compat.c:820-827 converts a forwarded list only under `-s`
-//! (`filesfrom_convert`); io.c:86 and io.c:512 call `add_implied_include()` on
+//! upstream: compat.c:836-843 converts a forwarded list only under `-s`
+//! (`filesfrom_convert`); io.c:89 and io.c:531 call `add_implied_include()` on
 //! each name before `iconvbufs()` converts it, so the implied rules stay in the
 //! local charset. The receiver converts received names back to the local
-//! charset before checking them (flist.c:1368), so the two match.
+//! charset before checking them (flist.c:1387), so the two match.
 //!
 //! oc recorded the converted wire bytes instead, so a name the conversion
 //! changes was refused as unrequested (exit 4) where rsync 3.5.2 copies it.
@@ -125,7 +125,7 @@ fn a_converted_files_from_name_is_accepted_as_requested() {
 /// Under `-s` the requested name is accepted, but APFS refuses a name that is
 /// not valid UTF-8, so the receiver's temp file for it cannot be created:
 /// exit 23, only `plain` arrives. rsync 3.5.2 gets the same EILSEQ from the
-/// same step (receiver.c:466 `mkstemp %s failed`). A refusal as unrequested
+/// same step (receiver.c:487 `mkstemp %s failed`). A refusal as unrequested
 /// would exit 4 without reaching it.
 #[cfg(target_vendor = "apple")]
 #[test]
@@ -138,7 +138,7 @@ fn a_converted_files_from_name_is_accepted_as_requested() {
     );
 }
 
-/// Without `-s` the list is forwarded unconverted (compat.c:820-827), so the
+/// Without `-s` the list is forwarded unconverted (compat.c:836-843), so the
 /// sender finds no file of that spelling: exit 23, only `plain` arrives.
 #[test]
 fn without_protect_args_the_list_is_forwarded_unconverted() {

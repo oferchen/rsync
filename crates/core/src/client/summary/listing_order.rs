@@ -18,15 +18,15 @@
 //!
 //! # Upstream Reference
 //!
-//! - generator.c:2780-2790 - a directory is itemized at the start of its own
+//! - generator.c:3317-3327 - a directory is itemized at the start of its own
 //!   list, under the gap NDX below it.
-//! - generator.c:2803-2818 - the per-entry walk.
-//! - generator.c:2830-2841 - without INC_RECURSE one list; with it, the
+//! - generator.c:3340-3355 - the per-entry walk.
+//! - generator.c:3367-3378 - without INC_RECURSE one list; with it, the
 //!   generator waits for the next list before going on.
-//! - io.c:1958 `wait_for_receiver()` - blocks in `perform_io()`, which flushes
+//! - io.c:2097 `wait_for_receiver()` - blocks in `perform_io()`, which flushes
 //!   the buffered requests.
 //! - flist.c:send_extra_file_list() - one sub-list per directory, depth-first.
-//! - sender.c:515-547 - the sub-list lookahead.
+//! - sender.c:572-604 - the sub-list lookahead.
 
 use std::collections::HashMap;
 use std::path::is_separator;
@@ -46,7 +46,7 @@ use super::{ClientEvent, ClientEventKind};
 pub fn listing_order(events: &[ClientEvent], inc_recurse: bool) -> Vec<usize> {
     let lists = FileLists::new(events, inc_recurse);
     let mut lookahead = SubListLookahead::new(lists.sizes);
-    // upstream: sender.c:523 - the sender fills its lookahead before it reads
+    // upstream: sender.c:572 - the sender fills its lookahead before it reads
     // the first request.
     lookahead.serve(0);
     let mut order = Vec::with_capacity(events.len());

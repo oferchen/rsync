@@ -19,7 +19,7 @@ use signature::SignatureLayout;
 use crate::generator::ItemFlags;
 
 /// The longest xname vstring that fits upstream's `MAXPATHLEN` buffer
-/// (`rsync.c:409` - `read_vstring(f_in, buf, MAXPATHLEN)`, whose
+/// (`rsync.c:414` - `read_vstring(f_in, buf, MAXPATHLEN)`, whose
 /// `len >= bufsize` test leaves room for the terminator).
 const MAX_XNAME_LEN: usize = 4095;
 
@@ -35,7 +35,7 @@ const MAX_XNAME_LEN: usize = 4095;
 ///
 /// Upstream sanitizes it ALWAYS, not only in the daemon (`sanitize_paths`) case,
 /// because a *client* receiver has `sanitize_paths == 0` and is exactly the
-/// victim: `rsync.c:412-429`. The depth budget is 0, so no leading `..`
+/// victim: `rsync.c:417-434`. The depth budget is 0, so no leading `..`
 /// survives.
 ///
 /// Only the basis types use the xname as a path. The other
@@ -44,7 +44,7 @@ const MAX_XNAME_LEN: usize = 4095;
 ///
 /// # Upstream Reference
 ///
-/// - `rsync.c:426-429` - `if (fnamecmp_type >= FNAMECMP_FUZZY) sanitize_path(buf, buf, "", 0, SP_DEFAULT)`
+/// - `rsync.c:431-434` - `if (fnamecmp_type >= FNAMECMP_FUZZY) sanitize_path(buf, buf, "", 0, SP_DEFAULT)`
 fn sanitize_basis_xname(fnamecmp_type: Option<protocol::FnameCmpType>, xname: Vec<u8>) -> Vec<u8> {
     if fnamecmp_type.is_some_and(|kind| kind.is_fuzzy()) {
         filters::sanitize_path::sanitize_path_bytes_default(&xname, 0)
@@ -56,7 +56,7 @@ fn sanitize_basis_xname(fnamecmp_type: Option<protocol::FnameCmpType>, xname: Ve
 /// Validates and wraps a sender-echoed basis-type byte.
 ///
 /// Used by [`SenderAttrs::read_with_codec_xattr`] to decode the `fnamecmp_type`.
-/// Upstream `rsync.c:404-405` (`read_ndx_and_attrs()`) reads a single byte with
+/// Upstream `rsync.c:409-410` (`read_ndx_and_attrs()`) reads a single byte with
 /// `read_byte()`; oc maps it through `FnameCmpType`.
 fn parse_fnamecmp_type(byte: u8) -> io::Result<protocol::FnameCmpType> {
     protocol::FnameCmpType::from_wire(byte).ok_or_else(|| {
@@ -76,7 +76,7 @@ fn parse_fnamecmp_type(byte: u8) -> io::Result<protocol::FnameCmpType> {
 ///
 /// If the high bit of `len_byte` is set the length spans two bytes
 /// (`(len_byte & 0x7F) * 256 + second`); otherwise it is `len_byte`. Upstream
-/// `io.c:2212-2229` `read_vstring()`.
+/// `io.c:2347-2364` `read_vstring()`.
 #[inline]
 fn xname_len_from_bytes(len_byte: u8, second: Option<u8>) -> usize {
     if len_byte & 0x80 != 0 {
@@ -88,7 +88,7 @@ fn xname_len_from_bytes(len_byte: u8, second: Option<u8>) -> usize {
 
 /// Refuses an xname that does not fit upstream's buffer.
 ///
-/// upstream: io.c:2226-2230 `read_vstring()` prints the line, and rsync.c:409
+/// upstream: io.c:2354-2358 `read_vstring()` prints the line, and rsync.c:414
 /// then calls `exit_cleanup(RERR_PROTOCOL)`.
 #[inline]
 fn check_xname_len(xname_len: usize) -> io::Result<()> {
@@ -102,7 +102,7 @@ fn check_xname_len(xname_len: usize) -> io::Result<()> {
 
 /// Decides whether the sender-response frame carries xattr abbreviation data.
 ///
-/// Mirrors upstream `receiver.c:913-915`: read when xattrs are preserved and
+/// Mirrors upstream `receiver.c:987-989`: read when xattrs are preserved and
 /// `ITEM_REPORT_XATTR` is set, unless the xattr hardlink optimization elides it
 /// for a local-change rename. Upstream also requires `do_xfers`: a
 /// `--read-batch` replay, the one caller that can meet the data in a dry run,
@@ -131,9 +131,9 @@ fn want_xattr_read(preserve_xattrs: bool, iflags: u16, want_xattr_optim: bool) -
 ///
 /// # Upstream Reference
 ///
-/// - `rsync.h:1007-1015` - `struct sum_struct` definition
-/// - `io.c:2295` - `write_sum_head()` sends the header
-/// - `io.c:2233-2290` - `read_sum_head()` receives the header
+/// - `rsync.h:1056-1064` - `struct sum_struct` definition
+/// - `io.c:2430` - `write_sum_head()` sends the header
+/// - `io.c:2368-2425` - `read_sum_head()` receives the header
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SumHead {
     /// Number of signature blocks.
@@ -178,7 +178,7 @@ impl SumHead {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:526-528` - `sum.flength = count * blength; if (remainder) flength -= blength - remainder`
+    /// - `receiver.c:553-555` - `sum.flength = count * blength; if (remainder) flength -= blength - remainder`
     #[must_use]
     pub const fn flength(&self) -> u64 {
         if self.count == 0 {
@@ -194,9 +194,9 @@ impl SumHead {
 
     /// The block geometry this head describes, `None` for a whole-file head.
     ///
-    /// upstream: receiver.c:584-593 `receive_data()` addresses every
+    /// upstream: receiver.c:611-620 `receive_data()` addresses every
     /// block-match token through the head it read off the wire
-    /// (receiver.c:510 `read_sum_head(f_in, &sum)`), never through the
+    /// (receiver.c:537 `read_sum_head(f_in, &sum)`), never through the
     /// generator's own signature, so the two cannot disagree about a token.
     #[must_use]
     pub(crate) fn layout(&self) -> Option<SignatureLayout> {
@@ -268,7 +268,7 @@ impl SumHead {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:2233-2290` - `read_sum_head()` validates every field and calls
+    /// - `io.c:2368-2425` - `read_sum_head()` validates every field and calls
     ///   `exit_cleanup(RERR_PROTOCOL)` on any out-of-range value.
     fn from_wire_bytes(buf: &[u8; 16]) -> io::Result<Self> {
         let head = protocol::wire::SumHead::decode(*buf).map_err(Self::malformed)?;
@@ -292,8 +292,8 @@ impl SumHead {
     /// the generator wrote only `4 + xfer_sum_len`, desyncing the stream.
     /// Gating on the negotiated width closes that gap.
     ///
-    /// upstream: io.c:2242 `max_blength = protocol_version < 30 ?
-    /// OLD_MAX_BLOCK_SIZE : MAX_BLOCK_SIZE` and io.c:2279-2282 `read_sum_head()` - `if
+    /// upstream: io.c:2370 `max_blength = protocol_version < 30 ?
+    /// OLD_MAX_BLOCK_SIZE : MAX_BLOCK_SIZE` and io.c:2414-2417 `read_sum_head()` - `if
     /// (sum->s2length > xfer_sum_len) exit_cleanup(RERR_PROTOCOL)`.
     ///
     /// [`read_signature_blocks`]: crate::generator::read_signature_blocks
@@ -308,7 +308,7 @@ impl SumHead {
 
     /// Builds a `RERR_PROTOCOL`-mapped error for a malformed sum_head field.
     ///
-    /// upstream: io.c:2240-2297 `read_sum_head()` validates every field and
+    /// upstream: io.c:2368-2425 `read_sum_head()` validates every field and
     /// calls `exit_cleanup(RERR_PROTOCOL)` (exit 2) on any out-of-range value.
     /// The error is tagged so the core exit-code mapper yields RERR_PROTOCOL(2)
     /// rather than RERR_STREAMIO(12), and carries the role trailer upstream
@@ -320,7 +320,7 @@ impl SumHead {
     /// Reads the sum_head a sender echoes ahead of a file's data, held to the
     /// protocol's block-length ceiling and the transfer digest's width.
     ///
-    /// upstream: receiver.c:510 `read_sum_head(f_in, &sum)` in the receiver.
+    /// upstream: receiver.c:537 `read_sum_head(f_in, &sum)` in the receiver.
     pub(crate) fn read_echoed<R: Read>(
         reader: &mut R,
         protocol_version: u8,
@@ -363,7 +363,7 @@ impl SumHead {
     /// the generator actually wrote would desync the stream. This is the read
     /// used before [`read_signature_blocks`](crate::generator::read_signature_blocks).
     ///
-    /// upstream: io.c:2240 `read_sum_head()`, called from sender.c:353 `receive_sums()`.
+    /// upstream: io.c:2368 `read_sum_head()`, called from sender.c:358 `receive_sums()`.
     pub fn read_negotiated<R: Read>(
         reader: &mut R,
         protocol_version: u8,
@@ -384,9 +384,9 @@ impl SumHead {
 ///
 /// # Upstream Reference
 ///
-/// - `sender.c:469-486` - `write_ndx_and_attrs()` sends these
-/// - `rsync.c:323-448` - `read_ndx_and_attrs()` reads them
-/// - `xattrs.c:651` - `send_xattr_request()` writes abbreviated xattr values
+/// - `sender.c:483-500` - `write_ndx_and_attrs()` sends these
+/// - `rsync.c:328-453` - `read_ndx_and_attrs()` reads them
+/// - `xattrs.c:654` - `send_xattr_request()` writes abbreviated xattr values
 #[derive(Debug, Clone, Default)]
 pub struct SenderAttrs {
     /// Item flags indicating transfer mode.
@@ -407,7 +407,7 @@ pub struct SenderAttrs {
     ///
     /// # Upstream Reference
     ///
-    /// - `xattrs.c:709` - `recv_xattr_request()` reads these on the receiver side
+    /// - `xattrs.c:712` - `recv_xattr_request()` reads these on the receiver side
     pub xattr_values: Vec<(i32, Vec<u8>)>,
 }
 
@@ -424,7 +424,7 @@ impl SenderAttrs {
     pub const ITEM_LOCAL_CHANGE: u16 = 1 << 14; // 0x4000
     /// Item flag indicating a newly created destination entry. An `iflags`
     /// that is *exactly* this value, paired with `NDX == cur_flist->used`,
-    /// forms the protocol-29 keep-alive frame (`rsync.c:387-392`).
+    /// forms the protocol-29 keep-alive frame (`rsync.c:392-397`).
     pub const ITEM_IS_NEW: u16 = 1 << 13; // 0x2000
 
     /// The item flags to log this row with.
@@ -432,7 +432,7 @@ impl SenderAttrs {
     /// Below protocol 29 a row carries no item flags, so what changed is
     /// unknown and the itemize columns after the type read `?`.
     ///
-    /// upstream: rsync.c:384-385, log.c:853-857
+    /// upstream: rsync.c:389-390, log.c:1048-1052
     pub(crate) fn log_flags(&self, protocol: protocol::ProtocolVersion) -> ItemFlags {
         let unknown = if protocol.supports_iflags() {
             0
@@ -451,7 +451,7 @@ impl SenderAttrs {
     /// When `preserve_xattrs` is true and the sender sets `ITEM_REPORT_XATTR`,
     /// this also reads abbreviated xattr values from the wire. The
     /// `want_xattr_optim` flag mirrors upstream's `want_xattr_optim`
-    /// (`compat.c:758`, set unless the peer advertised `CF_AVOID_XATTR_OPTIM`) -
+    /// (`compat.c:783`, set unless the peer advertised `CF_AVOID_XATTR_OPTIM`) -
     /// when active, xattr exchange is skipped for local-change hardlinks.
     ///
     /// # Arguments
@@ -463,10 +463,10 @@ impl SenderAttrs {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:2588` - `read_ndx()` for NDX decoding
-    /// - `rsync.c:332-385` - `read_ndx_and_attrs()` reads NDX + iflags
-    /// - `receiver.c:913-915` - receiver reads xattr data when `ITEM_REPORT_XATTR` set
-    /// - `xattrs.c:709` - `recv_xattr_request()` reads abbreviated values
+    /// - `io.c:2723` - `read_ndx()` for NDX decoding
+    /// - `rsync.c:337-390` - `read_ndx_and_attrs()` reads NDX + iflags
+    /// - `receiver.c:987-989` - receiver reads xattr data when `ITEM_REPORT_XATTR` set
+    /// - `xattrs.c:712` - `recv_xattr_request()` reads abbreviated values
     pub fn read_with_codec<R: Read>(
         reader: &mut R,
         ndx_codec: &mut impl NdxCodec,
@@ -502,16 +502,16 @@ impl SenderAttrs {
     /// This is the second half of upstream `read_ndx_and_attrs()`: everything
     /// from the `iflags` read onwards. Splitting it from the NDX read is what
     /// lets `crate::receiver::ndx_stream::read_ndx_and_attrs` honour
-    /// `rsync.c:336-337`, where `NDX_DONE` returns *before* any attribute byte
+    /// `rsync.c:341-342`, where `NDX_DONE` returns *before* any attribute byte
     /// is consumed - calling the combined helper there would swallow two
     /// phantom `iflags` bytes that the peer never sent.
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:384-385` - `iflags` via `read_shortint` for protocol >= 29
-    /// - `rsync.c:404-405` - basis-type byte on `ITEM_BASIS_TYPE_FOLLOWS`
-    /// - `rsync.c:408-410` - xname vstring on `ITEM_XNAME_FOLLOWS`
-    /// - `receiver.c:913-915` - xattr data on `ITEM_REPORT_XATTR`
+    /// - `rsync.c:389-390` - `iflags` via `read_shortint` for protocol >= 29
+    /// - `rsync.c:409-410` - basis-type byte on `ITEM_BASIS_TYPE_FOLLOWS`
+    /// - `rsync.c:413-415` - xname vstring on `ITEM_XNAME_FOLLOWS`
+    /// - `receiver.c:987-989` - xattr data on `ITEM_REPORT_XATTR`
     pub fn read_attrs_after_ndx<R: Read + ?Sized>(
         reader: &mut R,
         protocol_version: u8,
@@ -526,7 +526,7 @@ impl SenderAttrs {
 
     /// Reads the item flags, the first field of the attribute tail.
     ///
-    /// upstream: rsync.c:384-385
+    /// upstream: rsync.c:389-390
     pub(crate) fn read_iflags<R: Read + ?Sized>(
         reader: &mut R,
         protocol_version: u8,
@@ -537,18 +537,18 @@ impl SenderAttrs {
             reader.read_exact(&mut iflags_buf)?;
             u16::from_le_bytes(iflags_buf)
         } else {
-            // upstream: rsync.c:384-385 - `ITEM_TRANSFER | ITEM_MISSING_DATA`.
-            // ITEM_MISSING_DATA is `1<<16` (rsync.h:261), a log-only bit that
+            // upstream: rsync.c:390-391 - `ITEM_TRANSFER | ITEM_MISSING_DATA`.
+            // ITEM_MISSING_DATA is `1<<16` (rsync.h:266), a log-only bit that
             // does not fit this u16 framing word; `log_flags()` adds it for the
             // log. Upstream likewise masks `iflags &= 0xffff` before the wire
-            // (generator.c:587).
+            // (generator.c:670).
             Self::ITEM_TRANSFER
         })
     }
 
     /// Reads the basis type and the xname that `iflags` announce.
     ///
-    /// upstream: rsync.c:404-431
+    /// upstream: rsync.c:409-436
     pub(crate) fn read_names<R: Read + ?Sized>(reader: &mut R, iflags: u16) -> io::Result<Self> {
         let fnamecmp_type = if iflags & Self::ITEM_BASIS_TYPE_FOLLOWS != 0 {
             let mut byte = [0u8; 1];
@@ -559,7 +559,7 @@ impl SenderAttrs {
         };
 
         let xname = if iflags & Self::ITEM_XNAME_FOLLOWS != 0 {
-            // Read vstring: upstream io.c:2219-2236 read_vstring()
+            // Read vstring: upstream io.c:2347-2364 read_vstring()
             // Format: first byte is length; if bit 7 set, length = (byte & 0x7F) * 256 + next_byte
             let mut len_byte = [0u8; 1];
             reader.read_exact(&mut len_byte)?;
@@ -597,7 +597,7 @@ impl SenderAttrs {
         preserve_xattrs: bool,
         want_xattr_optim: bool,
     ) -> io::Result<()> {
-        // upstream: receiver.c:913-915 - read xattr data when ITEM_REPORT_XATTR is set:
+        // upstream: receiver.c:987-989 - read xattr data when ITEM_REPORT_XATTR is set:
         // preserve_xattrs && iflags & ITEM_REPORT_XATTR && do_xfers
         // && !(want_xattr_optim && BITS_SET(iflags, ITEM_XNAME_FOLLOWS|ITEM_LOCAL_CHANGE)).
         // `want_xattr_read` checks every term except `do_xfers`.
@@ -636,11 +636,11 @@ impl SenderAttrs {
             reader.read_exact(&mut iflags_buf)?;
             u16::from_le_bytes(iflags_buf)
         } else {
-            // upstream: rsync.c:384-385 - `ITEM_TRANSFER | ITEM_MISSING_DATA`.
-            // ITEM_MISSING_DATA is `1<<16` (rsync.h:261), a log-only bit that
+            // upstream: rsync.c:390-391 - `ITEM_TRANSFER | ITEM_MISSING_DATA`.
+            // ITEM_MISSING_DATA is `1<<16` (rsync.h:266), a log-only bit that
             // does not fit this u16 framing word; `log_flags()` adds it for the
             // log. Upstream likewise masks `iflags &= 0xffff` before the wire
-            // (generator.c:587).
+            // (generator.c:670).
             Self::ITEM_TRANSFER
         };
 
@@ -701,14 +701,14 @@ impl SenderAttrs {
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:824-825` - `generate_and_send_sums()` writes `sum1` + `sum2`
+/// - `generator.c:904-905` - `generate_and_send_sums()` writes `sum1` + `sum2`
 ///   per block
 pub fn write_signature_blocks<W: Write + ?Sized>(
     writer: &mut W,
     signature: &FileSignature,
     s2length: u32,
 ) -> io::Result<()> {
-    // upstream: io.c:2286 - a sum_head never advertises more than the widest
+    // upstream: io.c:2414 - a sum_head never advertises more than the widest
     // transfer digest, so a larger width is a caller bug, not something to clamp.
     if s2length > MAX_STRONG_SUM_LEN {
         return Err(io::Error::new(
@@ -750,7 +750,7 @@ pub fn write_signature_blocks<W: Write + ?Sized>(
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:709-798` - `recv_xattr_request()` called by receiver (!am_sender)
+/// - `xattrs.c:712-801` - `recv_xattr_request()` called by receiver (!am_sender)
 fn read_xattr_abbreviation_data<R: Read + ?Sized>(
     reader: &mut R,
 ) -> io::Result<Vec<(i32, Vec<u8>)>> {
@@ -778,7 +778,7 @@ fn read_xattr_abbreviation_data<R: Read + ?Sized>(
 
 /// Accumulates the 1-based xattr entry number, rejecting signed overflow.
 ///
-/// Upstream `xattrs.c:730-734`
+/// Upstream `xattrs.c:733-737`
 /// rejects overflow before `num += rel_pos` to stop a hostile peer wrapping
 /// `num` to an arbitrary value.
 #[inline]
@@ -790,7 +790,7 @@ fn accumulate_xattr_num(prior_req: i32, rel_pos: i32) -> io::Result<i32> {
 
 /// Validates a raw xattr datum length against the negotiated `--max-alloc`.
 ///
-/// Upstream `xattrs.c:780` reads `datum_len` via
+/// Upstream `xattrs.c:783` reads `datum_len` via
 /// `read_varint_size(..., MAX_WIRE_XATTR_DATALEN, ...)` and then allocates it
 /// with `new_array()`, whose `my_alloc()` aborts once the request reaches the
 /// negotiated `--max-alloc` (util2.c:75). We mirror that by bounding against
@@ -800,13 +800,13 @@ fn accumulate_xattr_num(prior_req: i32, rel_pos: i32) -> io::Result<i32> {
 /// typed error instead of an unbounded allocation or a varint overflow panic.
 #[inline]
 fn check_xattr_datum_len(raw_len: i32) -> io::Result<usize> {
-    // upstream: xattrs.c:781-784 additionally rejects any single value
+    // upstream: xattrs.c:784-787 additionally rejects any single value
     // above MAX_XATTR_VALUE_BYTES with exit_cleanup(RERR_PROTOCOL). That
     // ceiling is hard: unlike the --max-alloc guard it does not rise when the
     // peer raises --max-alloc, so take whichever bound is tighter.
     let max_datum = effective_max_alloc().min(MAX_XATTR_VALUE_BYTES);
     if raw_len < 0 {
-        // upstream: io.c:2135-2138 read_varint_size(), whose bound here is
+        // upstream: io.c:2263-2266 read_varint_size(), whose bound here is
         // MAX_WIRE_XATTR_DATALEN (0x7fffffff).
         return Err(protocol::protocol_violation(format!(
             "wire size xattr datum_len out of range: {raw_len} > {} [receiver]",
@@ -847,7 +847,7 @@ fn check_xattr_datum_len(raw_len: i32) -> io::Result<usize> {
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:651-703` - `send_xattr_request()` called by generator (fname=NULL)
+/// - `xattrs.c:654-706` - `send_xattr_request()` called by generator (fname=NULL)
 pub fn write_xattr_request<W: Write + ?Sized>(
     writer: &mut W,
     xattr_list: &XattrList,
@@ -885,8 +885,8 @@ pub fn write_xattr_request<W: Write + ?Sized>(
 mod xattr_abbrev_guard_tests {
     //! Defensive-bounds regression tests for `read_xattr_abbreviation_data`.
     //!
-    //! These cover the upstream hardening at `xattrs.c:730-734` (signed
-    //! rel_pos overflow) and `xattrs.c:780` (bounded `datum_len`). When the
+    //! These cover the upstream hardening at `xattrs.c:733-737` (signed
+    //! rel_pos overflow) and `xattrs.c:783` (bounded `datum_len`). When the
     //! sender wire is misaligned or an attacker injects a hostile frame at
     //! the xattr-abbreviation offset, we want a typed `InvalidData` error
     //! instead of an unbounded allocation or a varint overflow panic.
@@ -907,7 +907,7 @@ mod xattr_abbrev_guard_tests {
     fn rel_pos_overflow_returns_typed_error() {
         // First rel_pos lifts num to near i32::MAX with a zero-length value,
         // then the second rel_pos would overflow the signed accumulator.
-        // Mirrors upstream xattrs.c:730-734.
+        // Mirrors upstream xattrs.c:733-737.
         let mut bytes = Vec::new();
         bytes.extend(encode_varint(i32::MAX - 1));
         bytes.extend(encode_varint(0));
@@ -920,7 +920,7 @@ mod xattr_abbrev_guard_tests {
     }
 
     /// The largest number and the largest length are valid: only a step past the
-    /// number and a byte past the length are refused (xattrs.c:733, :781).
+    /// number and a byte past the length are refused (xattrs.c:736, :784).
     #[test]
     fn the_largest_xattr_number_and_length_are_accepted() {
         use protocol::xattr::MAX_XATTR_VALUE_BYTES;
@@ -970,7 +970,7 @@ mod xattr_abbrev_guard_tests {
 
     #[test]
     fn malformed_sum_head_is_tagged_protocol_violation() {
-        // WHY: upstream io.c:2244-2247 read_sum_head() aborts a negative checksum
+        // WHY: upstream io.c:2372-2375 read_sum_head() aborts a negative checksum
         // count with exit_cleanup(RERR_PROTOCOL) (exit 2), not RERR_STREAMIO.
         // The InvalidData error must carry the ProtocolViolation marker so the
         // core exit-code mapper yields 2; otherwise a hostile sum_head collapses
@@ -999,7 +999,7 @@ mod xattr_abbrev_guard_tests {
         // datum_len just above the effective --max-alloc ceiling must be
         // rejected with InvalidData rather than triggering a giant `vec!`
         // allocation. Keys off the effective ceiling (default 1 GiB), not a
-        // fixed constant. Mirrors upstream xattrs.c:780 bounded read.
+        // fixed constant. Mirrors upstream xattrs.c:783 bounded read.
         let mut bytes = Vec::new();
         bytes.extend(encode_varint(1));
         bytes.extend(encode_varint((protocol::effective_max_alloc() as i32) + 1));

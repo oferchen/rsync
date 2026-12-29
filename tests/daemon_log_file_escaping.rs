@@ -2,14 +2,14 @@
 //!
 //! Upstream escapes in the *sink*, not in any renderer: `logit()` is the only
 //! function that writes `logfile_fp`, and it hands every line to
-//! `filtered_fwrite(logfile_fp, buf, len, 0, 1, trailing)` (log.c:126-132).
+//! `filtered_fwrite(logfile_fp, buf, len, 0, 1, trailing)` (log.c:180-193).
 //! Nothing that reaches the log file can skip it, so no call site needs to
 //! pre-clean its operands - and none of upstream's do. oc-rsync ports that
 //! `filtered_fwrite` faithfully in `crates/logging-sink/src/escape.rs`.
 //!
 //! The vector is the **requested module name**. The peer transmits it on the
 //! `@RSYNCD` wire and the daemon writes it to the module's log file at two
-//! sites, both mirroring `clientserver.c:787`'s
+//! sites, both mirroring `clientserver.c:827`'s
 //! `rprintf(FLOG, "rsync %s %s from %s@%s (%s)\n", ...)`.
 //!
 //! ⚠ This test previously used the client *argument vector* as its vector.
@@ -26,7 +26,7 @@
 //! deliver. `escape.rs`'s own unit tests cover the `\#012` rendering.
 //!
 //! ⚠ Deliberately NOT covered here: an *unresolvable* module name. Upstream
-//! logs those too (`clientserver.c:1568`, "unknown module '%s' tried from ..."),
+//! logs those too (`clientserver.c:1665`, "unknown module '%s' tried from ..."),
 //! but oc opens a log sink only per resolved module, so nothing before module
 //! resolution reaches a log file at all. That gap is real and separate; it
 //! cannot be asserted from this file without first opening a session-level
@@ -162,7 +162,7 @@ fn daemon_log_file_escapes_a_peer_requested_module_name() {
     );
 
     // Both sites that name the module must agree. `rsync allowed access on
-    // module ...` (clientserver.c:787) and the client-args line each render the
+    // module ...` (clientserver.c:827) and the client-args line each render the
     // same peer string; a call site that pre-cleans its operand renders the
     // mangled form instead, which is lossy and cannot be undone by a reader.
     assert!(

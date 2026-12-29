@@ -3,7 +3,7 @@
 //! WHY this matters: over SSH/daemon the receiver drives `--delete` locally.
 //! Upstream backs up each extraneous FILE before unlinking it whenever
 //! `--backup`/`--backup-dir` is set, rather than losing the data outright
-//! (`delete.c:165-174`). These tests pin that behaviour at every file-victim
+//! (`delete.c:323-346`). These tests pin that behaviour at every file-victim
 //! removal site the receiver uses: the immediate parallel pass
 //! (`delete_extraneous_files`), the deferred `--delete-delay` executor
 //! (`execute_delayed_deletions`), and the capped serial executor
@@ -132,7 +132,7 @@ fn immediate_delete_backs_up_victim_into_backup_dir() {
 
 /// A victim already named like a backup (`foo~`) with NO `--backup-dir` must be
 /// unlinked directly, never re-backed-up to `foo~~`
-/// (upstream `is_backup_file` guard, `delete.c:228`).
+/// (upstream `is_backup_file` guard, `delete.c:323`).
 #[test]
 fn already_suffixed_victim_is_not_rebacked_up() {
     let dir = tempfile::TempDir::new().unwrap();

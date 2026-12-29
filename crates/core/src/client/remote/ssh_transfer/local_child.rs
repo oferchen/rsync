@@ -1,7 +1,7 @@
 //! Local copy over a spawned `--server` child.
 //!
 //! Upstream runs every local copy as a sender parent plus a forked receiver
-//! and generator child (main.c:666-667 `local_child()`). oc-rsync keeps its
+//! and generator child (main.c:688-689 `local_child()`). oc-rsync keeps its
 //! in-process engine for local copies and takes this path only when a role
 //! trace is requested, so the trace comes from the same per-role code that
 //! emits it on a remote transfer.
@@ -65,7 +65,7 @@ pub fn run_local_child_transfer(
     let mut niceness = *config.niceness();
     niceness.apply_local(crate::niceness::ProcessRole::Client);
 
-    // upstream: main.c:672 - the sender keeps the plain source argument. The
+    // upstream: main.c:693 - the sender keeps the plain source argument. The
     // operands of a listed copy are the names below it.
     let sources = config
         .listed_names()

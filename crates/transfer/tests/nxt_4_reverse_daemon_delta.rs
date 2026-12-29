@@ -17,7 +17,7 @@
 //!
 //! - daemon-sender delta generation:
 //!   `crates/transfer/src/generator/delta_context.rs::SenderDeltaContext::generate`
-//!   (refs `sender.c:645-781`), with wire decode of the signature in
+//!   (refs `sender.c:704-878`), with wire decode of the signature in
 //!   `crates/protocol/src/wire/signature.rs::read_signature`.
 //! - client receiver applying the delta:
 //!   `crates/transfer/src/receiver/` (`quick_check`).

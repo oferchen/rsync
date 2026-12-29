@@ -2,7 +2,7 @@
 //! `--protocol=N`, so options the protocol cannot carry are refused before any
 //! file is touched. `local_server` exempts only `--acls`/`--xattrs`.
 //!
-//! upstream: compat.c:664-677 (local_server exemption), compat.c:685-714.
+//! upstream: compat.c:671-692 (local_server exemption), compat.c:700-730.
 
 use core::client::{ClientConfig, ClientConfigBuilder, run_client};
 use protocol::ProtocolVersion;
@@ -61,7 +61,7 @@ fn acls_below_protocol_30_are_allowed_locally() {
 /// `--append` trusts the data that is already there from protocol 30 on. Below
 /// that it checks it, and a file whose beginning differs is copied again.
 ///
-/// upstream: compat.c:665-667. rsync 3.5.2 leaves these four results.
+/// upstream: compat.c:672-682. rsync 3.5.2 leaves these four results.
 #[test]
 fn append_checks_the_old_data_below_protocol_30() {
     for (protocol, expected) in [

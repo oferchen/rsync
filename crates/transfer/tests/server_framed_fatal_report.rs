@@ -1,12 +1,12 @@
 //! A `--server` at protocol 28 frames its fatal report for the client instead
 //! of writing it to its own stderr.
 //!
-//! upstream: compat.c:654-655 clears `msgs2stderr` for a server below protocol
-//! 29, so log.c:357-367 rwrite() queues every FERROR line for the client
-//! (io.c:1088 send_msg()). When the client refuses `-FF` at protocol 28
-//! (exclude.c:1924-1926) and exits, the server meets end-of-file; its
+//! upstream: compat.c:661-662 clears `msgs2stderr` for a server below protocol
+//! 29, so log.c:626-636 rwrite() queues every FERROR line for the client
+//! (io.c:1167 send_msg()). When the client refuses `-FF` at protocol 28
+//! (exclude.c:1944-1946) and exits, the server meets end-of-file; its
 //! "connection unexpectedly closed" report and code-12 trailer are queued and
-//! never flushed (cleanup.c:241-243), so the client's two lines are all the
+//! never flushed (cleanup.c:262-264), so the client's two lines are all the
 //! terminal shows. Measured with 3.5.1 at both ends: strace shows the server
 //! write nothing to fd 2 before exit_group(12).
 #![cfg(unix)]

@@ -62,7 +62,7 @@ pub struct ReceiverContext {
     /// Each entry is `(flat_start, ndx_start)`.
     /// Without INC_RECURSE, contains a single entry `(0, 0)`.
     ///
-    /// upstream: flist.c:3522 - `flist->ndx_start = prev->ndx_start + prev->used + 1`
+    /// upstream: flist.c:3614 - `flist->ndx_start = prev->ndx_start + prev->used + 1`
     pub(in crate::receiver) ndx_segments: Vec<(usize, i32)>,
     /// Each segment's parent directory as a `dir_flist` index, aligned 1:1
     /// with `ndx_segments` (the generator keeps `segment_parent_flat` the same
@@ -74,9 +74,9 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `io.c:1985-1986`, `flist.c:3365-3366` - `flist->parent_ndx = ndx`.
-    /// - `flist.c:3314-3326` - the first list's `-1` rule.
-    /// - `generator.c:2780-2801` - the per-directory delete it selects.
+    /// - `io.c:2124-2125`, `flist.c:3468-3469` - `flist->parent_ndx = ndx`.
+    /// - `flist.c:3417-3429` - the first list's `-1` rule.
+    /// - `generator.c:3317-3338` - the per-directory delete it selects.
     pub(in crate::receiver) segment_parent_dir_ndx: Vec<Option<i32>>,
     /// The file-list `io_error` bits known once each segment was read, aligned
     /// 1:1 with `ndx_segments`. See [`Self::list_io_error_at`].
@@ -92,11 +92,11 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:103` - `first_flist` pointer
-    /// - `receiver.c:699` - `flist_free(first_flist)` advances `first_flist`
+    /// - `flist.c:107` - `first_flist` pointer
+    /// - `receiver.c:734` - `flist_free(first_flist)` advances `first_flist`
     pub(in crate::receiver) first_segment_idx: usize,
     /// Lists a `--read-batch` replay that writes nothing has passed: upstream
-    /// has freed them, so a later row may not name them (`rsync.c:972-981`).
+    /// has freed them, so a later row may not name them (`rsync.c:1059-1068`).
     pub(in crate::receiver) replay_freed_lists: usize,
     /// Lists upstream's generator has been handed in such a replay, and so has
     /// listed under `--list-only` ([`Self::unfinished_listing`]).
@@ -114,21 +114,21 @@ pub struct ReceiverContext {
     ///
     /// The receiver writes the `NDX_DONE` and moves on; the echo is absorbed by
     /// whichever read meets it, which frees the oldest released segment
-    /// locally (`receiver.c:858-864`).
+    /// locally (`receiver.c:923-932`).
     pub(in crate::receiver) segment_echoes_owed: usize,
     /// Directory entries of segments released from `file_list` mid-walk, with
     /// their flat indices, oldest first.
     ///
     /// Upstream keeps every directory in `dir_flist` after the sub-list that
     /// carried it is freed, because the end-of-walk directory passes still
-    /// need them (`touch_up_dirs()`, generator.c:2565-2611). This is the same
+    /// need them (`touch_up_dirs()`, generator.c:3055-3101). This is the same
     /// O(directories) retention for the entries the streaming receiver
     /// releases; it stays empty on every transfer that releases nothing.
     pub(in crate::receiver) released_dirs: Vec<(usize, FileEntry)>,
     /// Distinct 4 KiB logical blocks written across every received file,
     /// including the phase-2 redo. A server receiver reports it to the client
     /// in `MSG_BLOCK_STATS` at protocol 33+.
-    /// upstream: fileio.c:218-243 `stats.touched_blocks_4k`; main.c:1112-1117.
+    /// upstream: fileio.c:236-261 `stats.touched_blocks_4k`; main.c:1204-1209.
     pub(in crate::receiver) touched_blocks_4k: u64,
     /// The receiver's directory numbering, addressed by the wire `dir_ndx` of an
     /// INC_RECURSE sub-list header (`NDX_FLIST_OFFSET - dir_ndx`).
@@ -140,8 +140,8 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3236-3242` - the read-loop append that builds it.
-    /// - `flist.c:3149-3161` - the bounds and cleared-slot refusals it serves.
+    /// - `flist.c:3339-3345` - the read-loop append that builds it.
+    /// - `flist.c:3252-3264` - the bounds and cleared-slot refusals it serves.
     pub(in crate::receiver) dir_flist: DirFlist,
     /// Set of `dir_ndx` values that have already been served a sub-list,
     /// mirroring upstream's per-directory `FLAG_GOT_DIR_FLIST`. A second
@@ -150,7 +150,7 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2867-2872` - `if (file->flags & FLAG_GOT_DIR_FLIST) ...
+    /// - `flist.c:2955-2960` - `if (file->flags & FLAG_GOT_DIR_FLIST) ...
     ///   "refusing malicious duplicate flist for dir %d" ...
     ///   exit_cleanup(RERR_PROTOCOL)`.
     pub(in crate::receiver) served_dir_flists: HashSet<i32>,
@@ -178,9 +178,9 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:727-732` - `check_filter(&daemon_filter_list, ...)` rejects
+    /// - `receiver.c:772-779` - `check_filter(&daemon_filter_list, ...)` rejects
     ///   excluded files before accepting transfer data
-    /// - `flist.c:491-509` - `path_is_daemon_excluded()` checks each path
+    /// - `flist.c:513-531` - `path_is_daemon_excluded()` checks each path
     ///   component against the daemon filter list
     pub(in crate::receiver) daemon_filter_set: Option<FilterSet>,
     /// The module's `dir-merge` directives, which [`Self::daemon_filter_set`]
@@ -258,7 +258,7 @@ pub struct ReceiverContext {
     /// Accumulated I/O error flags from the sender's file list for protocol < 30.
     ///
     /// For protocol < 30, the sender writes a 4-byte LE io_error flag after the
-    /// id lists (upstream: flist.c:2803-2804). Protocol >= 30 uses MSG_IO_ERROR
+    /// id lists (upstream: flist.c:2880-2881). Protocol >= 30 uses MSG_IO_ERROR
     /// or SAFE_FILE_LIST instead.
     pub(in crate::receiver) flist_io_error: i32,
     /// PEER-supplied file-list io_error bits from the protocol < 30 trailer,
@@ -272,20 +272,20 @@ pub struct ReceiverContext {
     /// file-list spans for `stats.flist_size`.
     ///
     /// Upstream snapshots `stats.total_read` (the raw descriptor counter,
-    /// io.c:838) at `recv_file_list()` entry and accumulates the delta on
-    /// return (flist.c:2855, flist.c:3032), so the figure counts raw wire
+    /// io.c:887) at `recv_file_list()` entry and accumulates the delta on
+    /// return (flist.c:2943, flist.c:3135), so the figure counts raw wire
     /// bytes - multiplex frame headers included - not decoded entry bytes.
     /// This handle is the same counter that feeds `bytes_received`.
     pub(in crate::receiver) raw_read_counter: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Marked when a pulling client reaches upstream's receiver/generator
-    /// fork (main.c:1077); `None` when no caller asked for it.
+    /// fork (main.c:1141); `None` when no caller asked for it.
     fork_point: Option<Arc<crate::ForkPoint>>,
     /// Accumulated `File list size` in raw wire bytes across every received
     /// file-list span (initial list plus INC_RECURSE sub-list segments).
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3032` - `stats.flist_size += stats.total_read - start_read;`
+    /// - `flist.c:3135` - `stats.flist_size += stats.total_read - start_read;`
     pub(in crate::receiver) flist_size: u64,
     /// Number of file-list entries received, initial list and INC_RECURSE
     /// sub-lists alike - the `--stats` "Number of files" total.
@@ -295,7 +295,7 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3335` - `stats.num_files += flist->used` at the end of every
+    /// - `flist.c:3438` - `stats.num_files += flist->used` at the end of every
     ///   `recv_file_list()` call.
     pub(in crate::receiver) received_files_total: usize,
     /// Per-type tallies `(dirs, symlinks, devices, specials)` of every
@@ -308,7 +308,7 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3236-3249` - `recv_file_list()` bumps `stats.num_dirs` /
+    /// - `flist.c:3339-3352` - `recv_file_list()` bumps `stats.num_dirs` /
     ///   `num_symlinks` / `num_devices` / `num_specials` in its read loop.
     pub(in crate::receiver) received_type_counts: (u64, u64, u64, u64),
     /// Sum of `F_LENGTH` over every received regular file and symlink, bumped
@@ -316,14 +316,14 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1613-1614` - `recv_file_entry()` adds `file_length` to
+    /// - `flist.c:1639-1640` - `recv_file_entry()` adds `file_length` to
     ///   `stats.total_size` when `S_ISREG(mode) || S_ISLNK(mode)`.
     pub(in crate::receiver) received_total_size: u64,
     /// Byte totals the remote sender transmitted in its `handle_stats()` trailer,
     /// captured by `finalize_transfer` on a client pull.
     ///
     /// Upstream's client receiver reports the sender's cached raw descriptor
-    /// counters, swapping their meaning (main.c:365-372): the sender's total_read
+    /// counters, swapping their meaning (main.c:391-398): the sender's total_read
     /// becomes "Total bytes sent" and its total_written becomes "Total bytes
     /// received". `None` until the trailer is read (e.g. an empty file list never
     /// sends one), and always `None` on a server receiver, which upstream never
@@ -344,9 +344,9 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2867-2871` - early `write_del_stats` when `delete_mode || force_delete || read_batch`
-    /// - `generator.c:2911-2915` - late `write_del_stats` for delete-delay / delete-after
-    /// - `main.c:229-242` - `write_del_stats()` wire format
+    /// - `generator.c:3411-3415` - early `write_del_stats` when `delete_mode || force_delete || read_batch`
+    /// - `generator.c:3461-3465` - late `write_del_stats` for delete-delay / delete-after
+    /// - `main.c:251-264` - `write_del_stats()` wire format
     pub(in crate::receiver) pending_del_stats: DeleteStats,
     /// Deletions performed to make room for a replacement entry, rather than by
     /// the `--delete` sweep.
@@ -361,8 +361,8 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `delete.c:126-127` - `DEL_MAKE_ROOM` stripped for the recursion
-    /// - `delete.c:241-256` - `log_delete()` / `stats.deleted_*` skipped only for `DEL_MAKE_ROOM`
+    /// - `delete.c:186-187` - `DEL_MAKE_ROOM` stripped for the recursion
+    /// - `delete.c:350-365` - `log_delete()` / `stats.deleted_*` skipped only for `DEL_MAKE_ROOM`
     pub(in crate::receiver) make_room_delete_stats: std::cell::Cell<DeleteStats>,
     /// Transfer pipeline FSM tracking the current protocol phase.
     ///
@@ -374,7 +374,7 @@ pub struct ReceiverContext {
     /// Whether `setup_transfer`'s pre-flight mkdir actually created the
     /// destination root directory this run.
     ///
-    /// Mirrors upstream `main.c:807-809` which sets `FLAG_DIR_CREATED` on the
+    /// Mirrors upstream `main.c:856-863` which sets `FLAG_DIR_CREATED` on the
     /// first flist entry only when the receiver had to `do_mkdir()` the dest
     /// root. The generator's `itemize()` then ORs `ITEM_IS_NEW` for the root
     /// entry, emitting `cd+++++++++ ./`. When the dest root already existed
@@ -397,14 +397,14 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:103` / `io.c:1788-1824` - `flist_eof` gates the generator's
+    /// - `flist.c:107` / `io.c:1900-1936` - `flist_eof` gates the generator's
     ///   on-demand `recv_file_list()` fetch loop.
     pub(in crate::receiver) flist_eof: bool,
     /// When set, itemize rows are buffered (keyed by flist index) instead of
     /// written to the client sink at their emit site, then drained once in
     /// flist-index order by [`Self::flush_itemize_rows`] just before
     /// finalization. This reproduces upstream's single flist-index-order walk
-    /// (`generator.c:2329-2344` -> `recv_generator` -> `itemize`), where a
+    /// (`generator.c:3340-3355` -> `recv_generator` -> `itemize`), where a
     /// directory row immediately precedes its children, rather than oc's
     /// two-phase "all dirs, then all files" emission order.
     ///
@@ -442,7 +442,7 @@ pub struct ReceiverContext {
     /// emitted in flist-index order as each file is reached in the transfer
     /// loop - interleaved with `--progress` - instead of being buffered in the
     /// logging event queue and rendered as a block at end of run. This restores
-    /// upstream's `log_before_transfer` behaviour (`receiver.c:1024-1028`, name
+    /// upstream's `log_before_transfer` behaviour (`receiver.c:1102-1106`, name
     /// printed per file just before its data). Only [`Self::run_pipelined`]
     /// opts in; `-i`/`-vi` itemize output is unaffected and still flows through
     /// [`Self::itemize_rows`].
@@ -460,7 +460,7 @@ pub struct ReceiverContext {
     /// names to it, avoiding a duplicate name per file.
     pub(in crate::receiver) progress_active: bool,
     /// Count of server-mode hardlink-follower itemize records emitted this phase
-    /// that the peer's sender will echo back (upstream `sender.c:297-303` echoes
+    /// that the peer's sender will echo back (upstream `sender.c:300-306` echoes
     /// every non-transfer item). The pipeline response loop is request-count
     /// driven and never reads these echoes, so they must be drained at the phase
     /// boundary - after the receiver's NDX_DONE unblocks the sender to flush -
@@ -480,7 +480,7 @@ pub struct ReceiverContext {
     /// A hard-link group links to such a member only.
     pub(in crate::receiver) hardlink_verified: RefCell<crate::receiver::itemize::FlatIndexSet>,
     /// The hard-linked entries the generator skipped, which the link pass
-    /// leaves as they are. upstream: hlink.c:606 `FLAG_SKIP_HLINK`.
+    /// leaves as they are. upstream: hlink.c:623 `FLAG_SKIP_HLINK`.
     pub(in crate::receiver) hardlink_skipped: RefCell<crate::receiver::itemize::FlatIndexSet>,
     /// The hard-link groups whose first member was skipped, by group number.
     pub(in crate::receiver) hardlink_virtual_first:
@@ -494,14 +494,14 @@ pub struct ReceiverContext {
     /// sender's phase boundary arriving while a request was unanswered.
     ///
     /// Upstream counts phases purely from the sender's `NDX_DONE`s
-    /// (receiver.c:852-876), so each one counts against the next
+    /// (receiver.c:917-950), so each one counts against the next
     /// [`Self::read_expected_ndx_done`] instead of being read again. `Cell`
     /// for the same `&self` reason as `hardlink_follower_echoes`.
     pub(in crate::receiver) early_sender_ndx_dones: std::cell::Cell<usize>,
     /// Phase-ending generator writes (`NDX_DONE`, `NDX_DEL_STATS`) already
     /// sent, so none is written twice.
     ///
-    /// upstream: generator.c:2917-2958 writes them as soon as the receiver
+    /// upstream: generator.c:3368-3416 writes them as soon as the receiver
     /// has finished the previous phase, before the replies to the requests
     /// that precede them are read.
     pub(in crate::receiver) phase_end_writes_sent: std::cell::Cell<usize>,
@@ -518,50 +518,50 @@ pub struct ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:858-864` - `flist_free(first_flist)` per `NDX_DONE`.
-    /// - `flist.c:3137-3148` - the refusal once `first_flist` is NULL.
+    /// - `receiver.c:923-932` - `flist_free(first_flist)` per `NDX_DONE`.
+    /// - `flist.c:3240-3251` - the refusal once `first_flist` is NULL.
     pub(in crate::receiver) sender_ndx_dones: std::cell::Cell<usize>,
     /// Metadata-only itemize records a server-mode receiver must forward over
     /// the wire, as `(flist index, wire iflags)` in flist order.
     ///
     /// A quick-check-matched file whose attributes still differ produces no
     /// transfer request, but upstream's generator writes `NDX +
-    /// write_shortint(iflags)` for it anyway (generator.c:582-593) so the
+    /// write_shortint(iflags)` for it anyway (generator.c:671-682) so the
     /// pushing client's sender can print the `.f...p.....`-style row
-    /// (sender.c:295-296 `maybe_log_item`). The candidate scan records those
+    /// (sender.c:306-307 `maybe_log_item`). The candidate scan records those
     /// rows here and the transfer loop interleaves them with the file requests
     /// in flist-index order, consuming the sender's per-record echo
-    /// (sender.c:469-486 `write_ndx_and_attrs`) inline. Empty on a pull: a
+    /// (sender.c:483-500 `write_ndx_and_attrs`) inline. Empty on a pull: a
     /// client-mode receiver prints its rows locally instead.
     ///
-    /// upstream: generator.c:619-630 - `itemize()` wire emission gate.
+    /// upstream: generator.c:665-676 - `itemize()` wire emission gate.
     pub(in crate::receiver) no_transfer_itemize: RefCell<Vec<(usize, u16)>>,
     /// Directory itemize rows a server receiver under INC_RECURSE holds back
     /// until the directory's own sub-list is walked, keyed by the directory's
     /// name, as `(flist index, iflags, entry)`. The entry is kept with the row
     /// because the segment that listed the directory may be released first;
     /// upstream likewise keeps directories in `dir_flist`'s pool
-    /// (flist.c:1374-1379).
+    /// (flist.c:1397-1402).
     ///
-    /// upstream: generator.c:1668-1670 - a directory met inside its parent's
+    /// upstream: generator.c:1997-1999 - a directory met inside its parent's
     /// list is `is_dir < 0`, so recv_generator() only creates it there
-    /// (generator.c:1819-1834); generate_files() itemizes it when its sub-list
-    /// becomes `cur_flist` (generator.c:2780-2787).
+    /// (generator.c:2253-2270); generate_files() itemizes it when its sub-list
+    /// becomes `cur_flist` (generator.c:3317-3324).
     pub(in crate::receiver) deferred_dir_rows:
         RefCell<HashMap<std::path::PathBuf, (usize, u32, FileEntry)>>,
     /// Released sub-list heads by flist index, as `(flat start of the
     /// sub-list, gap NDX, entry)`. The row sorts ahead of that sub-list's
-    /// entries and goes out on the gap NDX `ndx_start - 1` (generator.c:2787).
+    /// entries and goes out on the gap NDX `ndx_start - 1` (generator.c:3324).
     pub(in crate::receiver) released_dir_heads: RefCell<HashMap<usize, (usize, i32, FileEntry)>>,
     /// True when this server receiver must write per-file lines to a daemon
     /// module's log file (`transfer logging = yes`). Set by
     /// [`Self::enable_daemon_log`] before the transfer runs. Independent of the
     /// client's `-i`: upstream's daemon receiver logs every processed entry via
     /// `maybe_log_item()`/`log_item(FLOG)` regardless of what the client requested
-    /// (`receiver.c:823,919,1290`).
+    /// (`receiver.c:870,993,1424`).
     pub(in crate::receiver) daemon_log_active: bool,
     /// Whether the module's `log format` contains a `%i` escape (upstream
-    /// `logfile_format_has_i`, `clientserver.c:826`). Gates whether non-transfer
+    /// `logfile_format_has_i`, `clientserver.c:866`). Gates whether non-transfer
     /// items (dirs, up-to-date files) are logged; transferred files are always
     /// logged.
     pub(in crate::receiver) daemon_logfile_format_has_i: bool,
@@ -572,7 +572,7 @@ pub struct ReceiverContext {
     /// order upstream's receiver logs them as it reads each index.
     pub(in crate::receiver) daemon_log_rows: RefCell<crate::progress::DaemonLogRows>,
     /// The daemon's module log, set for every daemon receiver with a log sink
-    /// whether or not the module has `transfer logging` (upstream log.c:392
+    /// whether or not the module has `transfer logging` (upstream log.c:588
     /// logs on `am_daemon` alone). Diagnostics and `del.` rows are written
     /// through it as they are raised.
     pub(in crate::receiver) daemon_log_sink: Option<crate::progress::SharedDaemonLog>,
@@ -586,11 +586,11 @@ pub struct ReceiverContext {
     /// The lone entry's file-list name when the single-file rename wrote it
     /// under another name. The daemon log and the `skipping non-regular file`
     /// line show the file-list name (upstream's `log_item()` renders
-    /// `f_name(file)`, never `local_name`; generator.c:2152-2153 swaps
+    /// `f_name(file)`, never `local_name`; generator.c:2555-2556 swaps
     /// `fname` for `f_name(file, NULL)` under `solo_file`).
     pub(in crate::receiver) single_file_renamed_from: Option<std::path::PathBuf>,
     /// The last whole-file sum read from the sender, which `%C` shows for a
-    /// transfer (upstream's `sender_file_sum` global, receiver.c:687).
+    /// transfer (upstream's `sender_file_sum` global, receiver.c:722).
     pub(in crate::receiver) sender_file_sum:
         std::cell::Cell<[u8; crate::progress::MAX_FILE_SUM_LEN]>,
     /// `%b` for the transfer about to be logged: payload read for the file.
@@ -604,7 +604,7 @@ pub struct ReceiverContext {
     /// the returned `TransferStats`. `Cell` because most creation sites run
     /// behind a `&self` receiver method.
     ///
-    /// upstream: receiver.c:749-762 - `stats.created_*++` under `ITEM_IS_NEW`.
+    /// upstream: receiver.c:796-809 - `stats.created_*++` under `ITEM_IS_NEW`.
     pub(in crate::receiver) created_stats: std::cell::Cell<protocol::stats::CreatedStats>,
     /// Upstream's `got_xfer_error` as set by this receiver's *own*
     /// `FERROR_XFER` diagnostics, as opposed to the ones read off the wire.
@@ -616,7 +616,7 @@ pub struct ReceiverContext {
     /// `TransferStats::got_xfer_error` alongside the wire-side count. `Cell`
     /// because the emit sites run behind a `&self` receiver method.
     ///
-    /// upstream: log.c:390-391 - `case FERROR_XFER: got_xfer_error = 1;`.
+    /// upstream: log.c:586-587 - `case FERROR_XFER: got_xfer_error = 1;`.
     pub(in crate::receiver) got_xfer_error: std::cell::Cell<bool>,
     /// Extraneous-entry victims decided during the transfer walk for a
     /// `--delete-delay` run, awaiting execution after the transfer completes.
@@ -627,8 +627,8 @@ pub struct ReceiverContext {
     /// physical unlink is postponed to the end of the run. Empty for every other
     /// delete mode.
     ///
-    /// upstream: generator.c:192 `remember_delete()` fills the delete-delay buffer
-    /// during the walk; generator.c:2419 `do_delayed_deletions()` flushes it after
+    /// upstream: generator.c:221 `remember_delete()` fills the delete-delay buffer
+    /// during the walk; generator.c:3443 `do_delayed_deletions()` flushes it after
     /// `generate_files()` finishes.
     ///
     /// [`collect_delayed_deletions`]: Self::collect_delayed_deletions
@@ -640,8 +640,8 @@ pub struct ReceiverContext {
     /// when the replay deletes it, so these are reported, and raise the I/O
     /// error, at replay time.
     ///
-    /// upstream: generator.c:300-313 do_delayed_deletions() -> delete_item()
-    /// -> delete.c:delete_dir_contents() -> flist.c:2376-2385.
+    /// upstream: generator.c:317-339 do_delayed_deletions() -> delete_item()
+    /// -> delete.c:delete_dir_contents() -> flist.c:2453-2462.
     pub(in crate::receiver) delayed_delete_notices:
         std::cell::RefCell<Vec<crate::receiver::directory::delete_failure::DeleteNotice>>,
     /// The candidates a `--delete-delay` run remembered while `--max-delete`
@@ -650,9 +650,9 @@ pub struct ReceiverContext {
     ///
     /// A `RefCell` because the delete scan runs behind `&self`.
     ///
-    /// upstream: generator.c:386-388 - `delete_during == 2` remembers a
-    /// candidate whatever else is set; delete.c:217 applies the cap and
-    /// delete.c:144 the mount check when `do_delayed_deletions()` replays it.
+    /// upstream: generator.c:412-414 - `delete_during == 2` remembers a
+    /// candidate whatever else is set; delete.c:307 applies the cap and
+    /// delete.c:206 the mount check when `do_delayed_deletions()` replays it.
     pub(in crate::receiver) delayed_capped_deletions:
         std::cell::RefCell<Vec<crate::receiver::directory::deletion::RememberedDir>>,
     /// The filesystems a `--one-file-system` delete pass has opened so far,
@@ -687,14 +687,14 @@ pub struct ReceiverContext {
     /// `delete_in_dir()`; skipping protects destination files that merely never
     /// made it into an incomplete file list from being unlinked as extraneous.
     ///
-    /// upstream: generator.c:339-346 - `delete_in_dir()` returns early (printing
+    /// upstream: generator.c:365-372 - `delete_in_dir()` returns early (printing
     /// once) whenever `io_error & IOERR_GENERAL && !ignore_errors`.
     pub(in crate::receiver) io_error_delete_warning_emitted: std::cell::Cell<bool>,
     /// `io_error` bits the delete pass raised itself (a directory it could not
     /// list), which stop later deletions just as a sender-side error does.
     ///
-    /// upstream: flist.c:2384 - `send_directory()` sets the global `io_error`
-    /// that generator.c:339 `delete_in_dir()` checks.
+    /// upstream: flist.c:2461 - `send_directory()` sets the global `io_error`
+    /// that generator.c:365 `delete_in_dir()` checks.
     pub(in crate::receiver) delete_io_error: std::cell::Cell<i32>,
     /// Deletions `--max-delete` refused anywhere in the run - every delete sweep
     /// and every directory emptied to make room - reported once at the end of
@@ -702,16 +702,16 @@ pub struct ReceiverContext {
     ///
     /// A `Cell` because the make-room sites run behind `&self`.
     ///
-    /// upstream: delete.c:35 `skipped_deletes` - one run-wide counter, bumped at
-    /// delete.c:217-218 and reported at generator.c:2904-2909.
+    /// upstream: delete.c:36 `skipped_deletes` - one run-wide counter, bumped at
+    /// delete.c:307-308 and reported at generator.c:3454-3459.
     pub(in crate::receiver) skipped_deletes: std::cell::Cell<u64>,
     /// True when this receiver is applying a recorded batch (`--read-batch`)
     /// rather than talking to a live peer. Mirrors upstream's `read_batch`
     /// global as seen by the receiving client: the batch file is fed straight
     /// in as `f_in` and the generator's `f_out` has no live consumer
-    /// (`main.c:648-664`). The flag gates the `!read_batch` decisions the
+    /// (`main.c:670-686`). The flag gates the `!read_batch` decisions the
     /// receive path shares with the network path - today only keeping the
-    /// batch `f_in` unmultiplexed (`main.c:1377-1384`). Always `false` on every
+    /// batch `f_in` unmultiplexed (`main.c:1499-1506`). Always `false` on every
     /// network transfer, so the wire path is byte-identical; set only by
     /// [`run_local_replay`](Self::run_local_replay).
     pub(in crate::receiver) local_replay: bool,
@@ -729,16 +729,16 @@ pub struct ReceiverContext {
     /// `(path, strict permission bits)`.
     ///
     /// Only the `!preserve_perms` arm records here: upstream rewrites
-    /// `file->mode = dest_mode(...)` in place (generator.c:1856) so its
+    /// `file->mode = dest_mode(...)` in place (generator.c:2292) so its
     /// `touch_up_dirs` can read the collapsed mode straight off the flist,
     /// while oc's flist keeps the sender's original mode - for a pre-existing
     /// directory the collapsed mode (the destination's own pre-transfer bits,
-    /// rsync.c:470-480) is recoverable ONLY at first-visit time, so it is
+    /// rsync.c:475-485) is recoverable ONLY at first-visit time, so it is
     /// recorded then. The `--perms` restore continues to read the flist
     /// directly. Guarded by a `Mutex` because directory metadata application
     /// may run from the parallel batch path.
     ///
-    /// upstream: generator.c:1941-1949 raise + generator.c:2638 fix_dir_perms.
+    /// upstream: generator.c:2341-2350 raise + generator.c:3084 fix_dir_perms.
     #[cfg(unix)]
     pub(in crate::receiver) dir_perm_restores: std::sync::Mutex<Vec<(std::path::PathBuf, u32)>>,
     /// Whether this session has made its `--backup-dir`, shared by the
@@ -759,9 +759,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1480-1481` - `XMIT_TOP_DIR` with `XMIT_NO_CONTENT_DIR` sets
+    /// - `flist.c:1503-1504` - `XMIT_TOP_DIR` with `XMIT_NO_CONTENT_DIR` sets
     ///   `FLAG_IMPLIED_DIR`
-    /// - `generator.c:1640`, `generator.c:1811`, `generator.c:2586` -
+    /// - `generator.c:2018`, `generator.c:2238`, `generator.c:3076` -
     ///   `!implied_dirs && file->flags & FLAG_IMPLIED_DIR` skips the entry in
     ///   the list-only, generate and touch-up passes
     pub(in crate::receiver) fn skips_implied_dir(&self, entry: &FileEntry) -> bool {
@@ -819,7 +819,7 @@ impl ReceiverContext {
         match (module, connection.served_root.as_ref(), dest_dir) {
             (Some(_), served @ Some(_), dest) => FullFnamePaths::receiver(module, served, dest),
             (_, _, Some(dest)) => {
-                // upstream: util1.c:1482 - change_dir() cleans `curr_dir`.
+                // upstream: util1.c:1604 - change_dir() cleans `curr_dir`.
                 let dest = FullFnamePaths::non_daemon().curr_dir.join(dest);
                 let dest = filters::collapse_dot_dot_dirs(&dest);
                 return FullFnamePaths::rooted_at(&dest).wire_names();
@@ -845,13 +845,13 @@ impl ReceiverContext {
         config: ServerConfig,
         pipeline: TransferPipeline,
     ) -> Self {
-        // upstream: flist.c:3212 - ndx_start = inc_recurse ? 1 : 0
+        // upstream: flist.c:3304 - ndx_start = inc_recurse ? 1 : 0
         let inc_recurse = handshake
             .compat_flags
             .is_some_and(|f| f.contains(CompatibilityFlags::INC_RECURSE));
         let initial_ndx_start = i32::from(inc_recurse);
 
-        // upstream: compat.c:654-656 - legacy (protocol < 30) peers verify the
+        // upstream: compat.c:661-663 - legacy (protocol < 30) peers verify the
         // append prefix, so promote plain `--append` to `--append-verify`.
         let mut config = config;
         config.promote_append_mode_for_protocol(handshake.protocol);
@@ -862,7 +862,7 @@ impl ReceiverContext {
             None
         };
 
-        // upstream: clientserver.c:880-899 - daemon_filter_list is built from
+        // upstream: clientserver.c:916-935 - daemon_filter_list is built from
         // module filter/exclude/include directives and used by all roles.
         let daemon_filter_set = compile_daemon_filter_set(&config.daemon_filter_rules);
         let daemon_merge_configs = compile_daemon_merge_configs(&config.daemon_filter_rules);
@@ -1002,17 +1002,17 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `compat.c:604,740` - under `read_batch`, `setup_protocol()` reads
+    /// - `compat.c:612,776` - under `read_batch`, `setup_protocol()` reads
     ///   `remote_protocol` and `compat_flags` from the batch fd rather than
     ///   exchanging them with a peer.
-    /// - `io.c:2559-2562` - `start_write_batch()` wrote those same values
+    /// - `io.c:2694-2697` - `start_write_batch()` wrote those same values
     ///   (protocol, compat varint for proto >= 30, checksum seed) into the
     ///   header at capture.
     pub fn for_batch_replay(
         header: &engine::batch::BatchHeader,
         config: ServerConfig,
     ) -> std::io::Result<Self> {
-        // upstream: compat.c:605 remote_protocol = read_int(f_in) - the batch
+        // upstream: compat.c:610 remote_protocol = read_int(f_in) - the batch
         // pins the protocol it was recorded under; reject anything the wire
         // types cannot represent or the negotiator does not support.
         let protocol = u8::try_from(header.protocol_version)
@@ -1028,9 +1028,9 @@ impl ReceiverContext {
                 )
             })?;
 
-        // upstream: compat.c:749 compat_flags = read_varint(f_in) - recorded
+        // upstream: compat.c:765 compat_flags = read_varint(f_in) - recorded
         // only for protocol >= 30, which is exactly when the header carries the
-        // varint (io.c:2560-2561). `None` below 30 leaves compat state absent,
+        // varint (io.c:2695-2696). `None` below 30 leaves compat state absent,
         // matching a legacy negotiation.
         let compat_flags = header
             .compat_flags
@@ -1049,7 +1049,7 @@ impl ReceiverContext {
             // (get_checksum_algorithm falls back to the protocol default).
             negotiated_algorithms: None,
             compat_flags,
-            // upstream: io.c:2569 write_int(batch_fd, checksum_seed) - the seed
+            // upstream: io.c:2697 write_int(batch_fd, checksum_seed) - the seed
             // the basis/signature checksums must reuse on replay.
             checksum_seed: header.checksum_seed,
         };
@@ -1108,7 +1108,7 @@ impl ReceiverContext {
     /// Attaches the raw wire byte counter used to measure file-list spans.
     ///
     /// The counter must be the raw transport counter that also feeds
-    /// `bytes_received` (upstream `stats.total_read`, io.c:838). Must be set
+    /// `bytes_received` (upstream `stats.total_read`, io.c:887). Must be set
     /// before [`run`](Self::run) for `File list size` to be reported.
     pub fn set_raw_read_counter(&mut self, counter: Arc<std::sync::atomic::AtomicU64>) {
         self.raw_read_counter = Some(counter);
@@ -1123,8 +1123,8 @@ impl ReceiverContext {
     /// Marks upstream's receiver/generator fork, carrying the raw read count
     /// both halves inherit.
     ///
-    /// upstream: main.c:1077 `do_recv()` forks once the file list is in and
-    /// `get_local_name()` has prepared the destination (main.c:1439-1441).
+    /// upstream: main.c:1141 `do_recv()` forks once the file list is in and
+    /// `get_local_name()` has prepared the destination (main.c:1561-1563).
     pub(in crate::receiver) fn mark_fork(&self) {
         if let Some(point) = &self.fork_point {
             point.mark(self.flist_span_start());
@@ -1139,11 +1139,11 @@ impl ReceiverContext {
     /// Counts the notice upstream's receiver sends its generator once a
     /// file's data is in.
     ///
-    /// upstream: receiver.c:1341-1347 - `send_msg_success()` when
+    /// upstream: receiver.c:1501-1509 - `send_msg_success()` when
     /// `remove_source_files || inc_recurse || F_IS_HLINKED(file)`, unless
     /// `--delay-updates` defers the file (`recv_ok == 2`). A failed
     /// verification sends `MSG_REDO` or `MSG_NO_SEND` in its place
-    /// (receiver.c:1372-1385), the same 8 bytes, which the model does not
+    /// (receiver.c:1534-1547), the same 8 bytes, which the model does not
     /// tell apart.
     pub(in crate::receiver) fn note_generator_notice(&self, entry: &protocol::flist::FileEntry) {
         let Some(point) = &self.fork_point else {
@@ -1163,7 +1163,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3032` - `stats.flist_size += stats.total_read - start_read;`
+    /// - `flist.c:3135` - `stats.flist_size += stats.total_read - start_read;`
     #[must_use]
     pub fn flist_size(&self) -> u64 {
         self.flist_size
@@ -1175,7 +1175,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:365-372` - client receiver reads the sender's cached counters.
+    /// - `main.c:391-398` - client receiver reads the sender's cached counters.
     #[must_use]
     pub fn sender_stats(&self) -> Option<&crate::receiver::stats::SenderStats> {
         self.sender_stats.as_ref()
@@ -1183,7 +1183,7 @@ impl ReceiverContext {
 
     /// Snapshots the raw read counter at the start of a file-list span.
     ///
-    /// upstream: flist.c:3141 `start_read = stats.total_read;`
+    /// upstream: flist.c:3233 `start_read = stats.total_read;`
     pub(in crate::receiver) fn flist_span_start(&self) -> u64 {
         self.raw_read_counter
             .as_ref()
@@ -1192,7 +1192,7 @@ impl ReceiverContext {
 
     /// Accumulates the raw bytes read since `start` into `flist_size`.
     ///
-    /// upstream: flist.c:3345 `stats.flist_size += stats.total_read - start_read;`
+    /// upstream: flist.c:3437 `stats.flist_size += stats.total_read - start_read;`
     pub(in crate::receiver) fn flist_span_end(&mut self, start: u64) {
         if let Some(counter) = &self.raw_read_counter {
             self.flist_size = self
@@ -1211,7 +1211,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3174` - segment table layout used to do the inverse
+    /// - `flist.c:3277` - segment table layout used to do the inverse
     ///   mapping.
     pub(in crate::receiver) fn wire_to_flat_ndx(&self, wire_ndx: i32) -> Option<usize> {
         let segments = &self.ndx_segments;
@@ -1244,7 +1244,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2338` - `ndx = i + cur_flist->ndx_start`
+    /// - `generator.c:3349` - `ndx = i + cur_flist->ndx_start`
     pub(in crate::receiver) fn flat_to_wire_ndx(&self, flat_idx: usize) -> i32 {
         let segments = &self.ndx_segments;
         NDX_CONVERT_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -1314,15 +1314,15 @@ impl ReceiverContext {
         .with_preserve_hard_links(self.config.flags.hard_links)
         .with_preserve_acls(self.config.flags.acls)
         .with_preserve_xattrs(self.config.flags.xattrs)
-        // upstream: xattrs.c:849 - receive_xattr() keeps rsync.%FOO only at
+        // upstream: xattrs.c:898 - receive_xattr() keeps rsync.%FOO only at
         // preserve_xattrs >= 2, so the level has to reach the reader.
         .with_xattr_level(u32::from(self.config.flags.xattrs_level))
-        // upstream: xattrs.c:876-884 - receive_xattr() keeps a non-user.*
+        // upstream: xattrs.c:879-887 - receive_xattr() keeps a non-user.*
         // name verbatim when `am_root > 0`, stores it disguised under
         // `--fake-super` (`am_root < 0`) and drops it when `am_root == 0`.
         .with_am_root(self.config.am_root())
         .with_preserve_atimes(self.config.flags.atimes)
-        // upstream: flist.c:972-975 - `recv_file_entry()` reads the crtime
+        // upstream: flist.c:1218-1222 - `recv_file_entry()` reads the crtime
         // varlong whenever `crtimes_ndx` is set and XMIT_CRTIME_EQ_MTIME is
         // clear, exactly as it reads the atime above. Without this the receiver
         // desynchronises from the sender's file list the moment a file's birth
@@ -1333,7 +1333,7 @@ impl ReceiverContext {
         .with_preserve_crtimes(self.config.flags.crtimes)
         .with_delete_missing_args(self.config.file_selection.delete_missing_args)
         .with_relative_paths(self.config.flags.relative)
-        // upstream: flist.c:1490 - below protocol 30 the deletion scope of the
+        // upstream: flist.c:1509 - below protocol 30 the deletion scope of the
         // received directories depends on `recurse`.
         .with_recurse(self.config.flags.recursive)
         .with_sanitize_paths(self.config.sanitize_paths);
@@ -1350,8 +1350,8 @@ impl ReceiverContext {
         }
 
         if let Some(ref converter) = self.config.connection.iconv {
-            // upstream: flist.c:1385 gates recv-side symlink-target conversion on
-            // `sender_symlink_iconv` (compat.c:765-767). Only transcode targets
+            // upstream: flist.c:1404 gates recv-side symlink-target conversion on
+            // `sender_symlink_iconv` (compat.c:801-803). Only transcode targets
             // when the peer negotiated CF_SYMLINK_ICONV; otherwise the target
             // arrives as raw local bytes and must pass through untouched.
             let symlink_iconv = self
@@ -1384,9 +1384,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `options.c:2196-2201` - `need_unsorted_flist = 1` for any `iconv_opt`
+    /// - `options.c:2516-2521` - `need_unsorted_flist = 1` for any `iconv_opt`
     ///   except the client-side `"-"`, with no same-encoding short-circuit.
-    /// - `flist.c:2771-2784` - under `need_unsorted_flist`, `flist->files[]`
+    /// - `flist.c:2859-2872` - under `need_unsorted_flist`, `flist->files[]`
     ///   stays in scan order and only a separate `flist->sorted[]` pointer
     ///   array is sorted; "both sides will use the unsorted index number for
     ///   each item".
@@ -1410,10 +1410,10 @@ impl ReceiverContext {
     /// them:
     ///
     /// * a PEER-supplied trailer value is accumulated only when
-    ///   `--ignore-errors` is absent - `flist.c:3192`, `:2967` and `:3070` all
+    ///   `--ignore-errors` is absent - `flist.c:3295`, `:3615` and `:3718` all
     ///   read `if (!ignore_errors) io_error |= err & IOERR_VALID_MASK`;
     /// * a locally-generated decode error is accumulated unconditionally -
-    ///   `flist.c:1066`'s filename-transcode failure has no `ignore_errors`
+    ///   `flist.c:1087`'s filename-transcode failure has no `ignore_errors`
     ///   check anywhere on the receiver side.
     ///
     /// Both protocol eras feed the same expression: the protocol >= 30 trailer
@@ -1440,8 +1440,8 @@ impl ReceiverContext {
     /// for a segment without a recorded value: too many errors keep a file, too
     /// few would delete one.
     ///
-    /// upstream: generator.c:2858-2864 (the `--hard-links` lookahead),
-    /// generator.c:2925-2926 `wait_for_receiver()`, flist.c:3190-3211.
+    /// upstream: generator.c:3309-3315 (the `--hard-links` lookahead),
+    /// generator.c:3376-3377 `wait_for_receiver()`, flist.c:3282-3303.
     pub(in crate::receiver) fn list_io_error_at(&self, segment_idx: usize) -> i32 {
         match self.segment_list_io_error.get(segment_idx) {
             Some(&known) if !self.config.flags.hard_links => known,
@@ -1468,7 +1468,7 @@ impl ReceiverContext {
     /// Keeps the xattr values the sender delivered for `entry`, for it and
     /// for every later entry that shares its list.
     ///
-    /// upstream: xattrs.c:779-794 recv_xattr_request()
+    /// upstream: xattrs.c:782-797 recv_xattr_request()
     pub(crate) fn record_xattr_values(&self, entry: &FileEntry, values: &[(i32, Vec<u8>)]) {
         if values.is_empty() {
             return;
@@ -1490,7 +1490,7 @@ impl ReceiverContext {
     /// # Upstream Reference
     ///
     /// Mirrors upstream's `saw_xattr_filter` gate: `receive_xattr()`
-    /// (xattrs.c:822) and `rsync_xal_set()` (xattrs.c:1026) both consult
+    /// (xattrs.c:871) and `rsync_xal_set()` (xattrs.c:1104) both consult
     /// `name_is_excluded(name, NAME_IS_XATTR, ALL_FILTERS)`.
     pub(in crate::receiver) fn xattr_name_filter(&self) -> Option<&FilterSet> {
         let global = self.filter_chain.global();
@@ -1508,30 +1508,30 @@ impl ReceiverContext {
     ///
     /// The activation threshold differs by mode:
     ///
-    /// **Client mode** (daemon pull - `main.c:1360-1361` `client_run !am_sender`):
+    /// **Client mode** (daemon pull - `main.c:1482-1483` `client_run !am_sender`):
     /// - `if (protocol_version >= 23) io_start_multiplex_in(f_in);`
     ///
-    /// **Server mode** (daemon/SSH receiver - `main.c:1203-1204` `do_recv`):
+    /// **Server mode** (daemon/SSH receiver - `main.c:1313-1314` `do_recv`):
     /// - `if (protocol_version >= 30) io_start_multiplex_in(f_in);`
     /// - Protocol < 30 uses `io_start_buffering_in()` instead (no multiplex).
     ///
     /// **Local replay** (`--read-batch`): never. Upstream gates every
-    /// `io_start_multiplex_in(f_in)` on `!read_batch` (`main.c:1377-1384`),
+    /// `io_start_multiplex_in(f_in)` on `!read_batch` (`main.c:1499-1506`),
     /// because the batch file is a raw, one-way recorded stream that was never
     /// framed. [`local_replay`](Self::local_replay) mirrors that gate so a
     /// batch-fed `f_in` stays in `Plain` (undemuxed) mode.
     #[must_use]
     pub(crate) const fn should_activate_input_multiplex(&self) -> bool {
         if self.local_replay {
-            // upstream: main.c:1419 `if (!read_batch)` - the recorded batch
+            // upstream: main.c:1537 `if (!read_batch)` - the recorded batch
             // stream is never multiplexed, so keep the reader Plain.
             return false;
         }
         if self.config.connection.client_mode {
-            // Client mode: >= 23 (upstream main.c:1364-1365)
+            // Client mode: >= 23 (upstream main.c:1482-1483)
             self.protocol.supports_multiplex_io()
         } else {
-            // Server mode: >= 30 (upstream main.c:1185-1186)
+            // Server mode: >= 30 (upstream main.c:1295-1296)
             self.protocol.uses_binary_negotiation()
         }
     }
@@ -1544,7 +1544,7 @@ impl ReceiverContext {
     /// generator, whose `rwrite()` frames it to the client (and a daemon's
     /// also logs it). A client receiver renders it locally.
     ///
-    /// upstream: main.c:1085, log.c:372-381 (forward), log.c:392-446
+    /// upstream: main.c:1158, log.c:568-577 (forward), log.c:588-635
     #[must_use]
     pub(crate) fn reader_role(&self) -> crate::reader::LocalRole {
         crate::reader::LocalRole::from_client_mode(self.config.connection.client_mode)
@@ -1563,7 +1563,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// `exclude.c:1676-1677` -
+    /// `exclude.c:1995-1996` -
     /// `receiver_wants_list = prune_empty_dirs || (delete_mode && (!delete_excluded || protocol_version >= 29))`
     #[must_use]
     pub(in crate::receiver) const fn should_read_filter_list(&self) -> bool {
@@ -1607,8 +1607,8 @@ impl ReceiverContext {
     /// is not a shortcut: on the receiving side upstream reads a per-directory
     /// merge file exclusively from the delete pass - `delete_in_dir()` calls
     /// `change_local_filter_dir()` for every content directory
-    /// (`generator.c:314`) and the `delete_during` branch calls it for the rest
-    /// (`generator.c:1924-1929`; `generator.c:2799-2801` under incremental
+    /// (`generator.c:375`) and the `delete_during` branch calls it for the rest
+    /// (`generator.c:2362-2367`; `generator.c:3336-3338` under incremental
     /// recursion). Without `--delete` none of them runs, the mergelist stays
     /// empty, and `check_filter` finds nothing to recurse into, so the module's
     /// per-directory rules do not apply to the incoming names. MEASURED
@@ -1660,8 +1660,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:3223 flist_free()` - frees completed file list segments
-    /// - `receiver.c:699` - `flist_free(first_flist)` in receiver transfer loop
+    /// - `flist.c:3326 flist_free()` - frees completed file list segments
+    /// - `receiver.c:734` - `flist_free(first_flist)` in receiver transfer loop
     pub(in crate::receiver) fn reclaim_oldest_segment(&mut self) {
         let first = self.first_segment_idx;
 
@@ -1708,7 +1708,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:858-864` - `recv_files()` frees `first_flist` on that
+    /// - `receiver.c:923-932` - `recv_files()` frees `first_flist` on that
     ///   echo.
     pub(in crate::receiver) fn release_segment_locally(&mut self, segment_idx: usize) {
         if !self.releases_segments_locally() || segment_idx + 1 >= self.ndx_segments.len() {

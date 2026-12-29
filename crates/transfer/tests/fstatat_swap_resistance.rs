@@ -87,7 +87,7 @@ fn sandbox_anchored_lstat_dev_ino_matches_path_lstat() {
 fn multi_component_lstat_is_anchored() {
     // A multi-component relative path resolves its parent beneath the
     // sandbox anchor, via openat2(RESOLVE_BENEATH) or the portable
-    // per-component walk (upstream `ds_descend`, syscall.c:3103-3174).
+    // per-component walk (upstream `ds_descend`, syscall.c:3506-3577).
     let (_keep, root) = test_support::create_canonical_tempdir();
     std::fs::create_dir(root.join("sub")).expect("mkdir sub");
     let file_path = root.join("sub/file");

@@ -1,7 +1,7 @@
-//! Nextest port of the upstream `testsuite/merge_test.py` scenario.
+//! Nextest port of the upstream `rsync-3.5.2/testsuite/merge_test.py` scenario.
 //!
 //! Upstream test source:
-//! `testsuite/merge_test.py`.
+//! `rsync-3.5.2/testsuite/merge_test.py`.
 //!
 //! # Background
 //!
@@ -40,7 +40,7 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/merge_test.py` - the upstream script this file ports.
+//! - `rsync-3.5.2/testsuite/merge_test.py` - the upstream script this file ports.
 //! - `flist.c` - multi-root file-list construction (`send_file_list`).
 //! - `generator.c` - per-directory reconciliation of merged entries.
 

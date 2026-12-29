@@ -6,14 +6,14 @@
 //!
 //! # Upstream Reference
 //!
-//! - `socket.c:594-602` - `"socket(%d,%d,%d) failed: %s\n"` accumulated when
+//! - `socket.c:595-603` - `"socket(%d,%d,%d) failed: %s\n"` accumulated when
 //!   `socket(2)` returns `-1` for one of the address-family candidates.
-//! - `socket.c:622-631` - `"bind() failed: %s (address-family %d)\n"`
+//! - `socket.c:623-632` - `"bind() failed: %s (address-family %d)\n"`
 //!   accumulated when `bind(2)` returns `-1` for the chosen socket.
-//! - `socket.c:642-647` - flush loop: every accumulated message fires when
+//! - `socket.c:643-648` - flush loop: every accumulated message fires when
 //!   either no listener bound (`!i`) or `--debug=BIND` is at level 1 or
 //!   higher.
-//! - `options.c:308` - `DEBUG_WORD(BIND, W_CLI, ...)` flag table entry,
+//! - `options.c:333` - `DEBUG_WORD(BIND, W_CLI, ...)` flag table entry,
 //!   capping useful emissions at level 1.
 
 pub mod trace;

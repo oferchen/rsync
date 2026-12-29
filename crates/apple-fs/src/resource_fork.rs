@@ -3,7 +3,7 @@
 //! macOS exposes the resource fork and the 32-byte Finder info block as
 //! ordinary extended attributes named `com.apple.ResourceFork` and
 //! `com.apple.FinderInfo`. Upstream rsync 3.5.2 reads and writes them as
-//! ordinary xattrs (`xattrs.c:243` rsync_xal_get(), `xattrs.c:994`
+//! ordinary xattrs (`xattrs.c:246` rsync_xal_get(), `xattrs.c:998`
 //! rsync_xal_set(), via `lib/sysxattrs.c`); there is no dedicated
 //! resource-fork pathway. This module mirrors that approach by delegating to the
 //! third-party `xattr` crate, which is the same safe wrapper already used

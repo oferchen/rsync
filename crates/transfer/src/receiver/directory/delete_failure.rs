@@ -7,9 +7,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `delete.c:225-236` - `delete_item()` names the failing step `rmdir`,
+//! - `delete.c:320-345` - `delete_item()` names the failing step `rmdir`,
 //!   `make_backup` or `unlink`.
-//! - `delete.c:260-269` - `ENOTEMPTY` on a directory is a `FINFO` notice,
+//! - `delete.c:369-378` - `ENOTEMPTY` on a directory is a `FINFO` notice,
 //!   `ENOENT` counts as success, and every other errno is
 //!   `rsyserr(FERROR_XFER, errno, "delete_file: %s(%s) failed", what, fbuf)`.
 
@@ -20,7 +20,7 @@ use crate::receiver::ReceiverContext;
 
 /// The removal step that failed, named as `delete_item()` names it.
 ///
-/// upstream: delete.c:225-236 - `what = "rmdir"`, `"make_backup"` or
+/// upstream: delete.c:320-345 - `what = "rmdir"`, `"make_backup"` or
 /// `"unlink"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::receiver) enum DeleteStep {
@@ -103,7 +103,7 @@ impl DeleteNotice {
     /// The notice for a listing of `path` that failed with `error`, or `None`
     /// when the directory is simply gone.
     ///
-    /// upstream: flist.c:2376-2381 - `send_directory()` returns quietly on
+    /// upstream: flist.c:2453-2458 - `send_directory()` returns quietly on
     /// `ENOENT` (`get_dirlist()` passes no `FLAG_PERHAPS_DIR`).
     pub(in crate::receiver) fn list_failed(path: &Path, error: io::Error) -> Option<Self> {
         (error.kind() != io::ErrorKind::NotFound).then(|| Self::ListFailed {
@@ -115,7 +115,7 @@ impl DeleteNotice {
     /// The notice for an entry at `path` whose `lstat` failed with `error`, or
     /// `None` when the entry is simply gone.
     ///
-    /// upstream: flist.c:1696-1699 `make_file()`.
+    /// upstream: flist.c:1755-1758 `make_file()`.
     pub(in crate::receiver) fn stat_failed(path: &Path, error: io::Error) -> Option<Self> {
         (error.kind() != io::ErrorKind::NotFound).then(|| Self::StatFailed {
             path: path.to_path_buf(),
@@ -130,7 +130,7 @@ impl DeleteNotice {
 /// there: it is a failure. `remove_file_victim` reports a victim that vanished
 /// during its backup as [`DeleteStep::Unlink`].
 ///
-/// upstream: delete.c:260-269; rsync 3.5.3 delete.c `delete_item_with_stat()`
+/// upstream: delete.c:368-379 and :330-334 `delete_item_with_stat()`
 /// - "ENOENT can name the backup path rather than the original."
 pub(in crate::receiver) fn classify(failure: &DeleteFailure) -> DeleteVerdict {
     if failure.error.kind() == io::ErrorKind::NotFound && failure.step != DeleteStep::MakeBackup {
@@ -158,9 +158,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `delete.c:260-263` - `cannot delete non-empty directory: %s` at `FINFO`
-    /// - `delete.c:264-267` - `delete_file: %s(%s) failed` at `FERROR_XFER`
-    /// - `log.c:390-391` - `FERROR_XFER` sets `got_xfer_error`
+    /// - `delete.c:369-372` - `cannot delete non-empty directory: %s` at `FINFO`
+    /// - `delete.c:373-376` - `delete_file: %s(%s) failed` at `FERROR_XFER`
+    /// - `log.c:586-587` - `FERROR_XFER` sets `got_xfer_error`
     pub(in crate::receiver) fn report_delete_failure<W>(
         &self,
         writer: &mut W,
@@ -215,10 +215,10 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:2384-2385` - `io_error |= IOERR_GENERAL; rsyserr(FERROR_XFER,
+    /// - `flist.c:2461-2462` - `io_error |= IOERR_GENERAL; rsyserr(FERROR_XFER,
     ///   errno, "opendir %s failed", full_fname(fbuf))`
-    /// - `flist.c:1696-1699` - the same for `readlink_stat(%s) failed`
-    /// - `delete.c:178-180` - `cannot delete non-empty directory: %s`
+    /// - `flist.c:1755-1758` - the same for `readlink_stat(%s) failed`
+    /// - `delete.c:260-262` - `cannot delete non-empty directory: %s`
     pub(in crate::receiver) fn report_delete_notices<W>(
         &self,
         writer: &mut W,
@@ -263,7 +263,7 @@ impl ReceiverContext {
 
     /// Prints the notice for a directory the delete pass had to keep.
     ///
-    /// upstream: delete.c:178-180 and :260-263 - `rprintf(FINFO, "cannot
+    /// upstream: delete.c:260-262 and :369-372 - `rprintf(FINFO, "cannot
     /// delete non-empty directory: %s\n", ...)`.
     pub(in crate::receiver) fn report_non_empty_dir<W>(&self, writer: &mut W, rel: &Path)
     where
@@ -300,7 +300,7 @@ mod tests {
         );
     }
 
-    /// upstream: delete.c:268-269 - a victim that vanished before the
+    /// upstream: delete.c:377-378 - a victim that vanished before the
     /// removal is a success.
     #[test]
     fn a_vanished_victim_is_not_a_failure() {
@@ -315,7 +315,7 @@ mod tests {
         }
     }
 
-    /// upstream: delete.c:260 - only a directory's `ENOTEMPTY` is the
+    /// upstream: delete.c:369 - only a directory's `ENOTEMPTY` is the
     /// non-empty notice; the same errno from any other step is a failure.
     #[cfg(unix)]
     #[test]
@@ -330,7 +330,7 @@ mod tests {
         );
     }
 
-    /// upstream: delete.c:264-267 - every other errno is a failure that
+    /// upstream: delete.c:373-376 - every other errno is a failure that
     /// lifts the exit code, including the confinement refusals.
     #[cfg(unix)]
     #[test]
@@ -401,7 +401,7 @@ mod tests {
 
     /// The three outcomes go out on upstream's channels, and only the real
     /// failure lifts the exit code: a server receiver relays the FERROR_XFER
-    /// line and still records `got_xfer_error` locally (log.c:390-391), so a
+    /// line and still records `got_xfer_error` locally (log.c:586-587), so a
     /// failed delete can never end in exit 0.
     #[cfg(unix)]
     #[test]

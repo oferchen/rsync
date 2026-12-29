@@ -54,7 +54,7 @@ fn request_hooked_module(module_dir: &Path, config_dir: &Path, hook_lines: &str)
 
 /// Hook templates expand only upstream's `%NAME%` references.
 ///
-/// upstream: loadparm.c:237-255 expand_vars() expands `%` + uppercase letter +
+/// upstream: loadparm.c:236-254 expand_vars() expands `%` + uppercase letter +
 /// name + `%` through getenv, escaping an `RSYNC_` value for its quote context; nothing else is
 /// special. Measured on 3.5.1: `"%m %P %u %a %h %p %RSYNC_MODULE_NAME%
 /// %RSYNC_PID%"` inside double quotes reaches the hook as
@@ -90,11 +90,11 @@ fn run_daemon_expands_only_upstream_hook_references() {
 /// A refused hook ends the session before `@RSYNCD: OK` with nothing sent, and
 /// a pre-fork refusal never arms `post-xfer exec`.
 ///
-/// upstream: loadparm.c:266-274 refuses an `RSYNC_` value holding a shell
+/// upstream: loadparm.c:265-273 refuses an `RSYNC_` value holding a shell
 /// metacharacter - a module path with a space included - by logging and
 /// `exit_cleanup(RERR_UNSUPPORTED)`. The directives are read at
-/// clientserver.c:959-967, before the post-xfer fork and the `@RSYNCD: OK` at
-/// :1152. Measured on 3.5.1: the client sees the socket close ("didn't get
+/// clientserver.c:999-1007, before the post-xfer fork and the `@RSYNCD: OK` at
+/// :1192. Measured on 3.5.1: the client sees the socket close ("didn't get
 /// server startup line") and the post-xfer hook never runs.
 #[cfg(unix)]
 #[test]
@@ -131,7 +131,7 @@ fn run_daemon_refuses_an_unsafe_hook_before_ok_without_post_xfer() {
 ///
 /// upstream: loadparm.c expand_vars() has no built-in names, so the old oc
 /// `%MODULE%` alias is a literal directory name; `%RSYNC_MODULE_NAME%` is set
-/// (clientserver.c:757) before `path` is read (:877). Measured on 3.5.1:
+/// (clientserver.c:797) before `path` is read (:917). Measured on 3.5.1:
 /// `path = <dir>/%MODULE%` serves the directory literally named `%MODULE%`.
 /// Each fixture creates only the directory the upstream reading names, so a
 /// wrong expansion answers `@ERROR: chdir failed`.

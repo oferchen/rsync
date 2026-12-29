@@ -134,7 +134,7 @@ impl Batch {
                 if leaf == LeafPolicy::Nofollow {
                     flags |= libc::O_NOFOLLOW;
                 }
-                // upstream: syscall.c:102-107 open_anchor_dirfd() - the same
+                // upstream: syscall.c:121-126 open_anchor_dirfd() - the same
                 // trusted-root open `open_source_confined` anchors on.
                 let anchor = crate::secure_dir::open_trusted_dir(root).ok()?;
                 (Some(anchor), true, Some(root))

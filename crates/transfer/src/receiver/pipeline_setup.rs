@@ -34,7 +34,7 @@ pub(in crate::receiver) struct PipelineSetup {
     /// uid/gid id-lists plus `--usermap`/`--groupmap`. Shared with the disk
     /// commit thread via `Arc`. `None` when `--acls` is not active.
     ///
-    /// upstream: acls.c:1430-1450 `match_racl_ids()` / `match_acl_ids()` convert
+    /// upstream: acls.c:1432-1452 `match_racl_ids()` / `match_acl_ids()` convert
     /// every named ACL entry id through the same table as file owners.
     pub(in crate::receiver) acl_id_map: Option<Arc<AclIdMapper>>,
     /// Parent-dirfd carrier rooted at the destination tree.
@@ -66,7 +66,7 @@ pub(in crate::receiver) struct PipelineSetup {
 ///
 /// # Upstream Reference
 ///
-/// Mirrors upstream `rsync.c:800-802` `set_file_attrs()`, which applies the
+/// Mirrors upstream `rsync.c:828-833` `set_file_attrs()`, which applies the
 /// ACL via `set_acl_fdat()` after ownership and before the final `chmod`.
 pub(in crate::receiver) fn apply_acls_from_receiver_cache(
     destination: &std::path::Path,
@@ -86,7 +86,7 @@ pub(in crate::receiver) fn apply_acls_from_receiver_cache(
         None => return Ok(()),
     };
     let cache = &*cache.read().expect("ACL cache lock poisoned");
-    // upstream: acls.c:1228 set_rsync_acl() - under --fake-super every
+    // upstream: acls.c:1230 set_rsync_acl() - under --fake-super every
     // set_acl() caller stashes the ACL in %aacl/%dacl instead of applying it.
     if fake_super {
         return metadata::store_acls_via_fake_super(
@@ -115,13 +115,13 @@ pub(in crate::receiver) fn apply_acls_from_receiver_cache(
 /// Returns `Some(filter_set)` when rules are present, `None` when empty.
 /// Used by the receiver to reject daemon-excluded files before accepting
 /// transfer data, mirroring upstream `check_filter(&daemon_filter_list, ...)`
-/// in `receiver.c:903-905` `recv_files()`.
+/// in `receiver.c:977-979` `recv_files()`.
 ///
 /// # Upstream Reference
 ///
-/// - `clientserver.c:933-952` `rsync_module()` - daemon filter list is built from
+/// - `clientserver.c:973-992` `rsync_module()` - daemon filter list is built from
 ///   module filter/include_from/include/exclude_from/exclude directives
-/// - `receiver.c:903-905` - per-file check against `daemon_filter_list`
+/// - `receiver.c:977-979` - per-file check against `daemon_filter_list`
 pub(in crate::receiver) fn compile_daemon_filter_set(
     rules: &[FilterRuleWireFormat],
 ) -> Option<FilterSet> {
@@ -159,7 +159,7 @@ pub(in crate::receiver) fn compile_daemon_filter_set(
 /// `exclude.c:349-391` `add_rule()` registers every `FILTRULE_PERDIR_MERGE` rule
 /// in the global `mergelist_parents`, whichever list it was added to - so a
 /// rule from a module's `filter` directive, which lands in
-/// `daemon_filter_list` (`clientserver.c:934`), is registered alongside the
+/// `daemon_filter_list` (`clientserver.c:974`), is registered alongside the
 /// transfer's own and `push_local_filters` fills it per directory.
 pub(in crate::receiver) fn compile_daemon_merge_configs(
     rules: &[FilterRuleWireFormat],

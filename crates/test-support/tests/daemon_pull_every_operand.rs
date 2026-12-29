@@ -2,9 +2,9 @@
 //! and over a remote shell, and refuses sources that do not belong together
 //! the way rsync 3.5.2 does.
 //!
-//! upstream: main.c:1588-1610 checks each later source against the first
-//! (`check_for_hostspec()`, options.c:3379) and keeps its path in
-//! `remote_argv[i]`; clientserver.c:354-392 `start_inband_exchange()` then
+//! upstream: main.c:1778-1800 checks each later source against the first
+//! (`check_for_hostspec()`, options.c:3886) and keeps its path in
+//! `remote_argv[i]`; clientserver.c:388-426 `start_inband_exchange()` then
 //! sends every one after `.`. The daemon strips the module name from each
 //! (util1.c `glob_expand_module()`).
 //!
@@ -247,7 +247,7 @@ fn equivalent_spellings_are_one_pull() {
 
 /// The refusal's text lines, then exactly one code-1 trailer tagged
 /// `[Receiver=`, as `rprintf(FERROR, ...)` and `exit_cleanup(RERR_SYNTAX)`
-/// print them (main.c:1591-1604, log.c:1025). The trailer names each
+/// print them (main.c:1781-1794, log.c:1220). The trailer names each
 /// implementation's own program, source line and version, so only its fixed
 /// parts are compared.
 fn assert_refusal_shape(cell: &str, who: &str, output: &Output, text: &str) {
@@ -283,7 +283,7 @@ fn check_refusal(f: &Fixture, cell: &str, second: String, text: &str) {
     }
 }
 
-/// upstream: main.c:1596-1597.
+/// upstream: main.c:1786-1787.
 #[test]
 fn a_source_on_another_machine_is_refused() {
     let f = Fixture::new();
@@ -296,7 +296,7 @@ fn a_source_on_another_machine_is_refused() {
     );
 }
 
-/// upstream: main.c:1599-1604 - both ports set and different.
+/// upstream: main.c:1789-1794 - both ports set and different.
 #[test]
 fn a_source_on_another_port_is_refused() {
     let f = Fixture::new();
@@ -312,7 +312,7 @@ fn a_source_on_another_port_is_refused() {
     );
 }
 
-/// upstream: main.c:1599-1604 - a single-colon source clears the port.
+/// upstream: main.c:1789-1794 - a single-colon source clears the port.
 #[test]
 fn a_shell_source_after_a_daemon_source_is_refused() {
     let f = Fixture::new();
@@ -324,7 +324,7 @@ fn a_shell_source_after_a_daemon_source_is_refused() {
     );
 }
 
-/// upstream: main.c:1590-1594.
+/// upstream: main.c:1780-1784.
 #[test]
 fn a_local_source_after_a_daemon_source_is_refused() {
     let f = Fixture::new();
@@ -337,7 +337,7 @@ fn a_local_source_after_a_daemon_source_is_refused() {
 
 /// Two modules: the daemon resolves every later source inside the first
 /// source's module, so `other/J` is `mod/other/J` there and is missing
-/// (clientserver.c:354-392 sends it unchanged; util1.c glob_expand_module()
+/// (clientserver.c:388-426 sends it unchanged; util1.c glob_expand_module()
 /// strips only the first source's module name).
 #[test]
 fn a_source_in_another_module_is_looked_up_in_the_first_module() {
@@ -348,9 +348,9 @@ fn a_source_in_another_module_is_looked_up_in_the_first_module() {
 }
 
 /// The `::` short forms with `--port`: a later `::mod/J` names no host, so it
-/// is the first source's machine (main.c:1596); a first source with no host
+/// is the first source's machine (main.c:1786); a first source with no host
 /// at all has nothing to connect to, and 3.5.2 fails in getaddrinfo with
-/// RERR_SOCKETIO (clientserver.c:169).
+/// RERR_SOCKETIO (clientserver.c:166).
 #[test]
 fn double_colon_short_forms_follow_the_first_source() {
     let f = Fixture::new();

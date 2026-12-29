@@ -28,9 +28,9 @@
 ///
 /// # Upstream Reference
 ///
-/// - `cleanup.c:265 close_all()` - sender-side close after `_exit_cleanup`.
-/// - `io.c:1066 noop_io_until_death()` - receiver-side drain pattern.
-/// - `main.c:921 read_final_goodbye()` - sender's NDX exchange.
+/// - `cleanup.c:286 close_all()` - sender-side close after `_exit_cleanup`.
+/// - `io.c:1145 noop_io_until_death()` - receiver-side drain pattern.
+/// - `main.c:978 read_final_goodbye()` - sender's NDX exchange.
 #[cfg(unix)]
 #[test]
 fn daemon_compress_pull_drains_peer_goodbye_for_uts_v3_cluster_a() {

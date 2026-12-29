@@ -9,7 +9,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `generator.c:1749-1755` - `missing_args == 2 && file->mode == 0`
+//! - `generator.c:2157-2163` - `missing_args == 2 && file->mode == 0`
 //!   branch that calls `delete_item()` when the destination exists and
 //!   falls through (no creation) otherwise.
 
@@ -37,7 +37,7 @@ fn encode_flist(entries: &[FileEntry]) -> Vec<u8> {
 }
 
 /// Constructs a mode-0 sentinel entry whose name matches a top-level
-/// destination path (`flist.c:3249-3255`, `make_file()` + `file->mode = 0`).
+/// destination path (`flist.c:3352-3358`, `make_file()` + `file->mode = 0`).
 fn sentinel_entry(name: &str) -> FileEntry {
     let mut entry = FileEntry::new_file(name.into(), 0, 0);
     entry.set_mode(0);
@@ -132,7 +132,7 @@ fn receiver_ignores_sentinel_when_delete_missing_args_off() {
 }
 
 /// Missing destination path is a no-op (mirrors upstream's `statret == 0`
-/// guard at `generator.c:1752`).
+/// guard at `generator.c:2160`).
 #[test]
 fn receiver_sentinel_for_missing_destination_is_noop() {
     let temp_dir = TempDir::new().unwrap();
@@ -161,7 +161,7 @@ fn receiver_sentinel_for_missing_destination_is_noop() {
 /// `--dry-run` reports the deletion and leaves the destination alone.
 ///
 /// Why this matters: upstream still reaches `delete_item()` under `dry_run`;
-/// only `do_unlink()` turns into a no-op (syscall.c:848-850), so
+/// only `do_unlink()` turns into a no-op (syscall.c:1240-1242), so
 /// `log_delete()` tells the user what a real run would remove. Staying silent
 /// hides the one effect `--delete-missing-args` has.
 #[cfg(unix)]
@@ -197,7 +197,7 @@ fn receiver_sentinel_dry_run_reports_without_deleting() {
 
 /// Under `--delete` a mode-0 sentinel naming a populated directory removes
 /// it with its contents: `del_opts` carries `DEL_RECURSE` for `delete_mode`
-/// (generator.c:1629), so `delete_dir_contents()` empties it first.
+/// (generator.c:1995), so `delete_dir_contents()` empties it first.
 #[test]
 fn receiver_sentinel_removes_directory_recursively_under_delete() {
     let temp_dir = TempDir::new().unwrap();
@@ -235,10 +235,10 @@ fn receiver_sentinel_removes_directory_recursively_under_delete() {
 /// Without `--delete` or `--force` a populated directory survives its
 /// sentinel, and only the notice reaches the client.
 ///
-/// Why this matters: `del_opts` lacks `DEL_RECURSE` here (generator.c:1629),
+/// Why this matters: `del_opts` lacks `DEL_RECURSE` here (generator.c:1995),
 /// so upstream's `delete_dir_contents()` refuses any populated directory
-/// (delete.c:176-179) and reports `cannot delete non-empty directory: %s` at
-/// FINFO (delete.c:178-181). Recursing anyway silently destroys a whole tree
+/// (delete.c:258-261) and reports `cannot delete non-empty directory: %s` at
+/// FINFO (delete.c:260-263). Recursing anyway silently destroys a whole tree
 /// the user never asked to delete. An empty directory is still removed.
 #[cfg(unix)]
 #[test]
@@ -276,7 +276,7 @@ fn receiver_sentinel_keeps_populated_directory_without_del_recurse() {
         "an empty directory is still removed",
     );
     // The removal travels as MSG_DELETED like any other deletion
-    // (log.c:866), so a pushing client itemizes it.
+    // (log.c:1061), so a pushing client itemizes it.
     assert_eq!(
         writer.lines,
         vec![

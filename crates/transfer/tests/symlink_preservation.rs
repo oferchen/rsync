@@ -13,7 +13,7 @@
 //!
 //! Reference: rsync 3.5.1 options.c and flist.c
 //! - The -l / --links flag enables symlink preservation (`preserve_links`,
-//!   `options.c:691`)
+//!   `options.c:724`)
 //! - Without -l, symlinks may be skipped or dereferenced depending on other flags
 //!
 //! Note: These tests are Unix-only as symlinks behave differently on Windows.

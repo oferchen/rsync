@@ -21,7 +21,7 @@ impl FileListReader {
     ///
     /// Wire format: varint30(len) + raw bytes
     ///
-    /// upstream: flist.c:recv_file_entry() lines 948-963
+    /// upstream: flist.c:recv_file_entry() lines 1287-1311
     ///
     /// `name` is the entry's already-read wire filename, used only to render the
     /// `cannot convert symlink data for` diagnostic on a strict conversion
@@ -58,17 +58,17 @@ impl FileListReader {
         let mut target_bytes = vec![0u8; len];
         reader.read_exact(&mut target_bytes)?;
 
-        // upstream: flist.c:1531 - the target is transcoded through ic_recv ONLY
+        // upstream: flist.c:1550 - the target is transcoded through ic_recv ONLY
         // when `sender_symlink_iconv` (iconv active AND CF_SYMLINK_ICONV
         // negotiated). Against a peer that lacks the capability the raw local
-        // bytes are read verbatim (flist.c:1552 `read_sbuf` else branch), so a
+        // bytes are read verbatim (flist.c:1575 `read_sbuf` else branch), so a
         // proto-30 / pre-3.1 peer must NOT be transcoded here.
         let target_bytes: std::borrow::Cow<'_, [u8]> = if self.symlink_iconv {
             match self.iconv.as_ref() {
                 Some(converter) => match converter.remote_to_local(&target_bytes) {
                     Ok(converted) => converted,
                     Err(_) => {
-                        // upstream: flist.c:1544-1552 - strict `ic_recv` failure
+                        // upstream: flist.c:1563-1571 - strict `ic_recv` failure
                         // warns via FERROR_XFER, sets io_error |= IOERR_GENERAL,
                         // and empties both the entry's basename and the target.
                         // The name is still needed for the received-name checks,
@@ -82,7 +82,7 @@ impl FileListReader {
                                 &self.full_fname,
                             ),
                         );
-                        // upstream: flist.c:1544-1552 sets io_error with no
+                        // upstream: flist.c:1563-1571 sets io_error with no
                         // `ignore_errors` check, so this is a LOCAL error.
                         self.local_io_error |= crate::io_error::IOERR_GENERAL;
                         return Ok(Some(PathBuf::new()));
@@ -115,7 +115,7 @@ impl FileListReader {
     /// - Major: varint30 (omitted if XMIT_SAME_RDEV_MAJOR set)
     /// - Minor: varint (protocol 30+) or byte/int (protocol 28-29)
     ///
-    /// upstream: flist.c:recv_file_entry() lines 932-953
+    /// upstream: flist.c:recv_file_entry() lines 1271-1301
     pub(super) fn read_rdev<R: Read + ?Sized>(
         &mut self,
         reader: &mut R,
@@ -174,11 +174,11 @@ impl FileListReader {
     /// - If XMIT_HLINK_FIRST is also set: return u32::MAX (this is the first/leader)
     ///
     /// Wire consumption is gated on the flags ALONE, not on the local
-    /// `preserve_hard_links` (-H) setting. upstream: flist.c:1103-1105 reads
+    /// `preserve_hard_links` (-H) setting. upstream: flist.c:1120-1122 reads
     /// `first_hlink_ndx = read_varint(f)` under
     /// `protocol_version >= 30 && BITS_SETnUNSET(xflags, XMIT_HLINKED, XMIT_HLINK_FIRST)`
     /// with no `preserve_hard_links` check, and copies the leader's metadata at
-    /// flist.c:1113-1151 (`goto create_object`) regardless of -H. A sender may set
+    /// flist.c:1134-1172 (`goto create_object`) regardless of -H. A sender may set
     /// XMIT_HLINKED without the receiver enabling -H, so gating this read on the
     /// local flag would leave the varint on the wire and desync the flist stream.
     /// The disk-linking semantics (receiver transfer set) stay gated on
@@ -207,7 +207,7 @@ impl FileListReader {
         }
 
         let idx = read_varint(reader)?;
-        // upstream: flist.c:1105-1111 - a negative reference is refused with
+        // upstream: flist.c:1122-1128 - a negative reference is refused with
         // "hard-link reference out of range" and exit_cleanup(RERR_PROTOCOL).
         // Cast unchecked, it would pass as an unabbreviated follower (below
         // ndx_start), and -1 would alias the u32::MAX leader sentinel. The
@@ -259,9 +259,9 @@ impl FileListReader {
             self.state.prev_hardlink_dev()
         } else {
             let raw_dev = crate::read_longint(reader)?;
-            // The sender writes dev + 1 (upstream: flist.c:975-980); the
+            // The sender writes dev + 1 (upstream: flist.c:992-997); the
             // upstream receiver keeps that value as an `idev_find()` key
-            // (flist.c:1576-1579). oc subtracts 1; a malicious sender can
+            // (flist.c:1599-1602). oc subtracts 1; a malicious sender can
             // supply raw_dev == i64::MIN, so wrapping_sub avoids an
             // overflow-checks panic (cargo-fuzz / debug builds).
             let dev = raw_dev.wrapping_sub(1);
@@ -278,7 +278,7 @@ impl FileListReader {
     ///
     /// Wire format: raw bytes of length flist_csum_len
     ///
-    /// upstream: flist.c:recv_file_entry() lines 1219-1231
+    /// upstream: flist.c:recv_file_entry() lines 1613-1625
     pub(super) fn read_checksum<R: Read + ?Sized>(
         &self,
         reader: &mut R,
@@ -318,7 +318,7 @@ impl FileListReader {
             self.stats.num_dirs += 1;
         } else if entry.is_file() {
             self.stats.num_files += 1;
-            // upstream: flist.c:1618 `stats.total_size += file_length` uses
+            // upstream: flist.c:1640 `stats.total_size += file_length` uses
             // signed int64 and tolerates wrap; this is a cosmetic counter logged
             // by trace.rs and never gates wire format. Saturate instead of
             // wrapping so debug builds (overflow-checks=true, e.g. cargo-fuzz)
@@ -335,7 +335,7 @@ impl FileListReader {
         } else if entry.is_device() {
             self.stats.num_devices += 1;
         } else {
-            // upstream: flist.c:3259-3260 recv_file_list() - the final `else` also
+            // upstream: flist.c:3351-3352 recv_file_list() - the final `else` also
             // counts the mode-0 `--delete-missing-args` placeholder.
             self.stats.num_specials += 1;
         }
@@ -350,7 +350,7 @@ mod edg_panic_tests {
 
     /// A malicious sender must not crash the protocol 28-29 hardlink decode by
     /// sending dev == i64::MIN, which would underflow oc's `raw_dev - 1` offset
-    /// (the sender adds 1, upstream: flist.c:975-980) and panic under
+    /// (the sender adds 1, upstream: flist.c:992-997) and panic under
     /// overflow-checks (cargo-fuzz / debug). The decode must return cleanly.
     #[test]
     fn read_hardlink_dev_ino_tolerates_min_dev_without_panic() {

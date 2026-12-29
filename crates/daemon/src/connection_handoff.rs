@@ -1,12 +1,12 @@
 //! Parent-to-child hand-off of one accepted connection on Windows.
 //!
 //! Upstream forks per connection; the child keeps the accepted socket and the
-//! parsed configuration, then serves the session (socket.c:755-780). A Windows
+//! parsed configuration, then serves the session (socket.c:756-781). A Windows
 //! daemon starts a fresh process instead, so everything the child needs
 //! crosses one pipe as a single [`ConnectionHandoff`](crate::connection_handoff::ConnectionHandoff) frame: the duplicated
 //! socket and the daemon's own arguments. The child re-reads the configuration
 //! from those arguments, which upstream's child does as well: `start_daemon()`
-//! calls `load_config()` for every connection (clientserver.c:1434).
+//! calls `load_config()` for every connection (clientserver.c:1527).
 //!
 //! The frame comes from the daemon, but the child must still refuse a
 //! malformed one rather than act on it. Decoding bounds every field before

@@ -1,10 +1,10 @@
 //! `Total bytes sent` / `Total bytes received` accounting on a client pull.
 //!
 //! Upstream's `handle_stats()` makes the sender authoritative: it caches the
-//! raw descriptor counters `stats.total_read` (io.c:938) and
-//! `stats.total_written` (io.c:977) and, when it is a server sender, writes them
-//! over the wire (main.c:353-354). The client receiver reads them back and
-//! swaps their meaning (main.c:365-372): it prints the sender's `total_read` as
+//! raw descriptor counters `stats.total_read` (io.c:1002) and
+//! `stats.total_written` (io.c:1047) and, when it is a server sender, writes them
+//! over the wire (main.c:375-376). The client receiver reads them back and
+//! swaps their meaning (main.c:391-398): it prints the sender's `total_read` as
 //! `Total bytes sent` and the sender's `total_written` as `Total bytes
 //! received`. These tests pin that the receiver captures the transmitted trailer
 //! and exposes it for the swap, rather than reporting its own local wire tally
@@ -49,7 +49,7 @@ fn receive_stats_decodes_sender_counters_for_the_client_swap() {
     assert_eq!(sender_stats.total_written, sender_total_written);
     assert_eq!(sender_stats.total_size, sender_total_size);
 
-    // upstream: main.c:365-372,457-460 - the client receiver's report swaps the
+    // upstream: main.c:391-398,479-482 - the client receiver's report swaps the
     // pair: "Total bytes sent" is the sender's total_read (what the client sent,
     // as the sender read it), "Total bytes received" is the sender's
     // total_written (what the client received, as the sender wrote it).
@@ -64,7 +64,7 @@ fn receive_stats_decodes_sender_counters_for_the_client_swap() {
 /// WHY: a server receiver (a push's remote side) never reads a stats trailer,
 /// so the field must stay `None` there and the client swap must fall back to the
 /// local tally - matching upstream's `if (f < 0 && !am_sender)` no-op
-/// (main.c:363). Only a client pull that captured a trailer overrides the report.
+/// (main.c:389). Only a client pull that captured a trailer overrides the report.
 #[test]
 fn sender_stats_starts_none_and_retains_the_captured_trailer() {
     let handshake = test_handshake();

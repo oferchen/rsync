@@ -1,8 +1,8 @@
 //! The receiver names every non-regular entry it leaves uncreated.
 //!
-//! upstream: generator.c:2150-2155 - a symlink without `--links`
-//! (generator.c:1985), a FIFO without `--specials` or a device without
-//! `--devices` (generator.c:2072-2074) falls through to
+//! upstream: generator.c:2553-2558 - a symlink without `--links`
+//! (generator.c:2388), a FIFO without `--specials` or a device without
+//! `--devices` (generator.c:2475-2477) falls through to
 //! `rprintf(FINFO, "skipping non-regular file \"%s\"\n", fname)` under
 //! `INFO_GTE(NONREG, 1)`. The receiver used to skip the symlink and FIFO in
 //! silence, so a push to an oc server printed nothing where 3.5.2 prints the
@@ -122,7 +122,7 @@ fn a_dry_run_names_the_same_entries() {
     );
 }
 
-/// upstream: options.c:257 - NONREG is the only row-0 word, so
+/// upstream: options.c:281 - NONREG is the only row-0 word, so
 /// `--info=nonreg0` is the one switch that drops the line at default
 /// verbosity.
 #[test]
@@ -136,7 +136,7 @@ fn info_nonreg0_drops_every_line() {
 }
 
 /// `--drop-D` withholds creation, so a FIFO sent with `--specials` still
-/// reaches the line (generator.c:2072 `!drop_devices && ...`).
+/// reaches the line (generator.c:2475 `!drop_devices && ...`).
 #[test]
 fn drop_devices_sends_a_preserved_fifo_to_the_line() {
     let mut config = plain_recursive_config();
@@ -152,7 +152,7 @@ fn drop_devices_sends_a_preserved_fifo_to_the_line() {
     );
 }
 
-/// upstream: generator.c:2152-2153 - under `solo_file` the line names the
+/// upstream: generator.c:2555-2556 - under `solo_file` the line names the
 /// file-list entry, not the destination operand the receiver renamed it to.
 #[test]
 fn a_renamed_lone_entry_is_named_by_its_file_list_name() {

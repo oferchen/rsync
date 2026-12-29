@@ -4,9 +4,9 @@
 //! it is usually parked inside a blocking `read()` on the transport socket and
 //! will never look at the flag on its own. Upstream does not have this problem
 //! because it is multi-process and single-threaded per process: the signal
-//! interrupts the one `poll()` in `perform_io()` (`io.c:864`), which
-//! `io.c:866-884` handles exactly like a timeout before the loop re-checks
-//! `got_kill_signal` (`io.c:849-850`). In a multi-threaded process the kernel delivers the signal to
+//! interrupts the one `poll()` in `perform_io()` (`io.c:920`), which
+//! `io.c:922-942` handles exactly like a timeout before the loop re-checks
+//! `got_kill_signal` (`io.c:898-899`). In a multi-threaded process the kernel delivers the signal to
 //! an arbitrary thread, so `EINTR` alone cannot be relied on to reach the
 //! thread that is actually blocked on the wire.
 //!

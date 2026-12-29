@@ -1,7 +1,7 @@
 //! The receiving side's view of a daemon module's filter list.
 //!
 //! Upstream keeps exactly one `daemon_filter_list` and consults it, per
-//! incoming name, at `generator.c:1662-1676`. Its `FILTRULE_PERDIR_MERGE`
+//! incoming name, at `generator.c:2040-2054`. Its `FILTRULE_PERDIR_MERGE`
 //! entries are not flat rules: `check_filter` recurses into
 //! `ent->u.mergelist` (`exclude.c:1195-1198`), and that mergelist holds
 //! whatever `push_local_filters` last read out of the directory currently
@@ -13,9 +13,9 @@
 //!
 //! On the receiving side the only thing that ever calls
 //! `change_local_filter_dir` is the delete pass: `delete_in_dir` calls it for
-//! every content directory (`generator.c:314`), and the `delete_during` branch
+//! every content directory (`generator.c:375`), and the `delete_during` branch
 //! calls it directly for the directories `delete_in_dir` skips
-//! (`generator.c:1924-1929`, and `generator.c:2799-2801` under incremental
+//! (`generator.c:2362-2367`, and `generator.c:3336-3338` under incremental
 //! recursion). A transfer without `--delete` reaches none of them, so its
 //! mergelist stays empty and a per-directory merge rule is inert - MEASURED
 //! against a real rsync 3.5.0 daemon, a push into a module declaring
@@ -87,7 +87,7 @@ impl DaemonFilterGate {
         if let Some(root) = module_root {
             prototype.set_module_root(root);
             anchor_at_module_root(&mut prototype, dest_dir, root);
-            // upstream: exclude.c:1639-1665 - the module's list gates every
+            // upstream: exclude.c:1654-1680 - the module's list gates every
             // merge file, its own ones too.
             if let Some(globals) = globals {
                 prototype.set_daemon_filter_gate(globals.clone());
@@ -129,7 +129,7 @@ impl DaemonFilterGate {
     /// `name`'s own merge file when it is itself a directory, matching
     /// upstream, where `recv_generator` refuses a directory before the
     /// `delete_during` branch below it pushes that directory's filters
-    /// (`generator.c:1662` precedes `generator.c:1924-1929`).
+    /// (`generator.c:2040` precedes `generator.c:2362-2367`).
     ///
     /// # Errors
     ///
@@ -156,8 +156,8 @@ impl DaemonFilterGate {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1648-1659` - `if (skip_dir) { if (is_below(file, skip_dir)) ... return; }`
-    /// - `generator.c:1673-1674` / `generator.c:1883-1885` - a refused directory
+    /// - `generator.c:2026-2037` - `if (skip_dir) { if (is_below(file, skip_dir)) ... return; }`
+    /// - `generator.c:2051-2052` / `generator.c:2319-2321` - a refused directory
     ///   jumps to `skipping_dir_contents`, which assigns `skip_dir = file`
     ///
     /// # Errors
@@ -211,7 +211,7 @@ impl DaemonFilterGate {
 
 /// The error that ends a run whose rules above the destination are not known.
 ///
-/// A bad rule ends it as on the sending side (exclude.c:1518-1526,
+/// A bad rule ends it as on the sending side (exclude.c:133-137,
 /// `RERR_SYNTAX`): going on would delete what the file protects.
 pub(in crate::receiver) fn parent_rules_error(error: FilterChainError) -> io::Error {
     match error {
@@ -226,7 +226,7 @@ pub(in crate::receiver) fn parent_rules_error(error: FilterChainError) -> io::Er
 ///
 /// upstream: util1.c change_dir() builds `curr_dir` by appending the
 /// destination string to the module directory, which is itself only cleaned
-/// (clientserver.c:920-922); no symlink is resolved. rule_matches() then skips
+/// (clientserver.c:956-958); no symlink is resolved. rule_matches() then skips
 /// `module_dirlen + 1` bytes of that string (exclude.c:1022-1027). So a push
 /// into an in-module symlink is judged by the alias name, not its target. The
 /// receiver's destination is the module `path` joined with the client's
@@ -361,7 +361,7 @@ mod tests {
     /// MEASURED against a rsync 3.5.2 daemon with `exclude = /a1` and
     /// `exclude = /d/a1`: a push of `a1` and `d/a1` into the module root, and
     /// of `a1` into `mod/d/`, ends `ERROR: daemon refused to receive file`
-    /// for each excluded name, exit 23. upstream: clientserver.c:937-956
+    /// for each excluded name, exit 23. upstream: clientserver.c:973-992
     /// parses the rules with `XFLG_ABS_IF_SLASH`, and rule_matches() prefixes
     /// an absolute rule's name with `curr_dir + module_dirlen + 1`
     /// (exclude.c:1022-1027).

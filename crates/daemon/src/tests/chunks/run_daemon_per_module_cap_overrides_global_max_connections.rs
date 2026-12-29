@@ -7,7 +7,7 @@
 // per-module cap allows, the second is refused with the upstream
 // literal even though the daemon-global cap (10) is nowhere near hit.
 //
-// upstream: target/interop/upstream-src/rsync-3.5.2/clientserver.c:795
+// upstream: target/interop/upstream-src/rsync-3.5.3/clientserver.c:831
 // applies `lp_max_connections(i)` via `claim_connection()` per module;
 // the per-module value binds independently of any daemon-wide limit.
 
@@ -30,9 +30,9 @@ fn run_daemon_per_module_cap_overrides_global_max_connections() {
             .expect("chmod secrets");
     }
 
-    // Each session runs in a forked child (upstream: socket.c:761-780
+    // Each session runs in a forked child (upstream: socket.c:762-781
     // start_accept_loop), so the per-module slot is claimed through the
-    // `lock file` (clientserver.c:791 claim_connection). The default
+    // `lock file` (clientserver.c:831 claim_connection). The default
     // /var/run/rsyncd.lock (rsync.h:33) is unopenable for this unprivileged
     // test, so the config names a writable one.
     let lock_path = dir.path().join("rsyncd.lock");
@@ -111,7 +111,7 @@ fn run_daemon_per_module_cap_overrides_global_max_connections() {
     second_stream.flush().expect("flush second module");
 
     // Pin the refusal line byte-for-byte to upstream rsync 3.5.1
-    // `clientserver.c:799`. The cap value reported is the per-module
+    // `clientserver.c:839`. The cap value reported is the per-module
     // limit (1), not the global cap (10) - confirming the per-module
     // directive is the binding constraint.
     line.clear();
@@ -121,7 +121,7 @@ fn run_daemon_per_module_cap_overrides_global_max_connections() {
         "@ERROR: max connections (1) reached -- try again later",
     );
 
-    // upstream: clientserver.c:428-432 - the client treats @ERROR as fatal and
+    // upstream: clientserver.c:462-466 - the client treats @ERROR as fatal and
     // returns before reading further, so no @RSYNCD: EXIT follows the refusal;
     // the socket just closes (next read is EOF).
     line.clear();
@@ -142,7 +142,7 @@ fn run_daemon_per_module_cap_overrides_global_max_connections() {
         .expect("first denial message");
     assert!(line.starts_with("@ERROR: auth failed on module"));
 
-    // upstream: clientserver.c:428-432 - the client treats @ERROR as fatal and
+    // upstream: clientserver.c:462-466 - the client treats @ERROR as fatal and
     // returns before reading further, so no @RSYNCD: EXIT follows the refusal;
     // the socket just closes (next read is EOF).
     line.clear();

@@ -3,8 +3,8 @@
 //! A process-directed signal is delivered to one thread that does not block
 //! it, which need not be the thread waiting on the wire, so `EINTR` cannot be
 //! relied on to end that wait. Upstream is single-threaded and does rely on it
-//! (`io.c:866-884` treats an interrupted `poll` as a timeout, then
-//! `io.c:849-850` reads `got_kill_signal`). [`mark_shutdown`] therefore also
+//! (`io.c:922-942` treats an interrupted `poll` as a timeout, then
+//! `io.c:898-899` reads `got_kill_signal`). [`mark_shutdown`] therefore also
 //! writes a byte here, and a transport polls [`wake_fd`] next to its own
 //! descriptors, so the wait returns whichever thread took the signal.
 //!

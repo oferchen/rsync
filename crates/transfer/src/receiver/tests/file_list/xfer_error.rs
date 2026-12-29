@@ -2,7 +2,7 @@
 //! source argument produces.
 //!
 //! Upstream's sender deliberately withholds `IOERR_GENERAL` when `link_stat()`
-//! fails with `ENOENT` (`flist.c:2668-2676`):
+//! fails with `ENOENT` (`flist.c:2756-2764`):
 //!
 //! ```c
 //! if (errno != ENOENT || missing_args == 0) {
@@ -18,8 +18,8 @@
 //! The `io_error` word the receiver reads off the wire therefore stays clear,
 //! and the file list arrives empty. The `FERROR_XFER` the sender framed is the
 //! sole evidence of the failure: `read_a_msg` hands `MSG_ERROR_XFER` to
-//! `rwrite` (`io.c:1882`), which sets `got_xfer_error` (`log.c:337-338`), and
-//! `cleanup.c:217-218` lifts the zero exit to `RERR_PARTIAL`.
+//! `rwrite` (`io.c:2021`), which sets `got_xfer_error` (`log.c:606-607`), and
+//! `cleanup.c:236-237` lifts the zero exit to `RERR_PARTIAL`.
 //!
 //! These tests pin that chain at the receiver seam: identical wire streams that
 //! differ only by the presence of the frame must differ only by the flag, with
@@ -71,7 +71,7 @@ fn empty_flist_run(with_error_xfer: bool) -> (bool, i32) {
     (stats.got_xfer_error, stats.io_error)
 }
 
-/// upstream: `io.c:1889` -> `log.c:417-418`. Receipt of the frame, not any
+/// upstream: `io.c:2021` -> `log.c:606-607`. Receipt of the frame, not any
 /// `io_error` bit, is what must make the run report a partial transfer.
 #[test]
 fn error_xfer_frame_on_an_empty_flist_sets_got_xfer_error() {
@@ -82,7 +82,7 @@ fn error_xfer_frame_on_an_empty_flist_sets_got_xfer_error() {
     );
     assert_eq!(
         io_error, 0,
-        "upstream flist.c:2682 withholds IOERR_GENERAL for ENOENT, so the exit \
+        "upstream flist.c:2759 withholds IOERR_GENERAL for ENOENT, so the exit \
          code must not come from an io_error bit"
     );
 }

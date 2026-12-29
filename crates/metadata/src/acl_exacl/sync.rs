@@ -107,7 +107,7 @@ pub fn sync_acls(
         ));
     }
 
-    // upstream: acls.c:change_sacl_perms() + rsync.c:806-820 - applying the access ACL
+    // upstream: acls.c:change_sacl_perms() + rsync.c:837-851 - applying the access ACL
     // clears setuid/setgid/sticky, which are not representable in a POSIX ACL.
     // Restore them from the source mode so setgid/setuid binaries and sticky
     // dirs survive a local copy.
@@ -166,8 +166,8 @@ pub fn sync_acls(
 ///
 /// # Upstream Reference
 ///
-/// Mirrors the `am_root < 0` branches of `get_rsync_acl()` (`acls.c:599-635`)
-/// and `set_rsync_acl()` (`acls.c:1176-1182` default delete, `acls.c:1228-1251`
+/// Mirrors the `am_root < 0` branches of `get_rsync_acl()` (`acls.c:601-637`)
+/// and `set_rsync_acl()` (`acls.c:1178-1184` default delete, `acls.c:1230-1253`
 /// store).
 #[allow(clippy::module_name_repetitions)]
 pub fn sync_acls_via_fake_super(

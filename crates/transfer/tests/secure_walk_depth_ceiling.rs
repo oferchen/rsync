@@ -1,13 +1,13 @@
 //! A tree deeper than upstream's confined resolver can walk transfers only
 //! the levels 3.5.1 reaches, and fails the rest the way 3.5.1 does.
 //!
-//! upstream: syscall.c:3011 `DS_MAXDEPTH 1024` and syscall.c:3075-3081
+//! upstream: syscall.c:3414 `DS_MAXDEPTH 1024` and syscall.c:3478-3484
 //! `ds_push()` - a walk holding 1024 descriptors fails with `ENOMEM`. The
 //! sender's `opendir` of a directory 1024 levels below its base fails there
-//! (flist.c:2356), so the 1024th level's file is never listed. With `-L` the
+//! (flist.c:2451), so the 1024th level's file is never listed. With `-L` the
 //! sender lists everything and the receiver's walk refuses instead: the stat
-//! of a file below 1024 parents (generator.c:2213-2223) and the mkdir of a
-//! directory below 1024 parents (generator.c:1873-1887). Either way 1023 files
+//! of a file below 1024 parents (generator.c:2689-2703) and the mkdir of a
+//! directory below 1024 parents (generator.c:2309-2323). Either way 1023 files
 //! arrive and the run exits 23.
 //!
 //! Linux only: a 1024-level absolute path is past macOS's 1024-byte
@@ -217,7 +217,7 @@ fn push_sender_refuses_the_1024th_level() {
 /// The lazy producer meets the 1024th level only when that directory's
 /// sub-list is due, mid-transfer. Its refusal must still reach the client,
 /// as send_directory()'s rsyserr() does before send1extra() writes the
-/// sub-list (flist.c:2385).
+/// sub-list (flist.c:2462).
 #[test]
 fn pull_lazy_sender_refuses_the_1024th_level() {
     stops_the_sender_at_the_1024th_level(Direction::Pull, LAZY_PRODUCER);

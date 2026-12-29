@@ -35,17 +35,17 @@ pub enum BatchError {
     ///
     /// Kept apart from [`BatchError::Io`] because upstream gives these two
     /// failures their own exit code and their own bare wording: both
-    /// `batch.c:269-272` (open failure) and `batch.c:274-283` (the
+    /// `batch.c:270-273` (open failure) and `batch.c:275-284` (the
     /// `!S_ISREG && !S_ISFIFO` refusal) print a lone `Batch file %s ...` line and then
     /// `exit_cleanup(RERR_FILEIO)`. Folding them into the generic I/O arm
     /// re-labels them as a replay failure and reports exit 1.
     ///
-    /// upstream: batch.c:262-283, 343-346 - all exit `RERR_FILEIO`.
+    /// upstream: batch.c:263-284, 344-347 - all exit `RERR_FILEIO`.
     #[error("{0}")]
     BatchFileUnusable(String),
     /// The `--write-batch` `.sh` companion could not be created.
     ///
-    /// upstream: batch.c:255-258 - `rsyserr(FERROR, errno, "Batch file %s open
+    /// upstream: batch.c:256-259 - `rsyserr(FERROR, errno, "Batch file %s open
     /// error", ...)` then `exit_cleanup(RERR_FILESELECT)`, a different exit
     /// code from the batch file's own open failure.
     #[error("{0}")]

@@ -145,8 +145,8 @@ fn read_file_list_zero_terminated_no_trailing_null() {
 
 #[test]
 fn read_file_list_zero_terminated_strips_hash_and_semicolon_comments() {
-    // upstream: flist.c:2764 sets RL_DUMP_COMMENTS independent of eol_nulls,
-    // and io.c:1446 read_line() strips leading '#'/';' comment lines even with
+    // upstream: flist.c:2841 sets RL_DUMP_COMMENTS independent of eol_nulls,
+    // and io.c:1554 read_line() strips leading '#'/';' comment lines even with
     // NUL delimiters. Comment entries are dropped; normal entries are kept.
     let input = b"#comment\0keep.txt\0;also-comment\0other.txt\0";
     let mut reader = Cursor::new(input);
@@ -334,7 +334,7 @@ fn resolve_file_list_entries_files_from_with_relative_still_inserts_marker() {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2811` - `sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)`,
+/// - `flist.c:2899` - `sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)`,
 ///   applied unconditionally to every line read from `filesfrom_fd`.
 #[test]
 fn resolve_file_list_entries_files_from_clamps_parent_dir_escape() {
@@ -369,7 +369,7 @@ fn resolve_file_list_entries_files_from_ordinary_entry_survives_the_clamp() {
 
 /// The clamp must not eat an entry's own `/./` marker.
 ///
-/// `SP_KEEP_DOT_DIRS` exists precisely so the split at `flist.c:2863` can still
+/// `SP_KEEP_DOT_DIRS` exists precisely so the split at `flist.c:2951` can still
 /// find the marker; the plain `SP_DEFAULT` dialect would strip it and silently
 /// move the entry's chdir pivot, changing where the file lands at the
 /// destination.
@@ -384,7 +384,7 @@ fn resolve_file_list_entries_files_from_clamp_keeps_the_entry_dot_marker() {
     assert_eq!(entries[0], expected.as_os_str());
 }
 
-/// A line that looks like a host is a file name (flist.c:2820-2822). The
+/// A line that looks like a host is a file name (flist.c:2897-2899). The
 /// operand made from it must not look remote either, or a later check would
 /// connect to the host that the list names.
 #[cfg(unix)]
@@ -412,7 +412,7 @@ fn resolve_file_list_entries_files_from_never_leaves_a_remote_operand() {
     }
 }
 
-/// rsync enters the source directory before it reads the list (flist.c:2799),
+/// rsync enters the source directory before it reads the list (flist.c:2876),
 /// so nothing in that directory belongs to a listed name. With `s/./q/..` the
 /// name was read as `q/.././b`, and on Windows `b` counted as missing.
 #[test]
@@ -500,7 +500,7 @@ fn a_line_below_the_windows_working_directory_keeps_both_dots() {
 #[test]
 fn resolve_file_list_entries_files_from_absolute_entry_is_taken_relative_to_the_root() {
     // upstream: `sanitize_path` skips one leading slash before walking the
-    // components (flist.c:2811 -> util1.c), so a `/absolute/path.txt`
+    // components (flist.c:2899 -> util1.c), so a `/absolute/path.txt`
     // files-from line names an entry INSIDE the transfer root, not a
     // filesystem-absolute path. Measured against rsync 3.5.1: a `/file` entry
     // transfers `<source>/file`; oc used to bail out on `is_absolute()` before
@@ -665,7 +665,7 @@ fn resolve_files_from_host_colon_prefix() {
     // UTS-V3-D regression: upstream's `testsuite/files-from.test` 4th
     // invocation passes `--files-from=localhost:scratch/filelist`. The
     // parser must recognise the hostspec form (upstream
-    // `options.c:3311-3335 check_for_hostspec`) and emit RemoteFile
+    // `options.c:3886-3910 check_for_hostspec`) and emit RemoteFile
     // with the host stripped. Without this fix the loader hit
     // `loader.rs:54` immediately with "No such file or directory".
     let files = vec![OsString::from("localhost:/remote/path.txt")];
@@ -708,7 +708,7 @@ fn resolve_files_from_daemon_module_spec_is_local() {
 
 #[test]
 fn resolve_files_from_remote_stdin_marker_falls_through() {
-    // upstream `options.c:2690-2694` aborts on `host:-`; we route through
+    // upstream `options.c:3155-3159` aborts on `host:-`; we route through
     // LocalFile so the downstream loader returns a clear error rather
     // than silently routing the literal `-` to the remote side.
     let files = vec![OsString::from("host:-")];

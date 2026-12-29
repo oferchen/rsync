@@ -89,9 +89,9 @@ impl<W> MessageSink<W> {
     /// Makes every rendered message escape its non-printable bytes as a
     /// terminal line, or stop doing so.
     ///
-    /// upstream: log.c:499 `rwrite()` hands every FERROR/FWARNING/FINFO
+    /// upstream: log.c:691 `rwrite()` hands every FERROR/FWARNING/FINFO
     /// line to `filtered_fwrite()` (or, for a client without `-8`, through the
-    /// `ic_chck` check at log.c:463-496 first), so a control byte in a name or
+    /// `ic_chck` check at log.c:653-688 first), so a control byte in a name or
     /// in a refused rule prints as `\#ooo`. A sink whose writer already
     /// escapes - the log file - leaves this off, since escaping twice turns
     /// `\#013` into `\#134#013`.

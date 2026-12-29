@@ -3,7 +3,7 @@
 //! Protocols 28 and 29 do not say on the wire which directories were listed
 //! without their contents: the implied parents of a `-R` operand, and the
 //! subdirectories `-d` lists. The receiver derives it from `XMIT_TOP_DIR`
-//! (flist.c:1486-1505). A receiver that sweeps such a directory deletes files
+//! (flist.c:1505-1524). A receiver that sweeps such a directory deletes files
 //! that were never part of the transfer.
 //!
 //! The replay cells use batches recorded by rsync 3.5.2, so they need no

@@ -145,7 +145,7 @@ pub mod file_times;
 pub use file_times::set_fd_times;
 pub use file_times::{accessed_filetime, modified_filetime, set_path_times};
 /// Unix-only: ownership-walk resolution for a sender's `--files-from`
-/// entries, mirroring upstream `filesfrom_link_stat()` (`flist.c:403`).
+/// entries, mirroring upstream `filesfrom_link_stat()` (`flist.c:422`).
 #[cfg(unix)]
 pub mod files_from_walk;
 /// Active-allocator heap counters for the `--info=stats3` diagnostic block.
@@ -155,7 +155,7 @@ pub mod heap_stats;
 #[cfg(unix)]
 pub mod held_dir;
 /// The receiver's in-place output open: upstream's three-arm chain
-/// (`receiver.c:1212-1241`) with the path resolution injected.
+/// (`receiver.c:1356-1385`) with the path resolution injected.
 ///
 pub mod inplace_open;
 /// Kernel version parsing and io_uring probe logging.
@@ -181,7 +181,7 @@ pub mod nofollow_open;
 pub mod open_flags;
 /// Unix-only: ownership-trusted resolution for operator-supplied paths
 /// (`--backup-dir`, `--temp-dir`, alt-dests), mirroring upstream
-/// `owner_walk_parent` (`syscall.c:704`).
+/// `owner_walk_parent` (`syscall.c:980`).
 ///
 #[cfg(unix)]
 pub mod owner_walk;
@@ -204,7 +204,7 @@ pub mod pinned_root;
 /// Non-blocking exclusive byte-range locks (Windows `LockFileEx`).
 pub mod range_lock;
 /// Unix-only: read-only in-place recovery, mirroring upstream
-/// `open_readonly_inplace` (`receiver.c:213`).
+/// `open_readonly_inplace` (`receiver.c:234`).
 #[cfg(unix)]
 pub mod readiness;
 #[cfg(unix)]
@@ -240,7 +240,7 @@ pub mod reparse_point;
 /// Batched read-ahead of small sender source files (io_uring on Linux).
 pub mod source_prefetch;
 /// Explicit source roots a non-daemon sender holds by identity, mirroring
-/// upstream `open_sender_source_path()` (`flist.c:346`).
+/// upstream `open_sender_source_path()` (`flist.c:354`).
 pub mod source_roots;
 /// Cross-platform temporary file strategy abstraction.
 pub mod temp_file_strategy;
@@ -780,7 +780,7 @@ pub use status::{
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:560` - `if (lst.st_uid != 0 && lst.st_uid != trusted_uid)`
+/// - `syscall.c:665` - `if (lst.st_uid != 0 && lst.st_uid != trusted_uid)`
 ///   refuses with `ELOOP`.
 #[must_use]
 pub fn is_symlink_refusal(error: &std::io::Error) -> bool {

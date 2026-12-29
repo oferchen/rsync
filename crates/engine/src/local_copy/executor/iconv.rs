@@ -5,7 +5,7 @@
 //! filename components before they become destination filesystem entries.
 //!
 //! In upstream rsync's local-copy mode the sender and receiver share an
-//! address space but each opens its own `iconv_t` context (`rsync.c:118-140`).
+//! address space but each opens its own `iconv_t` context (`rsync.c:124-146`).
 //! The destination filename is the composition of `ic_send` (LOCAL -> UTF-8
 //! wire) and `ic_recv` (UTF-8 wire -> REMOTE), which collapses to a single
 //! LOCAL -> REMOTE transcoding. The bridge from `--iconv` to the
@@ -15,9 +15,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:2000-2023` `send_file_name()` - `iconvbufs(ic_send, ...)`
+//! - `flist.c:2073-2096` `send_file_name()` - `iconvbufs(ic_send, ...)`
 //!   transcodes the filename before it leaves the sender.
-//! - `flist.c:1058-1072` `recv_file_entry()` - `iconvbufs(ic_recv, ...)`
+//! - `flist.c:1079-1093` `recv_file_entry()` - `iconvbufs(ic_recv, ...)`
 //!   transcodes the filename before the receiver hits the filesystem.
 
 use std::borrow::Cow;
@@ -80,9 +80,9 @@ fn bytes_to_os_string(bytes: Vec<u8>) -> OsString {
 /// When the converter encounters bytes that cannot be represented in the
 /// target encoding, those source bytes are passed through verbatim rather
 /// than aborting the transfer, mirroring upstream's `ICB_INCLUDE_BAD`
-/// `*obuf++ = *ibuf++` (rsync.c:261). In the real local-copy flow such names
+/// `*obuf++ = *ibuf++` (rsync.c:267). In the real local-copy flow such names
 /// are already screened out by the strict [`name_is_convertible`] gate
-/// (`flist.c:2010-2017` `ICB_INIT`), so this path only runs for convertible
+/// (`flist.c:2083-2090` `ICB_INIT`), so this path only runs for convertible
 /// names; the verbatim fallback keeps parity with the shared lossy converter.
 /// A warning is emitted via
 /// [`trace_conversion_warning`](protocol::iconv::trace_conversion_warning)
@@ -125,7 +125,7 @@ pub(crate) fn transcode_filename_component<'a>(
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2000-2023` `send_file_name()` - `iconvbufs(ic_send, ..., ICB_INIT)`
+/// - `flist.c:2073-2096` `send_file_name()` - `iconvbufs(ic_send, ..., ICB_INIT)`
 ///   uses the strict (non-`ICB_INCLUDE_BAD`) mode; a `< 0` return skips the
 ///   file rather than substituting replacement bytes.
 #[must_use]
@@ -145,7 +145,7 @@ pub(crate) fn name_is_convertible(name: &OsStr, converter: Option<&FilenameConve
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2020` `send_file_name()` - `rprintf(FERROR_XFER, "[%s] cannot convert
+/// - `flist.c:2093` `send_file_name()` - `rprintf(FERROR_XFER, "[%s] cannot convert
 ///   filename: %s (%s)\n", who_am_i(), f_name(file, fbuf), strerror(errno))`.
 pub(crate) fn emit_cannot_convert_filename(display: &OsStr) {
     logging::escape::eprint_terminal_line_bytes(&protocol::iconv::cannot_convert_filename_message(
@@ -208,7 +208,7 @@ mod tests {
 
         // Lone continuation byte 0x80 is not valid UTF-8. Under ICB_INCLUDE_BAD
         // upstream copies the offending source byte straight through
-        // (`*obuf++ = *ibuf++`, rsync.c:261), so 0x80 survives byte-for-byte
+        // (`*obuf++ = *ibuf++`, rsync.c:267), so 0x80 survives byte-for-byte
         // rather than becoming '?' or U+FFFD.
         let bad = OsStr::from_bytes(b"bad\x80name");
         let conv = FilenameConverter::new("UTF-8", "ISO-8859-1").expect("ctor");

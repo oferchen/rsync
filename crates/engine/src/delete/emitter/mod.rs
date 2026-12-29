@@ -28,16 +28,16 @@
 //!
 //! # Upstream reference
 //!
-//! - `target/interop/upstream-src/rsync-3.5.2/delete.c:91-183`
+//! - `target/interop/upstream-src/rsync-3.5.3/delete.c:151-265`
 //!   (`delete_dir_contents`): recursive directory peel used when an
 //!   `rmdir` would fail with `ENOTEMPTY`.
-//! - `target/interop/upstream-src/rsync-3.5.2/delete.c:191-288`
+//! - `target/interop/upstream-src/rsync-3.5.3/delete.c:273-399`
 //!   (`delete_item`): empties a directory through `delete_dir_contents`
 //!   first, then `rmdir`s it; everything else goes through `del_unlink`
 //!   (`robust_unlink` fallback). `ENOTEMPTY` on a directory yields
 //!   `DR_NOT_EMPTY`, `ENOENT` counts as success, and any other error is
 //!   logged as `FERROR_XFER` and reported via `DR_FAILURE`.
-//! - `target/interop/upstream-src/rsync-3.5.2/generator.c:320-395`
+//! - `target/interop/upstream-src/rsync-3.5.3/generator.c:346-421`
 //!   (`delete_in_dir`): reverse iteration over the sorted destination
 //!   listing, one `delete_item` call per non-matched entry.
 //! - `target/interop/upstream-src/rsync-3.5.1/errcode.h`: `RERR_PARTIAL`
@@ -97,7 +97,7 @@ pub struct DeleteEmitter<F: DeleteFs> {
     /// segment. When `Some`, every successful delete dispatch records a
     /// cohort-tagged trace so callers can attach cohort information to
     /// itemize lines without re-statting. The dispatch itself is
-    /// unchanged - matching upstream `delete.c:191-288`, every extras
+    /// unchanged - matching upstream `delete.c:273-399`, every extras
     /// path is unlinked unconditionally and the kernel reconciles ref
     /// counts. The snapshot is wrapped in [`Arc`] so the same value can
     /// be shared with phase-1 workers.
@@ -227,7 +227,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     /// every dispatch.
     ///
     /// Wiring a [`CohortIndex`] does not change which paths get
-    /// unlinked - upstream `delete.c:191-288` always issues
+    /// unlinked - upstream `delete.c:273-399` always issues
     /// `do_unlink`, and the kernel reconciles ref counts. The snapshot
     /// powers the emitter's cohort log (see [`Self::cohort_records`]),
     /// which downstream itemize formatting consumes to tag deletions
@@ -300,7 +300,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     ///
     /// The emitter only collects them; the caller prints upstream's
     /// `delete_file: %s(%s) failed` line, since only it knows each entry's
-    /// transfer-relative name (delete.c:264-266).
+    /// transfer-relative name (delete.c:373-375).
     pub fn take_failures(&mut self) -> Vec<DeleteFailure> {
         std::mem::take(&mut self.failures)
     }
@@ -308,7 +308,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     /// entries, in the order the drain met them.
     ///
     /// The caller prints upstream's `cannot delete non-empty directory: %s`
-    /// notice with the transfer-relative name (delete.c:178-180).
+    /// notice with the transfer-relative name (delete.c:260-262).
     pub fn take_not_empty(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.not_empty)
     }
@@ -316,7 +316,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     /// caller should surface when the drain completed without a fatal
     /// abort. Returns `0` on a clean run, `24` if every failure was a
     /// vanished-file race, and `23` for any other I/O error. Mirrors
-    /// upstream `cleanup.c:211-220 _exit_cleanup()`, where `RERR_PARTIAL`
+    /// upstream `cleanup.c:229-238 _exit_cleanup()`, where `RERR_PARTIAL`
     /// overrides `RERR_VANISHED` when `IOERR_GENERAL` is also set.
     #[must_use]
     pub fn exit_code(&self) -> i32 {
@@ -344,8 +344,8 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     /// [`EmitterErrorPolicy::continue_on_error`] is `false` and a per-entry
     /// failure occurs. Under the default policy every failure other than
     /// ENOENT and dir-ENOTEMPTY sets [`Self::io_error`] and the drain
-    /// continues, matching upstream `delete.c:141-164` (`delete_dir_contents()`)
-    /// and `delete.c:259-270` (`delete_item()`), which never abort the pass on
+    /// continues, matching upstream `delete.c:201-246` (`delete_dir_contents()`)
+    /// and `delete.c:368-379` (`delete_item()`), which never abort the pass on
     /// a per-entry errno.
     pub fn emit_all(&mut self) -> io::Result<()> {
         loop {
@@ -370,7 +370,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     /// configured [`EmitterErrorPolicy`]. Used by both the top-level
     /// drain and the ENOTEMPTY recursive fallback so a nested directory
     /// gets the same continue-on-error semantics as a top-level one,
-    /// matching upstream `delete_dir_contents` (`delete.c:141-164`) which
+    /// matching upstream `delete_dir_contents` (`delete.c:201-246`) which
     /// iterates the dirlist and keeps going after each per-entry
     /// failure.
     fn drain_plan(&mut self, plan: &DeletePlan) -> io::Result<()> {
@@ -401,9 +401,9 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     /// ENOTEMPTY when any entry below it could not be removed, so the
     /// caller skips the `rmdir` and prints the non-empty notice.
     ///
-    /// upstream: delete.c:158-163 - a child `delete_item` that does not
+    /// upstream: delete.c:232-244 - a child `delete_item` that does not
     /// return `DR_SUCCESS` makes `delete_dir_contents` return
-    /// `DR_NOT_EMPTY`; delete.c:210-213 - `delete_item` then jumps to
+    /// `DR_NOT_EMPTY`; delete.c:300-303 - `delete_item` then jumps to
     /// `check_ret` without trying the `rmdir`.
     fn drain_contents(&mut self, plan: &DeletePlan) -> io::Result<()> {
         let residue = (self.failures.len(), self.not_empty.len());
@@ -480,16 +480,16 @@ impl<F: DeleteFs> DeleteEmitter<F> {
                     // it prints an FINFO notice once per such directory and
                     // neither records an I/O error nor counts the directory as
                     // deleted, so the exit code stays 0.
-                    // upstream: delete.c:178-180 (delete_dir_contents) and
-                    // delete.c:260-262 (delete_item) both
+                    // upstream: delete.c:260-262 (delete_dir_contents) and
+                    // delete.c:369-371 (delete_item) both
                     // `rprintf(FINFO, "cannot delete non-empty directory: %s\n", ...)`.
                     // The caller prints it, since only it knows the
                     // transfer-relative name upstream's `fbuf` carries.
                     self.not_empty.push(path.to_path_buf());
                     return Ok(());
                 }
-                // upstream: delete.c:141-164 `delete_dir_contents` and
-                // delete.c:259-270 `delete_item` never abort the pass on a per-entry errno.
+                // upstream: delete.c:201-246 `delete_dir_contents` and
+                // delete.c:368-379 `delete_item` never abort the pass on a per-entry errno.
                 // Every failure other than ENOENT (idempotent) and
                 // dir-ENOTEMPTY (DR_NOT_EMPTY) is logged via FERROR_XFER,
                 // sets `io_error |= IOERR_GENERAL`, and the pass keeps
@@ -574,11 +574,11 @@ impl<F: DeleteFs> DeleteEmitter<F> {
 
     /// Handles a directory entry. Empties the directory first, then
     /// removes it, mirroring upstream `delete_item`, which always runs
-    /// `delete_dir_contents` before its `rmdir` (`delete.c:205-226`).
+    /// `delete_dir_contents` before its `rmdir` (`delete.c:294-321`).
     /// The directory's published plan is drained through the shared
     /// [`Self::drain_plan`] loop and followed by the `rmdir`; without a
     /// plan the recursive [`DeleteFs::remove_dir_all`] peel does both
-    /// (upstream `delete.c:91-183 delete_dir_contents`). A directory the
+    /// (upstream `delete.c:151-265 delete_dir_contents`). A directory the
     /// peel leaves populated surfaces as ENOTEMPTY, which `run_entry`
     /// reports as upstream's "cannot delete non-empty directory" notice.
     #[cfg(unix)]

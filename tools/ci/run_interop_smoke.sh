@@ -193,8 +193,8 @@ pick_port() {
 # returning ECONNREFUSED. The job then sits in this loop until the
 # workflow cancels it, ~25 minutes later, with no output.
 #
-# `--contimeout` bounds the connect itself (options.c:831 declares it;
-# socket.c:430 arms a SIGALRM around the connect) and `--timeout` bounds
+# `--contimeout` bounds the connect itself (options.c:883 declares it;
+# socket.c:431 arms a SIGALRM around the connect) and `--timeout` bounds
 # everything after it, so each iteration costs at most a couple of
 # seconds and the 15-second deadline means what it says.
 wait_for_port() {

@@ -31,11 +31,11 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:719-721` - `set_file_attrs()` adds `ATTRS_SKIP_MTIME |
+    /// - `rsync.c:745-747` - `set_file_attrs()` adds `ATTRS_SKIP_MTIME |
     ///   ATTRS_SKIP_ATIME | ATTRS_SKIP_CRTIME` when `omit_link_times &&
     ///   S_ISLNK(file->mode)`, so a symlink keeps its wall-clock creation time
     ///   instead of the sender-supplied mtime.
-    /// - `options.c:2824-2825` - `-J` is packed into `server_options` only on a
+    /// - `options.c:3378-3379` - `-J` is packed into `server_options` only on a
     ///   push (`am_sender`), so on a pull the local receiver applies it itself.
     ///
     /// Mirrors the local-copy executor, which builds symlink options as
@@ -47,10 +47,10 @@ impl ReceiverContext {
 
     /// Reports a symlink skipped by `--safe-links`.
     ///
-    /// upstream: generator.c:1989-1996 - `if (INFO_GTE(NAME, 1))` gates the
+    /// upstream: generator.c:2392-2399 - `if (INFO_GTE(NAME, 1))` gates the
     /// notice at the first -v level, worded `ignoring unsafe symlink "%s" ->
     /// "%s"`. On a server the FINFO text travels to the client as `MSG_INFO`
-    /// (log.c:357 `rwrite()` when `am_server`); a client receiver prints
+    /// (log.c:626 `rwrite()` when `am_server`); a client receiver prints
     /// it locally.
     #[cfg(any(unix, windows))]
     fn report_ignored_unsafe_symlink<W: crate::writer::MsgInfoSender + ?Sized>(
@@ -92,8 +92,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1948` - `if (preserve_links && ftype == FT_SYMLINK)`
-    /// - `generator.c:2002` - `atomic_create(file, fname, sl, ...)`
+    /// - `generator.c:2388` - `if (preserve_links && ftype == FT_SYMLINK)`
+    /// - `generator.c:2446` - `atomic_create(file, fname, sl, ...)`
     #[cfg(not(windows))]
     pub(in crate::receiver) fn create_symlinks<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
@@ -118,14 +118,14 @@ impl ReceiverContext {
     /// while decoding the file list and everything downstream reads the
     /// stored `F_SYMLINK(file)`:
     ///
-    /// - upstream: flist.c:1299,1521-1524 - a receiver running with
+    /// - upstream: flist.c:1318,1544-1547 - a receiver running with
     ///   `munge_symlinks` (a daemon module with `munge symlinks = yes`, or
     ///   --munge-links) prepends `/rsyncd-munged/` (rsync.h:36) so the on-disk
     ///   link cannot resolve outside the module root when followed.
-    /// - upstream: flist.c:1557 - `if (sanitize_paths && !munge_symlinks &&
+    /// - upstream: flist.c:1576 - `if (sanitize_paths && !munge_symlinks &&
     ///   *bp) sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`.
     ///   `sanitize_paths` is set only by a daemon server, for a module whose
-    ///   path survives the chroot (clientserver.c:1071-1072). A module chrooted
+    ///   path survives the chroot (clientserver.c:1107-1108). A module chrooted
     ///   to its own root, a pull client and a non-daemon receiver all store
     ///   the wire target verbatim. Measured against rsync 3.5.2: a chrooted
     ///   module keeps `/etc/passwd` and `../escape` byte-for-byte.
@@ -159,7 +159,7 @@ impl ReceiverContext {
 
     /// [`create_symlinks`](Self::create_symlinks) restricted to the flat-index
     /// range `[range.start, range.end)`. Upstream creates each symlink inline
-    /// as `recv_generator()` reaches it (generator.c:1948-2024), so a
+    /// as `recv_generator()` reaches it (generator.c:2388-2468), so a
     /// per-segment caller covers the whole list once the ranges tile it.
     #[cfg(unix)]
     pub(in crate::receiver) fn create_symlinks_in_range<
@@ -183,7 +183,7 @@ impl ReceiverContext {
             if !entry.is_symlink() {
                 continue;
             }
-            // upstream: generator.c:1699-1713 - the daemon filter is checked
+            // upstream: generator.c:2040-2054 - the daemon filter is checked
             // before the symlink branch.
             if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                 continue;
@@ -195,7 +195,7 @@ impl ReceiverContext {
                 .unwrap_or(std::borrow::Cow::Borrowed(Path::new("")));
             let target: &Path = &target;
 
-            // upstream: generator.c:1794-1843 - the existence gate precedes
+            // upstream: generator.c:2165-2220 - the existence gate precedes
             // the symlink branch and reads the pre-replace lstat.
             if self
                 .skip_non_regular_by_existence_gate(
@@ -209,11 +209,11 @@ impl ReceiverContext {
                 continue;
             }
 
-            // upstream: generator.c:1988 - `if (safe_symlinks && unsafe_symlink(sl, fname))`
+            // upstream: generator.c:2391 - `if (safe_symlinks && unsafe_symlink(sl, fname))`
             // skips unsafe symlinks when --safe-links is set. The check stays
             // here (not in sanitize_file_list) to preserve protocol index
             // alignment with the sender. `sl` is the decoded target, i.e. the
-            // post-munge/post-sanitize value: `unsafe_symlink()` (util1.c:1664)
+            // post-munge/post-sanitize value: `unsafe_symlink()` (util1.c:1786)
             // rejects every absolute target and munging makes every target
             // absolute, so a munging receiver under --safe-links skips every
             // symlink - safe ones included - and the notice quotes the munged
@@ -228,7 +228,7 @@ impl ReceiverContext {
 
             let link_path = dest_dir.join(relative_path);
             // A hard link to a symlink whose target could not be converted has
-            // no target. upstream: generator.c:2043 - atomic_create() creates the
+            // no target. upstream: generator.c:2984 - atomic_create() creates the
             // symlink under a temporary name first, so its failure leaves the
             // destination as it was. Nothing may be cleared for it here.
             if entry.link_target().is_none() {
@@ -244,12 +244,12 @@ impl ReceiverContext {
             }
             // Ensure parent directory exists for --relative paths, before the
             // alternate-basis link below needs it.
-            // upstream: generator.c:1753-1763 - make_path() for relative_paths
+            // upstream: generator.c:2094-2111 - make_path() for relative_paths
             if let Some(parent) = link_path.parent() {
                 let _ = super::dest_create_dir_all(sandbox, dest_dir, parent);
             }
 
-            // upstream: generator.c:2045-2049 - the post-create itemize keeps
+            // upstream: generator.c:2448-2452 - the post-create itemize keeps
             // `statret == 0` when the replaced destination was itself a
             // symlink, diffing attributes against the pre-replace lstat; a
             // non-symlink obstacle has `statret` forced to -1 and an absent
@@ -260,13 +260,13 @@ impl ReceiverContext {
             // symlink-only because the post-create itemize must render a
             // non-symlink obstacle as ITEM_IS_NEW. `dest_mode()` makes no such
             // distinction: its `exists` is `statret == 0 && stype != FT_DIR`
-            // (generator.c:1938), true for ANY non-directory that was here.
+            // (generator.c:2376), true for ANY non-directory that was here.
             let mut pre_replace_meta: Option<fast_io::EntryMetadata> = None;
 
-            // upstream: generator.c:2002 - quick_check_ok(FT_SYMLINK, ...)
+            // upstream: generator.c:2446 - quick_check_ok(FT_SYMLINK, ...)
             if let Ok(existing_target) = store.read(sandbox, dest_dir, relative_path, &link_path) {
                 if existing_target == *target {
-                    // upstream: generator.c:2002-2006 - the up-to-date branch
+                    // upstream: generator.c:2405-2409 - the up-to-date branch
                     // still calls `itemize(fname, file, ndx, 0, &sx, 0, 0, NULL)`.
                     // Compute the row from the pre-apply lstat so an mtime-only
                     // difference lights the `t` column (keep_time =
@@ -281,14 +281,14 @@ impl ReceiverContext {
                                 .as_ref(),
                         ),
                     );
-                    // upstream: generator.c:2004 - even on the up-to-date branch
+                    // upstream: generator.c:2407 - even on the up-to-date branch
                     // `set_file_attrs(fname, file, &sx, NULL, maybe_ATTRS_REPORT)`
                     // still runs so a stale on-disk mtime is corrected.
                     // `MetadataOptions::new()` defaults `preserve_permissions`
                     // to true, so these two must be set from the real flags or
                     // every link silently takes `-p` semantics: upstream
                     // collapses the mode through `dest_mode()` at
-                    // generator.c:1937-1940 whenever `-p` is off, and that runs
+                    // generator.c:2375-2378 whenever `-p` is off, and that runs
                     // for a link exactly as for any other type.
                     let symlink_options = MetadataOptions::new()
                         .preserve_permissions(self.config.flags.perms)
@@ -308,17 +308,17 @@ impl ReceiverContext {
                     }
                     let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, entry);
                     self.record_no_transfer_itemize(flist_idx, iflags.raw());
-                    // upstream: rsync.c:823-828 set_file_attrs() - "%s is uptodate"
+                    // upstream: rsync.c:854-872 set_file_attrs() - "%s is uptodate"
                     // at INFO_GTE(NAME, 2)
                     info_log!(Name, 2, "{} is uptodate", relative_path.display());
-                    // upstream: generator.c:2011-2012
+                    // upstream: generator.c:2414-2415
                     self.send_generator_success(writer, flist_idx, Settled::InPlace)?;
                     continue;
                 }
                 pre_replace_symlink_meta =
                     super::dest_lstat(sandbox, dest_dir, &link_path, false).ok();
                 pre_replace_meta.clone_from(&pre_replace_symlink_meta);
-                // upstream: generator.c:2043 atomic_create(..., DEL_FOR_SYMLINK)
+                // upstream: generator.c:2446 atomic_create(..., DEL_FOR_SYMLINK)
                 // - one decision for the obstacle: rmdir a directory, back up
                 // or unlink anything else. The refusal is reported inside.
                 if self
@@ -337,13 +337,13 @@ impl ReceiverContext {
             } else if let Ok(obstacle) =
                 fast_io::lstat_via_sandbox_or_fallback(sandbox, dest_dir, relative_path, &link_path)
             {
-                // upstream: generator.c:2043 atomic_create(..., DEL_FOR_SYMLINK)
+                // upstream: generator.c:2446 atomic_create(..., DEL_FOR_SYMLINK)
                 // for a non-symlink obstacle. The stat above only selects this
                 // arm; `make_way_for_replacement` re-reads the type through the
                 // same sandbox dirfd to decide between rmdir and backup/unlink.
                 //
                 // `dest_mode()`'s `exists` is `statret == 0 && stype != FT_DIR`
-                // (generator.c:1938), so an obstacle of any non-directory type
+                // (generator.c:2376), so an obstacle of any non-directory type
                 // still hands its own permission bits to the link that replaces
                 // it; a directory obstacle takes the absent arm instead.
                 if !obstacle.is_dir() {
@@ -363,7 +363,7 @@ impl ReceiverContext {
                     continue;
                 }
             } else if !self.config.reference_directories.is_empty() {
-                // upstream: generator.c:2015 - `else if (basis_dir[0] != NULL)`
+                // upstream: generator.c:2418 - `else if (basis_dir[0] != NULL)`
                 // is reached only when the destination is absent (`statret !=
                 // 0`). An identical symlink in a `--compare-dest` basis leaves
                 // the destination absent; a `--link-dest` basis is hard-linked.
@@ -390,7 +390,7 @@ impl ReceiverContext {
                 }
             }
 
-            // upstream: generator.c:2043 - atomic_create() -> do_symlink()
+            // upstream: generator.c:2984 - atomic_create() -> do_symlink()
             //
             // The create is anchored at the sandbox dirfd or the verified
             // parent, so a TOCTOU swap on a mid-path component cannot
@@ -410,14 +410,14 @@ impl ReceiverContext {
                 // removed for it.
                 //
                 // Any other error ends the run. Upstream goes on after those
-                // too (generator.c:2532-2577), because the old entry is still
+                // too (generator.c:2971-3011), because the old entry is still
                 // in place. Here it is removed first, so a cause that lasts,
                 // such as a full disk, would cost the old entry of every later
                 // symlink.
                 if e.kind() == std::io::ErrorKind::PermissionDenied
                     || fast_io::is_symlink_refusal(&e)
                 {
-                    // upstream: generator.c:2535-2536 - rsyserr(FERROR_XFER,
+                    // upstream: generator.c:2974-2975 - rsyserr(FERROR_XFER,
                     // errno, "symlink %s -> \"%s\" failed", full_fname(...),
                     // slnk). FERROR_XFER lifts the exit to RERR_PARTIAL (23).
                     let _ = self.emit_generator_error_xfer(
@@ -433,7 +433,7 @@ impl ReceiverContext {
                 }
                 return Err(e);
             }
-            // upstream: generator.c:2044 - `set_file_attrs(fname, file, NULL, NULL, 0)`
+            // upstream: generator.c:2447 - `set_file_attrs(fname, file, NULL, NULL, 0)`
             // runs immediately after `atomic_create` -> `do_symlink` so the new
             // symlink's mtime matches the sender-supplied value. Without this
             // step the receiver-created symlink wears the wall-clock time from
@@ -441,7 +441,7 @@ impl ReceiverContext {
             // `testsuite/alt-dest.test` enforces over SSH.
             // `preserve_permissions` defaults to true, so it must be set from
             // the real flags: without `-p` upstream feeds the link through
-            // `dest_mode()` (generator.c:1937-1940) like every other type.
+            // `dest_mode()` (generator.c:2375-2378) like every other type.
             // `pre_replace_meta` is that call's `sx.st` - read BEFORE
             // `atomic_create` unlinked whatever was here - so a replaced
             // destination still contributes its old bits to the `exists` arm,
@@ -466,7 +466,7 @@ impl ReceiverContext {
                 // upstream: rsync.c:set_file_attrs() - rsyserr(FERROR_XFER)
                 let _ = self.emit_generator_attrs_failure(writer, dest_dir, &error);
             }
-            // upstream: generator.c:2045-2050 - itemize after atomic_create
+            // upstream: generator.c:2448-2453 - itemize after atomic_create
             // with base ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE: a replaced
             // symlink itemizes as a change against the pre-replace lstat
             // (`statret == 0`); an absent destination or a non-symlink
@@ -481,11 +481,11 @@ impl ReceiverContext {
             let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, entry);
             self.record_no_transfer_itemize(flist_idx, iflags.raw());
             if raw & ItemFlags::ITEM_IS_NEW != 0 {
-                // upstream: receiver.c:925-934 - only an ITEM_IS_NEW row bumps
+                // upstream: receiver.c:999-1008 - only an ITEM_IS_NEW row bumps
                 // stats.created_files / created_symlinks.
                 self.record_created(entry.mode());
             }
-            // upstream: generator.c:2057-2061
+            // upstream: generator.c:2460-2464
             self.send_generator_success(writer, flist_idx, Settled::SymlinkCreated)?;
         }
         Ok(())
@@ -506,8 +506,8 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1948` - `if (preserve_links && ftype == FT_SYMLINK)`
-    /// - `generator.c:2002` - `atomic_create(file, fname, sl, ...)`
+    /// - `generator.c:2388` - `if (preserve_links && ftype == FT_SYMLINK)`
+    /// - `generator.c:2446` - `atomic_create(file, fname, sl, ...)`
     #[cfg(windows)]
     pub(in crate::receiver) fn create_symlinks<W: crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
@@ -544,7 +544,7 @@ impl ReceiverContext {
             if !entry.is_symlink() {
                 continue;
             }
-            // upstream: generator.c:1699-1713 - see the unix arm above.
+            // upstream: generator.c:2040-2054 - see the unix arm above.
             if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                 continue;
             }
@@ -556,7 +556,7 @@ impl ReceiverContext {
 
             let relative_path = entry.path();
 
-            // upstream: flist.c:1299,1521-1524 - prepend the `/rsyncd-munged/`
+            // upstream: flist.c:1318,1544-1547 - prepend the `/rsyncd-munged/`
             // prefix at decode time when the daemon enabled `munge symlinks`,
             // so the on-disk link cannot resolve outside the module root when
             // followed.
@@ -570,7 +570,7 @@ impl ReceiverContext {
                 wire_target.as_path()
             };
 
-            // upstream: generator.c:1794-1843 - the existence gate precedes
+            // upstream: generator.c:2165-2220 - the existence gate precedes
             // the symlink branch and reads the pre-replace lstat.
             if self
                 .skip_non_regular_by_existence_gate(
@@ -584,7 +584,7 @@ impl ReceiverContext {
                 continue;
             }
 
-            // upstream: generator.c:1988 - skip unsafe symlinks when
+            // upstream: generator.c:2391 - skip unsafe symlinks when
             // --safe-links. Mirrors the Unix arm: the operand is the decoded
             // (post-munge) target, so a munging receiver skips every symlink -
             // the munge prefix itself is the absolute path the check refuses.
@@ -597,7 +597,7 @@ impl ReceiverContext {
 
             let link_path = dest_dir.join(relative_path);
 
-            // upstream: generator.c:2045-2049 - the post-create itemize keeps
+            // upstream: generator.c:2448-2452 - the post-create itemize keeps
             // `statret == 0` when the replaced destination was itself a
             // symlink, diffing attributes against the pre-replace lstat; a
             // non-symlink obstacle has `statret` forced to -1 and an absent
@@ -607,13 +607,13 @@ impl ReceiverContext {
             // symlink-only because the post-create itemize must render a
             // non-symlink obstacle as ITEM_IS_NEW. `dest_mode()` makes no such
             // distinction: its `exists` is `statret == 0 && stype != FT_DIR`
-            // (generator.c:1938), true for ANY non-directory that was here.
+            // (generator.c:2376), true for ANY non-directory that was here.
             let mut pre_replace_meta: Option<fast_io::EntryMetadata> = None;
 
-            // upstream: generator.c:2002 - quick_check_ok(FT_SYMLINK, ...)
+            // upstream: generator.c:2446 - quick_check_ok(FT_SYMLINK, ...)
             if let Ok(existing_target) = fast_io::read_link_target(&link_path) {
                 if existing_target == *target {
-                    // upstream: generator.c:2002-2006 - the up-to-date branch
+                    // upstream: generator.c:2405-2409 - the up-to-date branch
                     // still calls `itemize(fname, file, ndx, 0, &sx, 0, 0, NULL)`.
                     // Compute the row from the pre-apply lstat so an mtime-only
                     // difference lights the `t` column (keep_time =
@@ -629,13 +629,13 @@ impl ReceiverContext {
                                 .as_ref(),
                         ),
                     );
-                    // upstream: generator.c:2004 - refresh metadata even when the
+                    // upstream: generator.c:2407 - refresh metadata even when the
                     // link is already up-to-date so a stale mtime is corrected.
                     // `MetadataOptions::new()` defaults `preserve_permissions`
                     // to true, so these two must be set from the real flags or
                     // every link silently takes `-p` semantics: upstream
                     // collapses the mode through `dest_mode()` at
-                    // generator.c:1937-1940 whenever `-p` is off, and that runs
+                    // generator.c:2375-2378 whenever `-p` is off, and that runs
                     // for a link exactly as for any other type.
                     let symlink_options = MetadataOptions::new()
                         .preserve_permissions(self.config.flags.perms)
@@ -655,10 +655,10 @@ impl ReceiverContext {
                     }
                     let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, entry);
                     self.record_no_transfer_itemize(flist_idx, iflags.raw());
-                    // upstream: rsync.c:823-828 set_file_attrs() - "%s is uptodate"
+                    // upstream: rsync.c:854-872 set_file_attrs() - "%s is uptodate"
                     // at INFO_GTE(NAME, 2)
                     info_log!(Name, 2, "{} is uptodate", relative_path.display());
-                    // upstream: generator.c:2011-2012
+                    // upstream: generator.c:2414-2415
                     self.send_generator_success(writer, flist_idx, Settled::InPlace)?;
                     continue;
                 }
@@ -666,7 +666,7 @@ impl ReceiverContext {
                     .ok()
                     .map(fast_io::EntryMetadata::from);
                 pre_replace_meta.clone_from(&pre_replace_symlink_meta);
-                // upstream: generator.c:2043 atomic_create(..., DEL_FOR_SYMLINK).
+                // upstream: generator.c:2446 atomic_create(..., DEL_FOR_SYMLINK).
                 if self
                     .make_way_for_replacement(
                         writer,
@@ -680,9 +680,9 @@ impl ReceiverContext {
                     continue;
                 }
             } else if let Ok(obstacle) = fs::symlink_metadata(&link_path) {
-                // upstream: generator.c:2043 atomic_create(..., DEL_FOR_SYMLINK)
+                // upstream: generator.c:2446 atomic_create(..., DEL_FOR_SYMLINK)
                 // for a non-symlink obstacle. `dest_mode()`'s `exists` is
-                // `statret == 0 && stype != FT_DIR` (generator.c:1938), so a
+                // `statret == 0 && stype != FT_DIR` (generator.c:2376), so a
                 // non-directory obstacle still supplies the replacement link's
                 // permission bits.
                 if !obstacle.is_dir() {
@@ -703,12 +703,12 @@ impl ReceiverContext {
             }
 
             // Ensure parent directory exists for --relative paths.
-            // upstream: generator.c:1753-1763 - make_path() for relative_paths
+            // upstream: generator.c:2094-2111 - make_path() for relative_paths
             if let Some(parent) = link_path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
 
-            // upstream: generator.c:2043 - atomic_create() -> do_symlink().
+            // upstream: generator.c:2984 - atomic_create() -> do_symlink().
             if let Err(e) = create_windows_symlink(target, &link_path) {
                 // A Windows file symbolic link cannot be created without
                 // privilege and has no junction fallback (directory links do
@@ -737,12 +737,12 @@ impl ReceiverContext {
                 return Err(e);
             }
 
-            // upstream: generator.c:2044 - set_file_attrs() runs immediately
+            // upstream: generator.c:2447 - set_file_attrs() runs immediately
             // after atomic_create -> do_symlink so the new link's mtime matches
             // the sender-supplied value.
             // `preserve_permissions` defaults to true, so it must be set from
             // the real flags: without `-p` upstream feeds the link through
-            // `dest_mode()` (generator.c:1937-1940) like every other type.
+            // `dest_mode()` (generator.c:2375-2378) like every other type.
             // `pre_replace_meta` is that call's `sx.st` - read BEFORE
             // `atomic_create` unlinked whatever was here - so a replaced
             // destination still contributes its old bits to the `exists` arm,
@@ -767,7 +767,7 @@ impl ReceiverContext {
                 // upstream: rsync.c:set_file_attrs() - rsyserr(FERROR_XFER)
                 let _ = self.emit_generator_attrs_failure(writer, dest_dir, &error);
             }
-            // upstream: generator.c:2045-2050 - itemize after atomic_create
+            // upstream: generator.c:2448-2453 - itemize after atomic_create
             // with base ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE: a replaced
             // symlink itemizes as a change against the pre-replace lstat
             // (`statret == 0`); an absent destination or a non-symlink
@@ -782,16 +782,16 @@ impl ReceiverContext {
             let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, entry);
             self.record_no_transfer_itemize(flist_idx, iflags.raw());
             if raw & ItemFlags::ITEM_IS_NEW != 0 {
-                // upstream: receiver.c:925-934 - only an ITEM_IS_NEW row bumps
+                // upstream: receiver.c:999-1008 - only an ITEM_IS_NEW row bumps
                 // stats.created_files / created_symlinks.
                 self.record_created(entry.mode());
             }
-            // upstream: generator.c:2057-2061
+            // upstream: generator.c:2460-2464
             self.send_generator_success(writer, flist_idx, Settled::SymlinkCreated)?;
         }
 
         if unsupported_skip {
-            // upstream: cleanup.c:218-219 - the FERROR_XFER from a failed
+            // upstream: cleanup.c:236-237 - the FERROR_XFER from a failed
             // symlink sets got_xfer_error, which lifts the exit to RERR_PARTIAL.
 
             self.flist_io_error |= crate::generator::io_error_flags::IOERR_GENERAL;
@@ -820,11 +820,11 @@ impl ReceiverContext {
     /// skipped or errors, its destination is absent and it must not be used as
     /// a link source. This mirrors upstream `hlink.c` exactly:
     ///
-    /// - `skip_hard_link()` (hlink.c:567-587) sets `FLAG_SKIP_HLINK` on a
+    /// - `skip_hard_link()` (hlink.c:618-645) sets `FLAG_SKIP_HLINK` on a
     ///   member that was not transferred.
-    /// - `check_prior()` (hlink.c:260-295) walks the group's `F_HL_PREV` chain
+    /// - `check_prior()` (hlink.c:260-302) walks the group's `F_HL_PREV` chain
     ///   past every `FLAG_SKIP_HLINK` member to find the next still-present one.
-    /// - `hard_link_check()` (hlink.c:313-324) promotes that member to the
+    /// - `hard_link_check()` (hlink.c:320-331) promotes that member to the
     ///   group's "virtual first" link source.
     ///
     /// Returns the promoted leader's path - recording it in the tracker so the
@@ -841,8 +841,8 @@ impl ReceiverContext {
     /// `check_prior()` only ever walks members before the follower, and a
     /// reclaimed segment's entries carry no `hardlink_idx`, so they are skipped
     /// and the tracker's recorded path stands in for them (upstream keeps the
-    /// finished name in `prior_hlinks`: stored at hlink.c:545-564, read by
-    /// `check_prior()` at hlink.c:281-292).
+    /// finished name in `prior_hlinks`: stored at hlink.c:571-598, read by
+    /// `check_prior()` at hlink.c:288-299).
     fn promote_hardlink_leader(
         file_list: &[protocol::flist::FileEntry],
         tracker: &mut engine::HardlinkApplyTracker,
@@ -909,7 +909,7 @@ impl ReceiverContext {
     /// the parent and reports, exactly as it does without this attempt. A
     /// link that succeeds needed none of those answers.
     ///
-    /// upstream: hlink.c:214-253 maybe_hard_link() - the same end state as
+    /// upstream: hlink.c:228-267 maybe_hard_link() - the same end state as
     /// its stat-then-link for a missing name.
     fn link_to_recorded_leader(
         tracker: &engine::HardlinkApplyTracker,
@@ -972,7 +972,7 @@ impl ReceiverContext {
     ///
     /// - `hlink.c:hard_link_check()` - skips followers, links to leader
     /// - `hlink.c:finish_hard_link()` - creates links after leader transfer completes
-    /// - `generator.c:1943-1945` - `F_HLINK_NOT_FIRST` check before `hard_link_check()`
+    /// - `generator.c:2383-2385` - `F_HLINK_NOT_FIRST` check before `hard_link_check()`
     pub(in crate::receiver) fn create_hardlinks<W: crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
         dest_dir: &Path,
@@ -1018,7 +1018,7 @@ impl ReceiverContext {
     /// `HardlinkApplyTracker` path recorded when that range was processed, never
     /// by reading its (possibly reclaimed) file-list entry - the counterpart of
     /// upstream's `prior_hlinks` gnum table (created hlink.c:125-145, named by
-    /// `finish_hard_link()` hlink.c:545-564, read by `check_prior()` hlink.c:281-292),
+    /// `finish_hard_link()` hlink.c:571-598, read by `check_prior()` hlink.c:288-299),
     /// which keeps a finished leader's name after `flist_free()` drops its
     /// segment.
     pub(in crate::receiver) fn create_hardlinks_in_range<
@@ -1055,7 +1055,7 @@ impl ReceiverContext {
                 // A group of regular files links to the first member this
                 // run produced or verified - its first member, or the one
                 // that stood in for it when the generator skipped that one
-                // (hlink.c:313-324). Batch replay keeps the recorded stream's
+                // (hlink.c:320-331). Batch replay keeps the recorded stream's
                 // first member, and so does a group of symlinks, devices or
                 // special files, which their own passes create.
                 let leads = if local_replay || !entry.is_file() {
@@ -1078,10 +1078,10 @@ impl ReceiverContext {
                     } else {
                         dest_dir.join(relative_path)
                     };
-                    // upstream: hlink.c:601-621 skip_hard_link() sets
+                    // upstream: hlink.c:618-645 skip_hard_link() sets
                     // FLAG_SKIP_HLINK on a group member that was not transferred
                     // (e.g. its own transfer errored), and check_prior()
-                    // (hlink.c:260-295) then refuses it as a link source. The
+                    // (hlink.c:260-302) then refuses it as a link source. The
                     // leader is recorded here without asking whether its file
                     // is still there: a link to an absent one fails, and the
                     // checked path then looks at the recorded leader itself.
@@ -1127,7 +1127,7 @@ impl ReceiverContext {
                 {
                     continue;
                 }
-                // upstream: hlink.c:601-607 skip_hard_link() - a member the
+                // upstream: hlink.c:618-631 skip_hard_link() - a member the
                 // generator skipped (FLAG_SKIP_HLINK) is left as it is.
                 if self.hardlink_skipped.borrow().contains(follower_ndx) {
                     continue;
@@ -1137,7 +1137,7 @@ impl ReceiverContext {
                 if entry.is_symlink() && entry.link_target().is_none() {
                     continue;
                 }
-                // upstream: generator.c:1699-1713 - a follower is refused by
+                // upstream: generator.c:2040-2054 - a follower is refused by
                 // the daemon filter before hard_link_check() links it.
                 if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                     continue;
@@ -1224,7 +1224,7 @@ impl ReceiverContext {
                 );
 
                 if linked_at_once.is_none() {
-                    // The promoted "virtual first" (hlink.c:313-324) can be this
+                    // The promoted "virtual first" (hlink.c:320-331) can be this
                     // very follower when its own file is the only group member that
                     // materialized on disk. There is nothing to link a file to
                     // itself, and removing it to re-link would destroy the group's
@@ -1268,10 +1268,10 @@ impl ReceiverContext {
                                     // upstream: hlink.c:232-236 - an up-to-date
                                     // hardlink follower itemizes with
                                     // ITEM_LOCAL_CHANGE | ITEM_XNAME_FOLLOWS and an
-                                    // empty xname. log.c:739-740 renders column 0 as
+                                    // empty xname. log.c:1019-1020 renders column 0 as
                                     // 'h' (LOCAL_CHANGE + XNAME_FOLLOWS), and the
                                     // empty xname suppresses the ` => ` suffix
-                                    // (log.c:676 / itemize.rs:192 gate on a
+                                    // (log.c:956 / itemize.rs:192 gate on a
                                     // non-empty name).
                                     let iflags = ItemFlags::from_raw(
                                         ItemFlags::ITEM_LOCAL_CHANGE
@@ -1296,14 +1296,14 @@ impl ReceiverContext {
                                 let _ = (&link_meta, leader_meta);
                             }
                         }
-                        // upstream: hlink.c:244 maybe_hard_link() -> generator.c:2512-2526
+                        // upstream: hlink.c:244 maybe_hard_link() -> generator.c:2951-2965
                         // atomic_create(..., DEL_FOR_FILE) - one decision for the
                         // obstacle: rmdir a directory, back up or unlink anything
                         // else. The refusal is reported inside.
                         //
                         // DEVIATION: for a populated directory, 3.5.1 prints
-                        // delete.c:178-181 "cannot delete non-empty directory" and
-                        // delete.c:273-286 "could not make way for new regular
+                        // delete.c:260-263 "cannot delete non-empty directory" and
+                        // delete.c:384-397 "could not make way for new regular
                         // file", then hangs (measured). oc reports the same two
                         // lines and skips the follower, ending the run with 23.
                         #[cfg(unix)]
@@ -1420,7 +1420,7 @@ impl ReceiverContext {
                 // upstream: hlink.c:finish_hard_link() - itemize new hardlink.
                 // The xname is the leader's transfer-relative name so the row
                 // renders the `%L` ` => <leader>` suffix (hlink.c:245-248 pass
-                // `realname`; log.c:676-679 render ` => hlink`).
+                // `realname`; log.c:956-959 render ` => hlink`).
                 let iflags = ItemFlags::from_raw(
                     ItemFlags::ITEM_LOCAL_CHANGE
                         | ItemFlags::ITEM_XNAME_FOLLOWS
@@ -1459,10 +1459,10 @@ impl ReceiverContext {
 /// Sanitizes a received symlink target so it cannot resolve above the module
 /// root, for daemon modules that disabled `munge symlinks`.
 ///
-/// Mirrors upstream `flist.c:1557`, which applies `sanitize_path(...,
+/// Mirrors upstream `flist.c:1576`, which applies `sanitize_path(...,
 /// SP_DEFAULT)` to the target whenever `sanitize_paths && !munge_symlinks`.
 /// `sanitize_paths` is set for a daemon module whose path survives the chroot
-/// (`clientserver.c:1071-1072`); a module chrooted to its own root relies on the
+/// (`clientserver.c:1107-1108`); a module chrooted to its own root relies on the
 /// chroot instead and stores the target verbatim, as does the client end of a
 /// daemon connection (measured against rsync 3.5.2).
 ///
@@ -1493,8 +1493,8 @@ fn sanitize_received_symlink_target(target: &Path, entry_path: &Path) -> std::pa
 
 /// Number of directory levels the entry sits below the transfer root.
 ///
-/// Mirrors upstream `util1.c:1112 count_dir_elements()` applied to `lastdir`,
-/// the entry's own directory (`flist.c:1092`). `count_dir_elements` skips `.`
+/// Mirrors upstream `util1.c:1234 count_dir_elements()` applied to `lastdir`,
+/// the entry's own directory (`flist.c:1113`). `count_dir_elements` skips `.`
 /// elements, which is what filtering to `Component::Normal` reproduces; the
 /// received name is already sanitized by this point, so no `..` remains for the
 /// two to disagree about.
@@ -1510,7 +1510,7 @@ fn containing_dir_depth(entry_path: &Path) -> usize {
 
 /// Prepends the `/rsyncd-munged/` prefix to a symlink target.
 ///
-/// Mirrors upstream `flist.c:1525-1528` where the receiver prepends
+/// Mirrors upstream `flist.c:1544-1547` where the receiver prepends
 /// `SYMLINK_PREFIX` to the wire target so the on-disk symlink cannot resolve
 /// outside the module root when followed. Only invoked when the daemon module
 /// has `munge symlinks = yes` (or the `!use_chroot` auto default).
@@ -1666,8 +1666,8 @@ mod tests {
     /// `metadata_options.clone().preserve_times(false)` when
     /// `omit_link_times_enabled()`.
     ///
-    /// upstream: rsync.c:719-721 - `set_file_attrs()` adds `ATTRS_SKIP_MTIME` for a
-    /// symlink when `omit_link_times`. options.c:2824-2825 packs the compact 'J'
+    /// upstream: rsync.c:745-747 - `set_file_attrs()` adds `ATTRS_SKIP_MTIME` for a
+    /// symlink when `omit_link_times`. options.c:3378-3379 packs the compact 'J'
     /// only on a push (`am_sender`), so on a pull the receiver applies it itself.
     #[cfg(any(unix, windows))]
     #[test]
@@ -1727,10 +1727,10 @@ mod tests {
 
     /// A symlink whose only difference from the sender is its mtime still
     /// itemizes: upstream's up-to-date branch calls `itemize(fname, file, ndx,
-    /// 0, &sx, 0, 0, NULL)` (`generator.c:1965-1969`), and inside `itemize()`
+    /// 0, &sx, 0, 0, NULL)` (`generator.c:2405-2409`), and inside `itemize()`
     /// `keep_time` is true for a symlink under `-t` without `-J`
-    /// (`generator.c:522-525`), so `mtime_differs()` lights `ITEM_REPORT_TIME`
-    /// (`generator.c:532-536`) and the row renders `.L..t......`. `--omit-link-times`
+    /// (`generator.c:600-603`), so `mtime_differs()` lights `ITEM_REPORT_TIME`
+    /// (`generator.c:615-619`) and the row renders `.L..t......`. `--omit-link-times`
     /// and a run without `--times` both drop `keep_time`, suppressing the row.
     #[cfg(unix)]
     #[test]

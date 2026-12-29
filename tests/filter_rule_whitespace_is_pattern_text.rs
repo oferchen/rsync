@@ -1,7 +1,7 @@
 //! A filter rule's whitespace is pattern text, not decoration.
 //!
 //! upstream reads a merge file byte for byte and skips a line only when it is
-//! EMPTY or when its FIRST byte is `;`/`#` (`exclude.c:1806`):
+//! EMPTY or when its FIRST byte is `;`/`#` (`exclude.c:1826`):
 //!
 //! ```c
 //! if (*line && (word_split || (*line != ';' && *line != '#')))
@@ -166,7 +166,7 @@ fn a_keyword_rule_keeps_its_trailing_space() {
 
 /// A whitespace-only line is a fatal syntax error, not a blank line.
 ///
-/// upstream: `exclude.c:1806` skips only an EMPTY line, so `   ` reaches
+/// upstream: `exclude.c:1826` skips only an EMPTY line, so `   ` reaches
 /// `parse_rule_tok`, takes the prefix switch's `default:` arm and dies at
 /// `exclude.c:1363`. MEASURED against rsync 3.5.1: exit 1, nothing transfers.
 #[test]
@@ -205,7 +205,7 @@ fn a_leading_whitespace_rule_is_a_syntax_error() {
 /// A `#` comment must start at column ZERO. An indented one is a rule, and an
 /// unparsable one at that.
 ///
-/// upstream: `exclude.c:1806` tests `*line`, the FIRST byte, so `  # x` is
+/// upstream: `exclude.c:1826` tests `*line`, the FIRST byte, so `  # x` is
 /// never a comment.
 #[test]
 fn a_comment_marker_must_be_the_first_byte() {
@@ -223,7 +223,7 @@ fn a_comment_marker_must_be_the_first_byte() {
 
 /// `;` at column zero IS a comment, exactly like `#`.
 ///
-/// upstream: `exclude.c:1806` skips a line whose first byte is `;` OR `#`. oc
+/// upstream: `exclude.c:1826` skips a line whose first byte is `;` OR `#`. oc
 /// tested only `#`, so a `;` comment was parsed as a rule and exited 1.
 #[test]
 fn a_semicolon_at_column_zero_is_a_comment() {
@@ -276,7 +276,7 @@ fn transfer_exclude_from(dir: &TestDir) -> RsyncCommand {
 
 /// A whitespace-only `--exclude-from` line is a PATTERN, not a blank line.
 ///
-/// upstream: `exclude.c:1806` tests `*line`, the first byte, so `   ` is not
+/// upstream: `exclude.c:1826` tests `*line`, the first byte, so `   ` is not
 /// empty. MEASURED against rsync 3.5.1: it excludes the file named `   `.
 #[test]
 fn a_whitespace_only_exclude_from_line_is_a_pattern() {
@@ -288,7 +288,7 @@ fn a_whitespace_only_exclude_from_line_is_a_pattern() {
     assert!(
         !dir.exists(&format!("dest/{SPACES}")),
         "an `--exclude-from` line of three spaces is the pattern `   `, which \
-         must exclude the file of that name (exclude.c:1806)"
+         must exclude the file of that name (exclude.c:1826)"
     );
     assert!(dir.exists("dest/keep"), "`keep` must still transfer");
     assert!(
@@ -299,7 +299,7 @@ fn a_whitespace_only_exclude_from_line_is_a_pattern() {
 
 /// An INDENTED `#` in an `--exclude-from` file is a pattern, not a comment.
 ///
-/// upstream: `exclude.c:1806` - only a `;`/`#` in column zero is a comment.
+/// upstream: `exclude.c:1826` - only a `;`/`#` in column zero is a comment.
 #[test]
 fn an_indented_hash_in_an_exclude_from_file_is_a_pattern() {
     let dir = TestDir::new().expect("scratch dir");
@@ -310,7 +310,7 @@ fn an_indented_hash_in_an_exclude_from_file_is_a_pattern() {
     assert!(
         !dir.exists(&format!("dest/{INDENTED_HASH}")),
         "`  #a` is indented, so it is the pattern `  #a` and must exclude the \
-         file of that name (exclude.c:1806)"
+         file of that name (exclude.c:1826)"
     );
     assert!(dir.exists("dest/keep"), "`keep` must still transfer");
     assert!(

@@ -1,10 +1,10 @@
 // The daemon's per-request log line and the `request` value it names.
 //
-// upstream: clientserver.c:1212-1223 emits exactly one line per served
+// upstream: clientserver.c:1248-1259 emits exactly one line per served
 // request, gated on a non-empty `request`, once the argv is parsed and the
 // pre-xfer hooks have run.
 
-/// Ceiling upstream tests *before* appending each operand (`io.c:1521`).
+/// Ceiling upstream tests *before* appending each operand (`io.c:1622`).
 ///
 /// The guard is `request_len < 1024`, evaluated before the append rather than
 /// after it, so the assembled value can exceed 1024 by the length of the
@@ -15,12 +15,12 @@ const DAEMON_REQUEST_LEN_CAP: usize = 1024;
 /// Assembles upstream's `request` from the client's argument vector.
 ///
 /// `request` is *not* the module name. It is an out-param of `read_args()`
-/// (`clientserver.c:1154`) built at `io.c:1513-1521` from the argv entries
+/// (`clientserver.c:1194`) built at `io.c:1621-1629` from the argv entries
 /// that follow the `.` cwd marker, joined with single spaces:
 ///
 /// - entries before the marker are options and never contribute;
 /// - the marker itself never contributes, and only the first one switches
-///   modes (`io.c:1534-1535` sets `dot_pos` from the *else* branch, which
+///   modes (`io.c:1642-1643` sets `dot_pos` from the *else* branch, which
 ///   stops running once `dot_pos` is set);
 /// - the operands are the raw wire lines, before `glob_expand_module()`.
 ///
@@ -67,10 +67,10 @@ impl HookRequest {
     /// says whether paths are taken relative to it, as opposed to a module
     /// that is the root of a chroot.
     ///
-    /// upstream: io.c:1500-1532 `read_args()` puts `rsyncd` first and passes
+    /// upstream: io.c:1601-1633 `read_args()` puts `rsyncd` first and passes
     /// each line after the `.` through `glob_expand_module()`
-    /// (util1.c:884-917), which removes the module's name.
-    /// clientserver.c:619-620 names a missing request, and :623-631 writes the
+    /// (util1.c:1017-1050), which removes the module's name.
+    /// clientserver.c:653-654 names a missing request, and :657-665 writes the
     /// words of both lists.
     fn new(
         early: &[String],
@@ -108,7 +108,7 @@ impl HookRequest {
 /// The paths come from the same expansion as the sources of the transfer, so a
 /// hook sees every path that is sent.
 ///
-/// upstream: util1.c:835-881 `glob_expand()`
+/// upstream: util1.c:968-1014 `glob_expand()`
 fn expand_hook_path(module_root: &std::path::Path, tail: &str) -> Vec<String> {
     let path = filters::sanitize_path::sanitize_path_keep_dot_dirs(tail);
     if !tail_has_glob_metachar(&path) {
@@ -135,7 +135,7 @@ fn expand_hook_path(module_root: &std::path::Path, tail: &str) -> Vec<String> {
 
 /// Renders upstream's per-request daemon log line.
 ///
-/// upstream: clientserver.c:1212-1223 - two arms keyed on whether the session
+/// upstream: clientserver.c:1248-1259 - two arms keyed on whether the session
 /// authenticated, and a verb keyed on the daemon's role:
 ///
 /// ```c
@@ -145,7 +145,7 @@ fn expand_hook_path(module_root: &std::path::Path, tail: &str) -> Vec<String> {
 ///
 /// `am_sender` is the daemon serving a pull, which is [`ServerRole::Generator`]
 /// here. The `[pid]` prefix the operator sees comes from the log-file stamp
-/// (`log.c:135`, `logit()`), not from this format string.
+/// (`log.c:200`, `logit()`), not from this format string.
 ///
 /// An empty `auth_user` takes the anonymous arm: upstream branches on
 /// `*auth_user`, and an unauthenticated session leaves that buffer empty.
@@ -168,7 +168,7 @@ fn daemon_request_log_line(
 
 /// Emits the per-request line when the client named at least one operand.
 ///
-/// upstream: clientserver.c:1212 - `if (request)`. A client that sent no
+/// upstream: clientserver.c:1248 - `if (request)`. A client that sent no
 /// operand after the `.` marker produces no line at all.
 fn log_daemon_request(
     ctx: &ModuleRequestContext<'_>,
@@ -186,8 +186,8 @@ fn log_daemon_request(
 #[cfg(test)]
 mod daemon_request_line_tests {
     //! Upstream parity for the per-request daemon log line
-    //! (`clientserver.c:1208-1219`) and its `request` operand
-    //! (`io.c:1513-1521`).
+    //! (`clientserver.c:1248-1259`) and its `request` operand
+    //! (`io.c:1621-1629`).
 
     use super::*;
     use std::net::{IpAddr, Ipv4Addr};
@@ -252,7 +252,7 @@ mod daemon_request_line_tests {
         assert_eq!(daemon_request(&argv).as_deref(), Some("mod/f"));
     }
 
-    /// upstream joins multiple operands with a single space (`io.c:1523-1524`).
+    /// upstream joins multiple operands with a single space (`io.c:1624-1625`).
     #[test]
     fn multiple_operands_join_with_single_spaces() {
         let argv = args(&["--server", ".", "mod/a", "mod/b", "mod/c"]);
@@ -260,7 +260,7 @@ mod daemon_request_line_tests {
     }
 
     /// A client that names no operand leaves upstream's `request` NULL, and
-    /// `clientserver.c:1208` then writes nothing at all.
+    /// `clientserver.c:1248` then writes nothing at all.
     #[test]
     fn no_operand_after_the_marker_yields_no_request() {
         assert_eq!(daemon_request(&args(&["--server", "--sender", "."])), None);
@@ -274,7 +274,7 @@ mod daemon_request_line_tests {
         assert_eq!(daemon_request(&argv).as_deref(), Some("mod/a . mod/b"));
     }
 
-    /// The cap is tested BEFORE each append (`io.c:1514`), so the assembled
+    /// The cap is tested BEFORE each append (`io.c:1622`), so the assembled
     /// value overshoots 1024 by the operand that crossed the boundary. A
     /// `truncate(1024)` would produce different bytes than upstream.
     #[test]
@@ -292,7 +292,7 @@ mod daemon_request_line_tests {
         assert!(!request.contains('c'));
     }
 
-    /// upstream: clientserver.c:1217-1221 - the anonymous arm, `on` because a
+    /// upstream: clientserver.c:1253-1257 - the anonymous arm, `on` because a
     /// daemon serving a pull is `am_sender`.
     #[test]
     fn an_unauthenticated_pull_renders_upstreams_anonymous_arm() {
@@ -308,7 +308,7 @@ mod daemon_request_line_tests {
         );
     }
 
-    /// upstream: clientserver.c:1213-1216 - the authenticated arm, `to` because
+    /// upstream: clientserver.c:1249-1252 - the authenticated arm, `to` because
     /// a daemon serving a push is not `am_sender`.
     #[test]
     fn an_authenticated_push_renders_upstreams_user_arm() {

@@ -1,9 +1,9 @@
 //! Matched and literal byte counts equal rsync 3.5.2's when a weak-checksum
 //! collision skip lands on the basis's short final block.
 //!
-//! upstream: match.c:366-381 `hash_search()` skips `MIN(k-1, end-1-offset)`
+//! upstream: match.c:385-400 `hash_search()` skips `MIN(k-1, end-1-offset)`
 //! bytes after the 4th consecutive false alarm and never tests the window at
-//! the landing (match.c:412), so a landing on `end - 1` (match.c:199) leaves
+//! the landing (match.c:431), so a landing on `end - 1` (match.c:218) leaves
 //! the short final block literal. The source is a run of `0x40`; the basis is
 //! one 700-byte block with the same weak sum but different bytes, then 100
 //! bytes of `0x40`. With every full window a false alarm, the lengths below

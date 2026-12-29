@@ -1,13 +1,13 @@
 //! Oracle cells: a server reads the options a client forwards with `-M` the
 //! way rsync 3.5.2's server does.
 //!
-//! upstream: options.c:3251-3258 appends every `--remote-option` after the
+//! upstream: options.c:3751-3758 appends every `--remote-option` after the
 //! other server arguments, and the server parses them with the client's own
-//! long_options[] table (options.c:610-876, :1515). So `-M--log-file-format`
+//! long_options[] table (options.c:640-925, :1746). So `-M--log-file-format`
 //! is accepted, and with no `--log-file` it changes nothing (options.c:
-//! 2595-2596); `-M--chmod` tweaks each received mode (flist.c:1225-1226); a
+//! 2595-2596); `-M--chmod` tweaks each received mode (flist.c:1244-1245); a
 //! switch given a value is popt's refusal, and a bad `--stderr` mode is
-//! rsync's own (options.c:2061-2075).
+//! rsync's own (options.c:2353-2367).
 //!
 //! Each cell runs a 3.5.2 client against oc's server and against 3.5.2's,
 //! through a remote shell that runs its command locally. Without a 3.5.2
@@ -149,7 +149,7 @@ fn log_file_format_without_a_log_file_changes_nothing() {
 }
 
 /// The server tweaks the modes it receives on a push and the ones it sends
-/// on a pull (flist.c:1225-1226, :1970-1971).
+/// on a pull (flist.c:1244-1245, :2039-2040).
 #[test]
 fn chmod_tweaks_each_mode_the_server_handles() {
     for push in [true, false] {

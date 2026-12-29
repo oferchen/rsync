@@ -1,16 +1,16 @@
 //! The network receiver vets its destination operand the way rsync 3.5.2's
 //! get_local_name() does, before anything is transferred or created.
 //!
-//! upstream: main.c:753-870 get_local_name(), in order:
+//! upstream: main.c:782-924 get_local_name(), in order:
 //! - `--mkpath` runs make_path() first; its failure is `mkdir %s failed`,
-//!   RERR_FILEIO (main.c:757-773).
+//!   RERR_FILEIO (main.c:789-805).
 //! - A stat failure other than ENOENT is `ERROR: cannot stat destination %s`,
-//!   RERR_FILESELECT (main.c:798-803).
+//!   RERR_FILESELECT (main.c:847-852).
 //! - More than one entry, or a trailing slash, needs the root made with a
-//!   single mkdir, RERR_FILEIO on failure (main.c:808-822).
+//!   single mkdir, RERR_FILEIO on failure (main.c:857-876).
 //! - A lone entry without a trailing slash enters the destination's parent,
 //!   and a parent it cannot enter is `change_dir#3 %s failed`,
-//!   RERR_FILESELECT (main.c:845-870).
+//!   RERR_FILESELECT (main.c:899-924).
 //!
 //! A dry run takes every one of these steps too. The table crosses entry count,
 //! destination shape and flags; every row runs over a remote shell and a daemon,
@@ -87,7 +87,7 @@ const TABLE: &[Row] = &[
     row(1, "nod/x", NONE, 3, CHANGE_DIR3),
     row(1, "nod/x", MKPATH, 0, ""),
     row(1, "nod/x", DRY, 3, CHANGE_DIR3),
-    // main.c:856-864 - a dry run does not enter the parent --mkpath would make.
+    // main.c:910-918 - a dry run does not enter the parent --mkpath would make.
     row(1, "nod/x", MKPATH_DRY, 0, ""),
     row(1, "locked/x", NONE, 3, CANNOT_STAT),
     // make_path() finds `locked` already a directory and makes nothing, so

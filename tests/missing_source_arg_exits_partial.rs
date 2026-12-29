@@ -1,7 +1,7 @@
 //! Regression: a missing source argument must exit 23, driven by `MSG_ERROR_XFER`.
 //!
 //! Upstream's sender treats a source path that never existed as a transfer
-//! error but deliberately keeps `io_error` clear for it (`flist.c:2668-2676`):
+//! error but deliberately keeps `io_error` clear for it (`flist.c:2756-2764`):
 //!
 //! ```c
 //! if (errno != ENOENT || missing_args == 0) {
@@ -17,8 +17,8 @@
 //! `io_error` is a wire field the receiver reads to decide whether to inhibit
 //! its deletions, so upstream refuses to raise it here. That leaves the framed
 //! `FERROR_XFER` as the *only* carrier of the failure: the peer's `read_a_msg`
-//! routes `MSG_ERROR_XFER` to `rwrite` (`io.c:1686`), which sets
-//! `got_xfer_error` (`log.c:310-311`), and `cleanup.c:217-218` turns that into
+//! routes `MSG_ERROR_XFER` to `rwrite` (`io.c:1798`), which sets
+//! `got_xfer_error` (`log.c:606-607`), and `cleanup.c:236-237` turns that into
 //! `RERR_PARTIAL`.
 //!
 //! Two coupled defects hid in that gap and had to be fixed together:
@@ -161,13 +161,13 @@ fn assert_partial_transfer(run: &ClientRun, label: &str) {
     assert_eq!(
         run.code, RERR_PARTIAL,
         "{label}: a missing source argument must exit {RERR_PARTIAL} \
-         (upstream cleanup.c:218-219 via got_xfer_error), got {}",
+         (upstream cleanup.c:236-237 via got_xfer_error), got {}",
         run.code
     );
     let reports = run.output.matches("link_stat").count();
     assert_eq!(
         reports, 1,
-        "{label}: upstream rsyserr()s the failure once (flist.c:2684); \
+        "{label}: upstream rsyserr()s the failure once (flist.c:2761); \
          reporting it through both a MSG_ERROR_XFER frame and an io_error bit \
          would surface it twice"
     );
@@ -197,7 +197,7 @@ fn daemon_pull_of_a_missing_path_exits_partial() {
 }
 
 /// Push leg: the local sender raises the error itself. Upstream's `rwrite()`
-/// sets `got_xfer_error` on the emitting side too (`log.c:310-311` runs before
+/// sets `got_xfer_error` on the emitting side too (`log.c:606-607` runs before
 /// the `am_server` frame-and-return), so a client that only *reports* the
 /// failure still exits 23 - without the `io_error` bit that used to stand in
 /// for it here.

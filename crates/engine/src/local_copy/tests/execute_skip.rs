@@ -535,7 +535,7 @@ fn execute_skip_checksum_large_files_single_byte_difference() {
 /// content-identical destination is reported as matched (not transferred) while
 /// a differing file is reported as a would-be-copy.
 ///
-/// upstream: generator.c:682 - `quick_check_ok()` (which honours `--checksum`)
+/// upstream: generator.c:728 - `quick_check_ok()` (which honours `--checksum`)
 /// runs in dry-run just as in a real run, so `rsync -nc` itemizes only the file
 /// whose checksum differs.
 #[test]
@@ -980,7 +980,7 @@ fn execute_with_size_only_copies_smaller_file() {
 /// Size-only in dry run runs the same quick check as a real run: a same-size
 /// destination is matched (not transferred) even when its content differs.
 ///
-/// upstream: generator.c:682 - `quick_check_ok()` under `--size-only` compares
+/// upstream: generator.c:728 - `quick_check_ok()` under `--size-only` compares
 /// only file sizes, and the generator runs it in dry-run just as in a real run,
 /// so `rsync -n --size-only` reports nothing for a same-size destination.
 #[test]
@@ -1915,7 +1915,7 @@ fn execute_with_delete_missing_args_removes_destination_entries() {
 /// A `--delete-missing-args` operand is a file-list entry counted as `reg`.
 ///
 /// WHY: the upstream sender lists the missing operand as a mode-0 entry
-/// (flist.c:2951-2955) and its `IS_SPECIAL` tally (flist.c:745) skips mode 0,
+/// (flist.c:3044-3048) and its `IS_SPECIAL` tally (flist.c:766) skips mode 0,
 /// so `--stats` counts it in the `reg` remainder. Measured against rsync 3.5.1:
 /// a local copy of an existing `a` plus a missing `nope` reports
 /// `Number of files: 2 (reg: 2)`; dropping the entry prints `1 (reg: 1)`.
@@ -2207,7 +2207,7 @@ fn execute_skip_checksum_with_times_syncs_mtime_on_skip() {
 }
 
 /// Update with modify-window: destination 1s newer with 2s window.
-/// Upstream `generator.c:2176-2177`: `source - dest = -1 < 2` -> skip.
+/// Upstream `generator.c:2579-2580`: `source - dest = -1 < 2` -> skip.
 /// The destination is genuinely newer, so --update skips regardless of window.
 #[test]
 fn execute_skip_update_respects_modify_window() {

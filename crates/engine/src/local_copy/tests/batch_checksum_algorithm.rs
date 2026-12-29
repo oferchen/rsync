@@ -72,7 +72,7 @@ fn no_batch_checksum_without_both_a_batch_and_checksum() {
 /// destination behind a symlink that leaves the tree would be read here, before
 /// the copy refuses it. That read shows in no output.
 ///
-/// upstream: syscall.c:3103-3177 `ds_descend()`.
+/// upstream: syscall.c:3506-3580 `ds_descend()`.
 #[cfg(unix)]
 #[test]
 fn an_operand_checksum_does_not_read_a_file_behind_a_leaving_symlink() {

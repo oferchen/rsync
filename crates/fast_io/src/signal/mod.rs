@@ -4,7 +4,7 @@
 //! pass an `extern "C" fn(c_int)` handler that must be async-signal-safe
 //! (atomic stores only, no allocation, no locking). The wrapper installs the
 //! handler with `sa_flags == 0`, matching upstream rsync's `SIGACTION` macro
-//! (`rsync.h:1294`) over its never-flagged file-static `sigact`, so a blocked
+//! (`rsync.h:1357`) over its never-flagged file-static `sigact`, so a blocked
 //! syscall fails with `EINTR` instead of restarting.
 //!
 //! This module exists so the `core` crate can keep `#![deny(unsafe_code)]`
@@ -69,8 +69,8 @@ pub fn reset_shutdown_for_testing() {
 /// The error a transfer stops with once a shutdown signal has arrived;
 /// graded `RERR_SIGNAL` (20).
 ///
-/// upstream: `io.c:600 handle_kill_signal()` -> `exit_cleanup(RERR_SIGNAL)`,
-/// whose message is `log.c:102` "received SIGINT, SIGTERM, or SIGHUP".
+/// upstream: `io.c:619 handle_kill_signal()` -> `exit_cleanup(RERR_SIGNAL)`,
+/// whose message is `log.c:117` "received SIGINT, SIGTERM, or SIGHUP".
 #[derive(Debug)]
 pub struct SignalShutdown;
 

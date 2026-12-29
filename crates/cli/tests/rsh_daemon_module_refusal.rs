@@ -2,17 +2,17 @@
 //! refuses the requested module exits like rsync 3.5.2.
 //!
 //! upstream: every refusal `rsync_module()` answers with an `@ERROR` line is
-//! followed by `return -1` - hosts allow/deny (clientserver.c:787), the
-//! connection limit and its lock file (:806), authentication (:817), an
-//! invalid uid or gid (:842, :864), a missing `path` (:885), the module
-//! directory (:905-921, :1057, :1064) and `early exec` (:1012).
-//! `start_daemon()` and `main()` (main.c:1978) pass that on, so the process
+//! followed by `return -1` - hosts allow/deny (clientserver.c:823), the
+//! connection limit and its lock file (:842), authentication (:853), an
+//! invalid uid or gid (:878, :900), a missing `path` (:921), the module
+//! directory (:941-957, :1091, :1100) and `early exec` (:1048).
+//! `start_daemon()` and `main()` (main.c:2191) pass that on, so the process
 //! exits 255 with nothing on stderr. After `@RSYNCD: OK` a refused option or a
 //! failed `pre-xfer exec` ends in `exit_cleanup(RERR_UNSUPPORTED)`
-//! (clientserver.c:1276), exit 4, and a push into a read-only module in
-//! `exit_cleanup(RERR_SYNTAX)` (main.c:1203), exit 1. Those refusals go to the
+//! (clientserver.c:1312), exit 4, and a push into a read-only module in
+//! `exit_cleanup(RERR_SYNTAX)` (main.c:1313), exit 1. Those refusals go to the
 //! daemon's own stderr, because only a listening daemon clears `msgs2stderr`
-//! (clientserver.c:1181-1182), so a pulling client sees no more than the end of
+//! (clientserver.c:1217-1218), so a pulling client sees no more than the end of
 //! the stream and exits 12.
 //!
 //! Every cell asserts the 3.5.2 result measured on glibc. When the 3.5.2
@@ -193,7 +193,7 @@ struct PostOkRefusal {
     /// The `who_am_i()` name in the trailer.
     role: &'static str,
     /// The daemon ends the stream with `MSG_ERROR_EXIT`. Only a receiving
-    /// daemon flushes it before it exits (cleanup.c:243-257).
+    /// daemon flushes it before it exits (cleanup.c:263-277).
     announces_exit: bool,
 }
 
@@ -337,7 +337,7 @@ const CLIENT_CELLS: [ClientCell; 9] = [
         role: "sender",
         framed: false,
     },
-    // The server flag `--stderr=client` stands for (options.c:3023-3026).
+    // The server flag `--stderr=client` stands for (options.c:3512-3515).
     ClientCell {
         name: "read-only push that asks for frames",
         module: "path = {dir}/mod\n",
@@ -620,7 +620,7 @@ fn assert_post_handshake(output: &Output, refusal: &PostOkRefusal, cell: &str) {
         !String::from_utf8_lossy(&output.stdout).contains(refusal.cause),
         "{cell}: {output:?}"
     );
-    // upstream: io.c:1190 send_msg_int() - a 4-byte frame, tag 7 + 86.
+    // upstream: io.c:1269 send_msg_int() - a 4-byte frame, tag 7 + 86.
     let mut exit_frame = vec![4, 0, 0, 93];
     exit_frame.extend_from_slice(&refusal.exit.to_le_bytes());
     assert_eq!(

@@ -33,7 +33,7 @@ pub enum CloneAttempt {
 /// copies all three from the source, so every stamp the transfer does not
 /// preserve is reset to "now" before the clone is handed back.
 ///
-/// upstream: `rsync.c:723-765` `set_file_attrs()` - each timestamp is taken
+/// upstream: `rsync.c:749-791` `set_file_attrs()` - each timestamp is taken
 /// from the source only under its option.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CloneFreshTimes {
@@ -61,7 +61,7 @@ pub struct CloneFreshTimes {
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/syscall.c:3103` `ds_descend()` - the per-component walk.
+/// - `syscall.c:3506` `ds_descend()` - the per-component walk.
 ///
 /// # Errors
 ///
@@ -158,7 +158,7 @@ fn clone_at(
 ///
 /// `FSOPT_NOFOLLOW` keeps the update on the clone itself. Upstream's
 /// `do_setattrlist_crtime()` is path-based and accepts the parent-symlink race
-/// as a residual (`syscall.c:2465-2488`), stating that macOS has no at-aware
+/// as a residual (`syscall.c:2872-2895`), stating that macOS has no at-aware
 /// variant targeting `ATTR_CMN_CRTIME`. oc deliberately goes beyond upstream
 /// here: `setattrlistat(2)` is that at-aware variant, so resolving through the
 /// walked parent closes the race without an extra syscall.

@@ -88,7 +88,7 @@ pub struct FileListReader {
     ///
     /// When true, a mode-0 sentinel entry is legitimate and bypasses the
     /// file-mode type-bit validation performed while reading each entry.
-    /// upstream: flist.c:recv_file_entry() line 884 `missing_args != 2`.
+    /// upstream: flist.c:recv_file_entry() line 1222 `missing_args != 2`.
     delete_missing_args: bool,
     /// Whether sender is in checksum mode (--checksum / -c).
     always_checksum: bool,
@@ -105,7 +105,7 @@ pub struct FileListReader {
     /// The receiver's upstream `am_root`.
     ///
     /// Decides whether a received non-user xattr name is kept, disguised
-    /// under `user.rsync.` or dropped (`xattrs.c:876-884`).
+    /// under `user.rsync.` or dropped (`xattrs.c:879-887`).
     am_root: AmRoot,
     /// Length of checksum to read (depends on protocol and checksum algorithm).
     flist_csum_len: usize,
@@ -118,8 +118,8 @@ pub struct FileListReader {
     /// `CF_SYMLINK_ICONV` was negotiated. Against a proto-30 / pre-3.1 peer the
     /// target arrives as raw local bytes and must NOT be transcoded.
     ///
-    /// upstream: flist.c:1531 gates the recv-side conversion on
-    /// `sender_symlink_iconv` (compat.c:776-778).
+    /// upstream: flist.c:1550 gates the recv-side conversion on
+    /// `sender_symlink_iconv` (compat.c:801-803).
     symlink_iconv: bool,
     /// How `full_fname()` names an entry in a diagnostic.
     full_fname: FullFname,
@@ -127,25 +127,25 @@ pub struct FileListReader {
     ///
     /// Controls pathname validation: when false, absolute paths (leading `/`)
     /// are rejected. When true, leading slashes are stripped instead.
-    /// upstream: flist.c:1081 `!relative_paths && *thisname == '/'`
+    /// upstream: flist.c:1098 `!relative_paths && *thisname == '/'`
     relative_paths: bool,
     /// Whether the transfer is recursive (`-r`).
     ///
     /// Below protocol 30 this decides whether the directories under a top
-    /// directory are content directories too. upstream: flist.c:1490
+    /// directory are content directories too. upstream: flist.c:1509
     recurse: bool,
     /// Deletion hierarchy of the entries received below protocol 30.
     del_hier: DeletionHierarchy,
     /// Whether received names pass through the daemon's `sanitize_path()`.
     ///
-    /// upstream: flist.c:1086 `if (sanitize_paths) sanitize_path(thisname, ...)`
+    /// upstream: flist.c:1103 `if (sanitize_paths) sanitize_path(thisname, ...)`
     sanitize_paths: bool,
     /// Wire NDX start of the current flist segment.
     ///
     /// Used to distinguish abbreviated vs unabbreviated hardlink followers.
     /// Abbreviated followers (leader in same segment, idx >= ndx_start) have
     /// metadata skipped on wire. Unabbreviated followers carry full metadata.
-    /// upstream: flist.c:recv_file_entry() line 805
+    /// upstream: flist.c:recv_file_entry() line 1134
     ndx_start: i32,
     /// Interner for deduplicating parent directory paths across file entries.
     ///
@@ -157,14 +157,14 @@ pub struct FileListReader {
     /// but NOT gated on `--ignore-errors`.
     ///
     /// Upstream keeps this separate from a locally-generated error because the
-    /// two obey different rules: `flist.c:3192/3210/3313` accumulate the peer's
+    /// two obey different rules: `flist.c:3295/3313/3416` accumulate the peer's
     /// value only `if (!ignore_errors)`. The gate belongs to the consumer, which
     /// knows the option; keeping the raw value here lets that decision be made
     /// in exactly one place. See [`Self::peer_io_error`].
     peer_io_error: i32,
     /// I/O error bits this receiver generated while decoding the list.
     ///
-    /// Upstream sets these unconditionally - `flist.c:1070`'s filename-transcode
+    /// Upstream sets these unconditionally - `flist.c:1087`'s filename-transcode
     /// failure has no `ignore_errors` check - so they must NOT be folded in with
     /// the peer's value. See [`Self::local_io_error`].
     local_io_error: i32,
@@ -183,11 +183,11 @@ pub struct FileListReader {
     xattr_cache: XattrCache,
     /// Growth of the list being received, upstream's per-`recv_file_list()`
     /// `flist`. Reset at each end marker, since every sub-list is a new list.
-    /// upstream: flist.c:3183-3184
+    /// upstream: flist.c:3275-3276
     flist_growth: FlistGrowth,
     /// Growth of the receiver's `dir_flist` under INC_RECURSE. Never reset:
     /// it holds every directory received across all sub-lists.
-    /// upstream: flist.c:3186-3190,3239-3241
+    /// upstream: flist.c:3278-3282,3342-3344
     dir_flist_growth: FlistGrowth,
     /// Whether the initial list has ended. Upstream reads the initial list in
     /// the pre-fork receiver and every sub-list in the forked receiver, which
@@ -437,8 +437,8 @@ impl FileListReader {
     /// `--iconv`. When `false`, symlink targets are decoded as raw local bytes
     /// even if a filename converter is attached.
     ///
-    /// upstream: flist.c:1531 gates the recv-side conversion on
-    /// `sender_symlink_iconv` (compat.c:776-778).
+    /// upstream: flist.c:1550 gates the recv-side conversion on
+    /// `sender_symlink_iconv` (compat.c:801-803).
     #[inline]
     #[must_use]
     pub const fn with_symlink_iconv(mut self, symlink_iconv: bool) -> Self {
@@ -448,7 +448,7 @@ impl FileListReader {
 
     /// Sets how diagnostics name an entry. Upstream's current directory moves
     /// into the destination between the initial list and the first sub-list, so
-    /// the receiver sets this again then (main.c:865 `change_dir()`).
+    /// the receiver sets this again then (main.c:919 `change_dir()`).
     pub fn set_full_fname(&mut self, full_fname: FullFname) {
         self.full_fname = full_fname;
     }
@@ -461,7 +461,7 @@ impl FileListReader {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1077`: `!relative_paths && *thisname == '/'`
+    /// - `flist.c:1098`: `!relative_paths && *thisname == '/'`
     #[inline]
     #[must_use]
     pub const fn with_relative_paths(mut self, relative: bool) -> Self {
@@ -477,7 +477,7 @@ impl FileListReader {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1490`: `in_del_hier = recurse`
+    /// - `flist.c:1509`: `in_del_hier = recurse`
     #[inline]
     #[must_use]
     pub const fn with_recurse(mut self, recurse: bool) -> Self {
@@ -494,8 +494,8 @@ impl FileListReader {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1086-1087`: `if (sanitize_paths) sanitize_path(...)`
-    /// - `util1.c:1235`: `sanitize_path()` returns `.` for an empty path
+    /// - `flist.c:1103-1104`: `if (sanitize_paths) sanitize_path(...)`
+    /// - `util1.c:1357`: `sanitize_path()` returns `.` for an empty path
     #[inline]
     #[must_use]
     pub const fn with_sanitize_paths(mut self, sanitize: bool) -> Self {
@@ -513,7 +513,7 @@ impl FileListReader {
     ///
     /// Already reduced to `IOERR_VALID_MASK`, but deliberately NOT gated on
     /// `--ignore-errors`: upstream applies that gate at the point of use
-    /// (`flist.c:3192`, `:3210`, `:3313` all read
+    /// (`flist.c:3295`, `:3313`, `:3416` all read
     /// `if (!ignore_errors) io_error |= err & IOERR_VALID_MASK`). Callers that
     /// hold the option must apply it; callers that do not must not use this.
     ///
@@ -527,7 +527,7 @@ impl FileListReader {
 
     /// I/O error bits generated locally while decoding the list.
     ///
-    /// Upstream never gates these on `--ignore-errors` (`flist.c:1070`), so they
+    /// Upstream never gates these on `--ignore-errors` (`flist.c:1087`), so they
     /// apply unconditionally.
     #[must_use]
     pub const fn local_io_error(&self) -> i32 {
@@ -561,7 +561,7 @@ impl FileListReader {
 
     /// The role upstream's `who_am_i()` reports while this list is received.
     ///
-    /// upstream: rsync.c:987-995
+    /// upstream: rsync.c:1074-1082
     const fn list_role(&self) -> ProcessRole {
         if self.initial_list_done {
             ProcessRole::Receiver
@@ -572,7 +572,7 @@ impl FileListReader {
 
     /// Creates the list's pointer arrays the first time a list is read from.
     ///
-    /// upstream: flist.c:3183-3190 - `flist_expand(flist, FLIST_START_LARGE)`
+    /// upstream: flist.c:3275-3282 - `flist_expand(flist, FLIST_START_LARGE)`
     /// for every list, and the same for `dir_flist` on the first list under
     /// INC_RECURSE.
     fn start_list_growth(&mut self) -> io::Result<()> {
@@ -618,7 +618,7 @@ impl FileListReader {
     ///
     /// Unabbreviated followers (leader in a previous flist segment) carry full
     /// metadata on the wire and must NOT skip reading it.
-    /// upstream: flist.c:recv_file_entry() line 805
+    /// upstream: flist.c:recv_file_entry() line 1134
     #[inline]
     pub(crate) fn is_abbreviated_follower(
         &self,
@@ -656,7 +656,7 @@ impl FileListReader {
     ///
     /// # Upstream Reference
     ///
-    /// See `flist.c:recv_file_entry()` lines 760-1050 for the complete wire decoding.
+    /// See `flist.c:recv_file_entry()` lines 1089-1415 for the complete wire decoding.
     pub fn read_entry<R: Read + ?Sized>(
         &mut self,
         reader: &mut R,
@@ -677,7 +677,7 @@ impl FileListReader {
     ///
     /// # Upstream Reference
     ///
-    /// `flist.c:recv_file_entry()` lines 805-834 - receiver copies metadata
+    /// `flist.c:recv_file_entry()` lines 1134-1171 - receiver copies metadata
     /// from leader and updates static compression variables.
     pub fn read_entry_with_flist<R: Read + ?Sized>(
         &mut self,
@@ -691,7 +691,7 @@ impl FileListReader {
                 return Ok(None);
             }
             FlagsResult::IoError(code) => {
-                // upstream: flist.c:3203-3204,3210-3211 recv_file_list() does
+                // upstream: flist.c:3295-3296,3313-3314 recv_file_list() does
                 // `if (!ignore_errors) io_error |= err & IOERR_VALID_MASK` and
                 // breaks the loop - it does NOT abort the transfer. The mask
                 // keeps a hostile peer from planting undefined bits; the
@@ -703,13 +703,13 @@ impl FileListReader {
             }
             FlagsResult::Flags(f) => f,
         };
-        // upstream: flist.c:3227 - room for the entry is reserved before it
+        // upstream: flist.c:3319 - room for the entry is reserved before it
         // is decoded, so a list past --max-alloc is refused at that entry.
         self.flist_growth.push(self.list_role())?;
 
         let (name, same_len) = self.read_name(reader, flags)?;
 
-        // upstream: flist.c:2427 - sender rejects empty names; we enforce the
+        // upstream: flist.c:2504 - sender rejects empty names; we enforce the
         // same invariant as defense-in-depth against a malicious sender.
         if name.is_empty() {
             return Err(io::Error::new(
@@ -724,10 +724,10 @@ impl FileListReader {
 
         // Abbreviated followers (leader in same flist segment) have metadata
         // copied from the leader; unabbreviated followers carry full metadata.
-        // upstream: flist.c:recv_file_entry() lines 1098-1153
+        // upstream: flist.c:recv_file_entry() lines 1119-1174
         let (size, metadata, link_target, rdev, hardlink_dev_ino, checksum) =
             if self.is_abbreviated_follower(flags, hardlink_idx) {
-                // upstream: flist.c:1117-1118 - look up leader in the current segment
+                // upstream: flist.c:1134-1135 - look up leader in the current segment
                 // and copy its metadata. The sender's static compression variables
                 // (mode, modtime, uid, gid, atime) were already updated from the
                 // leader's data before `goto the_end`, so the receiver must mirror
@@ -747,7 +747,7 @@ impl FileListReader {
                 };
                 let leader_local_idx = (idx as i32 - self.ndx_start) as usize;
 
-                // upstream: flist.c:1105-1111 - a follower whose reference index
+                // upstream: flist.c:1122-1128 - a follower whose reference index
                 // is beyond the entries received so far (>= ndx_start + used)
                 // is a protocol violation. Upstream logs "hard-link reference
                 // out of range" and aborts with exit_cleanup(RERR_PROTOCOL).
@@ -760,7 +760,7 @@ impl FileListReader {
                     )));
                 };
 
-                // upstream: flist.c:1118-1155 - copy fields from leader
+                // upstream: flist.c:1135-1172 - copy fields from leader
                 let leader_mode = leader.mode();
                 let leader_mtime = leader.mtime();
                 let leader_uid = leader.uid();
@@ -769,7 +769,7 @@ impl FileListReader {
 
                 // Update compression state to match sender's statics
                 // upstream: sender updates mode/modtime/uid/gid/atime at
-                // flist.c:747-829 BEFORE goto the_end
+                // flist.c:768-850 BEFORE goto the_end
                 self.state.update_mode(leader_mode);
                 self.state.update_mtime(leader_mtime);
                 if let Some(uid) = leader_uid {
@@ -781,7 +781,7 @@ impl FileListReader {
                 if (leader_mode & 0o170000) != 0o040000 {
                     self.state.update_atime(leader_atime);
                 }
-                // upstream: flist.c:1135-1138 - a device follower also carries
+                // upstream: flist.c:1152-1155 - a device follower also carries
                 // the leader's rdev_major into the static.
                 let leader_type = leader_mode & 0o170000;
                 if self.preserve_devices
@@ -810,7 +810,7 @@ impl FileListReader {
                         crtime: None,
                         content_dir: (leader_mode & 0o170000) == 0o040000,
                     },
-                    // upstream: flist.c:1521-1523 - the follower copies the
+                    // upstream: flist.c:1540-1542 - the follower copies the
                     // target only. A leader whose target could not be converted
                     // loses its name, the follower does not: it is an entry with
                     // no target, not one marked by an empty target.
@@ -848,22 +848,22 @@ impl FileListReader {
         // sender intended (mirrors upstream's `lastname` semantics).
         let converted_name = self.apply_encoding_conversion(name)?;
 
-        // upstream: flist.c:1080-1084 - clean_fname(CFN_REFUSE_DOT_DOT_DIRS)
+        // upstream: flist.c:1097-1101 - clean_fname(CFN_REFUSE_DOT_DOT_DIRS)
         // then reject leading '/' when !relative_paths.
         // In --relative mode, leading slashes are stripped instead.
         //
-        // upstream: flist.c:3316-3319, flist.c:3662-3674 - the receiver sorts
+        // upstream: flist.c:3408-3411, flist.c:3754-3766 - the receiver sorts
         // a `--relative` name with its leading slash and strips it afterwards.
         // The name is stored stripped, so no path is ever built from a rooted
         // one, and the slash is kept as a bit for the sort to honour.
         let rooted = self.relative_paths && converted_name.first() == Some(&b'/');
         let mut cleaned_name = self.clean_and_validate_name(converted_name)?;
-        // upstream: flist.c:1086-1087 - sanitize_path() returns "." for "".
+        // upstream: flist.c:1103-1104 - sanitize_path() returns "." for "".
         if self.sanitize_paths && cleaned_name.is_empty() {
             cleaned_name.push(b'.');
         }
 
-        // upstream: flist.c:1356-1363 recv_file_entry() -
+        // upstream: flist.c:1375-1382 recv_file_entry() -
         //   /* "." is the synthetic transfer root.  Reinterpreting it as a file
         //    * lets --force recursively remove the real destination directory
         //    * before the receiver creates that file. */
@@ -888,7 +888,7 @@ impl FileListReader {
         // the name (mkdir, rename, backup) from the same forgery.
         //
         // Checked on the CLEANED name, matching upstream: `thisname` at
-        // flist.c:1355 has already been through clean_fname() at :1076-1077.
+        // flist.c:1378 has already been through clean_fname() at :1097-1098.
         // Both upstream spellings are honoured - `/.` survives cleaning in
         // `--relative` mode, where leading slashes are stripped rather than
         // refused.
@@ -898,7 +898,7 @@ impl FileListReader {
                 Some(crate::flist::FileType::Directory)
             )
         {
-            // upstream: flist.c:1362 exit_cleanup(RERR_PROTOCOL) (exit 2).
+            // upstream: flist.c:1381 exit_cleanup(RERR_PROTOCOL) (exit 2).
             return Err(crate::protocol_violation::protocol_violation(format!(
                 "ERROR: rejecting non-directory transfer-root entry: {}",
                 String::from_utf8_lossy(&cleaned_name)
@@ -916,8 +916,8 @@ impl FileListReader {
         );
         entry.set_rooted(rooted);
 
-        // upstream: flist.c:1404-1413 - FLAG_HLINKED is recorded only when
-        // preserve_hard_links is on, and generator.c:1943 re-checks the
+        // upstream: flist.c:1423-1432 - FLAG_HLINKED is recorded only when
+        // preserve_hard_links is on, and generator.c:2383 re-checks the
         // option before every F_HLINK_NOT_FIRST use. Without -H a raw
         // XMIT_HLINKED wire bit must not survive the decode: keeping it
         // would classify the entry as a hardlink "follower" the receiver
@@ -985,7 +985,7 @@ impl FileListReader {
         }
 
         // Read ACLs from the wire (after checksum, before xattrs).
-        // upstream: flist.c:1608-1611 - ACLs are read for all non-symlink entries,
+        // upstream: flist.c:1634-1637 - ACLs are read for all non-symlink entries,
         // including abbreviated hardlink followers. Symlinks never carry ACLs.
         if self.preserve_acls && !entry.is_symlink() {
             let (access_ndx, def_ndx) =
@@ -997,7 +997,7 @@ impl FileListReader {
         }
 
         // Read xattr index/data from wire (after ACLs).
-        // upstream: flist.c:1612-1615 - receive_xattr() is called after
+        // upstream: flist.c:1634-1637 - receive_xattr() is called after
         // receive_acl() and runs for ALL entries including hardlink followers.
         if self.preserve_xattrs {
             let xattr_ndx =
@@ -1006,14 +1006,14 @@ impl FileListReader {
             entry.set_xattr_ndx(xattr_ndx);
         }
 
-        // upstream: flist.c:3250-3252 - under INC_RECURSE each received
+        // upstream: flist.c:3342-3344 - under INC_RECURSE each received
         // directory is also appended to dir_flist.
         if entry.is_dir() && self.inc_recurse() {
             self.dir_flist_growth.push(self.list_role())?;
         }
         self.update_stats(&entry);
 
-        // upstream: flist.c:3266-3268 - recv_file_list() prints `recv_file_name(%s)`
+        // upstream: flist.c:3358-3360 - recv_file_list() prints `recv_file_name(%s)`
         // for each entry as its loop stores it. Every oc receive loop decodes
         // through here, so this is the one owner for that emission.
         super::trace::trace_recv_file_name(entry.name());

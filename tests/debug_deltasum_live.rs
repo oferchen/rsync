@@ -164,8 +164,8 @@ fn assert_contains(haystack: &str, needle: &str, cell: &str) {
 /// The whole point of the task: the flag must produce delta-scan output from the
 /// LOCAL path, which is a fused loop that the network delta scanner never runs.
 ///
-/// upstream: match.c:182-184 `hash search`, :133-138 `match at`, :441-442
-/// `done hash search`, :468-471 the counters.
+/// upstream: match.c:201-203 `hash search`, :140-145 `match at`, :496-497
+/// `done hash search`, :527-530 the counters.
 #[test]
 fn local_delta_scan_emits_deltasum2() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -188,8 +188,8 @@ fn local_delta_scan_emits_deltasum2() {
 /// Level 3 adds the generator's per-chunk sums and the receiver's per-block
 /// application, both of which the local fused loop really performs.
 ///
-/// upstream: generator.c:854-859 `chunk[%s] offset=...`, receiver.c:625-630
-/// `chunk[%d] of size %ld at %s offset=%s`, :552-555 `data recv %d at %s`.
+/// upstream: generator.c:897-902 `chunk[%s] offset=...`, receiver.c:652-657
+/// `chunk[%d] of size %ld at %s offset=%s`, :595-598 `data recv %d at %s`.
 #[test]
 fn local_delta_scan_emits_deltasum3_chunk_detail() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -206,7 +206,7 @@ fn local_delta_scan_emits_deltasum3_chunk_detail() {
 /// per-chunk detail must NOT: a level gate that is wired but always-true is as
 /// wrong as one that never fires.
 ///
-/// upstream: match.c:515-523 `match_report()` prints only `total:` at
+/// upstream: match.c:538-546 `match_report()` prints only `total:` at
 /// DEBUG_GTE(DELTASUM, 1).
 #[test]
 fn local_deltasum1_is_the_total_line_only() {
@@ -237,8 +237,8 @@ fn local_deltasum1_is_the_total_line_only() {
 /// The network SENDER path is a different scanner from the local one, so it
 /// needs its own live assertion.
 ///
-/// upstream: sender.c:357-359 `count=/n=/rem=`, :760-763 `send_files mapped`,
-/// :768-769 `calling match_sums`, match.c:465-466 `sending file_sum`.
+/// upstream: sender.c:362-364 `count=/n=/rem=`, :859-862 `send_files mapped`,
+/// :867-868 `calling match_sums`, match.c:524-525 `sending file_sum`.
 #[cfg(unix)]
 #[test]
 fn wire_push_sender_emits_deltasum2() {
@@ -260,7 +260,7 @@ fn wire_push_sender_emits_deltasum2() {
 
     // Ordering is load-bearing: upstream prints the per-file counters AFTER the
     // checksum trailer announcement, which is why the scan hands its counters
-    // back rather than printing them itself (match.c:465-471).
+    // back rather than printing them itself (match.c:524-530).
     let sending = out.find("sending file_sum").expect("sending file_sum");
     let counters = out.find("false_alarms=").expect("counter line");
     assert!(
@@ -272,9 +272,9 @@ fn wire_push_sender_emits_deltasum2() {
 /// The client PULL path runs the generator and the receiver, a third distinct
 /// set of emission sites.
 ///
-/// upstream: generator.c:2401-2404 `gen mapped`, :2363-2364 `generating and
-/// sending sums`, :765-770 the geometry, receiver.c:514-517 `recv mapped`,
-/// :671-673 `got file_sum`.
+/// upstream: generator.c:2827-2830 `gen mapped`, :2832-2833 `generating and
+/// sending sums`, :856-861 the geometry, receiver.c:541-544 `recv mapped`,
+/// :722-724 `got file_sum`.
 #[cfg(unix)]
 #[test]
 fn wire_pull_generator_and_receiver_emit_deltasum2() {
@@ -291,7 +291,7 @@ fn wire_pull_generator_and_receiver_emit_deltasum2() {
     );
 
     // upstream prints `generating and sending sums` BEFORE the geometry line
-    // that sum_sizes_sqroot() produces (generator.c:2363 then :765).
+    // that sum_sizes_sqroot() produces (generator.c:2832 then :856).
     let announce = out.find("generating and sending sums").expect("announce");
     let geometry = out.find("count=375 rem=").expect("geometry");
     assert!(

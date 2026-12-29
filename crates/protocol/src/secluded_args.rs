@@ -22,22 +22,22 @@
 //!
 //! An empty argument is escaped as the literal `.\0` (2 bytes) to avoid
 //! collision with the terminator NUL, matching upstream's
-//! `send_protected_args()` at `rsync.c:300-301`.
+//! `send_protected_args()` at `rsync.c:305-306`.
 //!
 //! # Charset Conversion
 //!
 //! When `--iconv` is configured, upstream rsync transcodes each argument
 //! before writing or after reading: the writer converts local-charset bytes
-//! to the wire encoding (`iconvbufs(ic_send, ...)` in `rsync.c:284-321`)
+//! to the wire encoding (`iconvbufs(ic_send, ...)` in `rsync.c:289-326`)
 //! and the reader converts wire bytes back to local-charset
-//! (`read_line(RL_CONVERT)` in `io.c:1413-1463`). The conversion is applied
+//! (`read_line(RL_CONVERT)` in `io.c:1521-1571`). The conversion is applied
 //! per argument so the NUL delimiters and terminator stay verbatim.
 //!
 //! # Upstream Reference
 //!
-//! - `rsync.c:284-321`: `send_protected_args()` per-arg `iconvbufs(ic_send, ...)`
-//! - `io.c:1413-1463`: `read_line()` with `RL_CONVERT` -> `iconvbufs(ic_recv, ...)`
-//! - `compat.c:812-817`: `filesfrom_convert` / protect-args iconv gating
+//! - `rsync.c:289-326`: `send_protected_args()` per-arg `iconvbufs(ic_send, ...)`
+//! - `io.c:1521-1571`: `read_line()` with `RL_CONVERT` -> `iconvbufs(ic_recv, ...)`
+//! - `compat.c:837-842`: `filesfrom_convert` / protect-args iconv gating
 
 use std::borrow::Cow;
 use std::io::{self, Read, Write};
@@ -63,7 +63,7 @@ use crate::iconv::FilenameConverter;
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `send_protected_args()` in upstream `rsync.c:284-321`.
+/// Mirrors `send_protected_args()` in upstream `rsync.c:289-326`.
 pub fn send_secluded_args<W: Write, A: AsRef<[u8]>>(
     writer: &mut W,
     args: &[A],
@@ -80,7 +80,7 @@ pub fn send_secluded_args<W: Write, A: AsRef<[u8]>>(
 /// Writes a single secluded arg, applying iconv when configured.
 ///
 /// An empty argument is encoded as `.\0` (literal dot + NUL), matching
-/// upstream `rsync.c:300-301 send_protected_args()`:
+/// upstream `rsync.c:305-306 send_protected_args()`:
 ///
 /// ```c
 /// if (!args[i][0])
@@ -103,14 +103,14 @@ fn write_secluded_arg<W: Write>(
     let bytes: Cow<'_, [u8]> = match iconv {
         Some(converter) => match converter.local_to_remote(arg) {
             Ok(cow) => cow,
-            // upstream rsync.c:306 uses ICB_INCLUDE_BAD: bad bytes pass
+            // upstream rsync.c:311 uses ICB_INCLUDE_BAD: bad bytes pass
             // through verbatim rather than aborting the args exchange.
             Err(_) => Cow::Borrowed(arg),
         },
         None => Cow::Borrowed(arg),
     };
     if bytes.is_empty() {
-        // upstream: rsync.c:300-301 send_protected_args() encodes an empty
+        // upstream: rsync.c:305-306 send_protected_args() encodes an empty
         // arg as `.\0` so the terminator NUL can never be confused with a
         // legitimately empty mid-list arg.
         writer.write_all(b".\0")?;
@@ -123,33 +123,33 @@ fn write_secluded_arg<W: Write>(
 
 /// Upstream's ceiling on a single `read_args()` argument vector.
 ///
-/// upstream: `rsync.h:203` - `#define MAX_ARGS 1000`
+/// upstream: `rsync.h:205` - `#define MAX_ARGS 1000`
 pub const MAX_ARGS: usize = 1000;
 
 /// Upstream's ceiling on the argument vector a *daemon module* connection may
 /// send.
 ///
-/// upstream: `io.c:1485` - `#define MAX_DAEMON_ARGS (MAX_ARGS * 16)`
+/// upstream: `io.c:1586` - `#define MAX_DAEMON_ARGS (MAX_ARGS * 16)`
 ///
 /// This bounds a peer-controlled allocation: without it a client can make the
 /// daemon accumulate an unbounded argument vector before any of it is parsed.
-/// Upstream applies the ceiling only when serving a module (`io.c:1510`), so
+/// Upstream applies the ceiling only when serving a module (`io.c:1611`), so
 /// this constant must reach the reader as a caller-supplied bound rather than
 /// being enforced unconditionally - see [`recv_secluded_args`].
 pub const MAX_DAEMON_ARGS: usize = MAX_ARGS * 16;
 /// The line buffer a daemon reads each client argument into.
 ///
-/// upstream: `rsync.h:782-786` - `BIGPATHBUFLEN` is `4096 + 1024` when
+/// upstream: `rsync.h:810-814` - `BIGPATHBUFLEN` is `4096 + 1024` when
 /// `MAXPATHLEN` is below 4096 and `MAXPATHLEN + 1024` otherwise, which is 5120
 /// on every platform upstream supports. `rsync_module()` hands its
 /// `char line[BIGPATHBUFLEN]` to both `read_args()` calls
-/// (`clientserver.c:743,1154,1164`), and `read_line()` keeps at most
-/// `bufsiz - 1` bytes of each argument (`io.c:1427,1440-1441`).
+/// (`clientserver.c:782,1194,1204`), and `read_line()` keeps at most
+/// `bufsiz - 1` bytes of each argument (`io.c:1535,1548-1549`).
 pub const BIGPATHBUFLEN: usize = 5120;
 
 /// The refusal upstream emits when a daemon client sends too many arguments.
 ///
-/// upstream: `io.c:1511-1512` - `rprintf(FERROR, "too many daemon arguments\n")`
+/// upstream: `io.c:1612-1613` - `rprintf(FERROR, "too many daemon arguments\n")`
 /// followed by `exit_cleanup(RERR_PROTOCOL)`.
 ///
 /// The wording is upstream's verbatim, so a peer or a log reader sees the same
@@ -175,7 +175,7 @@ pub fn too_many_daemon_arguments() -> io::Error {
 /// `max_args` bounds how many arguments will be accumulated. It is
 /// `Some(MAX_DAEMON_ARGS)` for a daemon module connection and `None`
 /// everywhere else, mirroring upstream's `mod_name` gate: `read_args()`
-/// applies its ceiling only under `if (mod_name && ...)` (`io.c:1503`), so
+/// applies its ceiling only under `if (mod_name && ...)` (`io.c:1611`), so
 /// the rsh/server argument read is deliberately unbounded on both
 /// implementations. The bound is a parameter rather than a constant here for
 /// exactly that reason - the caller decides, because only the caller knows
@@ -184,14 +184,14 @@ pub fn too_many_daemon_arguments() -> io::Error {
 /// `max_arg_len` bounds how many bytes of each argument are kept. It is
 /// `Some(BIGPATHBUFLEN)` for a daemon module connection: upstream reads each
 /// argument into a `bufsiz` buffer and drops whatever does not fit
-/// (`io.c:1440-1441`), so an argument longer than `max_arg_len - 1` bytes is
+/// (`io.c:1548-1549`), so an argument longer than `max_arg_len - 1` bytes is
 /// truncated, not refused, and the bytes past the cut are still consumed.
 ///
 /// # Upstream Reference
 ///
-/// Mirrors the protected-args reading logic in upstream `io.c:1420-1470`
+/// Mirrors the protected-args reading logic in upstream `io.c:1521-1571`
 /// `read_line()` with the `RL_CONVERT` flag, plus the `MAX_DAEMON_ARGS`
-/// ceiling at `io.c:1503-1506`.
+/// ceiling at `io.c:1611-1614`.
 ///
 /// # Errors
 ///
@@ -240,7 +240,7 @@ pub fn recv_secluded_args<R: Read>(
                     format!("invalid UTF-8 in secluded arg: {e}"),
                 )
             })?;
-            // upstream: io.c:1510-1513 - the ceiling is checked before the
+            // upstream: io.c:1611-1614 - the ceiling is checked before the
             // argument is appended, so the vector never exceeds the bound.
             // Refusing here rather than after the loop is what makes this a
             // memory bound and not just a report: a peer that keeps sending
@@ -250,7 +250,7 @@ pub fn recv_secluded_args<R: Read>(
             }
             args.push(arg);
         } else if max_arg_len.is_none_or(|bufsiz| current.len() < bufsiz - 1) {
-            // upstream: io.c:1447-1448 - `if (s < eob) *s++ = ch;`
+            // upstream: io.c:1548-1549 - `if (s < eob) *s++ = ch;`
             current.push(byte[0]);
         }
     }
@@ -347,7 +347,7 @@ mod tests {
         // would become U+FFFD (0xEF 0xBF 0xBD) and the golden bytes below would
         // fail. Either regression is caught here.
         //
-        // upstream: rsync.c:284-321 send_protected_args() writes each arg with
+        // upstream: rsync.c:289-326 send_protected_args() writes each arg with
         // `write_buf(fd, args[i], strlen(args[i]) + 1)` - raw bytes plus the
         // NUL, no charset assumption when ic_send == (iconv_t)-1.
         let arg: Vec<u8> = vec![b'a', 0xFF, b' ', b'b', b'\\', b'c'];
@@ -483,7 +483,7 @@ mod tests {
     }
 
     // Empty-arg encoding regression tests for UTS files-from 4th-invocation
-    // PUSH hang. Upstream `rsync.c:300-301 send_protected_args()` encodes an
+    // PUSH hang. Upstream `rsync.c:305-306 send_protected_args()` encodes an
     // empty argument as the literal `.\0` (2 bytes) rather than a bare `\0`
     // so the terminator can never be confused with a legitimately empty
     // mid-list arg. Without this escape, an empty arg would emit `\0`, the
@@ -578,7 +578,7 @@ mod tests {
 
     // Drain-invariant tests for the secluded-args terminator.
     //
-    // Upstream `io.c:1487` `read_args()` consumes the input stream one
+    // Upstream `io.c:1588` `read_args()` consumes the input stream one
     // line at a time via `read_line()`; the loop terminates when an empty
     // line (the lone `\0` terminator) is read. After termination, the input
     // file descriptor is positioned immediately after the terminator NUL, so
@@ -757,7 +757,7 @@ mod daemon_arg_ceiling_tests {
         let err = recv_secluded_args(&mut cursor, None, Some(MAX_DAEMON_ARGS), None)
             .expect_err("a daemon connection must refuse an oversized argument vector");
 
-        // upstream: io.c:1511 - the wording is upstream's, verbatim.
+        // upstream: io.c:1612 - the wording is upstream's, verbatim.
         assert_eq!(err.to_string(), "too many daemon arguments");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
@@ -766,7 +766,7 @@ mod daemon_arg_ceiling_tests {
     /// ceiling is supplied. Without this the refusal test would also pass if
     /// the reader had simply become unable to read a long vector at all, and
     /// it pins the deliberate rsh/server divergence - upstream gates the
-    /// ceiling on `mod_name` (`io.c:1503`), so the non-daemon read is
+    /// ceiling on `mod_name` (`io.c:1611`), so the non-daemon read is
     /// unbounded on both implementations.
     #[test]
     fn b_no_ceiling_accepts_the_same_oversized_vector() {
@@ -805,7 +805,7 @@ mod daemon_arg_ceiling_tests {
     /// `max_args` must admit at most `max - 1` arguments: the ceiling reserves
     /// one slot, and the reservation is the whole point of the bound.
     ///
-    /// upstream: `io.c:1510-1513` bounds `read_args()` at `MAX_DAEMON_ARGS`,
+    /// upstream: `io.c:1611-1614` bounds `read_args()` at `MAX_DAEMON_ARGS`,
     /// but `glob_expand()` reserves room only for the entry it appends
     /// (`ENSURE_MEMSPACE(..., glob.argc + 1)`) and not for the trailing NULL
     /// that `read_args()` stores after the loop - so an argument vector landing
@@ -852,7 +852,7 @@ mod daemon_arg_ceiling_tests {
     /// A daemon read keeps `BIGPATHBUFLEN - 1` bytes of an argument and drops
     /// the rest, still consuming it so the next argument stays aligned.
     ///
-    /// upstream: `io.c:1447-1448` - `read_line()` stores a byte only while
+    /// upstream: `io.c:1548-1549` - `read_line()` stores a byte only while
     /// `s < eob`, where `eob = buf + bufsiz - 1`.
     #[test]
     fn max_arg_len_truncates_an_argument_and_keeps_the_next_aligned() {

@@ -443,7 +443,7 @@ fn perdir_delete_program() -> FilterProgram {
 /// would be silent data loss.
 ///
 /// upstream: `rsync -avF --delete-after` keeps both `normal.bak` and
-/// `sub/x.bak` (delete.c:106 push_local_filters + exclude.c:900 inherited head).
+/// `sub/x.bak` (delete.c:166 push_local_filters + exclude.c:900 inherited head).
 #[test]
 fn perdir_merge_delete_after_inherits_into_subdirs() {
     let temp = tempdir().expect("tempdir");
@@ -611,8 +611,8 @@ fn operand(path: &Path, trailing_slash: bool) -> OsString {
 }
 
 /// upstream: the sender reads a contents operand's merge files while building
-/// the first file list (flist.c:2117 push_local_filters()), and the receiver
-/// creates the destination only once that list arrives (main.c:808-822). A
+/// the first file list (flist.c:2190 push_local_filters()), and the receiver
+/// creates the destination only once that list arrives (main.c:857-876). A
 /// refused rule there exits RERR_SYNTAX before anything exists, so the
 /// destination must still be absent afterwards.
 #[test]
@@ -634,7 +634,7 @@ fn a_refused_rule_in_an_operand_merge_file_leaves_the_destination_absent() {
 }
 
 /// With INC_RECURSE a named directory among several operands is listed
-/// without its children, which follow in a later file list (flist.c:3096), so
+/// without its children, which follow in a later file list (flist.c:3188), so
 /// upstream creates the destination before it reads that directory's merge
 /// file. Without INC_RECURSE the whole tree is listed first and nothing is
 /// created. Both arms are pinned so the operand-level read cannot widen or
@@ -726,7 +726,7 @@ fn cvs_dir_merge_bang_clears_but_clear_is_a_pattern() {
     );
 }
 
-/// upstream: exclude.c:1772 parse_filter_file() - a word-split file splits at
+/// upstream: exclude.c:1786 parse_filter_file() - a word-split file splits at
 /// C `isspace`, so U+00A0 stays inside a pattern and a vertical tab separates.
 #[test]
 fn word_split_dir_merge_splits_on_c_isspace_only() {

@@ -2,7 +2,7 @@
 //!
 //! # Upstream Reference
 //!
-//! - `sender.c:338-390` - `receive_sums()` reads one file's block sums
+//! - `sender.c:351-404` - `receive_sums()` reads one file's block sums
 //! - `match.c:78-96` - `build_hash_table()` reuses one table across files
 //! - `match.c:hash_search()` - rolling checksum block matching
 
@@ -28,8 +28,8 @@ use crate::shared::ChecksumFactory;
 ///
 /// upstream: match.c:78-96 `build_hash_table()` keeps `hash_table` in a
 /// `static` and reallocates it only when its size changes. Upstream still
-/// allocates the sums (sender.c:364-365) and the map window
-/// (fileio.c:320-367) per file; reusing those as well changes no wire byte.
+/// allocates the sums (sender.c:377-379) and the map window
+/// (fileio.c:338-491) per file; reusing those as well changes no wire byte.
 #[derive(Debug, Default)]
 pub(crate) struct SenderDeltaContext {
     blocks: Vec<SignatureBlock>,
@@ -42,7 +42,7 @@ impl SenderDeltaContext {
     /// Reads this file's block sums from the receiver, replacing the previous
     /// file's.
     ///
-    /// upstream: sender.c:346-398 `receive_sums()`.
+    /// upstream: sender.c:351-404 `receive_sums()`.
     pub(crate) fn receive_sums<R, F>(
         &mut self,
         reader: &mut R,
@@ -61,7 +61,7 @@ impl SenderDeltaContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:390-431` - delta generation path after `receive_sums()`
+    /// - `sender.c:404-445` - delta generation path after `receive_sums()`
     /// - `match.c:hash_search()` - rolling checksum block matching
     pub(crate) fn generate<R: Read>(
         &mut self,
@@ -189,7 +189,7 @@ fn rebuild_index<'i>(
     *blocks = signature.into_blocks();
     match index.as_ref() {
         Some(index) if built => {
-            // upstream: match.c:472-473 - `match_sums()` announces the table it
+            // upstream: match.c:491-492 - `match_sums()` announces the table it
             // just built, immediately before entering `hash_search()`.
             matching::trace_deltasum::trace_built_hash_table();
             Ok(index)
@@ -210,8 +210,8 @@ fn rebuild_index<'i>(
 ///
 /// # Upstream Reference
 ///
-/// - `io.c:2284-2288` - `read_sum_head()` reads and range-checks `remainder`
-/// - `generator.c:760-761` - `remainder = len % blength`,
+/// - `io.c:2419-2423` - `read_sum_head()` reads and range-checks `remainder`
+/// - `generator.c:851-852` - `remainder = len % blength`,
 ///   `count = len/blength + (remainder != 0)`
 fn file_signature(
     blocks: Vec<SignatureBlock>,
@@ -241,7 +241,7 @@ fn file_signature(
     let remainder = config.remainder;
     let layout =
         SignatureLayout::from_raw_parts(block_length, remainder, block_count, strong_sum_length);
-    // Inverts generator.c:760-761 to recover the basis length the sum_head
+    // Inverts generator.c:851-852 to recover the basis length the sum_head
     // describes.
     let total_bytes = if remainder == 0 {
         block_count * u64::from(config.block_length)

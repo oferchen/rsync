@@ -1,10 +1,10 @@
 //! A `--fake-super` receiver given `-A` and `-X` keeps the ACL it stashed.
 //!
 //! Under `--fake-super` the receiver stores a received ACL in the
-//! `user.rsync.%aacl` xattr (upstream acls.c:1228 set_rsync_acl()). That name is
+//! `user.rsync.%aacl` xattr (upstream acls.c:1230 set_rsync_acl()). That name is
 //! never in the sender's xattr list, and applying the list removes every name
-//! missing from it except `%stat` (xattrs.c:1087). Upstream therefore applies the
-//! list first (rsync.c:716 set_xattr()) and the ACL after it (rsync.c:801
+//! missing from it except `%stat` (xattrs.c:1114). Upstream therefore applies the
+//! list first (rsync.c:740 set_xattr()) and the ACL after it (rsync.c:829
 //! set_acl_fdat()); in the other order the stash, and so the file's ACL, is lost.
 //! The cells cover a new file (the commit after the data transfer), an
 //! up-to-date one (the quick-check match) and an up-to-date directory, on a
@@ -97,11 +97,11 @@ fn fake_super_acl_stash_survives_the_xattr_list() {
     }
 }
 
-/// An up-to-date directory gets no xattr apply (generator.c:1932 passes a NULL
+/// An up-to-date directory gets no xattr apply (generator.c:2331 passes a NULL
 /// fnamecmp), so the ACL step leaves its stash in place, with and without
 /// incremental recursion. Only the resync is checked: on a new or changed
 /// directory 3.5.2's echo applies the list after the ACL and drops the stash
-/// (receiver.c:918-920), a state no test pins.
+/// (receiver.c:992-994), a state no test pins.
 #[test]
 fn up_to_date_directory_keeps_its_fake_super_acl_stash() {
     let Some(setfacl) = test_support::require_tool("setfacl") else {

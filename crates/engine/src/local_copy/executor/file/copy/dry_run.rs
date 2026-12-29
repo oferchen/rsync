@@ -43,7 +43,7 @@ pub(super) fn handle_dry_run(
         existing_metadata,
     } = request;
     let destination_previously_existed = existing_metadata.is_some();
-    // upstream: flist.c:1794-1800 - a `--copy-devices` device is reported and
+    // upstream: flist.c:1859-1865 - a `--copy-devices` device is reported and
     // sized as a regular file. `Some(size)` also signals the snapshot below to
     // virtualize the kind/mode so `--list-only` shows `-rw-...` not `brw-...`.
     let device_as_file_size = context.copy_device_as_file_size(source, metadata);
@@ -71,7 +71,7 @@ pub(super) fn handle_dry_run(
         return Ok(());
     }
 
-    // upstream: generator.c:554,630 - the generator runs the quick check
+    // upstream: generator.c:595,713 - the generator runs the quick check
     // (quick_check_ok()/itemize()) in dry-run exactly as in a real run: a
     // destination whose size matches and whose mtime is within `--modify-window`
     // of the source is up-to-date, so no transfer is itemized. Mirror the
@@ -101,7 +101,7 @@ pub(super) fn handle_dry_run(
         }
     }
 
-    // upstream: generator.c:2197 - in dry-run mode the generator still
+    // upstream: generator.c:2631 - in dry-run mode the generator still
     // evaluates `--link-dest` / `--copy-dest` / `--compare-dest` and itemizes
     // the file against the matched basis (`hf`/`cf`/`.f` + blank) rather than
     // reporting a full transfer (`>f+++++++++`). Mirror that here so a dry-run
@@ -141,7 +141,7 @@ pub(super) fn handle_dry_run(
     }
     // A dry run never writes, so the phase-2 redo a failed `--append-verify`
     // would trigger has nothing to report: upstream's `if (!do_xfers)` leg
-    // (receiver.c:997-1004) logs the item and `continue`s, never reaching the
+    // (receiver.c:1071-1082) logs the item and `continue`s, never reaching the
     // `recv_ok` switch that queues the redo.
     let append_offset = match append_mode {
         AppendMode::Append { offset, .. } => offset,
@@ -149,7 +149,7 @@ pub(super) fn handle_dry_run(
     };
     let bytes_transferred = file_size.saturating_sub(append_offset);
 
-    // upstream: main.c:1950 - `--only-write-batch` forces dry_run=1 but the
+    // upstream: main.c:2163 - `--only-write-batch` forces dry_run=1 but the
     // batch_fd capture path still runs so the recorded stream contains the
     // file's token data. Mirror that by capturing the whole file into the per-
     // file batch delta buffer and finalising it (token end + xfer checksum)
@@ -159,23 +159,23 @@ pub(super) fn handle_dry_run(
     context.capture_batch_whole_file(source, file_size)?;
     context.finalize_batch_file_delta(source)?;
 
-    // upstream: sender.c:642-643 counts the file into stats.xferred_files and
+    // upstream: sender.c:693-694 counts the file into stats.xferred_files and
     // stats.total_transferred_size, then the `if (!do_xfers)` guard `continue`s
-    // before match_sums(), so stats.literal_data (match.c:477) and
-    // stats.matched_data (match.c:144) stay 0 under --dry-run. record_file would
+    // before match_sums(), so stats.literal_data (match.c:536) and
+    // stats.matched_data (match.c:151) stay 0 under --dry-run. record_file would
     // fold `bytes_transferred` into the literal tally; record_dry_run_file keeps
     // those transferred-byte counters at 0 while still counting the file.
     context
         .summary_mut()
         .record_dry_run_file(file_size, bytes_transferred);
 
-    // upstream: generator.c:2428-2429 - a dry-run still itemizes the file
+    // upstream: generator.c:2881-2882 - a dry-run still itemizes the file
     // against the existing destination via itemize()/report_flags, so an
     // existing but differing dest reports the real attribute drift (e.g.
     // `>f.st......`) rather than a blank `>f.........`. Mirror the real-run
     // change set from execute/mod.rs so `-ni` matches `-i` byte-for-byte.
     let wrote_data = bytes_transferred > 0;
-    // upstream: generator.c:608-613 - itemize() runs xattr_diff() in a dry run
+    // upstream: generator.c:654-659 - itemize() runs xattr_diff() in a dry run
     // exactly as in a real one, and a dry run never writes the destination, so
     // the comparison always sees the pre-transfer state.
     #[cfg(all(any(unix, windows), feature = "xattr"))]
@@ -239,7 +239,7 @@ pub(super) fn handle_dry_run(
 /// filesystem mutation, since dry-run does no I/O. The change set is computed
 /// against the existing destination and honours `--modify-window`, so a file
 /// whose only drift is a sub-window mtime difference produces a blank itemize
-/// (suppressed at plain `-i`), matching upstream generator.c:554.
+/// (suppressed at plain `-i`), matching upstream generator.c:595.
 fn record_dry_run_skip(
     context: &mut CopyContext,
     metadata: &fs::Metadata,
@@ -248,9 +248,9 @@ fn record_dry_run_skip(
     existing: &fast_io::EntryMetadata,
 ) {
     let metadata_options = context.metadata_options();
-    // upstream: generator.c:2288-2289 -> itemize() with iflags=0. An up-to-date file
+    // upstream: generator.c:2726-2729 -> itemize() with iflags=0. An up-to-date file
     // still runs xattr_diff(), and ITEM_REPORT_XATTR is part of the emit gate
-    // (generator.c:582), so a drifted attribute prints `.f........x` even though
+    // (generator.c:671), so a drifted attribute prints `.f........x` even though
     // nothing else changed - in a dry run exactly as in a real one.
     #[cfg(all(any(unix, windows), feature = "xattr"))]
     let xattrs_changed = context.xattrs_enabled()
@@ -400,7 +400,7 @@ fn simulate_reference_match(
     };
     context.summary_mut().record_regular_file_matched();
     // Itemize against the basis (compare/copy/link) so identical files stay
-    // blank, matching generator.c:1299 and the real-run change set.
+    // blank, matching generator.c:1614 and the real-run change set.
     let basis_metadata = fast_io::destination_at::symlink_metadata(&basis)
         .map_err(|error| LocalCopyError::io("inspect reference basis", basis, error))?;
     let change_set = LocalCopyChangeSet::for_file(

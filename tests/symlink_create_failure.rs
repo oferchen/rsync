@@ -1,7 +1,7 @@
 //! A symlink behind a destination symlink that leaves the destination costs
 //! that symlink only.
 //!
-//! rsync 3.5.2 prints one line for it and goes on (`generator.c:2532-2577`
+//! rsync 3.5.2 prints one line for it and goes on (`generator.c:2971-3011`
 //! `atomic_create()`): later files arrive, extra files are deleted, exit 23.
 //!
 //! After any other error the run still stops. The old entry was removed for the
@@ -73,7 +73,7 @@ impl Fixture {
 }
 
 /// With `-H` and two names of one symlink, neither name was created, so each is
-/// tried and reported (`generator.c:2043-2064`: no `finish_hard_link()`).
+/// tried and reported (`generator.c:2446-2467`: no `finish_hard_link()`).
 #[test]
 fn a_symlink_refused_behind_a_leaving_symlink_does_not_stop_the_run() {
     for (way, options) in [

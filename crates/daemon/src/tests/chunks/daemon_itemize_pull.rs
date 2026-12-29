@@ -30,8 +30,8 @@
 ///
 /// # Upstream Reference
 ///
-/// - `log.c:950-955` - `log_item()` renders `stdout_format` on the client
-/// - `generator.c:625-630` - `itemize()` reports each significant entry; on a
+/// - `log.c:1145-1150` - `log_item()` renders `stdout_format` on the client
+/// - `generator.c:671-676` - `itemize()` reports each significant entry; on a
 ///   pull the generator runs in the client
 #[cfg(unix)]
 #[test]

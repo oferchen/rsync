@@ -12,10 +12,10 @@ pub(super) fn add_link_args(command: ClapCommand) -> ClapCommand {
                 .short('l')
                 .help("Copy symlinks as symlinks.")
                 .action(ArgAction::SetTrue)
-                // upstream: options.c:692-695 - `--links`/`--no-links` are a
+                // upstream: options.c:724-727 - `--links`/`--no-links` are a
                 // POPT_ARG_VAL pair (last one wins) and `--copy-links` is an
                 // independent POPT_ARG_NONE, so no pairing is refused; a
-                // `copy_links` sender stats through symlinks (flist.c:517).
+                // `copy_links` sender stats through symlinks (flist.c:536).
                 .overrides_with("no-links"),
         )
         .arg(
@@ -44,7 +44,7 @@ pub(super) fn add_link_args(command: ClapCommand) -> ClapCommand {
                 .long("hard-links")
                 .short('H')
                 .help("Preserve hard links between files.")
-                // upstream: options.c:1716-1717 - `-H` is a counter; `-HH` is 2.
+                // upstream: options.c:1948-1949 - `-H` is a counter; `-HH` is 2.
                 .action(ArgAction::Count),
         )
         .arg(
@@ -88,10 +88,10 @@ pub(super) fn add_link_args(command: ClapCommand) -> ClapCommand {
                 .action(ArgAction::SetTrue)
                 .overrides_with("munge-links"),
         )
-        // upstream: options.c:698-699 - a POPT_ARG_VAL pair that sets
-        // `insecure_links` to 1/0; :134 defaults it to 0. It is a LOCAL-ONLY
-        // opt-out: options.c:3078 deliberately does not forward it, and
-        // options.c:1084 makes the daemon hard-refuse it, so a client can never
+        // upstream: options.c:730-731 - a POPT_ARG_VAL pair that sets
+        // `insecure_links` to 1/0; :144 defaults it to 0. It is a LOCAL-ONLY
+        // opt-out: options.c:3641 deliberately does not forward it, and
+        // options.c:1152 makes the daemon hard-refuse it, so a client can never
         // relax a server's path confinement with it.
         .arg(
             Arg::new("insecure-links")
@@ -107,7 +107,7 @@ pub(super) fn add_link_args(command: ClapCommand) -> ClapCommand {
                 .action(ArgAction::SetTrue)
                 .overrides_with("insecure-links"),
         )
-        // upstream: options.c:691 - `--confine-root=DIR` is POPT_ARG_STRING.
+        // upstream: options.c:723 - `--confine-root=DIR` is POPT_ARG_STRING.
         // Declared here as well as in the server table so the client PARSES it
         // instead of passing it through as a positional operand.
         .arg(

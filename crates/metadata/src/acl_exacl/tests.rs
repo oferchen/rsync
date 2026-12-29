@@ -62,7 +62,7 @@ fn sync_acls_via_fake_super_skips_when_not_following_symlinks() {
     assert!(result.is_ok());
 }
 
-// upstream: acls.c:599-607 - a local `--fake-super` copy runs its sender under
+// upstream: acls.c:601-609 - a local `--fake-super` copy runs its sender under
 // am_root < 0 too, so it sends the source's `%aacl` stash and never the real
 // filesystem ACL. A real named entry therefore reaches the destination neither
 // as a stash nor as a real ACL, while a stashed one is carried over.
@@ -123,7 +123,7 @@ fn sync_acls_via_fake_super_carries_the_stash_not_the_real_acl() {
 
 // upstream: pipe.c:144-149 local_child() appends `-M--fake-super` to the
 // forked receiver's argv only, so the sender reads the source's real ACL
-// (acls.c:609-631) and the receiver stashes it in `%aacl` (acls.c:933-971).
+// (acls.c:611-633) and the receiver stashes it in `%aacl` (acls.c:935-973).
 // MEASURED: the 3.5.1 testsuite's fake-super-acl-xattr leg 1, a local
 // `-rA -M--fake-super`, needs `%aacl` on the destination.
 #[cfg(feature = "xattr")]
@@ -221,7 +221,7 @@ fn is_unsupported_error_detects_os_error_codes() {
 #[cfg(unix)]
 #[test]
 fn is_unsupported_error_surfaces_eperm() {
-    // upstream: acls.c:1352-1355 - EPERM from sys_acl_set_file surfaces via
+    // upstream: acls.c:1354-1357 - EPERM from sys_acl_set_file surfaces via
     // rsyserr(FERROR_XFER, ...) rather than being swallowed. Without this,
     // a non-root receiver carrying an unmappable UID in a named ACL entry
     // would silently drop the entire ACL apply.
@@ -315,7 +315,7 @@ fn reconstruct_access_acl_preserves_full_mask_over_narrower_named_entry() {
     // wire ACL carries only the named user (r--) with mask/base entries unset.
     // reconstruct_acl() must restore the mask from the mode group bits
     // ((0o664 >> 3) & 7 = 0o6 = rw-), NOT collapse it to the named user's r--.
-    // upstream: acls.c:1000-1006 recv_rsync_acl(type=ACCESS).
+    // upstream: acls.c:1002-1008 recv_rsync_acl(type=ACCESS).
     use protocol::acl::{IdAccess, NO_ENTRY};
 
     let mut wire = RsyncAcl::new();
@@ -367,7 +367,7 @@ fn rsync_acl_to_entries_remaps_named_ids_via_id_map() {
     // whatever principal owns 1000 on the receiver. The AclIdMapper (built from
     // the received uid/gid id-lists) must convert 1000 -> 2000, exactly as
     // upstream match_acl_ids()/match_uid() do for file owners.
-    // upstream: acls.c:1438-1441, uidlist.c:485-486.
+    // upstream: acls.c:1440-1443, uidlist.c:518-519.
     use crate::AclIdMapper;
     use protocol::acl::IdAccess;
     use std::collections::HashMap;
@@ -434,8 +434,8 @@ fn rsync_acl_to_entries_id_map_numeric_ids_passthrough() {
 #[cfg(unix)]
 #[test]
 fn rsync_acl_to_entries_preserves_unmappable_named_user() {
-    // upstream: uidlist.c:282 - recv_add_id falls back to id2 = id when
-    // user_to_uid(name, ...) fails, and acls.c:405-408 hands that raw id to
+    // upstream: uidlist.c:315 - recv_add_id falls back to id2 = id when
+    // user_to_uid(name, ...) fails, and acls.c:407-410 hands that raw id to
     // sys_acl_set_info(). The entry must reach setfacl, not be dropped.
     use protocol::acl::IdAccess;
 
@@ -466,7 +466,7 @@ fn rsync_acl_to_entries_preserves_unmappable_named_user() {
 #[cfg(unix)]
 #[test]
 fn rsync_acl_to_entries_remap_emits_own_debug() {
-    // upstream: uidlist.c:287-291 - DEBUG_GTE(OWN, 2) emits
+    // upstream: uidlist.c:320-324 - DEBUG_GTE(OWN, 2) emits
     // "uid %u(%s) maps to %u" / "gid %u(%s) maps to %u" for every
     // remap attempt, including the unmappable-id fallthrough.
     use logging::{DebugFlag, DiagnosticEvent, VerbosityConfig, drain_events, init};
@@ -601,7 +601,7 @@ fn reconstruct_acl_masks_special_bits_from_mode() {
     // receiver rebuilds stripped base entries from the mode it must use only
     // the low 0o777 bits, so the special bits never leak into an ACL entry -
     // they are restored separately via chmod after the ACL is applied.
-    // upstream: acls.c:1162 change_sacl_perms() returns
+    // upstream: acls.c:1164 change_sacl_perms() returns
     // `(old_mode & ~ACCESSPERMS) | (mode & ACCESSPERMS)`.
     use protocol::acl::{IdAccess, NO_ENTRY};
 
@@ -631,7 +631,7 @@ fn apply_acls_from_cache_preserves_setgid_and_sticky() {
     // WHY: applying a POSIX access ACL via setfacl re-derives the permission
     // bits from the ACL's base entries and clears setuid/setgid/sticky, which
     // are not representable in the ACL. Upstream restores them after set_acl
-    // (acls.c:1087-1162, rsync.c:806-820). Dropping setgid silently downgrades a
+    // (acls.c:1089-1164, rsync.c:837-851). Dropping setgid silently downgrades a
     // setgid binary or directory - a metadata-fidelity and security regression.
     // This must hold for an ordinary (non-root) user.
     use protocol::acl::IdAccess;
@@ -697,7 +697,7 @@ fn default_perms_for_dir_missing_dir_returns_umask_default() {
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[test]
 fn default_perms_for_dir_emits_when_default_acl_present() {
-    // upstream: acls.c:1500-1503 - DEBUG_GTE(ACL, 1) fires when the
+    // upstream: acls.c:1505-1508 - DEBUG_GTE(ACL, 1) fires when the
     // directory's default ACL unpacked into a user_obj entry.
     use logging::{DebugFlag, DiagnosticEvent, VerbosityConfig, drain_events, init};
 
@@ -827,7 +827,7 @@ impl Drop for PinGuard {
 }
 
 /// The default ACL is read from the directory the receiver entered, as
-/// upstream's cwd-relative `sys_acl_get_file()` reads it (acls.c:1464), not
+/// upstream's cwd-relative `sys_acl_get_file()` reads it (acls.c:1466), not
 /// from where a swapped-in symlink points.
 #[cfg(target_os = "linux")]
 #[test]
@@ -877,8 +877,8 @@ fn pinned_destination() -> (tempfile::TempDir, std::path::PathBuf, PinGuard) {
 }
 
 /// An unreadable default ACL warns with upstream's text before the umask
-/// default applies (acls.c:1483-1485), naming the directory as upstream's
-/// `dn` - relative to the destination it entered (receiver.c:1201) - and
+/// default applies (acls.c:1488-1490), naming the directory as upstream's
+/// `dn` - relative to the destination it entered (receiver.c:1343) - and
 /// `ENOENT` outside a dry run is not one of the silent errnos.
 #[cfg(target_os = "linux")]
 #[test]
@@ -913,8 +913,8 @@ fn default_perms_for_dir_warns_when_the_default_acl_cannot_be_read() {
 }
 
 /// `--debug=ACL` names the directory as upstream's `dn`: `.` for the
-/// destination itself and its relative name below it (acls.c:1502-1503,
-/// generator.c:1777).
+/// destination itself and its relative name below it (acls.c:1507-1508,
+/// generator.c:2125).
 #[cfg(target_os = "linux")]
 #[test]
 fn default_perms_trace_names_the_directory_relative_to_the_destination() {
@@ -964,7 +964,7 @@ fn default_perms_trace_names_the_directory_relative_to_the_destination() {
 
 /// An exacl error keeps only its ErrorKind (failx.rs `path_err()`): the
 /// kinds of ENOTSUP, ENOSYS and EINVAL stay silent like those errnos
-/// (acls.c:1471-1477), and any other kind still warns.
+/// (acls.c:1473-1482), and any other kind still warns.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[test]
 fn a_kind_only_default_acl_error_warns_unless_it_is_unsupported() {
@@ -1004,7 +1004,7 @@ fn a_kind_only_default_acl_error_warns_unless_it_is_unsupported() {
     );
 }
 
-/// upstream: generator.c:1729-1733 and receiver.c:1201-1205 read the default
+/// upstream: generator.c:2070-2074 and receiver.c:1343-1347 read the default
 /// ACL when the entry's directory changes, not per file: 3 dirs x 50 children
 /// cost 3 reads, where one read per child costs 150.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -1036,7 +1036,7 @@ fn default_perms_for_dir_reads_once_per_directory_not_per_file() {
 
 /// The cached bits are the ones read for the directory's first child, even if
 /// its default ACL changes before the next child - 3.5.2 reuses `dflt_perms`
-/// until `dn` changes (generator.c:1729-1733), so it has the same window.
+/// until `dn` changes (generator.c:2070-2074), so it has the same window.
 /// Another directory in between makes the next call read it afresh.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[test]
@@ -1078,7 +1078,7 @@ fn default_perms_for_dir_reuses_the_bits_until_the_directory_changes() {
     );
 }
 
-/// upstream keeps one last parent (generator.c:1398, :1731), not a map:
+/// upstream keeps one last parent (generator.c:1676, :2072), not a map:
 /// children of two directories in alternating order read the default ACL at
 /// every switch, 20 reads for 10 rounds of a then b.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

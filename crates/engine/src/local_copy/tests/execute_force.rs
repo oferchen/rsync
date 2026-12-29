@@ -39,13 +39,13 @@ fn force_file_replaces_non_empty_directory() {
     assert_eq!(summary.files_copied(), 1);
 }
 
-// upstream: generator.c:2189-2194 makes room for the arriving regular file with
+// upstream: generator.c:2595-2623 makes room for the arriving regular file with
 // `delete_item(fname, mode, del_opts | DEL_FOR_FILE)`, called with no option
 // gate at all; `del_opts` carries DEL_RECURSE only under --delete/--force and
-// selects the RECURSION (delete.c:205-210). An EMPTY directory obstacle is
+// selects the RECURSION (delete.c:294-300). An EMPTY directory obstacle is
 // therefore rmdir'd and the file written, with no --force.
 //
-// The flist.c:3606-3625 rule this cell used to cite is the MULTI-SOURCE merge -
+// The flist.c:3709-3728 rule this cell used to cite is the MULTI-SOURCE merge -
 // see `a_directory_from_another_source_wins_over_a_file` - and a single source
 // never reaches it. Measured against rsync 3.5.1.
 #[test]
@@ -174,15 +174,15 @@ fn force_replaces_file_entry_with_directory_during_recursive_copy() {
     );
 }
 
-// upstream: generator.c:2189-2194 calls `delete_item(fname, mode, del_opts |
+// upstream: generator.c:2595-2623 calls `delete_item(fname, mode, del_opts |
 // DEL_FOR_FILE)` UNCONDITIONALLY when a regular file arrives over a
 // destination that is not a regular file. `del_opts` carries `DEL_RECURSE`
-// only under `--delete`/`--force`, and delete.c:209 says what that flag
+// only under `--delete`/`--force`, and delete.c:298 says what that flag
 // selects: "If DEL_RECURSE is not set, this just reports emptiness". So an
 // EMPTY directory is rmdir'd and the file written with no options at all.
 //
 // This cell used to assert the opposite - that the directory survived and the
-// file was silently dropped at exit 0 - citing flist.c:3606-3625. That
+// file was silently dropped at exit 0 - citing flist.c:3709-3728. That
 // citation is the MULTI-SOURCE merge rule (see
 // `a_directory_from_another_source_wins_over_a_file` below); it does not reach
 // a single-source recursive copy, where the file is in the flist and the
@@ -271,7 +271,7 @@ fn copy_two_sources_over_a_directory(
 /// A name only one source holds makes way exactly as in a single-source copy.
 /// Skipping it leaves the file uncopied at exit 0.
 ///
-/// upstream: generator.c:2189-2194 calls `delete_item()` whatever the number of
+/// upstream: generator.c:2595-2623 calls `delete_item()` whatever the number of
 /// operands; DEL_RECURSE comes from --delete or --force alone.
 #[test]
 fn a_file_from_one_of_two_sources_makes_way() {
@@ -300,7 +300,7 @@ fn a_file_from_one_of_two_sources_makes_way() {
 /// Without --delete or --force a populated directory is refused, never emptied,
 /// and the run says so with exit 23.
 ///
-/// upstream: delete.c:271-285 prints "could not make way for new regular file".
+/// upstream: delete.c:380-396 prints "could not make way for new regular file".
 #[test]
 fn a_file_from_one_of_two_sources_does_not_empty_a_directory_unasked() {
     let (_temp, item, exit_code) =
@@ -312,7 +312,7 @@ fn a_file_from_one_of_two_sources_does_not_empty_a_directory_unasked() {
 /// The control: when the other source holds a DIRECTORY of that name, the file
 /// is dropped from the list and never makes way, under any option.
 ///
-/// upstream: flist.c:3617-3636 flist_sort_and_clean().
+/// upstream: flist.c:3709-3728 flist_sort_and_clean().
 #[test]
 fn a_directory_from_another_source_wins_over_a_file() {
     for options in [
@@ -332,7 +332,7 @@ fn a_directory_from_another_source_wins_over_a_file() {
 /// The same rule under --relative, where the two names meet through the `/./`
 /// marker. Both operand orders keep the directory and its contents.
 ///
-/// upstream: flist.c:3617-3636 flist_sort_and_clean().
+/// upstream: flist.c:3709-3728 flist_sort_and_clean().
 #[test]
 fn a_directory_from_another_relative_source_wins_over_a_file() {
     for directory_first in [false, true] {
@@ -377,7 +377,7 @@ fn a_directory_from_another_relative_source_wins_over_a_file() {
 /// The same rule when the directory is a symlink the options follow: the list
 /// holds it as a directory.
 ///
-/// upstream: flist.c:3617-3636 flist_sort_and_clean().
+/// upstream: flist.c:3709-3728 flist_sort_and_clean().
 #[cfg(unix)]
 #[test]
 fn a_followed_symlink_to_a_directory_wins_over_a_file() {
@@ -476,8 +476,8 @@ fn force_dry_run_make_room_for_empty_directory_is_silent() {
         .expect("dry-run succeeds");
 
     let summary = report.summary();
-    // upstream: generator.c:2189-2192 clears the conflicting directory with
-    // DEL_FOR_FILE; delete.c:191 delete_item() removes the make-room target
+    // upstream: generator.c:2595-2612 clears the conflicting directory with
+    // DEL_FOR_FILE; delete.c:401 delete_item() removes the make-room target
     // silently and uncounted. An empty directory has no contents to recurse
     // over, so no deletion is itemized or counted.
     assert_eq!(
@@ -526,7 +526,7 @@ fn force_symlink_replaces_non_empty_directory() {
     assert_eq!(fs::read_link(&destination).expect("read link"), link_target);
 }
 
-// upstream: generator.c:2512-2526 atomic_create() - `dir_in_the_way` forces
+// upstream: generator.c:2951-2965 atomic_create() - `dir_in_the_way` forces
 // `skip_atomic`, so a directory obstacle takes the `delete_item()` arm whether
 // or not --backup is set, and `del_opts` selects only the RECURSION. An EMPTY
 // directory is therefore rmdir'd and the symlink created in its place at exit
@@ -715,7 +715,7 @@ fn force_replacement_counts_deletion() {
 
     let summary = report.summary();
     // upstream: the make-room removal of the conflicting directory node is
-    // silent (DEL_FOR_FILE), but delete.c:91 delete_dir_contents() recurses
+    // silent (DEL_FOR_FILE), but delete.c:151 delete_dir_contents() recurses
     // with DEL_MAKE_ROOM stripped, so its non-empty contents are counted like
     // ordinary deletions.
     assert!(
@@ -794,7 +794,7 @@ fn force_overwrite_file_with_file_is_normal_copy() {
 }
 
 /// A make-room clear grants u+w to each owned read-only directory it lists
-/// (delete.c:155-156), so rsync 3.5.2 replaces a 0555 tree holding a 0555
+/// (delete.c:229-230), so rsync 3.5.2 replaces a 0555 tree holding a 0555
 /// subdirectory with the incoming file and exits 0.
 #[cfg(unix)]
 #[test]
@@ -835,8 +835,8 @@ fn delete_replaces_a_read_only_directory_tree_with_a_file() {
 /// directory at its name: nothing would be written in its place, so the
 /// directory's contents would simply be lost.
 ///
-/// upstream: generator.c:2159-2174 leaves for `cleanup` before the make-way
-/// `delete_item()` at generator.c:2189-2194.
+/// upstream: generator.c:2562-2577 leaves for `cleanup` before the make-way
+/// `delete_item()` at generator.c:2595-2623.
 #[test]
 fn a_file_outside_the_size_limits_leaves_the_directory_at_its_name() {
     let force = LocalCopyOptions::default().force_replacements(true);

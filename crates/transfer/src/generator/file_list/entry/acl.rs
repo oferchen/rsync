@@ -20,7 +20,7 @@ type SenderAcls = (RsyncAcl, Option<RsyncAcl>);
 /// only its slot. Upstream likewise holds one copy per distinct ACL for the
 /// whole run, in the lists `find_matching_rsync_acl()` searches.
 ///
-/// upstream: acls.c:452-474 find_matching_rsync_acl(), :888-904
+/// upstream: acls.c:454-476 find_matching_rsync_acl(), :890-906
 /// send_rsync_acl().
 #[derive(Debug, Default)]
 pub(in crate::generator) struct SenderAclTable {
@@ -73,7 +73,7 @@ mod read {
     /// `failure` is the ACL type and errno text upstream's `get_acl()` names,
     /// or `None` for the silent failure of a corrupt `--fake-super` stash.
     ///
-    /// upstream: flist.c:2053-2056 send_file_name().
+    /// upstream: flist.c:2122-2125 send_file_name().
     #[derive(Debug)]
     pub(in crate::generator) struct AclDrop {
         pub(in crate::generator) name: PathBuf,
@@ -84,7 +84,7 @@ mod read {
         /// entry listed from a `.` directory, which upstream's `send_directory()`
         /// spells `./name`.
         ///
-        /// upstream: acls.c:752-755 get_rsync_acl().
+        /// upstream: acls.c:754-757 get_rsync_acl().
         pub(in crate::generator) fn message(&self, dot_child: bool) -> Option<String> {
             let (acl_type, error) = self.failure.as_ref()?;
             let dot = if dot_child { "./" } else { "" };
@@ -104,7 +104,7 @@ mod read {
     /// mode-derived access ACL and an empty default ACL, or the empty ACLs of
     /// a `--fake-super` source without a stash.
     ///
-    /// upstream: acls.c:604-605 (no stash) and acls.c:748-751
+    /// upstream: acls.c:606-607 (no stash) and acls.c:750-753
     /// rsync_acl_fake_perms() (no ACL support).
     pub(in crate::generator) fn implied_acls(
         mode: u32,
@@ -130,7 +130,7 @@ mod read {
         /// `--fake-super` stash. Any other `--fake-super` stash read error
         /// keeps the empty ACL, as `get_xattr_acl()` returning NULL does.
         ///
-        /// upstream: acls.c:586-759 get_rsync_acl(), flist.c:2053-2060.
+        /// upstream: acls.c:588-761 get_rsync_acl(), flist.c:2122-2129.
         pub(in crate::generator) fn read_entry_acls(
             &self,
             full_path: &Path,
@@ -145,7 +145,7 @@ mod read {
                 })
             };
             let acls = if fake_super {
-                // upstream: acls.c:601-631 - only a corrupt stash fails.
+                // upstream: acls.c:603-633 - only a corrupt stash fails.
                 let read =
                     |is_default| match metadata::read_sender_acl(full_path, mode, is_default, true)
                     {
@@ -178,7 +178,7 @@ impl GeneratorContext {
     /// ACL, as upstream's `send_file_name()` does, and returns whether it was
     /// one. `dot_child` is [`AclDrop::message`]'s.
     ///
-    /// upstream: flist.c:2053-2056 - `io_error |= IOERR_GENERAL` after
+    /// upstream: flist.c:2126-2129 - `io_error |= IOERR_GENERAL` after
     /// get_acl()'s message.
     #[cfg(all(
         feature = "acl",
@@ -330,7 +330,7 @@ mod tests {
     }
     /// A directory's default ACL is read as its own `sys_acl_get_file()`
     /// call, and its failure drops the entry with that type in the line
-    /// (acls.c:752-755 names `ACL_TYPE_DEFAULT`). Here the listed directory
+    /// (acls.c:754-757 names `ACL_TYPE_DEFAULT`). Here the listed directory
     /// was replaced by a file, which refuses a default ACL with EACCES.
     /// Linux only: macOS has no default ACL type to read.
     #[cfg(target_os = "linux")]
@@ -382,7 +382,7 @@ mod tests {
 
     /// A directory dropped for its ACL is never descended: upstream's
     /// `send_file_name()` returns before `send_if_directory()`
-    /// (flist.c:2053-2060), so none of its children are listed either.
+    /// (flist.c:2122-2129), so none of its children are listed either.
     #[test]
     fn a_dropped_directory_is_not_descended() {
         let dir = TempDir::new().unwrap();
@@ -409,7 +409,7 @@ mod tests {
 
     /// A `--files-from` name with a leading `./` sends the transfer-root `.`
     /// first. Upstream ignores the result of that `send_file_name()`
-    /// (flist.c:2940-2943), so a failed ACL read leaves out the `.` alone and
+    /// (flist.c:3017-3020), so a failed ACL read leaves out the `.` alone and
     /// the listed files are still sent. Treating it as fatal would copy
     /// nothing.
     #[test]
@@ -458,7 +458,7 @@ mod tests {
         assert!(entry.sender_acl_slot().is_none());
     }
     /// A corrupt `--fake-super` stash fails upstream's `get_acl()` without a
-    /// message (acls.c:606-609); the entry is still dropped.
+    /// message (acls.c:608-611); the entry is still dropped.
     #[test]
     fn corrupt_fake_super_stash_drops_the_entry_silently() {
         let dir = TempDir::new().unwrap();
@@ -486,7 +486,7 @@ mod tests {
     /// An ACL that is just the entry's mode is not stored, so a plain tree
     /// costs no memory; one that differs is kept for the writer, which must
     /// send what was read rather than what the mode implies.
-    /// macOS ACLs carry no owner/group/other entries (acls.c:287), so the
+    /// macOS ACLs carry no owner/group/other entries (acls.c:289), so the
     /// mode part is the listed mode and a chmod after the stat is unseen.
     #[cfg(not(target_os = "macos"))]
     #[test]
@@ -513,7 +513,7 @@ mod tests {
     /// Entries with equal ACLs share one stored copy, as upstream holds one
     /// per distinct ACL for the run; a different ACL gets its own slot. A
     /// copy per entry grows the sender's memory with the tree.
-    /// macOS ACLs carry no owner/group/other entries (acls.c:287), so the
+    /// macOS ACLs carry no owner/group/other entries (acls.c:289), so the
     /// mode part is the listed mode and a chmod after the stat is unseen.
     #[cfg(not(target_os = "macos"))]
     #[test]

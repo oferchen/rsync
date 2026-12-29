@@ -7,7 +7,7 @@
 /// `SessionSpawn`), and only an embedding harness without a session program
 /// serves sessions on threads with `catch_unwind` isolating panics.
 ///
-/// upstream: socket.c:761-773 `start_accept_loop()` forks per connection.
+/// upstream: socket.c:762-774 `start_accept_loop()` forks per connection.
 fn serve_connections(
     options: RuntimeOptions,
     external_signal_flags: Option<platform::signal::SignalFlags>,
@@ -18,7 +18,7 @@ fn serve_connections(
     // Use externally injected signal flags (from the Windows Service dispatcher)
     // when available, otherwise register platform signal handlers so SIGPIPE is
     // ignored and SIGHUP/SIGTERM/SIGINT flags are captured from the start.
-    // upstream: main.c:1932 ignores SIGPIPE; main.c:1923-1925 route
+    // upstream: main.c:2145 ignores SIGPIPE; main.c:2136-2138 route
     // SIGINT/SIGHUP/SIGTERM to sig_int().
     let signal_flags = match external_signal_flags {
         Some(flags) => SignalFlags::from(flags),
@@ -129,7 +129,7 @@ fn serve_connections(
     apply_startup_hardening(log_sink.as_ref());
 
     // Open syslog connection when no log file is configured (matching upstream
-    // rsync's behaviour: log.c:214-221 log_init() falls back to syslog_init()
+    // rsync's behaviour: log.c:313-320 log_init() falls back to syslog_init()
     // when no log file is set).
     // The guard is held for the daemon's lifetime; dropping it calls closelog(3).
     #[cfg(unix)]
@@ -150,7 +150,7 @@ fn serve_connections(
     // Suppress unused-variable warnings on non-Unix.
     #[cfg(not(unix))]
     let _ = (&syslog_facility, &syslog_tag);
-    // upstream: log.c:184-187 - the refusal is reported after `syslog_init()`,
+    // upstream: log.c:276-279 - the refusal is reported after `syslog_init()`,
     // so it lands in syslog with every later line.
     if let Some(fallback) = &log_fallback {
         fallback.report();
@@ -186,10 +186,10 @@ fn serve_connections(
         read_address_family_env_override(),
     );
 
-    // upstream: socket.c:606-610 - `--sockopts` when given, else the config's
+    // upstream: socket.c:607-611 - `--sockopts` when given, else the config's
     // `socket options`, is applied to each listener socket after SO_REUSEADDR
     // and before bind(2). An accepted connection gets only SO_KEEPALIVE
-    // (clientserver.c:1529).
+    // (clientserver.c:1626).
     let socket_options = socket_options_str.unwrap_or_default();
 
     // When a pre-bound listener is injected (test infrastructure), use it
@@ -219,7 +219,7 @@ fn serve_connections(
         let backlog = listen_backlog.map_or(DEFAULT_LISTEN_BACKLOG, |v| v as i32);
 
         // Per-family bind failure handling mirrors upstream rsync's
-        // `socket.c:560-658` `open_socket_in()`: the loop
+        // `socket.c:561-659` `open_socket_in()`: the loop
         // attempts every getaddrinfo result, emits a per-family diagnostic
         // via warn_per_family_bind_failure, and only fails the daemon when
         // zero sockets bound. A dual-stack startup on a kernel where one
@@ -299,7 +299,7 @@ fn serve_connections(
     // Detach from terminal if --detach is active (Unix default).
     // Must happen after binding so startup errors reach stderr, and before
     // PID file creation so the file records the child's PID.
-    // upstream: clientserver.c:1844-1847 - become_daemon() is called before
+    // upstream: clientserver.c:1930-1933 - become_daemon() is called before
     // the accept loop.
     #[cfg(unix)]
     if detach {
@@ -314,8 +314,8 @@ fn serve_connections(
 
     // Announce the daemon BEFORE any readiness signal an observer can act on.
     //
-    // upstream: clientserver.c:1856 logs "rsyncd version %s starting, listening
-    // on port %d" and only then calls start_accept_loop() (:1797), which is
+    // upstream: clientserver.c:1942 logs "rsyncd version %s starting, listening
+    // on port %d" and only then calls start_accept_loop() (:1948), which is
     // where socket.c binds AND listens. So upstream guarantees the banner is in
     // the log before the port can complete a handshake.
     //
@@ -326,7 +326,7 @@ fn serve_connections(
     // readiness signal is the pid file - it is what an operator, an init system
     // and upstream's own `daemon-standalone-detach` cell wait on - so the banner
     // is emitted before it is written. That inverts upstream's line order
-    // (pid file at :1780/:1705, banner at :1791) and is the deliberate cost of
+    // (pid file at :1931/:1829, banner at :1942) and is the deliberate cost of
     // the earlier bind; the property upstream actually provides is preserved.
     if let Some(log) = log_sink.as_ref() {
         let text = format!("rsyncd version {version} starting, listening on port {port}");
@@ -336,7 +336,7 @@ fn serve_connections(
 
     // Write the PID file after binding so the file only appears once the port
     // is ready to accept connections. Deviation from upstream: upstream writes
-    // it before start_accept_loop() binds (clientserver.c:1779-1782).
+    // it before start_accept_loop() binds (clientserver.c:1930-1933).
     let pid_guard = if let Some(path) = pid_file {
         Some(PidFileGuard::create(path)?)
     } else {
@@ -348,7 +348,7 @@ fn serve_connections(
     // PID file. Order matches upstream: chroot first (while still root), then
     // setgid, then setuid. Any failure is fatal so the daemon never continues
     // running as root after a partial privilege drop.
-    // upstream: clientserver.c:1480-1530 start_daemon() applies
+    // upstream: clientserver.c:1566-1617 start_daemon() applies
     // lp_daemon_chroot() then lp_daemon_gid()/lp_daemon_uid() in the same
     // order. Deviation from upstream: upstream does it per connection in the
     // forked child; oc does it once in the parent before the accept loop.

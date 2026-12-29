@@ -48,7 +48,7 @@ fn read_record(record: &Path) -> String {
         .to_owned()
 }
 
-/// upstream: main.c:1474 + main.c:1613-1616 + main.c:1653-1654 - the child
+/// upstream: main.c:1596 + main.c:1803-1806 + main.c:1843-1844 - the child
 /// sees `RSYNC_PORT` as the port the user named (`--port` or the operand's
 /// `:port`), or 0 when none was named; the 873 fallback is for dialling only.
 #[test]
@@ -74,7 +74,7 @@ fn module_listing_over_rsh_exports_zero_without_a_port() {
     assert!(seen.starts_with("PORT=0 "), "{seen}");
 }
 
-/// upstream: main.c:1879-1881 - `DISPLAY` is dropped before any remote shell
+/// upstream: main.c:2092-2094 - `DISPLAY` is dropped before any remote shell
 /// starts unless `SSH_ASKPASS` is set, so ssh cannot reach an X display the
 /// user did not ask it to use for a passphrase prompt.
 #[test]

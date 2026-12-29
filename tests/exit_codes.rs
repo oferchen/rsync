@@ -201,7 +201,7 @@ mod exit_code_3_file_select {
             "/nonexistent/path/that/does/not/exist/anywhere",
             dest_dir.to_str().unwrap(),
         ]);
-        // upstream: main.c:1360-1367 - ENOENT maps to RERR_VANISHED (24),
+        // upstream: main.c:1478-1485 - ENOENT maps to RERR_VANISHED (24),
         // but may also return 3 (file select) or 23 (partial) depending on
         // where the error is caught.
         let code = output.status.code().unwrap_or(-1);
@@ -260,10 +260,10 @@ mod exit_code_10_socket_io {
         listener.local_addr().expect("listener address").port()
     }
 
-    /// upstream: socket.c:464-475 open_socket_out() reports each failed
+    /// upstream: socket.c:465-476 open_socket_out() reports each failed
     /// address as `failed to connect to %s (%s)`, naming the host as given and
     /// the numeric address, from the process that dialled; then
-    /// clientserver.c:164-165 exits RERR_SOCKETIO. rsync 3.5.1 prints exactly
+    /// clientserver.c:165-166 exits RERR_SOCKETIO. rsync 3.5.1 prints exactly
     /// these lines for a pull and a module listing (the lone `Receiver`) and a
     /// push (`sender`).
     #[test]
@@ -333,7 +333,7 @@ mod exit_code_11_file_io {
         );
     }
 
-    /// upstream: main.c:817-821 get_local_name() - a pull whose destination
+    /// upstream: main.c:871-875 get_local_name() - a pull whose destination
     /// root cannot be created is the lone `Receiver`'s rsyserr() and
     /// RERR_FILEIO, before the fork. Expected lines are rsync 3.5.1's (tarball
     /// build) for the same pull, without the program name and the trailer's
@@ -403,8 +403,8 @@ mod exit_code_11_file_io {
 /// Tests that data stream errors return exit code 12.
 /// An embedded `ssh://` connection that fails exits as rsync does over a
 /// failing ssh child: ssh's own line, the whine about the closed stream,
-/// then the trailer for ssh's status 255 (io.c:299-303,
-/// cleanup.c:146-153). Measured on 3.5.1 with a remote shell that prints
+/// then the trailer for ssh's status 255 (io.c:305-309,
+/// cleanup.c:165-171). Measured on 3.5.1 with a remote shell that prints
 /// ssh's resolver error and exits 255:
 ///
 /// ```text
@@ -515,11 +515,11 @@ mod exit_code_12_stream_io {
         .collect()
     }
 
-    /// upstream: io.c:299-303 whine_about_eof() exits RERR_STREAMIO when the
-    /// remote shell dies before the handshake, and cleanup.c:146-152 folds in
+    /// upstream: io.c:305-309 whine_about_eof() exits RERR_STREAMIO when the
+    /// remote shell dies before the handshake, and cleanup.c:165-170 folds in
     /// only `WEXITSTATUS(status)` - 0 for a signalled child - so the signal
     /// never outranks the stream error. RERR_TERMINATED (16) belongs to the
-    /// clean-finish reap (main.c:198-226 wait_process_with_flush()) alone.
+    /// clean-finish reap (main.c:220-248 wait_process_with_flush()) alone.
     ///
     /// The stub closes its stdout but keeps reading stdin until the client
     /// lets go, then kills itself. So the client's version write always lands
@@ -548,8 +548,8 @@ mod exit_code_12_stream_io {
     ///
     /// Expected lines are 3.5.1's (tarball build) for the same stub, with the
     /// program name and the trailer's source location left out:
-    /// upstream: io.c:299-303 whine_about_eof(), log.c:1025-1051 log_exit().
-    /// A pull names the client before its fork, `[Receiver]` (rsync.c:987-995
+    /// upstream: io.c:305-309 whine_about_eof(), log.c:1220-1246 log_exit().
+    /// A pull names the client before its fork, `[Receiver]` (rsync.c:1074-1082
     /// who_am_i()).
     #[cfg(unix)]
     #[test]
@@ -582,8 +582,8 @@ mod exit_code_12_stream_io {
 
     /// A failing client neither waits for a remote shell that ignores
     /// end-of-file nor leaves it running: upstream polls the child with WNOHANG
-    /// (cleanup.c:146-153), then signals it with kill_all(SIGUSR1)
-    /// (cleanup.c:202-203) and exits.
+    /// (cleanup.c:165-171), then signals it with kill_all(SIGUSR1)
+    /// (cleanup.c:221-222) and exits.
     ///
     /// The stub traps SIGUSR1, closes its stdout so the handshake read sees
     /// EOF, and otherwise sleeps for its 30 s cap without holding stderr. The
@@ -619,10 +619,10 @@ mod exit_code_12_stream_io {
 
 /// Which process closes a pull that ends with a partial transfer.
 ///
-/// upstream: a pulling client forks once its file list is in (main.c:1077
+/// upstream: a pulling client forks once its file list is in (main.c:1141
 /// do_recv()); the generator, the parent, exits last and prints the trailer.
 /// With nothing in the list there is no fork, and the lone `Receiver` does
-/// (main.c:1439-1441). Measured with rsync 3.5.1 as the client: `[generator=`
+/// (main.c:1561-1563). Measured with rsync 3.5.1 as the client: `[generator=`
 /// for an unreadable source file, `[Receiver=` for a missing source.
 #[cfg(unix)]
 mod pull_partial_trailer_role {
@@ -760,9 +760,9 @@ mod exit_code_23_partial_transfer {
     #[test]
     fn missing_operands_returns_syntax_error() {
         // Genuinely missing operands means zero positional arguments. upstream
-        // main.c:1818 - `rsync` with no operands prints usage and exits 1
+        // main.c:2034 - `rsync` with no operands prints usage and exits 1
         // (syntax/usage error), not 23. A lone existing operand is NOT a
-        // missing-operands case: upstream options.c:2239 (`argc < 2 &&
+        // missing-operands case: upstream options.c:2523 (`argc < 2 &&
         // !read_batch && !am_server => list_only`) reinterprets it as a source
         // to list and exits 0.
         let output = run_rsync(&[]);
@@ -1396,7 +1396,7 @@ mod binary_exit_codes {
             dest_dir.to_str().unwrap(),
         ]);
 
-        // upstream: main.c:1360-1367 - ENOENT maps to RERR_VANISHED (24),
+        // upstream: main.c:1478-1485 - ENOENT maps to RERR_VANISHED (24),
         // but may also return 3 (file select) or 23 (partial) depending on
         // where the error is caught.
         let code = output.status.code().unwrap_or(-1);
@@ -1417,7 +1417,7 @@ mod binary_exit_codes {
             dest_dir.to_str().unwrap(),
         ]);
 
-        // upstream: main.c:1360-1367 - ENOENT maps to RERR_VANISHED (24),
+        // upstream: main.c:1478-1485 - ENOENT maps to RERR_VANISHED (24),
         // but may also return 3 (file select) or 23 (partial).
         let code = output.status.code().unwrap_or(-1);
         assert!(

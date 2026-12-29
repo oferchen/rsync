@@ -2,14 +2,14 @@
 //!
 //! upstream: exclude.c:1478-1481 parse_rule_tok() adds the implicit
 //! `FILTRULE_SENDER_SIDE` only to a rule parsed once `delete_excluded` is
-//! already set, and exclude.c:1864-1866 get_rule_prefix() writes `s` from
+//! already set, and exclude.c:1884-1886 get_rule_prefix() writes `s` from
 //! that flag alone. So for `--exclude=a --delete-excluded --exclude=b` a
-//! pulling client sends `- a` then `-s b`. send_rules() (exclude.c:1903-1913)
+//! pulling client sends `- a` then `-s b`. send_rules() (exclude.c:1923-1933)
 //! elides every unsided rule as sender-only under `--delete-excluded`, so a
 //! pushing client sends neither.
 //!
 //! Each cell captures the client-to-server stream through `capture-rsh` and
-//! looks for each rule's `write_int(len)` + text framing (exclude.c:1936-1937).
+//! looks for each rule's `write_int(len)` + text framing (exclude.c:1956-1957).
 //! The pinned bytes were recorded from rsync 3.5.1; when 3.5.2 is installed,
 //! its client is captured too and must send the same bytes.
 #![cfg(unix)]

@@ -4,7 +4,7 @@
 //! before the session enters the module's chroot and changes its user, so they
 //! run as the daemon and never look for a shell inside the module.
 //!
-//! upstream: clientserver.c:968-1035
+//! upstream: clientserver.c:1004-1071
 
 #![cfg(target_os = "linux")]
 

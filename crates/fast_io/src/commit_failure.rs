@@ -3,8 +3,8 @@
 //! A batched writer commits a file in one call that drains its buffered
 //! writes and, under `--fsync`, syncs the file. Upstream reports the two
 //! stages with different lines and levels - `write failed on %s` (FERROR_XFER,
-//! `receiver.c:658-660`) and `fsync failed on %s` (FERROR,
-//! `receiver.c:679-681`) - so the caller has to know which one failed. The
+//! `receiver.c:690-692`) and `fsync failed on %s` (FERROR,
+//! `receiver.c:714-716`) - so the caller has to know which one failed. The
 //! error is returned unwrapped inside the variant, keeping its OS error code.
 
 use std::io;

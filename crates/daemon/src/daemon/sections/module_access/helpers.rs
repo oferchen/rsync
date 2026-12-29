@@ -9,14 +9,14 @@
 /// Opens the daemon's `log file`, or returns the refusal to report once the
 /// daemon has fallen back to syslog.
 ///
-/// upstream: log.c:176 opens the logfile through `open_no_attacker_symlinks()`
-/// with `O_WRONLY|O_APPEND|O_CREAT, 0644`, for the reason stated at log.c:165 -
+/// upstream: log.c:259 opens the logfile through `open_no_attacker_symlinks()`
+/// with `O_WRONLY|O_APPEND|O_CREAT, 0644`, for the reason stated at log.c:255 -
 /// `--log-file` and `log file =` are operator-supplied paths that may transit
 /// attacker-writable directories, and a planted symlink would redirect the root
 /// daemon's log into a file of the attacker's choosing. The ownership walk
 /// refuses symlink components not owned by uid 0 or our euid.
 ///
-/// upstream: log.c:182-189 `logfile_open()` - when the open fails, upstream
+/// upstream: log.c:268-281 `logfile_open()` - when the open fails, upstream
 /// calls `syslog_init()`, reports the failure, clears `logfile_name` so every
 /// later line goes to syslog, and keeps serving. It never aborts the daemon
 /// over its own log file, including when the open is refused because the path
@@ -27,7 +27,7 @@ pub(crate) fn open_daemon_log_sink(
 ) -> Result<SharedLogSink, LogFileFallback> {
     open_log_file(path)
         .map(|file| {
-            // upstream: log.c:132-148 logit() stamps `%Y/%m/%d %H:%M:%S [pid] `
+            // upstream: log.c:179-204 logit() stamps `%Y/%m/%d %H:%M:%S [pid] `
             // on every log-file line; the wrapper applies the same shared
             // formatter used by the client `--log-file` sink.
             Arc::new(Mutex::new(MessageSink::with_brand(
@@ -45,7 +45,7 @@ pub(crate) struct LogFileFallback {
 }
 
 impl LogFileFallback {
-    /// upstream: log.c:185-187 - `rsyserr(FERROR, errno, "failed to open
+    /// upstream: log.c:277-279 - `rsyserr(FERROR, errno, "failed to open
     /// log-file %s")` followed by `rprintf(FINFO, "Ignoring \"log file\"
     /// setting.\n")`. The `[Receiver]` tag is what `who_am_i()` yields for the
     /// daemon process, as the upstream 3.5.1 daemon logs it.
@@ -86,8 +86,8 @@ impl LogFileFallback {
 
 /// Mode applied when the log file is created.
 ///
-/// upstream: log.c:177 passes `0644`. The surrounding `umask(022 | orig_umask)`
-/// (log.c:164) is what forbids a group- or world-writable log file under a
+/// upstream: log.c:260 passes `0644`. The surrounding `umask(022 | orig_umask)`
+/// (log.c:254) is what forbids a group- or world-writable log file under a
 /// permissive umask; passing `0644` here reaches the same fixed point without
 /// the dance, because `0644` has no group or other write bit for a umask to
 /// need to clear.
@@ -114,8 +114,8 @@ fn open_log_file(path: &Path) -> io::Result<std::fs::File> {
 
 /// Reopens the connection's log sink to the selected module's `log file`.
 ///
-/// upstream: log.c:193-212 `log_init(1)` reopens the daemon logfile to
-/// `lp_log_file(module_id)` once the module is set up (clientserver.c:960). A module's
+/// upstream: log.c:285-304 `log_init(1)` reopens the daemon logfile to
+/// `lp_log_file(module_id)` once the module is set up (clientserver.c:996). A module's
 /// resolved `log file` already inherits the global-section default (finish.rs),
 /// so [`ModuleDefinition::module_log_file`] is exactly upstream's
 /// `lp_log_file(module_id)`.
@@ -125,7 +125,7 @@ fn open_log_file(path: &Path) -> io::Result<std::fs::File> {
 /// fresh per-connection sink pointing at the module's log file; the caller uses
 /// it for the remainder of the connection. A module with no `log file` returns
 /// `None`, keeping the startup sink. A failed reopen is non-fatal - upstream
-/// (log.c:175-183) logs the failure and keeps serving rather than dropping the
+/// (log.c:268-282) logs the failure and keeps serving rather than dropping the
 /// connection - so this returns `None` and the caller retains the startup sink.
 fn reopen_module_log_sink(
     module: &ModuleDefinition,
@@ -167,9 +167,9 @@ fn lock_file_error(path: &Path, error: io::Error) -> DaemonError {
 
 /// Writes a message to the shared log sink with proper locking.
 ///
-/// upstream: log.c:132-148 logit() writes the raw `rwrite()` buffer after the
+/// upstream: log.c:179-204 logit() writes the raw `rwrite()` buffer after the
 /// timestamp prefix. FINFO/FLOG bodies carry no severity tag (e.g.
-/// `connect from host (addr)`, clientserver.c:1526), so info messages are
+/// `connect from host (addr)`, clientserver.c:1623), so info messages are
 /// written as bare text; error and warning bodies already embed their
 /// `rsync error:`-style text upstream, so they keep the sink's rendering.
 fn log_message(log: &SharedLogSink, message: &Message) {
@@ -188,7 +188,7 @@ fn log_message(log: &SharedLogSink, message: &Message) {
 
 /// Writes every diagnostic the session has emitted so far to the daemon log.
 ///
-/// upstream: log.c:390-407 - in a daemon `rwrite()` hands every message code
+/// upstream: log.c:586-598 - in a daemon `rwrite()` hands every message code
 /// to `logit()`, so a notice raised before the transfer starts (the module
 /// root's ownership walk, for one) reaches the log just as one raised during
 /// it does.
@@ -211,7 +211,7 @@ fn log_pending_diagnostics(log: &SharedLogSink) {
 
 /// Writes one raw message line to the shared log sink with proper locking.
 ///
-/// upstream: log.c:132-148 logit() hands the bytes to `filtered_fwrite()`
+/// upstream: log.c:179-204 logit() hands the bytes to `filtered_fwrite()`
 /// unchanged, so a file name that is not valid UTF-8 is logged as-is; the
 /// sink's writer applies the same control-character escaping.
 fn log_raw_line(log: &SharedLogSink, line: &[u8]) {
@@ -269,7 +269,7 @@ fn dont_compress_is_match_all(value: &str) -> bool {
 
 /// Builds daemon-side filter rules from the module's filter configuration.
 ///
-/// upstream: clientserver.c:933-958 - `rsync_module()` builds
+/// upstream: clientserver.c:969-994 - `rsync_module()` builds
 /// `daemon_filter_list` from `filter`, `include from`, `include`, `exclude from`
 /// and `exclude`, in that order, through the same parse_filter_str() every
 /// other rule takes. The parser is core's; this module supplies only where the
@@ -293,7 +293,7 @@ fn build_daemon_filter_rules(
 /// A module filter directive the parse refused, as upstream reports it.
 ///
 /// upstream: filter_rule_err() exits RERR_SYNTAX (exclude.c:133-137) and a
-/// failed open under XFLG_FATAL_ERRORS exits RERR_FILEIO (exclude.c:1714-1719).
+/// failed open under XFLG_FATAL_ERRORS exits RERR_FILEIO (exclude.c:1732-1737).
 #[derive(Debug)]
 struct ModuleFilterRefusal(Message);
 
@@ -316,11 +316,11 @@ impl std::fmt::Display for ModuleFilterRefusal {
 
 /// The files a module's own filter directives name.
 ///
-/// upstream: clientserver.c:926-930 sets `dirbuf` to the module root before
+/// upstream: clientserver.c:962-966 sets `dirbuf` to the module root before
 /// the parse, so that is the base a slash-bearing merge name joins. The rules
 /// built so far ARE `daemon_filter_list`, so they gate every open
-/// (exclude.c:1639-1664), and the read takes the operator arm of the ownership
-/// walk rather than module confinement (exclude.c:1677-1684).
+/// (exclude.c:1654-1679), and the read takes the operator arm of the ownership
+/// walk rather than module confinement (exclude.c:1692-1699).
 struct ModuleConfigFiles<'a> {
     /// The module root, upstream's `dirbuf` for this parse.
     root: &'a Path,
@@ -346,8 +346,8 @@ impl core::client::filter_args::FilterFileSource for ModuleConfigFiles<'_> {
     }
 
     /// upstream: `am_starting_up` is cleared when `--daemon` is parsed
-    /// (options.c:1634) and no role flag is set yet, so who_am_i() is the
-    /// pre-fork "Receiver" (rsync.c:991-994). MEASURED on 3.5.2.
+    /// (options.c:1866) and no role flag is set yet, so who_am_i() is the
+    /// pre-fork "Receiver" (rsync.c:1078-1081). MEASURED on 3.5.2.
     fn who(&self) -> Role {
         Role::PreForkReceiver
     }
@@ -372,7 +372,7 @@ impl core::client::filter_args::FilterFileSource for ModuleConfigFiles<'_> {
 
 /// Answers upstream's pre-open `check_filter(&daemon_filter_list, ...)` gate.
 ///
-/// upstream: `exclude.c:1639-1664`. The name tested is the RESOLVED merge-file
+/// upstream: `exclude.c:1654-1679`. The name tested is the RESOLVED merge-file
 /// path with the module root's LENGTH skipped when it is absolute (`dir = line +
 /// (*line == '/' ? module_dirlen : 0)`), because the daemon list matches
 /// module-relative names. The skip is by length alone, so an absolute name
@@ -463,7 +463,7 @@ fn daemon_filter_set(rules: &[FilterRuleWireFormat]) -> Option<filters::FilterSe
 
 /// Reads a daemon filter file through the ownership walk.
 ///
-/// upstream: `exclude.c:1680-1684` calls `open_no_attacker_symlinks()`
+/// upstream: `exclude.c:1695-1699` calls `open_no_attacker_symlinks()`
 /// UNCONDITIONALLY for every filter file and toggles only
 /// `operator_path_resolve` around it:
 ///
@@ -477,7 +477,7 @@ fn daemon_filter_set(rules: &[FilterRuleWireFormat]) -> Option<filters::FilterSe
 ///
 /// ⚠ THE EXEMPTION UPSTREAM GRANTS `filter` / `include from` / `exclude from`
 /// IS FROM MODULE CONFINEMENT, NOT FROM THE WALK. Its comment
-/// (`exclude.c:1677-1679`) says those parameters "are operator-configured and
+/// (`exclude.c:1692-1694`) says those parameters "are operator-configured and
 /// legitimately live outside the module (/etc/rsync/excludes and the like)" -
 /// which is why this takes the OPERATOR arm rather than the confined one, and
 /// why confining these reads to the module root would refuse configurations

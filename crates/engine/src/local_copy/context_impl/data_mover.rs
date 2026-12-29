@@ -1,4 +1,4 @@
-/// Largest literal token a batch records (upstream: rsync.h:159 `CHUNK_SIZE`).
+/// Largest literal token a batch records (upstream: rsync.h:161 `CHUNK_SIZE`).
 const BATCH_LITERAL_CHUNK: usize = protocol::wire::CHUNK_SIZE;
 
 /// How a whole-file copy strategy moves the file's data.
@@ -27,7 +27,7 @@ impl CopyContext<'_> {
     /// While a batch is recorded a [`DataMover::Kernel`] copy is refused, so
     /// the read loop's own read writes the literal tokens and the file is read
     /// once, as rsync 3.5.2's sender reads it once to send its tokens
-    /// (match.c:480-486 `match_sums()` with no sums, token.c:317-327
+    /// (match.c:499-505 `match_sums()` with no sums, token.c:317-327
     /// `simple_send_token()`). A clone stays allowed: it moves no data, so the
     /// capture after it is still the file's only read, and the blocks stay
     /// shared.

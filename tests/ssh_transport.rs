@@ -322,7 +322,7 @@ fn test_transfer_role_detection() {
         TransferSpec::Pull { .. } => panic!("Expected Push transfer"),
     }
 
-    // Remote source and remote destination: upstream main.c:1490-1493 refuses
+    // Remote source and remote destination: upstream main.c:1618-1621 refuses
     let sources = vec![OsString::from("host1:file")];
     let destination = OsString::from("host2:file");
     assert!(determine_transfer_role(&sources, &destination).is_err());
@@ -348,7 +348,7 @@ fn test_remote_invocation_builder() {
         remote::{RemoteInvocationBuilder, RemoteRole},
     };
 
-    // Test sender (push) invocation — no --sender flag (upstream options.c:2662)
+    // Test sender (push) invocation — no --sender flag (upstream options.c:3087)
     let config = ClientConfig::builder()
         .recursive(true)
         .times(true)
@@ -546,7 +546,7 @@ fn test_multiple_sources_different_hosts_error() {
     assert!(result.is_err(), "Should reject different hosts");
 
     let err = result.unwrap_err();
-    // upstream: main.c:1596-1597 compares the whole `user@host`.
+    // upstream: main.c:1786-1787 compares the whole `user@host`.
     assert_eq!(err.exit_code(), 1, "{err}");
     assert_eq!(
         err.cause_line(),
@@ -570,7 +570,7 @@ fn test_multiple_sources_user_mismatch_error() {
     assert!(result.is_err(), "Should reject different usernames");
 
     let err = result.unwrap_err();
-    // upstream: main.c:1596-1597 compares the whole `user@host`.
+    // upstream: main.c:1786-1787 compares the whole `user@host`.
     assert_eq!(err.exit_code(), 1, "{err}");
     assert_eq!(
         err.cause_line(),
@@ -597,7 +597,7 @@ fn test_multiple_sources_mixed_explicit_implicit_user_error() {
     );
 
     let err = result.unwrap_err();
-    // upstream: main.c:1596-1597 compares the whole `user@host`.
+    // upstream: main.c:1786-1787 compares the whole `user@host`.
     assert_eq!(err.exit_code(), 1, "{err}");
     assert_eq!(
         err.cause_line(),
@@ -625,7 +625,7 @@ fn local_arg_refusal(binary: &std::path::Path) -> (Option<i32>, Vec<String>) {
 }
 
 /// A later pull source without a hostspec is refused before any connection,
-/// with upstream's two lines and exit 1 (main.c:1588-1593, RERR_SYNTAX).
+/// with upstream's two lines and exit 1 (main.c:1778-1783, RERR_SYNTAX).
 #[test]
 fn a_later_source_without_a_hostspec_is_refused_like_upstream() {
     let expected = vec![
@@ -691,9 +691,9 @@ fn test_remote_invocation_with_multiple_paths() {
     let flags_idx = 3;
     let flags = args[flags_idx].to_string_lossy();
     assert!(flags.starts_with('-'));
-    // upstream: options.c:2969 - server_options() embeds maybe_add_e_option()
+    // upstream: options.c:3458 - server_options() embeds maybe_add_e_option()
     // in the compact flag string (e.g. `-re.iLsfxCIvu`), not a separate
-    // argument; options.c:3220-3221 adds i whenever compat.c:162-180
+    // argument; options.c:3788-3789 adds i whenever compat.c:167-185
     // set_allow_inc_recurse() leaves it enabled, which a recursive pull does.
     let expected_suffix = build_capability_string_suffix(true);
     assert!(

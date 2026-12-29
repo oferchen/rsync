@@ -13,8 +13,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:send_file_entry()` lines 959-962 (symlink target write)
-//! - `flist.c:recv_file_entry()` lines 1281-1297 and 1552 (symlink target read)
+//! - `flist.c:send_file_entry()` lines 980-983 (symlink target write)
+//! - `flist.c:recv_file_entry()` lines 1304-1320 and 1575 (symlink target read)
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -872,9 +872,9 @@ fn flist_symlink_mode_preserved() {
 }
 
 /// A symlink's permission bits are not universally 0o777: on the platforms
-/// where `CAN_CHMOD_SYMLINK` holds (rsync.h:456-457 - `HAVE_LCHMOD ||
+/// where `CAN_CHMOD_SYMLINK` holds (rsync.h:500-501 - `HAVE_LCHMOD ||
 /// HAVE_SETATTRLIST`, i.e. macOS and the BSDs) `lchmod` gives a link a real
-/// mode, which upstream sends verbatim (flist.c:1898). Pin that the wire
+/// mode, which upstream sends verbatim (flist.c:1963). Pin that the wire
 /// encoding carries such a mode instead of flattening it.
 #[test]
 fn flist_symlink_non_0777_mode_preserved() {

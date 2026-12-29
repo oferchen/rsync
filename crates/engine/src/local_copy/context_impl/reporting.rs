@@ -1,9 +1,9 @@
 impl CopyContext<'_> {
     /// Records one `--list-only` row for a source entry.
     ///
-    /// upstream: generator.c:1675-1680 recv_generator() - under `list_only` the
+    /// upstream: generator.c:2016-2021 recv_generator() - under `list_only` the
     /// generator prints the entry with `list_file_entry()` and returns before
-    /// any destination lookup, and main.c:725 `get_local_name()` returns NULL,
+    /// any destination lookup, and main.c:754 `get_local_name()` returns NULL,
     /// so no destination state may shape the listing. `action` names the
     /// entry's kind; the record carries no creation flag, keeping the
     /// `--stats` created counts at zero.
@@ -28,8 +28,8 @@ impl CopyContext<'_> {
     /// Records a skip event for a non-regular file (e.g. socket, unknown type).
     ///
     /// Emits an `--info=NONREG` notice mirroring upstream rsync 3.5.1
-    /// (generator.c:2110) under `INFO_GTE(NONREG, 1)`. NONREG is part of
-    /// `info_verbosity[0]` (options.c:256), so the flag is enabled by
+    /// (generator.c:2554) under `INFO_GTE(NONREG, 1)`. NONREG is part of
+    /// `info_verbosity[0]` (options.c:281), so the flag is enabled by
     /// default and fires regardless of `-v`. The wording matches upstream
     /// byte-for-byte: `skipping non-regular file "%s"`.
     pub(super) fn record_skipped_non_regular(&mut self, relative: Option<&Path>) {
@@ -58,8 +58,8 @@ impl CopyContext<'_> {
         // render boundary and is escaped there, rather than being replaced with
         // U+FFFD by `format!()`'s `Display`. This mirrors upstream, whose
         // buffer is `skipping non-regular file "%s"` with the raw filename bytes
-        // (generator.c:2113 `rprintf(FINFO, ...)`), escaped once in
-        // `filtered_fwrite` (log.c:250). A control byte in the name is escaped
+        // (generator.c:2557 `rprintf(FINFO, ...)`), escaped once in
+        // `filtered_fwrite` (log.c:490). A control byte in the name is escaped
         // at the sink too, closing the CWE-117 terminal-injection facet.
         let mut message = b"skipping non-regular file \"".to_vec();
         message.extend_from_slice(&path_display_bytes(relative));
@@ -113,7 +113,7 @@ impl CopyContext<'_> {
     /// arm alone is unreachable in exactly the case upstream prints. `--quiet`
     /// still suppresses it, at `rwrite()`'s FINFO arm, which
     /// `logging::message_stream` owns.
-    /// upstream: flist.c:1713 and flist.c:2975 -
+    /// upstream: flist.c:1772 and flist.c:3062 -
     /// `rprintf(FINFO, "skipping directory %s\n", ...)`: the bare relative name
     /// with no surrounding quotes and no trailing "(no recursion)" suffix.
     pub(super) fn record_skipped_directory(&mut self, relative: Option<&Path>) {
@@ -185,7 +185,7 @@ impl CopyContext<'_> {
     /// `--stats` counters, verbose line), `false` when an earlier source arg
     /// already surfaced the same ancestor.
     ///
-    /// upstream: flist.c:2455 `send_implied_dirs()` dedups shared ancestors via
+    /// upstream: flist.c:2532 `send_implied_dirs()` dedups shared ancestors via
     /// its `lastpath` cache and the later `flist_sort_and_clean()` pass so each
     /// implied directory appears once even when several `--relative` operands
     /// share a prefix. The local-copy executor never builds a shared sorted
@@ -213,7 +213,7 @@ impl CopyContext<'_> {
     /// extra/./down/3/deep/extra.added.value`), and only the one physically
     /// living inside an already-walked source directory is redundant. Matching
     /// on the source path reproduces upstream's `flist_sort_and_clean()`
-    /// (flist.c:3594-3624) collapse - which drops an entry only when an earlier
+    /// (flist.c:3697-3727) collapse - which drops an entry only when an earlier
     /// operand already contributed that exact file/subtree - without wrongly
     /// dropping a distinct source that merely shares the relative suffix.
     pub(super) fn source_root_already_covered(&self, source_path: &Path) -> bool {
@@ -231,7 +231,7 @@ impl CopyContext<'_> {
     /// Whether `name`, below the destination root, is a missing operand that
     /// `--delete-missing-args` deletes on its own visit.
     ///
-    /// upstream: flist.c:2962-2966 lists it as a mode-0 entry.
+    /// upstream: flist.c:3044-3048 lists it as a mode-0 entry.
     pub(super) fn is_missing_operand(&self, name: &Path) -> bool {
         self.missing_operands.contains(name)
     }
@@ -296,8 +296,8 @@ impl CopyContext<'_> {
     /// absent). The flush executes `plan` verbatim, without re-scanning the
     /// destination or re-evaluating filters.
     ///
-    /// upstream: generator.c:386 `remember_delete()` records the concrete
-    /// victim during `delete_in_dir`; `do_delayed_deletions()` (generator.c:2899-2900)
+    /// upstream: generator.c:412 `remember_delete()` records the concrete
+    /// victim during `delete_in_dir`; `do_delayed_deletions()` (generator.c:3449-3450)
     /// later unlinks it without any further filter check.
     pub(super) fn defer_decided_deletion(
         &mut self,
@@ -365,10 +365,10 @@ impl CopyContext<'_> {
     /// destination directory mtimes. The perm repair is independent of that
     /// gating and always runs for the directories that were kept writable.
     ///
-    /// upstream: generator.c:3015-3017 - touch_up_dirs(dir_flist, -1) runs
-    /// after handle_delayed_updates() and the delete phase; generator.c:2565
-    /// touch_up_dirs(); generator.c:2594 fix_dir_perms restores the real
-    /// mode; generator.c:2744 need_retouch_dir_times = preserve_mtimes &&
+    /// upstream: generator.c:3473-3475 - touch_up_dirs(dir_flist, -1) runs
+    /// after handle_delayed_updates() and the delete phase; generator.c:3055
+    /// touch_up_dirs(); generator.c:3084 fix_dir_perms restores the real
+    /// mode; generator.c:3279 need_retouch_dir_times = preserve_mtimes &&
     /// !omit_dir_times.
     pub(super) fn touch_up_dirs(&mut self) {
         let mut dirs = std::mem::take(&mut self.deferred_ops.finalized_dirs);
@@ -381,7 +381,7 @@ impl CopyContext<'_> {
         let do_times = preserve_times && !backup_without_dir;
 
         // Deepest-first, so a child's perm/mtime change cannot re-clobber a
-        // parent handled earlier. Deviation from upstream: generator.c:2625
+        // parent handled earlier. Deviation from upstream: generator.c:3071
         // touch_up_dirs() walks the list forward (`for (i = start; i <= end; ...)`).
         dirs.sort_by(|a, b| {
             b.path
@@ -393,7 +393,7 @@ impl CopyContext<'_> {
             // Reinstate the real (restricted) directory mode last, after every
             // deferred deletion/update ran while the directory was kept
             // writable. This runs regardless of the mtime gating above.
-            // upstream: generator.c:2642-2643 - fix_dir_perms does
+            // upstream: generator.c:3088-3089 - fix_dir_perms does
             // do_chmod_at(fname, file->mode) before the mtime repair.
             #[cfg(unix)]
             if let Some(mode) = dir.restore_mode {
@@ -406,7 +406,7 @@ impl CopyContext<'_> {
             let Some(mtime) = dir.mtime else {
                 continue;
             };
-            // upstream: generator.c:2646 - only re-set when mtime_differs(), so
+            // upstream: generator.c:3092 - only re-set when mtime_differs(), so
             // directories untouched by a late mutation are left alone.
             let needs_update = match fast_io::destination_at::metadata(&dir.path) {
                 Ok(meta) => meta.modified_filetime() != mtime,
@@ -443,7 +443,7 @@ impl CopyContext<'_> {
     /// source mtime). It is intentionally retained here to keep this change
     /// scoped to one concern; folding it into the final pass is a deferred DRY
     /// cleanup. Both set the identical value, so the overlap is harmless.
-    /// upstream: generator.c:2991-2992 do_delayed_deletions() runs after generate_files()
+    /// upstream: generator.c:3449-3450 do_delayed_deletions() runs after generate_files()
     pub(super) fn flush_deferred_deletions(&mut self) -> Result<(), LocalCopyError> {
         // Nothing queued means no delete pass ran, so there is no notice to
         // emit - upstream only prints the skip notice from inside delete_in_dir
@@ -456,11 +456,11 @@ impl CopyContext<'_> {
         }
         // No I/O-error gate here, deliberately. Upstream has exactly ONE
         // `io_error & IOERR_GENERAL && !ignore_errors` test, inside
-        // `delete_in_dir()` (generator.c:285) - the site that DECIDES what to
-        // delete. `do_delayed_deletions()` (generator.c:265-278) is a pure
+        // `delete_in_dir()` (generator.c:346) - the site that DECIDES what to
+        // delete. `do_delayed_deletions()` (generator.c:317-339) is a pure
         // executor: it replays the recorded plan through `delete_item()` with
         // no gate at all. `--delete-delay` keeps `allow_inc_recurse` set
-        // (compat.c:174-177 clears it for delete_before/delete_after/
+        // (compat.c:179-182 clears it for delete_before/delete_after/
         // delay_updates/prune_empty_dirs, not for delete_during == 2), so the
         // decision is made while walking the root, before a later directory's
         // scan error has been seen - and upstream deletes.
@@ -478,7 +478,7 @@ impl CopyContext<'_> {
         // they were decided.
         // upstream: generator.c do_delete_pass() runs delete_in_dir() after
         // the transfer, when io_error holds the sender's MSG_IO_ERROR
-        // (sender.c:811-812).
+        // (sender.c:909-910).
         if self.options.delete_timing() == Some(crate::local_copy::DeleteTiming::After)
             && pending.iter().any(|entry| entry.decided.is_none())
             && self.after_pass_blocked_by_io_error()
@@ -488,7 +488,7 @@ impl CopyContext<'_> {
         // Deferred entries are queued in post-order (a directory defers its own
         // sweep AFTER recursing into and deferring its children). Upstream's
         // `do_delete_pass` instead walks the flist forward - parent before child
-        // (generator.c:368-389). Restore that pre-order so the persistent
+        // (generator.c:435-456). Restore that pre-order so the persistent
         // destination delete-filter chain loads each parent's `.rsync-filter`
         // rules BEFORE a subdirectory's sweep, letting them inherit down the
         // destination tree (exclude.c:900). A path-ascending sort places every
@@ -597,7 +597,7 @@ impl CopyContext<'_> {
 /// source filesystem paths, so a descendant match means `candidate`'s bytes were
 /// physically walked when `root`'s subtree was expanded.
 ///
-/// upstream: flist.c:3605-3635 flist_sort_and_clean() collapses an operand that
+/// upstream: flist.c:3697-3727 flist_sort_and_clean() collapses an operand that
 /// duplicates a subtree already contributed by an earlier `--relative` operand.
 fn source_root_covers(root: &Path, candidate: &Path) -> bool {
     candidate == root || candidate.starts_with(root)

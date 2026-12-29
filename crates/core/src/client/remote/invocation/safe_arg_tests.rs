@@ -6,7 +6,7 @@
 //! exactly upstream's escaping and split form to reach the server intact: an
 //! unescaped space splits it, an unescaped `*` globs on the remote host, and a
 //! joined `--backup-dir=~/x` defeats the `~` expansion the split form exists
-//! for (options.c:2982-2984).
+//! for (options.c:3536-3538).
 
 use std::ffi::{OsStr, OsString};
 

@@ -30,10 +30,10 @@
 //! filter that refuses it - the parent is resolved by
 //! [`DirSandbox::open_subdir_confined`](crate::dir_sandbox::DirSandbox::open_subdir_confined),
 //! oc's port of upstream's own portable resolver `ds_descend()`
-//! (`syscall.c:3032-3106`). It reaches the same decision on the same
+//! (`syscall.c:3506-3580`). It reaches the same decision on the same
 //! inputs. The confinement is the anchor descriptor itself, so it needs no
 //! confinement root - which is why it works for a non-daemon client, where
-//! upstream also leaves `confine_root` NULL (`syscall.c:169-170`).
+//! upstream also leaves `confine_root` NULL (`syscall.c:189-190`).
 
 use std::ffi::OsStr;
 use std::io;
@@ -149,7 +149,7 @@ pub(super) fn anchor_parent<'a>(
 /// cannot decide, [`DirSandbox::open_subdir_confined`](crate::dir_sandbox::DirSandbox::open_subdir_confined)
 /// walks the components with the same admissions and refusals.
 ///
-/// upstream: syscall.c:3032-3106 `ds_descend()`
+/// upstream: syscall.c:3506-3580 `ds_descend()`
 fn open_parent_beneath(
     sandbox: &crate::dir_sandbox::DirSandbox,
     parent: &Path,
@@ -164,7 +164,7 @@ fn open_parent_beneath(
             // resolution of a `..` in a followed symlink (openat2(2)). It is
             // not a verdict on the path.
             Err(err) if err.raw_os_error() == Some(libc::EAGAIN) => {}
-            // upstream: syscall.c:3109-3170 - the secure walk refuses an
+            // upstream: syscall.c:3512-3573 - the secure walk refuses an
             // escape with ELOOP; the kernel resolver says EXDEV.
             Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
                 return Err(io::Error::from_raw_os_error(libc::ELOOP));
@@ -216,7 +216,7 @@ pub(super) fn held_leaf<'a>(
 /// fallback. A refusal from the confined walk is returned as an error, never
 /// folded into that fallback.
 ///
-/// upstream: rsync-3.5.2/syscall.c:3926-3939 held_dfd_for()
+/// upstream: syscall.c:4416-4433 held_dfd_for()
 pub(super) fn at_dest_leaf<T>(
     sandbox: Option<&crate::dir_sandbox::DirSandbox>,
     dest_dir: &Path,
@@ -234,7 +234,7 @@ pub(super) fn at_dest_leaf<T>(
     if let Some(leaf) = super::lstat::single_component_leaf(dest_dir, relative_path, full_path) {
         return op(held.current_dirfd(), leaf).map(Some);
     }
-    // upstream: syscall.c:3926-3939 held_dfd_for() gets its descriptor from
+    // upstream: syscall.c:4416-4433 held_dfd_for() gets its descriptor from
     // the same secure walk, so a held parent never lifts the depth ceiling.
     check_secure_walk_parents(relative_path)?;
     if let Some((dirfd, leaf)) = held_leaf(held, dest_dir, relative_path, full_path) {

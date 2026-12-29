@@ -1,10 +1,10 @@
 //! `%b` and `%c` print the bytes the logging role moved for the file, not the
 //! file's length.
 //!
-//! upstream: log.c:789-796 - for a transferred entry `%b` is the sender's
+//! upstream: log.c:984-991 - for a transferred entry `%b` is the sender's
 //! `total_data_written` or the receiver's `total_data_read`, and `%c` the
-//! other counter, both counted from `remember_initial_stats()` (sender.c:645,
-//! receiver.c:995). A sender therefore prints the echoed index and iflags, the
+//! other counter, both counted from `remember_initial_stats()` (sender.c:696,
+//! receiver.c:1069). A sender therefore prints the echoed index and iflags, the
 //! sum head, the token stream and the file sum for `%b`, and the sum head it
 //! read for `%c`; a receiver prints the sum head, token stream and file sum
 //! for `%b` and 0 for `%c`. Under `-z` the token stream is the compressed one.
@@ -192,7 +192,7 @@ fn a_pull_prints_what_the_receiver_read_and_no_checksum_bytes() {
     assert_row(&rows, "text.txt", (2_435_931, 0, TEXT_LEN));
 }
 
-/// upstream: sender.c:647-648 / receiver.c:997-998 - a dry run logs the item
+/// upstream: sender.c:698-699 / receiver.c:1071-1072 - a dry run logs the item
 /// straight after `remember_initial_stats()`, so nothing has been counted.
 /// `%l` keeps the row from passing for a build that printed no numbers.
 #[test]

@@ -2,7 +2,7 @@
 //! `--remove-source-files`.
 //!
 //! ```c
-//! /* options.c:3163-3166 - server_options() */
+//! /* options.c:3731-3734 - server_options() */
 //! if (remove_source_files == 1)
 //!         args[ac++] = "--remove-source-files";
 //! else if (remove_source_files)
@@ -134,7 +134,7 @@ fn pull_removing_sources(spelling: &str) -> Option<(bool, bool, bool)> {
 }
 
 /// Both spellings name the same option in `parse_arguments()`;
-/// `--remove-sent-files` is upstream's deprecated alias (options.c:745-746) and
+/// `--remove-sent-files` is upstream's deprecated alias (options.c:785-786) and
 /// is what an older client sends, so a daemon that honours only the modern
 /// spelling still drops the request from half its peers.
 #[test]
@@ -153,7 +153,7 @@ fn daemon_sender_removes_sources_for_both_spellings() {
         assert!(
             !source_remains,
             "{spelling}: the daemon sender must unlink the source after the \
-             receiver acknowledges it (options.c:3163-3166)"
+             receiver acknowledges it (options.c:3731-3734)"
         );
     }
 }

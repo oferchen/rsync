@@ -226,7 +226,7 @@ fn discard_over_long(
 ///
 /// Returns `Ok(None)` only for an EMPTY line. Blank-and-comment filtering is
 /// the file reader's job, not this parser's - upstream puts it in
-/// `parse_filter_file` (exclude.c:1806) and `parse_rule_tok` has no comment
+/// `parse_filter_file` (exclude.c:1826) and `parse_rule_tok` has no comment
 /// concept at all. Recognises list-clear (`!`/`clear`), short-form merges
 /// (`.`/`:`), `merge`/`dir-merge`/`per-dir` directives, the `+`/`-` short-form rule prefixes, and the
 /// `include`/`exclude`/`show`/`hide`/`protect`/`risk` keywords with their
@@ -240,7 +240,7 @@ fn classify_filter_directive_line(
     text: &str,
     source: RuleSource<'_>,
 ) -> Result<Option<ParsedFilterDirective>, FilterParseError> {
-    // upstream: exclude.c:1806 - `if (*line && (word_split || (*line != ';' &&
+    // upstream: exclude.c:1826 - `if (*line && (word_split || (*line != ';' &&
     // *line != '#')))`. A line is dropped only when it is EMPTY or when its
     // FIRST byte is `;`/`#`. Whitespace is never stripped: `parse_rule_tok`
     // skips leading whitespace only under FILTRULE_WORD_SPLIT (exclude.c:1249-
@@ -366,7 +366,7 @@ fn classify_filter_directive_line(
     // description. Upstream keeps the text for a rule that came from an
     // ARGUMENT (it is the operator's own), and for file-sourced text it picks
     // among four descriptions in `rule_src_where` (exclude.c:72-86). The one
-    // that matters here is the split at exclude.c:1753,
+    // that matters here is the split at exclude.c:1771,
     //
     //     rule_src_file = named_by_file ? NULL : src_name;
     //
@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn parse_filter_directive_line_comment_is_the_readers_decision() {
-        // upstream: exclude.c:1806 - `;`/`#` are comments only in the FILE
+        // upstream: exclude.c:1826 - `;`/`#` are comments only in the FILE
         // READER (`parse_filter_file`), never in the rule parser. MEASURED
         // against rsync 3.5.0: `--filter='# a comment'` exits 1 with
         // `Unknown filter rule: # a comment`. `load.rs` owns the skip.
@@ -874,7 +874,7 @@ mod tests {
 
     /// A merge file the OPERATOR named is reported BY PATH AND LINE, so they
     /// learn which file to fix. Upstream chooses between this and the arm above
-    /// at exclude.c:1753 - `rule_src_file = named_by_file ? NULL : src_name` -
+    /// at exclude.c:1771 - `rule_src_file = named_by_file ? NULL : src_name` -
     /// keyed on whether the merge file's own NAME came from a file. Redaction of
     /// the rule TEXT is unchanged: only the LOCATION is added.
     ///

@@ -15,9 +15,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:854-890` `send_file_entry()` filename emission - the wire bytes
+//! - `flist.c:875-911` `send_file_entry()` filename emission - the wire bytes
 //!   are written verbatim with no separator normalisation.
-//! - `util1.c:1146-1152` `clean_fname()` - upstream's only `__CYGWIN__` path
+//! - `util1.c:1268-1274` `clean_fname()` - upstream's only `__CYGWIN__` path
 //!   code preserves a leading `//`; upstream never translates `\`.
 //!
 //! Deviation from upstream: the native Windows build rewrites `\` to `/` on the

@@ -15,12 +15,12 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/syscall.c:744` `open_no_attacker_symlinks()` - walk each
+//! - `syscall.c:861` `open_no_attacker_symlinks()` - walk each
 //!   component without following it; follow a symlink only when it is owned by
-//!   uid 0 or our euid, refuse any other-uid one (`syscall.c:499`).
-//! - `rsync-3.5.2/options.c:2719` - `--files-from`.
-//! - `rsync-3.5.2/exclude.c:1683` - `--*clude-from` and `merge`.
-//! - `rsync-3.5.2/authenticate.c:238` - `--password-file`.
+//!   uid 0 or our euid, refuse any other-uid one (`syscall.c:665`).
+//! - `options.c:3184` - `--files-from`.
+//! - `exclude.c:1698` - `--*clude-from` and `merge`.
+//! - `authenticate.c:307` - `--password-file`.
 
 use std::fs::File;
 use std::io;
@@ -51,7 +51,7 @@ pub(crate) fn open_read(path: &Path) -> io::Result<File> {
 /// not merely a wrong file. Ownership alone cannot stop it: a root-owned
 /// symlink is trusted by the walk by design.
 ///
-/// upstream: `rsync-3.5.2/exclude.c:1680-1684` - `parse_filter_file()` sets
+/// upstream: `exclude.c:1695-1699` - `parse_filter_file()` sets
 /// `operator_path_resolve = 1` around its open, exempting only the daemon's own
 /// `filter` / `include from` / `exclude from` parameters.
 pub(crate) fn open_read_confined(path: &Path) -> io::Result<File> {
@@ -67,7 +67,7 @@ pub(crate) fn open_read_confined(path: &Path) -> io::Result<File> {
 
 /// Opens an operator-named directory through the same walk, without reading it.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:752` `open_no_attacker_symlinks_dirfd()`.
+/// upstream: `syscall.c:919` `open_no_attacker_symlinks_dirfd()`.
 pub(crate) fn open_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

@@ -6,10 +6,10 @@
 //! - the serializer `write_filter_list()` -> `serialize_rule()` ->
 //!   `build_rule_prefix()`, which turns a [`FilterRuleWireFormat`] into the
 //!   length-prefixed `<prefix><pattern>[/]` record upstream's
-//!   `send_rules()`/`get_rule_prefix()` emit (exclude.c:1888-1941, 1824-1886);
+//!   `send_rules()`/`get_rule_prefix()` emit (exclude.c:1908-1961, 1844-1906);
 //! - the parser `read_filter_list()` -> `parse_wire_rule()`, which decodes that
 //!   record back into a [`FilterRuleWireFormat`], mirroring upstream's
-//!   `recv_filter_list()`/`parse_rule_tok()` (exclude.c:1971-1997, 1241-1487).
+//!   `recv_filter_list()`/`parse_rule_tok()` (exclude.c:1991-2017, 1241-1487).
 //!
 //! Existing unit tests in `crates/protocol/src/filters/` exercise the two
 //! halves one direction at a time (build a rule, write it, then assert a few
@@ -23,7 +23,7 @@
 //! serializer and parser are proven mutual inverses, not merely
 //! independently plausible.
 //!
-//! # Upstream wire format (exclude.c:1932-1939 `send_rules()`)
+//! # Upstream wire format (exclude.c:1952-1959 `send_rules()`)
 //!
 //! Each rule is `write_int(plen + len + dlen)` followed by the prefix bytes,
 //! the pattern bytes, and - when the rule is directory-only - a trailing `/`.
@@ -101,7 +101,7 @@ fn assert_roundtrips_to_self(
 
 #[test]
 fn exclude_bare_pattern_roundtrips() {
-    // upstream: exclude.c:1835-1839 - a plain exclude serializes as `- <pat>`.
+    // upstream: exclude.c:1855-1859 - a plain exclude serializes as `- <pat>`.
     assert_roundtrips_to_self(
         FilterRuleWireFormat::exclude("*.log".to_owned()),
         proto(32),
@@ -111,7 +111,7 @@ fn exclude_bare_pattern_roundtrips() {
 
 #[test]
 fn include_bare_pattern_roundtrips() {
-    // upstream: exclude.c:1835-1836 - FILTRULE_INCLUDE serializes as `+ <pat>`.
+    // upstream: exclude.c:1855-1856 - FILTRULE_INCLUDE serializes as `+ <pat>`.
     assert_roundtrips_to_self(
         FilterRuleWireFormat::include("*.txt".to_owned()),
         proto(32),
@@ -151,7 +151,7 @@ fn anchored_exclude_roundtrips() {
 
 #[test]
 fn directory_only_exclude_roundtrips() {
-    // upstream: exclude.c:1931,1938-1939 - FILTRULE_DIRECTORY appends a trailing
+    // upstream: exclude.c:1951,1958-1959 - FILTRULE_DIRECTORY appends a trailing
     // `/` (dlen=1) after the pattern.
     assert_roundtrips_to_self(
         FilterRuleWireFormat::exclude("cache".to_owned()).with_directory_only(true),
@@ -188,7 +188,7 @@ fn anchored_directory_only_exclude_roundtrips() {
 
 #[test]
 fn negated_exclude_roundtrips() {
-    // upstream: exclude.c:1845 / 1395-1400 - FILTRULE_NEGATE emits `!` right
+    // upstream: exclude.c:1865 / 1395-1400 - FILTRULE_NEGATE emits `!` right
     // after the type char (`-!`), decoded back by the modifier loop.
     let mut rule = FilterRuleWireFormat::exclude("core".to_owned());
     rule.negate = true;
@@ -197,7 +197,7 @@ fn negated_exclude_roundtrips() {
 
 #[test]
 fn xattr_only_exclude_roundtrips() {
-    // upstream: exclude.c:1863 / 1438-1440 - FILTRULE_XATTR emits `x`.
+    // upstream: exclude.c:1883 / 1438-1440 - FILTRULE_XATTR emits `x`.
     let mut rule = FilterRuleWireFormat::exclude("user.*".to_owned());
     rule.xattr_only = true;
     assert_roundtrips_to_self(rule, proto(32), b"-x user.*");
@@ -240,7 +240,7 @@ fn receiver_side_exclude_roundtrips() {
 
 #[test]
 fn both_sides_exclude_roundtrips() {
-    // upstream: exclude.c:1865-1871 - `s` precedes `r` in the emitted order.
+    // upstream: exclude.c:1885-1891 - `s` precedes `r` in the emitted order.
     assert_roundtrips_to_self(
         FilterRuleWireFormat::exclude("shared".to_owned()).with_sides(true, true),
         proto(29),
@@ -250,7 +250,7 @@ fn both_sides_exclude_roundtrips() {
 
 #[test]
 fn perishable_exclude_roundtrips() {
-    // upstream: exclude.c:1872-1877 - FILTRULE_PERISHABLE emits `p` at proto >= 30.
+    // upstream: exclude.c:1892-1897 - FILTRULE_PERISHABLE emits `p` at proto >= 30.
     assert_roundtrips_to_self(
         FilterRuleWireFormat::exclude("*.swp".to_owned()).with_perishable(true),
         proto(30),
@@ -262,7 +262,7 @@ fn perishable_exclude_roundtrips() {
 fn all_scalar_modifiers_on_exclude_roundtrip() {
     // Kitchen-sink exclude exercising every modifier legal on a non-merge rule,
     // in the exact order get_rule_prefix() emits them: `!` `x` `s` `r` `p`
-    // (exclude.c:1845-1877). Proves the serializer's emission order and the
+    // (exclude.c:1865-1897). Proves the serializer's emission order and the
     // parser's accept order agree across the whole modifier set at once.
     let mut rule = FilterRuleWireFormat::exclude("blob".to_owned());
     rule.negate = true;
@@ -303,7 +303,7 @@ fn dir_merge_rule_roundtrips() {
 
 #[test]
 fn dir_merge_anchored_emits_slash_modifier_and_roundtrips() {
-    // upstream: exclude.c:1392-1393 / 1843-1844 - on a merge/dir-merge rule the
+    // upstream: exclude.c:1392-1393 / 1863-1864 - on a merge/dir-merge rule the
     // anchor is FILTRULE_ABS_PATH, emitted as the `/` PREFIX modifier (`:/`),
     // NOT as a leading slash in the pattern body (contrast the non-merge case).
     assert_roundtrips_to_self(
@@ -320,7 +320,7 @@ fn dir_merge_anchored_emits_slash_modifier_and_roundtrips() {
 
 #[test]
 fn dir_merge_no_inherit_roundtrips() {
-    // upstream: exclude.c:1850-1851 / 1415-1418 - `n` == FILTRULE_NO_INHERIT.
+    // upstream: exclude.c:1870-1871 / 1415-1418 - `n` == FILTRULE_NO_INHERIT.
     assert_roundtrips_to_self(
         FilterRuleWireFormat {
             rule_type: RuleType::DirMerge,
@@ -335,7 +335,7 @@ fn dir_merge_no_inherit_roundtrips() {
 
 #[test]
 fn dir_merge_word_split_roundtrips() {
-    // upstream: exclude.c:1852-1853 / 1433-1436 - `w` == FILTRULE_WORD_SPLIT.
+    // upstream: exclude.c:1872-1873 / 1433-1436 - `w` == FILTRULE_WORD_SPLIT.
     assert_roundtrips_to_self(
         FilterRuleWireFormat {
             rule_type: RuleType::DirMerge,
@@ -350,7 +350,7 @@ fn dir_merge_word_split_roundtrips() {
 
 #[test]
 fn dir_merge_exclude_self_roundtrips() {
-    // upstream: exclude.c:1861-1862 / 1410-1413 - `e` == FILTRULE_EXCLUDE_SELF.
+    // upstream: exclude.c:1881-1882 / 1410-1413 - `e` == FILTRULE_EXCLUDE_SELF.
     assert_roundtrips_to_self(
         FilterRuleWireFormat {
             rule_type: RuleType::DirMerge,
@@ -365,7 +365,7 @@ fn dir_merge_exclude_self_roundtrips() {
 
 #[test]
 fn dir_merge_no_prefixes_minus_roundtrips() {
-    // upstream: exclude.c:1854-1859 / 1381-1385 - `-` on a merge rule sets
+    // upstream: exclude.c:1874-1879 / 1381-1385 - `-` on a merge rule sets
     // FILTRULE_NO_PREFIXES (exclude-only per-dir rules), emitted between `w`
     // and `e`.
     assert_roundtrips_to_self(
@@ -382,7 +382,7 @@ fn dir_merge_no_prefixes_minus_roundtrips() {
 
 #[test]
 fn dir_merge_no_prefixes_plus_roundtrips() {
-    // upstream: exclude.c:1855-1856 / 1386-1390 - `+` sets NO_PREFIXES|INCLUDE
+    // upstream: exclude.c:1875-1876 / 1386-1390 - `+` sets NO_PREFIXES|INCLUDE
     // (include-only per-dir rules).
     assert_roundtrips_to_self(
         FilterRuleWireFormat {
@@ -400,7 +400,7 @@ fn dir_merge_no_prefixes_plus_roundtrips() {
 #[test]
 fn dir_merge_all_merge_modifiers_roundtrip() {
     // Kitchen-sink dir-merge in get_rule_prefix() emission order: `/` `n` `w`
-    // `e` `s` `r` `p` (exclude.c:1843-1877). `-`/`+` (no-prefixes) is mutually
+    // `e` `s` `r` `p` (exclude.c:1863-1897). `-`/`+` (no-prefixes) is mutually
     // exclusive with a plain merge body and is covered separately above.
     assert_roundtrips_to_self(
         FilterRuleWireFormat {
@@ -482,7 +482,7 @@ fn heterogeneous_rule_list_roundtrips_in_order() {
 #[test]
 fn protect_normalizes_to_receiver_side_exclude() {
     // upstream: exclude.c:1355-1357 - `P`/protect parses as an exclude carrying
-    // FILTRULE_RECEIVER_SIDE; exclude.c:1835-1839,1868-1871 serialize it as
+    // FILTRULE_RECEIVER_SIDE; exclude.c:1855-1859,1888-1891 serialize it as
     // `-r`. There is no `P` byte on the wire, so decode yields a receiver-side
     // exclude, and re-encoding THAT is stable (`-r protected`).
     let protocol = proto(32);
@@ -544,7 +544,7 @@ fn risk_normalizes_to_receiver_side_include() {
 
 // CVS `C` modifier. The serializer emits ONLY `C` and suppresses the flags it
 // implies (no-inherit/word-split/no-prefixes), matching upstream
-// get_rule_prefix() (exclude.c:1847-1860). The PARSER re-derives those implied
+// get_rule_prefix() (exclude.c:1867-1880). The PARSER re-derives those implied
 // flags from `C`, mirroring upstream parse_rule_tok case 'C'
 // (exclude.c:1402-1409 sets NO_PREFIXES|WORD_SPLIT|NO_INHERIT|CVS_IGNORE). The
 // two halves compose into a stable WIRE fixpoint: `:C` decodes to the full
@@ -593,7 +593,7 @@ fn cvs_dir_merge_c_modifier_re_derives_implied_flags_matching_upstream() {
 }
 
 // Upstream carries filter patterns as a raw `char *` and never validates them
-// as UTF-8 (exclude.c:1983 `read_sbuf(f_in, line, len)` into a `char[]`), so a
+// as UTF-8 (exclude.c:2003 `read_sbuf(f_in, line, len)` into a `char[]`), so a
 // non-UTF-8 pattern must decode to its raw bytes rather than being rejected.
 // This retires the earlier pinned `InvalidData` rejection. The 0xFF byte cannot
 // live in a `String`, so this case is unix-only where `OsStr` is byte-addressable.

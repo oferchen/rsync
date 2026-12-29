@@ -10,7 +10,7 @@ use core::message::Role;
 /// Opens the client's (and a remote-shell server's) filter files: relative to
 /// the cwd, through the ownership walk, and standard input for `-`.
 ///
-/// upstream: `exclude.c:1680-1684` - `parse_filter_file()` opens with
+/// upstream: `exclude.c:1695-1699` - `parse_filter_file()` opens with
 /// `operator_path_resolve` set, and reads `stdin` for a name of `-`.
 pub(crate) struct ProcessFilterFiles {
     /// The process parsing the rules: the client, or a remote-shell server.
@@ -46,7 +46,7 @@ impl FilterFileSource for ProcessFilterFiles {
             return Ok(Box::new(io::stdin()));
         }
         // `.`, `..` and `/` name a directory, which upstream opens and then reads
-        // as an empty file (exclude.c:1764-1769): the open still has to succeed.
+        // as an empty file (exclude.c:1782-1785): the open still has to succeed.
         if path.file_name().is_none() {
             crate::frontend::operator_file::open_dir(path)?;
             return Ok(Box::new(io::empty()));

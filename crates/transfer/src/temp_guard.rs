@@ -65,7 +65,7 @@ const MAXPATHLEN: usize = 4096;
 ///   double-dot prefixes (upstream macOS compatibility).
 /// - Long filenames are truncated under a dual cap so both the basename stays
 ///   within `NAME_MAX` (255) and the full path within `MAXPATHLEN`, with UTF-8
-///   multi-byte sequence safety (upstream `receiver.c:352-353`).
+///   multi-byte sequence safety (upstream `receiver.c:373-374`).
 /// - When `temp_dir` is provided, the temp file is placed there without an
 ///   extra leading dot (matching upstream `--temp-dir` behavior).
 ///
@@ -79,7 +79,7 @@ const MAXPATHLEN: usize = 4096;
 /// A path template with a `.XXXXXX` suffix that must be filled with random chars
 /// before use. Use [`open_tmpfile`] to atomically create the file.
 fn get_tmpname(dest: &Path, temp_dir: Option<&Path>) -> io::Result<PathBuf> {
-    // upstream: receiver.c:322 get_tmpname() copies the raw bytes of `fname`,
+    // upstream: receiver.c:343 get_tmpname() copies the raw bytes of `fname`,
     // so a name that is not valid UTF-8 keeps its exact bytes.
     let file_name = dest
         .file_name()
@@ -98,7 +98,7 @@ fn get_tmpname(dest: &Path, temp_dir: Option<&Path>) -> io::Result<PathBuf> {
 
     let dir = temp_dir.unwrap_or_else(|| dest.parent().unwrap_or(Path::new(".")));
 
-    // upstream: receiver.c:352-353 - the basename is bounded by a DUAL cap:
+    // upstream: receiver.c:373-374 - the basename is bounded by a DUAL cap:
     //   maxname = MIN(MAXPATHLEN - length - TMPNAME_SUFFIX_LEN,
     //                 NAME_MAX - 1 - TMPNAME_SUFFIX_LEN)
     // `length` is the directory-prefix byte count (including the path
@@ -122,7 +122,7 @@ fn get_tmpname(dest: &Path, temp_dir: Option<&Path>) -> io::Result<PathBuf> {
 /// Truncates a `<name>.XXXXXX` byte string to at most `max_len` bytes,
 /// preserving the `.XXXXXX` suffix.
 ///
-/// upstream: receiver.c:367-376 - when the first byte cut off has its high bit
+/// upstream: receiver.c:388-397 - when the first byte cut off has its high bit
 /// set, trailing high-bit bytes are trimmed too so a multi-byte sequence is
 /// never split; then one trailing dot is dropped before the suffix's dot.
 fn truncate_tmpname(name: &mut Vec<u8>, max_len: usize) {
@@ -234,7 +234,7 @@ fn open_tmpfile_inner(
 /// borrowed sandbox for callers that hold no [`Arc`] and unlink the temp
 /// through the same sandbox themselves.
 ///
-/// upstream: receiver.c:413-470 `open_tmpfile()` - `get_tmpname()` then
+/// upstream: receiver.c:434-491 `open_tmpfile()` - `get_tmpname()` then
 /// `do_mkstemp()`, reporting `mkstemp %s failed` on any error.
 pub(crate) fn create_tmpfile(
     dest: &Path,
@@ -258,15 +258,15 @@ pub(crate) fn create_tmpfile(
         ) {
             Ok(file) => return Ok((file, concrete_path)),
             Err(ref e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            // upstream: receiver.c:453-462 - the ENOENT-recovery that called
+            // upstream: receiver.c:474-483 - the ENOENT-recovery that called
             // `make_path(fnametmp, ...)` before re-`do_mkstemp()` is compiled
             // out (`#if 0`), so a missing parent is reported like any other
             // failure (`mkstemp %s failed`) rather than created here. In-tree
             // subdirectories come from the receiver's directory pass, and the
-            // dest-arg path only from `--mkpath` (upstream main.c:759).
+            // dest-arg path only from `--mkpath` (upstream main.c:791).
             //
             // Carry the attempted name so the receiver's diagnostic can print
-            // `fnametmp` the way receiver.c:465-466 does. The wrapper keeps both
+            // `fnametmp` the way receiver.c:486-487 does. The wrapper keeps both
             // `kind()` and the Display text of the original error.
             Err(e) => {
                 return Err(attach_commit_op(CommitOp::Mkstemp, &concrete_path, e));
@@ -275,7 +275,7 @@ pub(crate) fn create_tmpfile(
     }
 
     // upstream: mkstemp(3) gives up with EEXIST once its names run out, which
-    // receiver.c:465-466 reports as any other `mkstemp %s failed`.
+    // receiver.c:486-487 reports as any other `mkstemp %s failed`.
     Err(attach_commit_op(
         CommitOp::Mkstemp,
         &template,
@@ -295,9 +295,9 @@ pub(crate) fn create_tmpfile(
 /// it. An operator `--temp-dir` may legitimately point outside the tree and
 /// keeps the ownership walk.
 ///
-/// upstream: receiver.c:434-451 `open_tmpfile()` - `held_dfd_for()` +
+/// upstream: receiver.c:455-472 `open_tmpfile()` - `held_dfd_for()` +
 /// `do_mkstemp_atfd()`, else `secure_mkstemp(..., tmpdir != NULL)`;
-/// syscall.c:3606-3660 picks `secure_relative_dirfd()` for a transfer path
+/// syscall.c:4024-4079 picks `secure_relative_dirfd()` for a transfer path
 /// and `open_no_attacker_symlinks_dirfd()` for an operator path.
 fn try_create_new(
     concrete_path: &Path,
@@ -425,7 +425,7 @@ impl TempFileGuard {
     /// file (not a temp file), so the guard is constructed already
     /// keep-on-drop: an aborted `--inplace` or device transfer leaves the
     /// partial write in place instead of deleting the user's existing file.
-    /// This mirrors upstream `receiver.c:1334-1335`, which gates the temp
+    /// This mirrors upstream `receiver.c:1494-1495`, which gates the temp
     /// unlink on `!one_inplace` and so never unlinks an in-place target.
     /// The success path still calls [`keep`](TempFileGuard::keep), which is
     /// an idempotent no-op here.
@@ -518,7 +518,7 @@ impl TempFileGuard {
     ///
     /// # Upstream Reference
     ///
-    /// - `cleanup.c:170-182` - `handle_partial_dir(PDIR_CREATE)` then
+    /// - `cleanup.c:189-201` - `handle_partial_dir(PDIR_CREATE)` then
     ///   `finish_transfer()` moves the temp file into the partial dir.
     /// - `util1.c:robust_rename()` - cross-device fallback with copy+remove.
     pub fn rename_to_partial_dir(
@@ -533,7 +533,7 @@ impl TempFileGuard {
 
         // Create the partial directory through the shared owner, which runs
         // upstream's confined reuse probe before the confined `mkdirat`
-        // (util1.c:1613-1625 `handle_partial_dir(PDIR_CREATE)`). A bare
+        // (util1.c:1735-1747 `handle_partial_dir(PDIR_CREATE)`). A bare
         // `parent.exists()` guard here would be a FOLLOWING stat, skipping the
         // create - and therefore the walk - on exactly the case that matters:
         // a foreign-owned symlink already standing at the partial-dir name.
@@ -542,9 +542,9 @@ impl TempFileGuard {
         if let Some(parent) = partial_path.parent() {
             engine::create_partial_dir(parent)?;
         }
-        // upstream: cleanup.c:180-181 finish_transfer() then renames through
-        // do_rename_at(), which refuses a `..` partial dir (syscall.c:2090-2091,
-        // :3377-3381); the temp is unlinked (rsync.c:919-925) when this guard
+        // upstream: cleanup.c:198-199 finish_transfer() then renames through
+        // do_rename_at(), which refuses a `..` partial dir (syscall.c:2424-2425,
+        // :3786-3790); the temp is unlinked (rsync.c:1000-1006) when this guard
         // drops unkept.
         engine::refuse_partial_dir_move(partial_dir)
             .map_err(|_| engine::refused_partial_dir_rename(self.path()))?;
@@ -575,8 +575,8 @@ impl TempFileGuard {
 ///
 /// # Upstream Reference
 ///
-/// - `util1.c:1563` - `partial_dir_fname()` joins `partial_dir` and the basename
-/// - `generator.c:2173` - `partialptr = partial_dir_fname(fname)` basis lookup
+/// - `util1.c:1685` - `partial_dir_fname()` joins `partial_dir` and the basename
+/// - `generator.c:2649` - `partialptr = partial_dir_fname(fname)` basis lookup
 pub fn partial_dir_fname(dest_path: &Path, partial_dir: &Path) -> Option<PathBuf> {
     let file_name = dest_path.file_name()?;
     let partial_path = if partial_dir.is_absolute() {
@@ -601,7 +601,7 @@ fn is_cross_device_error(e: &io::Error) -> bool {
 ///
 /// Unix issues `renameat` for the same reason
 /// [`engine::create_partial_dir`] issues `mkdirat`: upstream wraps the whole
-/// retention in `operator_path_resolve` (util1.c:1613-1625), so a foreign-owned
+/// retention in `operator_path_resolve` (util1.c:1735-1747), so a foreign-owned
 /// symlink on the way to the partial dir cannot redirect the staged file - a
 /// complete copy of the source - out of the tree. It is also what the daemon
 /// worker's seccomp allowlist admits: that filter carries only the `*at`
@@ -630,7 +630,7 @@ fn partial_dir_rename(old_path: &Path, new_path: &Path) -> io::Result<()> {
 /// into the partial dir through the ownership walk the rename used, then
 /// unlinks it.
 ///
-/// upstream: `util1.c:636-663` `robust_rename()` - an absolute `--partial-dir`
+/// upstream: `util1.c:769-796` `robust_rename()` - an absolute `--partial-dir`
 /// is an operator path, so `copy_file()` and `do_unlink_at()` run under
 /// `operator_path_resolve`.
 #[cfg(unix)]
@@ -724,8 +724,8 @@ impl TempFileGuard {
     /// otherwise through the confined `do_unlink_at` route - never by plain
     /// path, which a parent directory swapped for a symlink would redirect.
     ///
-    /// upstream: cleanup.c:201-202 `do_unlink_at(cleanup_fname)`;
-    /// syscall.c:866-896 `do_unlink_at()`.
+    /// upstream: cleanup.c:219-220 `do_unlink_at(cleanup_fname)`;
+    /// syscall.c:1250-1280 `do_unlink_at()`.
     pub(crate) fn swept_unlink(&self) -> engine::TempUnlink {
         let path = self.path.clone();
         #[cfg(unix)]
@@ -779,7 +779,7 @@ mod tests {
     use tempfile::tempdir;
 
     /// upstream names `fnametmp`, not the destination, in the `mkstemp %s
-    /// failed` diagnostic (receiver.c:465-466), so a failed open must hand the
+    /// failed` diagnostic (receiver.c:486-487), so a failed open must hand the
     /// attempted `.name.XXXXXX` back to the caller while keeping the error's
     /// `kind()` and rendered text untouched.
     #[cfg(unix)]
@@ -977,7 +977,7 @@ mod tests {
 
     #[test]
     fn tmpname_deep_dir_bounds_full_path_and_basename() {
-        // upstream: receiver.c:352-353 - the MAXPATHLEN term of the dual cap
+        // upstream: receiver.c:373-374 - the MAXPATHLEN term of the dual cap
         // must bind when the directory prefix is long, keeping the full temp
         // path within MAXPATHLEN even though the basename alone would fit under
         // NAME_MAX. Build a directory prefix long enough that the path budget
@@ -1019,7 +1019,7 @@ mod tests {
     }
 
     /// A name that is not valid UTF-8, in a directory that is not valid UTF-8
-    /// either, must reach the temp path byte-for-byte. upstream: receiver.c:322
+    /// either, must reach the temp path byte-for-byte. upstream: receiver.c:343
     /// get_tmpname() copies raw bytes; a lossy conversion turns `\xef` into
     /// U+FFFD, so the create targets a directory that does not exist and the
     /// whole subtree is lost.
@@ -1296,7 +1296,7 @@ mod tests {
     /// the leaf instead of writing through it: the interrupted transfer's
     /// bytes must not overwrite whatever the link points at.
     ///
-    /// upstream: `util1.c:347-376` `unlink_and_reopen()` - `robust_unlink()`
+    /// upstream: `util1.c:352-381` `unlink_and_reopen()` - `robust_unlink()`
     /// then an `O_EXCL` create, reached from `robust_rename()`'s `EXDEV` arm.
     #[cfg(unix)]
     #[test]
@@ -1374,9 +1374,9 @@ mod tests {
     /// WHY: upstream keeps an aborted file by renaming it to
     /// `partial_dir_fname(fname)` once the partial dir exists. With
     /// `--partial-dir=../out` the dir is made (the ownership walk takes `..`,
-    /// util1.c:1609-1628) but the rename fails `EINVAL`: it resolves the
+    /// util1.c:1731-1750) but the rename fails `EINVAL`: it resolves the
     /// relative name through the secure open, which refuses any `..`
-    /// component (syscall.c:2965-2981, :3377-3381). Nothing is kept outside
+    /// component (syscall.c:3368-3384, :3786-3790). Nothing is kept outside
     /// the destination.
     #[test]
     fn rename_to_partial_dir_refuses_a_climbing_relative_dir() {
@@ -1547,7 +1547,7 @@ mod tests {
 /// the LEAF, so the exposure was never the temp name itself: it was a symlink
 /// at a PARENT component redirecting the create out of the tree.
 ///
-/// upstream: `rsync-3.5.2/syscall.c:3573` `do_mkstemp_atfd()`.
+/// upstream: `syscall.c:3991` `do_mkstemp_atfd()`.
 #[cfg(all(test, unix))]
 mod confined_temp_create {
     use super::try_create_new;
@@ -1652,7 +1652,7 @@ mod confined_temp_create {
     /// swapped for a symlink is refused even though this euid owns it, and
     /// nothing lands outside. The ownership walk used before followed it.
     ///
-    /// upstream: receiver.c:448-449 - `secure_mkstemp(fnametmp` with no `--temp-dir` ->
+    /// upstream: receiver.c:469-470 - `secure_mkstemp(fnametmp` with no `--temp-dir` ->
     /// `secure_relative_dirfd()`; 3.5.2 prints `mkstemp ... failed:
     /// Too many levels of symbolic links (40)` for this shape.
     #[test]
@@ -1699,8 +1699,8 @@ mod confined_temp_create {
     /// path: an owned symlink there is followed, where a transfer path through
     /// the same symlink is refused.
     ///
-    /// upstream: receiver.c:449 passes `tmpdir != NULL` as
-    /// `secure_mkstemp()`'s operator flag (syscall.c:3606-3660), whatever the
+    /// upstream: receiver.c:470 passes `tmpdir != NULL` as
+    /// `secure_mkstemp()`'s operator flag (syscall.c:4024-4079), whatever the
     /// directory's position.
     #[test]
     fn operator_temp_dir_beneath_the_destination_keeps_the_ownership_walk() {
@@ -1725,7 +1725,7 @@ mod confined_temp_create {
     /// so the receiver skips the file with upstream's line instead of
     /// aborting on an untagged error.
     ///
-    /// upstream: receiver.c:453-468 - the `make_path()` retry is `#if 0`, so
+    /// upstream: receiver.c:474-489 - the `make_path()` retry is `#if 0`, so
     /// the `ENOENT` reaches `mkstemp %s failed` and `return -1`.
     #[cfg(unix)]
     #[test]

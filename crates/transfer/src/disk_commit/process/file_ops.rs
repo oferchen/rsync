@@ -39,7 +39,7 @@ use super::metadata::{apply_file_metadata, finalize_checksum};
 /// unwind.
 ///
 /// `partial_dest` is `None` until literal data has actually been received,
-/// mirroring upstream's `cleanup_got_literal` gate (`cleanup.c:159`) - a temp
+/// mirroring upstream's `cleanup_got_literal` gate (`cleanup.c:177`) - a temp
 /// file with no bytes in it is unlinked, never promoted to a partial.
 ///
 /// upstream: `cleanup.c:cleanup_set()` records the `cleanup_fname` /
@@ -72,7 +72,7 @@ fn register_temp_with_cleanup(
 /// The line upstream prints when the abort sweep's move into the partial dir
 /// is refused.
 ///
-/// upstream: rsync.c:919-921 - `rsyserr(FERROR_XFER, errno, "%s %s -> \"%s\"",
+/// upstream: rsync.c:1000-1002 - `rsyserr(FERROR_XFER, errno, "%s %s -> \"%s\"",
 /// "rename", full_fname(fnametmp), fname)`, where `fname` is the partial path
 /// as the receiver spelled it, relative to the destination it runs in.
 fn refused_move_line(
@@ -98,7 +98,7 @@ fn refused_move_line(
 /// branches of [`retain_partial_file`].
 ///
 /// `--partial` renames onto the destination itself and stamps mtime 0 so
-/// `--update` will not skip the stub (`cleanup.c:174-178`); `--partial-dir`
+/// `--update` will not skip the stub (`cleanup.c:193-197`); `--partial-dir`
 /// moves into the partial dir and leaves the mtime alone. The third value is
 /// [`engine::refuse_partial_dir_move`]'s refusal, if any: the dir is still
 /// made, but the move is refused and the temp unlinked.
@@ -127,7 +127,7 @@ fn partial_destination(
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c:529-543` - `if (append_mode == 2 && mapbuf)` sum_update loop
+/// - `receiver.c:556-570` - `if (append_mode == 2 && mapbuf)` sum_update loop
 ///   over `sum.flength` bytes in `CHUNK_SIZE` steps.
 fn sum_append_prefix(
     config: &DiskCommitConfig,
@@ -143,7 +143,7 @@ fn sum_append_prefix(
         return Ok(());
     };
 
-    // Append implies inplace (options.c:2561), so the prefix lives at the final
+    // Append implies inplace (options.c:3041), so the prefix lives at the final
     // destination and is untouched until the appended tail is written.
     let mut file = fs::File::open(&begin.file_path)?;
     let mut remaining = begin.append_offset;
@@ -166,8 +166,8 @@ fn sum_append_prefix(
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c:677` - `sum_end(file_sum1)` computes the whole-file digest.
-/// - `receiver.c:687-691` - `read_buf(f_in, sender_file_sum, ...)` then
+/// - `receiver.c:712` - `sum_end(file_sum1)` computes the whole-file digest.
+/// - `receiver.c:722-726` - `read_buf(f_in, sender_file_sum, ...)` then
 ///   `if (fd != -1 && memcmp(file_sum1, sender_file_sum, xfer_sum_len) != 0)
 ///   return 0;` - a mismatch yields `recv_ok = 0` and the file is not put into
 ///   place.
@@ -193,17 +193,17 @@ fn verify_whole_file_checksum(
 /// redo (phase 1) or logs the error (phase 2).
 ///
 /// The retained stub keeps its recent temp-creation mtime (not the epoch):
-/// upstream `receiver.c:1326` passes `recv_ok` as `ok_to_set_time`, and a failed
-/// verify has `recv_ok == 0`, which maps to `ATTRS_SKIP_MTIME` (rsync.c:938).
+/// upstream `receiver.c:1486` passes `recv_ok` as `ok_to_set_time`, and a failed
+/// verify has `recv_ok == 0`, which maps to `ATTRS_SKIP_MTIME` (rsync.c:1021).
 /// The epoch stamp is reserved for the signal/abort cleanup path (cleanup.c:
 /// 174-180), so `retain_partial_file` is called here with `zero_mtime = false`.
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c:1318-1335` - on `recv_ok == 0` the temp goes to the partial dir
+/// - `receiver.c:1478-1495` - on `recv_ok == 0` the temp goes to the partial dir
 ///   (`handle_partial_dir(PDIR_CREATE)`) or is unlinked (`do_unlink_at`);
 ///   `finish_transfer()` - the destination rename - is skipped.
-/// - `receiver.c:1326` / `rsync.c:937-938` - `ok_to_set_time = recv_ok` (0 here)
+/// - `receiver.c:1486` / `rsync.c:1021-1021` - `ok_to_set_time = recv_ok` (0 here)
 ///   -> `ATTRS_SKIP_MTIME`, so the kept stub retains its temp-creation mtime.
 fn withhold_failed_commit(
     config: &DiskCommitConfig,
@@ -213,7 +213,7 @@ fn withhold_failed_commit(
     touched_blocks_4k: u64,
     computed_checksum: Option<ComputedChecksum>,
 ) -> io::Result<CommitResult> {
-    // upstream: receiver.c:1318-1335 - a one_inplace update that fails
+    // upstream: receiver.c:1478-1495 - a one_inplace update that fails
     // verification is neither kept nor unlinked: it stays in the partial file
     // it was written in, and the destination is untouched.
     let backup_notice = if begin.one_inplace_target.is_none() {
@@ -224,7 +224,7 @@ fn withhold_failed_commit(
     drop(cleanup_guard);
     Ok(CommitResult {
         bytes_written,
-        // upstream credits blocks at write time (fileio.c:218), so a file that
+        // upstream credits blocks at write time (fileio.c:236), so a file that
         // fails verification still counts what it wrote.
         touched_blocks_4k,
         file_entry_index: begin.file_entry_index,
@@ -254,7 +254,7 @@ pub(in crate::disk_commit) fn process_file(
     disk_batch: Option<&mut fast_io::IoUringDiskBatch>,
     iocp_batch: Option<&mut fast_io::IocpDiskBatch>,
 ) -> io::Result<CommitResult> {
-    // upstream: receiver.c:1254-1261 - when open_tmpfile() fails (e.g. EACCES
+    // upstream: receiver.c:1398-1407 - when open_tmpfile() fails (e.g. EACCES
     // from a read-only destination directory) the receiver does NOT abort the
     // receive loop. It logs the error, calls discard_receive_data() to drain
     // this file's delta, and continues to the next file. On the pipelined path
@@ -269,7 +269,7 @@ pub(in crate::disk_commit) fn process_file(
     // permission failure to a per-file partial (IOERR_GENERAL -> RERR_PARTIAL,
     // exit 23) with the upstream sender warning, exactly like the synchronous
     // receiver (receiver/transfer/sync.rs via delta_apply::discard_delta_stream).
-    // upstream: generator.c:2323-2343 make_backup() inplace copy path - under
+    // upstream: generator.c:2763-2768 make_backup() inplace copy path - under
     // --inplace --backup the destination inode is rewritten in place, so the
     // backup must be a COPY of the pre-transfer contents taken BEFORE the first
     // write (a rename would move the very inode we are about to update). The
@@ -288,7 +288,7 @@ pub(in crate::disk_commit) fn process_file(
     log_name_after_open(&mut begin);
     // A one_inplace output is renamed on commit like a temp, but it is the
     // partial file itself: upstream registers no temp name for it
-    // (receiver.c:1245-1246), so an abort leaves it where it is.
+    // (receiver.c:1389-1390), so an abort leaves it where it is.
     let temp_output = needs_rename && begin.one_inplace_target.is_none();
     // Register the temp file with the global cleanup manager so an abort that
     // bypasses Drop still removes orphaned temp files (and honours --partial
@@ -303,13 +303,13 @@ pub(in crate::disk_commit) fn process_file(
 
     // Pre-existing basis length for sparse hole-punching: only in-place writes
     // reuse existing bytes, so a zero run there must be punched rather than
-    // merely seeked over. upstream: receiver.c:491-508 preallocated_len.
+    // merely seeked over. upstream: receiver.c:517-535 preallocated_len.
     let basis_len = if config.use_sparse && writes_in_place(&begin) {
         file.metadata().map_or(0, |m| m.len())
     } else {
         0
     };
-    // upstream: receiver.c:491-508 - when --preallocate is set, fallocate the
+    // upstream: receiver.c:517-535 - when --preallocate is set, fallocate the
     // destination to its eventual length before writing. do_fallocate()'s return
     // becomes preallocated_len, overriding the inplace basis for sparse hole
     // decisions; a failure warns and continues (never aborts).
@@ -342,7 +342,7 @@ pub(in crate::disk_commit) fn process_file(
     // removes ~42% of instructions from the network-critical path.
     let mut checksum_verifier = begin.checksum_verifier.take();
 
-    // upstream: receiver.c:529-543 - fold the existing prefix into the
+    // upstream: receiver.c:556-570 - fold the existing prefix into the
     // whole-file checksum under --append-verify before hashing the tail.
     if let Err(err) = sum_append_prefix(config, &begin, &mut checksum_verifier) {
         return discard_file_messages(file_rx, buf_return_tx, err);
@@ -355,8 +355,8 @@ pub(in crate::disk_commit) fn process_file(
     // delta transfer with zero literal data would look like progress and get
     // renamed over a complete destination.
     //
-    // upstream: `receiver.c:575` sets the latch only in the literal branch;
-    // `cleanup.c:159` gates retention on it and `cleanup.c:200-201` unlinks the
+    // upstream: `receiver.c:602` sets the latch only in the literal branch;
+    // `cleanup.c:177` gates retention on it and `cleanup.c:219-220` unlinks the
     // temp otherwise.
     let mut literal_bytes: u64 = 0;
     // Tracks whether the temp's cleanup entry has been upgraded to name a
@@ -364,8 +364,8 @@ pub(in crate::disk_commit) fn process_file(
     let mut partial_registered = false;
     // Dense-mode touched blocks, credited at each write's absolute offset
     // (sparse mode credits its own data spans). A fresh tracker per file is
-    // upstream's per-file reset. upstream: receiver.c:489 reset_block_tracker(),
-    // fileio.c:251-252 track_block_touches() for every non-seek write_file().
+    // upstream's per-file reset. upstream: receiver.c:515 reset_block_tracker(),
+    // fileio.c:269-270 track_block_touches() for every non-seek write_file().
     let mut touched = engine::BlockTouchTracker::new();
     let mut write_offset = begin.append_offset;
 
@@ -383,7 +383,7 @@ pub(in crate::disk_commit) fn process_file(
                 let _ = output.finish(false, &begin.file_path);
                 // upstream: cleanup.c - retain partial on unexpected disconnect
                 if literal_bytes > 0 && temp_output {
-                    // Interrupt path (cleanup.c:174-180): zero the mtime so an
+                    // Interrupt path (cleanup.c:193-199): zero the mtime so an
                     // aborted partial stands out and --update will not skip it.
                     let _ = retain_partial_file(config, &mut cleanup_guard, &begin.file_path, true);
                 }
@@ -406,7 +406,7 @@ pub(in crate::disk_commit) fn process_file(
         match msg {
             FileMessage::Chunk(data) | FileMessage::MatchedChunk(data) => {
                 // Update per-file checksum before writing (mirrors upstream
-                // receiver.c:577 which hashes each token before writing).
+                // receiver.c:604 which hashes each token before writing).
                 if let Some(ref mut verifier) = checksum_verifier {
                     verifier.update(&data);
                 }
@@ -433,14 +433,14 @@ pub(in crate::disk_commit) fn process_file(
             }
             FileMessage::SkipMatched(data) => {
                 // In-place matched block already at its destination offset.
-                // upstream: receiver.c:633-638 hashes the matched bytes via
+                // upstream: receiver.c:660-665 hashes the matched bytes via
                 // sum_update BEFORE skip_matched(), so fold them into the
                 // per-file checksum here regardless of whether we write them.
                 if let Some(ref mut verifier) = checksum_verifier {
                     verifier.update(&data);
                 }
                 let skipped = if let Some(ref mut sparse) = sparse_state {
-                    // upstream: fileio.c:298-302 skip_matched() sparse branch
+                    // upstream: fileio.c:316-320 skip_matched() sparse branch
                     // hands the bytes to the sparse processor (with the seek
                     // flag). Writing them through SparseWriteState is
                     // byte-identical for an in-place basis==dest update, and
@@ -450,7 +450,7 @@ pub(in crate::disk_commit) fn process_file(
                         .map(drop)
                         .map_err(|e| write_failed(&begin.file_path, e))
                 } else {
-                    // upstream: fileio.c:304-313 skip_matched() - flush then
+                    // upstream: fileio.c:322-331 skip_matched() - flush then
                     // lseek past the already-in-place bytes instead of
                     // rewriting identical data.
                     output.skip_matched(data.len() as u64, &begin.file_path, write_offset)
@@ -468,7 +468,7 @@ pub(in crate::disk_commit) fn process_file(
                 let _ = reply.send(());
             }
             FileMessage::Commit { expected_checksum } => {
-                // upstream: fileio.c:47 sparse_end() - flush the trailing hole
+                // upstream: fileio.c:50 sparse_end() - flush the trailing hole
                 // and hand the logical length + in-basis hole ranges to the
                 // commit step for ftruncate + punch (no materialized byte).
                 let sparse_final = if let Some(ref mut sparse) = sparse_state {
@@ -496,13 +496,13 @@ pub(in crate::disk_commit) fn process_file(
                 )?;
                 close_received_file(file, cleanup_guard.path())?;
 
-                // upstream: receiver.c:677-691 - compute the whole-file checksum
+                // upstream: receiver.c:712-726 - compute the whole-file checksum
                 // and compare it against the sender's trailing sum BEFORE the
                 // file is put into place. On a temp+rename mismatch (recv_ok == 0)
                 // the temp is retained/discarded, never renamed over the
                 // destination. Inplace/device targets cannot be withheld (the
                 // bytes already landed), matching upstream's `|| inplace` branch
-                // at receiver.c:1302; the receiver still queues the redo.
+                // at receiver.c:1462; the receiver still queues the redo.
                 let (computed_checksum, verify_ok) =
                     verify_whole_file_checksum(checksum_verifier.take(), &expected_checksum);
                 if !verify_ok && needs_rename {
@@ -516,7 +516,7 @@ pub(in crate::disk_commit) fn process_file(
                     );
                 }
 
-                // upstream: fileio.c:47 sparse_end() runs inside receive_data()
+                // upstream: fileio.c:50 sparse_end() runs inside receive_data()
                 // BEFORE receiver.c calls finish_transfer() -> set_file_attrs().
                 // Truncate/punch the temp file first so the ftruncate + punch
                 // (both of which touch mtime) cannot clobber the timestamp the
@@ -525,7 +525,7 @@ pub(in crate::disk_commit) fn process_file(
                     finalize_sparse(config.backup_env(), cleanup_guard.path(), sparse)?;
                 }
 
-                // upstream: rsync.c:937-938 finish_transfer() - "Change
+                // upstream: rsync.c:1021-1021 finish_transfer() - "Change
                 // permissions before putting the file into place."
                 // Apply metadata to the temp file before rename so the
                 // file is already correct when it appears at the final
@@ -563,7 +563,7 @@ pub(in crate::disk_commit) fn process_file(
                 // When delay_updates staged the file, apply metadata to
                 // the staging path (it will be renamed to final later).
                 let metadata_error = if let Some(staged) = outcome.delayed_path.as_ref() {
-                    // upstream: receiver.c:1326 - finish_transfer(partialptr, ...)
+                    // upstream: receiver.c:1486 - finish_transfer(partialptr, ...)
                     // applies metadata to the staged partial file.
                     apply_file_metadata(staged, &begin, config, verify_ok)
                 } else if temp_output && !outcome.was_copy {
@@ -591,14 +591,14 @@ pub(in crate::disk_commit) fn process_file(
                 // finish() takes `self`, closing the file handle before
                 // rename+mtime stamp (Windows resets mtime on handle close).
                 let _ = output.finish(false, &begin.file_path);
-                // upstream: cleanup.c:159 - on abort, retain the temp only if
+                // upstream: cleanup.c:177 - on abort, retain the temp only if
                 // LITERAL data was received. Matched basis copies do not count:
                 // upstream sets `cleanup_got_literal` solely in the literal
-                // branch (receiver.c:564-583), so a temp built entirely from
-                // basis blocks is unlinked (cleanup.c:200-201) rather than
+                // branch (receiver.c:591-610), so a temp built entirely from
+                // basis blocks is unlinked (cleanup.c:219-220) rather than
                 // renamed over an intact destination.
                 if literal_bytes > 0 && temp_output {
-                    // Interrupt path (cleanup.c:174-180): zero the mtime so an
+                    // Interrupt path (cleanup.c:193-199): zero the mtime so an
                     // aborted partial stands out and --update will not skip it.
                     let _ = retain_partial_file(config, &mut cleanup_guard, &begin.file_path, true);
                 }
@@ -614,7 +614,7 @@ pub(in crate::disk_commit) fn process_file(
                 let _ = output.finish(false, &begin.file_path);
                 // upstream: cleanup.c - same partial retention on shutdown
                 if literal_bytes > 0 && temp_output {
-                    // Interrupt path (cleanup.c:174-180): zero the mtime so an
+                    // Interrupt path (cleanup.c:193-199): zero the mtime so an
                     // aborted partial stands out and --update will not skip it.
                     let _ = retain_partial_file(config, &mut cleanup_guard, &begin.file_path, true);
                 }
@@ -634,7 +634,7 @@ pub(in crate::disk_commit) fn process_file(
             }
         }
 
-        // upstream: cleanup.c:159 `cleanup_got_literal` - only once bytes have
+        // upstream: cleanup.c:177 `cleanup_got_literal` - only once bytes have
         // landed does an interrupted temp become a partial worth keeping. Same
         // gate the Abort/Shutdown/disconnect branches above apply; recorded in
         // the registry here so the process-wide abort path reaches the same
@@ -662,12 +662,12 @@ pub(in crate::disk_commit) fn process_whole_file(
     disk_batch: Option<&mut fast_io::IoUringDiskBatch>,
     iocp_batch: Option<&mut fast_io::IocpDiskBatch>,
 ) -> io::Result<CommitResult> {
-    // upstream: receiver.c:1254-1261 - open failure is a benign per-file partial,
+    // upstream: receiver.c:1398-1407 - open failure is a benign per-file partial,
     // not a fatal abort. The coalesced WholeFile carries its data inline, so
     // there are no queued channel messages to drain (unlike process_file); the
     // open error surfaces directly and drain_all_results maps a permission
     // failure to RERR_PARTIAL (exit 23).
-    // upstream: generator.c:2323-2343 - copy the pre-transfer contents aside
+    // upstream: generator.c:2763-2768 - copy the pre-transfer contents aside
     // before rewriting the destination in place (see process_file).
     let inplace_backup_notice = make_inplace_backup(&begin, config)?;
 
@@ -691,7 +691,7 @@ pub(in crate::disk_commit) fn process_whole_file(
     } else {
         0
     };
-    // upstream: receiver.c:491-508 - preallocate the destination before writing
+    // upstream: receiver.c:517-535 - preallocate the destination before writing
     // when --preallocate is set (see process_file).
     let preallocated_len = maybe_preallocate(&file, config, &begin, basis_len);
     // upstream: receiver.c:receive_data - a coalesced whole-file rewrite starts
@@ -712,14 +712,14 @@ pub(in crate::disk_commit) fn process_whole_file(
     let bytes_written = data.len() as u64;
 
     let mut checksum_verifier = begin.checksum_verifier.take();
-    // upstream: receiver.c:529-543 - fold the existing prefix into the
+    // upstream: receiver.c:556-570 - fold the existing prefix into the
     // whole-file checksum under --append-verify before hashing the tail.
     sum_append_prefix(config, &begin, &mut checksum_verifier)?;
     if let Some(ref mut verifier) = checksum_verifier {
         verifier.update(&data);
     }
 
-    // upstream: fileio.c:218-243 - the single literal lands at the append
+    // upstream: fileio.c:236-261 - the single literal lands at the append
     // offset (0 unless resuming); sparse mode credits only its data spans.
     let (sparse_final, touched_blocks_4k) = if config.use_sparse {
         let mut sparse = SparseWriteState::default();
@@ -754,7 +754,7 @@ pub(in crate::disk_commit) fn process_whole_file(
     let file = output.finish(config.do_fsync, &begin.file_path)?;
     close_received_file(file, cleanup_guard.path())?;
 
-    // upstream: receiver.c:677-691 - verify the whole-file checksum before the
+    // upstream: receiver.c:712-726 - verify the whole-file checksum before the
     // file is put into place (see process_file for the full rationale). A
     // temp+rename mismatch is retained/discarded, never renamed over dest.
     let (computed_checksum, verify_ok) =
@@ -770,14 +770,14 @@ pub(in crate::disk_commit) fn process_whole_file(
         );
     }
 
-    // upstream: fileio.c:47 sparse_end() runs before finish_transfer() ->
+    // upstream: fileio.c:50 sparse_end() runs before finish_transfer() ->
     // set_file_attrs() (see process_file for full rationale). Truncate/punch
     // the temp file before applying metadata so the mtime survives.
     if needs_rename && let Some(ref sparse) = sparse_final {
         finalize_sparse(config.backup_env(), cleanup_guard.path(), sparse)?;
     }
 
-    // upstream: rsync.c:937-938 finish_transfer() - apply metadata to the
+    // upstream: rsync.c:1021-1021 finish_transfer() - apply metadata to the
     // temp file before rename (see process_file for full rationale).
     let pre_meta_error = if needs_rename {
         apply_file_metadata(cleanup_guard.path(), &begin, config, verify_ok)
@@ -841,7 +841,7 @@ pub(in crate::disk_commit) fn process_whole_file(
 /// channel instead delivers `Shutdown`/`Abort`/disconnect first, that terminal
 /// signal is propagated so the disk loop exits, exactly as the write path does.
 ///
-/// upstream: receiver.c:1254-1261 - discard this file's data and continue.
+/// upstream: receiver.c:1398-1407 - discard this file's data and continue.
 pub(in crate::disk_commit) fn discard_file_messages(
     file_rx: &spsc::Receiver<FileMessage>,
     buf_return_tx: &spsc::Sender<Vec<u8>>,
@@ -894,9 +894,9 @@ pub(in crate::disk_commit) fn discard_file_messages(
 /// backup cannot be a rename of the destination - it must be a COPY of the
 /// pre-transfer contents taken before the first write. Upstream does this in
 /// the generator, on its whole-file/read-batch branch
-/// (`generator.c:2280-2301` `copy_file(fname, backupptr, ...)`, keeping
+/// (`generator.c:2762-2768` `copy_file(fname, backupptr, ...)`, keeping
 /// `fnamecmp_type == FNAMECMP_FNAME`); this function is oc's mirror of that
-/// branch. Upstream's DELTA branch (`generator.c:2371-2399`) instead makes the
+/// branch. Upstream's DELTA branch (`generator.c:2806-2825`) instead makes the
 /// copy at basis-selection time and retags the basis `FNAMECMP_BACKUP`; oc
 /// mirrors that in `find_basis_file_with_config`, which selects the fresh
 /// backup as the delta basis - carried here as `begin.xattr_basis` - so this
@@ -920,7 +920,7 @@ fn make_inplace_backup(
     let Some(ref backup_config) = config.backup else {
         return Ok(None);
     };
-    // upstream: generator.c:2371-2399 - a delta basis that IS the backup file
+    // upstream: generator.c:2806-2825 - a delta basis that IS the backup file
     // means the generator already wrote the pre-image copy (FNAMECMP_BACKUP)
     // and the "backed up X to Y" notice was already emitted by the request
     // loop. Skip so the backup the delta is being resolved against is never
@@ -943,7 +943,7 @@ fn make_inplace_backup(
 /// temp: the destination under `--inplace`, or the partial-dir basis of a
 /// `one_inplace` update.
 ///
-/// upstream: receiver.c:1283 - `receive_data(..., inplace || one_inplace)`,
+/// upstream: receiver.c:1416 - `receive_data(..., inplace || one_inplace)`,
 /// the `inplace_sizing` argument.
 fn writes_in_place(begin: &BeginMessage) -> bool {
     begin.is_inplace || begin.one_inplace_target.is_some()
@@ -961,8 +961,8 @@ fn writes_in_place(begin: &BeginMessage) -> bool {
 /// `file` is the buffered writer's handle; an in-place write never takes a
 /// batched backend ([`make_writer`]), so it is always present here.
 ///
-/// upstream: receiver.c:668-671 - `if (inplace_sizing ...) do_ftruncate(fd,
-/// offset)` inside `receive_data()`; fileio.c:47 `sparse_end()`.
+/// upstream: receiver.c:700-704 - `if (inplace_sizing ...) do_ftruncate(fd,
+/// offset)` inside `receive_data()`; fileio.c:50 `sparse_end()`.
 fn size_one_inplace_output(
     file: Option<&mut fs::File>,
     begin: &BeginMessage,
@@ -981,7 +981,7 @@ fn size_one_inplace_output(
 /// Opens the in-place destination, anchored beneath the destination sandbox
 /// when the destination lies inside the destination tree.
 ///
-/// upstream: receiver.c:1212-1241 - never truncates; the destination it opens
+/// upstream: receiver.c:1356-1385 - never truncates; the destination it opens
 /// is the delta basis.
 #[cfg(unix)]
 fn open_inplace_dest(config: &DiskCommitConfig, path: &std::path::Path) -> io::Result<fs::File> {
@@ -1006,7 +1006,7 @@ fn open_inplace_dest(_config: &DiskCommitConfig, path: &std::path::Path) -> io::
 
 /// Prints the file's `-v` name now that its output is open.
 ///
-/// upstream: receiver.c:1254-1264 - the open failure `continue`s before
+/// upstream: receiver.c:1398-1410 - the open failure `continue`s before
 /// `log_item()`, so only a file whose output opened is named.
 fn log_name_after_open(begin: &mut BeginMessage) {
     if let Some(name) = begin.log_name.take() {
@@ -1030,14 +1030,14 @@ fn log_name_after_open(begin: &mut BeginMessage) {
 /// # Upstream Reference
 ///
 /// - `receiver.c`: `write_devices && IS_DEVICE(st.st_mode)` - inplace write to device
-/// - `receiver.c:1212-1235`: opens destination directly when inplace
-/// - `receiver.c:1236-1241`: recovers a read-only destination via
+/// - `receiver.c:1356-1379`: opens destination directly when inplace
+/// - `receiver.c:1380-1385`: recovers a read-only destination via
 ///   `open_readonly_inplace`
 fn open_output_file(
     begin: &BeginMessage,
     config: &DiskCommitConfig,
 ) -> io::Result<(fs::File, TempFileGuard, bool)> {
-    // upstream: receiver.c:1242-1244 - the in-place and device arms both open
+    // upstream: receiver.c:1386-1388 - the in-place and device arms both open
     // `fnametmp == fname` and report a failure as `open %s failed`.
     let tag_open = |e: io::Error| attach_commit_op(CommitOp::Open, &begin.file_path, e);
     if begin.is_device_target {
@@ -1045,7 +1045,7 @@ fn open_output_file(
             .map_err(tag_open)?;
         // The guard wraps the real device node, not a temp file. A
         // mid-transfer error must NOT unlink it (upstream never unlinks an
-        // inplace/device target - receiver.c:1334-1335 gates on !one_inplace), so
+        // inplace/device target - receiver.c:1494-1495 gates on !one_inplace), so
         // seed it keep-on-drop.
         Ok((
             file,
@@ -1053,7 +1053,7 @@ fn open_output_file(
             false,
         ))
     } else if let Some(partial) = begin.one_inplace_target.as_deref() {
-        // upstream: receiver.c:1212-1241 - the same three-arm chain as
+        // upstream: receiver.c:1356-1385 - the same three-arm chain as
         // --inplace, at partialptr, with every arm walking the path through
         // the ownership check (`secure_recv_open(..., one_inplace)`). A partial
         // dir reached through a symlink owned by an untrusted user is refused
@@ -1063,21 +1063,21 @@ fn open_output_file(
                 .map_err(|e| attach_commit_op(CommitOp::Open, partial, e))?;
         // The partial file is the basis being rewritten. An error leaves it in
         // place, and the commit renames it onto the destination
-        // (receiver.c:1305 `finish_transfer(fname, fnametmp, ...)`).
+        // (receiver.c:1465 `finish_transfer(fname, fnametmp, ...)`).
         Ok((file, TempFileGuard::keep_dest(partial.to_path_buf()), true))
     } else if begin.is_inplace {
-        // upstream: receiver.c:1212-1241 - the whole three-arm chain, owned by
+        // upstream: receiver.c:1356-1385 - the whole three-arm chain, owned by
         // `fast_io`. The receiver never truncates: the destination it opens IS
         // the delta basis. `Direct` because this is the destination leaf, whose
         // parents the caller has already anchored - not an operator path.
         let mut file = open_inplace_dest(config, &begin.file_path).map_err(tag_open)?;
-        // upstream: receiver.c:544-549 - in append mode, seek past existing content
+        // upstream: receiver.c:571-576 - in append mode, seek past existing content
         if begin.append_offset > 0 {
             seek_to_append_offset(&mut file, &begin.file_path, begin.append_offset)?;
         }
         // The guard wraps the real destination file, not a temp file. On a
         // mid-transfer error the guard must LEAVE the partial write in place
-        // rather than delete the user's existing file. upstream: receiver.c:1334-1335
+        // rather than delete the user's existing file. upstream: receiver.c:1494-1495
         // gates the destination unlink on !one_inplace, so an inplace target is
         // never unlinked; a partial inplace write stays. keep_dest() seeds the
         // guard keep-on-drop so its Drop is a no-op on the error path.
@@ -1110,7 +1110,7 @@ fn open_output_file(
 ///
 /// A failure is fatal and tagged [`CommitOp::Seek`](crate::temp_guard::CommitOp::Seek)
 /// with the offset sought, for upstream's `lseek of %s returned %s, not %s`
-/// (`receiver.c:545-548`).
+/// (`receiver.c:572-575`).
 fn seek_to_append_offset(
     file: &mut fs::File,
     file_path: &std::path::Path,
@@ -1133,13 +1133,13 @@ fn seek_to_append_offset(
 /// `config.preallocate`, returning the `preallocated_len` the sparse writer
 /// must use (bytes reserved that a zero run should punch rather than seek).
 ///
-/// Mirrors upstream `receiver.c:491-508`: the preallocation branch gates on
+/// Mirrors upstream `receiver.c:517-535`: the preallocation branch gates on
 /// `preallocate_files && total_size > 0 && (!inplace_sizing || total_size >
 /// size_r)`, and its `do_fallocate()` return value overrides the inplace basis
-/// length. A `do_fallocate()` failure warns and continues (`receiver.c:496`), so
+/// length. A `do_fallocate()` failure warns and continues (`receiver.c:522`), so
 /// this never propagates an error - preallocation is a best-effort optimization
 /// and its failure must not abort the receive.
-/// upstream: receiver.c:495 - preallocated_len = do_fallocate(fd, 0, total_size)
+/// upstream: receiver.c:521 - preallocated_len = do_fallocate(fd, 0, total_size)
 fn maybe_preallocate(
     file: &fs::File,
     config: &DiskCommitConfig,
@@ -1149,7 +1149,7 @@ fn maybe_preallocate(
     if !config.preallocate {
         return fallback_preallocated_len;
     }
-    // upstream: receiver.c:492 - size_r is the existing basis length; only an
+    // upstream: receiver.c:518 - size_r is the existing basis length; only an
     // in-place write reuses it, otherwise the temp file starts empty.
     let existing_len = if writes_in_place(begin) {
         file.metadata().map_or(0, |m| m.len())
@@ -1161,7 +1161,7 @@ fn maybe_preallocate(
     }
     match fast_io::preallocate(file, begin.target_size) {
         Ok(preallocated_len) => preallocated_len,
-        // upstream: receiver.c:496 - rsyserr(FWARNING, ...) then continue.
+        // upstream: receiver.c:522 - rsyserr(FWARNING, ...) then continue.
         Err(err) => {
             logging::debug_log!(
                 Io,
@@ -1192,7 +1192,7 @@ fn maybe_preallocate(
 /// target, so `preallocated_len > 0` uniquely identifies upstream's `else if
 /// (inplace_sizing)` branch that the `do_ftruncate(fd, 0)` is nested in. Skipped
 /// in append mode (`append_offset > 0`), which must keep the existing prefix and
-/// which upstream forbids together with `--whole-file` (`options.c:2607-2610`). The
+/// which upstream forbids together with `--whole-file` (`options.c:3032-3035`). The
 /// truncate is best-effort: on failure the caller keeps the basis length and
 /// falls back to punching, which is equally correct.
 /// upstream: receiver.c:receive_data - `if (sparse_files > 0 && whole_file &&

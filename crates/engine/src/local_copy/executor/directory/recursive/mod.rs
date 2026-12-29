@@ -93,9 +93,9 @@ pub(crate) fn copy_directory_recursive(
 
 /// Copies a `-x` mount-point directory without its contents.
 ///
-/// upstream: flist.c:1727-1728 make_file() clears FLAG_CONTENT_DIR and sets
+/// upstream: flist.c:1786-1787 make_file() clears FLAG_CONTENT_DIR and sets
 /// FLAG_MOUNT_DIR, so the receiver creates the directory, and
-/// send_if_directory() (flist.c:2111-2112) never lists what is below it.
+/// send_if_directory() (flist.c:2184-2185) never lists what is below it.
 fn copy_mount_point_directory(
     context: &mut CopyContext,
     source: &Path,
@@ -116,7 +116,7 @@ fn copy_mount_point_directory(
 
 /// Walks a directory's immediate children even when global recursion is off.
 ///
-/// Mirrors upstream `flist.c:3003` which honours `(xfer_dirs && name_type != NORMAL_NAME)`
+/// Mirrors upstream `flist.c:3090` which honours `(xfer_dirs && name_type != NORMAL_NAME)`
 /// to walk one level beneath SLASH_ENDING_NAME / DOTDIR_NAME source arguments
 /// (and `--files-from` entries with the corresponding markers). Subdirectories
 /// encountered during this one-level walk are NOT recursed into further,
@@ -145,7 +145,7 @@ pub(crate) fn copy_directory_walk_one_level(
 enum ChildWalk {
     /// Every level, when `--recursive` is on.
     Recursive,
-    /// One level even without `--recursive` (upstream flist.c:3003,
+    /// One level even without `--recursive` (upstream flist.c:3090,
     /// `xfer_dirs && name_type != NORMAL_NAME`).
     OneLevel,
     /// None: a `-x` mount point (upstream FLAG_MOUNT_DIR).
@@ -201,8 +201,8 @@ fn copy_directory_recursive_inner(
     let preserve_acls = context.acls_enabled();
 
     let prune_enabled = context.prune_empty_dirs_enabled();
-    // upstream: main.c:725 get_local_name() returns NULL under list_only, so
-    // the generator never looks at a destination (generator.c:1638-1643).
+    // upstream: main.c:754 get_local_name() returns NULL under list_only, so
+    // the generator never looks at a destination (generator.c:2016-2021).
     let list_only = context.list_only_enabled();
 
     let root_device = if context.sender_options().one_file_system_enabled() {
@@ -215,7 +215,7 @@ fn copy_directory_recursive_inner(
         DestinationState::Ready(None)
     } else {
         match check_destination_state(context, destination, relative) {
-            // upstream: generator.c:1782-1783 + 1873-1887 - a stat that fails
+            // upstream: generator.c:2153-2154 + 1873-1887 - a stat that fails
             // for any reason but ENOENT leaves the directory to the mkdir,
             // whose failure is reported and the directory's contents skipped.
             Err(error) if error.is_io_error() => {
@@ -252,7 +252,7 @@ fn copy_directory_recursive_inner(
     let existing_destination_metadata: Option<Box<fast_io::EntryMetadata>> =
         destination_state.existing_metadata().cloned().map(Box::new);
 
-    // upstream: generator.c:1895-1908 - when a directory is freshly created in
+    // upstream: generator.c:2294-2307 - when a directory is freshly created in
     // the destination but present in a `--copy-dest` basis, the generator
     // itemizes it as a local change (`cd` + blank) against the basis instead of
     // a new entry (`cd+++++++++`). The transfer root is materialised by the
@@ -276,7 +276,7 @@ fn copy_directory_recursive_inner(
     // The `dest_mode()` exists input for this directory: its stat from before
     // the transfer materialised it. A root the orchestrator just created
     // (`root_just_created`) and a replaced non-directory obstacle both count
-    // as fresh - upstream generator.c:1878-1893 resets `statret` to -1 for a
+    // as fresh - upstream generator.c:2277-2292 resets `statret` to -1 for a
     // deleted obstacle and judges `exists` before its own mkdir.
     let dir_pre_transfer: Option<&fast_io::EntryMetadata> = if root_just_created {
         None
@@ -287,12 +287,12 @@ fn copy_directory_recursive_inner(
     };
 
     let list_start = Instant::now();
-    // upstream: flist.c:2276-2277 - the operand's directory is opened through
+    // upstream: flist.c:2349-2350 - the operand's directory is opened through
     // `open_sender_source_path()`, whose held root is re-checked against the
-    // identity recorded at flist.c:302-305. A root whose identity changed -
-    // e.g. `dir/symlink/..`, which flist.c:2869 `clean_fname()` collapses to a
+    // identity recorded at flist.c:309-312. A root whose identity changed -
+    // e.g. `dir/symlink/..`, which flist.c:2957 `clean_fname()` collapses to a
     // different directory than the one stat'd - fails the scan with ELOOP
-    // (flist.c:325-329), reported through the `opendir` arm below.
+    // (flist.c:334-338), reported through the `opendir` arm below.
     let pinned_root_error = context.pinned_anchor_error(source);
     let scans_operand_root = relative.is_none() && context.source_anchor() == Some(source);
     context.set_batch_listing_dir(Some(relative.unwrap_or(Path::new("."))));
@@ -306,13 +306,13 @@ fn copy_directory_recursive_inner(
     // carry its error to the same end-of-frame re-raise the per-entry failures
     // use.
     let mut first_entry_io_error: Option<LocalCopyError> = None;
-    // upstream: flist.c:2376-2387 - `send_directory()` emits this directory's
-    // own entry and ACL (flist.c:2072-2083) BEFORE it opens the directory, so a
+    // upstream: flist.c:2453-2464 - `send_directory()` emits this directory's
+    // own entry and ACL (flist.c:2145-2160) BEFORE it opens the directory, so a
     // failed `opendir()` is an enumeration-only failure: upstream `return`s
     // without descending and the entry it already sent still reaches the
     // receiver, which mkdir's the destination directory and applies its
     // metadata and ACLs. The three arms are:
-    //   ENOENT -> `interpret_stat_error()` (flist.c:2228-2238) warns
+    //   ENOENT -> `interpret_stat_error()` (flist.c:2305-2315) warns
     //             `directory <name> has vanished` and sets IOERR_VANISHED (24);
     //   ENOTDIR with FLAG_PERHAPS_DIR -> silent return. No counterpart here:
     //             this frame is only entered for a source already stat'd as a
@@ -326,7 +326,7 @@ fn copy_directory_recursive_inner(
     // entry unrevoked. Continue with no children; the tail re-raises.
     let mut enumeration_failed = false;
     let mut unstatable = Vec::new();
-    // upstream: flist.c:3003 - a directory this frame will not walk (no
+    // upstream: flist.c:3090 - a directory this frame will not walk (no
     // recursion, not a trailing-slash or dot-dir source) is never opened, so an
     // unreadable one is not an error.
     let scan = if !walks_children {
@@ -406,7 +406,7 @@ fn copy_directory_recursive_inner(
     let mut created_directory_on_disk = false;
     let creation_record_pending = destination_missing && relative.is_some();
     let mut record_emitted = false;
-    // upstream: main.c:817-826 + generator.c:1890-1891 - when the receiver
+    // upstream: main.c:871-880 + generator.c:2289-2290 - when the receiver
     // mkdirs the destination root, `flist->files[0]->flags |= FLAG_DIR_CREATED`
     // and `itemize()` emits `cd+++++++++ ./` for the synthesized "." entry.
     // Synthesize a "." relative path for the root when the destination root
@@ -415,7 +415,7 @@ fn copy_directory_recursive_inner(
     // Subsequent runs against an existing destination still see relative=None
     // here, so no record is synthesized and the `-i` output omits the `./`
     // entry as upstream does (test line 74-79).
-    // upstream: main.c:817-826 + generator.c:1890-1891 - when the receiver
+    // upstream: main.c:871-880 + generator.c:2289-2290 - when the receiver
     // mkdirs the destination root, `flist->files[0]->flags |= FLAG_DIR_CREATED`
     // and `itemize()` emits `cd+++++++++ ./` for the synthesized "." entry.
     // The root flist entry has relative=None here because `non_empty_path("")`
@@ -433,8 +433,8 @@ fn copy_directory_recursive_inner(
         // Root frame (relative=None): always carry a "." record so the
         // existing-directory `MetadataReused` emission below fires for the
         // transfer root exactly as it does for child directories. Upstream
-        // generator.c:1869-1871 itemizes the "." entry whether or not it
-        // changed; the emit gate at generator.c:587-588 prints it when a
+        // generator.c:2305-2307 itemizes the "." entry whether or not it
+        // changed; the emit gate at generator.c:670-671 prints it when a
         // significant flag is set OR under `INFO_GTE(NAME, 2)`. The CLI
         // renderer suppresses the unchanged "." record unless `-vv`
         // (`emit_unchanged`) is set, so `-i` output still omits the `./` row
@@ -451,7 +451,7 @@ fn copy_directory_recursive_inner(
         ))
     };
 
-    // upstream: main.c:808-810 + generator.c:1890-1891 - the root directory
+    // upstream: main.c:857-864 + generator.c:2289-2290 - the root directory
     // entry (".") is itemized as `cd+++++++++ ./` when the pre-flight mkdir
     // materialised the destination root. When `ensure_destination_directory`
     // already created the root above this call frame, the per-frame
@@ -467,7 +467,7 @@ fn copy_directory_recursive_inner(
             Duration::default(),
             Some(snapshot.clone()),
         );
-        // upstream: generator.c:1906-1908 - a copy-dest match itemizes the
+        // upstream: generator.c:2305-2307 - a copy-dest match itemizes the
         // directory against the basis (ITEM_LOCAL_CHANGE, no ITEM_IS_NEW).
         let record = if let Some(basis_meta) = copy_dest_basis.as_deref() {
             record.with_change_set(LocalCopyChangeSet::for_existing_directory(
@@ -486,11 +486,11 @@ fn copy_directory_recursive_inner(
         record_emitted = true;
     }
 
-    // upstream: generator.c:1906-1908 - when the destination directory already
+    // upstream: generator.c:2305-2307 - when the destination directory already
     // exists (`statret == 0`), the generator still calls `itemize()` with
     // `iflags=0`; `itemize()` then ORs in `ITEM_REPORT_TIME|PERMS|...` based
     // on the existing-vs-source metadata drift. The emit gate at
-    // `generator.c:587-588` then prints the row when any significant flag is
+    // `generator.c:670-671` then prints the row when any significant flag is
     // set OR when `INFO_GTE(NAME, 2)` is in effect, so unchanged dirs still
     // appear as all-dot `.d` rows under `-vv`.
     //
@@ -500,7 +500,7 @@ fn copy_directory_recursive_inner(
     // the context flags `emit_unchanged` (mirroring `INFO_GTE(NAME, 2)`), so
     // non-verbose runs continue to omit unchanged dirs while `-vv` surfaces
     // them as `.d` rows.
-    // upstream: generator.c:1906-1964 - for an existing directory the itemize
+    // upstream: generator.c:2305-2365 - for an existing directory the itemize
     // row precedes the child transfer rows, but a `--delete-before`/`during`
     // sweep of that directory's extraneous entries is emitted BEFORE the
     // directory's own row (do_delete_pass runs first for `before`;
@@ -521,7 +521,7 @@ fn copy_directory_recursive_inner(
         && let Some((ref rel_path, ref snapshot)) = metadata_record
         && let Some(existing_meta) = existing_destination_metadata.as_deref()
     {
-        // upstream: generator.c:600-613 - ACL/xattr drift is computed by
+        // upstream: generator.c:646-659 - ACL/xattr drift is computed by
         // `set_acl(NULL, ...)` and `xattr_diff(...)`, both of which compare
         // the actual on-disk attribute payloads. Deviation from upstream: this
         // existing-directory row always leaves the ACL and xattr flags clear,
@@ -577,7 +577,7 @@ fn copy_directory_recursive_inner(
         }
 
         if context.mode().is_dry_run() {
-            // upstream: generator.c:1716, :1882-1886 - nothing below a directory
+            // upstream: generator.c:2057, :2281-2285 - nothing below a directory
             // the dry run did not create is looked up. Preparing its parent
             // would record a missing or replaced level as a real directory.
             if !context.implied_dirs_enabled()
@@ -604,7 +604,7 @@ fn copy_directory_recursive_inner(
                 _ => fs::create_dir(destination),
             };
             if let Err(error) = created {
-                // upstream: generator.c:1910-1924 - the failed mkdir is the
+                // upstream: generator.c:2309-2323 - the failed mkdir is the
                 // directory's own error, reported once; every entry below it
                 // is skipped (`skip_dir`) and the run ends RERR_PARTIAL.
                 if !directory_failed.replace(true) {
@@ -638,7 +638,7 @@ fn copy_directory_recursive_inner(
                 Duration::default(),
                 Some(snapshot.clone()),
             );
-            // upstream: generator.c:1906-1908 - a copy-dest match itemizes the
+            // upstream: generator.c:2305-2307 - a copy-dest match itemizes the
             // directory against the basis (ITEM_LOCAL_CHANGE, no ITEM_IS_NEW).
             let record = if let Some(basis_meta) = copy_dest_basis.as_deref() {
                 record.with_change_set(LocalCopyChangeSet::for_existing_directory(
@@ -683,8 +683,8 @@ fn copy_directory_recursive_inner(
         )
     };
 
-    // upstream: flist.c:3003 - global recursion off AND not a trailing-slash
-    // / DOTDIR source, or a `-x` mount point (flist.c:2111-2112): emit the
+    // upstream: flist.c:3090 - global recursion off AND not a trailing-slash
+    // / DOTDIR source, or a `-x` mount point (flist.c:2184-2185): emit the
     // directory entry only and stop. Trailing-slash sources
     // (`ChildWalk::OneLevel`) fall through to walk one level so upstream's
     // `(xfer_dirs && name_type != NORMAL_NAME)` semantics hold.
@@ -717,7 +717,7 @@ fn copy_directory_recursive_inner(
         plan_directory_entries(context, &entries, relative, root_device)
     })?;
     context.set_batch_listing_dir(None);
-    // upstream: hlink.c:match_gnums / generator.c:2255-2257 - the last name-sorted
+    // upstream: hlink.c:match_gnums / generator.c:2690-2693 - the last name-sorted
     // member of a hard-link cohort is the transferred data-holder; earlier members
     // follow it as `hf ... => <holder>` aliases. Reorder the plan so the executor's
     // per-inode tracker records the holder first and every alias points at it.
@@ -728,13 +728,13 @@ fn copy_directory_recursive_inner(
         destination,
         &mut plan.planned_entries,
     );
-    // upstream: main.c:do_recv -> generator.c:2840 do_delete_pass() - the
+    // upstream: main.c:do_recv -> generator.c:3291 do_delete_pass() - the
     // --delete-before sweep runs before generate_files() touches any directory,
     // so it lists and unlinks under the destination's pre-transfer modes; the
     // set_file_attrs() chmod and owner-rwx raise below must not precede it.
     apply_pre_transfer_deletions(context, destination, relative, &plan)?;
 
-    // upstream: generator.c:1932-1949 - the generator applies a directory's
+    // upstream: generator.c:2331-2350 - the generator applies a directory's
     // tweaked mode and re-adds owner-rwx BEFORE writing its contents. For the
     // transfer root ("dst/.") a --chmod that strips owner-execute makes that
     // re-add chmod fail (EACCES) and the root can no longer be entered, so none
@@ -749,10 +749,10 @@ fn copy_directory_recursive_inner(
         return Err(error);
     }
 
-    // upstream: generator.c:1932 - recv_generator() runs set_file_attrs() on
+    // upstream: generator.c:2331 - recv_generator() runs set_file_attrs() on
     // the directory before any of its contents, so its refused-attribute lines
     // print first; touch_up_dirs() later re-sets the mtime its contents bumped,
-    // silently (generator.c:2644-2652). Under -m upstream's sender drops empty
+    // silently (generator.c:3090-3098). Under -m upstream's sender drops empty
     // directories, so a pruned frame keeps the apply for after its contents.
     // A self-locking transfer root has already returned above, with the root
     // left at its strict mode exactly as upstream leaves it.
@@ -762,24 +762,24 @@ fn copy_directory_recursive_inner(
         apply_metadata(context)?;
     }
 
-    // upstream: generator.c:1932-1949 - the strict dest_mode() chmod
+    // upstream: generator.c:2331-2350 - the strict dest_mode() chmod
     // (set_file_attrs) and the owner-rwx raise land at the directory's FIRST
     // visit, before any of its contents transfer. A pre-existing destination
     // directory whose on-disk bits deny owner rwx (e.g. 0555) must be raised
     // here or every write into it fails EACCES; apply_final_directory_metadata
     // re-lands the strict mode after the contents and touch_up_dirs restores
-    // it last (generator.c:2599-2600).
+    // it last (generator.c:3089-3090).
     if !context.mode().is_dry_run() {
         keep_preexisting_directory_writable(context, destination, metadata, dir_pre_transfer);
     }
 
-    // upstream: generator.c:1961-1964 - a non-INC_RECURSE `--delete-during`
+    // upstream: generator.c:2362-2365 - a non-INC_RECURSE `--delete-during`
     // sweep runs while the generator itemizes the directory entry, before it
     // recurses into that directory's children. Emit those `*deleting` rows
     // ahead of the child transfer rows to match upstream's per-directory
     // ordering; deferred timings are handled after the child loop. A
     // `--max-delete` cap never aborts this sweep: refused entries only bump the
-    // run's skipped tally (upstream delete.c:217-219).
+    // run's skipped tally (upstream delete.c:307-309).
     apply_during_transfer_deletions(
         context,
         destination,
@@ -822,12 +822,12 @@ fn copy_directory_recursive_inner(
                 }
             }
             Err(error) if error.is_vanished_error() => {
-                // upstream: flist.c:1692 / sender.c:723 - vanished files produce
+                // upstream: flist.c:1751 / sender.c:806 - vanished files produce
                 // a warning and set IOERR_VANISHED (exit code 24). The bit gates
-                // no deletion (generator.c:304 tests only IOERR_GENERAL), and
+                // no deletion (generator.c:365 tests only IOERR_GENERAL), and
                 // the warning names the vanished file once: a subdirectory
                 // frame re-raising its child's vanish must not report itself.
-                // full_fname() wraps the path in double quotes (util1.c:1528).
+                // full_fname() wraps the path in double quotes (util1.c:1650).
                 let error = if error.vanished_path() == Some(planned.entry.path.as_path()) {
                     logging::escape::eprint_terminal_fmt(format_args!(
                         "file has vanished: \"{}\"",
@@ -874,9 +874,9 @@ fn copy_directory_recursive_inner(
     if prune_enabled && !kept_any && !enumeration_failed {
         handle_empty_directory_pruning(context, destination, created_directory_on_disk)?;
         if let Some(error) = first_entry_io_error {
-            // upstream: flist.c:3677-3727 prunes by the list, and a file that
+            // upstream: flist.c:3769-3819 prunes by the list, and a file that
             // cannot be sent is in it. So the directory was visited, and its
-            // refused chmod reported (generator.c:1932-1949). A file that is
+            // refused chmod reported (generator.c:2331-2350). A file that is
             // gone never got into the list.
             if !created_directory_on_disk
                 && !error.is_vanished_error()
@@ -907,8 +907,8 @@ fn copy_directory_recursive_inner(
 /// Names a contents-copy operand's root the way upstream's `opendir` failure
 /// does: the lexically cleaned directory with `/.` appended.
 ///
-/// upstream: flist.c:2839-2844 appends `/.` to the operand, flist.c:2893
-/// `clean_fname()` collapses `..` lexically, and flist.c:2374 reports the
+/// upstream: flist.c:2916-2921 appends `/.` to the operand, flist.c:2970
+/// `clean_fname()` collapses `..` lexically, and flist.c:2462 reports the
 /// buffer through `full_fname()`.
 fn operand_root_fname(path: &Path) -> String {
     let mut cleaned = PathBuf::new();
@@ -1216,7 +1216,7 @@ mod tests {
     /// leaves the destination means that a file outside is opened and read.
     /// The copy refuses the entry later, which hides that read from its output.
     ///
-    /// upstream: syscall.c:3103-3177 `ds_descend()`.
+    /// upstream: syscall.c:3506-3580 `ds_descend()`.
     #[cfg(windows)]
     #[test]
     fn checksums_do_not_read_a_file_behind_a_windows_link() {

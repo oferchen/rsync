@@ -29,20 +29,20 @@ pub(in crate::client::remote) fn build_server_config_for_receiver(
     server_config.flags.numeric_ids = crate::server::NumericIds::from_client(config.numeric_ids());
     server_config.flags.delete = config.delete_mode().is_enabled() || config.delete_excluded();
     server_config.file_selection.size_only = config.size_only();
-    // upstream: options.c:3159-3192 - the alt-dest args (--compare-dest,
+    // upstream: options.c:3654-3692 - the alt-dest args (--compare-dest,
     // --copy-dest, --link-dest) live inside the `if (am_sender)` server_options
     // block, so on a pull they are never sent over the wire to the remote
     // sender; the local client IS the receiver and applies them itself in
-    // try_dests_reg() (generator.c:1073). Carry them onto the local receiver
+    // try_dests_reg() (generator.c:1388). Carry them onto the local receiver
     // config here so the receiver hard-links / copies / skips unchanged files
     // against the reference dirs. Without this the ssh pull transferred every
     // file whole, while the daemon pull (server_config.rs:30) hard-linked.
     server_config.reference_directories = config.reference_directories().to_vec();
     // upstream: backup.c:make_backup() runs on the receiver, invoked from
     // generator.c/receiver.c. `make_backups` rides in the compact flag string as
-    // 'b' (options.c:2806-2807), so flags.backup is already set here; but
+    // 'b' (options.c:3360-3361), so flags.backup is already set here; but
     // --backup-dir / --suffix are long-form values finalized in the local popt
-    // parse (options.c:2447-2489) and never delivered onto the receiver config.
+    // parse (options.c:2918-2960) and never delivered onto the receiver config.
     // On a pull the local client IS the receiver, so carry backup_dir/backup_suffix
     // here - otherwise effective_backup_suffix() falls back to "~" and the backup
     // lands beside the file instead of in --backup-dir (local/daemon pulls kept
@@ -51,18 +51,18 @@ pub(in crate::client::remote) fn build_server_config_for_receiver(
     server_config.backup_suffix = config
         .backup_suffix()
         .map(|s| s.to_string_lossy().into_owned());
-    // upstream: --chmod is parsed into `chmod_modes` (options.c:1911) and is
+    // upstream: --chmod is parsed into `chmod_modes` (options.c:2185) and is
     // never placed in server_options, so it is never forwarded to the remote
     // sender. On a pull the local client IS the receiver and applies the
-    // modifiers itself as it reads each incoming flist entry (flist.c:1221-1222
+    // modifiers itself as it reads each incoming flist entry (flist.c:1244-1245
     // recv_file_entry() -> tweak_mode()). Carry them onto the local receiver
     // config here; without this the ssh pull left every regular file at its
     // source mode while local copies applied --chmod correctly.
     server_config.chmod = config.chmod().cloned();
-    // upstream: options.c:3245-3246 - `--mkpath` is forwarded to the remote only
+    // upstream: options.c:3745-3746 - `--mkpath` is forwarded to the remote only
     // inside the `if (am_sender)` server_options block, so on a pull it never
     // rides the wire; the local client IS the receiver and creates the dest-arg
-    // path chain itself in get_local_name() (main.c:759 make_path under mkpath).
+    // path chain itself in get_local_name() (main.c:791 make_path under mkpath).
     // Carry it onto the local receiver config here. Without this the ssh pull to
     // a missing deep destination failed with "failed to create destination root
     // ... No such file or directory" while local copies honored --mkpath.
@@ -80,98 +80,98 @@ pub(in crate::client::remote) fn build_server_config_for_receiver(
     // and -m is never sent over the wire (options.c gates it on am_sender), so the
     // flag must be carried onto the local receiver config here.
     server_config.flags.prune_empty_dirs = config.prune_empty_dirs();
-    // upstream generator.c:1794 never creates a directory absent at the
+    // upstream generator.c:2165 never creates a directory absent at the
     // destination under --existing (ignore_non_existing); on a pull the local
     // client IS the receiver and --existing is a long-form-only flag absent from
     // the compact letter string, so carry it onto the local receiver config here.
     server_config.file_selection.existing_only = config.existing_only();
-    // upstream generator.c:1821 skips any file already present at the destination
+    // upstream generator.c:2198 skips any file already present at the destination
     // under --ignore-existing (`if (ignore_existing > 0 && statret == 0)` early
-    // goto cleanup). options.c:3099-3100 forwards --ignore-existing to the remote
+    // goto cleanup). options.c:3662-3663 forwards --ignore-existing to the remote
     // only inside the `if (am_sender)` server_options block, so on a pull it is
     // never sent over the wire; the local client IS the receiver and applies it
     // itself. Carry it onto the local receiver config here, mirroring
     // existing_only above. Without this the ssh pull re-transferred and
     // overwrote existing destination files instead of skipping them.
     server_config.file_selection.ignore_existing = config.ignore_existing();
-    // upstream: options.c:3174-3177 forwards --temp-dir to the remote only inside
+    // upstream: options.c:3674-3677 forwards --temp-dir to the remote only inside
     // the `if (am_sender)` server_options block, so on a pull it is never sent
     // over the wire; the local client IS the receiver and stages the temp file
-    // itself (receiver.c:413 open_tmpfile() honours tmpdir). Carry it onto the
+    // itself (receiver.c:434 open_tmpfile() honours tmpdir). Carry it onto the
     // local receiver config here - without this the ssh pull staged the temp file
     // in the destination directory, ignoring --temp-dir (local copies honoured it).
     server_config.temp_dir = config.temp_directory().map(std::path::Path::to_path_buf);
-    // upstream rsync.c:719 adds ATTRS_SKIP_MTIME for `omit_dir_times && S_ISDIR`,
-    // and generator.c:2744 gates need_retouch_dir_times on !omit_dir_times.
-    // options.c:2822-2823 packs the compact 'O' into server_options only when
+    // upstream rsync.c:745 adds ATTRS_SKIP_MTIME for `omit_dir_times && S_ISDIR`,
+    // and generator.c:3279 gates need_retouch_dir_times on !omit_dir_times.
+    // options.c:3376-3377 packs the compact 'O' into server_options only when
     // am_sender, so on a pull -O never rides the wire; the local client IS the
     // receiver and must apply it itself. Carry it onto the local receiver config
     // here - without this the ssh pull set directory mtimes from the source while
     // local copies left them at the current time.
     server_config.flags.omit_dir_times = config.omit_dir_times();
-    // upstream: options.c:2375-2376 / generator.c:1679 - a single source operand with
+    // upstream: options.c:2771-2772 / generator.c:2020 - a single source operand with
     // no destination implies list-only. On a pull the local client IS the
     // receiver and `list_only` is a long-form-only concern absent from the
     // compact letter string, so carry it onto the local receiver config here.
     // Without this the receiver renders the flist AND writes files (the compact
     // 'n' is no longer packed for list-only after decoupling it from dry_run).
     server_config.flags.list_only = config.list_only();
-    // upstream: options.c:792 / receiver.c:836,1302-1335 - --delay-updates is a
+    // upstream: options.c:839 / receiver.c:887,1462-1495 - --delay-updates is a
     // plain receiver-side option (no am_sender gate) that stages updates into
-    // the partial dir and renames them in the phase-2 sweep. options.c:3062-3068
+    // the partial dir and renames them in the phase-2 sweep. options.c:3622-3628
     // forwards --delay-updates to the remote only on a push (partial_dir &&
     // am_sender); on a pull the local client IS the receiver and the flag is
     // never sent over the wire, so carry it onto the local receiver config here.
     // Without this the receiver updates files in place, defeating --delay-updates.
     server_config.write.delay_updates = config.delay_updates();
     server_config.write.delay_symlinks = config.delay_symlinks();
-    // upstream: options.c:3161-3162 - `if (am_sender) { if (usermap) ... }`
+    // upstream: options.c:3656-3657 - `if (am_sender) { if (usermap) ... }`
     // forwards --usermap to the remote only on a push. On a pull the local
     // client IS the receiver and applies the uid name-map itself as it reads
     // the incoming id list (receiver/file_list/id_lists.rs). Carry it onto the
     // local receiver config here; without this the ssh pull silently ignored
     // --usermap while local and daemon pulls remapped ownership.
     server_config.user_mapping = config.user_mapping().cloned();
-    // upstream: options.c:3164-3165 - `if (am_sender) { if (groupmap) ... }`
+    // upstream: options.c:3659-3660 - `if (am_sender) { if (groupmap) ... }`
     // is the gid counterpart of --usermap above; same pull rationale.
     server_config.group_mapping = config.group_mapping().cloned();
-    // upstream: options.c:3179-3180 - `if (am_sender && do_fsync) --fsync`.
+    // upstream: options.c:3679-3680 - `if (am_sender && do_fsync) --fsync`.
     // --fsync is applied by the receiver, which fsync()s each committed file
     // (syscall.c do_fsync), so on a pull the local client IS the receiver and
     // must carry the flag; it rides the wire only on a push. The daemon pull
     // already sets this in apply_common_daemon_config; both ssh builders dropped
     // it, so the ssh pull never fsync'd its writes.
     server_config.write.fsync = config.fsync();
-    // upstream: options.c:3228-3229 - `if (write_devices && am_sender)
+    // upstream: options.c:3728-3729 - `if (write_devices && am_sender)
     // --write-devices`. --write-devices makes the receiver write file content
     // in-place into an existing device node (receiver.c: write_devices &&
     // IS_DEVICE), so on a pull the local client IS the receiver and must carry
     // it; it rides the wire only on a push.
     server_config.write.write_devices = config.write_devices();
-    // upstream: options.c:2882-2884 - `if (am_sender) { if (keep_dirlinks)
+    // upstream: options.c:3371-3373 - `if (am_sender) { if (keep_dirlinks)
     // argstr[x++] = 'K'; }`. -K makes the receiver follow a symlink-to-dir at
     // the destination instead of clobbering it (receiver/directory/creation.rs),
     // so on a pull the local client IS the receiver and must carry the flag; the
     // compact 'K' letter is emitted only when the local side is the sender.
     server_config.flags.keep_dirlinks = config.keep_dirlinks();
-    // upstream: options.c:2891-2895 - `if (am_sender) { if (fuzzy_basis) {
+    // upstream: options.c:3380-3384 - `if (am_sender) { if (fuzzy_basis) {
     // argstr[x++] = 'y'; ... } }`. -y/--fuzzy lets the receiver pick a similar
     // basis file for the delta, so on a pull the local client IS the receiver
     // and must carry the fuzzy level; the compact 'y' letter is emitted only
     // when the local side is the sender.
     server_config.flags.fuzzy_level = config.fuzzy_level();
-    // upstream: options.c:2889-2890 - `if (am_sender) { ... if (omit_link_times)
+    // upstream: options.c:3378-3379 - `if (am_sender) { ... if (omit_link_times)
     // argstr[x++] = 'J'; }`. -J/--omit-link-times skips a received symlink's
-    // mtime (rsync.c:720 adds ATTRS_SKIP_MTIME for `omit_link_times &&
+    // mtime (rsync.c:746 adds ATTRS_SKIP_MTIME for `omit_link_times &&
     // S_ISLNK`), so on a pull the local client IS the receiver and must carry
     // the flag; the compact 'J' letter is emitted only when the local side is
     // the sender. Without this the ssh pull set symlink mtimes from the source
     // while the local copy executor honoured -J.
     server_config.flags.omit_link_times = config.omit_link_times();
-    // upstream: options.c:2933-2934 - `else if (preserve_executability &&
+    // upstream: options.c:3422-3423 - `else if (preserve_executability &&
     // am_sender) argstr[x++] = 'E';`. -E/--executability copies the source
     // executability bits when perms are not otherwise preserved
-    // (rsync.c:472), so on a pull the local client IS the receiver and must
+    // (rsync.c:477), so on a pull the local client IS the receiver and must
     // carry the flag; the compact 'E' letter is emitted only when the local
     // side is the sender. Without this the ssh pull left files at their existing
     // mode while the local copy executor honoured -E.
@@ -185,7 +185,7 @@ pub(in crate::client::remote) fn build_server_config_for_receiver(
     // the receiver's default output, so keep the two wired together.
     server_config.flags.info_flags.out_format_active = config.render_out_format_locally();
     // upstream stdout_format_has_i - gates the receiver's `created directory`
-    // notice on a dest-creating pull (main.c:828-829). True under `-i` or a
+    // notice on a dest-creating pull (main.c:882-883). True under `-i` or a
     // custom `--out-format` carrying `%i`; false for a `%i`-less template.
     server_config.flags.info_flags.out_format_forwards_i = config.out_format_forwards_i();
 
@@ -202,11 +202,11 @@ pub(in crate::client::remote) fn build_server_config_for_receiver(
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:2620-2665` - the sender opens a local files-from file (or
+/// - `options.c:3140-3185` - the sender opens a local files-from file (or
 ///   sets up filesfrom_fd for remote/stdin sources).
-/// - `flist.c:2787-2809` - `send_file_list()` chdirs to `argv[0]` then reads
+/// - `flist.c:2875-2897` - `send_file_list()` chdirs to `argv[0]` then reads
 ///   filenames from `filesfrom_fd` to emit the file list.
-/// - `main.c:1383-1384` - when `filesfrom_host` is non-NULL, the sender
+/// - `main.c:1505-1506` - when `filesfrom_host` is non-NULL, the sender
 ///   wires `filesfrom_fd = f_in` so the remote forwards bytes via the wire.
 pub(in crate::client::remote) fn build_server_config_for_generator(
     config: &ClientConfig,
@@ -219,10 +219,10 @@ pub(in crate::client::remote) fn build_server_config_for_generator(
         ServerConfig::from_flag_string_and_args(ServerRole::Generator, flag_string, args)
             .map_err(|e| invalid_argument_error(&format!("invalid server config: {e}"), 1))?;
 
-    // upstream: io.c:952-980 / main.c:1096 - on a push the local client IS the
+    // upstream: io.c:1022-1050 / main.c:1176 - on a push the local client IS the
     // sender and paces its own outbound socket writes. Carry the parsed
     // `--bwlimit` rate onto the in-process generator config; the remote
-    // receiver ignores its forwarded copy (main.c:1096).
+    // receiver ignores its forwarded copy (main.c:1176).
     server_config.connection.bwlimit = config
         .bandwidth_limit()
         .map(crate::client::config::BandwidthLimit::into_components);
@@ -240,10 +240,10 @@ pub(in crate::client::remote) fn build_server_config_for_generator(
     server_config.flags.devices = config.preserve_devices();
     server_config.flags.specials = config.preserve_specials();
     server_config.flags.drop_devices = config.drop_devices();
-    // upstream: --chmod is parsed into `chmod_modes` (options.c:1911) and is
+    // upstream: --chmod is parsed into `chmod_modes` (options.c:2185) and is
     // never placed in server_options, so it is never forwarded to the remote
     // receiver. On a push the local client IS the sender and applies the
-    // modifiers itself as it builds each outgoing flist entry (flist.c:1966-1967
+    // modifiers itself as it builds each outgoing flist entry (flist.c:2039-2040
     // send_file_name() -> tweak_mode()). Carry them onto the local generator
     // config here; without this the ssh push left every file at its source mode
     // while local copies and pulls applied --chmod correctly.
@@ -272,14 +272,14 @@ pub(in crate::client::remote) fn build_server_config_for_generator(
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:2622-2623` - `filesfrom_fd = 0` for `--files-from=-` (stdin).
-/// - `options.c:2664` - `filesfrom_fd = open_no_attacker_symlinks(files_from, ...)`
+/// - `options.c:3142-3143` - `filesfrom_fd = 0` for `--files-from=-` (stdin).
+/// - `options.c:3184` - `filesfrom_fd = open_no_attacker_symlinks(files_from, ...)`
 ///   for local files.
-/// - `main.c:1383-1384` - remote files-from wires `filesfrom_fd = f_in` after
+/// - `main.c:1505-1506` - remote files-from wires `filesfrom_fd = f_in` after
 ///   `setup_protocol()`; the remote receiver forwards the list bytes over the
 ///   wire via `start_filesfrom_forwarding`.
 fn apply_files_from_for_sender(config: &ClientConfig, server_config: &mut ServerConfig) {
-    // upstream: options.c:2675-2720 / main.c:1387-1388 - the local sender
+    // upstream: options.c:3140-3185 / main.c:1505-1506 - the local sender
     // resolves a single files-from fd. A localhost:path hostspec is opened
     // locally here (never staged + wire-forwarded), matching a plain local
     // file; a remote-hosted list is read from the wire as `--files-from=-`.
@@ -311,7 +311,7 @@ mod tests {
             .build()
     }
 
-    /// upstream `sender.c:510` binds `f_xfer` from the global `write_batch`
+    /// upstream `sender.c:557` binds `f_xfer` from the global `write_batch`
     /// before the send loop starts. oc's sender reads that decision off its
     /// in-process `ServerConfig`, which is parsed from the compact flag string
     /// and never sees this long-form-only option, so the push builder has to
@@ -328,7 +328,7 @@ mod tests {
 
     /// `--write-batch` (upstream `write_batch > 0`) performs a real transfer AND
     /// records it, so the token stream must keep its wire route and only be teed
-    /// (`io.c:2505`). Diverting here would starve the live remote receiver.
+    /// (`io.c:2640`). Diverting here would starve the live remote receiver.
     #[test]
     fn generator_config_leaves_plain_write_batch_on_the_wire() {
         let config = config_with_batch_mode(engine::batch::BatchMode::Write);
@@ -339,9 +339,9 @@ mod tests {
 
     /// On an ssh pull the local client IS the receiver, and the alt-dest args
     /// (--compare-dest / --copy-dest / --link-dest) are never sent over the wire
-    /// to the remote sender (upstream options.c:3159-3192 gates them on
+    /// to the remote sender (upstream options.c:3654-3692 gates them on
     /// am_sender). The receiver applies them itself in try_dests_reg()
-    /// (generator.c:1073), so the ssh receiver config must carry them locally -
+    /// (generator.c:1388), so the ssh receiver config must carry them locally -
     /// exactly as the daemon receiver builder does. Regression guard for the ssh
     /// pull that hard-linked nothing because reference_directories was empty
     /// while local and daemon pulls hard-linked correctly.
@@ -393,7 +393,7 @@ mod tests {
     /// On an ssh pull the local client IS the receiver and runs
     /// backup.c:make_backup() itself. `make_backups` rides in the compact 'b'
     /// letter, but --backup-dir / --suffix are long-form values finalized in the
-    /// local popt parse (upstream options.c:2502-2544) and must be carried onto
+    /// local popt parse (upstream options.c:2918-2960) and must be carried onto
     /// the receiver config. Regression guard for the ssh pull that wrote a "~"
     /// backup beside the file because backup_dir/backup_suffix were empty while
     /// local and daemon pulls placed the backup in --backup-dir.
@@ -429,8 +429,8 @@ mod tests {
     }
 
     /// On an ssh pull the local client IS the receiver and applies
-    /// --ignore-existing itself (upstream generator.c:1821 skips existing dest
-    /// files). options.c:3099-3100 forwards the flag to the remote only when
+    /// --ignore-existing itself (upstream generator.c:2198 skips existing dest
+    /// files). options.c:3662-3663 forwards the flag to the remote only when
     /// am_sender, so on a pull it never rides the wire and must be carried onto
     /// the receiver config. Regression guard for the ssh pull that overwrote an
     /// existing destination file instead of skipping it.
@@ -456,9 +456,9 @@ mod tests {
 
     /// On an ssh pull the local client IS the receiver and applies `--chmod`
     /// itself. `--chmod` is never forwarded to the remote sender (upstream
-    /// options.c:1875 parses it into `chmod_modes`, absent from server_options),
+    /// options.c:2185 parses it into `chmod_modes`, absent from server_options),
     /// so the receiver applies it as it reads each flist entry
-    /// (flist.c:1221-1222). The receiver config must carry the parsed modifiers.
+    /// (flist.c:1244-1245). The receiver config must carry the parsed modifiers.
     /// Regression guard for the ssh pull that left files at their source mode
     /// while local copies applied `--chmod`.
     #[test]
@@ -486,7 +486,7 @@ mod tests {
 
     /// On an ssh pull the local client IS the receiver and applies --usermap
     /// itself as it reads the incoming id list (receiver/file_list/id_lists.rs).
-    /// Upstream options.c:3161-3162 forwards --usermap to the remote only when
+    /// Upstream options.c:3656-3657 forwards --usermap to the remote only when
     /// am_sender, so on a pull it never rides the wire and must be carried onto
     /// the receiver config. Regression guard for the ssh pull that ignored
     /// --usermap while the daemon pull remapped ownership.
@@ -503,7 +503,7 @@ mod tests {
         assert_eq!(server_config.user_mapping.as_ref(), Some(&mapping));
     }
 
-    /// The gid counterpart of --usermap (upstream options.c:3164-3165).
+    /// The gid counterpart of --usermap (upstream options.c:3659-3660).
     #[cfg(unix)]
     #[test]
     fn receiver_config_propagates_groupmap() {
@@ -529,7 +529,7 @@ mod tests {
     }
 
     /// On an ssh pull the local client IS the receiver and fsync()s each
-    /// committed file under --fsync. Upstream options.c:3179-3180 forwards
+    /// committed file under --fsync. Upstream options.c:3679-3680 forwards
     /// --fsync to the remote only when am_sender, so on a pull it must be carried
     /// onto the receiver config. Regression guard for the ssh pull that never
     /// fsync'd its writes while the daemon pull did.
@@ -544,7 +544,7 @@ mod tests {
 
     /// On an ssh pull the local client IS the receiver and writes file content
     /// in-place into an existing device node under --write-devices. Upstream
-    /// options.c:3160-3161 forwards it to the remote only when am_sender.
+    /// options.c:3728-3729 forwards it to the remote only when am_sender.
     #[test]
     fn receiver_config_propagates_write_devices() {
         let config = ClientConfig::builder().write_devices(true).build();
@@ -570,7 +570,7 @@ mod tests {
     }
 
     /// On an ssh pull the local client IS the receiver and follows a
-    /// symlink-to-dir at the destination under -K. Upstream options.c:2882-2884
+    /// symlink-to-dir at the destination under -K. Upstream options.c:3371-3373
     /// packs the compact 'K' only when am_sender.
     #[test]
     fn receiver_config_propagates_keep_dirlinks() {
@@ -582,7 +582,7 @@ mod tests {
     }
 
     /// On an ssh pull the local client IS the receiver and picks a fuzzy basis
-    /// under -y/--fuzzy. Upstream options.c:2891-2895 packs the compact 'y' only
+    /// under -y/--fuzzy. Upstream options.c:3380-3384 packs the compact 'y' only
     /// when am_sender.
     #[test]
     fn receiver_config_propagates_fuzzy_level() {
@@ -595,7 +595,7 @@ mod tests {
 
     /// On an ssh pull the local client IS the receiver and stages updates into
     /// the partial dir then renames them in the phase-2 sweep under
-    /// --delay-updates (upstream receiver.c:836,1302-1335). options.c:3127-3133
+    /// --delay-updates (upstream receiver.c:887,1462-1495). options.c:3622-3628
     /// forwards it to the remote only on a push (partial_dir && am_sender), so on
     /// a pull it never rides the wire and must be carried onto the receiver
     /// config. Regression guard for the ssh pull that updated files in place.
@@ -609,7 +609,7 @@ mod tests {
     }
 
     /// On an ssh pull a single source operand with no destination implies
-    /// list-only (upstream options.c:2375-2376 / generator.c:1679). `list_only` is a
+    /// list-only (upstream options.c:2771-2772 / generator.c:2020). `list_only` is a
     /// long-form-only concern absent from the compact letter string and must be
     /// carried onto the receiver config. Regression guard for the ssh pull that
     /// rendered the flist AND wrote files.
@@ -640,8 +640,8 @@ mod tests {
     }
 
     /// On an ssh pull the local client IS the receiver and stages the temp file
-    /// itself (upstream receiver.c:413 open_tmpfile() honours tmpdir).
-    /// options.c:3106-3109 forwards --temp-dir to the remote only when am_sender,
+    /// itself (upstream receiver.c:434 open_tmpfile() honours tmpdir).
+    /// options.c:3674-3677 forwards --temp-dir to the remote only when am_sender,
     /// so on a pull it never rides the wire and must be carried onto the receiver
     /// config. Regression guard for the ssh pull that staged temps in the
     /// destination directory instead of --temp-dir.
@@ -671,8 +671,8 @@ mod tests {
     }
 
     /// On an ssh pull the local client IS the receiver and applies
-    /// --omit-dir-times itself (upstream rsync.c:719 skips a directory's mtime,
-    /// generator.c:2744 gates the retouch pass). options.c:2822-2823 packs the
+    /// --omit-dir-times itself (upstream rsync.c:745 skips a directory's mtime,
+    /// generator.c:3279 gates the retouch pass). options.c:3376-3377 packs the
     /// compact 'O' only when am_sender, so on a pull it never rides the wire and
     /// must be carried onto the receiver config. Regression guard for the ssh
     /// pull that set directory mtimes from the source.
@@ -697,8 +697,8 @@ mod tests {
     }
 
     /// On an ssh pull the local client IS the receiver and applies
-    /// --omit-link-times itself (upstream rsync.c:720 adds ATTRS_SKIP_MTIME for
-    /// a symlink). options.c:2824-2825 packs the compact 'J' only when
+    /// --omit-link-times itself (upstream rsync.c:746 adds ATTRS_SKIP_MTIME for
+    /// a symlink). options.c:3378-3379 packs the compact 'J' only when
     /// am_sender, so on a pull it never rides the wire and must be carried onto
     /// the receiver config. Regression guard for the ssh pull that set symlink
     /// mtimes from the source while the local copy executor honoured -J.
@@ -723,8 +723,8 @@ mod tests {
     }
 
     /// On an ssh pull the local client IS the receiver and applies -E itself
-    /// (upstream rsync.c:472 layers the source executability bits on the
-    /// destination mode). options.c:2868-2869 packs the compact 'E' only when
+    /// (upstream rsync.c:477 layers the source executability bits on the
+    /// destination mode). options.c:3422-3423 packs the compact 'E' only when
     /// am_sender, so on a pull it never rides the wire and must be carried onto
     /// the receiver config. Regression guard for the ssh pull that left files at
     /// their existing mode while the local copy executor honoured -E.
@@ -749,7 +749,7 @@ mod tests {
 
     /// On an ssh pull the local client IS the receiver and creates the dest-arg
     /// path chain itself. `--mkpath` is forwarded to the remote only when
-    /// am_sender (upstream options.c:3245-3246), so on a pull it never rides the
+    /// am_sender (upstream options.c:3745-3746), so on a pull it never rides the
     /// wire and must be carried onto the receiver config. Regression guard for
     /// the ssh pull that failed with "failed to create destination root ... No
     /// such file or directory" against a missing deep destination while local
@@ -764,7 +764,7 @@ mod tests {
     }
 
     /// Without `--mkpath` the receiver config leaves the flag clear, so a missing
-    /// destination parent stays a fatal error, matching upstream main.c:817-822.
+    /// destination parent stays a fatal error, matching upstream main.c:871-876.
     #[test]
     fn receiver_config_without_mkpath_stays_clear() {
         let config = ClientConfig::builder().build();
@@ -799,7 +799,7 @@ mod tests {
     }
 
     /// On an ssh push the local client IS the sender and applies `--chmod`
-    /// itself as it builds each outgoing flist entry (upstream flist.c:1970-1971
+    /// itself as it builds each outgoing flist entry (upstream flist.c:2039-2040
     /// send_file_name() -> tweak_mode()). `--chmod` is never forwarded to the
     /// remote receiver, so the generator config must carry the parsed modifiers.
     /// Regression guard for the ssh push that left files at their source mode

@@ -9,12 +9,12 @@
 //!
 //! # Upstream Reference
 //!
-//! - `flist.c:2016-2023` `send_file_name()` - sender: `rprintf(FERROR_XFER, "[%s]
+//! - `flist.c:2089-2096` `send_file_name()` - sender: `rprintf(FERROR_XFER, "[%s]
 //!   cannot convert filename: %s (%s)\n", who_am_i(), f_name(file, fbuf),
 //!   strerror(errno))`.
-//! - `flist.c:1065-1069` `recv_file_entry()` - receiver: same message via
+//! - `flist.c:1086-1090` `recv_file_entry()` - receiver: same message via
 //!   `rprintf(FERROR_UTF8, ...)`.
-//! - `log.c:476-499` `rwrite()` - the sink escapes the line through
+//! - `log.c:666-691` `rwrite()` - the sink escapes the line through
 //!   `filtered_fwrite()`; `logging::escape` is oc's single port of it.
 
 /// Formats the upstream `cannot convert filename` diagnostic for `name_bytes`.
@@ -22,7 +22,7 @@
 /// `role` is the `who_am_i()` token: `"sender"`, `"receiver"`, or `"Receiver"`
 /// before the fork. The name is left raw: upstream passes it to `rprintf()`
 /// unescaped and `rwrite()` escapes the whole line once at the sink
-/// (log.c:476-499), so the caller emits the result through a sink that escapes
+/// (log.c:666-691), so the caller emits the result through a sink that escapes
 /// it. The parenthetical is
 /// `strerror(EILSEQ)` - the errno `iconv(3)` sets when a byte sequence has no
 /// representation in the target charset.
@@ -36,7 +36,7 @@ pub fn cannot_convert_filename_message(role: &str, name_bytes: &[u8]) -> Vec<u8>
 ///
 /// The default is a process that knows neither: the quoted name alone.
 ///
-/// upstream: util1.c:1528-1558
+/// upstream: util1.c:1650-1680
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FullFname {
     dir: String,
@@ -52,7 +52,7 @@ impl FullFname {
     }
 
     /// Quotes the raw `name`. An absolute one gets no directory
-    /// (util1.c:1540).
+    /// (util1.c:1662).
     fn render(&self, name: &[u8]) -> Vec<u8> {
         let mut out = vec![b'"'];
         if !name.starts_with(b"/") {
@@ -77,10 +77,10 @@ impl FullFname {
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:2033-2037` `send_file_name()` - sender: `rprintf(FERROR_XFER, "[%s]
+/// - `flist.c:2106-2110` `send_file_name()` - sender: `rprintf(FERROR_XFER, "[%s]
 ///   cannot convert symlink data for: %s (%s)\n", who_am_i(),
 ///   full_fname(fbuf), strerror(errno))`.
-/// - `flist.c:1540-1545` `recv_file_entry()` - receiver: same message via
+/// - `flist.c:1563-1568` `recv_file_entry()` - receiver: same message via
 ///   `full_fname(thisname)`.
 #[must_use]
 pub fn cannot_convert_symlink_message(role: &str, name_bytes: &[u8], fname: &FullFname) -> Vec<u8> {
@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn message_carries_the_name_raw_for_the_sink_to_escape() {
-        // WHY: upstream escapes once, at rwrite() (log.c:476-499). A name
+        // WHY: upstream escapes once, at rwrite() (log.c:666-691). A name
         // escaped here as well would be escaped twice at the sink.
         let msg = cannot_convert_filename_message("sender", b"caf\xe9.txt");
         assert!(
@@ -179,7 +179,7 @@ mod tests {
         assert!(msg.ends_with(b")"));
     }
 
-    /// Without `-8` in the C locale, log.c:499 `filtered_fwrite(.., 1, ..)`
+    /// Without `-8` in the C locale, log.c:691 `filtered_fwrite(.., 1, ..)`
     /// escapes a high byte and a control byte, and passes a tab.
     #[test]
     fn printed_name_escapes_high_and_control_bytes() {
@@ -191,7 +191,7 @@ mod tests {
         );
     }
 
-    /// log.c:288-289 escapes the backslash of a literal `\#ddd` in a name, so
+    /// log.c:425-426 escapes the backslash of a literal `\#ddd` in a name, so
     /// the printed line cannot be mistaken for an escape. The former
     /// protocol-local escaper printed `a\#123b` unchanged here.
     #[test]
@@ -204,8 +204,8 @@ mod tests {
         );
     }
 
-    /// With `-8`, log.c:499 passes `use_isprint = 0`: a high byte outside
-    /// 0x80-0x9F prints raw and a C1 byte is still escaped (log.c:290-291). The
+    /// With `-8`, log.c:691 passes `use_isprint = 0`: a high byte outside
+    /// 0x80-0x9F prints raw and a C1 byte is still escaped (log.c:427-428). The
     /// former protocol-local escaper ignored `-8` and escaped both.
     #[test]
     fn printed_name_honours_eight_bit_output() {

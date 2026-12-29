@@ -83,9 +83,9 @@ impl ClientConfig {
     /// Reports whether the user explicitly requested `--super`.
     ///
     /// Mirrors upstream's `am_root > 1` state, which only an explicit `--super`
-    /// sets (option table, `options.c:671`), not merely running as root. The
+    /// sets (option table, `options.c:703`), not merely running as root. The
     /// remote-invocation builder forwards `--super` on a push under this
-    /// condition, matching `options.c:3093`.
+    /// condition, matching `options.c:3588`.
     #[must_use]
     #[doc(alias = "--super")]
     pub const fn super_user(&self) -> bool {
@@ -95,7 +95,7 @@ impl ClientConfig {
     /// Reports `--super` (`Some(true)`), `--no-super` (`Some(false)`) or
     /// neither (`None`, the euid decides).
     ///
-    /// upstream: options.c:671-672, main.c:1877 `am_root = our_uid == ROOT_UID`.
+    /// upstream: options.c:703-704, main.c:2090 `am_root = our_uid == ROOT_UID`.
     #[must_use]
     #[doc(alias = "--no-super")]
     pub const fn super_mode(&self) -> Option<bool> {
@@ -123,7 +123,7 @@ impl ClientConfig {
     /// Returns the access-time preservation level (0 = off, 1 = `-U`, 2 = `-UU`).
     ///
     /// Level 2 doubles the compact `U` letter in the server flag string,
-    /// matching upstream `options.c:2922-2926`.
+    /// matching upstream `options.c:3411-3415`.
     #[must_use]
     pub const fn preserve_atimes_level(&self) -> u8 {
         self.preserve_atimes
@@ -194,7 +194,7 @@ impl ClientConfig {
     /// 2 = `-XX`).
     ///
     /// Level 2 doubles the compact `X` letter in the server flag string,
-    /// matching upstream `options.c:2939-2945`.
+    /// matching upstream `options.c:3428-3434`.
     #[cfg(all(any(unix, windows), feature = "xattr"))]
     #[must_use]
     pub const fn preserve_xattrs_level(&self) -> u8 {
@@ -216,7 +216,7 @@ impl ClientConfig {
     }
 
     /// Returns the `-H` count: 2 (`-HH`) doubles the `H` letter sent to a
-    /// remote peer (upstream options.c:2909-2913).
+    /// remote peer (upstream options.c:3398-3402).
     #[must_use]
     pub const fn preserve_hard_links_level(&self) -> u8 {
         self.preserve_hard_links
@@ -251,7 +251,7 @@ impl ClientConfig {
 
     /// Reports whether `--drop-D` withholds device/special creation.
     ///
-    /// upstream: generator.c:2072.
+    /// upstream: generator.c:2475.
     #[must_use]
     #[doc(alias = "--drop-D")]
     pub const fn drop_devices(&self) -> bool {

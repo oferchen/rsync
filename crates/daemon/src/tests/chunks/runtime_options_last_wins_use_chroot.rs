@@ -1,7 +1,7 @@
 /// A `use chroot` directive repeated inside one module section keeps its last
 /// value instead of failing the load.
 ///
-/// upstream: loadparm.c:498-592 do_parameter() has no duplicate check, so
+/// upstream: loadparm.c:516-610 do_parameter() has no duplicate check, so
 /// rsync 3.5.1 starts and serves the module with `use chroot = no`.
 #[test]
 fn runtime_options_last_wins_use_chroot() {

@@ -83,7 +83,7 @@ where
     /// `Some(_)` when the `zstdmt` Cargo feature is disabled returns
     /// `Unsupported` so callers can fall back gracefully.
     ///
-    /// upstream: token.c:752 `send_zstd_token()`, options.c:93.
+    /// upstream: token.c:752 `send_zstd_token()`, options.c:98.
     pub fn with_sink_workers(
         sink: W,
         level: CompressionLevel,

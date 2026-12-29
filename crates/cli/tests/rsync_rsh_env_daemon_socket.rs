@@ -1,8 +1,8 @@
 //! `RSYNC_RSH` never routes a daemon operand through a remote shell.
 //!
-//! upstream: options.c:840 - only `-e`/`--rsh` sets `shell_cmd`. main.c:1505
-//! and main.c:1539 choose `daemon_connection = shell_cmd ? 1 : -1`, and
-//! main.c:540-542 reads `RSYNC_RSH` only inside `do_cmd()`, as the default
+//! upstream: options.c:889 - only `-e`/`--rsh` sets `shell_cmd`. main.c:1633
+//! and main.c:1667 choose `daemon_connection = shell_cmd ? 1 : -1`, and
+//! main.c:562-564 reads `RSYNC_RSH` only inside `do_cmd()`, as the default
 //! command for a remote shell that is being spawned anyway.
 //!
 //! Measured against rsync 3.5.2 with `RSYNC_RSH` set to a script and no `-e`:
@@ -112,7 +112,7 @@ fn rsync_rsh_env_alone_dials_the_daemon_port() {
 }
 
 /// An explicit `-e` reaches the daemon through the remote shell, with the
-/// command line upstream builds (main.c:620-628), and dials nothing.
+/// command line upstream builds (main.c:642-650), and dials nothing.
 #[test]
 fn explicit_rsh_carries_the_daemon_connection() {
     for operand in DAEMON_OPERANDS {

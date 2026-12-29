@@ -12,7 +12,7 @@ impl RuntimeOptions {
     /// `None` means the listener uses upstream's default of 5.
     ///
     /// upstream: daemon-parm.txt:12 `INTEGER listen_backlog 5`, passed to
-    /// `listen()` at socket.c:716.
+    /// `listen()` at socket.c:717.
     pub(crate) fn listen_backlog(&self) -> Option<u32> {
         self.listen_backlog
     }
@@ -23,7 +23,7 @@ impl RuntimeOptions {
     /// list of TCP/IP socket options applied to the daemon listener socket
     /// (e.g., `TCP_NODELAY`, `SO_KEEPALIVE`, `SO_SNDBUF=65536`).
     pub(crate) fn socket_options(&self) -> Option<&str> {
-        // upstream: socket.c:607-610 - `if (sockopts) set_socket_options(s,
+        // upstream: socket.c:608-611 - `if (sockopts) set_socket_options(s,
         // sockopts); else set_socket_options(s, lp_socket_options());`
         self.sockopts.as_deref().or(self.socket_options.as_deref())
     }
@@ -40,7 +40,7 @@ impl RuntimeOptions {
 
     /// Returns whether incoming connections require a PROXY protocol header.
     ///
-    /// upstream: clientserver.c:1453-1456 `start_daemon()` - checked before any
+    /// upstream: clientserver.c:1537-1542 `start_daemon()` - checked before any
     /// other client data is read.
     #[allow(dead_code)] // REASON: accessor for daemon listener; wired when async daemon starts
     pub(crate) fn proxy_protocol(&self) -> bool {
@@ -51,7 +51,7 @@ impl RuntimeOptions {
     /// connections.
     ///
     /// upstream: daemon-parm.txt:4 `daemon chroot`, applied per connection in
-    /// `start_daemon()` (clientserver.c:1470-1495) before the `daemon gid` /
+    /// `start_daemon()` (clientserver.c:1566-1592) before the `daemon gid` /
     /// `daemon uid` drop. Deviation from upstream: oc applies it once, before
     /// the accept loop. The accept loop destructures the field directly; this accessor is kept
     /// for callers that hold an opaque `&RuntimeOptions` (e.g. test
@@ -69,7 +69,7 @@ impl RuntimeOptions {
     /// `apply_verbosity` at startup to seed the thread-local
     /// `logging::VerbosityConfig` so subsequent `info_gte` / `debug_gte`
     /// checks gate log output per upstream's `set_output_verbosity()`
-    /// semantics (upstream: options.c:2224).
+    /// semantics (upstream: options.c:2508).
     pub(crate) fn verbosity(&self) -> u8 {
         self.verbosity
     }
@@ -156,7 +156,7 @@ impl RuntimeOptions {
 
     /// Daemon-wide `timeout`, bounding the pre-module handshake phase.
     ///
-    /// upstream: clientserver.c:1451 reads `lp_timeout(-1)`; `None` is its
+    /// upstream: clientserver.c:1535 reads `lp_timeout(-1)`; `None` is its
     /// `timeout <= 0` arm, which falls back to `DAEMON_HANDSHAKE_TIMEOUT`.
     pub(super) fn daemon_timeout(&self) -> Option<NonZeroU64> {
         self.daemon_timeout

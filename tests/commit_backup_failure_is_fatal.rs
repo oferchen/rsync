@@ -1,7 +1,7 @@
 //! A commit-path backup that cannot be placed must STOP the transfer with
 //! `RERR_FILEIO` (11), not skip the file and carry on.
 //!
-//! upstream `rsync.c:897-900`, `finish_transfer()`:
+//! upstream `rsync.c:956-959`, `finish_transfer()`:
 //!
 //! ```text
 //! if (make_backups > 0 && overwriting_basis) {
@@ -10,13 +10,13 @@
 //!                 exit_cleanup(RERR_FILEIO);
 //! ```
 //!
-//! `_exit_cleanup()` is `NORETURN` (`cleanup.c:103`), so this is an abort, and
+//! `_exit_cleanup()` is `NORETURN` (`cleanup.c:119`), so this is an abort, and
 //! the errno never enters the decision - `EACCES` is as fatal as anything else.
 //! The code is 11 rather than the 23 a per-file error would produce because
-//! `cleanup.c:113-117` keeps the first code handed to `exit_cleanup()`, and the
-//! `RERR_PARTIAL` fallback at `cleanup.c:210-218` is guarded on
+//! `cleanup.c:129-134` keeps the first code handed to `exit_cleanup()`, and the
+//! `RERR_PARTIAL` fallback at `cleanup.c:229-237` is guarded on
 //! `exit_code == 0`. Contrast the per-file failure oc already matched: a denied
-//! `mkstemp()` (`receiver.c:465-468`) is reported and `recv_files()` moves on.
+//! `mkstemp()` (`receiver.c:486-489`) is reported and `recv_files()` moves on.
 //!
 //! Why the abort is the half that matters: `make_backup()` is what preserves
 //! the destination's pre-image. A receiver that treats "the backup could not be
@@ -101,7 +101,7 @@ struct Fixture {
 /// pre-image to back up.
 ///
 /// The backup lives at `dst/bak/sub/fNN` (upstream clears the suffix when a
-/// `--backup-dir` is named, `options.c:2447-2448`). Nesting the files one level
+/// `--backup-dir` is named, `options.c:2918-2919`). Nesting the files one level
 /// down is load-bearing: the step that fails is the leaf `mkdir` of
 /// `dst/bak/sub`, so top-level files would need no new backup subdirectory and
 /// the fixture would never fail.
@@ -191,7 +191,7 @@ fn a_failed_commit_backup_aborts_with_file_io() {
     );
 
     // The abort half. Upstream stops at the FIRST unplaceable backup
-    // (rsync.c:900 -> NORETURN cleanup.c:103), so the last file in the batch is
+    // (rsync.c:959 -> NORETURN cleanup.c:119), so the last file in the batch is
     // never reached. Treating the failure as a per-file skip instead reports
     // one line per file and leaves the transfer running against a backup area
     // already known to be unusable.
@@ -210,7 +210,7 @@ fn a_failed_commit_backup_aborts_with_file_io() {
 
     // The exit-code half. 11 (RERR_FILEIO), not the 23 (RERR_PARTIAL) a
     // per-file error accumulates: upstream hands 11 straight to exit_cleanup()
-    // (rsync.c:900) and cleanup.c:210-218 only reaches for 23 when no code has
+    // (rsync.c:959) and cleanup.c:229-237 only reaches for 23 when no code has
     // been claimed. Measured identical against rsync 3.5.1 on this fixture.
     assert_eq!(status, Some(11), "stderr was: {stderr}");
 

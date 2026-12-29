@@ -100,7 +100,7 @@ impl Lz4TokenEncoder {
             // The chunk flush below writes DEFLATED_DATA to the wire, so any
             // open token run has to be closed first. Upstream never faces this
             // ordering choice: send_compressed_token() writes the run
-            // (token.c:945-961) and the literal data (token.c:965-993) in ONE
+            // (token.c:944-960) and the literal data (token.c:965-993) in ONE
             // call, so a run is always on the wire before the literal that
             // follows it.
             self.flush_pending_token_run(writer)?;
@@ -112,7 +112,7 @@ impl Lz4TokenEncoder {
     /// Emits the pending token run, if any, and records that the literal data
     /// which follows opens a fresh run.
     ///
-    /// upstream: token.c:943 - `last_token == -2` is the state meaning "the run
+    /// upstream: token.c:942 - `last_token == -2` is the state meaning "the run
     /// is closed"; the next token starts a new one at `run_start = token`
     /// without re-emitting the run just written.
     fn flush_pending_token_run<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
@@ -129,7 +129,7 @@ impl Lz4TokenEncoder {
     /// literal data, matching upstream's ordering: `[prev_token_run]
     /// [DEFLATED_DATA...]` within each `send_compressed_token()` call.
     ///
-    /// upstream: token.c lines 935-995
+    /// upstream: token.c lines 935-994
     pub(super) fn send_block_match<W: Write>(
         &mut self,
         writer: &mut W,
@@ -138,14 +138,14 @@ impl Lz4TokenEncoder {
         let token = block_index as i32;
         let has_literals = !self.literal_buf.is_empty();
 
-        // upstream: token.c lines 935-961 - same run encoding as zlib/zstd
+        // upstream: token.c lines 935-960 - same run encoding as zlib/zstd
         if self.last_token == -1 || self.last_token == -2 {
-            // upstream: token.c lines 965-995 - compress and emit literals
+            // upstream: token.c lines 965-994 - compress and emit literals
             self.compress_and_emit(writer)?;
             self.run_start = token;
         } else if has_literals || token != self.last_token + 1 || token >= self.run_start + 65536 {
             self.write_token_run(writer)?;
-            // upstream: token.c lines 965-995 - compress and emit literals
+            // upstream: token.c lines 965-994 - compress and emit literals
             self.compress_and_emit(writer)?;
             self.run_start = token;
         }
@@ -159,7 +159,7 @@ impl Lz4TokenEncoder {
     /// Writes the final token run (if any), flushes pending literals, and
     /// emits END_FLAG.
     ///
-    /// upstream: token.c lines 996-999
+    /// upstream: token.c lines 995-998
     pub(super) fn finish<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
         self.flush_pending_token_run(writer)?;
         self.compress_and_emit(writer)?;
@@ -180,7 +180,7 @@ impl Lz4TokenEncoder {
     /// during `send_literal`. Most data will already have been emitted
     /// eagerly; this handles the tail.
     ///
-    /// upstream: token.c lines 965-995 - LZ4_compress_default with halving retry
+    /// upstream: token.c lines 965-994 - LZ4_compress_default with halving retry
     fn compress_and_emit<W: Write>(&mut self, writer: &mut W) -> io::Result<()> {
         while !self.literal_buf.is_empty() {
             self.compress_one_chunk(writer)?;
@@ -299,7 +299,7 @@ impl DeflateSink for Lz4Deflate {
     }
 
     fn decompress_step(&mut self, output: &mut Vec<u8>) -> io::Result<bool> {
-        // upstream: token.c line 1044 - LZ4_decompress_safe
+        // upstream: token.c line 1043 - LZ4_decompress_safe
         let decompressed_len =
             block::decompress_into(&self.compressed_input_buf, &mut self.scratch).map_err(|e| {
                 io::Error::new(
@@ -339,7 +339,7 @@ impl Lz4TokenDecoder {
     ///
     /// A thin blocking driver over the shared sans-io decode state machine.
     ///
-    /// upstream: token.c:recv_compressed_token() lines 1011-1059 (SUPPORT_LZ4)
+    /// upstream: token.c:recv_compressed_token() lines 1010-1058 (SUPPORT_LZ4)
     pub(super) fn recv_token<R: Read>(&mut self, reader: &mut R) -> io::Result<CompressedToken> {
         drive_sync(&mut self.core, &mut self.deflate, reader)
     }
@@ -485,7 +485,7 @@ mod tests {
     /// pair. Literals must be emitted as DEFLATED_DATA blocks BEFORE the next
     /// token run, not eagerly before the previous token run completes.
     ///
-    /// upstream: token.c lines 935-995 - token run then literal compression
+    /// upstream: token.c lines 935-994 - token run then literal compression
     #[test]
     fn lz4_wire_format_ordering() {
         let mut encoder = Lz4TokenEncoder::new();

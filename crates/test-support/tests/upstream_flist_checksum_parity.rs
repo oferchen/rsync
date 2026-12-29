@@ -1,10 +1,10 @@
 //! oc's `--checksum` file list must be byte-identical to upstream rsync's.
 //!
 //! Under `-c` the sender stores each regular file's whole-file digest in its
-//! flist entry (upstream: flist.c:1819 make_file() calling checksum.c:419
-//! file_checksum(), written by flist.c:1228 send_file_entry()), and the
+//! flist entry (upstream: flist.c:1884 make_file() calling checksum.c:513
+//! file_checksum(), written by flist.c:1251 send_file_entry()), and the
 //! receiver skips a file only when its own digest of the basis equals that
-//! sum (generator.c:639 quick_check_ok()). oc hashes the files of each list
+//! sum (generator.c:722 quick_check_ok()). oc hashes the files of each list
 //! and sub-list in one parallel batch before encoding them, so this test pins
 //! that batching to the exact upstream bytes.
 //!
@@ -37,7 +37,7 @@ use test_support::{UpstreamVersion, require_upstream_rsync, upstream_compat_enab
 
 const FIXED_MTIME_SECS: i64 = 1_700_000_000;
 
-/// `MSG_DATA` multiplex tag (upstream: rsync.h:211 `MPLEX_BASE`).
+/// `MSG_DATA` multiplex tag (upstream: rsync.h:213 `MPLEX_BASE`).
 const MPLEX_DATA: u8 = 7;
 
 /// Source content, basis content, and whether the basis is backdated.
@@ -136,7 +136,7 @@ const STATS_FIELD_WIDTH: usize = 3;
 
 /// Zeroes the run-dependent fields of the sender's stats block, which ends
 /// the stream just before the one-byte `NDX_DONE` goodbye (upstream:
-/// main.c:350-358 handle_stats(), main.c:933-935 read_final_goodbye()):
+/// main.c:372-380 handle_stats(), main.c:990-992 read_final_goodbye()):
 /// `total_read` and `total_written` count multiplex headers, whose number
 /// follows flush timing (upstream against itself varies here), and
 /// `flist_buildtime` and `flist_xfertime` are wall-clock milliseconds.

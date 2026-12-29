@@ -70,7 +70,7 @@ impl ClientEventKind {
     /// up-to-date (quick-check match) entry is still counted here but stays
     /// silent under `--progress`/`-P`.
     ///
-    /// upstream: progress.c:70-131 rprint_progress()
+    /// upstream: progress.c:74-147 rprint_progress()
     pub const fn is_progress(&self) -> bool {
         matches!(
             self,
@@ -91,7 +91,7 @@ impl ClientEventKind {
     ///
     /// Upstream only counts `ITEM_TRANSFER` entries (regular file data) into
     /// `stats.xferred_files` and only those emit a progress block
-    /// (receiver.c:975 `stats.xferred_files++` sits *after* the
+    /// (receiver.c:1049 `stats.xferred_files++` sits *after* the
     /// `!(iflags & ITEM_TRANSFER)` early-continue that handles directories,
     /// symlinks, devices and specials). So a symlink, device, FIFO, hard link
     /// or directory is walked (counted in the `to-chk` denominator via
@@ -205,7 +205,7 @@ impl ClientEvent {
         let created = match &action {
             // Honour the explicit `was_created` bit for every action whose
             // record represents an entry that may either be newly created
-            // OR re-pointed/updated in place. upstream: log.c:853-854 -
+            // OR re-pointed/updated in place. upstream: log.c:1048-1049 -
             // `(iflags & ITEM_IS_NEW)` flips slots 2-10 to `+`; that bit is
             // only set by the generator when the destination did not exist
             // (`statret < 0`). The renderer mirrors that gate via
@@ -221,10 +221,10 @@ impl ClientEvent {
             // mkdirs set `.with_creation(true)`, while a directory reconstructed
             // from a `--copy-dest` basis records a change set without creation so
             // its row stays `cd` + blank instead of `cd+++++++++`.
-            // upstream: generator.c:1334-1339 - the copy-dest match itemizes with
+            // upstream: generator.c:1612-1617 - the copy-dest match itemizes with
             // ITEM_LOCAL_CHANGE, never ITEM_IS_NEW.
             | LocalCopyAction::DirectoryCreated => was_created,
-            // upstream: generator.c:1215 itemizes the copy-dest reconstruction
+            // upstream: generator.c:1489 itemizes the copy-dest reconstruction
             // with statret == 0 (the basis was stat'd successfully), so
             // ITEM_IS_NEW is never set and attribute slots are never `+`.
             LocalCopyAction::ReferenceCopied
@@ -305,7 +305,7 @@ impl ClientEvent {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1318` - `list_file_entry()` per-entry render
+    /// - `generator.c:1633` - `list_file_entry()` per-entry render
     #[must_use]
     pub fn from_list_only_entry(relative_path: PathBuf, metadata: ClientEntryMetadata) -> Self {
         let kind = match metadata.kind() {
@@ -389,9 +389,9 @@ impl ClientEvent {
     /// Returns the entry's name as the sender prints it.
     ///
     /// Under `--relative` rsync's sender keeps the leading `/` of an absolute
-    /// operand in every name it logs (upstream: flist.c:2887-2888,
-    /// flist.c:3070), while [`Self::relative_path`] is the receiver's stripped
-    /// form (flist.c:3316-3319). The two are equal for every other entry.
+    /// operand in every name it logs (upstream: flist.c:2964-2965,
+    /// flist.c:3162), while [`Self::relative_path`] is the receiver's stripped
+    /// form (flist.c:3408-3411). The two are equal for every other entry.
     #[must_use]
     pub fn sender_name(&self) -> Cow<'_, Path> {
         if self.sender_name_rooted {
@@ -417,7 +417,7 @@ impl ClientEvent {
 
     /// Returns the hard-link group leader's transfer-relative name for a
     /// remote-pull hard-link follower, which `%L` renders as ` => <leader>`
-    /// (upstream `log.c:760-763`). `None` for every other event, including a
+    /// (upstream `log.c:955-958`). `None` for every other event, including a
     /// local-copy hard link, whose leader travels through the metadata
     /// `symlink_target` slot instead.
     #[must_use]
@@ -451,7 +451,7 @@ impl ClientEvent {
     /// or `None` for an event of the in-process local engine, which has no
     /// wire to count.
     ///
-    /// upstream: log.c:789-796 - `%b` and `%c` are the logging role's
+    /// upstream: log.c:984-991 - `%b` and `%c` are the logging role's
     /// `total_data_written` / `total_data_read` deltas since
     /// `remember_initial_stats()`, so under `-z` they count compressed bytes.
     #[must_use]
@@ -523,8 +523,8 @@ impl ClientEvent {
     /// do not advance `xfr#` - matching upstream's silent second run. They
     /// surface only with `-vv`/`-i`.
     ///
-    /// upstream: hlink.c:229-240, generator.c:1190-1191/1304-1306,
-    /// rsync.c:824-828 - the generator records these as "is uptodate" without
+    /// upstream: hlink.c:229-240, generator.c:1465-1466/1619-1621,
+    /// rsync.c:868-872 - the generator records these as "is uptodate" without
     /// opening a receiver progress block.
     #[must_use]
     pub fn is_uptodate(&self) -> bool {
@@ -550,8 +550,8 @@ impl ClientEvent {
     /// Returns whether upstream's generator writes this entry's line itself, the
     /// moment it checks the entry, instead of itemizing it to the sender.
     ///
-    /// upstream: generator.c:1191,1305 and rsync.c:828 write `is uptodate`, and
-    /// recv_generator() the skip notices (generator.c:1769,1798,2122,2130,2138),
+    /// upstream: generator.c:1466,1620 and rsync.c:872 write `is uptodate`, and
+    /// recv_generator() the skip notices (generator.c:2183,2212,2566,2574,2582),
     /// with rprintf(); log.c:log_delete() sends a deletion as its own
     /// MSG_DELETED. Every other entry is itemized to the sender, which logs it
     /// when it reaches that entry (sender.c:send_files()).
@@ -598,7 +598,7 @@ impl ClientEvent {
     /// Returns whether this entry opens a per-file progress block.
     ///
     /// Only a regular-file transfer that actually moves data does; every other
-    /// entry is checked without printing progress. upstream: receiver.c:918-940 -
+    /// entry is checked without printing progress. upstream: receiver.c:992-1014 -
     /// `recv_files()` prints the progress block for each `ITEM_TRANSFER` file.
     #[must_use]
     pub fn opens_progress_block(&self) -> bool {
@@ -806,7 +806,7 @@ mod tests {
 
     #[test]
     fn client_event_kind_is_progress_returns_true_for_directory_created() {
-        // upstream: stats.num_files counts directories (flist.c:3087), so they
+        // upstream: stats.num_files counts directories (flist.c:3179), so they
         // belong in the `to-chk` denominator even though they never transfer.
         assert!(ClientEventKind::DirectoryCreated.is_progress());
     }
@@ -815,7 +815,7 @@ mod tests {
     fn client_event_kind_is_transfer_only_for_regular_data() {
         assert!(ClientEventKind::DataCopied.is_transfer());
         assert!(ClientEventKind::ReferenceCopied.is_transfer());
-        // upstream: receiver.c:975 `stats.xferred_files++` sits after the
+        // upstream: receiver.c:1049 `stats.xferred_files++` sits after the
         // `!(iflags & ITEM_TRANSFER)` continue, so symlinks, directories,
         // devices, FIFOs and hard links are walked but never advance `xfr#`
         // nor print a per-file progress block.

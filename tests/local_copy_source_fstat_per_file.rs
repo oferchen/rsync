@@ -1,8 +1,8 @@
 //! One stat of the opened source per file on a local copy.
 //!
-//! upstream: `sender.c:738` - `send_files()` stats each opened source once
+//! upstream: `sender.c:790` - `send_files()` stats each opened source once
 //! (`do_fstat`) and sizes the transfer from that. The receiver's own
-//! descriptor stats (`receiver.c:232`, `:1162`) need an existing basis, which
+//! descriptor stats (`receiver.c:253`, `:1303`) need an existing basis, which
 //! a fresh destination does not have.
 
 #![cfg(target_os = "linux")]

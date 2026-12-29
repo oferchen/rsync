@@ -8,8 +8,8 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/main.c:753` - `do_stat(dest_path)` follows the link.
-//! - `rsync-3.5.2/main.c:775-781` - `change_dir()` enters the directory.
+//! - `main.c:782` - `do_stat(dest_path)` follows the link.
+//! - `main.c:807-813` - `change_dir()` enters the directory.
 
 use engine::local_copy::{
     LocalCopyError, LocalCopyExecution, LocalCopyOptions, LocalCopyPlan, LocalCopyReport,
@@ -266,7 +266,7 @@ mod attributes {
     }
 
     /// `--chmod=D644` takes the search permission from the root, so nothing
-    /// below it can be written (generator.c:1932-1949). root is not locked out.
+    /// below it can be written (generator.c:2331-2350). root is not locked out.
     #[test]
     fn a_root_that_loses_its_search_permission_receives_nothing() {
         let fx = fixture();

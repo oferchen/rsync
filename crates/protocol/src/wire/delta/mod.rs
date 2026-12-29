@@ -17,7 +17,7 @@
 //!
 //! References:
 //! - `token.c:simple_send_token()` lines 317-331
-//! - `io.c:write_int()` line 2380
+//! - `io.c:write_int()` line 2515
 //!
 //! ## Submodules
 //!

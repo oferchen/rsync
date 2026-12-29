@@ -3,18 +3,18 @@
 //! 3.5.2 counts.
 //!
 //! upstream:
-//! - generator.c:386-390 delete_in_dir() hands a candidate to
+//! - generator.c:412-416 delete_in_dir() hands a candidate to
 //!   remember_delete() whenever `delete_during == 2`; no other option changes
-//!   that, and generator.c:372-377 passes over a mount point first.
-//! - generator.c:2991-2992 do_delayed_deletions() replays the remembered
+//!   that, and generator.c:398-403 passes over a mount point first.
+//! - generator.c:3449-3450 do_delayed_deletions() replays the remembered
 //!   names through delete_item() after the last file has landed, so the cap
-//!   (delete.c:217-220) is spent in replay order and every `*deleting` row
+//!   (delete.c:307-311) is spent in replay order and every `*deleting` row
 //!   follows every transfer row.
-//! - delete.c:158-163 delete_dir_contents() calls delete_item() on a
+//! - delete.c:232-244 delete_dir_contents() calls delete_item() on a
 //!   subdirectory whatever emptying it returned: at the cap that is one more
 //!   `skipped_deletes`, below it the rmdir fails ENOTEMPTY and names the
-//!   directory a second time (delete.c:259-263).
-//! - generator.c:2996-3001 reports the skipped total once, exit 25.
+//!   directory a second time (delete.c:368-372).
+//! - generator.c:3454-3459 reports the skipped total once, exit 25.
 //!
 //! Every row runs with the same binary on both ends - once rsync 3.5.2, once
 //! oc-rsync - pushing and pulling over a remote shell and a daemon, comparing
@@ -57,7 +57,7 @@ struct Row {
     flags: &'static [&'static str],
     /// rsync 3.5.2's exit code, asserted so a row cannot pass vacuously. A
     /// client pushing to a daemon exits 0 whatever this says: it has no child
-    /// whose status to take (main.c:1158-1163), and the cap is the server's.
+    /// whose status to take (main.c:1256-1261), and the cap is the server's.
     exit: i32,
     /// A line rsync 3.5.2 prints, and how many times.
     line: &'static str,
@@ -300,7 +300,7 @@ fn is_delete_line(line: &str) -> bool {
 /// each group keeping its order.
 ///
 /// A `--delete-during` generator sends its deletions as messages and its
-/// itemize rows as data (log.c:866 `MSG_DELETED`), so how the two interleave on
+/// itemize rows as data (log.c:1061 `MSG_DELETED`), so how the two interleave on
 /// the client is up to the I/O buffer, not the option under test.
 fn without_interleaving((exit, stdout, stderr, tree): Outcome) -> Outcome {
     let (mut deletes, rows): (Vec<_>, Vec<_>) =
@@ -375,8 +375,8 @@ fn delete_delay_defers_and_caps_like_rsync_3_5_2() {
 }
 
 /// A pushed `--max-delete=0` reaches the far end as `--max-delete=-1`
-/// (options.c:3067-3072), which every receiver reads as "no deletions"
-/// (options.c:2363-2366). Each implementation is put at each end in turn:
+/// (options.c:3562-3567), which every receiver reads as "no deletions"
+/// (options.c:2759-2762). Each implementation is put at each end in turn:
 /// the outcome is rsync 3.5.2's own, and nothing is deleted.
 #[test]
 fn a_pushed_max_delete_zero_holds_between_rsync_3_5_2_and_oc() {
@@ -521,8 +521,8 @@ fn run_across_mounts(
 /// `-x` keeps a mount point and everything above it; `--delete-delay` still
 /// waits for the end of the run to remove the rest.
 ///
-/// upstream: generator.c:372-377 leaves `mnt` alone while the directory is
-/// scanned; delete.c:144-152 lets `xd/mnt2` pin `xd` when the replay reaches it.
+/// upstream: generator.c:398-403 leaves `mnt` alone while the directory is
+/// scanned; delete.c:206-214 lets `xd/mnt2` pin `xd` when the replay reaches it.
 #[cfg(target_os = "linux")]
 #[test]
 fn delete_delay_defers_across_mount_points_like_rsync_3_5_2() {

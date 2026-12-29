@@ -1,9 +1,9 @@
 //! Client stderr escapes control bytes as rsync 3.5.2 does.
 //!
-//! upstream: log.c:499 `rwrite()` sends every FERROR line through
+//! upstream: log.c:691 `rwrite()` sends every FERROR line through
 //! `filtered_fwrite()` - for a client without `-8` after the `ic_chck` check of
-//! log.c:463-496 - which writes C0 (tab excepted), DEL and the C1 controls as
-//! `\#ooo` (log.c:276-293). A refused `--filter` rule echoes operator text, so
+//! log.c:653-688 - which writes C0 (tab excepted), DEL and the C1 controls as
+//! `\#ooo` (log.c:418-430). A refused `--filter` rule echoes operator text, so
 //! a VT in it prints as `\#013` both in the `'%c'` detail and in the echoed
 //! rule (exclude.c:1376).
 //!
@@ -81,7 +81,7 @@ fn a_vt_in_a_refused_filter_rule_is_escaped_like_upstream() {
     assert_refusal_matches_upstream(b"+\x0bfoo", &[]);
 }
 
-/// `-8` closes `ic_chck` (rsync.c:96) but log.c:499 still passes the line to
+/// `-8` closes `ic_chck` (rsync.c:101) but log.c:691 still passes the line to
 /// `filtered_fwrite()`, which escapes C0 bytes whatever `use_isprint` says.
 #[test]
 fn a_vt_in_a_refused_filter_rule_is_escaped_under_eight_bit_output() {
@@ -201,20 +201,20 @@ fn unreadable_file(src: &Path) {
     fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("chmod 000");
 }
 
-/// flist.c:1684 `rprintf(FERROR_XFER, "symlink has no referent: %s\n", ..)`
-/// goes through log.c:476, so rsync 3.5.2 prints `.../dang\#001ling`.
+/// flist.c:1743 `rprintf(FERROR_XFER, "symlink has no referent: %s\n", ..)`
+/// goes through log.c:666, so rsync 3.5.2 prints `.../dang\#001ling`.
 #[test]
 fn a_dangling_symlink_under_copy_links_is_escaped_like_upstream() {
     assert_local_copy_matches_upstream(dangling_symlink, &["-L"]);
 }
 
-/// flist.c:2385 `rsyserr(FERROR_XFER, errno, "opendir %s failed", ..)`.
+/// flist.c:2462 `rsyserr(FERROR_XFER, errno, "opendir %s failed", ..)`.
 #[test]
 fn an_unreadable_directory_is_escaped_like_upstream() {
     assert_local_copy_matches_upstream(unreadable_directory, &[]);
 }
 
-/// sender.c:728 `rsyserr(FERROR_XFER, errno, "send_files failed to open %s", ..)`.
+/// sender.c:811 `rsyserr(FERROR_XFER, errno, "send_files failed to open %s", ..)`.
 #[test]
 fn an_unreadable_file_is_escaped_like_upstream() {
     assert_local_copy_matches_upstream(unreadable_file, &[]);
@@ -247,7 +247,7 @@ fn a_dangling_symlink_name_is_escaped_on_a_local_copy() {
 
 /// A server refuses an unknown `-M` option before multiplexing, so it writes
 /// the line to its own stderr, which the remote shell hands to the client.
-/// log.c:499 escapes it: rsync 3.5.2 prints
+/// log.c:691 escapes it: rsync 3.5.2 prints
 /// `rsync: on remote machine: --bo\#001gus: unknown option`. The program name
 /// ahead of the first `: ` is the brand and is left out of the comparison.
 #[test]

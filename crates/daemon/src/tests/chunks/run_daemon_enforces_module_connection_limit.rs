@@ -17,10 +17,10 @@ fn run_daemon_enforces_module_connection_limit() {
             .expect("chmod secrets");
     }
 
-    // Each session runs in a forked child (upstream: socket.c:761-780
+    // Each session runs in a forked child (upstream: socket.c:762-781
     // start_accept_loop), so the `max connections` slots must be claimed
     // through the `lock file` - the only cross-process ledger
-    // (clientserver.c:791 claim_connection). The default lock file is
+    // (clientserver.c:831 claim_connection). The default lock file is
     // /var/run/rsyncd.lock (rsync.h:33), which this unprivileged test cannot
     // open, so the config names a writable one - exactly as an unprivileged
     // upstream daemon must.
@@ -101,7 +101,7 @@ fn run_daemon_enforces_module_connection_limit() {
         "@ERROR: max connections (1) reached -- try again later"
     );
 
-    // upstream: clientserver.c:428-432 - the client treats @ERROR as fatal and
+    // upstream: clientserver.c:462-466 - the client treats @ERROR as fatal and
     // returns before reading further, so no @RSYNCD: EXIT follows the refusal;
     // the socket just closes (next read is EOF).
     line.clear();
@@ -120,11 +120,11 @@ fn run_daemon_enforces_module_connection_limit() {
     first_reader
         .read_line(&mut line)
         .expect("first denial message");
-    // upstream: clientserver.c:816 - auth failure uses
+    // upstream: clientserver.c:852 - auth failure uses
     // "@ERROR: auth failed on module %s\n"
     assert!(line.starts_with("@ERROR: auth failed on module"));
 
-    // upstream: clientserver.c:428-432 - the client treats @ERROR as fatal and
+    // upstream: clientserver.c:462-466 - the client treats @ERROR as fatal and
     // returns before reading further, so no @RSYNCD: EXIT follows the refusal;
     // the socket just closes (next read is EOF).
     line.clear();

@@ -55,17 +55,17 @@ impl ReceiverContext {
     ///
     /// The ordering is upstream's and is load-bearing:
     ///
-    /// - `--list-only` first (`generator.c:1638`): it renders entries via
+    /// - `--list-only` first (`generator.c:2016`): it renders entries via
     ///   `list_file_entry()` and sends no per-file NDX at all. It does *not*
     ///   set `dry_run`, but checking it first keeps that independent of the
     ///   flag's future wiring.
-    /// - `--only-write-batch` before `--dry-run` (`main.c:1946-1947`): `write_batch
+    /// - `--only-write-batch` before `--dry-run` (`main.c:2163-2164`): `write_batch
     ///   < 0` forces `dry_run = 1` while leaving `do_xfers = 1`, so the flag
     ///   pair is ambiguous and only the order disambiguates it. The generator
     ///   still sends real block checksums and the sender expects a sum head per
-    ///   file (`sender.c:768-769`); taking the dry-run body here would send a
+    ///   file (`sender.c:865-866`); taking the dry-run body here would send a
     ///   bare NDX + iflags with no sum head and hang both ends.
-    /// - `--dry-run` last (`generator.c:1858-1959`): NDX + iflags, no sum head.
+    /// - `--dry-run` last (`generator.c:2759-2893`): NDX + iflags, no sum head.
     pub(in crate::receiver) const fn select_mode(&self) -> ReceiverMode {
         if self.config.flags.list_only {
             ReceiverMode::NonTransfer(NonTransferMode::ListOnly)
@@ -81,7 +81,7 @@ impl ReceiverContext {
     /// Drives one non-transfer mode to completion over the whole file list.
     ///
     /// Returns `(files_transferred, transferred_file_size)` - the tallies
-    /// upstream still reports for a run that moves no data (`receiver.c:989-992`
+    /// upstream still reports for a run that moves no data (`receiver.c:1063-1066`
     /// bumps `stats.xferred_files` before the `if (!do_xfers)` continue).
     ///
     /// The batch drivers call this once with the list fully received; the
@@ -91,9 +91,9 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:1638` - `--list-only` renders entries, sends no request.
-    /// - `main.c:1946-1947` - `if (write_batch < 0) dry_run = 1`, `do_xfers` stays 1.
-    /// - `generator.c:2277-2397` - the `!do_xfers` dry-run request shape.
+    /// - `generator.c:2016` - `--list-only` renders entries, sends no request.
+    /// - `main.c:2163-2164` - `if (write_batch < 0) dry_run = 1`, `do_xfers` stays 1.
+    /// - `generator.c:2759-2893` - the `!do_xfers` dry-run request shape.
     pub(in crate::receiver) fn run_non_transfer_mode<
         R: Read,
         W: Write + crate::writer::MsgInfoSender + ?Sized,
@@ -130,10 +130,10 @@ impl ReceiverContext {
     /// it renders each line and sends it to the client as `MSG_INFO`, leaving
     /// `stats` empty.
     ///
-    /// upstream: generator.c:1674-1680 - `list_file_entry()` runs as
+    /// upstream: generator.c:2015-2021 - `list_file_entry()` runs as
     /// recv_generator() reaches each entry, so under INC_RECURSE a directory is
     /// listed at the head of its own sub-list, not inside its parent's; its
-    /// `rprintf(FINFO, ...)` reaches the client through log.c:355-366 `rwrite()`.
+    /// `rprintf(FINFO, ...)` reaches the client through log.c:624-635 `rwrite()`.
     pub(in crate::receiver) fn publish_list_only_entries<
         W: crate::writer::MsgInfoSender + ?Sized,
     >(
@@ -175,7 +175,7 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2803-2820` - generate_files() runs recv_generator() over
+    /// - `generator.c:3340-3357` - generate_files() runs recv_generator() over
     ///   one sub-list at a time, whatever the mode.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::receiver) fn run_non_transfer_segment<
@@ -206,9 +206,9 @@ impl ReceiverContext {
                 // uses; the wire differs only for the transfer items, which
                 // carry real block checksums. A push receiver
                 // reads no delta - the client sender diverted it into its own
-                // batch fd (sender.c:502) - while a pull receiver drains the
+                // batch fd (sender.c:557) - while a pull receiver drains the
                 // remote sender's delta via discard_receive_data()
-                // (receiver.c:1162-1163).
+                // (receiver.c:1303-1304).
                 let plan = self.plan_dry_run_in_range(
                     &mut *writer,
                     range,

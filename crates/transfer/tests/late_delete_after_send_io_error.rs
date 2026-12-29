@@ -2,17 +2,17 @@
 //!
 //! The sender reports an unreadable source file through `MSG_IO_ERROR`, which
 //! it writes only after its send loop ends, just before its final `NDX_DONE`
-//! (upstream: sender.c:819-828). Upstream's generator runs the late deletions
-//! only after the receiver has read that `NDX_DONE`: generator.c:2891-2900
-//! waits for the receiver's third `MSG_DONE`, which main.c:1111 sends after
-//! `recv_files()` returns. By then io.c:1740-1747 has folded the error into
+//! (upstream: sender.c:909-918). Upstream's generator runs the late deletions
+//! only after the receiver has read that `NDX_DONE`: generator.c:3441-3450
+//! waits for the receiver's third `MSG_DONE`, which main.c:1203 sends after
+//! `recv_files()` returns. By then io.c:1852-1859 has folded the error into
 //! `io_error`, so `--delete-after`'s `delete_in_dir()` skips its deletions
-//! (generator.c:304-311). A receiver that sweeps before reading the sender's
+//! (generator.c:365-372). A receiver that sweeps before reading the sender's
 //! final `NDX_DONE` misses the error and deletes destination files whose
 //! source may simply have gone unlisted.
 //!
 //! `--delete-delay` and `--delete-during` decide during the walk, before the
-//! error exists, so both still delete (generator.c:265-278
+//! error exists, so both still delete (generator.c:317-339
 //! `do_delayed_deletions()` replays the recorded victims with no `io_error`
 //! test). The three modes together pin both the guard and its scope. Verified
 //! against upstream 3.5.1 over a loopback rsh, pushing and pulling: delay and

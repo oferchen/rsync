@@ -1,7 +1,7 @@
 //! Permanent CLI-argument fidelity guard against upstream rsync 3.4.4.
 //!
 //! Every entry in this suite is derived from the upstream `poptOption`
-//! table (`options.c:609` `long_options[]`), NOT from oc-rsync's current
+//! table (`options.c:640` `long_options[]`), NOT from oc-rsync's current
 //! behaviour. The upstream table is the contract: each long name (plus its
 //! aliases), the associated short character, the argument type
 //! (`POPT_ARG_NONE`/`POPT_ARG_VAL`/`POPT_ARG_INT`/`POPT_ARG_STRING`), and the
@@ -89,7 +89,7 @@ const fn value(
 }
 
 /// Exhaustive mirror of the user-facing entries in upstream `long_options[]`
-/// (`options.c:609`). Daemon-transition and internal options (`--server`,
+/// (`options.c:640`). Daemon-transition and internal options (`--server`,
 /// `--sender`, `--daemon`, `--config`, `--dparam`, `--detach`) are covered
 /// separately in [`internal_and_daemon_options_are_recognized`].
 const UPSTREAM_OPTS: &[Opt] = &[
@@ -148,7 +148,7 @@ const UPSTREAM_OPTS: &[Opt] = &[
     flag(&["times"], Some('t'), true),
     flag(&["atimes"], Some('U'), true),
     flag(&["open-noatime"], None, true),
-    // rsync.h:644-646 - refused elsewhere, see unsupported_platform_options.rs.
+    // rsync.h:672-674 - refused elsewhere, see unsupported_platform_options.rs.
     #[cfg(any(target_os = "macos", windows))]
     flag(&["crtimes"], Some('N'), true),
     flag(&["omit-dir-times"], Some('O'), true),
@@ -616,7 +616,7 @@ fn defaults_match_upstream() {
 #[test]
 fn internal_and_daemon_options_are_recognized() {
     // `--server`/`--sender` are internal (set by remote invocation) but the
-    // client parser must still accept them (upstream options.c:867-868).
+    // client parser must still accept them (upstream options.c:916-917).
     assert!(
         recognize(&["--server"]).is_ok(),
         "--server must be recognised"
@@ -626,7 +626,7 @@ fn internal_and_daemon_options_are_recognized() {
         "--sender must be recognised"
     );
 
-    // Daemon-transition options (upstream options.c:869-874). These are defined
+    // Daemon-transition options (upstream options.c:918-923). These are defined
     // on the client command and parse into the daemon-related fields.
     let daemon = parse_args(["oc-rsync", "--daemon"]).expect("--daemon parses");
     assert!(daemon.daemon_mode, "--daemon sets daemon_mode");
@@ -646,8 +646,8 @@ fn internal_and_daemon_options_are_recognized() {
 /// `--dparam` is a daemon option: in a client invocation it is refused, never
 /// forwarded to a remote daemon as a module override.
 ///
-/// upstream: options.c:872 maps the client-table `--dparam` to `OPT_DAEMON`,
-/// whose re-parse (options.c:1538-1596) checks each value for its `=` and then
+/// upstream: options.c:921 maps the client-table `--dparam` to `OPT_DAEMON`,
+/// whose re-parse (options.c:1788-1855) checks each value for its `=` and then
 /// stops with "Daemon option(s) used without --daemon." (RERR_SYNTAX) because
 /// `--daemon` was not given. Measured on 3.5.1:
 /// `rsync --dparam='read only=no' a rsync://h/m/` exits 1 with that text.
@@ -677,8 +677,8 @@ fn client_dparam_is_refused_as_a_daemon_option() {
 /// A `--dparam` name that is not a daemon parameter is reported before the
 /// missing `--daemon`.
 ///
-/// upstream: options.c:1610-1611 runs set_dparams(1) after the daemon-option
-/// re-parse and before the `!daemon_opt` check at options.c:1592. Measured on
+/// upstream: options.c:1842-1843 runs set_dparams(1) after the daemon-option
+/// re-parse and before the `!daemon_opt` check at options.c:1851. Measured on
 /// 3.5.1: `rsync --dparam=x=1 a b` exits 1 with `Unknown parameter "x"` and
 /// no usage hint.
 #[test]
@@ -699,7 +699,7 @@ fn client_dparam_unknown_name_is_reported_before_the_missing_daemon() {
 /// A daemon option in a client command line re-parses the whole argv as daemon
 /// options, so the first client-only option is what gets reported.
 ///
-/// upstream: options.c:1556-1623 - measured on 3.5.1, each case exits 1:
+/// upstream: options.c:1788-1855 - measured on 3.5.1, each case exits 1:
 /// `-a --dparam=x=1 a b` and `--config=/dev/null -a a b` report `rsync: -a:
 /// unknown option (in daemon mode)`, `--dparam=x=1 --links a b` reports
 /// `--links`, `--dparam=x=1 --port=5 -v a b` gets as far as
@@ -751,13 +751,13 @@ fn client_daemon_option_reparses_argv_in_daemon_mode() {
 // Each test below asserts the UPSTREAM behaviour for a short option that takes
 // a value. Do NOT weaken these assertions to make them green.
 
-/// upstream options.c:670 `{"modify-window", '@', POPT_ARG_INT, ...}`.
+/// upstream options.c:702 `{"modify-window", '@', POPT_ARG_INT, ...}`.
 #[test]
 fn modify_window_short_at_is_accepted() {
     recognize(&["-@", "2"]).expect("-@ 2 must be accepted as --modify-window=2");
 }
 
-/// upstream options.c:767 `{"block-size", 'B', POPT_ARG_STRING, ...}`.
+/// upstream options.c:807 `{"block-size", 'B', POPT_ARG_STRING, ...}`.
 #[test]
 fn block_size_short_b_is_accepted() {
     recognize(&["-B", "1024"]).expect("-B 1024 must be accepted as --block-size=1024");
@@ -831,7 +831,7 @@ fn names_copied_under(args: &[&str]) -> Vec<String> {
 /// `1K+1` is 1025. Getting it wrong copies or skips a file at the boundary.
 /// Expected names measured with rsync 3.5.2.
 ///
-/// upstream: options.c:1248-1253 parse_size_arg(); generator.c compares the
+/// upstream: options.c:1321-1348 parse_size_arg(); generator.c compares the
 /// file length against max_size/min_size.
 #[test]
 fn size_trailing_plus_minus_one_modifier_moves_the_limit_by_one_byte() {
@@ -844,7 +844,7 @@ fn size_trailing_plus_minus_one_modifier_moves_the_limit_by_one_byte() {
 /// `--stderr` accepts only `errors`, `all` and `client`. Any other mode is a
 /// syntax error with upstream's wording, so a typo is never silently ignored.
 ///
-/// upstream: options.c:2061-2075 (OPT_STDERR), main.c:1916-1917 exit RERR_SYNTAX
+/// upstream: options.c:2353-2367 (OPT_STDERR), main.c:2129-2130 exit RERR_SYNTAX
 #[test]
 fn stderr_invalid_mode_is_rejected_with_upstream_text() {
     let src = test_support::create_tempdir();

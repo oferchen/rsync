@@ -1,13 +1,13 @@
 //! `--read-batch` replay honours the replaying generator's choices.
 //!
-//! Upstream runs the real generator locally during a replay (main.c:650-660):
+//! Upstream runs the real generator locally during a replay (main.c:672-682):
 //! it applies the quick check and the command-line skip options to the
 //! destination as it is now, and writes the index of every file it still
 //! wants into a pipe. The receiver reads that pipe for each recorded transfer
-//! row (receiver.c:772-803 `gen_wants_ndx`); a row the generator did not ask
+//! row (receiver.c:819-850 `gen_wants_ndx`); a row the generator did not ask
 //! for is announced with `(Skipping batched update for "NAME")`, its recorded
 //! data is discarded and the destination file is left alone
-//! (receiver.c:980-993).
+//! (receiver.c:1054-1067).
 //!
 //! Every expectation below was measured against rsync 3.5.2 on the same
 //! fixture; `tests/batch_replay_upstream_parity.rs` holds the oracle cells.
@@ -181,7 +181,7 @@ fn replay_of_a_batch_without_inc_recursion_applies_only_wanted_updates() {
 
 /// rsync 3.5.2 counts a skipped batched update as transferred: the
 /// `xferred_files` and `total_transferred_size` increments run before the
-/// skip (receiver.c:975-976). An up-to-date replay of three files therefore
+/// skip (receiver.c:1049-1050). An up-to-date replay of three files therefore
 /// reports three transferred files totalling their recorded size.
 #[test]
 fn replay_counts_skipped_updates_as_transferred() {
@@ -258,7 +258,7 @@ fn replay_with_max_size_skips_a_too_large_file() {
     assert_eq!(stdout_lines(&out), vec![skip_line("big")]);
 }
 
-/// A replay trusts the recorded file list (options.c:2730-2731 sets
+/// A replay trusts the recorded file list (options.c:3218-3219 sets
 /// `trust_sender_filter` under `read_batch`), so a receiver-side exclude
 /// neither aborts the replay nor stops the recorded file: rsync 3.5.2 exits 0
 /// and writes it.
@@ -314,7 +314,7 @@ fn replay_with_hard_links_applies_the_recorded_group() {
 
 const LARGE_LEN: usize = 100_000;
 
-/// A compressed (`-z`, always zlib in a batch: compat.c:415-416) delta batch
+/// A compressed (`-z`, always zlib in a batch: compat.c:419-420) delta batch
 /// whose first file, `large.dat`, carries block matches and a literal, and
 /// whose second file, `z.txt`, must be transferred. The replay destination
 /// holds `large.dat` at the recorded size and mtime, so the replaying
@@ -408,7 +408,7 @@ fn assert_skip_then_transfer(out: &Output, dest: &Path, large_inode: u64, cell: 
 
 /// Deliberate deviation from rsync 3.5.2. Skipping a zlib delta row that has
 /// block matches leaves 3.5.2's inflate history short of the matched data
-/// (its discard has no basis, receiver.c:633-636/696-699), so the row's
+/// (its discard has no basis, receiver.c:660-663/731-734), so the row's
 /// literal fails with Z_DATA_ERROR and the whole replay aborts
 /// (token.c:664-668). oc keeps the history the right length, completes the
 /// replay and writes the next file.

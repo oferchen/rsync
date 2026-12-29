@@ -2,9 +2,9 @@
 //!
 //! Upstream rsync writes every log-file line through one function:
 //! `logit()` prefixes the message with `timestring(time(NULL))` and the
-//! writer's pid - `"%s [%d] "` (upstream: log.c:132-148). `timestring()`
+//! writer's pid - `"%s [%d] "` (upstream: log.c:179-204). `timestring()`
 //! renders local time as `%4d/%02d/%02d %02d:%02d:%02d`
-//! (upstream: util1.c:1722-1739). Both the client `--log-file` sink and the
+//! (upstream: util1.c:1844-1862). Both the client `--log-file` sink and the
 //! daemon `log file` sink share that formatter; this module is its single
 //! oc-rsync counterpart.
 
@@ -15,7 +15,7 @@ use crate::escape::{EscapeStyle, escape_for_output};
 
 /// Formats an instant as `YYYY/MM/DD HH:MM:SS` in the local timezone.
 ///
-/// upstream: util1.c:1722-1739 `timestring()` - `localtime_r()` followed by
+/// upstream: util1.c:1844-1862 `timestring()` - `localtime_r()` followed by
 /// `"%4d/%02d/%02d %02d:%02d:%02d"`. The local offset is computed per instant
 /// (DST-correct) via `platform::local_time`, matching `localtime_r`.
 #[must_use]
@@ -42,7 +42,7 @@ pub fn format_timestring(unix_secs: i64) -> String {
 /// Returns the prefix upstream stamps on every log-file line, for `instant`
 /// and `pid`: `"YYYY/MM/DD HH:MM:SS [pid] "`.
 ///
-/// upstream: log.c:142 `fprintf(logfile_fp, "%s [%d] ", timestring(time(NULL)),
+/// upstream: log.c:200 `fprintf(logfile_fp, "%s [%d] ", timestring(time(NULL)),
 /// (int)getpid())`.
 #[must_use]
 pub fn format_log_line_prefix(instant: SystemTime, pid: u32) -> String {
@@ -58,19 +58,19 @@ pub fn log_line_prefix_now() -> String {
 /// Writer adapter that stamps the upstream log-file prefix on every line.
 ///
 /// Wraps the log-file handle so that each written line starts with
-/// `"YYYY/MM/DD HH:MM:SS [pid] "` (upstream: log.c:132-148 `logit()`), with
+/// `"YYYY/MM/DD HH:MM:SS [pid] "` (upstream: log.c:179-204 `logit()`), with
 /// the timestamp taken when the line starts. Lines that would be empty are
 /// dropped: upstream emits cosmetic blank separators as `FCLIENT` messages
-/// (e.g. main.c:432/468 `rprintf(FCLIENT, "\n")`), and `rwrite()` converts
+/// (e.g. main.c:454/490 `rprintf(FCLIENT, "\n")`), and `rwrite()` converts
 /// `FCLIENT` to `FINFO` *after* skipping the log-file branch
-/// (upstream: log.c:390-391), so a blank line never reaches the log file.
+/// (upstream: log.c:586-587), so a blank line never reaches the log file.
 ///
 /// Each completed line - prefix, escaped body and newline - reaches `inner` in
 /// one `write_all`. Daemon connections are separate processes appending to one
 /// `O_APPEND` file, and a line written as several calls interleaves with
 /// theirs mid-line; upstream gets one `write(2)` per line from `fprintf` and
 /// `filtered_fwrite` into the stdio buffer followed by `fflush`
-/// (log.c:142-144, on the `fdopen(fd, "a")` stream of log.c:176-178).
+/// (log.c:200-203, on the `fdopen(fd, "a")` stream of log.c:259-263).
 #[derive(Debug)]
 pub struct LogFileWriter<W: Write> {
     inner: W,
@@ -115,9 +115,9 @@ impl<W: Write> Drop for LogFileWriter<W> {
 impl<W: Write> LogFileWriter<W> {
     /// Writes one line body through the log-file escape filter.
     ///
-    /// upstream: log.c:132 `logit()` is the only function that writes to
+    /// upstream: log.c:179 `logit()` is the only function that writes to
     /// `logfile_fp`, and it hands every line to `filtered_fwrite(logfile_fp,
-    /// buf, len, 0, 1, trailing)` (log.c:136). Escaping there rather than in
+    /// buf, len, 0, 1, trailing)` (log.c:202). Escaping there rather than in
     /// each producer is what makes it unbypassable - a caller cannot forget it,
     /// because there is no other way to reach the file.
     ///
@@ -133,7 +133,7 @@ impl<W: Write> LogFileWriter<W> {
 }
 
 impl<W: Write> Write for LogFileWriter<W> {
-    /// upstream: log.c:141 - `logit()` strips exactly ONE trailing newline
+    /// upstream: log.c:195 - `logit()` strips exactly ONE trailing newline
     /// and hands everything before it to `filtered_fwrite`. A newline *inside*
     /// the message is therefore escaped as `\#012` and stays on one log line;
     /// only the newline that ends the message closes the record. That is the
@@ -151,7 +151,7 @@ impl<W: Write> Write for LogFileWriter<W> {
             Some((b'\n', head)) => (head, true),
             _ => (buf, false),
         };
-        // log.c:310-311 - FCLIENT blank separators never reach the log file, so
+        // log.c:586-587 - FCLIENT blank separators never reach the log file, so
         // an empty message must vanish rather than emit a bare prefix.
         if body.is_empty() && self.at_line_start {
             return Ok(buf.len());
@@ -207,7 +207,7 @@ mod tests {
                 .is_some_and(|(pid, _)| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
     }
 
-    /// upstream: log.c:142 - every log-file line starts with
+    /// upstream: log.c:200 - every log-file line starts with
     /// `YYYY/MM/DD HH:MM:SS [pid] `.
     #[test]
     fn prefix_has_upstream_shape() {
@@ -220,7 +220,7 @@ mod tests {
         assert!(prefix.contains(&format!("[{}] ", std::process::id())));
     }
 
-    /// upstream: util1.c:1733-1735 - zero-padded `%4d/%02d/%02d %02d:%02d:%02d`.
+    /// upstream: util1.c:1855-1857 - zero-padded `%4d/%02d/%02d %02d:%02d:%02d`.
     #[test]
     fn timestamp_is_zero_padded() {
         let rendered = format_log_timestamp(UNIX_EPOCH + std::time::Duration::from_secs(3_723));
@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(&rendered[10..11], " ");
     }
 
-    /// upstream: util1.c:1727 - `localtime_r`, not UTC: the rendered hour
+    /// upstream: util1.c:1849 - `localtime_r`, not UTC: the rendered hour
     /// must reflect the host offset for the instant.
     #[test]
     fn timestamp_applies_local_offset() {
@@ -246,7 +246,7 @@ mod tests {
         assert_eq!(&rendered[11..13], format!("{expected_hour:02}").as_str());
     }
 
-    /// upstream: log.c:132-148 - each line written through the sink gains
+    /// upstream: log.c:179-204 - each line written through the sink gains
     /// exactly one prefix, and multi-line writes prefix every line.
     #[test]
     fn writer_prefixes_every_line() {
@@ -284,8 +284,8 @@ mod tests {
         assert!(lines[0].ends_with("sent 42 bytes  total size 7"));
     }
 
-    /// upstream: main.c:432/468 emit blank separators as FCLIENT, which never
-    /// reaches the log file (log.c:310-311): an empty line must vanish rather
+    /// upstream: main.c:454/468 emit blank separators as FCLIENT, which never
+    /// reaches the log file (log.c:586-587): an empty line must vanish rather
     /// than appear as a bare prefix.
     #[test]
     fn writer_drops_blank_lines() {
@@ -319,7 +319,7 @@ mod tests {
         raw[body_start..raw.len() - 1].to_vec()
     }
 
-    /// upstream: log.c:143 - `logit()` hands every line to `filtered_fwrite`,
+    /// upstream: log.c:202 - `logit()` hands every line to `filtered_fwrite`,
     /// so a control byte that reached the log through *any* producer is
     /// escaped. Escaping in the sink rather than in a renderer is what makes
     /// this unbypassable: the daemon's log writers never touch the CLI's
@@ -353,7 +353,7 @@ mod tests {
     /// This is the injection itself, not a cosmetic detail: every line the
     /// sink emits is stamped with a real timestamp and pid, so a filename
     /// carrying `\n` would otherwise produce a second, entirely authentic-
-    /// looking entry under the attacker's control. upstream: log.c:141
+    /// looking entry under the attacker's control. upstream: log.c:195
     /// strips only the message's own trailing newline.
     #[test]
     fn writer_escapes_a_newline_inside_the_message() {
@@ -369,7 +369,7 @@ mod tests {
         );
     }
 
-    /// upstream: log.c:143 passes `use_isprint = 0` and `escape_c1 = 1`, so a
+    /// upstream: log.c:202 passes `use_isprint = 0` and `escape_c1 = 1`, so a
     /// UTF-8 filename survives verbatim while the 8-bit CSI (0x9B) - which can
     /// drive a terminal just as an `ESC [` pair does - is escaped.
     #[test]
@@ -399,7 +399,7 @@ mod tests {
 
     /// Daemon connections are separate processes appending to one `O_APPEND`
     /// log file; a line handed to the file in pieces interleaves with theirs
-    /// mid-line. upstream: log.c:142-144 formats the prefix and message into
+    /// mid-line. upstream: log.c:200-203 formats the prefix and message into
     /// the stdio buffer and fflush()es, one write(2) per line. `writeln!` is
     /// how the daemon logs (two `write` calls: text, then the newline), so it
     /// must still reach the file as a single call.

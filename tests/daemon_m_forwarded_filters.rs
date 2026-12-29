@@ -6,14 +6,14 @@
 //! command line. On a daemon that is a client-chosen file open, so every case
 //! here is checked against what upstream 3.5.1 does on the same fixture.
 //!
-//! upstream: options.c:1647-1683 - `--filter`/`--exclude`/`--include` go to
+//! upstream: options.c:1879-1915 - `--filter`/`--exclude`/`--include` go to
 //! `filter_list` ahead of the rules the client later sends; for
 //! `--exclude-from`/`--include-from` the path is sanitized when
-//! `sanitize_paths` is set (clientserver.c:1067-1068 sets it for a module
+//! `sanitize_paths` is set (clientserver.c:1107-1108 sets it for a module
 //! without chroot), a name hidden by `daemon_filter_list` rejects the options
-//! (options.c:2684), and the file is otherwise opened with
+//! (options.c:3227), and the file is otherwise opened with
 //! `XFLG_FATAL_ERRORS`. A `merge` rule opens through `parse_filter_file`,
-//! which treats a daemon-hidden file as absent (exclude.c:1638-1659).
+//! which treats a daemon-hidden file as absent (exclude.c:1653-1674).
 //!
 //! MEASURED against rsync 3.5.1 (daemon and client, `use chroot = no`, module
 //! `exclude = secret`): every expectation below is upstream's observed result.
@@ -99,12 +99,12 @@ fn stderr(output: &Output) -> String {
 /// Asserts the client saw the daemon close the session after `@RSYNCD: OK`
 /// without a word, the way upstream does when `parse_arguments()` dies.
 ///
-/// upstream: exclude.c:1714-1719 (`exit_cleanup(RERR_FILEIO)`) and
+/// upstream: exclude.c:1732-1737 (`exit_cleanup(RERR_FILEIO)`) and
 /// exclude.c:136 (`exit_cleanup(RERR_SYNTAX)`) exit from inside the daemon's
-/// `parse_arguments()` (clientserver.c:1160), before the `setup_protocol()` +
+/// `parse_arguments()` (clientserver.c:1200), before the `setup_protocol()` +
 /// `io_start_multiplex_out()` pair that would carry an error back
-/// (clientserver.c:1226-1252). The client hits EOF reading the protocol setup:
-/// io.c:299-303 whine_about_eof(), rc 12.
+/// (clientserver.c:1271-1297). The client hits EOF reading the protocol setup:
+/// io.c:305-309 whine_about_eof(), rc 12.
 fn assert_silent_daemon_exit(output: &Output, context: &str) {
     let text = stderr(output);
     assert_eq!(output.status.code(), Some(12), "{context}: {text}");
@@ -128,7 +128,7 @@ fn exclude_from_a_daemon_hidden_file_rejects_the_options() {
     );
     assert!(
         stderr(&output).contains("Your options have been rejected by the server."),
-        "the options.c:2684 message must reach the client: {}",
+        "the options.c:3227 message must reach the client: {}",
         stderr(&output)
     );
     assert!(names(&dest).is_empty(), "nothing may be transferred");
@@ -279,7 +279,7 @@ fn forwarded_exclude_protects_a_file_from_push_delete() {
 fn exclude_from_through_a_symlink_leaving_the_module_is_refused() {
     // `link` sits in the module but points at a rules file outside it that
     // would exclude `keep`. upstream confines the open to the module root
-    // (exclude.c:1686-1690), so the read fails and the session ends.
+    // (exclude.c:1701-1708), so the read fails and the session ends.
     let fixture = Fixture::new();
     let outside = fixture.temp.path().join("outside");
     fs::create_dir_all(&outside).expect("create outside");
@@ -297,7 +297,7 @@ fn fatal_argv_filter_errors_end_the_session_silently() {
     // parse_arguments(), leaving the client rc 12. The daemon logs the cause
     // line, then log_exit()'s trailer - RERR_FILEIO (11) for an open failure,
     // RERR_SYNTAX (1) for a malformed rule - then the totals line
-    // (cleanup.c:222-226).
+    // (cleanup.c:243-247).
     let fixture = Fixture::new();
     for (arg, cause, code) in [
         (
@@ -339,7 +339,7 @@ fn fatal_argv_filter_errors_end_the_session_silently() {
 #[test]
 fn a_merge_file_naming_a_directory_reads_as_empty() {
     // MEASURED against rsync 3.5.2: a merge file that names a directory opens
-    // and its first read ends it like an empty file (exclude.c:1764-1769), so
+    // and its first read ends it like an empty file (exclude.c:1782-1785), so
     // the pull runs with no rule added, for the module root (`.`) and for a
     // subdirectory alike. A bare `..` is opened unsanitized and the confined
     // open refuses it, so that session still ends silently.
@@ -368,7 +368,7 @@ fn eloop_text() -> String {
 #[test]
 fn a_merge_file_escaping_the_module_is_refused_with_eloop() {
     // MEASURED against rsync 3.5.2: the daemon opens a client's merge file
-    // with the ownership walk judged against the module (exclude.c:1677-1690),
+    // with the ownership walk judged against the module (exclude.c:1692-1708),
     // so a bare `..` and a symlink pointing out of the module are each refused
     // with ELOOP ("Too many levels of symbolic links (40)" on glibc), and the
     // client sees only

@@ -121,7 +121,7 @@ pub fn set_fd_times(
 /// (`FSOPT_NOFOLLOW`). On Windows the path is followed and directories are
 /// opened with backup semantics.
 ///
-/// upstream: `syscall.c:2536-2559` `do_setattrlist_crtime()`
+/// upstream: `syscall.c:2872-2895` `do_setattrlist_crtime()`
 ///
 /// # Errors
 ///

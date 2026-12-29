@@ -101,7 +101,7 @@ where
         server_greeting.subprotocol()
     );
 
-    // upstream: clientserver.c:183 `our_sub = get_subprotocol_version()` is read
+    // upstream: clientserver.c:195 `our_sub = get_subprotocol_version()` is read
     // from this side's configured protocol version, so a release build always
     // advertises subprotocol 0.
     let our_sub = get_subprotocol_version(desired_protocol.as_u8());
@@ -115,8 +115,8 @@ where
         desired_protocol.as_u8()
     );
 
-    // upstream: clientserver.c:185 writes this side's own greeting BEFORE
-    // clientserver.c:203 reads the server's, so the banner advertises our own
+    // upstream: clientserver.c:197 writes this side's own greeting BEFORE
+    // clientserver.c:230 reads the server's, so the banner advertises our own
     // configured version and subprotocol, never the server's.
     let banner = build_client_greeting(desired_protocol, our_sub);
     stream.write_all(&banner)?;
@@ -131,7 +131,7 @@ where
 
 /// Reconciles this side's configured protocol against the server's greeting.
 ///
-/// upstream: clientserver.c:217-230. After reading the server's `@RSYNCD:` line,
+/// upstream: clientserver.c:240-253. After reading the server's `@RSYNCD:` line,
 /// the client clamps its own `protocol_version` down to the server's and then,
 /// mirroring `check_sub_protocol()`, drops one further step whenever the peer's
 /// subprotocol is incompatible with ours. `min(desired, server)` followed by
@@ -146,8 +146,8 @@ fn negotiate_protocol(
     our_sub: u8,
 ) -> ProtocolVersion {
     let clamped = cmp::min(desired_protocol, server_greeting.protocol());
-    // upstream: clientserver.c:213 stores the server's raw `remote_protocol` from
-    // `sscanf`; the `protocol_version < remote_protocol` branch (clientserver.c:251)
+    // upstream: clientserver.c:236 stores the server's raw `remote_protocol` from
+    // `sscanf`; the `protocol_version < remote_protocol` branch (clientserver.c:278)
     // needs that un-clamped value so a server advertising a newer protocol is not
     // mistaken for an equal one whose nonzero subprotocol would force a downgrade.
     let their_protocol = u8::try_from(server_greeting.advertised_protocol()).unwrap_or(u8::MAX);
@@ -165,16 +165,16 @@ fn negotiate_protocol(
 
 /// Renders the client's `@RSYNCD:` greeting line.
 ///
-/// upstream: clientserver.c:185 calls `output_daemon_greeting()` (compat.c:853)
-/// BEFORE clientserver.c:203 reads the server's line, so every field is this
+/// upstream: clientserver.c:197 calls `output_daemon_greeting()` (compat.c:869)
+/// BEFORE clientserver.c:230 reads the server's line, so every field is this
 /// side's own advertisement, never derived from the server. The banner therefore
 /// carries our configured `protocol_version` and `get_subprotocol_version()`
-/// (compat.c:853 `io_printf(f_out, "@RSYNCD: %d.%d %s\n", protocol_version,
+/// (compat.c:878 `io_printf(f_out, "@RSYNCD: %d.%d %s\n", protocol_version,
 /// our_sub, tmpbuf)`) regardless of what the server advertised. Verified against
 /// rsync 3.4.4: a client answering a server that greeted `@RSYNCD: 30.5` still
 /// sends `@RSYNCD: 32.0 sha512 sha256 sha1 md5 md4`.
 ///
-/// The digest list is `get_default_nno_list()` (compat.c:853) and is likewise
+/// The digest list is `get_default_nno_list()` (compat.c:878) and is likewise
 /// never filtered by protocol version: `--protocol=28` still greets with
 /// `@RSYNCD: 28.0 sha512 sha256 sha1 md5 md4`.
 fn build_client_greeting(advertised_protocol: ProtocolVersion, subprotocol: u8) -> Vec<u8> {
@@ -261,7 +261,7 @@ mod tests {
         );
     }
 
-    // upstream: compat.c:853-862 `output_daemon_greeting()` emits
+    // upstream: compat.c:869-878 `output_daemon_greeting()` emits
     // `get_default_nno_list()` verbatim with no version filtering. Verified
     // against rsync 3.4.4: `--protocol=28` through `--protocol=32` all send the
     // identical five names, differing only in the version field.
@@ -276,7 +276,7 @@ mod tests {
         }
     }
 
-    // upstream: clientserver.c:217-230. A stock release server (subprotocol 0)
+    // upstream: clientserver.c:240-253. A stock release server (subprotocol 0)
     // clamps but never triggers the extra decrement.
     #[test]
     fn negotiate_protocol_release_server_only_clamps() {
@@ -297,7 +297,7 @@ mod tests {
         );
     }
 
-    // upstream: clientserver.c:219-223 - a nonzero server subprotocol forces the
+    // upstream: clientserver.c:242-246 - a nonzero server subprotocol forces the
     // one-step decrement, both when the server is older and when it is equal.
     // Verified against rsync 3.4.4: greeting bytes stay `32.0` while the session
     // protocol drops. This case is invisible to an echo, which would report the

@@ -6,18 +6,18 @@ impl RuntimeOptions {
     ) -> Result<(), DaemonError> {
         let path = PathBuf::from(value.clone());
         let parsed = parse_config_modules_with_dparams(&path, &self.dparams)?;
-        // upstream: clientserver.c:1826 - the listening daemon reads its own
+        // upstream: clientserver.c:1912 - the listening daemon reads its own
         // settings (pid file, port, address, listener socket options and
         // backlog, the QUIC listener) from a globals-only load that stops at
         // the first module header; each connection then re-reads the whole
-        // file (clientserver.c:1434 load_config(0)) for everything else.
+        // file (clientserver.c:1527 load_config(0)) for everything else.
         let startup = parse_config_globals_only(&path, &self.dparams)?;
 
         // Retain the config path for SIGHUP reload. Only the first config
         // file loaded is reloadable; subsequent --config flags add modules
         // but the first path is the one re-read on SIGHUP. Deviation from
         // upstream: upstream has no SIGHUP reload and instead re-reads its one
-        // config file on every connection (clientserver.c:1434).
+        // config file on every connection (clientserver.c:1527).
         if self.config_path.is_none() {
             self.config_path = Some(path);
         }
@@ -38,7 +38,7 @@ impl RuntimeOptions {
             self.set_config_lock_file(lock_file, &origin)?;
         }
 
-        // upstream: clientserver.c:1854 - `daemon_main` calls `log_init(0)`
+        // upstream: clientserver.c:1940 - `daemon_main` calls `log_init(0)`
         // before accepting anything, and `log_init` resolves the name through
         // `lp_log_file(module_id)` at `module_id < 0`, i.e. the global value.
         // Without this the daemon-wide log is never opened and the startup
@@ -47,7 +47,7 @@ impl RuntimeOptions {
             self.set_config_log_file(log_file, &origin)?;
         }
 
-        // upstream: clientserver.c:1451 - the handshake bound is armed from
+        // upstream: clientserver.c:1535 - the handshake bound is armed from
         // `lp_timeout(-1)`, so the daemon-wide value must survive parsing as a
         // global and not only as the module default it also seeds. Last-wins,
         // matching `lp_load()`: a later declaration replaces an earlier one.
@@ -117,7 +117,7 @@ impl RuntimeOptions {
         }
 
         // Apply the `address` directive only when no CLI --address/--bind was given.
-        // upstream: clientserver.c:1851-1852 `daemon_main()` - CLI --address
+        // upstream: clientserver.c:1937-1938 `daemon_main()` - CLI --address
         // overrides the config file `address`.
         if let Some((resolved, _origin)) = startup.bind_address
             && !self.bind_address_overridden
@@ -144,7 +144,7 @@ impl RuntimeOptions {
             self.set_listen_backlog_from_config(backlog, &origin)?;
         }
 
-        // upstream: clientserver.c:1849-1850 `daemon_main()` - config `port`
+        // upstream: clientserver.c:1935-1936 `daemon_main()` - config `port`
         // overrides the default listening port unless CLI `--port` was given.
         if let Some((port, _origin)) = startup.rsync_port {
             self.rsync_port = Some(port);
@@ -412,7 +412,7 @@ impl RuntimeOptions {
     ///
     /// Mirrors `set_config_lock_file`: a repeated global directive is a config
     /// error unless it repeats the same path, and a CLI-sourced value is left
-    /// untouched so `--log-file` keeps precedence (log.c:216-217).
+    /// untouched so `--log-file` keeps precedence (log.c:315-316).
     fn set_config_log_file(
         &mut self,
         path: PathBuf,
@@ -466,10 +466,10 @@ impl RuntimeOptions {
     ///
     /// upstream: daemon-parm.txt:6 `daemon uid` accepts both numeric IDs and
     /// usernames, resolved per connection by `start_daemon()`
-    /// (clientserver.c:1522). Deviation from upstream: resolution happens at
+    /// (clientserver.c:1609). Deviation from upstream: resolution happens at
     /// config load time. A name that does not resolve is kept for the
     /// per-connection refusal. The gid is applied after the uid and replaces
-    /// it, so an unresolved gid's refusal wins as in clientserver.c:1506-1532.
+    /// it, so an unresolved gid's refusal wins as in clientserver.c:1593-1619.
     fn set_daemon_uid_from_config(
         &mut self,
         value: &str,
@@ -496,7 +496,7 @@ impl RuntimeOptions {
     ///
     /// upstream: daemon-parm.txt:5 `daemon gid` accepts both numeric IDs and
     /// group names, resolved per connection by `start_daemon()`
-    /// (clientserver.c:1509). Deviation from upstream: resolution happens at
+    /// (clientserver.c:1596). Deviation from upstream: resolution happens at
     /// config load time. A name that does not resolve is kept for the
     /// per-connection refusal, replacing an unresolved uid.
     fn set_daemon_gid_from_config(

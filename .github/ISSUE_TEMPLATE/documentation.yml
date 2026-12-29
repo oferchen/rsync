@@ -21,7 +21,7 @@ body:
     id: evidence
     attributes:
       label: Evidence
-      description: What the binary actually does (command and output), or the rsync 3.5.2 text it should match.
+      description: What the binary actually does (command and output), or the rsync 3.5.3 text it should match.
   - type: input
     id: version
     attributes:

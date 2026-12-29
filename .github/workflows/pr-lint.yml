@@ -78,11 +78,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash tools/ci/tests/test_check_locked_flags.sh
 
-      - name: Fetch upstream rsync 3.5.2
+      - name: Fetch upstream rsync 3.5.3
         if: ${{ !cancelled() }}
         uses: ./.github/actions/fetch-upstream-rsync
         with:
-          version: '3.5.2'
+          version: '3.5.3'
           extract-dir: target/interop/upstream-src
 
       - name: Audit upstream citations against the baseline

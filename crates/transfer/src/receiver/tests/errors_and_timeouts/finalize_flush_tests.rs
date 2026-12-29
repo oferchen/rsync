@@ -14,9 +14,9 @@
 //!
 //! # Upstream Reference
 //!
-//! - `main.c:1103` - `do_recv()` child path `io_flush(FULL_FLUSH)` after the
+//! - `main.c:1191` - `do_recv()` child path `io_flush(FULL_FLUSH)` after the
 //!   receiver writes its final NDX_DONE.
-//! - `main.c:1171` / `main.c:1177` - `do_recv()` parent path
+//! - `main.c:1281` / `main.c:1287` - `do_recv()` parent path
 //!   `io_flush(FULL_FLUSH)` after `handle_stats(-1)` and after the final
 //!   NDX_DONE write.
 
@@ -273,7 +273,7 @@ fn finalize_transfer_decodes_follower_echo_against_the_transfer_loop_state() {
     ctx.advance_pipeline_to_delta_transfer_for_test();
     ctx.hardlink_follower_echoes.set(1);
     // Indices 0..=2 must be live, or flist_for_ndx() refuses the echo
-    // (rsync.c:394) before the NDX state this test is about matters.
+    // (rsync.c:399) before the NDX state this test is about matters.
     for name in ["a", "b", "fifo"] {
         ctx.file_list.push(protocol::flist::FileEntry::new_file(
             std::path::PathBuf::from(name),

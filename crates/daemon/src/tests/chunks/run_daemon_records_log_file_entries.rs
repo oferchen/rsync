@@ -48,10 +48,10 @@ fn run_daemon_records_log_file_entries() {
     reader.read_line(&mut line).expect("module acknowledgement");
     assert_eq!(line, "@RSYNCD: OK\n");
 
-    // upstream: clientserver.c:1156-1158 - after `@RSYNCD: OK` the daemon
+    // upstream: clientserver.c:1192-1194 - after `@RSYNCD: OK` the daemon
     // blocks in read_args() waiting for the client's argv; it volunteers
     // nothing further. The log lines this test asserts are already written by
-    // module selection (clientserver.c:1526 `connect from`, :787 `rsync
+    // module selection (clientserver.c:1623 `connect from`, :827 `rsync
     // allowed access on module`), so the client ends the session by closing.
     drop(reader);
     drop(stream);
@@ -63,9 +63,9 @@ fn run_daemon_records_log_file_entries() {
     }
 
     let log_contents = fs::read_to_string(&log_path).expect("read log file");
-    // upstream: log.c:132-142 logit() writes the raw rwrite() buffer after
+    // upstream: log.c:179-200 logit() writes the raw rwrite() buffer after
     // the `%Y/%m/%d %H:%M:%S [pid] ` prefix; FLOG/FINFO bodies carry no
-    // severity tag (e.g. `rsyncd version %s starting`, clientserver.c:1791).
+    // severity tag (e.g. `rsyncd version %s starting`, clientserver.c:1942).
     assert!(
         log_contents
             .lines()
@@ -90,13 +90,13 @@ fn run_daemon_records_log_file_entries() {
     for line in log_contents.lines() {
         assert!(
             prefix_ok(line),
-            "log line missing upstream `timestamp [pid] ` prefix (log.c:134): {line:?}"
+            "log line missing upstream `timestamp [pid] ` prefix (log.c:181): {line:?}"
         );
     }
-    // upstream: clientserver.c:1536 - `connect from %s (%s)`
+    // upstream: clientserver.c:1623 - `connect from %s (%s)`
     assert!(log_contents.contains("connect from"));
     assert!(log_contents.contains("127.0.0.1"));
-    // upstream: clientserver.c:791 - `rsync allowed access on module %s from %s (%s)`
+    // upstream: clientserver.c:827 - `rsync allowed access on module %s from %s (%s)`
     assert!(
         log_contents.contains("rsync allowed access on module docs"),
         "log should record upstream module-access grant: {log_contents:?}"

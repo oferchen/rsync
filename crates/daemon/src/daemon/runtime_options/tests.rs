@@ -96,7 +96,7 @@ mod runtime_options_tests {
 
     #[test]
     fn parse_port_zero_coerces_to_well_known_rsync_port() {
-        // upstream: clientserver.c:1849-1850 -
+        // upstream: clientserver.c:1935-1936 -
         //   `if (rsync_port == 0 && (rsync_port = lp_rsync_port()) == 0)
         //        rsync_port = RSYNC_PORT;`
         // A resolved port of 0 (from `--port 0`) falls back to the well-known
@@ -398,10 +398,10 @@ mod runtime_options_tests {
     /// upstream: `log file` is a Locals entry (daemon-parm.txt:35), but
     /// `FN_LOCAL_STRING(lp_log_file, log_file)` falls back to the global value
     /// at `module_id < 0` and `daemon_main` calls `log_init(0)`
-    /// (clientserver.c:1789) before accepting anything. So the global value
+    /// (clientserver.c:1940) before accepting anything. So the global value
     /// opens a log at startup, and every diagnostic emitted before a module is
     /// selected - the listening banner, the proxy-protocol rejection at
-    /// clientserver.c:1394 - lands in it.
+    /// clientserver.c:1475 - lands in it.
     ///
     /// Recording the directive only as a module default left `log_file` `None`,
     /// so the sink was never opened and those lines went to stderr or nowhere.
@@ -433,8 +433,8 @@ mod runtime_options_tests {
     /// the per-module default.
     ///
     /// upstream: `timeout` is `P_LOCAL` like `log file`, but
-    /// `daemon_handshake_timeout(-1)` (clientserver.c:92-100) reads
-    /// `lp_timeout(-1)` - the GLOBAL value - and clientserver.c:1441 arms it
+    /// `daemon_handshake_timeout(-1)` (clientserver.c:96-104) reads
+    /// `lp_timeout(-1)` - the GLOBAL value - and clientserver.c:1535 arms it
     /// before ANY peer input is read, while no module has been selected.
     ///
     /// Recording the directive only as a module default left this `None`, so
@@ -481,7 +481,7 @@ mod runtime_options_tests {
 
     /// `--log-file` outranks the config global, in either argument order.
     ///
-    /// upstream: log.c:223-224 - `if (am_daemon && !logfile_name) logfile_name =
+    /// upstream: log.c:315-316 - `if (am_daemon && !logfile_name) logfile_name =
     /// lp_log_file(module_id)`. The command line fills `logfile_name` first and
     /// the config value only fills a still-empty slot, so order cannot matter.
     #[test]
@@ -520,7 +520,7 @@ mod runtime_options_tests {
 
     /// A repeated global `log file` inside ONE file is last-wins, not an error.
     ///
-    /// upstream: params.c:489 Parse() assigns each directive as it is read, so a
+    /// upstream: params.c:506 Parse() assigns each directive as it is read, so a
     /// second occurrence simply overwrites the first. Mirrors the same rule the
     /// other global path directives follow through `store_global_directive`.
     #[test]
@@ -731,7 +731,7 @@ mod runtime_options_tests {
 
     #[test]
     fn parse_config_listen_backlog_directive_overrides_default() {
-        // upstream: socket.c:716 passes lp_listen_backlog() to listen(2), so
+        // upstream: socket.c:717 passes lp_listen_backlog() to listen(2), so
         // a configured `listen backlog` must reach RuntimeOptions intact or
         // the directive is cosmetic and the accept queue silently stays at 5.
         let mut file = NamedTempFile::new().expect("config file");
@@ -1070,7 +1070,7 @@ mod runtime_options_tests {
         RuntimeOptions::parse(&args).expect("parse")
     }
 
-    /// upstream: options.c:890 accepts `--log-file-format` on the daemon
+    /// upstream: options.c:939 accepts `--log-file-format` on the daemon
     /// command line and stores it in the `logfile_format` global. Both the
     /// `=VALUE` and the separate-argument spellings must reach it.
     #[test]
@@ -1089,7 +1089,7 @@ mod runtime_options_tests {
         }
     }
 
-    /// upstream: clientserver.c:827 only falls back to the module's `log
+    /// upstream: clientserver.c:863 only falls back to the module's `log
     /// format` when `logfile_format` is still NULL, so the command-line value
     /// wins over the module's own format and logs even when the module leaves
     /// `transfer logging` off. rsyncd.conf(5): the option "also enables
@@ -1147,7 +1147,7 @@ mod runtime_options_tests {
 
     #[test]
     fn dparam_overrides_the_config_where_upstream_applies_it() {
-        // upstream: loadparm.c:618-621 - set_dparams(0) runs when the first
+        // upstream: loadparm.c:636-639 - set_dparams(0) runs when the first
         // module section opens, so `a` copies the override and a later
         // global line still changes it for `b`.
         for form in [["--dparam", "read only=no"], ["-M", "read only=no"]] {
@@ -1183,7 +1183,7 @@ mod runtime_options_tests {
 
     #[test]
     fn dparam_sets_daemon_values_of_a_config_without_modules() {
-        // upstream: clientserver.c:1826-1830 daemon_main() applies the
+        // upstream: clientserver.c:1912-1916 daemon_main() applies the
         // overrides after reading the global section.
         let options = parse_with_config("pid file = /run/a.pid\n", |path| {
             vec![
@@ -1198,7 +1198,7 @@ mod runtime_options_tests {
 
     #[test]
     fn dparam_without_equals_is_refused() {
-        // upstream: options.c:1578-1582 and :1594-1596.
+        // upstream: options.c:1810-1814 and :1853-1855.
         let error = RuntimeOptions::parse(&[OsString::from("--dparam=noequals")])
             .expect_err("missing '=' must fail");
         let text = error.to_string();
@@ -1215,7 +1215,7 @@ mod runtime_options_tests {
 
     #[test]
     fn dparam_with_an_unknown_name_is_refused() {
-        // upstream: options.c:1610-1611 set_dparams(1) - `Unknown parameter`.
+        // upstream: options.c:1842-1843 set_dparams(1) - `Unknown parameter`.
         let error = RuntimeOptions::parse(&[OsString::from("--dparam=no such thing=1")])
             .expect_err("unknown name must fail");
         assert!(
@@ -1229,7 +1229,7 @@ mod runtime_options_tests {
 
     #[test]
     fn sockopts_replaces_the_config_socket_options() {
-        // upstream: socket.c:607-610 - a given --sockopts is used instead of
+        // upstream: socket.c:608-611 - a given --sockopts is used instead of
         // `socket options`, even when it is empty.
         let dir = TempDir::new().expect("tempdir");
         let path = dir.path().join("rsyncd.conf");
@@ -1255,7 +1255,7 @@ mod runtime_options_tests {
 
     #[test]
     fn listener_settings_come_from_the_globals_before_the_first_module() {
-        // upstream: clientserver.c:1826 load_config(1) stops at the first
+        // upstream: clientserver.c:1912 load_config(1) stops at the first
         // module header, so a later [global] block changes neither the port
         // nor the pid file the listening daemon uses.
         let dir = TempDir::new().expect("tempdir");
@@ -1315,7 +1315,7 @@ mod runtime_options_tests {
     /// is kept for the per-connection refusal, and the gid wins when both
     /// fail, in either order, because upstream checks the gid first.
     ///
-    /// upstream: clientserver.c:1506-1532 `start_daemon()`.
+    /// upstream: clientserver.c:1593-1619 `start_daemon()`.
     #[test]
     fn runtime_options_defers_an_unresolvable_daemon_id() {
         let user = || UnresolvedId::Uid("oc_no_such_user_zz".to_owned());
@@ -1499,8 +1499,8 @@ mod runtime_options_tests {
     /// is not replaced by a later one. Losing that distinction applied a global
     /// `incoming chmod` or `refuse options` the module had switched off.
     ///
-    /// upstream: loadparm.c:347-348 FN_LOCAL_STRING takes the section's value
-    /// whenever it is not NULL; loadparm.c:394-398 init_section() copies the
+    /// upstream: loadparm.c:350-351 FN_LOCAL_STRING takes the section's value
+    /// whenever it is not NULL; loadparm.c:397-401 init_section() copies the
     /// global value when the section starts.
     #[test]
     fn an_empty_string_parameter_is_a_set_value() {

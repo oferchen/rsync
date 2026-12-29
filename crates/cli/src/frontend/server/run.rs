@@ -28,7 +28,7 @@ use crate::frontend::execution::{SYNTAX_ERROR, exit_trailer, parse_max_delete_ar
 ///
 /// The root must be the **directory the receiver writes into**, never the
 /// operand itself. Upstream builds every temp name inside the destination's own
-/// directory - `get_tmpname()` (upstream: receiver.c:322) splits `fname` at its
+/// directory - `get_tmpname()` (upstream: receiver.c:343) splits `fname` at its
 /// last `/` and prefixes the temp basename there - so that directory is always
 /// required, whether or not the destination file already exists.
 ///
@@ -41,9 +41,9 @@ use crate::frontend::execution::{SYNTAX_ERROR, exit_trailer, parse_max_delete_ar
 /// The directories a relative `--*-dest`, `--backup-dir` or `--partial-dir`
 /// may be anchored on, each with upstream's `dry_run > 1` flag.
 ///
-/// The receiver anchors those on `curr_dir` (main.c:898-911), which
+/// The receiver anchors those on `curr_dir` (main.c:955-968), which
 /// `get_local_name()` fixes only once the file list says what arrives
-/// (main.c:744-858): the destination itself, or its parent for a single file.
+/// (main.c:773-912): the destination itself, or its parent for a single file.
 /// The Landlock ruleset goes in before that, so it covers every anchor the
 /// destination still admits. A missing destination is anchored as a dry run's
 /// is, so `../alt` names the sibling without the directory existing yet.
@@ -81,7 +81,7 @@ fn anchored_candidates(
 /// The `--*-dest` directories the `--server` receiver may open, as
 /// (read-only roots, link-source roots).
 ///
-/// upstream: generator.c:1110 `try_dests_reg()` - the receiver opens a basis
+/// upstream: generator.c:1388 `try_dests_reg()` - the receiver opens a basis
 /// in a `--compare-dest` / `--copy-dest` dir or copies from it
 /// (`copy_altdest_file()`), and hard-links out of a `--link-dest` dir. A basis
 /// that resolves to nothing gets no rule: the receiver cannot open it either,
@@ -104,9 +104,9 @@ fn alt_basis_roots(
 
 /// The write rule for a staging directory the receiver may create later.
 ///
-/// upstream creates `--backup-dir` (backup.c:128 `do_mkdir_at()` in
+/// upstream creates `--backup-dir` (backup.c:412 `do_mkdir_at()` in
 /// `make_bak_dir()`) and `--partial-dir` on first use, and only stats them at
-/// startup (main.c:1036-1054). A Landlock rule needs an existing inode, so a
+/// startup (main.c:1094-1112). A Landlock rule needs an existing inode, so a
 /// directory that is not there yet is covered through its nearest existing
 /// ancestor: the sandbox is wider for that run, and the behaviour stays
 /// upstream's (user decision 2026-11-03: never pre-create the directory,
@@ -155,7 +155,7 @@ fn landlock_root_for_dest(dest: &std::path::Path) -> Option<std::path::PathBuf> 
 ///   is an install the kernel accepted and then applied nothing of): a
 ///   defence layer silently vanished on a host that advertised it, so it is a
 ///   [`logging::warn_log!`] - upstream's `FWARNING` class, dispatched by
-///   `rwrite()` (upstream: log.c:421) at every verbosity, exactly like the
+///   `rwrite()` (upstream: log.c:610) at every verbosity, exactly like the
 ///   receiver's lost-anchor warning
 ///   (`transfer/src/receiver/transfer/setup/sandbox.rs`).
 /// - **Availability degradation** (`Enforced(PartiallyEnforced)`): the normal
@@ -163,7 +163,7 @@ fn landlock_root_for_dest(dest: &std::path::Path) -> Option<std::path::PathBuf> 
 ///   lacks. Warning on every transfer would be noise, so it is
 ///   [`logging::debug_log!`] at `Landlock` 1, the oc-only category whose
 ///   decision level `-vvv` implies alongside RECV (`debug_verbosity[3]`,
-///   upstream: options.c:249).
+///   upstream: options.c:273).
 /// - **Availability race** (`Unavailable` after a positive [`is_supported`]
 ///   probe - the stub never gets here because its probe returns `false`):
 ///   anomalous like a failed install, warned like one; matches the daemon
@@ -250,13 +250,13 @@ fn trace_landlock_allowlist(allowed: &[&std::path::Path], readable: &[&std::path
 /// Converts the client's forwarded `--timeout=N` into this server process's
 /// effective I/O timeout in seconds, or `None` for "no timeout".
 ///
-/// upstream: `options.c:3034-3038` - `server_options()` emits `--timeout=%d` from the
+/// upstream: `options.c:3523-3527` - `server_options()` emits `--timeout=%d` from the
 /// client's `io_timeout`, and the server's own `parse_arguments()` over the
-/// received argv ends in `set_io_timeout(io_timeout)` (`options.c:2520`), so a
+/// received argv ends in `set_io_timeout(io_timeout)` (`options.c:2991`), so a
 /// client `--timeout` arms the server process too.
 ///
 /// A non-positive or unparsable value is "no timeout": upstream parses
-/// `--timeout` as a plain `int`, and `io.c:1284-1289` `set_io_timeout()` clamps
+/// `--timeout` as a plain `int`, and `io.c:1380-1385` `set_io_timeout()` clamps
 /// a negative to `0`, which every timeout check short-circuits on.
 pub(super) fn forwarded_io_timeout(raw: Option<&str>) -> Option<u32> {
     raw.and_then(|value| value.parse::<i64>().ok())
@@ -308,10 +308,10 @@ where
     let args = normalized.as_slice();
 
     // Detect secluded-args mode: `-s` flag appears as a standalone argument
-    // after --server. upstream: options.c:2860-2861 - protect_args in server mode.
+    // after --server. upstream: options.c:3349-3350 - protect_args in server mode.
     let secluded_args = detect_secluded_args_flag(args);
 
-    // upstream: main.c:1304-1305 - the server reads and writes descriptors 0
+    // upstream: main.c:1418-1419 - the server reads and writes descriptors 0
     // and 1 directly, through perform_io(). Unbuffered handles keep every byte
     // the client sends for the transport core, so nothing is stranded in a
     // std buffer.
@@ -342,19 +342,19 @@ where
     // payload, skipping the synthetic "rsync" arg0 the wire prepends.
     //
     // upstream: main.c::read_args() merges cmdline args with stdin args
-    // under --protect-args / secluded-args. rsync.c:296
+    // under --protect-args / secluded-args. rsync.c:301
     // send_protected_args() rewrites args[i] to "rsync" at the NULL
-    // split inserted by options.c:2920-2921; io.c:1480 read_args() then
+    // split inserted by options.c:3474-3475; io.c:1588 read_args() then
     // re-runs parse_arguments() on the server side.
     let effective_args: Vec<OsString>;
     let effective_slice: &[OsString] = if secluded_args {
         // `None` for the argument ceiling is deliberate and matches upstream:
         // `read_args()` applies MAX_DAEMON_ARGS only under `if (mod_name &&
-        // ...)` (`io.c:1503`), and this is the rsh/server path, where
+        // ...)` (`io.c:1611`), and this is the rsh/server path, where
         // `mod_name` is NULL. The peer here is whoever already got a shell,
         // so the daemon's anti-amplification bound does not apply.
         match protocol::secluded_args::recv_secluded_args(&mut stdin, None, None, None) {
-            // upstream: main.c:1960-1973 - the received list replaces argv,
+            // upstream: main.c:2173-2186 - the received list replaces argv,
             // and a list with nothing after its arg0 leaves no operands, so
             // the server prints its usage and exits RERR_SYNTAX instead of
             // starting a transfer on a stream it has already read from.
@@ -383,7 +383,7 @@ where
                     .cloned()
                     .chain(received_iter.map(OsString::from))
                     .collect();
-                // upstream: main.c:1963-1964 - the received list goes through
+                // upstream: main.c:2176-2177 - the received list goes through
                 // the same popt pass as the command line.
                 effective_args = match normalize_server_argv(&merged) {
                     Ok(mut normalized) => {
@@ -410,8 +410,8 @@ where
         &args[1..]
     };
 
-    // upstream: popt refuses an unknown long option (options.c:2087-2090) and
-    // main.c:1909-1912 exits RERR_SYNTAX before any transfer state exists.
+    // upstream: popt refuses an unknown long option (options.c:2379-2382) and
+    // main.c:2126-2129 exits RERR_SYNTAX before any transfer state exists.
     if let Some(refusal) = refused_server_option(effective_slice) {
         write_argv_refusal(stderr, program_brand, &refusal);
         return 1;
@@ -441,7 +441,7 @@ where
             }
         };
 
-    // upstream: main.c:1319 - "keep_dirlinks = 0; /* Must be disabled on the
+    // upstream: main.c:1433 - "keep_dirlinks = 0; /* Must be disabled on the
     // sender. */". keep-dirlinks is a receiver-only feature (it follows a
     // destination dir-symlink); the sender reads the source, never the
     // destination, so force it off whenever this process is the sender
@@ -459,26 +459,26 @@ where
     }
 
     // Apply value-bearing flags, returning parse errors to the client.
-    // upstream: server_options() sends these as `--flag=value` (options.c:2833).
+    // upstream: server_options() sends these as `--flag=value` (options.c:3321).
     if let Err(code) = apply_value_flags(&mut config, &long_flags, stderr, program_brand) {
         return code;
     }
 
-    // upstream: options.c:533 set_output_verbosity() - the packed `-v` count maps to
-    // info/debug levels via info_verbosity[] (options.c:255) before any
+    // upstream: options.c:561 set_output_verbosity() - the packed `-v` count maps to
+    // info/debug levels via info_verbosity[] (options.c:280) before any
     // explicit --info override is layered on. Without this, the server thread's
     // thread-local verbosity stays at the zero default, so `-vv` never raises
     // info.name to 2 and the itemize line for an unchanged entry
-    // (INFO_GTE(NAME, 2), generator.c:588-589) is suppressed - exactly the
+    // (INFO_GTE(NAME, 2), generator.c:671-672) is suppressed - exactly the
     // gap that fails the upstream `itemize` test under SSH `--server` mode,
     // where `-vv` arrives as packed `v` letters rather than `--info=name2`.
     // A count of 0 still applies row 0, which sets NONREG to 1, so the
-    // receiver's `skipping non-regular file` line (generator.c:2150-2155)
+    // receiver's `skipping non-regular file` line (generator.c:2553-2558)
     // prints at default verbosity as it does from a 3.5.2 server.
     logging::init(logging::VerbosityConfig::from_verbose_level(
         config.flags.verbose_level,
     ));
-    // upstream: log.c:424-426 - a quiet server drops FINFO before framing it.
+    // upstream: log.c:613-615 - a quiet server drops FINFO before framing it.
     logging::set_quiet(config.flags.quiet);
 
     // upstream: options.c parse_output_words - server-side info parsing
@@ -502,11 +502,11 @@ where
         }
     }
 
-    // upstream: options.c:1926 / 484 - a client never forwards `--debug`
-    // (options.c:3126-3130 sends `--info` only), so these words arrive only
+    // upstream: options.c:2211 / 512 - a client never forwards `--debug`
+    // (options.c:3694-3698 sends `--info` only), so these words arrive only
     // through `-M--debug=X`; the server parses them with the same live parser
     // as a user `--debug` arg.
-    // Unknown tokens are silently ignored because `am_server` (options.c:484),
+    // Unknown tokens are silently ignored because `am_server` (options.c:512),
     // so a newer client can forward categories this build has not learned yet
     // without aborting the transfer. `help_requested` cannot arise from a real
     // client (`help` exits client-side before the argv is built) and is
@@ -554,11 +554,11 @@ where
     // the default (off). Never taken from the client.
     config.write.zero_copy_policy = fast_io::server_zero_copy_policy(long_flags.zero_copy_policy);
     config.write.write_devices = long_flags.write_devices;
-    // upstream: options.c:2730-2731 - server always trusts sender (am_server implies trust)
+    // upstream: options.c:3218-3219 - server always trusts sender (am_server implies trust)
     config.trust_sender = true;
     config.qsort = long_flags.qsort;
     config.file_selection.files_from_path = long_flags.files_from;
-    // upstream: options.c:2446-2463 - a restricted-directory wrapper appends
+    // upstream: options.c:2862-2879 - a restricted-directory wrapper appends
     // `--confine-root=DIR` to the server argv, and the server honours it for
     // every path it resolves. The daemon arm is handled where the root is READ
     // (`GeneratorContext::source_open`), which prefers the module directory, so
@@ -581,9 +581,9 @@ where
     //
     // `--insecure-links` reaches a server only through the operator's own
     // `--rsync-path`; absent, the opt-out stays off, upstream's default
-    // (`options.c:134`).
+    // (`options.c:144`).
     //
-    // upstream: options.c:2455-2460 - the opt-out short-circuits the walk that
+    // upstream: options.c:2871-2876 - the opt-out short-circuits the walk that
     // enforces `--confine-root`, so the pair is refused rather than silently
     // meaning no confinement.
     if long_flags.insecure_links && config.connection.confine_root.is_some() {
@@ -599,53 +599,53 @@ where
         config.connection.confine_root.clone(),
     );
     config.file_selection.from0 = long_flags.from0;
-    // upstream: options.c:1647-1683 - filter options on the server's own argv
+    // upstream: options.c:1879-1915 - filter options on the server's own argv
     // join `filter_list` ahead of the rules received from the client.
     match server_argv_filter_rules(effective_slice, long_flags.from0) {
         Ok(rules) => config.argv_filter_rules = rules,
         Err(message) => return write_filter_refusal(stderr, program_brand, &message),
     }
     config.write.inplace = long_flags.inplace;
-    // upstream: options.c:2606-2616 - append mode implies inplace. The promotion
+    // upstream: options.c:3031-3041 - append mode implies inplace. The promotion
     // is applied once for every role by `ServerConfig::apply_append_implies_inplace`
     // on entry to the server body, so only the append flags need forwarding here.
     // append_verify (append_mode == 2) folds the on-disk prefix into the
-    // whole-file checksum (receiver.c:529, match.c:414). Mirrors the daemon
+    // whole-file checksum (receiver.c:556, match.c:469). Mirrors the daemon
     // long-form parser.
     config.flags.append = long_flags.append;
     config.flags.append_verify = long_flags.append_verify;
-    // upstream: receiver.c:492 - a server receiver that was passed --preallocate
+    // upstream: receiver.c:518 - a server receiver that was passed --preallocate
     // fallocate()s each destination file to its eventual length before writing.
     config.flags.preallocate = long_flags.preallocate;
-    // upstream: options.c:3151-3152 - `--safe-links` arrives as a bare long
-    // flag. Only the receiving side consumes it (generator.c:1951); the sender
+    // upstream: options.c:3646-3647 - `--safe-links` arrives as a bare long
+    // flag. Only the receiving side consumes it (generator.c:2391); the sender
     // transmits every symlink. Mirrors the daemon long-form parser
     // (long_form_args.rs).
     config.flags.safe_links = long_flags.safe_links;
-    // upstream: options.c:3143-3144 - `--copy-unsafe-links` arrives as a bare
+    // upstream: options.c:3638-3639 - `--copy-unsafe-links` arrives as a bare
     // long flag. A server sender dereferences every symlink whose target is
-    // absolute or escapes the tree (flist.c:492); the receiver clears it
-    // (main.c:1024) and oc's receiver never reads it.
+    // absolute or escapes the tree (flist.c:514); the receiver clears it
+    // (main.c:1082) and oc's receiver never reads it.
     config.flags.copy_unsafe_links = long_flags.copy_unsafe_links;
     apply_fake_super(&mut config, long_flags.fake_super);
     config.super_mode = long_flags.super_mode;
     config.file_selection.size_only = long_flags.size_only;
-    // upstream: options.c:3068-3069 - `--open-noatime` forwarded to the sender so
+    // upstream: options.c:3563-3564 - `--open-noatime` forwarded to the sender so
     // it opens source files with O_NOATIME (do_open), leaving atime untouched.
     config.write.open_noatime = long_flags.open_noatime;
-    // upstream: options.c:2943-2946 - `--delete-missing-args` (missing_args == 2)
+    // upstream: options.c:3432-3435 - `--delete-missing-args` (missing_args == 2)
     // and `--ignore-missing-args` (missing_args == 1) govern how a vanished
     // top-level source arg is handled when building the file list. Mirrors the
     // daemon long-form parser (long_form_args.rs).
     config.file_selection.delete_missing_args = long_flags.delete_missing_args;
     config.file_selection.ignore_missing_args = long_flags.ignore_missing_args;
-    // upstream: options.c:2968 - bare --partial (no compact 'P' letter) tells the
+    // upstream: options.c:3457 - bare --partial (no compact 'P' letter) tells the
     // receiver to keep interrupted temp files. OR with the compact value so a
     // legacy client that still packs 'P' is not clobbered.
     if long_flags.partial {
         config.flags.partial = true;
     }
-    // upstream: options.c:2825-2830 - --specials / --no-specials override the
+    // upstream: options.c:3313-3318 - --specials / --no-specials override the
     // specials bit that the compact 'D' letter set to preserve_devices's value.
     if let Some(specials) = long_flags.specials {
         config.flags.specials = specials;
@@ -653,12 +653,12 @@ where
     if let Some(devices) = long_flags.devices {
         config.flags.devices = devices;
     }
-    // upstream: options.c:700-701 - a remote-shell server munges symlinks
-    // only when told to; flist.c:499-502 and :1521-1524 apply it.
+    // upstream: options.c:732-733 - a remote-shell server munges symlinks
+    // only when told to; flist.c:518-521 and :1540-1543 apply it.
     if let Some(munge) = long_flags.munge_symlinks {
         config.munge_symlinks = munge;
     }
-    // upstream: flist.c:1225-1226 / :1970-1971 - each `--chmod` value joins
+    // upstream: flist.c:1244-1245 / :2039-2040 - each `--chmod` value joins
     // `chmod_modes`, tweaking every received or sent entry's mode.
     for spec in &long_flags.chmod {
         if let Ok(modifiers) = ::metadata::ChmodModifiers::parse(spec) {
@@ -669,8 +669,8 @@ where
         }
     }
     config.no_inc_recurse = long_flags.no_inc_recurse;
-    // upstream: options.c:63 keeps `drop_devices` in its own variable, and
-    // `generator.c:2031` gates creation on `!drop_devices && (...)`. It is not
+    // upstream: options.c:67 keeps `drop_devices` in its own variable, and
+    // `generator.c:2475` gates creation on `!drop_devices && (...)`. It is not
     // in a last-one-wins relationship with `-D` / `--specials`: it beats them
     // unconditionally, whatever their order in argv. A restricted wrapper
     // relies on exactly that - `support/rrsync:616-635` appends `--drop-D` and
@@ -681,24 +681,24 @@ where
     }
     config.file_selection.ignore_existing = long_flags.ignore_existing;
     config.file_selection.existing_only = long_flags.existing_only;
-    // upstream: options.c:3225-3226 / flist.c:2994-2997 - `--no-implied-dirs` is
+    // upstream: options.c:3725-3726 / flist.c:3081-3084 - `--no-implied-dirs` is
     // forwarded to the sender on a pull. As the server-side sender this process
     // must omit the implied parent dirs from the flist at protocol < 30; at
-    // protocol >= 30 they are always sent (flist.c:2769-2770).
+    // protocol >= 30 they are always sent (flist.c:2857-2858).
     config.flags.no_implied_dirs = long_flags.no_implied_dirs;
-    // upstream: options.c:633 / 2928-2929 - `--no-r` clears `recurse` via the
+    // upstream: options.c:663 / 3482-3483 - `--no-r` clears `recurse` via the
     // server popt table. The client emits it under `-d --delete` so the remote
     // can delete with `-d` sans `-r`. It overrides the compact `r` letter that
     // `ParsedServerFlags::parse` set, so apply it only when forwarded.
     if long_flags.no_recurse {
         config.flags.recursive = false;
     }
-    // upstream: options.c:761 / 3139-3140 - `--no-W` clears `whole_file` so
+    // upstream: options.c:801 / 3707-3708 - `--no-W` clears `whole_file` so
     // `--inplace --sparse` streams a delta. Overrides the compact `W` letter.
     if long_flags.no_whole_file {
         config.flags.whole_file = false;
     }
-    // upstream: options.c:2954-2955 / 3153-3154 - relative mode arrives as the
+    // upstream: options.c:3443-3444 / 3721-3722 - relative mode arrives as the
     // compact `R` letter (already parsed into config.flags.relative) or as the
     // long `--no-relative`. Apply the long form when present so an explicit
     // `--no-relative` (which the peer sends without the `R` letter) forces
@@ -708,54 +708,54 @@ where
     }
     config.flags.numeric_ids = core::server::NumericIds::from_client(long_flags.numeric_ids);
     config.flags.delete = long_flags.delete;
-    // upstream: generator.c:2524 - `delete_mode || force_delete` is one decision
+    // upstream: generator.c:2963 - `delete_mode || force_delete` is one decision
     // with two terms, so the receiver needs both. Without this the DEL_RECURSE
     // arm was unreachable on the wire path.
     config.flags.force = long_flags.force;
-    // upstream: generator.c:158 - --delete-after / --delete-delay both defer the
+    // upstream: generator.c:173 - --delete-after / --delete-delay both defer the
     // goodbye del-stats emission.
     config.deletion.late_delete = long_flags.late_delete;
-    // upstream: generator.c:2993-2994 - only --delete-after defers the delete
+    // upstream: generator.c:3451-3452 - only --delete-after defers the delete
     // *decision* to after the transfer, so the per-directory `.rsync-filter`
     // merge files it just received protect matching destination entries at delete
     // time. --delete-delay decides during the walk and only defers the unlink.
     config.deletion.delete_after = long_flags.delete_after;
-    // upstream: compat.c:175-177 - set_allow_inc_recurse() keys on delete_before.
+    // upstream: compat.c:179-181 - set_allow_inc_recurse() keys on delete_before.
     config.deletion.delete_before = long_flags.delete_before;
-    // upstream: exclude.c:1946-1947 / :1975-1976 - both ends compute
+    // upstream: exclude.c:1966-1967 / :1995-1996 - both ends compute
     // `receiver_wants_list` from the same four inputs, so a server that reads
     // `delete_excluded` as false while the client reads it as true will try to
     // read a filter list the client never sent, consuming the file list as a
     // rule length. Below protocol 29 that is the whole difference.
     config.deletion.delete_excluded = long_flags.delete_excluded;
-    // upstream: options.c:3231-3234 - `--remove-source-files` is forwarded
+    // upstream: options.c:3731-3734 - `--remove-source-files` is forwarded
     // long-form when the client requested sender-side removal. The flag is
     // consumed by the sender's `successful_send()` after each transferred
     // file is acknowledged.
     config.flags.remove_source_files = long_flags.remove_source_files;
     config.flags.remove_sent_files = long_flags.remove_sent_files;
-    // upstream: options.c:3236-3237 / flist.c:1794 - `--copy-devices` is forwarded to
+    // upstream: options.c:3736-3737 / flist.c:1859 - `--copy-devices` is forwarded to
     // the remote sender on a pull. As the server-side sender, this process must
     // convert each block/char device into a regular file and stream its bytes.
     config.flags.copy_devices = long_flags.copy_devices;
-    // upstream: options.c:3245-3246 - `--mkpath` is forwarded long-form to the
+    // upstream: options.c:3745-3746 - `--mkpath` is forwarded long-form to the
     // server receiver on a push. The receiver gates dest-arg path creation on
     // this flag: without it, a missing ancestor chain is an error
-    // (`main.c:817` single `do_mkdir`); with it, the whole chain is created
-    // (`main.c:759` `make_path`).
+    // (`main.c:871` single `do_mkdir`); with it, the whole chain is created
+    // (`main.c:791` `make_path`).
     config.flags.mkpath = long_flags.mkpath;
-    // upstream: options.c:2988-2989 / generator.c:1675 - `--list-only` forwarded
+    // upstream: options.c:3477-3478 / generator.c:2016 - `--list-only` forwarded
     // by the client tells the server to render the flist without writing to the
     // destination (`TransferFlags::skip_dest_writes`).
     config.flags.list_only = long_flags.list_only;
-    // upstream: options.c:3023-3026, log.c:437 - where this server's error and
+    // upstream: options.c:3512-3515, log.c:626 - where this server's error and
     // warning lines go; resolved against the protocol once it is known.
     config.connection.msgs2stderr = long_flags.msgs2stderr;
-    // upstream: options.c:3091-3092 / main.c:1950-1951 - a push sender forwards
+    // upstream: options.c:3586-3587 / main.c:2163-2164 - a push sender forwards
     // `--only-write-batch=X`; on the receiver, `write_batch < 0` forces
     // `dry_run = 1` (no destination writes) while `do_xfers` stays 1 so the
     // generator still sends real block checksums. The client records the batch
-    // locally and streams no delta data over the wire (sender.c:502), so the
+    // locally and streams no delta data over the wire (sender.c:557), so the
     // receiver runs the dedicated only-write-batch loop: send sum heads, read
     // the bare NDX+attrs echo, write nothing to the destination. Only the
     // receiver role ever sees this flag - server_options() emits it inside the
@@ -764,23 +764,23 @@ where
         config.flags.only_write_batch = true;
         config.flags.dry_run = true;
     }
-    // upstream: options.c:2226-2229 - do_stats sets info_levels[INFO_STATS] >= 2.
+    // upstream: options.c:2510-2513 - do_stats sets info_levels[INFO_STATS] >= 2.
     // oc's generator also keys its goodbye NDX_DEL_STATS on this flag; upstream
     // gates that on `delete_mode || force_delete || read_batch` instead
-    // (generator.c:2868, 2913).
+    // (generator.c:3412, 3463).
     config.do_stats = long_flags.stats;
     config.reference_directories = long_flags.reference_directories;
-    // upstream: options.c:3052-3054 - server_options() emits `--suffix=SUFFIX`
+    // upstream: options.c:3541-3543 - server_options() emits `--suffix=SUFFIX`
     // (safe_arg) when the backup suffix differs from the default. The server's
     // backup path honours it via effective_backup_suffix().
     if let Some(suffix) = &long_flags.backup_suffix {
         config.backup_suffix = Some(suffix.clone());
     }
-    // upstream: options.c:3046-3050 - `--backup-dir` then `safe_arg("", backup_dir)`.
+    // upstream: options.c:3535-3539 - `--backup-dir` then `safe_arg("", backup_dir)`.
     // The receiver must place backups UNDER this directory; without it `-b`
     // silently degrades to in-place suffix backups, which is a different
     // on-disk layout, not a cosmetic difference.
-    // upstream: options.c:2514-2527 - the server strips the dir as the client
+    // upstream: options.c:2930-2943 - the server strips the dir as the client
     // does, and drops one that names the destination itself.
     let backup_dir_given = long_flags.backup_dir.is_some();
     config.backup_dir = long_flags
@@ -789,7 +789,7 @@ where
         .map(|dir| &dir[backup_dir_dot_prefix_len(dir.as_bytes())..])
         .filter(|dir| !dir.is_empty())
         .map(std::path::PathBuf::from);
-    // upstream: options.c:2502-2503,2536-2540 - without a usable backup dir the
+    // upstream: options.c:2918-2919,2952-2956 - without a usable backup dir the
     // suffix ("" by default once --backup-dir was given) must be non-empty.
     // Only a server sender is exempt (`!am_server || !am_sender`).
     if config.backup_dir.is_none()
@@ -806,12 +806,12 @@ where
         );
         return 1;
     }
-    // upstream: options.c:3174-3177 - `--temp-dir` then `safe_arg("", tmpdir)`. Shares
+    // upstream: options.c:3674-3677 - `--temp-dir` then `safe_arg("", tmpdir)`. Shares
     // the same decode site as `--backup-dir`, so it shared the same defect.
     if let Some(dir) = &long_flags.temp_dir {
         config.temp_dir = Some(std::path::PathBuf::from(dir));
     }
-    // upstream: options.c:3161-3162 / 3096-3097 - `--usermap=SPEC` / `--groupmap=SPEC`
+    // upstream: options.c:3656-3657 / 3659-3660 - `--usermap=SPEC` / `--groupmap=SPEC`
     // are emitted in the am_sender block so the server receiver maps ownership.
     // A malformed spec leaves the field unset (mirroring the daemon path,
     // module_access/client_args/long_form_args.rs, and upstream's fall-through
@@ -826,26 +826,26 @@ where
     {
         config.group_mapping = Some(mapping);
     }
-    // upstream: options.c:3100-3101 - `--skip-compress=LIST` is forwarded to the
+    // upstream: options.c:3595-3596 - `--skip-compress=LIST` is forwarded to the
     // server sender, but token.c:232 set_compression()'s per-file suffix lookup
     // is compiled out under `#if 0` ("No compression algorithms currently allow
     // mid-stream changing of the level."). So a negotiated codec frames EVERY
-    // file (token.c:1068 send_token() dispatches on the global do_compression);
+    // file (token.c:1067 send_token() dispatches on the global do_compression);
     // the suffix list never switches framing per file. Applying it here would
     // emit plain tokens for a skip-matched file and desync the client-receiver's
     // session-level codec reader. The arg is accepted for compatibility but has
     // no per-file wire effect.
-    // upstream: options.c:3127-3131 - `--partial-dir DIR` forwarded by the
+    // upstream: options.c:3622-3626 - `--partial-dir DIR` forwarded by the
     // sender. The server-side receiver moves interrupted temp files into this
     // directory and looks for resume basis files there. Without applying this
     // value, transfers that pin `--protocol=28` (where the client cannot
     // forward `partial_dir` in the compat flag string) leave the receiver
     // with no partial-dir at all - in that case the receiver's normal commit
     // path runs, which is what the regression test
-    // `symlink-dirlink-basis_test.py` exercises through `lsh.sh`.
+    // `symlink-dirlink-basis.py` exercises through `lsh.sh`.
     //
-    // upstream: options.c:2658-2662 - the end-of-parse normalisation sits
-    // OUTSIDE the `!am_server` guard at :2599, so the server applies it to the
+    // upstream: options.c:3083-3087 - the end-of-parse normalisation sits
+    // OUTSIDE the `!am_server` guard at :3079, so the server applies it to the
     // value the peer sent exactly as the client applies it to its own. Taking
     // the peer's spelling verbatim let `--partial-dir=.` through, and a
     // relative partial dir is re-anchored per file at `dirname(dest)`, so `.`
@@ -855,7 +855,7 @@ where
             crate::frontend::partial_dir::normalize_partial_dir(std::path::Path::new(dir));
         config.has_partial_dir = config.partial_dir.is_some();
     }
-    // upstream: options.c:3132-3133 - `--delay-updates` rides alongside
+    // upstream: options.c:3627-3628 - `--delay-updates` rides alongside
     // `--partial-dir` whenever both are active.
     if long_flags.delay_updates {
         config.write.delay_updates = true;
@@ -870,9 +870,9 @@ where
     }
     config.deletion.suppress_msg_deleted = !config.flags.info_flags.reports_deletions();
 
-    // upstream: rsync.c:88 setup_iconv() - server opens iconv against the
+    // upstream: rsync.c:93 setup_iconv() - server opens iconv against the
     // wire's UTF-8 charset using the local-side spec forwarded by the client
-    // (options.c:2909-2917). Without this wiring the receiver/generator skip
+    // (options.c:3463-3471). Without this wiring the receiver/generator skip
     // the iconv hook and write/read raw bytes verbatim, breaking transfers
     // with --iconv=LOCAL,REMOTE where the on-disk filenames differ between
     // the two sides.
@@ -880,10 +880,10 @@ where
         use core::client::IconvSetting;
         match IconvSetting::parse(spec) {
             Ok(setting) => {
-                // upstream: rsync.c:131-135 - a charset that cannot be opened
+                // upstream: rsync.c:136-140 - a charset that cannot be opened
                 // ends the server with RERR_UNSUPPORTED before it reads the
                 // file list. The client already numbers its files in unsorted
-                // order (options.c:2232-2236), so serving it without a
+                // order (options.c:2516-2520), so serving it without a
                 // converter stores contents under other files' names.
                 if let Err(refusal) = setting.validate_server_charsets() {
                     let code = core::exit_code::ExitCode::Unsupported;
@@ -904,17 +904,17 @@ where
             }
         }
     }
-    // upstream: options.c:2232-2237 - the command line alone decides how files
+    // upstream: options.c:2516-2521 - the command line alone decides how files
     // are numbered; the args read off stdin can only change the conversion.
     if secluded_args {
         let first_pass = parse_server_long_flags(&args[1..]);
         config.connection.unsorted_flist = Some(first_pass.iconv.is_some());
     }
-    // upstream: main.c:1960-1962 - a server that saw `-s` reads its args off
-    // stdin with protect_args set, which compat.c:820 then consults.
+    // upstream: main.c:2173-2175 - a server that saw `-s` reads its args off
+    // stdin with protect_args set, which compat.c:836 then consults.
     config.connection.protect_args = secluded_args;
 
-    // upstream: options.c:3059-3064 - `--compress-choice`, `--new-compress`, and
+    // upstream: options.c:3548-3553 - `--compress-choice`, `--new-compress`, and
     // `--old-compress` carry the explicit codec when the negotiated algorithm is
     // not the default CPRES_ZLIB. Without forwarding it into `ServerConfig`, the
     // SSH server path skips compression entirely (handshake.client_args is None
@@ -922,7 +922,7 @@ where
     // stream as plain tokens and eventually misaligns onto a multiplex frame
     // boundary.
     if let Some(name) = &long_flags.compress_choice {
-        // upstream: compat.c:224 get_nni_by_name() - the lookup is case-insensitive.
+        // upstream: compat.c:228 get_nni_by_name() - the lookup is case-insensitive.
         match protocol::CompressionAlgorithm::parse(&name.to_ascii_lowercase()) {
             Ok(algo) => config.connection.compress_choice = Some(algo),
             Err(e) => {
@@ -935,7 +935,7 @@ where
             }
         }
     }
-    // upstream: options.c:784-785 - `--compress-threads` sizes the sender's
+    // upstream: options.c:831-832 - `--compress-threads` sizes the sender's
     // compression worker pool.
     if let Some(threads) = &long_flags.compress_threads {
         match super::super::execution::parse_compress_threads(std::ffi::OsStr::new(threads)) {
@@ -947,7 +947,7 @@ where
         }
     }
 
-    // upstream: options.c:2996-3000 - the client forwards its raw, unclamped
+    // upstream: options.c:3485-3489 - the client forwards its raw, unclamped
     // `do_compression_level`; token.c:55 init_compression_level() clamps it
     // only once the codec is known.
     if let Some(value) = &long_flags.compression_level {
@@ -1007,7 +1007,7 @@ where
                 let mut allowed = vec![root];
 
                 // A remote files-from path (upstream
-                // `options.c:3145-3146` -> server gets `--files-from <path>`)
+                // `options.c:3713-3714` -> server gets `--files-from <path>`)
                 // sits outside the destination tree. The receiver
                 // opens it in `forward_files_from_to_sender` to push
                 // filenames back to the sender; the landlock allowlist
@@ -1028,7 +1028,7 @@ where
                     }
                 }
 
-                // upstream: receiver.c:413 open_tmpfile() - an
+                // upstream: receiver.c:434 open_tmpfile() - an
                 // operator `--temp-dir` may sit outside the destination,
                 // even on another filesystem, and the receiver creates,
                 // copies and unlinks its temp files there. Without it in
@@ -1043,7 +1043,7 @@ where
                     allowed.push(canon);
                 }
 
-                // upstream: syscall.c:139-144 symlink_optout_allowed() - with
+                // upstream: syscall.c:158-163 symlink_optout_allowed() - with
                 // --keep-dirlinks a change behind a destination symlink that
                 // leaves the destination is refused unless --insecure-links
                 // is given too, but the directory is listed in both cases
@@ -1064,7 +1064,7 @@ where
                     }
                 }
 
-                // upstream: backup.c:65-136 and receiver.c:820-849 - a
+                // upstream: backup.c:319-420 and receiver.c:867-914 - a
                 // --backup-dir or absolute --partial-dir may sit outside
                 // the destination; the receiver renames files into it and
                 // creates it on first use, so it needs write rights.
@@ -1105,7 +1105,7 @@ where
         }
     }
 
-    // upstream: main.c:1339 `start_server()` ends in `exit_cleanup(0)`,
+    // upstream: main.c:1453 `start_server()` ends in `exit_cleanup(0)`,
     // which on a clean exit just runs `close_all()` + `exit()`. The kernel
     // closes the inherited stdio descriptors as the process tears down, and
     // the peer (whether upstream rsync over SSH, lsh.sh, or `--rsh=fake_rsh`)
@@ -1123,18 +1123,18 @@ where
     // peer never sees EOF and the drain loops forever. Match upstream and
     // let process exit do the work.
     //
-    // upstream: cleanup.c:283 `_exit_cleanup()` exits with the `RERR_*` the
+    // upstream: cleanup.c:304 `_exit_cleanup()` exits with the `RERR_*` the
     // failing site handed `exit_cleanup()`, never a flat 1. oc carries one
     // `io::Error` up instead of a per-site code, so the class is recovered with
     // the same mapping the client applies to its own local failures. The peer
     // learns the code from the `MSG_ERROR_EXIT` the transfer body already sent
     // (transfer::announce_error_exit); this is the process status the remote
     // shell reports on top of it.
-    // upstream: main.c:1077 do_recv() - a server receiver forks into
+    // upstream: main.c:1141 do_recv() - a server receiver forks into
     // receiver and generator once the file list is in.
     let fork_point = std::sync::Arc::new(core::server::ForkPoint::default());
-    // upstream: log.c:437-447 - with `msgs2stderr` clear (protocol 28 and
-    // older, compat.c:653-654) the fatal report is queued for the client, not
+    // upstream: log.c:626-636 - with `msgs2stderr` clear (protocol 28 and
+    // older, compat.c:661-662) the fatal report is queued for the client, not
     // written here; the transfer calls this hook only in that case.
     let report_framed = std::sync::atomic::AtomicBool::new(false);
     let fatal_report = |error: &std::io::Error, _code: i32| {
@@ -1177,7 +1177,7 @@ where
         Some(&fatal_report),
     );
     match outcome {
-        // upstream: cleanup.c:211-219 - a clean finish still exits with the
+        // upstream: cleanup.c:229-237 - a clean finish still exits with the
         // code the accumulated io_error bits select (23/24/25).
         Ok(stats) => {
             let (io_error, got_xfer_error) = match stats {
@@ -1187,21 +1187,21 @@ where
             core::exit_code::io_error_exit_code(io_error, got_xfer_error).unwrap_or(0)
         }
         Err(e) => {
-            // upstream: io.c:1937 - an exit the peer asked for with
+            // upstream: io.c:2069 - an exit the peer asked for with
             // MSG_ERROR_EXIT re-enters _exit_cleanup() with a negative line, so
-            // log_exit() prints nothing (cleanup.c:221-226) and the process
+            // log_exit() prints nothing (cleanup.c:242-247) and the process
             // leaves with the peer's code.
             if let Some(code) = core::server::remote_exit_code(&e) {
                 return code;
             }
             let signalled = core::signal::shutdown_reason().is_some();
             let report_framed = report_framed.load(std::sync::atomic::Ordering::Relaxed);
-            // upstream: cleanup.c:242-257 - a forked receiver dying with one of
+            // upstream: cleanup.c:262-277 - a forked receiver dying with one of
             // the unannounced codes flushes none of its queued messages, so its
             // own report never leaves it; the generator meets end-of-file on
-            // the error pipe and reports that instead (io.c:299-303), on stderr
-            // only when its messages are not framed (log.c:357). A signal
-            // exits with RERR_SIGNAL first (io.c:600-605), which is announced.
+            // the error pipe and reports that instead (io.c:305-309), on stderr
+            // only when its messages are not framed (log.c:626). A signal
+            // exits with RERR_SIGNAL first (io.c:619-624), which is announced.
             if !signalled
                 && role == ServerRole::Receiver
                 && let Some(generator_read) = fork_point.total_read_at_fork()
@@ -1219,8 +1219,8 @@ where
                 }
                 return core::exit_code::ExitCode::StreamIo.as_i32();
             }
-            // upstream: rsync.c:987-995 who_am_i() - a receiving server is the
-            // lone `Receiver` until do_recv() forks (main.c:1077).
+            // upstream: rsync.c:1074-1082 who_am_i() - a receiving server is the
+            // lone `Receiver` until do_recv() forks (main.c:1141).
             let who = core::exit_code::server_who(role, &fork_point, &e);
             if report_framed {
                 return report_server_failure(
@@ -1244,7 +1244,7 @@ where
 /// log_exit() prints the bare trailer and no cause line, even when the code
 /// path it interrupted had one to print.
 ///
-/// upstream: io.c:600-605 handle_kill_signal(), log.c:1025-1051 log_exit()
+/// upstream: io.c:619-624 handle_kill_signal(), log.c:1220-1246 log_exit()
 fn report_server_failure<Err: Write>(
     stderr: &mut Err,
     brand: Brand,
@@ -1265,9 +1265,9 @@ fn report_server_failure<Err: Write>(
         return code.as_i32();
     }
     let exit_code = core::exit_code::ExitCode::from_io_error(error);
-    // upstream: receiver.c:658-660 and the other RERR_FILEIO sites of
+    // upstream: receiver.c:690-692 and the other RERR_FILEIO sites of
     // the receive path print their own line first; log_exit() then
-    // prints only the code's description (cleanup.c:248), under the role of
+    // prints only the code's description (cleanup.c:269), under the role of
     // the process that hit it: 3.5.2 ends a failed write with
     // `error in file IO (code 11) at receiver.c(660) [receiver=3.5.2]`.
     if matches!(
@@ -1284,7 +1284,7 @@ fn report_server_failure<Err: Write>(
 
 /// Prints log_exit()'s trailer for `code` alone, naming the process that hit it.
 ///
-/// upstream: log.c:1025-1051 log_exit()
+/// upstream: log.c:1220-1246 log_exit()
 fn write_exit_trailer<Err: Write>(
     stderr: &mut Err,
     brand: Brand,
@@ -1312,16 +1312,16 @@ fn write_exit_trailer<Err: Write>(
 /// only about who set it - a client's own `--out-format` versus a forwarded
 /// `--log-format` - and every reader of upstream's `stdout_format_has_i` must
 /// see the same answer either way. The readers are the generator's itemize
-/// decision (generator.c:588-589), the receiver's `created directory` notice
-/// (main.c:829, which a server receiver reaches through main.c:1248) and its
-/// `failed verification` warning (receiver.c:1368); the latter two were silent
+/// decision (generator.c:671-672), the receiver's `created directory` notice
+/// (main.c:883, which a server receiver reaches through main.c:1362) and its
+/// `failed verification` warning (receiver.c:1530); the latter two were silent
 /// on a server under a client's `-i` while `out_format_forwards_i` stayed unset.
 ///
 /// # Upstream Reference
 ///
-/// - `options.c:2496-2500` - the server's `--log-format` parse sets
+/// - `options.c:2967-2971` - the server's `--log-format` parse sets
 ///   `stdout_format_has_i`.
-/// - `options.c:2946-2949` - `server_options()` forwards `%i%I` for `-ii`.
+/// - `options.c:3500-3503` - `server_options()` forwards `%i%I` for `-ii`.
 fn apply_log_format_itemize(fmt: &str, info: &mut core::server::InfoFlags) {
     if fmt.contains("%i") || fmt.contains("%I") {
         info.itemize = true;
@@ -1385,7 +1385,7 @@ fn collect_keep_dirlink_targets(root: &std::path::Path, out: &mut Vec<std::path:
 
 /// Applies `--fake-super` to the server config.
 ///
-/// upstream: options.c:673 `{"fake-super", 0, POPT_ARG_VAL, &am_root, -1, 0,
+/// upstream: options.c:705 `{"fake-super", 0, POPT_ARG_VAL, &am_root, -1, 0,
 /// 0}` - the option sets `am_root = -1` on whichever side was given it and is
 /// never sent over the wire ("only affects the side where the option is used",
 /// rsync.1). `server_options()` therefore never emits it, and a server sees it
@@ -1398,7 +1398,7 @@ fn collect_keep_dirlink_targets(root: &std::path::Path, out: &mut Vec<std::path:
 /// devices and specials in the file list.
 ///
 /// `None` (the flag absent) leaves the value alone, so a daemon module's
-/// `fake super = yes` (clientserver.c:1198) is never cleared by a server
+/// `fake super = yes` (clientserver.c:1238) is never cleared by a server
 /// argv that simply did not mention it.
 pub(super) fn apply_fake_super(config: &mut core::server::ServerConfig, fake_super: Option<bool>) {
     if let Some(fake_super) = fake_super {
@@ -1423,7 +1423,7 @@ fn apply_value_flags<Err: Write>(
         }
     }
 
-    // upstream: options.c:2087-2091 - a bad popt value is reported as
+    // upstream: options.c:2379-2383 - a bad popt value is reported as
     // "on remote machine: <option>: <popt error>" and exits RERR_SYNTAX.
     if let Some(value) = &long_flags.protocol {
         match parse_popt_int(value) {
@@ -1440,9 +1440,9 @@ fn apply_value_flags<Err: Write>(
     }
 
     if let Some(algo_str) = &long_flags.checksum_choice {
-        // upstream: checksum.c:196-205 parse_checksum_choice() - the spec splits
+        // upstream: checksum.c:214-223 parse_checksum_choice() - the spec splits
         // on its first `,` into the transfer sum and the whole-file sum, and
-        // checksum.c:136-141 resolves an empty or `auto` transfer name to md5.
+        // checksum.c:154-159 resolves an empty or `auto` transfer name to md5.
         let transfer = algo_str.split(',').next().unwrap_or(algo_str);
         let parsed = if transfer.is_empty() || transfer.eq_ignore_ascii_case("auto") {
             Ok(protocol::ChecksumAlgorithm::MD5)
@@ -1464,8 +1464,8 @@ fn apply_value_flags<Err: Write>(
         }
     }
 
-    // upstream: options.c:3028-3029 - the client re-emits `-B%u` to the server,
-    // and options.c:1801-1811 parses it back into the same `block_size` global
+    // upstream: options.c:3517-3518 - the client re-emits `-B%u` to the server,
+    // and options.c:2076-2086 parses it back into the same `block_size` global
     // the client used. Without this the server receiver's generator silently
     // fell back to the square-root heuristic, so every `--block-size` transfer
     // over the wire produced a different block signature and a different
@@ -1500,7 +1500,7 @@ fn apply_value_flags<Err: Write>(
         }
     }
 
-    // upstream: options.c:3114-3119 - server_options() forwards `--modify-window=NUM`.
+    // upstream: options.c:3609-3614 - server_options() forwards `--modify-window=NUM`.
     // The receiver's quick-check honours it via same_time() so files within
     // the window are not needlessly re-transferred over the network.
     if let Some(window_str) = &long_flags.modify_window {
@@ -1517,7 +1517,7 @@ fn apply_value_flags<Err: Write>(
         }
     }
 
-    // upstream: options.c:2103-2122 - the server runs the same `parse_arguments`
+    // upstream: options.c:2395-2406 - the server runs the same `parse_arguments`
     // max-alloc block as the client, so a peer-forwarded `--max-alloc` is parsed
     // and applied to the local allocator, and a forwarded zero resolves to this
     // side's own ceiling instead of disabling it.
@@ -1525,7 +1525,7 @@ fn apply_value_flags<Err: Write>(
         match super::super::execution::parse_max_alloc_argument(std::ffi::OsStr::new(alloc_str)) {
             Ok(limit) => {
                 if let Ok(limit_usize) = usize::try_from(limit) {
-                    // upstream: options.c:2108-2113 - the server rewrites its own
+                    // upstream: options.c:2400-2407 - the server rewrites its own
                     // `max_alloc` global from the forwarded `--max-alloc`, which
                     // bounds the xattr datum decoders on the receive path
                     // (util2.c:75).
@@ -1548,7 +1548,7 @@ fn apply_value_flags<Err: Write>(
         }
     }
 
-    // upstream: options.c:2035-2058 - each value is validated where it
+    // upstream: options.c:2320-2350 - each value is validated where it
     // appears and assigns `stop_at_utime`, so the last valid one wins.
     for option in &long_flags.stop_options {
         let parsed = match option {
@@ -1564,8 +1564,8 @@ fn apply_value_flags<Err: Write>(
         }
     }
 
-    // upstream: options.c:3067-3071 - a client asked for `--max-delete=0`
-    // forwards `--max-delete=-1`, and options.c:2308-2311 clamps any negative
+    // upstream: options.c:3562-3566 - a client asked for `--max-delete=0`
+    // forwards `--max-delete=-1`, and options.c:2759-2762 clamps any negative
     // value back to 0 ("no deletions") on the receiving side.
     if let Some(max_del_str) = &long_flags.max_delete {
         match parse_max_delete_argument(OsStr::new(max_del_str)) {
@@ -1581,11 +1581,11 @@ fn apply_value_flags<Err: Write>(
         }
     }
 
-    // upstream: options.c:3041 - the client forwards `--bwlimit=%d` (whole KiB)
+    // upstream: options.c:3530 - the client forwards `--bwlimit=%d` (whole KiB)
     // to the server. When this server is the sender (`--sender`), it paces its
-    // own outbound socket writes (io.c:952-953, 979-980); a receiver ignores it
-    // (main.c:1096). Parse with the `--bwlimit` KiB default suffix
-    // (options.c:1827) and carry the rate onto the connection so the transfer
+    // own outbound socket writes (io.c:1022-1023, 1049-1050); a receiver ignores it
+    // (main.c:1176). Parse with the `--bwlimit` KiB default suffix
+    // (options.c:2118) and carry the rate onto the connection so the transfer
     // body installs the limiter.
     if let Some(bwlimit_str) = &long_flags.bwlimit {
         match bandwidth::parse_bandwidth_limit(bwlimit_str) {
@@ -1631,12 +1631,12 @@ fn apply_value_flags<Err: Write>(
 /// Prints a refused server argv as 3.5.1 does: option_error()'s line, then
 /// the RERR_SYNTAX trailer.
 ///
-/// upstream: options.c:933 `rprintf(FERROR, RSYNC_NAME ": %s", err_buf)`, then
-/// main.c:1911 `exit_cleanup(RERR_SYNTAX)`. The trailer's role is `client`
+/// upstream: options.c:982 `rprintf(FERROR, RSYNC_NAME ": %s", err_buf)`, then
+/// main.c:2128 `exit_cleanup(RERR_SYNTAX)`. The trailer's role is `client`
 /// until `--server` has been parsed, because am_server is set by that option,
-/// and `am_starting_up` is still set either way (rsync.c:989-990).
+/// and `am_starting_up` is still set either way (rsync.c:1076-1077).
 ///
-/// The server writes this before multiplexing starts, so log.c:499 escapes it
+/// The server writes this before multiplexing starts, so log.c:691 escapes it
 /// through filtered_fwrite(.., !allow_8bit_chars, ..): a control byte in the
 /// refused token prints as `\#ooo`.
 fn write_argv_refusal<Err: Write>(stderr: &mut Err, brand: Brand, refusal: &ArgvRefusal) {
@@ -1660,8 +1660,8 @@ fn write_server_error<Err: Write>(stderr: &mut Err, brand: Brand, text: impl fmt
 /// its own line on stderr, then log_exit()'s trailer for `code` naming the
 /// process that hit it.
 ///
-/// upstream: log.c:437 rwrite() keeps an FERROR on stderr under
-/// `msgs2stderr == 2`, log.c:937-963 log_exit()
+/// upstream: log.c:626 rwrite() keeps an FERROR on stderr under
+/// `msgs2stderr == 2`, log.c:1220-1246 log_exit()
 fn write_fatal_cause<Err: Write>(
     stderr: &mut Err,
     brand: Brand,
@@ -1669,7 +1669,7 @@ fn write_fatal_cause<Err: Write>(
     cause: &std::io::Error,
     code: core::exit_code::ExitCode,
 ) {
-    // upstream: log.c:499 escapes the cause line, which names a path.
+    // upstream: log.c:691 escapes the cause line, which names a path.
     for line in core::exit_code::fatal_report_lines(cause, code, role, brand) {
         let line = line.strip_suffix(b"\n").unwrap_or(&line);
         let _ = logging::escape::write_terminal_line_bytes(stderr, line);
@@ -1678,7 +1678,7 @@ fn write_fatal_cause<Err: Write>(
 
 /// Renders a server-side `rsync error:` trailer carrying an explicit `RERR_*`.
 ///
-/// upstream: log.c:1025 `log_exit()` prints the code the process is exiting with,
+/// upstream: log.c:1220 `log_exit()` prints the code the process is exiting with,
 /// so a transfer-body failure must not be labelled `(code 1)` while the process
 /// leaves with a different status.
 fn write_server_error_with_code<Err: Write>(
@@ -1688,7 +1688,7 @@ fn write_server_error_with_code<Err: Write>(
     text: impl fmt::Display,
 ) {
     let mut sink = MessageSink::with_brand(stderr, brand);
-    // upstream: log.c:499 - the cause can echo an option value.
+    // upstream: log.c:691 - the cause can echo an option value.
     sink.set_terminal_escaping(true);
     let mut message = rsync_error!(code.as_i32(), "{}", text);
     message = message.with_role(Role::Server);
@@ -1705,7 +1705,7 @@ mod failure_report_tests {
     /// unwinding reports the signal alone: handle_kill_signal() exits with
     /// RERR_SIGNAL before the interrupted site prints anything.
     ///
-    /// upstream: io.c:600-605, log.c:1025-1051
+    /// upstream: io.c:619-624, log.c:1220-1246
     #[test]
     fn a_signal_reports_only_its_trailer_over_a_pending_cause() {
         let pending = protocol::malloc_failure("[receiver] exceeded --max-alloc=1048576 setting");
@@ -1748,7 +1748,7 @@ mod failure_report_tests {
     /// A server's protocol refusal is its bare line, then log_exit()'s
     /// RERR_PROTOCOL trailer, and the process exits 2.
     ///
-    /// upstream: rsync.c:439-442, log.c:1025-1051
+    /// upstream: rsync.c:444-447, log.c:1220-1246
     #[test]
     fn a_protocol_refusal_prints_its_bare_line_then_the_code_2_trailer() {
         let refusal = protocol::protocol_violation(
@@ -1778,7 +1778,7 @@ mod failure_report_tests {
     }
 
     /// A server refuses an unknown option before multiplexing, so its line
-    /// goes to stderr through log.c:499 filtered_fwrite(): rsync 3.5.2 prints
+    /// goes to stderr through log.c:691 filtered_fwrite(): rsync 3.5.2 prints
     /// `rsync: on remote machine: --bo\#001gus: unknown option`.
     #[test]
     fn an_argv_refusal_escapes_a_control_byte_in_the_token() {
@@ -1797,7 +1797,7 @@ mod failure_report_tests {
         assert_eq!(stderr.lines().count(), 2, "{stderr:?}");
     }
 
-    /// A server's own error cause can echo an option value; log.c:499
+    /// A server's own error cause can echo an option value; log.c:691
     /// escapes it on the server's stderr like any other line.
     #[test]
     fn a_server_error_escapes_a_control_byte_in_its_cause() {
@@ -1816,7 +1816,7 @@ mod failure_report_tests {
     }
 
     /// A fatal cause line is one rprintf(), escaped on the server's stderr by
-    /// log.c:499; its trailer keeps its own line.
+    /// log.c:691; its trailer keeps its own line.
     #[test]
     fn a_fatal_cause_escapes_a_control_byte() {
         let refusal = protocol::protocol_violation(
@@ -1855,8 +1855,8 @@ mod log_format_itemize_tests {
 
     /// A forwarded `%i` is upstream's `stdout_format_has_i = 1`, and every
     /// reader of that variable must see it - not only the generator's itemize
-    /// decision. The receiver's `created directory` notice (main.c:829) and
-    /// its `failed verification` warning (receiver.c:1368) both read it through
+    /// decision. The receiver's `created directory` notice (main.c:883) and
+    /// its `failed verification` warning (receiver.c:1530) both read it through
     /// `out_format_forwards_i`, and were silent on a server under a client's
     /// `-i` while only `itemize` was set.
     #[test]
@@ -1876,7 +1876,7 @@ mod log_format_itemize_tests {
     /// `-ii` forwards `%i%I`; the extra `%I` is `has_i > 1`, which additionally
     /// itemizes unchanged entries.
     ///
-    /// upstream: options.c:3011-3014 `server_options()`, generator.c:625-626.
+    /// upstream: options.c:3500-3503 `server_options()`, generator.c:671-672.
     #[test]
     fn percent_i_uppercase_adds_the_unchanged_level() {
         let info = derive("%i%I");

@@ -3,7 +3,7 @@
 //!
 //! WHY this matters (a data-loss bug): upstream defers the delete sweep
 //! for `--delete-after` / `--delete-delay` until after every file has been
-//! transferred (generator.c:2899-2902), because the sweep reloads each
+//! transferred (generator.c:3449-3452), because the sweep reloads each
 //! destination directory's per-directory `.rsync-filter` merge file at delete
 //! time (exclude.c:974 `change_local_filter_dir`). A merge-file protect rule
 //! (e.g. `- *.bak`) can only shield a matching destination entry once that
@@ -28,12 +28,12 @@ use super::super::support::{TestDeletionWriter, test_config, test_handshake};
 /// way upstream does:
 ///
 /// - `--delete-before` / `--delete-during`: EARLY only (immediate pre-loop
-///   sweep, generator.c:2753 / 2315).
+///   sweep, generator.c:3290 / 3326).
 /// - `--delete-after`: LATE only (`do_delete_pass()` after the transfer,
-///   generator.c:2901).
+///   generator.c:3451).
 /// - `--delete-delay`: BOTH sites. Upstream decides the victim set during the
-///   walk (generator.c:351 `remember_delete`) but unlinks them only in
-///   `do_delayed_deletions()` after the whole transfer (generator.c:2899-2900), so
+///   walk (generator.c:412 `remember_delete`) but unlinks them only in
+///   `do_delayed_deletions()` after the whole transfer (generator.c:3449-3450), so
 ///   oc collects at the early site and executes at the late site. Verified vs
 ///   upstream 3.4.4 over SSH: delay DELETES a per-dir-merge-protected entry
 ///   (its decision matches during/before), yet the unlink is deferred to the
@@ -97,7 +97,7 @@ fn delete_pass_timing_predicates_partition_the_four_modes() {
 /// during unlinks an extraneous file as its directory is processed, while delay
 /// only *records* the victim during the walk and unlinks it after the whole
 /// transfer completes. This is upstream's crash-safety guarantee for delay
-/// (generator.c:351 `remember_delete` vs generator.c:2899-2900
+/// (generator.c:412 `remember_delete` vs generator.c:3449-3450
 /// `do_delayed_deletions`): if the transfer aborts mid-way, a delay run has not
 /// deleted anything yet, whereas a during run already has.
 ///
@@ -289,7 +289,7 @@ fn late_delete_pass_with_dest_rsync_filter_protects_bak() {
 /// whole delete pass and keeps the un-listed dest file, emitting the notice once
 /// even across both (early + late) delete-pass sites.
 ///
-/// upstream: generator.c:339-346 - `io_error & IOERR_GENERAL && !ignore_errors`.
+/// upstream: generator.c:365-372 - `io_error & IOERR_GENERAL && !ignore_errors`.
 #[test]
 fn delete_pass_skipped_when_sender_flist_had_io_error() {
     use super::super::super::stats::TransferStats;
@@ -399,9 +399,9 @@ fn delete_pass_skipped_when_sender_flist_had_io_error() {
 /// already made. `--delete-after`, which decides at the late site, is the
 /// control - the same error there must keep the extraneous file.
 ///
-/// upstream: generator.c:339-346 gates delete_in_dir() (reached by
+/// upstream: generator.c:365-372 gates delete_in_dir() (reached by
 /// `do_delete_pass()` for after, and by the walk for delay's
-/// remember_delete() at generator.c:351-353); generator.c:265-278
+/// remember_delete() at generator.c:412-414); generator.c:317-339
 /// do_delayed_deletions() has no io_error test.
 #[test]
 fn io_error_after_delay_decision_still_unlinks_recorded_victims() {
@@ -502,10 +502,10 @@ fn delete_pass_without_dest_rsync_filter_deletes_bak() {
 ///   `flist_eof` right after the initial receive), complete by construction;
 /// - INC_RECURSE before `NDX_FLIST_EOF`: a later segment could still list any
 ///   destination entry - incomplete;
-/// - INC_RECURSE after `NDX_FLIST_EOF`: all file lists known (flist.c:114) -
+/// - INC_RECURSE after `NDX_FLIST_EOF`: all file lists known (flist.c:118) -
 ///   complete;
 /// - a reclaimed segment (`reclaim_oldest_segment` freed its entries' names,
-///   mirroring flist.c:3525 `flist_free`): those entries can no longer protect
+///   mirroring flist.c:3628 `flist_free`): those entries can no longer protect
 ///   their files - incomplete again even though every list arrived.
 #[test]
 fn delete_pass_completeness_predicate_tracks_flist_state() {
@@ -594,9 +594,9 @@ fn delete_pass_refuses_an_incomplete_file_list() {
 /// delete-pass phase. The one-operand pull lists into the current directory,
 /// so a sweep here empties whatever directory the user ran the command in.
 ///
-/// upstream: generator.c:405-407 `do_delete_pass()` returns at once when
-/// `list_only` is set; generator.c:2875 skips the per-directory
-/// `delete_in_dir()` under `list_only`; generator.c:1675-1681 lists each entry
+/// upstream: generator.c:431-433 `do_delete_pass()` returns at once when
+/// `list_only` is set; generator.c:3326 skips the per-directory
+/// `delete_in_dir()` under `list_only`; generator.c:2016-2022 lists each entry
 /// and returns before any destination work.
 #[test]
 fn listing_mode_never_changes_the_destination() {

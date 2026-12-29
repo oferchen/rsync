@@ -37,9 +37,9 @@ pub enum FileMessage {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:640-650` - `updating_basis_or_equiv && offset == offset2`
+    /// - `receiver.c:667-677` - `updating_basis_or_equiv && offset == offset2`
     ///   dispatches to `skip_matched()` instead of `write_file()`.
-    /// - `fileio.c:294` - `skip_matched()` flushes then `lseek`s past the
+    /// - `fileio.c:312` - `skip_matched()` flushes then `lseek`s past the
     ///   in-place bytes (or feeds the sparse processor with the seek flag).
     SkipMatched(Vec<u8>),
     /// Matched basis bytes that must be written, but that are not literal data
@@ -55,17 +55,17 @@ pub enum FileMessage {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:563-575` - `if (i > 0) { ...; cleanup_got_literal = 1; }`;
-    ///   the matched branch at `receiver.c:586+` deliberately does not.
-    /// - `cleanup.c:159` - retention is gated on `cleanup_got_literal`;
-    ///   `cleanup.c:200-201` unlinks the temp otherwise.
+    /// - `receiver.c:590-602` - `if (i > 0) { ...; cleanup_got_literal = 1; }`;
+    ///   the matched branch at `receiver.c:613+` deliberately does not.
+    /// - `cleanup.c:177` - retention is gated on `cleanup_got_literal`;
+    ///   `cleanup.c:219-220` unlinks the temp otherwise.
     MatchedChunk(Vec<u8>),
     /// Finalize the current file: compute the whole-file checksum, verify it
     /// against the sender's trailing sum, and only then flush, fsync, and
     /// rename into place.
     ///
     /// The expected checksum travels with this message so the disk thread can
-    /// verify BEFORE committing, mirroring upstream `receiver.c:677-690` where
+    /// verify BEFORE committing, mirroring upstream `receiver.c:712-725` where
     /// `receive_data()` compares `sum_end()` against the sender's sum before
     /// `recv_files()` calls `finish_transfer()`.
     Commit {
@@ -91,7 +91,7 @@ pub enum FileMessage {
     /// channel. Only sent for a block match with no basis, where upstream ends
     /// the run or absorbs the token depending on whether an output is open.
     ///
-    /// upstream: receiver.c:616-624 receive_data() - `if (fd != -1)`
+    /// upstream: receiver.c:643-651 receive_data() - `if (fd != -1)`
     ConfirmOutput(std::sync::mpsc::SyncSender<()>),
     /// Abort the current file due to an error.
     Abort {
@@ -144,9 +144,9 @@ pub struct BeginMessage {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1153-1155` - `one_inplace = inplace_partial && partial_dir
+    /// - `receiver.c:1294-1296` - `one_inplace = inplace_partial && partial_dir
     ///   && fnamecmp_type == FNAMECMP_PARTIAL_DIR && fd1 != -1`
-    /// - `receiver.c:1212-1223` - `fnametmp = partialptr`, opened with
+    /// - `receiver.c:1356-1367` - `fnametmp = partialptr`, opened with
     ///   `secure_recv_open(fnametmp, O_WRONLY|O_CREAT, 0600, one_inplace)`
     pub one_inplace_target: Option<PathBuf>,
     /// Byte offset at which to start writing in append mode.
@@ -156,7 +156,7 @@ pub struct BeginMessage {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:544-545` - `offset = sum.flength; do_lseek(fd, offset, SEEK_SET)`
+    /// - `receiver.c:571-572` - `offset = sum.flength; do_lseek(fd, offset, SEEK_SET)`
     pub append_offset: u64,
     /// Xattr list resolved from the wire protocol cache for this file.
     ///
@@ -180,7 +180,7 @@ pub struct BeginMessage {
     ///
     /// # Upstream Reference
     ///
-    /// - `xattrs.c:994` `rsync_xal_set(fname, ..., fnamecmp, ...)` - the
+    /// - `xattrs.c:998` `rsync_xal_set(fname, ..., fnamecmp, ...)` - the
     ///   abbreviated resolution re-reads `fnamecmp`, the basis actually used.
     pub xattr_basis: Option<PathBuf>,
     /// The basis the receiver opened, as `dest_mode()` sees it without
@@ -192,7 +192,7 @@ pub struct BeginMessage {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1158-1208` - `do_fstat(fd1, &st)`, a non-regular basis
+    /// - `receiver.c:1299-1350` - `do_fstat(fd1, &st)`, a non-regular basis
     ///   closed again, then `dest_mode(file->mode, st.st_mode, dflt_perms,
     ///   fd1 != -1)` only `if (!preserve_perms)`
     pub dest_mode_basis: Option<fast_io::EntryMetadata>,
@@ -218,7 +218,7 @@ pub struct BeginMessage {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1254-1264` - a failed temp or in-place open `continue`s
+    /// - `receiver.c:1398-1410` - a failed temp or in-place open `continue`s
     ///   before `log_item()`, so a file whose output never opened prints no
     ///   name, only its open error.
     pub log_name: Option<String>,
@@ -229,7 +229,7 @@ pub struct BeginMessage {
 ///
 /// A `len` of 0 means the caller supplied no checksum, so verification is
 /// skipped and the file always commits. This mirrors the `fd == -1`
-/// short-circuit at upstream `receiver.c:690` where the memcmp is not
+/// short-circuit at upstream `receiver.c:725` where the memcmp is not
 /// performed.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ExpectedChecksum {
@@ -255,7 +255,7 @@ pub struct ComputedChecksum {
 /// emit directly because its thread-local [`logging::VerbosityConfig`] is
 /// never seeded, so `info_gte(Backup, 1)` would always be false there.
 ///
-/// upstream: backup.c:433 - `rprintf(FINFO, "backed up %s to %s\n", fname, buf)`
+/// upstream: backup.c:976 - `rprintf(FINFO, "backed up %s to %s\n", fname, buf)`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupNotice {
     /// Destination-relative path of the original file before the rename.
@@ -269,8 +269,8 @@ pub struct CommitResult {
     /// Number of bytes written to the file.
     pub bytes_written: u64,
     /// Distinct 4 KiB logical blocks written for this file (upstream:
-    /// fileio.c:218-243 `track_block_touches()`, reset per file at
-    /// receiver.c:489).
+    /// fileio.c:236-261 `track_block_touches()`, reset per file at
+    /// receiver.c:515).
     pub touched_blocks_4k: u64,
     /// Index into the file list (correlates with `BeginMessage::file_entry_index`).
     pub file_entry_index: usize,
@@ -286,7 +286,7 @@ pub struct CommitResult {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:1330`: `bitbag_set_bit(delayed_bits, ndx)`
+    /// - `receiver.c:1490`: `bitbag_set_bit(delayed_bits, ndx)`
     pub delayed_path: Option<PathBuf>,
     /// Backup notice when `--backup` renamed a pre-existing file. The main
     /// thread emits this as `INFO_GTE(BACKUP, 1)` so the `--info=backup`

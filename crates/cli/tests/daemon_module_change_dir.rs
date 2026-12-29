@@ -2,19 +2,19 @@
 //! the client's destination beneath it the way rsync 3.5.2's `change_dir()`
 //! does.
 //!
-//! - The module root: upstream: clientserver.c:1063 `change_dir(module_chdir)`
-//!   for every session, the ownership walk of util1.c:1351-1361. A symlink in
+//! - The module root: upstream: clientserver.c:1099 `change_dir(module_chdir)`
+//!   for every session, the ownership walk of util1.c:1473-1483. A symlink in
 //!   the module path owned by another user is refused; the client gets
-//!   `@ERROR: chdir failed` (clientserver.c:692-699) and the daemon log gets
+//!   `@ERROR: chdir failed` (clientserver.c:730-737) and the daemon log gets
 //!   `[Receiver] chdir <path> failed: <strerror> (<errno>)`.
-//! - The destination beneath it: upstream: util1.c:1430-1446, the confined
+//! - The destination beneath it: upstream: util1.c:1552-1568, the confined
 //!   walk `secure_relative_dirfd()`. A symlink that leaves the module is
 //!   refused with `ELOOP` whoever owns it; get_local_name() then prints
 //!   `change_dir#N "<dest>" (in <module>) failed` and exits 3
-//!   (main.c:776-781, :836-840, :865-869), or `mkdir ... failed` and exits 11
-//!   for `--mkpath` (main.c:757-762, util1.c:231-266).
+//!   (main.c:808-813, :890-894, :919-923), or `mkdir ... failed` and exits 11
+//!   for `--mkpath` (main.c:789-794, util1.c:232-267).
 //! - `insecure links = yes` restores the plain chdir for both
-//!   (syscall.c:139, :433-436; util1.c:1447-1451).
+//!   (syscall.c:158, :504-507; util1.c:1569-1573).
 //!
 //! Every cell asserts the rsync 3.5.2 result measured on glibc. When the 3.5.2
 //! oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required under
@@ -24,7 +24,7 @@
 //!
 //! Deliberate deviation (owner-approved, like #8858 and #8899): a new
 //! destination directory under a symlink that leaves the module. 3.5.2's
-//! `do_mkdir()` (main.c:817) follows the link and makes the directory outside
+//! `do_mkdir()` (main.c:871) follows the link and makes the directory outside
 //! the module before `change_dir#2` refuses it; oc refuses first with the
 //! same `change_dir#2` line and exit code and makes nothing.
 #![cfg(unix)]
@@ -39,7 +39,7 @@ use tempfile::TempDir;
 use test_support::{UpstreamVersion, oc_rsync_bin, require_upstream_rsync};
 
 /// `strerror(errno) (errno)`, the way upstream's rsyserr() renders a cause
-/// (log.c:461-465), taken from this platform's own libc text.
+/// (log.c:651-655), taken from this platform's own libc text.
 fn errno_text(errno: i32) -> String {
     format!("{} ({errno})", logging::strerror(errno))
 }
@@ -72,7 +72,7 @@ fn program(server: &Path) -> &'static str {
 }
 
 /// The daemon log's lines without the `YYYY/MM/DD hh:mm:ss [pid] ` stamp
-/// (log.c:277-287), which no two runs share.
+/// (log.c:390-430), which no two runs share.
 fn log_lines(path: &Path) -> Vec<String> {
     fs::read_to_string(path)
         .expect("read daemon log")
@@ -85,7 +85,7 @@ fn log_lines(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// upstream: syscall.c:560-565 - the ownership walk's refusal notice.
+/// upstream: syscall.c:665-670 - the ownership walk's refusal notice.
 #[cfg(target_os = "linux")]
 const UNTRUSTED_NOTICE: &str = "refusing to follow a symlink owned by an untrusted user; use \
      --insecure-links locally or \"insecure links = yes\" in a daemon module ONLY if every path \
@@ -304,7 +304,7 @@ fn a_daemon_refuses_a_destination_that_leaves_the_module() {
                 "{case}: the daemon wrote outside the module: {:?}",
                 fixture.outside_entries()
             );
-            // upstream: log.c:390-407 - the daemon logs the cause and the
+            // upstream: log.c:586-598 - the daemon logs the cause and the
             // trailer. The cause is compared whole; the trailer up to its
             // source location, which names each binary's own file.
             let log = log_lines(&fixture.log());
@@ -433,7 +433,7 @@ fn a_daemon_refuses_a_module_root_symlink_owned_by_another_user() {
                 .is_none(),
             "{pair}: the daemon wrote through the refused root"
         );
-        // upstream: clientserver.c:695 - rsyserr(FLOG, errno, "chdir %s failed"),
+        // upstream: clientserver.c:729 - rsyserr(FLOG, errno, "chdir %s failed"),
         // after the walk's own notice.
         let log = log_lines(&fixture.log());
         let chdir = format!(
@@ -495,8 +495,8 @@ fn id(flag: &str) -> String {
 
 /// Module `priv` on `root`, served by a root daemon that drops to the user
 /// running the cells: upstream's privileged unchrooted session, which enters
-/// the module (clientserver.c:1063) before its setgid and setuid (:1102,
-/// :1127).
+/// the module (clientserver.c:1099) before its setgid and setuid (:1138,
+/// :1163).
 #[cfg(target_os = "linux")]
 fn privileged_module(root: &Path) -> String {
     format!(
@@ -532,7 +532,7 @@ fn enoent() -> String {
 
 /// A privileged session serves the module from the directory it entered, yet
 /// names a missing source and a merge file from the module's absolute root,
-/// as upstream's `full_fname()` (util1.c:1540-1547) and
+/// as upstream's `full_fname()` (util1.c:1662-1669) and
 /// `parse_merge_name()` (exclude.c:735-746) do: once below the root, and
 /// never relative to the working directory.
 ///
@@ -617,7 +617,7 @@ impl Drop for Unsearchable<'_> {
 /// entered the module as root, before the privilege drop, and resolves
 /// everything from there, never through the unsearchable absolute path.
 /// This is why the privileged session keeps its working-directory entry
-/// (clientserver.c:1063 before :1102 and :1127).
+/// (clientserver.c:1099 before :1138 and :1163).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_privileged_module_under_an_unsearchable_parent_still_serves_transfers() {

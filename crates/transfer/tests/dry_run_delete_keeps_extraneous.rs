@@ -2,8 +2,8 @@
 //!
 //! Upstream reports every deletion a dry run would make and performs none of
 //! them: `delete_item()` still logs and counts the victim, but the unlink and
-//! rmdir underneath are no-ops (upstream: syscall.c:848-850 `do_unlink()` and
-//! syscall.c:1529-1531 `do_rmdir()` return 0 under `dry_run`). A receiver that
+//! rmdir underneath are no-ops (upstream: syscall.c:1240-1242 `do_unlink()` and
+//! syscall.c:1951-1953 `do_rmdir()` return 0 under `dry_run`). A receiver that
 //! skips that gate destroys exactly the files the user asked to preview.
 //!
 //! Every delete mode is pinned, pushing and pulling over the lsh-stub

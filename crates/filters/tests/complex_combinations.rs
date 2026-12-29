@@ -309,7 +309,7 @@ fn perishable_in_complex_combinations() {
     assert!(!set.allows(Path::new("data.cache"), false));
 
     // For deletion: only delete_dir_contents() sets `ignore_perishable`
-    // (upstream delete.c:208), so here the perishable excludes match and protect.
+    // (upstream delete.c:297), so here the perishable excludes match and protect.
     assert!(!set.allows_deletion(Path::new("scratch.tmp"), false));
     assert!(!set.allows_deletion(Path::new("data.cache"), false));
 
@@ -332,7 +332,7 @@ fn perishable_exclude_with_protect() {
     assert!(!set.allows(Path::new("temp/keep/important.txt"), false));
 
     // For deletion: the top-level scan runs with `ignore_perishable` unset
-    // (upstream delete.c:208), so the perishable exclude protects temp/scratch.
+    // (upstream delete.c:297), so the perishable exclude protects temp/scratch.
     assert!(!set.allows_deletion(Path::new("temp/scratch.txt"), false));
 
     // temp/keep: protected by both the exclude and the protect rule.

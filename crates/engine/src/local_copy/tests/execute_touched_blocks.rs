@@ -2,9 +2,9 @@
 // `Number of 4 KiB logical blocks touched`.
 //
 // Each case reproduces a scenario from upstream rsync 3.5.1's
-// `testsuite/write-touched-blocks_test.py` and asserts the exact count that
+// `testsuite/tests/transfer/write-touched-blocks.py` and asserts the exact count that
 // test expects, so a local copy prints the same figure upstream's forked
-// receiver reports. upstream: fileio.c:212-243, receiver.c:489, main.c:446-448.
+// receiver reports. upstream: fileio.c:230-261, receiver.c:515, main.c:468-470.
 
 /// Deterministic, incompressible 4 MiB payload (xorshift64), so no block of a
 /// "changed" file accidentally matches the basis.
@@ -195,7 +195,7 @@ fn touched_blocks_reset_per_file() {
 /// written, not seeked past, so it is a touched block. Rotating the file by one
 /// 2 KiB delta block moves every block, so all 1,024 4 KiB blocks are touched
 /// even though almost no literal data is sent.
-/// upstream: receiver.c:640-649 - only `offset == offset2` takes skip_matched().
+/// upstream: receiver.c:667-676 - only `offset == offset2` takes skip_matched().
 #[test]
 fn touched_blocks_inplace_relocated_blocks_are_counted() {
     let temp = tempdir().expect("tempdir");

@@ -21,7 +21,7 @@ pub const CHUNK_SIZE: usize = 32 * 1024;
 ///
 /// Before 3.5.1, upstream `write_file()` fed `write_sparse()` in pieces of at
 /// most this size, so only leading/trailing zeros of each 1 KB window became
-/// holes. 3.5.1 `write_sparse()` (`fileio.c:130-189`) instead scans the whole
+/// holes. 3.5.1 `write_sparse()` (`fileio.c:133-195`) instead scans the whole
 /// span and defers interior zero runs of at least this size as holes.
 /// Deviation from upstream: oc keeps the 1 KB windowed scan (see
 /// `delta_apply::sparse`), so hole placement can differ at window edges.

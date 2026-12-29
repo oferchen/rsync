@@ -1,4 +1,4 @@
-// upstream: loadparm.c:401 strwiEQ ignores case and whitespace, so every
+// upstream: loadparm.c:405 strwiEQ ignores case and whitespace, so every
 // spelling below names the `read only` and `incoming chmod` parameters.
 #[test]
 fn runtime_options_module_definition_matches_parameter_names_like_upstream() {

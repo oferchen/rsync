@@ -10,7 +10,7 @@
 //!
 //! Upstream reference:
 //! - `target/interop/upstream-src/rsync-3.5.1/clientserver.c` - daemon protocol
-//! - `target/interop/upstream-src/rsync-3.5.2/main.c:1344-1462` - client_run()
+//! - `target/interop/upstream-src/rsync-3.5.3/main.c:1458-1584` - client_run()
 
 mod common;
 
@@ -441,7 +441,7 @@ fn test_full_handshake_sequence_modern_protocol() {
     );
 
     // Step 2: Send client version with auth digests (protocol 30+ requirement)
-    // Order follows upstream checksum.c:71-84 valid_auth_checksums_items[]
+    // Order follows upstream checksum.c:89-102 valid_auth_checksums_items[]
     writer_stream
         .write_all(b"@RSYNCD: 31.0 sha512 sha256 sha1 md5 md4\n")
         .expect("send client version");
@@ -808,7 +808,7 @@ fn test_compat_flags_exchange_setup() {
 /// Server sends: supported checksums, supported compressions
 /// Client sends: chosen checksum, chosen compression
 ///
-/// Mirrors upstream compat.c:535-586 (negotiate_the_strings)
+/// Mirrors upstream compat.c:540-591 (negotiate_the_strings)
 #[test]
 #[ignore = "requires upstream rsync binary and full protocol implementation"]
 fn test_capability_negotiation_checksums() {

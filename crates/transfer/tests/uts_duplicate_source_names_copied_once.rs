@@ -1,8 +1,8 @@
 //! Port of the upstream rsync 3.5.1 testsuite `duplicates_test.py`.
 //!
 //! Upstream source of truth:
-//!   `testsuite/duplicates_test.py`
-//!   `flist.c:3561` `flist_sort_and_clean()` - the dedup pass that collapses
+//!   `testsuite/tests/transfer/duplicates.py`
+//!   `flist.c:3664` `flist_sort_and_clean()` - the dedup pass that collapses
 //!   repeated names.
 //!
 //! Why this matters: a user can name the same source more than once on the

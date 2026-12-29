@@ -7,10 +7,10 @@
 //! * Exactly 2 clients are admitted (receive `@RSYNCD: OK`).
 //! * Exactly 1 client is refused with the upstream-compatible payload
 //!   `@ERROR: max connections (2) reached -- try again later`
-//!   (DMC-3, upstream `clientserver.c:756`).
+//!   (DMC-3, upstream `clientserver.c:791`).
 //! * The daemon logs upstream's `max connections (2) reached` exactly once
-//!   (clientserver.c:801-802), right after the refused client's
-//!   `rsync allowed access on module` line (clientserver.c:787-790).
+//!   (clientserver.c:837-838), right after the refused client's
+//!   `rsync allowed access on module` line (clientserver.c:827-830).
 //!
 //! Gated to Unix only because Windows daemon parity is not yet certified
 //! and the cap-reached log path is exercised through Unix-tested daemon
@@ -133,7 +133,7 @@ fn request_module(stream: &TcpStream) -> Result<ClientOutcome, ClientError> {
     // a protocol refusal, so the module request - and the cap under test - is
     // never reached.
     //
-    // upstream: rsync-3.5.2/clientserver.c:232-242 `exchange_protocols()`.
+    // upstream: clientserver.c:255-265 `exchange_protocols()`.
     writer
         .write_all(b"@RSYNCD: 32.0 md5 md4\n")
         .map_err(|err| exchange("send handshake", err))?;
@@ -199,7 +199,7 @@ fn run_client(port: u16, all_classified: &Barrier) -> Result<ClientOutcome, Clie
 /// and a level assertion written that way cannot distinguish a warning from an
 /// error.
 ///
-/// upstream: rsync-3.5.2/log.c:142 `logit()` -
+/// upstream: log.c:200 `logit()` -
 /// `fprintf(logfile_fp, "%s [%d] ", timestring(time(NULL)), (int)getpid())`.
 fn daemon_log_message(line: &str) -> Option<&str> {
     let (date, rest) = line.split_once(' ')?;
@@ -309,12 +309,12 @@ fn daemon_caps_concurrent_module_connections_at_max_connections() {
         "exactly one client should be refused; admitted={admitted} refused={refused:?}"
     );
 
-    // DMC-3: refusal payload mirrors upstream clientserver.c:756 exactly.
+    // DMC-3: refusal payload mirrors upstream clientserver.c:791 exactly.
     let expected_error =
         format!("@ERROR: max connections ({CONNECTION_CAP}) reached -- try again later");
     assert_eq!(
         refused[0], expected_error,
-        "refusal payload must mirror upstream clientserver.c:756 (DMC-3)"
+        "refusal payload must mirror upstream clientserver.c:791 (DMC-3)"
     );
 
     // The daemon reaches `served >= max-sessions` once the third session ends,
@@ -325,7 +325,7 @@ fn daemon_caps_concurrent_module_connections_at_max_connections() {
 
     let log_contents = fs::read_to_string(&log_path).unwrap_or_default();
 
-    // upstream: clientserver.c:787-802 - the refused client is logged as
+    // upstream: clientserver.c:823-838 - the refused client is logged as
     // allowed first, then the cap line, with nothing oc-specific in it.
     let messages: Vec<&str> = log_contents
         .lines()

@@ -4,8 +4,8 @@
 //! The line goes to stderr of the process, so the sweep runs in a child: this
 //! test binary, started again.
 //!
-//! upstream: cleanup.c:169-184 - `finish_transfer()` runs only after
-//! `handle_partial_dir(PDIR_CREATE)` made the dir; rsync.c:919-925 prints the
+//! upstream: cleanup.c:187-202 - `finish_transfer()` runs only after
+//! `handle_partial_dir(PDIR_CREATE)` made the dir; rsync.c:1000-1006 prints the
 //! failed rename and unlinks the temp.
 
 use std::path::Path;

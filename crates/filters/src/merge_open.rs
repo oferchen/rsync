@@ -15,20 +15,20 @@
 //!
 //! # Upstream Reference
 //!
-//! - `rsync-3.5.2/exclude.c:1683` - `parse_filter_file()` opens the merge file.
-//! - `rsync-3.5.2/exclude.c:910-913` - `push_local_filters()` calls it per
+//! - `exclude.c:1698` - `parse_filter_file()` opens the merge file.
+//! - `exclude.c:910-913` - `push_local_filters()` calls it per
 //!   scanned directory.
-//! - `rsync-3.5.2/exclude.c:1680-1684` - the `operator_path_resolve = 1` that
+//! - `exclude.c:1695-1699` - the `operator_path_resolve = 1` that
 //!   wraps that open.
-//! - `rsync-3.5.2/syscall.c:744` - `open_no_attacker_symlinks()`; the trust
-//!   rule is at `syscall.c:499`.
+//! - `syscall.c:861` - `open_no_attacker_symlinks()`; the trust
+//!   rule is at `syscall.c:665`.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// A per-directory merge file whose rules cannot be known, which ends the run.
 ///
-/// rsync 3.5.2 waits in open() for a writer (exclude.c:1683). Waiting would let
+/// rsync 3.5.2 waits in open() for a writer (exclude.c:1698). Waiting would let
 /// whoever can write to a scanned directory block every transfer of it, and
 /// going on without the rules would let `--delete` remove what they protect.
 #[derive(Debug)]
@@ -70,7 +70,7 @@ impl PerDirMergeStop {
     }
 }
 
-/// upstream: exclude.c:1711-1716 parse_filter_file() - the line for a filter
+/// upstream: exclude.c:1729-1734 parse_filter_file() - the line for a filter
 /// file that cannot be opened, before `exit_cleanup(RERR_FILEIO)`.
 impl std::fmt::Display for PerDirMergeStop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -91,7 +91,7 @@ impl std::error::Error for PerDirMergeStop {}
 /// The file is opened as by the other merge files, but without waiting for the
 /// other end of a FIFO.
 ///
-/// upstream: exclude.c:1703-1722 parse_filter_file() - a file that cannot be
+/// upstream: exclude.c:1721-1740 parse_filter_file() - a file that cannot be
 /// opened is skipped without `XFLG_FATAL_ERRORS`, which the per-directory calls
 /// (exclude.c:827, :912) do not pass.
 ///
@@ -194,10 +194,10 @@ fn read_scanned(path: &Path, sandboxed: impl Fn(&Path) -> bool) -> io::Result<Op
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/exclude.c:1668-1684` - `parse_filter_file()` wraps its
+/// - `exclude.c:1683-1699` - `parse_filter_file()` wraps its
 ///   `open_no_attacker_symlinks()` in `operator_path_resolve = 1`, scoped by
 ///   `if (!daemon_config_filter_file)`.
-/// - `rsync-3.5.2/syscall.c:232-291` - `abspath_outside_confinement()`, the
+/// - `syscall.c:289-335` - `abspath_outside_confinement()`, the
 ///   refusal that flag arms.
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     #[cfg(unix)]
@@ -214,7 +214,7 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
 /// [`read_to_string`], for a source whose bytes need not be UTF-8.
 ///
 /// upstream: exclude.c:1504 get_cvs_excludes() reads `$HOME/.cvsignore` with
-/// parse_filter_file(), so it takes the open at exclude.c:1680-1684 like every
+/// parse_filter_file(), so it takes the open at exclude.c:1695-1699 like every
 /// other merge file.
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     #[cfg(unix)]

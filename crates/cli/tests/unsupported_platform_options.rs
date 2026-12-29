@@ -1,8 +1,8 @@
 //! Oracle cells: an option the platform cannot honour is refused by every role.
 //!
-//! upstream: options.c:1108-1125 marks such options refused for a client, a
-//! server and a daemon alike, and options.c:1433-1448 `create_refuse_error()`
-//! words the refusal by role. Without `SUPPORT_CRTIMES` (rsync.h:644-646) that
+//! upstream: options.c:1158-1175 marks such options refused for a client, a
+//! server and a daemon alike, and options.c:1522-1537 `create_refuse_error()`
+//! words the refusal by role. Without `SUPPORT_CRTIMES` (rsync.h:672-674) that
 //! is `--crtimes`.
 //!
 //! Every cell asserts the rsync 3.5.2 result. When a 3.5.2 build resolves, it
@@ -257,7 +257,7 @@ fn a_local_copy_names_an_unknown_forwarded_option_first() {
 }
 
 /// WHY: 3.5.2 refuses it after it has read the module's own list
-/// (options.c:1079, then :1123-1125), so `!crtimes` does not allow it.
+/// (options.c:1129, then :1173-1175), so `!crtimes` does not allow it.
 #[test]
 fn a_daemon_refuses_it_and_takes_the_negation() {
     for (client, daemon) in pairs() {

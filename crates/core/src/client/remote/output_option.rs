@@ -1,29 +1,29 @@
 //! Server-side `--info=` argument construction.
 //!
-//! Mirrors upstream `make_output_option()` (options.c:361) as
-//! `server_options()` calls it: for `info_words` only (options.c:3127-3129).
+//! Mirrors upstream `make_output_option()` (options.c:388) as
+//! `server_options()` calls it: for `info_words` only (options.c:3695-3697).
 //! Upstream never sends `--debug=` to the server; a server's debug levels come
 //! from the forwarded `-v` letters or from an explicit `-M--debug=X`.
 //! Only levels the user set EXPLICITLY via `--info=` are forwarded: levels
 //! merely implied by `-v`/`--stats` carry `DEFAULT_PRIORITY`, which upstream
-//! skips (options.c:378), so the peer re-derives them from the forwarded `-v`
+//! skips (options.c:406), so the peer re-derives them from the forwarded `-v`
 //! letters. Each word is additionally gated by its role `where` mask
-//! (options.c:376) so a category is only sent when it is relevant to the
+//! (options.c:404) so a category is only sent when it is relevant to the
 //! peer's role.
 
 use std::ffi::OsString;
 
-// upstream: options.c:271-274 - output-word role bit masks.
+// upstream: options.c:295-298 - output-word role bit masks.
 const W_CLI: u8 = 1 << 0;
 const W_SRV: u8 = 1 << 1;
 const W_SND: u8 = 1 << 2;
 const W_REC: u8 = 1 << 3;
 
-// upstream: options.c:287-302 info_words[] (rsync-3.5.1) - `(name, where)` in
+// upstream: options.c:311-326 info_words[] - `(name, where)` in
 // upstream table order. `stats` is deliberately not forwarded from here: oc conflates
 // `--stats` with `--info=stats` into a single stats level and forwards it via
 // the standalone `--stats` flag (mirroring upstream `if (do_stats) --stats` at
-// options.c:3032), so the caller filters `stats` out of the enabled list to
+// options.c:3592), so the caller filters `stats` out of the enabled list to
 // avoid double-sending.
 const INFO_WORDS: &[(&str, u8)] = &[
     ("backup", W_REC),
@@ -44,7 +44,7 @@ const INFO_WORDS: &[(&str, u8)] = &[
 /// Splits a normalized `name{level}` token into its name and level.
 ///
 /// A token with no trailing digits (e.g. `del`) is level 1, matching upstream's
-/// convention where level 1 is implied by the bare name (options.c:432).
+/// convention where level 1 is implied by the bare name (options.c:466).
 fn split_name_level(token: &str) -> (&str, u8) {
     let name = token.trim_end_matches(|c: char| c.is_ascii_digit());
     if name.len() == token.len() {
@@ -60,14 +60,14 @@ fn split_name_level(token: &str) -> (&str, u8) {
 ///
 /// `enabled` holds the explicitly-set flags as normalized `name{level}` tokens
 /// (e.g. `io2`, `del`); `am_sender` is true on a push (the local side is the
-/// sender). Mirrors upstream `make_output_option()` (options.c:361): each word
+/// sender). Mirrors upstream `make_output_option()` (options.c:388): each word
 /// is gated by its role `where` mask against `W_SRV | (am_sender ? W_REC :
 /// W_SND)`, and a level of 1 is emitted bare because the digit is implied
-/// (options.c:433). The abbreviated `ALL`/`NONE`/`ALLn` spelling upstream may
+/// (options.c:460). The abbreviated `ALL`/`NONE`/`ALLn` spelling upstream may
 /// use is a pure length optimization that parses to the identical peer state,
 /// so the expanded comma list is emitted verbatim.
 pub(crate) fn make_output_option(enabled: &[OsString], am_sender: bool) -> Option<String> {
-    // upstream: options.c:3195 - `where = (am_server ? W_CLI : W_SRV) |
+    // upstream: options.c:3695 - `where = (am_server ? W_CLI : W_SRV) |
     // (am_sender ? W_REC : W_SND)`. We always build the peer's server args, so
     // `am_server` is false and the client-half is `W_SRV`.
     let peer_where = W_SRV | if am_sender { W_REC } else { W_SND };
@@ -110,7 +110,7 @@ mod tests {
     // fails here instead of silently forwarding or dropping a category.
     #[test]
     fn word_table_names_exactly_the_upstream_info_words() {
-        // upstream: options.c:287-302 info_words[] (rsync-3.5.1), table order.
+        // upstream: options.c:311-326 info_words[], table order.
         const UPSTREAM_INFO: [&str; 13] = [
             "backup", "copy", "del", "flist", "misc", "mount", "name", "nonreg", "progress",
             "remove", "skip", "stats", "symsafe",
@@ -120,7 +120,7 @@ mod tests {
     }
 
     // WHY: a level-1 flag must be emitted bare so the peer parses it to the
-    // identical level; a digit would over-specify. Mirrors options.c:432.
+    // identical level; a digit would over-specify. Mirrors options.c:466.
     #[test]
     fn level_one_emitted_without_digit() {
         let arg = make_output_option(&os(&["del1"]), true);
@@ -138,7 +138,7 @@ mod tests {
     // WHY: a category the peer's role cannot act on must not be forwarded, or
     // the two sides disagree on which side owns the message. `del` is
     // receiver-side (W_REC); on a pull the peer is the sender (W_SND), so it is
-    // dropped. Mirrors the `where` gate at options.c:376.
+    // dropped. Mirrors the `where` gate at options.c:404.
     #[test]
     fn role_filter_drops_irrelevant_category_on_pull() {
         // Pull: local is receiver, am_sender = false, peer_where = W_SRV|W_SND.

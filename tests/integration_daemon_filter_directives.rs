@@ -8,15 +8,15 @@
 //! directive never land on disk - regardless of whether the client supplied
 //! any filter on its own.
 //!
-//! upstream: clientserver.c:938-955 - `rsync_module()` builds
+//! upstream: clientserver.c:974-991 - `rsync_module()` builds
 //! `daemon_filter_list` from `filter` / `include_from` / `include` /
 //! `exclude_from` / `exclude` in that order, then `check_filter()` at
-//! `receiver.c:905` and `generator.c:1663` consults it before any
+//! `receiver.c:979` and `generator.c:2041` consults it before any
 //! per-file action.
 //!
-//! A refused file is never dropped in silence: `generator.c:1669-1671` reports
-//! it as `FERROR_XFER`, `log.c:337-338` sets `got_xfer_error` on receipt, and
-//! `cleanup.c:217-218` lifts the push's exit status to `RERR_PARTIAL` (23,
+//! A refused file is never dropped in silence: `generator.c:2047-2049` reports
+//! it as `FERROR_XFER`, `log.c:606-607` sets `got_xfer_error` on receipt, and
+//! `cleanup.c:236-237` lifts the push's exit status to `RERR_PARTIAL` (23,
 //! `errcode.h:43`). Every test below asserts that status as well as the on-disk
 //! end state, because the status is the signal that the module directive
 //! actually fired: an absent `.log` file is equally consistent with a transfer
@@ -120,15 +120,15 @@ fn assert_kept(files: &BTreeMap<String, Vec<u8>>, name: &str, expected: &[u8]) {
 /// files and exit 0, and one that never served the module at all would fail
 /// with a different status.
 ///
-/// upstream: generator.c:1706-1708 reports the refusal as `FERROR_XFER`,
-/// log.c:337-338 sets `got_xfer_error` on receipt, and cleanup.c:217-218 lifts
+/// upstream: generator.c:2047-2049 reports the refusal as `FERROR_XFER`,
+/// log.c:606-607 sets `got_xfer_error` on receipt, and cleanup.c:236-237 lifts
 /// the exit status to `RERR_PARTIAL`.
 fn assert_refused_exit_code(exit_code: Option<i32>) {
     assert_eq!(
         exit_code,
         Some(RERR_PARTIAL),
         "a push whose files the module refused must exit {RERR_PARTIAL} \
-         (cleanup.c:217-218), not report success"
+         (cleanup.c:236-237), not report success"
     );
 }
 
@@ -298,7 +298,7 @@ fn daemon_exclude_directive_excludes_match_pattern() {
 
 /// `exclude from = <file>` loads patterns one-per-line. Upstream parses each
 /// non-blank, non-`#`/`;` line via `parse_filter_file()` at
-/// `clientserver.c:889-891`. The same end-state must hold: `.txt` lands,
+/// `clientserver.c:986-988`. The same end-state must hold: `.txt` lands,
 /// `.log` is filtered before the receiver opens the temp file. The pattern
 /// file deliberately mixes blank lines, `#` comments, and `;` comments to
 /// guard against a future regression in `read_patterns_from_file()` skipping

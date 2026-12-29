@@ -43,7 +43,7 @@ pub(crate) fn copy_fifo(
     context.enforce_timeout()?;
     let mode = context.mode();
     let file_type = metadata.file_type();
-    // upstream: flist.c make_file() -> xattrs.c:1372 x_lstat() - a
+    // upstream: flist.c make_file() -> xattrs.c:1438 x_lstat() - a
     // --fake-super placeholder stands for the FIFO or socket its %stat records.
     let source_stat = crate::local_copy::fake_super_source_stat(
         source,
@@ -74,11 +74,11 @@ pub(crate) fn copy_fifo(
         return Ok(());
     }
 
-    // upstream: generator.c:608-613 / 563-569 - a replace itemize reports
+    // upstream: generator.c:654-659 / 646-652 - a replace itemize reports
     // ITEM_REPORT_XATTR / ITEM_REPORT_ACL when those features are active and the
     // basis differs. Surface the enabled flags on all platforms so the recreate
     // change-set is derivable without cfg branching at the record site.
-    // upstream: generator.c:608-613 - itemize() lights ITEM_REPORT_XATTR from
+    // upstream: generator.c:654-659 - itemize() lights ITEM_REPORT_XATTR from
     // xattr_diff(), not from `preserve_xattrs`. Compare here, before the node is
     // unlinked and recreated, so the diff sees the destination that the row
     // reports against.
@@ -118,7 +118,7 @@ pub(crate) fn copy_fifo(
         .as_ref()
         .is_some_and(|existing| existing.file_type().is_dir())
     {
-        // upstream: generator.c:2512-2526 atomic_create() - `dir_in_the_way`
+        // upstream: generator.c:2951-2965 atomic_create() - `dir_in_the_way`
         // forces `skip_atomic`, so a directory obstacle takes the
         // `delete_item()` arm whether or not --backup is set, and `del_opts`
         // carries DEL_RECURSE only under --delete/--force. That flag selects
@@ -134,16 +134,16 @@ pub(crate) fn copy_fifo(
             recurse,
             crate::local_copy::MakeWayFor::Special,
         )? {
-            // upstream: generator.c:2526 `return 0` - atomic_create() creates
+            // upstream: generator.c:2965 `return 0` - atomic_create() creates
             // nothing, the caller skips this entry, and the run finishes 23.
             return Ok(());
         }
         existing_metadata = None;
     }
 
-    // upstream: generator.c:2089-2092 - a special file (FIFO/socket) whose
+    // upstream: generator.c:2492-2495 - a special file (FIFO/socket) whose
     // destination already holds another special of the same FT_SPECIAL bucket is
-    // recreated rather than treated as new; quick_check_ok() (generator.c:670-673)
+    // recreated rather than treated as new; quick_check_ok() (generator.c:753-756)
     // compares the `_S_IFMT` bits (FIFO vs socket). Snapshot the existing special
     // and whether its type differs before removal so the itemize change-set can
     // render `cSc.T.` for a differing replace instead of `cS+++++++++` for a
@@ -209,8 +209,8 @@ pub(crate) fn copy_fifo(
                 Duration::default(),
                 Some(metadata_snapshot),
             );
-            // upstream: generator.c:621 itemize() sets ITEM_IS_NEW (statret < 0)
-            // so log.c:768-772 fills slots 2-10 with `+` for a FIFO/socket the
+            // upstream: generator.c:667 itemize() sets ITEM_IS_NEW (statret < 0)
+            // so log.c:1048-1052 fills slots 2-10 with `+` for a FIFO/socket the
             // receiver newly materialises. A special replacing a differing
             // special is itemized as a local change instead; the generator runs
             // itemize() even under --dry-run.
@@ -245,9 +245,9 @@ pub(crate) fn copy_fifo(
         return Ok(());
     }
 
-    // upstream: generator.c:2073-2096 - a special whose destination already
+    // upstream: generator.c:2476-2499 - a special whose destination already
     // holds a special of the SAME `_S_IFMT` bucket quick-checks equal
-    // (quick_check_ok, generator.c:671): the generator applies attributes
+    // (quick_check_ok, generator.c:754): the generator applies attributes
     // in place via set_file_attrs and itemizes `iflags=0` (`.S...`), never
     // removing and recreating the node. Only a differing type falls through to
     // the atomic_create recreate below. Mirror that (as symlink.rs does for a
@@ -295,7 +295,7 @@ pub(crate) fn copy_fifo(
         context.record_hard_link(metadata, destination);
 
         if let Some(path) = &record_path {
-            // upstream: generator.c:2096 itemize(..., 0, ...) - a quick-check-ok
+            // upstream: generator.c:2499 itemize(..., 0, ...) - a quick-check-ok
             // special sets no ITEM_LOCAL_CHANGE / ITEM_IS_NEW, only the attribute
             // report bits, so the row renders `.S...p...`, not `cS`.
             let change_set = LocalCopyChangeSet::for_file(
@@ -344,7 +344,7 @@ pub(crate) fn copy_fifo(
 
     // What stands at the name stays when no socket can take its place. A
     // directory was cleared above.
-    // upstream: generator.c:2512-2562 - atomic_create() tries a temporary name
+    // upstream: generator.c:2951-2996 - atomic_create() tries a temporary name
     // before it replaces an entry that is not a directory
     #[cfg(unix)]
     if skips_socket && existing_metadata.is_some() && existing_hard_link_target.is_none() {
@@ -353,7 +353,7 @@ pub(crate) fn copy_fifo(
     }
 
     if let Some(existing) = existing_metadata.take() {
-        // upstream: generator.c:2521 atomic_create() - `make_backup(fname,
+        // upstream: generator.c:2960 atomic_create() - `make_backup(fname,
         // skip_atomic)` with `skip_atomic` false here, so the hard-link tier
         // runs before the rename.
         if !context.backup_before_create(destination, relative, existing.file_type())? {
@@ -367,7 +367,7 @@ pub(crate) fn copy_fifo(
         }
     }
 
-    // upstream: generator.c:1242-1353 try_dests_non() - a `--link-dest` basis
+    // upstream: generator.c:1518-1631 try_dests_non() - a `--link-dest` basis
     // special matching the source (same FT_SPECIAL bucket, same `_S_IFMT`,
     // unchanged attrs) is hard-linked into place and itemized `hS` + blank
     // rather than recreated. Only applies when creating fresh.
@@ -400,7 +400,7 @@ pub(crate) fn copy_fifo(
 
     // try to hard-link to an earlier FIFO we made
     if let Some(link_source) = existing_hard_link_target.take() {
-        // upstream: log.c:760-774 - the `%L` field renders ` => leader` for a
+        // upstream: log.c:955-969 - the `%L` field renders ` => leader` for a
         // hard-linked non-symlink. Capture the leader's destination-relative
         // path before the match may move `link_source` back on EXDEV so the
         // itemize row can emit `hS+++++++++ alias => leader`.
@@ -516,7 +516,7 @@ pub(crate) fn copy_fifo(
     // A socket the platform cannot create race-safely is SKIPPED with a
     // warning, not turned into a transfer error: a socket inode is only a
     // placeholder, so upstream keeps going and still exits 0.
-    // upstream: generator.c:2549-2564 - atomic_create()'s do_mknod_at failure
+    // upstream: generator.c:2988-2998 - atomic_create()'s do_mknod_at failure
     // arm returns 0 for S_ISSOCK with EOPNOTSUPP/ENOSYS after rprintf(FWARNING).
     #[cfg(unix)]
     if skips_socket {
@@ -537,7 +537,7 @@ pub(crate) fn copy_fifo(
         if let Err(error) = created {
             // Only a new name may be skipped with a clear exit code: an entry
             // that made way above is gone, while upstream still has it here.
-            // upstream: generator.c:2551-2562 - the S_ISSOCK arm
+            // upstream: generator.c:2990-2996 - the S_ISSOCK arm
             if std::os::unix::fs::FileTypeExt::is_socket(&file_type)
                 && !destination_previously_existed
                 && matches!(
@@ -548,7 +548,7 @@ pub(crate) fn copy_fifo(
                 logging::warn_log!("{}", ::metadata::format_skipped_socket_message(destination));
                 return Ok(());
             }
-            // upstream: generator.c:2564-2565 - rsyserr(FERROR_XFER, e,
+            // upstream: generator.c:2998-2999 - rsyserr(FERROR_XFER, e,
             // "mknod %s failed", ...) and the entry is skipped.
             report_mknod_failure(context, destination, &error);
             context.register_progress();
@@ -579,7 +579,7 @@ pub(crate) fn copy_fifo(
     // faked type back to a regular file. Comparing against the just-created node
     // (rather than an unconditional apply) mirrors upstream and preserves the
     // FIFO type.
-    // upstream: generator.c:2133 - the generator's set_file_attrs() on the
+    // upstream: generator.c:2536 - the generator's set_file_attrs() on the
     // created node.
     let attrs = if let Ok(created_metadata) = fs::symlink_metadata(destination) {
         apply_file_metadata_if_changed(
@@ -639,7 +639,7 @@ pub(crate) fn copy_fifo(
             Some(metadata_snapshot),
         );
         let record = if let Some(existing) = replaced_special.as_ref() {
-            // upstream: generator.c:2132-2137 - a special replacing a differing
+            // upstream: generator.c:2535-2540 - a special replacing a differing
             // special of the same FT_SPECIAL bucket recreates it and itemizes via
             // ITEM_LOCAL_CHANGE|ITEM_REPORT_CHANGE, not ITEM_IS_NEW. Derive the
             // change-set from the `_S_IFMT` comparison.
@@ -654,8 +654,8 @@ pub(crate) fn copy_fifo(
             );
             record.with_creation(false).with_change_set(change_set)
         } else {
-            // upstream: generator.c:621 itemize() sets ITEM_IS_NEW (statret < 0)
-            // so log.c:768-772 fills slots 2-10 with `+` for a FIFO/socket the
+            // upstream: generator.c:667 itemize() sets ITEM_IS_NEW (statret < 0)
+            // so log.c:1048-1052 fills slots 2-10 with `+` for a FIFO/socket the
             // receiver newly materialises via do_mknod(). A non-special existing
             // entry hits upstream's statret = -1 path and is likewise new.
             record.with_creation(true)
@@ -678,7 +678,7 @@ pub(crate) fn copy_fifo(
 /// Creates the FIFO or socket that `metadata` describes, or its `--fake-super`
 /// placeholder, beneath the confined parent of `destination`.
 ///
-/// upstream: syscall.c:1461-1596 do_mknod_at()
+/// upstream: syscall.c:1886-1949 do_mknod_at()
 #[cfg(unix)]
 fn create_fifo_or_socket(
     root: &Path,
@@ -709,7 +709,7 @@ fn create_fifo_or_socket(
 /// destination: a directory swapped for a symlink must not lead the removal to
 /// a file outside. An entry that is gone already is no error.
 ///
-/// upstream: syscall.c:846-905 do_unlink_at()
+/// upstream: syscall.c:1299-1370 do_unlink_at()
 fn remove_replaced_entry(destination: &Path) -> io::Result<()> {
     match fast_io::destination_at::remove_file_secure(destination) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -809,7 +809,7 @@ mod tests {
     /// The outside file must stay, for a real node and for a placeholder.
     ///
     /// rsync 3.5.2 creates the node in the directory it holds open
-    /// (`syscall.c:1525-1572`), so it never touches the link's target.
+    /// (`syscall.c:1914-1936`), so it never touches the link's target.
     #[test]
     fn a_swapped_directory_does_not_lead_the_node_outside() {
         let tree = Swapped::new();

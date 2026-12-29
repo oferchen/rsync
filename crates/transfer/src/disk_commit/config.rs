@@ -21,7 +21,7 @@ use protocol::acl::AclCache;
 /// receiver appends to this cache after every list it reads
 /// (`AclCache::extend_from`) and the appliers read it at apply time: an entry
 /// from any list finds its index, as in upstream's single growing
-/// `access_acl_list`/`default_acl_list` (`acls.c:94-95`, `acls.c:1016-1024
+/// `access_acl_list`/`default_acl_list` (`acls.c:96-97`, `acls.c:1018-1026
 /// receive_acl()`).
 pub type LiveAclCache = Arc<RwLock<AclCache>>;
 
@@ -33,10 +33,10 @@ pub type LiveAclCache = Arc<RwLock<AclCache>>;
 ///
 /// # Upstream Reference
 ///
-/// - `cleanup.c:105-115` - `handle_partial_dir()` renames temp to partial-dir
+/// - `cleanup.c:121-132` - `handle_partial_dir()` renames temp to partial-dir
 /// - `options.c:keep_partial` - `--partial` flag
 /// - `options.c:partial_dir` - `--partial-dir=DIR` option
-/// - `receiver.c:353-358` - `do_rename(partialptr, fname)` on interrupt
+/// - `receiver.c:374-379` - `do_rename(partialptr, fname)` on interrupt
 #[derive(Debug, Clone, Default, Eq, PartialEq)]
 pub enum PartialMode {
     /// No partial retention: delete temp files on interrupt (default behavior).
@@ -60,7 +60,7 @@ pub enum PartialMode {
 /// # Upstream Reference
 ///
 /// - `backup.c:make_backup()` - renames existing file to backup path
-/// - `options.c:2815-2823` - `--backup`, `--backup-dir`, `--suffix`
+/// - `options.c:3369-3377` - `--backup`, `--backup-dir`, `--suffix`
 #[derive(Debug, Clone)]
 pub struct BackupConfig {
     /// Destination root directory for computing relative backup paths.
@@ -123,7 +123,7 @@ pub struct DiskCommitConfig {
     pub use_sparse: bool,
     /// Whether to preallocate each destination file to its eventual length
     /// before writing (`--preallocate`). Reserves blocks up front to reduce
-    /// fragmentation. upstream: receiver.c:333 do_fallocate(fd, 0, total_size).
+    /// fragmentation. upstream: receiver.c:354 do_fallocate(fd, 0, total_size).
     pub preallocate: bool,
     /// Destination tree root used to anchor SEC-1.r/SEC-1.j cross-thread
     /// `*at` syscalls. `None` when the destination root could not be opened
@@ -158,18 +158,18 @@ pub struct DiskCommitConfig {
     /// from the received uid/gid id-lists plus `--usermap`/`--groupmap` so the
     /// disk thread remaps ACL ids like file owners.
     ///
-    /// upstream: acls.c:1059-1081 `match_acl_ids()`.
+    /// upstream: acls.c:1430-1452 `match_acl_ids()`.
     pub acl_id_map: Option<Arc<metadata::AclIdMapper>>,
     /// Compiled `x`-modifier xattr-name filter, shared via `Arc`. When `Some`,
     /// the disk thread screens each received xattr name before applying it and
     /// preserves excluded names already on the destination.
     ///
-    /// upstream: `saw_xattr_filter` gate in `receive_xattr()` (xattrs.c:822)
-    /// and `rsync_xal_set()` (xattrs.c:1026).
+    /// upstream: `saw_xattr_filter` gate in `receive_xattr()` (xattrs.c:871)
+    /// and `rsync_xal_set()` (xattrs.c:1104).
     pub xattr_filter: Option<Arc<FilterSet>>,
     /// Upstream's `am_root` for the receiver: which received xattr names are
-    /// stored and pruned (`xattrs.c:876-884`, `:1002`) and whether the
-    /// owner-write grant applies (`xattrs.c:1151`).
+    /// stored and pruned (`xattrs.c:879-887`, `:1006`) and whether the
+    /// owner-write grant applies (`xattrs.c:1198`).
     pub am_root: protocol::AmRoot,
     /// SPSC channel capacity for the disk commit thread.
     ///
@@ -214,8 +214,8 @@ pub struct DiskCommitConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `cleanup.c:105-115` - `handle_partial_dir()` in cleanup path
-    /// - `receiver.c:353-358` - partial file rename on interrupt
+    /// - `cleanup.c:121-132` - `handle_partial_dir()` in cleanup path
+    /// - `receiver.c:374-379` - partial file rename on interrupt
     pub partial_mode: PartialMode,
     /// When true, files are staged to a `.~tmp~` partial directory instead
     /// of being renamed to their final destination immediately. The caller
@@ -223,9 +223,9 @@ pub struct DiskCommitConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:562-563`: `delayed_bits = bitbag_create()`
-    /// - `receiver.c:1045-1068`: staging to partial dir when `delay_updates`
-    /// - `receiver.c:710-711`: `handle_delayed_updates()` at phase 2
+    /// - `receiver.c:589-590`: `delayed_bits = bitbag_create()`
+    /// - `receiver.c:1124-1150`: staging to partial dir when `delay_updates`
+    /// - `receiver.c:755-756`: `handle_delayed_updates()` at phase 2
     pub delay_updates: bool,
     /// Whether `--append-verify` (append_mode == 2) is active for the session.
     ///
@@ -237,7 +237,7 @@ pub struct DiskCommitConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `receiver.c:370-386` - `if (append_mode == 2 && mapbuf)` prefix `sum_update`
+    /// - `receiver.c:391-407` - `if (append_mode == 2 && mapbuf)` prefix `sum_update`
     pub append_verify: bool,
     /// Name of the daemon module this server process is serving, when any.
     ///
@@ -247,8 +247,8 @@ pub struct DiskCommitConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `util1.c:1387` - `if (module_id >= 0)` in `full_fname()`.
-    /// - `receiver.c:310` - `rsyserr(FERROR_XFER, errno, "mkstemp %s failed", ...)`
+    /// - `util1.c:1509` - `if (module_id >= 0)` in `full_fname()`.
+    /// - `receiver.c:331` - `rsyserr(FERROR_XFER, errno, "mkstemp %s failed", ...)`
     pub daemon_module: Option<String>,
     /// The module root the session serves.
     ///
@@ -259,8 +259,8 @@ pub struct DiskCommitConfig {
     ///
     /// # Upstream Reference
     ///
-    /// - `clientserver.c:993` - `change_dir(module_chdir, CD_NORMAL)`
-    /// - `util1.c:1382` - `p1 = curr_dir + module_dirlen`
+    /// - `clientserver.c:1100` - `change_dir(module_chdir, CD_NORMAL)`
+    /// - `util1.c:1504` - `p1 = curr_dir + module_dirlen`
     pub served_root: Option<crate::config::ServedRoot>,
 }
 
@@ -314,7 +314,7 @@ impl Default for DiskCommitConfig {
 /// ones that hold a whole [`DiskCommitConfig`].
 ///
 /// Upstream reaches the same state through file-scope globals that
-/// `make_backup()` (`backup.c:437`) consults directly, so there is no upstream
+/// `make_backup()` (`backup.c:980`) consults directly, so there is no upstream
 /// aggregate to mirror; this is oc's explicit spelling of that ambient state.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct BackupEnv<'a> {
@@ -331,7 +331,7 @@ pub(crate) struct BackupEnv<'a> {
     /// Metadata options applied to `--backup-dir` parents created on demand.
     pub(crate) metadata_opts: Option<&'a MetadataOptions>,
     /// Whether `--fsync` syncs a backup the copy tier writes.
-    /// upstream: `util1.c:502-508` `copy_file()`, reached from `backup.c:401`.
+    /// upstream: `util1.c:637-643` `copy_file()`, reached from `backup.c:944`.
     pub(crate) fsync: bool,
 }
 

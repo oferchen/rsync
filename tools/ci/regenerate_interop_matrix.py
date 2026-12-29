@@ -640,7 +640,7 @@ def generate_matrix(results: InteropResults) -> str:
     )
     lines.append("  negotiation")
     lines.append(
-        "- Merge-filter rules require protocol 29+ (upstream `exclude.c:1530`"
+        "- Merge-filter rules require protocol 29+ (upstream `exclude.c:1849`"
     )
     lines.append("  `legal_len=1` at protocol 28)")
     lines.append("")
@@ -799,7 +799,7 @@ def generate_matrix(results: InteropResults) -> str:
         "The upstream compressed delta batch self-roundtrip failure is an upstream rsync"
     )
     lines.append(
-        "bug: `token.c:608` tees deflated data to the batch fd without dictionary sync,"
+        "bug: `token.c:611` tees deflated data to the batch fd without dictionary sync,"
     )
     lines.append(
         "so upstream cannot read back its own compressed delta batches. oc-rsync reads"
@@ -1021,19 +1021,19 @@ def _emit_known_limitations(lines: list[str]) -> None:
     lines.append("| Limitation | Protocol | Upstream Source |")
     lines.append("|------------|----------|----------------|")
     lines.append(
-        "| ACLs require proto 30+ | 28-29 | `compat.c:655-661` |"
+        "| ACLs require proto 30+ | 28-29 | `compat.c:682-688` |"
     )
     lines.append(
-        "| Xattrs require proto 30+ | 28-29 | `compat.c:662-668` |"
+        "| Xattrs require proto 30+ | 28-29 | `compat.c:689-695` |"
     )
     lines.append(
-        "| zstd/lz4 require proto 30+ | 28-29 | `compat.c:556-564` (no vstring negotiation) |"
+        "| zstd/lz4 require proto 30+ | 28-29 | `compat.c:565-573` (no vstring negotiation) |"
     )
     lines.append(
-        "| Merge-filter requires proto 29+ | 28 | `exclude.c:1530` (`legal_len=1`) |"
+        "| Merge-filter requires proto 29+ | 28 | `exclude.c:1849` (`legal_len=1`) |"
     )
     lines.append(
-        "| Upstream compressed delta batch self-roundtrip | All | `token.c:608` (inflate without dict sync) |"
+        "| Upstream compressed delta batch self-roundtrip | All | `token.c:611` (inflate without dict sync) |"
     )
     lines.append("")
     lines.append("---")

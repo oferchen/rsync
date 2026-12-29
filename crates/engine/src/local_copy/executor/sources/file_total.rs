@@ -27,16 +27,16 @@ pub(super) struct ListedOperand {
     /// Whether it names its contents (`src/`, `.`) rather than itself.
     copy_contents: bool,
     /// Whether `--relative` lists its leading directories with it
-    /// (flist.c:2979-2997; protocol 30+ forces `implied_dirs`, flist.c:2780-2781).
+    /// (flist.c:3066-3084; protocol 30+ forces `implied_dirs`, flist.c:2857-2858).
     has_implied_dirs: bool,
     /// Its name in the file list, the prefix of its children.
     pub(super) listed: Option<PathBuf>,
 }
 
-/// The operands of upstream's first file list (flist.c:2948-2966), in order:
+/// The operands of upstream's first file list (flist.c:3030-3048), in order:
 /// every operand `link_stat()` can read, minus those the filter rules or the
 /// `skipping directory` gate drop. A missing operand is listed only under
-/// `--delete-missing-args`, as a mode-0 entry (flist.c:2952-2966); one that
+/// `--delete-missing-args`, as a mode-0 entry (flist.c:3034-3048); one that
 /// cannot be reached for another reason is a read error.
 pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Vec<ListedOperand> {
     let mut operands = Vec::new();
@@ -47,7 +47,7 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
         .enumerate()
     {
         let path = operand_stat_path(context, source);
-        // upstream: flist.c:2948-2958 - an operand link_stat() cannot read lists
+        // upstream: flist.c:3030-3040 - an operand link_stat() cannot read lists
         // nothing.
         let file_type = match operand_link_stat(context, source, &path) {
             Ok(metadata) => {
@@ -78,7 +78,7 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
         } else {
             relative_root.or_else(|| path.file_name().map(PathBuf::from))
         };
-        // upstream: flist.c:2961 - a mode-0 missing entry skips the filter check.
+        // upstream: flist.c:3043 - a mode-0 missing entry skips the filter check.
         if file_type.is_some()
             && listed
                 .as_deref()
@@ -103,8 +103,8 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
 
 /// The part of upstream's `file_total` that `get_local_name()` acts on.
 pub(super) enum FileTotal<'a> {
-    /// More than one entry: the destination must be a directory (main.c:785,
-    /// main.c:808).
+    /// More than one entry: the destination must be a directory (main.c:834,
+    /// main.c:857).
     Many,
     /// At most one entry, and the operand that supplies it, if any.
     AtMostOne(Option<&'a ListedOperand>),
@@ -113,11 +113,11 @@ pub(super) enum FileTotal<'a> {
 /// Counts upstream's `file_total` over `operands` as far as `get_local_name()`
 /// needs it.
 ///
-/// `file_total` counts the first file list (flist.c:3060): every listed
+/// `file_total` counts the first file list (flist.c:3163): every listed
 /// operand, a repeated one included, plus the implied directories `--relative`
 /// sends with it. When that list holds a single expanded directory, the
-/// directory's own contents join it before the receiver decides (flist.c:3096
-/// `send_extra_file_list()`, main.c:1241 `recv_additional_file_list()`), so a
+/// directory's own contents join it before the receiver decides (flist.c:3199
+/// `send_extra_file_list()`, main.c:1355 `recv_additional_file_list()`), so a
 /// directory none of whose children is listed stays a single entry.
 pub(super) fn file_total<'a>(
     context: &CopyContext,
@@ -139,12 +139,12 @@ pub(super) fn file_total<'a>(
 /// Parses the per-directory merge files upstream reads before the receiver
 /// creates the destination, failing as upstream does with nothing created.
 ///
-/// upstream: flist.c:2117 send_directory() -> push_local_filters() reads a
+/// upstream: flist.c:2448 send_directory() -> push_local_filters() reads a
 /// directory's merge files as the sender lists its contents, and the
-/// receiver's get_local_name() (main.c:808-822) runs once the first file list
+/// receiver's get_local_name() (main.c:857-876) runs once the first file list
 /// has arrived. That list holds a contents operand's (`src/`) children and,
 /// without INC_RECURSE, the whole tree; with INC_RECURSE a named directory's
-/// children join it only when it is the list's sole entry (flist.c:3096
+/// children join it only when it is the list's sole entry (flist.c:3188
 /// send_extra_file_list()), otherwise they follow in a later list. Merge files
 /// deeper in the tree are read while the copy is running, as by upstream's
 /// sender; only the operand directories' own are read here.
@@ -170,7 +170,7 @@ fn lists_a_child(
     prefix: Option<&Path>,
 ) -> Result<bool, LocalCopyError> {
     let _rules = context.enter_directory(dir, prefix)?;
-    // upstream: flist.c:2383-2387 send_directory() - a directory that cannot be
+    // upstream: flist.c:2460-2464 send_directory() - a directory that cannot be
     // opened lists nothing.
     let Ok(entries) = fs::read_dir(dir) else {
         return Ok(false);

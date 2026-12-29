@@ -51,15 +51,15 @@ use super::types::{RecvXattrResult, XattrDefinition, XattrSet};
 ///
 /// # Upstream Reference
 ///
-/// See `xattrs.c:receive_xattr()` lines 826-915 - the entry-reading loop
+/// See `xattrs.c:receive_xattr()` lines 829-918 - the entry-reading loop
 /// after `ndx == 0` and before `rsync_xal_store()`.
 ///
 /// Deviation from upstream: values are bounded by `--max-alloc` only, not by
-/// `MAX_XATTR_VALUE_BYTES` / `MAX_XATTR_LIST_BYTES` (`xattrs.c:839-851`), and
-/// no namespace filtering or name sorting is done (`xattrs.c:868-918`).
+/// `MAX_XATTR_VALUE_BYTES` / `MAX_XATTR_LIST_BYTES` (`xattrs.c:842-854`), and
+/// no namespace filtering or name sorting is done (`xattrs.c:871-921`).
 pub fn read_xattr_definitions<R: Read>(reader: &mut R) -> io::Result<XattrSet> {
-    // upstream: xattrs.c:826 receive_xattr() reads the count via
-    // read_varint_bounded(f, 0, MAX_WIRE_XATTR_COUNT, ...) (io.c:2112-2121),
+    // upstream: xattrs.c:829 receive_xattr() reads the count via
+    // read_varint_bounded(f, 0, MAX_WIRE_XATTR_COUNT, ...) (io.c:2247-2256),
     // which aborts with exit_cleanup(RERR_PROTOCOL) (exit 2) on a negative or
     // over-range value. Tag both rejections so the core exit-code mapper yields
     // RERR_PROTOCOL, not the RERR_STREAMIO (12) that a bare InvalidData maps to.
@@ -71,7 +71,7 @@ pub fn read_xattr_definitions<R: Read>(reader: &mut R) -> io::Result<XattrSet> {
     for _ in 0..count {
         // upstream: name_len = read_varint_size(f, MAX_WIRE_XATTR_NAMELEN, ...);
         // datum_len = read_varint_size(f, MAX_WIRE_XATTR_DATALEN, ...) at
-        // xattrs.c:835-836. read_varint_size (io.c:2125-2134) aborts with
+        // xattrs.c:838-839. read_varint_size (io.c:2260-2269) aborts with
         // exit_cleanup(RERR_PROTOCOL) (exit 2) on a negative or over-max value,
         // so tag these to reproduce exit 2 rather than RERR_STREAMIO (12).
         let name_len = read_varint(reader)? as usize;
@@ -82,7 +82,7 @@ pub fn read_xattr_definitions<R: Read>(reader: &mut R) -> io::Result<XattrSet> {
                 "wire size xattr name_len out of range: {name_len} > {MAX_WIRE_XATTR_NAME_LEN}"
             )));
         }
-        // upstream: xattrs.c:854 new_array() -> my_alloc() aborts once the
+        // upstream: xattrs.c:857 new_array() -> my_alloc() aborts once the
         // datum reaches the negotiated `--max-alloc` (util2.c:75). Bounding by
         // `effective_max_alloc()` accepts a peer that raised `--max-alloc` up to
         // the `0x7fffffff` field ceiling, while a negative varint (which cannot
@@ -97,7 +97,7 @@ pub fn read_xattr_definitions<R: Read>(reader: &mut R) -> io::Result<XattrSet> {
         let mut name = vec![0u8; name_len];
         reader.read_exact(&mut name)?;
 
-        // upstream: xattrs.c:857-860 receive_xattr() - `name_len < 1 ||
+        // upstream: xattrs.c:860-863 receive_xattr() - `name_len < 1 ||
         // name[name_len-1] != '\0'` prints "Invalid xattr name received" and
         // calls exit_cleanup(RERR_FILEIO) (exit 11), a file-IO error, not a
         // protocol (2) or stream (12) error. io::Error::other maps to
@@ -141,15 +141,15 @@ pub fn read_xattr_definitions<R: Read>(reader: &mut R) -> io::Result<XattrSet> {
 ///
 /// # Upstream Reference
 ///
-/// See `xattrs.c:receive_xattr()` lines 803-923 - reads `ndx = read_varint(f)`,
+/// See `xattrs.c:receive_xattr()` lines 806-926 - reads `ndx = read_varint(f)`,
 /// branches on `ndx != 0` for cache hit vs literal data.
 ///
 /// Deviation from upstream: a name without its trailing NUL is accepted
-/// rather than refused with `RERR_FILEIO` (`xattrs.c:857-860`), and the same
+/// rather than refused with `RERR_FILEIO` (`xattrs.c:860-863`), and the same
 /// `read_xattr_definitions` deviations apply.
 pub fn recv_xattr<R: Read>(reader: &mut R) -> io::Result<RecvXattrResult> {
     let ndx_plus_one = read_varint(reader)?;
-    // upstream: xattrs.c:812-819 reads `int ndx = read_varint(f)` and rejects
+    // upstream: xattrs.c:815-822 reads `int ndx = read_varint(f)` and rejects
     // out-of-range indices with an error. The wire value is an index + 1, so a
     // malicious peer can send i32::MIN, making `ndx_plus_one - 1` underflow and
     // panic under overflow-checks builds. Reject that edge with a protocol
@@ -162,7 +162,7 @@ pub fn recv_xattr<R: Read>(reader: &mut R) -> io::Result<RecvXattrResult> {
         return Ok(RecvXattrResult::CacheHit(ndx as u32));
     }
 
-    // upstream: xattrs.c:826 read_varint_bounded(f, 0, MAX_WIRE_XATTR_COUNT,
+    // upstream: xattrs.c:829 read_varint_bounded(f, 0, MAX_WIRE_XATTR_COUNT,
     // ...) aborts with exit_cleanup(RERR_PROTOCOL) (exit 2) on an over-range
     // count; tag it so the mapper yields RERR_PROTOCOL, not RERR_STREAMIO (12).
     let count =
@@ -170,8 +170,8 @@ pub fn recv_xattr<R: Read>(reader: &mut R) -> io::Result<RecvXattrResult> {
     let mut list = XattrList::new();
 
     for _ in 0..count {
-        // upstream: name_len/datum_len via read_varint_size (xattrs.c:835-836,
-        // io.c:2125-2134) -> exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun.
+        // upstream: name_len/datum_len via read_varint_size (xattrs.c:838-839,
+        // io.c:2260-2269) -> exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun.
         let name_len = read_varint(reader)? as usize;
         let datum_len = read_varint(reader)? as usize;
 
@@ -180,7 +180,7 @@ pub fn recv_xattr<R: Read>(reader: &mut R) -> io::Result<RecvXattrResult> {
                 "wire size xattr name_len out of range: {name_len} > {MAX_WIRE_XATTR_NAME_LEN}"
             )));
         }
-        // upstream: xattrs.c:854 new_array() -> my_alloc() bounds the datum by
+        // upstream: xattrs.c:857 new_array() -> my_alloc() bounds the datum by
         // the negotiated `--max-alloc` (util2.c:75), not by a fixed per-field
         // cap. A negative varint still overruns this check as RERR_PROTOCOL.
         let max_datum = effective_max_alloc();
@@ -226,7 +226,7 @@ pub fn recv_xattr<R: Read>(reader: &mut R) -> io::Result<RecvXattrResult> {
 ///
 /// # Upstream Reference
 ///
-/// See the sender path of `xattrs.c:recv_xattr_request()` (lines 709-777) -
+/// See the sender path of `xattrs.c:recv_xattr_request()` (lines 712-780) -
 /// accumulates 1-based `num` values from deltas, `num += rel_pos`.
 ///
 /// `fname` is the file-list name of the file the request is for; it only
@@ -236,10 +236,10 @@ pub fn recv_xattr<R: Read>(reader: &mut R) -> io::Result<RecvXattrResult> {
 ///
 /// Returns a protocol violation (`RERR_PROTOCOL`) when:
 ///
-/// - the accumulated `num` overflows `i32` (`xattrs.c:729-735`);
-/// - `num` names no entry of `list` (`xattrs.c:762-766`);
+/// - the accumulated `num` overflows `i32` (`xattrs.c:732-738`);
+/// - `num` names no entry of `list` (`xattrs.c:765-769`);
 /// - the entry it names is not abbreviated on the wire, or was already
-///   requested (`xattrs.c:767-771`).
+///   requested (`xattrs.c:770-774`).
 pub fn recv_xattr_request<R: Read>(
     reader: &mut R,
     list: &mut XattrList,
@@ -256,12 +256,12 @@ pub fn recv_xattr_request<R: Read>(
             break;
         }
 
-        // upstream: xattrs.c:729-735 rejects signed overflow before
+        // upstream: xattrs.c:732-738 rejects signed overflow before
         // `num += rel_pos` (1-based).
         let num = prior_req
             .checked_add(rel)
             .ok_or_else(|| protocol_violation("xattr rel_pos accumulation overflow [sender]"))?;
-        // upstream: xattrs.c:762-766 - a num that names no entry, including
+        // upstream: xattrs.c:765-769 - a num that names no entry, including
         // one below 1 (nums are 1-based), is fatal.
         let idx = num
             .checked_sub(1)
@@ -270,7 +270,7 @@ pub fn recv_xattr_request<R: Read>(
             .ok_or_else(|| {
                 protocol_violation(format!("[sender] could not find xattr #{num} for {fname}"))
             })?;
-        // upstream: xattrs.c:767-771 - only an item sent abbreviated and
+        // upstream: xattrs.c:770-774 - only an item sent abbreviated and
         // still XSTATE_ABBREV may be asked for: one already requested, in
         // this request or an earlier one for any file sharing the list, is
         // fatal. The message names the item by its local name (`rxa->name`).
@@ -303,17 +303,17 @@ pub fn recv_xattr_request<R: Read>(
 /// # Upstream Reference
 ///
 /// No direct upstream counterpart: upstream's receiver reads values inside
-/// `recv_xattr_request()` (`xattrs.c:779-794`), each preceded by its
+/// `recv_xattr_request()` (`xattrs.c:782-797`), each preceded by its
 /// delta-encoded `num` and ended by a zero. This function pairs with
 /// `send_xattr_values` and reads length and value only.
 pub fn recv_xattr_values<R: Read>(reader: &mut R, list: &mut XattrList) -> io::Result<()> {
     for entry in list.entries_mut() {
         if entry.state().needs_request() {
-            // upstream: xattrs.c:780 recv_xattr_request() reads the resolved
+            // upstream: xattrs.c:783 recv_xattr_request() reads the resolved
             // datum_len via read_varint_size(f_in, MAX_WIRE_XATTR_DATALEN, ...)
-            // (io.c:2125-2134) -> exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun.
+            // (io.c:2260-2269) -> exit_cleanup(RERR_PROTOCOL) (exit 2) on overrun.
             let len = read_varint(reader)? as usize;
-            // upstream: xattrs.c:788 new_array(rxa->datum_len + name_len) ->
+            // upstream: xattrs.c:791 new_array(rxa->datum_len + name_len) ->
             // my_alloc() bounds the resolved full value by the negotiated
             // `--max-alloc` (util2.c:75). This path allocates `len` bytes up
             // front, so the ceiling is a real allocation bound.
@@ -343,7 +343,7 @@ pub fn recv_xattr_values<R: Read>(reader: &mut R, list: &mut XattrList) -> io::R
 ///
 /// # Upstream Reference
 ///
-/// `xattrs.c:xattr_diff()` (lines 575-647) compares the sender's `datum + 1` abbreviation
+/// `xattrs.c:xattr_diff()` (lines 578-650) compares the sender's `datum + 1` abbreviation
 /// against the receiver's locally computed digest to decide which values
 /// must be requested from the sender.
 #[must_use]
@@ -361,7 +361,7 @@ mod edg_panic_tests {
     use std::io;
 
     /// A malicious peer must not crash the parser by sending a cache index that
-    /// underflows the `wire_value - 1` remap. upstream: xattrs.c:812-819 reads
+    /// underflows the `wire_value - 1` remap. upstream: xattrs.c:815-822 reads
     /// the index and rejects out-of-range values; the varint i32::MIN drives
     /// `ndx_plus_one - 1` past i32::MIN, so the hardened decode must return a
     /// clean InvalidData error rather than panicking under overflow-checks.

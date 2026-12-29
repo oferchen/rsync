@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:351-360` - `handle_stats()` sends build/xfer times
-/// - `flist.c:3017-3020` - `stats.flist_buildtime` timing
+/// - `main.c:373-382` - `handle_stats()` sends build/xfer times
+/// - `flist.c:3120-3123` - `stats.flist_buildtime` timing
 #[derive(Debug)]
 pub(crate) struct TransferTiming {
     /// When file list building started (for flist_buildtime statistic).
@@ -66,7 +66,7 @@ mod tests {
 
     /// A build that finishes within the same millisecond must still send a
     /// non-zero `flist_buildtime`, or an upstream client pulling with
-    /// `--stats` omits its "File list generation time" line (main.c:453).
+    /// `--stats` omits its "File list generation time" line (main.c:478).
     #[test]
     fn instantaneous_build_reports_one_millisecond() {
         let now = Instant::now();

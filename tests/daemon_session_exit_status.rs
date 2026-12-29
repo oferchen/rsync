@@ -3,20 +3,20 @@
 //! oc's own.
 //!
 //! ```c
-//! /* cleanup.c:213-218 - the run's I/O errors become the exit code */
+//! /* cleanup.c:232-237 - the run's I/O errors become the exit code */
 //!         if (io_error & IOERR_GENERAL || got_xfer_error)
 //!                 exit_code = RERR_PARTIAL;
-//! /* cleanup.c:223-224 - a daemon always reports through log_exit() */
+//! /* cleanup.c:244-245 - a daemon always reports through log_exit() */
 //!         if ((exit_code && line > 0) || am_daemon || ...)
 //!                 log_exit(exit_code, exit_file, exit_line);
-//! /* cleanup.c:264 */
+//! /* cleanup.c:285 */
 //!         exit(exit_code);
 //! ```
 //!
-//! log_exit() (log.c:937-963) writes the `sent ... received ... total size`
+//! log_exit() (log.c:1220-1246) writes the `sent ... received ... total size`
 //! totals for a clean exit or a sender, and the `rsync error:` trailer for a
 //! fatal one; the end-of-run exit_cleanup(0) marks the server `am_server = 2`
-//! (cleanup.c:121-122), which keeps a partial transfer's trailer out of the log.
+//! (cleanup.c:140-141), which keeps a partial transfer's trailer out of the log.
 //!
 //! The session runs in remote-shell daemon mode, so the server is a process of
 //! its own whose exit status the shim records. rsync 3.5.1 serving the same
@@ -142,9 +142,9 @@ fn trailer_code(log: &str) -> Option<i32> {
 }
 
 /// WHY: a pull whose source is missing completes with `got_xfer_error`, so
-/// the serving process must exit 23 like 3.5.1's (cleanup.c:217-218) while
+/// the serving process must exit 23 like 3.5.1's (cleanup.c:236-237) while
 /// logging only the sender's totals: the end-of-run exit keeps the trailer
-/// out (cleanup.c:121-122, log.c:947).
+/// out (cleanup.c:140-141, log.c:1230).
 #[test]
 fn a_partial_pull_ends_the_session_with_rerr_partial_and_its_totals() {
     let fixture = Fixture::new();
@@ -169,9 +169,9 @@ fn a_clean_pull_ends_the_session_with_zero() {
 }
 
 /// WHY: the receiving side of a push takes the sender's file-list I/O error as
-/// its own (flist.c:3312-3314 `io_error |= err & IOERR_VALID_MASK`) and exits 23, but logs neither
-/// totals (only a sender's are whole before the end, log.c:941) nor a trailer
-/// (the end-of-run exit, cleanup.c:121-122). rsync 3.5.1 serving this push
+/// its own (flist.c:3415-3417 `io_error |= err & IOERR_VALID_MASK`) and exits 23, but logs neither
+/// totals (only a sender's are whole before the end, log.c:1224) nor a trailer
+/// (the end-of-run exit, cleanup.c:140-141). rsync 3.5.1 serving this push
 /// exits 23 with an empty log tail.
 #[test]
 fn a_push_with_a_sender_io_error_ends_the_session_with_rerr_partial_and_no_totals() {
@@ -188,7 +188,7 @@ fn a_push_with_a_sender_io_error_ends_the_session_with_rerr_partial_and_no_total
 }
 
 /// WHY: a fatal error ends the session with the code it reports, and the log
-/// carries that report - log_exit()'s `rsync error:` trailer (log.c:947-963) -
+/// carries that report - log_exit()'s `rsync error:` trailer (log.c:1230-1246) -
 /// in place of the `transfer failed to HOST` line oc used to invent.
 #[test]
 fn a_fatal_push_ends_the_session_with_the_code_its_trailer_names() {

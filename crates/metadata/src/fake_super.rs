@@ -30,7 +30,7 @@ use std::path::Path;
 /// platforms use a flat xattr namespace, so upstream stores the attribute under
 /// bare `rsync.` there. Using the Linux name unconditionally would write an
 /// attribute literally called `user.rsync.%stat` on macOS/BSD and break
-/// fake-super interop and round-trip. upstream: xattrs.c:66-72 RSYNC_PREFIX
+/// fake-super interop and round-trip. upstream: xattrs.c:69-75 RSYNC_PREFIX
 /// (`HAVE_LINUX_XATTRS`).
 #[cfg(target_os = "linux")]
 pub const FAKE_SUPER_XATTR: &str = "user.rsync.%stat";
@@ -41,7 +41,7 @@ pub const FAKE_SUPER_XATTR: &str = "rsync.%stat";
 /// The xattr name used to store a fake-super access ACL.
 ///
 /// Follows the same platform-prefix rule as [`FAKE_SUPER_XATTR`].
-/// upstream: `xattrs.c:77-78` `XACC_ACL_ATTR` (`RSYNC_PREFIX "%aacl"`).
+/// upstream: `xattrs.c:80-81` `XACC_ACL_ATTR` (`RSYNC_PREFIX "%aacl"`).
 #[cfg(target_os = "linux")]
 pub const FAKE_SUPER_ACCESS_ACL_XATTR: &str = "user.rsync.%aacl";
 /// The fake-super access-ACL xattr name on non-Linux platforms.
@@ -51,7 +51,7 @@ pub const FAKE_SUPER_ACCESS_ACL_XATTR: &str = "rsync.%aacl";
 /// The xattr name used to store a fake-super default (directory) ACL.
 ///
 /// Follows the same platform-prefix rule as [`FAKE_SUPER_XATTR`].
-/// upstream: `xattrs.c:79-80` `XDEF_ACL_ATTR` (`RSYNC_PREFIX "%dacl"`).
+/// upstream: `xattrs.c:82-83` `XDEF_ACL_ATTR` (`RSYNC_PREFIX "%dacl"`).
 #[cfg(target_os = "linux")]
 pub const FAKE_SUPER_DEFAULT_ACL_XATTR: &str = "user.rsync.%dacl";
 /// The fake-super default-ACL xattr name on non-Linux platforms.
@@ -242,7 +242,7 @@ impl FakeSuperStat {
 ///
 /// An `--chown` override wins. Otherwise an id is recorded only when
 /// `--owner` or `--group` preserves it, and is 0 when it does not.
-/// upstream: rsync.c:713-714 - set_stat_xattr() records F_OWNER(file) and
+/// upstream: rsync.c:732-734 - set_stat_xattr() records F_OWNER(file) and
 /// F_GROUP(file), which hold 0 for an id the transfer does not preserve.
 pub fn fake_super_ids(
     options: &crate::MetadataOptions,
@@ -261,7 +261,7 @@ pub fn fake_super_ids(
 ///
 /// Upstream prints this message and exits `RERR_FILEIO` (11). It travels as
 /// an [`io::ErrorKind::Other`] error, which every caller grades as 11.
-/// upstream: xattrs.c:1253-1258 get_stat_xattr()
+/// upstream: xattrs.c:1300-1305 get_stat_xattr()
 #[derive(Debug)]
 pub struct CorruptFakeSuperStat {
     /// The file as upstream's `full_fname()` renders it, quotes included.
@@ -281,7 +281,7 @@ impl std::error::Error for CorruptFakeSuperStat {}
 /// Re-names the file a [`CorruptFakeSuperStat`] reports with `name`, the
 /// caller's `full_fname()` rendering of it; any other error passes through.
 ///
-/// upstream: xattrs.c:1255 - the message names `full_fname(fname)`, which a
+/// upstream: xattrs.c:1302 - the message names `full_fname(fname)`, which a
 /// daemon renders module-relative with an ` (in MODULE)` suffix.
 #[must_use]
 pub fn rename_corrupt_fake_super(error: io::Error, name: String) -> io::Error {
@@ -339,7 +339,7 @@ pub fn load_fake_super(path: &Path) -> io::Result<Option<FakeSuperStat>> {
 #[cfg(all(unix, feature = "xattr"))]
 pub fn load_fake_super_fd(file: &std::fs::File) -> io::Result<Option<FakeSuperStat>> {
     use xattr::FileExt;
-    // upstream: xattrs.c:1232 - a descriptor read names the file "fd".
+    // upstream: xattrs.c:1279 - a descriptor read names the file "fd".
     decode_stat_xattr(file.get_xattr(FAKE_SUPER_XATTR), Path::new("fd"))
 }
 /// [`store_fake_super`] through an open descriptor (`fsetxattr`).
@@ -388,7 +388,7 @@ fn decode_stat_xattr(
 /// Anchors a relative `path` to the working directory, as upstream's
 /// `full_fname()` names a file in a diagnostic.
 ///
-/// upstream: util1.c:1540-1547 full_fname()
+/// upstream: util1.c:1662-1669 full_fname()
 #[cfg(all(unix, feature = "xattr"))]
 fn anchored_to_cwd(path: &Path) -> std::path::PathBuf {
     if path.has_root() {
@@ -402,7 +402,7 @@ fn anchored_to_cwd(path: &Path) -> std::path::PathBuf {
 /// BSD/macOS (on Linux the two are the same errno). Either way the attribute is
 /// already gone, so the removal is a benign no-op. Mirrors the tolerant handling
 /// in `xattr_unix.rs` and upstream, which only removes `%stat` when it exists
-/// (upstream: xattrs.c:1328-1329 `if (xst.st_mode && sys_lremovexattr(...))`).
+/// (upstream: xattrs.c:1391-1392 `if (xst.st_mode && sys_lremovexattr(...))`).
 #[cfg(all(unix, feature = "xattr"))]
 fn is_absent_xattr(err: &io::Error) -> bool {
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -457,7 +457,7 @@ const fn fake_super_acl_xattr(is_access_acl: bool) -> &'static str {
 /// # Upstream Reference
 ///
 /// Mirrors the `am_root < 0` branch of `set_rsync_acl()` in `acls.c` lines
-/// 1229-1245, which calls `set_xattr_acl()` (`xattrs.c` lines 1196-1207).
+/// 1229-1245, which calls `set_xattr_acl()` (`xattrs.c` lines 1243-1254).
 #[cfg(all(unix, feature = "xattr"))]
 pub fn store_fake_super_acl(
     path: &Path,
@@ -489,9 +489,9 @@ pub fn store_fake_super_acl(
 ///
 /// # Upstream Reference
 ///
-/// `get_rsync_acl()` (`acls.c:599-607`): under `am_root < 0` a missing
+/// `get_rsync_acl()` (`acls.c:601-609`): under `am_root < 0` a missing
 /// `get_xattr_acl()` returns before the real ACL is read, leaving the
-/// `empty_rsync_acl` that `get_acl_fdat()` (`acls.c:766`) started with.
+/// `empty_rsync_acl` that `get_acl_fdat()` (`acls.c:768`) started with.
 pub fn read_sender_acl(
     path: &Path,
     mode: u32,
@@ -512,9 +512,9 @@ pub fn read_sender_acl(
 ///
 /// # Upstream Reference
 ///
-/// Mirrors the access arm of `set_acl_fdat()` (`acls.c:1388-1399`): the store
+/// Mirrors the access arm of `set_acl_fdat()` (`acls.c:1390-1401`): the store
 /// runs only when `rsync_acl_equal_enough()` finds the destination ACL, as
-/// `get_rsync_acl()` loads it under `am_root < 0` (`acls.c:601-631`), unequal.
+/// `get_rsync_acl()` loads it under `am_root < 0` (`acls.c:603-633`), unequal.
 /// The `NO_ENTRY` slots of a loaded ACL are filled from `mode`, where upstream
 /// uses the destination's mode; `equal_enough` compares none of them except
 /// `group_obj` under a mask, so the outcome only differs when the mode changed,
@@ -553,9 +553,9 @@ pub fn update_fake_super_access_acl(
 ///
 /// # Upstream Reference
 ///
-/// Mirrors the default arm of `set_acl_fdat()` (`acls.c:1405-1415`): strict
+/// Mirrors the default arm of `set_acl_fdat()` (`acls.c:1407-1417`): strict
 /// `rsync_acl_equal()` against the loaded `%dacl` (empty when absent), then
-/// `set_rsync_acl()`'s delete (`acls.c:1176-1182`) or store branch.
+/// `set_rsync_acl()`'s delete (`acls.c:1178-1184`) or store branch.
 #[cfg(all(unix, feature = "xattr"))]
 pub fn update_fake_super_default_acl(
     path: &Path,
@@ -577,7 +577,7 @@ pub fn update_fake_super_default_acl(
 ///
 /// Returns `None` if the xattr does not exist. Returns an error if the xattr
 /// exists but its byte layout is corrupt (mirrors upstream's `get_rsync_acl()`
-/// returning an error on a malformed length, `acls.c` lines 483-486).
+/// returning an error on a malformed length, `acls.c` lines 607-610).
 #[cfg(all(unix, feature = "xattr"))]
 pub fn load_fake_super_acl(
     path: &Path,
@@ -608,8 +608,8 @@ pub fn load_fake_super_acl(
 ///
 /// # Upstream Reference
 ///
-/// Mirrors `del_def_xattr_acl()` in `xattrs.c` lines 1128-1131, called from
-/// `set_rsync_acl()`'s default-ACL-removal branch (`acls.c` lines 933-949).
+/// Mirrors `del_def_xattr_acl()` in `xattrs.c` lines 1256-1260, called from
+/// `set_rsync_acl()`'s default-ACL-removal branch (`acls.c` lines 1165-1224).
 #[cfg(all(unix, feature = "xattr"))]
 pub fn remove_fake_super_default_acl(path: &Path) -> io::Result<()> {
     match xattr::remove(path, FAKE_SUPER_DEFAULT_ACL_XATTR) {
@@ -663,14 +663,14 @@ pub fn effective_source_stat(_source: &Path, metadata: &Metadata) -> FakeSuperSt
 /// A record that does not parse is a [`CorruptFakeSuperStat`], which upstream
 /// treats as fatal (`RERR_FILEIO`). Any other read error is returned as is.
 ///
-/// upstream: xattrs.c:1372-1377 x_lstat(), xattrs.c:1216-1265 get_stat_xattr()
+/// upstream: xattrs.c:1438-1443 x_lstat(), xattrs.c:1263-1312 get_stat_xattr()
 #[cfg(all(unix, feature = "xattr"))]
 pub fn fold_fake_super_stat(
     path: &Path,
     stat: fast_io::EntryMetadata,
 ) -> io::Result<fast_io::EntryMetadata> {
     let file_type = stat.file_type();
-    // upstream: xattrs.c:1222-1223 - `IS_DEVICE() || IS_SPECIAL()` returns -1.
+    // upstream: xattrs.c:1269-1270 - `IS_DEVICE() || IS_SPECIAL()` returns -1.
     if file_type.is_block_device()
         || file_type.is_char_device()
         || file_type.is_fifo()
@@ -689,9 +689,9 @@ pub fn fold_fake_super_stat(
             ))
         }
         Ok(None) => Ok(stat),
-        // upstream: xattrs.c:1240-1241 - ENOTSUP reads as no record.
+        // upstream: xattrs.c:1287-1288 - ENOTSUP reads as no record.
         Err(error) if error.raw_os_error() == Some(fast_io::errno::ENOTSUP) => Ok(stat),
-        // upstream: xattrs.c:1242-1246 - an EPERM symlink reads as root's.
+        // upstream: xattrs.c:1289-1293 - an EPERM symlink reads as root's.
         Err(error) if error.raw_os_error() == Some(fast_io::errno::EPERM) && stat.is_symlink() => {
             let (mode, rdev) = (stat.mode(), stat.rdev());
             Ok(stat.with_overlay(mode, rdev, 0, 0))
@@ -900,7 +900,7 @@ mod tests {
             xattr::get(path, name).expect("getxattr")
         }
 
-        /// upstream: acls.c:1388-1399 - an ACL equal to the empty one the
+        /// upstream: acls.c:1390-1401 - an ACL equal to the empty one the
         /// destination reads without a stash is not stored.
         #[test]
         fn a_mode_only_access_acl_is_not_stashed() {
@@ -932,7 +932,7 @@ mod tests {
             assert_ne!(held, NAMED.to_vec());
         }
 
-        /// upstream: acls.c:1405-1415 with the delete branch at 1176-1182.
+        /// upstream: acls.c:1407-1417 with the delete branch at 1176-1182.
         #[test]
         fn a_default_stash_follows_the_source() {
             let dir = tempfile::tempdir().expect("tempdir");
@@ -949,7 +949,7 @@ mod tests {
             assert_eq!(stash(&path, FAKE_SUPER_DEFAULT_ACL_XATTR), None);
         }
 
-        /// upstream: acls.c:1390-1415 - an equal ACL never reaches
+        /// upstream: acls.c:1392-1417 - an equal ACL never reaches
         /// set_rsync_acl(), so the stash is not rewritten (its ctime holds).
         #[test]
         fn an_equal_stash_is_left_untouched() {
@@ -972,7 +972,7 @@ mod tests {
             assert_eq!(ctime(&path), before, "an equal stash was rewritten");
         }
 
-        /// upstream: acls.c:599-607 - no stash reads as the empty ACL.
+        /// upstream: acls.c:601-609 - no stash reads as the empty ACL.
         #[test]
         fn a_fake_super_sender_reads_only_the_stash() {
             let dir = tempfile::tempdir().expect("tempdir");
@@ -1008,7 +1008,7 @@ mod tests {
             Some(path)
         }
 
-        /// upstream: xattrs.c:1259-1262 - the record's mode and ids replace
+        /// upstream: xattrs.c:1306-1309 - the record's mode and ids replace
         /// the inode's in the stat the generator compares.
         #[test]
         fn a_record_supplies_the_mode_and_ids() {
@@ -1036,7 +1036,7 @@ mod tests {
             assert!(matches!(folded, fast_io::EntryMetadata::Std(_)));
         }
 
-        /// upstream: xattrs.c:1253-1258 - a record that does not parse is
+        /// upstream: xattrs.c:1300-1305 - a record that does not parse is
         /// fatal, and full_fname() names the file from the working directory.
         #[test]
         fn a_corrupt_record_names_the_file_from_the_working_directory() {
@@ -1067,7 +1067,7 @@ mod tests {
     fn fake_super_xattr_name_matches_platform_namespace() {
         // Linux xattrs need the `user.` prefix; other platforms use a flat
         // namespace and store the attribute under bare `rsync.`.
-        // upstream: xattrs.c:66-72 RSYNC_PREFIX.
+        // upstream: xattrs.c:69-75 RSYNC_PREFIX.
         #[cfg(target_os = "linux")]
         assert_eq!(FAKE_SUPER_XATTR, "user.rsync.%stat");
         #[cfg(not(target_os = "linux"))]
@@ -1250,7 +1250,7 @@ mod tests {
     /// Removing fake-super metadata from a file that never had a `%stat` xattr
     /// must succeed. The removexattr syscall reports `ENODATA` (Linux) or
     /// `ENOATTR` (BSD/macOS), which must be treated as a benign no-op rather
-    /// than a hard error (upstream: xattrs.c:1328-1329 only removes when present).
+    /// than a hard error (upstream: xattrs.c:1391-1392 only removes when present).
     #[cfg(all(unix, feature = "xattr"))]
     #[test]
     fn remove_fake_super_absent_xattr_is_ok() {
@@ -1278,7 +1278,7 @@ mod tests {
     }
 
     // Verifies the `%aacl`/`%dacl` xattr names follow the same platform-prefix
-    // rule as `%stat` (upstream: xattrs.c:66-80 RSYNC_PREFIX + XACC_ACL_ATTR /
+    // rule as `%stat` (upstream: xattrs.c:69-83 RSYNC_PREFIX + XACC_ACL_ATTR /
     // XDEF_ACL_ATTR).
     #[test]
     fn fake_super_acl_xattr_names_match_platform_namespace() {
@@ -1420,7 +1420,7 @@ mod tests {
 
     // A corrupt xattr value (bad length) must surface as an error, not a
     // silent `None`, mirroring upstream's `get_rsync_acl()` error path
-    // (acls.c:606-611).
+    // (acls.c:608-613).
     #[cfg(all(unix, feature = "xattr"))]
     #[test]
     fn load_fake_super_acl_rejects_corrupt_value() {

@@ -37,9 +37,9 @@ impl GeneratorContext {
         metadata: &fast_io::EntryMetadata,
         filter_level: u8,
     ) -> io::Result<FileEntry> {
-        // upstream: flist.c:1771 DEBUG_GTE(FLIST, 2) `[%s] make_file(%s,*,%d)`.
+        // upstream: flist.c:1836 DEBUG_GTE(FLIST, 2) `[%s] make_file(%s,*,%d)`.
         // The filter level is NO_FILTERS (0) for named sources and ALL_FILTERS
-        // (2) for recursed/implied entries (rsync.h:212-214).
+        // (2) for recursed/implied entries (rsync.h:215-217).
         protocol::flist::trace_make_file(
             protocol::flist::ProcessRole::Sender,
             &relative_path.display(),
@@ -87,7 +87,7 @@ impl GeneratorContext {
         #[cfg(windows)]
         let reparse_kind = is_reparse_point.then(|| metadata::windows::classify_path(full_path));
 
-        // upstream: flist.c:1648-1657 - `copy_devices && am_sender &&
+        // upstream: flist.c:1702-1716 - `copy_devices && am_sender &&
         // IS_DEVICE(st.st_mode)` rewrites a block/char device into a regular
         // file: mode becomes `S_IFREG | ACCESSPERMS`, mtime is forced to "now",
         // and the size is the device's readable byte length. The device's
@@ -99,7 +99,7 @@ impl GeneratorContext {
                 && (file_type.is_block_device() || file_type.is_char_device())
             {
                 let mode = metadata.mode() & 0o7777;
-                // upstream: flist.c:1650-1653 - open the device and size it when
+                // upstream: flist.c:1704-1707 - open the device and size it when
                 // st_size is 0 (block devices report 0). `device_readable_size`
                 // mirrors get_device_size() with a macOS ioctl fallback.
                 let size = if metadata.is_empty() {
@@ -116,7 +116,7 @@ impl GeneratorContext {
         let copy_device_override: Option<(u64, u32)> = None;
 
         let mut entry = if let Some((dev_size, dev_mode)) = copy_device_override {
-            // upstream: flist.c:1654 - st.st_mode = S_IFREG | (mode & ACCESSPERMS)
+            // upstream: flist.c:1708 - st.st_mode = S_IFREG | (mode & ACCESSPERMS)
             FileEntry::new_file(relative_path, dev_size, dev_mode)
         } else if file_type.is_file() && {
             #[cfg(windows)]
@@ -142,7 +142,7 @@ impl GeneratorContext {
             // can masquerade as a device/symlink/special on the wire.
             #[cfg(unix)]
             let entry = if let Some(stat) = fake_super_override.as_ref() {
-                // upstream: flist.c:485-503 readlink_stat() - a placeholder
+                // upstream: flist.c:504-522 readlink_stat() - a placeholder
                 // whose %stat says S_IFLNK holds its link target as file
                 // content, and a munged target loses its prefix.
                 let link_target = if stat.mode & 0o170000 == 0o120000 {
@@ -166,8 +166,8 @@ impl GeneratorContext {
             #[cfg(not(unix))]
             let mode = 0o755;
 
-            // upstream: flist.c:1891 - `file->len32 = (uint32)st.st_size` runs for
-            // every entry; only devices/specials are zeroed (flist.c:1709-1711).
+            // upstream: flist.c:1956 - `file->len32 = (uint32)st.st_size` runs for
+            // every entry; only devices/specials are zeroed (flist.c:1772-1774).
             // Directories therefore carry their on-disk inode size on the wire,
             // which feeds `--list-only`, `%l`, and the `--stats` total.
             let mut entry = FileEntry::new_directory(relative_path, mode);
@@ -191,7 +191,7 @@ impl GeneratorContext {
             // link target, and reading their data would hydrate a
             // placeholder, so the entry is refused here; the walk reports it
             // and sets IOERR_GENERAL, as upstream's make_file() does when it
-            // cannot stat an entry (flist.c:1691-1695).
+            // cannot stat an entry (flist.c:1754-1758).
             #[cfg(windows)]
             if let Some(error) = reparse_kind.and_then(unsendable_reparse_point) {
                 return Err(error);
@@ -200,19 +200,19 @@ impl GeneratorContext {
                 .read_source_link(full_path)
                 .unwrap_or_else(|_| PathBuf::from(""));
 
-            // upstream: flist.c:225-229 - sender strips the `/rsyncd-munged/`
+            // upstream: flist.c:229-233 - sender strips the `/rsyncd-munged/`
             // prefix from the readlink result when the daemon module has
             // `munge symlinks = yes`, restoring the original target before it
             // is sent on the wire. The matching prepend on the receive side
             // re-applies the prefix when the link is materialized on disk.
             let target = strip_symlink_munge_prefix(self.config.munge_symlinks, raw_target);
 
-            // upstream: flist.c:1898 - `file->mode = st.st_mode` runs verbatim
+            // upstream: flist.c:1963 - `file->mode = st.st_mode` runs verbatim
             // for every type, symlinks included; there is no symlink special
             // case at the flist layer. On Linux a link's permission bits are
             // pinned to 0o777 by the kernel so this reads back as 0o777 anyway,
             // but on the platforms where `CAN_CHMOD_SYMLINK` holds
-            // (rsync.h:456-457: `HAVE_LCHMOD || HAVE_SETATTRLIST`, i.e. macOS
+            // (rsync.h:500-501: `HAVE_LCHMOD || HAVE_SETATTRLIST`, i.e. macOS
             // and the BSDs) a link carries a real, settable mode that the
             // receiver's `-p` apply must be able to reproduce.
             #[cfg(unix)]
@@ -222,7 +222,7 @@ impl GeneratorContext {
             #[cfg(not(unix))]
             let link_mode = 0o777;
 
-            // upstream: flist.c:1730 - symlinks carry `st_size`, which lstat
+            // upstream: flist.c:1789 - symlinks carry `st_size`, which lstat
             // reports as the byte length of the link target. The receiver gets
             // the target separately, so this length is purely the size shown by
             // `--list-only`/`%l` and summed into the `--stats` total.
@@ -268,7 +268,7 @@ impl GeneratorContext {
             }
         }
 
-        // upstream: flist.c:1656 - the device mtime is not up-to-date, so a
+        // upstream: flist.c:1710 - the device mtime is not up-to-date, so a
         // `--copy-devices` entry carries `time(NULL)` instead of the on-disk
         // stat time. This is a no-op on non-device entries and on non-Unix.
         if copy_device_override.is_some() {
@@ -278,7 +278,7 @@ impl GeneratorContext {
             entry.set_mtime(now, 0);
         }
 
-        // Set access time if preserving (upstream: flist.c:718-723)
+        // Set access time if preserving (upstream: flist.c:735-740)
         #[cfg(unix)]
         if self.config.flags.atimes && !entry.is_dir() {
             entry.set_atime(metadata.atime());
@@ -292,7 +292,7 @@ impl GeneratorContext {
             entry.set_atime(duration.as_secs() as i64);
         }
 
-        // Set creation time if preserving (upstream: flist.c:724-727)
+        // Set creation time if preserving (upstream: flist.c:741-744)
         if self.config.flags.crtimes
             && let Ok(crtime) = metadata.created()
             && let Ok(duration) = crtime.duration_since(std::time::UNIX_EPOCH)
@@ -329,7 +329,7 @@ impl GeneratorContext {
         // Windows `Metadata` carries no device, inode or link count. The
         // volume serial and file index identify the file the same way, and
         // are what `st_dev`/`st_ino` hold for rsync under Cygwin.
-        // upstream: flist.c:1857-1862 make_file()
+        // upstream: flist.c:1922-1927 make_file()
         #[cfg(windows)]
         if self.config.flags.hard_links
             && !metadata.is_dir()
@@ -340,9 +340,9 @@ impl GeneratorContext {
             entry.set_hardlink_ino(identity.file_index as i64);
         }
 
-        // upstream: flist.c:1970-1971 send_file_name() applies the client
+        // upstream: flist.c:2039-2040 send_file_name() applies the client
         // `--chmod` (chmod_modes) to each entry's mode as the sender builds the
-        // file list, and clientserver.c:1299 appends the daemon module
+        // file list, and clientserver.c:1344 appends the daemon module
         // `outgoing chmod` to that same `chmod_modes` list. On a push oc is the
         // sender, so both modifier sources must rewrite the wire-emitted mode
         // here; only then does the remote receiver materialise the transformed
@@ -364,7 +364,7 @@ impl GeneratorContext {
                 entry.set_mode(rewritten);
             }
         }
-        // upstream: flist.c:2053-2060 send_file_name() reads the ACL with the
+        // upstream: flist.c:2122-2129 send_file_name() reads the ACL with the
         // tweaked mode, before get_xattr(), and drops the entry when
         // get_acl() fails.
         #[cfg(all(
@@ -390,23 +390,23 @@ impl GeneratorContext {
                 });
                 let opts = metadata::XattrSendOptions {
                     role: metadata::XattrRole::Sender,
-                    // upstream: flist.c:2066 get_xattr(fname, -1, ...) lists and
-                    // reads by path with llistxattr/lgetxattr (xattrs.c:161-162,
-                    // 199-200): the entry itself, never a symlink's target, so
+                    // upstream: flist.c:2135 get_xattr(fname, -1, ...) lists and
+                    // reads by path with llistxattr/lgetxattr (xattrs.c:164-165,
+                    // 202-203): the entry itself, never a symlink's target, so
                     // -L changes the entry type but not whose xattrs are sent.
                     follow_symlinks: false,
-                    // upstream: xattrs.c:249 - `am_sender` forces user_only = 0,
+                    // upstream: xattrs.c:252 - `am_sender` forces user_only = 0,
                     // so the sender transmits every namespace but system.*;
                     // under --fake-super (`am_root < 0`) it also strips the
-                    // `user.rsync.` disguise (xattrs.c:537-545).
+                    // `user.rsync.` disguise (xattrs.c:540-548).
                     am_root: self.config.am_root(),
-                    // upstream: xattrs.c:274 - `am_sender && preserve_xattrs < 2`
+                    // upstream: xattrs.c:277 - `am_sender && preserve_xattrs < 2`
                     // strips the rsync.%FOO store; -XX transmits it.
                     preserve_xattrs: self.config.flags.xattrs_level,
                     filter: predicate.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
                     checksum_seed: self.checksum_seed,
                 };
-                // upstream: flist.c:2062-2067 - a failed get_xattr() leaves the
+                // upstream: flist.c:2131-2136 - a failed get_xattr() leaves the
                 // entry out of the list; the walk reports it.
                 let list =
                     metadata::read_xattrs_for_wire(full_path, &opts).map_err(io::Error::other)?;
@@ -452,8 +452,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `xattrs.c:1216 get_stat_xattr()`
-    /// - `xattrs.c:1359 x_lstat()` (called from `flist.c:link_stat()`)
+    /// - `xattrs.c:1263 get_stat_xattr()`
+    /// - `xattrs.c:1425 x_lstat()` (called from `flist.c:link_stat()`)
     #[cfg(unix)]
     fn fake_super_override(
         &self,
@@ -463,7 +463,7 @@ impl GeneratorContext {
         if !self.config.fake_super {
             return Ok(None);
         }
-        // upstream: xattrs.c:1133 - skip when the on-disk file is already a
+        // upstream: xattrs.c:1261 - skip when the on-disk file is already a
         // device or special; the xattr only applies to regular placeholders.
         let ft = metadata.file_type();
         if ft.is_block_device() || ft.is_char_device() || ft.is_fifo() || ft.is_socket() {
@@ -471,13 +471,13 @@ impl GeneratorContext {
         }
         match metadata::load_fake_super(full_path) {
             Ok(stat) => Ok(stat),
-            // upstream: xattrs.c:1253-1258 - an unparsable value is fatal, and
+            // upstream: xattrs.c:1300-1305 - an unparsable value is fatal, and
             // the message names full_fname(fname).
             Err(error) if metadata::is_corrupt_fake_super(&error) => {
                 let name = crate::full_fname::full_fname_path(full_path, self.full_fname_paths());
                 Err(metadata::rename_corrupt_fake_super(error, name))
             }
-            // upstream: xattrs.c:1242-1246 - a symlink whose xattrs cannot be
+            // upstream: xattrs.c:1289-1293 - a symlink whose xattrs cannot be
             // read keeps its mode and reads as uid/gid 0.
             Err(error)
                 if ft.is_symlink() && error.raw_os_error() == Some(fast_io::errno::EPERM) =>
@@ -489,7 +489,7 @@ impl GeneratorContext {
                     rdev: None,
                 }))
             }
-            // upstream: xattrs.c:1240-1250 - ENOTSUP/ENOATTR mean no %stat; any
+            // upstream: xattrs.c:1287-1297 - ENOTSUP/ENOATTR mean no %stat; any
             // other read error leaves the lstat values in place.
             Err(_) => Ok(None),
         }
@@ -690,7 +690,7 @@ mod fake_super_round_trip_tests {
         GeneratorContext::new_for_test(&handshake, config)
     }
 
-    /// upstream: flist.c:1648-1657 - with `--copy-devices` the sender must emit a
+    /// upstream: flist.c:1702-1716 - with `--copy-devices` the sender must emit a
     /// character/block device as a regular file (its contents are streamed like a
     /// plain file), not as a device node. Verified against `/dev/zero`, a char
     /// device present on every supported Unix. Without the conversion the receiver
@@ -794,7 +794,7 @@ mod fake_super_round_trip_tests {
 
     #[test]
     fn fake_super_decoded_format_matches_upstream_byte_for_byte() {
-        // upstream: xattrs.c:1341 - snprintf("%o %u,%u %u:%u", ...)
+        // upstream: xattrs.c:1402 - snprintf("%o %u,%u %u:%u", ...)
         let stat = FakeSuperStat {
             mode: 0o100644,
             uid: 1234,
@@ -906,7 +906,7 @@ mod client_chmod_tests {
     //! Client `--chmod` push regression: on a push the local client IS the
     //! sender, so `create_entry` must rewrite each outgoing flist entry's mode
     //! with the parsed `--chmod` modifiers. Mirrors upstream
-    //! `flist.c:2030-2031 send_file_name() -> tweak_mode()`, where the sender
+    //! `flist.c:2103-2104 send_file_name() -> tweak_mode()`, where the sender
     //! applies `chmod_modes` to `file->mode` before serialising the entry. The
     //! transformed mode is what the remote receiver materialises on disk and
     //! compares against for the itemize `p` (perms-changed) flag; without the
@@ -1044,7 +1044,7 @@ mod client_chmod_tests {
     }
 
     /// Symlinks are exempt from `--chmod` on the sender, matching upstream's
-    /// `!S_ISLNK(file->mode)` guard at flist.c:1805. The link entry's mode must
+    /// `!S_ISLNK(file->mode)` guard at flist.c:1874. The link entry's mode must
     /// survive the rewrite unchanged.
     #[test]
     fn client_chmod_skips_symlinks() {
@@ -1106,7 +1106,7 @@ mod client_chmod_tests {
 mod munge_symlinks_tests {
     //! Sender-side `munge symlinks` regression tests.
     //!
-    //! upstream: flist.c:225-229 - when the daemon enabled `munge symlinks`,
+    //! upstream: flist.c:229-233 - when the daemon enabled `munge symlinks`,
     //! the sender strips the `/rsyncd-munged/` prefix after `readlink()` so
     //! the wire format carries the original target. The matching prepend on
     //! the receive side lives in `crate::receiver::directory::links`.
@@ -1145,7 +1145,7 @@ mod munge_symlinks_tests {
 
     #[test]
     fn sender_strips_munge_prefix_before_emitting_wire_target() {
-        // upstream: flist.c:225-229 - when the daemon enabled `munge symlinks`,
+        // upstream: flist.c:229-233 - when the daemon enabled `munge symlinks`,
         // the sender restores the original target before encoding the flist
         // entry. Verify the in-memory `FileEntry` carries the stripped path so
         // the wire format never leaks `/rsyncd-munged/`.
@@ -1168,7 +1168,7 @@ mod munge_symlinks_tests {
             entry.link_target().map(PathBuf::as_path),
             Some(Path::new("/etc/passwd")),
             "sender must strip `/rsyncd-munged/` before transmission \
-             (upstream flist.c:225-229)",
+             (upstream flist.c:229-233)",
         );
     }
 
@@ -1205,10 +1205,10 @@ mod munge_symlinks_tests {
 mod symlink_mode_tests {
     //! Sender-side symlink mode fidelity.
     //!
-    //! upstream: flist.c:1898 - `file->mode = st.st_mode` is one assignment
+    //! upstream: flist.c:1963 - `file->mode = st.st_mode` is one assignment
     //! covering every file type; there is no symlink special case at the flist
     //! layer. Whether that mode carries information is a platform property:
-    //! rsync.h:456-457 defines `CAN_CHMOD_SYMLINK` when
+    //! rsync.h:500-501 defines `CAN_CHMOD_SYMLINK` when
     //! `HAVE_LCHMOD || HAVE_SETATTRLIST` (configure.ac:942,950), which holds on
     //! macOS and the BSDs. On Linux the kernel pins a link's permission bits to
     //! 0o777, so forwarding the stat mode is value-identical there; the
@@ -1275,7 +1275,7 @@ mod symlink_mode_tests {
         let (entry_perms, disk_perms) = entry_and_disk_perms(&link);
         assert_eq!(
             entry_perms, disk_perms,
-            "upstream flist.c:1898 assigns st_mode verbatim for symlinks too",
+            "upstream flist.c:1963 assigns st_mode verbatim for symlinks too",
         );
     }
 
@@ -1614,11 +1614,11 @@ mod windows_reparse_tests {
 mod entry_length_tests {
     //! `F_LENGTH` parity regression for directory and symlink entries.
     //!
-    //! upstream: flist.c:1891 - `file->len32 = (uint32)st.st_size` runs for
-    //! every entry type; only devices and specials are zeroed at flist.c:1709
-    //! and flist.c:1711. Directories therefore carry their on-disk inode size
+    //! upstream: flist.c:1956 - `file->len32 = (uint32)st.st_size` runs for
+    //! every entry type; only devices and specials are zeroed at flist.c:1772
+    //! and flist.c:1774. Directories therefore carry their on-disk inode size
     //! and symlinks carry `st_size` (the target byte length). That field is
-    //! summed into the `--stats` "Total file size" total at flist.c:916 and
+    //! summed into the `--stats` "Total file size" total at flist.c:937 and
     //! rendered by `--list-only` and `%l`, so emitting 0 here would diverge
     //! from upstream's observable output byte-for-byte.
 
@@ -1680,7 +1680,7 @@ mod entry_length_tests {
         assert_eq!(
             entry.size(),
             meta.len(),
-            "directory F_LENGTH must mirror st_size (upstream flist.c:1730), \
+            "directory F_LENGTH must mirror st_size (upstream flist.c:1789), \
              not the hardcoded 0 from FileEntry::new_directory",
         );
     }
@@ -1709,7 +1709,7 @@ mod entry_length_tests {
             entry.size(),
             target.len() as u64,
             "symlink F_LENGTH must equal the target byte length \
-             (upstream flist.c:1694), not the hardcoded 0 from \
+             (upstream flist.c:1753), not the hardcoded 0 from \
              FileEntry::new_symlink",
         );
         assert_eq!(
@@ -1820,8 +1820,8 @@ mod owner_name_tests {
     use std::path::PathBuf;
     use tempfile::TempDir;
 
-    /// upstream: uidlist.c:340-371 - add_uid()/add_gid() keep one name per id
-    /// in the transfer's id list; a file entry (rsync.h:844-855 file_struct)
+    /// upstream: uidlist.c:373-404 - add_uid()/add_gid() keep one name per id
+    /// in the transfer's id list; a file entry (rsync.h:890-901 file_struct)
     /// holds only the ids. A name per entry cost a boxed extras record on
     /// every file of the list.
     #[test]

@@ -53,7 +53,7 @@ impl LocalCopyOptions {
 
     /// Sets the `--copy-as=USER[:GROUP]` spec, resolved when the copy starts.
     ///
-    /// upstream: main.c:253-318 `become_copy_as_user()`
+    /// upstream: main.c:275-340 `become_copy_as_user()`
     #[must_use]
     #[doc(alias = "--copy-as")]
     pub fn with_copy_as(mut self, spec: Option<std::ffi::OsString>) -> Self {

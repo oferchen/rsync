@@ -36,7 +36,7 @@ pub(super) struct DirectoryFinalize<'a> {
     pub relative: Option<&'a Path>,
     /// The destination's stat from BEFORE this transfer materialised it (`None`
     /// when this run created it), feeding the `dest_mode()` exists split -
-    /// upstream generator.c:1893 judges `exists` by the pre-mkdir `statret`.
+    /// upstream generator.c:2292 judges `exists` by the pre-mkdir `statret`.
     pub pre_transfer_meta: Option<&'a fast_io::EntryMetadata>,
 }
 
@@ -100,7 +100,7 @@ pub(super) fn apply_final_directory_metadata(
         return Ok(());
     }
 
-    // upstream: generator.c:1932 - the generator's set_file_attrs() on the
+    // upstream: generator.c:2331 - the generator's set_file_attrs() on the
     // directory. A trailing-slash source root is the flist entry `.`, which
     // full_fname() renders as `<dest>/.`.
     let applied = apply_directory_metadata_with_options(
@@ -115,11 +115,11 @@ pub(super) fn apply_final_directory_metadata(
     }
     context.settle_set_file_attrs_named("generator", applied, &fname)?;
 
-    // upstream: generator.c:1941-1949 - a directory whose real mode lacks owner
+    // upstream: generator.c:2341-2350 - a directory whose real mode lacks owner
     // rwx is kept writable during the transfer so its contents, and the deferred
     // deletions/updates that run in the final flush, can still write into it;
     // the real (restricted) mode is reinstated LAST in touch_up_dirs
-    // (generator.c:2594 fix_dir_perms). Applying the restricted mode (e.g.
+    // (generator.c:3084 fix_dir_perms). Applying the restricted mode (e.g.
     // 0555) now, before the deferred flush, makes a local --delete-after /
     // --delay-updates / in-place --backup copy fail EACCES when the deferred
     // rename/unlink tries to write into the now read-only directory.
@@ -140,7 +140,7 @@ pub(super) fn apply_final_directory_metadata(
     // directory's mtime after we set it here, so a single final pass re-applies
     // the recorded source mtime and reinstates the restricted mode once
     // everything else is done.
-    // upstream: generator.c:2609-2655 touch_up_dirs() re-touches directory perms
+    // upstream: generator.c:3055-3101 touch_up_dirs() re-touches directory perms
     // and mtimes after the delayed-update and deletion phases complete.
     let mtime = metadata_options
         .times()
@@ -149,7 +149,7 @@ pub(super) fn apply_final_directory_metadata(
         context.record_finalized_directory(destination, mtime, restore_mode);
     }
 
-    // upstream: generator.c:1848 - implied parent dirs are finalized via
+    // upstream: generator.c:2238 - implied parent dirs are finalized via
     // set_file_attrs() when --implied-dirs is active (the default). With
     // --no-implied-dirs upstream skips them via FLAG_IMPLIED_DIR.
     if let Some(rel) = relative
@@ -199,26 +199,26 @@ pub(super) fn apply_final_directory_metadata(
 /// write into it, returning the restricted mode for `touch_up_dirs` to
 /// reinstate last (or `None` when no restore is due).
 ///
-/// Mirrors upstream `generator.c:1941-1949`: when not root, not `--fake-super`
+/// Mirrors upstream `generator.c:2341-2350`: when not root, not `--fake-super`
 /// (upstream's `am_root = -1` makes `!am_root` false), and the applied mode
 /// lacks full owner `rwx` (`(file->mode & S_IRWXU) != S_IRWXU`), the generator
 /// chmods the directory to `mode | S_IRWXU` and sets `need_retouch_dir_perms`.
 /// The gate carries NO `--perms` condition - it is `!am_root && (file->mode &
 /// S_IRWXU) != S_IRWXU && dir_tweaking`, and `dir_tweaking = !(list_only ||
-/// solo_file || dry_run)` (generator.c:2743), all of which hold on this apply
+/// solo_file || dry_run)` (generator.c:3275), all of which hold on this apply
 /// path. The tested mode is the one the directory SHOULD have (`file->mode`
 /// after `dest_mode()`), not the one on disk: when the directory belongs to
 /// another user and `-p` could not set its mode, that failure is already
 /// reported and a target with owner `rwx` asks for no raise. A directory this
 /// run created is read back instead, which keeps an inherited setgid bit.
 ///
-/// A refused raise is reported and the transfer goes on (generator.c:1943-1947,
+/// A refused raise is reported and the transfer goes on (generator.c:2343-2350,
 /// `FERROR_XFER`, exit 23): the directory may still be writable through its
 /// group or other bits, so its contents must not be given up here.
 ///
 /// The restore is narrower than the raise: `touch_up_dirs` reinstates the
 /// strict mode only when `fix_dir_perms = !am_root && !(file->mode & S_IWUSR)`
-/// (generator.c:2594). An owner-writable-but-not-executable mode therefore
+/// (generator.c:3084). An owner-writable-but-not-executable mode therefore
 /// keeps the transient owner-`rwx` bits on disk (e.g. source 0644 lands 0744),
 /// which is upstream's observed residue.
 #[cfg(unix)]
@@ -232,7 +232,7 @@ fn keep_directory_writable(
 ) -> Result<Option<u32>, LocalCopyError> {
     use std::os::unix::fs::PermissionsExt;
 
-    // upstream: generator.c:1941 gate - !am_root (false under --fake-super,
+    // upstream: generator.c:2341 gate - !am_root (false under --fake-super,
     // which stashes the intended mode in an xattr instead of the inode).
     if metadata_options.fake_super_enabled() || ::metadata::am_root() {
         return Ok(None);
@@ -251,12 +251,12 @@ fn keep_directory_writable(
             .mode()
             & 0o7777
     };
-    // upstream: generator.c:1941 - (file->mode & S_IRWXU) != S_IRWXU.
+    // upstream: generator.c:2341 - (file->mode & S_IRWXU) != S_IRWXU.
     if mode & 0o700 == 0o700 {
         return Ok(None);
     }
 
-    // upstream: generator.c:1942-1943 - gen_entry_chmod(fname, file, mode | S_IRWXU).
+    // upstream: generator.c:2342-2343 - gen_entry_chmod(fname, file, mode | S_IRWXU).
     if let Err(error) = context.set_directory_mode(destination, mode | 0o700) {
         // `--super` sets upstream's am_root, which tries no chmod here.
         if !metadata_options.am_root() {
@@ -268,7 +268,7 @@ fn keep_directory_writable(
         }
         return Ok(None);
     }
-    // upstream: generator.c:2638 - fix_dir_perms = !am_root && !(file->mode &
+    // upstream: generator.c:3084 - fix_dir_perms = !am_root && !(file->mode &
     // S_IWUSR): only an owner-non-writable mode is reinstated last.
     Ok((mode & 0o200 == 0).then_some(mode))
 }
@@ -288,9 +288,9 @@ pub(crate) enum ParentVisit {
 /// before this visit. A mode without the owner's write bit comes back at the end
 /// of the run.
 ///
-/// upstream: generator.c:1932-1949 - a listed parent is a directory like any
+/// upstream: generator.c:2331-2350 - a listed parent is a directory like any
 /// other: it gets its mode and then `S_IRWXU`, ahead of what is below it.
-/// generator.c:2638-2643 gives back a mode without `S_IWUSR`. With incremental
+/// generator.c:3084-3089 gives back a mode without `S_IWUSR`. With incremental
 /// recursion that can come too early there: `-rR src/./a/sub` into an `a` of mode
 /// 400 or 000 then fails. Here the mode comes back last.
 #[cfg(unix)]
@@ -304,7 +304,7 @@ pub(crate) fn open_listed_parent(
     use std::os::unix::fs::PermissionsExt;
 
     let options = context.metadata_options();
-    // upstream: generator.c:2743 - `dir_tweaking` is off in these runs.
+    // upstream: generator.c:3275 - `dir_tweaking` is off in these runs.
     let reads_only = context.mode().is_dry_run() || context.list_only_enabled();
     if reads_only || options.fake_super_enabled() || ::metadata::am_root() {
         return;
@@ -353,10 +353,10 @@ pub(crate) fn open_listed_parent(
 /// fail every write into it with `EACCES`.
 ///
 /// Mirrors the first-visit ordering of upstream `recv_generator()`: the
-/// directory arm rewrites `file->mode = dest_mode(...)` (generator.c:1856,
+/// directory arm rewrites `file->mode = dest_mode(...)` (generator.c:2292,
 /// `exists` judged by the pre-mkdir `statret`), `set_file_attrs()` chmods the
-/// directory to it (generator.c:1895), and the owner-`rwx` raise follows
-/// immediately (generator.c:1904-1912) - all before any of the directory's
+/// directory to it (generator.c:2331), and the owner-`rwx` raise follows
+/// immediately (generator.c:2341-2350) - all before any of the directory's
 /// contents transfer. oc defers the strict `set_file_attrs()` chmod to
 /// [`apply_final_directory_metadata`], which is unobservable for a freshly
 /// created directory (its `create_dir` mode is already owner-writable), but a
@@ -382,7 +382,7 @@ pub(super) fn keep_preexisting_directory_writable(
         return;
     };
     let metadata_options = context.metadata_options();
-    // upstream: generator.c:1941 gate - !am_root (false under --fake-super).
+    // upstream: generator.c:2341 gate - !am_root (false under --fake-super).
     if metadata_options.fake_super_enabled() || ::metadata::am_root() {
         return;
     }
@@ -392,9 +392,9 @@ pub(super) fn keep_preexisting_directory_writable(
         &metadata_options,
         Some(pre_transfer),
     );
-    // upstream: generator.c:1941-1943 - raise to mode | S_IRWXU when the
+    // upstream: generator.c:2341-2343 - raise to mode | S_IRWXU when the
     // target lacks full owner rwx; otherwise the first-visit chmod lands the
-    // target itself (set_file_attrs at generator.c:1896).
+    // target itself (set_file_attrs at generator.c:2333).
     let during = if target & 0o700 == 0o700 {
         target
     } else {
@@ -419,11 +419,11 @@ pub(super) fn keep_preexisting_directory_writable(
 /// Reproduces upstream's transfer-root self-lock when a `--chmod` strips the
 /// root directory's owner-execute bit.
 ///
-/// upstream: generator.c:1932-1949 - the generator chmods a directory to its
+/// upstream: generator.c:2331-2350 - the generator chmods a directory to its
 /// tweaked mode and then re-adds owner-`rwx` (`do_chmod_at(fname, mode | S_IRWXU)`)
 /// so it can write the directory's contents. The transfer root is addressed as
 /// `dst/.`, so that re-add chmod must resolve `.` *inside* `dst`; a tweak that
-/// removed owner-execute makes it fail with `EACCES` (generator.c:1907-1909 "failed
+/// removed owner-execute makes it fail with `EACCES` (generator.c:2344-2346 "failed
 /// to modify permissions on %s") and the generator can no longer stat or create
 /// the root's contents. Nothing under it transfers and rsync exits 23.
 /// Non-root directories are addressed by name and never take this path, so the
@@ -437,7 +437,7 @@ pub(super) fn keep_preexisting_directory_writable(
 ///
 /// `pre_transfer_meta` is the root's stat from BEFORE this transfer
 /// materialised it (`None` when this run created it): without `--perms`,
-/// `dest_mode()` (rsync.c:470-471) keeps an existing root's own bits, so only
+/// `dest_mode()` (rsync.c:475-476) keeps an existing root's own bits, so only
 /// a fresh root (or a `--perms` transfer) can self-lock on the tweaked mode.
 #[cfg(unix)]
 pub(super) fn enforce_transfer_root_self_lock(
@@ -446,10 +446,10 @@ pub(super) fn enforce_transfer_root_self_lock(
     metadata: &fs::Metadata,
     pre_transfer_meta: Option<&fast_io::EntryMetadata>,
 ) -> Result<Option<LocalCopyError>, LocalCopyError> {
-    // upstream: generator.c:1941 - the transfer-root owner-rwx re-add (whose
+    // upstream: generator.c:2341 - the transfer-root owner-rwx re-add (whose
     // failure is the self-lock) is guarded by `!am_root`. Under --fake-super
     // upstream sets am_root = -1, so `!am_root` is false and the strict tweaked
-    // mode is never applied to the real inode: set_stat_xattr() (rsync.c:714)
+    // mode is never applied to the real inode: set_stat_xattr() (rsync.c:734)
     // forces the directory to 0700 and stashes the intended mode in the
     // `user.rsync.%stat` xattr. The root therefore cannot self-lock, so skip the
     // check entirely and let the fake-super permission apply do its work.
@@ -489,7 +489,7 @@ pub(super) fn enforce_transfer_root_self_lock(
     fast_io::destination_at::set_permissions(destination, tweaked)
         .map_err(|error| LocalCopyError::io("modify permissions on", destination, error))?;
 
-    // upstream: generator.c:1942-1943 gen_entry_chmod("dst/.", mode | S_IRWXU) - fails
+    // upstream: generator.c:2342-2343 gen_entry_chmod("dst/.", mode | S_IRWXU) - fails
     // with EACCES because `.` can no longer be resolved inside the now
     // owner-non-executable root. Trigger the identical OS error to report it.
     let dot = destination.join(".");

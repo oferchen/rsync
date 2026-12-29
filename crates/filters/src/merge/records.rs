@@ -2,7 +2,7 @@
 //!
 //! Every reader that turns a filter FILE into rules has to split it first, and
 //! upstream splits it in exactly one place - the character loop inside
-//! `parse_filter_file` (`exclude.c:1774-1793`):
+//! `parse_filter_file` (`exclude.c:1788-1805`):
 //!
 //! ```c
 //! if (eol_nulls? !ch : (ch == '\n' || ch == '\r')) {
@@ -65,7 +65,7 @@ impl<'a> Iterator for FilterFileRecords<'a> {
             return (!rest.is_empty()).then_some(rest);
         };
         let (record, tail) = rest.split_at(end);
-        // upstream: exclude.c:1775-1791 - on `\r` it looks one character ahead
+        // upstream: exclude.c:1789-1803 - on `\r` it looks one character ahead
         // and swallows a following `\n`, so CRLF is one terminator.
         self.rest = Some(match tail.strip_prefix("\r\n") {
             Some(after) => after,
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn a_lone_carriage_return_ends_a_record() {
-        // upstream: exclude.c:1774 - `ch == '\r'` breaks the record loop just
+        // upstream: exclude.c:1788 - `ch == '\r'` breaks the record loop just
         // as `\n` does. MEASURED against rsync 3.5.1: a merge file holding
         // `- a.txt \r- b\r` excludes a file named `a.txt ` (trailing space).
         assert_eq!(records("- a\r- b\r"), vec!["- a", "- b"]);
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn crlf_is_one_terminator() {
-        // upstream: exclude.c:1775-1791 - the `\n` after a `\r` is swallowed.
+        // upstream: exclude.c:1789-1803 - the `\n` after a `\r` is swallowed.
         assert_eq!(records("- a\r\n- b\r\n"), vec!["- a", "- b"]);
     }
 

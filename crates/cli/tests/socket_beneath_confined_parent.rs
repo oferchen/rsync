@@ -2,7 +2,7 @@
 //! behind a destination symlink that leaves it.
 //!
 //! rsync 3.5.2 opens the parent confined and calls `mknodat(2)` there for every
-//! kind of node (`syscall.c:1525-1572` `do_mknod_at()`). With `-K` and
+//! kind of node (`syscall.c:1914-1936` `do_mknod_at()`). With `-K` and
 //! `dst/sub -> ../out` it prints `mknod "dst/sub/e" failed: Too many levels of
 //! symbolic links (40)`, exits 23 and leaves `out` alone. A create by path
 //! follows the link, and its `unlink(2)` and `bind(2)` retry then replaces

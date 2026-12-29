@@ -42,16 +42,16 @@ pub(super) const PRESENT_HLINK_FIRST: u8 = 1 << 5;
 /// non-incremental sender never removes duplicates and the receiver tombstones
 /// them, but under INC_RECURSE the sender keeps a duplicate directory alive and
 /// marks it so `send_extra_file_list()` can batch the duplicate-named dirs into
-/// a single sub-list (upstream: flist.c:3629, flist.c:2682-2692). This flag is
+/// a single sub-list (upstream: flist.c:3721, flist.c:2759-2769). This flag is
 /// internal to the sender's file-list build - it is never encoded on the wire
 /// (the wire encoder reads only `top_dir()`/`content_dir()`).
 pub(super) const PRESENT_DUPLICATE: u8 = 1 << 6;
 /// Presence bit: the entry's name is sent with a leading `/`.
 ///
 /// Under `--relative` upstream's sender sends an absolute operand's names with
-/// their leading slash (upstream: flist.c:2887-2888 `fn = fbuf`) and sorts them
-/// that way (flist.c:3070). The receiver sorts the names as they arrived and
-/// only then strips the slash (flist.c:3316-3319, flist.c:3662-3674). `name`
+/// their leading slash (upstream: flist.c:2964-2965 `fn = fbuf`) and sorts them
+/// that way (flist.c:3162). The receiver sorts the names as they arrived and
+/// only then strips the slash (flist.c:3408-3411, flist.c:3754-3766). `name`
 /// always holds the stripped form, so no path is ever built from a rooted
 /// name; this bit stands for the slash wherever upstream still has it: in the
 /// name bytes on the wire, in the sort order and in the names a sender prints.
@@ -81,7 +81,7 @@ pub(super) const PRESENT_ROOTED: u8 = 1 << 7;
 /// recomputed by `FileListWriter::calculate_xflags()` during send.
 ///
 /// The `mode` field uses `u16` to match upstream rsync's `uint16 mode`
-/// (rsync.h:848), saving 2 bytes vs the prior `u32`. POSIX mode values
+/// (rsync.h:894), saving 2 bytes vs the prior `u32`. POSIX mode values
 /// (4-bit type + 12-bit permissions) fit in 16 bits; the accessor returns
 /// `u32` for API compatibility.
 ///
@@ -128,7 +128,7 @@ pub struct FileEntry {
     // 2-byte aligned fields
     /// Unix mode bits (type + permissions).
     ///
-    /// Stored as `u16` matching upstream rsync's `uint16 mode` (rsync.h:864).
+    /// Stored as `u16` matching upstream rsync's `uint16 mode` (rsync.h:894).
     /// POSIX mode values fit in 16 bits (4-bit type mask `S_IFMT` = `0o170000`
     /// + 12-bit permissions `0o7777`). The accessor returns `u32` for API
     ///   compatibility with callers that use `u32` mode constants.

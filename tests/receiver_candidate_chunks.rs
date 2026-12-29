@@ -1,12 +1,12 @@
 //! The batch receiver decides and requests files chunk by chunk in file-list
 //! order, as upstream's generator walks the list one entry at a time
-//! (generator.c:2803-2818 generate_files() -> recv_generator()). What a peer
+//! (generator.c:3340-3355 generate_files() -> recv_generator()). What a peer
 //! or the user sees must not depend on where a chunk ends:
 //!
 //! - `--progress` counts `to-chk` down by file-list position over the whole
-//!   list (progress.c:79-82, set_current_file_index() at progress.c:147-156),
+//!   list (progress.c:87-90, set_current_file_index() at progress.c:191-206),
 //!   never by a count of the files a chunk transfers.
-//! - a no-transfer itemize row (NDX + iflags, generator.c:582-593) reaches the
+//! - a no-transfer itemize row (NDX + iflags, generator.c:665-676) reaches the
 //!   sender in file-list order with the transfer requests, even when the pass
 //!   that recorded it ran over the whole list before the first chunk.
 //!
@@ -136,7 +136,7 @@ fn pull_progress_counts_down_by_file_list_position() {
             "(xfr#3, to-chk=2/7)",
         ],
         "to-chk must count down by file-list position over all 7 entries, as \
-         3.5.1 does (progress.c:79-82)\nstdout:\n{stdout}"
+         3.5.1 does (progress.c:87-90)\nstdout:\n{stdout}"
     );
 }
 
@@ -185,7 +185,7 @@ fn push_itemize_rows_stay_in_file_list_order_across_candidate_chunks() {
             ".d...p..... d/zz/",
         ],
         "the receiver must send each itemize row in file-list order with the \
-         transfer requests (generator.c:582-593), whichever chunk holds it\n\
+         transfer requests (generator.c:665-676), whichever chunk holds it\n\
          stdout:\n{stdout}"
     );
 }

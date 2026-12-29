@@ -103,7 +103,7 @@ impl RuleKind {
 /// Modifier-flag combinations that can be wedged between the action character
 /// and the pattern. Mirrors the modifier alphabet documented in
 /// `crates/filters/src/merge/parse.rs` (`RuleModifiers`) and upstream rsync's
-/// `exclude.c` lines 1220-1288.
+/// `exclude.c` lines 1370-1442.
 ///
 /// `s` / `r` are deliberately omitted from prefix-side rules (`H`/`S`/`P`/`R`)
 /// at render time because upstream rejects those combinations as a syntax

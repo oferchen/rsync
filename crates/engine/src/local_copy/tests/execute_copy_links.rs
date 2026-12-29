@@ -58,7 +58,7 @@ fn copy_links_follows_directory_symlink_recursively() {
     plan.execute_with_options(LocalCopyExecution::Apply, options)
         .expect("copy succeeds");
 
-    // upstream: main.c:808 - the followed directory and its children make
+    // upstream: main.c:857 - the followed directory and its children make
     // file_total > 1, so the destination is created and the operand keeps its
     // name under it (rsync 3.5.1 -rL builds `dest/dir_link/...`).
     let root = dest.join("dir_link");

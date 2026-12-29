@@ -15,11 +15,11 @@
 //! that set, so every consumer states the same baseline:
 //!
 //! - `--checksum-seed=<fixed>`: without it the server seeds from
-//!   `time(NULL) ^ (getpid() << 6)` (upstream: compat.c:833
+//!   `time(NULL) ^ (getpid() << 6)` (upstream: compat.c:849
 //!   setup_protocol()), which perturbs the seed word on the wire and every
 //!   downstream checksum.
 //! - `RSYNC_CHECKSUM_LIST` pinned to one value: the negotiation
-//!   advertisement is read from this variable (upstream: compat.c:411-422
+//!   advertisement is read from this variable (upstream: compat.c:415-426
 //!   getenv_nstr(), including the `&`-split of client/server halves), so an
 //!   inherited value would move the advertised name list between arms.
 //! - `RSYNC_COMPRESS_LIST` removed: same reader, compression side.
@@ -41,9 +41,9 @@
 //!   Comparisons use [`WireTranscript::canonical`] / [`assert_same_wire`],
 //!   which ignore those boundaries and nothing else.
 //! - On a PULL the server sender ends its stream with `total_written`, which
-//!   counts frame headers (io.c:977), and `flist_buildtime` /
-//!   `flist_xfertime`, wall-clock milliseconds (main.c:357-358 handle_stats(),
-//!   timed in flist.c:3016-3044 send_file_list()). A pull comparison masks
+//!   counts frame headers (io.c:1047), and `flist_buildtime` /
+//!   `flist_xfertime`, wall-clock milliseconds (main.c:379-380 handle_stats(),
+//!   timed in flist.c:3119-3147 send_file_list()). A pull comparison masks
 //!   them with [`WireTranscript::mask_pull_stats`].
 //!
 //! The trampoline is resolved through [`crate::workspace_bin`], so a missing
@@ -67,13 +67,13 @@ pub const FIXED_CHECKSUM_SEED: u32 = 32761;
 /// Fixed `RSYNC_CHECKSUM_LIST` applied to both arms of a comparison.
 ///
 /// Any single value works; what matters is that BOTH arms advertise the same
-/// list (upstream: compat.c:411-422 getenv_nstr()).
+/// list (upstream: compat.c:415-426 getenv_nstr()).
 pub const FIXED_CHECKSUM_LIST: &str = "md5";
 
-/// Tag of an `MSG_DATA` multiplex frame (upstream: rsync.h:211 `MPLEX_BASE`).
+/// Tag of an `MSG_DATA` multiplex frame (upstream: rsync.h:213 `MPLEX_BASE`).
 const MPLEX_BASE: u8 = 7;
 
-/// Length of a multiplex frame header (upstream: io.c:1180 send_msg()).
+/// Length of a multiplex frame header (upstream: io.c:1259 send_msg()).
 const MPLEX_HEADER_LEN: usize = 4;
 
 /// Encoded width of a `varlong30(x, 3)` field for `x < 2^23`.
@@ -102,11 +102,11 @@ impl WireTranscript {
     /// Zero the server sender's `total_written`, `flist_buildtime` and
     /// `flist_xfertime` stats fields in a PULL's server->client stream.
     ///
-    /// The two times are wall-clock milliseconds (upstream: main.c:357-358
+    /// The two times are wall-clock milliseconds (upstream: main.c:379-380
     /// handle_stats()), so a loaded host moves them between otherwise
     /// identical runs without changing the stream length. `total_written`
     /// counts every byte `write()` took once multiplexing started, frame
-    /// headers included (io.c:977 perform_io(); the handshake goes through
+    /// headers included (io.c:1047 perform_io(); the handshake goes through
     /// write_buf()'s uncounted safe_write()), so it moves with the MSG_DATA
     /// framing. It is checked against the stream before it is zeroed: it must
     /// equal the multiplexed bytes ahead of the stats' frame.
@@ -114,11 +114,11 @@ impl WireTranscript {
     /// The stream is demultiplexed from the end of the unmultiplexed handshake
     /// (the last handshake write is the fixed checksum seed; upstream: compat.c
     /// setup_protocol()). The sender flushes before its stats (upstream:
-    /// main.c:1007-1008 `io_flush(FULL_FLUSH); handle_stats()`), so they open
+    /// main.c:1064-1065 `io_flush(FULL_FLUSH); handle_stats()`), so they open
     /// a MSG_DATA frame; after them the data must hold exactly the goodbye
-    /// (main.c:933-935 read_final_goodbye(), protocol >= 31) in one of two
+    /// (main.c:990-992 read_final_goodbye(), protocol >= 31) in one of two
     /// layouts: `NDX_DONE` alone, or the echo of the client's `NDX_DEL_STATS`
-    /// (rsync.c:336-342) and then `NDX_DONE`. The goodbye may share the stats'
+    /// (rsync.c:341-347) and then `NDX_DONE`. The goodbye may share the stats'
     /// frame: the sender does not flush between them when the client's input
     /// is already buffered (io.c perform_io()).
     /// Anything else is refused rather than guessed at, so a layout change
@@ -169,7 +169,7 @@ impl WireTranscript {
     ///
     /// The stream is demultiplexed from the end of the unmultiplexed handshake,
     /// the fixed checksum seed (upstream: compat.c setup_protocol()); a frame
-    /// header is `(MPLEX_BASE + code) << 24 | len` (upstream: io.c:1180
+    /// header is `(MPLEX_BASE + code) << 24 | len` (upstream: io.c:1259
     /// send_msg()).
     ///
     /// # Errors
@@ -270,7 +270,7 @@ fn seed_end(stream: &[u8]) -> Option<usize> {
 }
 
 /// Every frame from `start` to the end of `stream`; a frame header is
-/// `(MPLEX_BASE + code) << 24 | len`, little-endian (upstream: io.c:1180
+/// `(MPLEX_BASE + code) << 24 | len`, little-endian (upstream: io.c:1259
 /// send_msg()). Refuses anything that does not end exactly at the end.
 fn frame_spans(stream: &[u8], start: usize) -> Result<Vec<FrameSpan>, &'static str> {
     let mut frames = Vec::new();
@@ -356,7 +356,7 @@ pub struct CanonicalTranscript {
 /// The five stats fields starting at `data[at]`, as `(index into data, len)`
 /// pairs, or `None` when they run past the data.
 ///
-/// Each is a `write_varlong30(f, x, 3)` (upstream: main.c:353-358
+/// Each is a `write_varlong30(f, x, 3)` (upstream: main.c:375-380
 /// handle_stats()): three bytes plus one per leading one bit of the first
 /// (io.c read_varlong(), `int_byte_extra`).
 fn stats_fields(stream: &[u8], data: &[usize], at: usize) -> Option<[(usize, usize); 5]> {
@@ -390,10 +390,10 @@ fn varlong30(stream: &[u8], offsets: &[usize]) -> u64 {
 
 /// Whether `rest` is exactly the sender's goodbye after its stats: a lone
 /// `NDX_DONE`, or its echo of `NDX_DEL_STATS` and then `NDX_DONE`
-/// (upstream: rsync.c:336-342 read_final_goodbye()).
+/// (upstream: rsync.c:341-347 read_final_goodbye()).
 ///
 /// The echo is a negative NDX (`0xFF` and a one-byte diff; io.c write_ndx())
-/// and five varints (main.c:229-242 write_del_stats()), each one byte plus one
+/// and five varints (main.c:251-264 write_del_stats()), each one byte plus one
 /// per leading one bit of the first (io.c write_varint()).
 fn goodbye_follows(stream: &[u8], rest: &[usize]) -> bool {
     let byte = |i: usize| stream[rest[i]];
@@ -793,7 +793,7 @@ mod tests {
     #[test]
     fn mask_skips_the_del_stats_echo_before_the_goodbye() {
         // Why: at protocol 31 the sender echoes NDX_DEL_STATS after its stats
-        // (rsync.c:336-342), so the time fields sit before the echo, not
+        // (rsync.c:341-347), so the time fields sit before the echo, not
         // before NDX_DONE. Both framings a flush can produce must mask the
         // times and leave the echo intact.
         let mut echo_goodbye = DEL_STATS_ECHO.to_vec();
@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn mask_equates_runs_whose_sender_wrote_a_different_frame_count() {
-        // Why: total_written counts frame headers (io.c:977), so the same
+        // Why: total_written counts frame headers (io.c:1047), so the same
         // payload split into one more MSG_DATA frame reports 4 more bytes.
         // That is framing, not content: masked and canonical, both runs match.
         let one = pull_stream(&[(7, b"flist"), (7, &stats(9, 1, 2)), (7, &[0])]);

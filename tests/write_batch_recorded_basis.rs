@@ -2,8 +2,8 @@
 //!
 //! A batch row names its basis through `ITEM_BASIS_TYPE_FOLLOWS`, the
 //! `fnamecmp_type` byte and, for a fuzzy match, the basis name
-//! (generator.c:2424-2429, sender.c:477-488), and carries a token for every
-//! block the sender matched (match.c:128-140). A reader opens the named basis
+//! (generator.c:2877-2882, sender.c:483-494), and carries a token for every
+//! block the sender matched (match.c:128-147). A reader opens the named basis
 //! and copies those blocks from it, so a row that omits either replays the
 //! delta against the wrong file. Each cell records with oc - as a local copy,
 //! or as the client of a remote-shell or daemon push or pull - checks the
@@ -24,7 +24,7 @@ const SRC_MTIME: i64 = 1_600_000_000;
 const OLD_MTIME: i64 = 1_500_000_000;
 const SRC_LEN: usize = 300_000;
 const BASIS_LEN: usize = 200_000;
-/// main.c:381-386 ends a batch with the run's stats; oc's `total_read`
+/// main.c:403-408 ends a batch with the run's stats; oc's `total_read`
 /// differs there on every local batch, so byte comparisons stop before it.
 const STATS_TRAILER_MAX: usize = 16;
 
@@ -213,7 +213,7 @@ impl Recording {
     }
 
     /// Checks the iflags word, the basis type byte and the xname that precede
-    /// the row's sum head (sender.c:477-488 writes them in that order).
+    /// the row's sum head (sender.c:483-494 writes them in that order).
     fn assert_row(&self, row: Row, link: Link) {
         let batch = fs::read(&self.batch).expect("read batch");
         let head: Vec<u8> = SUM_HEAD.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -355,7 +355,7 @@ fn alt_dest_dir_symlink_layout(dest: &Path, src: &[u8]) {
 }
 
 /// `<root>/alt/f` is a symlink to a file outside the alt dir: not a regular
-/// file under lstat, so no basis (generator.c:1121).
+/// file under lstat, so no basis (generator.c:1312).
 fn alt_dest_leaf_symlink_layout(dest: &Path, src: &[u8]) {
     let root = dest.parent().expect("dest has a parent");
     fs::write(root.join("outside-f"), shifted_basis(src)).expect("write outside file");
@@ -405,7 +405,7 @@ const INPLACE: Shape = Shape {
 };
 
 /// FNAMECMP_BASIS_DIR_LOW: a `--compare-dest` file that differs from the source
-/// is the basis for the missing destination (generator.c:1230, :2201-2205).
+/// is the basis for the missing destination (generator.c:1505, :2636-2640).
 const ALT_DEST: Shape = Shape {
     seed: 5,
     lay_out: alt_dest_layout,
@@ -430,8 +430,8 @@ const ALT_DEST_LEAF_SYMLINK: Shape = Shape {
     row: Row::Destination,
 };
 
-/// An existing destination stays the basis: generator.c:2196 passes
-/// `find_exact_for_existing`, and :1195-1196 drops a level-1 alt file.
+/// An existing destination stays the basis: generator.c:2629 passes
+/// `find_exact_for_existing`, and :1470-1471 drops a level-1 alt file.
 const ALT_DEST_EXISTING: Shape = Shape {
     seed: 8,
     lay_out: alt_dest_existing_layout,
@@ -440,8 +440,8 @@ const ALT_DEST_EXISTING: Shape = Shape {
 };
 
 /// FNAMECMP_BACKUP under `--inplace --backup`: the delta is built against
-/// the backup copy (generator.c:2371-2399), so blocks that moved to a lower
-/// offset still match (sender.c:637-638 leaves `updating_basis_file` off).
+/// the backup copy (generator.c:2806-2825), so blocks that moved to a lower
+/// offset still match (sender.c:688-689 leaves `updating_basis_file` off).
 const INPLACE_BACKUP: Shape = Shape {
     seed: 4,
     lay_out: inplace_backup_layout,
@@ -478,7 +478,7 @@ fn alt_dest_through_a_dir_symlink_row_names_its_basis() {
 /// file's iflags word masked.
 ///
 /// The word differs today: 3.5.2 itemizes the missing destination against the
-/// alt file's stat (generator.c:2204 `statret = 0`), so it reports size and time
+/// alt file's stat (generator.c:2639 `statret = 0`), so it reports size and time
 /// and sets no ITEM_IS_NEW, while oc still itemizes the file as new. That is a
 /// known itemize gap, not part of the basis choice. The fields the basis choice
 /// decides (ITEM_TRANSFER, ITEM_BASIS_TYPE_FOLLOWS, no xname) must match;
@@ -519,7 +519,7 @@ fn check_alt_dest(shape: &Shape) {
 }
 
 /// Offset of the iflags word of a row carrying one basis type byte: the word
-/// and the type byte sit right before the row's sum head (sender.c:477-488).
+/// and the type byte sit right before the row's sum head (sender.c:483-494).
 fn basis_row_iflags_offset(batch: &[u8]) -> usize {
     let head: Vec<u8> = SUM_HEAD.iter().flat_map(|v| v.to_le_bytes()).collect();
     let sum_head = batch

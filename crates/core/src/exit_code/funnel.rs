@@ -2,9 +2,9 @@
 //!
 //! Upstream routes every process exit through `_exit_cleanup`, which does three
 //! things in one place: it latches the first non-zero error code at the moment
-//! the error occurs (`cleanup.c:113-117`), it maps the accumulated `io_error`
-//! bitfield into an `RERR_*` code (`cleanup.c:210-218`), and on an interrupt it
-//! finalises the partial file before terminating (`cleanup.c:159-184`). oc
+//! the error occurs (`cleanup.c:129-134`), it maps the accumulated `io_error`
+//! bitfield into an `RERR_*` code (`cleanup.c:229-237`), and on an interrupt it
+//! finalises the partial file before terminating (`cleanup.c:177-203`). oc
 //! reaches the same decision from two threads - the transfer's normal return
 //! and the signal watcher - so the pieces are gathered here, over the shared
 //! [`ExitCodeLatch`], rather than in a single re-entrant C function.
@@ -23,7 +23,7 @@ use super::{ExitCode, ExitCodeLatch};
 /// decides it, before the value propagates back up to `run`'s tail. A second
 /// interrupt arriving during that propagation then finds the latch already
 /// populated and cannot substitute `RERR_SIGNAL` - upstream's first-writer-wins
-/// invariant (`cleanup.c:113-117`), which a tail-only record would leave open
+/// invariant (`cleanup.c:129-134`), which a tail-only record would leave open
 /// for the duration of the unwinding.
 pub fn record_exit(latch: &ExitCodeLatch, code: i32) -> i32 {
     latch.record(code);
@@ -33,7 +33,7 @@ pub fn record_exit(latch: &ExitCodeLatch, code: i32) -> i32 {
 /// Maps an accumulated `io_error` bitfield plus the `got_xfer_error` flag into
 /// its `RERR_*` exit code, or `None` when the run is clean.
 ///
-/// Single owner of upstream's `cleanup.c:211-219` rule: three sequential
+/// Single owner of upstream's `cleanup.c:229-237` rule: three sequential
 /// assignments that order the bits `GENERAL > VANISHED > DEL_LIMIT` (delegated to
 /// [`transfer::io_error_flags::to_exit_code`]). `got_xfer_error` joins the LAST
 /// one, `io_error & IOERR_GENERAL || got_xfer_error`, so a transfer error
@@ -60,9 +60,9 @@ pub fn io_error_exit_code(io_error: i32, got_xfer_error: bool) -> Option<i32> {
 ///
 /// Mirrors the tail of upstream `_exit_cleanup` reached on `RERR_SIGNAL`: the
 /// code is latched first-writer-wins, and the single [`ExitCodeLatch::claim_exit`]
-/// admits exactly one entrant to the cleanup body (`cleanup.c:105`, `:126`). The
+/// admits exactly one entrant to the cleanup body (`cleanup.c:121`, `:145`). The
 /// winner performs the interrupted-transfer cleanup - finalising each retained
-/// `--partial` file (`cleanup.c:159-184`) - and returns `Some(code)` so the
+/// `--partial` file (`cleanup.c:177-203`) - and returns `Some(code)` so the
 /// caller can terminate the process. The loser returns `None` and must not
 /// terminate: the winner already owns the exit and the loser's code, if any, was
 /// latched on the way in.
@@ -73,7 +73,7 @@ pub fn io_error_exit_code(io_error: i32, got_xfer_error: bool) -> Option<i32> {
 /// abort a worker may be parked on a full or empty rope indefinitely, so joining
 /// it would block on progress that only the disconnect can unblock - a deadlock.
 /// upstream terminates via `_exit()` on this path and never blocks on its
-/// children: the only wait is the `WNOHANG` poll at `cleanup.c:148`.
+/// children: the only wait is the `WNOHANG` poll at `cleanup.c:167`.
 pub fn abort(latch: &ExitCodeLatch, code: i32) -> Option<i32> {
     let code = latch.resolve(code);
     if !latch.claim_exit() {
@@ -111,7 +111,7 @@ mod tests {
     /// shape b1 shipped) turns this RED: the abort then reaches the empty latch
     /// first, latches `RERR_SIGNAL`, and terminates with 20.
     ///
-    /// upstream: cleanup.c:113-117.
+    /// upstream: cleanup.c:129-134.
     #[test]
     fn error_site_latch_survives_a_second_signal_during_propagation() {
         let latch = ExitCodeLatch::new();
@@ -137,7 +137,7 @@ mod tests {
         assert_eq!(latch.resolve(PARTIAL), SIGNAL);
     }
 
-    /// The single owner of cleanup.c:210-218: the bitfield
+    /// The single owner of cleanup.c:229-237: the bitfield
     /// precedence GENERAL > VANISHED > DEL_LIMIT, `got_xfer_error` riding the
     /// last (RERR_PARTIAL) assignment, and a clean run mapping to `None`.
     #[test]
@@ -173,7 +173,7 @@ mod tests {
     /// converts into a failed assertion rather than a hung test.
     ///
     /// upstream: cleanup.c terminates via `_exit()` and only polls its child
-    /// with `WNOHANG` (cleanup.c:148), never a blocking wait.
+    /// with `WNOHANG` (cleanup.c:167), never a blocking wait.
     #[test]
     fn abort_disconnects_the_rope_and_never_joins_the_worker() {
         let (tx, rx) = transfer::pipeline::spsc::channel::<u8>(1);

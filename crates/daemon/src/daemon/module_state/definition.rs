@@ -10,13 +10,13 @@ use crate::daemon::peer_address::PeerAddress;
 
 /// Resolved `gid` directive for a daemon module's privilege drop.
 ///
-/// upstream: clientserver.c:848-879 `rsync_module()` parses `lp_gid()` as a
+/// upstream: clientserver.c:884-915 `rsync_module()` parses `lp_gid()` as a
 /// whitespace/comma-separated list via `conf_strtok`. A leading `*` requests
 /// all groups the target user belongs to (`want_all_groups()`, called at
-/// clientserver.c:849); any remaining tokens are explicit groups added with
+/// clientserver.c:889); any remaining tokens are explicit groups added with
 /// `add_a_group`. The first concrete gid becomes the process primary group via
-/// `setgid` (clientserver.c:1098), and the whole list is installed with
-/// `setgroups` (clientserver.c:1105), clearing inherited supplementary groups.
+/// `setgid` (clientserver.c:1138), and the whole list is installed with
+/// `setgroups` (clientserver.c:1145), clearing inherited supplementary groups.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum GidSetting {
     /// An explicit, non-empty list of numeric gids. The first entry is the
@@ -33,7 +33,7 @@ pub(crate) enum GidSetting {
 /// A `uid` or `gid` value that did not resolve when the config was loaded.
 ///
 /// upstream: loadparm.c stores the value verbatim and rsync_module()
-/// resolves it only when a client selects the module (clientserver.c:833-875),
+/// resolves it only when a client selects the module (clientserver.c:873-915),
 /// so the failure refuses that one module with `@ERROR: invalid uid` /
 /// `@ERROR: invalid gid` instead of stopping the daemon. For `gid` the value is
 /// the first token add_a_group() rejects - a name that does not resolve, or a
@@ -58,23 +58,23 @@ pub(crate) enum UnresolvedId {
 /// The string parameters oc parses into typed fields while loading the config.
 ///
 /// Upstream keeps every `STRING` parameter as text and expands its `%VAR%`
-/// references on the first read (loadparm.c:330 `RETURN_EXPANDED`), which for
+/// references on the first read (loadparm.c:333 `RETURN_EXPANDED`), which for
 /// these is when a client selects the module. A value holding a reference
 /// therefore cannot be parsed at load time: it waits in [`DeferredTemplates`]
 /// and is parsed once the connection variables it may name are known.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DeferredParam {
-    /// `hosts allow`, read by `allow_access()` (access.c:347).
+    /// `hosts allow`, read by `allow_access()` (access.c:357).
     HostsAllow,
-    /// `hosts deny`, read by `allow_access()` (access.c:348).
+    /// `hosts deny`, read by `allow_access()` (access.c:358).
     HostsDeny,
-    /// `auth users`, read by `auth_server()` (authenticate.c:286).
+    /// `auth users`, read by `auth_server()` (authenticate.c:355).
     AuthUsers,
-    /// `uid`, read at clientserver.c:837.
+    /// `uid`, read at clientserver.c:873.
     Uid,
-    /// `gid`, read at clientserver.c:848.
+    /// `gid`, read at clientserver.c:884.
     Gid,
-    /// `refuse options`, read by `set_refuse_options()` (options.c:1037).
+    /// `refuse options`, read by `set_refuse_options()` (options.c:1087).
     RefuseOptions,
 }
 
@@ -127,7 +127,7 @@ pub(crate) struct ModuleDefinition {
     /// Kept as the raw configured string rather than a resolved digest so an
     /// unsupported name fails the way upstream fails it: the daemon still
     /// starts and every other module keeps serving, while a connection to
-    /// *this* module is refused (authenticate.c:313-322 `auth_server()`).
+    /// *this* module is refused (authenticate.c:390-399 `auth_server()`).
     /// Resolving at parse time would turn one module's typo into a daemon that
     /// will not start.
     ///
@@ -139,7 +139,7 @@ pub(crate) struct ModuleDefinition {
     pub(crate) write_only: bool,
     /// Tri-state `numeric ids` directive (upstream BOOL3): `None` = unset,
     /// `Some(true)` = yes, `Some(false)` = no. The unset third state is
-    /// load-bearing: under chroot, upstream (clientserver.c:1292-1295) treats
+    /// load-bearing: under chroot, upstream (clientserver.c:1328-1331) treats
     /// an unset value as enabled because there is no `/etc/passwd` inside the
     /// chroot for name<->id resolution. Collapsing it to `false` would make a
     /// default-config chrooted module wrongly perform name-based id mapping.
@@ -159,7 +159,7 @@ pub(crate) struct ModuleDefinition {
     /// the daemon falls back to no-chroot with a notice instead of refusing the
     /// connection.
     ///
-    /// upstream: clientserver.c:887-900 `rsync_module()`.
+    /// upstream: clientserver.c:923-936 `rsync_module()`.
     pub(crate) use_chroot_explicit: bool,
     pub(crate) max_connections: MaxConnections,
     pub(crate) incoming_chmod: Option<String>,
@@ -174,7 +174,7 @@ pub(crate) struct ModuleDefinition {
     ///
     /// upstream: `daemon-parm.txt:60` - `BOOL insecure_links False`, a Locals
     /// entry. Read only through `lp_insecure_links(module_id)` inside
-    /// `symlink_optout_allowed()` (`syscall.c:139`); a peer-supplied
+    /// `symlink_optout_allowed()` (`syscall.c:158`); a peer-supplied
     /// `--insecure-links` can never reach it, which is why the daemon and local
     /// opt-outs are distinct types in `fast_io::confinement`.
     pub(crate) insecure_links: bool,
@@ -192,7 +192,7 @@ pub(crate) struct ModuleDefinition {
     /// When `Some(true)`, munging is always enabled. When `Some(false)`, munging is
     /// always disabled regardless of chroot setting.
     ///
-    /// upstream: clientserver.c:1074-1075 `rsync_module()` - an unset value
+    /// upstream: clientserver.c:1110-1111 `rsync_module()` - an unset value
     /// becomes `!use_chroot || module_dirlen`, i.e. true when `use chroot` is off
     /// or the module path has a non-empty inner path after a `/./` split.
     pub(crate) munge_symlinks: Option<bool>,
@@ -231,7 +231,7 @@ pub(crate) struct ModuleDefinition {
     /// Command to execute early in the connection, before file list exchange.
     ///
     /// upstream: daemon-parm.txt:24 `STRING early_exec NULL`; `rsync_module()`
-    /// starts it at clientserver.c:996, after authentication and before the
+    /// starts it at clientserver.c:1036, after authentication and before the
     /// client's arguments are read.
     pub(crate) early_exec: Option<String>,
     /// Command to execute before a transfer begins.
@@ -274,28 +274,28 @@ pub(crate) struct ModuleDefinition {
     /// Path to a file containing exclude patterns for this module.
     ///
     /// upstream: daemon-parm.txt:26 `STRING exclude_from NULL`; loaded via
-    /// `parse_filter_file()` in `rsync_module()` (clientserver.c:946-948).
+    /// `parse_filter_file()` in `rsync_module()` (clientserver.c:986-988).
     pub(crate) exclude_from: Option<PathBuf>,
     /// Path to a file containing include patterns for this module.
     ///
     /// upstream: daemon-parm.txt:32 `STRING include_from NULL`; loaded via
-    /// `parse_filter_file()` in `rsync_module()` (clientserver.c:937-939).
+    /// `parse_filter_file()` in `rsync_module()` (clientserver.c:977-979).
     pub(crate) include_from: Option<PathBuf>,
     /// Direct filter rules for this module (space-separated, repeatable).
     ///
     /// upstream: daemon-parm.txt:27 `STRING filter NULL`; parsed with
-    /// `FILTRULE_WORD_SPLIT` in `rsync_module()` (clientserver.c:933-935).
+    /// `FILTRULE_WORD_SPLIT` in `rsync_module()` (clientserver.c:973-975).
     pub(crate) filter: Vec<String>,
     /// Direct exclude rules for this module (space-separated, repeatable).
     ///
     /// upstream: daemon-parm.txt:25 `STRING exclude NULL`; parsed with
-    /// `FILTRULE_WORD_SPLIT` in `rsync_module()` (clientserver.c:950-952).
+    /// `FILTRULE_WORD_SPLIT` in `rsync_module()` (clientserver.c:990-992).
     pub(crate) exclude: Vec<String>,
     /// Direct include rules for this module (space-separated, repeatable).
     ///
     /// upstream: daemon-parm.txt:31 `STRING include NULL`; parsed with
     /// `FILTRULE_INCLUDE | FILTRULE_WORD_SPLIT` in `rsync_module()`
-    /// (clientserver.c:941-944).
+    /// (clientserver.c:981-984).
     pub(crate) include: Vec<String>,
     /// Whether the daemon opens source files with `O_NOATIME`: `None` keeps the
     /// client's `--open-noatime` / `--no-open-noatime` choice, `Some(v)`
@@ -304,7 +304,7 @@ pub(crate) struct ModuleDefinition {
     /// Only effective on Linux where `O_NOATIME` is supported; elsewhere it is
     /// accepted and has no effect.
     ///
-    /// upstream: daemon-parm.txt:70 `BOOL3 open_noatime Unset`; clientserver.c:1176-1177
+    /// upstream: daemon-parm.txt:70 `BOOL3 open_noatime Unset`; clientserver.c:1212-1213
     /// overrides the client's choice whenever the value is set, including to no.
     pub(crate) open_noatime: Option<bool>,
     /// Daemon-wide zero-copy policy for this module's socket sends.
@@ -318,12 +318,12 @@ pub(crate) struct ModuleDefinition {
     ///
     /// Inherits the global-section value when the module does not override it.
     /// upstream: daemon-parm.txt:63 `BOOL reverse_lookup True`; consumed
-    /// per-module at clientserver.c:768 `lp_reverse_lookup(i)`.
+    /// per-module at clientserver.c:808 `lp_reverse_lookup(i)`.
     pub(crate) reverse_lookup: bool,
     /// Per-module lock file override for cross-process max-connections counting.
     ///
     /// `None` inherits the daemon-wide lock file. upstream: daemon-parm.txt:34
-    /// `STRING lock_file DEFAULT_LOCK_FILE`; consumed per-module at clientserver.c:791
+    /// `STRING lock_file DEFAULT_LOCK_FILE`; consumed per-module at clientserver.c:831
     /// `claim_connection(lp_lock_file(i), lp_max_connections(i))`.
     pub(crate) lock_file: Option<PathBuf>,
     /// Per-module syslog ident (tag) override, resolved with the global default.
@@ -331,14 +331,14 @@ pub(crate) struct ModuleDefinition {
     /// `None` means the module did not set (and no global `syslog tag` directive
     /// supplied) a value, so it inherits the daemon-global tag opened at startup.
     /// upstream: daemon-parm.txt:44 `STRING syslog_tag "rsyncd"`; consumed
-    /// per-module at log.c:152 `openlog(lp_syslog_tag(module_id), ...)`.
+    /// per-module at log.c:215 `openlog(lp_syslog_tag(module_id), ...)`.
     pub(crate) syslog_tag: Option<String>,
     /// Per-module syslog facility name override, resolved with the global
     /// default (canonical lowercase, e.g. "daemon", "local3").
     ///
     /// `None` means the module inherits the daemon-global facility. upstream:
     /// daemon-parm.txt:54 `ENUM syslog_facility LOG_DAEMON`; consumed per-module
-    /// at log.c:152 `openlog(..., lp_syslog_facility(module_id))`.
+    /// at log.c:215 `openlog(..., lp_syslog_facility(module_id))`.
     pub(crate) syslog_facility: Option<String>,
     /// Values of typed parameters that hold a `%VAR%` reference and are parsed
     /// when a client selects the module.
@@ -369,18 +369,18 @@ impl ModuleDefinition {
     /// admit them regardless of DNS state, matching upstream's "allow
     /// short-circuits deny" semantics.
     ///
-    /// upstream: access.c:357-363 `allow_access()` - "If we match an allow-list
+    /// upstream: access.c:368-374 `allow_access()` - "If we match an allow-list
     /// item, we always allow access." Allow-list match returns 1
     /// unconditionally; the deny list is consulted only when the allow
     /// list either is absent or did not match.
-    /// upstream: clientserver.c:1458-1478 `start_daemon()` - reverse DNS
+    /// upstream: clientserver.c:1544-1564 `start_daemon()` - reverse DNS
     /// before chroot ensures `client_name()` returns a real hostname when
     /// ACLs are evaluated.
     ///
     /// A peer whose address text this platform cannot read has no address; see
     /// `unresolved_peer_matches_address_token` for how it meets address tokens.
     pub(crate) fn permits_peer(&self, peer: &PeerAddress, host: super::PeerHost<'_>) -> bool {
-        // upstream: access.c:357-363 - allow-list short-circuit. A peer
+        // upstream: access.c:368-374 - allow-list short-circuit. A peer
         // matching any allow pattern is admitted before the deny list is
         // consulted; a peer matching nothing in a non-empty allow list is
         // refused only when there is no deny list to fall through to.
@@ -446,16 +446,16 @@ impl ModuleDefinition {
     /// reverse-DNS name-pattern match with forward-DNS resolution of the
     /// rule's hostname token.
     ///
-    /// upstream: access.c:335 `match_hostname(host_ptr, addr, tok, deny) ||
+    /// upstream: access.c:344 `match_hostname(host_ptr, addr, tok, deny) ||
     /// match_address(addr, tok)` - a peer matches a `hosts allow`/`hosts deny`
     /// token when its reverse-DNS name matches the token pattern OR the token
     /// forward-resolves to the peer's address. Forward resolution is gated on
-    /// the module's `forward lookup` parameter (access.c:60 `allow_forward_dns`).
+    /// the module's `forward lookup` parameter (access.c:64 `allow_forward_dns`).
     ///
     /// `deny` names which list is being scanned. Upstream threads it as a
     /// per-call flag through `access_match` - 0 for the allow list
-    /// (access.c:295), 1 for the deny list (access.c:304) - and the ONE place
-    /// it is read is the unresolvable-token branch (access.c:68-74). It is a
+    /// (access.c:370), 1 for the deny list (access.c:379) - and the ONE place
+    /// it is read is the unresolvable-token branch (access.c:75-82). It is a
     /// parameter rather than module state for the same reason it is upstream:
     /// one rule, read differently per call.
     fn host_matches(
@@ -503,7 +503,7 @@ impl ModuleDefinition {
     ///
     /// When an `@group` token is reached and the user's groups cannot be used.
     ///
-    /// upstream: authenticate.c:351-402 `auth_server()`.
+    /// upstream: authenticate.c:433-492 `auth_server()`.
     pub(crate) fn get_auth_user(
         &self,
         username: &str,
@@ -518,8 +518,8 @@ impl ModuleDefinition {
 
     /// Applies the daemon's `--log-file-format` to this module.
     ///
-    /// upstream: options.c:890 stores the command-line value in the
-    /// `logfile_format` global, and clientserver.c:823-824 falls back to the
+    /// upstream: options.c:939 stores the command-line value in the
+    /// `logfile_format` global, and clientserver.c:863-864 falls back to the
     /// module's `log format` only while that global is still NULL - so the
     /// command-line format replaces the module's and logs per file even when
     /// the module leaves `transfer logging` off.
@@ -536,7 +536,7 @@ impl ModuleDefinition {
     /// path splits at a `/./` marker (`module_dirlen > 0`), which still exposes
     /// a sanitized inner path.
     ///
-    /// upstream: clientserver.c:1074-1075 -
+    /// upstream: clientserver.c:1110-1111 -
     /// `munge_symlinks = !use_chroot || module_dirlen`.
     #[allow(dead_code)] // Wired during file list send/receive in daemon mode
     pub(crate) fn effective_munge_symlinks(&self) -> bool {
@@ -548,11 +548,11 @@ impl ModuleDefinition {
     /// `sanitize_paths`, which sanitizes received symlink targets when munging
     /// is off.
     ///
-    /// upstream: clientserver.c:1071-1072 - `if (module_dirlen) sanitize_paths
+    /// upstream: clientserver.c:1107-1108 - `if (module_dirlen) sanitize_paths
     /// = 1`. `module_dirlen` is the normalized module path's length without a
-    /// chroot (:920), the inner path's after a `/./` split under one (:907), 0
-    /// for a chroot without the split (:917), and 0 for a path of `/`
-    /// (:926-927).
+    /// chroot (:956), the inner path's after a `/./` split under one (:943), 0
+    /// for a chroot without the split (:953), and 0 for a path of `/`
+    /// (:962-963).
     pub(crate) fn sanitize_paths(&self) -> bool {
         self.pinned_sanitize_paths.unwrap_or_else(|| {
             if self.use_chroot {
@@ -567,7 +567,7 @@ impl ModuleDefinition {
     /// (`/./`) with a non-empty inner path, mirroring upstream's
     /// `module_dirlen > 0`.
     ///
-    /// upstream: clientserver.c:900-927 - when `use_chroot` is set and the
+    /// upstream: clientserver.c:936-963 - when `use_chroot` is set and the
     /// module path contains a `/./` marker, the normalized inner path length
     /// (`module_dirlen`) is non-zero. A `/./` at the very end (empty inner
     /// path) normalizes to `/` and resets `module_dirlen` back to 0.
@@ -584,7 +584,7 @@ impl ModuleDefinition {
     /// global-section default inherited at resolution time (finish.rs). The
     /// daemon reopens its per-connection log sink to this path once the module
     /// is set up (`reopen_module_log_sink`, mirroring `log_init(1)` at
-    /// clientserver.c:960).
+    /// clientserver.c:996).
     pub(crate) fn module_log_file(&self) -> Option<&Path> {
         self.log_file.as_deref()
     }
@@ -598,8 +598,8 @@ impl ModuleDefinition {
     /// facility name resolves to the default facility, mirroring upstream's
     /// P_ENUM keep-default behaviour.
     ///
-    /// upstream: log.c:193-212 `log_init(1)` closes syslog when the module's tag
-    /// or facility differs, and `syslog_init()` (log.c:143-155) reopens it via
+    /// upstream: log.c:285-304 `log_init(1)` closes syslog when the module's tag
+    /// or facility differs, and `syslog_init()` (log.c:206-218) reopens it via
     /// `openlog(lp_syslog_tag(module_id), LOG_PID, lp_syslog_facility(module_id))`.
     #[cfg(unix)]
     pub(in crate::daemon) fn reconfigure_syslog(
@@ -824,7 +824,7 @@ impl ModuleDefinition {
 }
 
 /// Whether `path` names `/`, which upstream's `normalize_path` reduces to a
-/// one-byte `module_dir` (clientserver.c:926-927).
+/// one-byte `module_dir` (clientserver.c:962-963).
 fn is_filesystem_root(path: &Path) -> bool {
     path.has_root()
         && path.components().all(|c| {

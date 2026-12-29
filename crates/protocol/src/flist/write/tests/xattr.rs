@@ -72,7 +72,7 @@ fn xattr_write_roundtrip_with_reader() {
     // `user.*` verbatim, non-Linux strips the prefix to `my_attr`. Without
     // the `user.` prefix the non-Linux receiver drops the entry as a
     // non-storable disguised namespace (see xattr::prefix::wire_to_local
-    // and upstream xattrs.c:874-901).
+    // and upstream xattrs.c:877-904).
     xattr_list.push(XattrEntry::new("user.my_attr", b"my_value".to_vec()));
     entry.set_xattr_list(xattr_list);
 
@@ -103,7 +103,7 @@ fn xattr_write_roundtrip_with_reader() {
 /// `CompatibilityFlags::AVOID_XATTR_OPTIMIZATION`. Suppression must be
 /// silent: no error, no partial emission.
 ///
-/// upstream: flist.c:send_file_entry() line 656 - `send_xattr()` is only
+/// upstream: flist.c:send_file_entry() line 985 - `send_xattr()` is only
 /// invoked when `preserve_xattrs` is set in the receiver's option block.
 #[test]
 fn xattr_emission_suppressed_when_peer_lacks_xattr_capability() {

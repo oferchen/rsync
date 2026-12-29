@@ -1,9 +1,9 @@
 //! A local copy whose destination write fails ends like upstream 3.5.2's.
 //!
-//! upstream: receiver.c:658-660 - `rsyserr(FERROR_XFER, errno, "write failed
+//! upstream: receiver.c:690-692 - `rsyserr(FERROR_XFER, errno, "write failed
 //! on %s", full_fname(fname))` then `exit_cleanup(RERR_FILEIO)`, so the copy
 //! prints the destination's name, not the temp file's, and exits 11 from the
-//! receiver. A file written in place keeps what was written: receiver.c:1242-1246
+//! receiver. A file written in place keeps what was written: receiver.c:1386-1390
 //! registers no cleanup name for it, and cleanup.c only unlinks the temp file.
 //!
 //! Each cell runs the same copy with 3.5.2 and with oc and requires the same

@@ -3,11 +3,11 @@
 //! skipped non-regular entry prints.
 //!
 //! upstream: `--fake-super` sets `am_root = -1` for the whole process
-//! (options.c:672), so in a local copy the sender reads only the
-//! `%aacl`/`%dacl` stash (acls.c:599-607) and the receiver stores one only when
-//! it differs from what the destination holds (acls.c:1388-1415).
-//! flist.c:482-506 readlink_stat() dereferences an unsafe link before `-l`
-//! matters, and generator.c:2109-2115 skips a remaining non-regular entry with
+//! (options.c:705), so in a local copy the sender reads only the
+//! `%aacl`/`%dacl` stash (acls.c:601-609) and the receiver stores one only when
+//! it differs from what the destination holds (acls.c:1390-1417).
+//! flist.c:504-528 readlink_stat() dereferences an unsafe link before `-l`
+//! matters, and generator.c:2553-2559 skips a remaining non-regular entry with
 //! a notice and no itemized row.
 
 #![cfg(target_os = "linux")]
@@ -191,8 +191,8 @@ fn local_fake_super_stashes_only_what_the_source_stash_carries() {
 /// sender reads the source's real named-user ACL and the receiver stashes it.
 ///
 /// upstream: pipe.c:144-149 local_child() appends the `-M` values to the forked
-/// receiver's argv; acls.c:609-631 then reads the real ACL on the sender and
-/// acls.c:933-971 stores `%aacl` on the receiver. The 3.5.1 testsuite's
+/// receiver's argv; acls.c:611-633 then reads the real ACL on the sender and
+/// acls.c:935-973 stores `%aacl` on the receiver. The 3.5.1 testsuite's
 /// fake-super-acl-xattr leg 1 is this transfer.
 #[test]
 fn receiver_only_fake_super_stashes_the_real_source_acl() {
@@ -238,7 +238,7 @@ fn receiver_only_fake_super_stashes_the_real_source_acl() {
 ///
 /// upstream: pipe.c:144-149 local_child() gives `--fake-super` to the receiver
 /// alone; the sender's flist.c make_file() reads plain lstat() rather than
-/// xattrs.c:1372 x_lstat(). MEASURED (3.5.1): a 0644 source recorded as
+/// xattrs.c:1438 x_lstat(). MEASURED (3.5.1): a 0644 source recorded as
 /// `100600 0,0 0:0` lands as 0644 with `%stat` `100644 0,0 0:0`; with
 /// `--fake-super` on both halves it lands as 0600.
 #[test]

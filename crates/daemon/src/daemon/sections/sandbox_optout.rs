@@ -5,7 +5,7 @@
 // seccomp BPF syscall allowlist (`sections/seccomp.rs`). Neither ruleset
 // can be derived from upstream, but upstream does state a policy for
 // coexisting with an externally imposed syscall filter, and it is the
-// policy this module implements: `generator.c:1444-1487` decides whether a
+// policy this module implements: `generator.c:1784-1827` decides whether a
 // confined primitive exists from the BUILD, never from a runtime errno,
 // because "a live mknodat() or mkfifoat() can return ENOSYS too (an
 // unimplemented FUSE mknod, or seccomp)". Whether a layer is installed is

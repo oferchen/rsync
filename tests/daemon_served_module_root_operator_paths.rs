@@ -2,15 +2,15 @@
 //!
 //! A module with a privilege drop (`uid =`) and no chroot is entered before the
 //! drop and then served relative to that working directory. Upstream does the
-//! same (`change_dir(module_chdir)`, clientserver.c:1059) but keeps
+//! same (`change_dir(module_chdir)`, clientserver.c:1099) but keeps
 //! `module_dir` as the real module path, and that is the root every
 //! peer-supplied operator path is sanitized against:
 //!
 //! - `--backup-dir`: `sanitize_path(NULL, backup_dir, NULL, 0, SP_DEFAULT)`
-//!   (options.c:2417), then the daemon-filter check (options.c:2433-2440).
+//!   (options.c:2888), then the daemon-filter check (options.c:2904-2911).
 //! - `--partial-dir` and `--link-dest`: `sanitize_path(NULL, dir, NULL,
-//!   curr_dir_depth, SP_DEFAULT)` (main.c:1254-1257), then the daemon-filter
-//!   check (main.c:1261-1284).
+//!   curr_dir_depth, SP_DEFAULT)` (main.c:1368-1371), then the daemon-filter
+//!   check (main.c:1375-1398).
 //!
 //! Rooting those at the served spelling (`.`) instead of `module_dir` let a
 //! `..` traversal slip past the module's `exclude` and made an in-module
@@ -129,8 +129,8 @@ fn traversal_fixture(root: &Path, leg: &str) -> String {
     format!("{}/", secret.display())
 }
 
-/// upstream: options.c:2472 roots an absolute `--backup-dir` at `module_dir`
-/// and options.c:2433-2440 then refuses it when the module excludes it, so a
+/// upstream: options.c:2888 roots an absolute `--backup-dir` at `module_dir`
+/// and options.c:2904-2911 then refuses it when the module excludes it, so a
 /// `..` climb back into the excluded subtree must not replace the victim.
 #[test]
 fn a_backup_dir_traversal_cannot_reach_the_excluded_subtree() {
@@ -156,8 +156,8 @@ fn a_backup_dir_traversal_cannot_reach_the_excluded_subtree() {
     );
 }
 
-/// upstream: main.c:1257 roots an absolute `--partial-dir` at `module_dir` and
-/// main.c:1276-1284 refuses it when the module excludes it, so the traversal
+/// upstream: main.c:1371 roots an absolute `--partial-dir` at `module_dir` and
+/// main.c:1390-1398 refuses it when the module excludes it, so the traversal
 /// must neither overwrite nor delete the victim.
 #[test]
 fn a_partial_dir_traversal_cannot_reach_the_excluded_subtree() {
@@ -182,7 +182,7 @@ fn a_partial_dir_traversal_cannot_reach_the_excluded_subtree() {
     );
 }
 
-/// upstream: main.c:1254 keeps up to `curr_dir_depth` leading `..` of a
+/// upstream: main.c:1368 keeps up to `curr_dir_depth` leading `..` of a
 /// relative basis, so `--link-dest=../01` from `00/` reaches the in-module
 /// sibling and the file is hard-linked rather than re-sent.
 #[test]

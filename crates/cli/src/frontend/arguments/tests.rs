@@ -247,7 +247,7 @@ mod short_options {
         assert_eq!(parsed.atimes, Some(1));
     }
 
-    // upstream: options.c:1725 `if (++preserve_atimes > 1)` - a doubled `-UU`
+    // upstream: options.c:1957 `if (++preserve_atimes > 1)` - a doubled `-UU`
     // raises the level to 2, which server_options() forwards as `-UU`. Modelled
     // as a count so the emitted server args match a real `rsync -UU`.
     #[test]
@@ -256,7 +256,7 @@ mod short_options {
         assert_eq!(parsed.atimes, Some(2));
     }
 
-    // upstream: options.c:2026 `preserve_xattrs++` - a doubled `-XX` raises the
+    // upstream: options.c:2311 `preserve_xattrs++` - a doubled `-XX` raises the
     // level to 2, forwarded as `-XX`.
     #[test]
     fn xattrs_double_short_flag_is_level_two() {
@@ -595,7 +595,7 @@ mod long_options {
 
     #[test]
     fn doubled_append_in_server_mode_is_append_verify() {
-        // upstream: options.c:1871-1876 - OPT_APPEND increments append_mode on
+        // upstream: options.c:2126-2131 - OPT_APPEND increments append_mode on
         // am_server, so two --append flags select append-verify (append_mode == 2).
         // The client encodes --append-verify this way; the server must recover it.
         let parsed = parse_test_args(["--server", "--sender", "--append", "--append", ".", "src"])
@@ -609,7 +609,7 @@ mod long_options {
 
     #[test]
     fn doubled_append_client_mode_is_not_verify() {
-        // upstream: options.c:1875 - a non-server invocation caps append_mode at 1,
+        // upstream: options.c:2130 - a non-server invocation caps append_mode at 1,
         // so repeated --append on the client stays plain append (trust prefix).
         let parsed = parse_test_args(["--append", "--append", "src/", "dst/"]).expect("parse");
         assert_eq!(parsed.append, Some(true));
@@ -656,7 +656,7 @@ mod long_options {
     }
 
     /// `--insecure-links` / `--no-insecure-links` are a POPT_ARG_VAL pair
-    /// (upstream options.c:698-699) defaulting to 0 (`options.c:134`), so the
+    /// (upstream options.c:730-731) defaulting to 0 (`options.c:144`), so the
     /// last occurrence wins and the default is off.
     #[test]
     fn insecure_links_is_a_last_wins_pair_defaulting_off() {
@@ -686,7 +686,7 @@ mod long_options {
     ///
     /// `--confine-root` is accepted only when `Path::is_absolute()` holds - the
     /// platform-aware reading of upstream's `*confine_root != '/'` test
-    /// (options.c:2396). A leading-slash path is drive-RELATIVE on Windows, not
+    /// (options.c:2867). A leading-slash path is drive-RELATIVE on Windows, not
     /// absolute, so a Unix-shaped literal makes every case below fail there for a
     /// reason that has nothing to do with what it asserts. Keeping the spelling
     /// in one place means the platform split cannot drift between cases.
@@ -720,7 +720,7 @@ mod long_options {
 
     /// `--confine-root=DIR` must be CONSUMED as an option rather than left as a
     /// positional operand, and its value must survive parsing verbatim.
-    /// upstream: options.c:691 - POPT_ARG_STRING.
+    /// upstream: options.c:723 - POPT_ARG_STRING.
     #[test]
     fn confine_root_is_parsed_as_an_option_not_an_operand() {
         let parsed = parse_test_args([confine_root_arg().as_str(), "src/", "dst/"]).expect("parse");
@@ -742,7 +742,7 @@ mod long_options {
     }
 
     /// A relative `--confine-root` is rejected with upstream's exact wording.
-    /// upstream: options.c:2451-2453.
+    /// upstream: options.c:2867-2869.
     #[test]
     fn confine_root_must_be_absolute() {
         let err = parse_test_args(["--confine-root=restricted", "src/", "dst/"])
@@ -756,7 +756,7 @@ mod long_options {
 
     /// The opt-out short-circuits the very walk that enforces the root, so the
     /// pair would silently mean no confinement at all. Upstream reports it
-    /// instead. upstream: options.c:2455-2460.
+    /// instead. upstream: options.c:2871-2876.
     #[test]
     fn insecure_links_conflicts_with_confine_root() {
         let err = parse_test_args([
@@ -773,7 +773,7 @@ mod long_options {
         );
     }
 
-    /// Order matters: upstream checks absoluteness FIRST (options.c:2451), so a
+    /// Order matters: upstream checks absoluteness FIRST (options.c:2867), so a
     /// relative root plus the opt-out reports the absolute-path error, not the
     /// conflict. Without this the two rules could be applied in either order and
     /// still look correct on the single-fault cases above.
@@ -933,7 +933,7 @@ mod long_options {
     fn list_only_long_flag() {
         let parsed = parse_test_args(["--list-only", "src/", "dst/"]).expect("parse");
         assert!(parsed.list_only);
-        // upstream: options.c:2572-2573 - list_only does NOT set dry_run.
+        // upstream: options.c:2988-2989 - list_only does NOT set dry_run.
         assert!(!parsed.dry_run);
     }
 
@@ -949,7 +949,7 @@ mod long_options {
     fn remove_sent_files_alias() {
         let parsed = parse_test_args(["--remove-sent-files", "src/", "dst/"]).expect("parse");
         assert!(parsed.remove_source_files);
-        // upstream: options.c:745,3163-3166 - the deprecated spelling is tracked
+        // upstream: options.c:785,3731-3734 - the deprecated spelling is tracked
         // so it can be forwarded verbatim on the wire.
         assert!(parsed.remove_sent_files);
     }
@@ -1087,7 +1087,7 @@ mod negation_flags {
         let parsed = parse_test_args(["--no-links", "src/", "dst/"]).expect("parse");
         assert_eq!(parsed.links, Some(false));
     }
-    /// upstream: options.c:692-695 - `-L` is independent of the
+    /// upstream: options.c:724-727 - `-L` is independent of the
     /// `--links`/`--no-links` pair, so rsync accepts either order of `-lL`.
     #[test]
     fn links_with_copy_links_keeps_both() {
@@ -1108,7 +1108,7 @@ mod negation_flags {
         }
     }
 
-    /// upstream: options.c:704-706, :1716-1717 - `-H` counts and
+    /// upstream: options.c:736-738, :1948-1949 - `-H` counts and
     /// `--no-hard-links`/`--no-H` reset it, so the last one wins.
     #[test]
     fn hard_links_pairing_is_last_wins_and_counts() {
@@ -1129,7 +1129,7 @@ mod negation_flags {
         }
     }
 
-    /// upstream: options.c:682-688 - each POPT_ARG_VAL pair is last-wins.
+    /// upstream: options.c:714-720 - each POPT_ARG_VAL pair is last-wins.
     #[test]
     fn device_pairs_are_last_wins() {
         for (args, devices, specials, write_devices) in [
@@ -1166,8 +1166,8 @@ mod negation_flags {
         }
     }
 
-    /// upstream: options.c:727-729 (sparse_files), :845-846 (default_af_hint)
-    /// and :843-844 with :1831-1834 (iconv_opt) - each pair is last-wins, and a
+    /// upstream: options.c:767-769 (sparse_files), :894-895 (default_af_hint)
+    /// and :892-893 with :2070-2073 (iconv_opt) - each pair is last-wins, and a
     /// later `--iconv` sets the charset again after `--no-iconv`.
     #[test]
     fn sparse_address_family_and_iconv_pairs_are_last_wins() {
@@ -1202,7 +1202,7 @@ mod negation_flags {
         }
     }
 
-    /// upstream: options.c:1700-1709 - `-a` and `-D` set devices and specials
+    /// upstream: options.c:1932-1941 - `-a` and `-D` set devices and specials
     /// together and `--no-D` clears both, each at its own position, so they
     /// combine with `--devices`/`--specials` in command-line order.
     #[test]
@@ -1476,7 +1476,7 @@ mod option_values {
     fn suffix_with_equals() {
         let parsed = parse_test_args(["--suffix=.bak", "src/", "dst/"]).expect("parse");
         assert_eq!(parsed.backup_suffix, Some(OsString::from(".bak")));
-        // upstream: options.c:2511-2513 - a bare --suffix does not enable backups.
+        // upstream: options.c:2927-2929 - a bare --suffix does not enable backups.
         assert!(!parsed.backup);
     }
 
@@ -1601,7 +1601,7 @@ mod option_values {
     fn max_delete_with_equals() {
         let parsed = parse_test_args(["-r", "--max-delete=100", "src/", "dst/"]).expect("parse");
         assert_eq!(parsed.max_delete, Some(OsString::from("100")));
-        // upstream: options.c:2363-2366 - --max-delete never enables deletion.
+        // upstream: options.c:2759-2762 - --max-delete never enables deletion.
         assert!(!parsed.delete_mode.is_enabled());
     }
 
@@ -1613,7 +1613,7 @@ mod option_values {
 
     #[test]
     fn block_size_short_b_forms_match_long() {
-        // upstream: options.c:767 {"block-size", 'B', ...}. -B/-B<v>/-B=<v> and
+        // upstream: options.c:807 {"block-size", 'B', ...}. -B/-B<v>/-B=<v> and
         // --block-size all yield the same value (popt/clap strip the '=').
         let expected = Some(OsString::from("4096"));
         for args in [
@@ -1630,7 +1630,7 @@ mod option_values {
 
     #[test]
     fn temp_dir_short_t_forms_match_long() {
-        // upstream: options.c:842 {"temp-dir", 'T', ...}. -T/-T<v>/-T=<v> and
+        // upstream: options.c:891 {"temp-dir", 'T', ...}. -T/-T<v>/-T=<v> and
         // --temp-dir all yield the same DIR (the leading '=' is stripped).
         let expected = Some(std::path::PathBuf::from("/tmp/rsync-temp"));
         for args in [
@@ -1808,7 +1808,7 @@ mod option_values {
 
     #[test]
     fn human_readable_double_short_is_combined() {
-        // -hh increments to level 3 (base-1024 units). upstream: options.c:1713.
+        // -hh increments to level 3 (base-1024 units). upstream: options.c:1945.
         let parsed = parse_test_args(["-hh", "src/", "dst/"]).expect("parse");
         assert_eq!(parsed.human_readable, Some(HumanReadableMode::BinaryUnits));
     }
@@ -2109,7 +2109,7 @@ mod delete_modes {
         let result = parse_test_args(["-r", "--delete-before", "--delete-after", "src/", "dst/"]);
         assert!(result.is_err());
         let err = result.unwrap_err();
-        // upstream: options.c:2391-2393 exact wording.
+        // upstream: options.c:2787-2789 exact wording.
         assert!(
             err.to_string()
                 .contains("You may not combine multiple --delete-WHEN options.")
@@ -2507,7 +2507,7 @@ mod compression_options {
         assert!(!parsed.compress);
     }
 
-    /// upstream: options.c:1778-1789,2131-2132 - `--old-compress`, `--new-compress`
+    /// upstream: options.c:2010-2021,2453-2454 - `--old-compress`, `--new-compress`
     /// and `--compress-choice` overwrite one `compress_choice` in command-line
     /// order, `--no-compress` clears it, and a repeated `-z` alone means zlibx.
     /// The peer runs whichever codec this resolves to, so the order matters.
@@ -2617,7 +2617,7 @@ mod old_args_tests {
 
     #[test]
     fn old_args_flag() {
-        // upstream: options.c:1791-1796 OPT_OLD_ARGS - a single `--old-args` sets
+        // upstream: options.c:2023-2028 OPT_OLD_ARGS - a single `--old-args` sets
         // `old_style_args` to level 1 (skip filename escaping).
         let parsed = parse_test_args(["--old-args", "src/", "dst/"]).expect("parse");
         assert_eq!(parsed.old_args, Some(1));
@@ -2625,8 +2625,8 @@ mod old_args_tests {
 
     #[test]
     fn old_args_doubled_reaches_level_two() {
-        // upstream: options.c:1795 - a second `--old-args` does `old_style_args++`
-        // to level 2, the state where safe_arg (options.c:2715, `old_style_args
+        // upstream: options.c:2027 - a second `--old-args` does `old_style_args++`
+        // to level 2, the state where safe_arg (options.c:3258, `old_style_args
         // < 2`) drops all remaining escaping. A boolean flag could never reach it.
         let parsed = parse_test_args(["--old-args", "--old-args", "src/", "dst/"]).expect("parse");
         assert_eq!(parsed.old_args, Some(2));
@@ -2859,17 +2859,17 @@ mod checksum_choice_tests {
         assert_eq!(parsed.checksum_seed, Some(0));
     }
 
-    /// upstream: options.c:864 parses the seed with `POPT_ARG_INT`, which popt
+    /// upstream: options.c:913 parses the seed with `POPT_ARG_INT`, which popt
     /// bounds to `INT_MIN..=INT_MAX` and otherwise fails with
     /// `POPT_ERROR_OVERFLOW`. Accepting `4294967295` here would let us forward
-    /// `--checksum-seed=4294967295` (options.c:3057) to a peer that cannot
+    /// `--checksum-seed=4294967295` (options.c:3617) to a peer that cannot
     /// parse it, aborting the transfer with a usage error.
     #[test]
     fn checksum_seed_above_i32_max_is_rejected() {
         assert!(parse_test_args(["--checksum-seed=4294967295", "src/", "dst/"]).is_err());
     }
 
-    /// upstream: options.c:151 declares `int checksum_seed`, so a negative seed
+    /// upstream: options.c:170 declares `int checksum_seed`, so a negative seed
     /// is legal and reaches the remote verbatim as `--checksum-seed=-1`.
     #[test]
     fn checksum_seed_negative() {
@@ -2903,7 +2903,7 @@ mod checksum_choice_tests {
         assert!(result.is_err(), "i32::MAX + 1 should be rejected");
     }
 
-    /// upstream: options.c:864 is `POPT_ARG_INT`, so a value below `INT_MIN`
+    /// upstream: options.c:913 is `POPT_ARG_INT`, so a value below `INT_MIN`
     /// fails with `POPT_ERROR_OVERFLOW` (popt/popt.c poptSaveArg).
     #[test]
     fn checksum_seed_below_i32_min_rejected() {
@@ -2956,7 +2956,7 @@ mod stop_time_tests {
         );
     }
 
-    /// upstream: options.c:837-839 - the three spellings feed one setting, so
+    /// upstream: options.c:886-888 - the three spellings feed one setting, so
     /// every occurrence is kept, in argv order, repeats included.
     #[test]
     fn stop_options_keep_argv_order() {
@@ -2976,7 +2976,7 @@ mod stop_time_tests {
         );
     }
 
-    /// upstream: options.c:2035-2058 - each occurrence assigns
+    /// upstream: options.c:2320-2350 - each occurrence assigns
     /// `stop_at_utime`, so the last one sets the deadline.
     #[test]
     fn the_last_stop_option_sets_the_deadline() {
@@ -3006,7 +3006,7 @@ mod stop_time_tests {
         }
     }
 
-    /// upstream: options.c:2039-2041, :2050-2056 - a value is validated where
+    /// upstream: options.c:2327-2329, :2342-2348 - a value is validated where
     /// it appears, so an invalid one is refused even when a later one is valid.
     #[test]
     fn an_earlier_invalid_stop_value_is_refused() {
@@ -3091,7 +3091,7 @@ mod open_noatime_tests {
 
     #[test]
     fn double_short_u_enables_open_noatime() {
-        // upstream: options.c:1724-1726 `case 'U': if (++preserve_atimes > 1)
+        // upstream: options.c:1956-1958 `case 'U': if (++preserve_atimes > 1)
         // open_noatime = 1;` - a doubled `-U` (atimes level 2) implies
         // `--open-noatime`, while a single `-U` does not.
         let single = parse_test_args(["-U", "src/", "dst/"]).expect("parse");
@@ -3136,7 +3136,7 @@ mod super_mode_tests {
         assert_eq!(parsed.super_mode, Some(false));
     }
 
-    // upstream: options.c:671-673 - all three options write am_root, so the
+    // upstream: options.c:703-705 - all three options write am_root, so the
     // last one given wins. A run with --fake-super then --no-super is a plain
     // non-root run (3.5.2 grants u+w on --delete and removes the tree).
     #[test]
@@ -3223,7 +3223,7 @@ mod human_readable_tests {
 
     #[test]
     fn human_readable_rejects_explicit_argument() {
-        // upstream: options.c:626 POPT_ARG_NONE - `--human-readable=N` errors.
+        // upstream: options.c:657 POPT_ARG_NONE - `--human-readable=N` errors.
         assert!(parse_test_args(["--human-readable=0", "src/", "dst/"]).is_err());
         assert!(parse_test_args(["--human-readable=1", "src/", "dst/"]).is_err());
         assert!(parse_test_args(["--human-readable=2", "src/", "dst/"]).is_err());
@@ -3231,7 +3231,7 @@ mod human_readable_tests {
 
     #[test]
     fn no_human_readable_flag_is_raw() {
-        // upstream: options.c:627 sets human_readable = 0 (raw digits, width 11).
+        // upstream: options.c:657 sets human_readable = 0 (raw digits, width 11).
         let parsed = parse_test_args(["--no-human-readable", "src/", "dst/"]).expect("parse");
         assert_eq!(parsed.human_readable, Some(HumanReadableMode::Raw));
     }
@@ -3294,7 +3294,7 @@ mod msgs_stderr_tests {
 
     #[test]
     fn stderr_mode_accepts_upstream_prefixes() {
-        // upstream: options.c:2061-2078 OPT_STDERR accepts any non-empty prefix of
+        // upstream: options.c:2353-2370 OPT_STDERR accepts any non-empty prefix of
         // errors/all/client (strncmp), so e/err/al/cli all parse.
         for value in [
             "e", "err", "error", "errors", "a", "al", "all", "c", "cli", "client",
@@ -3328,7 +3328,7 @@ mod msgs_stderr_tests {
 mod dparam_tests {
     use super::*;
 
-    // `--dparam` is a daemon option (upstream options.c:872 `OPT_DAEMON`), so
+    // `--dparam` is a daemon option (upstream options.c:921 `OPT_DAEMON`), so
     // it parses only alongside `--daemon`.
     #[test]
     fn dparam_single() {
@@ -3421,7 +3421,7 @@ mod partial_progress_tests {
         assert!(parsed.partial);
     }
 
-    /// upstream: options.c:787-788, :1765-1773 - `-P` sets `do_progress`, and
+    /// upstream: options.c:834-835, :1997-2005 - `-P` sets `do_progress`, and
     /// only `--no-progress` clears it again.
     #[test]
     fn p_short_option_and_progress_order() {
@@ -3521,7 +3521,7 @@ mod alias_tests {
 
     #[test]
     fn old_dirs_is_independent_of_mkpath() {
-        // upstream: options.c:2378-2380 - --old-dirs forces recursion and is
+        // upstream: options.c:2774-2776 - --old-dirs forces recursion and is
         // unrelated to --mkpath, so an explicit --mkpath is preserved.
         let parsed = parse_test_args(["--mkpath", "--old-dirs", "src/", "dst/"]).expect("parse");
         assert!(parsed.mkpath);
@@ -3714,7 +3714,7 @@ mod name_level_tests {
 
     #[test]
     fn itemize_with_double_verbose_emits_unchanged() {
-        // upstream: generator.c:626 - INFO_GTE(NAME, 2) (set by -vv) forces the
+        // upstream: generator.c:672 - INFO_GTE(NAME, 2) (set by -vv) forces the
         // itemize line for unchanged entries, so `-ivv` must surface unchanged
         // dirs, files, and symlinks rather than capping at the updated-only level.
         let parsed = parse_test_args(["-i", "-vv", "src/", "dst/"]).expect("parse");
@@ -3832,7 +3832,7 @@ mod parsed_args_traits {
 /// Environment-derived option defaults (`RSYNC_ICONV`, `RSYNC_MAX_ALLOC`).
 ///
 /// These encode WHY the env defaults matter: upstream rsync seeds `--iconv`
-/// (options.c:1491-1492) and `--max-alloc` (options.c:2067-2071) from the
+/// (options.c:1740-1741) and `--max-alloc` (options.c:2395-2399) from the
 /// environment so a caller can configure them without repeating the flag.
 #[cfg(test)]
 mod env_option_defaults {
@@ -3843,7 +3843,7 @@ mod env_option_defaults {
 
     use platform::env::EnvGuard;
 
-    // upstream: options.c:1509-1510 - RSYNC_ICONV supplies the default --iconv
+    // upstream: options.c:1740-1741 - RSYNC_ICONV supplies the default --iconv
     // value when the option is absent; the transfer must honour it exactly as
     // if `--iconv=<value>` had been typed.
     #[test]
@@ -3856,7 +3856,7 @@ mod env_option_defaults {
         assert_eq!(parsed.iconv, Some(OsString::from("utf-8,latin1")));
     }
 
-    // upstream: options.c:1509-1510 - an explicit --iconv wins over the env.
+    // upstream: options.c:1740-1741 - an explicit --iconv wins over the env.
     #[test]
     fn explicit_iconv_overrides_rsync_iconv_env() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
@@ -3867,7 +3867,7 @@ mod env_option_defaults {
         assert_eq!(parsed.iconv, Some(OsString::from(".")));
     }
 
-    // upstream: options.c:1509 reads RSYNC_ICONV before popt parses argv, while
+    // upstream: options.c:1740 reads RSYNC_ICONV before popt parses argv, while
     // `protect_args` is still -1, so neither `-s` nor RSYNC_PROTECT_ARGS can
     // suppress it. Measured: rsync 3.5.2 `-s` with RSYNC_ICONV=BOGUS-CS fails
     // in iconv_open, proving the charset was applied.
@@ -3885,7 +3885,7 @@ mod env_option_defaults {
         assert_eq!(parsed.iconv, Some(OsString::from("utf-8,latin1")));
     }
 
-    // upstream: options.c:2103-2107 - RSYNC_MAX_ALLOC supplies the default cap
+    // upstream: options.c:2395-2399 - RSYNC_MAX_ALLOC supplies the default cap
     // when --max-alloc is absent.
     #[test]
     fn max_alloc_defaults_to_rsync_max_alloc_env() {
@@ -3896,7 +3896,7 @@ mod env_option_defaults {
         assert_eq!(parsed.max_alloc, Some(OsString::from("2G")));
     }
 
-    // upstream: options.c:2103 - an explicit --max-alloc wins over the env.
+    // upstream: options.c:2395 - an explicit --max-alloc wins over the env.
     #[test]
     fn explicit_max_alloc_overrides_rsync_max_alloc_env() {
         let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");

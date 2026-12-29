@@ -1,14 +1,14 @@
 //! Protocol version compatibility restrictions.
 //!
-//! Implements the feature-version checks from upstream `compat.c:665-721`.
+//! Implements the feature-version checks from upstream `compat.c:672-737`.
 //! After protocol setup completes, certain features require a minimum protocol
 //! version. This module validates those constraints and returns appropriate
 //! errors when features are incompatible with the negotiated protocol.
 //!
 //! # Upstream Reference
 //!
-//! - `compat.c:664-682` - Protocol < 30 restrictions (ACLs, xattrs)
-//! - `compat.c:690-720` - Protocol < 29 restrictions (fuzzy, inplace+basis, multi-basis, prune)
+//! - `compat.c:672-698` - Protocol < 30 restrictions (ACLs, xattrs)
+//! - `compat.c:706-737` - Protocol < 29 restrictions (fuzzy, inplace+basis, multi-basis, prune)
 
 use std::io;
 
@@ -53,12 +53,12 @@ pub struct ProtocolRestrictionFlags<'a> {
 ///
 /// # Upstream Reference
 ///
-/// - `compat.c:667-680` - `--acls` / `--xattrs` require protocol 30
+/// - `compat.c:683-696` - `--acls` / `--xattrs` require protocol 30
 ///   unless `local_server`
-/// - `compat.c:690-730` - `--fuzzy`, a basis dir with `--inplace`, several
+/// - `compat.c:705-746` - `--fuzzy`, a basis dir with `--inplace`, several
 ///   basis dirs, `--prune-empty-dirs` and `--delay-symlinks` require
 ///   protocol 29
-/// - `options.c:1468` `alt_dest_opt()` - a basis dir refusal names the
+/// - `options.c:1557` `alt_dest_opt()` - a basis dir refusal names the
 ///   alt-dest option that was given
 pub fn refuse_unsupported_options(
     protocol: ProtocolVersion,
@@ -118,7 +118,7 @@ mod tests {
 
     /// Upstream tests the options in source order, so the first one in use
     /// decides the line: with two `--link-dest` dirs and `--inplace` it is the
-    /// `--inplace` refusal (compat.c:700), not the count one (compat.c:708).
+    /// `--inplace` refusal (compat.c:716), not the count one (compat.c:724).
     #[test]
     fn first_upstream_check_in_use_wins() {
         let link = basis_dirs(ReferenceDirectoryKind::Link, 2);

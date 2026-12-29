@@ -15,7 +15,7 @@ pub(crate) struct RuntimeOptions {
     ///
     /// Deviation from upstream: upstream has no daemon-wide cap; its only
     /// limit is the per-module `max connections` that `rsync_module()` enforces
-    /// via `claim_connection()` (clientserver.c:791-800), whose error text this
+    /// via `claim_connection()` (clientserver.c:831-840), whose error text this
     /// reuses.
     max_connections: Option<NonZeroUsize>,
     pub(crate) modules: Vec<ModuleDefinition>,
@@ -30,7 +30,7 @@ pub(crate) struct RuntimeOptions {
     /// than picking one. The accept-loop interprets this as "iterate IPv6
     /// then IPv4, surface per-family bind failures as warnings, succeed as
     /// long as at least one family bound." See
-    /// `target/interop/upstream-src/rsync-3.5.2/socket.c:560-658`
+    /// `target/interop/upstream-src/rsync-3.5.3/socket.c:561-659`
     /// (`open_socket_in`) for the family-iteration loop oc-rsync reproduces.
     pub(crate) dual_stack: bool,
     bind_address_overridden: bool,
@@ -48,7 +48,7 @@ pub(crate) struct RuntimeOptions {
     /// Daemon-wide `timeout`, read as the GLOBAL value rather than a module
     /// default.
     ///
-    /// upstream: clientserver.c:1451 - `set_daemon_handshake_timeout(
+    /// upstream: clientserver.c:1535 - `set_daemon_handshake_timeout(
     /// daemon_handshake_timeout(-1))` bounds the pre-module handshake with
     /// `lp_timeout(-1)`, the global value, before any module is selected.
     /// `None` is upstream's `timeout <= 0`: no configured bound, so the phase
@@ -109,21 +109,21 @@ pub(crate) struct RuntimeOptions {
     /// Resolved numeric uid the daemon process should drop to after binding.
     ///
     /// upstream: daemon-parm.txt:6 `daemon uid`, resolved and applied per
-    /// connection in `start_daemon()` (clientserver.c:1509-1522). Deviation from
+    /// connection in `start_daemon()` (clientserver.c:1606-1619). Deviation from
     /// upstream: resolved from a username or numeric string at config load time;
     /// a name that does not resolve goes to `unresolved_daemon_id`.
     daemon_uid: Option<u32>,
     /// Resolved numeric gid the daemon process should drop to after binding.
     ///
     /// upstream: daemon-parm.txt:5 `daemon gid`, resolved and applied per
-    /// connection in `start_daemon()` (clientserver.c:1496-1508). Deviation from
+    /// connection in `start_daemon()` (clientserver.c:1593-1605). Deviation from
     /// upstream: resolved from a group name or numeric string at config load time;
     /// a name that does not resolve goes to `unresolved_daemon_id`.
     daemon_gid: Option<u32>,
     /// The `daemon gid` or `daemon uid` value that names no group or user,
     /// the gid taking precedence because upstream checks it first.
     ///
-    /// upstream: clientserver.c:1506-1532 `start_daemon()` resolves both per
+    /// upstream: clientserver.c:1593-1619 `start_daemon()` resolves both per
     /// connection, so a name that does not resolve leaves the daemon running
     /// and refuses every connection before the greeting.
     unresolved_daemon_id: Option<UnresolvedId>,
@@ -143,7 +143,7 @@ pub(crate) struct RuntimeOptions {
     socket_options_from_config: bool,
     /// `--sockopts`, which replaces the config's `socket options` entirely.
     ///
-    /// upstream: options.c:892 in `long_daemon_options`.
+    /// upstream: options.c:941 in `long_daemon_options`.
     sockopts: Option<String>,
     /// TCP Fast Open mode applied to the daemon listener and accepted
     /// client sockets. Defaults to [`TcpFastOpenMode::Auto`] which enables
@@ -158,12 +158,12 @@ pub(crate) struct RuntimeOptions {
     /// Addresses whose PROXY protocol header the daemon is willing to believe.
     ///
     /// upstream: daemon-parm.txt:9 `STRING proxy_protocol_hosts NULL`, a global.
-    /// Empty means trust nobody, not trust everybody (access.c:313-314).
+    /// Empty means trust nobody, not trust everybody (access.c:388-389).
     proxy_protocol_hosts: Vec<HostPattern>,
     /// Directory the daemon chroots into before serving connections.
     ///
     /// upstream: daemon-parm.txt:4 `STRING daemon_chroot NULL`, applied per
-    /// connection by `start_daemon()` (clientserver.c:1470-1495). Deviation from
+    /// connection by `start_daemon()` (clientserver.c:1566-1592). Deviation from
     /// upstream: oc chroots once, before the accept loop.
     daemon_chroot: Option<PathBuf>,
     detach: bool,
@@ -176,13 +176,13 @@ pub(crate) struct RuntimeOptions {
     /// `--dparam`/`-M` overrides (`name=value`), applied to every config file
     /// this daemon parses, including a SIGHUP reload.
     ///
-    /// upstream: options.c:1576-1586 collects them into `dparam_list`.
+    /// upstream: options.c:1808-1818 collects them into `dparam_list`.
     dparams: Vec<String>,
     /// CLI verbosity counter incremented per `-v` / `--verbose` flag.
     ///
-    /// upstream: options.c:898 - `{"verbose", 'v', POPT_ARG_NONE, 0, 'v', 0, 0}`
+    /// upstream: options.c:947 - `{"verbose", 'v', POPT_ARG_NONE, 0, 'v', 0, 0}`
     /// in `long_daemon_options`. Stacked `-vv` / `-vvv` increment the same
-    /// counter; `--no-verbose` / `--no-v` (options.c:892-893) reset it to zero.
+    /// counter; `--no-verbose` / `--no-v` (options.c:948-949) reset it to zero.
     pub(crate) verbosity: u8,
 }
 

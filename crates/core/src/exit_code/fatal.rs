@@ -21,12 +21,12 @@ use crate::message::{ProcessPhase, Role};
 /// A sending server is the sender throughout. A receiving server is the lone
 /// `Receiver` until `fork_point` is marked - through `setup_protocol()`, the
 /// file list, `get_local_name()` and do_recv()'s `--backup-dir` and
-/// `--temp-dir` checks (main.c:1036-1074) - and two processes after it. Of
+/// `--temp-dir` checks (main.c:1094-1133) - and two processes after it. Of
 /// those the receiver child reports the failures of its own commit path
-/// (receiver.c:545-548, :658-660, :679-681, :1296-1300, rsync.c:897-900); the
+/// (receiver.c:572-575, :690-692, :714-716, :1454-1458, rsync.c:956-959); the
 /// generator, the parent, reports everything else.
 ///
-/// upstream: rsync.c:987-995 who_am_i(), main.c:1077 do_recv()
+/// upstream: rsync.c:1074-1082 who_am_i(), main.c:1141 do_recv()
 #[must_use]
 pub fn server_who(role: ServerRole, fork_point: &ForkPoint, error: &io::Error) -> Role {
     let phase = if fork_point.total_read_at_fork().is_none() {
@@ -45,10 +45,10 @@ pub fn server_who(role: ServerRole, fork_point: &ForkPoint, error: &io::Error) -
 /// The exit code of a failure upstream reports as `rprintf(FERROR, cause)`
 /// followed by `exit_cleanup(code)`, or `None` for any other failure.
 ///
-/// upstream: xattrs.c:1253-1258 get_stat_xattr() (RERR_FILEIO),
-/// main.c:817-821 get_local_name() (RERR_FILEIO), main.c:1284-1287
+/// upstream: xattrs.c:1300-1305 get_stat_xattr() (RERR_FILEIO),
+/// main.c:871-875 get_local_name() (RERR_FILEIO), main.c:1398-1401
 /// do_server_recv() (RERR_SYNTAX), util2.c:73-80 my_alloc() (RERR_MALLOC),
-/// and every RERR_PROTOCOL refusal, e.g. exclude.c:1924-1926
+/// and every RERR_PROTOCOL refusal, e.g. exclude.c:1944-1946
 #[must_use]
 pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
     if metadata::is_corrupt_fake_super(error)
@@ -91,7 +91,7 @@ pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
 /// `rsync error: ... (code N) at ... [role=version]` trailer. Every line is
 /// newline-terminated.
 ///
-/// upstream: log.c:1025-1051 log_exit()
+/// upstream: log.c:1220-1246 log_exit()
 #[must_use]
 pub fn fatal_report_lines(
     error: &io::Error,
@@ -106,9 +106,9 @@ pub fn fatal_report_lines(
         .and_then(|inner| inner.downcast_ref::<protocol::ProtocolViolation>())
         .is_some_and(|violation| violation.cause_line().is_none());
     if let Some(failed) = DestRootMkdirError::of(error) {
-        // upstream: main.c:1248 - do_server_recv() runs get_local_name() before
-        // do_recv() forks, so `role` is the lone Receiver (rsync.c:987-995),
-        // and rsyserr() prefixes the program name (log.c:450-468).
+        // upstream: main.c:1362 - do_server_recv() runs get_local_name() before
+        // do_recv() forks, so `role` is the lone Receiver (rsync.c:1074-1082),
+        // and rsyserr() prefixes the program name (log.c:730-748).
         lines.push(
             format!(
                 "{}: [{role}] mkdir {} failed: {}\n",
@@ -119,20 +119,20 @@ pub fn fatal_report_lines(
             .into_bytes(),
         );
     } else if let Some(failed) = DestRootSelectError::of(error) {
-        // upstream: main.c:798-803 and :865-869 - the same get_local_name()
+        // upstream: main.c:847-852 and :919-923 - the same get_local_name()
         // call, so the same pre-fork role and rsyserr() program prefix as the
         // mkdir above.
         lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
     } else if let Some(failed) = FilesFromBaseError::of(error) {
-        // upstream: flist.c:2799-2803 send_file_list() - rsyserr() in the
+        // upstream: flist.c:2876-2880 send_file_list() - rsyserr() in the
         // sender, before the first file-list byte.
         lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
     } else if let Some(stop) = PerDirMergeStop::of(error) {
-        // upstream: exclude.c:1711-1716 - rsyserr() for a filter file that
+        // upstream: exclude.c:1729-1734 - rsyserr() for a filter file that
         // cannot be opened.
         lines.push(format!("{}: [{role}] {stop}\n", brand.client_program_name()).into_bytes());
     } else if let Some(failed) = PeerWriteError::of(error) {
-        // upstream: io.c:961-967 perform_io() - `rsyserr(FERROR_SOCKET, errno,
+        // upstream: io.c:1031-1037 perform_io() - `rsyserr(FERROR_SOCKET, errno,
         // "write error")` with `msgs2stderr = 1`, so the server's own stderr
         // carries it, under the role that wrote (who_am_i()).
         lines.push(
@@ -148,9 +148,9 @@ pub fn fatal_report_lines(
             protocol::ChoiceRefused,
         >,
     ) {
-        // upstream: compat.c:448-451 - setup_protocol() refuses the choice
+        // upstream: compat.c:452-455 - setup_protocol() refuses the choice
         // before do_server_recv()/do_server_sender() run, while who_am_i()
-        // still answers "server" (rsync.c:987-990).
+        // still answers "server" (rsync.c:1074-1077).
         role = Role::Server;
         lines.push(format!("{error}\n").into_bytes());
     } else if cause_line_exit_code(error).is_some() && !bare {
@@ -168,7 +168,7 @@ pub fn fatal_report_lines(
 /// Whether a forked receiver child exiting with `code` leaves its report
 /// unsent, so its generator meets end-of-file on the error pipe instead.
 ///
-/// upstream: cleanup.c:242-257 - only a code other than `RERR_SOCKETIO`,
+/// upstream: cleanup.c:262-277 - only a code other than `RERR_SOCKETIO`,
 /// `RERR_STREAMIO`, `RERR_SIGNAL1` and `RERR_TIMEOUT` sends `MSG_ERROR_EXIT`
 /// and flushes the queued messages (`io_flush(MSG_FLUSH)`).
 #[must_use]
@@ -183,7 +183,7 @@ pub const fn receiver_exit_is_unannounced(code: ExitCode) -> bool {
 /// receiver dies unannounced: the end-of-file whine naming the generator's
 /// own read count, then its `RERR_STREAMIO` trailer.
 ///
-/// upstream: io.c:299-303 whine_about_eof(), log.c:1025-1051 log_exit()
+/// upstream: io.c:305-309 whine_about_eof(), log.c:1220-1246 log_exit()
 #[must_use]
 pub fn generator_eof_report_lines(total_read: u64, brand: Brand) -> Vec<Vec<u8>> {
     let mut lines = vec![
@@ -215,8 +215,8 @@ mod tests {
     }
 
     /// WHY: a receiving server is one process, `Receiver`, until do_recv()
-    /// forks (main.c:1077, rsync.c:994), so a refusal from setup_protocol()
-    /// (compat.c:691-697 `--fuzzy requires protocol 29 or higher`) is never
+    /// forks (main.c:1141, rsync.c:1081), so a refusal from setup_protocol()
+    /// (compat.c:706-714 `--fuzzy requires protocol 29 or higher`) is never
     /// the generator's. Measured on 3.5.2: `[Receiver=3.5.2]` on a push to a
     /// remote-shell server and in a daemon's log, where oc said `[generator=`.
     #[test]
@@ -237,8 +237,8 @@ mod tests {
     }
 
     /// Once forked the generator, the parent, is the process left to report
-    /// (main.c:1142), and a sending server is the sender on either side of a
-    /// fork it never makes (rsync.c:991).
+    /// (main.c:1236), and a sending server is the sender on either side of a
+    /// fork it never makes (rsync.c:1078).
     #[test]
     fn after_the_fork_the_generator_reports_and_a_sender_never_changes() {
         let refusal = protocol::protocol_violation("refused");
@@ -255,7 +255,7 @@ mod tests {
     }
 
     /// A bare exit_cleanup(RERR_PROTOCOL) prints the code-2 trailer alone
-    /// (sender.c:409-411).
+    /// (sender.c:423-425).
     #[test]
     fn a_bare_protocol_exit_reports_the_trailer_alone() {
         let lines = fatal_report_lines(
@@ -344,7 +344,7 @@ mod tests {
     /// rsyserr()'s line and a trailer naming the unforked receiver, and exits
     /// RERR_FILEIO even for the EACCES its ErrorKind would grade 3.
     ///
-    /// upstream: main.c:817-821, main.c:1248, rsync.c:987-995
+    /// upstream: main.c:871-875, main.c:1362, rsync.c:1074-1082
     #[test]
     fn a_dest_root_mkdir_failure_reports_as_the_unforked_receiver() {
         // The errno a failed mkdir reports for a read-only parent.
@@ -376,7 +376,7 @@ mod tests {
 
     /// WHY: a server whose write to the client fails reports it on its own
     /// stderr as upstream does - `[role] write error: <errno>` under the role
-    /// that wrote, then the RERR_SOCKETIO trailer (io.c:961-967) - instead of
+    /// that wrote, then the RERR_SOCKETIO trailer (io.c:1031-1037) - instead of
     /// a bare trailer.
     #[cfg(unix)]
     #[test]

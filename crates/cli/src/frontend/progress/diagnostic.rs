@@ -23,7 +23,7 @@ thread_local! {
     // The workflow records its resolved `--8-bit-output` / `-8` decision here,
     // alongside `--msgs-to-stderr`, so the terminal render boundary escapes a
     // notice's bytes with the same rule upstream's `rwrite()` applies:
-    // log.c:425 `filtered_fwrite(f, buf, len, !allow_8bit_chars, 0, ...)`.
+    // log.c:691 `filtered_fwrite(f, buf, len, !allow_8bit_chars, 0, ...)`.
     // Defaults to false (no `-8`), which escapes every non-`isprint` byte -
     // upstream's default terminal behaviour.
     static EIGHT_BIT_OUTPUT: Cell<bool> = const { Cell::new(false) };
@@ -34,7 +34,7 @@ thread_local! {
 /// The workflow calls this once it has resolved the CLI flag so the terminal
 /// render boundary ([`render_diagnostic_events`], [`flush_diagnostics`]) escapes
 /// notice bytes with the correct `use_isprint` switch, mirroring upstream
-/// `rwrite()` -> `filtered_fwrite(.., !allow_8bit_chars, ..)` (log.c:425).
+/// `rwrite()` -> `filtered_fwrite(.., !allow_8bit_chars, ..)` (log.c:691).
 pub fn set_eight_bit_output(value: bool) {
     EIGHT_BIT_OUTPUT.with(|cell| cell.set(value));
 }
@@ -47,7 +47,7 @@ pub fn eight_bit_output() -> bool {
 
 /// The terminal escape style for a notice, honouring `--8-bit-output` / `-8`.
 ///
-/// upstream: log.c:499 `rwrite()` writes each FINFO/FERROR/FWARNING line through
+/// upstream: log.c:691 `rwrite()` writes each FINFO/FERROR/FWARNING line through
 /// `filtered_fwrite(f, buf, len, !allow_8bit_chars, 0, trailing_CR_or_NL)`, so
 /// the escape rule is the terminal one and the `use_isprint` switch is `-8`.
 fn terminal_escape_style() -> EscapeStyle {
@@ -60,7 +60,7 @@ fn terminal_escape_style() -> EscapeStyle {
 /// variant holds raw bytes that may not be UTF-8 - a filename operand that
 /// reached the notice channel through [`emit_info_bytes`](logging::emit_info_bytes).
 /// All three are the same thing to the sink: the buffer upstream `rwrite()`
-/// passes to `filtered_fwrite` (log.c:425), escaped once at the render boundary.
+/// passes to `filtered_fwrite` (log.c:691), escaped once at the render boundary.
 fn event_message_bytes(event: &DiagnosticEvent) -> &[u8] {
     match event {
         DiagnosticEvent::Info { message, .. } | DiagnosticEvent::Debug { message, .. } => {
@@ -87,29 +87,29 @@ pub fn msgs_to_stderr() -> bool {
 
 /// The client-side destination `rwrite()` picks for a given log code.
 ///
-/// upstream: log.c:349-514 `rwrite()`. The four outcomes are the stdout
-/// default (`FILE *f = ... : stdout`, log.c:272), the stderr override for the
-/// error and warning codes (log.c:337-343), the silent return taken by an
-/// FLOG message with no log destination (log.c:333-334), and the fatal
-/// "Bad logcode" default arm (log.c:352-354).
+/// upstream: log.c:545-709 `rwrite()`. The four outcomes are the stdout
+/// default (`FILE *f = ... : stdout`, log.c:548), the stderr override for the
+/// error and warning codes (log.c:606-612), the silent return taken by an
+/// FLOG message with no log destination (log.c:602-603), and the fatal
+/// "Bad logcode" default arm (log.c:621-623).
 /// The context every client-side stream decision is taken in.
 ///
-/// upstream: log.c:349 `rwrite()` is the sole chooser of a stream. The decision
+/// upstream: log.c:545 `rwrite()` is the sole chooser of a stream. The decision
 /// lives in `logging::message_stream` so that this renderer and every other
 /// diagnostic emitter share one implementation of the rule; a second copy here
 /// is what made #352 and #357 two separate bugs instead of one. This helper
 /// keeps the *inputs* to that rule equally singular.
 fn stream_context(msgs2stderr: bool) -> logging::StreamContext {
     logging::StreamContext {
-        // upstream: log.c:425 `if (quiet)` - the FINFO arm of rwrite() returns
+        // upstream: log.c:614 `if (quiet)` - the FINFO arm of rwrite() returns
         // without writing when quiet is set. Folding `--quiet` into
         // `verbose = 0` at parse time silences only the verbosity-gated
         // events; a notice upstream prints at DEFAULT verbosity - `skipping
-        // directory %s` (flist.c:1709), `skipping non-regular file "%s"` under
+        // directory %s` (flist.c:1772), `skipping non-regular file "%s"` under
         // `INFO_GTE(NONREG, 1)` - still reaches this renderer and has to be
         // suppressed here, where upstream suppresses it.
         quiet: logging::finfo_suppressed(),
-        // `Never` and `Default` select the same stream (log.c:272 keys on
+        // `Never` and `Default` select the same stream (log.c:548 keys on
         // `== 1`), so a caller that only knows the boolean loses nothing here.
         // The tri-state is available for callers that have it.
         msgs2stderr: if msgs2stderr {
@@ -179,7 +179,7 @@ pub fn partition_by_summary_stream(
 /// Error and warning codes go to stderr, info codes to stdout, and FLOG
 /// events are dropped, mirroring `rwrite()`. When `msgs2stderr` is true the
 /// stdout default becomes stderr, which upstream does by initialising `f` to
-/// stderr before the code switch (upstream: log.c:352).
+/// stderr before the code switch (upstream: log.c:548).
 ///
 /// # Arguments
 ///
@@ -191,7 +191,7 @@ pub fn partition_by_summary_stream(
 /// # Errors
 ///
 /// Returns an I/O error if writing to either stream fails, or if an event
-/// carries a code `rwrite()` rejects (upstream: log.c:432-434 exits
+/// carries a code `rwrite()` rejects (upstream: log.c:621-623 exits
 /// `RERR_MESSAGEIO`).
 pub fn render_diagnostic_events<O: Write, E: Write>(
     events: &[DiagnosticEvent],
@@ -209,7 +209,7 @@ pub fn render_diagnostic_events<O: Write, E: Write>(
         // String variants carry valid UTF-8, whose bytes are equally the buffer
         // upstream `rwrite()` hands to `filtered_fwrite`.
         let message = event_message_bytes(event);
-        // upstream: log.c:499 rwrite() -> filtered_fwrite escapes the whole line
+        // upstream: log.c:691 rwrite() -> filtered_fwrite escapes the whole line
         // to the terminal before the trailing newline, so a control byte cannot
         // forge a line or drive the terminal (CWE-117) and a non-UTF-8 filename
         // byte reaches the fd verbatim under `-8`. Escape once, here, at the sink.
@@ -225,7 +225,7 @@ pub fn render_diagnostic_events<O: Write, E: Write>(
             }
             Ok(logging::MessageStream::LogOnly | logging::MessageStream::Suppressed) => {}
             Err(_) => {
-                // upstream: log.c:432-434 reports the bad code on stderr and
+                // upstream: log.c:621-623 reports the bad code on stderr and
                 // exits RERR_MESSAGEIO. A renderer cannot exit, so it reports
                 // and hands the failure back to its caller.
                 writeln!(err, "Bad logcode in rwrite(): {}", code.as_u8())?;
@@ -248,7 +248,7 @@ static LIVE_STDIO: AtomicBool = AtomicBool::new(false);
 ///
 /// Called by the `oc-rsync` binary before [`crate::run`], so a remote
 /// transfer writes each diagnostic as it is produced, as upstream's
-/// `rwrite()` does (log.c:272-373).
+/// `rwrite()` does (log.c:548-642).
 pub fn enable_live_stdio() {
     LIVE_STDIO.store(true, Ordering::Relaxed);
 }
@@ -256,7 +256,7 @@ pub fn enable_live_stdio() {
 /// The client's live diagnostic sink: every event goes to stdout or stderr,
 /// one write per line, at the moment it is produced.
 ///
-/// upstream: log.c:494-501 rwrite() - `filtered_fwrite()` then `fflush()` for
+/// upstream: log.c:686-695 rwrite() - `filtered_fwrite()` then `fflush()` for
 /// each line, so a line never waits for the next one.
 struct StdioSink {
     msgs_to_stderr: bool,
@@ -272,7 +272,7 @@ impl logging::DiagnosticSink for StdioSink {
             Ok(logging::MessageStream::Stderr) => Some(true),
             Ok(logging::MessageStream::LogOnly | logging::MessageStream::Suppressed) => None,
             Err(_) => {
-                // upstream: log.c:432-434 reports the bad code on stderr.
+                // upstream: log.c:621-623 reports the bad code on stderr.
                 let _ = writeln!(io::stderr(), "Bad logcode in rwrite(): {}", code.as_u8());
                 None
             }
@@ -325,9 +325,9 @@ impl Drop for LiveDiagnostics {
 /// ahead of a line it prints itself, while the rest stay buffered for the
 /// post-hoc listing; dropping it ends that.
 ///
-/// upstream: flist.c:2975 prints `skipping directory` on stdout and
-/// flist.c:2956 a failed `link_stat` on stderr from one operand loop, each
-/// flushed as written (log.c:499-501), so the two streams share one order.
+/// upstream: flist.c:3062 prints `skipping directory` on stdout and
+/// flist.c:3038 a failed `link_stat` on stderr from one operand loop, each
+/// flushed as written (log.c:691-695), so the two streams share one order.
 pub(crate) struct FlushableDiagnostics {
     installed: bool,
 }
@@ -431,7 +431,7 @@ mod tests {
         assert!(stderr.is_empty());
     }
 
-    /// upstream: log.c:417-423 - FWARNING (and every error code) overrides the
+    /// upstream: log.c:606-612 - FWARNING (and every error code) overrides the
     /// stdout default with `f = stderr`. stdout and stderr are distinct
     /// observables: a warning on stdout corrupts `--out-format` output for a
     /// caller that redirects the two streams separately.
@@ -489,8 +489,8 @@ mod tests {
         );
     }
 
-    /// upstream: log.c:383-388 simplify FERROR_SOCKET and FERROR_UTF8 to
-    /// FERROR before the switch, and log.c:337-343 routes FERROR_XFER and
+    /// upstream: log.c:579-584 simplify FERROR_SOCKET and FERROR_UTF8 to
+    /// FERROR before the switch, and log.c:606-612 routes FERROR_XFER and
     /// FERROR alongside FWARNING to stderr.
     #[test]
     fn test_every_error_code_renders_to_stderr() {
@@ -521,7 +521,7 @@ mod tests {
         }
     }
 
-    /// upstream: log.c:390-391 rewrites FCLIENT to FINFO, so it keeps the
+    /// upstream: log.c:586-587 rewrites FCLIENT to FINFO, so it keeps the
     /// stdout default rather than falling into the "Bad logcode" arm.
     #[test]
     fn test_client_coded_event_renders_to_stdout() {
@@ -541,7 +541,7 @@ mod tests {
         assert!(stderr.is_empty());
     }
 
-    /// upstream: log.c:432-434 reports an unaccepted code on stderr and exits
+    /// upstream: log.c:621-623 reports an unaccepted code on stderr and exits
     /// RERR_MESSAGEIO. The renderer reports and fails instead of quietly
     /// printing the message to stdout.
     #[test]
@@ -635,7 +635,7 @@ mod tests {
     }
 
     /// `--msgs-to-stderr` moves the stdout-bound codes only; a warning was
-    /// already on stderr and stays there (upstream: log.c:352 initialises `f`
+    /// already on stderr and stays there (upstream: log.c:548 initialises `f`
     /// to stderr, and the switch's `f = stderr` is then a no-op).
     #[test]
     fn test_msgs2stderr_does_not_move_warnings_to_stdout() {

@@ -25,15 +25,15 @@ use std::path::Path;
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:1790-1797` `make_file()` - opens the device and calls
+/// - `flist.c:1859-1866` `make_file()` - opens the device and calls
 ///   `get_device_size()` when a `--copy-devices` entry reports `st_size == 0`.
-/// - `flist.c:1936-1948` `get_device_size()` - `lseek(fd, 0, SEEK_END)`.
+/// - `flist.c:2009-2021` `get_device_size()` - `lseek(fd, 0, SEEK_END)`.
 #[cfg(unix)]
 pub fn device_readable_size(path: &Path) -> io::Result<u64> {
     use std::io::{Seek, SeekFrom};
 
     let mut file = std::fs::File::open(path)?;
-    // upstream: flist.c:1942 - lseek(fd, 0, SEEK_END). Authoritative on Linux.
+    // upstream: flist.c:2011 - lseek(fd, 0, SEEK_END). Authoritative on Linux.
     let via_seek = file.seek(SeekFrom::End(0)).unwrap_or(0);
     if via_seek > 0 {
         return Ok(via_seek);

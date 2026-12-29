@@ -81,7 +81,7 @@ impl DestinationRoot {
     /// The receiver hands in its destination sandbox's cache: both resolve
     /// the same root-relative parents beneath the same pinned root, so
     /// sharing it opens each parent once rather than once per consumer.
-    /// upstream: `syscall.c:3926-3939` `held_dfd_for()` - one held parent
+    /// upstream: `syscall.c:4416-4433` `held_dfd_for()` - one held parent
     /// serves every per-entry operation.
     #[cfg(unix)]
     #[must_use]
@@ -116,8 +116,8 @@ impl DestinationRoot {
     /// across consecutive calls for the same `tail`, so a run of files in one
     /// directory resolves it once. A directory swapped for a symlink after it
     /// was resolved keeps resolving to the held inode, as upstream's held
-    /// dirfd does. upstream: syscall.c:3770-3788 and `dpc_dir_fd()`
-    /// (syscall.c:3812).
+    /// dirfd does. upstream: syscall.c:4189-4207 and `dpc_dir_fd()`
+    /// (syscall.c:4238).
     ///
     /// When that walk may have met a symlink
     /// ([`fast_io::nofollow_open_may_be_symlink`]), `tail` is resolved again with
@@ -130,13 +130,13 @@ impl DestinationRoot {
     /// resolving to the held inode. Resolving any other `tail` without a
     /// symlink releases it, as upstream's cache drops a divergent tail.
     ///
-    /// upstream: rsync.c:549 `set_file_attrs()` takes the entry's parent from
-    /// `held_dfd_for()` (syscall.c:3926); `dpc_dir_fd()` (syscall.c:3812-3883)
+    /// upstream: rsync.c:556 `set_file_attrs()` takes the entry's parent from
+    /// `held_dfd_for()` (syscall.c:4416); `dpc_dir_fd()` (syscall.c:4238-4324)
     /// resolves each new component with `ds_descend()`, which treats a
     /// `NOFOLLOW_HIT_SYMLINK()` errno and `ENOTDIR` alike as a possible
-    /// symlink (syscall.c:3135), follows an
-    /// in-tree one (syscall.c:3173) and holds the directory it reached
-    /// (syscall.c:3873-3880).
+    /// symlink (syscall.c:3538), follows an
+    /// in-tree one (syscall.c:3576) and holds the directory it reached
+    /// (syscall.c:4310-4317).
     #[cfg(unix)]
     pub(crate) fn held_dir_beneath(&self, tail: &Path) -> std::io::Result<Arc<OwnedFd>> {
         if let Some(followed) = self.followed.get(tail) {
@@ -165,7 +165,7 @@ impl DestinationRoot {
     ///   change_dir() open_no_attacker_symlinks_dirfd().
     /// - Daemon-served: the module root is opened as the operator's, and the
     ///   peer's remainder is walked beneath it on every platform the way
-    ///   upstream's `ds_descend()` walks it (syscall.c:3103): a relative
+    ///   upstream's `ds_descend()` walks it (syscall.c:3506): a relative
     ///   in-tree symlink is followed, an absolute target or a climb above the
     ///   module is refused (`ELOOP`).
     #[cfg(unix)]
@@ -251,9 +251,9 @@ mod tests {
     }
 
     /// `dst/a -> real` is followed to `real/b`, as upstream's
-    /// set_file_attrs() takes the parent from held_dfd_for() (rsync.c:549,
-    /// syscall.c:3926), whose ds_descend() walks a relative in-tree symlink
-    /// (syscall.c:3173): times and mode land on the file the operator sees.
+    /// set_file_attrs() takes the parent from held_dfd_for() (rsync.c:556,
+    /// syscall.c:4416), whose ds_descend() walks a relative in-tree symlink
+    /// (syscall.c:3576): times and mode land on the file the operator sees.
     #[test]
     fn a_relative_in_tree_directory_symlink_is_followed() {
         let (_keep, root) = root_with_link("real");
@@ -269,7 +269,7 @@ mod tests {
     }
 
     /// An absolute target and a `..` climb above the root are escapes:
-    /// ds_descend() refuses both with ELOOP (syscall.c:3165-3168, :3107-3110).
+    /// ds_descend() refuses both with ELOOP (syscall.c:3568-3571, :3510-3513).
     #[test]
     fn an_escaping_directory_symlink_is_refused() {
         for target in ["../outside", "real/../../outside"] {
@@ -302,7 +302,7 @@ mod tests {
 
     /// A run of files below a followed link walks it once: upstream's
     /// dpc_dir_fd() reuses the held directory for an unchanged tail
-    /// (syscall.c:3854) instead of walking the link again per file.
+    /// (syscall.c:4289) instead of walking the link again per file.
     #[test]
     fn a_followed_directory_is_held_across_a_run() {
         let (_keep, root) = root_with_link("real");
@@ -313,7 +313,7 @@ mod tests {
     }
 
     /// `a` re-pointed outside the tree after the walk: upstream keeps using
-    /// the held directory (syscall.c:3873-3880), so the next file of the run still
+    /// the held directory (syscall.c:4310-4317), so the next file of the run still
     /// lands in `real/b` and nothing outside is touched. Once a symlink-free
     /// tail has been resolved the slot is released, and the escaping link is
     /// judged afresh and refused with ELOOP.
@@ -343,7 +343,7 @@ mod tests {
 
     /// `a` replaced by a real directory after the walk: upstream reuses the
     /// held directory for an unchanged tail by name, with no syscall
-    /// (syscall.c:3854), so the run keeps writing to `real/b` rather than
+    /// (syscall.c:4289), so the run keeps writing to `real/b` rather than
     /// re-resolving to the new `a/b`.
     #[test]
     fn a_link_replaced_by_a_directory_keeps_the_held_directory() {

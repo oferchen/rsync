@@ -1,14 +1,14 @@
-//! Nextest port of upstream `testsuite/delay-updates_test.py` (local-copy leg).
+//! Nextest port of upstream `testsuite/tests/transfer/delay-updates.py` (local-copy leg).
 //!
 //! Upstream test source:
-//! `testsuite/delay-updates_test.py`.
+//! `testsuite/tests/transfer/delay-updates.py`.
 //!
 //! # Background
 //!
 //! `--delay-updates` stages every updated file under a `.~tmp~` scratch
 //! directory in the destination and only renames them into place at the end of
 //! the transfer, so an interrupted run never leaves half-written files visible.
-//! Upstream's delay-updates_test.py runs `rsync -aiv --delay-updates` and
+//! Upstream's delay-updates.py runs `rsync -aiv --delay-updates` and
 //! `checkit()` confirms the destination matches - and, implicitly, that the
 //! `.~tmp~` staging directory does not survive a successful run.
 //!
@@ -33,10 +33,10 @@
 //!
 //! # Upstream References
 //!
-//! - `testsuite/delay-updates_test.py` - the upstream script this file ports.
-//! - `receiver.c:1318-1333` - `--delay-updates` finishes each file into
-//!   `partialptr` under `.~tmp~`; `receiver.c:701-736 handle_delayed_updates()`
-//!   renames them all into place once phase 2 ends (`receiver.c:874-875`).
+//! - `testsuite/tests/transfer/delay-updates.py` - the upstream script this file ports.
+//! - `receiver.c:1478-1493` - `--delay-updates` finishes each file into
+//!   `partialptr` under `.~tmp~`; `receiver.c:746-783 handle_delayed_updates()`
+//!   renames them all into place once phase 2 ends (`receiver.c:948-949`).
 
 #![cfg(unix)]
 

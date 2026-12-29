@@ -21,7 +21,7 @@ pub(crate) enum DeltaBasis {
 impl DeltaBasis {
     /// Whether the scan may only match blocks the writer has not yet
     /// overwritten, preferring a block at its own offset. upstream:
-    /// sender.c:637-638 `updating_basis_file = ... || (inplace &&
+    /// sender.c:688-689 `updating_basis_file = ... || (inplace &&
     /// fnamecmp_type == FNAMECMP_FNAME)` - false for a backup basis.
     pub(crate) const fn updating_basis_file(self) -> bool {
         matches!(self, Self::UpdatedInPlace)
@@ -29,7 +29,7 @@ impl DeltaBasis {
 
     /// Whether the writer rewrites the destination in place, so a block already
     /// at its own offset is skipped rather than written and the file is
-    /// truncated to its new length. upstream: receiver.c:1155-1157
+    /// truncated to its new length. upstream: receiver.c:1296-1298
     /// `updating_basis_or_equiv = one_inplace || (inplace && (fnamecmp == fname
     /// || fnamecmp_type == FNAMECMP_BACKUP))`.
     pub(crate) const fn writes_in_place(self) -> bool {
@@ -39,10 +39,10 @@ impl DeltaBasis {
     /// Opens the basis for reading.
     ///
     /// A basis in the destination tree is opened by its name below the pinned
-    /// destination (receiver.c:1086-1093). An alternate-basis file is an
+    /// destination (receiver.c:1225-1230). An alternate-basis file is an
     /// operator path: its parents go through the ownership walk and its leaf is
     /// never followed, the same rules `basis_stat` applied when it was chosen
-    /// (receiver.c:1094-1103, the "operator-supplied basis" arm).
+    /// (receiver.c:1231-1240, the "operator-supplied basis" arm).
     pub(crate) fn open(self, path: &Path) -> io::Result<fs::File> {
         match self {
             #[cfg(unix)]
@@ -61,9 +61,9 @@ pub(super) struct SparseCopy<'state> {
 
 /// The two whole-file sums that decide whether a delta pass verified.
 ///
-/// upstream: the sender sums every byte of the file it sends (match.c:431-499
+/// upstream: the sender sums every byte of the file it sends (match.c:450-522
 /// `sum_update()`), the receiver every byte it puts in the output
-/// (receiver.c:300-371 `receive_data()`), and receiver.c:534 fails the file
+/// (receiver.c:495-728 `receive_data()`), and receiver.c:561 fails the file
 /// when they differ. On a local copy literals are the source's own bytes, so
 /// the sums differ only when a block the truncated strong sum matched holds
 /// different basis bytes - upstream's false match.
@@ -178,7 +178,7 @@ fn batch_sum_head(index: &DeltaSignatureIndex) -> Result<protocol::wire::SumHead
 /// otherwise-matching block is punched into a hole instead of being seeked over
 /// with the rest of the block - that is precisely what `--inplace --sparse`
 /// relies on to keep a hole-y basis file sparse.
-/// upstream: fileio.c:294-308 skip_matched() - `if (sparse_files > 0)
+/// upstream: fileio.c:312-326 skip_matched() - `if (sparse_files > 0)
 /// write_file(fd, 1 /*use_seek*/, offset, buf, len)`, else flush + lseek.
 fn consume_matched_in_place(
     writer: &mut fs::File,
@@ -205,8 +205,8 @@ fn consume_matched_in_place(
 /// zero run and flushes that run from the current position. Seeking there
 /// would start the run late and shift every following byte by its length.
 ///
-/// upstream: receiver.c:579 `write_file()` issues no lseek between tokens;
-/// fileio.c:85 `flush_sparse_hole()` flushes from the current position.
+/// upstream: receiver.c:606 `write_file()` issues no lseek between tokens;
+/// fileio.c:88 `flush_sparse_hole()` flushes from the current position.
 fn seek_inplace_writer(
     writer: &mut fs::File,
     output_position: u64,
@@ -282,8 +282,8 @@ impl CopyContext<'_> {
         // (`executor::file::comparison::build_delta_signature`); these are the
         // sender-half milestones for this file.
         // Order matches upstream's local run, which is a real sender talking to
-        // a real receiver over a socketpair: sender.c:762-765, :768-769, then
-        // match.c:436-437, then match.c:180-182, :199-202.
+        // a real receiver over a socketpair: sender.c:859-862, :867-868, then
+        // match.c:491-492, then match.c:201-203, :220-223.
         matching::trace_deltasum::trace_send_files_mapped(&source.display(), total_size);
         matching::trace_deltasum::trace_calling_match_sums(&source.display());
         matching::trace_deltasum::trace_built_hash_table();
@@ -293,14 +293,14 @@ impl CopyContext<'_> {
             total_size,
             index.block_count() as u64,
         );
-        // upstream: receiver.c:514-517 - the receiver half maps the same basis.
+        // upstream: receiver.c:541-544 - the receiver half maps the same basis.
         // Upstream prints this only once its receiver process reaches
         // `receive_data()`, i.e. AFTER the sender's counters; oc's fused loop
         // opens the basis here, before the scan, so this is the position at
         // which the statement is actually true.
         matching::trace_deltasum::trace_recv_mapped(&relative.display(), total_size);
 
-        // upstream: match.c:135 - the `match at` line reports `n`, the gap since
+        // upstream: match.c:142 - the `match at` line reports `n`, the gap since
         // the previous match, so this tracks the end of that match rather than
         // the write cursor.
         let mut last_match = 0u64;
@@ -314,28 +314,28 @@ impl CopyContext<'_> {
         })?);
         let mut total_bytes = 0u64;
         let mut literal_bytes = 0u64;
-        // upstream: match.c:431 match_sums() zeroes the per-file counters
+        // upstream: match.c:450 match_sums() zeroes the per-file counters
         // before scanning; the loop tallies confirmed matches inline, and
         // hash_hits/false_alarms come from replaying upstream's own hash table
-        // while the `-vv` `total:` line (match.c:480 match_report()) reports
+        // while the `-vv` `total:` line (match.c:539 match_report()) reports
         // them.
         let mut replay = matching::trace_deltasum::counters_reported()
             .then(|| UpstreamHashTable::new(index, updating_basis_file));
         let mut file_matches = 0u64;
         // Accumulated where matches are produced, never derived from
-        // `total_size - literal_bytes`. upstream: match.c:144 `matched()` is the
+        // `total_size - literal_bytes`. upstream: match.c:151 `matched()` is the
         // only place `stats.matched_data` grows, so a byte counts as matched
         // exactly when a block match emitted it - bytes that are neither
         // literal nor matched (the prefix an append skips over) count as
-        // neither. upstream: match.c:466-467 sets `last_match = s->flength;
+        // neither. upstream: match.c:485-486 sets `last_match = s->flength;
         // s->count = 0;` so append mode never reaches `matched()` at all.
         let mut matched_bytes = 0u64;
         let mut sparse_state = SparseWriteState::default();
         sparse_state.set_preallocated_len(preallocated_len);
         // Dense writes are credited here; under --sparse the sparse writer
         // credits its own data spans. In-place matched blocks that already sit
-        // at their offset are never credited. upstream: receiver.c:489 resets
-        // the tracker per file; fileio.c:251 counts each non-seek write_file().
+        // at their offset are never credited. upstream: receiver.c:515 resets
+        // the tracker per file; fileio.c:269 counts each non-seek write_file().
         let mut touched = BlockTouchTracker::new();
         let mut window: VecDeque<u8> = VecDeque::with_capacity(index.block_length());
         let mut pending_literals = Vec::with_capacity(index.block_length());
@@ -347,7 +347,7 @@ impl CopyContext<'_> {
         let mut buffer_pos = 0usize;
         // How many source bytes this loop may still read. upstream sizes its one
         // mover from the fstat of the OPENED handle - `do_fstat(fd, &st)`
-        // (sender.c:730) feeding `map_file(fd, st.st_size, ...)` (sender.c:759)
+        // (sender.c:790) feeding `map_file(fd, st.st_size, ...)` (sender.c:852)
         // - so a tail appended after that stat is never mapped and never sent.
         //
         // `total_bytes` cannot serve as the counter here: it tallies bytes
@@ -426,7 +426,7 @@ impl CopyContext<'_> {
             }
 
             let mut digest = rolling.digest();
-            // upstream: match.c:214-217 - the per-offset rolling sum.
+            // upstream: match.c:233-236 - the per-offset rolling sum.
             let mut scan_offset = total_bytes.saturating_add(pending_literals.len() as u64);
             matching::trace_deltasum::trace_scan_offset(scan_offset, digest.sum2(), digest.sum1());
             if let Some(replay) = replay.as_mut() {
@@ -452,7 +452,7 @@ impl CopyContext<'_> {
                     &same_offset,
                     &mut unlinked,
                 );
-                // upstream: match.c:338-345 - `want_i` only overrides a match
+                // upstream: match.c:357-364 - `want_i` only overrides a match
                 // the chain found.
                 let hint = chain.and(want_i).filter(|&hint| hint_matches(hint));
                 (hint.or(chain), weak, hint)
@@ -464,7 +464,7 @@ impl CopyContext<'_> {
                 };
                 (matched, weak, hint)
             };
-            // upstream: match.c:290-334 - under --inplace the block at the
+            // upstream: match.c:309-353 - under --inplace the block at the
             // match's own offset wins, and an all-zero window off a boundary
             // is realigned onto the next boundary's matching block.
             if updating_basis_file && matched_block.is_some() {
@@ -473,7 +473,7 @@ impl CopyContext<'_> {
                     matching::InplaceAlignment::Keep => {}
                     matching::InplaceAlignment::Aligned(block) => matched_block = Some(block),
                     matching::InplaceAlignment::Realign { block, skip } => {
-                        // upstream: match.c:300 `aligned_offset + l <= len` -
+                        // upstream: match.c:319 `aligned_offset + l <= len` -
                         // peek the bytes past the window without consuming them.
                         if buffer_len - buffer_pos < skip {
                             read_buffer.copy_within(buffer_pos..buffer_len, 0);
@@ -517,7 +517,7 @@ impl CopyContext<'_> {
                                 scan_offset += skip as u64;
                                 matched_block = Some(block);
                             } else {
-                                // upstream: match.c:302-307 moved `i` to the
+                                // upstream: match.c:321-326 moved `i` to the
                                 // boundary block; `check_want_i` may prefer the hint.
                                 matched_block = Some(hint.unwrap_or(block));
                             }
@@ -537,7 +537,7 @@ impl CopyContext<'_> {
                 if let Some(replay) = replay.as_mut() {
                     replay.mark_same_offset(block_index, scan_offset);
                 }
-                // upstream: match.c:271-275 then :133-138
+                // upstream: match.c:290-294 then :140-145
                 matching::trace_deltasum::trace_potential_match(
                     scan_offset,
                     block_index as u64,
@@ -592,7 +592,7 @@ impl CopyContext<'_> {
                 let matched = MatchedBlock::new(block, index.block_length());
                 let basis_offset = matched.offset();
 
-                // upstream: receiver.c:625-630 - the receiver half reports
+                // upstream: receiver.c:652-657 - the receiver half reports
                 // every matched block it applies: the basis offset it reads
                 // from, the output offset it lands at, and ` (seek)` when the
                 // in-place fast path means the bytes are already correct. The
@@ -606,7 +606,7 @@ impl CopyContext<'_> {
                     writes_in_place && basis_offset == output_position,
                 );
 
-                // upstream: receiver.c:640-645. The skip-fast-path only fires
+                // upstream: receiver.c:667-672. The skip-fast-path only fires
                 // when basis offset == output position. For any other matched
                 // block (re-ordered content, inserted prefix, ...) copy the
                 // basis bytes to the current write offset just like upstream
@@ -633,7 +633,7 @@ impl CopyContext<'_> {
                     // The skipped bytes are already correct here, but the sender still
                     // sent this match, so the batch and the byte tally record it.
                     // upstream: match.c:matched() sends every match token; the receiver's
-                    // skip_matched() (receiver.c:641) is local to the receiving side.
+                    // skip_matched() (receiver.c:668) is local to the receiving side.
                     self.write_batch_block_match_token(
                         matched.descriptor().index() as u32,
                         &scratch[..block_len],
@@ -764,13 +764,13 @@ impl CopyContext<'_> {
         //
         // Upstream reaches this block by shrinking the rolling window: once
         // `offset + k >= len` there is no next byte to add, so `more` is false
-        // and `k` decrements on every step (`match.c:354`, `match.c:364`). Its
+        // and `k` decrements on every step (`match.c:409`, `match.c:419`). Its
         // scan runs to `end = len + 1 - s->sums[s->count-1].len`
-        // (`match.c:199`) - bounded by the LAST block's length, not by
+        // (`match.c:218`) - bounded by the LAST block's length, not by
         // `blength` - so the window keeps narrowing until it is exactly as long
         // as that final short block. Only then does the candidate pass
         // `l = MIN(blength, len-offset); if (l != s->sums[i].len) continue;`
-        // (`match.c:254-256`), because a short block is the only one whose
+        // (`match.c:267-278`), because a short block is the only one whose
         // recorded length is below `blength`.
         //
         // Probing whatever the loop happened to leave behind fails twice over.
@@ -799,7 +799,7 @@ impl CopyContext<'_> {
         // with exactly that many bytes left - an identical source, where every
         // full block matches. A fixture built that way passes either way.
         // The window left here was never probed; upstream probes it, shrinking
-        // byte by byte (match.c:362-364).
+        // byte by byte (match.c:417-419).
         if let Some(replay) = replay.as_mut() {
             let halves: [&[u8]; 2] = window.as_slices().into();
             let tail_offset = total_bytes.saturating_add(pending_literals.len() as u64);
@@ -835,7 +835,7 @@ impl CopyContext<'_> {
                     if !second.is_empty() {
                         rolling.update(second);
                     }
-                    // upstream: match.c:240-247 - under --inplace a block the
+                    // upstream: match.c:259-266 - under --inplace a block the
                     // scan has passed is out of the chain unless it was matched
                     // at its own offset; the short final block is no exception.
                     let tail_offset = total_bytes.saturating_add(pending_literals.len() as u64);
@@ -855,7 +855,7 @@ impl CopyContext<'_> {
         if let Some(block_index) = tail_matched_block {
             // A matched trailing partial block is one confirmed match.
             file_matches = file_matches.saturating_add(1);
-            // upstream: match.c:271-275 then :133-138 - the short final block is
+            // upstream: match.c:290-294 then :140-145 - the short final block is
             // reported like any other match, with its own shorter length. Its
             // source offset is the scan cursor: everything before it has either
             // been emitted or is sitting in `pending_literals`.
@@ -912,7 +912,7 @@ impl CopyContext<'_> {
             let matched = MatchedBlock::new(block, index.block_length());
             let basis_offset = matched.offset();
 
-            // upstream: receiver.c:625-630 - as in the main loop, the applied
+            // upstream: receiver.c:652-657 - as in the main loop, the applied
             // short final block is reported with its true length.
             matching::trace_deltasum::trace_recv_chunk(
                 block.index(),
@@ -942,7 +942,7 @@ impl CopyContext<'_> {
                 // The skipped bytes are already correct here, but the sender still
                 // sent this match, so the batch and the byte tally record it.
                 // upstream: match.c:matched() sends every match token; the receiver's
-                // skip_matched() (receiver.c:641) is local to the receiving side.
+                // skip_matched() (receiver.c:668) is local to the receiving side.
                 self.write_batch_block_match_token(
                     matched.descriptor().index() as u32,
                     &scratch[..block_len],
@@ -1067,10 +1067,10 @@ impl CopyContext<'_> {
         // The loop stops at whatever EOF the source presented, so a source that
         // shrank after it was sized leaves `total_bytes` below the length this
         // transfer was sized from. That is upstream's `map_ptr()` read returning
-        // 0 with the window unfilled (fileio.c:401-407), which `unmap_file()`
+        // 0 with the window unfilled (fileio.c:525-531), which `unmap_file()`
         // hands back as `ENODATA` and the sender reports as one
         // `read errors mapping %s` line plus `io_error |= IOERR_GENERAL`
-        // (sender.c:789-797) - `RERR_PARTIAL` (23) at the end of the run.
+        // (sender.c:886-894) - `RERR_PARTIAL` (23) at the end of the run.
         //
         // Upstream has a single mover for every transfer, so the diagnosis is
         // unconditional there. Here it is the fourth content path to need the
@@ -1084,11 +1084,11 @@ impl CopyContext<'_> {
             total_size.saturating_sub(initial_bytes),
         );
 
-        // upstream: match.c:477-478, :468-471 - the scan-complete marker and the
+        // upstream: match.c:496-497, :527-530 - the scan-complete marker and the
         // per-file counters. The local loop writes the reconstructed file
         // directly, so it never computes or transfers a whole-file checksum:
-        // upstream's `sending file_sum` (match.c:501) and `got file_sum`
-        // (receiver.c:688) have no analogue here and are deliberately absent
+        // upstream's `sending file_sum` (match.c:524) and `got file_sum`
+        // (receiver.c:723) have no analogue here and are deliberately absent
         // rather than faked.
         matching::trace_deltasum::trace_done_hash_search();
         let probe = replay.as_ref().map_or_default(UpstreamHashTable::counters);
@@ -1098,7 +1098,7 @@ impl CopyContext<'_> {
             file_matches,
         );
 
-        // upstream: match.c:510-512 folds the per-file counters into the run
+        // upstream: match.c:533-535 folds the per-file counters into the run
         // totals after match_sums() returns; do the same so the end-of-run
         // `-vv` `total:` line reports cumulative figures.
         self.summary.record_delta_probe(file_matches, probe);
@@ -1137,7 +1137,7 @@ impl CopyContext<'_> {
         self.enforce_timeout()?;
         self.note_literal();
 
-        // upstream: receiver.c:568-571 - a local transfer runs a real receiver
+        // upstream: receiver.c:595-598 - a local transfer runs a real receiver
         // over a socketpair, so it reports every literal run it applies. This
         // fused loop writes the same run at the same output offset, so it is the
         // one place the local path can say it honestly.
@@ -1183,7 +1183,7 @@ impl CopyContext<'_> {
 
         // The token references a basis block by index, so the sum_head this
         // file reserved must already describe that block. Anything else is the
-        // stream upstream aborts on at receiver.c:587-589.
+        // stream upstream aborts on at receiver.c:614-616.
         self.check_batch_block_index(block_index)?;
 
         let mut see_data = Vec::new();

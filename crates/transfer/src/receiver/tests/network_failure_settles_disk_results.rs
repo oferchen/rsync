@@ -3,8 +3,8 @@
 //!
 //! Upstream's receiver is one process: it writes each file before it reads the
 //! next file's bytes, so a fatal error writing file N is the run's exit even
-//! when the bytes of file N+1 would have failed too (receiver.c:658-660,
-//! cleanup.c:113-117 keeps the first code). oc's disk thread lags the wire, so
+//! when the bytes of file N+1 would have failed too (receiver.c:690-692,
+//! cleanup.c:129-134 keeps the first code). oc's disk thread lags the wire, so
 //! the network thread can hit its own failure while file N's commit is still
 //! queued. These tests park the disk thread (a test-only gate) until the wire
 //! runs dry, so the commit result exists only after the network failure.
@@ -83,8 +83,8 @@ fn stream_with_one_complete_file(ctx: &ReceiverContext, payload: &[u8]) -> Vec<u
 /// read another byte, so the run ends `RERR_FILEIO` (11) with the close line,
 /// not with the later connection error.
 ///
-/// upstream: receiver.c:1296-1300 `close failed on`, exit_cleanup(RERR_FILEIO);
-/// cleanup.c:113-117 - the first exit code wins.
+/// upstream: receiver.c:1454-1458 `close failed on`, exit_cleanup(RERR_FILEIO);
+/// cleanup.c:129-134 - the first exit code wins.
 #[test]
 fn a_fatal_commit_queued_before_a_network_failure_decides_the_exit() {
     let mut ctx = pull_receiver();

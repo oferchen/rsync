@@ -2,7 +2,7 @@
 //!
 //! Every upstream diagnostic carries a logcode that `rwrite()` uses to pick
 //! its destination: the client's stdout/stderr, the daemon log or `--log-file`,
-//! or the multiplexed message stream (upstream: rsync.h:283-290, log.c:rwrite()).
+//! or the multiplexed message stream (upstream: rsync.h:287-294, log.c:rwrite()).
 //! This module is the single canonical definition of that vocabulary; the
 //! `protocol` crate re-exports it for wire-side `MSG_*` conversions and the
 //! diagnostics event model tags every [`DiagnosticEvent`](crate::DiagnosticEvent)
@@ -13,7 +13,7 @@ use std::str::FromStr;
 
 /// Log classification used by upstream rsync's `enum logcode` table.
 ///
-/// The numeric values mirror the identifiers found in `rsync.h:282-289` so the
+/// The numeric values mirror the identifiers found in `rsync.h:287-294` so the
 /// logging subsystem can translate between multiplexed tags and the log
 /// destinations used by upstream traces. While only a subset of log codes flow
 /// over the multiplexed stream, the complete enum is provided for parity
@@ -25,48 +25,48 @@ use std::str::FromStr;
 pub enum LogCode {
     #[doc(alias = "FNONE")]
     /// Placeholder that is never passed to `rwrite()` and never transmitted
-    /// on the wire (`FNONE`, upstream: rsync.h:284 "never sent").
+    /// on the wire (`FNONE`, upstream: rsync.h:288 "never sent").
     None = 0,
     #[doc(alias = "FERROR_XFER")]
     /// Transfer error (`FERROR_XFER`). Routed to stderr and records that a
-    /// transfer error occurred (upstream: log.c:417-423 sets `got_xfer_error`);
+    /// transfer error occurred (upstream: log.c:606-612 sets `got_xfer_error`);
     /// sent over the socket as `MSG_ERROR_XFER` at every protocol
-    /// (upstream: rsync.h:285).
+    /// (upstream: rsync.h:290).
     ErrorXfer = 1,
     #[doc(alias = "FINFO")]
     /// Informational message (`FINFO`). Routed to the client's stdout unless
-    /// `--quiet` (upstream: log.c:424-426) and additionally to the daemon
-    /// log/`--log-file` when one is active (upstream: log.c:392-412).
+    /// `--quiet` (upstream: log.c:613-615) and additionally to the daemon
+    /// log/`--log-file` when one is active (upstream: log.c:588-601).
     Info = 2,
     #[doc(alias = "FERROR")]
     /// Non-transfer error (`FERROR`). Routed to stderr (upstream:
-    /// log.c:340-343); sent over the socket as `MSG_ERROR` at protocols >= 30
-    /// and downgraded to `MSG_ERROR_XFER` below (upstream: log.c:439-441).
+    /// log.c:609-612); sent over the socket as `MSG_ERROR` at protocols >= 30
+    /// and downgraded to `MSG_ERROR_XFER` below (upstream: log.c:628-630).
     Error = 3,
     #[doc(alias = "FWARNING")]
-    /// Warning (`FWARNING`). Routed to stderr (upstream: log.c:421-423); sent
+    /// Warning (`FWARNING`). Routed to stderr (upstream: log.c:610-612); sent
     /// over the socket as `MSG_WARNING` at protocols >= 30 and downgraded to
-    /// `MSG_INFO` below (upstream: log.c:439-444).
+    /// `MSG_INFO` below (upstream: log.c:628-633).
     Warning = 4,
     #[doc(alias = "FERROR_SOCKET")]
     /// Error travelling over the receiver -> generator pipe (`FERROR_SOCKET`);
     /// a non-sibling simplifies it to `FERROR` on arrival (upstream:
-    /// log.c:303-304, rsync.h:286).
+    /// log.c:579-580, rsync.h:291).
     ErrorSocket = 5,
     #[doc(alias = "FLOG")]
     /// Log-file-only message (`FLOG`). Written to the daemon log/`--log-file`
     /// and never to the client's stdout; discarded outright when no log
-    /// destination is active (upstream: log.c:392-414).
+    /// destination is active (upstream: log.c:588-603).
     Log = 6,
     #[doc(alias = "FCLIENT")]
     /// Client-only message (`FCLIENT`). Never transmitted on the wire and
     /// converted to `FINFO` before dispatch, skipping the daemon-log branch
-    /// (upstream: log.c:390-391, rsync.h:289).
+    /// (upstream: log.c:586-587, rsync.h:293).
     Client = 7,
     #[doc(alias = "FERROR_UTF8")]
     /// UTF-8-encoded error travelling over the receiver -> generator pipe
     /// (`FERROR_UTF8`); flags the text as UTF-8 and becomes `FERROR`
-    /// (upstream: log.c:385-388, rsync.h:288).
+    /// (upstream: log.c:581-584, rsync.h:293).
     ErrorUtf8 = 8,
 }
 
@@ -215,20 +215,20 @@ mod tests {
     use super::*;
 
     /// Pins the variant set 1:1 against upstream's `enum logcode` table
-    /// (upstream: rsync.h:283-290). A new upstream code, a renamed code, or a
+    /// (upstream: rsync.h:287-294). A new upstream code, a renamed code, or a
     /// changed discriminant must fail here.
     #[test]
     fn variant_set_matches_upstream_enum_logcode() {
         const UPSTREAM: [(&str, u8); 9] = [
-            ("FNONE", 0),         // rsync.h:283 - never sent
-            ("FERROR_XFER", 1),   // rsync.h:284 - sent over socket for any protocol
-            ("FINFO", 2),         // rsync.h:284 - sent over socket for any protocol
-            ("FERROR", 3),        // rsync.h:285 - sent over socket for protocols >= 30
-            ("FWARNING", 4),      // rsync.h:285 - sent over socket for protocols >= 30
-            ("FERROR_SOCKET", 5), // rsync.h:286 - receiver -> generator pipe only
-            ("FLOG", 6),          // rsync.h:286 - receiver -> generator pipe only
-            ("FCLIENT", 7),       // rsync.h:288 - never transmitted
-            ("FERROR_UTF8", 8),   // rsync.h:287 - receiver -> generator pipe only
+            ("FNONE", 0),         // rsync.h:288 - never sent
+            ("FERROR_XFER", 1),   // rsync.h:289 - sent over socket for any protocol
+            ("FINFO", 2),         // rsync.h:289 - sent over socket for any protocol
+            ("FERROR", 3),        // rsync.h:290 - sent over socket for protocols >= 30
+            ("FWARNING", 4),      // rsync.h:290 - sent over socket for protocols >= 30
+            ("FERROR_SOCKET", 5), // rsync.h:291 - receiver -> generator pipe only
+            ("FLOG", 6),          // rsync.h:291 - receiver -> generator pipe only
+            ("FCLIENT", 7),       // rsync.h:293 - never transmitted
+            ("FERROR_UTF8", 8),   // rsync.h:292 - receiver -> generator pipe only
         ];
         assert_eq!(LogCode::ALL.len(), UPSTREAM.len());
         for (code, (name, value)) in LogCode::ALL.iter().zip(UPSTREAM) {

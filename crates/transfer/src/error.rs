@@ -160,7 +160,7 @@ pub fn categorize_io_error(
 
 /// Reads exactly `buf.len()` bytes, retrying on EINTR (interrupted system call).
 ///
-/// This matches upstream rsync's behavior in `util1.c:339-341` (`safe_read()`) where reads are
+/// This matches upstream rsync's behavior in `util1.c:344-346` (`safe_read()`) where reads are
 /// retried immediately when interrupted by a signal.
 ///
 /// # Upstream Reference
@@ -191,7 +191,7 @@ pub fn read_exact_retry<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<(
 /// Writes all bytes, retrying on `EINTR` (interrupted system call) and
 /// `EAGAIN`/`EWOULDBLOCK` (transient back-pressure).
 ///
-/// This matches upstream rsync's behavior in `fileio.c:64-69` (EINTR) and
+/// This matches upstream rsync's behavior in `fileio.c:67-72` (EINTR) and
 /// `io.c::writefd_unbuffered` (EAGAIN via `select()`/`poll()`). When the
 /// kernel reports a pipe buffer is temporarily full, yield the current thread
 /// and retry instead of aborting the transfer.
@@ -268,7 +268,7 @@ pub fn flush_retry<W: Write>(writer: &mut W) -> io::Result<()> {
 /// - a tagged [`crate::OptionsRejected`] - the code of its reason
 /// - a tagged [`crate::VersionExchangeError`] - `RERR_STREAMIO` (12), whatever
 ///   the errno: the version exchange runs through io.c safe_write()/safe_read()
-///   (io.c:401-405, io.c:356-358), not perform_io()'s `RERR_SOCKETIO` arm
+///   (io.c:407-411, io.c:362-364), not perform_io()'s `RERR_SOCKETIO` arm
 /// - a failed commit-path backup or received-file close - `RERR_FILEIO` (11),
 ///   whatever the errno
 /// - `NotFound`, `PermissionDenied`, `AlreadyExists` - `RERR_FILESELECT` (3)
@@ -282,9 +282,9 @@ pub fn flush_retry<W: Write>(writer: &mut W) -> io::Result<()> {
 /// # Upstream Reference
 ///
 /// - `errcode.h` - the `RERR_*` values.
-/// - `rsync.c:897-900` - `finish_transfer()` answers a failed `make_backup()` with
+/// - `rsync.c:956-959` - `finish_transfer()` answers a failed `make_backup()` with
 ///   `exit_cleanup(RERR_FILEIO)` whatever the errno was.
-/// - `receiver.c:1296-1300` - `recv_files()` does the same for a failed `close()`.
+/// - `receiver.c:1454-1458` - `recv_files()` does the same for a failed `close()`.
 #[must_use]
 pub fn rerr_for_io_error(error: &io::Error) -> i32 {
     // upstream: errcode.h RERR_PROTOCOL=2 - a tagged protocol violation
@@ -297,7 +297,7 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
         return 2;
     }
 
-    // upstream: io.c:600-605 handle_kill_signal() - exit_cleanup(RERR_SIGNAL).
+    // upstream: io.c:619-624 handle_kill_signal() - exit_cleanup(RERR_SIGNAL).
     if crate::shared::is_signal_shutdown(error) {
         return 20;
     }
@@ -305,7 +305,7 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
     // upstream: errcode.h RERR_SYNTAX=1 - an option-usage refusal is tagged at
     // its call site, exactly as the protocol-violation class above; without the
     // tag it would fall through to the `_ => RERR_FILEIO` arm. A `--copy-as`
-    // failure is one too (main.c:253-318 become_copy_as_user()).
+    // failure is one too (main.c:275-340 become_copy_as_user()).
     if error.get_ref().is_some_and(|inner| {
         inner.is::<protocol::SyntaxViolation>() || inner.is::<metadata::CopyAsError>()
     }) {
@@ -316,7 +316,7 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
         return refusal.exit_code();
     }
 
-    // upstream: io.c:401-405 safe_write() / io.c:356-358 safe_read() - before
+    // upstream: io.c:407-411 safe_write() / io.c:362-364 safe_read() - before
     // buffered I/O starts, a failed version write or read is RERR_STREAMIO, so
     // a BrokenPipe must not reach the connection-class RERR_SOCKETIO arm.
     if crate::VersionExchangeError::of(error).is_some() {
@@ -334,36 +334,36 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
         return 22;
     }
 
-    // upstream: main.c:817-821 get_local_name() - a failed mkdir of the
+    // upstream: main.c:871-875 get_local_name() - a failed mkdir of the
     // destination root is `exit_cleanup(RERR_FILEIO)` whatever the errno; the
     // usual EACCES would otherwise grade RERR_FILESELECT below.
     if crate::receiver::DestRootMkdirError::of(error).is_some() {
         return 11;
     }
-    // upstream: main.c:798-803 and :865-869 - a destination that cannot be
+    // upstream: main.c:847-852 and :919-923 - a destination that cannot be
     // stat()ed for any reason but its absence, or whose parent cannot be
     // entered, is `exit_cleanup(RERR_FILESELECT)`.
     if crate::receiver::DestRootSelectError::of(error).is_some() {
         return 3;
     }
-    // upstream: flist.c:2799-2803 - a `--files-from` source argument that
+    // upstream: flist.c:2876-2880 - a `--files-from` source argument that
     // cannot be entered is `exit_cleanup(RERR_FILESELECT)` whatever the errno.
     if crate::generator::FilesFromBaseError::of(error).is_some() {
         return 3;
     }
-    // upstream: io.c:961-967 perform_io() - a failed write of the peer's
+    // upstream: io.c:1031-1037 perform_io() - a failed write of the peer's
     // stream is `exit_cleanup(RERR_SOCKETIO)` whatever the errno.
     if crate::PeerWriteError::of(error).is_some() {
         return 10;
     }
 
-    // upstream: rsync.c:897-900 - a denied backup must not be graded by `ErrorKind`
+    // upstream: rsync.c:956-959 - a denied backup must not be graded by `ErrorKind`
     // like the per-file open failures below. Without this arm the usual `EACCES`
     // reaches the `PermissionDenied => RERR_FILESELECT` arm and reports 3.
-    // upstream: receiver.c:1296-1300 - a failed close of the received file is
+    // upstream: receiver.c:1454-1458 - a failed close of the received file is
     // `exit_cleanup(RERR_FILEIO)` whatever the errno, too, and so are the
     // append seek, a write of received data and the --fsync
-    // (receiver.c:545-548, 658-660, 679-681).
+    // (receiver.c:572-575, 690-692, 714-716).
     if matches!(
         crate::temp_guard::CommitDisposition::of(error),
         crate::temp_guard::CommitDisposition::Abort(_)
@@ -648,7 +648,7 @@ mod tests {
     /// Without the tag an `EACCES` or `ENOENT` from `close(2)` would grade as
     /// `RERR_FILESELECT` (3) by `ErrorKind`; upstream exits 11 unconditionally.
     ///
-    /// upstream: receiver.c:1296-1300 - `exit_cleanup(RERR_FILEIO)`.
+    /// upstream: receiver.c:1454-1458 - `exit_cleanup(RERR_FILEIO)`.
     #[cfg(unix)]
     #[test]
     fn a_failed_received_file_close_is_rerr_fileio_whatever_the_errno() {

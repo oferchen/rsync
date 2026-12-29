@@ -133,11 +133,11 @@ impl MetadataError {
     ///
     /// # Upstream Reference
     ///
-    /// - `rsync.c:685-687` - `"%s %s failed"` with `chown` or `chgrp`
-    /// - `rsync.c:784` - `"failed to set times on %s"`
-    /// - `rsync.c:814-816` - `"failed to set permissions on %s"`, for the `-p`
-    ///   chmod and the `dest_mode()` one alike (rsync.c:807-813)
-    /// - `log.c:499-500` - `rsyserr()` appends `": %s (%d)"`
+    /// - `rsync.c:697-699` - `"%s %s failed"` with `chown` or `chgrp`
+    /// - `rsync.c:812` - `"failed to set times on %s"`
+    /// - `rsync.c:845-847` - `"failed to set permissions on %s"`, for the `-p`
+    ///   chmod and the `dest_mode()` one alike (rsync.c:838-844)
+    /// - `log.c:779-780` - `rsyserr()` appends `": %s (%d)"`
     #[must_use]
     pub fn set_file_attrs_text(&self, full_fname: &str) -> Option<String> {
         let (operation, source) = self.set_file_attrs_call(full_fname)?;
@@ -173,7 +173,7 @@ impl MetadataError {
     /// for this failure: chown, chgrp, times or permissions. These are the
     /// operations [`Self::set_file_attrs_text`] renders.
     ///
-    /// upstream: rsync.c:685-687, rsync.c:784, rsync.c:814-816 - each
+    /// upstream: rsync.c:697-699, rsync.c:812, rsync.c:845-847 - each
     /// `rsyserr(FERROR_XFER, ...)`, then `goto cleanup`
     #[must_use]
     pub fn is_set_file_attrs_failure(&self) -> bool {

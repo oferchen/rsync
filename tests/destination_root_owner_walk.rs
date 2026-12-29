@@ -22,8 +22,8 @@
 //! host without the privilege cannot report a refusal it never exercised.
 //! Every unix CI job runs on a hosted runner with passwordless sudo.
 //!
-//! upstream: `rsync-3.5.2/util1.c:1363-1393` and `:1450-1466` `change_dir()`,
-//! `rsync-3.5.2/syscall.c:560-565` (the diagnostic), `rsync-3.5.2/main.c:778-781`
+//! upstream: `util1.c:1485-1515` and `:1572-1588` `change_dir()`,
+//! `syscall.c:665-670` (the diagnostic), `main.c:810-813`
 //! (`RERR_FILESELECT`), `rsync-3.5.1/NEWS.md:142-148`.
 #![cfg(unix)]
 use std::fs;
@@ -88,7 +88,7 @@ fn fixture(files: &[(&str, usize)]) -> (tempfile::TempDir, PathBuf) {
 /// `relative` names the destination relative to `base` (the cwd), exercising
 /// upstream's `curr_dir` arm. `server_args` reach only the remote side, which
 /// is how a remote-shell peer is given a local-only option such as
-/// `--insecure-links` (upstream: options.c:3145-3148 never forwards it).
+/// `--insecure-links` (upstream: options.c:3640-3643 never forwards it).
 fn command(
     receiver: Receiver,
     base: &Path,
@@ -327,10 +327,10 @@ fn assert_refused(receiver: Receiver, relative: bool) {
         "{case}: {}",
         describe(&output)
     );
-    // upstream: util1.c:1363-1392 change_dir walks the destination with
+    // upstream: util1.c:1485-1514 change_dir walks the destination with
     // open_no_attacker_symlinks_dirfd, which prints the refusal in the
     // receiving process; a `--server` receiver relays it as MSG_ERROR
-    // (log.c:437-446 rwrite), so every leg shows it.
+    // (log.c:626-635 rwrite), so every leg shows it.
     assert!(
         String::from_utf8_lossy(&output.stderr).contains(REFUSAL),
         "{case}: expected {REFUSAL:?}: {}",
@@ -369,13 +369,13 @@ fn an_untrusted_destination_symlink_is_refused_by_every_receiver() {
 /// `... localhost:SRC DEST` for a pull):
 ///
 /// - `dest/sub/new/` (new directory): `change_dir#2 "<base>/dest/sub/new"`,
-///   main.c:836-840, after main.c:817 created it;
+///   main.c:890-894, after main.c:871 created it;
 /// - `dest/sub/` (existing directory): `change_dir#1 "<base>/dest/sub/"`,
-///   main.c:777-782;
+///   main.c:809-814;
 /// - `dest/sub/f0` (single file): `change_dir#3 "<base>/dest/sub"`,
-///   main.c:865-868;
+///   main.c:919-922;
 /// - `--mkpath dest/sub/a/b/`: `change_dir#1 "<base>/dest/sub/a/b/"`, the
-///   statret=0 arm after make_path, main.c:757-782.
+///   statret=0 arm after make_path, main.c:789-814.
 ///
 /// Every case exits 3. oc refuses before creating anything below the link,
 /// where 3.5.2 leaves `new` and `a/b` behind it (a deviation: the walk runs
@@ -544,8 +544,8 @@ fn a_real_destination_directory_transfers_for_every_receiver() {
 /// the first one became visible (a network receiver's temp file, or a local
 /// copy's `O_TMPFILE` link at commit).
 ///
-/// upstream: `rsync-3.5.2/main.c:865` and `rsync-3.5.2/util1.c:1448-1466`
-/// (enter with `fchdir`), `rsync-3.5.2/receiver.c:413` (relative temp names).
+/// upstream: `main.c:919` and `util1.c:1570-1588`
+/// (enter with `fchdir`), `receiver.c:434` (relative temp names).
 fn assert_swap_after_entry_is_contained(receiver: Receiver) {
     const LEN: usize = 256 << 10;
     const FILES: [&str; 3] = ["a_big", "b_big", "c_big"];

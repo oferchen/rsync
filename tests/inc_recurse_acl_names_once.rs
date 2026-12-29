@@ -1,8 +1,8 @@
 //! Under INC_RECURSE a sender names an ACL entry's user only on the id's first
 //! sighting in the transfer, across every sub-list.
 //!
-//! upstream: acls.c:821-826 send_ida_entries() sends the name `add_uid()`
-//! returns, and uidlist.c:340-354 add_uid() returns one only when it first
+//! upstream: acls.c:823-828 send_ida_entries() sends the name `add_uid()`
+//! returns, and uidlist.c:373-387 add_uid() returns one only when it first
 //! inserts the id. rsync 3.5.1 therefore names `root` once below, although
 //! each file's ACL is a different, literal one in its own sub-list.
 //!
