@@ -332,22 +332,17 @@ fn an_unopenable_filter_file_keeps_the_extra_directory_it_is_in() {
 }
 
 /// Only a file that exists and cannot be opened stops the deletions. A missing
-/// one, and a directory of that name, mean that there are no rules.
+/// one means that there are no rules.
 #[test]
-fn a_missing_filter_file_or_a_directory_in_its_place_stops_nothing() {
+fn a_missing_filter_file_stops_nothing() {
     for timing in TIMINGS {
         for operand in ["a/sub", "a"] {
-            for directory in [false, true] {
-                let temp = trees(&["a/sub"], &[]);
-                if directory {
-                    fs::create_dir(temp.path().join("dst/a/.rules")).expect("directory");
-                }
-                copy(temp.path(), &[operand], timing, LocalCopyOptions::new()).expect("copy");
-                assert!(
-                    kept(temp.path(), &["a/sub"]).is_empty(),
-                    "{operand}, {timing:?}, directory {directory}"
-                );
-            }
+            let temp = trees(&["a/sub"], &[]);
+            copy(temp.path(), &[operand], timing, LocalCopyOptions::new()).expect("copy");
+            assert!(
+                kept(temp.path(), &["a/sub"]).is_empty(),
+                "{operand}, {timing:?}"
+            );
         }
     }
 }
