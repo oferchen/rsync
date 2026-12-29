@@ -212,3 +212,41 @@ fn delete_missing_args_does_not_reach_an_operand_below_a_missing_dir() {
         "the transfer continues with the remaining operands"
     );
 }
+
+// Measured against rsync 3.5.2 (`-rR c <operand> dst/`):
+// `rsync: [sender] change_dir "<cwd>/no" failed: ...` for `no/./b`, `./no/./b`,
+// `no/./` and `no/./b/./x`; `"<cwd>/c/no"` for `c//no/./b`; `"<cwd>/c/../no"`
+// for `c/../no/./b`; and a `link_stat` line for `c/./no` and `no/.`.
+#[test]
+fn relative_change_dir_failure_names_the_part_before_the_first_pivot() {
+    let temp = create_tempdir();
+    let base = temp.path();
+    fs::write(base.join("file"), b"x").expect("write file");
+    fs::create_dir(base.join("dir")).expect("create dir");
+    let failure = |operand: &str| {
+        let mut path = base.as_os_str().to_os_string();
+        path.push("/");
+        path.push(operand);
+        relative_operand_change_dir_failure(Path::new(&path))
+            .map(|(dir, error)| (dir, error.kind()))
+    };
+    let missing = |dir: &str| Some((base.join(dir), io::ErrorKind::NotFound));
+
+    assert_eq!(failure("no/./b"), missing("no"));
+    assert_eq!(failure("no/./"), missing("no"));
+    assert_eq!(failure("no/./b/./x"), missing("no"));
+    assert_eq!(failure("dir//no/./b"), missing("dir/no"));
+    assert_eq!(
+        failure("file/./b"),
+        Some((base.join("file"), io::ErrorKind::NotADirectory))
+    );
+    assert_eq!(failure("dir/./no"), None);
+    assert_eq!(failure("no/."), None);
+    assert_eq!(failure("no/b"), None);
+    assert_eq!(
+        relative_operand_change_dir_failure(Path::new("./no-such-dir/./b"))
+            .map(|(dir, _)| dir.into_os_string()),
+        Some("no-such-dir".into()),
+        "a leading `./` is cleaned away"
+    );
+}

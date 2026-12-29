@@ -98,9 +98,24 @@ impl<'a> CopyContext<'a> {
             cross_source_keep: HashMap::new(),
             cross_source_ready: false,
             swept_directories: HashSet::new(),
+            missing_operands: HashSet::new(),
+            #[cfg(unix)]
+            delete_top_dirs: HashMap::new(),
+            #[cfg(unix)]
+            delete_created_dirs: HashSet::new(),
+            #[cfg(unix)]
+            delete_devices: None,
+            #[cfg(unix)]
+            delete_walk_devices: None,
+            #[cfg(unix)]
+            delete_pass_replay: None,
+            delete_pass_stop: None,
+            #[cfg(unix)]
+            operands_out_of_list_order: false,
             claimed_destinations: HashSet::new(),
             backup_dir_cache: BackupDirCache::default(),
             verified_parents: HashMap::new(),
+            dry_missing_dir: None,
             refused_parents: HashSet::new(),
             root_entered: false,
             #[cfg(windows)]
@@ -195,6 +210,13 @@ impl<'a> CopyContext<'a> {
         self.cross_source_ready = true;
     }
 
+    /// Whether several operands supply the directory `name` below the
+    /// destination root. Not known under `--relative`.
+    pub(super) fn is_shared(&self, name: &Path) -> bool {
+        self.cross_source_keep
+            .contains_key(&self.destination_root().join(name))
+    }
+
     /// Names every other source operand contributes to `destination`, or an
     /// empty slice when no sibling source touches that directory.
     pub(super) fn cross_source_keep_for(&self, destination: &Path) -> &[OsString] {
@@ -240,6 +262,22 @@ impl<'a> CopyContext<'a> {
             return true;
         }
         self.claimed_destinations.insert(destination.to_path_buf())
+    }
+
+    /// Whether a directory at the name of a file may be one that an earlier
+    /// operand has just filled. The scan behind [`Self::claim_destination`]
+    /// reads the operands without --relative and without following symlinks,
+    /// so it does not see that `f/./x d/./x`, or a symlink `x` under
+    /// --copy-links, --copy-dirlinks or --copy-unsafe-links, supplies a
+    /// directory. Clearing it would lose what was copied, so the file is
+    /// skipped. That skip is silent where rsync reports the file or replaces
+    /// the directory; the rest of #9201 is to ask the operands instead.
+    pub(super) fn may_clear_another_operands_directory(&self) -> bool {
+        self.multi_source
+            && (self.sender_options().relative_paths_enabled()
+                || self.copy_links_enabled()
+                || self.copy_dirlinks_enabled()
+                || self.copy_unsafe_links_enabled())
     }
 
     /// Returns a reference to the full set of copy options.
@@ -1197,7 +1235,7 @@ impl<'a> CopyContext<'a> {
         self.delete_blocked_unless(allowed)
     }
 
-    fn delete_blocked_unless(&mut self, allowed: bool) -> bool {
+    pub(super) fn delete_blocked_unless(&mut self, allowed: bool) -> bool {
         if allowed {
             return false;
         }

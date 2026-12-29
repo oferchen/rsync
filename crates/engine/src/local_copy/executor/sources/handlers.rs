@@ -178,6 +178,7 @@ pub(super) fn handle_directory_contents_copy(
     // SLASH_ENDING_NAME) walk their immediate children even when global
     // recursion is off, so `--files-from` entries like `from/./` and
     // `subsubdir2/` populate the destination with one level of contents.
+    context.note_delete_top_dir(&target_root);
     if context.recursive_enabled() {
         copy_directory_recursive(
             context,
@@ -282,6 +283,7 @@ pub(super) fn handle_directory_copy(
         0,
     )?;
 
+    context.note_delete_top_dir(&target);
     copy_directory_recursive(
         context,
         source_path,
@@ -323,6 +325,8 @@ pub(super) fn handle_symlink_copy(
             context.options().iconv(),
         );
 
+        // --copy-unsafe-links may copy a directory here.
+        context.note_delete_top_dir(&target);
         copy_symlink(
             context,
             source_path,
@@ -551,6 +555,7 @@ pub(super) fn handle_non_directory_source(
             true,
             context.options().iconv(),
         );
+        context.note_delete_top_dir(&target);
         copy_directory_recursive(
             context,
             source_path,

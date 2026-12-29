@@ -493,6 +493,9 @@ fn a_rooted_line_stays_below_a_source_with_a_marker() {
 /// `-R` keeps the directories of an operand, so its name is joined to the
 /// destination too. There `a\..\..\x` can lead back to the source file, and
 /// clearing the way for the copy would delete it.
+///
+/// upstream: flist.c:2909-2918 send_file_list() refuses a `..` in that name and
+/// ends the run with `RERR_SYNTAX`.
 #[cfg(windows)]
 #[test]
 fn a_relative_operand_does_not_leave_the_destination() {
@@ -514,8 +517,8 @@ fn a_relative_operand_does_not_leave_the_destination() {
             let out = run(command);
 
             let mut problems = Vec::new();
-            if out.code != 23 {
-                problems.push("expected exit 23".to_owned());
+            if out.code != 1 || !out.stderr.contains("found \"..\" dir in relative path: ") {
+                problems.push("expected exit 1 for the \"..\" dir".to_owned());
             }
             if cell.tree("dest") != Tree::new() {
                 problems.push(format!("dest is {:?}", cell.tree("dest")));

@@ -113,6 +113,8 @@ pub(crate) use wire_tally::WireTally;
 pub use wire_tally::WireTotals;
 
 pub(crate) use context::DataMover;
+#[cfg(unix)]
+use context::DeletePassDir;
 pub(crate) use context::{
     CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, EntryParent,
     FinalizeMetadataParams, InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext,
@@ -164,7 +166,9 @@ pub(crate) use metadata_sync::sync_xattrs_if_requested;
 #[cfg(all(unix, feature = "xattr"))]
 pub(crate) use metadata_sync::sync_nfsv4_acls_if_requested;
 
-pub(crate) use operands::{DestinationSpec, SourceSpec, operand_is_remote};
+pub(crate) use operands::{
+    DestinationSpec, SourceSpec, operand_is_remote, relative_operand_change_dir_failure,
+};
 pub use operands::{
     dot_dir_operand_dir, excluded_operand_is_skipped, files_from_base_failure,
     operand_change_dir_failure, operand_parent_change_dir_failure,
@@ -366,7 +370,7 @@ where
 #[cfg(test)]
 pub(crate) fn with_device_id_override<F, R>(override_fn: F, action: impl FnOnce() -> R) -> R
 where
-    F: Fn(&std::path::Path, &std::fs::Metadata) -> Option<u64> + 'static,
+    F: Fn(&std::path::Path, Option<u64>) -> Option<u64> + 'static,
 {
     overrides::with_device_id_override(override_fn, action)
 }

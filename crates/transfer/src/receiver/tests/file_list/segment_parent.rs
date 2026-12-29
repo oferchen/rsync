@@ -69,7 +69,9 @@ fn receive_sub_list(ctx: &mut ReceiverContext, dir_ndx: i32, entries: &[FileEntr
 /// The slot's content flag, or a panic naming what the slot actually is.
 fn slot_content_dir(ctx: &ReceiverContext, dir_ndx: i32, expected_name: &str) -> bool {
     match ctx.dir_flist.resolve(dir_ndx) {
-        Some(DirSlot::Active { name, content_dir }) => {
+        Some(DirSlot::Active {
+            name, content_dir, ..
+        }) => {
             assert_eq!(name, Path::new(expected_name), "slot {dir_ndx} name");
             *content_dir
         }

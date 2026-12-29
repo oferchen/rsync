@@ -296,13 +296,19 @@ fn output_flist_entry(
 /// upstream: rsync.h:77-101. oc's `FileEntry` has no single runtime flags
 /// word; the bits with oc state are `FLAG_TOP_DIR` (1<<0),
 /// `FLAG_CONTENT_DIR` (1<<2), `FLAG_DUPLICATE` (1<<4), `FLAG_HLINKED`
-/// (1<<5), `FLAG_HLINK_FIRST` (1<<6), `FLAG_LENGTH64` (1<<9), and
-/// `FLAG_MOD_NSEC` (1<<12). Bits upstream tracks but oc does not (e.g. the
+/// (1<<5), `FLAG_HLINK_FIRST` or, on a directory, `FLAG_IMPLIED_DIR` (1<<6),
+/// `FLAG_LENGTH64` (1<<9), and `FLAG_MOD_NSEC` (1<<12). Bits upstream tracks but oc does not (e.g. the
 /// receiver's `FLAG_SKIP_GROUP`, 1<<10) are absent from the output.
 fn upstream_flags_word(entry: &FileEntry) -> u32 {
     let mut flags = 0u32;
     if entry.top_dir() {
-        flags |= 1 << 0;
+        // upstream: flist.c:1480-1485 - without content it is an implied
+        // parent, which is not a top directory.
+        flags |= if entry.is_dir() && !entry.content_dir() {
+            1 << 6
+        } else {
+            1 << 0
+        };
     }
     if entry.is_dir() && entry.content_dir() {
         flags |= 1 << 2;
@@ -387,6 +393,8 @@ mod tests {
         dir.set_content_dir(true);
         dir.set_mtime(0, 1);
         assert_eq!(upstream_flags_word(&dir), 0x1005);
+        dir.set_content_dir(false);
+        assert_eq!(upstream_flags_word(&dir), 0x1040, "FLAG_IMPLIED_DIR");
 
         let mut file = FileEntry::new_file("a.txt".into(), 6, 0o644);
         file.set_mtime(0, 1);

@@ -1136,6 +1136,7 @@ mod tests {
             Some(&DirSlot::Active {
                 name: PathBuf::from("x/d"),
                 content_dir: true,
+                top_dir: false,
             }),
             "the surviving duplicate keeps the slot"
         );
@@ -1193,6 +1194,7 @@ mod tests {
             Some(&DirSlot::Active {
                 name: PathBuf::from("x/z"),
                 content_dir: true,
+                top_dir: false,
             }),
             "the sibling keeps its own, later slot"
         );

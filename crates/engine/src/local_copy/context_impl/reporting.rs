@@ -222,6 +222,20 @@ impl CopyContext<'_> {
             .any(|root| source_root_covers(root, source_path))
     }
 
+    /// Records the names, below the destination root, of the operands listed
+    /// under `--delete-missing-args`. Must be called before the first deletion.
+    pub(super) fn set_missing_operands(&mut self, names: HashSet<PathBuf>) {
+        self.missing_operands = names;
+    }
+
+    /// Whether `name`, below the destination root, is a missing operand that
+    /// `--delete-missing-args` deletes on its own visit.
+    ///
+    /// upstream: flist.c:2962-2966 lists it as a mode-0 entry.
+    pub(super) fn is_missing_operand(&self, name: &Path) -> bool {
+        self.missing_operands.contains(name)
+    }
+
     /// Records `source_path` as a covering root: the source of a `--relative`
     /// directory operand whose whole subtree was just walked recursively. A
     /// subsequent operand whose source equals or descends from it is redundant
@@ -468,6 +482,7 @@ impl CopyContext<'_> {
         // destination tree (exclude.c:900). A path-ascending sort places every
         // ancestor directory before its descendants.
         pending.sort_by(|a, b| a.destination.cmp(&b.destination));
+        let pending = self.order_delete_pass(pending)?;
         for entry in pending {
             self.enforce_timeout()?;
             // Capture directory mtime before deletion modifies it.
