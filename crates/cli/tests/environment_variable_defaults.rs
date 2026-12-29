@@ -207,6 +207,17 @@ fn test_partial_dir_flag_overrides_rsync_partial_dir_env() {
     );
 }
 
+// upstream: options.c:2654 - `!am_server`. The client has already sent its own
+// choice, so the server's environment must not add a directory to it.
+#[test]
+#[serial]
+fn test_server_ignores_rsync_partial_dir_env() {
+    let _guard = EnvGuard::set("RSYNC_PARTIAL_DIR", "/tmp/.rsync-partial");
+    let args = parse_args(["oc-rsync", "--server", "--partial", ".", "dest"]).unwrap();
+    assert!(args.partial, "the server keeps the client's --partial");
+    assert_eq!(args.partial_dir, None, "the server reads no variable");
+}
+
 #[test]
 #[serial]
 fn test_no_partial_clears_rsync_partial_dir_env() {

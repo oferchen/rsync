@@ -61,6 +61,7 @@ last_wins_setters! {
     set_charset => charset: Option<String>,
     set_forward_lookup => forward_lookup: bool,
     set_strict_modes => strict_modes: bool,
+    set_use_pam => use_pam: bool,
     set_open_noatime => open_noatime: Option<bool>,
     /// Sets the per-module `reverse lookup` override.
     ///

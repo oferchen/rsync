@@ -62,6 +62,7 @@ const TYPED_PARAMETERS: &[&str] = &[
     "reverselookup",
     "strictmodes",
     "transferlogging",
+    "usepam",
     "writeonly",
     "mungesymlinks",
     "numericids",

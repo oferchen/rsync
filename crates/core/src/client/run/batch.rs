@@ -1730,8 +1730,17 @@ mod tests {
     fn write_batch_records_one_bit_per_append_mode() {
         let verify = config_batch_flags(&ClientConfig::builder().append_verify(true).build());
         assert!(verify.append_verify && !verify.append);
-        let plain = config_batch_flags(&ClientConfig::builder().append(true).build());
-        assert!(plain.append && !plain.append_verify);
+        // Protocol 29 checks the prefix but records the option as given
+        // (main.c:1948 runs before compat.c:665-667).
+        for protocol in [None, Some(protocol::ProtocolVersion::V29)] {
+            let plain = config_batch_flags(
+                &ClientConfig::builder()
+                    .append(true)
+                    .protocol_version(protocol)
+                    .build(),
+            );
+            assert!(plain.append && !plain.append_verify, "{protocol:?}");
+        }
     }
 
     /// WHY: either append bit makes 3.5.2's `append_mode` positive, so an
