@@ -118,6 +118,20 @@ impl Lab {
         InetdServer::start(listener.expect("bind"), command).expect("serve")
     }
 
+    /// Makes `user` the owner of the module directory.
+    ///
+    /// Only its owner may set the time of a directory. A daemon that serves the
+    /// module as another user succeeds with `-t` only while the source directory
+    /// happens to have the same time, to the second.
+    fn give_module_to(&self, user: &str, root: &[&str]) {
+        let words = [root, &["chown", user][..]].concat();
+        let status = Command::new(words[0])
+            .args(&words[1..])
+            .arg(self.path("mod"))
+            .status();
+        assert!(status.expect("chown").success());
+    }
+
     /// Pushes `src/` to the module of a normal-user daemon without a chroot,
     /// which must succeed, and waits for the session to end.
     fn push_ok(&self, program: &Path, lines: &str) {
@@ -257,6 +271,7 @@ fn a_hook_runs_as_the_daemon_and_never_from_inside_the_module() {
                 fs::write(lab.path("mod/dev/null"), "").expect("dev/null");
                 fs::set_permissions(lab.path("mod/dev/null"), Permissions::from_mode(0o666))
                     .expect("chmod");
+                lab.give_module_to("nobody", root);
                 let mut text = lab.reporting("uid", "id -u");
                 if hook == "name converter" {
                     text = format!("{text}; {ANSWER_ALL}");
