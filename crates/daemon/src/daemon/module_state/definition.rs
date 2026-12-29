@@ -1,6 +1,8 @@
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
+use metadata::id_lookup::UserGroupsError;
+
 use super::{AuthUser, MaxConnections};
 // HostPattern is defined in the parent daemon module (via include!() of config_helpers.rs).
 use crate::daemon::HostPattern;
@@ -490,8 +492,15 @@ impl ModuleDefinition {
     /// match against the user's own groups for `@group` tokens), first match
     /// wins.
     ///
+    /// # Errors
+    ///
+    /// When an `@group` token is reached and the user's groups cannot be used.
+    ///
     /// upstream: authenticate.c:351-402 `auth_server()`.
-    pub(crate) fn get_auth_user(&self, username: &str) -> Option<super::AuthMatch<'_>> {
+    pub(crate) fn get_auth_user(
+        &self,
+        username: &str,
+    ) -> Result<Option<super::AuthMatch<'_>>, UserGroupsError> {
         super::authorize_auth_user(&self.auth_users, username, &super::SystemGroupMembership)
     }
 

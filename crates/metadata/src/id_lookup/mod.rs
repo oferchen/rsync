@@ -38,7 +38,7 @@ pub use cache::{map_gid, map_uid};
 pub use converter::{
     ConverterOutcome, NameConverterCallbacks, clear_name_converter, set_name_converter,
 };
-pub use error::{LookupError, LookupResult, no_id_unless_converter_failed};
+pub use error::{LookupError, LookupResult, UserGroupsError, no_id_unless_converter_failed};
 pub use name_cache::{lookup_group_name_cached, lookup_user_name_cached};
 #[cfg(unix)]
 pub use nss::{

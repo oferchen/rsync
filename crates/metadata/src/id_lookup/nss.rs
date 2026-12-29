@@ -8,7 +8,7 @@
 //! upstream: uidlist.c - getpwuid / getpwnam / getgrgid / getgrnam usage
 
 use super::converter::with_name_converter;
-use super::error::{LookupError, LookupResult};
+use super::error::{LookupError, LookupResult, UserGroupsError};
 use platform::user_db;
 use std::io;
 
@@ -106,30 +106,77 @@ pub fn supplementary_gids_for_uid(uid: u32) -> Result<Vec<u32>, io::Error> {
 /// Returns the names of every group the named user belongs to, primary group
 /// first, then supplementary groups.
 ///
-/// Resolves the user's uid with `getpwnam`, enumerates the full group set with
-/// `getgrouplist` (via [`supplementary_gids_for_uid`]), then maps each gid to
-/// its group name with `getgrgid`. A gid without a name entry is skipped, just
-/// as upstream drops a NULL `gid_to_group()` result. A user with no passwd
-/// entry yields an empty list rather than an error, mirroring upstream's
-/// `user_to_uid()` failure path (which treats the user as having no groups).
+/// The groups are those of the account called `username`, never those of
+/// another account with the same uid. A gid without a name entry is skipped,
+/// just as upstream drops a NULL `gid_to_group()` result. A user with no passwd
+/// entry has no groups.
 ///
 /// Used by the rsync daemon to authorize an `auth users = @group` token: the
 /// token (minus the `@`) is `wildmatch`ed against each returned group name.
 ///
-/// upstream: authenticate.c:379-387 `auth_server()` - `user_to_uid()` then
-/// `getallgroups()` then `gid_to_group()` for each gid.
-pub fn groups_for_user(username: &str) -> Result<Vec<String>, io::Error> {
-    let Some(uid) = lookup_user_by_name(username.as_bytes())? else {
-        return Ok(Vec::new());
-    };
-    let gids = supplementary_gids_for_uid(uid)?;
+/// # Errors
+///
+/// [`UserGroupsError::NameDiffers`] when the database spells the account
+/// differently, and [`UserGroupsError::Lookup`] when the groups cannot be read.
+/// The caller must refuse the login in both cases: treating them as "no groups"
+/// would skip an `@group:deny` rule.
+///
+/// upstream: rsync 3.5.3 authenticate.c:458-479 `auth_server()` - `getpwnam()`,
+/// the name comparison, `getallgroups_for_user()`, then `gid_to_group()`.
+pub fn groups_for_user(username: &str) -> Result<Vec<String>, UserGroupsError> {
+    match user_db::passwd_entry_by_name(username.as_bytes()).map_err(UserGroupsError::Lookup)? {
+        Some(account) => groups_of_account(username, &account),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn groups_of_account(
+    username: &str,
+    account: &user_db::PasswdEntry,
+) -> Result<Vec<String>, UserGroupsError> {
+    if account.name != username.as_bytes() {
+        return Err(UserGroupsError::NameDiffers);
+    }
+    let gids = user_db::account_groups(account).map_err(UserGroupsError::Lookup)?;
+    // upstream: rsync 3.5.3 uidlist.c `getallgroups_for_user()` - an account has
+    // at least its primary group, so an empty list is a failed lookup.
+    if gids.is_empty() {
+        return Err(UserGroupsError::Lookup(io::Error::other(
+            "the group list is empty",
+        )));
+    }
     let mut names = Vec::with_capacity(gids.len());
     for gid in gids {
-        if let Some(name) = lookup_group_name(gid)?
-            && let Ok(name) = String::from_utf8(name)
-        {
+        let name = lookup_group_name(gid).map_err(|err| UserGroupsError::Lookup(err.into()))?;
+        if let Some(name) = name.and_then(|name| String::from_utf8(name).ok()) {
             names.push(name);
         }
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod user_groups_tests {
+    use super::*;
+
+    /// A directory service that ignores case answers `ROOT` with the entry for
+    /// `root`. Accepting that spelling would let a user step around a rule that
+    /// names the account.
+    #[test]
+    fn a_differently_spelled_account_name_is_refused() {
+        let root = user_db::passwd_entry(0).unwrap().unwrap();
+        assert!(matches!(
+            groups_of_account("ROOT", &root),
+            Err(UserGroupsError::NameDiffers)
+        ));
+        assert!(groups_of_account("root", &root).is_ok());
+    }
+
+    #[test]
+    fn an_unknown_user_has_no_groups() {
+        assert_eq!(
+            groups_for_user("no-such-account-zz").unwrap(),
+            Vec::<String>::new()
+        );
+    }
 }

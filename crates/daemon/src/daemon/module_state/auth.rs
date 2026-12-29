@@ -1,3 +1,5 @@
+use metadata::id_lookup::UserGroupsError;
+
 /// Per-user access level override for rsync daemon authentication.
 ///
 /// When a username in `auth users` includes a suffix (`:ro`, `:rw`, or `:deny`),
@@ -72,12 +74,16 @@ impl AuthUser {
 /// matched against every group the user is in.
 pub(crate) trait GroupMembership {
     /// Returns the names of all groups `user` belongs to, primary group first.
-    fn groups_of(&self, user: &str) -> Vec<String>;
+    ///
+    /// # Errors
+    ///
+    /// An error is not "no groups": the login must be refused.
+    fn groups_of(&self, user: &str) -> Result<Vec<String>, UserGroupsError>;
 }
 
 /// Production [`GroupMembership`] backed by the host group database.
 ///
-/// Resolves the user's uid and enumerates its full group set via
+/// Enumerates the named account's full group set via
 /// `metadata::id_lookup::groups_for_user`. On Unix this is `getpwnam` +
 /// `getgrouplist` + `getgrgid`; on Windows it is `NetUserGetLocalGroups`
 /// (local groups the account belongs to, including indirect membership). On a
@@ -85,20 +91,21 @@ pub(crate) trait GroupMembership {
 /// match - matching upstream, which compiles the `@group` branch only when
 /// `HAVE_GETGROUPLIST` is defined.
 ///
-/// upstream: authenticate.c:372-395 `auth_server()` resolves the authenticating
-/// user's groups with `getallgroups()` and `wildmatch`es each against `tok+1`.
+/// upstream: rsync 3.5.3 authenticate.c:458-485 `auth_server()` resolves the
+/// authenticating user's groups with `getallgroups_for_user()` and
+/// `wildmatch`es each against `tok+1`.
 pub(crate) struct SystemGroupMembership;
 
 impl GroupMembership for SystemGroupMembership {
-    fn groups_of(&self, user: &str) -> Vec<String> {
+    fn groups_of(&self, user: &str) -> Result<Vec<String>, UserGroupsError> {
         #[cfg(any(unix, windows))]
         {
-            metadata::id_lookup::groups_for_user(user).unwrap_or_default()
+            metadata::id_lookup::groups_for_user(user)
         }
         #[cfg(not(any(unix, windows)))]
         {
             let _ = user;
-            Vec::new()
+            Ok(Vec::new())
         }
     }
 }
@@ -120,8 +127,8 @@ pub(crate) struct AuthMatch<'a> {
     pub(crate) group: Option<String>,
 }
 
-/// Returns the first `auth users` entry that authorizes `username`, or `None`
-/// when no entry matches.
+/// Returns the first `auth users` entry that authorizes `username`, or
+/// `Ok(None)` when no entry matches.
 ///
 /// Mirrors the token loop in upstream `auth_server`: entries are evaluated in
 /// configuration order and the first match wins. A plain token matches the
@@ -135,40 +142,50 @@ pub(crate) struct AuthMatch<'a> {
 /// The user's group set is resolved lazily and at most once, only when an
 /// `@group` token is reached, mirroring upstream's cached `auth_uid_groups`.
 ///
-/// upstream: authenticate.c:351-402 `auth_server()` - `wildmatch(tok, line)`
-/// for plain tokens; for `@group`, `wildmatch(tok+1, auth_uid_groups[j])` over
-/// the authenticating user's own groups.
+/// # Errors
+///
+/// The scan ends at the first `@group` token when the user's groups cannot be
+/// used. Trying the later entries would step over that token, which may be a
+/// `:deny` or `:ro` rule.
+///
+/// upstream: rsync 3.5.3 authenticate.c:433-492 `auth_server()` -
+/// `wildmatch(tok, line)` for plain tokens; for `@group`,
+/// `wildmatch(tok+1, auth_uid_groups[j])` over the authenticating user's own
+/// groups, with a `break` on either lookup error.
 pub(crate) fn authorize_auth_user<'a, G: GroupMembership>(
     entries: &'a [AuthUser],
     username: &str,
     groups: &G,
-) -> Option<AuthMatch<'a>> {
+) -> Result<Option<AuthMatch<'a>>, UserGroupsError> {
     let mut user_groups: Option<Vec<String>> = None;
     for entry in entries {
         match entry.username.strip_prefix('@') {
             None => {
                 if filters::wildmatch(entry.username.as_bytes(), username.as_bytes()) {
-                    return Some(AuthMatch {
+                    return Ok(Some(AuthMatch {
                         user: entry,
                         group: None,
-                    });
+                    }));
                 }
             }
             Some(token) => {
-                let resolved = user_groups.get_or_insert_with(|| groups.groups_of(username));
+                let resolved = match &user_groups {
+                    Some(resolved) => resolved,
+                    None => user_groups.insert(groups.groups_of(username)?),
+                };
                 if let Some(name) = resolved
                     .iter()
                     .find(|name| filters::wildmatch(token.as_bytes(), name.as_bytes()))
                 {
-                    return Some(AuthMatch {
+                    return Ok(Some(AuthMatch {
                         user: entry,
                         group: Some(name.clone()),
-                    });
+                    }));
                 }
             }
         }
     }
-    None
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -185,14 +202,52 @@ mod tests {
     struct MockGroups(HashMap<&'static str, Vec<&'static str>>);
 
     impl GroupMembership for MockGroups {
-        fn groups_of(&self, user: &str) -> Vec<String> {
-            self.0
+        fn groups_of(&self, user: &str) -> Result<Vec<String>, UserGroupsError> {
+            Ok(self
+                .0
                 .get(user)
                 .into_iter()
                 .flatten()
                 .map(|group| (*group).to_owned())
-                .collect()
+                .collect())
         }
+    }
+
+    /// A user database that cannot give usable groups for anyone.
+    struct NoUsableGroups(fn() -> UserGroupsError);
+
+    impl GroupMembership for NoUsableGroups {
+        fn groups_of(&self, _user: &str) -> Result<Vec<String>, UserGroupsError> {
+            Err((self.0)())
+        }
+    }
+
+    /// A login whose groups are unknown must not get past an `@group:deny`
+    /// rule to the `*` behind it. rsync 3.5.3 refuses it, for a failed lookup
+    /// and for a name that is spelled differently from the account.
+    #[test]
+    fn unusable_groups_end_the_scan_at_the_group_rule() {
+        let list = vec![
+            AuthUser::with_access("@blocked".to_owned(), UserAccessLevel::Deny),
+            AuthUser::new("*".to_owned()),
+        ];
+        let causes: [fn() -> UserGroupsError; 2] = [
+            || UserGroupsError::NameDiffers,
+            || UserGroupsError::Lookup(std::io::Error::other("no answer")),
+        ];
+        for cause in causes {
+            assert!(authorize_auth_user(&list, "carol", &NoUsableGroups(cause)).is_err());
+        }
+    }
+
+    /// Groups are looked up only when an `@group` token is reached, so a rule
+    /// that names the user first still works without a usable group database.
+    #[test]
+    fn a_name_rule_before_the_group_rule_needs_no_groups() {
+        let list = entries(&["carol", "@staff"]);
+        let groups = NoUsableGroups(|| UserGroupsError::NameDiffers);
+        let matched = authorize_auth_user(&list, "carol", &groups).unwrap();
+        assert!(matched.is_some());
     }
 
     fn entries(tokens: &[&str]) -> Vec<AuthUser> {
@@ -212,7 +267,7 @@ mod tests {
         let groups = MockGroups(HashMap::from([("alice", vec!["staff", "@"])]));
         for user in ["", "alice", "@", "*"] {
             assert!(
-                authorize_auth_user(&list, user, &groups).is_none(),
+                authorize_auth_user(&list, user, &groups).unwrap().is_none(),
                 "{user:?} was let in"
             );
         }
@@ -225,8 +280,16 @@ mod tests {
     fn exact_token_authorizes_only_that_user() {
         let list = entries(&["bob"]);
         let groups = MockGroups(HashMap::new());
-        assert!(authorize_auth_user(&list, "bob", &groups).is_some());
-        assert!(authorize_auth_user(&list, "alice", &groups).is_none());
+        assert!(
+            authorize_auth_user(&list, "bob", &groups)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            authorize_auth_user(&list, "alice", &groups)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// A wildcard token authorizes matching usernames and rejects the rest,
@@ -235,9 +298,21 @@ mod tests {
     fn wildcard_token_matches_by_pattern() {
         let list = entries(&["user*"]);
         let groups = MockGroups(HashMap::new());
-        assert!(authorize_auth_user(&list, "user1", &groups).is_some());
-        assert!(authorize_auth_user(&list, "user-admin", &groups).is_some());
-        assert!(authorize_auth_user(&list, "admin", &groups).is_none());
+        assert!(
+            authorize_auth_user(&list, "user1", &groups)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            authorize_auth_user(&list, "user-admin", &groups)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            authorize_auth_user(&list, "admin", &groups)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// An exact `@group` token authorizes members of that group and rejects
@@ -251,10 +326,20 @@ mod tests {
             ("carol", vec!["wheel"]),
             ("dave", vec!["users", "wheel"]),
         ]));
-        let carol = authorize_auth_user(&list, "carol", &groups).expect("carol is in wheel");
+        let carol = authorize_auth_user(&list, "carol", &groups)
+            .unwrap()
+            .expect("carol is in wheel");
         assert_eq!(carol.group.as_deref(), Some("wheel"));
-        assert!(authorize_auth_user(&list, "dave", &groups).is_some());
-        assert!(authorize_auth_user(&list, "mallory", &groups).is_none());
+        assert!(
+            authorize_auth_user(&list, "dave", &groups)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            authorize_auth_user(&list, "mallory", &groups)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// A wildcard `@group` token authorizes a user whose *own* group set
@@ -273,14 +358,22 @@ mod tests {
             ("mallory", vec!["users", "staff"]),
         ]));
 
-        let alice = authorize_auth_user(&list, "alice", &groups).expect("alice in administrators");
+        let alice = authorize_auth_user(&list, "alice", &groups)
+            .unwrap()
+            .expect("alice in administrators");
         // The concrete matched group, not the `admin*` pattern, is reported.
         assert_eq!(alice.group.as_deref(), Some("administrators"));
 
-        let bob = authorize_auth_user(&list, "bob", &groups).expect("bob in admin-team");
+        let bob = authorize_auth_user(&list, "bob", &groups)
+            .unwrap()
+            .expect("bob in admin-team");
         assert_eq!(bob.group.as_deref(), Some("admin-team"));
 
-        assert!(authorize_auth_user(&list, "mallory", &groups).is_none());
+        assert!(
+            authorize_auth_user(&list, "mallory", &groups)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// First match wins across a mixed list, and the matched entry's access
@@ -292,7 +385,9 @@ mod tests {
             AuthUser::with_access("bob".to_owned(), UserAccessLevel::ReadWrite),
         ];
         let groups = MockGroups(HashMap::new());
-        let matched = authorize_auth_user(&list, "bob", &groups).expect("bob matches");
+        let matched = authorize_auth_user(&list, "bob", &groups)
+            .unwrap()
+            .expect("bob matches");
         assert_eq!(matched.user.access_level, UserAccessLevel::Deny);
         assert_eq!(matched.group, None);
     }
@@ -303,7 +398,11 @@ mod tests {
     fn non_matching_user_is_rejected() {
         let list = entries(&["alice", "team*", "@staff"]);
         let groups = MockGroups(HashMap::from([("carol", vec!["staff"])]));
-        assert!(authorize_auth_user(&list, "intruder", &groups).is_none());
+        assert!(
+            authorize_auth_user(&list, "intruder", &groups)
+                .unwrap()
+                .is_none()
+        );
     }
 
     /// On Windows, `auth users = @group` must admit a real member of a local
@@ -377,8 +476,9 @@ mod tests {
         let list = entries(&[token.as_str()]);
         let groups = SystemGroupMembership;
 
-        let member = authorize_auth_user(&list, &user, &groups);
-        let non_member = authorize_auth_user(&list, "definitely_not_a_member_zzzz", &groups);
+        let member = authorize_auth_user(&list, &user, &groups).unwrap();
+        let non_member =
+            authorize_auth_user(&list, "definitely_not_a_member_zzzz", &groups).unwrap();
 
         // Clean up before asserting so a failed assertion cannot leak the group.
         delete(&group);

@@ -74,8 +74,8 @@ pub(crate) enum AuthDenial {
 
 /// Which `auth users` rule outcome refused the username.
 ///
-/// A closed set, not free text: these are the only two reasons upstream can
-/// report from the rule scan, and conflating them is the exact failure the
+/// A closed set, not free text: these are the reasons upstream can report from
+/// the rule scan, and conflating the first two is the exact failure the
 /// upstream test guards against - "no matching rule" is what a rule list that
 /// parsed to nothing produces, so an operator seeing it knows the policy never
 /// matched, while "denied by rule" means the policy matched and did its job.
@@ -92,6 +92,23 @@ pub(crate) enum AuthUserRule {
     /// upstream: authenticate.c:409 - `else if (opt_ch == 'd') err = "denied by
     /// rule";`
     DeniedByRule,
+    /// The system account's name is spelled differently from the username.
+    ///
+    /// upstream: rsync 3.5.3 authenticate.c:463.
+    NameDiffers,
+    /// The groups of a real account could not be read.
+    ///
+    /// upstream: rsync 3.5.3 uidlist.c `getallgroups_for_user()`.
+    GroupLookupFailed,
+}
+
+impl From<&metadata::id_lookup::UserGroupsError> for AuthUserRule {
+    fn from(error: &metadata::id_lookup::UserGroupsError) -> Self {
+        match error {
+            metadata::id_lookup::UserGroupsError::NameDiffers => Self::NameDiffers,
+            metadata::id_lookup::UserGroupsError::Lookup(_) => Self::GroupLookupFailed,
+        }
+    }
 }
 
 impl AuthUserRule {
@@ -100,6 +117,8 @@ impl AuthUserRule {
         match self {
             Self::NoMatchingRule => "no matching rule",
             Self::DeniedByRule => "denied by rule",
+            Self::NameDiffers => "username differs from system account name",
+            Self::GroupLookupFailed => "getgrouplist failed",
         }
     }
 }
@@ -360,8 +379,16 @@ fn perform_module_authentication(
     let (username, response_digest) = parse_daemon_auth_response(&response);
 
     let auth_match = match module.get_auth_user(username) {
-        Some(matched) => matched,
-        None => {
+        Ok(Some(matched)) => matched,
+        // upstream: rsync 3.5.3 authenticate.c:462-471 - `err` is set and the
+        // scan ends, so check_secret() never runs.
+        Err(error) => {
+            return Ok(AuthenticationStatus::Denied(AuthDenial::UserRule {
+                user: username.to_owned(),
+                rule: AuthUserRule::from(&error),
+            }));
+        }
+        Ok(None) => {
             // upstream: authenticate.c:407 - the rule scan ended with no token,
             // so `err = "no matching rule"`.
             return Ok(AuthenticationStatus::Denied(AuthDenial::UserRule {

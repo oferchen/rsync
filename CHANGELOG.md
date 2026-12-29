@@ -26,6 +26,7 @@ upstream's 3.5.2 test suite. One entry per change; see the linked PRs for detail
 
 ### Security
 
+- **CVE-2026-155834, CVE-2026-155835:** Three gaps in a daemon's `auth users` rules with `@group` are closed, as in rsync 3.5.3. A login name spelled differently from the system account is refused when an `@group` rule is reached; it could step around a `name:deny` or `name:ro` rule where the user database ignores case. Groups are looked up by the login name, not through the uid, so an account that shares its uid gets its own groups. A login whose groups cannot be read is refused; it was treated as a member of no group, which skipped `@group:deny`.
 - A push or pull with `-K --fake-super` no longer writes a symlink's stand-in file through a destination symlink that leaves the destination. A file there was overwritten, exit 0. The entry is refused and the run exits 23, as with rsync 3.5.2 (syscall.c:1007-1053). A local copy of a device no longer follows a directory that is swapped for such a symlink during the run (#9704)
 
 **CVE index.** Of the 33 rsync 3.5.0 CVEs, 30 are fixed, 1 is partially fixed and 2 do not apply. Status and evidence per CVE are in [SECURITY.md](./SECURITY.md); this table lists the merged PRs.
