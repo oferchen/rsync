@@ -18,7 +18,7 @@ struct ConfigDirectiveOrigin {
 pub(crate) struct ParsedConfigModules {
     modules: Vec<ModuleDefinition>,
     global_refuse_options: Vec<(Vec<String>, ConfigDirectiveOrigin)>,
-    motd_lines: Vec<String>,
+    motd_file: Option<PathBuf>,
     pid_file: Option<(PathBuf, ConfigDirectiveOrigin)>,
     reverse_lookup: Option<(bool, ConfigDirectiveOrigin)>,
     lock_file: Option<(PathBuf, ConfigDirectiveOrigin)>,

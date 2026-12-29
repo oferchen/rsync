@@ -667,7 +667,7 @@ fn progress_dump_flag_is_consumed() {
 fn reload_config_with_no_config_path_is_noop() {
     let limiter: Option<Arc<ConnectionLimiter>> = None;
     let mut modules: Arc<Vec<ModuleRuntime>> = Arc::new(Vec::new());
-    let mut motd: Arc<Vec<String>> = Arc::new(Vec::new());
+    let mut motd: Arc<Motd> = Arc::new(Motd::default());
     let notifier = systemd::ServiceNotifier::new();
 
     reload_daemon_config(
@@ -683,7 +683,7 @@ fn reload_config_with_no_config_path_is_noop() {
     );
 
     assert!(modules.is_empty());
-    assert!(motd.is_empty());
+    assert_eq!(*motd, Motd::default());
 }
 
 #[test]
@@ -698,7 +698,9 @@ fn reload_config_with_missing_file_keeps_old_config() {
         None,
     );
     let mut modules: Arc<Vec<ModuleRuntime>> = Arc::new(vec![old_module]);
-    let mut motd: Arc<Vec<String>> = Arc::new(vec!["old motd".to_owned()]);
+    let mut old_motd = Motd::default();
+    old_motd.set_file(Some(PathBuf::from("/old/motd")));
+    let mut motd = Arc::new(old_motd.clone());
     let notifier = systemd::ServiceNotifier::new();
 
     let missing = PathBuf::from("/nonexistent/rsyncd.conf");
@@ -716,8 +718,7 @@ fn reload_config_with_missing_file_keeps_old_config() {
 
     assert_eq!(modules.len(), 1);
     assert_eq!(modules[0].definition.name, "old");
-    assert_eq!(motd.len(), 1);
-    assert_eq!(motd[0], "old motd");
+    assert_eq!(*motd, old_motd);
 }
 
 #[cfg(unix)]
@@ -733,15 +734,13 @@ fn reload_config_replaces_modules_and_motd() {
         writeln!(f, "[alpha]").unwrap();
         writeln!(f, "path = /alpha").unwrap();
     }
-    {
-        let motd_path = dir.path().join("motd.txt");
-        let mut f = fs::File::create(motd_path).unwrap();
-        writeln!(f, "Welcome!").unwrap();
-    }
 
     let limiter: Option<Arc<ConnectionLimiter>> = None;
     let mut modules: Arc<Vec<ModuleRuntime>> = Arc::new(Vec::new());
-    let mut motd: Arc<Vec<String>> = Arc::new(Vec::new());
+    let mut old_motd = Motd::default();
+    old_motd.set_file(Some(PathBuf::from("/old/motd")));
+    old_motd.append_line("from the command line");
+    let mut motd = Arc::new(old_motd);
     let notifier = systemd::ServiceNotifier::new();
 
     reload_daemon_config(
@@ -759,6 +758,11 @@ fn reload_config_replaces_modules_and_motd() {
     assert_eq!(modules.len(), 1);
     assert_eq!(modules[0].definition.name, "alpha");
     assert_eq!(modules[0].definition.path, PathBuf::from("/alpha"));
+    // The config names the file; the line of the command line stays.
+    let mut expected = Motd::default();
+    expected.set_file(Some(dir.path().join("motd.txt")));
+    expected.append_line("from the command line");
+    assert_eq!(*motd, expected);
 }
 
 #[cfg(unix)]
@@ -779,7 +783,7 @@ fn reload_config_keeps_the_global_limiter_for_modules_without_a_lock_file() {
 
     let global = Arc::new(ConnectionLimiter::open(dir.path().join("rsyncd.lock")));
     let mut modules: Arc<Vec<ModuleRuntime>> = Arc::new(Vec::new());
-    let mut motd: Arc<Vec<String>> = Arc::new(Vec::new());
+    let mut motd: Arc<Motd> = Arc::new(Motd::default());
     let notifier = systemd::ServiceNotifier::new();
 
     reload_daemon_config(
@@ -817,7 +821,7 @@ fn reload_config_existing_connections_keep_old_config() {
 
     let limiter: Option<Arc<ConnectionLimiter>> = None;
     let mut modules: Arc<Vec<ModuleRuntime>> = Arc::new(Vec::new());
-    let mut motd: Arc<Vec<String>> = Arc::new(Vec::new());
+    let mut motd: Arc<Motd> = Arc::new(Motd::default());
     let notifier = systemd::ServiceNotifier::new();
 
     reload_daemon_config(
@@ -876,7 +880,7 @@ fn reload_config_with_invalid_syntax_keeps_old_config() {
 
     let limiter: Option<Arc<ConnectionLimiter>> = None;
     let mut modules: Arc<Vec<ModuleRuntime>> = Arc::new(Vec::new());
-    let mut motd: Arc<Vec<String>> = Arc::new(Vec::new());
+    let mut motd: Arc<Motd> = Arc::new(Motd::default());
     let notifier = systemd::ServiceNotifier::new();
 
     reload_daemon_config(
@@ -1033,7 +1037,7 @@ fn test_accept_loop_state<'a>(
         dparams: &[],
         connection_limiter: limiter,
         modules: Arc::new(Vec::new()),
-        motd_lines: Arc::new(Vec::new()),
+        motd: Arc::new(Motd::default()),
         log_sink,
         notifier,
         bandwidth_limit: None,
@@ -2868,7 +2872,7 @@ fn reload_config_reapplies_the_log_file_format_override() {
 
     let limiter: Option<Arc<ConnectionLimiter>> = None;
     let mut modules: Arc<Vec<ModuleRuntime>> = Arc::new(Vec::new());
-    let mut motd: Arc<Vec<String>> = Arc::new(Vec::new());
+    let mut motd: Arc<Motd> = Arc::new(Motd::default());
     let notifier = systemd::ServiceNotifier::new();
 
     reload_daemon_config(
@@ -2907,7 +2911,7 @@ fn reload_config_reapplies_the_zero_copy_policy() {
 
     let limiter: Option<Arc<ConnectionLimiter>> = None;
     let mut modules: Arc<Vec<ModuleRuntime>> = Arc::new(Vec::new());
-    let mut motd: Arc<Vec<String>> = Arc::new(Vec::new());
+    let mut motd: Arc<Motd> = Arc::new(Motd::default());
     let notifier = systemd::ServiceNotifier::new();
 
     reload_daemon_config(

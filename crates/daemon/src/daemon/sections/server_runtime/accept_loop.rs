@@ -84,7 +84,7 @@ fn serve_connections(
         max_sessions,
         max_connections,
         modules,
-        motd_lines,
+        motd,
         bandwidth_limit,
         log_file,
         pid_file,
@@ -158,7 +158,7 @@ fn serve_connections(
 
     let (modules, connection_limiter) = build_module_runtimes_with_lock_file(modules, lock_file)?;
     let modules: Arc<Vec<ModuleRuntime>> = Arc::new(modules);
-    let motd_lines = Arc::new(motd_lines);
+    let motd = Arc::new(motd);
 
     log_missing_chown_capability(&modules, log_sink.as_ref());
 
@@ -432,7 +432,7 @@ fn serve_connections(
         dparams: &dparams,
         connection_limiter: connection_limiter.as_ref(),
         modules,
-        motd_lines,
+        motd,
         log_sink: log_sink.as_ref(),
         notifier: &notifier,
         bandwidth_limit,

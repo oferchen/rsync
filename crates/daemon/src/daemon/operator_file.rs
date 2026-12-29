@@ -13,9 +13,10 @@
 //!   component without following it; follow a symlink only when it is owned by
 //!   uid 0 or our euid, refuse any other-uid one (`syscall.c:665`).
 //! - `params.c:603` - the config file (and its includes).
-//! - `clientserver.c:204` - `motd`.
+//! - `clientserver.c` `exchange_protocols()` - `motd file`.
 //! - `authenticate.c:212` - `secrets file`.
 
+use std::fs::File;
 use std::io;
 use std::path::Path;
 
@@ -35,6 +36,20 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     #[cfg(not(unix))]
     {
         std::fs::read_to_string(crate::posix_path::resolve_daemon_path(path)?)
+    }
+}
+
+/// Opens an operator-named daemon file, with the checks of [`read_to_string`].
+///
+/// For content that is bytes and not text, such as the `motd file`.
+pub(crate) fn open_read(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        fast_io::operator_open_read(path)
+    }
+    #[cfg(not(unix))]
+    {
+        File::open(crate::posix_path::resolve_daemon_path(path)?)
     }
 }
 

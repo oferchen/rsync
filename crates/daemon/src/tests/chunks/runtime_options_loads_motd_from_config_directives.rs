@@ -1,11 +1,11 @@
 /// Only `motd file` feeds the greeting: `motd` is not an rsyncd.conf
-/// parameter upstream (daemon-parm.txt), so it is reported and ignored.
+/// parameter upstream (daemon-parm.txt), so it is reported and ignored. The file
+/// is named here and read later, for each connection.
 #[test]
 fn runtime_options_loads_motd_from_config_directives() {
     let dir = tempdir().expect("motd dir");
     let config_path = dir.path().join("rsyncd.conf");
     let motd_path = dir.path().join("motd.txt");
-    fs::write(&motd_path, "First line\nSecond line\r\n").expect("write motd file");
 
     fs::write(
         &config_path,
@@ -22,7 +22,7 @@ fn runtime_options_loads_motd_from_config_directives() {
     ])
     .expect("parse config with motd directives");
 
-    let expected = vec![String::from("First line"), String::from("Second line")];
-
-    assert_eq!(options.motd_lines(), expected.as_slice());
+    let mut expected = Motd::default();
+    expected.set_file(Some(motd_path));
+    assert_eq!(*options.motd(), expected);
 }

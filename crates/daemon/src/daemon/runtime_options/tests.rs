@@ -77,7 +77,7 @@ mod runtime_options_tests {
     #[test]
     fn default_has_empty_motd() {
         let options = RuntimeOptions::default();
-        assert!(options.motd_lines().is_empty());
+        assert_eq!(*options.motd(), Motd::default());
     }
 
     #[test]
@@ -780,8 +780,9 @@ mod runtime_options_tests {
             OsString::from("Welcome to the server"),
         ];
         let options = RuntimeOptions::parse(&args).expect("parse");
-        assert_eq!(options.motd_lines().len(), 1);
-        assert_eq!(options.motd_lines()[0], "Welcome to the server");
+        let mut expected = Motd::default();
+        expected.append_line("Welcome to the server");
+        assert_eq!(*options.motd(), expected);
     }
 
     #[test]
@@ -793,7 +794,10 @@ mod runtime_options_tests {
             OsString::from("Line 2"),
         ];
         let options = RuntimeOptions::parse(&args).expect("parse");
-        assert_eq!(options.motd_lines().len(), 2);
+        let mut expected = Motd::default();
+        expected.append_line("Line 1");
+        expected.append_line("Line 2");
+        assert_eq!(*options.motd(), expected);
     }
 
     #[test]
@@ -806,9 +810,10 @@ mod runtime_options_tests {
             motd.path().as_os_str().to_os_string(),
         ];
         let options = RuntimeOptions::parse(&args).expect("parse");
-        assert_eq!(options.motd_lines().len(), 2);
-        assert_eq!(options.motd_lines()[0], "Hello");
-        assert_eq!(options.motd_lines()[1], "World");
+        let mut expected = Motd::default();
+        expected.append_line("Hello");
+        expected.append_line("World");
+        assert_eq!(*options.motd(), expected);
     }
 
     /// An unreadable `--motd-file` is reported as a motd failure. Naming it

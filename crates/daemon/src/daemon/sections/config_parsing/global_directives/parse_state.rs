@@ -14,7 +14,7 @@
 #[derive(Clone)]
 struct GlobalParseState {
     global_refuse_directives: Vec<(Vec<String>, ConfigDirectiveOrigin)>,
-    motd_lines: Vec<String>,
+    motd_file: Option<PathBuf>,
     pid_file: Option<(PathBuf, ConfigDirectiveOrigin)>,
     reverse_lookup: Option<(bool, ConfigDirectiveOrigin)>,
     lock_file: Option<(PathBuf, ConfigDirectiveOrigin)>,
@@ -86,7 +86,7 @@ impl GlobalParseState {
     fn new() -> Self {
         Self {
             global_refuse_directives: Vec::new(),
-            motd_lines: Vec::new(),
+            motd_file: None,
             pid_file: None,
             reverse_lookup: None,
             lock_file: None,
@@ -168,7 +168,7 @@ impl GlobalParseState {
         Ok(ParsedConfigModules {
             modules,
             global_refuse_options: self.global_refuse_directives,
-            motd_lines: self.motd_lines,
+            motd_file: self.motd_file,
             pid_file: self.pid_file,
             reverse_lookup: self.reverse_lookup,
             lock_file: self.lock_file,

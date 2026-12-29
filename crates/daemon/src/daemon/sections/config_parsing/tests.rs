@@ -60,7 +60,7 @@ mod config_parsing_tests {
         let file = write_config("");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
         assert!(result.modules.is_empty());
-        assert!(result.motd_lines.is_empty());
+        assert!(result.motd_file.is_none());
         assert!(result.pid_file.is_none());
     }
 
@@ -302,12 +302,9 @@ mod config_parsing_tests {
 
     #[test]
     fn parse_motd_file() {
-        let motd_file = write_config("Line 1\nLine 2\nLine 3\n");
-        let config = format!("motd file = {}\n", motd_file.path().display());
-        let file = write_config(&config);
+        let file = write_config("motd file = /etc/rsyncd.motd\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
-        assert_eq!(result.motd_lines.len(), 3);
-        assert_eq!(result.motd_lines[0], "Line 1");
+        assert_eq!(result.motd_file, Some(PathBuf::from("/etc/rsyncd.motd")));
     }
 
     #[test]
@@ -3752,21 +3749,10 @@ mod config_parsing_tests {
     /// printing "one two" would send bytes upstream never sends.
     #[test]
     fn repeated_global_motd_file_replaces_previous_value() {
-        let dir = TempDir::new().expect("create temp dir");
-        let first = dir.path().join("first.motd");
-        let second = dir.path().join("second.motd");
-        fs::write(&first, "one\n").expect("write first motd");
-        fs::write(&second, "two\n").expect("write second motd");
-
-        let config = format!(
-            "motd file = {}\nmotd file = {}\n",
-            first.display(),
-            second.display()
-        );
-        let file = write_config(&config);
+        let file = write_config("motd file = /etc/one\nmotd file = /etc/two\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
 
-        assert_eq!(result.motd_lines, vec!["two".to_owned()]);
+        assert_eq!(result.motd_file, Some(PathBuf::from("/etc/two")));
     }
 
     // The QUIC listener presents ONE certificate on a UDP socket shared by every

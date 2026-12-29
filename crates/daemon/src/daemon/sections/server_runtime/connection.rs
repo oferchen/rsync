@@ -31,7 +31,7 @@ struct AcceptLoopState<'a> {
     dparams: &'a [String],
     connection_limiter: Option<&'a Arc<ConnectionLimiter>>,
     modules: Arc<Vec<ModuleRuntime>>,
-    motd_lines: Arc<Vec<String>>,
+    motd: Arc<Motd>,
     log_sink: Option<&'a SharedLogSink>,
     notifier: &'a systemd::ServiceNotifier,
     bandwidth_limit: Option<NonZeroU64>,
@@ -107,7 +107,7 @@ fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
             state.dparams,
             state.connection_limiter,
             &mut state.modules,
-            &mut state.motd_lines,
+            &mut state.motd,
             state.log_sink,
             state.notifier,
             state.log_file_format.as_deref(),
@@ -246,7 +246,7 @@ fn spawn_connection_worker(
     // behaviour byte-identical across both accept engines.
     let context = ConnectionContext::new(
         Arc::clone(&state.modules),
-        Arc::clone(&state.motd_lines),
+        Arc::clone(&state.motd),
         state.log_sink.map(Arc::clone),
         Arc::from(""),
         state.bandwidth_limit,

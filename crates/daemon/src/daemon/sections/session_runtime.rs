@@ -5,7 +5,7 @@
 /// reference from the accept loop to per-connection threads.
 struct SessionParams<'a> {
     modules: &'a [ModuleRuntime],
-    motd_lines: &'a [String],
+    motd: &'a Motd,
     daemon_limit: Option<NonZeroU64>,
     log_sink: Option<SharedLogSink>,
     reverse_lookup: bool,
@@ -32,7 +32,7 @@ struct SessionParams<'a> {
 /// reverse DNS before entering the module request loop.
 struct LegacySessionParams<'a> {
     modules: &'a [ModuleRuntime],
-    motd_lines: &'a [String],
+    motd: &'a Motd,
     daemon_limit: Option<NonZeroU64>,
     log_sink: Option<SharedLogSink>,
     peer_host: Option<String>,
@@ -63,7 +63,7 @@ fn handle_session(
 ) -> io::Result<Option<SessionExit>> {
     let SessionParams {
         modules,
-        motd_lines,
+        motd,
         daemon_limit,
         log_sink,
         reverse_lookup,
@@ -143,7 +143,7 @@ fn handle_session(
                 peer,
                 LegacySessionParams {
                     modules,
-                    motd_lines,
+                    motd,
                     daemon_limit,
                     log_sink,
                     peer_host,
@@ -458,7 +458,7 @@ fn handle_legacy_session(
 ) -> io::Result<Option<SessionExit>> {
     let LegacySessionParams {
         modules,
-        motd_lines,
+        motd,
         daemon_limit,
         log_sink,
         peer_host,
@@ -484,18 +484,21 @@ fn handle_legacy_session(
         cached_legacy_daemon_greeting(),
     )?;
 
-    // upstream: clientserver.c:220-232 exchange_protocols() - immediately after
-    // the greeting the daemon dumps the MOTD file verbatim and appends a single
+    // upstream: clientserver.c exchange_protocols() - immediately after the
+    // greeting the daemon dumps the MOTD file verbatim and appends a single
     // trailing newline (write_sbuf(f_out, "\n")), before reading the client's
-    // version/module request. Emitting it here (rather than only in the module
-    // listing) mirrors upstream: the MOTD precedes every response, including an
-    // @ERROR refusal for an unknown module.
-    if !motd_lines.is_empty() {
-        for line in motd_lines {
-            write_limited(reader.get_mut(), &mut limiter, line.as_bytes())?;
-            write_limited(reader.get_mut(), &mut limiter, b"\n")?;
+    // version/module request. A read error goes to the log and ends the
+    // connection. The MOTD precedes every response, including an @ERROR refusal
+    // for an unknown module.
+    match motd.send(|bytes| write_limited(reader.get_mut(), &mut limiter, bytes)) {
+        Ok(()) => {}
+        Err(MotdError::Send(error)) => return Err(error),
+        Err(MotdError::Read { path, error }) => {
+            if let Some(log) = log_sink.as_ref() {
+                log_motd_read_failure(log, &path, &error);
+            }
+            return Ok(end_session(conn_state, Some(SessionExit::Aborted)));
         }
-        write_limited(reader.get_mut(), &mut limiter, b"\n")?;
     }
 
     let mut request = None;
@@ -956,10 +959,10 @@ mod session_runtime_tests {
     #[test]
     fn session_params_fields() {
         let modules: Vec<ModuleRuntime> = vec![];
-        let motd_lines: Vec<String> = vec![];
+        let motd = Motd::default();
         let params = SessionParams {
             modules: &modules,
-            motd_lines: &motd_lines,
+            motd: &motd,
             daemon_limit: None,
             log_sink: None,
             reverse_lookup: false,
@@ -968,7 +971,7 @@ mod session_runtime_tests {
             unresolved_daemon_id: None,
         };
         assert!(params.modules.is_empty());
-        assert!(params.motd_lines.is_empty());
+        assert_eq!(*params.motd, Motd::default());
         assert!(params.daemon_limit.is_none());
         assert!(!params.reverse_lookup);
         assert!(matches!(params.proxy_policy, ProxyProtocolPolicy::Disabled));
@@ -977,11 +980,11 @@ mod session_runtime_tests {
     #[test]
     fn session_params_with_limits() {
         let modules: Vec<ModuleRuntime> = vec![];
-        let motd_lines: Vec<String> = vec![];
+        let motd = Motd::default();
         let limit = NonZeroU64::new(1000);
         let params = SessionParams {
             modules: &modules,
-            motd_lines: &motd_lines,
+            motd: &motd,
             daemon_limit: limit,
             log_sink: None,
             reverse_lookup: true,
@@ -996,10 +999,10 @@ mod session_runtime_tests {
     #[test]
     fn legacy_session_params_fields() {
         let modules: Vec<ModuleRuntime> = vec![];
-        let motd_lines: Vec<String> = vec![];
+        let motd = Motd::default();
         let params = LegacySessionParams {
             modules: &modules,
-            motd_lines: &motd_lines,
+            motd: &motd,
             daemon_limit: None,
             log_sink: None,
             peer_host: None,
@@ -1013,10 +1016,10 @@ mod session_runtime_tests {
     #[test]
     fn legacy_session_params_with_host() {
         let modules: Vec<ModuleRuntime> = vec![];
-        let motd_lines: Vec<String> = vec![];
+        let motd = Motd::default();
         let params = LegacySessionParams {
             modules: &modules,
-            motd_lines: &motd_lines,
+            motd: &motd,
             daemon_limit: None,
             log_sink: None,
             peer_host: Some("example.com".to_owned()),

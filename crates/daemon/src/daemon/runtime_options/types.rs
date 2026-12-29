@@ -19,7 +19,7 @@ pub(crate) struct RuntimeOptions {
     /// reuses.
     max_connections: Option<NonZeroUsize>,
     pub(crate) modules: Vec<ModuleDefinition>,
-    motd_lines: Vec<String>,
+    motd: Motd,
     bandwidth_limit: Option<NonZeroU64>,
     bandwidth_limit_configured: bool,
     address_family: Option<AddressFamily>,
@@ -195,7 +195,7 @@ impl Default for RuntimeOptions {
             max_sessions: None,
             max_connections: None,
             modules: Vec::new(),
-            motd_lines: Vec::new(),
+            motd: Motd::default(),
             bandwidth_limit: None,
             bandwidth_limit_configured: false,
             address_family: None,
