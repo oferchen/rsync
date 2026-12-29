@@ -131,6 +131,13 @@ impl CorkedTcpWriter {
     }
 }
 
+#[cfg(unix)]
+impl std::os::fd::AsFd for CorkedTcpWriter {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.stream)
+    }
+}
+
 impl Write for CorkedTcpWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         // Arm corking for the burst before the first byte reaches the kernel.
@@ -215,6 +222,33 @@ impl DaemonStreamWriter {
             Self::Quic(_) => None,
         }
     }
+}
+
+/// The connection as the transfer uses it.
+///
+/// Both halves are polled together where they are descriptors, so that this side
+/// takes the daemon's output while it waits to write. A QUIC stream has no
+/// descriptor of its own, and on Windows the halves still block.
+///
+/// upstream: main.c client_run() - `set_nonblocking(f_in)`,
+/// `set_nonblocking(f_out)`
+pub(crate) fn transfer_transport<'a>(
+    reader: &'a mut DaemonStreamReader,
+    writer: &'a mut DaemonStreamWriter,
+) -> io::Result<Box<dyn fast_io::transport::Transport + 'a>> {
+    #[cfg(unix)]
+    let transport: Box<dyn fast_io::transport::Transport + 'a> = match (reader, writer) {
+        (DaemonStreamReader::Tcp(input), DaemonStreamWriter::Tcp(output)) => {
+            Box::new(fast_io::transport::FdTransport::pair(input, output)?)
+        }
+        (DaemonStreamReader::Program(input), DaemonStreamWriter::Program(output)) => {
+            Box::new(fast_io::transport::FdTransport::pair(input, output)?)
+        }
+        (reader, writer) => Box::new(fast_io::transport::BlockingStreams::new(reader, writer)),
+    };
+    #[cfg(not(unix))]
+    let transport = Box::new(fast_io::transport::BlockingStreams::new(reader, writer));
+    Ok(transport)
 }
 
 /// Builds a live-socket I/O-timeout re-apply hook for the client receiver.
@@ -1325,6 +1359,23 @@ mod cork_tests {
         let client = TcpStream::connect(addr).expect("connect");
         let (server, _) = listener.accept().expect("accept");
         (client, server)
+    }
+
+    /// WHY: a client that waits to write must take the daemon's output at the same
+    /// time, or both can wait for each other for ever.
+    #[cfg(unix)]
+    #[test]
+    fn the_transfer_watches_both_directions_of_the_daemon_socket() {
+        let (client, mut daemon) = connected_pair();
+        let (mut reader, mut writer, _guard) =
+            DaemonStream::Tcp(client).split().expect("split the stream");
+        let mut transport = transfer_transport(&mut reader, &mut writer).expect("transport");
+        daemon.write_all(b"data").expect("daemon writes");
+
+        // Loopback data may take a moment to arrive.
+        assert!(transport.wait(true, false, None).expect("wait").readable);
+        let ready = transport.wait(true, true, None).expect("wait");
+        assert!(ready.readable && ready.writable, "{ready:?}");
     }
 
     #[test]

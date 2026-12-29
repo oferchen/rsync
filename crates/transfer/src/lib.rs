@@ -1208,7 +1208,12 @@ fn run_server_on_core(
         && config.connection.client_mode
         && config.role == crate::role::ServerRole::Receiver
     {
-        reader.enable_io_timeout_adoption(handshake.io_timeout.map(|secs| secs as u32), reapply);
+        let waits = iobuf::Core::shared_timeout(&core);
+        let adopt = IoTimeoutReapply(Arc::new(move |secs: u32| {
+            waits.store(u64::from(secs), std::sync::atomic::Ordering::Relaxed);
+            reapply.apply(secs)
+        }));
+        reader.enable_io_timeout_adoption(handshake.io_timeout.map(|secs| secs as u32), adopt);
     }
 
     // upstream: io.c:1890 MSG_DELETED -> log.c:1197-1205 log_delete() - the client
@@ -1393,6 +1398,9 @@ fn run_server_on_core(
     // upstream: main.c:1141 - the receiving side forks once its file list is
     // in; where a failure struck decides who answers the peer's exit frame.
     let fork_point = fork_point.unwrap_or_default();
+    if role == ServerRole::Receiver {
+        iobuf::Core::name_timeout_after_fork(&core, Arc::clone(&fork_point));
+    }
 
     let outcome: ServerResult = 'dispatch: {
         match config.role {

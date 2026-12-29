@@ -3,7 +3,11 @@
 
 use std::io;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use crate::ForkPoint;
 
 /// Longest single wait, in seconds (upstream: rsync.h SELECT_TIMEOUT).
 const SELECT_TIMEOUT_SECS: u64 = 60;
@@ -17,8 +21,12 @@ pub(crate) type Clock = Rc<dyn Fn() -> Instant>;
 /// without the configured timeout: `None` means the user set no timeout,
 /// never that nobody wired it in.
 pub(crate) struct IoTimeout {
-    limit: Option<Duration>,
+    /// The timeout in seconds, 0 for none. The reader of a client changes it
+    /// when it adopts the timeout of a daemon.
+    limit_secs: Arc<AtomicU64>,
     who: &'static str,
+    /// Marked once a receiving side has passed the point where rsync's forks.
+    fork_point: Option<Arc<ForkPoint>>,
     clock: Clock,
     /// The last transfer I/O; `None` until the first I/O or the first
     /// empty wait (upstream: io.c:260-261 `if (!last_io_in) last_io_in = t`).
@@ -35,11 +43,30 @@ impl IoTimeout {
     /// [`IoTimeout::new`] reading `clock`.
     pub(crate) fn with_clock(secs: Option<u64>, who: &'static str, clock: Clock) -> Self {
         Self {
-            limit: secs.filter(|&s| s > 0).map(Duration::from_secs),
+            limit_secs: Arc::new(AtomicU64::new(secs.unwrap_or(0))),
             who,
+            fork_point: None,
             clock,
             last_io: None,
         }
+    }
+
+    fn limit(&self) -> Option<Duration> {
+        let secs = self.limit_secs.load(Ordering::Relaxed);
+        (secs > 0).then(|| Duration::from_secs(secs))
+    }
+
+    /// The timeout in seconds, for the one who adopts the peer's
+    /// (upstream: io.c read_a_msg() `MSG_IO_TIMEOUT` -> set_io_timeout()).
+    pub(crate) fn shared_limit(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.limit_secs)
+    }
+
+    /// Reports as `generator` once `fork_point` is marked: rsync's receiver
+    /// leaves the timeout to its generator (upstream: io.c check_timeout()
+    /// `if (am_receiver) return;`, rsync.c who_am_i()).
+    pub(crate) fn name_after_fork(&mut self, fork_point: Arc<ForkPoint>) {
+        self.fork_point = Some(fork_point);
     }
 
     /// The connection's clock.
@@ -51,8 +78,8 @@ impl IoTimeout {
     ///
     /// upstream: io.c:1158-1160 - `if (!io_timeout) set_io_timeout(60);`.
     pub(crate) fn arm_if_unset(&mut self, secs: u64) {
-        if self.limit.is_none() {
-            self.limit = Some(Duration::from_secs(secs));
+        if self.limit().is_none() {
+            self.limit_secs.store(secs, Ordering::Relaxed);
             self.last_io = None;
         }
     }
@@ -61,7 +88,7 @@ impl IoTimeout {
     /// unbounded with no timeout, where upstream's wake-ups do nothing
     /// (upstream: io.c:1402-1406 set_io_timeout(), io.c:149 poll_timeout_ms()).
     pub(crate) fn wait_bound(&self) -> Option<Duration> {
-        self.limit.map(|limit| {
+        self.limit().map(|limit| {
             let lull = limit.as_secs().div_ceil(2);
             Duration::from_secs(lull.min(SELECT_TIMEOUT_SECS))
         })
@@ -70,7 +97,7 @@ impl IoTimeout {
     /// Records transfer I/O (upstream: io.c:998 `last_io_in`, io.c:1046
     /// `last_io_out`).
     pub(crate) fn mark_io(&mut self) {
-        if self.limit.is_some() {
+        if self.limit().is_some() {
             self.last_io = Some((self.clock)());
         }
     }
@@ -78,7 +105,7 @@ impl IoTimeout {
     /// Called when a wait ended with nothing ready: fails once the connection
     /// has been idle for the whole timeout, with upstream's message.
     pub(crate) fn check(&mut self) -> io::Result<()> {
-        let Some(limit) = self.limit else {
+        let Some(limit) = self.limit() else {
             return Ok(());
         };
         let now = (self.clock)();
@@ -87,14 +114,31 @@ impl IoTimeout {
         if idle < limit {
             return Ok(());
         }
-        Err(io::Error::new(
+        Err(self.expired(idle))
+    }
+
+    /// `error`, or the timeout it stands for: a blocking socket reports the end
+    /// of its `SO_RCVTIMEO` or `SO_SNDTIMEO` as `WouldBlock`.
+    pub(crate) fn or_expired(&self, error: io::Error) -> io::Error {
+        match self.limit() {
+            Some(limit) if error.kind() == io::ErrorKind::WouldBlock => self.expired(limit),
+            _ => error,
+        }
+    }
+
+    fn expired(&self, idle: Duration) -> io::Error {
+        let forked = self
+            .fork_point
+            .as_ref()
+            .is_some_and(|point| point.total_read_at_fork().is_some());
+        let who = if forked { "generator" } else { self.who };
+        io::Error::new(
             io::ErrorKind::TimedOut,
             format!(
-                "[{}] io timeout after {} seconds -- exiting",
-                self.who,
+                "[{who}] io timeout after {} seconds -- exiting",
                 idle.as_secs()
             ),
-        ))
+        )
     }
 }
 
@@ -121,6 +165,42 @@ mod tests {
         assert_eq!(bound(Some(1)), Some(Duration::from_secs(1)));
         assert_eq!(bound(Some(5)), Some(Duration::from_secs(3)));
         assert_eq!(bound(Some(1000)), Some(Duration::from_secs(60)));
+    }
+
+    /// WHY: rsync's receiving side is two processes, and the one that watches the
+    /// timeout is the generator. A client or an administrator who looks for the
+    /// line of rsync must find it.
+    #[test]
+    fn a_receiving_side_times_out_as_the_generator_after_the_fork() {
+        let mut timeout = IoTimeout::new(Some(3), "Receiver");
+        let point = Arc::new(ForkPoint::default());
+        timeout.name_after_fork(Arc::clone(&point));
+        let line = || {
+            timeout
+                .or_expired(io::ErrorKind::WouldBlock.into())
+                .to_string()
+        };
+        assert_eq!(line(), "[Receiver] io timeout after 3 seconds -- exiting");
+        point.mark(0);
+        assert_eq!(line(), "[generator] io timeout after 3 seconds -- exiting");
+    }
+
+    /// WHY: only a socket with a timeout set reports one. Without `--timeout` a
+    /// `WouldBlock` is an error of its own and must stay one.
+    #[test]
+    fn a_would_block_without_a_timeout_stays_what_it_is() {
+        let timeout = IoTimeout::new(None, "sender");
+        let kept = timeout.or_expired(io::ErrorKind::WouldBlock.into());
+        assert_eq!(kept.kind(), io::ErrorKind::WouldBlock);
+    }
+
+    /// WHY: a daemon tells the client its timeout after the transfer has begun.
+    /// The waits must follow it, or a silent daemon holds the client for ever.
+    #[test]
+    fn an_adopted_timeout_bounds_the_next_wait() {
+        let timeout = IoTimeout::new(None, "Receiver");
+        timeout.shared_limit().store(4, Ordering::Relaxed);
+        assert_eq!(timeout.wait_bound(), Some(Duration::from_secs(2)));
     }
 
     /// WHY: the idle clock starts at the first empty wait, not at

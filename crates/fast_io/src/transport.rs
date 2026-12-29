@@ -10,7 +10,9 @@
 //! The descriptors are switched to non-blocking mode when the transport is
 //! built, as upstream does once at session start (upstream: main.c:1418-1419
 //! for a server, main.c:1467-1468 for a client, util1.c:54
-//! set_nonblocking()).
+//! set_nonblocking()). Every duplicate of a descriptor shares that mode, so it
+//! is undone when the transport goes: the end of a daemon session reads another
+//! handle of the socket with a read timeout, which needs a blocking one.
 
 use std::io;
 use std::time::Duration;
@@ -217,13 +219,13 @@ pub use unix::FdTransport;
 mod unix {
     use std::fs::File;
     use std::io::{self, Read, Write};
-    use std::os::fd::{AsFd, BorrowedFd};
+    use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
     use std::time::Duration;
 
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 
-    use super::{Readiness, Transport, non_blocking};
+    use super::{Readiness, Transport, attribute_to_shutdown, non_blocking};
 
     /// upstream: io.c:39-40 `POLL_RD_BITS` and `POLL_WR_BITS`.
     const READ_BITS: PollFlags = PollFlags::IN
@@ -240,6 +242,20 @@ mod unix {
         /// Both directions share one descriptor (a socket), so a wait polls
         /// a single row carrying both events (upstream: io.c:826-836).
         shared: bool,
+        /// Undo the switch to non-blocking mode on drop.
+        _blocking_again: [Option<BlockingAgain>; 2],
+    }
+
+    /// Gives a descriptor its previous status flags back.
+    struct BlockingAgain {
+        fd: OwnedFd,
+        flags: OFlags,
+    }
+
+    impl Drop for BlockingAgain {
+        fn drop(&mut self) {
+            let _ = fcntl_setfl(&self.fd, self.flags);
+        }
     }
 
     impl<I: AsFd + Read, O: AsFd + Write> FdTransport<I, O> {
@@ -248,14 +264,17 @@ mod unix {
         ///
         /// # Errors
         ///
-        /// Returns the `fcntl(2)` error.
+        /// Returns the `fcntl(2)` or `dup(2)` error.
         pub fn pair(input: I, output: O) -> io::Result<Self> {
-            set_nonblocking(input.as_fd())?;
-            set_nonblocking(output.as_fd())?;
+            let blocking_again = [
+                set_nonblocking(input.as_fd())?,
+                set_nonblocking(output.as_fd())?,
+            ];
             Ok(Self {
                 input,
                 output,
                 shared: false,
+                _blocking_again: blocking_again,
             })
         }
     }
@@ -269,33 +288,53 @@ mod unix {
         ///
         /// Returns the `fcntl(2)` or `dup(2)` error.
         pub fn socket(stream: S) -> io::Result<Self> {
-            set_nonblocking(stream.as_fd())?;
+            let blocking_again = [set_nonblocking(stream.as_fd())?, None];
             let output = File::from(stream.as_fd().try_clone_to_owned()?);
             Ok(Self {
                 input: stream,
                 output,
                 shared: true,
+                _blocking_again: blocking_again,
             })
         }
     }
 
+    /// Switches `fd` to non-blocking mode and returns what undoes it, or `None`
+    /// when it was in that mode already.
+    ///
     /// upstream: util1.c:54 set_nonblocking() - OR `O_NONBLOCK` into the
     /// descriptor's status flags.
-    fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
+    fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<Option<BlockingAgain>> {
         let flags = fcntl_getfl(fd)?;
-        if !flags.contains(OFlags::NONBLOCK) {
-            fcntl_setfl(fd, flags | OFlags::NONBLOCK)?;
+        if flags.contains(OFlags::NONBLOCK) {
+            return Ok(None);
         }
-        Ok(())
+        let blocking_again = BlockingAgain {
+            fd: fd.try_clone_to_owned()?,
+            flags,
+        };
+        fcntl_setfl(fd, flags | OFlags::NONBLOCK)?;
+        Ok(Some(blocking_again))
     }
 
     impl<I: AsFd + Read, O: AsFd + Write> Transport for FdTransport<I, O> {
         fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
-            non_blocking(|| self.input.read(buf))
+            // The signal watcher of a client shuts its socket down, which
+            // reads as the end of the input.
+            match non_blocking(|| self.input.read(buf)) {
+                Ok(Some(0)) if crate::signal::shutdown_requested() => {
+                    Err(crate::signal::shutdown_error())
+                }
+                other => attribute_to_shutdown(other),
+            }
         }
 
         fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
-            non_blocking(|| self.output.write(buf))
+            attribute_to_shutdown(non_blocking(|| self.output.write(buf)))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.output.flush()
         }
 
         fn wait(
@@ -596,6 +635,51 @@ mod tests {
         // The flag lives on the open file description, which `alias` shares.
         let flags = fcntl_getfl(&alias).unwrap();
         assert!(flags.contains(OFlags::NONBLOCK));
+    }
+
+    /// WHY: the daemon ends a session by reading another handle of the socket
+    /// until the client closes. That handle shares the mode of this one, and in
+    /// non-blocking mode the read would return at once and spin.
+    #[test]
+    fn dropping_a_transport_gives_the_descriptors_their_mode_back() {
+        use rustix::fs::{OFlags, fcntl_getfl};
+        let nonblocking = |fd: &UnixStream| fcntl_getfl(fd).unwrap().contains(OFlags::NONBLOCK);
+
+        let (ours, _peer) = UnixStream::pair().unwrap();
+        let alias = ours.try_clone().unwrap();
+        drop(FdTransport::socket(ours).unwrap());
+        assert!(!nonblocking(&alias), "a socket");
+
+        let (input, output) = UnixStream::pair().unwrap();
+        let aliases = [input.try_clone().unwrap(), output.try_clone().unwrap()];
+        drop(FdTransport::pair(input, output).unwrap());
+        assert!(!aliases.iter().any(nonblocking), "a pair");
+
+        let (ours, _peer) = UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        let alias = ours.try_clone().unwrap();
+        drop(FdTransport::socket(ours).unwrap());
+        assert!(nonblocking(&alias), "a mode set before stays");
+    }
+
+    /// WHY: on a signal the watcher of a client shuts the socket down to wake a
+    /// blocked read. That end of input is the doing of the signal. Taken for the
+    /// end of the daemon, it would be reported as a lost connection.
+    #[test]
+    fn the_end_of_input_after_a_shutdown_request_is_the_shutdown() {
+        let (mut t, peer) = pair();
+        drop(peer);
+        crate::signal::reset_shutdown_for_testing();
+        assert_eq!(t.try_read(&mut [0u8; 1]).unwrap(), Some(0));
+        crate::signal::mark_shutdown();
+        let err = t.try_read(&mut [0u8; 1]).unwrap_err();
+        crate::signal::reset_shutdown_for_testing();
+        assert!(
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + Send + Sync>::is::<crate::signal::SignalShutdown>
+            ),
+            "{err}"
+        );
     }
 
     /// Task 757: a write interrupted by the signal that requested a shutdown

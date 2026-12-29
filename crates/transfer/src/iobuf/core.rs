@@ -36,6 +36,7 @@ use fast_io::transport::Transport;
 use protocol::iobuf::{IN_BUFFER_SIZE, InBuf};
 
 use super::timeout::IoTimeout;
+use crate::ForkPoint;
 use crate::shared::TransferDeadline;
 use crate::writer::SharedMuxOut;
 
@@ -124,6 +125,16 @@ impl<'a> Core<'a> {
     /// (upstream: io.c:1158-1160).
     pub(crate) fn arm_timeout_if_unset(core: &SharedCore<'a>, secs: u64) {
         core.borrow_mut().timeout.arm_if_unset(secs);
+    }
+
+    /// The core's timeout in seconds, for a client that adopts the daemon's.
+    pub(crate) fn shared_timeout(core: &SharedCore<'a>) -> Arc<AtomicU64> {
+        core.borrow().timeout.shared_limit()
+    }
+
+    /// Reports a timeout as the generator's once `fork_point` is marked.
+    pub(crate) fn name_timeout_after_fork(core: &SharedCore<'a>, fork_point: Arc<ForkPoint>) {
+        core.borrow_mut().timeout.name_after_fork(fork_point);
     }
 
     /// Starts counting output into `write_counter` and pacing it by
@@ -241,7 +252,7 @@ impl<'a> Core<'a> {
             // A request at least as large as the buffer gains nothing from
             // staging, so it reads straight into the caller's slice.
             if out.len() >= self.input.capacity() {
-                match self.transport.try_read(out)? {
+                match self.try_read(out)? {
                     Some(0) => {
                         self.in_eof = true;
                         return Ok(0);
@@ -264,6 +275,12 @@ impl<'a> Core<'a> {
         }
     }
 
+    fn try_read(&mut self, out: &mut [u8]) -> io::Result<Option<usize>> {
+        self.transport
+            .try_read(out)
+            .map_err(|error| self.timeout.or_expired(error))
+    }
+
     /// An unbuffered read: exactly what the caller asks for, never more, so
     /// nothing is held back from the stack built after setup.
     fn read_raw(&mut self, out: &mut [u8]) -> io::Result<usize> {
@@ -274,7 +291,7 @@ impl<'a> Core<'a> {
             return Ok(n);
         }
         loop {
-            if let Some(n) = self.transport.try_read(out)? {
+            if let Some(n) = self.try_read(out)? {
                 return Ok(n);
             }
             self.wait(true, false)?;
@@ -317,10 +334,13 @@ impl<'a> Core<'a> {
             Some(limiter) => buf.len().min(limiter.write_max_bytes().max(1)),
             None => buf.len(),
         };
-        let written = self
-            .transport
-            .try_write(&buf[..len])
-            .map_err(super::PeerWriteError::wrap)?;
+        let written =
+            self.transport
+                .try_write(&buf[..len])
+                .map_err(|error| match error.kind() {
+                    io::ErrorKind::WouldBlock => self.timeout.or_expired(error),
+                    _ => super::PeerWriteError::wrap(error),
+                })?;
         let n = match written {
             None => return Ok(None),
             Some(0) if len > 0 => return Err(io::ErrorKind::WriteZero.into()),
@@ -359,8 +379,12 @@ impl<'a> Core<'a> {
         }
     }
 
-    /// Writes as much of the backlog as the transport has room for.
+    /// Writes as much of the backlog as the transport has room for. The end of it
+    /// is flushed, as nobody else does that for bytes accepted long ago.
     fn send_backlog(&mut self) -> io::Result<()> {
+        if self.backlog.is_empty() {
+            return Ok(());
+        }
         while !self.backlog.is_empty() {
             let mut backlog = std::mem::take(&mut self.backlog);
             let written = self.try_write(backlog.as_slices().0);
@@ -369,11 +393,12 @@ impl<'a> Core<'a> {
             }
             self.backlog = backlog;
             if written?.is_none() {
-                break;
+                self.show_unsent();
+                return Ok(());
             }
         }
         self.show_unsent();
-        Ok(())
+        self.transport.flush()
     }
 
     fn show_unsent(&self) {
@@ -455,9 +480,14 @@ impl<'a> Core<'a> {
     /// it (upstream: `flags & PIO_NEED_INPUT` at io.c:999).
     fn fill_input(&mut self, needed: bool) -> io::Result<Option<usize>> {
         let Self {
-            input, transport, ..
+            input,
+            transport,
+            timeout,
+            ..
         } = self;
-        let got = input.fill_with(|span| transport.try_read(span))?;
+        let got = input
+            .fill_with(|span| transport.try_read(span))
+            .map_err(|error| timeout.or_expired(error))?;
         match got {
             Some(0) => self.in_eof = true,
             Some(n) => self.count_read(n, needed)?,
