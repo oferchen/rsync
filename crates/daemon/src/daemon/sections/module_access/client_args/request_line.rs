@@ -222,15 +222,18 @@ mod daemon_request_line_tests {
                 assert_eq!(seen.arguments, expected, "{operands:?} {sanitize}");
             }
         }
-        // On Unix a backslash is part of a name, and a name is only bytes.
+        // On Unix a backslash is part of a name, and a name is only bytes. APFS
+        // refuses a name that is not valid UTF-8.
         #[cfg(unix)]
         {
-            use std::os::unix::ffi::OsStringExt;
+            use std::os::unix::ffi::OsStrExt;
 
-            let names = [&b"a/d"[..], b"a/p\\q", b"a/x", b"a/\xe9"];
-            let names = names.map(|name| OsString::from_vec(name.to_vec()));
-            for name in [&names[1], &names[3]] {
+            std::fs::write(dir.path().join("a/p\\q"), "").expect("file");
+            let mut names = ["a/d", "a/p\\q", "a/x"].map(OsString::from).to_vec();
+            if !cfg!(target_vendor = "apple") {
+                let name = std::ffi::OsStr::from_bytes(b"a/\xe9");
                 std::fs::write(dir.path().join(name), "").expect("file");
+                names.push(name.to_owned());
             }
             let argv = args(&["--server", ".", "m/a/*"]);
             let seen = hook_request(&argv, dir.path(), true);

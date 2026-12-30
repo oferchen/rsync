@@ -6193,8 +6193,9 @@ mod module_access_tests {
         }
     }
 
-    // WHY: a name is only bytes; one that is not valid UTF-8 was left out.
-    #[cfg(unix)]
+    // WHY: a name is only bytes; one that is not valid UTF-8 was left out. APFS
+    // refuses such a name.
+    #[cfg(all(unix, not(target_vendor = "apple")))]
     #[test]
     fn resolve_sender_sources_glob_finds_a_name_that_is_not_utf_8() {
         use std::os::unix::ffi::OsStrExt;
