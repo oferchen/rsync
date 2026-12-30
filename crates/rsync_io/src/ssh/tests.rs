@@ -1948,3 +1948,54 @@ fn a_wire_through_io_uring_is_not_polled() {
     drop(writer);
     let _ = child.wait();
 }
+
+/// Reads the whole output of a remote shell that runs `script`, as a transfer
+/// does: it polls, and it asks again whenever a wait of 20 ms ends.
+#[cfg(unix)]
+fn polled_output(script: &str, timeout: std::time::Duration) -> std::io::Result<usize> {
+    let mut command = SshCommand::new("");
+    command
+        .set_program("/bin/sh")
+        .set_blocking_io(Some(true))
+        .set_io_timeout(Some(timeout))
+        .set_remote_command([OsString::from("-c"), OsString::from(script)]);
+    let connection = command.spawn().expect("spawn /bin/sh");
+    // The watchdog lives in the child handle.
+    let (mut reader, mut writer, _child) = connection.split().expect("split");
+    let mut transport = reader.transport(&mut writer).expect("transport");
+    let mut received = 0;
+    let mut buf = [0u8; 64];
+    // 30 s, far more than either test needs.
+    for _ in 0..1_500 {
+        match transport.try_read(&mut buf)? {
+            Some(0) => return Ok(received),
+            Some(n) => received += n,
+            None => {
+                let pause = std::time::Duration::from_millis(20);
+                transport.wait(true, false, Some(pause))?;
+            }
+        }
+    }
+    panic!("no end and no timeout after {received} bytes");
+}
+
+/// WHY: a polled read returns at once when there is nothing. Counted as
+/// progress, it would keep a transfer with a silent remote side alive for ever.
+#[cfg(unix)]
+#[test]
+fn a_polled_remote_shell_that_is_silent_times_out() {
+    let timeout = std::time::Duration::from_millis(300);
+    // `exec`, so that the watchdog ends the process that holds the connection.
+    let error = polled_output("exec sleep 60", timeout).expect_err("a silent shell");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error}");
+}
+
+/// WHY: most polls of a slow remote side find nothing. They must not end a
+/// transfer that still moves, however long it takes in all.
+#[cfg(unix)]
+#[test]
+fn a_polled_remote_shell_that_is_slow_does_not_time_out() {
+    let script = "for i in 1 2 3 4 5 6 7 8; do printf x; sleep 0.5; done";
+    let received = polled_output(script, std::time::Duration::from_secs(3));
+    assert_eq!(received.expect("a slow shell"), 8);
+}
