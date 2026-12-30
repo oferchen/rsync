@@ -274,7 +274,7 @@ fn rename_existing(existing: &Path, backup_path: &Path) -> io::Result<()> {
 #[cfg(windows)]
 fn rename_existing(existing: &Path, backup_path: &Path) -> io::Result<()> {
     const ERROR_BUSY: i32 = 170;
-    if super::is_mounted_folder(existing) {
+    if super::is_mounted_folder(existing)? {
         return Err(io::Error::from_raw_os_error(ERROR_BUSY));
     }
     fs::rename(existing, backup_path)

@@ -70,17 +70,28 @@ pub(in crate::receiver) fn dest_entry_exists(
 
 /// Whether another volume is mounted at the destination entry `path`, whoever
 /// mounted it: such a folder looks like a symlink to `std`. Always `false` off
-/// Windows, where a mount point is a directory.
-pub(in crate::receiver) fn is_mounted_folder(path: &std::path::Path) -> bool {
+/// Windows, where a mount point is a directory, and for an entry that is gone.
+///
+/// # Errors
+///
+/// The entry looks like a link, but where it leads cannot be read. It may be a
+/// mount then, so the caller must leave it alone.
+pub(in crate::receiver) fn is_mounted_folder(path: &std::path::Path) -> std::io::Result<bool> {
     #[cfg(windows)]
     {
         use metadata::windows::{ReparseKind, classify_path};
-        matches!(classify_path(path), Ok(ReparseKind::MountPoint))
+        let looked_up = std::fs::symlink_metadata(path).and_then(|found| {
+            Ok(found.is_symlink() && classify_path(path)? == ReparseKind::MountPoint)
+        });
+        match looked_up {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            looked_up => looked_up,
+        }
     }
     #[cfg(not(windows))]
     {
         let _ = path;
-        false
+        Ok(false)
     }
 }
 

@@ -764,7 +764,7 @@ fn remove_recorded_victims(
 /// that fails, the victims are walked one by one so each failure is reported
 /// on the entry that caused it. A subtree with a mounted folder on Windows is
 /// walked one by one as well: the recursive removal would take the mount away,
-/// the single one is refused.
+/// the single one is refused. An entry that cannot be read may be a mount.
 ///
 /// upstream: delete.c:282-298 - delete_item() empties the directory through
 /// delete_dir_contents() and removes it only when that left it empty.
@@ -779,7 +779,8 @@ fn remove_doomed_dir(
 ) -> Option<Removal> {
     let holds_mount = || {
         subtree.iter().any(|victim| {
-            victim.is_symlink && super::is_mounted_folder(&dest_dir.join(&victim.rel))
+            victim.is_symlink
+                && super::is_mounted_folder(&dest_dir.join(&victim.rel)).unwrap_or(true)
         })
     };
     let already_attempted = !backup.enabled && !holds_mount() && {
@@ -819,18 +820,23 @@ fn remove_doomed_dir(
 }
 
 /// [`std::fs::remove_dir_all`], which would also remove a folder where a volume
-/// is mounted. A tree that holds one is not empty and stays. Its other entries
-/// were deleted before it, each by itself, so there is little left to look at.
+/// is mounted. A tree that holds one is not empty and stays, and so does a tree
+/// with an entry that cannot be looked at. The other entries were deleted
+/// before, each by itself, so there is little left to look at.
 #[cfg(not(unix))]
 fn remove_tree_without_mounts(path: &Path) -> io::Result<()> {
     let mut pending = vec![path.to_path_buf()];
     while let Some(directory) = pending.pop() {
-        for entry in std::fs::read_dir(&directory)? {
+        let listing = match std::fs::read_dir(&directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound && directory != path => continue,
+            listing => listing?,
+        };
+        for entry in listing {
             let entry = entry?;
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 pending.push(entry.path());
-            } else if kind.is_symlink() && super::is_mounted_folder(&entry.path()) {
+            } else if kind.is_symlink() && super::is_mounted_folder(&entry.path())? {
                 return Err(io::Error::from_raw_os_error(
                     super::obstacle::ERROR_DIR_NOT_EMPTY,
                 ));
