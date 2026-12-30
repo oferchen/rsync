@@ -16,7 +16,8 @@ rows: this script stands between a client and the server. Only the server has a
 timeout, of 5 seconds.
 none    a normal copy, to show that the script itself does no harm
 full    after 1 MB nothing more is read from the server, and nothing sent to it. On
-        a push of 20,000 empty files after 20 KB, while the server asks for them
+        a push of 20,000 empty files after 20 KB, while the server asks for them.
+        Then the remote shell ends with the code of the server, and the client goes on
 mute    there is no client, and the server never gets a byte
 slow1   after 1 MB the client takes 1 KiB a second for 20 seconds, then the rest
 slow2   the same with 2 KiB a second
@@ -220,6 +221,9 @@ def relay():
     threading.Thread(target=to_script, daemon=True).start()
     while data := link.recv(65536):
         write_all(1, data)
+    # The script has written down how the server ended, as sshd would tell ssh.
+    code = Path("server.code")
+    os._exit(int(code.read_text()) if code.exists() else 0)
 
 
 def direct_shell(kind):
@@ -360,7 +364,20 @@ class Cell:
         except subprocess.TimeoutExpired:
             return self.end(f"STILL RUNNING {LIMIT} s after the stop", False)
         took = time.monotonic() - self.stopped_at
-        return self.end(f"ended {took:.1f} s after the stop, code {code}", True)
+        text = f"ended {took:.1f} s after the stop, code {code}"
+        if self.client:
+            text += f", client {self.end_client(code)}"
+        return self.end(text, True)
+
+    def end_client(self, code):
+        """Ends the remote shell with the code of the server. Returns the client's."""
+        (self.root / "server.code").write_text(str(code))
+        with contextlib.suppress(OSError):
+            self.link.shutdown(socket.SHUT_RDWR)
+        try:
+            return self.client.wait(LIMIT)
+        except subprocess.TimeoutExpired:
+            return f"STILL RUNNING after {LIMIT} s"
 
     def finish_copy(self):
         try:
