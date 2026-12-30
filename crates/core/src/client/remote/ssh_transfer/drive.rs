@@ -24,7 +24,7 @@ use super::super::super::error::{
 use super::super::super::progress::ClientProgressObserver;
 use super::super::super::summary::{ClientEvent, ClientSummary};
 use super::super::batch_support::{BatchContext, build_batch_context, build_batch_recording};
-use super::super::files_from_forwarding::read_local_files_from_for_forwarding;
+use super::super::files_from_forwarding::stage_files_from;
 use super::super::flags;
 use super::super::implied_source::implied_source_args_for_pull;
 use super::super::invocation::{RemoteRole, TransferSpec, determine_transfer_role};
@@ -187,17 +187,7 @@ fn run_pull_transfer(
     // `start_filesfrom_forwarding(filesfrom_fd)`. The remote sender consumes
     // the forwarded bytes through its protocol stream.
     // Unconverted names when --iconv changed the forwarded list.
-    let local_files_from = if config
-        .files_from()
-        .resolve_for(false, config.from0())
-        .stage_local_bytes
-    {
-        let data = read_local_files_from_for_forwarding(config)?;
-        server_config.connection.files_from_data = Some(data.wire);
-        data.local
-    } else {
-        None
-    };
+    let local_files_from = stage_files_from(config, &mut server_config)?;
 
     // upstream: flist.c:1391 recv_file_entry() validates each received name
     // against these implied includes (CVE-2022-29154). Computed after staging

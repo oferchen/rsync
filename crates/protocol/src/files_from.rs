@@ -34,7 +34,9 @@
 //! - `options.c:server_options()` - sends `--files-from` args to server
 
 use std::borrow::Cow;
+use std::fs::File;
 use std::io::{self, Read, Write};
+use std::sync::Arc;
 
 use crate::iconv::FilenameConverter;
 
@@ -107,6 +109,59 @@ pub fn forward_files_from<R: Read, W: Write>(
     writer.flush()?;
 
     Ok(())
+}
+
+/// A `--files-from` list that is open and has not been read.
+///
+/// The list can be a pipe, which gives its names once, so it is the open file
+/// that is handed on and not its name.
+///
+/// upstream: options.c opens the list while it parses the options and keeps the
+/// descriptor in `filesfrom_fd`.
+#[derive(Clone, Debug)]
+pub struct FilesFromFile(Arc<File>);
+
+impl FilesFromFile {
+    /// Takes over the open list.
+    #[must_use]
+    pub fn new(file: File) -> Self {
+        Self(Arc::new(file))
+    }
+}
+
+impl Read for FilesFromFile {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+impl PartialEq for FilesFromFile {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for FilesFromFile {}
+
+/// This process's standard input, for reading a `--files-from` list.
+///
+/// [`io::Stdin`] takes a descriptor that cannot be read (`EBADF`) for the end of
+/// the input, and such a list would look empty.
+///
+/// # Errors
+///
+/// Fails when the descriptor cannot be duplicated.
+pub fn files_from_stdin() -> io::Result<impl Read> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        let list = io::stdin().as_fd().try_clone_to_owned()?;
+        Ok(File::from(list))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(io::stdin())
+    }
 }
 
 /// Writes a single `--files-from` entry, applying iconv when configured.

@@ -327,6 +327,7 @@ pub struct ClientConfig {
     pub(super) from0: bool,
     pub(super) empty_file_list: bool,
     pub(super) listed_names: Option<ListedNames>,
+    pub(super) files_from_file: Option<protocol::FilesFromFile>,
     pub(super) no_motd: bool,
     /// Pre-loaded password override for daemon authentication.
     ///
@@ -547,6 +548,7 @@ impl Default for ClientConfig {
             from0: false,
             empty_file_list: false,
             listed_names: None,
+            files_from_file: None,
             no_motd: false,
             password_override: None,
             remote_options: Vec::new(),

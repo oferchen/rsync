@@ -9,6 +9,7 @@ use protocol::filters::FilterRuleWireFormat;
 
 use crate::client::config::ClientConfig;
 use crate::client::error::{ClientError, invalid_argument_error};
+use crate::client::remote::files_from_forwarding::apply_files_from_for_sender;
 use crate::client::remote::flags;
 
 use crate::server::{ServerConfig, ServerRole};
@@ -198,12 +199,7 @@ pub(crate) fn build_server_config_for_generator(
     // localhost:path hostspec opened locally) is read directly; a remote-
     // hosted list is forwarded from the daemon receiver over the wire and
     // read here as `--files-from=-`.
-    let plan = config.files_from().resolve_for(true, config.from0());
-    if let Some(path) = plan.sender_files_from_path {
-        server_config.file_selection.files_from_path = Some(path);
-        server_config.file_selection.files_from_stdin = plan.sender_reads_stdin;
-        server_config.file_selection.from0 = plan.sender_from0;
-    }
+    apply_files_from_for_sender(config, &mut server_config);
 
     flags::apply_common_server_flags(config, &mut server_config);
     Ok(server_config)

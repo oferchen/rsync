@@ -101,6 +101,14 @@ impl ClientConfigBuilder {
         self
     }
 
+    /// Sets the open `--files-from` list of a push or a pull. Without it the
+    /// transfer opens the path that [`Self::files_from`] names.
+    #[must_use]
+    pub fn files_from_file(mut self, list: Option<protocol::FilesFromFile>) -> Self {
+        self.files_from_file = list;
+        self
+    }
+
     /// Marks a local copy whose `--files-from` list was read and names no entry.
     ///
     /// The transfer arguments stay the source argument and the destination. The

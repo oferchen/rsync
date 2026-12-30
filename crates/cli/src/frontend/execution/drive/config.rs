@@ -242,6 +242,7 @@ pub(crate) struct ConfigInputs {
     /// The `--files-from` list of a local copy names no entry.
     pub(crate) empty_file_list: bool,
     pub(crate) listed_names: Option<core::client::ListedNames>,
+    pub(crate) files_from_file: Option<protocol::FilesFromFile>,
 }
 
 /// Builds the base [`ClientConfigBuilder`] from the provided inputs.
@@ -524,7 +525,8 @@ pub(crate) fn build_base_config(mut inputs: ConfigInputs) -> ClientConfigBuilder
         .files_from(inputs.files_from)
         .from0(inputs.from0)
         .empty_file_list(inputs.empty_file_list)
-        .listed_names(inputs.listed_names);
+        .listed_names(inputs.listed_names)
+        .files_from_file(inputs.files_from_file);
 
     builder
         .force_event_collection(force_event_collection)

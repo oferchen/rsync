@@ -22,7 +22,8 @@ use crate::client::error::{
 use crate::exit_code::{ExitCode, merge_exit_status};
 use crate::message::{ProcessPhase, Role};
 use crate::server::{
-    DestRootMkdirError, DestRootSelectError, FilesFromBaseError, ForkPoint, SafeReadError,
+    DestRootMkdirError, DestRootSelectError, FilesFromBaseError, FilesFromReadError, ForkPoint,
+    SafeReadError,
 };
 
 /// The process that reports a failure, by the client's role and, on a pull,
@@ -231,6 +232,12 @@ pub(crate) fn local_failure_error(
         );
         let report = program_line_error(line, ExitCode::StreamIo, role);
         return side.finish(report, ExitCode::StreamIo);
+    }
+    // upstream: io.c filesfrom_error() - rsyserr() then
+    // exit_cleanup(RERR_FILEIO).
+    if let Some(failed) = FilesFromReadError::of(error) {
+        let report = program_line_error(format!("[{who}] {failed}"), ExitCode::FileIo, role);
+        return side.finish(report, ExitCode::FileIo);
     }
     // upstream: a RERR_PROTOCOL refusal is rprintf(FERROR, <line>) then
     // exit_cleanup(RERR_PROTOCOL), e.g. exclude.c:1944-1946 and

@@ -31,8 +31,8 @@ pub(crate) use drive::CONNECT_PROGRAM_DAEMON_ONLY_MESSAGE;
 #[cfg(test)]
 pub(crate) use file_list::read_file_list_from_reader;
 pub(crate) use file_list::{
-    load_file_list_operands, operand_is_remote, resolve_file_list_entries,
-    resolve_files_from_source,
+    FileListError, load_file_list_operands, open_file_list, operand_is_remote,
+    resolve_file_list_entries, resolve_files_from_source,
 };
 pub(crate) use flags::{
     DEBUG_HELP_TEXT, INFO_HELP_TEXT, parse_debug_flags, parse_debug_flags_server, parse_info_flags,

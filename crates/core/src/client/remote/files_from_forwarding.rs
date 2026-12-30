@@ -11,6 +11,8 @@
 
 use crate::client::config::{ClientConfig, FilesFromSource};
 use crate::client::error::{ClientError, invalid_argument_error};
+use crate::server::ServerConfig;
+use protocol::FilesFromFile;
 
 /// A local `--files-from` list staged for a pull.
 #[derive(Debug)]
@@ -28,6 +30,67 @@ pub(crate) struct StagedFilesFrom {
     pub(crate) local: Option<Vec<u8>>,
 }
 
+/// Why the list of a pull could not be staged.
+#[derive(Debug)]
+pub(crate) enum StageError {
+    /// The run is refused.
+    Refused(ClientError),
+    /// The list is open and cannot be read.
+    Unread(std::io::Error),
+}
+
+/// Reads the list of a pull into `server_config` and returns its names before
+/// conversion ([`StagedFilesFrom::local`]).
+///
+/// A list that cannot be read ends the run only when the peer is due to get it.
+///
+/// upstream: main.c client_run() calls start_filesfrom_forwarding() after the
+/// handshake, so a failed connection is the first error.
+pub(crate) fn stage_files_from(
+    config: &ClientConfig,
+    server_config: &mut ServerConfig,
+) -> Result<Option<Vec<u8>>, ClientError> {
+    let plan = config.files_from().resolve_for(false, config.from0());
+    if !plan.stage_local_bytes {
+        return Ok(None);
+    }
+    let connection = &mut server_config.connection;
+    match read_local_files_from_for_forwarding(config) {
+        Ok(staged) => {
+            connection.files_from_data = Some(staged.wire);
+            Ok(staged.local)
+        }
+        Err(StageError::Unread(error)) => {
+            connection.files_from_failure = Some(logging::upstream_errno_text(&error));
+            Ok(None)
+        }
+        Err(StageError::Refused(error)) => Err(error),
+    }
+}
+
+/// Wires `--files-from` into the configuration of a pushing client's sender.
+///
+/// The sender resolves the names relative to its source argument and sends only
+/// them. The list is a local file, standard input, or, for a list that the
+/// receiver holds, the peer's stream (`-`).
+///
+/// upstream: options.c opens a local list or takes descriptor 0; main.c
+/// client_run() sets `filesfrom_fd = f_in` for one on the other side.
+pub(crate) fn apply_files_from_for_sender(config: &ClientConfig, server_config: &mut ServerConfig) {
+    let selection = &mut server_config.file_selection;
+    let plan = config.files_from().resolve_for(true, config.from0());
+    if let Some(path) = plan.sender_files_from_path {
+        selection.files_from_path = Some(path);
+        selection.files_from_stdin = plan.sender_reads_stdin;
+        selection.files_from_file = config.files_from_file().cloned();
+        selection.from0 = plan.sender_from0;
+    }
+    selection.files_from_names = config.listed_names().map(|listed| {
+        let names = listed.names.iter();
+        names.map(|name| name.as_encoded_bytes().to_vec()).collect()
+    });
+}
+
 /// Reads the `--files-from` source and serializes it into the wire format
 /// for forwarding to a remote peer.
 ///
@@ -39,7 +102,7 @@ pub(crate) struct StagedFilesFrom {
 /// `RemoteFile`).
 pub(crate) fn read_local_files_from_for_forwarding(
     config: &ClientConfig,
-) -> Result<StagedFilesFrom, ClientError> {
+) -> Result<StagedFilesFrom, StageError> {
     let eol_nulls = config.from0();
     // upstream: compat.c:836-843 - filesfrom_convert is set when
     // protect_args && files_from && (am_sender ? ic_send : ic_recv) != -1.
@@ -56,14 +119,14 @@ pub(crate) fn read_local_files_from_for_forwarding(
 
     match config.files_from() {
         FilesFromSource::Stdin => {
-            let stdin = std::io::stdin();
-            let mut reader = stdin.lock();
-            protocol::forward_files_from(&mut reader, &mut wire_data, eol_nulls, None).map_err(
-                |e| invalid_argument_error(&format!("failed to read --files-from stdin: {e}"), 23),
-            )?;
+            protocol::files_from_stdin()
+                .and_then(|mut list| {
+                    protocol::forward_files_from(&mut list, &mut wire_data, eol_nulls, None)
+                })
+                .map_err(StageError::Unread)?;
         }
         FilesFromSource::LocalFile(path) => {
-            read_path_into(path, &mut wire_data, eol_nulls)?;
+            read_list_into(open_list(config, path)?, &mut wire_data, eol_nulls)?;
         }
         FilesFromSource::HybridLocalRemote { local_path, .. } => {
             // upstream: options.c:3140-3185 - a localhost:path hostspec is a
@@ -71,7 +134,7 @@ pub(crate) fn read_local_files_from_for_forwarding(
             // resolver's stage_local_bytes), where the receiver opens the file
             // locally and forwards its bytes to the remote sender. The remote
             // sender reads `--files-from=-`; the stripped path is never sent.
-            read_path_into(local_path, &mut wire_data, eol_nulls)?;
+            read_list_into(open_list(config, local_path)?, &mut wire_data, eol_nulls)?;
         }
         FilesFromSource::None | FilesFromSource::RemoteFile(_) => {}
     }
@@ -91,32 +154,36 @@ pub(crate) fn read_local_files_from_for_forwarding(
         true,
         Some(&converter),
     )
-    .map_err(|e| invalid_argument_error(&format!("failed to convert --files-from: {e}"), 23))?;
+    .map_err(|e| {
+        let message = format!("failed to convert --files-from: {e}");
+        StageError::Refused(invalid_argument_error(&message, 23))
+    })?;
     Ok(StagedFilesFrom {
         wire: converted,
         local: Some(wire_data),
     })
 }
 
-fn read_path_into(
-    path: &std::path::Path,
-    wire_data: &mut Vec<u8>,
-    eol_nulls: bool,
-) -> Result<(), ClientError> {
+/// The open list: the caller's, or the file at `path`.
+fn open_list(config: &ClientConfig, path: &std::path::Path) -> Result<FilesFromFile, StageError> {
+    if let Some(list) = config.files_from_file() {
+        return Ok(list.clone());
+    }
     // upstream: options.c:3184 - the same `open_no_attacker_symlinks()` guard
     // as the local read. Forwarding the list to a remote sender does not make
     // the local path any less operator-supplied.
-    let mut file = super::operator_file::open_read(path).map_err(|e| {
-        invalid_argument_error(
-            &format!("failed to open --files-from {}: {e}", path.display()),
-            23,
-        )
-    })?;
-    protocol::forward_files_from(&mut file, wire_data, eol_nulls, None).map_err(|e| {
-        invalid_argument_error(
-            &format!("failed to read --files-from {}: {e}", path.display()),
-            23,
-        )
-    })?;
-    Ok(())
+    super::operator_file::open_read(path)
+        .map(FilesFromFile::new)
+        .map_err(|e| {
+            let message = format!("failed to open --files-from {}: {e}", path.display());
+            StageError::Refused(invalid_argument_error(&message, 23))
+        })
+}
+
+fn read_list_into(
+    mut list: FilesFromFile,
+    wire_data: &mut Vec<u8>,
+    eol_nulls: bool,
+) -> Result<(), StageError> {
+    protocol::forward_files_from(&mut list, wire_data, eol_nulls, None).map_err(StageError::Unread)
 }

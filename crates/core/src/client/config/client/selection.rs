@@ -190,6 +190,12 @@ impl ClientConfig {
         self.listed_names.as_ref()
     }
 
+    /// The open `--files-from` list of a push or a pull, if the caller opened it.
+    #[must_use]
+    pub const fn files_from_file(&self) -> Option<&protocol::FilesFromFile> {
+        self.files_from_file.as_ref()
+    }
+
     /// Whether the `--files-from` list of a local copy was read and names no
     /// entry, so that nothing is transferred.
     #[must_use]

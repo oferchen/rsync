@@ -33,7 +33,42 @@ impl SafeReadError {
     pub fn of(error: &io::Error) -> Option<&Self> {
         error.get_ref()?.downcast_ref()
     }
+
+    /// Marks `error` as the failed one-byte read of a `--files-from` line.
+    ///
+    /// upstream: io.c read_line() reads a list byte by byte.
+    pub(crate) fn of_list_read(error: io::Error) -> io::Error {
+        mark(error, 1)
+    }
 }
+
+/// The client of a pull cannot read its `--files-from` list.
+///
+/// upstream: io.c filesfrom_error() - `rsyserr(FERROR, error, "failed to read
+/// --files-from input")` and `exit_cleanup(RERR_FILEIO)`.
+#[derive(Debug)]
+pub struct FilesFromReadError(String);
+
+impl FilesFromReadError {
+    /// The error for a read that failed for `reason`.
+    pub(crate) fn into_io(reason: String) -> io::Error {
+        io::Error::other(Self(reason))
+    }
+
+    /// Returns the failure carried by `error`, if it is one.
+    #[must_use]
+    pub fn of(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref()
+    }
+}
+
+impl fmt::Display for FilesFromReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "failed to read --files-from input: {}", self.0)
+    }
+}
+
+impl std::error::Error for FilesFromReadError {}
 
 impl fmt::Display for SafeReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
