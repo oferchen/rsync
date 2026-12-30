@@ -185,3 +185,52 @@ fn requests_behind_the_answered_one_fit_a_blocked_sender() {
         "requests still go ahead of the first answer"
     );
 }
+
+/// WHY: with -X a request also names every attribute whose value the receiver
+/// lacks. A file may have thousands, so a size without them lets requests go
+/// that do not fit.
+#[cfg(unix)]
+#[test]
+fn the_size_of_a_request_covers_the_attributes_it_asks_for() {
+    use protocol::xattr::{XattrEntry, XattrList};
+
+    use crate::transfer_ops::request_bytes;
+
+    let mut config = super::support::test_config();
+    config.flags.xattrs = true;
+    config.flags.xattrs_level = 1;
+    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
+
+    let mut list = XattrList::new();
+    for number in 0..500 {
+        list.push(XattrEntry::new(format!("user.a{number:03}"), vec![b'v'; 100]));
+    }
+    let mut sent = FileEntry::new_file("f".into(), 3, 0o644);
+    sent.set_xattr_list(list);
+    let mut wire = Vec::new();
+    protocol::flist::FileListWriter::new(ctx.protocol())
+        .with_preserve_xattrs(true)
+        .write_entry(&mut wire, &sent)
+        .expect("write entry");
+    let mut flist = ctx.build_flist_reader();
+    let entry = flist
+        .read_entry_with_flist(&mut std::io::Cursor::new(wire), &[])
+        .expect("read entry")
+        .expect("one entry");
+    ctx.flist_reader_cache = Some(flist);
+
+    let size = request_bytes(None, None, false, ctx.received_xattr_list(&entry));
+    let request = ctx
+        .build_xattr_request(&entry, None)
+        .expect("no value is known");
+    let mut numbers = Vec::new();
+    crate::receiver::write_xattr_request(&mut numbers, &request).expect("write request");
+
+    assert!(numbers.len() >= 500, "the request names all attributes");
+    let without = request_bytes(None, None, false, None);
+    assert!(
+        size >= without + numbers.len(),
+        "{size} bytes counted, {without} + {} written",
+        numbers.len()
+    );
+}

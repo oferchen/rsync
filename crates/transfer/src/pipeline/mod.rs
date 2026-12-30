@@ -86,8 +86,10 @@ pub const MAX_PIPELINE_WINDOW: usize = 256;
 /// earlier one, on a connection that cannot be read while it is written.
 ///
 /// A blocked write would then wait for a sender that is itself blocked on the
-/// data nobody reads. A sender takes this many bytes even while it waits to
-/// write, so such a write always ends.
+/// data nobody reads. rsync takes this many bytes even while it waits to write.
+/// This crate's own sender takes none where its connection cannot be polled
+/// either (Windows). There the bytes must fit into the pipe between the two;
+/// one that the standard library makes for a child holds 64 KiB.
 ///
 /// upstream: rsync 3.5.3 io.c `perform_io()` reads into the 32 KiB `iobuf.in`
 /// whenever it has room.

@@ -1460,14 +1460,22 @@ impl ReceiverContext {
         &self,
         entry: &protocol::flist::FileEntry,
     ) -> Option<protocol::xattr::XattrList> {
+        let ndx = entry.xattr_ndx()? as usize;
+        let mut list = self.received_xattr_list(entry)?.clone();
+        self.xattr_exchange.borrow().settle(ndx, &mut list);
+        Some(list)
+    }
+
+    /// The xattr list for `entry` as the file list brought it.
+    pub(crate) fn received_xattr_list(
+        &self,
+        entry: &protocol::flist::FileEntry,
+    ) -> Option<&protocol::xattr::XattrList> {
         if !self.config.flags.xattrs {
             return None;
         }
-        let ndx = entry.xattr_ndx()? as usize;
         let reader = self.flist_reader_cache.as_ref()?;
-        let mut list = reader.xattr_cache().get(ndx).cloned()?;
-        self.xattr_exchange.borrow().settle(ndx, &mut list);
-        Some(list)
+        reader.xattr_cache().get(entry.xattr_ndx()? as usize)
     }
 
     /// Keeps the xattr values the sender delivered for `entry`, for it and

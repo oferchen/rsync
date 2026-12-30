@@ -848,11 +848,12 @@ impl ReceiverContext {
                         // far as the sender can take them while it is blocked
                         // on an answer (PipelineState::accepts).
                         ready.extend(batch.into_iter().zip(sig_results));
-                        while let Some((_, basis)) = ready.front() {
+                        while let Some(((_, file_entry, _, _), basis)) = ready.front() {
                             let bytes = request_bytes(
                                 basis.signature.as_ref(),
                                 basis.xname.as_deref(),
                                 request_config.append,
+                                self.received_xattr_list(file_entry),
                             );
                             if !pipeline.accepts(bytes) {
                                 break;
@@ -877,6 +878,7 @@ impl ReceiverContext {
                                     file_entry,
                                     file_path,
                                     base_iflags,
+                                    bytes,
                                 )?;
                                 if !is_redo_pass {
                                     self.keepalive_checks_before(file_idx + 1, writer)?;
@@ -1311,6 +1313,7 @@ impl ReceiverContext {
         file_entry: FileEntry,
         file_path: PathBuf,
         base_iflags: u32,
+        request_bytes: usize,
     ) -> io::Result<()> {
         let wire_ndx = self.itemize_wire_ndx(file_idx);
         ndx_write_codec.write_ndx(&mut *writer, wire_ndx)?;
@@ -1323,7 +1326,8 @@ impl ReceiverContext {
             self.write_item_xattr_request(&mut *writer, dest_dir, &file_entry)?;
         }
         pipeline.push(
-            crate::pipeline::PendingTransfer::new_full_transfer(wire_ndx, file_path.clone(), 0),
+            crate::pipeline::PendingTransfer::new_full_transfer(wire_ndx, file_path.clone(), 0)
+                .with_request_bytes(request_bytes),
             (file_idx, file_path, file_entry, base_iflags),
         );
         Ok(())
