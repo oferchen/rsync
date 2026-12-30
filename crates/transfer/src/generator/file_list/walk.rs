@@ -772,8 +772,8 @@ impl GeneratorContext {
     /// Its parents still go out, down to the first one the module hides. A
     /// hidden parent is never sent, and a name without its parent makes the
     /// receiver abort. The name itself is filtered when the parent's list is
-    /// built, as a non-directory, by the module's rules and by the client's;
-    /// `allows()` holds both.
+    /// built, as a non-directory, by the module's rules under its name in the
+    /// module, and by the client's under the name that is sent.
     ///
     /// # Upstream Reference
     ///
@@ -783,7 +783,7 @@ impl GeneratorContext {
     fn drops_missing_name_with_parent(&mut self, base: &Path, path: &Path) -> bool {
         path.parent().is_some_and(|dir| {
             dir != base
-                && (self.module_hides_dir(dir)
+                && (self.filter_chain.daemon_hides_operand(path, false, true)
                     || !self.filter_chain.allows(&name_below(base, path), false))
         })
     }
