@@ -2081,6 +2081,7 @@ mod files_from_daemon_args_tests {
 mod files_from_forwarding_tests {
     use super::*;
     use crate::client::config::{ClientConfigBuilder, FilesFromSource};
+    use crate::client::remote::files_from_forwarding::StageError;
     use std::io::Cursor;
 
     fn test_builder() -> ClientConfigBuilder {
@@ -2138,6 +2139,9 @@ mod files_from_forwarding_tests {
             .build();
 
         let err = read_files_from_for_forwarding(&config).unwrap_err();
+        let StageError::Refused(err) = err else {
+            panic!("{err:?}");
+        };
         assert!(err.to_string().contains("failed to open --files-from"));
     }
 

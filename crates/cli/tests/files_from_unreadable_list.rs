@@ -13,6 +13,7 @@
 #![cfg(unix)]
 
 use std::fs::{self, File};
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -262,6 +263,121 @@ fn nothing_is_deleted_when_the_list_cannot_be_read() {
                     assert_eq!(run.lines.first().map(String::as_str), Some(line), "{cell}");
                 }
             }
+        }
+    }
+}
+
+/// Runs a pull or a push whose list is a directory and whose other end fails,
+/// and returns the exit code and standard error.
+fn copy_without_a_peer(program: &Path, route: Route) -> (Option<i32>, String) {
+    let guard = create_tempdir();
+    let root = guard.path();
+    for dir in ["src", "dst", "list"] {
+        fs::create_dir(root.join(dir)).expect("mkdir");
+    }
+    let shell = root.join("rsh");
+    fs::write(&shell, "#!/bin/sh\nexit 127\n").expect("write shell");
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let conf = root.join("conf");
+    fs::write(&conf, "use chroot = no\n").expect("write conf");
+
+    let mut command = Command::new(program);
+    command
+        .current_dir(root)
+        .args(["-r", "--files-from=list"]);
+    if route != Route::DaemonPull {
+        command.arg("-e").arg(&shell);
+    }
+    let operands = match route {
+        Route::Push => ["src/", "h:dst/"],
+        Route::DaemonPull => {
+            let daemon = format!("{} --daemon --config={}", program.display(), conf.display());
+            command.env("RSYNC_CONNECT_PROG", daemon);
+            ["rsync://h/none/", "dst/"]
+        }
+        _ => ["h:src/", "dst/"],
+    };
+    let output = command.args(operands).output().expect("run");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    (output.status.code(), stderr)
+}
+
+/// WHY: the user has to repair the connection first, and its exit code says what
+/// is wrong with it. rsync reads the list after the handshake.
+#[test]
+fn a_failed_connection_is_reported_before_the_list() {
+    let programs = [
+        Some(oc_rsync_bin()),
+        upstream().map(|u| u.binary().to_path_buf()),
+    ];
+    for program in programs.into_iter().flatten() {
+        for (route, code) in [
+            (Route::Push, 127),
+            (Route::Pull, 127),
+            (Route::DaemonPull, 5),
+        ] {
+            let (exit, stderr) = copy_without_a_peer(&program, route);
+            let cell = format!("{} {route:?}: {stderr}", program.display());
+            assert_eq!(exit, Some(code), "{cell}");
+            assert!(!stderr.contains("Is a directory"), "{cell}");
+        }
+    }
+}
+
+/// WHY: `--files-from=<(...)` names a pipe, which gives its names once. A push
+/// and a pull read it once for the options and again for the transfer, so they
+/// copied nothing.
+#[test]
+fn a_list_from_a_pipe_reaches_the_transfer() {
+    for route in [Route::Local, Route::Push, Route::Pull, Route::DaemonPull] {
+        let guard = create_tempdir();
+        let root = guard.path();
+        fs::create_dir(root.join("src")).expect("mkdir");
+        for name in ["a", "b", "c"] {
+            fs::write(root.join("src").join(name), name).expect("write");
+        }
+        let shell = root.join("rsh");
+        fs::write(&shell, "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write shell");
+        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let conf = root.join("conf");
+        let module = format!("use chroot = no\n[m]\npath = {}\n", root.display());
+        fs::write(&conf, module).expect("write conf");
+
+        let program = oc_rsync_bin();
+        let (src, dst) = (root.join("src/"), root.join("dst/"));
+        let remote = |path: &Path| format!("h:{}", path.display());
+        let mut command = Command::new(&program);
+        command.args(["-r", "--files-from=/dev/fd/0"]);
+        match route {
+            Route::Local => command.arg(&src).arg(&dst),
+            Route::Push => command.arg(&src).arg(remote(&dst)),
+            Route::Pull => command.arg(remote(&src)).arg(&dst),
+            Route::DaemonPull => {
+                let daemon = format!("{} --daemon --config={}", program.display(), conf.display());
+                command.env("RSYNC_CONNECT_PROG", daemon);
+                command.arg("rsync://h/m/src/").arg(&dst)
+            }
+        };
+        if matches!(route, Route::Push | Route::Pull) {
+            command
+                .arg("-e")
+                .arg(&shell)
+                .arg("--rsync-path")
+                .arg(&program);
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run");
+        let mut list = child.stdin.take().expect("piped");
+        list.write_all(b"a\nb\n").expect("write the list");
+        drop(list);
+        let output = child.wait_with_output().expect("wait");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{route:?}: {stderr}");
+        for (name, copied) in [("a", true), ("b", true), ("c", false)] {
+            assert_eq!(dst.join(name).exists(), copied, "{route:?} {name}: {stderr}");
         }
     }
 }

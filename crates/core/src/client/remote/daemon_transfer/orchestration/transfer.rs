@@ -20,6 +20,7 @@ use crate::client::module_list::{
 };
 use crate::client::progress::ClientProgressObserver;
 use crate::client::remote::batch_support::{BatchContext, build_batch_recording};
+use crate::client::remote::files_from_forwarding::stage_files_from;
 use crate::client::remote::flags;
 use crate::client::remote::implied_source::implied_source_args_for_pull;
 use crate::client::remote::itemize_sink::ItemizeEventSink;
@@ -71,20 +72,7 @@ pub(crate) fn run_pull_transfer(
     // local file or stdin, the client reads the file list locally and forwards
     // it to the daemon's generator over the protocol stream.
     // Unconverted names when --iconv changed the forwarded list.
-    let local_files_from = if config
-        .files_from()
-        .resolve_for(false, config.from0())
-        .stage_local_bytes
-    {
-        let data =
-            crate::client::remote::files_from_forwarding::read_local_files_from_for_forwarding(
-                config,
-            )?;
-        server_config.connection.files_from_data = Some(data.wire);
-        data.local
-    } else {
-        None
-    };
+    let local_files_from = stage_files_from(config, &mut server_config)?;
 
     // upstream: main.c:1775 / io.c:531,568 / flist.c:1391 - the requested daemon
     // source (module/path), or each local --files-from entry, is recorded as an

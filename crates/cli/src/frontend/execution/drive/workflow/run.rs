@@ -19,8 +19,8 @@ use crate::frontend::progress::{ProgressOutputConfig, StderrMode};
 use crate::frontend::{
     arguments::{ChecksumThreadsSetting, ParsedArgs, StopRequest},
     execution::{
-        FILE_IO_ERROR, FileListError, STREAM_IO_ERROR, SYNTAX_ERROR, chown::ParsedChown,
-        exit_trailer, extract_operands, load_file_list_operands, operand_is_remote,
+        FileListError, STREAM_IO_ERROR, SYNTAX_ERROR, chown::ParsedChown, exit_trailer,
+        extract_operands, load_file_list_operands, open_file_list, operand_is_remote,
         parse_chown_argument, resolve_file_list_entries, resolve_files_from_source,
         resolve_iconv_setting,
     },
@@ -67,29 +67,21 @@ fn refuse_local_remote_option<Err: Write>(
     fail_with_message(exit_trailer(STREAM_IO_ERROR, Role::Sender), stderr)
 }
 
-/// Reports a `--files-from` list that opened but cannot be read.
+/// Reports the `--files-from` list of a local copy that opened but cannot be
+/// read.
 ///
-/// upstream: a sender reads its list with io.c read_line(), one byte at a time
-/// through safe_read(). On a pull io.c forward_filesfrom_data() reads the list,
-/// and filesfrom_error() ends the run.
-fn fail_with_unreadable_list<Err: Write>(
-    error: &io::Error,
-    role: Role,
-    stderr: &mut MessageSink<Err>,
-) -> i32 {
-    let (failure, trailer) = if role == Role::Sender {
-        ("safe_read failed to read 1 bytes", STREAM_IO_ERROR)
-    } else {
-        ("failed to read --files-from input", FILE_IO_ERROR)
-    };
+/// upstream: the sender reads its list with io.c read_line(), one byte at a time
+/// through safe_read().
+fn fail_with_unreadable_list<Err: Write>(error: &io::Error, stderr: &mut MessageSink<Err>) -> i32 {
+    let role = Role::Sender;
     let line = logging::rsyserr_io(
         stderr.brand().client_program_name(),
         role.as_str(),
-        failure,
+        "safe_read failed to read 1 bytes",
         error,
     );
     let _ = stderr.write_escaped_line(&line);
-    fail_with_message(exit_trailer(trailer, role), stderr)
+    fail_with_message(exit_trailer(STREAM_IO_ERROR, role), stderr)
 }
 
 /// Main entry point for CLI-driven transfers: parses all arguments, builds config, and runs.
@@ -140,6 +132,8 @@ pub(crate) struct Pass {
     /// The `--files-from` list the process pass read, replayed to a later pass
     /// so a list read from standard input is not read twice.
     file_list: Option<Vec<std::ffi::OsString>>,
+    /// The `--files-from` list the process pass opened for a push or a pull.
+    list_file: Option<protocol::FilesFromFile>,
     /// Whether the process pass opened a log file.
     logs: bool,
 }
@@ -150,6 +144,7 @@ impl Pass {
         Self {
             process: true,
             file_list: None,
+            list_file: None,
             logs: false,
         }
     }
@@ -159,6 +154,7 @@ impl Pass {
         Self {
             process: false,
             file_list: self.file_list.clone(),
+            list_file: self.list_file.clone(),
             logs: self.logs,
         }
     }
@@ -195,6 +191,19 @@ impl Pass {
         }
         let list = load_file_list_operands(files_from, from0)?;
         self.file_list = Some(list.clone());
+        Ok(list)
+    }
+
+    /// Opens the list of a push or a pull, which the transfer reads.
+    fn list_file(
+        &mut self,
+        path: &Path,
+    ) -> Result<protocol::FilesFromFile, core::message::Message> {
+        if let Some(list) = self.list_file.as_ref().filter(|_| !self.process) {
+            return Ok(list.clone());
+        }
+        let list = protocol::FilesFromFile::new(open_file_list(path)?);
+        self.list_file = Some(list.clone());
         Ok(list)
     }
 
@@ -858,32 +867,37 @@ where
         );
         return Err(fail_with_setup_error(cause, Role::Sender, stderr));
     }
-    // upstream: options.c:3143-3144 - `--files-from=-` is the one descriptor 0,
-    // and a remote transfer gives it a single reader: main.c:1550-1553
-    // start_filesfrom_forwarding() on a pull. The transfer reads the list
-    // there, so reading standard input here as well would leave it at end of
-    // file and the sender would be forwarded an empty list.
-    let stdin_list_forwarded =
-        has_remote_operand && matches!(files_from_resolved, core::client::FilesFromSource::Stdin);
-    let mut file_list_operands = if files_from_resolved.is_remote() || stdin_list_forwarded {
+    // upstream: options.c opens the list here, and the transfer reads it once:
+    // flist.c send_file_list() on a push, start_filesfrom_forwarding() on a pull.
+    // A pipe or standard input gives its names only once, so a push or a pull
+    // gets the open list and nothing is read here.
+    let mut files_from_file = None;
+    let mut file_list_operands = if files_from_resolved.is_remote() {
+        Vec::new()
+    } else if has_remote_operand {
+        if let core::client::FilesFromSource::LocalFile(path) = &files_from_resolved {
+            match pass.list_file(path) {
+                Ok(list) => files_from_file = Some(list),
+                Err(message) => return Err(fail_with_message(message, stderr)),
+            }
+        }
         Vec::new()
     } else {
         match pass.file_list_operands(&files_from, from0) {
             Ok(operands) => operands,
             Err(FileListError::Open(message)) => return Err(fail_with_message(message, stderr)),
-            // upstream: flist.c send_file_list() - a local sender enters its source
+            // upstream: flist.c send_file_list() - the sender enters its source
             // before it reads the list. The run goes on with no names and
             // reports the source.
             Err(FileListError::Read(_))
                 if remainder.first().is_some_and(|source| {
-                    !operand_is_remote(source)
-                        && engine::local_copy::files_from_base_failure(Path::new(source)).is_some()
+                    engine::local_copy::files_from_base_failure(Path::new(source)).is_some()
                 }) =>
             {
                 Vec::new()
             }
             Err(FileListError::Read(error)) => {
-                return Err(fail_with_unreadable_list(&error, client_role, stderr));
+                return Err(fail_with_unreadable_list(&error, stderr));
             }
         }
     };
@@ -1488,6 +1502,7 @@ where
         from0,
         empty_file_list,
         listed_names,
+        files_from_file,
     };
 
     let builder = config::build_base_config(config_inputs);

@@ -9,6 +9,7 @@ use std::ffi::OsString;
 
 use super::super::super::config::ClientConfig;
 use super::super::super::error::{ClientError, invalid_argument_error};
+use super::super::files_from_forwarding::apply_files_from_for_sender;
 use super::super::flags;
 use crate::server::{ServerConfig, ServerRole};
 
@@ -258,41 +259,6 @@ pub(in crate::client::remote) fn build_server_config_for_generator(
 
     flags::apply_common_server_flags(config, &mut server_config);
     Ok(server_config)
-}
-
-/// Wires `--files-from` into a sender (`Generator`) server configuration.
-///
-/// The local sender resolves entries relative to `argv[0]` (the first transfer
-/// operand) and emits a file list constrained to those entries instead of
-/// walking the entire source tree. Without this wiring the generator would
-/// recurse the absolute source directory and (under `--relative`, implied by
-/// `--files-from`) mirror its absolute path on the destination - the exact
-/// failure mode that surfaces in the upstream `files-from.test` SSH-push
-/// invocation.
-///
-/// # Upstream Reference
-///
-/// - `options.c:3142-3143` - `filesfrom_fd = 0` for `--files-from=-` (stdin).
-/// - `options.c:3184` - `filesfrom_fd = open_no_attacker_symlinks(files_from, ...)`
-///   for local files.
-/// - `main.c:1505-1506` - remote files-from wires `filesfrom_fd = f_in` after
-///   `setup_protocol()`; the remote receiver forwards the list bytes over the
-///   wire via `start_filesfrom_forwarding`.
-fn apply_files_from_for_sender(config: &ClientConfig, server_config: &mut ServerConfig) {
-    // upstream: options.c:3140-3185 / main.c:1505-1506 - the local sender
-    // resolves a single files-from fd. A localhost:path hostspec is opened
-    // locally here (never staged + wire-forwarded), matching a plain local
-    // file; a remote-hosted list is read from the wire as `--files-from=-`.
-    let plan = config.files_from().resolve_for(true, config.from0());
-    if let Some(path) = plan.sender_files_from_path {
-        server_config.file_selection.files_from_path = Some(path);
-        server_config.file_selection.files_from_stdin = plan.sender_reads_stdin;
-        server_config.file_selection.from0 = plan.sender_from0;
-    }
-    server_config.file_selection.files_from_names = config.listed_names().map(|listed| {
-        let names = listed.names.iter();
-        names.map(|name| name.as_encoded_bytes().to_vec()).collect()
-    });
 }
 
 #[cfg(test)]

@@ -4,8 +4,9 @@
 //! buffered reader. Supports both newline-delimited and null-terminated formats.
 
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{self, BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::Path;
 
 use core::{
     message::{Message, Role},
@@ -21,7 +22,7 @@ pub(crate) enum FileListError {
     /// The list could not be opened: upstream refuses the option (exit 1).
     Open(Message),
     /// The open list could not be read, for example because it is a directory:
-    /// upstream's transfer stops (exit 12, or 11 on a pull).
+    /// upstream's transfer stops (exit 12).
     Read(io::Error),
 }
 
@@ -55,31 +56,35 @@ pub(crate) fn load_file_list_operands(
             continue;
         }
 
-        // upstream: options.c:3184 opens `--files-from` through
-        // `open_no_attacker_symlinks()`. The list is an operator-supplied path
-        // that may transit attacker-writable parents, so a planted symlink
-        // would redirect the read to a file the operator never named.
-        let path_buf = PathBuf::from(path);
-        let display = path_buf.display().to_string();
-        // upstream: options.c:3187-3189 - "failed to open files-from file %s: %s"
-        // with strerror(errno) and no errno number.
-        let file = crate::frontend::operator_file::open_read(&path_buf).map_err(|error| {
-            let message = rsync_error!(
-                1,
-                format!(
-                    "failed to open files-from file {}: {}",
-                    display,
-                    logging::upstream_strerror(&error)
-                )
-            );
-            FileListError::Open(message.with_role(Role::Client))
-        })?;
+        let file = open_file_list(Path::new(path)).map_err(FileListError::Open)?;
         let mut reader = BufReader::new(file);
         read_file_list_from_reader(&mut reader, zero_terminated, &mut entries)
             .map_err(FileListError::Read)?;
     }
 
     Ok(entries)
+}
+
+/// Opens the `--files-from` list at `path`.
+///
+/// upstream: options.c:3184 opens `--files-from` through
+/// `open_no_attacker_symlinks()`. The list is an operator-supplied path that may
+/// transit attacker-writable parents, so a planted symlink would redirect the
+/// read to a file the operator never named.
+pub(crate) fn open_file_list(path: &Path) -> Result<File, Message> {
+    // upstream: options.c:3187-3189 - "failed to open files-from file %s: %s"
+    // with strerror(errno) and no errno number.
+    crate::frontend::operator_file::open_read(path).map_err(|error| {
+        rsync_error!(
+            1,
+            format!(
+                "failed to open files-from file {}: {}",
+                path.display(),
+                logging::upstream_strerror(&error)
+            )
+        )
+        .with_role(Role::Client)
+    })
 }
 
 /// Reads file-list entries from `reader`, appending them to `entries`.

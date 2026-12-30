@@ -176,7 +176,7 @@ pub use envelope::{
 };
 pub use error::NegotiationError;
 pub use files_from::{
-    FILES_FROM_RECV_DEFAULT_DEADLINE, files_from_stdin, forward_files_from,
+    FILES_FROM_RECV_DEFAULT_DEADLINE, FilesFromFile, files_from_stdin, forward_files_from,
     read_files_from_stream, read_files_from_stream_with_deadline,
 };
 pub use fnamecmp::{FnameCmpType, InvalidFnameCmpType};

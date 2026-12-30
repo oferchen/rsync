@@ -380,6 +380,9 @@ pub struct ConnectionConfig {
     /// - `io.c:forward_filesfrom_data()` - forwards local file to socket
     /// - `main.c:1551` - `start_filesfrom_forwarding(filesfrom_fd)`
     pub files_from_data: Option<Vec<u8>>,
+    /// Why the list for [`Self::files_from_data`] could not be read. The run ends
+    /// with it where the list is due, so a failed connection is reported first.
+    pub files_from_failure: Option<String>,
     /// The client's `--copy-as=USER[:GROUP]` spec. It is never forwarded:
     /// the client takes the identity itself, the receiver before its filter
     /// list and the sender after it.
@@ -541,6 +544,9 @@ pub struct FileSelectionConfig {
     ///
     /// upstream: `options.c:3143-3144` - `filesfrom_fd = 0`.
     pub files_from_stdin: bool,
+    /// The list, when the client has opened it already. It is read instead of
+    /// [`Self::files_from_path`].
+    pub files_from_file: Option<protocol::FilesFromFile>,
     /// The names of the list, when this process has read it already. They are
     /// used instead of [`Self::files_from_path`].
     pub files_from_names: Option<Vec<Vec<u8>>>,

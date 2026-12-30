@@ -192,7 +192,7 @@ pub use self::receiver::{
     check_backup_dir,
 };
 pub use self::role::ServerRole;
-pub use self::setup::SafeReadError;
+pub use self::setup::{FilesFromReadError, SafeReadError};
 pub use self::shared::{ChecksumFactory, TransferDeadline};
 pub use self::temp_cleanup::cleanup_stale_temp_files;
 pub use self::writer::{CountingWriter, MsgInfoSender, ServerWriter, shutdown_send_side};
@@ -1302,6 +1302,9 @@ fn run_server_on_core(
     // can build the file list from the forwarded filenames.
     // This applies only in client-mode pull (Receiver), where the daemon's
     // generator reads filenames from the protocol stream.
+    if let Some(reason) = config.connection.files_from_failure.take() {
+        return Err(FilesFromReadError::into_io(reason));
+    }
     if config.connection.client_mode
         && config.role == ServerRole::Receiver
         && let Some(data) = config.connection.files_from_data.take()

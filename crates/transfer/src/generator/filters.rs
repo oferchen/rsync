@@ -444,6 +444,8 @@ impl GeneratorContext {
                 protocol::files_from_stdin()
                     .map_err(SafeReadError::of_list_read)
                     .and_then(|list| read_local_files_from(io::BufReader::new(list), from0))
+            } else if let Some(list) = &self.config.file_selection.files_from_file {
+                read_local_files_from(io::BufReader::new(list.clone()), from0)
             } else {
                 // Read from a local file on the server.
                 // upstream: main.c:709-713 - open(files_from, O_RDONLY)

@@ -33,7 +33,7 @@ pub use negotiator::{
     RsyncNegotiator, resolve_checksum_seed,
 };
 pub use restrictions::{ProtocolRestrictionFlags, refuse_unsupported_options};
-pub use safe_read::SafeReadError;
+pub use safe_read::{FilesFromReadError, SafeReadError};
 pub use types::{ProtocolSetupConfig, SetupResult};
 
 #[cfg(test)]

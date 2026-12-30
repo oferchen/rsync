@@ -40,6 +40,7 @@ use super::super::error::{
 use super::super::progress::ClientProgressObserver;
 use super::super::summary::ClientSummary;
 use super::batch_support::{build_batch_context, build_batch_recording};
+use super::files_from_forwarding::{apply_files_from_for_sender, stage_files_from};
 use super::flags;
 use super::implied_source::implied_source_args_for_pull;
 use super::invocation::{
@@ -169,20 +170,7 @@ fn run_embedded_pull(
     // upstream: main.c:1550-1553 - pull with a local --files-from forwards the
     // file's bytes back to the remote sender via the protocol stream.
     // Unconverted names when --iconv changed the forwarded list.
-    let local_files_from = if config
-        .files_from()
-        .resolve_for(false, config.from0())
-        .stage_local_bytes
-    {
-        let data =
-            crate::client::remote::files_from_forwarding::read_local_files_from_for_forwarding(
-                config,
-            )?;
-        server_config.connection.files_from_data = Some(data.wire);
-        data.local
-    } else {
-        None
-    };
+    let local_files_from = stage_files_from(config, &mut server_config)?;
 
     // upstream: main.c:1775,1799 / io.c:531,568 / flist.c:1391 - record each
     // requested source path (or each local --files-from entry) as an implied
@@ -839,12 +827,7 @@ fn build_server_config_for_generator(
     // resolves a single files-from fd: a local file (Stdin/LocalFile, or a
     // localhost:path hostspec opened locally) or the wire fd when the list is
     // hosted on the remote receiver (RemoteFile reads `--files-from=-`).
-    let plan = config.files_from().resolve_for(true, config.from0());
-    if let Some(path) = plan.sender_files_from_path {
-        server_config.file_selection.files_from_path = Some(path);
-        server_config.file_selection.files_from_stdin = plan.sender_reads_stdin;
-        server_config.file_selection.from0 = plan.sender_from0;
-    }
+    apply_files_from_for_sender(config, &mut server_config);
     // A custom `--out-format` makes the local sender emit an itemize row per
     // logged entry so the client can render the template - mirrors
     // `ssh_transfer::build_server_config_for_generator` (InfoFlags::out_format_active).
