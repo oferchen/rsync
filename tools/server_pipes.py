@@ -15,7 +15,8 @@ one64k  one two-way pipe for both directions, like 64k (Windows only)
 rows: this script stands between a client and the server. Only the server has a
 timeout, of 5 seconds.
 none    a normal copy, to show that the script itself does no harm
-full    after 1 MB nothing more is read from the server, and nothing sent to it
+full    after 1 MB nothing more is read from the server, and nothing sent to it. On
+        a push of 20,000 empty files after 20 KB, while the server asks for them
 mute    there is no client, and the server never gets a byte
 slow1   after 1 MB the client takes 1 KiB a second for 20 seconds, then the rest
 slow2   the same with 2 KiB a second
@@ -256,6 +257,11 @@ class Cell:
         for directory in ("src", "dst"):
             (self.root / directory).mkdir()
         (self.root / "src" / "f").write_bytes(os.urandom(SIZE))
+        self.stop_at = STOP_AT
+        if mode == "full" and not self.pull:
+            self.stop_at = 20_000
+            for index in range(20_000):
+                (self.root / "src" / f"{index:05}").touch()
         self.stopped = threading.Event()
         self.stopped_at = None
         self.server = self.client = self.link = None
@@ -324,7 +330,7 @@ class Cell:
                 if self.link:
                     self.link.sendall(data)
                 passed += len(data)
-                if self.mode == "full" and passed >= STOP_AT:
+                if self.mode == "full" and passed >= self.stop_at:
                     self.stop()
             if self.link and not self.stopped.is_set():
                 self.link.shutdown(socket.SHUT_WR)
@@ -437,7 +443,7 @@ def rows(programs):
     broken = False
     for name, program in programs:
         for kind in [*PIPES, *ONE_PIPE]:
-            for route, modes in (("pull", ("none", "full", "mute", *SLOW_FROM)), ("push", ("none", "mute"))):
+            for route, modes in (("pull", ("none", "full", "mute", *SLOW_FROM)), ("push", ("none", "full", "mute"))):
                 for mode in modes:
                     if kind in ONE_PIPE and mode in SLOW_FROM:
                         continue
