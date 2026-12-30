@@ -1,0 +1,68 @@
+# Temporary: one test on Windows with the code before the fix. Not for master.
+name: Windows mounted folder check (temporary)
+
+on:
+  push:
+    branches: [test/windows-mount-in-deleted-directory]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+  # The commit before the fix.
+  BEFORE: 28157405794f7969389c6e12d67f680008d085c3
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep the line ends of the sources
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-cargo-nextest-windows
+
+      - name: Build the program from the code before the fix
+        run: |
+          git checkout "$BEFORE" -- crates/transfer
+          git diff --cached --stat
+          cargo build --locked -p bin --bin oc-rsync
+
+      # Only the test's own failure is expected here: with a build that fails,
+      # nextest ends with another code than 100.
+      - name: Push and pull, expected to fail
+        run: |
+          code=0
+          cargo nextest run --locked --all-features -p test-support \
+            --test windows_mount_in_deleted_directory --no-capture || code=$?
+          echo "nextest ended with $code"
+          test "$code" = 100
+
+      - name: Local copy, expected to fail
+        if: ${{ !cancelled() }}
+        env:
+          LOCAL_COPY: "1"
+        run: |
+          code=0
+          cargo nextest run --locked --all-features -p test-support \
+            --test windows_mount_in_deleted_directory --no-capture || code=$?
+          echo "nextest ended with $code"
+          test "$code" = 100

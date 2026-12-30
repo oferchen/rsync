@@ -82,7 +82,9 @@ fn fixture() -> (tempfile::TempDir, [PathBuf; 2]) {
 
 fn copy(root: &Path, pull: bool, options: &[&str]) -> Deadlined {
     let [src, dest] = ["src", "dest"].map(|name| format!("{}/", slashed(&root.join(name))));
-    let operands = if pull {
+    let operands = if std::env::var_os("LOCAL_COPY").is_some() {
+        [src, dest]
+    } else if pull {
         [format!("host:{src}"), dest]
     } else {
         [src, format!("host:{dest}")]
