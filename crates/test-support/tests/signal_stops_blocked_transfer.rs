@@ -13,10 +13,11 @@
 //!
 //! The remote shell is `stall-rsh`, which runs the real server and stops
 //! relaying one direction, so the side writing it fills its transport. The
-//! signal is sent only once the writer is parked in the call under test, read
-//! from `/proc/<tid>/syscall`, so it never arrives before the block:
+//! signal is sent only once the writer is parked in `poll`, read from
+//! `/proc/<tid>/syscall`, so it never arrives before the block:
 //! - push: this test, the client's parent, waits for a client thread asleep
-//!   in `write`, then signals the client;
+//!   in `poll`, then signals the client. Past the stall the client only sends
+//!   the rest of its one file, so nothing but missing room parks it there;
 //! - pull: the shim, the server's parent, waits for the server's stdout pipe
 //!   to fill and a server thread to sleep in `poll`, then signals the server.
 //!
@@ -30,13 +31,14 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
-use std::io::Write;
+use std::os::fd::AsFd;
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use fast_io::readiness::poll_readable;
 use platform::signal::{SIGHUP, SIGINT, SIGTERM, send_signal};
 
 use test_support::deadline::{Deadlined, run_deadlined};
@@ -70,17 +72,16 @@ fn blocked_syscall(task: &Path) -> Option<String> {
     (number != "running").then(|| number.to_owned())
 }
 
-/// The number `/proc/<tid>/syscall` shows for a thread blocked in a std
-/// `write`, learned from a thread of ours blocked on a full pipe, so no
-/// per-architecture table is needed.
-fn write_syscall_number() -> String {
-    let (reader, mut writer) = std::io::pipe().expect("pipe");
+/// The number `/proc/<tid>/syscall` shows for a thread parked in the `poll`
+/// the transport waits in, learned from a thread of ours parked in that same
+/// call, so no per-architecture table is needed.
+fn poll_syscall_number() -> String {
+    let (idle, writer) = std::io::pipe().expect("pipe");
     let (tx, rx) = mpsc::channel();
-    let blocked = thread::spawn(move || {
+    let parked = thread::spawn(move || {
         tx.send(fs::read_link("/proc/thread-self").expect("thread-self"))
             .expect("send");
-        let chunk = [0u8; 65536];
-        while writer.write(&chunk).is_ok() {}
+        poll_readable([idle.as_fd()], None, &mut Vec::new()).expect("poll");
     });
     let task = Path::new("/proc").join(rx.recv().expect("calibration thread"));
     let number = loop {
@@ -89,8 +90,8 @@ fn write_syscall_number() -> String {
         }
         thread::yield_now();
     };
-    drop(reader);
-    blocked.join().expect("calibration thread");
+    drop(writer);
+    parked.join().expect("calibration thread");
     number
 }
 
@@ -162,8 +163,8 @@ struct Outcome {
 /// When the push client is signalled once the shim has stalled it.
 #[derive(Clone, Copy)]
 enum Readiness {
-    /// Once a client thread sleeps in `write`: the blocked write under test.
-    ParkedInWrite,
+    /// Once a client thread sleeps in `poll`: the wait for room under test.
+    ParkedInPoll,
     /// At once: a client that waits in another call (rsync 3.5.2 sleeps in
     /// `select`) still sees the signal mid-transfer.
     Stalled,
@@ -203,7 +204,7 @@ fn run(direction: &Direction, signal: &str, binary: &Path, readiness: Readiness)
         .env("OC_STALL_RSH_SIGNAL", signal)
         .env("OC_STALL_RSH_STATUS", &status);
 
-    let write_number = write_syscall_number();
+    let poll_number = poll_syscall_number();
     let client_done = thread::spawn(move || run_deadlined(&mut cmd, BUDGET));
     let signalled = match direction {
         Direction::Push => {
@@ -213,7 +214,7 @@ fn run(direction: &Direction, signal: &str, binary: &Path, readiness: Readiness)
                 _ => SIGHUP,
             };
             let parked_in = match readiness {
-                Readiness::ParkedInWrite => Some(write_number.as_str()),
+                Readiness::ParkedInPoll => Some(poll_number.as_str()),
                 Readiness::Stalled => None,
             };
             signal_blocked_client(&status, signal, parked_in, &client_done)
@@ -236,7 +237,7 @@ fn assert_stopped_by(direction: &Direction, signal: &str) {
         direction,
         signal,
         &test_support::oc_rsync_bin(),
-        Readiness::ParkedInWrite,
+        Readiness::ParkedInPoll,
     );
     let (code, stderr) = match &client {
         Deadlined::Finished { status, stderr, .. } => {
@@ -269,9 +270,10 @@ fn assert_stopped_by(direction: &Direction, signal: &str) {
     }
 }
 
-/// The pushing client is the sender; it blocks in a socket write.
+/// The pushing client is the sender; it blocks waiting for room on its
+/// socket.
 #[test]
-fn a_signal_stops_a_client_sender_blocked_in_a_write() {
+fn a_signal_stops_a_client_sender_blocked_in_a_wait() {
     for signal in ["TERM", "INT", "HUP"] {
         assert_stopped_by(&Direction::Push, signal);
     }
@@ -306,7 +308,7 @@ fn own_lines(client: &Deadlined, role: &str) -> Vec<String> {
         .collect()
 }
 
-/// Oracle cell: a pushing client signalled while blocked in a write prints
+/// Oracle cell: a pushing client signalled while that cannot write prints
 /// exactly what rsync 3.5.2's does - the bare RERR_SIGNAL trailer
 /// (rsync.c:927), with no `transfer failed: ` prefix.
 #[test]

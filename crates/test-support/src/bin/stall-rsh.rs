@@ -9,7 +9,7 @@
 //!   names the client (this process's parent). Signalling it is the
 //!   caller's job: only an ancestor of the client may read the client's
 //!   `/proc/<tid>/syscall` under Yama, and that is the exact test for a
-//!   blocked write. A full socket is not: the kernel's flow control for
+//!   blocked client. A full socket is not: the kernel's flow control for
 //!   `AF_UNIX` streams is not exposed in a stable form. The stall is kept
 //!   until the client has exited, so it cannot end on end of file.
 //! - `out` (pull): the server's stdout pipe is no longer drained. Once the
