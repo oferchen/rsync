@@ -33,7 +33,10 @@ check: each kind of pipe with a small Python program as the server, to find a
 fault of this script before the long build.
 
 speed: CLIENT copies from and to each program, without and with --timeout=60 for
-the server. "reads" says in how many pieces the relay got the server's bytes. With `64k` the server gets the
+the server. After every round of the large file it is written out to the disk, which
+does not count. "disk" is the control: this script writes 1 GiB over a file of its own,
+with no pipe and no program. When it is as slow as a copy, the disk was. "cpu" is the
+time of the client and of the server, on Windows only. "reads" says in how many pieces the relay got the server's bytes. With `64k` the server gets the
 client's own pipes. With `4k` a Python program passes everything on, which costs
 the same for each server, so the difference in seconds says more than the ratio.
 """
@@ -57,6 +60,7 @@ from pathlib import Path
 WINDOWS = os.name == "nt"
 if WINDOWS:
     import _winapi
+    import ctypes
     import msvcrt
 else:
     import fcntl
@@ -226,12 +230,26 @@ def relay():
     os._exit(int(code.read_text()) if code.exists() else 0)
 
 
+def cpu_seconds(process):
+    """The processor time of a process that has ended."""
+    if not WINDOWS:
+        return 0
+    times = [ctypes.c_uint64() for _ in range(4)]
+    handle = ctypes.c_void_p(int(process._handle))
+    if not ctypes.windll.kernel32.GetProcessTimes(handle, *map(ctypes.byref, times)):
+        raise ctypes.WinError()
+    return (times[2].value + times[3].value) / 1e7
+
+
 def direct_shell(kind):
     """A remote shell that starts the server here."""
     # The kind and the host come first.
     command = sys.argv[4:]
     if kind == "64k":
-        sys.exit(subprocess.run(command, stdin=0, stdout=1).returncode)
+        server = subprocess.Popen(command, stdin=0, stdout=1)
+        code = server.wait()
+        Path("server.cpu").write_text(str(cpu_seconds(server)))
+        sys.exit(code)
     if not WINDOWS:
         for fd in (0, 1):
             os.set_blocking(fd, True)
@@ -250,7 +268,9 @@ def direct_shell(kind):
         total += len(data)
         write_all(1, data)
     print(f"reads | {reads} | {total / max(reads, 1):.0f} bytes each", file=sys.stderr, flush=True)
-    os._exit(server.wait())
+    code = server.wait()
+    Path("server.cpu").write_text(str(cpu_seconds(server)))
+    os._exit(code)
 
 
 class Cell:
@@ -529,8 +549,27 @@ def show_waits(pid, done, seconds):
                 print(f"wait | {name} | {' / '.join(Path(name).read_text().splitlines())}", flush=True)
 
 
+def write_out(path):
+    """Has the system write the file to the disk. Returns the seconds."""
+    began = time.perf_counter()
+    with path.open("r+b") as file:
+        os.fsync(file.fileno())
+    return time.perf_counter() - began
+
+
+def disk_round(path):
+    """Writes 1 GiB over `path`, as a copy with --inplace does. Returns the seconds."""
+    block = bytes(1 << 18)
+    path.touch()
+    began = time.perf_counter()
+    with path.open("r+b", buffering=0) as file:
+        for _ in range(1 << 12):
+            file.write(block)
+    return time.perf_counter() - began
+
+
 def run_round(command, root, limit):
-    """Returns the seconds that `command` took."""
+    """Returns the seconds that `command` took, and the CPU time of both sides."""
     done = threading.Event()
     began = time.perf_counter()
     process = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL)
@@ -541,7 +580,7 @@ def run_round(command, root, limit):
     done.set()
     if code:
         sys.exit(f"exit {code}: {command}")
-    return took
+    return took, cpu_seconds(process) + float((root / "server.cpu").read_text())
 
 
 def speed(client, programs):
@@ -554,16 +593,25 @@ def speed(client, programs):
             for route, limit in itertools.product(("pull", "push"), ("", "-M--timeout=60")):
                 copy = root / f"{tree.name}-{kind}-{route}{limit}"
                 seconds = {name: [] for name, _ in programs}
+                cpu = {name: [] for name, _ in programs}
                 # The first round makes the files and does not count.
                 for turn in range(MANY.get((tree.name, kind, route + limit), ROUNDS) + 1):
                     for name, program in programs if turn % 2 else programs[::-1]:
                         source, target = f"{tree.name}/", f"{copy.name}/"
                         operands = [f"host:{source}", target] if route == "pull" else [source, f"host:{target}"]
                         command = [client, *options, *filter(None, [limit]), "-e", shell_command("shell", kind), f"--rsync-path={program}"]
-                        took = run_round([*command, *operands], root, SLOW_ROUND[tree.name])
-                        print(f"round {turn} | {tree.name} | {kind} | {route} {limit} | {name} | {took:.2f} s", flush=True)
+                        took, used = run_round([*command, *operands], root, SLOW_ROUND[tree.name])
+                        text = f"{took:.2f} s, cpu {used:.2f} s"
+                        if tree.name == "big":
+                            text += f", written out in {write_out(copy / 'f'):.2f} s"
+                        print(f"round {turn} | {tree.name} | {kind} | {route} {limit} | {name} | {text}", flush=True)
                         if turn:
                             seconds[name].append(took)
+                            cpu[name].append(used)
+                    if tree.name == "big":
+                        control = root / f"{copy.name}.disk"
+                        text = f"{disk_round(control):.2f} s, written out in {write_out(control):.2f} s"
+                        print(f"round {turn} | {tree.name} | {kind} | {route} {limit} | disk | {text}", flush=True)
                 same = digest(copy) == digest(tree)
                 wrong |= not same
                 medians = {name: statistics.median(times) for name, times in seconds.items()}
@@ -571,7 +619,8 @@ def speed(client, programs):
                 times = " | ".join(f"{name} {' '.join(f'{t:.2f}' for t in taken)}" for name, taken in seconds.items())
                 print(
                     f"speed | {tree.name} | {kind} | {route} {limit} | same {same} | {first:.2f} s to {last:.2f} s,"
-                    f" ratio {last / first:.3f}, {last - first:+.2f} s | {times}",
+                    f" ratio {last / first:.3f}, {last - first:+.2f} s | cpu"
+                    f" {' to '.join(f'{statistics.median(used):.2f}' for used in cpu.values())} s | {times}",
                     flush=True,
                 )
     sys.exit("a copy differs" if wrong else 0)
