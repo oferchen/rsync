@@ -245,16 +245,16 @@ pub mod source_prefetch;
 pub mod source_roots;
 /// Cross-platform temporary file strategy abstraction.
 pub mod temp_file_strategy;
+/// Test-only: a Windows mount point made by hand; gated like `test_seams`.
+#[cfg(all(windows, any(test, feature = "test-seams")))]
+#[path = "win_test_mounts.rs"]
+pub mod test_mounts;
 /// Test-only: make the owner walk judge a named symlink as another uid's.
 ///
 /// Exists only under `cfg(test)` or the `test-seams` feature, which crates
 /// enable from `[dev-dependencies]` alone (`tools/ci/test_seam_gate.py`).
 #[cfg(all(unix, any(test, feature = "test-seams")))]
 pub mod test_seams;
-/// Test-only: a Windows mount point made by hand; gated like `test_seams`.
-#[cfg(all(windows, any(test, feature = "test-seams")))]
-#[path = "win_test_mounts.rs"]
-pub mod test_mounts;
 /// Core traits for file I/O abstraction.
 pub mod traits;
 /// Non-blocking transfer transports with a readiness wait (upstream perform_io's poll).

@@ -919,10 +919,8 @@ fn mounted_row(
     let kept = kept.is_ok_and(|found| found.is_symlink());
     let old = root.join("outside").join("old").exists();
     let deletes_inside = arrives && args.contains(&"--delete");
-    let right = kept
-        && arrived == arrives
-        && old != deletes_inside
-        && output.status.code() == Some(code);
+    let right =
+        kept && arrived == arrives && old != deletes_inside && output.status.code() == Some(code);
     (!right).then(|| {
         format!(
             "{mount:?} {source} {args:?}: mounted {kept}, arrived {arrived}, old {old}, {output:?}"
