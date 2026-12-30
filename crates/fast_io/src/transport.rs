@@ -464,7 +464,7 @@ pub use windows::SocketTransport;
 #[cfg(any(windows, test))]
 mod pipe;
 #[cfg(windows)]
-pub use pipe::PipeTransport;
+pub use pipe::over_files;
 
 #[cfg(windows)]
 mod windows {

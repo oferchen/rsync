@@ -8,11 +8,15 @@
 //! changed something.
 
 use std::collections::VecDeque;
+#[cfg(windows)]
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+#[cfg(windows)]
+use super::BlockingStreams;
 use super::{Readiness, Transport, attribute_to_shutdown, retry_interrupted};
 
 /// Bytes read ahead at most. Only the peer's data fills it.
@@ -185,7 +189,7 @@ impl Shared {
 /// The threads are not joined: one that is blocked in a call ends with the
 /// connection or with the process. The input belongs to the transport, as bytes
 /// that were read ahead are lost with it.
-pub struct PipeTransport {
+struct PipeTransport {
     shared: Arc<Shared>,
     /// [`LAST_BYTES_WAIT`], but for a test.
     last_bytes_wait: Duration,
@@ -197,7 +201,7 @@ impl PipeTransport {
     /// # Errors
     ///
     /// Returns the error of starting a thread.
-    pub fn new(
+    fn new(
         input: impl Read + Send + 'static,
         output: impl Write + Send + 'static,
     ) -> io::Result<Self> {
@@ -302,6 +306,34 @@ impl Drop for PipeTransport {
             |state| state.output_error.is_none() && state.unwritten() > 0,
         ));
     }
+}
+
+/// The transport over `input` and `output`, the standard handles of a server.
+///
+/// Two threads must not use one two-way pipe or socket at the same time. Windows
+/// makes the write wait for the read there, or std ends the process. Such an
+/// `input` and `output` are read and written in turn, as [`BlockingStreams`].
+///
+/// # Errors
+///
+/// Returns the error of starting a thread.
+#[cfg(windows)]
+pub fn over_files(input: File, output: File) -> io::Result<Box<dyn Transport>> {
+    if is_one_object(&input, &output) {
+        return Ok(Box::new(BlockingStreams::new(input, output)));
+    }
+    Ok(Box::new(PipeTransport::new(input, output)?))
+}
+
+/// Whether both handles stand for the same open pipe, socket or file.
+#[cfg(windows)]
+fn is_one_object(a: &File, b: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::CompareObjectHandles;
+
+    // SAFETY: both handles are open, as their files are borrowed for the call,
+    // and it only compares them. std has no call that does so.
+    unsafe { CompareObjectHandles(a.as_raw_handle(), b.as_raw_handle()) != 0 }
 }
 
 #[cfg(test)]
@@ -416,6 +448,44 @@ mod tests {
         }
         assert!(got == data, "{} of {} bytes", got.len(), data.len());
         assert_eq!(t.try_read(&mut buf).unwrap(), Some(0), "it stays the end");
+    }
+
+    /// WHY: a connection that breaks is not one that was closed, and what came
+    /// before it broke may say why.
+    #[test]
+    fn a_failed_read_is_reported_after_the_data_and_again() {
+        struct Breaks(Option<&'static [u8]>);
+        impl Read for Breaks {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let Some(bytes) = self.0.take() else {
+                    return Err(io::ErrorKind::ConnectionReset.into());
+                };
+                buf[..bytes.len()].copy_from_slice(bytes);
+                Ok(bytes.len())
+            }
+        }
+        let mut t = PipeTransport::new(Breaks(Some(b"why")), io::sink()).unwrap();
+        let mut buf = [0; 8];
+        t.wait(true, false, None).unwrap();
+        assert_eq!(t.try_read(&mut buf).unwrap(), Some(3));
+        for _ in 0..2 {
+            assert!(t.wait(true, false, None).unwrap().readable);
+            let error = t.try_read(&mut buf).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+        }
+    }
+
+    /// WHY: with one two-way object for both directions a write would wait for
+    /// the read of the other thread, and the peer for that write.
+    #[cfg(windows)]
+    #[test]
+    fn one_object_for_both_directions_gets_no_threads() {
+        let one = tempfile::tempfile().unwrap();
+        let other = tempfile::tempfile().unwrap();
+        let same = over_files(one.try_clone().unwrap(), one).unwrap();
+        assert!(!same.can_poll());
+        let two = over_files(tempfile::tempfile().unwrap(), other).unwrap();
+        assert!(two.can_poll());
     }
 
     /// WHY: the bytes that wait here are memory. A peer that sends faster than
