@@ -1891,7 +1891,10 @@ fn a_transfer_reads_the_remote_shell_while_it_waits_to_write() {
         .expect("spawn /bin/sh");
     let (mut reader, mut writer, child) = connection.split().expect("split");
     let mut transport = reader.transport(&mut writer).expect("transport");
-    assert!(transport.waits_for_both(), "a blocking call would stay here");
+    assert!(
+        transport.waits_for_both(),
+        "a blocking call would stay here"
+    );
 
     let (mut sent, mut received) = (0, 0);
     let mut buf = vec![0u8; 64 * 1024];

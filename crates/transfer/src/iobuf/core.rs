@@ -67,17 +67,16 @@ impl SentFrame {
 
     /// How many of the bytes `next` end the frame that is on its way.
     fn rest(&self, next: &[u8]) -> usize {
-        let mut rest = self.left;
-        if self.header_len > 0 {
-            let missing = MESSAGE_HEADER_LEN - self.header_len;
-            let Some(tail) = next.get(..missing) else {
-                return next.len();
-            };
-            let mut header = self.header;
-            header[self.header_len..].copy_from_slice(tail);
-            rest = missing + Self::payload_len(header);
+        if self.header_len == 0 {
+            return self.left.min(next.len());
         }
-        rest.min(next.len())
+        let missing = MESSAGE_HEADER_LEN - self.header_len;
+        let Some(tail) = next.get(..missing) else {
+            return next.len();
+        };
+        let mut header = self.header;
+        header[self.header_len..].copy_from_slice(tail);
+        (missing + Self::payload_len(header)).min(next.len())
     }
 }
 

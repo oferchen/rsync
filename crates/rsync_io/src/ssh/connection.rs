@@ -365,7 +365,9 @@ impl SshReader {
     ) -> io::Result<Box<dyn Transport + 'a>> {
         #[cfg(unix)]
         if !self.stdout.uses_io_uring() && !writer.stdin.uses_io_uring() {
-            return Ok(Box::new(fast_io::transport::FdTransport::pair(self, writer)?));
+            return Ok(Box::new(fast_io::transport::FdTransport::pair(
+                self, writer,
+            )?));
         }
         Ok(Box::new(BlockingStreams::new(self, writer)))
     }
