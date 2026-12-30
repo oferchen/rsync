@@ -197,25 +197,14 @@ impl RuntimeOptions {
     /// and are read by the same, typically root, daemon, so they take the
     /// same ownership walk as the config directive.
     fn load_motd_file(&mut self, value: &OsString) -> Result<(), DaemonError> {
-        let path = PathBuf::from(value.clone());
-        let contents = crate::daemon::operator_file::read_to_string(&path)
-            .map_err(|error| motd_io_error(&path, error))?;
-
-        for raw_line in contents.lines() {
-            let mut line = String::new();
-            raw_line.trim_end_matches('\r').clone_into(&mut line);
-            self.motd_lines.push(line);
-        }
-
-        Ok(())
+        let path = Path::new(value);
+        self.motd
+            .append_file(path)
+            .map_err(|error| motd_io_error(path, error))
     }
 
     fn push_motd_line(&mut self, value: OsString) {
-        let mut line = String::new();
-        value
-            .to_string_lossy()
-            .trim_matches(['\r', '\n'])
-            .clone_into(&mut line);
-        self.motd_lines.push(line);
+        self.motd
+            .append_line(value.to_string_lossy().trim_matches(['\r', '\n']));
     }
 }

@@ -82,6 +82,9 @@ use handshake_deadline::{
     DeadlineBufRead, HandshakeDeadline, handshake_timeout, handshake_timeout_message,
 };
 mod help;
+mod motd;
+pub(crate) use motd::Motd;
+use motd::MotdError;
 pub(crate) mod operator_file;
 pub(crate) mod peer_address;
 use peer_address::PeerAddress;
@@ -456,7 +459,7 @@ pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
 
     let RuntimeOptions {
         modules,
-        motd_lines,
+        motd,
         bandwidth_limit,
         log_file,
         reverse_lookup,
@@ -522,7 +525,7 @@ pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
         peer,
         LegacySessionParams {
             modules: &modules,
-            motd_lines: &motd_lines,
+            motd: &motd,
             daemon_limit: bandwidth_limit,
             log_sink,
             peer_host,
@@ -634,7 +637,7 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
         bind_address_failure,
         port,
         modules,
-        motd_lines,
+        motd,
         bandwidth_limit,
         log_file,
         reverse_lookup,
@@ -704,7 +707,7 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
 
     let context = ConnectionContext::new(
         modules,
-        Arc::new(motd_lines),
+        Arc::new(motd),
         log_sink,
         client_socket_options,
         bandwidth_limit,

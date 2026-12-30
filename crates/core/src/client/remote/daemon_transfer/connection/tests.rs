@@ -275,16 +275,70 @@ mod early_input_tests {
         assert_eq!(data, content);
     }
 
+    /// Cutting the file would run the `early exec` program with a part of the
+    /// data and exit 0.
     #[test]
-    fn read_file_exceeding_limit_is_truncated() {
+    fn read_file_over_the_limit_is_refused() {
         let dir = test_support::create_tempdir();
         let file_path = dir.path().join("large.bin");
-        let content = vec![0xCDu8; EARLY_INPUT_MAX_SIZE + 1024];
-        std::fs::write(&file_path, &content).unwrap();
+        std::fs::write(&file_path, vec![0xCDu8; EARLY_INPUT_MAX_SIZE + 1]).unwrap();
 
-        let data = read_early_input_file(&file_path).unwrap();
-        assert_eq!(data.len(), EARLY_INPUT_MAX_SIZE);
-        assert_eq!(data, &content[..EARLY_INPUT_MAX_SIZE]);
+        let err = read_early_input_file(&file_path).unwrap_err();
+        assert_eq!(err.exit_code(), CLIENT_SERVER_PROTOCOL_EXIT_CODE);
+        let expected = format!("{} is > 5120 bytes.", file_path.display());
+        assert!(err.to_string().contains(&expected), "{err}");
+    }
+
+    /// A file that shrinks after it was opened is not sent as if it were whole.
+    #[test]
+    fn a_file_that_ends_early_is_refused() {
+        let err = read_early_input(&b"abc"[..], 4, Path::new("early")).unwrap_err();
+        assert_eq!(err.exit_code(), CLIENT_SERVER_PROTOCOL_EXIT_CODE);
+        assert!(err.to_string().contains("Early EOF in early"), "{err}");
+    }
+
+    /// Only the length the file had when it was opened is sent.
+    #[test]
+    fn a_file_that_grows_is_sent_in_its_first_length() {
+        let data = read_early_input(&b"abcd"[..], 3, Path::new("early")).unwrap();
+        assert_eq!(data, b"abc");
+    }
+
+    /// Gives `b"ab"`, one interruption and `b"cd"`.
+    struct Interrupted(u8);
+
+    impl std::io::Read for Interrupted {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0 += 1;
+            let part = match self.0 {
+                1 => b"ab",
+                2 => return Err(std::io::ErrorKind::Interrupted.into()),
+                3 => b"cd",
+                _ => return Ok(0),
+            };
+            buf[..part.len()].copy_from_slice(part);
+            Ok(part.len())
+        }
+    }
+
+    /// A signal that interrupts a read is no fault of the file.
+    #[test]
+    fn an_interrupted_read_goes_on() {
+        let data = read_early_input(Interrupted(0), 4, Path::new("early")).unwrap();
+        assert_eq!(data, b"abcd");
+    }
+
+    /// A directory opens and cannot be read.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_read_names_the_early_input_file() {
+        let dir = test_support::create_tempdir();
+        let file = std::fs::File::open(dir.path()).unwrap();
+
+        let err = read_early_input(file, 1, Path::new("early")).unwrap_err();
+        assert_eq!(err.exit_code(), CLIENT_SERVER_PROTOCOL_EXIT_CODE);
+        let expected = "failed to read early-input file early: Is a directory (21)";
+        assert!(err.to_string().contains(expected), "{err}");
     }
 
     #[test]
@@ -311,17 +365,6 @@ mod early_input_tests {
 
         let data = read_early_input_file(&file_path).unwrap();
         assert_eq!(data, content);
-    }
-
-    #[test]
-    fn read_file_well_over_limit_truncated_to_max() {
-        let dir = test_support::create_tempdir();
-        let file_path = dir.path().join("huge.bin");
-        let content = vec![0xFFu8; EARLY_INPUT_MAX_SIZE * 10];
-        std::fs::write(&file_path, &content).unwrap();
-
-        let data = read_early_input_file(&file_path).unwrap();
-        assert_eq!(data.len(), EARLY_INPUT_MAX_SIZE);
     }
 
     #[test]

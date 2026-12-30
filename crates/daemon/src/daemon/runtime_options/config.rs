@@ -170,8 +170,8 @@ impl RuntimeOptions {
             self.daemon_chroot = Some(chroot_path);
         }
 
-        if !parsed.motd_lines.is_empty() {
-            self.motd_lines.extend(parsed.motd_lines);
+        if parsed.motd_file.is_some() {
+            self.motd.set_file(parsed.motd_file);
         }
 
         for module in parsed.modules {

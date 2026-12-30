@@ -49,6 +49,16 @@ fn log_getpeername_failure(log: &SharedLogSink, error: &io::Error) {
     log_message(log, &rsync_info!(text).with_role(Role::Daemon));
 }
 
+/// Logs that the `motd file` opened and could not be read.
+///
+/// upstream: clientserver.c `exchange_protocols()` - `rsyserr(FLOG, read_errno,
+/// "failed to read motd file %s", motd)`
+fn log_motd_read_failure(log: &SharedLogSink, path: &Path, error: &io::Error) {
+    let what = format!("failed to read motd file {}", path.display());
+    let text = logging::rsyserr_io("rsync", "Receiver", what, error);
+    log_message(log, &rsync_info!(text).with_role(Role::Daemon));
+}
+
 /// Logs a failed peer name lookup in upstream's words, if upstream logs it.
 fn log_name_lookup_failure(log: &SharedLogSink, failure: &NameLookupFailure) {
     if let Some(line) = failure.log_line() {

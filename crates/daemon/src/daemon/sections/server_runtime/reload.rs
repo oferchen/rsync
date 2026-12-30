@@ -1,6 +1,6 @@
 /// Re-reads and re-parses the daemon configuration file on SIGHUP.
 ///
-/// On success, replaces `modules` and `motd_lines` with freshly parsed values
+/// On success, replaces `modules` and the file of `motd` with freshly parsed values
 /// so that subsequent connections use the new configuration. Existing
 /// connections retain the old config via their `Arc` clones.
 ///
@@ -20,7 +20,7 @@ fn reload_daemon_config(
     dparams: &[String],
     connection_limiter: Option<&Arc<ConnectionLimiter>>,
     modules: &mut Arc<Vec<ModuleRuntime>>,
-    motd_lines: &mut Arc<Vec<String>>,
+    motd: &mut Arc<Motd>,
     log_sink: Option<&SharedLogSink>,
     notifier: &systemd::ServiceNotifier,
     log_file_format: Option<&str>,
@@ -85,7 +85,7 @@ fn reload_daemon_config(
     };
     let module_count = new_modules.len();
     *modules = Arc::new(new_modules);
-    *motd_lines = Arc::new(parsed.motd_lines);
+    Arc::make_mut(motd).set_file(parsed.motd_file);
 
     if let Some(log) = log_sink {
         let text = format!(

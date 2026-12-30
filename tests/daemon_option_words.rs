@@ -402,12 +402,9 @@ fn a_dry_run_of_the_daemon_alone_sends_no_file() {
                     // Left out, because the client waits until it is stopped:
                     // rsync 3.5.2 sends too little for one file, and at
                     // protocol 29 oc-rsync cannot know that it should refuse.
-                    // At protocol 30 a client of oc-rsync sees only that the
-                    // connection closes; rsync 3.5.2 lets it read a wrong
-                    // value instead.
                     let left_out = match pair.daemon {
                         Some(_) => files == 1,
-                        None => !told,
+                        None => protocol == "--protocol=29",
                     };
                     if direction == Push && left_out {
                         continue;
@@ -417,8 +414,11 @@ fn a_dry_run_of_the_daemon_alone_sends_no_file() {
                     // closed connection is an error of its own. That holds
                     // for old files in the destination, as here: without them
                     // a client of rsync 3.5.2 stops by itself, with other
-                    // codes below protocol 31.
-                    let code = if direction == Push || told { 2 } else { 12 };
+                    // codes below protocol 31. In a push rsync 3.5.2 lets the
+                    // client read a wrong value, which it exits with 2 for.
+                    // oc-rsync ends the connection.
+                    let misread = direction == Push && pair.daemon.is_some();
+                    let code = if told || misread { 2 } else { 12 };
                     // Below protocol 31 a daemon of oc-rsync closes a refused
                     // pull about 5 seconds late (#9456), so one row is enough.
                     let rows = if told { 4 } else { 1 };
@@ -450,7 +450,7 @@ fn a_dry_run_of_the_daemon_alone_sends_no_file() {
                         assert_eq!(output.status.code(), Some(code), "{label}");
                         assert_eq!(
                             stderr.contains(REJECTED),
-                            pair.daemon.is_none() && told,
+                            pair.daemon.is_none() && (told || direction == Push),
                             "{label}"
                         );
                     }

@@ -142,8 +142,8 @@ impl RuntimeOptions {
         self.dual_stack
     }
 
-    pub(super) fn motd_lines(&self) -> &[String] {
-        &self.motd_lines
+    pub(super) fn motd(&self) -> &Motd {
+        &self.motd
     }
 
     pub(super) fn log_file(&self) -> Option<&PathBuf> {

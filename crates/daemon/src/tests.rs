@@ -30,6 +30,8 @@ use crate::daemon::{
     ModuleConnectionError,
     ModuleDefinition,
     ModuleRuntime,
+    // From motd.rs
+    Motd,
     PeerHost,
     // From sections/cli_args.rs
     ProgramName,
@@ -222,6 +224,7 @@ include!("tests/chunks/run_daemon_loads_modules_from_config_file.rs");
 include!("tests/chunks/run_daemon_loads_modules_from_inline_config_flag.rs");
 include!("tests/chunks/run_daemon_lists_modules_with_motd_lines.rs");
 include!("tests/chunks/run_daemon_lists_modules_with_module_timeout.rs");
+include!("tests/chunks/run_daemon_reads_the_motd_file_per_connection.rs");
 include!("tests/chunks/run_daemon_logs_a_refused_option_in_upstream_words.rs");
 include!("tests/chunks/run_daemon_logs_an_oversized_client_argv.rs");
 include!("tests/chunks/run_daemon_closes_on_an_oversized_handshake_line.rs");

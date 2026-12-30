@@ -15,7 +15,7 @@
 #[derive(Clone)]
 struct ConnectionContext {
     modules: Arc<Vec<ModuleRuntime>>,
-    motd_lines: Arc<Vec<String>>,
+    motd: Arc<Motd>,
     log_sink: Option<SharedLogSink>,
     // Read only by the async accept path's `serve_one_connection`; the sync
     // accept loop applies socket options to its listeners before bind(2), so
@@ -44,7 +44,7 @@ impl ConnectionContext {
     #[allow(clippy::too_many_arguments)]
     fn new(
         modules: Arc<Vec<ModuleRuntime>>,
-        motd_lines: Arc<Vec<String>>,
+        motd: Arc<Motd>,
         log_sink: Option<SharedLogSink>,
         client_socket_options: Arc<str>,
         bandwidth_limit: Option<NonZeroU64>,
@@ -55,7 +55,7 @@ impl ConnectionContext {
     ) -> Self {
         Self {
             modules,
-            motd_lines,
+            motd,
             log_sink,
             client_socket_options,
             bandwidth_limit,
@@ -98,7 +98,7 @@ impl ConnectionContext {
                 peer_addr,
                 SessionParams {
                     modules: self.modules.as_slice(),
-                    motd_lines: self.motd_lines.as_slice(),
+                    motd: &self.motd,
                     daemon_limit: self.bandwidth_limit,
                     log_sink: log_for_worker.clone(),
                     reverse_lookup: self.reverse_lookup,

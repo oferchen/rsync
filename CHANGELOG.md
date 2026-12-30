@@ -408,6 +408,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `--iconv`: file order on pulls, names that cannot be converted, a charset that cannot be opened (exit 4) and the server's messages follow rsync. A `--files-from` list that goes to the other side is converted only with `-s` (#7311, #7867, #7961, #8874, #8880, #9266)
 - Capabilities, version and login digests are announced as rsync announces them (#6847, #6984, #6986, #7005)
 - Unexpected indexes, block matches without a basis and a closed connection end with rsync's message and exit code 2, 10 or 12 (#7641, #7642, #8016, #8075, #8237, #8283, #8302, #8921, #9067, #9089, #9165)
+- When the receiving side of a daemon transfer at protocol 29 or 30 (any transfer with rsync 3.0.x) stops with a fatal error, such as a full disk, both sides end: a push exits 12 and a pull 11, as with rsync 3.5.3. Both were 23 in oc-rsync 0.6.4, and builds since then waited for ever (#9626)
 
 #### Local copy
 
@@ -479,6 +480,8 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - Client paths with `..`, a backslash or a trailing slash or `/.`, and relative module paths, are resolved as in rsync (#7343, #7409, #7411, #7635, #7669, #7788)
 - A daemon refuses a pushed symlink, device or hard link that the module's filter excludes, exit 23 (#8233)
 - A missing motd or lock file no longer stops the daemon, and the connection and a failed name converter are told apart from an unknown name (#7629, #7670)
+- The `motd file` is read for each connection and sent byte for byte, so a change needs no restart. It was read once at the start, and one with a byte that is not UTF-8 was left out. When it cannot be read, the daemon logs the error and ends the connection, as rsync 3.5.3 does. It went on without the message and without a log line (#9838, part of #9112)
+- `--early-input=FILE` refuses a file over 5120 bytes and one that ends early, exit 5, as rsync 3.5.3 does. The daemon's `early exec` program got a part of the file, exit 0 (#9838)
 - Log: rsync 3.5.2's lines for connections, logins, refusals, transfers and deletions, each written in one piece, with all `log format` codes and the peer's address as given (#7060, #7395, #7677, #7679, #7680, #7697, #7892, #7936, #8058, #8059, #8123, #8135, #8136, #8138, #8147, #8155, #8159, #8160, #8165, #8217, #8226, #8272, #8400, #8787)
 - `daemon-seccomp` builds: the filter allows `getgroups`, `mknodat` and `readlink`, so group changes, special files and `--link-dest` symlinks work (#7547, #7589, #8201, #8917)
 - inetd mode uses the socket on standard input for both directions and writes nothing else to it (#8011, #8272)

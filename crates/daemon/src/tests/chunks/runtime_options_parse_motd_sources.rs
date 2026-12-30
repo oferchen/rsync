@@ -12,11 +12,9 @@ fn runtime_options_parse_motd_sources() {
     ])
     .expect("parse motd options");
 
-    let expected = vec![
-        String::from("Welcome to rsyncd"),
-        String::from("Second line"),
-        String::from("Trailing notice"),
-    ];
-
-    assert_eq!(options.motd_lines(), expected.as_slice());
+    let mut expected = Motd::default();
+    for line in ["Welcome to rsyncd", "Second line", "Trailing notice"] {
+        expected.append_line(line);
+    }
+    assert_eq!(*options.motd(), expected);
 }

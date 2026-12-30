@@ -16,6 +16,7 @@ use std::io::{self, Read, Write};
 
 use protocol::MessageCode;
 
+use crate::ForkPoint;
 use crate::reader::ServerReader;
 use crate::writer::ServerWriter;
 
@@ -190,6 +191,13 @@ pub(crate) const fn echo_for(
 /// (io.c:1152-1154, `msgs2stderr` is clear only there, clientserver.c:1218).
 /// upstream: main.c:1248-1255 - the generator reads its receiver, not the
 /// peer, so its noop_io_until_death() never waits for the peer.
+///
+/// The `am_receiver` half is [`receiver_reads_on`]. Upstream's receiving side is
+/// two processes. Below protocol 31 the receiver waits, but the generator,
+/// which owns the connection towards the peer, flushes its messages and exits,
+/// and that ends the transfer. This side is one process and stands for the
+/// generator there: the peer is told of the failure only from protocol 31 on
+/// (`MSG_ERROR_EXIT`), so waiting would leave each side waiting for the other.
 pub(crate) const fn waits_for_peer(
     code: i32,
     protocol: u8,
@@ -198,11 +206,32 @@ pub(crate) const fn waits_for_peer(
 ) -> bool {
     over_daemon_socket
         && is_reportable(code)
-        && match reader {
-            ExitReader::Generator => false,
-            ExitReader::ForkedReceiver => true,
-            ExitReader::Sender | ExitReader::UnforkedReceiver => protocol >= 31,
-        }
+        && protocol >= 31
+        && !matches!(reader, ExitReader::Generator)
+}
+
+/// Whether a daemon whose receiving side failed with `error` still has to read
+/// what its client sends, although the client is not told of the failure.
+///
+/// Only the receiver process does so, below protocol 31, while its generator
+/// flushes the messages and exits. A failure before the fork, or of the
+/// generator, leaves no process that reads: a failing generator ends its
+/// receiver with `SIGUSR1` first (`kill_all()`). Those close the connection
+/// after 100 ms, and so does a transport failure.
+///
+/// upstream: cleanup.c _exit_cleanup(), main.c do_recv() (`am_receiver = 1`)
+#[must_use]
+pub fn receiver_reads_on(error: &io::Error, fork_point: &ForkPoint, protocol: u8) -> bool {
+    let forked = fork_point.total_read_at_fork().is_some();
+    reads_on(
+        local_exit_code(error),
+        protocol,
+        ExitReader::for_receiver(error, forked),
+    )
+}
+
+const fn reads_on(code: i32, protocol: u8, reader: ExitReader) -> bool {
+    matches!(reader, ExitReader::ForkedReceiver) && is_reportable(code) && protocol < 31
 }
 
 /// Whether a side exiting with `code` flushes the messages it still has queued
@@ -368,25 +397,51 @@ mod tests {
         );
     }
 
-    /// cleanup.c:263-274 with io.c:1152-1154: only a daemon socket waits, only
-    /// for a nonzero code that is not a transport failure, and below protocol
-    /// 31 only the forked receiver. The generator never waits (main.c:1248-1255):
-    /// a client that stays silent would otherwise hold the session.
+    /// cleanup.c _exit_cleanup() with io.c noop_io_until_death(): only a daemon
+    /// socket waits, and only for a nonzero code that is not a transport
+    /// failure. The generator never waits (main.c do_recv()): a client that
+    /// stays silent would otherwise hold the session.
+    ///
+    /// Below protocol 31 only the receiver process waits, while the generator
+    /// closes the connection. The receiving side is one process here and must
+    /// do what the generator does, or it holds the connection for a peer that
+    /// nobody told to exit.
     #[test]
     fn waiting_follows_exit_cleanup() {
         use ExitReader::{ForkedReceiver, Generator, Sender, UnforkedReceiver};
-        assert!(waits_for_peer(11, 32, Sender, true));
-        assert!(waits_for_peer(11, 32, UnforkedReceiver, true));
-        assert!(!waits_for_peer(11, 32, UnforkedReceiver, false));
-        assert!(!waits_for_peer(0, 32, UnforkedReceiver, true));
-        for transport in [10, 12, 19, 30] {
-            assert!(!waits_for_peer(transport, 32, ForkedReceiver, true));
+        for reader in [Sender, UnforkedReceiver, ForkedReceiver] {
+            assert!(!waits_for_peer(11, 32, reader, false), "{reader:?}");
+            for code in [0, 10, 12, 19, 30] {
+                assert!(!waits_for_peer(code, 32, reader, true), "{reader:?} {code}");
+            }
         }
-        assert!(!waits_for_peer(11, 30, UnforkedReceiver, true));
-        assert!(waits_for_peer(11, 30, ForkedReceiver, true));
         for protocol in 28..=33 {
+            for reader in [Sender, UnforkedReceiver, ForkedReceiver] {
+                let waits = waits_for_peer(11, protocol, reader, true);
+                assert_eq!(waits, protocol >= 31, "{reader:?} {protocol}");
+            }
             assert!(!waits_for_peer(2, protocol, Generator, true), "{protocol}");
         }
+    }
+
+    /// cleanup.c _exit_cleanup() below protocol 31: `am_receiver` is set only in the
+    /// forked receiver, so no other process reads on, and none does after a
+    /// transport failure.
+    #[test]
+    fn only_a_forked_receiver_reads_on_and_not_after_a_transport_failure() {
+        use ExitReader::{ForkedReceiver, Generator, Sender, UnforkedReceiver};
+        for protocol in [28, 29, 30] {
+            for code in [1, 2, 3, 11, 22] {
+                assert!(reads_on(code, protocol, ForkedReceiver), "{code}");
+                for reader in [Sender, UnforkedReceiver, Generator] {
+                    assert!(!reads_on(code, protocol, reader), "{reader:?} {code}");
+                }
+            }
+            for code in [0, 10, 12, 19, 30] {
+                assert!(!reads_on(code, protocol, ForkedReceiver), "{code}");
+            }
+        }
+        assert!(!reads_on(11, 31, ForkedReceiver));
     }
 
     /// WHY: only the generator's own abort is the generator's exit; any other

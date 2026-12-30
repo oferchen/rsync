@@ -122,7 +122,7 @@ fn serve_socket_session(
 
     let RuntimeOptions {
         modules,
-        motd_lines,
+        motd,
         bandwidth_limit,
         log_file,
         reverse_lookup,
@@ -256,7 +256,7 @@ fn serve_socket_session(
         peer,
         LegacySessionParams {
             modules: &modules,
-            motd_lines: &motd_lines,
+            motd: &motd,
             daemon_limit: bandwidth_limit,
             log_sink,
             peer_host,

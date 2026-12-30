@@ -5,7 +5,7 @@
 //! forwarding. Mirrors upstream `clientserver.c:start_inband_exchange()`.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 
 use protocol::ProtocolVersion;
@@ -584,56 +584,56 @@ pub(crate) fn perform_daemon_handshake<R: std::io::Read, W: Write>(
     Ok(negotiated)
 }
 
-/// Reads the early-input file content, capping at [`EARLY_INPUT_MAX_SIZE`] bytes.
+/// Reads the file of `--early-input`.
 ///
-/// Returns the file content truncated to 5120 bytes if the file is larger.
-/// Returns an empty `Vec` for empty files.
+/// A file longer than [`EARLY_INPUT_MAX_SIZE`] is refused, as is one that ends
+/// before the length it had when it was opened: the daemon's `early exec`
+/// program must not work with a part of it.
 ///
-/// Deviation from upstream: upstream refuses a file larger than its 5120-byte
-/// line buffer with `%s is > %d bytes.` (clientserver.c:345-349) instead of
-/// truncating it.
+/// The path is operator-supplied and may transit attacker-writable parents, so
+/// it is opened through `operator_file`.
 ///
-/// upstream: clientserver.c:326-376 - `start_inband_exchange()` reads the file
-/// specified by `--early-input` before sending it to the daemon, and opens it
-/// at clientserver.c:330 through `open_no_attacker_symlinks()`: the path is
-/// operator-supplied and may transit attacker-writable parents, so a planted
-/// symlink would redirect the read to a file the operator never named.
+/// upstream: clientserver.c `start_inband_exchange()`
 pub(crate) fn read_early_input_file(path: &Path) -> Result<Vec<u8>, ClientError> {
-    use std::io::Read;
+    let open_error = |error: io::Error| {
+        early_input_errno(format_args!("failed to open {}", path.display()), &error)
+    };
+    let file = crate::client::remote::operator_file::open_read(path).map_err(open_error)?;
+    let size = file.metadata().map_err(open_error)?.len();
+    if size > EARLY_INPUT_MAX_SIZE as u64 {
+        return Err(early_input_error(format!(
+            "{} is > {EARLY_INPUT_MAX_SIZE} bytes.",
+            path.display()
+        )));
+    }
+    read_early_input(file, size, path)
+}
 
-    let mut file = crate::client::remote::operator_file::open_read(path).map_err(|e| {
-        daemon_error(
-            format!(
-                "failed to open {}: {}",
-                path.display(),
-                logging::upstream_errno_text(&e)
-            ),
-            CLIENT_SERVER_PROTOCOL_EXIT_CODE,
+/// Reads the `size` bytes of the file. An interrupted read goes on, as in
+/// upstream's `fread_retry()`.
+fn read_early_input(file: impl Read, size: u64, path: &Path) -> Result<Vec<u8>, ClientError> {
+    let mut data = Vec::new();
+    let read = file.take(size).read_to_end(&mut data).map_err(|error| {
+        early_input_errno(
+            format_args!("failed to read early-input file {}", path.display()),
+            &error,
         )
     })?;
-
-    let mut buf = vec![0u8; EARLY_INPUT_MAX_SIZE];
-    let mut total = 0;
-
-    while total < EARLY_INPUT_MAX_SIZE {
-        let n = file.read(&mut buf[total..]).map_err(|e| {
-            daemon_error(
-                format!(
-                    "failed to read {}: {}",
-                    path.display(),
-                    logging::upstream_errno_text(&e)
-                ),
-                CLIENT_SERVER_PROTOCOL_EXIT_CODE,
-            )
-        })?;
-        if n == 0 {
-            break;
-        }
-        total += n;
+    if (read as u64) < size {
+        return Err(early_input_error(format!(
+            "Early EOF in {}",
+            path.display()
+        )));
     }
+    Ok(data)
+}
 
-    buf.truncate(total);
-    Ok(buf)
+fn early_input_errno(what: std::fmt::Arguments<'_>, error: &io::Error) -> ClientError {
+    early_input_error(format!("{what}: {}", logging::upstream_errno_text(error)))
+}
+
+fn early_input_error(text: String) -> ClientError {
+    daemon_error(text, CLIENT_SERVER_PROTOCOL_EXIT_CODE)
 }
 
 /// Sends the early-input file to the daemon before the module name.
