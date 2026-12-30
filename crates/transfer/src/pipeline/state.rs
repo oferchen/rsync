@@ -68,7 +68,10 @@ impl PipelineState {
     /// The sender may be blocked writing its answer to the oldest request, and
     /// has then read that request but none of the later ones. Those must fit
     /// into what it takes while it is blocked. With nothing in flight it is
-    /// reading, so a request of any size may go.
+    /// reading, so a request of any size may go. The exception is incremental
+    /// recursion: the sender may then be writing file lists (upstream:
+    /// sender.c:573, io.c:931), and a request larger than the connection holds
+    /// can stop both sides where this side cannot read while it writes.
     #[must_use]
     pub fn accepts(&self, bytes: usize) -> bool {
         let unread: usize = self

@@ -180,6 +180,11 @@ impl MuxOut {
         Ok(())
     }
 
+    /// Forgets the buffered data that is not on its way yet; the messages stay.
+    pub(crate) fn discard_data(&mut self) {
+        self.buffer.discard_unsent();
+    }
+
     /// Writes the queued messages, after finishing a stalled data frame.
     /// upstream: perform_io() with `PIO_NEED_MSGROOM` (io.c:807-842).
     fn write_messages<W: Write + ?Sized>(&mut self, sink: &mut W) -> io::Result<()> {

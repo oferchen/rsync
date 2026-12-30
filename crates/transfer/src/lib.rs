@@ -1392,6 +1392,14 @@ fn run_server_on_core(
     // in; where a failure struck decides who answers the peer's exit frame.
     let fork_point = fork_point.unwrap_or_default();
 
+    // Below protocol 31 a receiving side sends the names of its --files-from
+    // file outside of any frame (io.c:1494-1499).
+    let sends_raw_names = handshake.protocol.forwards_files_from_unmultiplexed()
+        && config.file_selection.files_from_path.is_some();
+    if role == ServerRole::Receiver && writer.is_multiplexed() && !sends_raw_names {
+        iobuf::Core::follow_frames(&core);
+    }
+
     let outcome: ServerResult = 'dispatch: {
         match config.role {
             ServerRole::Receiver => {
@@ -1530,18 +1538,23 @@ fn run_server_on_core(
                     fork_point.total_read_at_fork().is_some(),
                 ),
             };
-            let exit_code = match remote_exit_code(&error) {
+            // upstream: cleanup.c:263-278 - a failed receiving side sends its
+            // messages, but no request that is not on its way yet.
+            if role == ServerRole::Receiver {
+                iobuf::Core::discard_requests(&core);
+            }
+            let (exit_code, has_report) = match remote_exit_code(&error) {
                 // upstream: io.c:2031-2069 - the peer's code is answered, then
                 // _exit_cleanup(val) runs with it.
                 Some(received) => {
                     let received = (received != 0).then_some(received);
-                    if let Some(echo) =
-                        error_exit::echo_for(exit_reader, received, negotiated_protocol)
-                    {
+                    let echo = error_exit::echo_for(exit_reader, received, negotiated_protocol);
+                    let echoes = echo.is_some();
+                    if let Some(echo) = echo {
                         let _ = error_exit::send_echo(&mut writer, echo);
                     }
                     chained_reader.take_error_exit();
-                    received.unwrap_or(0)
+                    (received.unwrap_or(0), echoes)
                 }
                 None => {
                     queue_fatal_report(
@@ -1563,7 +1576,7 @@ fn run_server_on_core(
                     if error_exit::flushes_queued_messages(exit_code, exit_reader) {
                         let _ = writer.flush_all_pending();
                     }
-                    exit_code
+                    (exit_code, error_exit::is_reportable(exit_code))
                 }
             };
             if error_exit::waits_for_peer(
@@ -1593,9 +1606,9 @@ fn run_server_on_core(
                     }
                 }
             }
-            // What the report above could not send at once. A peer that has
-            // proved silent gets no second wait.
-            if exit_code != error_exit::RERR_TIMEOUT {
+            // What the report above could not send at once. Without a report, as
+            // after a lost connection or a silent peer, nothing is worth a wait.
+            if has_report {
                 iobuf::Core::arm_timeout_if_unset(&core, DEATH_WAIT_SECS);
                 let _ = iobuf::Core::finish_output(&core);
             }

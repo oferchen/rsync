@@ -25,9 +25,61 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bandwidth::BandwidthLimiter;
 use fast_io::transport::Transport;
 use protocol::iobuf::{IN_BUFFER_SIZE, InBuf};
+use protocol::{MESSAGE_HEADER_LEN, MessageCode, MessageHeader};
 
 use super::timeout::IoTimeout;
 use crate::writer::SharedMuxOut;
+
+/// How far the multiplex frame has got that is on its way to the peer.
+#[derive(Default)]
+struct SentFrame {
+    header: [u8; MESSAGE_HEADER_LEN],
+    /// Bytes of `header` that were sent; 0 between two frames.
+    header_len: usize,
+    /// Payload bytes still to be sent.
+    left: usize,
+}
+
+impl SentFrame {
+    fn payload_len(header: [u8; MESSAGE_HEADER_LEN]) -> usize {
+        MessageHeader::decode(&header).map_or(0, MessageHeader::payload_len_usize)
+    }
+
+    /// Records that `bytes` were sent.
+    fn advance(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            if self.left > 0 {
+                let n = self.left.min(bytes.len());
+                self.left -= n;
+                bytes = &bytes[n..];
+                continue;
+            }
+            let n = (MESSAGE_HEADER_LEN - self.header_len).min(bytes.len());
+            self.header[self.header_len..][..n].copy_from_slice(&bytes[..n]);
+            self.header_len += n;
+            bytes = &bytes[n..];
+            if self.header_len == MESSAGE_HEADER_LEN {
+                self.header_len = 0;
+                self.left = Self::payload_len(self.header);
+            }
+        }
+    }
+
+    /// How many of the bytes `next` end the frame that is on its way.
+    fn rest(&self, next: &[u8]) -> usize {
+        let mut rest = self.left;
+        if self.header_len > 0 {
+            let missing = MESSAGE_HEADER_LEN - self.header_len;
+            let Some(tail) = next.get(..missing) else {
+                return next.len();
+            };
+            let mut header = self.header;
+            header[self.header_len..].copy_from_slice(tail);
+            rest = missing + Self::payload_len(header);
+        }
+        rest.min(next.len())
+    }
+}
 
 /// One connection's transport, input buffer and wire counters.
 pub(crate) struct Core<'a> {
@@ -67,6 +119,8 @@ pub(crate) struct Core<'a> {
     /// Whether a write that finds the output without room and the input
     /// buffer full is queued instead of waiting.
     queue_output: bool,
+    /// The frame on its way, once every byte belongs to a frame.
+    frame: Option<SentFrame>,
 }
 
 /// The handle both stacks hold. Each role runs its connection on one thread,
@@ -96,6 +150,7 @@ impl<'a> Core<'a> {
             keepalive_on_read: false,
             queued: VecDeque::new(),
             queue_output: false,
+            frame: None,
         }))
     }
 
@@ -150,6 +205,52 @@ impl<'a> Core<'a> {
         let mut core = core.borrow_mut();
         core.queue_output = core.transport.waits_for_both();
         core.queue_output
+    }
+
+    /// Tells the core that from here on all output is multiplex frames, so that
+    /// [`Core::discard_requests`] can tell requests from messages.
+    pub(crate) fn follow_frames(core: &SharedCore<'a>) {
+        let mut core = core.borrow_mut();
+        // What is still queued came before the first frame.
+        let left = core.queued.len();
+        core.frame = Some(SentFrame {
+            left,
+            ..SentFrame::default()
+        });
+    }
+
+    /// Forgets the requests of a receiving side that has failed, so that its
+    /// error report is not sent behind them: the sender would answer each with a
+    /// whole file. Kept are the messages and the rest of a frame that is on its
+    /// way.
+    ///
+    /// upstream: cleanup.c:263-278 - `io_flush(MSG_FLUSH)` sends the messages
+    /// and leaves the rest of the output buffer.
+    pub(crate) fn discard_requests(core: &SharedCore<'a>) {
+        let mut core = core.borrow_mut();
+        let Some(mux) = core.mux.clone() else {
+            // Nothing but requests, and no way to report anything.
+            core.queued.clear();
+            return;
+        };
+        mux.borrow_mut().discard_data();
+        let Some(frame) = &core.frame else {
+            return;
+        };
+        let queued: Vec<u8> = core.queued.iter().copied().collect();
+        let (begun, mut rest) = queued.split_at(frame.rest(&queued));
+        let mut kept = VecDeque::from(begun.to_vec());
+        while let Ok(header) = MessageHeader::decode(rest) {
+            let len = MESSAGE_HEADER_LEN + header.payload_len_usize();
+            let Some((message, next)) = rest.split_at_checked(len) else {
+                break;
+            };
+            if header.code() != MessageCode::Data {
+                kept.extend(message);
+            }
+            rest = next;
+        }
+        core.queued = kept;
     }
 
     /// Starts buffered, counted input, as upstream does once protocol setup
@@ -271,6 +372,9 @@ impl<'a> Core<'a> {
                     if self.buffering() {
                         self.timeout.mark_io();
                     }
+                    if let Some(frame) = &mut self.frame {
+                        frame.advance(&buf[..n]);
+                    }
                     return Ok(n);
                 }
             }
@@ -301,6 +405,9 @@ impl<'a> Core<'a> {
                 None => return Ok(false),
                 Some(0) => return Err(io::ErrorKind::WriteZero.into()),
                 Some(n) => {
+                    if let Some(frame) = &mut self.frame {
+                        frame.advance(&front[..n]);
+                    }
                     self.queued.drain(..n);
                     self.timeout.mark_io();
                 }
@@ -311,7 +418,8 @@ impl<'a> Core<'a> {
 
     /// Sends the queue of a role that has failed, so that its error report still
     /// reaches the peer. Nobody reads the input any more, so it is thrown away:
-    /// a peer that is blocked on it makes no room.
+    /// a peer that is blocked on it makes no room. Its requests must be gone
+    /// first ([`Core::discard_requests`]).
     pub(crate) fn finish_output(core: &SharedCore<'a>) -> io::Result<()> {
         let mut core = core.borrow_mut();
         while !core.send_queued()? {
@@ -651,13 +759,18 @@ mod tests {
     const SECOND: usize = 5_000;
 
     fn core_to_busy_sender() -> (SharedCore<'static>, Rc<RefCell<Vec<u8>>>) {
+        core_to_sender_with_room(false)
+    }
+
+    /// With `room` the sender takes one write before it is blocked.
+    fn core_to_sender_with_room(room: bool) -> (SharedCore<'static>, Rc<RefCell<Vec<u8>>>) {
         let taken = Rc::new(RefCell::new(Vec::new()));
         let core = Core::new(
             Box::new(BusySender {
                 data: BUSY_DATA,
                 expects: FIRST + SECOND,
                 answered: false,
-                room: false,
+                room,
                 taken: Rc::clone(&taken),
             }),
             Vec::new(),
@@ -696,21 +809,81 @@ mod tests {
         assert!(*taken.borrow() == expected, "all requests, in order");
     }
 
+    /// The frame that carries `payload`.
+    fn frame(code: MessageCode, payload: &[u8]) -> Vec<u8> {
+        let header = MessageHeader::new(code, payload.len() as u32).expect("header");
+        [&header.encode()[..], payload].concat()
+    }
+
     /// WHY: a receiver that fails while the sender is blocked on file data has
     /// its error report in the queue, and reads nothing more. Left there, the
-    /// user would see a lost connection and not the cause.
+    /// user would see a lost connection and not the cause. Behind the requests,
+    /// it would arrive after the sender has sent every file they ask for. A frame
+    /// that is partly sent must be finished, or the peer cannot find the next.
     #[test]
     fn a_failed_side_still_sends_its_report() {
-        let (core, taken) = core_to_busy_sender();
+        for partly_sent in [false, true] {
+            let (core, taken) = core_to_sender_with_room(partly_sent);
+            assert!(Core::queue_blocked_output(&core));
+            let mut writer = crate::writer::ServerWriter::new_plain(CoreWriter::new(&core))
+                .activate_multiplex()
+                .expect("multiplex");
+            Core::attach_mux(&core, writer.mux_out().expect("multiplexed"));
+            Core::follow_frames(&core);
+            let first = vec![b'1'; FIRST];
+            writer.write_all(&first).expect("first request");
+            writer.write_all(&[b'2'; SECOND]).expect("second");
+            writer
+                .send_message(MessageCode::Info, b"a name")
+                .expect("message");
+            writer.flush().expect("flush");
+            writer.write_all(b"third").expect("a request in the buffer");
+            assert_eq!(!taken.borrow().is_empty(), partly_sent);
+
+            Core::discard_requests(&core);
+            writer
+                .send_message(MessageCode::Error, b"no space left")
+                .expect("the report");
+            writer.flush().expect("flush");
+            Core::finish_output(&core).expect("sent");
+
+            let mut expected = Vec::new();
+            if partly_sent {
+                expected.extend(frame(MessageCode::Data, &first));
+            }
+            expected.extend(frame(MessageCode::Info, b"a name"));
+            expected.extend(frame(MessageCode::Error, b"no space left"));
+            assert!(*taken.borrow() == expected, "partly sent: {partly_sent}");
+        }
+    }
+
+    /// WHY: a pipe can take a frame in pieces of any size, also half a header. The
+    /// rest of that frame, and nothing else, has to follow.
+    #[test]
+    fn the_rest_of_a_frame_is_found_wherever_it_was_cut() {
+        let one = frame(MessageCode::Data, b"request");
+        let sent = [&one[..], &one[..]].concat();
+        for cut in 0..sent.len() {
+            let mut follow = SentFrame::default();
+            for byte in &sent[..cut] {
+                follow.advance(std::slice::from_ref(byte));
+            }
+            let rest = (one.len() - cut % one.len()) % one.len();
+            assert_eq!(follow.rest(&sent[cut..]), rest, "cut at {cut}");
+        }
+    }
+
+    /// WHY: without frames there is no message to keep, and the peer learns of the
+    /// failure when the connection closes.
+    #[test]
+    fn a_failed_side_without_frames_drops_its_requests() {
+        let (core, _taken) = core_to_busy_sender();
         assert!(Core::queue_blocked_output(&core));
-        let mut writer = CoreWriter::new(&core);
-        writer.write_all(b"no space left").expect("the report");
-        writer.flush().expect("flush");
-        assert!(taken.borrow().is_empty(), "the sender was blocked");
-
-        Core::finish_output(&core).expect("sent");
-
-        assert_eq!(*taken.borrow(), b"no space left");
+        CoreWriter::new(&core)
+            .write_all(&[b'1'; SECOND])
+            .expect("request");
+        Core::discard_requests(&core);
+        assert!(core.borrow().queued.is_empty());
     }
 
     /// WHY: a sender's output is file data. Queued, a whole file would sit in

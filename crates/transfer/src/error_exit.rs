@@ -77,7 +77,7 @@ pub(crate) fn local_exit_code(error: &io::Error) -> i32 {
 }
 
 /// upstream: errcode.h `RERR_TIMEOUT`.
-pub(crate) const RERR_TIMEOUT: i32 = 30;
+const RERR_TIMEOUT: i32 = 30;
 
 /// How the wait for the peer's exit failed, in upstream's words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,7 +218,7 @@ pub(crate) const fn flushes_queued_messages(code: i32, reader: ExitReader) -> bo
 
 /// Whether `code` is a failure the connection can still carry: nonzero and not
 /// one of the transport failures cleanup.c:263-264 excludes.
-const fn is_reportable(code: i32) -> bool {
+pub(crate) const fn is_reportable(code: i32) -> bool {
     const RERR_SOCKETIO: i32 = 10;
     const RERR_STREAMIO: i32 = 12;
     const RERR_SIGNAL1: i32 = 19;
