@@ -68,6 +68,12 @@ pub trait Transport {
         timeout: Option<Duration>,
     ) -> io::Result<Readiness>;
 
+    /// Whether [`Transport::wait`] can watch both directions at once, and a
+    /// write that has no room returns instead of blocking.
+    fn waits_for_both(&self) -> bool {
+        true
+    }
+
     /// Pushes out anything the transport itself holds back. A descriptor
     /// holds nothing, so the default does nothing.
     ///
@@ -124,6 +130,10 @@ impl<R: io::Read, W: io::Write> Transport for BlockingStreams<R, W> {
             readable: input && !output,
             writable: output,
         })
+    }
+
+    fn waits_for_both(&self) -> bool {
+        false
     }
 
     fn flush(&mut self) -> io::Result<()> {

@@ -387,6 +387,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 #### Transfer
 
 - **Several sources in one pull:** `rsync://h/mod/a rsync://h/mod/b` copies every source. Only the first was copied, exit 0. Sources that do not belong together are refused with exit 1 (#8861)
+- **A push or pull that updates many changed files ends.** With about 40 changed files of 1 MiB or more, both sides could wait for each other forever and no file was updated. It happened when oc-rsync received, also from rsync, on every platform
 - **Hangs:** a push or pull no longer hangs on per-file errors, an empty file list, a FIFO used as a basis, many hard links, a server with a failing receiver, or a disk error on a daemon push (#6945, #6955, #7594, #8229, #8352, #8406)
 - SIGINT, SIGTERM and SIGHUP stop a transfer that waits for its peer, with exit 20. A server stops at the next message and keeps a partial file only with `--partial` or `--partial-dir` (#6961, #8321, #8404)
 - `--timeout` is enforced by a remote-shell server, exit 30, and keepalive messages follow rsync 3.5.2 (#7347, #8306, #8409, #8707)

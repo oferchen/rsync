@@ -81,6 +81,23 @@ pub fn send_file_request<W: Write + ?Sized>(
     )
 }
 
+/// Bytes of a request besides its block sums and its basis name: the index,
+/// the item flags and the sum head.
+const REQUEST_HEAD_BYTES: usize = 64;
+
+/// About how many bytes [`send_file_request_xattr`] writes for a request.
+pub(crate) fn request_bytes(
+    signature: Option<&FileSignature>,
+    xname: Option<&[u8]>,
+    append: bool,
+) -> usize {
+    let sums = signature.filter(|_| !append).map_or(0, |signature| {
+        let head = SumHead::from_signature(signature);
+        head.count as usize * (4 + head.s2length as usize)
+    });
+    REQUEST_HEAD_BYTES + xname.map_or(0, <[u8]>::len) + sums
+}
+
 /// Sends a file transfer request with optional xattr abbreviation request.
 ///
 /// See [`send_file_request`] for details. When `xattr_list` is provided and

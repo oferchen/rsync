@@ -1265,6 +1265,14 @@ fn run_server_on_core(
             iobuf::Core::attach_mux(&core, mux);
         }
     }
+    // One thread writes the requests and reads the data, so a request must
+    // never wait for a sender that waits for this side to read.
+    let request_bytes =
+        if config.role == ServerRole::Receiver && iobuf::Core::queue_blocked_output(&core) {
+            pipeline::REQUEST_BYTES_QUEUED
+        } else {
+            pipeline::REQUEST_BYTES_BLOCKING
+        };
 
     // upstream: io.c:set_io_timeout() derives allowed_lull = (io_timeout + 1) / 2
     // (io.c:1395). Once configured, the generator/sender loop emits an empty
@@ -1414,6 +1422,7 @@ fn run_server_on_core(
                 // upstream: flist.c:3233/3437 - recv_file_list() measures its span
                 // against the raw read counter to accumulate stats.flist_size.
                 ctx.set_raw_read_counter(std::sync::Arc::clone(&bytes_received_counter));
+                ctx.set_request_bytes(request_bytes);
                 ctx.set_fork_point(Arc::clone(&fork_point));
                 // upstream: io.c:1047 - stats.total_written tracking
                 let mut counting_writer = writer::CountingWriter::new(&mut writer);

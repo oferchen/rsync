@@ -280,6 +280,8 @@ pub struct ReceiverContext {
     /// bytes - multiplex frame headers included - not decoded entry bytes.
     /// This handle is the same counter that feeds `bytes_received`.
     pub(in crate::receiver) raw_read_counter: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// Bytes of requests that may follow the oldest one in flight.
+    request_bytes: usize,
     /// Marked when a pulling client reaches upstream's receiver/generator
     /// fork (main.c:1141); `None` when no caller asked for it.
     fork_point: Option<Arc<crate::ForkPoint>>,
@@ -895,6 +897,7 @@ impl ReceiverContext {
             flist_io_error: 0,
             peer_flist_io_error: 0,
             raw_read_counter: None,
+            request_bytes: crate::pipeline::REQUEST_BYTES_BLOCKING,
             fork_point: None,
             flist_size: 0,
             received_files_total: 0,
@@ -1103,6 +1106,17 @@ impl ReceiverContext {
     /// before [`run`](Self::run) for `File list size` to be reported.
     pub fn set_raw_read_counter(&mut self, counter: Arc<std::sync::atomic::AtomicU64>) {
         self.raw_read_counter = Some(counter);
+    }
+
+    /// Sets how many bytes of requests may be on their way behind the one the
+    /// sender answers. The default suits every connection.
+    pub(crate) fn set_request_bytes(&mut self, request_bytes: usize) {
+        self.request_bytes = request_bytes;
+    }
+
+    /// The request window of this connection.
+    pub(in crate::receiver) fn pipeline_config(&self) -> crate::pipeline::PipelineConfig {
+        crate::pipeline::PipelineConfig::default().with_request_bytes(self.request_bytes)
     }
 
     /// Attaches the marker the receiver sets when it reaches the point where

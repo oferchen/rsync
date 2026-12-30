@@ -73,20 +73,11 @@ impl ReceiverContext {
         let inc_recurse = self
             .compat_flags
             .is_some_and(|f| f.contains(protocol::CompatibilityFlags::INC_RECURSE));
+        let window = self.pipeline_config();
         if inc_recurse {
-            self.run_pipelined_incremental(
-                reader,
-                writer,
-                crate::pipeline::PipelineConfig::default(),
-                progress,
-            )
+            self.run_pipelined_incremental(reader, writer, window, progress)
         } else {
-            self.run_pipelined(
-                reader,
-                writer,
-                crate::pipeline::PipelineConfig::default(),
-                progress,
-            )
+            self.run_pipelined(reader, writer, window, progress)
         }
     }
 
