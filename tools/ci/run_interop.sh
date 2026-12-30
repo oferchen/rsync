@@ -50,6 +50,9 @@ retry_curl() {
 
 workspace_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 target_dir="${workspace_root}/target/dist"
+# The program under test. OC_RSYNC_BIN names another one on purpose; it is then
+# neither built here nor compared with the checked-out commit.
+oc_program="${OC_RSYNC_BIN:-${target_dir}/oc-rsync}"
 upstream_src_root="${workspace_root}/target/interop/upstream-src"
 upstream_install_root="${workspace_root}/target/interop/upstream-install"
 interop_log_dir="${workspace_root}/target/interop/logs"
@@ -164,10 +167,38 @@ workdir=""
 hard_timeout=30
 
 ensure_workspace_binaries() {
-  if [[ -x "${target_dir}/oc-rsync" ]]; then
+  if [[ -x "$oc_program" ]]; then
     return
   fi
+  if [[ -n "${OC_RSYNC_BIN:-}" ]]; then
+    echo "OC_RSYNC_BIN=${OC_RSYNC_BIN} is not an executable file" >&2
+    return 1
+  fi
   cargo build --locked --profile dist --bin oc-rsync
+}
+
+# Print the program under test and its revision. A program that is already in
+# target/dist is not built again, so refuse one of another commit: the run
+# would test old code. The revision comes from --version, not from file times.
+check_program_revision() {
+  local program=$1 banner revision="" head built
+  banner=$("$program" --version)
+  if [[ "$banner" =~ revision\ \#([^\ \)]+) ]]; then
+    revision=${BASH_REMATCH[1]}
+  fi
+  echo "Program under test: ${program} (revision ${revision:-not printed})"
+  [[ -n "${OC_RSYNC_BIN:-}" ]] && return 0
+  if ! head=$(git -C "$workspace_root" rev-parse --verify --quiet HEAD); then
+    echo "  [info] no git checkout to compare the revision with"
+    return 0
+  fi
+  built=$(git -C "$workspace_root" rev-parse --verify --quiet "${revision:-none}^{commit}" || true)
+  if [[ "$built" != "$head" ]]; then
+    echo "${program} was built from ${revision:-an unknown revision}, but ${head:0:10} is checked out." >&2
+    echo "Build it again (cargo build --locked --profile dist --bin oc-rsync), or set" >&2
+    echo "OC_RSYNC_BIN to test this program on purpose." >&2
+    return 1
+  fi
 }
 
 build_jobs() {
@@ -3926,7 +3957,7 @@ WRAPPER
   return 0
 }
 
-# Task #146: SSH host:path SERVER-mode interop.
+# SSH host:path SERVER-mode interop.
 #
 # WHY THIS EXISTS (the daemon-only gap). The port-873 daemon cells above
 # (run_interop_case / comp_run_scenario over rsync://) reach the server through
@@ -12758,10 +12789,13 @@ fi
 # For full interop tests, build oc-rsync, and the --features quic variant the
 # QUIC cells need
 ensure_workspace_binaries
+# The scenarios change directory, so a relative path would not be found.
+oc_program="$(cd "$(dirname "$oc_program")" && pwd)/$(basename "$oc_program")"
+check_program_revision "$oc_program"
 ensure_quic_binary
 
-oc_client="${target_dir}/oc-rsync"
-oc_binary="${target_dir}/oc-rsync"
+oc_client="$oc_program"
+oc_binary="$oc_program"
 
 workdir=$(mktemp -d)
 trap cleanup EXIT
