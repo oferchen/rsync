@@ -140,6 +140,9 @@ fn copy_tree(from: &Path, to: &Path) {
     test_support::file_times::set_file_times(to, ft, ft).expect("stamp copied dir mtime");
 }
 
+/// A [`snapshot_tree`] result: relative path to its comparable line.
+type Tree = BTreeMap<String, String>;
+
 /// One comparable line per filesystem entry: kind, mode, mtime, content,
 /// and for regular files with nlink > 1 the hardlink group, expressed as
 /// the lexicographically first path sharing the inode (inode numbers
@@ -463,6 +466,116 @@ fn replay_tree_parity_matches_upstream() {
     };
     let matrix = harness.run(&[], &[]);
     assert_tree_parity(&matrix);
+}
+
+/// One replay's output and the tree it left (`None` when the destination is
+/// missing).
+type ReplayOutcome = (Output, Option<Tree>);
+
+/// Compares the two replays of one cell.
+type ReplayCheck<'a> = dyn Fn(&str, Option<&Tree>, &[ReplayOutcome; 2]) + 'a;
+
+/// Replays an upstream-recorded and an oc-recorded batch with exactly
+/// `replay_flags`, under both implementations, into a destination that exists
+/// and into one that does not. `check` gets the cell name, the tree the
+/// destination held before (`None` when it was missing) and the two replays,
+/// oc first, each with the tree it left.
+fn replay_into_present_and_missing(
+    harness: &ParityHarness,
+    batches: &[(&str, PathBuf)],
+    replay_flags: &[&str],
+    check: &ReplayCheck<'_>,
+) {
+    let before = snapshot_tree(&harness.seed);
+    for (producer, batch) in batches {
+        for present in [true, false] {
+            let cell = format!("{replay_flags:?} {producer} present={present}");
+            let work = tempfile::TempDir::new_in(harness.temp.path()).expect("cell dir");
+            let replays =
+                [("oc", &harness.oc), ("upstream", &harness.upstream)].map(|(name, bin)| {
+                    let dest = work.path().join(name);
+                    if present {
+                        copy_tree(&harness.seed, &dest);
+                    }
+                    let batch_flag = format!("--read-batch={}", batch.display());
+                    let mut args = replay_flags.to_vec();
+                    args.push(&batch_flag);
+                    let output = run_rsync(bin, &args, &[format!("{}/", dest.display())]);
+                    let tree = dest.exists().then(|| snapshot_tree(&dest));
+                    (output, tree)
+                });
+            check(&cell, present.then_some(&before), &replays);
+        }
+    }
+}
+
+/// An incremental batch replayed with options that rule incremental recursion
+/// out is refused before the destination is touched. Accepting it would write
+/// files where upstream exits 1. Plain `-r` still replays, so the refusal is
+/// not simply always on.
+///
+/// upstream: compat.c:177-185, :805-811, main.c:674-676, options.c:665
+#[test]
+fn replay_refuses_an_incremental_batch_its_options_rule_out_like_upstream() {
+    let Some(harness) = ParityHarness::new(&build_basic_src, &build_basic_seed) else {
+        return;
+    };
+    let batches = [
+        ("upstream-batch", &harness.upstream),
+        ("oc-batch", &harness.oc),
+    ]
+    .map(|(label, producer)| (label, harness.record(label, producer, &[])));
+
+    for flags in [
+        &["-r", "--no-inc-recursive"][..],
+        &["-d"],
+        &["-r", "--delete-after"],
+        &["-r", "--delete-before"],
+        &["-r", "--delay-updates"],
+        &["-r", "--delay-symlinks"],
+        &["-r", "--prune-empty-dirs"],
+    ] {
+        replay_into_present_and_missing(&harness, &batches, flags, &|cell, before, replays| {
+            let causes = replays.each_ref().map(|(output, tree)| {
+                let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+                assert_eq!(output.status.code(), Some(1), "{cell}: {stderr}");
+                assert_eq!(tree.as_ref(), before, "{cell}: destination touched");
+                let (cause, trailer) = stderr.split_once('\n').expect("two lines");
+                assert!(
+                    trailer.contains("rsync error: syntax or usage error (code 1) at ")
+                        && trailer.contains(" [Receiver=")
+                        && trailer.lines().count() == 1,
+                    "{cell}: {stderr}"
+                );
+                (cause.to_owned(), output.stdout.clone())
+            });
+            assert_eq!(causes[0], causes[1], "{cell}");
+        });
+    }
+
+    // Without -t the new entries carry the time of the run.
+    let without_mtime = |tree: &Option<Tree>| -> Tree {
+        let tree = tree.as_ref().expect("a replayed destination");
+        let strip = |line: &String| {
+            line.split(' ')
+                .filter(|field| !field.starts_with("mtime="))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        tree.iter().map(|(k, v)| (k.clone(), strip(v))).collect()
+    };
+    replay_into_present_and_missing(&harness, &batches, &["-r"], &|cell, _, replays| {
+        for (output, tree) in replays {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(0), "{cell}: {stderr}");
+            assert!(without_mtime(tree).contains_key("sub/beta.txt"), "{cell}");
+        }
+        assert_eq!(
+            without_mtime(&replays[0].1),
+            without_mtime(&replays[1].1),
+            "{cell}"
+        );
+    });
 }
 
 /// `--delete` on replay must reproduce upstream's deletion set: extras in

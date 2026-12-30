@@ -3,7 +3,7 @@
 
 use std::io;
 
-use engine::local_copy::upstream_io_error;
+use engine::local_copy::{DestinationConflict, upstream_io_error};
 use filters::PerDirMergeStop;
 use transfer::{
     DestRootMkdirError, DestRootSelectError, FilesFromBaseError, ForkPoint, OptionsRejected,
@@ -45,10 +45,10 @@ pub fn server_who(role: ServerRole, fork_point: &ForkPoint, error: &io::Error) -
 /// The exit code of a failure upstream reports as `rprintf(FERROR, cause)`
 /// followed by `exit_cleanup(code)`, or `None` for any other failure.
 ///
-/// upstream: xattrs.c:1300-1305 get_stat_xattr() (RERR_FILEIO),
-/// main.c:871-875 get_local_name() (RERR_FILEIO), main.c:1398-1401
-/// do_server_recv() (RERR_SYNTAX), util2.c:73-80 my_alloc() (RERR_MALLOC),
-/// and every RERR_PROTOCOL refusal, e.g. exclude.c:1944-1946
+/// upstream: xattrs.c:1300-1305 get_stat_xattr() (RERR_FILEIO), main.c
+/// get_local_name() (RERR_FILEIO, RERR_FILESELECT, RERR_SYNTAX),
+/// main.c:1398-1401 do_server_recv() (RERR_SYNTAX), util2.c:73-80 my_alloc()
+/// (RERR_MALLOC), and every RERR_PROTOCOL refusal, e.g. exclude.c:1944-1946
 #[must_use]
 pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
     if metadata::is_corrupt_fake_super(error)
@@ -56,6 +56,8 @@ pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
         || PerDirMergeStop::of(error).is_some()
     {
         Some(ExitCode::FileIo)
+    } else if let Some(conflict) = DestinationConflict::of(error) {
+        ExitCode::from_i32(conflict.exit_code())
     } else if DestRootSelectError::of(error).is_some() || FilesFromBaseError::of(error).is_some() {
         Some(ExitCode::FileSelect)
     } else if let Some(refusal) = OptionsRejected::of(error) {
@@ -409,6 +411,41 @@ mod tests {
             "{trailer}"
         );
         assert!(trailer.contains("[Receiver="), "{trailer}");
+    }
+
+    /// WHY: a server that refuses an occupied destination prints upstream's
+    /// bare line, with no `rsync: [Receiver]` prefix, and the refusal's own
+    /// code, which the client relays.
+    ///
+    /// upstream: main.c:835-846 and :866-869 - `rprintf(FERROR, ...)`
+    #[test]
+    fn an_occupied_destination_reports_upstreams_bare_line() {
+        for (conflict, code, line) in [
+            (
+                DestinationConflict::MoreThanOneFile,
+                ExitCode::FileSelect,
+                "ERROR: destination must be a directory when copying more than 1 file\n",
+            ),
+            (
+                DestinationConflict::DirectoryOverNonDirectory,
+                ExitCode::FileSelect,
+                "ERROR: cannot overwrite non-directory with a directory\n",
+            ),
+            (
+                DestinationConflict::NotADirectory,
+                ExitCode::Syntax,
+                "ERROR: destination path is not a directory\n",
+            ),
+        ] {
+            let error = io::Error::from(conflict);
+            assert_eq!(cause_line_exit_code(&error), Some(code));
+            let who = server_who(ServerRole::Receiver, &ForkPoint::default(), &error);
+            let lines = fatal_report_lines(&error, code, who, Brand::Upstream);
+            assert_eq!(lines.len(), 2);
+            assert_eq!(lines[0], line.as_bytes());
+            let trailer = String::from_utf8(lines[1].clone()).expect("utf-8");
+            assert!(trailer.contains("[Receiver="), "{trailer}");
+        }
     }
 
     /// WHY: a server whose write to the client fails reports it on its own

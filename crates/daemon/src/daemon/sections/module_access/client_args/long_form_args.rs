@@ -585,6 +585,9 @@ fn apply_long_form_args(
                     config.flags.info_flags.log_format = true;
                     if fmt.contains("%i") {
                         config.flags.info_flags.itemize = true;
+                        // The same variable gates the receiver's `created
+                        // directory` notices (main.c:795, :882).
+                        config.flags.info_flags.out_format_forwards_i = true;
                     }
                     if fmt.contains("%I") {
                         config.flags.info_flags.itemize_unchanged = true;

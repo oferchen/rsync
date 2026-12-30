@@ -196,6 +196,24 @@ impl DirFlist {
         }
     }
 
+    /// Renames the live slot named `from`, for the lone directory the
+    /// single-file rename writes under the destination operand's name.
+    ///
+    /// The slot name is what a sub-list's entries and the delete scan resolve
+    /// their parent through, so it must follow the entry: left behind, the
+    /// scan would sweep a directory of the old name beside the new one
+    /// (upstream scans `solo_file` there, generator.c generate_files()).
+    pub(in crate::receiver) fn rename(&mut self, from: &Path, to: &Path) {
+        let from = strip_leading_slashes(from);
+        for slot in &mut self.slots {
+            if let DirSlot::Active { name, .. } = slot
+                && strip_leading_slashes(name) == from
+            {
+                *name = to.to_path_buf();
+            }
+        }
+    }
+
     /// Resolves a wire `dir_ndx`. `None` is upstream's `dir_ndx >=
     /// dir_flist->used` refusal (`flist.c:3252-3255`); `Some(Cleared)` is the
     /// inactive-slot refusal (`flist.c:3256-3267`).

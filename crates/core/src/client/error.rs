@@ -579,10 +579,7 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             program_line_error(line, ExitCode::FileSelect, Role::PreForkReceiver)
         }
         LocalCopyErrorKind::DestinationConflict(conflict) => {
-            // upstream: main.c:834-845 get_local_name() - an unprefixed
-            // `rprintf(FERROR, ...)`, then `exit_cleanup(RERR_FILESELECT)`.
-            remote_exit_error(ExitCode::FileSelect, Role::PreForkReceiver)
-                .with_cause_line(conflict.message().to_owned())
+            destination_conflict_error(conflict, Role::PreForkReceiver)
         }
         LocalCopyErrorKind::Timeout { duration } => {
             let code = ExitCode::Timeout;
@@ -1036,6 +1033,20 @@ pub(crate) fn copy_as_error(error: &metadata::CopyAsError, role: Role) -> Client
 #[cold]
 pub(crate) fn cause_line_error(line: String, exit_code: ExitCode, role: Role) -> ClientError {
     remote_exit_error(exit_code, role).with_cause_line(line)
+}
+
+/// Reports a destination `get_local_name()` refuses because it exists and is
+/// not a directory.
+///
+/// upstream: main.c:835-846 and :866-869 - an unprefixed
+/// `rprintf(FERROR, ...)`, then `exit_cleanup()`.
+#[cold]
+pub(crate) fn destination_conflict_error(
+    conflict: engine::local_copy::DestinationConflict,
+    role: Role,
+) -> ClientError {
+    let code = ExitCode::from_i32(conflict.exit_code()).unwrap_or(ExitCode::FileSelect);
+    cause_line_error(conflict.message().to_owned(), code, role)
 }
 
 /// [`cause_line_error`] for a cause upstream prints with several

@@ -21,7 +21,7 @@ use crate::OptionsRejected;
 use crate::flist_banner::{FlistBanner, FlistSide, with_client_stream};
 #[cfg(unix)]
 use crate::receiver::dest_root::ModuleRoot;
-use crate::receiver::dest_root::{DestRoot, EnteredRoot, Entry, ensure_dest_root};
+use crate::receiver::dest_root::{DestRoot, EnteredRoot, Entry, Made, ensure_dest_root};
 use crate::receiver::{
     PHASE1_CHECKSUM_LENGTH, PipelineSetup, ReceiverContext, dest_arg_has_trailing_slash,
 };
@@ -187,7 +187,9 @@ impl ReceiverContext {
             flist_banner.finish(FlistSide::Receiver, file_count, out)
         })?;
 
-        let (file_count, setup) = self.build_pipeline_setup(file_count)?;
+        let file_count = self.vet_initial_file_list(file_count)?;
+        let dest_total = self.read_ahead_lone_entry(reader, file_count)?;
+        let (file_count, setup) = self.build_pipeline_setup(file_count, dest_total)?;
 
         // upstream: main.c:754-755 - get_local_name() returns before it enters
         // the destination under `list_only`, so do_recv() resolves both options
@@ -205,12 +207,12 @@ impl ReceiverContext {
         self.check_server_backup_dir(writer, &working_dir)?;
         self.open_option_dirs_literally()?;
 
-        // upstream: main.c:874-875 - the receiver prints `created directory
-        // <dest>` right after the file list arrives, before generate_files()
-        // drives the per-entry itemize rows. Emit it here, after the dest-root
-        // pre-flight mkdir recorded `dest_root` and before the drivers
-        // enter their transfer loops, so the notice precedes the per-file
-        // output on every driver (`run_pipelined`,
+        // upstream: main.c get_local_name() - the receiver announces the
+        // directories it made for the destination right after the file list
+        // arrives, before generate_files() drives the per-entry itemize rows.
+        // Emit it here, after the dest-root pre-flight recorded `dest_made` and
+        // before the drivers enter their transfer loops, so the notices precede
+        // the per-file output on every driver (`run_pipelined`,
         // `run_pipelined_incremental`).
         self.announce_created_directory(writer, &setup.dest_dir)?;
 
@@ -333,8 +335,12 @@ impl ReceiverContext {
         Err(failure)
     }
 
-    /// Emits upstream's `created directory <dest>` notice when the receiver
-    /// pre-flight-mkdir'd the destination root.
+    /// Emits upstream's `created N directories for <dest>` notice for the
+    /// directories `--mkpath` made, and its `created directory <dest>` notice
+    /// when the receiver pre-flight-mkdir'd the destination root.
+    ///
+    /// `dest_dir` is the operand, or its parent once a lone entry's name is
+    /// split off it, which is the name upstream's first notice shows then.
     ///
     /// Routing is delegated to [`emit_info_line`](ReceiverContext::emit_info_line):
     /// a client-mode receiver (pull) writes to its own stdout, while a
@@ -344,11 +350,14 @@ impl ReceiverContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `main.c:887-888` - `if (INFO_GTE(NAME, 1) || stdout_format_has_i)
+    /// - `main.c:794-800` - the make_path() notice: `comma_num()`, `y`/`ies`,
+    ///   and the operand less its last component or slash for a lone entry or
+    ///   a trailing slash.
+    /// - `main.c:882-883` - `if (INFO_GTE(NAME, 1) || stdout_format_has_i)
     ///   rprintf(FINFO, "created directory %s\n", dest_path)`. The print
-    ///   precedes the `dry_run++` at `main.c:890`, so a dry run still reports
+    ///   precedes the `dry_run++` at `main.c:887`, so a dry run still reports
     ///   the directory it would create.
-    /// - `main.c:868-869` - `*cp = '\0'` lops the operand's trailing slash
+    /// - `main.c:863-864` - `*cp = '\0'` lops the operand's trailing slash
     ///   before the print, so `dest/` is reported as `dest`.
     ///
     /// The gate reads the `NAME` info category (seeded on the server receiver
@@ -366,7 +375,8 @@ impl ReceiverContext {
         writer: &mut W,
         dest_dir: &std::path::Path,
     ) -> io::Result<()> {
-        if self.dest_root != DestRoot::Created {
+        let made = self.dest_made;
+        if made == Made::default() {
             return Ok(());
         }
         if !(logging::info_gte(logging::InfoFlag::Name, 1)
@@ -395,7 +405,22 @@ impl ReceiverContext {
         } else {
             trimmed
         };
-        self.emit_info_line(writer, &format!("created directory {trimmed}\n"))
+        if made.path > 0 {
+            let count = if logging::groups_counts() {
+                logging::comma_num(made.path as u64)
+            } else {
+                made.path.to_string()
+            };
+            let plural = if made.path == 1 { "y" } else { "ies" };
+            self.emit_info_line(
+                writer,
+                &format!("created {count} director{plural} for {trimmed}\n"),
+            )?;
+        }
+        if made.root {
+            self.emit_info_line(writer, &format!("created directory {trimmed}\n"))?;
+        }
+        Ok(())
     }
 
     /// Warns about each `--compare-dest` / `--copy-dest` / `--link-dest`
@@ -789,7 +814,10 @@ impl ReceiverContext {
         ))
     }
 
-    fn build_pipeline_setup(&mut self, file_count: usize) -> io::Result<(usize, PipelineSetup)> {
+    /// Runs the receive-side checks upstream applies to each entry of the
+    /// initial list as `recv_file_list()` reads it, and returns the count of
+    /// entries that survive.
+    fn vet_initial_file_list(&mut self, file_count: usize) -> io::Result<usize> {
         let removed = self.sanitize_file_list();
         let file_count = file_count - removed;
 
@@ -812,7 +840,65 @@ impl ReceiverContext {
         // XMIT_NO_CONTENT_DIR cannot make delete_in_dir() sweep the siblings of
         // a path the client merely traversed.
         self.downgrade_implied_parent_dirs()?;
+        Ok(file_count)
+    }
 
+    /// Reads the one sub-list (or the end-of-list marker) that follows an
+    /// initial list of exactly one entry, and returns how many entries the
+    /// destination step must account for.
+    ///
+    /// A lone directory with contents is copied INTO the destination, a lone
+    /// empty directory or file is written AS it, and only the next sub-list
+    /// tells the two apart. The sender writes that sub-list before it waits
+    /// for anything (flist.c:3187-3203 send_file_list() calls
+    /// send_extra_file_list() for a one-entry list), so the read never waits
+    /// on this side.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `main.c:1558-1559`, `main.c:1355-1356` - `if (inc_recurse &&
+    ///   file_total == 1) recv_additional_file_list(f_in);` on the client and
+    ///   the server, before get_local_name()
+    /// - `flist.c:3445-3471` - `recv_additional_file_list()`
+    fn read_ahead_lone_entry<R: Read>(
+        &mut self,
+        reader: &mut crate::reader::ServerReader<R>,
+        file_count: usize,
+    ) -> io::Result<usize> {
+        use crate::receiver::ndx_stream::FlistMarkerSink;
+        use protocol::codec::{NDX_FLIST_EOF, NDX_FLIST_OFFSET, NdxCodec, create_ndx_codec};
+
+        if file_count != 1 || self.flist_eof || !FlistMarkerSink::inc_recurse(self) {
+            return Ok(file_count);
+        }
+        let mut codec = create_ndx_codec(self.protocol.as_u8());
+        let mark = FlistMarkerSink::begin_frame(self);
+        let ndx = codec.read_ndx(reader)?;
+        let before = self.file_list.len();
+        if ndx == NDX_FLIST_EOF {
+            FlistMarkerSink::set_flist_eof(self, mark);
+        } else {
+            let used = self.dir_flist.used();
+            let dir_ndx = i64::from(NDX_FLIST_OFFSET) - i64::from(ndx);
+            if dir_ndx < 0 || dir_ndx >= used as i64 {
+                // upstream: flist.c:3456-3461 - exit_cleanup(RERR_PROTOCOL); the
+                // receiver has not forked yet, so who_am_i() is "Receiver".
+                return Err(protocol::protocol_violation(format!(
+                    "[Receiver] Invalid dir index: {ndx} ({NDX_FLIST_OFFSET} - {})",
+                    i64::from(NDX_FLIST_OFFSET) - used as i64 + 1
+                )));
+            }
+            FlistMarkerSink::receive_segment(self, reader, ndx, mark)?;
+        }
+        self.pending_ndx_read_codec = Some(codec);
+        Ok(file_count + (self.file_list.len() - before))
+    }
+
+    fn build_pipeline_setup(
+        &mut self,
+        file_count: usize,
+        dest_total: usize,
+    ) -> io::Result<(usize, PipelineSetup)> {
         let checksum_factory = ChecksumFactory::from_negotiation(
             self.negotiated_algorithms.as_ref(),
             self.protocol,
@@ -831,7 +917,7 @@ impl ReceiverContext {
             Recv,
             1,
             "get_local_name count={} {}",
-            file_count,
+            dest_total,
             dest_arg.map_or_else(|| "<NULL>".into(), |arg| arg.to_string_lossy())
         );
 
@@ -879,12 +965,16 @@ impl ReceiverContext {
         // enters through the ownership walk, so a foreign-owned symlink is
         // refused at the step that names it. The walked descriptor is pinned
         // below. The daemon server keeps its anchored arm instead.
+        let first = self.file_list.first_mut();
+        let lone_directory = dest_total == 1 && first.as_ref().is_some_and(|entry| entry.is_dir());
+        let starts_at_root = first.is_some_and(|entry| entry.path().as_os_str() == ".");
         let entered = if self.is_empty_client_flist(file_count) || list_only {
             EnteredRoot::unentered(DestRoot::Present)
         } else {
             ensure_dest_root(
                 &dest,
-                file_count,
+                dest_total,
+                lone_directory,
                 trailing_slash,
                 self.config.flags.skip_dest_writes(),
                 self.config.flags.mkpath,
@@ -892,12 +982,18 @@ impl ReceiverContext {
             )
             .map_err(|e| self.dest_root_refusal(e, dest.given(), trailing_slash))?
         };
-        let dest_root = entered.root;
+        // upstream: main.c:878-880 - FLAG_DIR_CREATED goes on the first entry
+        // only when that is the root itself, so a directory made to hold
+        // `src/d` is announced but neither itemized nor counted as created.
+        let dest_root = match entered.root {
+            DestRoot::Created if !starts_at_root => DestRoot::Present,
+            root => root,
+        };
 
-        // upstream: main.c:872-899 get_local_name() - single-file rename
-        // semantics. When the transfer is exactly one non-directory entry,
-        // the operand carries no trailing slash, and the destination path
-        // does not name an existing directory, upstream's get_local_name()
+        // upstream: main.c:899-927 get_local_name() - single-file rename
+        // semantics. When the transfer is exactly one entry, the operand
+        // carries no trailing slash, and the destination path does not name an
+        // existing directory, upstream's get_local_name()
         // returns `cp + 1` (the basename of `dest_path`) as `local_name`.
         // The receiver's recv_files() then writes the single payload to
         // `local_name` under `change_dir(parent)` instead of treating the
@@ -912,7 +1008,7 @@ impl ReceiverContext {
         // sandbox open below still anchors at the parent directory, so
         // SEC-1.{e..s} symlink-race defences continue to apply at the
         // same dirfd they always did.
-        let dest = self.apply_single_file_rename(dest, file_count, trailing_slash);
+        let dest = self.apply_single_file_rename(dest, dest_total, trailing_slash);
         let dest_dir = dest.open().to_path_buf();
         self.literal_dest = Some(dest);
         // get_local_name() above still reads the lone entry's mode
@@ -934,6 +1030,7 @@ impl ReceiverContext {
         // created the dest root so the root entry's itemize row can OR in
         // ITEM_IS_NEW (cd+++++++++ ./) only when it was actually created.
         self.dest_root = dest_root;
+        self.dest_made = entered.made;
         // upstream: main.c:1373 - with get_local_name() done, curr_dir is
         // `dest_dir`, and check_alt_basis_dirs() rewrites a relative basis
         // onto it (main.c:955-968). A daemon module sets sanitize_paths
@@ -1308,6 +1405,8 @@ impl ReceiverContext {
                 self.get_local_name_fname(&parent, false),
                 cause,
             ),
+            // The refusal is already the line upstream prints.
+            Err(e) if engine::local_copy::DestinationConflict::of(&e).is_some() => e,
             Err(e) => io::Error::new(
                 e.kind(),
                 format!(
@@ -1323,9 +1422,10 @@ impl ReceiverContext {
 
     /// Applies upstream's `get_local_name()` single-file rename semantics.
     ///
-    /// When the transfer carries exactly one non-directory flist entry, the
-    /// operand has no trailing slash, and the destination does not already
-    /// name a directory, upstream's `get_local_name()` returns the operand
+    /// When the transfer carries exactly one flist entry - a non-directory, or
+    /// a directory whose first sub-list is empty - the operand has no trailing
+    /// slash, and the destination does not already name a directory,
+    /// upstream's `get_local_name()` returns the operand
     /// basename as the receiver's `local_name`. `recv_files()` then writes
     /// the lone payload to that basename under `change_dir(parent)`,
     /// instead of treating the operand as a destination directory and
@@ -1346,7 +1446,7 @@ impl ReceiverContext {
     ///
     /// - `file_count > 1` (multi-file transfer goes into a directory).
     /// - `trailing_slash` (caller asked for directory semantics).
-    /// - The lone entry is a directory.
+    /// - Listing mode, where get_local_name() returns first (main.c:754).
     /// - The operand already exists as a directory (treat as directory).
     /// - The operand has no parent component (`legit.txt`, dest stays `.`).
     ///
@@ -1382,23 +1482,11 @@ impl ReceiverContext {
         if self.config.flags.list_only {
             return dest;
         }
-        if file_count == 1 && self.config.flags.skip_dest_writes() {
-            // A dry run never touches disk, so the directory-vs-file ambiguity
-            // does not change observable output. Keep behaviour stable.
-            return dest;
-        }
         // An existing directory at the operand keeps the directory branch
         // (mirrors upstream's `S_ISDIR(st.st_mode)` path in
         // `get_local_name()`). `metadata()` follows symlinks, matching
         // upstream's `do_stat()`.
         if dest.open().metadata().is_ok_and(|m| m.is_dir()) {
-            return dest;
-        }
-        let entry_is_dir = self
-            .file_list
-            .first()
-            .is_some_and(protocol::flist::FileEntry::is_dir);
-        if entry_is_dir {
             return dest;
         }
         let Some(target_basename) = dest.open().file_name().map(std::ffi::OsString::from) else {
@@ -1415,8 +1503,16 @@ impl ReceiverContext {
         // An entry whose name was emptied stays inactive (generator.c:3343), so
         // it is not given the operand's name.
         if let Some(entry) = self.file_list.first_mut().filter(|entry| entry.is_active()) {
-            self.single_file_renamed_from = Some(entry.path().clone());
-            entry.set_name(PathBuf::from(&target_basename));
+            let listed = entry.path().clone();
+            let local = PathBuf::from(&target_basename);
+            // upstream: main.c:899-927 - a lone directory is written under the
+            // operand's last component like a lone file; recv_generator()
+            // creates it there with the entry's mode.
+            if entry.is_dir() {
+                self.dir_flist.rename(&listed, &local);
+            }
+            entry.set_name(local);
+            self.single_file_renamed_from = Some(listed);
         }
         // A bare name (`legit.txt`) has no parent component: dest is the cwd.
         dest.parent()
@@ -1655,11 +1751,7 @@ mod created_directory_notice_tests {
 
         let hs = handshake();
         let mut ctx = ReceiverContext::new_for_test(&hs, config);
-        ctx.dest_root = if created {
-            crate::receiver::dest_root::DestRoot::Created
-        } else {
-            crate::receiver::dest_root::DestRoot::Present
-        };
+        ctx.dest_made.root = created;
         ctx
     }
 
@@ -1670,7 +1762,28 @@ mod created_directory_notice_tests {
         writer.info
     }
 
-    /// upstream: main.c:874-875 - `-v` raises `INFO_NAME` to 1, so a push that
+    /// upstream: main.c:794-800 - make_path()'s count comes first, with
+    /// `y`/`ies`, under the operand less its trailing slash.
+    #[test]
+    fn made_parents_are_announced_before_the_root() {
+        let mut ctx = server_ctx(true, true);
+        ctx.dest_made.path = 3;
+        assert_eq!(
+            run(&ctx, "a/b/new/"),
+            [
+                "created 3 directories for a/b/new\n",
+                "created directory a/b/new\n"
+            ]
+        );
+        let mut ctx = server_ctx(false, true);
+        ctx.dest_made.path = 1;
+        assert_eq!(run(&ctx, "d"), ["created 1 directory for d\n"]);
+        let mut silent = server_ctx(true, false);
+        silent.dest_made.path = 3;
+        assert!(run(&silent, "a/b/new").is_empty());
+    }
+
+    /// upstream: main.c:882-883 - `-v` raises `INFO_NAME` to 1, so a push that
     /// created the dest root reports `created directory <dest>` as a `MSG_INFO`
     /// frame. The trailing slash of the `dest/` operand is lopped
     /// (main.c:863-864), so `dst/` renders as `dst`.

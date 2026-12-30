@@ -12,12 +12,12 @@
 
 use std::io;
 
-use engine::local_copy::upstream_io_error;
+use engine::local_copy::{DestinationConflict, upstream_io_error};
 use protocol::wire::CodecFailure;
 
 use crate::client::error::{
     ClientError, cause_line_error, connection_unexpectedly_closed_error, copy_as_error,
-    local_abort_error, program_line_error, remote_exit_error,
+    destination_conflict_error, local_abort_error, program_line_error, remote_exit_error,
 };
 use crate::exit_code::{ExitCode, merge_exit_status};
 use crate::message::{ProcessPhase, Role};
@@ -144,6 +144,9 @@ pub(crate) fn local_failure_error(
             upstream_io_error(failed.source_error())
         );
         return program_line_error(line, ExitCode::FileIo, role);
+    }
+    if let Some(conflict) = DestinationConflict::of(error) {
+        return destination_conflict_error(conflict, role);
     }
     // upstream: main.c:847-852 and :919-923 get_local_name() - rsyserr()
     // then exit_cleanup(RERR_FILESELECT) when the destination cannot be
@@ -608,6 +611,27 @@ mod tests {
             "{line}"
         );
         assert!(!report.to_string().contains("transfer failed"), "{report}");
+    }
+
+    /// An occupied destination is refused with rsync's bare line and the
+    /// refusal's own code, under the unforked receiver's name
+    /// (main.c:835-846, :866-869).
+    #[test]
+    fn an_occupied_destination_is_the_bare_line_and_its_own_code() {
+        for (conflict, code) in [
+            (DestinationConflict::MoreThanOneFile, ExitCode::FileSelect),
+            (
+                DestinationConflict::DirectoryOverNonDirectory,
+                ExitCode::FileSelect,
+            ),
+            (DestinationConflict::NotADirectory, ExitCode::Syntax),
+        ] {
+            let report =
+                local_failure_error(&conflict.into(), None, ReportingSide::PreFork, 0, None);
+            assert_eq!(report.code(), code);
+            assert_eq!(report.cause_line(), Some(conflict.message()));
+            assert!(report.to_string().contains("[Receiver="), "{report}");
+        }
     }
 
     /// A shutdown signal ends a client sender with the bare RERR_SIGNAL

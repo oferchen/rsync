@@ -17,6 +17,7 @@ use std::fs;
 
 use tempfile::tempdir;
 
+use engine::local_copy::DestinationConflict;
 use transfer::receiver::ensure_dest_root_exists;
 
 /// Multi-file transfer into a non-existent destination must create the root.
@@ -273,7 +274,41 @@ fn rejects_existing_non_directory_at_dest_root() {
         .expect_err("non-directory dest root must error");
 
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(
+        err.to_string(),
+        "ERROR: destination must be a directory when copying more than 1 file"
+    );
+    assert_eq!(
+        DestinationConflict::of(&err),
+        Some(DestinationConflict::MoreThanOneFile)
+    );
     assert!(dest.is_file(), "the file stays intact");
+}
+
+/// A trailing slash on a lone file's destination that is not a directory is
+/// `RERR_SYNTAX` (1), not `RERR_FILESELECT`, in a dry run too.
+///
+/// upstream: main.c:857-869. `stat("file/")` itself fails on Linux, so the
+/// flag is passed apart from the path.
+#[test]
+fn rejects_a_trailing_slash_on_a_non_directory() {
+    let tmp = tempdir().expect("tempdir");
+    let dest = tmp.path().join("existing_file");
+    fs::write(&dest, b"x").expect("seed file");
+
+    for dry_run in [false, true] {
+        let err = ensure_dest_root_exists(&dest, 1, true, dry_run, false)
+            .expect_err("a slash on a non-directory must error");
+        assert_eq!(
+            err.to_string(),
+            "ERROR: destination path is not a directory"
+        );
+        assert_eq!(
+            DestinationConflict::of(&err).map(DestinationConflict::exit_code),
+            Some(1)
+        );
+        assert_eq!(fs::read(&dest).expect("read"), b"x");
+    }
 }
 
 /// UTS-SLDB: a symlink-to-dangling-link-target (one link points at

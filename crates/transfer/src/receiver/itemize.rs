@@ -580,7 +580,7 @@ impl ReceiverContext {
                         !self.config.file_selection.existing_only || self.config.flags.list_only
                     }
                 };
-                emit.then(|| (idx, format!("{}/", rel.display())))
+                emit.then(|| (idx, format!("{}/", self.listed_path(entry).display())))
             })
             .collect()
     }
@@ -944,7 +944,7 @@ impl ReceiverContext {
         let ctx = self.itemize_context();
         Some(crate::generator::itemize::format_itemize_line(
             &effective_iflags,
-            entry,
+            &self.listed_entry(entry),
             self.itemize_is_sender(),
             &ctx,
             xname,
@@ -1003,6 +1003,34 @@ impl ReceiverContext {
         })
     }
 
+    /// The name `entry` is shown under: its file-list name. Only the lone
+    /// entry the single-file rename wrote under the destination's name
+    /// differs, and it is the only entry of such a transfer.
+    ///
+    /// upstream: log.c log_item() and recv_generator() print `f_name(file)`;
+    /// `local_name` (main.c:926) only chooses where the entry is written.
+    pub(in crate::receiver) fn listed_path<'a>(
+        &'a self,
+        entry: &'a FileEntry,
+    ) -> &'a std::path::Path {
+        self.single_file_renamed_from
+            .as_deref()
+            .unwrap_or_else(|| entry.path())
+    }
+
+    /// `entry` under its [`listed_path`](Self::listed_path); a copy only for
+    /// the renamed lone entry.
+    fn listed_entry<'a>(&self, entry: &'a FileEntry) -> std::borrow::Cow<'a, FileEntry> {
+        match &self.single_file_renamed_from {
+            None => std::borrow::Cow::Borrowed(entry),
+            Some(listed) => {
+                let mut shown = entry.clone();
+                shown.set_name(listed.clone());
+                std::borrow::Cow::Owned(shown)
+            }
+        }
+    }
+
     /// Direction of the `%i` glyph for this receiver.
     ///
     /// upstream: log.c:1022-1028 - the direction glyph is `<` when
@@ -1038,6 +1066,8 @@ impl ReceiverContext {
         xname: Option<&[u8]>,
     ) -> Option<crate::progress::OwnedItemizeRow> {
         let effective_iflags = self.itemize_effective_flags(iflags, entry)?;
+        let listed = self.listed_entry(entry);
+        let entry = &*listed;
         let ctx = self.itemize_context();
         let is_sender = self.itemize_is_sender();
         let line = crate::generator::itemize::format_itemize_line(
@@ -2125,7 +2155,7 @@ impl ReceiverContext {
         } else {
             !self.should_emit_itemize()
         };
-        named.then(|| entry.path().display().to_string())
+        named.then(|| self.listed_path(entry).display().to_string())
     }
 
     /// Drains buffered `-v` name lines with a flist index `<= upto`, in
