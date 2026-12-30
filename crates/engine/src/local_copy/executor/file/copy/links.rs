@@ -35,9 +35,9 @@ use super::super::guard::remove_existing_destination;
 
 /// Returns `true` when `destination` is already hardlinked to `target`.
 ///
-/// On Unix this compares (device, inode) pairs. On non-Unix platforms
-/// (where inode-level inspection is unavailable) the function always
-/// returns `false`, causing the link to be re-created harmlessly.
+/// Compares the identity of both, on Unix (device, inode) and on Windows
+/// (volume, file index). Where one cannot be read the result is `false`, and
+/// the link is made again.
 ///
 /// upstream: hlink.c - `hard_link_check()` skips re-creation when the
 /// destination inode already matches the source group leader.
@@ -110,14 +110,20 @@ pub(super) fn process_links(
     };
 
     // 1. --link-dest style linking
-    if let Some(link_target) = context.link_dest_target(
+    let link_dest_basis = context.link_dest_target(
         relative_for_link,
         source,
         metadata,
         size_only_enabled,
         ignore_times_enabled,
         checksum_enabled,
-    )? {
+    )?;
+    // upstream: generator.c try_dests_reg() - a destination that is the basis
+    // file already is not linked again; it is then up to date by itself.
+    let link_dest_basis = link_dest_basis.filter(|basis| {
+        !(destination_previously_existed && is_already_hardlinked(destination, basis))
+    });
+    if let Some(link_target) = link_dest_basis {
         // upstream: generator.c:1110-1235 try_dests_reg() - a LINK_DEST candidate
         // that passes the quick-check (data matches) is hard-linked only when its
         // preserved attributes also match the source (match_level 3). When the
