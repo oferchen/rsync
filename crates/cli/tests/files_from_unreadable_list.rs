@@ -16,7 +16,9 @@ use std::fs::{self, File};
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 
 use test_support::{
     UpstreamRsync, UpstreamVersion, create_tempdir, oc_rsync_bin, require_upstream_rsync,
@@ -324,60 +326,104 @@ fn a_failed_connection_is_reported_before_the_list() {
     }
 }
 
+/// Runs `command` with the names `a` and `b` in a pipe on standard input.
+fn run_with_pipe(command: &mut Command) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run");
+    let mut list = child.stdin.take().expect("piped");
+    list.write_all(b"a\nb\n").expect("write the list");
+    drop(list);
+    child.wait_with_output().expect("wait")
+}
+
+/// Runs `command` with the names `a` and `b` in the FIFO `fifo`.
+///
+/// Whoever opens the FIFO again gets an empty list. Without a writer a second
+/// open would wait for ever, and so would the test.
+fn run_with_fifo(command: &mut Command, fifo: &Path) -> Output {
+    let made = Command::new("mkfifo").arg(fifo).status();
+    assert!(made.expect("run mkfifo").success(), "mkfifo");
+    let finished = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            let mut list = "a\nb\n";
+            while !finished.load(Ordering::Acquire) {
+                let mut fifo = File::options().write(true).open(fifo).expect("open");
+                fifo.write_all(list.as_bytes()).expect("write the list");
+                list = "";
+                drop(fifo);
+                thread::yield_now();
+            }
+        });
+        let output = command.stdin(Stdio::null()).output().expect("run");
+        finished.store(true, Ordering::Release);
+        // The writer can be waiting for a reader.
+        let reader = File::options().read(true).write(true).open(fifo);
+        writer.join().expect("writer");
+        drop(reader);
+        output
+    })
+}
+
 /// WHY: `--files-from=<(...)` names a pipe, which gives its names once. A push
 /// and a pull read it once for the options and again for the transfer, so they
-/// copied nothing.
+/// copied nothing. With a FIFO they never ended.
 #[test]
 fn a_list_from_a_pipe_reaches_the_transfer() {
     for route in [Route::Local, Route::Push, Route::Pull, Route::DaemonPull] {
-        let guard = create_tempdir();
-        let root = guard.path();
-        fs::create_dir(root.join("src")).expect("mkdir");
-        for name in ["a", "b", "c"] {
-            fs::write(root.join("src").join(name), name).expect("write");
-        }
-        let shell = root.join("rsh");
-        fs::write(&shell, "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write shell");
-        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).expect("chmod");
-        let conf = root.join("conf");
-        let module = format!("use chroot = no\n[m]\npath = {}\n", root.display());
-        fs::write(&conf, module).expect("write conf");
-
-        let program = oc_rsync_bin();
-        let (src, dst) = (root.join("src/"), root.join("dst/"));
-        let remote = |path: &Path| format!("h:{}", path.display());
-        let mut command = Command::new(&program);
-        command.args(["-r", "--files-from=/dev/fd/0"]);
-        match route {
-            Route::Local => command.arg(&src).arg(&dst),
-            Route::Push => command.arg(&src).arg(remote(&dst)),
-            Route::Pull => command.arg(remote(&src)).arg(&dst),
-            Route::DaemonPull => {
-                let daemon = format!("{} --daemon --config={}", program.display(), conf.display());
-                command.env("RSYNC_CONNECT_PROG", daemon);
-                command.arg("rsync://h/m/src/").arg(&dst)
+        for fifo in [false, true] {
+            let guard = create_tempdir();
+            let root = guard.path();
+            fs::create_dir(root.join("src")).expect("mkdir");
+            for name in ["a", "b", "c"] {
+                fs::write(root.join("src").join(name), name).expect("write");
             }
-        };
-        if matches!(route, Route::Push | Route::Pull) {
-            command
-                .arg("-e")
-                .arg(&shell)
-                .arg("--rsync-path")
-                .arg(&program);
-        }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("run");
-        let mut list = child.stdin.take().expect("piped");
-        list.write_all(b"a\nb\n").expect("write the list");
-        drop(list);
-        let output = child.wait_with_output().expect("wait");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{route:?}: {stderr}");
-        for (name, copied) in [("a", true), ("b", true), ("c", false)] {
-            assert_eq!(dst.join(name).exists(), copied, "{route:?} {name}: {stderr}");
+            let shell = root.join("rsh");
+            fs::write(&shell, "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write shell");
+            fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).expect("chmod");
+            let conf = root.join("conf");
+            let module = format!("use chroot = no\n[m]\npath = {}\n", root.display());
+            fs::write(&conf, module).expect("write conf");
+
+            let program = oc_rsync_bin();
+            let (src, dst) = (root.join("src/"), root.join("dst/"));
+            let remote = |path: &Path| format!("h:{}", path.display());
+            let mut command = Command::new(&program);
+            command.current_dir(root).arg("-r");
+            match route {
+                Route::Local => command.arg(&src).arg(&dst),
+                Route::Push => command.arg(&src).arg(remote(&dst)),
+                Route::Pull => command.arg(remote(&src)).arg(&dst),
+                Route::DaemonPull => {
+                    let daemon =
+                        format!("{} --daemon --config={}", program.display(), conf.display());
+                    command.env("RSYNC_CONNECT_PROG", daemon);
+                    command.arg("rsync://h/m/src/").arg(&dst)
+                }
+            };
+            if matches!(route, Route::Push | Route::Pull) {
+                command
+                    .arg("-e")
+                    .arg(&shell)
+                    .arg("--rsync-path")
+                    .arg(&program);
+            }
+            let output = if fifo {
+                command.arg("--files-from=list");
+                run_with_fifo(&mut command, &root.join("list"))
+            } else {
+                command.arg("--files-from=/dev/fd/0");
+                run_with_pipe(&mut command)
+            };
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let cell = format!("{route:?}, FIFO {fifo}: {stderr}");
+            assert!(output.status.success(), "{cell}");
+            for (name, copied) in [("a", true), ("b", true), ("c", false)] {
+                assert_eq!(dst.join(name).exists(), copied, "{cell}: {name}");
+            }
         }
     }
 }
