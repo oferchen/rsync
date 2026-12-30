@@ -6,7 +6,7 @@
 //! in upstream `main.c:do_cmd()` / `main.c:client_run()`.
 
 use std::ffi::OsString;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -42,7 +42,7 @@ use super::progress::ServerProgressAdapter;
 use super::server_config::{build_server_config_for_generator, build_server_config_for_receiver};
 use crate::exit_code::ExitCode;
 use crate::message::Role;
-use crate::server::{ServerConfig, ServerRole, TransferProgressCallback};
+use crate::server::{HandshakeResult, ServerConfig, ServerRole, TransferProgressCallback};
 
 /// Maps the local client's server-infrastructure role to its trailer role.
 ///
@@ -57,6 +57,13 @@ pub(in crate::client::remote) const fn local_client_role(server_role: ServerRole
         ServerRole::Generator => Role::Sender,
         ServerRole::Receiver => Role::PreForkReceiver,
     }
+}
+
+/// Ends the buffering of the version exchange: `handshake` takes what `reader`
+/// has read ahead, and the transfer goes on with the bare connection.
+fn end_version_exchange<R: Read>(handshake: &mut HandshakeResult, reader: BufReader<R>) -> R {
+    handshake.buffered.extend_from_slice(reader.buffer());
+    reader.into_inner()
 }
 
 /// Executes a transfer over SSH transport.
@@ -327,7 +334,7 @@ fn run_server_over_ssh_connection(
         build_batch_recording(ctx, is_sender)
     });
 
-    let handshake = match crate::server::perform_handshake_with_max(
+    let mut handshake = match crate::server::perform_handshake_with_max(
         &mut reader,
         &mut writer,
         config.protocol,
@@ -356,6 +363,7 @@ fn run_server_over_ssh_connection(
         ));
     }
     let negotiated_protocol = handshake.protocol.as_u8();
+    let mut reader = end_version_exchange(&mut handshake, reader);
 
     // upstream: sender.c:699,872 log_item(FCLIENT) - on an SSH push the local
     // side is the sender (ServerRole::Generator) and prints each file's
@@ -390,24 +398,21 @@ fn run_server_over_ssh_connection(
     let fork_point = Arc::new(crate::server::ForkPoint::default());
     let wake_guard = wire_shutdown
         .and_then(|wire| crate::signal::register_io_waker(Arc::new(move || wire.shutdown())));
-    let transfer_result = crate::server::run_server_with_handshake_adopting(
-        config,
-        handshake,
-        &mut reader,
-        &mut writer,
-        crate::server::ServerTransferHooks {
-            progress,
-            batch: batch_recording,
-            itemize: if wants_client_output {
-                Some(&mut itemize_sink as &mut dyn crate::server::ItemizeCallback)
-            } else {
-                None
-            },
-            bytes_read: Some(Arc::clone(&bytes_read)),
-            fork_point: Some(Arc::clone(&fork_point)),
-            ..Default::default()
+    let hooks = crate::server::ServerTransferHooks {
+        progress,
+        batch: batch_recording,
+        itemize: if wants_client_output {
+            Some(&mut itemize_sink as &mut dyn crate::server::ItemizeCallback)
+        } else {
+            None
         },
-    );
+        bytes_read: Some(Arc::clone(&bytes_read)),
+        fork_point: Some(Arc::clone(&fork_point)),
+        ..Default::default()
+    };
+    let transfer_result = reader.transport(&mut writer).and_then(|transport| {
+        crate::server::run_server_over_transport(config, handshake, transport, hooks)
+    });
     // The waker holds duplicates of the wire; release them before the
     // child is waited on, so closing our ends reaches it as end of file.
     drop(wake_guard);
@@ -469,6 +474,26 @@ pub(in crate::client::remote) fn transfer_failure_error(
         return error;
     }
     local_failure_error(&transfer_error, child_exit_code, side, bytes_received, None)
+}
+
+#[cfg(test)]
+mod version_exchange_tests {
+    use super::*;
+
+    /// WHY: the server may send more right behind its version. Bytes the buffer
+    /// has read ahead and the transfer never sees shift everything after them.
+    #[test]
+    fn what_was_read_behind_the_version_reaches_the_transfer() {
+        let sent = b"\x20\0\0\0more";
+        let mut reader = BufReader::new(&sent[..]);
+        let version = protocol::ProtocolVersion::V32;
+        let mut handshake =
+            crate::server::perform_handshake_with_max(&mut reader, &mut Vec::new(), version)
+                .expect("version exchange");
+        let rest = end_version_exchange(&mut handshake, reader);
+        assert!(rest.is_empty(), "the buffer took everything");
+        assert_eq!(handshake.buffered, b"more");
+    }
 }
 
 #[cfg(test)]

@@ -63,6 +63,26 @@ impl PipelineState {
         self.pending.len() < self.config.window_size
     }
 
+    /// Whether a request of `bytes` may be written now.
+    ///
+    /// The sender may be blocked writing its answer to the oldest request, and
+    /// has then read that request but none of the later ones. Those must fit
+    /// into what it takes while it is blocked. With nothing in flight it is
+    /// reading, so a request of any size may go. The exception is incremental
+    /// recursion: the sender may then be writing file lists (upstream:
+    /// sender.c:573, io.c:931), and a request larger than the connection holds
+    /// can stop both sides where this side cannot read while it writes.
+    #[must_use]
+    pub fn accepts(&self, bytes: usize) -> bool {
+        let unread: usize = self
+            .pending
+            .iter()
+            .skip(1)
+            .map(PendingTransfer::request_bytes)
+            .sum();
+        self.pending.is_empty() || unread + bytes <= self.config.request_bytes
+    }
+
     /// Returns the number of currently outstanding requests.
     #[must_use]
     pub fn outstanding(&self) -> usize {
@@ -242,6 +262,24 @@ mod tests {
         state.push(make_transfer(1));
 
         assert!(!state.can_send()); // Window full
+    }
+
+    /// WHY: requests are written by the thread that reads the answers. The
+    /// sender reads none of them while it is blocked on the answer to the
+    /// oldest, so more than it can take blocks both ends for good.
+    #[test]
+    fn only_bytes_behind_the_oldest_request_count_against_the_limit() {
+        let config = PipelineConfig::default().with_request_bytes(100);
+        let mut state = PipelineState::new(config);
+        assert!(state.accepts(1_000), "an idle sender reads a large request");
+        state.push(make_transfer(0).with_request_bytes(1_000));
+        assert!(state.accepts(100), "the oldest request has been read");
+        assert!(!state.accepts(101));
+        state.push(make_transfer(1).with_request_bytes(60));
+        assert!(state.accepts(40));
+        assert!(!state.accepts(41));
+        let _ = state.pop();
+        assert!(state.accepts(100), "the second request is the oldest now");
     }
 
     #[test]

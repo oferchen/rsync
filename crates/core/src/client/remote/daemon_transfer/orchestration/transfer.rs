@@ -154,6 +154,7 @@ pub(crate) fn run_pull_transfer(
             bytes_read: Some(Arc::clone(&bytes_read)),
             fork_point: Some(Arc::clone(&fork_point)),
             fatal_report: None,
+            input_is_drained: false,
         },
     )
     .map_err(|e| {

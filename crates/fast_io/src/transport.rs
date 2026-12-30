@@ -68,6 +68,12 @@ pub trait Transport {
         timeout: Option<Duration>,
     ) -> io::Result<Readiness>;
 
+    /// Whether [`Transport::wait`] can watch both directions at once, and a
+    /// write that has no room returns instead of blocking.
+    fn waits_for_both(&self) -> bool {
+        true
+    }
+
     /// Pushes out anything the transport itself holds back. A descriptor
     /// holds nothing, so the default does nothing.
     ///
@@ -126,6 +132,10 @@ impl<R: io::Read, W: io::Write> Transport for BlockingStreams<R, W> {
         })
     }
 
+    fn waits_for_both(&self) -> bool {
+        false
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
     }
@@ -136,7 +146,8 @@ impl<R: io::Read, W: io::Write> Transport for BlockingStreams<R, W> {
 /// A blocking stream has no descriptor to poll, so a signal taken by another
 /// thread reaches a blocked call only when the signal watcher shuts the wire
 /// down under it (`core::signal::wake_blocked_io`). The call then fails with
-/// `EPIPE` or similar, which is the shutdown's doing, not the peer's.
+/// `EPIPE` or similar, which is the shutdown's doing, not the peer's. A polled
+/// connection of a client is shut down in the same way.
 fn attribute_to_shutdown<T>(result: io::Result<T>) -> io::Result<T> {
     match result {
         Err(_) if crate::signal::shutdown_requested() => Err(crate::signal::shutdown_error()),
@@ -187,7 +198,7 @@ mod unix {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 
-    use super::{Readiness, Transport, non_blocking};
+    use super::{Readiness, Transport, attribute_to_shutdown, non_blocking};
 
     /// upstream: io.c:39-40 `POLL_RD_BITS` and `POLL_WR_BITS`.
     const READ_BITS: PollFlags = PollFlags::IN
@@ -255,11 +266,18 @@ mod unix {
 
     impl<I: AsFd + Read, O: AsFd + Write> Transport for FdTransport<I, O> {
         fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
-            non_blocking(|| self.input.read(buf))
+            // The signal watcher of a client shuts the connection down, which
+            // reads as the end of the input.
+            match non_blocking(|| self.input.read(buf)) {
+                Ok(Some(0)) if crate::signal::shutdown_requested() => {
+                    Err(crate::signal::shutdown_error())
+                }
+                other => attribute_to_shutdown(other),
+            }
         }
 
         fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
-            non_blocking(|| self.output.write(buf))
+            attribute_to_shutdown(non_blocking(|| self.output.write(buf)))
         }
 
         fn wait(
@@ -560,6 +578,30 @@ mod tests {
         // The flag lives on the open file description, which `alias` shares.
         let flags = fcntl_getfl(&alias).unwrap();
         assert!(flags.contains(OFlags::NONBLOCK));
+    }
+
+    /// WHY: the signal watcher shuts the connection of a client down. Taken for
+    /// the end of the peer, that would exit with 12 and not with the signal's 20.
+    #[test]
+    fn a_connection_shut_down_by_a_signal_reports_the_shutdown() {
+        let is_shutdown = |error: std::io::Error| {
+            error.get_ref().is_some_and(
+                <dyn std::error::Error + Send + Sync>::is::<crate::signal::SignalShutdown>,
+            )
+        };
+        crate::signal::reset_shutdown_for_testing();
+        let (ours, _peer) = UnixStream::pair().unwrap();
+        let watcher_end = ours.try_clone().unwrap();
+        let mut t = FdTransport::socket(ours).unwrap();
+        watcher_end.shutdown(std::net::Shutdown::Both).unwrap();
+        assert_eq!(t.try_read(&mut [0u8; 1]).unwrap(), Some(0), "no signal");
+
+        crate::signal::mark_shutdown();
+        let read = t.try_read(&mut [0u8; 1]).unwrap_err();
+        let write = t.try_write(b"x").unwrap_err();
+        crate::signal::reset_shutdown_for_testing();
+        assert!(is_shutdown(read), "the end of the input");
+        assert!(is_shutdown(write), "the broken pipe");
     }
 
     /// Task 757: a write interrupted by the signal that requested a shutdown

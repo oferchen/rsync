@@ -1863,3 +1863,142 @@ fn shutting_the_wire_down_ends_a_blocked_write_with_the_shutdown_error() {
     wire_thread.join().expect("wire thread");
     fast_io::signal::reset_shutdown_for_testing();
 }
+
+/// Sends 1 MiB before it reads anything, then counts what it gets.
+#[cfg(unix)]
+fn busy_shell(io_uring: fast_io::IoUringPolicy) -> SshCommand {
+    let mut command = SshCommand::new("");
+    command
+        .set_program("/bin/sh")
+        .set_blocking_io(Some(true))
+        .set_io_uring_policy(io_uring)
+        .set_remote_command([
+            OsString::from("-c"),
+            OsString::from("head -c 1048576 /dev/zero; wc -c"),
+        ]);
+    command
+}
+
+/// WHY: a side that does not read while it waits to write stops for good when
+/// the other side does the same (upstream: main.c:1467-1468, io.c
+/// `perform_io()`).
+#[cfg(unix)]
+#[test]
+fn a_transfer_reads_the_remote_shell_while_it_waits_to_write() {
+    const SIZE: usize = 1024 * 1024;
+    let connection = busy_shell(fast_io::IoUringPolicy::Auto)
+        .spawn()
+        .expect("spawn /bin/sh");
+    let (mut reader, mut writer, child) = connection.split().expect("split");
+    let mut transport = reader.transport(&mut writer).expect("transport");
+    assert!(
+        transport.waits_for_both(),
+        "a blocking call would stay here"
+    );
+
+    let (mut sent, mut received) = (0, 0);
+    let mut buf = vec![0u8; 64 * 1024];
+    while sent < SIZE || received < SIZE {
+        transport
+            .wait(received < SIZE, sent < SIZE, None)
+            .expect("wait");
+        if sent < SIZE {
+            let len = buf.len().min(SIZE - sent);
+            sent += transport
+                .try_write(&vec![b'x'; len])
+                .expect("write")
+                .unwrap_or(0);
+        }
+        if received < SIZE {
+            let len = buf.len().min(SIZE - received);
+            match transport.try_read(&mut buf[..len]).expect("read") {
+                Some(0) => panic!("the shell ended after {received} bytes"),
+                got => received += got.unwrap_or(0),
+            }
+        }
+    }
+    drop(transport);
+    drop(writer);
+
+    let mut count = String::new();
+    let status = child.wait().expect("reap child");
+    assert!(status.success());
+    // The descriptor is still in non-blocking mode; the shell has ended, so
+    // everything it wrote is there.
+    reader.read_to_string(&mut count).expect("the count");
+    assert_eq!(count.trim(), SIZE.to_string(), "every byte arrived");
+}
+
+/// WHY: a call through io_uring waits in the kernel. Offered as one that can be
+/// polled, the transfer would send requests it cannot take back.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wire_through_io_uring_is_not_polled() {
+    if !fast_io::is_io_uring_available() {
+        eprintln!("skipping: io_uring is not available");
+        return;
+    }
+    let connection = busy_shell(fast_io::IoUringPolicy::Enabled)
+        .spawn()
+        .expect("spawn /bin/sh");
+    let (mut reader, mut writer, child) = connection.split().expect("split");
+    let transport = reader.transport(&mut writer).expect("transport");
+    assert!(!transport.waits_for_both());
+
+    // Nobody reads what the shell writes, so it ends only without us.
+    drop(transport);
+    drop(reader);
+    drop(writer);
+    let _ = child.wait();
+}
+
+/// Reads the whole output of a remote shell that runs `script`, as a transfer
+/// does: it polls, and it asks again whenever a wait of 20 ms ends.
+#[cfg(unix)]
+fn polled_output(script: &str, timeout: std::time::Duration) -> std::io::Result<usize> {
+    let mut command = SshCommand::new("");
+    command
+        .set_program("/bin/sh")
+        .set_blocking_io(Some(true))
+        .set_io_timeout(Some(timeout))
+        .set_remote_command([OsString::from("-c"), OsString::from(script)]);
+    let connection = command.spawn().expect("spawn /bin/sh");
+    // The watchdog lives in the child handle.
+    let (mut reader, mut writer, _child) = connection.split().expect("split");
+    let mut transport = reader.transport(&mut writer).expect("transport");
+    let mut received = 0;
+    let mut buf = [0u8; 64];
+    // 30 s, far more than either test needs.
+    for _ in 0..1_500 {
+        match transport.try_read(&mut buf)? {
+            Some(0) => return Ok(received),
+            Some(n) => received += n,
+            None => {
+                let pause = std::time::Duration::from_millis(20);
+                transport.wait(true, false, Some(pause))?;
+            }
+        }
+    }
+    panic!("no end and no timeout after {received} bytes");
+}
+
+/// WHY: a polled read returns at once when there is nothing. Counted as
+/// progress, it would keep a transfer with a silent remote side alive for ever.
+#[cfg(unix)]
+#[test]
+fn a_polled_remote_shell_that_is_silent_times_out() {
+    let timeout = std::time::Duration::from_millis(300);
+    // `exec`, so that the watchdog ends the process that holds the connection.
+    let error = polled_output("exec sleep 60", timeout).expect_err("a silent shell");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error}");
+}
+
+/// WHY: most polls of a slow remote side find nothing. They must not end a
+/// transfer that still moves, however long it takes in all.
+#[cfg(unix)]
+#[test]
+fn a_polled_remote_shell_that_is_slow_does_not_time_out() {
+    let script = "for i in 1 2 3 4 5 6 7 8; do printf x; sleep 0.5; done";
+    let received = polled_output(script, std::time::Duration::from_secs(3));
+    assert_eq!(received.expect("a slow shell"), 8);
+}

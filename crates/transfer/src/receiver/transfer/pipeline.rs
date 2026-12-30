@@ -29,8 +29,8 @@ use crate::receiver::{PipelineSetup, ReceiverContext};
 use super::candidate_feed::{CandidateFeed, CandidateQueue};
 use super::echo_pacing::{EchoPacing, FRAME_HEADER};
 use crate::transfer_ops::{
-    RequestConfig, ResponseContext, process_file_response_streaming, send_file_request,
-    send_file_request_xattr,
+    RequestConfig, ResponseContext, process_file_response_streaming, request_bytes,
+    send_file_request, send_file_request_xattr,
 };
 
 /// Per-file state the response handler needs for an in-flight request: the
@@ -192,6 +192,11 @@ impl InFlightRequests {
 
     fn available_slots(&self) -> usize {
         self.wire.available_slots()
+    }
+
+    /// See [`PipelineState::accepts`].
+    fn accepts(&self, bytes: usize) -> bool {
+        self.wire.accepts(bytes)
     }
 }
 
@@ -688,6 +693,9 @@ impl ReceiverContext {
             });
             let mut flushed_pending: usize = 0;
             let mut phase_ended = false;
+            // Requests whose signature is ready, held back while the bytes in
+            // flight leave them no room.
+            let mut ready = VecDeque::new();
 
             loop {
                 // upstream: io.c:807 - perform_io() acts on got_kill_signal at
@@ -715,13 +723,13 @@ impl ReceiverContext {
                     self.fill_candidates(
                         &mut feed,
                         &mut candidates,
-                        pipeline.available_slots(),
+                        pipeline.available_slots().saturating_sub(ready.len()),
                         writer,
                         setup,
                         metadata_errors,
                     )?;
                     let batch: Vec<(usize, FileEntry, PathBuf, u32)> = candidates
-                        .take(pipeline.available_slots())
+                        .take(pipeline.available_slots().saturating_sub(ready.len()))
                         .map(|(idx, path, iflags)| (idx, self.itemize_row_entry(idx), path, iflags))
                         .collect();
 
@@ -734,7 +742,7 @@ impl ReceiverContext {
                     // negated (generator.c:3140,3148), both already applied by
                     // the caller and by `request_config` above. The retained
                     // in-place partial IS the redo's basis.
-                    if !batch.is_empty() {
+                    if !(batch.is_empty() && ready.is_empty()) {
                         // Extract basis config fields for the closure to avoid
                         // capturing &self across rayon worker boundaries.
                         let fuzzy_level = self.config.flags.fuzzy_level;
@@ -836,10 +844,24 @@ impl ReceiverContext {
                                 .collect()
                         };
 
-                        // Send requests sequentially (wire order matters).
-                        for ((file_idx, file_entry, file_path, base_iflags), mut basis_result) in
-                            batch.into_iter().zip(sig_results)
-                        {
+                        // Send requests sequentially (wire order matters), as
+                        // far as the sender can take them while it is blocked
+                        // on an answer (PipelineState::accepts).
+                        ready.extend(batch.into_iter().zip(sig_results));
+                        while let Some(((_, file_entry, _, _), basis)) = ready.front() {
+                            let bytes = request_bytes(
+                                basis.signature.as_ref(),
+                                basis.xname.as_deref(),
+                                request_config.append,
+                                self.received_xattr_list(file_entry),
+                            );
+                            if !pipeline.accepts(bytes) {
+                                break;
+                            }
+                            let Some((file, mut basis_result)) = ready.pop_front() else {
+                                break;
+                            };
+                            let (file_idx, file_entry, file_path, base_iflags) = file;
                             // upstream: generator.c:3355-3364 - the keepalive
                             // checks of the entries since the last record, which
                             // wrote nothing (receiver::loopchk).
@@ -856,6 +878,7 @@ impl ReceiverContext {
                                     file_entry,
                                     file_path,
                                     base_iflags,
+                                    bytes,
                                 )?;
                                 if !is_redo_pass {
                                     self.keepalive_checks_before(file_idx + 1, writer)?;
@@ -929,7 +952,8 @@ impl ReceiverContext {
                                 base_iflags,
                                 &request_config,
                                 xattr_request.as_ref(),
-                            )?;
+                            )?
+                            .with_request_bytes(bytes);
 
                             pipeline.push(pending, (file_idx, file_path, file_entry, base_iflags));
                             // upstream: generator.c:3359 - the entry's own check,
@@ -941,7 +965,7 @@ impl ReceiverContext {
                     }
                 }
 
-                if end_phase_after_requests && !phase_ended {
+                if end_phase_after_requests && !phase_ended && ready.is_empty() {
                     // An empty queue may still have a chunk left to decide.
                     if candidates.len() == 0 {
                         self.fill_candidates(
@@ -1289,6 +1313,7 @@ impl ReceiverContext {
         file_entry: FileEntry,
         file_path: PathBuf,
         base_iflags: u32,
+        request_bytes: usize,
     ) -> io::Result<()> {
         let wire_ndx = self.itemize_wire_ndx(file_idx);
         ndx_write_codec.write_ndx(&mut *writer, wire_ndx)?;
@@ -1301,7 +1326,8 @@ impl ReceiverContext {
             self.write_item_xattr_request(&mut *writer, dest_dir, &file_entry)?;
         }
         pipeline.push(
-            crate::pipeline::PendingTransfer::new_full_transfer(wire_ndx, file_path.clone(), 0),
+            crate::pipeline::PendingTransfer::new_full_transfer(wire_ndx, file_path.clone(), 0)
+                .with_request_bytes(request_bytes),
             (file_idx, file_path, file_entry, base_iflags),
         );
         Ok(())

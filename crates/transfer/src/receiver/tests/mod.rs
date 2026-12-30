@@ -57,6 +57,7 @@ mod ranged_post_passes;
 mod replay_basis;
 #[cfg(unix)]
 mod replay_commit_dir_swap;
+mod requests_leave_room_for_a_blocked_sender;
 #[cfg(unix)]
 mod sanitize_symlink_targets;
 mod sender_stats;

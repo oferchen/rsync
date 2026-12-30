@@ -326,3 +326,40 @@ fn input_buffer_is_fixed_and_circular() {
     buf.consume(100);
     assert!(buf.is_empty());
 }
+
+/// What was not sent leaves no trace: the next run has its own header and only
+/// its own payload. A run the peer has seen the header of is still finished.
+#[test]
+fn a_discard_drops_only_what_no_flush_has_begun() {
+    let mut out = OutBuf::new(1024);
+    out.start_multiplex();
+    out.push(b"request");
+    out.discard_unsent();
+    assert!(out.is_empty());
+    out.push(b"next");
+    let mut writer = ChunkedWriter::new(usize::MAX);
+    out.flush(&mut writer).unwrap();
+    let header = MessageHeader::new(MessageCode::Data, 4).unwrap().encode();
+    assert_eq!(writer.sink, [&header[..], b"next"].concat());
+
+    /// Takes six bytes and then fails.
+    struct Stalls(Vec<u8>);
+    impl Write for Stalls {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if !self.0.is_empty() {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            self.0.extend_from_slice(&buf[..6]);
+            Ok(6)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    out.push(b"begun");
+    out.flush(&mut Stalls(Vec::new())).unwrap_err();
+    out.discard_unsent();
+    let mut writer = ChunkedWriter::new(usize::MAX);
+    out.finish_flush(&mut writer).unwrap();
+    assert_eq!(writer.sink, b"gun");
+}

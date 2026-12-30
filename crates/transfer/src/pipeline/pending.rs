@@ -32,6 +32,8 @@ pub struct PendingTransfer {
     signature: Option<FileSignature>,
     /// Expected file size from file list.
     target_size: u64,
+    /// Bytes the request took on the wire, about.
+    request_bytes: usize,
 }
 
 impl PendingTransfer {
@@ -46,6 +48,7 @@ impl PendingTransfer {
             basis_path: None,
             signature: None,
             target_size,
+            request_bytes: 0,
         }
     }
 
@@ -68,6 +71,7 @@ impl PendingTransfer {
             basis_path: Some(basis_path),
             signature: None,
             target_size,
+            request_bytes: 0,
         }
     }
 
@@ -88,7 +92,21 @@ impl PendingTransfer {
             basis_path: Some(basis_path),
             signature: Some(signature),
             target_size,
+            request_bytes: 0,
         }
+    }
+
+    /// Records how many bytes the request takes on the wire.
+    #[must_use]
+    pub const fn with_request_bytes(mut self, request_bytes: usize) -> Self {
+        self.request_bytes = request_bytes;
+        self
+    }
+
+    /// Returns the recorded wire size of the request.
+    #[must_use]
+    pub const fn request_bytes(&self) -> usize {
+        self.request_bytes
     }
 
     /// Returns the file index (NDX) for this transfer.

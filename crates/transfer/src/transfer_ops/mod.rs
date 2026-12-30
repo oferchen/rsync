@@ -50,6 +50,7 @@ use protocol::ProtocolVersion;
 use crate::reader::ServerReader;
 use crate::receiver::{SenderAttrs, SumHead};
 
+pub(crate) use self::request::request_bytes;
 pub use self::request::{send_file_request, send_file_request_xattr};
 pub use self::streaming::{StreamingResult, process_file_response_streaming};
 pub use crate::token_reader::TokenReader;

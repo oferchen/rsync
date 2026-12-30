@@ -16,6 +16,7 @@
 //! (upstream: io.c:805-807), with no flush from the code that filled it.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,9 +25,60 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bandwidth::BandwidthLimiter;
 use fast_io::transport::Transport;
 use protocol::iobuf::{IN_BUFFER_SIZE, InBuf};
+use protocol::{MESSAGE_HEADER_LEN, MessageCode, MessageHeader};
 
 use super::timeout::IoTimeout;
 use crate::writer::SharedMuxOut;
+
+/// How far the multiplex frame has got that is on its way to the peer.
+#[derive(Default)]
+struct SentFrame {
+    header: [u8; MESSAGE_HEADER_LEN],
+    /// Bytes of `header` that were sent; 0 between two frames.
+    header_len: usize,
+    /// Payload bytes still to be sent.
+    left: usize,
+}
+
+impl SentFrame {
+    fn payload_len(header: [u8; MESSAGE_HEADER_LEN]) -> usize {
+        MessageHeader::decode(&header).map_or(0, MessageHeader::payload_len_usize)
+    }
+
+    /// Records that `bytes` were sent.
+    fn advance(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            if self.left > 0 {
+                let n = self.left.min(bytes.len());
+                self.left -= n;
+                bytes = &bytes[n..];
+                continue;
+            }
+            let n = (MESSAGE_HEADER_LEN - self.header_len).min(bytes.len());
+            self.header[self.header_len..][..n].copy_from_slice(&bytes[..n]);
+            self.header_len += n;
+            bytes = &bytes[n..];
+            if self.header_len == MESSAGE_HEADER_LEN {
+                self.header_len = 0;
+                self.left = Self::payload_len(self.header);
+            }
+        }
+    }
+
+    /// How many of the bytes `next` end the frame that is on its way.
+    fn rest(&self, next: &[u8]) -> usize {
+        if self.header_len == 0 {
+            return self.left.min(next.len());
+        }
+        let missing = MESSAGE_HEADER_LEN - self.header_len;
+        let Some(tail) = next.get(..missing) else {
+            return next.len();
+        };
+        let mut header = self.header;
+        header[self.header_len..].copy_from_slice(tail);
+        (missing + Self::payload_len(header)).min(next.len())
+    }
+}
 
 /// One connection's transport, input buffer and wire counters.
 pub(crate) struct Core<'a> {
@@ -59,6 +111,15 @@ pub(crate) struct Core<'a> {
     /// that is not yet sender, receiver or generator, and a forked
     /// receiver's output goes to its generator, not the peer).
     keepalive_on_read: bool,
+    /// Output accepted while neither direction could move, sent ahead of
+    /// anything later. Only a receiving side with [`Self::queue_output`] has
+    /// any.
+    queued: VecDeque<u8>,
+    /// Whether a write that finds the output without room and the input
+    /// buffer full is queued instead of waiting.
+    queue_output: bool,
+    /// The frame on its way, once every byte belongs to a frame.
+    frame: Option<SentFrame>,
 }
 
 /// The handle both stacks hold. Each role runs its connection on one thread,
@@ -86,6 +147,9 @@ impl<'a> Core<'a> {
             limiter: None,
             mux: None,
             keepalive_on_read: false,
+            queued: VecDeque::new(),
+            queue_output: false,
+            frame: None,
         }))
     }
 
@@ -119,6 +183,73 @@ impl<'a> Core<'a> {
     /// attached multiplex output, as upstream's sender does (io.c:997-1000).
     pub(crate) fn keepalive_on_read(core: &SharedCore<'a>) {
         core.borrow_mut().keepalive_on_read = true;
+    }
+
+    /// Lets the receiving side's writes return when only its own reads can
+    /// free the connection, and reports whether the transport allows that.
+    ///
+    /// The peer may be blocked sending data while this side is blocked sending
+    /// requests. Once the input buffer is full, only the caller that wants to
+    /// write can take the data out of it, so the write must not wait. The bytes
+    /// are queued, and every read that waits for input sends them. The queue
+    /// holds what the caller writes between two reads: at most the requests
+    /// that the byte limit of the pipeline lets out, and messages.
+    ///
+    /// Not for a sender: its output is file data, which has no such bound.
+    ///
+    /// upstream: the generator writes the requests while the receiver, another
+    /// process, reads the data. For messages the buffer grows "to avoid a
+    /// deadlock" (rsync 3.5.3 io.c `send_msg()`).
+    pub(crate) fn queue_blocked_output(core: &SharedCore<'a>) -> bool {
+        let mut core = core.borrow_mut();
+        core.queue_output = core.transport.waits_for_both();
+        core.queue_output
+    }
+
+    /// Tells the core that from here on all output is multiplex frames, so that
+    /// [`Core::discard_requests`] can tell requests from messages.
+    pub(crate) fn follow_frames(core: &SharedCore<'a>) {
+        let mut core = core.borrow_mut();
+        // What is still queued came before the first frame.
+        let left = core.queued.len();
+        core.frame = Some(SentFrame {
+            left,
+            ..SentFrame::default()
+        });
+    }
+
+    /// Forgets the requests of a receiving side that has failed, so that its
+    /// error report is not sent behind them: the sender would answer each with a
+    /// whole file. Kept are the messages and the rest of a frame that is on its
+    /// way.
+    ///
+    /// upstream: cleanup.c:263-278 - `io_flush(MSG_FLUSH)` sends the messages
+    /// and leaves the rest of the output buffer.
+    pub(crate) fn discard_requests(core: &SharedCore<'a>) {
+        let mut core = core.borrow_mut();
+        let Some(mux) = core.mux.clone() else {
+            // Nothing but requests, and no way to report anything.
+            core.queued.clear();
+            return;
+        };
+        mux.borrow_mut().discard_data();
+        let Some(frame) = &core.frame else {
+            return;
+        };
+        let queued: Vec<u8> = core.queued.iter().copied().collect();
+        let (begun, mut rest) = queued.split_at(frame.rest(&queued));
+        let mut kept = VecDeque::from(begun.to_vec());
+        while let Ok(header) = MessageHeader::decode(rest) {
+            let len = MESSAGE_HEADER_LEN + header.payload_len_usize();
+            let Some((message, next)) = rest.split_at_checked(len) else {
+                break;
+            };
+            if header.code() != MessageCode::Data {
+                kept.extend(message);
+            }
+            rest = next;
+        }
+        core.queued = kept;
     }
 
     /// Starts buffered, counted input, as upstream does once protocol setup
@@ -166,7 +297,7 @@ impl<'a> Core<'a> {
             if self.in_eof || out.is_empty() {
                 return Ok(0);
             }
-            if let Err(e) = self.drain_mux() {
+            if let Err(e) = self.send_pending() {
                 // upstream: perform_io() services a readable descriptor
                 // (io.c:941-985) before a writable one (io.c:1018) in the same
                 // pass, so a peer that has gone shows up as the end of its
@@ -176,6 +307,7 @@ impl<'a> Core<'a> {
                     return Err(e);
                 }
                 self.mux = None;
+                self.queued.clear();
             }
             // A drain that had to wait for room collected the peer's input
             // meanwhile; serve that rather than wait for more.
@@ -202,7 +334,9 @@ impl<'a> Core<'a> {
             // upstream io.c perform_io selects before every read; oc reads
             // first and polls only on EAGAIN, which saves ~7,000 polls per
             // push. Same wire bytes; a deliberate performance deviation.
-            self.wait(false)?;
+            // Queued output is waited for as well: the peer may need it before
+            // it sends anything more.
+            self.wait(!self.queued.is_empty())?;
         }
     }
 
@@ -225,21 +359,82 @@ impl<'a> Core<'a> {
 
     /// Hands `buf` to the transport, collecting the peer's input while the
     /// transport has no room (upstream: io.c:1016-1064 with io.c:941-985 in the
-    /// same pass).
+    /// same pass). When only a read can make room, `buf` is queued.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         loop {
-            let written = self
-                .transport
-                .try_write(buf)
-                .map_err(super::PeerWriteError::wrap)?;
-            if let Some(n) = written {
-                if self.buffering() {
-                    self.timeout.mark_io();
+            if self.send_queued()? {
+                let written = self
+                    .transport
+                    .try_write(buf)
+                    .map_err(super::PeerWriteError::wrap)?;
+                if let Some(n) = written {
+                    if self.buffering() {
+                        self.timeout.mark_io();
+                    }
+                    if let Some(frame) = &mut self.frame {
+                        frame.advance(&buf[..n]);
+                    }
+                    return Ok(n);
                 }
-                return Ok(n);
+            }
+            if self.only_a_read_helps() {
+                self.queued.extend(buf);
+                return Ok(buf.len());
             }
             self.wait(true)?;
         }
+    }
+
+    /// Whether waiting for output room could last forever: the input buffer is
+    /// full, so nothing more is taken from a peer that may be blocked on it.
+    fn only_a_read_helps(&self) -> bool {
+        self.queue_output && self.buffering() && !self.in_eof && !self.input.has_room()
+    }
+
+    /// Hands the transport the queued output it has room for. Returns whether
+    /// none is left.
+    fn send_queued(&mut self) -> io::Result<bool> {
+        while !self.queued.is_empty() {
+            let (front, _) = self.queued.as_slices();
+            let written = self
+                .transport
+                .try_write(front)
+                .map_err(super::PeerWriteError::wrap)?;
+            match written {
+                None => return Ok(false),
+                Some(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Some(n) => {
+                    if let Some(frame) = &mut self.frame {
+                        frame.advance(&front[..n]);
+                    }
+                    self.queued.drain(..n);
+                    self.timeout.mark_io();
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Sends the queue of a role that has failed, so that its error report still
+    /// reaches the peer. Nobody reads the input any more, so it is thrown away:
+    /// a peer that is blocked on it makes no room. Its requests must be gone
+    /// first ([`Core::discard_requests`]).
+    pub(crate) fn finish_output(core: &SharedCore<'a>) -> io::Result<()> {
+        let mut core = core.borrow_mut();
+        while !core.send_queued()? {
+            while !core.input.is_empty() {
+                let unread = core.input.readable().len();
+                core.input.consume(unread);
+            }
+            core.wait(true)?;
+        }
+        core.transport.flush()
+    }
+
+    /// Sends what earlier writes left behind, before a wait for input.
+    fn send_pending(&mut self) -> io::Result<()> {
+        self.send_queued()?;
+        self.drain_mux()
     }
 
     /// [`Self::write`] with output accounting: each write is clamped to the
@@ -260,7 +455,11 @@ impl<'a> Core<'a> {
         Ok(n)
     }
 
+    /// Sends the queued output, except what only a later read can send.
     fn flush(&mut self) -> io::Result<()> {
+        while !self.send_queued()? && !self.only_a_read_helps() {
+            self.wait(true)?;
+        }
         self.transport.flush()
     }
 
@@ -486,6 +685,216 @@ mod tests {
         let mut got = [0u8; 7];
         CoreReader::new(&core).read_exact(&mut got).unwrap();
         assert_eq!(&got, b"refused");
+    }
+
+    /// A sender that is blocked on its data: it takes nothing until `data`
+    /// bytes were read from it. It then reads `expects` bytes and answers with
+    /// one. A wait in which nothing can ever happen is an error here, where a
+    /// real connection would stand still for good.
+    struct BusySender {
+        data: usize,
+        expects: usize,
+        answered: bool,
+        /// A wait for output has found room since the last write.
+        room: bool,
+        taken: Rc<RefCell<Vec<u8>>>,
+    }
+
+    impl BusySender {
+        fn readable(&self) -> bool {
+            self.data > 0 || (!self.answered && self.taken.borrow().len() == self.expects)
+        }
+    }
+
+    impl Transport for BusySender {
+        fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+            if !self.readable() {
+                return Ok(None);
+            }
+            if self.data == 0 {
+                self.answered = true;
+                buf[0] = b'!';
+                return Ok(Some(1));
+            }
+            let n = self.data.min(buf.len());
+            buf[..n].fill(b'd');
+            self.data -= n;
+            Ok(Some(n))
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+            if !std::mem::take(&mut self.room) {
+                return Ok(None);
+            }
+            // A few bytes at a time, as a nearly full pipe takes them.
+            let n = buf.len().min(1_000);
+            self.taken.borrow_mut().extend_from_slice(&buf[..n]);
+            Ok(Some(n))
+        }
+
+        fn wait(
+            &mut self,
+            input: bool,
+            output: bool,
+            _timeout: Option<Duration>,
+        ) -> io::Result<fast_io::transport::Readiness> {
+            let ready = fast_io::transport::Readiness {
+                readable: input && self.readable(),
+                writable: output && self.data == 0,
+            };
+            if !ready.readable && !ready.writable {
+                return Err(io::Error::other("both ends wait"));
+            }
+            if self.room {
+                return Err(io::Error::other("the room found was not used"));
+            }
+            self.room = ready.writable;
+            Ok(ready)
+        }
+    }
+
+    const BUSY_DATA: usize = 3 * IN_BUFFER_SIZE;
+    const FIRST: usize = 70_000;
+    const SECOND: usize = 5_000;
+
+    fn core_to_busy_sender() -> (SharedCore<'static>, Rc<RefCell<Vec<u8>>>) {
+        core_to_sender_with_room(false)
+    }
+
+    /// With `room` the sender takes one write before it is blocked.
+    fn core_to_sender_with_room(room: bool) -> (SharedCore<'static>, Rc<RefCell<Vec<u8>>>) {
+        let taken = Rc::new(RefCell::new(Vec::new()));
+        let core = Core::new(
+            Box::new(BusySender {
+                data: BUSY_DATA,
+                expects: FIRST + SECOND,
+                answered: false,
+                room,
+                taken: Rc::clone(&taken),
+            }),
+            Vec::new(),
+            IoTimeout::new(None, "receiver"),
+        );
+        Core::start_buffering(&core, Arc::new(AtomicU64::new(0)));
+        (core, taken)
+    }
+
+    /// WHY: the receiving side writes its requests on the thread that reads the
+    /// data. A sender blocked on its data frees neither direction once our
+    /// input buffer is full, so a request that waited then would never end and
+    /// no file would be updated.
+    ///
+    /// upstream: the generator and the receiver are two processes
+    #[test]
+    fn requests_do_not_wait_for_a_sender_that_waits_to_be_read() {
+        let (core, taken) = core_to_busy_sender();
+        assert!(Core::queue_blocked_output(&core));
+        let mut writer = CoreWriter::new(&core);
+        writer.write_all(&vec![b'1'; FIRST]).expect("first request");
+        writer.flush().expect("flush");
+        writer.write_all(&[b'2'; SECOND]).expect("second");
+
+        let mut reader = CoreReader::new(&core);
+        let mut data = vec![0u8; BUSY_DATA];
+        reader.read_exact(&mut data).expect("the sender's data");
+        assert!(data.iter().all(|&byte| byte == b'd'));
+        // The answer comes only after the sender has every queued byte.
+        let mut answer = [0u8; 1];
+        reader.read_exact(&mut answer).expect("the answer");
+        assert_eq!(&answer, b"!");
+
+        let mut expected = vec![b'1'; FIRST];
+        expected.resize(FIRST + SECOND, b'2');
+        assert!(*taken.borrow() == expected, "all requests, in order");
+    }
+
+    /// The frame that carries `payload`.
+    fn frame(code: MessageCode, payload: &[u8]) -> Vec<u8> {
+        let header = MessageHeader::new(code, payload.len() as u32).expect("header");
+        [&header.encode()[..], payload].concat()
+    }
+
+    /// WHY: a receiver that fails while the sender is blocked on file data has
+    /// its error report in the queue, and reads nothing more. Left there, the
+    /// user would see a lost connection and not the cause. Behind the requests,
+    /// it would arrive after the sender has sent every file they ask for. A frame
+    /// that is partly sent must be finished, or the peer cannot find the next.
+    #[test]
+    fn a_failed_side_still_sends_its_report() {
+        for partly_sent in [false, true] {
+            let (core, taken) = core_to_sender_with_room(partly_sent);
+            assert!(Core::queue_blocked_output(&core));
+            let mut writer = crate::writer::ServerWriter::new_plain(CoreWriter::new(&core))
+                .activate_multiplex()
+                .expect("multiplex");
+            Core::attach_mux(&core, writer.mux_out().expect("multiplexed"));
+            Core::follow_frames(&core);
+            let first = vec![b'1'; FIRST];
+            writer.write_all(&first).expect("first request");
+            writer.write_all(&[b'2'; SECOND]).expect("second");
+            writer
+                .send_message(MessageCode::Info, b"a name")
+                .expect("message");
+            writer.flush().expect("flush");
+            writer.write_all(b"third").expect("a request in the buffer");
+            assert_eq!(!taken.borrow().is_empty(), partly_sent);
+
+            Core::discard_requests(&core);
+            writer
+                .send_message(MessageCode::Error, b"no space left")
+                .expect("the report");
+            writer.flush().expect("flush");
+            Core::finish_output(&core).expect("sent");
+
+            let mut expected = Vec::new();
+            if partly_sent {
+                expected.extend(frame(MessageCode::Data, &first));
+            }
+            expected.extend(frame(MessageCode::Info, b"a name"));
+            expected.extend(frame(MessageCode::Error, b"no space left"));
+            assert!(*taken.borrow() == expected, "partly sent: {partly_sent}");
+        }
+    }
+
+    /// WHY: a pipe can take a frame in pieces of any size, also half a header. The
+    /// rest of that frame, and nothing else, has to follow.
+    #[test]
+    fn the_rest_of_a_frame_is_found_wherever_it_was_cut() {
+        let one = frame(MessageCode::Data, b"request");
+        let sent = [&one[..], &one[..]].concat();
+        for cut in 0..sent.len() {
+            let mut follow = SentFrame::default();
+            for byte in &sent[..cut] {
+                follow.advance(std::slice::from_ref(byte));
+            }
+            let rest = (one.len() - cut % one.len()) % one.len();
+            assert_eq!(follow.rest(&sent[cut..]), rest, "cut at {cut}");
+        }
+    }
+
+    /// WHY: without frames there is no message to keep, and the peer learns of the
+    /// failure when the connection closes.
+    #[test]
+    fn a_failed_side_without_frames_drops_its_requests() {
+        let (core, _taken) = core_to_busy_sender();
+        assert!(Core::queue_blocked_output(&core));
+        CoreWriter::new(&core)
+            .write_all(&[b'1'; SECOND])
+            .expect("request");
+        Core::discard_requests(&core);
+        assert!(core.borrow().queued.is_empty());
+    }
+
+    /// WHY: a sender's output is file data. Queued, a whole file would sit in
+    /// memory, so without [`Core::queue_blocked_output`] a write waits. It is
+    /// also the control for the test above: the peer there does block.
+    #[test]
+    fn a_side_that_did_not_ask_for_it_queues_nothing() {
+        let (core, _taken) = core_to_busy_sender();
+        let mut writer = CoreWriter::new(&core);
+        let error = writer.write_all(&[b'1'; 10]).unwrap_err();
+        assert_eq!(error.to_string(), "both ends wait");
+        assert!(core.borrow().queued.is_empty());
     }
 
     /// A peer that is gone: every write fails as the socket reports it.

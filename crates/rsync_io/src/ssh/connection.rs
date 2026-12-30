@@ -13,6 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use fast_io::transport::{BlockingStreams, Transport};
 use logging::debug_log;
 
 use super::stall::{IoStallWatchdog, StallHandle, effective_io_timeout};
@@ -342,6 +343,43 @@ pub struct SshReader {
     stall: Option<StallHandle>,
 }
 
+impl SshReader {
+    /// The connection as a transfer uses it.
+    ///
+    /// Both directions are polled together, so that this side takes the remote
+    /// side's output while it waits to write. Calls through io_uring cannot be
+    /// polled, nor can the pipes on Windows; there each call blocks.
+    ///
+    /// The descriptors stay in non-blocking mode afterwards. The remote shell
+    /// has the other ends, whose mode does not change.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of switching a descriptor to non-blocking mode.
+    ///
+    /// upstream: main.c:1467-1468 client_run() - `set_nonblocking(f_in)`,
+    /// `set_nonblocking(f_out)`
+    pub fn transport<'a>(
+        &'a mut self,
+        writer: &'a mut SshWriter,
+    ) -> io::Result<Box<dyn Transport + 'a>> {
+        #[cfg(unix)]
+        if !self.stdout.uses_io_uring() && !writer.stdin.uses_io_uring() {
+            return Ok(Box::new(fast_io::transport::FdTransport::pair(
+                self, writer,
+            )?));
+        }
+        Ok(Box::new(BlockingStreams::new(self, writer)))
+    }
+}
+
+#[cfg(unix)]
+impl std::os::fd::AsFd for SshReader {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.stdout)
+    }
+}
+
 impl Read for SshReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let res = self.stdout.read(buf);
@@ -355,6 +393,13 @@ pub struct SshWriter {
     stdin: WireWriter,
     /// Shared stall handle; `None` when `--timeout` is disabled.
     stall: Option<StallHandle>,
+}
+
+#[cfg(unix)]
+impl std::os::fd::AsFd for SshWriter {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.stdin)
+    }
 }
 
 impl Write for SshWriter {

@@ -311,6 +311,22 @@ impl OutBuf {
         Ok(())
     }
 
+    /// Forgets the payload that no flush has begun to send. The rest of a run
+    /// whose flush stalled part-way stays, with everything behind it: the peer
+    /// has seen its header.
+    ///
+    /// upstream: io.c:2494-2505 - `io_flush(MSG_FLUSH)`, the last flush of a
+    /// failed receiving side, leaves `iobuf.out` unsent.
+    pub fn discard_unsent(&mut self) {
+        if self.is_flushing() {
+            return;
+        }
+        self.pos = 0;
+        self.len = self.out_empty_len;
+        self.raw_data_header_pos = 0;
+        self.restore_size();
+    }
+
     /// Returns whether a `MSG_DATA` header slot is reserved.
     fn is_multiplexed(&self) -> bool {
         self.out_empty_len != 0
