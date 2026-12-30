@@ -287,11 +287,10 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 /// proceeds when `S_ISDIR(st.st_mode)` is true. A symlinked dest root is
 /// the upstream `symlink-dirlink-basis` interop scenario.
 ///
-/// A dangling symlink resolves to `ENOENT`, and the helper would then create
-/// the directory, which would materialize it at the symlink target. To avoid
-/// that footgun we lstat first when the stat reports `NotFound`: if the path
-/// is actually a dangling symlink we propagate the stat-side `NotFound`
-/// instead of auto-creating through the link.
+/// A dangling symlink resolves to `ENOENT`, and upstream's `do_mkdir()` then
+/// fails on the link with `EEXIST` (`main.c:871-875`). The walks that make the
+/// directory here take an existing leaf as success, so the link is lstat()ed
+/// first and refused with that errno; nothing is made at its target.
 ///
 /// # Security model
 ///
@@ -471,6 +470,24 @@ impl EnteredRoot {
     }
 }
 
+/// Whether `path`, less any trailing slash, is a symlink to nothing.
+///
+/// Meant for a path whose stat() said `ENOENT`.
+fn is_dangling_symlink(path: &Path) -> bool {
+    path.components()
+        .as_path()
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+/// The error `mkdir` gives for a name that is taken.
+fn name_taken() -> io::Error {
+    #[cfg(unix)]
+    return io::Error::from_raw_os_error(fast_io::errno::EEXIST);
+    #[cfg(not(unix))]
+    io::Error::from(io::ErrorKind::AlreadyExists)
+}
+
 /// Enters `dir` the way `entry` says.
 ///
 /// upstream: util1.c:1507-1511 - after the walk, `fchdir()` needs search
@@ -590,9 +607,12 @@ pub(in crate::receiver) fn ensure_dest_root(
                 if is_refusal(&entry, &cause) && dest_root.is_absolute() && !entry.is_confined() {
                     DestRootFailure::ChangeDir1(cause).into_io()
                 } else {
+                    // upstream: util1.c:242-247 - make_path() takes the EEXIST
+                    // of a dangling symlink as done, so do_mkdir() is what
+                    // reports it, after the slash is lopped.
                     DestRootFailure::Mkdir {
                         cause,
-                        slash_kept: true,
+                        slash_kept: !is_dangling_symlink(dest_root),
                     }
                     .into_io()
                 }
@@ -643,22 +663,14 @@ pub(in crate::receiver) fn ensure_dest_root(
         if dry_run {
             return Ok(EnteredRoot::unentered(DestRoot::DryRunAbsent).making(root_made));
         }
-        // Distinguish "path absent" from "dangling symlink": if lstat
-        // shows a symlink while stat says NotFound, the link target is
-        // missing and the mkdir would resolve the link and materialize a
-        // directory at the target. Refuse that footgun by surfacing the
-        // original stat error.
-        if dest_root
-            .symlink_metadata()
-            .is_ok_and(|m| m.file_type().is_symlink())
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!(
-                    "destination root '{}' is a dangling symlink",
-                    dest.given().display(),
-                ),
-            ));
+        // upstream: main.c:871 - do_mkdir() fails with EEXIST on a dangling
+        // symlink. The walks below take an existing leaf as made.
+        if is_dangling_symlink(dest_root) {
+            return Err(DestRootFailure::Mkdir {
+                cause: name_taken(),
+                slash_kept: false,
+            }
+            .into_io());
         }
         // upstream: main.c:871 - a single do_mkdir(); an ancestor that is
         // missing fails it with ENOENT unless --mkpath made it above.

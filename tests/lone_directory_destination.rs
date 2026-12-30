@@ -622,6 +622,72 @@ fn a_local_copy_keeps_an_existing_file_at_the_destination() {
     an_existing_file_is_never_replaced_by_a_directory(Leg::Local);
 }
 
+#[test]
+fn a_dangling_symlink_destination_fails_the_mkdir() {
+    // upstream: main.c:871-875 - stat() says ENOENT, so do_mkdir() runs and
+    // fails with EEXIST on the symlink: RERR_FILEIO, and nothing is made
+    // through it. The slash is lopped before the message (main.c:863-864).
+    for leg in [Leg::Pull, Leg::Push, Leg::ReadBatch] {
+        let at = Occupied::new(leg);
+        let line = format!(
+            "rsync: [Receiver] mkdir \"{}\" failed: File exists (17)",
+            at.fx.path("out/dangle").display()
+        );
+        for (args, src, dest) in [
+            (&["-r"][..], "src/one", "out/dangle"),
+            (&["-r"], "src/file", "out/dangle/"),
+            (&["-r", "--mkpath"], "src/one", "out/dangle"),
+            (&["-r", "--mkpath"], "src/empty", "out/dangle/"),
+        ] {
+            let cell = format!("{leg:?} {args:?} {src} -> {dest}");
+            let out = at.run(leg, args, src, dest);
+            out.assert_exit(11);
+            assert!(
+                out.stderr_str()
+                    .lines()
+                    .any(|l| l.trim_start_matches("oc-") == line),
+                "{cell}: expected {line:?} in:\n{}",
+                out.stderr_str()
+            );
+            at.assert_untouched(&cell);
+        }
+    }
+}
+
+/// One empty directory takes the place of a symlink that points nowhere, as a file
+/// does: the symlink is no directory to enter, and refusing it leaves the source
+/// uncopied. Nothing is made where the symlink points, and `-b` keeps the symlink.
+///
+/// upstream: main.c get_local_name() returns the last component of the
+/// destination, and generator.c recv_generator() replaces what has that name
+#[test]
+fn a_lone_directory_takes_the_place_of_a_dangling_symlink() {
+    for leg in [
+        Leg::Pull,
+        Leg::Push,
+        Leg::DaemonPull,
+        Leg::DaemonPush,
+        Leg::ReadBatch,
+    ] {
+        let at = Occupied::new(leg);
+        for args in [&["-rn"][..], &["-r", "--ignore-existing"]] {
+            at.run(leg, args, "src/empty", "out/dangle").assert_success();
+            at.assert_untouched(&format!("{leg:?} {args:?}"));
+        }
+
+        at.run(leg, &["-r", "-b"], "src/empty", "out/dangle")
+            .assert_success();
+
+        let made = fs::symlink_metadata(at.fx.path("out/dangle")).expect("stat");
+        assert!(made.is_dir(), "{leg:?}: {made:?}");
+        let mut entries = fs::read_dir(at.fx.path("out/dangle")).expect("list");
+        assert!(entries.next().is_none(), "{leg:?}: the directory is empty");
+        let backup = fs::read_link(at.fx.path("out/dangle~")).ok();
+        assert_eq!(backup.as_deref(), Some(Path::new("nowhere")), "{leg:?}");
+        assert!(!at.fx.path("out/nowhere").exists(), "{leg:?}");
+    }
+}
+
 /// upstream: main.c:899-927 writes a lone file under the destination's last
 /// component, so a symlink with that name is an entry in the file's way. The
 /// generator removes it before it itemizes (generator.c:2595-2612), whether or

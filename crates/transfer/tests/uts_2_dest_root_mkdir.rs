@@ -155,14 +155,8 @@ fn single_level_dest_root_without_mkpath_creates() {
 ///
 /// Upstream `main.c:782-833` accepts a symlinked dest only when
 /// `do_stat()` resolves to a directory. A dangling link returns `ENOENT`
-/// from `do_stat`, falling through to `do_mkdir(dest_path, ACCESSPERMS)`
-/// which would resolve the link and materialize a directory at the
-/// outside-the-module target. oc-rsync diverges intentionally on this
-/// edge: the helper combines the stat `NotFound` result with an lstat
-/// follow-up; if the path is actually a dangling symlink we propagate
-/// `NotFound` instead of calling `create_dir_all`. This keeps the
-/// auto-create path safe without the strict refusal that broke the
-/// `symlink-dirlink-basis` interop scenario (UTS-SLDB).
+/// from `do_stat`, falling through to `do_mkdir()`, which fails with
+/// `EEXIST` on the link itself and exits `RERR_FILEIO` (main.c:871-875).
 #[cfg(unix)]
 #[test]
 fn rejects_broken_symlink_dest_root() {
@@ -183,9 +177,9 @@ fn rejects_broken_symlink_dest_root() {
     assert!(!outside_target.exists(), "target must remain dangling");
 
     let err = ensure_dest_root_exists(&dest, 3, false, false, false)
-        .expect_err("dangling-symlink dest root must surface NotFound");
+        .expect_err("dangling-symlink dest root must fail its mkdir");
 
-    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
     assert!(
         !outside_target.exists(),
         "helper must not materialize the symlink target"
@@ -329,7 +323,7 @@ fn rejects_chained_dangling_symlink_dest_root() {
 
     let err = ensure_dest_root_exists(&dangling_link, 3, false, false, false)
         .expect_err("dangling-chain symlink dest must error");
-    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
     assert!(
         !intermediate.exists(),
         "no auto-create through the dangling chain"

@@ -176,6 +176,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `--files-from` with `--delete-missing-args` keeps the destination's copy of a name below a directory that a module's rule or the client's `--exclude` leaves out. It was deleted, or the run ended with exit 4 (#9143)
 - One source directory copied by a push, pull or `--read-batch` to a name that does not exist lands where rsync puts it: an empty directory becomes that name (`oc-rsync -r host:src/empty out/new`), not `out/new/empty` (#9144)
 - A push, pull or `--read-batch` onto an existing file, or a symlink to one, with more than one entry or a directory is refused with rsync's line and exit code, and the file is kept, also with `-n`, `--force` and `-b`. `src/empty/` pushed to a daemon replaced the file with a directory, exit 0 (#9144)
+- A push, pull or `--read-batch` onto a symlink that points nowhere does what rsync does: one empty directory takes its place, and more than one entry ends with `mkdir "..." failed: File exists (17)`, exit 11. It was refused with a message of our own, exit 3 (#9950)
 
 #### Local copy only
 
