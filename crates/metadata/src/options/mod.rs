@@ -32,6 +32,8 @@ pub struct MetadataOptions {
     pub(crate) preserve_times: bool,
     pub(crate) preserve_atimes: bool,
     pub(crate) preserve_crtimes: bool,
+    /// Set by [`Self::omit_link_times`].
+    pub(crate) omit_link_times: bool,
     pub(crate) numeric_ids: bool,
     pub(crate) fake_super: bool,
     /// `--super` (`Some(true)`) or `--no-super` (`Some(false)`); `None`
@@ -90,6 +92,7 @@ impl MetadataOptions {
             preserve_times: true,
             preserve_atimes: false,
             preserve_crtimes: false,
+            omit_link_times: false,
             numeric_ids: false,
             fake_super: false,
             super_mode: None,

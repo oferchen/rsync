@@ -399,10 +399,12 @@ fn set_entry_times(
     parent_dirfd: super::ParentDirFd<'_>,
 ) -> Result<(), MetadataError> {
     // Below the root a directory name is a symlink only under --keep-dirlinks,
-    // and upstream leaves the directory behind it alone.
+    // and upstream leaves the directory behind it alone. A symlink entry never
+    // lends its times to the file the link points at.
     // upstream: util1.c:126 set_times()
     let no_follow = entry.is_device()
         || entry.is_special()
+        || entry.is_symlink()
         || (entry.is_dir() && !parent_walk.names_root(destination));
     // upstream: rsync.c:751-752 - `atime = None` reproduces ATTRS_SKIP_ATIME,
     // leaving the destination's access time untouched (UTIME_OMIT). Special
