@@ -43,7 +43,46 @@ impl CopyContext<'_> {
         let metadata = update.metadata.clone();
         let destination = update.destination.clone();
         self.record_hard_link(&metadata, destination.as_path());
+        if self.existing_hard_link_target(&metadata).is_some() {
+            self.deferred_ops
+                .delayed_leaders
+                .insert(destination, DelayedLeader::Staged);
+        }
         self.deferred_ops.updates.push(update);
+    }
+
+    /// What keeps the first name of the hard-linked file `metadata` from holding
+    /// its new data, or `None` when nothing does.
+    pub(super) fn delayed_leader(&self, metadata: &fs::Metadata) -> Option<DelayedLeader> {
+        if self.deferred_ops.delayed_leaders.is_empty() {
+            return None;
+        }
+        let leader = self.existing_hard_link_target(metadata)?;
+        self.deferred_ops.delayed_leaders.get(&leader).copied()
+    }
+
+    /// Queues a later name of a hard-linked file until the first one is renamed.
+    /// The entry at `destination` stays as it is until then.
+    pub(super) fn defer_hard_link(
+        &mut self,
+        source: &Path,
+        destination: &Path,
+        metadata: &fs::Metadata,
+        record_path: &Path,
+        relative: Option<&Path>,
+        file_size: u64,
+    ) {
+        let link = DeferredHardLink {
+            source: source.to_path_buf(),
+            destination: destination.to_path_buf(),
+            metadata: metadata.clone(),
+            record_path: record_path.to_path_buf(),
+            relative: relative.map(Path::to_path_buf),
+            file_size,
+            source_attrs: self.take_entry_attrs(),
+            operand: self.operand_state(),
+        };
+        self.deferred_ops.hard_links.push(link);
     }
 
     /// Commits a single deferred update matching the given destination path,
@@ -64,8 +103,6 @@ impl CopyContext<'_> {
         Ok(())
     }
 
-    /// Commits all remaining deferred updates and removes empty staging
-    /// directories.
     /// Creates all symlinks deferred by `--delay-symlinks`.
     pub(super) fn flush_deferred_symlinks(&mut self) -> Result<(), LocalCopyError> {
         let symlinks = std::mem::take(&mut self.deferred_ops.symlinks);
@@ -82,15 +119,33 @@ impl CopyContext<'_> {
         Ok(())
     }
 
-    pub(super) fn flush_deferred_updates(&mut self) -> Result<(), LocalCopyError> {
-        let updates = std::mem::take(&mut self.deferred_ops.updates);
-        for update in updates {
-            // A stop leaves the remaining updates in the staging directory:
-            // their guards keep a completed file where it was staged.
-            // upstream: receiver.c:746 handle_delayed_updates() renames one
-            // file at a time.
-            self.check_shutdown()?;
-            self.finalize_deferred_update(update)?;
+    /// Renames all remaining deferred updates, then links the names that waited
+    /// for them, and removes empty staging directories.
+    ///
+    /// One failed file does not keep the others from being finished. The first
+    /// such error is returned.
+    ///
+    /// upstream: receiver.c:746 handle_delayed_updates(), hlink.c:510
+    /// finish_hard_link()
+    pub(super) fn flush_deferred_updates(
+        &mut self,
+    ) -> Result<Option<LocalCopyError>, LocalCopyError> {
+        let mut first_error = None;
+        // A name that cannot be linked is copied and staged like any other file,
+        // and the rest of its group waits for that rename.
+        while !self.deferred_ops.updates.is_empty() || !self.deferred_ops.hard_links.is_empty() {
+            for update in std::mem::take(&mut self.deferred_ops.updates) {
+                // A stop leaves the remaining updates in the staging directory:
+                // their guards keep a completed file where it was staged.
+                self.check_shutdown()?;
+                let result = self.finalize_deferred_update(update);
+                self.settle_late_entry(result, &mut first_error)?;
+            }
+            for link in std::mem::take(&mut self.deferred_ops.hard_links) {
+                self.check_shutdown()?;
+                let result = self.finish_deferred_hard_link(link);
+                self.settle_late_entry(result, &mut first_error)?;
+            }
         }
         self.check_shutdown()?;
 
@@ -104,7 +159,71 @@ impl CopyContext<'_> {
             let _ = fs::remove_dir(dir);
         }
 
-        Ok(())
+        Ok(first_error)
+    }
+
+    /// Reports the failure of one entry finished after the walk, as the walk
+    /// does for its entries. Returns only an error that ends the run.
+    fn settle_late_entry(
+        &mut self,
+        result: Result<(), LocalCopyError>,
+        first_error: &mut Option<LocalCopyError>,
+    ) -> Result<(), LocalCopyError> {
+        match result.map_err(|error| error.report_commit_failure(&self.destination_root)) {
+            Err(error) if error.is_io_error() => {
+                if !error.is_vanished_error() {
+                    self.record_transfer_io_error();
+                }
+                first_error.get_or_insert(error);
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    /// Prints upstream's line for a staged file that was not renamed onto
+    /// `destination`. Any other error is returned unchanged.
+    ///
+    /// upstream: receiver.c:770-772 handle_delayed_updates()
+    fn report_delayed_rename_failure(
+        &self,
+        destination: &Path,
+        error: LocalCopyError,
+    ) -> LocalCopyError {
+        use crate::commit_failure::{CommitOp, commit_op_failure};
+
+        let LocalCopyErrorKind::Io { source, .. } = error.kind() else {
+            return error;
+        };
+        let Some((CommitOp::Rename, staged)) = commit_op_failure(source) else {
+            return error;
+        };
+        let staged = staged.strip_prefix(&self.destination_root).unwrap_or(staged);
+        logging::escape::eprint_terminal_fmt(format_args!(
+            "rsync: [receiver] rename failed for {} (from {}): {}",
+            logging::full_fname(destination),
+            staged.display(),
+            crate::local_copy::upstream_io_error(source),
+        ));
+        error.reported()
+    }
+
+    /// Links one waiting name, or copies it when it cannot be linked. What
+    /// stands at its destination is examined only now.
+    fn finish_deferred_hard_link(&mut self, link: DeferredHardLink) -> Result<(), LocalCopyError> {
+        self.restore_operand(link.operand)?;
+        self.set_entry_attrs(link.source_attrs);
+        let result = crate::local_copy::executor::place_file(
+            self,
+            &link.source,
+            &link.destination,
+            &link.metadata,
+            &link.record_path,
+            link.relative.as_deref(),
+            link.file_size,
+        );
+        self.take_entry_attrs();
+        result.map(|_kept| ())
     }
 
     /// Commits a single deferred update: moves the staged file to its final
@@ -132,7 +251,16 @@ impl CopyContext<'_> {
         let _ = &path_context.source;
 
         // Deferred updates have no open fd, so the cross-device flag is unused.
-        let _cross_device = guard.commit()?;
+        let _cross_device = match guard.commit() {
+            Ok(cross_device) => cross_device,
+            Err(error) => {
+                if let Some(leader) = self.deferred_ops.delayed_leaders.get_mut(&destination) {
+                    *leader = DelayedLeader::NotRenamed;
+                }
+                return Err(self.report_delayed_rename_failure(&destination, error));
+            }
+        };
+        self.deferred_ops.delayed_leaders.remove(&destination);
 
         self.apply_metadata_and_finalize(
             destination.as_path(),

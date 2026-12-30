@@ -420,58 +420,17 @@ pub(super) fn process_links(
             });
         }
 
-        let mut attempted_commit = false;
-        loop {
-            match create_hard_link(&existing_target, destination) {
-                Ok(()) => break,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    remove_existing_destination(destination)?;
-                    if let Err(link_error) = create_hard_link(&existing_target, destination) {
-                        // upstream: hlink.c:500-501 - rsyserr(FERROR_XFER, errno,
-                        // "link %s => %s failed", ...) and the entry is skipped.
-                        report_link_failure(context, destination, &existing_target, &link_error);
-                        #[cfg(unix)]
-                        let can_recover = matches!(
-                            link_error.raw_os_error(),
-                            Some(fast_io::errno::EMLINK | fast_io::errno::EXDEV)
-                        );
-                        #[cfg(not(unix))]
-                        let can_recover = false;
-                        if can_recover {
-                            // upstream 3.5.2: hlink.c:478,581-595 (RsyncProject/rsync#741) -
-                            // fall back to transferring a regular file and re-root the group.
-                            context.record_hard_link(metadata, destination);
-                            return Ok(LinkOutcome {
-                                copy_source_override: None,
-                                reference_basis: None,
-                                alt_dest_basis: None,
-                                completed: false,
-                            });
-                        }
-                        context.register_progress();
-                        return Ok(LinkOutcome {
-                            copy_source_override: None,
-                            reference_basis: None,
-                            alt_dest_basis: None,
-                            completed: true,
-                        });
-                    }
-                    break;
-                }
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::NotFound
-                        && context.delay_updates_enabled()
-                        && !attempted_commit =>
-                {
-                    context.commit_deferred_update_for(&existing_target)?;
-                    attempted_commit = true;
-                    continue;
-                }
-                Err(error) => {
-                    report_link_failure(context, destination, &existing_target, &error);
+        match create_hard_link(&existing_target, destination) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                remove_existing_destination(destination)?;
+                if let Err(link_error) = create_hard_link(&existing_target, destination) {
+                    // upstream: hlink.c:500-501 - rsyserr(FERROR_XFER, errno,
+                    // "link %s => %s failed", ...) and the entry is skipped.
+                    report_link_failure(context, destination, &existing_target, &link_error);
                     #[cfg(unix)]
                     let can_recover = matches!(
-                        error.raw_os_error(),
+                        link_error.raw_os_error(),
                         Some(fast_io::errno::EMLINK | fast_io::errno::EXDEV)
                     );
                     #[cfg(not(unix))]
@@ -495,6 +454,34 @@ pub(super) fn process_links(
                         completed: true,
                     });
                 }
+            }
+            Err(error) => {
+                report_link_failure(context, destination, &existing_target, &error);
+                #[cfg(unix)]
+                let can_recover = matches!(
+                    error.raw_os_error(),
+                    Some(fast_io::errno::EMLINK | fast_io::errno::EXDEV)
+                );
+                #[cfg(not(unix))]
+                let can_recover = false;
+                if can_recover {
+                    // upstream 3.5.2: hlink.c:478,581-595 (RsyncProject/rsync#741) -
+                    // fall back to transferring a regular file and re-root the group.
+                    context.record_hard_link(metadata, destination);
+                    return Ok(LinkOutcome {
+                        copy_source_override: None,
+                        reference_basis: None,
+                        alt_dest_basis: None,
+                        completed: false,
+                    });
+                }
+                context.register_progress();
+                return Ok(LinkOutcome {
+                    copy_source_override: None,
+                    reference_basis: None,
+                    alt_dest_basis: None,
+                    completed: true,
+                });
             }
         }
 

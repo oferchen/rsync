@@ -996,6 +996,8 @@ include!("execute_compare_dest.rs");
 include!("execute_alt_dest_basis.rs");
 include!("execute_delay_updates.rs");
 include!("execute_delay_updates_delete.rs");
+#[cfg(unix)]
+include!("execute_delay_updates_hard_links.rs");
 include!("execute_ignore_times.rs");
 include!("execute_inplace.rs");
 include!("execute_no_implied_dirs.rs");

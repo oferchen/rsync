@@ -515,6 +515,45 @@ impl<'a> CopyContext<'a> {
             .map(|path| HeldStart::enter(path, false));
     }
 
+    /// The current operand's state, for an entry finished after the walk.
+    pub(in crate::local_copy) fn operand_state(&mut self) -> OperandState {
+        OperandState {
+            source_anchor: self.source_anchor.clone(),
+            #[cfg(unix)]
+            files_from_base: self
+                .files_from_base()
+                .map(|base| base.path().to_path_buf()),
+            start_dir: self.late_start_dir(),
+            sender_names_rooted: self.sender_names_rooted,
+        }
+    }
+
+    /// Makes the operand of an entry finished after the walk the current one.
+    ///
+    /// # Errors
+    ///
+    /// The `--files-from` directory of the operand cannot be opened again.
+    pub(in crate::local_copy) fn restore_operand(
+        &mut self,
+        operand: OperandState,
+    ) -> Result<(), LocalCopyError> {
+        if self.source_anchor != operand.source_anchor {
+            self.set_source_anchor(operand.source_anchor);
+        }
+        if self.start_dir.0 != operand.start_dir.0 {
+            self.start_dir = operand.start_dir;
+            // `source_removal_parent()` enters it when a source is removed.
+            #[cfg(unix)]
+            {
+                self.held_start = None;
+            }
+        }
+        self.sender_names_rooted = operand.sender_names_rooted;
+        #[cfg(unix)]
+        self.hold_files_from_base(operand.files_from_base)?;
+        Ok(())
+    }
+
     /// Where the names of the current operand start.
     pub(in crate::local_copy) fn start_dir(&self) -> StartDir {
         self.start_dir.clone()
@@ -638,6 +677,12 @@ impl<'a> CopyContext<'a> {
             .filesfrom_owner_walk_active()
             .then(|| source.dot_dir_anchor())
             .flatten();
+        self.hold_files_from_base(anchor)
+    }
+
+    /// Holds the directory `anchor`, unless it is already held.
+    #[cfg(unix)]
+    fn hold_files_from_base(&mut self, anchor: Option<PathBuf>) -> Result<(), LocalCopyError> {
         let Some(anchor) = anchor else {
             self.files_from_base = None;
             return Ok(());

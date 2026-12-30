@@ -927,12 +927,52 @@ pub(crate) struct DeferredSymlink {
     pub(crate) relative: Option<PathBuf>,
 }
 
+/// Why the first name of a hard-linked file does not hold its new data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DelayedLeader {
+    /// The new data is staged until the renames at the end of the run.
+    Staged,
+    /// The rename failed, which has been reported.
+    NotRenamed,
+}
+
+/// A later name of a hard-linked file, waiting for the delayed rename of the
+/// first one.
+///
+/// upstream: hlink.c:510 finish_hard_link() links the waiting names once
+/// receiver.c:746 handle_delayed_updates() reported the first one.
+pub(crate) struct DeferredHardLink {
+    pub(crate) source: PathBuf,
+    pub(crate) destination: PathBuf,
+    pub(crate) metadata: fs::Metadata,
+    pub(crate) record_path: PathBuf,
+    pub(crate) relative: Option<PathBuf>,
+    pub(crate) file_size: u64,
+    pub(crate) source_attrs: SourceAttrs,
+    pub(crate) operand: OperandState,
+}
+
+/// What the walk of one operand sets for its entries, kept for an entry that is
+/// finished after the walk.
+pub(crate) struct OperandState {
+    source_anchor: Option<PathBuf>,
+    #[cfg(unix)]
+    files_from_base: Option<PathBuf>,
+    start_dir: StartDir,
+    sender_names_rooted: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct DeferredOperationQueue {
     /// Pending directory deletions with keep-lists.
     pub(crate) deletions: Vec<DeferredDeletion>,
     /// Pending metadata/permission updates for transferred files.
     pub(crate) updates: Vec<DeferredUpdate>,
+    /// The destinations in `updates`, and those whose rename failed, that later
+    /// names of the same file are to be linked to.
+    pub(crate) delayed_leaders: HashMap<PathBuf, DelayedLeader>,
+    /// The later names of `delayed_leaders`, in the order of the walk.
+    pub(crate) hard_links: Vec<DeferredHardLink>,
     /// Pending symlinks deferred by `--delay-symlinks`.
     pub(crate) symlinks: Vec<DeferredSymlink>,
     /// Staging directories (`.~tmp~`) created by `--delay-updates` for cleanup.

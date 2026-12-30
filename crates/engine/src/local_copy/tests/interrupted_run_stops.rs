@@ -289,6 +289,24 @@ fn a_signal_creates_no_further_hard_link() {
     assert_eq!(fixture.left(), ["a"]);
 }
 
+/// The names that wait for a delayed rename are linked one by one too.
+#[cfg(unix)]
+#[test]
+fn a_signal_stops_the_links_after_the_delayed_renames() {
+    let fixture = StopFixture::new(&["a"], &[]);
+    for name in ["b", "c"] {
+        fs::hard_link(fixture.src("a"), fixture.src(name)).expect("link");
+    }
+    let options = recursive().hard_links(true).delay_updates(true);
+    run_until(
+        fixture.operands(),
+        options,
+        LocalCopyAction::HardLink,
+        Some("b"),
+    );
+    assert_eq!(fixture.left(), ["a", "b"]);
+}
+
 const OLD_TIME: FileTime = FileTime::from_unix_time(1_000_000_000, 0);
 
 fn has_old_time(path: &Path) -> bool {

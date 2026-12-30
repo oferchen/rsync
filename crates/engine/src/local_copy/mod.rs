@@ -116,9 +116,9 @@ pub(crate) use context::DataMover;
 #[cfg(unix)]
 use context::DeletePassDir;
 pub(crate) use context::{
-    CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, EntryParent,
-    FinalizeMetadataParams, InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext,
-    RemovalParentError, SourceAttrs, StartDir,
+    CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DelayedLeader, DeltaBasis,
+    EntryParent, FinalizeMetadataParams, InplaceBackup, MATCHED_NONE, MetadataPathContext,
+    OwnedPathContext, RemovalParentError, SourceAttrs, StartDir,
 };
 
 #[allow(unused_imports)] // REASON: convenience re-export; not all items used in every module

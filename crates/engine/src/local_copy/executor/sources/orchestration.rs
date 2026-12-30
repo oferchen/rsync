@@ -998,8 +998,11 @@ pub(crate) fn copy_sources(
             if context.mode().is_dry_run() && context.options().get_batch_writer().is_some() {
                 return Ok(completed_run_exit_error(context, first_io_error));
             }
-            flush_deferred_operations(context)?;
-            Ok(completed_run_exit_error(context, first_io_error))
+            let late_io_error = flush_deferred_operations(context)?;
+            Ok(completed_run_exit_error(
+                context,
+                first_io_error.or(late_io_error),
+            ))
         })()
     };
 
@@ -1905,8 +1908,11 @@ fn strip_path_suffix(path: &Path, relative: &Path) -> Option<PathBuf> {
 }
 
 /// Flushes all deferred operations after source processing is complete.
-fn flush_deferred_operations(context: &mut CopyContext) -> Result<(), LocalCopyError> {
-    context.flush_deferred_updates()?;
+/// Returns the first error of a delayed update or link.
+fn flush_deferred_operations(
+    context: &mut CopyContext,
+) -> Result<Option<LocalCopyError>, LocalCopyError> {
+    let late_io_error = context.flush_deferred_updates()?;
     context.flush_deferred_symlinks()?;
     context.flush_deferred_deletions()?;
     context.flush_deferred_syncs()?;
@@ -1916,7 +1922,7 @@ fn flush_deferred_operations(context: &mut CopyContext) -> Result<(), LocalCopyE
     // upstream: generator.c:3473-3475 touch_up_dirs after handle_delayed_updates.
     context.touch_up_dirs()?;
     context.enforce_timeout()?;
-    Ok(())
+    Ok(late_io_error)
 }
 
 /// Deletes a destination entry whose source has gone missing.

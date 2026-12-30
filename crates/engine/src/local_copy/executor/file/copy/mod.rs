@@ -17,8 +17,8 @@ use logging::debug_log;
 
 use crate::existence_gate::DestinationEntry;
 use crate::local_copy::{
-    CopyContext, EntryParent, LocalCopyAction, LocalCopyError, LocalCopyMetadata, LocalCopyRecord,
-    report_stat_failure,
+    CopyContext, DelayedLeader, EntryParent, LocalCopyAction, LocalCopyError, LocalCopyMetadata,
+    LocalCopyRecord, report_stat_failure,
 };
 
 #[cfg(test)]
@@ -40,15 +40,6 @@ pub(crate) fn copy_file(
     relative: Option<&Path>,
 ) -> Result<bool, LocalCopyError> {
     context.enforce_timeout()?;
-    let mut metadata_options = context.metadata_options();
-    let mode = context.mode();
-    let file_type = metadata.file_type();
-
-    #[cfg(all(any(unix, windows), feature = "xattr"))]
-    let preserve_xattrs = context.xattrs_enabled();
-    #[cfg(all(any(unix, windows), feature = "acl"))]
-    let preserve_acls = context.acls_enabled();
-
     let record_path = relative
         .map(Path::to_path_buf)
         .or_else(|| source.file_name().map(PathBuf::from))
@@ -73,6 +64,41 @@ pub(crate) fn copy_file(
         context.record_listed_entry(record_path, LocalCopyAction::MetadataReused, metadata, None);
         return Ok(true);
     }
+
+    place_file(
+        context,
+        source,
+        destination,
+        metadata,
+        &record_path,
+        relative,
+        file_size,
+    )
+}
+
+/// Brings a listed file to `destination`: decides whether it is needed, makes
+/// way for it, and links or transfers it. Returns like [`copy_file`].
+///
+/// Under `--delay-updates` a later name of a hard-linked file is queued before
+/// anything is done at its destination, and comes back here once the first
+/// name was renamed.
+pub(crate) fn place_file(
+    context: &mut CopyContext,
+    source: &Path,
+    destination: &Path,
+    metadata: &fs::Metadata,
+    record_path: &Path,
+    relative: Option<&Path>,
+    file_size: u64,
+) -> Result<bool, LocalCopyError> {
+    let mut metadata_options = context.metadata_options();
+    let mode = context.mode();
+    let file_type = metadata.file_type();
+
+    #[cfg(all(any(unix, windows), feature = "xattr"))]
+    let preserve_xattrs = context.xattrs_enabled();
+    #[cfg(all(any(unix, windows), feature = "acl"))]
+    let preserve_acls = context.acls_enabled();
 
     // Reuse the destination lstat gathered by the checksum-mode prefetch when
     // present; otherwise lstat here. This keeps checksum mode at one generator
@@ -126,6 +152,30 @@ pub(crate) fn copy_file(
     // must not cost the destination the directory or device at its name.
     let size_skip = size_limit_skip(context, file_size);
     let makes_way = existence_skip.is_none() && size_skip.is_none();
+    if makes_way {
+        match context.delayed_leader(metadata) {
+            // upstream: generator.c:2382 - hard_link_check() makes the name wait
+            // (FLAG_HLINK_WAIT) ahead of the make-way removal, and hlink.c:510
+            // finish_hard_link() examines the name again.
+            Some(DelayedLeader::Staged) => {
+                if prepare_parent(context, destination)? {
+                    context.defer_hard_link(
+                        source,
+                        destination,
+                        metadata,
+                        record_path,
+                        relative,
+                        file_size,
+                    );
+                }
+                return Ok(true);
+            }
+            // upstream: receiver.c:770-778 - a file that was not renamed is not
+            // reported with send_msg_success(), so its group is left alone.
+            Some(DelayedLeader::NotRenamed) => return Ok(true),
+            None => {}
+        }
+    }
     if existing_metadata
         .as_ref()
         .is_some_and(|existing| existing.file_type().is_dir())
@@ -227,7 +277,7 @@ pub(crate) fn copy_file(
             source,
             destination,
             metadata,
-            record_path.as_path(),
+            record_path,
             context.sender_options().fake_super_enabled(),
         );
         return Ok(true);
@@ -251,7 +301,7 @@ pub(crate) fn copy_file(
             source,
             metadata,
             context.sender_options().fake_super_enabled(),
-            record_path.as_path(),
+            record_path,
             action,
         );
         return Ok(false);
@@ -284,34 +334,22 @@ pub(crate) fn copy_file(
                 source,
                 destination,
                 metadata,
-                record_path: record_path.as_path(),
+                record_path,
                 existing_metadata: existing_metadata.as_ref(),
             },
         )?;
         return Ok(true);
     }
 
-    match context.prepare_entry_parent(destination)? {
-        EntryParent::Ready => {}
-        EntryParent::Reported => return Ok(true),
-        // upstream: generator.c:2697-2703 - a stat that fails with ENOENT is a
-        // missing file, not an error, so the receiver's own open fails. That
-        // failure is reported here without an open: the parent is a symlink
-        // that can lead somewhere else by now.
-        EntryParent::Refused(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(missing_parent_failure(context, destination, error));
-        }
-        EntryParent::Refused(error) => {
-            report_stat_failure(context, destination, &error);
-            return Ok(true);
-        }
+    if !prepare_parent(context, destination)? {
+        return Ok(true);
     }
 
     if existing::handle_update_skip(
         context,
         destination,
         metadata,
-        record_path.as_path(),
+        record_path,
         existing_metadata.as_ref(),
     )? {
         return Ok(true);
@@ -333,7 +371,7 @@ pub(crate) fn copy_file(
     let append_verify = context.append_verify_enabled();
     let whole_file_enabled = context.whole_file_enabled();
     let compress_enabled = context.compress_enabled();
-    let relative_for_link = relative.unwrap_or(record_path.as_path());
+    let relative_for_link = relative.unwrap_or(record_path);
 
     // upstream: rsync.c:dest_mode() uses `exists` to apply umask-masked source
     // permissions for new files vs keeping existing permissions for updates.
@@ -344,7 +382,7 @@ pub(crate) fn copy_file(
         source,
         destination,
         metadata,
-        record_path.as_path(),
+        record_path,
         relative_for_link,
         metadata_options.clone(),
         existing_metadata.as_ref(),
@@ -406,7 +444,7 @@ pub(crate) fn copy_file(
         destination,
         metadata,
         metadata_options,
-        record_path.as_path(),
+        record_path,
         existing_metadata.as_ref(),
         destination_previously_existed,
         file_type,
@@ -418,6 +456,26 @@ pub(crate) fn copy_file(
         link_outcome.alt_dest_basis,
     )?;
     Ok(true)
+}
+
+/// Makes the parent directory of `destination` ready. Returns `false` when it
+/// cannot be used, which has been reported.
+fn prepare_parent(context: &mut CopyContext, destination: &Path) -> Result<bool, LocalCopyError> {
+    match context.prepare_entry_parent(destination)? {
+        EntryParent::Ready => Ok(true),
+        EntryParent::Reported => Ok(false),
+        // upstream: generator.c:2697-2703 - a stat that fails with ENOENT is a
+        // missing file, not an error, so the receiver's own open fails. That
+        // failure is reported here without an open: the parent is a symlink
+        // that can lead somewhere else by now.
+        EntryParent::Refused(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(missing_parent_failure(context, destination, error))
+        }
+        EntryParent::Refused(error) => {
+            report_stat_failure(context, destination, &error);
+            Ok(false)
+        }
+    }
 }
 
 /// Reports which size limit, if any, leaves a file of `file_size` bytes out.
