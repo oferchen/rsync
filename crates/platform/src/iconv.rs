@@ -136,7 +136,8 @@ mod descriptor {
             // musl stores `*` for a character that the target charset does not
             // have and only counts it, and a call that then fails for another
             // reason loses the count. One character per call shows each of
-            // them. The other C libraries report `EILSEQ`.
+            // them. glibc reports `EILSEQ`. So does macOS, except for some
+            // characters that it replaces, `ﬁ` by `fi`, without counting them.
             let one_by_one = cfg!(target_env = "musl");
             let mut consumed = 0;
             let mut end = 0;
