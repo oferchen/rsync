@@ -7,6 +7,8 @@ usage: server_pipes.py rows NAME=PROGRAM...
 Pipes of the server:
 4k      4 KiB, opened for overlapped calls, as sshd of OpenSSH for Windows does
 64k     64 KiB, opened for calls that block, as a Rust program does
+one4k   one two-way pipe for both directions, like 4k (Windows only)
+one64k  one two-way pipe for both directions, like 64k (Windows only)
 
 rows: this script stands between a client and the server. Only the server has a
 timeout, of 5 seconds.
@@ -49,6 +51,7 @@ SIZE = 8_000_000
 STOP_AT = 1_000_000
 SLOW_SECONDS = 20
 PIPES = {"4k": (4096, True), "64k": (65536, False)}
+ONE_PIPE = {"one4k": PIPES["4k"], "one64k": PIPES["64k"]} if WINDOWS else {}
 ROUNDS = 5
 NAMES = itertools.count()
 
@@ -92,6 +95,76 @@ def make_pipe(kind, server_reads):
         msvcrt.open_osfhandle(ours, os.O_WRONLY if server_reads else os.O_RDONLY),
         msvcrt.open_osfhandle(theirs, os.O_RDONLY if server_reads else os.O_WRONLY),
     )
+
+
+class Descriptors:
+    """This side of the two pipes of a server."""
+
+    def __init__(self, to_server, from_server):
+        self.to_server, self.from_server = to_server, from_server
+
+    def read(self, size):
+        return os.read(self.from_server, size)
+
+    def write(self, data):
+        write_all(self.to_server, data)
+
+    def end_input(self):
+        os.close(self.to_server)
+
+
+class OnePipe:
+    """This side of one two-way pipe. Its calls are overlapped, as two threads
+    use it at once."""
+
+    def __init__(self, handle):
+        self.handle = handle
+
+    def read(self, size):
+        try:
+            call, _ = _winapi.ReadFile(self.handle, size, overlapped=True)
+            count, _ = call.GetOverlappedResult(True)
+        except BrokenPipeError:
+            return b""
+        return bytes(call.getbuffer()[:count])
+
+    def write(self, data):
+        while data:
+            call, _ = _winapi.WriteFile(self.handle, data, overlapped=True)
+            count, _ = call.GetOverlappedResult(True)
+            data = data[count:]
+
+    def end_input(self):
+        """The server ends without it: one direction cannot be closed alone."""
+
+
+def start_on_one_pipe(command, kind, **options):
+    """Starts `command` on one two-way pipe. Returns it and this side."""
+    size, overlapped = ONE_PIPE[kind]
+    name = rf"\\.\pipe\server-pipes-{os.getpid()}-{next(NAMES)}"
+    ours = _winapi.CreateNamedPipe(
+        name,
+        _winapi.PIPE_ACCESS_DUPLEX | _winapi.FILE_FLAG_FIRST_PIPE_INSTANCE | _winapi.FILE_FLAG_OVERLAPPED,
+        _winapi.PIPE_WAIT,
+        1,
+        size,
+        size,
+        0,
+        0,
+    )
+    theirs = _winapi.CreateFile(
+        name,
+        _winapi.GENERIC_READ | _winapi.GENERIC_WRITE,
+        0,
+        0,
+        _winapi.OPEN_EXISTING,
+        _winapi.FILE_FLAG_OVERLAPPED if overlapped else 0,
+        0,
+    )
+    descriptor = msvcrt.open_osfhandle(theirs, os.O_RDWR)
+    process = subprocess.Popen(command, stdin=descriptor, stdout=descriptor, **options)
+    os.close(descriptor)
+    return process, OnePipe(ours)
 
 
 def start_on_pipes(command, kind, **options):
@@ -169,13 +242,13 @@ class Cell:
             self.stopped.set()
 
     def start_server(self, arguments):
-        self.server, self.to_fd, self.from_fd = start_on_pipes(
-            [self.program, *arguments],
-            self.kind,
-            cwd=self.root,
-            stderr=(self.root / "server.err").open("wb"),
-            start_new_session=True,
-        )
+        command = [self.program, *arguments]
+        options = {"cwd": self.root, "stderr": (self.root / "server.err").open("wb"), "start_new_session": True}
+        if self.kind in ONE_PIPE:
+            self.server, self.pipes = start_on_one_pipe(command, self.kind, **options)
+        else:
+            self.server, *descriptors = start_on_pipes(command, self.kind, **options)
+            self.pipes = Descriptors(*descriptors)
 
     def start_client(self):
         """Starts the client, takes its connection and starts the server it asks for."""
@@ -206,9 +279,9 @@ class Cell:
             while data := self.link.recv(65536):
                 if self.stopped.is_set():
                     continue
-                write_all(self.to_fd, data)
+                self.pipes.write(data)
             if not self.stopped.is_set():
-                os.close(self.to_fd)
+                self.pipes.end_input()
 
     def from_server(self):
         passed = 0
@@ -221,7 +294,7 @@ class Cell:
                 slow = slow and time.monotonic() < slow_until
                 if slow:
                     time.sleep(1)
-                data = os.read(self.from_fd, 1024 * int(self.mode[-1]) if slow else 65536)
+                data = self.pipes.read(1024 * int(self.mode[-1]) if slow else 65536)
                 if not data:
                     break
                 if self.link:
@@ -297,9 +370,11 @@ class Cell:
 def rows(programs):
     broken = False
     for name, program in programs:
-        for kind in PIPES:
+        for kind in [*PIPES, *ONE_PIPE]:
             for route, modes in (("pull", ("none", "full", "mute", "slow1", "slow2")), ("push", ("none", "mute"))):
                 for mode in modes:
+                    if kind in ONE_PIPE and mode.startswith("slow"):
+                        continue
                     text, right = Cell(program, kind, route, mode).run()
                     print(f"row | {name} | {kind} | {route} | {mode} | {text}", flush=True)
                     broken |= mode == "none" and not right
