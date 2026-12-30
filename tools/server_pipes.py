@@ -630,10 +630,12 @@ DELTA_LIMIT = 120
 
 
 def make_old_and_new(root):
-    """One file of 1 GiB, and 1,000 files of 1 MiB. The old ones differ in
-    half of each 256 KiB, so that both directions have much to carry."""
+    """One file of 1 GiB, 1,000 files of 1 MiB, and one file of 512 MiB before
+    3,000 long names in directories. The old files differ in half of each
+    256 KiB, so that both directions have much to carry. The block sums of the
+    512 MiB take about 160 KiB in one request."""
     trees = []
-    for name, files, size in (("big", 1, 1 << 30), ("many", 1000, 1 << 20)):
+    for name, files, size in (("big", 1, 1 << 30), ("many", 1000, 1 << 20), ("lists", 1, 1 << 29)):
         new, old = root / name, root / f"{name}-old"
         new.mkdir()
         old.mkdir()
@@ -645,19 +647,34 @@ def make_old_and_new(root):
                     after.write(head + block)
                     before.write(bytes(1 << 17) + block[(1 << 17) - 8 :])
         trees.append((new, old))
+    # Names that share no beginning, as the list leaves out what they share.
+    for directory in range(3):
+        (new / f"d{directory}").mkdir()
+        for index in range(1000):
+            name = 2 * hashlib.sha256(f"{directory} {index}".encode()).hexdigest()
+            (new / f"d{directory}" / name).touch()
     return trees
+
+
+def delta_cells():
+    """The pipes, the direction and more options for each tree."""
+    cells = [(kind, route, []) for kind in PIPES for route in ("pull", "push")]
+    # With nothing between the programs, and once more with the whole list first.
+    lists = [("64k", route, more) for more in ([], ["--no-inc-recursive"]) for route in ("pull", "push")]
+    return {"big": cells, "many": cells, "lists": lists}
 
 
 def delta(programs):
     root = Path(tempfile.mkdtemp(prefix="pipes"))
     stats = root / "stats"
+    cells = delta_cells()
     for new, old in make_old_and_new(root):
         copy = root / f"{new.name}-copy"
-        for (name, program), kind, route in itertools.product(programs, PIPES, ("pull", "push")):
+        for (name, program), (kind, route, more) in itertools.product(programs, cells[new.name]):
             shutil.copytree(old, copy, dirs_exist_ok=True)
             source, target = f"{new.name}/", f"{copy.name}/"
             operands = [f"host:{source}", target] if route == "pull" else [source, f"host:{target}"]
-            command = [program, "-rI", "--stats", "-e", shell_command("shell", kind), f"--rsync-path={program}"]
+            command = [program, "-rI", "--stats", *more, "-e", shell_command("shell", kind), f"--rsync-path={program}"]
             began = time.perf_counter()
             with stats.open("wb") as output:
                 process = subprocess.Popen([*command, *operands], cwd=root, stdin=subprocess.DEVNULL, stdout=output)
@@ -672,7 +689,7 @@ def delta(programs):
                 text = f"NO END after {DELTA_LIMIT} s"
                 # The server and its shell end now, and let go of the files.
                 time.sleep(5)
-            print(f"delta | {name} | {new.name} | {kind} | {route} | {text}", flush=True)
+            print(f"delta | {name} | {' '.join([new.name, *more])} | {kind} | {route} | {text}", flush=True)
 
 
 def named(items):
