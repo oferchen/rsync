@@ -399,7 +399,7 @@ fn promote_partial(temp: &Path, dest: &Path) -> std::io::Result<()> {
 fn cross_device_promote(temp: &Path, dest: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        fast_io::confined_copy_then_unlink(None, temp, dest, false)
+        fast_io::confined_copy_then_unlink(None, temp, dest, false, 0o777)
     }
     #[cfg(not(unix))]
     {

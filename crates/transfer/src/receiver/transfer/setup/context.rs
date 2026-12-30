@@ -505,6 +505,7 @@ impl ReceiverContext {
                 self.config.daemon_incoming_chmod.clone(),
                 self.config.chmod.clone(),
             ))
+            .with_incoming_chmod(self.config.daemon_incoming_chmod.clone())
             // upstream: uidlist.c:recv_id_list() applies parsed --usermap /
             // --groupmap rules at file-list receive time on the receiver.
             // The daemon parsed the wire arg in `apply_long_form_args` and

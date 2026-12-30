@@ -705,6 +705,49 @@ fn cross_device_file_backup_preserves_mode_and_mtime() {
     );
 }
 
+/// WHY: the copy leaves the backup private, so the step that sets the attributes
+/// has to give it the mode of the old file, also when `--perms` is not asked for.
+#[cfg(unix)]
+#[test]
+fn copied_backup_gets_the_old_mode_without_perms() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let cross_device = || io::Error::from_raw_os_error(super::CROSS_DEVICE_ERROR_CODE);
+    for inplace in [true, false] {
+        let ctx = test_helpers::setup_copy_test();
+        let dest_root = ctx.dest.join("source");
+        fs::create_dir_all(&dest_root).expect("create dest root");
+        fs::write(ctx.source.join("file.txt"), b"updated").expect("write source");
+        let existing = dest_root.join("file.txt");
+        write_stale_dest(&existing, b"original");
+        fs::set_permissions(&existing, PermissionsExt::from_mode(0o4767)).expect("chmod dest");
+        let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
+        let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+        let options = LocalCopyOptions::default().backup(true).inplace(inplace);
+
+        with_hard_link_override(
+            move |_, _| Err(cross_device()),
+            || {
+                with_backup_rename_override(
+                    move |_, _| Some(Err(cross_device())),
+                    || {
+                        plan.execute_with_options(LocalCopyExecution::Apply, options)
+                            .expect("copy succeeds")
+                    },
+                )
+            },
+        );
+
+        let backup = dest_root.join("file.txt~");
+        assert_eq!(fs::read(&backup).expect("read backup"), b"original");
+        let mode = fs::metadata(&backup)
+            .expect("stat backup")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o4767, "inplace: {inplace}");
+    }
+}
+
 // upstream: backup.c:880-885 + backup.c:963 - the COPY tier reads the
 // PRE-IMAGE's access ACL (`get_acl_fdat`) and caches it against the backup's
 // file_struct (`cache_tmp_acl`) before `copy_file`, then `set_file_attrs`
@@ -712,7 +755,7 @@ fn cross_device_file_backup_preserves_mode_and_mtime() {
 // and rename tiers `goto success` at backup.c:848 and never reach that block:
 // they move or share the inode, so the ACL rides along with it for free. Only a
 // tier that creates a FRESH node can lose it, and `io::copy` in
-// `copy_pre_image_to_backup` carries the bytes plus the mode bits alone - so
+// `copy_pre_image_to_backup` carries the bytes alone - so
 // without an explicit carry the cross-device backup silently stops being a
 // faithful pre-image of the ACL that was replaced.
 //

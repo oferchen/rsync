@@ -114,6 +114,7 @@ pub(crate) fn robust_rename(
             from,
             target,
             anchor.fsync,
+            0o777,
         )
         .map_err(|error| {
             crate::temp_guard::attach_commit_op_between(

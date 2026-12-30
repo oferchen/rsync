@@ -333,7 +333,7 @@ fn cross_device_move(
     final_path: &Path,
     dest_root: Option<&Path>,
 ) -> io::Result<()> {
-    fast_io::confined_copy_then_unlink(dest_root, temp_path, final_path, false)
+    fast_io::confined_copy_then_unlink(dest_root, temp_path, final_path, false, 0o777)
 }
 
 /// Non-Unix arm of [`cross_device_move`]: no `*at` resolver exists, so the

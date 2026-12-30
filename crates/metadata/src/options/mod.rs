@@ -45,6 +45,9 @@ pub struct MetadataOptions {
     pub(crate) owner_override: Option<u32>,
     pub(crate) group_override: Option<u32>,
     pub(crate) chmod: Option<ChmodModifiers>,
+    /// The part of `chmod` that comes from a daemon module, see
+    /// [`Self::with_incoming_chmod`].
+    pub(crate) incoming_chmod: Option<ChmodModifiers>,
     pub(crate) user_mapping: Option<UserMapping>,
     pub(crate) group_mapping: Option<GroupMapping>,
     /// When true, the destination file was newly created during this transfer.
@@ -99,6 +102,7 @@ impl MetadataOptions {
             owner_override: None,
             group_override: None,
             chmod: None,
+            incoming_chmod: None,
             user_mapping: None,
             group_mapping: None,
             destination_is_new: false,
