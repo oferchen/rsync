@@ -48,7 +48,7 @@ enum AcceptOutcome {
     /// A QUIC connection the QUIC front process relayed over a Unix socket,
     /// with the QUIC client's address.
     #[cfg(all(unix, feature = "quic"))]
-    Relayed(std::os::unix::net::UnixStream, SocketAddr),
+    Relayed(crate::quic_relay::QuicRelay, SocketAddr),
     /// No connection was ready within the poll interval. The engine has
     /// already waited the appropriate amount, so the caller must re-check
     /// signal flags and poll again without adding its own sleep.
@@ -235,7 +235,7 @@ impl PollAcceptEngine {
             return AcceptOutcome::Idle;
         };
         match front.receive(self.log_sink.as_ref()) {
-            RelayEvent::Connection(stream, peer) => AcceptOutcome::Relayed(stream, peer),
+            RelayEvent::Connection(relay, peer) => AcceptOutcome::Relayed(relay, peer),
             RelayEvent::Closed => {
                 drop(self.quic_front.take());
                 log_quic_front_error(
@@ -664,8 +664,8 @@ fn run_accept_loop(
                 }
             }
             #[cfg(all(unix, feature = "quic"))]
-            AcceptOutcome::Relayed(stream, raw_peer_addr) => {
-                if admit_connection(DaemonStream::quic_relay(stream), raw_peer_addr, state) {
+            AcceptOutcome::Relayed(relay, raw_peer_addr) => {
+                if admit_connection(DaemonStream::quic_relay(relay), raw_peer_addr, state) {
                     break;
                 }
             }

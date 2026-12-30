@@ -46,9 +46,9 @@ Linux x86_64 release build, `quic` grows the binary from 12,948,296 to
 
 The provider offers the hybrid post-quantum key exchange `X25519MLKEM768`
 first, then `secp384r1`, `X25519` and `secp256r1`. A client's first flight is
-two 1200-byte datagrams instead of one. Builds that used the `ring` provider
-(oc-rsync up to 0.6.4) offer no post-quantum group; a connection with one of
-them settles on a classical group, and transfers work in both directions.
+two 1200-byte datagrams instead of one. No released version up to 0.6.4 has
+QUIC. A development build with the older `ring` provider offers no post-quantum
+group; a connection with it settles on a classical group.
 
 The repository's `.cargo/config.toml` sets `AWS_LC_SYS_NO_JITTER_ENTROPY=1`, so
 AWS-LC takes its randomness from the operating system only, as `ring` did.
@@ -398,15 +398,80 @@ acknowledgements. The 64 MiB default fills a single stream up to roughly
 5 Gbit/s at a 100 ms round trip. Raise it with `--quic-window` on faster or
 longer links, and confirm a value by measuring on the real path.
 
-## 10. Limitations
+## 10. How a connection ends
+
+A session uses one bidirectional stream, which the daemon opens. It carries
+the bytes of a TCP daemon session and nothing else. This is what the ALPN name
+`rsync` stands for. A later version may add names for other layouts. Both ends
+ignore names that they do not know and keep `rsync` in their lists, so old and
+new versions reach each other.
+
+- The FIN is the only end of a stream. A stream that ends in another way was
+  cut, and both ends report that like a cut TCP connection.
+- An end that has finished its stream, and has the acknowledgement for all of
+  it, closes the connection with code 0. Every other code is a failure:
+
+| Code | Meaning |
+|---|---|
+| 0 | finished |
+| 1 | given up before the end of the stream |
+| 2 | the listener ended before it served the connection |
+| other | a failure; the reader needs no table |
+
+| Event | Exit code | As over TCP |
+|---|---|---|
+| The peer finished its stream too early, for example because its process died | 12 | end of file, `connection unexpectedly closed` |
+| The connection or the stream was cut | 10 | `Connection reset by peer` |
+| No packet from the peer for 15 minutes | 10 | `Connection timed out`, as when TCP gives up unacknowledged data |
+| `--timeout=N`, or the daemon's `timeout`: nothing moved for N seconds | 30 | `io timeout after N seconds` |
+| `--contimeout=N`: no connection after N seconds | 35 | `timeout waiting for daemon connection` |
+
+**Silence.** rsync can be silent for a long time, for example while one side
+reads a large file. Both ends send a small packet every 20 seconds, so the
+connection stays up and a NAT keeps it. Only a peer or network that does not
+answer for 15 minutes ends it. `--timeout` counts the data of rsync, not these
+packets: a daemon that hangs is noticed although its host answers. A handshake
+may take 30 seconds without `--contimeout`.
+
+A client that vanishes without a close, for example after `kill -9`, is noticed
+only by these limits, and so is a daemon that dies with all its processes. The
+kernel would close a TCP connection at once. Set `timeout` in `oc-rsyncd.conf` if such sessions must not
+hold a `max connections` slot for 15 minutes.
+
+**A killed daemon.** After `kill -9` of the daemon alone, on Linux, running QUIC
+transfers go on to their end, as over TCP, and new clients are refused. A new
+daemon can start on the same port at once, but it then receives the packets of
+the old transfers too. These stop and end with exit 10 after 15 minutes, or 30
+after `--timeout`. Over TCP they would go on. On other systems a killed daemon
+takes its QUIC transfers with it. A normal stop waits for running transfers, as
+over TCP, and then up to 60 seconds for a client that takes no data. systemd
+ends all processes of a service that it stops or restarts.
+
+Where the table says 10, a pull that has begun to receive files ends with 12,
+as over TCP and as in rsync: its receiving side is two processes, and the
+second one only sees that the first has ended.
+
+An end that has finished waits for the last acknowledgement. It gives up a peer
+that is there but takes no data for 60 seconds, the limit that rsync uses for
+its last wait. The first Ctrl-C ends every wait at once, exit 20.
+
+The daemon offers a client only what a session uses:
+
+- no stream but the one the daemon opens, and no datagrams (RFC 9221);
+- QUIC version 1 only;
+- no connection migration: `hosts allow` judged the address of the handshake. A
+  NAT that gives the client a new port therefore ends the transfer, as it ends
+  a TCP connection.
+
+## 11. Limitations
 
 - oc-rsync to oc-rsync only, and daemon targets only.
 - No Windows daemon listener (the client works).
 - No multipath congestion control. This is a known, noted gap.
 - No per-module client CA. `quic client ca file` is global, and the TCP
   listener serves the same modules without a certificate.
-- An unreachable QUIC daemon exits 5, where TCP exits 10. `--contimeout`,
-  `RSYNC_PROXY` and `RSYNC_CONNECT_PROG` do not apply to a QUIC connection.
+- An unreachable QUIC daemon exits 5, where TCP exits 10. `RSYNC_PROXY` and
+  `RSYNC_CONNECT_PROG` do not apply to a QUIC connection.
 - No permission check on `quic key file` or `--quic-key`. Protect the key files
   yourself.
 - No certificate fingerprint pinning flag. Pin by passing the certificate as

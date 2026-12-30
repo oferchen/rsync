@@ -8,13 +8,16 @@
 // survivor, and only a total bind failure is fatal.
 //
 // Sessions never run here. The bound sockets move into a forked QUIC front
-// process that terminates QUIC and relays each stream over a Unix socket to
+// process that terminates QUIC and relays each stream over a local socket to
 // the daemon parent, which serves it exactly like an accepted TCP connection:
 // through the accept loop's admission and a forked per-session child. See
 // docs/design/quic-transport-policy.md.
 
-use rsync_io::quic::{QuicAcceptor, QuicServerIdentity, QuicServerSetup, QuicStream};
-use std::os::unix::net::UnixStream;
+use rsync_io::quic::{
+    FINISH_STALL_LIMIT, QuicAcceptor, QuicServerIdentity, QuicServerSetup, QuicStream,
+};
+
+use crate::quic_relay::{QuicRelay, RelayFront, relay_pair};
 
 /// Maps the daemon's resolved [`QuicIdentity`] onto the transport-layer
 /// [`QuicServerIdentity`] the acceptor consumes.
@@ -139,9 +142,8 @@ fn bind_quic_sockets_per_family(
 /// The daemon parent's handle on its QUIC front process.
 ///
 /// The front process owns the UDP sockets and terminates QUIC. Each accepted
-/// stream arrives on `channel` as one end of a Unix socket pair, relayed to
-/// the QUIC stream by the front process; the parent serves it like an accepted
-/// TCP connection.
+/// stream arrives on `channel` as a [`QuicRelay`], relayed to the QUIC stream
+/// by the front process; the parent serves it like an accepted TCP connection.
 struct QuicFront {
     pid: i32,
     /// Taken on drop, so the channel closes before the front process is
@@ -175,12 +177,11 @@ fn start_quic_front(
             return None;
         }
     };
-    let parent_pid = std::process::id();
     match platform::session_fork::fork_session() {
         Ok(platform::session_fork::ForkSide::Child) => {
             drop(parent_end);
             platform::session_fork::close_inherited_listeners(listener_fds);
-            let code = run_quic_front(sockets, setup, front_end, parent_pid, log_sink);
+            let code = run_quic_front(sockets, setup, front_end, log_sink);
             platform::session_fork::exit_child(code);
         }
         Ok(platform::session_fork::ForkSide::Parent { child_pid }) => {
@@ -238,19 +239,22 @@ fn log_quic_front_error(log_sink: Option<&SharedLogSink>, text: String) {
 /// The QUIC front process: sandbox itself, then accept and relay.
 ///
 /// Runs in a child the daemon parent forked while single-threaded. Before the
-/// first thread exists it drops to an unprivileged identity, arranges to die
-/// with the parent, and (on Linux) removes all filesystem access, because it
-/// is the one daemon process that parses attacker-controlled QUIC and TLS
-/// before any `hosts allow` or module check. It never forks and never serves a
-/// session: every accepted stream goes to the parent over `channel`.
+/// first thread exists it drops to an unprivileged identity and (on Linux)
+/// removes all filesystem access, because it is the one daemon process that
+/// parses attacker-controlled QUIC and TLS before any `hosts allow` or module
+/// check. It never forks and never serves a session: every accepted stream goes
+/// to the parent over `channel`.
 ///
-/// Returns the exit status. The main thread blocks on `channel`, so the process
-/// ends when the parent closes it (a daemon shutdown or the parent's death).
+/// Returns the exit status. The main thread blocks on `channel` until the
+/// parent closes it, at a shutdown or by its death. Then nobody new is served,
+/// but the sessions of a killed daemon go on over TCP, so on Linux the process
+/// lives until its last connection has ended. Elsewhere it ends at once: its
+/// socket would keep the port from the next daemon, which only Linux lets bind
+/// the port beside it.
 fn run_quic_front(
     sockets: Vec<std::net::UdpSocket>,
     setup: &QuicServerSetup,
     channel: platform::fd_pass::FdChannel,
-    parent_pid: u32,
     log_sink: Option<&SharedLogSink>,
 ) -> i32 {
     if let Err(error) = drop_quic_front_privileges() {
@@ -259,9 +263,6 @@ fn run_quic_front(
             format!("QUIC front process could not drop privileges: {error}"),
         );
         return FEATURE_UNAVAILABLE_EXIT_CODE;
-    }
-    if platform::session_fork::die_with_parent(parent_pid).is_err() {
-        return 0;
     }
     if let fast_io::landlock::LandlockOutcome::Error(error) =
         fast_io::landlock::deny_all_filesystem_access()
@@ -274,6 +275,7 @@ fn run_quic_front(
     }
 
     let channel = Arc::new(channel);
+    let mut listeners = Vec::with_capacity(sockets.len());
     for socket in sockets {
         let local = socket.local_addr().ok();
         match QuicAcceptor::from_setup(socket, setup) {
@@ -282,9 +284,14 @@ fn run_quic_front(
                     let text = format!("QUIC listener serving on {addr}");
                     log_message(log, &rsync_info!(text).with_role(Role::Daemon));
                 }
+                let acceptor = Arc::new(acceptor);
                 let channel = Arc::clone(&channel);
                 let log = log_sink.cloned();
-                thread::spawn(move || accept_and_hand_off(acceptor, &channel, log.as_ref()));
+                let accepting = Arc::clone(&acceptor);
+                let accept_thread = thread::spawn(move || {
+                    accept_and_hand_off(&accepting, &channel, log.as_ref());
+                });
+                listeners.push((acceptor, accept_thread));
             }
             Err(error) => {
                 let addr = local.map_or_else(|| "<unknown>".to_owned(), |a| a.to_string());
@@ -300,6 +307,14 @@ fn run_quic_front(
     // end closes.
     let mut scratch = [0u8; 1];
     let _ = channel.recv(&mut scratch);
+    if cfg!(target_os = "linux") {
+        for (acceptor, _) in &listeners {
+            acceptor.stop_accepting();
+        }
+        for (_, accept_thread) in listeners {
+            let _ = accept_thread.join();
+        }
+    }
     0
 }
 
@@ -315,11 +330,12 @@ fn drop_quic_front_privileges() -> io::Result<()> {
     platform::privilege::drop_privileges(Some(uid), &[gid]).map_err(io::Error::from)
 }
 
-/// Accepts QUIC connections forever, handing each to the daemon parent.
+/// Accepts QUIC connections, handing each to the daemon parent.
 ///
-/// A hand-off that fails because the parent is gone ends the front process.
+/// Returns when the listener has failed, or when it was stopped and its last
+/// connection has ended.
 fn accept_and_hand_off(
-    acceptor: QuicAcceptor,
+    acceptor: &QuicAcceptor,
     channel: &platform::fd_pass::FdChannel,
     log_sink: Option<&SharedLogSink>,
 ) {
@@ -343,12 +359,17 @@ fn accept_and_hand_off(
                     local,
                     client_identity: None,
                 };
-                if hand_off_quic_stream(stream, &record, channel).is_err() {
-                    platform::session_fork::exit_child(0);
+                if let Err(error) = hand_off_quic_stream(stream, &record, channel) {
+                    log_quic_front_error(
+                        log_sink,
+                        format!("QUIC connection of {peer} dropped: {error}"),
+                    );
                 }
             }
             Err(error) => {
-                if let Some(log) = log_sink {
+                if acceptor.is_accepting()
+                    && let Some(log) = log_sink
+                {
                     let text = format!("QUIC accept failed: {error}");
                     let message = rsync_error!(SOCKET_IO_EXIT_CODE, text).with_role(Role::Daemon);
                     log_message(log, &message);
@@ -359,55 +380,71 @@ fn accept_and_hand_off(
     }
 }
 
-/// Sends the parent one end of a fresh socket pair plus the connection's
+/// Sends the parent the session's end of a new local connection plus the
 /// addresses, and relays the QUIC stream through the other end.
 ///
 /// The address is the QUIC connection's real remote address, so the parent's
 /// `hosts allow`/`hosts deny` and session log judge the true client.
+///
+/// An error loses this connection only, for want of a descriptor, a thread or
+/// the parent. The front process has others to serve.
 fn hand_off_quic_stream(
     stream: QuicStream,
     record: &platform::fd_pass::RelayRecord,
     channel: &platform::fd_pass::FdChannel,
 ) -> io::Result<()> {
-    use std::os::fd::AsFd;
-
-    let (ours, theirs) = UnixStream::pair()?;
-    channel.send(&record.encode()?, theirs.as_fd())?;
-    drop(theirs);
-    thread::spawn(move || relay_quic_stream(stream, ours));
+    let record = record.encode()?;
+    let (front, session) = relay_pair()?;
+    channel.send(&record, session.fds())?;
+    drop(session);
+    thread::Builder::new().spawn(move || relay_quic_stream(stream, &front, FINISH_STALL_LIMIT))?;
     Ok(())
 }
 
 /// Bytes moved per read in each relay direction.
 const RELAY_CHUNK: usize = 256 * 1024;
 
-/// Copies bytes both ways between a QUIC stream and the session's Unix socket
-/// until both directions end.
+/// Copies bytes both ways between a QUIC stream and the session for as long as
+/// the session lives, then delivers what it has written and ends.
 ///
-/// A peer FIN becomes `shutdown(SHUT_WR)` on the socket, and the session's EOF
-/// becomes a QUIC FIN. When the QUIC side resets or is lost, the session reads
-/// EOF, and the socket closes completely once its writes fail too.
-fn relay_quic_stream(stream: QuicStream, socket: UnixStream) {
-    use std::net::Shutdown;
-
-    let Ok(socket_reader) = socket.try_clone() else {
-        return;
-    };
-    let quic_reader = stream.try_clone();
-    // Only the write half is shut, whatever ended the copy: the session still
-    // reads the peer's EOF, and shutting the read half too would discard the
-    // session's final bytes before the outbound copy has sent them. A reset
-    // stream closes the relay once the outbound copy fails as well.
-    let inbound = thread::spawn(move || {
-        let mut socket = socket;
-        let _ = copy_chunks(quic_reader, &mut socket);
-        let _ = socket.shutdown(Shutdown::Write);
+/// Each side learns how the other one ended. The client's FIN is the session's
+/// end of file and the session's end of file is the client's FIN; a cut
+/// connection stays a cut connection.
+///
+/// The session holds the `max connections` slot. Without it, a client that
+/// keeps its side open must not hold anything here: the rest of the output has
+/// a limit on how long the client may take nothing of it, as the kernel has
+/// one for the socket of a dead process. A daemon that stops waits for this.
+fn relay_quic_stream(stream: QuicStream, session: &RelayFront, stall_limit: Duration) {
+    let client = stream.try_clone();
+    let output = stream.try_clone();
+    thread::scope(|scope| {
+        scope.spawn(move || relay_to_session(client, session));
+        let output = scope.spawn(move || relay_to_client(output, session));
+        session.wait_until_closed();
+        stream.limit_stall(stall_limit);
+        let _ = output.join();
+        stream.abort();
     });
-    let mut quic_writer = stream;
-    if copy_chunks(socket_reader, &mut quic_writer).is_ok() {
-        let _ = quic_writer.finish();
+}
+
+/// Relays the client's bytes until its FIN or the loss of the connection.
+fn relay_to_session(client: QuicStream, session: &RelayFront) {
+    let finished = copy_chunks(client, &mut session.stream()).is_ok();
+    session.end_input(finished);
+}
+
+/// Relays the session's bytes, then its end.
+///
+/// The operating system reports a session that ended with unread input as a
+/// reset, as it does to the peer of such a TCP connection. The client then
+/// sees a reset too.
+fn relay_to_client(mut client: QuicStream, session: &RelayFront) {
+    let delivered = copy_chunks(session.stream(), &mut client).and_then(|()| client.finish());
+    if delivered.is_err() {
+        client.abort();
+        session.refuse_output();
     }
-    let _ = inbound.join();
 }
 
 /// Copies `reader` to `writer` until EOF, through one bounded buffer.
@@ -436,8 +473,8 @@ impl QuicFront {
             return RelayEvent::Closed;
         };
         match channel.recv(&mut record) {
-            Ok(Some((len, fd))) => match platform::fd_pass::RelayRecord::decode(&record[..len]) {
-                Ok(relayed) => RelayEvent::Connection(UnixStream::from(fd), relayed.peer),
+            Ok(Some((len, fds))) => match platform::fd_pass::RelayRecord::decode(&record[..len]) {
+                Ok(relayed) => RelayEvent::Connection(QuicRelay::from_fds(fds), relayed.peer),
                 Err(_) => {
                     log_quic_front_error(
                         log_sink,
@@ -463,7 +500,11 @@ impl QuicFront {
 }
 
 impl Drop for QuicFront {
-    /// Closes the channel, which ends the front process, then reaps it.
+    /// Closes the channel, which stops the front process, then reaps it.
+    ///
+    /// The sessions have ended by then. The front process may still deliver
+    /// what they wrote, as the kernel does for a TCP socket after its process,
+    /// but no longer than a client may take nothing of it.
     ///
     /// Only the daemon parent drops a `QuicFront`: forked session children
     /// leave through `exit_child` and never run destructors.
@@ -476,7 +517,7 @@ impl Drop for QuicFront {
 /// What one receive from the QUIC front channel produced.
 enum RelayEvent {
     /// A relayed QUIC connection and its client's address.
-    Connection(UnixStream, SocketAddr),
+    Connection(QuicRelay, SocketAddr),
     /// The front process is gone; stop polling its channel.
     Closed,
 }

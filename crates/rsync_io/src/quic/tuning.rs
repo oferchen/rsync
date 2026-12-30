@@ -28,9 +28,10 @@
 
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use quinn_proto::congestion::{BbrConfig, ControllerFactory, CubicConfig, NewRenoConfig};
-use quinn_proto::{TransportConfig, VarInt};
+use quinn_proto::{IdleTimeout, TransportConfig, VarInt};
 
 /// Environment variable selecting the congestion controller.
 const CC_ENV: &str = "OC_RSYNC_QUIC_CC";
@@ -53,6 +54,22 @@ const WINDOW_ENV: &str = "OC_RSYNC_QUIC_WINDOW";
 /// value as tuned. Operators on an atypical link override it via
 /// `OC_RSYNC_QUIC_WINDOW`.
 pub(super) const DEFAULT_WINDOW: u64 = 64 * 1024 * 1024;
+
+/// How often an endpoint sends a PING on a silent connection.
+///
+/// rsync can be silent for a long time while one side reads a large file or
+/// walks a tree. A TCP connection survives that by itself. A QUIC connection
+/// has an idle timeout, and a NAT or firewall may forget it: RFC 9000 section
+/// 10.1.2 says that packets every 30 seconds prevent that for most of them.
+pub(super) const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(20);
+
+/// How long the peer may be unreachable before the connection is given up.
+///
+/// With keep-alive packets, only a peer or network that is gone is silent. TCP
+/// gives up unacknowledged data after about 15 minutes (`tcp_retries2` in
+/// tcp(7)), so an outage that a TCP transfer survives does not end a QUIC one.
+/// `--timeout` is the way to a shorter limit, as over TCP.
+pub(super) const IDLE_LIMIT: Duration = Duration::from_mins(15);
 
 /// Selectable QUIC congestion-control algorithm.
 ///
@@ -185,8 +202,14 @@ pub struct QuicTransportTuning {
 /// the per-stream window is the binding constraint. This function is
 /// behaviour-neutral on the wire - it changes only pacing and back-pressure
 /// (see the module docs).
+///
+/// `peer_streams` is how many bidirectional streams the peer may open. A
+/// session is one stream, opened by one side, so nothing else is allowed: no
+/// second stream, no unidirectional stream, no datagram. The peer could fill
+/// their buffers, up to the whole window, and nobody would read them.
 pub(super) fn build_transport_config(
     tuning: QuicTransportTuning,
+    peer_streams: u32,
 ) -> io::Result<Arc<TransportConfig>> {
     let algorithm = match tuning.congestion {
         Some(algorithm) => algorithm,
@@ -203,12 +226,18 @@ pub(super) fn build_transport_config(
         )
     })?;
 
+    let idle_limit = IdleTimeout::try_from(IDLE_LIMIT).map_err(io::Error::other)?;
     let mut config = TransportConfig::default();
     config
         .congestion_controller_factory(algorithm.factory())
         .stream_receive_window(stream_window)
         .receive_window(stream_window)
-        .send_window(window);
+        .send_window(window)
+        .max_concurrent_bidi_streams(peer_streams.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .datagram_receive_buffer_size(None)
+        .keep_alive_interval(Some(KEEP_ALIVE_INTERVAL))
+        .max_idle_timeout(Some(idle_limit));
     Ok(Arc::new(config))
 }
 
@@ -270,7 +299,19 @@ mod tests {
     /// window feed a valid config without error.
     #[test]
     fn builder_succeeds_under_default_env() {
-        build_transport_config(QuicTransportTuning::default()).expect("default transport config");
+        build_transport_config(QuicTransportTuning::default(), 1)
+            .expect("default transport config");
+    }
+
+    /// An outage that a TCP transfer survives must not end a QUIC one, and
+    /// silence must not either. quinn exposes the settings only through `Debug`.
+    #[test]
+    fn a_silent_peer_is_kept_and_a_lost_one_given_up_like_tcp() {
+        let config =
+            build_transport_config(QuicTransportTuning::default(), 0).expect("transport config");
+        let text = format!("{config:?}");
+        assert!(text.contains("max_idle_timeout: Some(900000),"), "{text}");
+        assert!(text.contains("keep_alive_interval: Some(20s),"), "{text}");
     }
 
     /// Explicit CLI-style overrides build a valid config without consulting the
@@ -282,6 +323,6 @@ mod tests {
             congestion: Some(CongestionAlgorithm::Cubic),
             window: Some(8 * 1024 * 1024),
         };
-        build_transport_config(tuning).expect("override transport config");
+        build_transport_config(tuning, 1).expect("override transport config");
     }
 }

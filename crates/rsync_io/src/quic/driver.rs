@@ -10,16 +10,17 @@
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
 use quinn_proto::{
     Connection, ConnectionError, ConnectionHandle, DatagramEvent, Dir, EcnCodepoint, Endpoint,
     EndpointConfig, Event, FinishError, ReadError, ReadableError, ServerConfig, StreamEvent,
-    StreamId, Transmit, VarInt, WriteError,
+    StreamId, Transmit, WriteError,
 };
 
 use super::admission::{Admission, RetryPolicy};
+use super::error::CloseReason;
 use super::udp::{self, UdpIo, Waker};
 use super::{DATAGRAM_BUF, Hub, MAX_SLEEP, RECV_HIGH_WATER, Shared, Terminal, error};
 
@@ -37,9 +38,55 @@ pub(super) enum Role {
 /// grow the endpoint's state without bound.
 pub(super) const ACCEPT_BACKLOG: usize = 128;
 
+/// QUIC version 1 (RFC 9000 section 15).
+const QUIC_V1: u32 = 1;
+
 /// Datagrams handled per wake-up before the driver services timers and facade
 /// writes again, so a firehose peer cannot starve them.
 const BURST_MAX: usize = 256;
+
+/// How long the end of a stream may wait for a peer that takes no more data.
+///
+/// upstream: io.c:noop_io_until_death() bounds the last wait for the peer with
+/// set_io_timeout(60), so that nothing hangs around forever.
+pub const FINISH_STALL_LIMIT: Duration = Duration::from_secs(60);
+
+/// How long a handshake may take: a dial without `--contimeout`, and every
+/// connection that a client begins with the daemon. The idle timeout is much
+/// longer and must not hold a half-open connection.
+pub(super) const HANDSHAKE_LIMIT: Duration = Duration::from_secs(30);
+
+/// Watches the end of a stream whose peer has not acknowledged all of it.
+///
+/// A peer that is gone is the idle timeout's business. This covers a peer that
+/// is there but does not read: flow control then lets nothing more out.
+#[derive(Clone, Copy, Debug)]
+struct Stall {
+    /// STREAM frames sent when `since` was taken.
+    frames: u64,
+    since: Instant,
+    limit: Duration,
+}
+
+impl Stall {
+    /// Restarts the wait if stream data has gone out since the last look.
+    fn observe(previous: Option<Self>, frames: u64, limit: Duration, now: Instant) -> Self {
+        let since = match previous {
+            Some(stall) if stall.frames == frames => stall.since,
+            _ => now,
+        };
+        Self {
+            frames,
+            since,
+            limit,
+        }
+    }
+
+    /// When the wait is over.
+    fn deadline(self) -> Instant {
+        self.since + self.limit
+    }
+}
 
 /// One received datagram, copied out of the receive batch.
 struct Incoming {
@@ -58,10 +105,24 @@ struct ConnDriver {
     readable: bool,
     fin_sent: bool,
     close_sent: bool,
+    /// How the connection ended, until the facade has the data that arrived
+    /// before. The peer has the acknowledgement for that data, so it is lost
+    /// if the facade does not get it now.
+    lost: Option<Terminal>,
+    /// Set while the facade waits for the end of its stream.
+    stall: Option<Stall>,
+    /// When a connection without a stream is given up; `None` for a limit
+    /// beyond the range of the clock.
+    handshake_by: Option<Instant>,
 }
 
 impl ConnDriver {
-    fn new(handle: ConnectionHandle, conn: Connection, shared: Arc<Shared>) -> Self {
+    fn new(
+        handle: ConnectionHandle,
+        conn: Connection,
+        shared: Arc<Shared>,
+        handshake_by: Option<Instant>,
+    ) -> Self {
         Self {
             handle,
             conn,
@@ -70,7 +131,52 @@ impl ConnDriver {
             readable: false,
             fin_sent: false,
             close_sent: false,
+            lost: None,
+            stall: None,
+            handshake_by,
         }
+    }
+
+    /// When the handshake is overdue, as long as it is not complete.
+    fn handshake_deadline(&self) -> Option<Instant> {
+        self.handshake_by
+            .filter(|_| self.stream.is_none() && !self.close_sent)
+    }
+
+    /// Gives up a handshake that takes too long. Returns whether it did.
+    fn give_up_overdue_handshake(&mut self, now: Instant, hub: &Hub) -> bool {
+        if self.handshake_deadline().is_none_or(|by| now < by) {
+            return false;
+        }
+        let mut st = self.shared.lock();
+        st.terminal
+            .get_or_insert_with(|| lost_terminal(&ConnectionError::TimedOut, hub));
+        st.close_requested = true;
+        self.shared.cond.notify_all();
+        true
+    }
+
+    /// Gives the connection up if its stream is about to end and made no
+    /// progress for the limit, [`FINISH_STALL_LIMIT`] unless
+    /// [`super::QuicStream::limit_stall`] set another. Returns whether it did.
+    fn give_up_if_stalled(&mut self, now: Instant) -> bool {
+        let mut st = self.shared.lock();
+        let waiting = !st.send_finished && !st.send_stopped && st.terminal.is_none();
+        let finish_limit = st.send_fin.then_some(FINISH_STALL_LIMIT);
+        let Some(limit) = st.stall_limit.or(finish_limit).filter(|_| waiting) else {
+            self.stall = None;
+            return false;
+        };
+        let frames = self.conn.stats().frame_tx.stream;
+        let stall = Stall::observe(self.stall, frames, limit, now);
+        self.stall = Some(stall);
+        if now < stall.deadline() {
+            return false;
+        }
+        st.terminal = Some(Terminal::Error(error::peer_stopped_reading()));
+        st.close_requested = true;
+        self.shared.cond.notify_all();
+        true
     }
 
     /// Marks this connection's facade as finished: records `fault` as the
@@ -85,6 +191,18 @@ impl ConnDriver {
         st.drained = true;
         self.shared.cond.notify_all();
     }
+}
+
+/// How the loss of a connection for `reason` ends its facade. A timeout after
+/// refused sends names the send error, the likeliest cause of the silence.
+fn lost_terminal(reason: &ConnectionError, hub: &Hub) -> Terminal {
+    let mut terminal = Terminal::from_loss(reason);
+    if let (ConnectionError::TimedOut, Terminal::Error(fault)) = (reason, &mut terminal)
+        && let Some(note) = hub.send_errors().stall_note()
+    {
+        fault.append(&note);
+    }
+    terminal
 }
 
 /// The I/O thread: owns the UDP socket and the quinn-proto state machines.
@@ -125,8 +243,16 @@ impl Driver {
 
     fn drive(&mut self) -> io::Result<()> {
         loop {
-            let now = Instant::now();
+            #[cfg(test)]
+            let ahead = self.hub.clock_ahead();
+            let now = self.hub.now();
             self.pump(now)?;
+            let gave_up = self.give_up_overdue(now);
+            #[cfg(test)]
+            self.hub.clock_was_used(ahead);
+            if gave_up {
+                continue;
+            }
             self.release_drained();
             if self.done() {
                 return Ok(());
@@ -144,12 +270,12 @@ impl Driver {
             // One sleep bounded by the earliest quinn timer and MAX_SLEEP,
             // then whatever else is queued, as one batch.
             let wait = deadline.map_or(MAX_SLEEP, |d| {
-                MAX_SLEEP.min(d.saturating_duration_since(Instant::now()))
+                MAX_SLEEP.min(d.saturating_duration_since(self.hub.now()))
             });
             let received = self.receive(wait);
             self.hub.lock().sleeping = false;
             received?;
-            let now = Instant::now();
+            let now = self.hub.now();
             if deadline.is_some_and(|d| d <= now) {
                 self.fire_timeouts(now);
             }
@@ -198,8 +324,24 @@ impl Driver {
     fn next_deadline(&mut self) -> Option<Instant> {
         self.conns
             .iter_mut()
-            .filter_map(|c| c.conn.poll_timeout())
+            .flat_map(|c| {
+                [
+                    c.conn.poll_timeout(),
+                    c.stall.map(Stall::deadline),
+                    c.handshake_deadline(),
+                ]
+            })
+            .flatten()
             .min()
+    }
+
+    /// Gives up every connection whose begin or end is overdue.
+    fn give_up_overdue(&mut self, now: Instant) -> bool {
+        let mut any = false;
+        for c in &mut self.conns {
+            any |= c.give_up_overdue_handshake(now, &self.hub) || c.give_up_if_stalled(now);
+        }
+        any
     }
 
     fn fire_timeouts(&mut self, now: Instant) {
@@ -245,7 +387,6 @@ impl Driver {
                         Err(WriteError::Stopped(_) | WriteError::ClosedStream) => {
                             st.send.clear();
                             st.send_stopped = true;
-                            st.send_finished = true;
                             c.shared.cond.notify_all();
                             break;
                         }
@@ -257,7 +398,7 @@ impl Driver {
                     match c.conn.send_stream(id).finish() {
                         Ok(()) => {}
                         Err(FinishError::Stopped(_) | FinishError::ClosedStream) => {
-                            st.send_finished = true;
+                            st.send_stopped = true;
                             c.shared.cond.notify_all();
                         }
                     }
@@ -267,7 +408,15 @@ impl Driver {
             if (st.close_requested || st.shutdown || orphaned) && !c.close_sent {
                 c.close_sent = true;
                 progress = true;
-                c.conn.close(now, VarInt::from_u32(0), Bytes::new());
+                let reason = if orphaned {
+                    CloseReason::NotServed
+                } else if st.send_finished {
+                    CloseReason::Finished
+                } else {
+                    CloseReason::Aborted
+                };
+                c.conn
+                    .close(now, reason.code(), Bytes::from_static(reason.text()));
             }
         }
         progress
@@ -289,30 +438,16 @@ impl Driver {
                     Event::Stream(StreamEvent::Readable { .. } | StreamEvent::Opened { .. }) => {
                         c.readable = true;
                     }
-                    Event::Stream(
-                        StreamEvent::Finished { id } | StreamEvent::Stopped { id, .. },
-                    ) => {
-                        if c.stream == Some(id) {
-                            let mut st = c.shared.lock();
-                            st.send_finished = true;
-                            c.shared.cond.notify_all();
-                        }
+                    Event::Stream(StreamEvent::Finished { id }) if c.stream == Some(id) => {
+                        c.shared.lock().send_finished = true;
+                        c.shared.cond.notify_all();
+                    }
+                    Event::Stream(StreamEvent::Stopped { id, .. }) if c.stream == Some(id) => {
+                        c.shared.lock().send_stopped = true;
+                        c.shared.cond.notify_all();
                     }
                     Event::ConnectionLost { reason } => {
-                        let mut st = c.shared.lock();
-                        if st.terminal.is_none() {
-                            let mut terminal = Terminal::from_loss(&reason);
-                            // An idle timeout after refused sends names the
-                            // send errno, the likeliest cause of the silence.
-                            if let (ConnectionError::TimedOut, Terminal::Error(fault)) =
-                                (&reason, &mut terminal)
-                                && let Some(note) = self.hub.send_errors().stall_note()
-                            {
-                                fault.append(&note);
-                            }
-                            st.terminal = Some(terminal);
-                        }
-                        c.shared.cond.notify_all();
+                        c.lost = Some(lost_terminal(&reason, &self.hub));
                     }
                     _ => {}
                 }
@@ -363,68 +498,81 @@ impl Driver {
     /// Moves ordered stream data into each facade buffer, up to the
     /// high-water mark; beyond it the data stays in quinn so flow control
     /// throttles the peer.
+    ///
+    /// A lost connection has no peer to throttle and quinn drops its data
+    /// soon, so the facade gets all of it at once, and only then the end. The
+    /// flow-control window bounds the amount.
     fn drain_recv(&mut self) -> bool {
         let mut progress = false;
         for c in &mut self.conns {
-            if !c.readable {
-                continue;
+            let lost = c.lost.take();
+            if let Some(id) = c.stream
+                && (c.readable || lost.is_some())
+            {
+                progress |= Self::drain_stream(c, id, lost.is_some());
             }
-            let Some(id) = c.stream else {
-                continue;
-            };
-            let mut st = c.shared.lock();
-            if st.recv_len >= RECV_HIGH_WATER {
-                st.recv_paused = true;
-                continue;
+            if let Some(terminal) = lost {
+                c.shared.lock().terminal.get_or_insert(terminal);
+                c.shared.cond.notify_all();
+                progress = true;
             }
-            let mut delivered = false;
-            match c.conn.recv_stream(id).read(true) {
-                Ok(mut chunks) => {
-                    loop {
-                        if st.recv_len >= RECV_HIGH_WATER {
-                            st.recv_paused = true;
-                            break;
-                        }
-                        match chunks.next(usize::MAX) {
-                            Ok(Some(chunk)) => {
-                                st.recv_len += chunk.bytes.len();
-                                st.recv.push_back(chunk.bytes);
-                                delivered = true;
-                            }
-                            Ok(None) => {
-                                st.recv_fin = true;
-                                c.readable = false;
-                                delivered = true;
-                                break;
-                            }
-                            Err(ReadError::Blocked) => {
-                                c.readable = false;
-                                break;
-                            }
-                            Err(ReadError::Reset(code)) => {
-                                if st.terminal.is_none() {
-                                    st.terminal = Some(Terminal::Error(error::stream_reset(code)));
-                                }
-                                c.readable = false;
-                                delivered = true;
-                                break;
-                            }
-                        }
-                    }
-                    // Flow-control (MAX_STREAM_DATA) updates ride the next
-                    // flush_transmits pass.
-                    let _ = chunks.finalize();
-                    if delivered {
-                        c.shared.cond.notify_all();
-                    }
-                }
-                Err(ReadableError::ClosedStream | ReadableError::IllegalOrderedRead) => {
-                    c.readable = false;
-                }
-            }
-            progress |= delivered;
         }
         progress
+    }
+
+    /// Moves the data of one stream, all of it if `everything` is set.
+    fn drain_stream(c: &mut ConnDriver, id: StreamId, everything: bool) -> bool {
+        let mut st = c.shared.lock();
+        if st.recv_len >= RECV_HIGH_WATER && !everything {
+            st.recv_paused = true;
+            return false;
+        }
+        let mut delivered = false;
+        match c.conn.recv_stream(id).read(true) {
+            Ok(mut chunks) => {
+                loop {
+                    if st.recv_len >= RECV_HIGH_WATER && !everything {
+                        st.recv_paused = true;
+                        break;
+                    }
+                    match chunks.next(usize::MAX) {
+                        Ok(Some(chunk)) => {
+                            st.recv_len += chunk.bytes.len();
+                            st.recv.push_back(chunk.bytes);
+                            delivered = true;
+                        }
+                        Ok(None) => {
+                            st.recv_fin = true;
+                            c.readable = false;
+                            delivered = true;
+                            break;
+                        }
+                        Err(ReadError::Blocked) => {
+                            c.readable = false;
+                            break;
+                        }
+                        Err(ReadError::Reset(code)) => {
+                            if st.terminal.is_none() {
+                                st.terminal = Some(Terminal::Error(error::stream_reset(code)));
+                            }
+                            c.readable = false;
+                            delivered = true;
+                            break;
+                        }
+                    }
+                }
+                // Flow-control (MAX_STREAM_DATA) updates ride the next
+                // flush_transmits pass.
+                let _ = chunks.finalize();
+                if delivered {
+                    c.shared.cond.notify_all();
+                }
+            }
+            Err(ReadableError::ClosedStream | ReadableError::IllegalOrderedRead) => {
+                c.readable = false;
+            }
+        }
+        delivered
     }
 
     /// Sends every packet each connection wants on the wire right now.
@@ -483,7 +631,7 @@ impl Driver {
                 Err(err) => break Err(err),
             }
             handled += inbox.len();
-            let now = Instant::now();
+            let now = self.hub.now();
             if let Err(err) = inbox
                 .drain(..)
                 .try_for_each(|incoming| self.handle_datagram(now, incoming))
@@ -537,7 +685,9 @@ impl Driver {
             Ok((handle, conn)) => {
                 let shared = Arc::new(Shared::new());
                 shared.lock().retry_validated = retry_validated;
-                self.conns.push(ConnDriver::new(handle, conn, shared));
+                let handshake_by = now.checked_add(HANDSHAKE_LIMIT);
+                self.conns
+                    .push(ConnDriver::new(handle, conn, shared, handshake_by));
             }
             Err(err) => {
                 if let Some(t) = err.response {
@@ -604,7 +754,10 @@ pub(super) fn bind_endpoint(
     socket: UdpSocket,
     server_config: Option<Arc<ServerConfig>>,
 ) -> io::Result<(Endpoint, UdpIo, Waker)> {
-    let config = Arc::new(EndpointConfig::default());
+    let mut config = EndpointConfig::default();
+    // quinn also speaks six drafts of QUIC, which no peer of ours uses.
+    config.supported_versions(vec![QUIC_V1]);
+    let config = Arc::new(config);
     let max_udp_payload = usize::try_from(config.get_max_udp_payload_size())
         .unwrap_or(DATAGRAM_BUF)
         .min(DATAGRAM_BUF);
@@ -638,15 +791,16 @@ thread_local! {
 
 /// Spawns the driver thread and builds the shared endpoint handle.
 ///
-/// `conn` is the connection a client endpoint dialled, paired with the facade
-/// state its stream will use; a server endpoint passes `None` and accepts its
-/// connections as they arrive, sending Retry as `retry` directs.
+/// `conn` is the connection a client endpoint dialled, the facade state its
+/// stream will use, and how long the handshake may take; a server endpoint
+/// passes `None` and accepts its connections as they arrive, sending Retry as
+/// `retry` directs.
 pub(super) fn spawn_io(
     (endpoint, udp, waker): (Endpoint, UdpIo, Waker),
     role: Role,
     opens_stream: bool,
     retry: RetryPolicy,
-    conn: Option<(ConnectionHandle, Connection, Arc<Shared>)>,
+    conn: Option<(ConnectionHandle, Connection, Arc<Shared>, Duration)>,
 ) -> io::Result<Arc<Hub>> {
     let gso_segments = udp.gso_segments();
     let hub = Arc::new(Hub::new(waker, role, gso_segments));
@@ -654,7 +808,9 @@ pub(super) fn spawn_io(
         udp,
         endpoint,
         conns: conn
-            .map(|(handle, c, shared)| ConnDriver::new(handle, c, shared))
+            .map(|(handle, c, shared, limit)| {
+                ConnDriver::new(handle, c, shared, hub.now().checked_add(limit))
+            })
             .into_iter()
             .collect(),
         hub: Arc::clone(&hub),
@@ -674,8 +830,147 @@ pub(super) fn spawn_io(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{QuicConnector, QuicServerIdentity, QuicServerSetup};
     use super::*;
     use std::net::Ipv4Addr;
+
+    /// A quinn endpoint and its connection, without a socket.
+    struct Side {
+        endpoint: Endpoint,
+        address: SocketAddr,
+        conn: Option<(ConnectionHandle, Connection)>,
+    }
+
+    impl Side {
+        fn new(server: Option<Arc<ServerConfig>>, port: u16) -> Self {
+            let config = Arc::new(EndpointConfig::default());
+            Self {
+                endpoint: Endpoint::new(config, server, false, None),
+                address: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+                conn: None,
+            }
+        }
+
+        fn conn(&mut self) -> &mut Connection {
+            &mut self.conn.as_mut().expect("a connection").1
+        }
+
+        /// Everything this side wants to send now, one datagram per entry.
+        fn datagrams(&mut self, now: Instant) -> Vec<Vec<u8>> {
+            let Some((handle, conn)) = &mut self.conn else {
+                return Vec::new();
+            };
+            while let Some(event) = conn.poll_endpoint_events() {
+                if let Some(event) = self.endpoint.handle_event(*handle, event) {
+                    conn.handle_event(event);
+                }
+            }
+            let mut sent = Vec::new();
+            let mut buf = Vec::new();
+            while let Some(transmit) = conn.poll_transmit(now, 1, &mut buf) {
+                sent.push(buf[..transmit.size].to_vec());
+                buf.clear();
+            }
+            sent
+        }
+
+        fn receive(&mut self, now: Instant, from: SocketAddr, datagram: &[u8]) {
+            let mut buf = Vec::new();
+            let data = BytesMut::from(datagram);
+            match self.endpoint.handle(now, from, None, None, data, &mut buf) {
+                Some(DatagramEvent::NewConnection(incoming)) => {
+                    let accepted = self.endpoint.accept(incoming, now, &mut buf, None);
+                    self.conn = Some(accepted.expect("accept"));
+                }
+                Some(DatagramEvent::ConnectionEvent(_, event)) => self.conn().handle_event(event),
+                _ => {}
+            }
+        }
+    }
+
+    /// Delivers datagrams both ways until neither side has any left.
+    fn exchange(now: Instant, client: &mut Side, server: &mut Side) {
+        loop {
+            let (up, down) = (client.datagrams(now), server.datagrams(now));
+            if up.is_empty() && down.is_empty() {
+                return;
+            }
+            for datagram in up {
+                server.receive(now, client.address, &datagram);
+            }
+            for datagram in down {
+                client.receive(now, server.address, &datagram);
+            }
+        }
+    }
+
+    /// `finish` succeeds only because the driver sees the acknowledged FIN
+    /// before the close. A peer that closes at once sends both in one packet,
+    /// and quinn must report them in that order.
+    #[test]
+    fn an_acknowledged_fin_is_reported_before_the_close_in_the_same_packet() {
+        let setup = QuicServerSetup::server_first(&QuicServerIdentity::Ephemeral, None)
+            .expect("server setup");
+        let connector = QuicConnector::new(setup.certificate()).expect("connector");
+        let mut server = Side::new(Some(Arc::clone(&setup.config)), 4433);
+        let mut client = Side::new(None, 4434);
+        let now = Instant::now();
+        let dialled = client
+            .endpoint
+            .connect(now, connector.config, server.address, "localhost")
+            .expect("connect");
+        client.conn = Some(dialled);
+        exchange(now, &mut client, &mut server);
+
+        // The server opens the stream, as the daemon does, and both sides know it.
+        let id = server.conn().streams().open(Dir::Bi).expect("open");
+        server.conn().send_stream(id).write(b"hi").expect("write");
+        exchange(now, &mut client, &mut server);
+        assert_eq!(client.conn().streams().accept(Dir::Bi), Some(id));
+        while client.conn().poll().is_some() {}
+
+        client.conn().send_stream(id).finish().expect("finish");
+        for datagram in client.datagrams(now) {
+            server.receive(now, client.address, &datagram);
+        }
+        // No acknowledgement has left yet, so it goes with the close.
+        server
+            .conn()
+            .close(now, CloseReason::Finished.code(), Bytes::new());
+        let last = server.datagrams(now);
+        assert_eq!(
+            last.len(),
+            1,
+            "the acknowledgement must travel with the close"
+        );
+        client.receive(now, server.address, &last[0]);
+
+        let first = client.conn().poll();
+        assert!(
+            matches!(first, Some(Event::Stream(StreamEvent::Finished { id: done })) if done == id),
+            "{first:?}"
+        );
+        let second = client.conn().poll();
+        assert!(
+            matches!(second, Some(Event::ConnectionLost { .. })),
+            "{second:?}"
+        );
+    }
+
+    /// A slow peer that still takes data is not a stalled one, however long
+    /// the whole stream takes.
+    #[test]
+    fn a_stall_counts_from_the_last_stream_frame() {
+        let start = Instant::now();
+        let first = Stall::observe(None, 5, FINISH_STALL_LIMIT, start);
+        assert_eq!(first.deadline(), start + FINISH_STALL_LIMIT);
+
+        let later = start + FINISH_STALL_LIMIT / 2;
+        let silent = Stall::observe(Some(first), 5, FINISH_STALL_LIMIT, later);
+        assert_eq!(silent.deadline(), first.deadline());
+        let moving = Stall::observe(Some(first), 6, FINISH_STALL_LIMIT, later);
+        assert_eq!(moving.deadline(), later + FINISH_STALL_LIMIT);
+    }
 
     /// A send the kernel refuses (broadcast without `SO_BROADCAST`) must not
     /// end the driver. It is counted on the hub, its errno is traced once

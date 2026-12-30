@@ -170,6 +170,9 @@ mod daemon;
 pub mod daemon_stream;
 mod error;
 mod posix_path;
+/// The local connection between the QUIC front process and a session.
+#[cfg(all(unix, feature = "quic"))]
+pub mod quic_relay;
 mod systemd;
 
 /// Test-only accessors for the LSM-SECCOMP worker filter.

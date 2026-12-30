@@ -222,8 +222,9 @@ impl DaemonStreamWriter {
 /// Captures cloned read and write halves of the daemon socket. When the client
 /// adopts a daemon-advertised `MSG_IO_TIMEOUT`, the hook re-applies the value as
 /// the socket's read and write timeouts (both fds reference one kernel socket,
-/// so either updates the pair). Returns `None` for connect-program transports,
-/// which have no socket timeout to adjust.
+/// so either updates the pair). A QUIC stream has one timeout for both. Returns
+/// `None` for connect-program transports, which have no socket timeout to
+/// adjust.
 ///
 /// upstream: io.c:1380-1410 `set_io_timeout()` - the client-side effect of
 /// adopting a daemon `MSG_IO_TIMEOUT` (io.c:1862-1881 `read_a_msg()`).
@@ -233,6 +234,16 @@ pub(crate) fn build_io_timeout_reapply(
 ) -> Option<crate::server::IoTimeoutReapply> {
     let read_half = reader.try_clone_tcp();
     let write_half = writer.try_clone_tcp();
+    #[cfg(feature = "quic")]
+    if let DaemonStreamReader::Quic(stream) = reader {
+        let stream = stream.try_clone();
+        return Some(crate::server::IoTimeoutReapply(std::sync::Arc::new(
+            move |secs: u32| -> io::Result<()> {
+                stream.set_io_timeout((secs != 0).then(|| Duration::from_secs(u64::from(secs))));
+                Ok(())
+            },
+        )));
+    }
     if read_half.is_none() && write_half.is_none() {
         return None;
     }
@@ -258,8 +269,9 @@ pub(crate) fn build_io_timeout_reapply(
 /// returns at once and unwinds through the same path a dropped connection
 /// takes - which is what makes `--partial` / `--partial-dir` retention and
 /// temp-file cleanup identical on the signal path and the connection-loss
-/// path. Returns `None` for connect-program (pipe) transports, which own no
-/// socket to shut down.
+/// path. A QUIC stream is interrupted, which has the same effect. Returns
+/// `None` for connect-program (pipe) transports, which own no socket to shut
+/// down.
 ///
 /// upstream: io.c:898-899 polls `got_kill_signal` from `perform_io()` once its
 /// `poll()` returns; a multi-threaded process cannot rely on the signal
@@ -268,12 +280,22 @@ pub(crate) fn build_io_timeout_reapply(
 pub(crate) fn register_shutdown_wake(
     reader: &DaemonStreamReader,
 ) -> Option<crate::signal::IoWakerGuard> {
+    #[cfg(feature = "quic")]
+    if let DaemonStreamReader::Quic(stream) = reader {
+        return register_quic_wake(stream.try_clone());
+    }
     let socket = reader.try_clone_tcp()?;
     crate::signal::register_io_waker(std::sync::Arc::new(move || {
         // Best-effort: the peer may already have closed the connection, in
         // which case shutdown(2) reports ENOTCONN and there is nothing to wake.
         let _ = socket.shutdown(std::net::Shutdown::Both);
     }))
+}
+
+/// Lets a signal interrupt every blocked call on `stream`.
+#[cfg(feature = "quic")]
+fn register_quic_wake(stream: rsync_io::quic::QuicStream) -> Option<crate::signal::IoWakerGuard> {
+    crate::signal::register_io_waker(std::sync::Arc::new(move || stream.interrupt()))
 }
 
 /// The connect-phase and per-I/O timeouts for a daemon connection.
@@ -369,7 +391,7 @@ pub(crate) fn open_daemon_stream(
         // (design: `docs/design/quic-transport-policy.md`, Decision D, "No
         // silent downgrade").
         #[cfg(feature = "quic")]
-        Transport::Quic => open_quic_daemon_stream(addr, address_mode, quic, role),
+        Transport::Quic => open_quic_daemon_stream(addr, timeouts, address_mode, quic, role),
     }
 }
 
@@ -384,10 +406,12 @@ pub(crate) fn open_daemon_stream(
 ///
 /// Any dial or handshake failure - unreachable endpoint, certificate rejection,
 /// or ALPN mismatch - maps to `RERR_STARTCLIENT` (exit 5). This is an interim
-/// mapping. Crucially it is an error, never a TCP fallback.
+/// mapping. Crucially it is an error, never a TCP fallback. Only an expired
+/// `--contimeout` has its own code, as over TCP.
 #[cfg(feature = "quic")]
 fn open_quic_daemon_stream(
     addr: &DaemonAddress,
+    timeouts: DaemonConnectTimeouts,
     address_mode: AddressMode,
     quic: &QuicDialParams,
     role: Role,
@@ -432,36 +456,50 @@ fn open_quic_daemon_stream(
     // `--quic-cipher` restricts the client's negotiable TLS 1.3 suite family;
     // unset keeps the CPU-adaptive default (AES-first on hardware AES,
     // byte-identical to today, else ChaCha20-first).
-    let connector =
+    let mut connector =
         QuicConnector::with_trust_tuned_client_auth(trust, tuning, client_auth, quic.cipher)
             .map_err(|error| quic_dial_error(addr, &error.to_string()))?;
+    if let Some(limit) = timeouts.connect {
+        connector = connector.with_handshake_limit(limit);
+    }
 
     let candidates = resolve_daemon_addresses(addr, address_mode, role)?;
     let server_name = addr.host();
-    let mut last_error: Option<io::Error> = None;
-    for candidate in candidates {
-        // The daemon is server-speaks-first: it opens the bidirectional stream
-        // and writes the `@RSYNCD:` greeting before the client sends anything,
-        // so the client accepts that stream rather than opening its own (which
-        // would deadlock - a QUIC stream is invisible to its peer until a frame
-        // is sent on it). Pairs with the daemon's
-        // `QuicAcceptor::from_socket_server_first`.
-        match connector.connect_server_first(candidate, server_name) {
-            Ok(stream) => {
-                // Names the 1-RTT suite so `--quic-cipher` can be checked
-                // against what the handshake actually chose.
-                if let Some(suite) = stream.negotiated_cipher_suite() {
-                    logging::debug_log!(Connect, 1, "quic: negotiated cipher suite {suite:?}");
-                }
-                return Ok(DaemonStream::quic(stream));
-            }
-            Err(error) => last_error = Some(error),
-        }
+    // The daemon is server-speaks-first: it opens the bidirectional stream
+    // and writes the `@RSYNCD:` greeting before the client sends anything, so
+    // the client accepts that stream rather than opening its own (which would
+    // deadlock - a QUIC stream is invisible to its peer until a frame is sent
+    // on it). Pairs with the daemon's `QuicAcceptor::from_socket_server_first`.
+    let stream = direct::try_candidates(&candidates, timeouts.connect, |candidate| {
+        connector.connect_server_first(candidate, server_name)
+    })
+    .map_err(|failures| quic_connect_failure(addr, timeouts.connect, &failures, role))?;
+    // Names the 1-RTT suite so `--quic-cipher` can be checked against what the
+    // handshake actually chose.
+    if let Some(suite) = stream.negotiated_cipher_suite() {
+        logging::debug_log!(Connect, 1, "quic: negotiated cipher suite {suite:?}");
     }
-    let error = last_error
-        .expect("resolve_daemon_addresses guarantees at least one candidate")
-        .to_string();
-    Err(quic_dial_error(addr, &error))
+    stream.set_io_timeout(timeouts.io);
+    Ok(DaemonStream::quic(stream))
+}
+
+/// Maps the failed dials of every address to one [`ClientError`]; the last one
+/// speaks for all.
+///
+/// upstream: socket.c:open_socket_out() - an expired `--contimeout` ends the
+/// run at once with exit_cleanup(RERR_CONTIMEOUT).
+#[cfg(feature = "quic")]
+fn quic_connect_failure(
+    addr: &DaemonAddress,
+    connect_timeout: Option<Duration>,
+    failures: &[(SocketAddr, io::Error)],
+    role: Role,
+) -> ClientError {
+    let (_, error) = failures.last().expect("a failed dial has an error");
+    if connect_timeout.is_some() && error.kind() == io::ErrorKind::TimedOut {
+        return super::super::connect_timeout_error(role);
+    }
+    quic_dial_error(addr, &error.to_string())
 }
 
 /// Maps a QUIC dial/handshake failure to a [`ClientError`] with exit code
@@ -659,10 +697,10 @@ impl DaemonStream {
         }
     }
 
-    /// Configures TCP-specific socket options for the transfer phase.
+    /// Configures the stream for the transfer phase.
     ///
-    /// Sets TCP_NODELAY and applies read/write timeouts. No-op for
-    /// non-TCP transports (connect programs).
+    /// Sets TCP_NODELAY on a TCP socket, and the I/O timeout on a TCP socket or
+    /// QUIC stream. No-op for connect programs.
     pub(crate) fn configure_transfer_options(
         &self,
         nodelay: bool,
@@ -674,6 +712,10 @@ impl DaemonStream {
             }
             stream.set_read_timeout(timeout)?;
             stream.set_write_timeout(timeout)?;
+        }
+        #[cfg(feature = "quic")]
+        if let Self::Quic(stream) = self {
+            stream.set_io_timeout(timeout);
         }
         Ok(())
     }
@@ -703,9 +745,18 @@ impl DaemonStreamGuard {
     ///
     /// Returns the child's wait result, or `None` when the guard owns no child.
     ///
+    /// A QUIC connection ends here: the peer acknowledges the last bytes. A
+    /// signal also ends that wait.
+    ///
     /// upstream: socket.c:1117-1147 `sock_exec()` forks the connect program and
     /// never signals it; the child ends when the socket closes.
     pub(crate) fn finish(mut self) -> Option<io::Result<std::process::ExitStatus>> {
+        #[cfg(feature = "quic")]
+        if let Self::Quic(shutdown) = &self {
+            let _wake = register_quic_wake(shutdown.stream());
+            drop(self);
+            return None;
+        }
         let Self::Child(child) = &mut self else {
             return None;
         };
@@ -854,6 +905,87 @@ mod quic_connect_tests {
             &quic,
             Role::PreForkReceiver,
         )
+    }
+
+    /// `--timeout` reaches a QUIC stream before the transfer, and the daemon's
+    /// `timeout` setting replaces it during the transfer (upstream:
+    /// io.c:read_a_msg(), MSG_IO_TIMEOUT). Neither had any effect.
+    #[test]
+    fn a_quic_stream_follows_both_timeouts() {
+        let acceptor = bind_server_first("127.0.0.1:0");
+        let port = acceptor.local_addr().expect("local addr").port();
+        let (_dir, ca_path) = write_ca_pem(acceptor.certificate().as_ref());
+        let server = thread::spawn(move || {
+            let mut stream = acceptor.accept().expect("accept");
+            stream.write_all(b"x").expect("server write");
+            stream
+        });
+        let stream = dial(&quic_addr(port), Some(ca_path)).expect("dial");
+        let _server = server.join().expect("server thread");
+
+        let nine = Duration::from_secs(9);
+        stream
+            .configure_transfer_options(true, Some(nine))
+            .expect("options");
+        let (reader, writer, _guard) = stream.split().expect("split");
+        let limit = |reader: &DaemonStreamReader| match reader {
+            DaemonStreamReader::Quic(stream) => stream.io_timeout(),
+            _ => panic!("not a QUIC stream"),
+        };
+        assert_eq!(limit(&reader), Some(nine));
+
+        let adopt = build_io_timeout_reapply(&reader, &writer).expect("a QUIC stream can adopt");
+        (adopt.0)(4).expect("adopt");
+        assert_eq!(limit(&reader), Some(Duration::from_secs(4)));
+    }
+
+    /// upstream: socket.c:open_socket_out() - an expired `--contimeout` is
+    /// RERR_CONTIMEOUT (35). Every other failed dial keeps exit code 5.
+    #[test]
+    fn an_expired_contimeout_has_its_own_exit_code() {
+        let addr = quic_addr(873);
+        let failure = |kind: io::ErrorKind| {
+            let candidate = SocketAddr::from(([127, 0, 0, 1], 873));
+            vec![(candidate, io::Error::from(kind))]
+        };
+        let limit = Some(Duration::from_secs(3));
+        for (limit, kind, code) in [
+            (limit, io::ErrorKind::TimedOut, 35),
+            (None, io::ErrorKind::TimedOut, 5),
+            (limit, io::ErrorKind::ConnectionReset, 5),
+        ] {
+            let error = quic_connect_failure(&addr, limit, &failure(kind), Role::PreForkReceiver);
+            assert_eq!(error.exit_code(), code, "{limit:?} {kind:?}");
+        }
+    }
+
+    /// The first Ctrl-C only sets a flag; the blocked read must be released
+    /// for the transfer to see it. Without the hook the client waited until
+    /// the peer sent something or the connection timed out.
+    #[test]
+    fn a_signal_releases_a_blocked_quic_read() {
+        let acceptor = bind_server_first("127.0.0.1:0");
+        let port = acceptor.local_addr().expect("local addr").port();
+        let (_dir, ca_path) = write_ca_pem(acceptor.certificate().as_ref());
+        let server = thread::spawn(move || {
+            let mut stream = acceptor.accept().expect("accept");
+            stream.write_all(b"x").expect("server write");
+            stream
+        });
+        let stream = dial(&quic_addr(port), Some(ca_path)).expect("dial");
+        let _silent = server.join().expect("server thread");
+        let (mut reader, writer, guard) = stream.split().expect("split");
+        let mut buf = [0u8; 1];
+        reader.read_exact(&mut buf).expect("first byte");
+
+        let wake = register_shutdown_wake(&reader).expect("a QUIC stream can be woken");
+        let blocked = thread::spawn(move || reader.read(&mut buf));
+        crate::signal::wake_blocked_io();
+        let read = blocked.join().expect("reader thread");
+        assert_eq!(read.expect("end of file"), 0);
+        drop(wake);
+        drop(writer);
+        assert!(guard.finish().is_none(), "no child to wait for");
     }
 
     /// End to end over the loopback fixture: `--quic-ca` (the acceptor's

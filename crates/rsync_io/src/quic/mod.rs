@@ -81,7 +81,8 @@ pub use admission::{
 };
 pub use cipher::QuicCipher;
 use cipher::client_provider;
-use driver::{Role, bind_endpoint, spawn_io};
+pub use driver::FINISH_STALL_LIMIT;
+use driver::{HANDSHAKE_LIMIT, Role, bind_endpoint, spawn_io};
 use tuning::build_transport_config;
 pub use tuning::{CongestionAlgorithm, QuicTransportTuning};
 
@@ -99,7 +100,7 @@ pub const ALPN_RSYNC: &[u8] = b"rsync";
 const SEND_CAP: usize = 4 * 1024 * 1024;
 /// Driver-to-facade receive high-water mark; the driver stops draining the
 /// QUIC stream (letting flow control throttle the peer) until the facade
-/// consumes down to half of this.
+/// consumes down to half of this. Data of a connection that ended passes it.
 const RECV_HIGH_WATER: usize = 4 * 1024 * 1024;
 /// Upper bound on one blocking `recv_from`; bounds recovery from a lost wake
 /// datagram without relying on it for correctness.
@@ -130,10 +131,11 @@ fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
 /// How the connection ended, recorded once by the driver.
 #[derive(Clone, Debug)]
 enum Terminal {
-    /// Application close with error code 0 (or our own local close): the
-    /// session ended cleanly, mirroring how a TCP transport treats a clean
-    /// close.
-    Clean,
+    /// Close with code 0, by the peer or by us. The peer sends it once its
+    /// stream is finished; the FIN, never the close, ends the stream.
+    Closed,
+    /// A signal ended the session; see [`QuicStream::interrupt`].
+    Interrupted,
     /// Any other connection loss, classified so the surfaced `io::Error`
     /// carries the `ErrorKind`/tag `core::ExitCode::from_io_error` maps to the
     /// parity exit code (see [`error`]).
@@ -144,11 +146,11 @@ impl Terminal {
     fn from_loss(reason: &ConnectionError) -> Self {
         match reason {
             ConnectionError::ApplicationClosed(close)
-                if close.error_code == VarInt::from_u32(0) =>
+                if close.error_code == error::CloseReason::Finished.code() =>
             {
-                Self::Clean
+                Self::Closed
             }
-            ConnectionError::LocallyClosed => Self::Clean,
+            ConnectionError::LocallyClosed => Self::Closed,
             other => Self::Error(error::connection_fault(other)),
         }
     }
@@ -179,10 +181,13 @@ struct State {
     send: VecDeque<u8>,
     /// Facade requested FIN after the buffered bytes.
     send_fin: bool,
-    /// FIN fully acknowledged by the peer (or the stream was stopped).
+    /// Our FIN and every byte before it were acknowledged by the peer.
     send_finished: bool,
     /// Peer stopped reading our stream; further writes fail.
     send_stopped: bool,
+    /// The stream ends soon, so a peer that takes no data for this long is
+    /// given up; see [`QuicStream::limit_stall`].
+    stall_limit: Option<Duration>,
     /// Facade requested a graceful connection close.
     close_requested: bool,
     /// Last facade handle dropped; close the connection.
@@ -194,6 +199,10 @@ struct State {
     /// The client's address was validated by a stateless Retry before the
     /// server accepted the connection.
     retry_validated: bool,
+    /// The `--timeout` in force; see [`QuicStream::set_io_timeout`].
+    io_timeout: Option<Duration>,
+    /// When a read or write last moved data. Kept only for `io_timeout`.
+    last_io: Option<Instant>,
     /// How the connection ended, if it has.
     terminal: Option<Terminal>,
     /// The connection has drained, or the driver thread exited.
@@ -234,12 +243,15 @@ struct HubState {
     /// Server connections whose stream is ready, awaiting
     /// [`QuicAcceptor::accept`].
     queue: VecDeque<Arc<Shared>>,
-    /// The acceptor was dropped: no further connection will be accepted.
+    /// The acceptor was stopped: no further connection will be accepted.
     accept_closed: bool,
     /// The driver thread has exited.
     driver_exited: bool,
     /// Why the driver exited, when it failed rather than finished.
     fault: Option<error::TransportFault>,
+    /// The latest `clock_ahead` that the driver has fully worked with.
+    #[cfg(test)]
+    clock_seen: Duration,
 }
 
 /// One endpoint's driver: its wake socket, thread handle, and accept queue.
@@ -258,6 +270,13 @@ struct Hub {
     gso_traced: AtomicUsize,
     /// Transmits the kernel refused; see [`udp::SendErrors`].
     send_errors: Mutex<udp::SendErrors>,
+    /// How far the tests have moved the driver's clock ahead.
+    #[cfg(test)]
+    clock_ahead: Mutex<Duration>,
+    /// Makes the facade move the clock instead of waiting, and refuse a wait
+    /// without a limit, so that a test of `io_timeout` never waits.
+    #[cfg(test)]
+    facade_skips_time: std::sync::atomic::AtomicBool,
     /// Transmits the driver sent as multi-datagram GSO trains.
     #[cfg(test)]
     gso_trains: AtomicUsize,
@@ -275,7 +294,50 @@ impl Hub {
             gso_traced: AtomicUsize::new(gso_segments),
             send_errors: Mutex::new(udp::SendErrors::default()),
             #[cfg(test)]
+            clock_ahead: Mutex::new(Duration::ZERO),
+            #[cfg(test)]
+            facade_skips_time: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
             gso_trains: AtomicUsize::new(0),
+        }
+    }
+
+    /// The driver's clock. Every limit of the driver reads it.
+    #[cfg(not(test))]
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    #[cfg(test)]
+    fn now(&self) -> Instant {
+        Instant::now() + self.clock_ahead()
+    }
+
+    #[cfg(test)]
+    fn clock_ahead(&self) -> Duration {
+        *self.clock_ahead.lock().expect("clock")
+    }
+
+    /// Records that the driver has applied every limit at `ahead`.
+    #[cfg(test)]
+    fn clock_was_used(&self, ahead: Duration) {
+        self.lock().clock_seen = ahead;
+        self.cond.notify_all();
+    }
+
+    /// Moves the driver's clock ahead and waits until the driver has applied
+    /// every limit at the new time.
+    #[cfg(test)]
+    fn advance_clock(&self, by: Duration) {
+        let ahead = {
+            let mut clock = self.clock_ahead.lock().expect("clock");
+            *clock += by;
+            *clock
+        };
+        self.signal();
+        let mut hub = self.lock();
+        while hub.clock_seen < ahead && !hub.driver_exited {
+            hub = self.cond.wait(hub).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
@@ -328,6 +390,64 @@ impl Io {
         self.hub.signal();
     }
 
+    /// Records that data has moved, if somebody asks for it.
+    fn mark_io(&self, st: &mut State) {
+        if st.io_timeout.is_some() {
+            st.last_io = Some(self.hub.now());
+        }
+    }
+
+    /// Waits until the driver has news for a read or write that cannot go on,
+    /// but only until nothing has moved in either direction for `io_timeout`.
+    /// `since` is when this call began to wait.
+    ///
+    /// upstream: io.c:check_timeout() compares MAX(last_io_out, last_io_in).
+    fn wait_for_peer<'a>(
+        &self,
+        st: MutexGuard<'a, State>,
+        since: &mut Option<Instant>,
+    ) -> io::Result<MutexGuard<'a, State>> {
+        let now = self.hub.now();
+        let since = *since.get_or_insert(now);
+        let idle_since = st.last_io.map_or(since, |at| at.max(since));
+        let deadline = st
+            .io_timeout
+            .and_then(|limit| Some((limit, idle_since.checked_add(limit)?)));
+        let Some((limit, deadline)) = deadline else {
+            #[cfg(test)]
+            assert!(
+                !self.hub.facade_skips_time.load(Ordering::Relaxed),
+                "this wait has no limit"
+            );
+            return Ok(self.shared.wait(st));
+        };
+        if now >= deadline {
+            let text = format!("io timeout after {} seconds -- exiting", limit.as_secs());
+            return Err(io::Error::new(io::ErrorKind::TimedOut, text));
+        }
+        let left = deadline - now;
+        #[cfg(test)]
+        if self.hub.facade_skips_time.load(Ordering::Relaxed) {
+            *self.hub.clock_ahead.lock().expect("clock") += left;
+            return Ok(st);
+        }
+        let (st, _) = self
+            .shared
+            .cond
+            .wait_timeout(st, left)
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok(st)
+    }
+
+    /// Ends the connection for this side now, without waiting.
+    fn end_now(&self, terminal: Terminal) {
+        let mut st = self.shared.lock();
+        st.terminal.get_or_insert(terminal);
+        st.close_requested = true;
+        self.shared.cond.notify_all();
+        self.signal();
+    }
+
     /// Traces what the driver observed on its socket: a GSO fallback, and
     /// each send errno the first time it occurs. Debug events raised on the
     /// driver thread never reach the output, so the facade thread reports
@@ -374,7 +494,7 @@ fn wait_stream(io: &Arc<Io>) -> io::Result<QuicStream> {
             return Ok(QuicStream { io: Arc::clone(io) });
         }
         match &st.terminal {
-            Some(Terminal::Clean) => {
+            Some(Terminal::Closed | Terminal::Interrupted) => {
                 return Err(io::Error::new(
                     io::ErrorKind::NotConnected,
                     "connection closed before a stream was established",
@@ -529,7 +649,14 @@ impl QuicServerSetup {
         ));
         // The daemon's own endpoint takes env/default tuning; client `--quic-*`
         // flags configure the client endpoint, never the server's.
-        server_config.transport_config(build_transport_config(QuicTransportTuning::default())?);
+        let peer_streams = u32::from(!opens_stream);
+        server_config.transport_config(build_transport_config(
+            QuicTransportTuning::default(),
+            peer_streams,
+        )?);
+        // `hosts allow` judges the address of the handshake, so the client may
+        // not move to another one afterwards.
+        server_config.migration(false);
         IncomingLimits::default().apply(&mut server_config);
         Ok(Self {
             certificate,
@@ -715,7 +842,8 @@ impl QuicAcceptor {
     ///
     /// May be called any number of times: each call yields the next
     /// connection, in the order their streams became ready. Fails once the
-    /// driver thread has exited (a socket failure).
+    /// driver thread has exited: after a socket failure, or when the last
+    /// connection has ended after [`QuicAcceptor::stop_accepting`].
     ///
     /// # Errors
     ///
@@ -746,10 +874,13 @@ impl QuicAcceptor {
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }
-}
 
-impl Drop for QuicAcceptor {
-    fn drop(&mut self) {
+    /// Stops taking connections; the accepted ones go on.
+    ///
+    /// New clients are refused, and a connection that no
+    /// [`QuicAcceptor::accept`] has returned is closed. Dropping the acceptor
+    /// does the same.
+    pub fn stop_accepting(&self) {
         let queued = {
             let mut hub = self.hub.lock();
             hub.accept_closed = true;
@@ -759,6 +890,18 @@ impl Drop for QuicAcceptor {
         // because nobody accepted them.
         drop(queued);
         self.hub.signal();
+    }
+
+    /// Whether [`QuicAcceptor::stop_accepting`] has not been called.
+    #[must_use]
+    pub fn is_accepting(&self) -> bool {
+        !self.hub.lock().accept_closed
+    }
+}
+
+impl Drop for QuicAcceptor {
+    fn drop(&mut self) {
+        self.stop_accepting();
     }
 }
 
@@ -802,6 +945,7 @@ impl std::fmt::Debug for QuicTrust {
 /// with (an exact pin or a root store - see [`QuicTrust`]).
 pub struct QuicConnector {
     config: ClientConfig,
+    handshake_limit: Duration,
 }
 
 impl QuicConnector {
@@ -903,8 +1047,21 @@ impl QuicConnector {
         let mut config = ClientConfig::new(Arc::new(
             QuicClientConfig::try_from(client_crypto).map_err(io_err)?,
         ));
-        config.transport_config(build_transport_config(tuning)?);
-        Ok(Self { config })
+        // The daemon opens the stream; see `connect_server_first`.
+        config.transport_config(build_transport_config(tuning, 1)?);
+        Ok(Self {
+            config,
+            handshake_limit: HANDSHAKE_LIMIT,
+        })
+    }
+
+    /// Limits how long [`QuicConnector::connect`] and
+    /// [`QuicConnector::connect_server_first`] may take, `--contimeout`. The
+    /// default is 30 seconds.
+    #[must_use]
+    pub fn with_handshake_limit(mut self, limit: Duration) -> Self {
+        self.handshake_limit = limit;
+        self
     }
 
     /// Connects to `addr`, validating the peer as `server_name`, and opens the
@@ -946,6 +1103,11 @@ impl QuicConnector {
         server_name: &str,
         opens_stream: bool,
     ) -> io::Result<QuicStream> {
+        wait_stream(&self.dial(addr, server_name, opens_stream)?)
+    }
+
+    /// Starts the handshake.
+    fn dial(&self, addr: SocketAddr, server_name: &str, opens_stream: bool) -> io::Result<Arc<Io>> {
         let bind_ip: IpAddr = match addr {
             SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
@@ -962,9 +1124,9 @@ impl QuicConnector {
             Role::Client,
             opens_stream,
             RetryPolicy::Never,
-            Some((handle, conn, Arc::clone(&shared))),
+            Some((handle, conn, Arc::clone(&shared), self.handshake_limit)),
         )?;
-        wait_stream(&Arc::new(Io { shared, hub }))
+        Ok(Arc::new(Io { shared, hub }))
     }
 }
 
@@ -985,17 +1147,18 @@ pub struct QuicStream {
 
 impl QuicStream {
     /// Signals end-of-stream to the peer and blocks until every written byte
-    /// has been acknowledged (or the peer stopped the stream).
+    /// has been acknowledged.
     ///
     /// The driver thread keeps transmitting and retransmitting while this
     /// blocks, so acknowledgement arrives without the peer having to issue
-    /// blocking calls of its own. A clean connection close from the peer also
-    /// counts as success, because the final ACK and a CONNECTION_CLOSE frame
-    /// can race.
+    /// blocking calls of its own. A peer that closes at once still
+    /// acknowledges: its close frame travels with the last ACK.
     ///
     /// # Errors
     ///
-    /// Returns the stream's terminal fault, or an error when the driver has gone away.
+    /// Returns the stream's terminal fault, or an error when the peer stopped
+    /// the stream or closed before it had all of it, or the driver has gone
+    /// away.
     pub fn finish(&mut self) -> io::Result<()> {
         let shared = &self.io.shared;
         let mut st = shared.lock();
@@ -1005,9 +1168,12 @@ impl QuicStream {
             if st.send_finished {
                 return Ok(());
             }
+            if st.send_stopped {
+                return Err(stopped_by_peer());
+            }
             match &st.terminal {
-                Some(Terminal::Clean) => return Ok(()),
-                Some(Terminal::Error(fault)) => return Err(fault.to_io_error()),
+                Some(Terminal::Closed | Terminal::Interrupted) => return Err(disconnected()),
+                Some(Terminal::Error(fault)) => return Err(fault.to_stream_error()),
                 None => {}
             }
             if st.drained {
@@ -1031,6 +1197,23 @@ impl QuicStream {
         Self {
             io: Arc::clone(&self.io),
         }
+    }
+
+    /// Limits how long a read or write may wait while nothing moves in either
+    /// direction, `--timeout`. `None` waits forever.
+    ///
+    /// The error has the kind `TimedOut`. Keep-alive packets of QUIC do not
+    /// count: they show that the peer's host is there, not that its rsync goes
+    /// on. A wait that has begun follows the new limit.
+    pub fn set_io_timeout(&self, limit: Option<Duration>) {
+        self.io.shared.lock().io_timeout = limit;
+        self.io.shared.cond.notify_all();
+    }
+
+    /// The limit set by [`QuicStream::set_io_timeout`].
+    #[must_use]
+    pub fn io_timeout(&self) -> Option<Duration> {
+        self.io.shared.lock().io_timeout
     }
 
     /// Returns the remote peer's address for this connection.
@@ -1096,8 +1279,39 @@ impl QuicStream {
         }
     }
 
-    /// Gracefully closes the connection (application error code 0) and blocks
-    /// until it has drained (and, on a client, until the driver thread exited).
+    /// Limits how long the peer may take no data from now on, as
+    /// [`QuicStream::finish`] does with [`FINISH_STALL_LIMIT`].
+    ///
+    /// For a relay whose source has ended: a blocked write must not keep it
+    /// for as long as the peer likes.
+    pub fn limit_stall(&self, limit: Duration) {
+        self.io.shared.lock().stall_limit = Some(limit);
+        self.io.signal();
+    }
+
+    /// Cuts the connection at once, without waiting.
+    ///
+    /// Every blocked or later read and write on any handle fails, and the peer
+    /// sees the connection as cut unless [`QuicStream::finish`] had succeeded.
+    pub fn abort(&self) {
+        self.io.end_now(Terminal::Error(error::aborted_here()));
+    }
+
+    /// Cuts the connection at once because a signal ends the program.
+    ///
+    /// Blocked and later calls on any handle return as after `shutdown(2)` of
+    /// both halves of a TCP socket: a read reports end of file and a write a
+    /// broken pipe. An interrupted transfer then ends in the same way on both
+    /// transports.
+    pub fn interrupt(&self) {
+        self.io.end_now(Terminal::Interrupted);
+    }
+
+    /// Closes the connection and blocks until it has drained (and, on a
+    /// client, until the driver thread exited).
+    ///
+    /// Without a [`QuicStream::finish`] that succeeded before, the peer sees
+    /// the connection as cut.
     pub fn close(self) {
         {
             let shared = &self.io.shared;
@@ -1112,6 +1326,17 @@ impl QuicStream {
     }
 }
 
+/// The error of a write that nobody will read because the connection is
+/// closed, a broken pipe as on TCP.
+fn disconnected() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "connection closed")
+}
+
+/// The error of a write after the peer's STOP_SENDING.
+fn stopped_by_peer() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "stream stopped by peer")
+}
+
 impl Read for QuicStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {
@@ -1119,6 +1344,7 @@ impl Read for QuicStream {
         }
         let shared = &self.io.shared;
         let mut st = shared.lock();
+        let mut since = None;
         loop {
             if !st.recv.is_empty() {
                 let mut copied = 0;
@@ -1140,21 +1366,22 @@ impl Read for QuicStream {
                     st.recv_paused = false;
                     self.io.signal();
                 }
+                self.io.mark_io(&mut st);
                 return Ok(copied);
             }
             if st.recv_fin {
                 return Ok(0);
             }
             match &st.terminal {
-                // Clean close is end-of-session, mirroring a TCP clean close.
-                Some(Terminal::Clean) => return Ok(0),
-                Some(Terminal::Error(fault)) => return Err(fault.to_io_error()),
+                Some(Terminal::Closed) => return Err(error::closed_early().to_stream_error()),
+                Some(Terminal::Interrupted) => return Ok(0),
+                Some(Terminal::Error(fault)) => return Err(fault.to_stream_error()),
                 None => {}
             }
             if st.drained {
                 return Err(error::driver_gone("driver exited mid-stream"));
             }
-            st = shared.wait(st);
+            st = self.io.wait_for_peer(st, &mut since)?;
         }
     }
 }
@@ -1167,24 +1394,19 @@ impl Write for QuicStream {
         self.io.trace_udp_events();
         let shared = &self.io.shared;
         let mut st = shared.lock();
+        let mut since = None;
         loop {
             if let Some(terminal) = &st.terminal {
                 return Err(match terminal {
-                    // A clean peer close mid-write is a broken pipe, as on TCP.
-                    Terminal::Clean => {
-                        io::Error::new(io::ErrorKind::BrokenPipe, "connection closed")
-                    }
+                    Terminal::Closed | Terminal::Interrupted => disconnected(),
                     // A faulted close keeps its classification (timeout stays a
                     // timeout, a protocol failure stays a protocol failure)
                     // instead of collapsing every write failure to BrokenPipe.
-                    Terminal::Error(fault) => fault.to_io_error(),
+                    Terminal::Error(fault) => fault.to_stream_error(),
                 });
             }
             if st.send_stopped {
-                return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "stream stopped by peer",
-                ));
+                return Err(stopped_by_peer());
             }
             if st.send_fin {
                 return Err(io::Error::new(
@@ -1196,13 +1418,14 @@ impl Write for QuicStream {
             if space > 0 {
                 let take = space.min(buf.len());
                 st.send.extend(buf[..take].iter().copied());
+                self.io.mark_io(&mut st);
                 self.io.signal();
                 return Ok(take);
             }
             if st.drained {
                 return Err(error::driver_gone("driver exited mid-stream"));
             }
-            st = shared.wait(st);
+            st = self.io.wait_for_peer(st, &mut since)?;
         }
     }
 
@@ -1227,9 +1450,20 @@ impl std::fmt::Debug for QuicStream {
 /// alongside independent read/write handles cloned from the same stream - gives
 /// those handles simple `Drop`s (a reference-count decrement) while still
 /// guaranteeing the last written bytes reach the peer before the close, exactly
-/// as a TCP socket flushes its send buffer on close.
+/// as a TCP socket flushes its send buffer on close. The wait has a bound: a
+/// peer that is there but takes no more data is given up after a minute.
 pub struct QuicShutdown {
     io: Arc<Io>,
+}
+
+impl QuicShutdown {
+    /// A handle to the stream that this guard ends.
+    #[must_use]
+    pub fn stream(&self) -> QuicStream {
+        QuicStream {
+            io: Arc::clone(&self.io),
+        }
+    }
 }
 
 impl Drop for QuicShutdown {
@@ -1241,11 +1475,12 @@ impl Drop for QuicShutdown {
             let mut st = shared.lock();
             st.send_fin = true;
             self.io.signal();
-            while !st.send_finished && st.terminal.is_none() && !st.drained {
+            while !(st.send_finished || st.send_stopped || st.terminal.is_some() || st.drained) {
                 st = shared.wait(st);
             }
         }
-        // Graceful close (application error code 0); wait until it has drained.
+        // The driver closes with code 0 if the FIN was acknowledged; wait until
+        // the connection has drained.
         {
             let mut st = shared.lock();
             st.close_requested = true;
@@ -1299,6 +1534,12 @@ mod tests {
         assert_eq!(ALPN_RSYNC, b"rsync");
     }
 
+    /// Waits for the peer's FIN. A server that closes before it has the FIN
+    /// makes the client's `finish` fail.
+    fn wait_for_fin(stream: &mut QuicStream) {
+        assert_eq!(stream.read(&mut [0u8; 1]).expect("read to FIN"), 0);
+    }
+
     /// Drives one `ping`/`pong` round trip against `acceptor`, pinning the
     /// client to `cert`. Proves the acceptor's presented certificate is the
     /// one under test and the byte pipe works end to end.
@@ -1311,6 +1552,7 @@ mod tests {
             assert_eq!(&buf, b"ping");
             stream.write_all(b"pong").expect("write");
             stream.finish().expect("finish");
+            wait_for_fin(&mut stream);
         });
 
         let connector = QuicConnector::new(&cert).expect("build connector");
@@ -1345,6 +1587,7 @@ mod tests {
             assert_eq!(&buf, b"ping");
             stream.write_all(b"pong").expect("write");
             stream.finish().expect("finish");
+            wait_for_fin(&mut stream);
         });
 
         let connector = QuicConnector::with_trust_tuned_client_auth(
@@ -1751,6 +1994,469 @@ mod tests {
         assert_eq!(&buf, b"ok");
         stream.close();
         server.join().expect("server thread");
+    }
+
+    /// A connected pair as the daemon and its client build it: the server
+    /// opened the stream and has sent `greeting`, which the client has read.
+    fn greeted_pair(greeting: &[u8]) -> (QuicStream, QuicStream) {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let acceptor =
+            QuicAcceptor::from_socket_server_first(socket, &QuicServerIdentity::Ephemeral)
+                .expect("bind acceptor");
+        let connector = QuicConnector::new(acceptor.certificate()).expect("connector");
+        greet(&acceptor, &connector, greeting)
+    }
+
+    /// Dials `acceptor` with `connector`, sends `greeting` and reads it;
+    /// returns the server's and the client's stream.
+    fn greet(
+        acceptor: &QuicAcceptor,
+        connector: &QuicConnector,
+        greeting: &[u8],
+    ) -> (QuicStream, QuicStream) {
+        let addr = acceptor.local_addr().expect("local addr");
+        thread::scope(|scope| {
+            let dial = scope.spawn(|| {
+                let mut client = connector
+                    .connect_server_first(addr, "localhost")
+                    .expect("connect");
+                let mut got = vec![0u8; greeting.len()];
+                client.read_exact(&mut got).expect("read greeting");
+                assert_eq!(got, greeting);
+                client
+            });
+            let mut server = acceptor.accept().expect("accept");
+            server.write_all(greeting).expect("write greeting");
+            (server, dial.join().expect("client thread"))
+        })
+    }
+
+    /// A stream without a connection, for states that oc-rsync itself never
+    /// produces but another peer can.
+    fn stream_in_state(state: State) -> QuicStream {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let (udp, waker) = udp::UdpIo::new(socket, 1472).expect("udp");
+        let shared = Arc::new(Shared::new());
+        *shared.lock() = state;
+        let hub = Arc::new(Hub::new(waker, Role::Client, udp.gso_segments()));
+        QuicStream {
+            io: Arc::new(Io { shared, hub }),
+        }
+    }
+
+    /// Blocks until the driver has recorded how the connection ended.
+    fn wait_for_terminal(stream: &QuicStream) -> Terminal {
+        let shared = &stream.io.shared;
+        let mut st = shared.lock();
+        loop {
+            if let Some(terminal) = &st.terminal {
+                return terminal.clone();
+            }
+            st = shared.wait(st);
+        }
+    }
+
+    /// A peer that dies in the middle of its stream must not look finished:
+    /// the reader would take half of the data for all of it. The error is the
+    /// one a reset TCP connection gives, so the exit code is the same.
+    #[test]
+    fn a_stream_dropped_before_its_end_reads_as_a_reset() {
+        let (server, mut client) = greeted_pair(b"half");
+        drop(server);
+        let error = client
+            .read(&mut [0u8; 1])
+            .expect_err("a cut stream is not an end of file");
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+        assert_eq!(
+            error.raw_os_error(),
+            fast_io::connection_reset().raw_os_error(),
+            "the report must read like that of a TCP connection"
+        );
+    }
+
+    /// The peer tells a finished connection from a cut one by the close code.
+    #[test]
+    fn only_a_finished_stream_closes_with_code_zero() {
+        let (mut server, mut client) = greeted_pair(b"all");
+        server.finish().expect("finish");
+        drop(server);
+        assert_eq!(client.read(&mut [0u8; 1]).expect("end of file"), 0);
+        assert!(matches!(wait_for_terminal(&client), Terminal::Closed));
+
+        let (server, client) = greeted_pair(b"half");
+        drop(server);
+        assert!(matches!(wait_for_terminal(&client), Terminal::Error(_)));
+    }
+
+    /// A peer closes once its data is acknowledged, not once it is read. A
+    /// slow reader must still get all of it: before, everything past the
+    /// high-water mark was dropped with the connection.
+    #[test]
+    fn a_slow_reader_gets_everything_sent_before_the_close() {
+        let (mut server, mut client) = greeted_pair(b"begin");
+        let sent: Vec<u8> = (0..RECV_HIGH_WATER * 2 + 7).map(|i| i as u8).collect();
+        server.write_all(&sent).expect("write");
+        server.finish().expect("finish");
+        server.close();
+        {
+            let shared = &client.io.shared;
+            let mut st = shared.lock();
+            while !st.drained {
+                st = shared.wait(st);
+            }
+        }
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).expect("read to the FIN");
+        assert_eq!(got.len(), sent.len(), "the tail is lost");
+        assert!(got == sent, "the bytes differ");
+    }
+
+    /// A signal must end a transfer that waits for the peer, and in the same
+    /// way as over TCP: the reader sees end of file, the writer a broken pipe.
+    #[test]
+    fn an_interrupt_ends_blocked_reads_and_writes() {
+        let (_server, client) = greeted_pair(b"x");
+        let mut reader = client.try_clone();
+        let read = thread::spawn(move || reader.read(&mut [0u8; 1]));
+        client.interrupt();
+        let read = read.join().expect("reader thread");
+        assert_eq!(read.expect("end of file"), 0);
+
+        // No driver takes anything from this full buffer.
+        let full = State {
+            send: vec![0u8; SEND_CAP].into(),
+            ..State::default()
+        };
+        let stream = stream_in_state(full);
+        let mut writer = stream.try_clone();
+        let write = thread::spawn(move || writer.write(b"x"));
+        stream.interrupt();
+        let error = write
+            .join()
+            .expect("writer thread")
+            .expect_err("nobody will read it");
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// A server that does not read and its client, with small windows. The
+    /// idle timeout is off, because it hides a wait without a limit.
+    fn pair_with_a_silent_reader() -> (QuicStream, QuicStream) {
+        let window = 64 * 1024u32;
+        let mut transport = quinn_proto::TransportConfig::default();
+        transport
+            .max_idle_timeout(None)
+            .stream_receive_window(window.into())
+            .receive_window(window.into());
+        let transport = Arc::new(transport);
+
+        let mut setup =
+            QuicServerSetup::server_first(&QuicServerIdentity::Ephemeral, None).expect("setup");
+        let mut config = (*setup.config).clone();
+        config.transport_config(Arc::clone(&transport));
+        setup.config = Arc::new(config);
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let acceptor = QuicAcceptor::from_setup(socket, &setup).expect("bind acceptor");
+        let mut connector = QuicConnector::new(acceptor.certificate()).expect("connector");
+        connector.config.transport_config(transport);
+        greet(&acceptor, &connector, b"x")
+    }
+
+    /// Moves the clock of `client` in steps of the stall limit until its
+    /// connection is given up. A step in which stream data still goes out is no
+    /// stall, so more than one may pass; a thousand means there is no limit.
+    fn assert_given_up(client: &QuicStream) {
+        for _ in 0..1000 {
+            client.io.hub.advance_clock(FINISH_STALL_LIMIT);
+            if client.io.shared.lock().terminal.is_some() {
+                return;
+            }
+        }
+        panic!("the wait for a peer that does not read has no limit");
+    }
+
+    /// The peer is alive and does not read, so neither the FIN is acknowledged
+    /// nor the connection lost. The end of the stream must not wait forever.
+    #[test]
+    fn finishing_gives_up_on_a_peer_that_does_not_read() {
+        let (_server, mut client) = pair_with_a_silent_reader();
+        // More than the server's driver takes without a reader.
+        client
+            .write_all(&vec![0u8; RECV_HIGH_WATER + 1024 * 1024])
+            .expect("write");
+        // What `finish` sets before it waits.
+        client.io.shared.lock().send_fin = true;
+        assert_given_up(&client);
+        let error = client.finish().expect_err("the peer did not take the data");
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+    }
+
+    /// The same for a write that blocks after the session behind it is gone.
+    #[test]
+    fn a_write_gives_up_once_the_stall_is_limited() {
+        let (_server, mut client) = pair_with_a_silent_reader();
+        client
+            .write_all(&vec![0u8; RECV_HIGH_WATER + 1024 * 1024])
+            .expect("write");
+        client.limit_stall(FINISH_STALL_LIMIT);
+        assert_given_up(&client);
+        let error = client
+            .write(b"x")
+            .expect_err("the peer did not take the data");
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+    }
+
+    /// A client that trusts `acceptor` and offers `names` in this order.
+    fn connector_offering(acceptor: &QuicAcceptor, names: &[&[u8]]) -> QuicConnector {
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(acceptor.certificate().clone())
+            .expect("add certificate");
+        let mut crypto = rustls::ClientConfig::builder_with_provider(crypto_provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("TLS 1.3")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        crypto.alpn_protocols = names.iter().map(|name| name.to_vec()).collect();
+        let crypto = QuicClientConfig::try_from(crypto).expect("QUIC client crypto");
+        QuicConnector {
+            config: ClientConfig::new(Arc::new(crypto)),
+            handshake_limit: HANDSHAKE_LIMIT,
+        }
+    }
+
+    /// A later client may offer a new protocol name first and `rsync` second.
+    /// This daemon must ignore the name it does not know and serve `rsync`
+    /// (RFC 7301 section 3.2), or no later version could add one.
+    #[test]
+    fn a_daemon_ignores_protocol_names_it_does_not_know() {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let acceptor =
+            QuicAcceptor::from_socket_server_first(socket, &QuicServerIdentity::Ephemeral)
+                .expect("bind acceptor");
+        let later = connector_offering(&acceptor, &[b"later", ALPN_RSYNC]);
+        greet(&acceptor, &later, b"hello");
+
+        let addr = acceptor.local_addr().expect("local addr");
+        connector_offering(&acceptor, &[b"later"])
+            .connect_server_first(addr, "localhost")
+            .expect_err("without a common name there is no connection");
+    }
+
+    /// The sessions of a killed daemon go on over TCP, and nobody new gets one.
+    /// The listener must do the same, and end with the last of them.
+    #[test]
+    fn a_stopped_acceptor_serves_only_what_it_accepted() {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let acceptor =
+            QuicAcceptor::from_socket_server_first(socket, &QuicServerIdentity::Ephemeral)
+                .expect("bind acceptor");
+        let connector = QuicConnector::new(acceptor.certificate()).expect("connector");
+        let (mut server, mut client) = greet(&acceptor, &connector, b"hello");
+        acceptor.stop_accepting();
+        assert!(!acceptor.is_accepting());
+
+        let addr = acceptor.local_addr().expect("local addr");
+        let error = connector
+            .connect_server_first(addr, "localhost")
+            .expect_err("the listener has stopped");
+        assert_ne!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+
+        server.write_all(b"more").expect("write");
+        let mut got = [0u8; 4];
+        client.read_exact(&mut got).expect("read");
+        assert_eq!(&got, b"more");
+
+        drop(server);
+        drop(client);
+        acceptor.accept().expect_err("every connection has ended");
+    }
+
+    /// The other half: a later daemon may prefer a new name, and this client
+    /// must reach it by `rsync`.
+    #[test]
+    fn a_client_reaches_a_daemon_that_prefers_another_name() {
+        let (certificate, chain, key) = QuicServerIdentity::Ephemeral
+            .materialize()
+            .expect("identity");
+        let mut crypto = rustls::ServerConfig::builder_with_provider(crypto_provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("TLS 1.3")
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .expect("server certificate");
+        crypto.alpn_protocols = vec![b"later".to_vec(), ALPN_RSYNC.to_vec()];
+        let crypto = QuicServerConfig::try_from(crypto).expect("QUIC server crypto");
+        let setup = QuicServerSetup {
+            certificate,
+            config: Arc::new(ServerConfig::with_crypto(Arc::new(crypto))),
+            opens_stream: true,
+            retry: RetryPolicy::default(),
+        };
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let acceptor = QuicAcceptor::from_setup(socket, &setup).expect("bind acceptor");
+        let connector = QuicConnector::new(acceptor.certificate()).expect("connector");
+        greet(&acceptor, &connector, b"hello");
+    }
+
+    /// rsync can say nothing for longer than any idle timeout, for example
+    /// while it reads a large file. The connection must be there afterwards.
+    /// The clock of both ends moves by almost an hour in steps shorter than
+    /// the keep-alive interval.
+    #[test]
+    fn a_silent_connection_stays_up() {
+        let (mut server, mut client) = greeted_pair(b"x");
+        let step = tuning::KEEP_ALIVE_INTERVAL * 3 / 4;
+        assert!(step * 200 > tuning::IDLE_LIMIT * 3);
+        for _ in 0..200 {
+            client.io.hub.advance_clock(step);
+            server.io.hub.advance_clock(step);
+        }
+        for stream in [&client, &server] {
+            let terminal = stream.io.shared.lock().terminal.clone();
+            assert!(terminal.is_none(), "{terminal:?}");
+        }
+        server.write_all(b"done").expect("write");
+        let mut got = [0u8; 4];
+        client.read_exact(&mut got).expect("read");
+        assert_eq!(&got, b"done");
+    }
+
+    /// The idle timeout is far too long for a peer that never answers.
+    #[test]
+    fn a_dial_without_an_answer_ends_at_the_handshake_limit() {
+        let silent = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let addr = silent.local_addr().expect("local addr");
+        let limit = Duration::from_secs(7);
+        let certificate = QuicServerIdentity::Ephemeral
+            .materialize()
+            .expect("identity")
+            .0;
+        let io = QuicConnector::new(&certificate)
+            .expect("connector")
+            .with_handshake_limit(limit)
+            .dial(addr, "localhost", false)
+            .expect("dial");
+        io.hub.advance_clock(limit);
+        assert!(
+            io.shared.lock().terminal.is_some(),
+            "the handshake has no limit"
+        );
+        let error = wait_stream(&io).expect_err("nobody answered");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// `--timeout` over QUIC: a read and a write that wait end after the limit
+    /// and say so by their kind, which gives exit code 30.
+    #[test]
+    fn io_timeout_ends_a_waiting_read_and_write() {
+        let limit = Duration::from_secs(5);
+        let waiting = || State {
+            io_timeout: Some(limit),
+            send: vec![0u8; SEND_CAP].into(),
+            ..State::default()
+        };
+        let mut stream = stream_in_state(waiting());
+        stream
+            .io
+            .hub
+            .facade_skips_time
+            .store(true, Ordering::Relaxed);
+        let error = stream.read(&mut [0u8; 1]).expect_err("nothing arrives");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(stream.io.hub.clock_ahead() <= limit);
+
+        let error = stream.write(b"x").expect_err("nothing leaves");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// upstream: io.c:check_timeout() takes the later of the last input and
+    /// the last output. A reader must not give up while a writer goes on.
+    #[test]
+    fn io_timeout_counts_from_the_last_move_in_either_direction() {
+        let limit = Duration::from_secs(5);
+        let mut stream = stream_in_state(State {
+            io_timeout: Some(limit),
+            ..State::default()
+        });
+        let hub = Arc::clone(&stream.io.hub);
+        hub.facade_skips_time.store(true, Ordering::Relaxed);
+        stream.io.shared.lock().last_io = Some(hub.now() + limit * 3);
+        let error = stream.read(&mut [0u8; 1]).expect_err("nothing arrives");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            hub.clock_ahead() > limit * 3,
+            "the reader gave up although the writer had moved data later"
+        );
+
+        // A read or write that moves data is what sets that time.
+        let before = hub.now();
+        stream.write_all(b"x").expect("write");
+        assert!(stream.io.shared.lock().last_io >= Some(before));
+    }
+
+    /// Whatever a client may open is memory that it can fill before it has
+    /// logged in. quinn exposes the settings only through `Debug`.
+    #[test]
+    fn the_daemon_allows_nothing_but_its_own_stream() {
+        let daemon = QuicServerSetup::server_first(&QuicServerIdentity::Ephemeral, None)
+            .expect("server setup");
+        let text = format!("{:?}", daemon.config);
+        assert!(text.contains("max_concurrent_bidi_streams: 0,"), "{text}");
+        assert!(text.contains("max_concurrent_uni_streams: 0,"), "{text}");
+        assert!(
+            text.contains("datagram_receive_buffer_size: None,"),
+            "{text}"
+        );
+        assert!(text.contains("migration: false,"), "{text}");
+    }
+
+    /// Drafts of QUIC would be parsed for clients that do not exist.
+    #[test]
+    fn the_endpoint_speaks_only_version_one() {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("udp bind");
+        let (endpoint, _udp, _waker) = bind_endpoint(socket, None).expect("endpoint");
+        let text = format!("{:?}", endpoint.config());
+        assert!(text.contains("supported_versions: [1],"), "{text}");
+    }
+
+    /// Code 0 does not replace the FIN: a close frame resets every open
+    /// stream (RFC 9000 section 10.2).
+    #[test]
+    fn a_close_with_code_zero_does_not_end_a_stream() {
+        let closed = || State {
+            terminal: Some(Terminal::Closed),
+            ..State::default()
+        };
+        let error = stream_in_state(closed())
+            .read(&mut [0u8; 1])
+            .expect_err("no FIN arrived");
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+
+        let finished = State {
+            recv_fin: true,
+            ..closed()
+        };
+        let read = stream_in_state(finished).read(&mut [0u8; 1]);
+        assert_eq!(read.expect("the FIN arrived"), 0);
+
+        let error = stream_in_state(closed())
+            .finish()
+            .expect_err("the peer did not acknowledge the FIN");
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// A peer that stops reading has not received the data, so finishing must
+    /// not report success.
+    #[test]
+    fn finish_fails_on_a_stopped_stream() {
+        let stopped = State {
+            send_stopped: true,
+            ..State::default()
+        };
+        let error = stream_in_state(stopped)
+            .finish()
+            .expect_err("the peer stopped the stream");
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 
     /// Runs one server-first exchange against a daemon-shaped acceptor with

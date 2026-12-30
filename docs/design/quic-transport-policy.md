@@ -343,13 +343,18 @@ accepted connection (socket.c `start_accept_loop()`); the child alone applies
 
 The daemon parent therefore never runs a QUIC session. It binds UDP while
 privileged, then forks a QUIC front process before any thread exists. The
-front drops to `nobody`, dies with the parent, sets `no_new_privs` and applies
-a deny-all Landlock ruleset (Linux), and only then starts the QUIC driver
-threads. For each stream it relays bytes over a socket pair and passes the
+front drops to `nobody`, sets `no_new_privs` and applies a deny-all Landlock
+ruleset (Linux), and only then starts the QUIC driver threads. For each stream it relays bytes over a socket pair and passes the
 other end to the parent with the peer and local addresses
 (`platform::fd_pass`). The parent polls that channel as one more listener and
 admits each stream through the TCP path: host checks, `max connections`, and a
 forked per-session child.
+
+When the parent ends, the channel closes and the front refuses new clients. On
+Linux it then serves its connections to their end, because the sessions of a
+killed daemon go on over TCP. After a normal stop the sessions have ended
+before that, and the parent waits for the front. Elsewhere the front ends at
+once: its socket would keep the next daemon from binding the port.
 
 Invariant: the daemon parent never calls `chroot`, `setuid`, `setgid` or
 `setgroups`, and is single-threaded whenever it forks. The confinement step
