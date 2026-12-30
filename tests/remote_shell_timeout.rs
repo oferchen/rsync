@@ -49,9 +49,19 @@ fn a_silent_remote_side_ends_the_client_with_the_line_of_rsync() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let context = format!("{silence}: {who}: {stderr}");
             assert_eq!(output.status.code(), Some(30), "{context}");
-            let line = format!("[{who}] io timeout after 1 seconds -- exiting");
-            assert_eq!(stderr.matches(&line).count(), 1, "{context}");
-            assert_eq!(stderr.matches("io timeout").count(), 1, "{context}");
+            let lines: Vec<_> = stderr
+                .lines()
+                .filter(|line| line.contains("io timeout"))
+                .collect();
+            let [line] = lines[..] else {
+                panic!("one line for the timeout: {context}");
+            };
+            // The seconds are those without any I/O: more on a busy machine.
+            let seconds = line
+                .strip_prefix(&format!("[{who}] io timeout after "))
+                .and_then(|rest| rest.strip_suffix(" seconds -- exiting"))
+                .and_then(|seconds| seconds.parse::<u64>().ok());
+            assert!(seconds.is_some_and(|seconds| seconds >= 1), "{context}");
         }
     }
 }

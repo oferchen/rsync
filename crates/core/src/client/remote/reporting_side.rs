@@ -23,6 +23,7 @@ use crate::exit_code::{ExitCode, merge_exit_status};
 use crate::message::{ProcessPhase, Role};
 use crate::server::{
     DestRootMkdirError, DestRootSelectError, FilesFromBaseError, ForkPoint, SafeReadError,
+    TimeoutExpired,
 };
 
 /// The process that reports a failure, by the client's role and, on a pull,
@@ -116,7 +117,7 @@ pub(crate) fn merge_stop_error(stop: &filters::PerDirMergeStop, role: Role) -> C
 ///
 /// `child_exit` is the remote-shell child's status, `None` on a daemon socket;
 /// exit_cleanup() keeps the worse of it and the local code (cleanup.c:165-171).
-/// `io_timeout` is the `--timeout` in force on the connection, in seconds.
+/// `io_timeout` is the client's own `--timeout` in seconds.
 pub(crate) fn local_failure_error(
     error: &io::Error,
     child_exit: Option<ExitCode>,
@@ -216,13 +217,14 @@ pub(crate) fn local_failure_error(
             cause_line_error(error.to_string(), ExitCode::Timeout, role)
         });
     }
-    // upstream: io.c:265-272 check_timeout() - no input within --timeout.
-    if let Some(seconds) = io_timeout
-        && matches!(
-            error.kind(),
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-        )
-    {
+    // upstream: io.c:265-272 check_timeout() - no input within the timeout,
+    // which may be the daemon's. The line has the seconds without any I/O.
+    let wait_ended = matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    );
+    let own_timeout = io_timeout.filter(|_| wait_ended);
+    if let Some(seconds) = TimeoutExpired::idle_secs(error).or(own_timeout) {
         return timed_out_error(side, |role| process_timeout_error(role, seconds));
     }
     // upstream: io.c:357-364 safe_read() - before multiplexed I/O starts a
@@ -439,6 +441,25 @@ mod tests {
         let expired = io::Error::from(io::ErrorKind::TimedOut);
         let report = local_failure_error(&expired, None, ReportingSide::Sender, 7, Some(9));
         assert_eq!(report.code(), ExitCode::Timeout);
+    }
+
+    /// WHY: a daemon can end the run with its own timeout. The user must see exit
+    /// code 30, also without a `--timeout`, and the time that has really passed.
+    #[test]
+    fn the_timeout_of_the_daemon_is_reported_with_its_own_time() {
+        for io_timeout in [None, Some(60)] {
+            for (side, who) in [
+                (ReportingSide::PreFork, "Receiver"),
+                (ReportingSide::PostFork { generator_read: 26 }, "generator"),
+            ] {
+                let expired = TimeoutExpired::error(who, 5);
+                let report = local_failure_error(&expired, None, side, 26, io_timeout);
+                assert_eq!(report.code(), ExitCode::Timeout, "{report}");
+                let first = report.preceding().unwrap_or(&report);
+                let line = format!("[{who}] io timeout after 5 seconds -- exiting");
+                assert_eq!(first.cause_line(), Some(line.as_str()));
+            }
+        }
     }
 
     /// Before the fork the lone `Receiver` reads the stream; a reset there is

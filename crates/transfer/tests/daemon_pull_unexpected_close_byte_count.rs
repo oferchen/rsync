@@ -237,10 +237,27 @@ fn report_lines(text: &str) -> Vec<String> {
                 let who = who.split_once('=').map_or(who, |(role, _)| role);
                 format!("{head} [{who}=")
             }
-            None => rest.to_owned(),
+            None => without_idle_time(rest),
         })
         .collect()
 }
+
+/// `line` with `N` for the seconds of an expired timeout of one second. They say
+/// how long the connection was idle, which is longer on a busy machine, but never
+/// as long as [`LONG_TIMEOUT`].
+fn without_idle_time(line: &str) -> String {
+    const START: &str = "io timeout after ";
+    let Some((head, tail)) = line.split_once(START) else {
+        return line.to_owned();
+    };
+    let (seconds, rest) = tail.split_once(' ').expect("text after the seconds");
+    let seconds: u64 = seconds.parse().expect("a number of seconds");
+    assert!((1..LONG_TIMEOUT).contains(&seconds), "{line}");
+    format!("{head}{START}N {rest}")
+}
+
+/// A `--timeout` in seconds that no test reaches.
+const LONG_TIMEOUT: u64 = 3600;
 
 /// Cuts at the start, inside the file-list frame, at its end, and after the
 /// next frame header. The setup bytes must never be part of the count, and
@@ -305,15 +322,12 @@ fn a_reset_daemon_stream_exits_by_the_phase_it_struck() {
     }
 }
 
-/// upstream: io.c:262-272 check_timeout() - a peer silent past --timeout is
-/// RERR_TIMEOUT (30). Before the fork the lone `Receiver` times out. After it
-/// the receiver never does: the generator times out, and its exit SIGUSR1s the
-/// receiver, whose own trailer prints last (cleanup.c:221-222, main.c:1878).
-#[test]
-fn a_silent_daemon_times_out_from_the_process_upstream_names() {
-    let timeout = "io timeout after 1 seconds -- exiting";
+/// The report of a pull whose daemon goes silent after so many bytes of the stream:
+/// before the fork and after it.
+fn timeout_reports() -> [(usize, Vec<String>); 2] {
+    let timeout = "io timeout after N seconds -- exiting";
     let name = "timeout in data send/receive";
-    for (cut, expected) in [
+    [
         (
             10,
             vec![
@@ -329,7 +343,16 @@ fn a_silent_daemon_times_out_from_the_process_upstream_names() {
                 trailer("received SIGUSR1", 19, "receiver"),
             ],
         ),
-    ] {
+    ]
+}
+
+/// upstream: io.c:262-272 check_timeout() - a peer silent past --timeout is
+/// RERR_TIMEOUT (30). Before the fork the lone `Receiver` times out. After it
+/// the receiver never does: the generator times out, and its exit SIGUSR1s the
+/// receiver, whose own trailer prints last (cleanup.c:221-222, main.c:1878).
+#[test]
+fn a_silent_daemon_times_out_from_the_process_upstream_names() {
+    for (cut, expected) in timeout_reports() {
         let tmp = TempDir::new().expect("tempdir");
         let dest = format!("{}/", tmp.path().display());
         let (code, text) = pull_into(cut, End::Stall, &["--timeout=1"], &dest);
@@ -346,34 +369,37 @@ fn io_timeout_frame(secs: i32) -> Vec<u8> {
     out
 }
 
-/// WHY: the user gave no `--timeout`, so the daemon's own is all that ends a client
-/// whose daemon has gone silent.
+/// WHY: when the user gave no `--timeout`, or a longer one, the daemon's own is all
+/// that ends a client whose daemon has gone silent. The report must be the one of a
+/// timeout on both sides of the fork, with the time that has passed.
 ///
 /// upstream: io.c read_a_msg() `MSG_IO_TIMEOUT` calls set_io_timeout()
 #[test]
 fn a_silent_daemon_times_out_by_the_timeout_it_sent() {
-    let tmp = TempDir::new().expect("tempdir");
-    let dest = format!("{}/", tmp.path().display());
-    let serve = |listener| {
-        thread::spawn(move || {
-            let (mut sock, mut reader) = accept_and_set_up(listener);
-            sock.write_all(&io_timeout_frame(1)).expect("timeout");
-            sock.write_all(&post_setup_stream()[..10])
-                .expect("start of the list");
-            let mut sink = [0u8; 4096];
-            while matches!(reader.read(&mut sink), Ok(n) if n > 0) {}
-        })
-    };
-    let (code, text) = pull_from(serve, &[], &dest);
-    assert_eq!(code, Some(30), "{text}");
-    assert_eq!(
-        report_lines(&text),
-        [
-            "[Receiver] io timeout after 1 seconds -- exiting".to_owned(),
-            trailer("timeout in data send/receive", 30, "Receiver"),
-        ],
-        "{text}"
-    );
+    let long = format!("--timeout={LONG_TIMEOUT}");
+    for own in [None, Some(long.as_str())] {
+        for (cut, expected) in timeout_reports() {
+            let tmp = TempDir::new().expect("tempdir");
+            let dest = format!("{}/", tmp.path().display());
+            let serve = |listener| {
+                thread::spawn(move || {
+                    let (mut sock, mut reader) = accept_and_set_up(listener);
+                    sock.write_all(&io_timeout_frame(1)).expect("timeout");
+                    sock.write_all(&post_setup_stream()[..cut])
+                        .expect("start of the stream");
+                    let mut sink = [0u8; 4096];
+                    while matches!(reader.read(&mut sink), Ok(n) if n > 0) {}
+                })
+            };
+            let (code, text) = pull_from(serve, own.as_slice(), &dest);
+            assert_eq!(code, Some(30), "{own:?}, cut at {cut}: {text}");
+            assert_eq!(
+                report_lines(&text),
+                expected,
+                "{own:?}, cut at {cut}: {text}"
+            );
+        }
+    }
 }
 
 /// A daemon that takes a push and answers nothing after the setup bytes.
@@ -404,7 +430,7 @@ fn a_push_to_a_silent_daemon_times_out_in_a_dry_run_too() {
         assert_eq!(
             report_lines(&text),
             [
-                "[sender] io timeout after 1 seconds -- exiting".to_owned(),
+                "[sender] io timeout after N seconds -- exiting".to_owned(),
                 trailer("timeout in data send/receive", 30, "sender"),
             ],
             "{extra:?}: {text}"

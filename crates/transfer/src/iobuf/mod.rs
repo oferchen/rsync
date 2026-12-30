@@ -19,6 +19,7 @@ use std::io::{self, IoSlice, Read, Write};
 
 pub(crate) use self::core::{Core, CoreReader, CoreWriter, SharedCore};
 pub(crate) use self::timeout::IoTimeout;
+pub use self::timeout::TimeoutExpired;
 
 /// A write to the peer's stream that failed.
 ///

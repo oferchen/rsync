@@ -184,7 +184,7 @@ pub use self::handshake::{
     perform_handshake, perform_handshake_with_max, perform_legacy_handshake,
     perform_server_handshake,
 };
-pub use self::iobuf::PeerWriteError;
+pub use self::iobuf::{PeerWriteError, TimeoutExpired};
 pub use self::reader::RemoteExitError;
 pub use self::receiver::{
     BackupDirRefusal, DestRootMkdirError, DestRootSelectError, ListOnlyEntry, OptionsRejected,

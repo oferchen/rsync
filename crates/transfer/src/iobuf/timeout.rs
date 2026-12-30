@@ -17,6 +17,41 @@ const SELECT_TIMEOUT_SECS: u64 = 60;
 /// The clock the timeout reads; a seam so tests can drive it.
 pub(crate) type Clock = Rc<dyn Fn() -> Instant>;
 
+/// The end of a run whose connection was idle for the whole timeout.
+///
+/// The timeout of a client can be the one its daemon has sent, so the report of a
+/// client needs this error and not only its own `--timeout`.
+#[derive(Debug)]
+pub struct TimeoutExpired {
+    who: &'static str,
+    idle_secs: u64,
+}
+
+impl TimeoutExpired {
+    /// The error of the process `who`, whose connection was idle for `idle_secs`.
+    #[must_use]
+    pub fn error(who: &'static str, idle_secs: u64) -> io::Error {
+        io::Error::new(io::ErrorKind::TimedOut, Self { who, idle_secs })
+    }
+
+    /// For how many seconds the connection was idle, if `error` is this one.
+    #[must_use]
+    pub fn idle_secs(error: &io::Error) -> Option<u64> {
+        let expired = error.get_ref()?.downcast_ref::<Self>()?;
+        Some(expired.idle_secs)
+    }
+}
+
+/// upstream: io.c check_timeout()
+impl std::fmt::Display for TimeoutExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { who, idle_secs } = self;
+        write!(f, "[{who}] io timeout after {idle_secs} seconds -- exiting")
+    }
+}
+
+impl std::error::Error for TimeoutExpired {}
+
 /// The `--timeout` state of one connection.
 ///
 /// Every core is built with one, so a transport that can wait never runs
@@ -218,13 +253,7 @@ impl IoTimeout {
 
     fn expired(&self, idle: Duration) -> io::Error {
         let who = if self.forked() { "generator" } else { self.who };
-        io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!(
-                "[{who}] io timeout after {} seconds -- exiting",
-                idle.as_secs()
-            ),
-        )
+        TimeoutExpired::error(who, idle.as_secs())
     }
 }
 
