@@ -39,9 +39,10 @@ const PROVEN_FAST: usize = 2 * 1024 * 1024;
 /// may not have reached the system call the first time.
 const CANCEL_AGAIN: Duration = Duration::from_millis(10);
 
-/// How often a call is cancelled before the process ends without it. A driver
-/// need not obey.
-const CANCELS: u32 = 100;
+/// How often a call is cancelled before the process ends without it, for five
+/// seconds or a little longer. A driver need not obey. Less time could end a run
+/// whose thread has only not had its turn yet.
+const CANCELS: u32 = 500;
 
 /// A call that is going on.
 struct Call {
@@ -53,9 +54,11 @@ struct Call {
 /// What the calls and the watching thread share.
 struct State {
     call: Option<Call>,
-    /// The shorter limit. The thread sleeps that long when there is no call, as
-    /// one that begins meanwhile does not end earlier.
+    /// The shorter limit. The thread never sleeps longer, as the next call can
+    /// begin at once and end after that time.
     shortest: Duration,
+    /// [`CANCELS`], but for a test.
+    cancels: u32,
     closed: bool,
 }
 
@@ -74,9 +77,9 @@ impl State {
         };
         let left = call.end.saturating_sub(now);
         if !left.is_zero() {
-            return Look::Sleep(left);
+            return Look::Sleep(left.min(self.shortest));
         }
-        if call.cancels == CANCELS {
+        if call.cancels == self.cancels {
             return Look::GiveUp;
         }
         call.cancels += 1;
@@ -207,6 +210,9 @@ struct WatchedStreams<R, W> {
     pace: Pace,
     /// The last read brought nothing in its time. The next wait reports it.
     silent: bool,
+    /// A write was cancelled. Nothing can follow it, as nobody knows where in the
+    /// stream the peer is.
+    broken: bool,
 }
 
 impl<R: Read, W: Write> WatchedStreams<R, W> {
@@ -223,6 +229,7 @@ impl<R: Read, W: Write> WatchedStreams<R, W> {
             state: Mutex::new(State {
                 call: None,
                 shortest: limits.read.min(limits.write),
+                cancels: CANCELS,
                 closed: false,
             }),
             closed: Condvar::new(),
@@ -237,6 +244,7 @@ impl<R: Read, W: Write> WatchedStreams<R, W> {
             watch,
             pace: Pace::default(),
             silent: false,
+            broken: false,
         })
     }
 }
@@ -252,14 +260,16 @@ impl<R: Read, W: Write> Transport for WatchedStreams<R, W> {
     }
 
     fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+        if self.broken {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let limit = self.limits.write;
         let buf = &buf[..self.pace.share(buf.len())];
         let streams = &mut self.streams;
         let began = Instant::now();
-        let written = self
-            .watch
-            .within(limit, || streams.try_write(buf))?
-            .ok_or(io::ErrorKind::TimedOut)?;
+        let written = self.watch.within(limit, || streams.try_write(buf))?;
+        self.broken = written.is_none();
+        let written = written.ok_or(io::ErrorKind::TimedOut)?;
         self.pace.record(buf.len(), began.elapsed(), limit);
         Ok(written)
     }
@@ -343,7 +353,7 @@ fn over_streams<C: Fn() + Send + 'static>(
 #[cfg(windows)]
 fn cancel_calls_of_this_thread(files: [File; 2]) -> io::Result<impl Fn() + Send + 'static> {
     use std::os::windows::io::{AsRawHandle, BorrowedHandle};
-    use windows_sys::Win32::System::IO::{CancelIoEx, CancelSynchronousIo};
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
     use windows_sys::Win32::System::Threading::GetCurrentThread;
 
     // SAFETY: the pseudo handle of the current thread is always valid. The clone
@@ -353,17 +363,26 @@ fn cancel_calls_of_this_thread(files: [File; 2]) -> io::Result<impl Fn() + Send 
     Ok(move || {
         // SAFETY: this closure owns the handle. std has no call that cancels a
         // blocked read or write.
-        if unsafe { CancelSynchronousIo(thread.as_raw_handle()) } != 0 {
-            return;
-        }
-        // The thread waits for a handle that was opened for overlapped calls, or
-        // has not reached the call yet.
-        for file in &files {
-            // SAFETY: as above. Without an OVERLAPPED it cancels every call of
-            // this process on the file, and only that thread makes any.
-            unsafe { CancelIoEx(file.as_raw_handle(), std::ptr::null()) };
+        if unsafe { CancelSynchronousIo(thread.as_raw_handle()) } == 0 {
+            // The thread waits for a handle that was opened for overlapped calls,
+            // or has not reached the call yet.
+            files.iter().for_each(cancel_calls_on);
         }
     })
+}
+
+/// Cancels every call that this process makes on `file`.
+#[cfg(windows)]
+fn cancel_calls_on(file: &File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::CancelIoEx;
+
+    // SAFETY: the handle is open for as long as `file` is borrowed. It may be a
+    // clone, as both stand for one file object and the calls belong to that. The
+    // null pointer means all of them. The transport makes the only calls on
+    // standard input and output, one at a time; errors go to standard error, which
+    // is another handle.
+    unsafe { CancelIoEx(file.as_raw_handle(), std::ptr::null()) };
 }
 
 #[cfg(test)]
@@ -452,11 +471,16 @@ mod tests {
     #[test]
     fn a_write_that_the_peer_does_not_take_ends_as_a_timeout() {
         let (output, answers) = Held::new();
+        let taking = answers.clone();
         let cancel = move || {
             let _ = answers.send(aborted());
         };
         let mut t = WatchedStreams::new(io::empty(), output, SHORT, cancel, never).unwrap();
         let error = t.try_write(b"data").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        // The peer would take this one now, behind half of the last.
+        taking.send(Ok(b"more")).unwrap();
+        let error = t.try_write(b"more").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 
@@ -523,6 +547,7 @@ mod tests {
         // The test cannot end here, so the last resort frees the call instead.
         let give_up = move || answers.send(Ok(b"given up")).unwrap();
         let mut t = WatchedStreams::new(input, io::sink(), SHORT, || {}, give_up).unwrap();
+        t.watch.lock().cancels = 3;
         let mut buf = [0; 8];
         assert_eq!(t.try_read(&mut buf).unwrap(), Some(8));
         assert_eq!(&buf, b"given up");
@@ -578,13 +603,15 @@ mod tests {
     }
 
     /// WHY: the thread is not woken for each call. It must not sleep past the end
-    /// of one that begins while it sleeps, and it must come to an end with one that
-    /// stays.
+    /// of one that begins while it sleeps, also not when it has seen a longer one
+    /// before: a read that ends too late brings its keepalive too late. And it must
+    /// come to an end with a call that stays.
     #[test]
     fn a_call_is_left_alone_until_its_end_and_cancelled_so_many_times() {
         let mut state = State {
             call: None,
             shortest: 3 * SECOND,
+            cancels: 2,
             closed: false,
         };
         assert_eq!(state.look(SECOND), Look::Sleep(3 * SECOND));
@@ -592,8 +619,9 @@ mod tests {
             end: 6 * SECOND,
             cancels: 0,
         });
-        assert_eq!(state.look(2 * SECOND), Look::Sleep(4 * SECOND));
-        for _ in 0..CANCELS {
+        assert_eq!(state.look(2 * SECOND), Look::Sleep(3 * SECOND));
+        assert_eq!(state.look(5 * SECOND), Look::Sleep(SECOND));
+        for _ in 0..2 {
             assert_eq!(state.look(6 * SECOND), Look::Cancel);
         }
         assert_eq!(state.look(6 * SECOND), Look::GiveUp);
@@ -635,6 +663,26 @@ mod tests {
                 break error;
             }
         };
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// WHY: nobody writes down whether this call waits when it meets a call on a
+    /// handle that was opened for synchronous use. If it did, `--timeout` would hang
+    /// with it.
+    #[cfg(windows)]
+    #[test]
+    fn a_cancel_by_file_returns_and_ends_a_synchronous_read() {
+        use std::os::windows::io::OwnedHandle;
+
+        let (input, _client_writes) = io::pipe().unwrap();
+        let mut input = File::from(OwnedHandle::from(input));
+        let same = input.try_clone().unwrap();
+        let reader = thread::spawn(move || input.read(&mut [0; 8]));
+        while !reader.is_finished() {
+            cancel_calls_on(&same);
+            thread::sleep(CANCEL_AGAIN);
+        }
+        let error = reader.join().unwrap().unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 }
