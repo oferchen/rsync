@@ -564,16 +564,33 @@ fn with_each<T>(pull: impl Fn(&Path) -> T) -> Vec<T> {
     programs().iter().map(|program| pull(program)).collect()
 }
 
+/// The values of the `RSYNC_ARG` variables in the output of `env -0`, by number.
+///
+/// WHY: the shell tools that could do this read their options differently from
+/// one system to the next, and then the test judges the tool.
+fn arguments(environment: &[u8]) -> Vec<Vec<u8>> {
+    let mut found: Vec<(usize, Vec<u8>)> = environment
+        .split(|byte| *byte == 0)
+        .filter_map(|variable| {
+            let variable = variable.strip_prefix(b"RSYNC_ARG")?;
+            let equals = variable.iter().position(|byte| *byte == b'=')?;
+            let number = std::str::from_utf8(&variable[..equals]).ok()?;
+            Some((number.parse().ok()?, variable[equals + 1..].to_vec()))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, value)| value).collect()
+}
+
 /// Pulls `request` from a module with the line `rules` and returns what the
-/// hook saw, the client's exit code, the files it received and the daemon's
-/// messages.
+/// hook saw, sorted and one to a line, the client's exit code, the files it
+/// received and the daemon's messages.
 fn wildcard_pull(
     program: &Path,
     rules: &str,
     option: &str,
     request: &str,
 ) -> (Vec<u8>, Option<i32>, Vec<PathBuf>, Vec<String>) {
-    let list = "env -0 | grep -az ^RSYNC_ARG | cut -zd= -f2- | LC_ALL=C sort -z | tr '\\0' '\\n'";
     let lab = Lab::new();
     fs::create_dir(lab.path("out")).expect("mkdir");
     for name in ["mod/a", "mod/b"] {
@@ -585,7 +602,7 @@ fn wildcard_pull(
         let path = lab.path("mod").join(OsStr::from_bytes(name));
         fs::write(path, "data").expect("file");
     }
-    let hook = lab.reporting("pre", list);
+    let hook = lab.reporting("pre", "env -0");
     let lines = format!("use chroot = no\n{rules}pre-xfer exec = {hook}\n");
     let server = lab.serve(program, &lines, &[], devnull());
     let output = lab
@@ -596,7 +613,10 @@ fn wildcard_pull(
         .output()
         .expect("client");
     server.finish().expect("session");
-    let seen = fs::read(lab.path("pre")).expect("pre-xfer exec");
+    let mut seen = arguments(&fs::read(lab.path("pre")).expect("pre-xfer exec"));
+    seen.sort();
+    let mut seen = seen.join(&b'\n');
+    seen.push(b'\n');
     let messages = String::from_utf8_lossy(&output.stderr);
     let messages = messages.lines().filter(|line| line.contains("[sender]"));
     let messages = messages.map(str::to_owned).collect();
@@ -701,9 +721,8 @@ fn wildcard_push(program: &Path, rules: &str, action: &str, request: &str) -> Pu
     }
     fs::write(lab.path("mod/f1"), "old").expect("file");
     symlink(lab.path("outside"), lab.path("mod/l1")).expect("symlink");
-    let list = "env -0 | grep -z ^RSYNC_ARG | sort -zV | cut -zd= -f2- | tr '\\0' '\\n'";
     let module = lab.path("mod");
-    let hook = lab.reporting("pre", &format!("{list}; cd {}; {action}", module.display()));
+    let hook = lab.reporting("pre", &format!("env -0; cd {}; {action}", module.display()));
     let lines = format!("use chroot = no\n{rules}pre-xfer exec = {hook}\n");
     let server = lab.serve(program, &lines, &[], devnull());
     let output = lab
@@ -713,17 +732,17 @@ fn wildcard_push(program: &Path, rules: &str, action: &str, request: &str) -> Pu
         .output()
         .expect("client");
     server.finish().expect("session");
-    let seen = lab.report("pre").expect("pre-xfer exec");
+    let seen = arguments(&fs::read(lab.path("pre")).expect("pre-xfer exec"));
     let outside = files_below(&lab.path("outside"));
     assert!(outside.is_empty(), "{}: {outside:?}", program.display());
     let kept = fs::read_to_string(lab.path("mod/f1")).expect("f1");
     assert_eq!(kept, "old", "{}: {request}", program.display());
     Pushed {
         hook: seen
-            .lines()
-            .skip_while(|line| *line != ".")
+            .into_iter()
+            .skip_while(|argument| argument != b".")
             .skip(1)
-            .map(str::to_owned)
+            .map(|path| String::from_utf8(path).expect("the paths of a push are UTF-8"))
             .collect(),
         code: output.status.code(),
         files: files_below(&module),
