@@ -39,15 +39,18 @@ const PROVEN_FAST: usize = 2 * 1024 * 1024;
 /// may not have reached the system call the first time.
 const CANCEL_AGAIN: Duration = Duration::from_millis(10);
 
-/// How often a call is cancelled before the process ends without it, for five
-/// seconds or a little longer. A driver need not obey. Less time could end a run
-/// whose thread has only not had its turn yet.
+/// How often a call is at least cancelled before the process ends without it, for
+/// five seconds or a little longer.
+///
+/// A driver need not obey. Less time could end a run whose thread has only not had
+/// its turn yet.
 const CANCELS: u32 = 500;
 
 /// A call that is going on.
 struct Call {
     /// On the clock of [`awake`].
-    end: Duration,
+    began: Duration,
+    limit: Duration,
     cancels: u32,
 }
 
@@ -57,6 +60,9 @@ struct State {
     /// The shorter limit. The thread never sleeps longer, as the next call can
     /// begin at once and end after that time.
     shortest: Duration,
+    /// The longer limit, the whole `--timeout`. A read that cannot be cancelled may
+    /// still get its bytes until then.
+    longest: Duration,
     /// [`CANCELS`], but for a test.
     cancels: u32,
     closed: bool,
@@ -75,11 +81,11 @@ impl State {
         let Some(call) = &mut self.call else {
             return Look::Sleep(self.shortest);
         };
-        let left = call.end.saturating_sub(now);
+        let left = (call.began + call.limit).saturating_sub(now);
         if !left.is_zero() {
             return Look::Sleep(left.min(self.shortest));
         }
-        if call.cancels == self.cancels {
+        if call.cancels >= self.cancels && now >= call.began + self.longest {
             return Look::GiveUp;
         }
         call.cancels += 1;
@@ -89,6 +95,10 @@ impl State {
 
 /// For how long the machine has been awake. While it sleeps no peer can answer,
 /// so that time counts for no limit.
+///
+/// The caller's own clock goes on in that time. So a client that is silent when the
+/// machine wakes up gets what is left of the limit of the read, and then the caller
+/// finds that the whole timeout has passed.
 #[cfg(windows)]
 fn awake() -> Duration {
     use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
@@ -129,7 +139,8 @@ impl Watch {
         call: impl FnOnce() -> io::Result<T>,
     ) -> io::Result<Option<T>> {
         self.lock().call = Some(Call {
-            end: awake() + limit,
+            began: awake(),
+            limit,
             cancels: 0,
         });
         let result = call();
@@ -229,6 +240,7 @@ impl<R: Read, W: Write> WatchedStreams<R, W> {
             state: Mutex::new(State {
                 call: None,
                 shortest: limits.read.min(limits.write),
+                longest: limits.read.max(limits.write),
                 cancels: CANCELS,
                 closed: false,
             }),
@@ -611,18 +623,42 @@ mod tests {
         let mut state = State {
             call: None,
             shortest: 3 * SECOND,
+            longest: 5 * SECOND,
             cancels: 2,
             closed: false,
         };
         assert_eq!(state.look(SECOND), Look::Sleep(3 * SECOND));
         state.call = Some(Call {
-            end: 6 * SECOND,
+            began: SECOND,
+            limit: 5 * SECOND,
             cancels: 0,
         });
         assert_eq!(state.look(2 * SECOND), Look::Sleep(3 * SECOND));
         assert_eq!(state.look(5 * SECOND), Look::Sleep(SECOND));
         for _ in 0..2 {
             assert_eq!(state.look(6 * SECOND), Look::Cancel);
+        }
+        assert_eq!(state.look(6 * SECOND), Look::GiveUp);
+    }
+
+    /// WHY: a read is cancelled long before `--timeout` has passed, only to send a
+    /// keepalive. A client that is quiet but alive must not be lost because the
+    /// system does not obey.
+    #[test]
+    fn a_read_that_cannot_be_cancelled_gets_the_whole_timeout() {
+        let mut state = State {
+            call: Some(Call {
+                began: SECOND,
+                limit: 3 * SECOND,
+                cancels: 0,
+            }),
+            shortest: 3 * SECOND,
+            longest: 5 * SECOND,
+            cancels: 2,
+            closed: false,
+        };
+        for _ in 0..9 {
+            assert_eq!(state.look(5 * SECOND), Look::Cancel);
         }
         assert_eq!(state.look(6 * SECOND), Look::GiveUp);
     }

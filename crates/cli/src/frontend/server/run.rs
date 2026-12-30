@@ -1248,8 +1248,27 @@ fn end_without_transfer(
 ) {
     core::signal::CleanupManager::global().finalize_partials();
     let who = core::exit_code::server_who(role, fork_point, error);
-    let code = report_server_failure(&mut io::stderr(), brand, who, error, false, false);
+    let signalled = core::signal::shutdown_reason().is_some();
+    let mut report = Vec::new();
+    let code = report_server_failure(&mut report, brand, who, error, signalled, false);
+    write_within(report, io::stderr(), std::time::Duration::from_secs(1));
     std::process::exit(code)
+}
+
+/// Writes `report` to `sink`, but waits no longer than `limit` for it. A client that
+/// takes nothing from standard output may take nothing from standard error either.
+fn write_within(
+    report: Vec<u8>,
+    mut sink: impl Write + Send + 'static,
+    limit: std::time::Duration,
+) {
+    let (done, written) = std::sync::mpsc::channel();
+    // Without the thread the report is lost, and the wait ends at once.
+    let _ = std::thread::Builder::new().spawn(move || {
+        let _ = sink.write_all(&report);
+        let _ = done.send(());
+    });
+    let _ = written.recv_timeout(limit);
 }
 
 /// Reports the failure that ended a server transfer and returns the exit code.
@@ -1715,6 +1734,26 @@ fn write_server_error_with_code<Err: Write>(
 #[cfg(test)]
 mod failure_report_tests {
     use super::*;
+
+    /// WHY: this report is written when nothing else can end the process. If a full
+    /// pipe could hold it up, `--timeout` would hang after all.
+    #[test]
+    fn a_report_that_nobody_takes_does_not_hold_the_process_up() {
+        struct Full(std::sync::mpsc::Receiver<()>);
+        impl Write for Full {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (_never_read, full) = std::sync::mpsc::channel();
+        let limit = std::time::Duration::from_millis(1);
+        write_within(b"report".to_vec(), Full(full), limit);
+    }
 
     /// WHY: a user who set `--timeout` looks for exit 30. After the fork point the
     /// server reported every timeout as a closed connection, exit 12.
