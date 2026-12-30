@@ -34,7 +34,7 @@ use std::path::Path;
 /// attribute.
 ///
 /// `None` means "no shared parent available" - the applier keeps its existing
-/// per-attribute behaviour (its own walk, or the `--keep-dirlinks` / AT_FDCWD
+/// per-attribute behaviour (its own walk, or the `--insecure-links` / AT_FDCWD
 /// path). On non-Unix targets file descriptors do not exist, so the alias
 /// degenerates to a shared unit reference the stubs ignore.
 #[cfg(unix)]
@@ -49,10 +49,11 @@ pub(crate) type ParentDirFd<'a> = Option<&'a ()>;
 #[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ParentWalk<'a> {
-    /// `--keep-dirlinks`: resolve through `AT_FDCWD`, following dest-side
-    /// symlinked directories like upstream's
-    /// `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)` (generator.c:2153).
-    Follow,
+    /// `--insecure-links`: resolve through `AT_FDCWD`, following every symlinked
+    /// directory, as upstream's path wrappers do (`syscall.c:2362`
+    /// `do_chmod_at()`, `:1740` `do_lchown_at()`). The destination root, when
+    /// known, is the directory upstream entered.
+    Follow(Option<&'a crate::DestinationRoot>),
     /// Anchor the op on a confined parent dirfd (see [`confined_parent`]).
     ///
     /// `Some(root)` is the operator-named destination root. The path up to and
@@ -62,17 +63,34 @@ pub(crate) enum ParentWalk<'a> {
     Confined(Option<&'a crate::DestinationRoot>),
 }
 
+impl ParentWalk<'_> {
+    /// Whether `destination` is the operator-named root itself.
+    ///
+    /// Upstream entered that directory with `change_dir()` and names it `.`, so
+    /// a symlink the operator gave as the destination is followed for the
+    /// root's own attributes, while the name of any other directory is not.
+    /// upstream: main.c:810 `change_dir()`, rsync.c:556 `held_dfd_for()`
+    pub(crate) fn names_root(self, destination: &Path) -> bool {
+        let (Self::Follow(root) | Self::Confined(root)) = self;
+        root.is_some_and(|root| {
+            destination
+                .strip_prefix(root.path())
+                .is_ok_and(|tail| tail.as_os_str().is_empty())
+        })
+    }
+}
+
 #[cfg(unix)]
 impl<'a> ParentWalk<'a> {
     /// Whether the walk follows symlinked parents through the ambient namespace.
     pub(crate) const fn follows(self) -> bool {
-        matches!(self, Self::Follow)
+        matches!(self, Self::Follow(_))
     }
 
     /// The operator-named destination root, when known and confining.
     pub(crate) const fn root(self) -> Option<&'a crate::DestinationRoot> {
         match self {
-            Self::Follow => None,
+            Self::Follow(_) => None,
             Self::Confined(root) => root,
         }
     }
@@ -221,7 +239,10 @@ pub fn apply_directory_metadata_with_options(
 ) -> Result<(), MetadataError> {
     ownership::set_owner_like(metadata, destination, true, &options, None)?;
     if options.times() {
-        timestamps::set_timestamp_like(metadata, destination, true, None, Some(&options))?;
+        // upstream: util1.c:126 set_times() - never follows, so with
+        // --keep-dirlinks the directory behind a symlink keeps its time.
+        let follow = options.parent_walk().names_root(destination);
+        timestamps::set_timestamp_like(metadata, destination, follow, None, Some(&options))?;
     }
     // upstream: rsync.c:751-752 - directories skip atime (`ATTRS_SKIP_ATIME`)
     // regardless of `--atimes`; only files get atime preservation.
@@ -331,6 +352,47 @@ pub fn directory_dest_mode(
     permissions::directory_dest_mode(destination, source_mode, options, pre_transfer)
 }
 
+/// Gives a directory the mode it keeps while the transfer writes into it, or
+/// puts its real mode back afterwards.
+///
+/// The name is resolved as for every other attribute of the entry: a symlink
+/// there is refused, except for the destination root and with
+/// `--insecure-links`.
+///
+/// # Errors
+///
+/// The refused mode change, worded `failed to modify permissions on ...` by
+/// [`MetadataError::set_file_attrs_text`].
+///
+/// upstream: generator.c:2341-2347, :3088-3089 - gen_entry_chmod()
+#[cfg(unix)]
+pub fn set_transfer_directory_mode(
+    destination: &Path,
+    mode: u32,
+    options: &MetadataOptions,
+) -> Result<(), MetadataError> {
+    permissions::raise_directory_mode(destination, mode, options, None)
+}
+
+/// Sets a directory's modification time again after the transfer wrote into it.
+///
+/// A symlink that `--keep-dirlinks` kept at the name gets the time itself; only
+/// the destination root is followed. The parent is resolved as for every other
+/// attribute of the entry.
+///
+/// # Errors
+///
+/// The refused or failed `utimensat`.
+///
+/// upstream: generator.c:3090-3099 touch_up_dirs(), util1.c:126 set_times()
+pub fn set_directory_mtime(
+    destination: &Path,
+    mtime: filetime::FileTime,
+    options: &MetadataOptions,
+) -> std::io::Result<()> {
+    timestamps::set_directory_mtime(destination, mtime, options.parent_walk())
+}
+
 /// Pre-applies upstream's `dest_mode()` chmod for callers that have the
 /// pre-transfer destination stat in hand.
 ///
@@ -342,13 +404,37 @@ pub fn apply_dest_mode_pre_transfer(
     source_metadata: &fs::Metadata,
     options: &MetadataOptions,
     pre_transfer_meta: Option<&fast_io::EntryMetadata>,
+    file: Option<&fs::File>,
 ) -> Result<(), MetadataError> {
     permissions::apply_dest_mode_pre_transfer(
         destination,
         source_metadata,
         options,
         pre_transfer_meta,
+        file,
     )
+}
+
+/// Reads the metadata of a written file, through its open handle if there is one.
+///
+/// The handle names the file that was written even when its directory was
+/// swapped for a symlink since; the path would then answer for another file.
+///
+/// upstream: rsync.c:603-622 set_file_attrs() pins the written leaf by descriptor
+/// so that a flipped parent cannot redirect the change
+///
+/// # Errors
+///
+/// The failed `fstat`, or the failed lookup of `destination` without a handle.
+#[cfg(unix)]
+pub fn written_file_metadata(
+    destination: &Path,
+    file: Option<&fs::File>,
+) -> std::io::Result<fast_io::EntryMetadata> {
+    match file {
+        Some(file) => file.metadata().map(Into::into),
+        None => fast_io::destination_at::metadata(destination),
+    }
 }
 
 /// Reports whether a transfer-root directory self-locks under the configured
@@ -462,15 +548,18 @@ pub fn apply_file_metadata_with_fd_if_changed(
     metadata: &fs::Metadata,
     existing: &fast_io::EntryMetadata,
     options: &MetadataOptions,
-    fd: BorrowedFd<'_>,
+    file: &fs::File,
 ) -> Result<(), MetadataError> {
+    use std::os::fd::AsFd;
+
+    let fd = file.as_fd();
     let restat_after_chown =
         ownership::set_owner_like_with_fd(metadata, destination, options, fd, Some(existing))?;
     // upstream: rsync.c:706-716 - the chown may have cleared setuid/setgid bits,
     // so re-stat before the chmod compare so they get re-applied.
     let refreshed;
     let existing = if restat_after_chown {
-        refreshed = fast_io::destination_at::metadata(destination).map_err(|error| {
+        refreshed = written_file_metadata(destination, Some(file)).map_err(|error| {
             MetadataError::new("inspect destination permissions", destination, error)
         })?;
         &refreshed
@@ -507,6 +596,52 @@ pub fn apply_file_metadata_with_fd_if_changed(
         Some(existing),
     )?;
     Ok(())
+}
+
+/// Applies `metadata` to `backup`, a file, directory or node that was made in the
+/// backup area.
+///
+/// The entry is opened first and changed through its handle. By its name, one that
+/// somebody swaps for a symlink meanwhile would give that symlink our owner; every
+/// later walk would then trust it and put the backups where it leads. A name that
+/// is a symlink by now is refused.
+///
+/// upstream: rsync.c set_file_attrs() - `op_pin`, `op_refuse`
+///
+/// # Errors
+///
+/// The refused open, or the first attribute that cannot be set.
+pub fn apply_backup_metadata(
+    backup: &Path,
+    metadata: &fs::Metadata,
+    options: &MetadataOptions,
+) -> Result<(), MetadataError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+
+        let kind = metadata.file_type();
+        let by_handle = (kind.is_file() || kind.is_dir() || kind.is_fifo())
+            && !options.fake_super_enabled()
+            && !fast_io::confinement::session_optout_allowed();
+        if by_handle {
+            let inspect = |error| MetadataError::new("inspect destination", backup, error);
+            match fast_io::operator_open_for_attrs(backup) {
+                Ok(entry) => {
+                    let found = entry.metadata().map_err(inspect)?.into();
+                    return apply_file_metadata_with_fd_if_changed(
+                        backup, metadata, &found, options, &entry,
+                    );
+                }
+                // An ordinary user may own an entry that it cannot read.
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::PermissionDenied
+                        && !crate::am_root() => {}
+                Err(error) => return Err(inspect(error)),
+            }
+        }
+    }
+    apply_file_metadata_with_options(backup, metadata, options)
 }
 
 /// Returns `true` when the destination's Windows read-only attribute differs
@@ -1036,7 +1171,7 @@ pub fn apply_metadata_with_attrs_flags_and_pre_transfer(
     //
     // The share is skipped (dirfd stays `None`, each applier keeps its existing
     // behaviour) when:
-    // - `--keep-dirlinks` is in effect (`ParentWalk::Follow`), where the
+    // - `--insecure-links` is in effect (`ParentWalk::Follow`), where the
     //   appliers deliberately follow a symlinked parent through AT_FDCWD
     //   instead of walking it;
     // - the destination has no multi-component parent to walk; or
@@ -1045,7 +1180,7 @@ pub fn apply_metadata_with_attrs_flags_and_pre_transfer(
     #[cfg(unix)]
     let parent_dir_owned: Option<std::sync::Arc<std::os::fd::OwnedFd>> = match options.parent_walk()
     {
-        ParentWalk::Follow => None,
+        ParentWalk::Follow(_) => None,
         ParentWalk::Confined(root) => confined_parent(destination, root).ok().flatten(),
     };
     #[cfg(unix)]

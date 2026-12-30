@@ -1016,6 +1016,7 @@ fn chmod_without_perms_pre_transfer_rides_the_exists_split() {
         &source_meta,
         &opts,
         Some(&fast_io::EntryMetadata::from(pre_meta)),
+        None,
     )
     .expect("apply dest_mode");
     let existing_got = current_mode(&dest) & 0o7777;
@@ -1024,7 +1025,7 @@ fn chmod_without_perms_pre_transfer_rides_the_exists_split() {
     let fresh = temp.path().join("fresh.bin");
     fs::write(&fresh, b"payload").expect("write fresh");
     fs::set_permissions(&fresh, PermissionsExt::from_mode(0o600)).expect("seed temp mode");
-    apply_dest_mode_pre_transfer(&fresh, &source_meta, &opts, None).expect("apply dest_mode");
+    apply_dest_mode_pre_transfer(&fresh, &source_meta, &opts, None, None).expect("apply dest_mode");
     let fresh_got = current_mode(&fresh) & 0o7777;
 
     rustix::process::umask(prev);
@@ -2973,74 +2974,169 @@ fn apply_permissions_from_entry_refuses_parent_symlink_escape() {
     );
 }
 
-/// KDL.8: with `--keep-dirlinks` active, a path-based chmod through a
-/// destination whose parent is a symlink-to-a-real-dir must succeed by
-/// resolving the symlink, instead of being refused by the dirfd-anchored
-/// `secure_chmod_at` sandbox. Mirrors upstream `generator.c:2153`'s
-/// `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)` which follows the
-/// symlinked parent at stat time.
-///
-/// Regression coverage for the macOS panic in
-/// `engine::local_copy::tests::execute_keep_dirlinks_multiple_symlink_subdirs_all_preserved`
-/// where the `apply dest_mode` chmod hit `ENOTDIR` because `secure_open_dir`
-/// rejects symlinked parents.
+/// A destination with `alpha`, a symlink to `target`, and the file `a.txt`
+/// (mode 600) in each of `dest/real` and `outside`.
 #[cfg(unix)]
-#[test]
-fn keep_dirlinks_bypasses_secure_chmod_sandbox() {
+fn dirlink_fixture(target: &str) -> (tempfile::TempDir, MetadataOptions, fs::Metadata) {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = test_support::create_tempdir();
-    let real_alpha = temp.path().join("real_alpha");
-    fs::create_dir(&real_alpha).expect("create real_alpha");
-
-    let dest_root = temp.path().join("dest");
-    fs::create_dir(&dest_root).expect("create dest");
-    // dest/alpha is a symlink to real_alpha/.
-    std::os::unix::fs::symlink(&real_alpha, dest_root.join("alpha")).expect("symlink alpha");
-
-    let source = temp.path().join("a.txt");
+    let dest = temp.path().join("dest");
+    for dir in ["dest/real", "outside"] {
+        let dir = temp.path().join(dir);
+        fs::create_dir_all(&dir).expect("create directory");
+        fs::write(dir.join("a.txt"), b"alpha").expect("write file");
+        fs::set_permissions(dir.join("a.txt"), PermissionsExt::from_mode(0o600)).expect("chmod");
+    }
+    std::os::unix::fs::symlink(target, dest.join("alpha")).expect("symlink alpha");
+    let source = temp.path().join("source");
     fs::write(&source, b"alpha").expect("write source");
     fs::set_permissions(&source, PermissionsExt::from_mode(0o644)).expect("source mode");
-
-    let dest_file = dest_root.join("alpha").join("a.txt");
-    fs::write(&dest_file, b"alpha").expect("write dest through symlink");
-    fs::set_permissions(&dest_file, PermissionsExt::from_mode(0o600)).expect("dest mode");
-
     let source_meta = fs::metadata(&source).expect("stat source");
-
-    // Without keep_dirlinks the path-based sandbox refuses the chmod
-    // because dest_root/alpha is a symlink. This is the bug symptom.
-    let strict_opts = MetadataOptions::new()
-        .preserve_permissions(true)
-        .preserve_times(false);
-    let strict_result = apply_file_metadata_with_options(&dest_file, &source_meta, &strict_opts);
-    assert!(
-        strict_result.is_err(),
-        "without keep_dirlinks the dirfd sandbox must reject symlinked parents",
-    );
-
-    // With keep_dirlinks the bypass uses std::fs::set_permissions which
-    // follows the symlink, so the chmod lands on real_alpha/a.txt.
-    let opts = MetadataOptions::new()
+    let options = MetadataOptions::new()
         .preserve_permissions(true)
         .preserve_times(false)
-        .with_keep_dirlinks(true);
-    apply_file_metadata_with_options(&dest_file, &source_meta, &opts)
-        .expect("chmod must succeed through symlinked parent under --keep-dirlinks");
+        .with_destination_root(Some(std::sync::Arc::new(crate::DestinationRoot::new(dest))));
+    (temp, options, source_meta)
+}
 
-    let landed_mode = fs::metadata(real_alpha.join("a.txt"))
-        .expect("stat real_alpha/a.txt")
-        .permissions()
-        .mode()
-        & 0o7777;
+#[cfg(unix)]
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).expect("stat").permissions().mode() & 0o7777
+}
+
+/// With `--keep-dirlinks` a file is written behind a destination symlink that
+/// stays inside the tree, and its mode lands there without any option saying so.
+/// upstream: rsync.c:556 `held_dfd_for()`, syscall.c:3576 `ds_descend()`
+#[cfg(unix)]
+#[test]
+fn a_file_behind_an_inside_directory_symlink_gets_its_mode() {
+    let (temp, options, source) = dirlink_fixture("real");
+    let file = temp.path().join("dest/alpha/a.txt");
+    apply_file_metadata_with_options(&file, &source, &options).expect("chmod inside");
+    assert_eq!(mode_of(&temp.path().join("dest/real/a.txt")), 0o644);
+}
+
+/// A directory that was swapped for a symlink out of the destination: the file
+/// behind it belongs to somebody else and keeps its mode, `ELOOP` is reported.
+/// upstream: syscall.c:3510-3513 `ds_descend()`
+#[cfg(unix)]
+#[test]
+fn a_file_behind_a_leaving_directory_symlink_keeps_its_mode() {
+    let (temp, options, source) = dirlink_fixture("../outside");
+    let file = temp.path().join("dest/alpha/a.txt");
+    apply_file_metadata_with_options(&file, &source, &options).expect_err("refused");
+    assert_eq!(mode_of(&temp.path().join("outside/a.txt")), 0o600);
+}
+
+/// `--insecure-links` turns the confinement off for the attributes too.
+/// upstream: syscall.c:145-146 `secure_relpath_active()`
+#[cfg(unix)]
+#[test]
+fn insecure_links_follows_a_leaving_directory_symlink() {
+    use fast_io::confinement::{LocalInsecureLinks, install_local_session};
+
+    let (temp, options, source) = dirlink_fixture("../outside");
+    let file = temp.path().join("dest/alpha/a.txt");
+    install_local_session(LocalInsecureLinks::from_local_flag(true), None);
+    let applied = apply_file_metadata_with_options(&file, &source, &options);
+    install_local_session(LocalInsecureLinks::default(), None);
+    applied.expect("followed");
+    assert_eq!(mode_of(&temp.path().join("outside/a.txt")), 0o644);
+}
+
+/// The directory that `--keep-dirlinks` leaves behind a symlink keeps its own
+/// mode and time. The refused mode is an error; the time goes to the symlink.
+/// upstream: syscall.c:2162 `do_fchmodat_nofollow()`, util1.c:126 `set_times()`
+#[cfg(unix)]
+#[test]
+fn a_directory_behind_a_symlink_keeps_its_mode_and_time() {
     assert_eq!(
-        landed_mode, 0o644,
-        "chmod must follow the symlink and land on real_alpha/a.txt (got {landed_mode:o})",
+        apply_directory_to_symlink(false, false),
+        (false, 0o755, REAL_TIME, SOURCE_TIME)
+    );
+}
+
+/// Applies a source directory (mode 711, time in 2001) to `name` in the
+/// fixture's destination and returns the outcome with the resulting mode and
+/// time of `dest/real` and the time of the symlink itself.
+#[cfg(unix)]
+fn apply_directory_to_symlink(insecure: bool, root: bool) -> (bool, u32, FileTime, FileTime) {
+    use fast_io::confinement::{LocalInsecureLinks, install_local_session};
+    use std::os::unix::fs::PermissionsExt;
+    use test_support::file_times::{mtime_of, set_file_mtime, set_symlink_file_times};
+
+    let (temp, options, _) = dirlink_fixture("real");
+    let (real, link) = (
+        temp.path().join("dest/real"),
+        temp.path().join("dest/alpha"),
+    );
+    let source = temp.path().join("source.d");
+    fs::create_dir(&source).expect("create source");
+    fs::set_permissions(&source, PermissionsExt::from_mode(0o711)).expect("chmod");
+    fs::set_permissions(&real, PermissionsExt::from_mode(0o755)).expect("chmod");
+    set_file_mtime(&source, SOURCE_TIME).expect("time");
+    set_file_mtime(&real, REAL_TIME).expect("time");
+    set_symlink_file_times(&link, LINK_TIME, LINK_TIME).expect("time");
+    let options = options.preserve_times(true);
+    let options = if root {
+        options.with_destination_root(Some(std::sync::Arc::new(crate::DestinationRoot::new(
+            link.clone(),
+        ))))
+    } else {
+        options
+    };
+
+    install_local_session(LocalInsecureLinks::from_local_flag(insecure), None);
+    let source = fs::metadata(&source).expect("stat source");
+    let applied = apply_directory_metadata_with_options(&link, &source, options, None);
+    install_local_session(LocalInsecureLinks::default(), None);
+    (
+        applied.is_ok(),
+        mode_of(&real),
+        mtime_of(&fs::metadata(&real).expect("stat")),
+        mtime_of(&fs::symlink_metadata(&link).expect("lstat")),
+    )
+}
+
+#[cfg(unix)]
+const SOURCE_TIME: FileTime = FileTime::from_unix_time(1_000_000_000, 0);
+#[cfg(unix)]
+const REAL_TIME: FileTime = FileTime::from_unix_time(1_010_000_000, 0);
+#[cfg(unix)]
+const LINK_TIME: FileTime = FileTime::from_unix_time(1_020_000_000, 0);
+
+/// The destination argument may be a symlink to a directory. That directory is
+/// the root of the transfer and gets the source's mode and time; the symlink
+/// keeps its own time.
+/// upstream: main.c:810 `change_dir()`; the root's attributes go to `.`
+#[cfg(unix)]
+#[test]
+fn a_symlinked_destination_root_gets_the_attributes() {
+    for insecure in [false, true] {
+        assert_eq!(
+            apply_directory_to_symlink(insecure, true),
+            (true, 0o711, SOURCE_TIME, LINK_TIME),
+            "insecure-links {insecure}"
+        );
+    }
+}
+
+/// Below the root the opt-out follows the name for the mode only.
+/// upstream: syscall.c:2329 `do_chmod_at()` ends in `chmod()`, while
+/// util1.c:126 `set_times()` never follows
+#[cfg(unix)]
+#[test]
+fn insecure_links_reaches_a_directory_symlink_for_the_mode_only() {
+    assert_eq!(
+        apply_directory_to_symlink(true, false),
+        (true, 0o711, REAL_TIME, SOURCE_TIME)
     );
 }
 
 /// The operator-named destination ROOT is followed even without
-/// `--keep-dirlinks`.
+/// `--insecure-links`.
 ///
 /// upstream: `main.c:810` resolves the destination exactly once via
 /// `change_dir(dest_path, CD_NORMAL)` - a plain `chdir` for a non-daemon
@@ -3051,13 +3147,13 @@ fn keep_dirlinks_bypasses_secure_chmod_sandbox() {
 /// entry and is refused.
 ///
 /// This is the exact companion of
-/// `keep_dirlinks_bypasses_secure_chmod_sandbox` above, which pins the other
-/// half of the rule: a symlink that is a CHILD of the destination root stays
-/// refused. Only the root itself is operator-named, so only the root is
+/// `a_file_behind_a_leaving_directory_symlink_keeps_its_mode` above, which pins
+/// the other half of the rule: a CHILD of the destination root that leaves it
+/// stays refused. Only the root itself is operator-named, so only the root is
 /// trusted.
 #[cfg(unix)]
 #[test]
-fn operator_destination_root_symlink_is_followed_without_keep_dirlinks() {
+fn operator_destination_root_symlink_is_followed() {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = test_support::create_tempdir();
@@ -3099,75 +3195,28 @@ fn operator_destination_root_symlink_is_followed_without_keep_dirlinks() {
     );
 }
 
-// Cross-platform regression: `--keep-dirlinks` must succeed through a
-// symlinked destination directory on every supported platform. Pins the macOS
-// chmod bypass and its extension to the other chmod sites; Linux (openat2
-// RESOLVE_BENEATH sandboxes parents only, leaf symlink legal) and Windows
-// (chmod is a no-op) are correct by construction.
+/// A mode change behind a directory symlink succeeds on Windows, where it sets
+/// at most the read-only attribute.
+#[cfg(windows)]
 #[test]
-fn keep_dirlinks_bypass_is_cross_platform_safe() {
+fn a_file_behind_a_directory_symlink_accepts_its_mode() {
     let temp = test_support::create_tempdir();
-    let real_dir = temp.path().join("real_dir");
-    fs::create_dir(&real_dir).expect("create real_dir");
-
-    let dest_root = temp.path().join("dest");
-    fs::create_dir(&dest_root).expect("create dest");
-    let symlinked_dest = dest_root.join("alpha");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&real_dir, &symlinked_dest).expect("symlink alpha");
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_dir(&real_dir, &symlinked_dest).expect("symlink_dir alpha");
-
+    let real = temp.path().join("real");
+    fs::create_dir(&real).expect("create real");
+    fs::create_dir(temp.path().join("dest")).expect("create dest");
+    let link = temp.path().join("dest").join("alpha");
+    std::os::windows::fs::symlink_dir(&real, &link).expect("symlink_dir alpha");
     let source = temp.path().join("a.txt");
     fs::write(&source, b"alpha").expect("write source");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&source, PermissionsExt::from_mode(0o755)).expect("source mode");
-    }
+    fs::write(link.join("a.txt"), b"alpha").expect("write dest through symlink");
 
-    let dest_file = symlinked_dest.join("a.txt");
-    fs::write(&dest_file, b"alpha").expect("write dest through symlink");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&dest_file, PermissionsExt::from_mode(0o600)).expect("dest mode");
-    }
-
-    let source_meta = fs::metadata(&source).expect("stat source");
-
-    let opts = MetadataOptions::new()
+    let options = MetadataOptions::new()
         .preserve_permissions(true)
-        .preserve_times(false)
-        .with_keep_dirlinks(true);
-    apply_file_metadata_with_options(&dest_file, &source_meta, &opts)
-        .expect("apply_file_metadata_with_options must succeed under --keep-dirlinks");
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let landed_mode = fs::metadata(real_dir.join("a.txt"))
-            .expect("stat real_dir/a.txt")
-            .permissions()
-            .mode()
-            & 0o7777;
-        assert_eq!(
-            landed_mode, 0o755,
-            "chmod must follow the symlink and land on real_dir/a.txt (got {landed_mode:o})",
-        );
-    }
-
-    #[cfg(windows)]
-    {
-        // Windows chmod is a no-op (FILE_ATTRIBUTE_READONLY only). The
-        // KDL.7.1 guarantee on Windows is that the call succeeds without
-        // ELOOP / permission errors through the symlinked dest dir.
-        let landed = fs::metadata(real_dir.join("a.txt")).expect("stat real_dir/a.txt");
-        assert!(
-            landed.is_file(),
-            "real_dir/a.txt must remain a regular file"
-        );
-    }
+        .preserve_times(false);
+    let source_meta = fs::metadata(&source).expect("stat source");
+    apply_file_metadata_with_options(&link.join("a.txt"), &source_meta, &options)
+        .expect("apply through the symlink");
+    assert!(real.join("a.txt").is_file());
 }
 
 // Mirrors upstream rsync's `change_uid`/`change_gid` privilege gates

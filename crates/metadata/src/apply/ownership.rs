@@ -23,19 +23,18 @@ use std::os::unix::fs::MetadataExt;
 /// Applies a path-based `chown`/`lchown`, anchoring on the parent dirfd to
 /// defeat ancestor-symlink-swap TOCTOU attacks.
 ///
-/// When `--keep-dirlinks` is inactive, resolves the parent through
-/// [`super::confined_parent`] (symlinks below the destination root refused,
-/// the operator's own path trusted) and anchors `fchownat` on that dirfd. `AT_SYMLINK_NOFOLLOW` alone only guards the leaf;
-/// a symlink swapped into a receiver-created ancestor directory would
-/// otherwise be followed, redirecting the chown outside the module. Mirrors
-/// the chmod-symlink-race cutover in
-/// [`super::permissions::set_permissions_like`].
+/// Resolves the parent through [`super::confined_parent`] (symlinks that leave
+/// the destination root refused, the operator's own path trusted) and anchors
+/// `fchownat` on that dirfd: a symlink swapped into a receiver-created ancestor
+/// directory would otherwise be followed, redirecting the chown outside the
+/// module. Mirrors the chmod-symlink-race cutover in
+/// [`super::permissions::set_permissions_like`]. Under `--insecure-links` the
+/// path is resolved as it is written.
 ///
-/// When `--keep-dirlinks` is active the user has opted into following
-/// dest-side symlinks-to-dirs, so the sandbox refusal is wrong: fall back to
-/// the path-based `nix` chown (through `AT_FDCWD`) which resolves symlinked
-/// parents like upstream's `gen_entry_stat(..., keep_dirlinks && is_dir)`
-/// (generator.c:2153).
+/// `follow_symlinks` is about the last name, and true only for the destination
+/// root (see [`super::ParentWalk::names_root`]). Any other name is a symlink only
+/// for a symlink entry, or for a directory entry that `--keep-dirlinks` left
+/// behind one, whose target keeps its owner.
 ///
 /// Both branches perform the ownership change through the libc
 /// `chown`/`lchown`/`fchownat` symbol rather than a raw syscall. This is
@@ -55,7 +54,7 @@ use std::os::unix::fs::MetadataExt;
 /// receiver applies several attributes to one file - the chown anchors on the
 /// shared dirfd instead of re-walking the parent, which is byte-identical
 /// confinement. It is only ever `Some` on the non-`ParentWalk::Follow` path,
-/// so the `--keep-dirlinks` branch above is unaffected. Without it the parent
+/// so the `--insecure-links` branch is unaffected. Without it the parent
 /// is resolved by [`super::confined_parent`], which trusts the operator's
 /// destination root and confines only the names below it.
 #[cfg(unix)]
@@ -475,11 +474,12 @@ pub(super) fn ownership_matches(
     owner.is_none_or(|uid| uid == existing.uid()) && group.is_none_or(|gid| gid == existing.gid())
 }
 
-/// Applies ownership (chown) to a path, optionally following symlinks.
+/// Applies ownership (chown) to a path without following a symlink there.
 ///
-/// Uses `chownat` with `AT_SYMLINK_NOFOLLOW` when `follow_symlinks` is false.
-/// Skips the syscall entirely when both resolved UID and GID are `None`,
-/// or when the resolved values already match `existing`.
+/// `follow_symlinks` is false for a symlink entry and only selects whether
+/// `--fake-super` records the owner elsewhere. Skips the syscall entirely when
+/// both resolved UID and GID are `None`, or when the resolved values already
+/// match `existing`.
 ///
 /// Under `--fake-super` on Unix targets that follow symlinks (regular files
 /// and directories), ownership/mode/rdev are encoded into the
@@ -489,7 +489,7 @@ pub(super) fn ownership_matches(
 /// Returns `true` when the destination carried setuid/setgid bits that the
 /// chown may have cleared, so the caller must re-stat before the permission
 /// comparison (upstream rsync.c:709-716). Returns `false` when no chown ran.
-/// upstream: rsync.c:set_file_attrs() - chownat with conditional AT_SYMLINK_NOFOLLOW
+/// upstream: rsync.c:set_file_attrs() - lchown
 pub(super) fn set_owner_like(
     metadata: &fs::Metadata,
     destination: &Path,
@@ -522,15 +522,10 @@ pub(super) fn set_owner_like(
         // upstream: rsync.c:676-687 - DEBUG_GTE(OWN, 1) fires before do_lchown.
         trace_chown_change(destination, owner, group, existing);
 
-        chown_path(
-            destination,
-            owner,
-            group,
-            follow_symlinks,
-            options.parent_walk(),
-            None,
-        )
-        .map_err(|error| error.with_context(ownership_context(owner, existing)))?;
+        let walk = options.parent_walk();
+        let follow = metadata.is_dir() && walk.names_root(destination);
+        chown_path(destination, owner, group, follow, walk, None)
+            .map_err(|error| error.with_context(ownership_context(owner, existing)))?;
 
         // upstream: rsync.c:702-716 - impossible-id warning + suid/sgid re-stat.
         Ok(post_chown_bookkeeping(destination, owner, group, existing))
@@ -676,7 +671,7 @@ pub(super) fn apply_ownership_from_entry(
                 destination,
                 owner,
                 group,
-                true,
+                entry.is_dir() && options.parent_walk().names_root(destination),
                 options.parent_walk(),
                 parent_dirfd,
             )

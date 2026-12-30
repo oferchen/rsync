@@ -45,6 +45,15 @@ impl ReceiverContext {
         self.config.flags.times && !self.config.flags.omit_link_times
     }
 
+    /// The options for stamping a symlink: the receiver's own, with the times
+    /// `-J` leaves alone switched off. `--crtimes` is not applied to a link.
+    #[cfg(any(unix, windows))]
+    pub(in crate::receiver) fn symlink_metadata_options(&self) -> MetadataOptions {
+        self.non_regular_metadata_options()
+            .preserve_times(self.preserve_symlink_times())
+            .preserve_crtimes(false)
+    }
+
     /// Reports a symlink skipped by `--safe-links`.
     ///
     /// upstream: generator.c:2392-2399 - `if (INFO_GTE(NAME, 1))` gates the
@@ -284,22 +293,7 @@ impl ReceiverContext {
                     // upstream: generator.c:2407 - even on the up-to-date branch
                     // `set_file_attrs(fname, file, &sx, NULL, maybe_ATTRS_REPORT)`
                     // still runs so a stale on-disk mtime is corrected.
-                    // `MetadataOptions::new()` defaults `preserve_permissions`
-                    // to true, so these two must be set from the real flags or
-                    // every link silently takes `-p` semantics: upstream
-                    // collapses the mode through `dest_mode()` at
-                    // generator.c:2375-2378 whenever `-p` is off, and that runs
-                    // for a link exactly as for any other type.
-                    let symlink_options = MetadataOptions::new()
-                        .preserve_permissions(self.config.flags.perms)
-                        .preserve_executability(self.config.flags.preserve_executability)
-                        .preserve_owner(self.config.flags.owner)
-                        .preserve_group(self.config.flags.group)
-                        .preserve_times(self.preserve_symlink_times())
-                        .preserve_atimes(self.config.flags.atimes)
-                        .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                        .fake_super(self.config.fake_super)
-                        .super_mode(self.config.super_mode);
+                    let symlink_options = self.symlink_metadata_options();
                     // upstream: rsync.c:set_file_attrs() - rsyserr(FERROR_XFER)
                     if let Err(error) =
                         apply_symlink_metadata_from_entry(&link_path, entry, &symlink_options)
@@ -369,14 +363,7 @@ impl ReceiverContext {
                 // the destination absent; a `--link-dest` basis is hard-linked.
                 // The comparison target is the post-munge on-disk value, matching
                 // the stored `F_SYMLINK(file)` upstream compares.
-                let compare_opts = MetadataOptions::new()
-                    .preserve_owner(self.config.flags.owner)
-                    .preserve_group(self.config.flags.group)
-                    .preserve_times(self.preserve_symlink_times())
-                    .preserve_atimes(self.config.flags.atimes)
-                    .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                    .fake_super(self.config.fake_super)
-                    .super_mode(self.config.super_mode);
+                let compare_opts = self.symlink_metadata_options();
                 if crate::receiver::quick_check::try_reference_dest_non(
                     entry,
                     dest_dir,
@@ -439,23 +426,14 @@ impl ReceiverContext {
             // step the receiver-created symlink wears the wall-clock time from
             // `symlinkat(2)`, breaking the `--copy-dest` parity that
             // `testsuite/alt-dest.test` enforces over SSH.
-            // `preserve_permissions` defaults to true, so it must be set from
-            // the real flags: without `-p` upstream feeds the link through
-            // `dest_mode()` (generator.c:2375-2378) like every other type.
+            // Without `-p` upstream feeds the link through `dest_mode()`
+            // (generator.c:2337-2340) like every other type.
             // `pre_replace_meta` is that call's `sx.st` - read BEFORE
             // `atomic_create` unlinked whatever was here - so a replaced
             // destination still contributes its old bits to the `exists` arm,
             // and `None` marks the absent destination as new.
-            let symlink_options = MetadataOptions::new()
-                .preserve_permissions(self.config.flags.perms)
-                .preserve_executability(self.config.flags.preserve_executability)
-                .preserve_owner(self.config.flags.owner)
-                .preserve_group(self.config.flags.group)
-                .preserve_times(self.preserve_symlink_times())
-                .preserve_atimes(self.config.flags.atimes)
-                .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                .fake_super(self.config.fake_super)
-                .super_mode(self.config.super_mode)
+            let symlink_options = self
+                .symlink_metadata_options()
                 .with_destination_is_new(pre_replace_meta.is_none());
             if let Err(error) = apply_symlink_metadata_from_entry_with_pre_transfer(
                 &link_path,
@@ -631,22 +609,7 @@ impl ReceiverContext {
                     );
                     // upstream: generator.c:2407 - refresh metadata even when the
                     // link is already up-to-date so a stale mtime is corrected.
-                    // `MetadataOptions::new()` defaults `preserve_permissions`
-                    // to true, so these two must be set from the real flags or
-                    // every link silently takes `-p` semantics: upstream
-                    // collapses the mode through `dest_mode()` at
-                    // generator.c:2375-2378 whenever `-p` is off, and that runs
-                    // for a link exactly as for any other type.
-                    let symlink_options = MetadataOptions::new()
-                        .preserve_permissions(self.config.flags.perms)
-                        .preserve_executability(self.config.flags.preserve_executability)
-                        .preserve_owner(self.config.flags.owner)
-                        .preserve_group(self.config.flags.group)
-                        .preserve_times(self.preserve_symlink_times())
-                        .preserve_atimes(self.config.flags.atimes)
-                        .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                        .fake_super(self.config.fake_super)
-                        .super_mode(self.config.super_mode);
+                    let symlink_options = self.symlink_metadata_options();
                     // upstream: rsync.c:set_file_attrs() - rsyserr(FERROR_XFER)
                     if let Err(error) =
                         apply_symlink_metadata_from_entry(&link_path, entry, &symlink_options)
@@ -740,23 +703,14 @@ impl ReceiverContext {
             // upstream: generator.c:2447 - set_file_attrs() runs immediately
             // after atomic_create -> do_symlink so the new link's mtime matches
             // the sender-supplied value.
-            // `preserve_permissions` defaults to true, so it must be set from
-            // the real flags: without `-p` upstream feeds the link through
-            // `dest_mode()` (generator.c:2375-2378) like every other type.
+            // Without `-p` upstream feeds the link through `dest_mode()`
+            // (generator.c:2337-2340) like every other type.
             // `pre_replace_meta` is that call's `sx.st` - read BEFORE
             // `atomic_create` unlinked whatever was here - so a replaced
             // destination still contributes its old bits to the `exists` arm,
             // and `None` marks the absent destination as new.
-            let symlink_options = MetadataOptions::new()
-                .preserve_permissions(self.config.flags.perms)
-                .preserve_executability(self.config.flags.preserve_executability)
-                .preserve_owner(self.config.flags.owner)
-                .preserve_group(self.config.flags.group)
-                .preserve_times(self.preserve_symlink_times())
-                .preserve_atimes(self.config.flags.atimes)
-                .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                .fake_super(self.config.fake_super)
-                .super_mode(self.config.super_mode)
+            let symlink_options = self
+                .symlink_metadata_options()
                 .with_destination_is_new(pre_replace_meta.is_none());
             if let Err(error) = apply_symlink_metadata_from_entry_with_pre_transfer(
                 &link_path,

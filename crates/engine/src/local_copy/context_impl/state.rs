@@ -729,7 +729,7 @@ impl<'a> CopyContext<'a> {
             source_attrs,
             start_dir,
             #[cfg(unix)]
-            fd,
+            file,
             #[cfg(all(unix, feature = "xattr"))]
             preserve_xattrs,
             #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -768,36 +768,40 @@ impl<'a> CopyContext<'a> {
         // the steps below share one result.
         #[cfg(unix)]
         let attrs = (|| {
+            use std::os::fd::AsFd;
+
             ::metadata::apply_dest_mode_pre_transfer(
                 destination,
                 metadata,
                 &metadata_options,
                 pre_transfer_meta,
+                file,
             )?;
 
-            // Use fd-based metadata operations when an open fd is available (Unix).
+            // Use fd-based metadata operations when the open file is available (Unix).
             // Stat the destination first to skip redundant chown/chmod/utimensat
             // when values already match - upstream rsync.c:set_file_attrs() does the
             // same comparison before calling chown/chmod.
             {
-                if let Some(fd) = fd {
-                    if let Ok(existing) = fast_io::destination_at::metadata(destination) {
+                let existing = ::metadata::written_file_metadata(destination, file);
+                if let Some(file) = file {
+                    if let Ok(existing) = existing {
                         ::metadata::apply_file_metadata_with_fd_if_changed(
                             destination,
                             metadata,
                             &existing,
                             &metadata_options,
-                            fd,
+                            file,
                         )
                     } else {
                         ::metadata::apply_file_metadata_with_fd(
                             destination,
                             metadata,
                             &metadata_options,
-                            fd,
+                            file.as_fd(),
                         )
                     }
-                } else if let Ok(existing) = fast_io::destination_at::metadata(destination) {
+                } else if let Ok(existing) = existing {
                     // Mirror the fd branch: hand the chain the destination's
                     // current stat. The `--chmod` dest_mode() composition (which
                     // `apply_dest_mode_pre_transfer` above already stamped) then

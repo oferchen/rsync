@@ -267,8 +267,11 @@ impl CopyContext<'_> {
                 );
                 self.settle_set_file_attrs(role, applied)?;
             } else {
-                let applied =
-                    apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options);
+                let applied = ::metadata::apply_backup_metadata(
+                    &backup_path,
+                    &source_meta,
+                    &metadata_options,
+                );
                 self.settle_set_file_attrs(role, applied)?;
                 // upstream: backup.c:880-885 - the copy tier reads the
                 // PRE-IMAGE's access ACL off the source leaf (`get_acl_fdat`)
@@ -594,7 +597,7 @@ impl CopyContext<'_> {
         {
             let metadata_options = self.metadata_options();
             let applied =
-                apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options);
+                ::metadata::apply_backup_metadata(&backup_path, &source_meta, &metadata_options);
             self.settle_set_file_attrs("generator", applied)?;
             // upstream: generator.c:2922 copy_xattrs() under --fake-super
             // re-records the source stat in `user.rsync.%stat`; no-op otherwise.

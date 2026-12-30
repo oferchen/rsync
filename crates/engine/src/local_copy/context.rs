@@ -36,12 +36,13 @@ use super::{
     LocalCopyProgress, LocalCopyRecord, LocalCopyRecordHandler, LocalCopyReport, LocalCopySide,
     LocalCopySummary, MergeFileOrigin, MergeFileRegistry, NestedDirMerge, ReferenceDirectory,
     SparseWriteState, compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup,
-    create_backup_parents, delete_extraneous_entries, dir_merge_file_present,
-    filter_program_local_error, load_dir_merge_rules_recursive, map_metadata_error,
-    record_directory_subtree, refuse_backup_over_directory, remove_opened_source_if_requested,
-    resolve_dir_merge_path, should_skip_copy, skip_matched_sparse, symlink_target_is_safe,
-    trace_make_backup_copy, trace_make_backup_device, trace_make_backup_hlink,
-    trace_make_backup_rename, trace_make_backup_symlink, write_sparse_chunk,
+    create_backup_parents, delete_extraneous_entries, destination_directory_metadata,
+    dir_merge_file_present, filter_program_local_error, load_dir_merge_rules_recursive,
+    map_metadata_error, record_directory_subtree, refuse_backup_over_directory,
+    remove_opened_source_if_requested, resolve_dir_merge_path, should_skip_copy,
+    skip_matched_sparse, symlink_target_is_safe, trace_make_backup_copy, trace_make_backup_device,
+    trace_make_backup_hlink, trace_make_backup_rename, trace_make_backup_symlink,
+    write_sparse_chunk,
 };
 use super::{ScanRoot, SourceSpec};
 use crate::block_touch::BlockTouchTracker;
@@ -728,7 +729,7 @@ pub(crate) struct FinalizeMetadataParams<'a> {
     start_dir: Option<StartDir>,
 
     #[cfg(unix)]
-    fd: Option<std::os::fd::BorrowedFd<'a>>,
+    file: Option<&'a fs::File>,
 
     #[cfg(all(unix, feature = "xattr"))]
     preserve_xattrs: bool,
@@ -755,7 +756,7 @@ impl<'a> FinalizeMetadataParams<'a> {
             source_attrs: None,
             start_dir: None,
             #[cfg(unix)]
-            fd: None,
+            file: None,
             #[cfg(all(unix, feature = "xattr"))]
             preserve_xattrs,
             #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -763,10 +764,10 @@ impl<'a> FinalizeMetadataParams<'a> {
         }
     }
 
-    /// Attach an open file descriptor for fd-based metadata operations.
+    /// Attach the open destination for fd-based metadata operations.
     #[cfg(unix)]
-    pub(crate) const fn with_fd(mut self, fd: std::os::fd::BorrowedFd<'a>) -> Self {
-        self.fd = Some(fd);
+    pub(crate) const fn with_file(mut self, file: &'a fs::File) -> Self {
+        self.file = Some(file);
         self
     }
 
@@ -2008,6 +2009,7 @@ mod tests {
             &gone,
             &source_meta,
             &::metadata::MetadataOptions::new().preserve_permissions(false),
+            None,
             None,
         );
         assert!(other.is_err(), "the fixture must fail the stat");

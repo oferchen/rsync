@@ -1457,6 +1457,27 @@ pub fn operator_open_dir(path: &Path) -> io::Result<OwnedFd> {
     )
 }
 
+/// Open the file, directory or FIFO `path` to change its attributes through the
+/// handle.
+///
+/// A name that is swapped for a symlink meanwhile is refused, whoever owns the
+/// symlink: it redirects no attribute, and is not given an owner that later walks
+/// would trust. A FIFO is not waited for.
+///
+/// upstream: rsync.c set_file_attrs() - `op_leaf_fd`
+///
+/// # Errors
+///
+/// `ELOOP` for a symlink at the last name, an untrusted-owner symlink before it or
+/// a path outside the confinement root, `EACCES` for an entry that cannot be read.
+pub fn operator_open_for_attrs(path: &Path) -> io::Result<std::fs::File> {
+    operator_open_leaf_nofollow(
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY,
+        Mode::empty(),
+    )
+}
+
 /// Open the source directory `path` for a session with a confinement root:
 /// the ownership walk, then the root judges where it landed.
 ///

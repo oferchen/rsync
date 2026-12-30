@@ -14,6 +14,9 @@ pub(crate) const CHOWN_CONTEXT: &str = "preserve ownership";
 /// Context of a failed ownership change that alters only the group.
 pub(crate) const CHGRP_CONTEXT: &str = "preserve group";
 
+/// Context of a directory whose owner bits could not be raised for the transfer.
+pub(crate) const MODIFY_PERMISSIONS_CONTEXT: &str = "modify permissions";
+
 /// Context of a failed xattr name listing.
 pub(crate) const LIST_XATTR_CONTEXT: &str = "list extended attributes";
 
@@ -164,6 +167,10 @@ impl MetadataError {
             "preserve permissions" | "apply dest_mode" => {
                 format!("failed to set permissions on {full_fname}")
             }
+            // upstream: generator.c:2344-2346 - the raise after set_file_attrs()
+            MODIFY_PERMISSIONS_CONTEXT => {
+                format!("failed to modify permissions on {full_fname}")
+            }
             _ => return None,
         };
         Some((operation, &self.source))
@@ -185,6 +192,7 @@ impl MetadataError {
                 | "preserve access time"
                 | "preserve permissions"
                 | "apply dest_mode"
+                | MODIFY_PERMISSIONS_CONTEXT
         )
     }
 
@@ -248,6 +256,10 @@ mod tests {
             text("apply dest_mode").as_deref(),
             Some("failed to set permissions on \"/d/x\": Operation not permitted (1)")
         );
+        assert_eq!(
+            text(super::MODIFY_PERMISSIONS_CONTEXT).as_deref(),
+            Some("failed to modify permissions on \"/d/x\": Operation not permitted (1)")
+        );
         assert_eq!(text("set xattr"), None);
     }
 
@@ -263,6 +275,7 @@ mod tests {
             "preserve access time",
             "preserve permissions",
             "apply dest_mode",
+            super::MODIFY_PERMISSIONS_CONTEXT,
             "set xattr",
             "set acl",
         ] {
