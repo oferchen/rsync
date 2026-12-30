@@ -1,0 +1,102 @@
+# Temporary: a push and a pull of many changed files, before and after the
+# change, on Windows and on Linux. Not for master.
+name: Many changed files (temporary)
+
+on:
+  push:
+    branches: [test/windows-many-files]
+
+permissions:
+  contents: read
+
+env:
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: -D warnings
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+      NEXTEST_SUCCESS_OUTPUT: immediate
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+          components: clippy
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-cargo-nextest-windows
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features --no-deps -p fast_io -p transfer -- -D warnings
+
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: |
+          cargo nextest run --locked --no-fail-fast --all-features -p fast_io -p transfer -E '
+            (package(fast_io) and test(/transport/)) or
+            (package(transfer) and test(/iobuf|pipeline|requests_leave_room/))'
+
+  rows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    env:
+      # The commit before the change.
+      BEFORE: c8cc10e508
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check the pipes of the script
+        run: python --version && python tools/server_pipes.py check
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+
+      - name: Build the program before and after the change
+        run: |
+          exe=oc-rsync
+          if [ "$RUNNER_OS" = Windows ]; then
+            export OPENSSL_SRC_PERL='C:\Strawberry\perl\bin\perl.exe'
+            exe=oc-rsync.exe
+          fi
+          cargo build --locked --release -p bin --bin oc-rsync
+          cp "target/release/$exe" "after-$exe"
+          git checkout -q "$(git rev-parse "$BEFORE^{commit}")"
+          git log --oneline -1
+          cargo build --locked --release -p bin --bin oc-rsync
+          cp "target/release/$exe" "before-$exe"
+          git checkout -q "$GITHUB_SHA"
+          sha256sum ./*-"$exe"
+          for name in before after; do
+            echo "${name}_exe=$(python -c 'import os,sys; print(os.path.abspath(sys.argv[1]).replace(os.sep, "/"))' "$name-$exe")" >> "$GITHUB_ENV"
+          done
+
+      - name: Delta with full pipes
+        run: python tools/server_pipes.py delta "before=$before_exe" "after=$after_exe"
