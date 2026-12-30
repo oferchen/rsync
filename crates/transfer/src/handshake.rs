@@ -41,7 +41,8 @@ pub enum VersionExchangeStep {
 /// [`io::ErrorKind`], so callers that only test the kind are unaffected.
 /// [`crate::error::rerr_for_io_error`] grades it `RERR_STREAMIO`: every
 /// safe_write()/safe_read() failure and whine_about_eof() exit with it
-/// (io.c:305-309, io.c:407-411, io.c:362-364), whatever the errno.
+/// (io.c:305-309, io.c:407-411, io.c:362-364), whatever the errno. Only a
+/// timeout is `RERR_TIMEOUT` here too (io.c check_timeout()).
 #[derive(Debug, thiserror::Error)]
 #[error("{source}")]
 pub struct VersionExchangeError {

@@ -6,8 +6,8 @@
 //! exits RERR_TIMEOUT (30). 3.5.1 run the same way prints
 //! `[Receiver] io timeout after 2 seconds -- exiting` and exits 30.
 //!
-//! The client here sends its protocol version and then nothing, holding its
-//! end open, so only the timeout can end the server. The test waits for the
+//! The client here sends its protocol version, or not even that, and then
+//! nothing, holding its end open, so only the timeout can end the server. The test waits for the
 //! exit; no duration is asserted (the exact cadence is pinned by the core's
 //! clock-seam tests).
 #![cfg(unix)]
@@ -17,9 +17,19 @@ use std::process::{Command, Stdio};
 
 use test_support::oc_rsync_bin;
 
-/// Runs `oc-rsync --server [extra] --timeout=1 . <dir>` against a client
-/// that goes silent after its version, returning the exit code and stderr.
-fn silent_client_run(extra: &[&str]) -> (Option<i32>, String) {
+/// Protocol 31, as a client sends it.
+const VERSION: [u8; 4] = 31u32.to_le_bytes();
+
+/// What the client does once it has sent its bytes.
+#[derive(Clone, Copy)]
+enum Then {
+    GoesSilent,
+    Closes,
+}
+
+/// Runs `oc-rsync --server [extra] --timeout=1 . <dir>` against a client that
+/// sends `bytes`, returning the exit code and stderr.
+fn run_server(extra: &[&str], bytes: &[u8], then: Then) -> (Option<i32>, String) {
     let tmp = test_support::create_tempdir();
     let mut child = Command::new(oc_rsync_bin())
         .arg("--server")
@@ -34,19 +44,21 @@ fn silent_client_run(extra: &[&str]) -> (Option<i32>, String) {
         .spawn()
         .expect("spawn oc-rsync --server");
     let mut client = child.stdin.take().expect("server stdin");
-    client
-        .write_all(&31u32.to_le_bytes())
-        .expect("send protocol version");
+    client.write_all(bytes).expect("send the client's bytes");
+    let held = match then {
+        Then::GoesSilent => Some(client),
+        Then::Closes => None,
+    };
     let status = child.wait().expect("wait for the server");
-    drop(client);
+    drop(held);
     let mut stderr = String::new();
     std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr)
         .expect("read stderr");
     (status.code(), stderr)
 }
 
-fn assert_io_timeout(extra: &[&str], who: &str) {
-    let (code, stderr) = silent_client_run(extra);
+fn assert_io_timeout(extra: &[&str], bytes: &[u8], who: &str) {
+    let (code, stderr) = run_server(extra, bytes, Then::GoesSilent);
     assert_eq!(code, Some(30), "RERR_TIMEOUT; stderr: {stderr}");
     let line = format!("[{who}] io timeout after ");
     let at = stderr
@@ -65,10 +77,33 @@ fn assert_io_timeout(extra: &[&str], who: &str) {
 /// it - a silent client held the server forever.
 #[test]
 fn a_receiver_server_times_out_a_silent_client() {
-    assert_io_timeout(&[], "Receiver");
+    assert_io_timeout(&[], &VERSION, "Receiver");
 }
 
 #[test]
 fn a_sender_server_times_out_a_silent_client() {
-    assert_io_timeout(&["--sender"], "sender");
+    assert_io_timeout(&["--sender"], &VERSION, "sender");
+}
+
+/// WHY: the version exchange has its own exit code for a failed read, and a
+/// timeout was reported as one: 12, a broken stream, for a client that only
+/// never spoke.
+///
+/// upstream: io.c safe_read() calls check_timeout() after each empty wait.
+#[test]
+fn a_client_that_never_sends_its_version_is_a_timeout() {
+    assert_io_timeout(&[], &[], "Receiver");
+    assert_io_timeout(&["--sender"], &[], "sender");
+}
+
+/// WHY: a client that hangs up in the middle of its version did not time out.
+///
+/// upstream: io.c whine_about_eof() exits RERR_STREAMIO.
+#[test]
+fn a_version_that_ends_early_is_a_stream_error() {
+    for extra in [&[][..], &["--sender"]] {
+        let (code, stderr) = run_server(extra, &VERSION[..2], Then::Closes);
+        assert_eq!(code, Some(12), "RERR_STREAMIO, {extra:?}: {stderr}");
+        assert!(!stderr.contains("io timeout"), "{extra:?}: {stderr}");
+    }
 }

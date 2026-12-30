@@ -268,7 +268,8 @@ pub fn flush_retry<W: Write>(writer: &mut W) -> io::Result<()> {
 /// - a tagged [`crate::OptionsRejected`] - the code of its reason
 /// - a tagged [`crate::VersionExchangeError`] - `RERR_STREAMIO` (12), whatever
 ///   the errno: the version exchange runs through io.c safe_write()/safe_read()
-///   (io.c:407-411, io.c:362-364), not perform_io()'s `RERR_SOCKETIO` arm
+///   (io.c:407-411, io.c:362-364), not perform_io()'s `RERR_SOCKETIO` arm. A
+///   `TimedOut` one is no such failure and stays `RERR_TIMEOUT` (30)
 /// - a failed commit-path backup or received-file close - `RERR_FILEIO` (11),
 ///   whatever the errno
 /// - `NotFound`, `PermissionDenied`, `AlreadyExists` - `RERR_FILESELECT` (3)
@@ -319,7 +320,8 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
     // upstream: io.c:407-411 safe_write() / io.c:362-364 safe_read() - before
     // buffered I/O starts, a failed version write or read is RERR_STREAMIO, so
     // a BrokenPipe must not reach the connection-class RERR_SOCKETIO arm.
-    if crate::VersionExchangeError::of(error).is_some() {
+    // Both call check_timeout() after an empty wait, which exits RERR_TIMEOUT.
+    if crate::VersionExchangeError::of(error).is_some() && error.kind() != io::ErrorKind::TimedOut {
         return 12;
     }
 
