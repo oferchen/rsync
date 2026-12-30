@@ -163,6 +163,17 @@ fn pull_from(
     extra: &[&str],
     dest: &str,
 ) -> (Option<i32>, String) {
+    let operands = |daemon: String| [format!("{daemon}/mod/keep"), dest.to_owned()];
+    run_client(serve, extra, operands)
+}
+
+/// Runs the client against the replayed daemon `serve` starts, with the operands
+/// made of the daemon's URL.
+fn run_client(
+    serve: impl FnOnce(TcpListener) -> JoinHandle<()>,
+    extra: &[&str],
+    operands: impl FnOnce(String) -> [String; 2],
+) -> (Option<i32>, String) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let server = serve(listener);
@@ -170,8 +181,7 @@ fn pull_from(
     let mut child = Command::new(oc_rsync_bin())
         .args(["--protocol=30", "-r"])
         .args(extra)
-        .arg(format!("rsync://127.0.0.1:{port}/mod/keep"))
-        .arg(dest)
+        .args(operands(format!("rsync://127.0.0.1:{port}")))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -325,6 +335,83 @@ fn a_silent_daemon_times_out_from_the_process_upstream_names() {
         let (code, text) = pull_into(cut, End::Stall, &["--timeout=1"], &dest);
         assert_eq!(code, Some(30), "cut at {cut}: {text}");
         assert_eq!(report_lines(&text), expected, "cut at {cut}: {text}");
+    }
+}
+
+/// A `MSG_IO_TIMEOUT` frame, with which a daemon tells the client its timeout.
+fn io_timeout_frame(secs: i32) -> Vec<u8> {
+    const MSG_IO_TIMEOUT_TAG: u32 = 7 + 33;
+    let mut out = ((MSG_IO_TIMEOUT_TAG << 24) | 4).to_le_bytes().to_vec();
+    out.extend_from_slice(&secs.to_le_bytes());
+    out
+}
+
+/// WHY: when the user gave no `--timeout`, or a longer one, the daemon's own is all
+/// that ends a client whose daemon has gone silent. The report must be the one of a
+/// timeout.
+///
+/// upstream: io.c read_a_msg() `MSG_IO_TIMEOUT` calls set_io_timeout()
+#[test]
+fn a_silent_daemon_times_out_by_the_timeout_it_sent() {
+    for own in [None, Some("--timeout=3600")] {
+        let tmp = TempDir::new().expect("tempdir");
+        let dest = format!("{}/", tmp.path().display());
+        let serve = |listener| {
+            thread::spawn(move || {
+                let (mut sock, mut reader) = accept_and_set_up(listener);
+                sock.write_all(&io_timeout_frame(1)).expect("timeout");
+                sock.write_all(&post_setup_stream()[..10])
+                    .expect("start of the list");
+                let mut sink = [0u8; 4096];
+                while matches!(reader.read(&mut sink), Ok(n) if n > 0) {}
+            })
+        };
+        let (code, text) = pull_from(serve, own.as_slice(), &dest);
+        assert_eq!(code, Some(30), "{own:?}: {text}");
+        assert_eq!(
+            report_lines(&text),
+            [
+                "[Receiver] io timeout after 1 seconds -- exiting".to_owned(),
+                trailer("timeout in data send/receive", 30, "Receiver"),
+            ],
+            "{own:?}: {text}"
+        );
+    }
+}
+
+/// A daemon that takes a push and answers nothing after the setup bytes.
+fn serve_silence(listener: TcpListener) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let (mut sock, mut reader) = accept_arguments(listener, b"@RSYNCD: 30.0\n");
+        sock.write_all(&SETUP).expect("setup");
+        let mut sink = [0u8; 4096];
+        while matches!(reader.read(&mut sink), Ok(n) if n > 0) {}
+    })
+}
+
+/// WHY: a dry run takes a connection that the daemon closes early for a success.
+/// A daemon that only stops answering has not looked at the files, so exit 0
+/// would tell the user that all is well. rsync makes no difference between a dry
+/// run and a real one here.
+///
+/// upstream: io.c check_timeout()
+#[test]
+fn a_push_to_a_silent_daemon_times_out_in_a_dry_run_too() {
+    let tmp = TempDir::new().expect("tempdir");
+    let source = tmp.path().join("keep");
+    fs::write(&source, b"data").expect("write source");
+    for extra in [&["--timeout=1"][..], &["--timeout=1", "--dry-run"]] {
+        let operands = |daemon: String| [source.display().to_string(), format!("{daemon}/mod/")];
+        let (code, text) = run_client(serve_silence, extra, operands);
+        assert_eq!(code, Some(30), "{extra:?}: {text}");
+        assert_eq!(
+            report_lines(&text),
+            [
+                "[sender] io timeout after 1 seconds -- exiting".to_owned(),
+                trailer("timeout in data send/receive", 30, "sender"),
+            ],
+            "{extra:?}: {text}"
+        );
     }
 }
 

@@ -1,7 +1,7 @@
 //! Pull and push transfer execution for daemon connections.
 //!
 //! Orchestrates the transfer lifecycle by configuring server infrastructure,
-//! establishing the handshake result, and delegating to `run_server_with_handshake`.
+//! establishing the handshake result, and delegating to `run_server_over_transport`.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -17,6 +17,7 @@ use crate::client::config::ClientConfig;
 use crate::client::error::{ClientError, peer_error_exit_error};
 use crate::client::module_list::{
     DaemonStreamReader, DaemonStreamWriter, build_io_timeout_reapply, register_shutdown_wake,
+    transfer_transport,
 };
 use crate::client::progress::ClientProgressObserver;
 use crate::client::remote::batch_support::{BatchContext, build_batch_recording};
@@ -138,33 +139,31 @@ pub(crate) fn run_pull_transfer(
     } else {
         None
     };
-    let server_stats = crate::server::run_server_with_handshake_adopting(
-        server_config,
-        handshake,
-        reader,
-        writer,
-        crate::server::ServerTransferHooks {
-            progress,
-            batch: batch_recording,
-            itemize,
-            io_timeout_reapply,
-            // The client end of a daemon transfer never writes the daemon's
-            // module log; that is the remote daemon's own FLOG sink.
-            daemon_log: None,
-            bytes_read: Some(Arc::clone(&bytes_read)),
-            fork_point: Some(Arc::clone(&fork_point)),
-            fatal_report: None,
-            input_is_drained: false,
-        },
-    )
-    .map_err(|e| {
-        map_server_transfer_error(
-            e,
-            ReportingSide::of(Role::PreForkReceiver, &fork_point),
-            bytes_read.load(Ordering::Relaxed),
-            io_timeout,
-        )
-    })?;
+    let hooks = crate::server::ServerTransferHooks {
+        progress,
+        batch: batch_recording,
+        itemize,
+        io_timeout_reapply,
+        // The client end of a daemon transfer never writes the daemon's
+        // module log; that is the remote daemon's own FLOG sink.
+        daemon_log: None,
+        bytes_read: Some(Arc::clone(&bytes_read)),
+        fork_point: Some(Arc::clone(&fork_point)),
+        fatal_report: None,
+        input_is_drained: false,
+    };
+    let server_stats = transfer_transport(reader, writer)
+        .and_then(|transport| {
+            crate::server::run_server_over_transport(server_config, handshake, transport, hooks)
+        })
+        .map_err(|e| {
+            map_server_transfer_error(
+                e,
+                ReportingSide::of(Role::PreForkReceiver, &fork_point),
+                bytes_read.load(Ordering::Relaxed),
+                io_timeout,
+            )
+        })?;
     let elapsed = start.elapsed();
 
     let mut summary = convert_server_stats_to_summary(server_stats, elapsed);
@@ -249,23 +248,20 @@ pub(crate) fn run_push_transfer(
         || render_out_format;
     let mut itemize_sink = ItemizeEventSink::new(render_out_format);
 
-    let result = crate::server::run_server_with_handshake_adopting(
-        server_config,
-        handshake,
-        reader,
-        writer,
-        crate::server::ServerTransferHooks {
-            progress,
-            batch: batch_recording,
-            itemize: if wants_client_output {
-                Some(&mut itemize_sink as &mut dyn crate::server::ItemizeCallback)
-            } else {
-                None
-            },
-            bytes_read: Some(Arc::clone(&bytes_read)),
-            ..Default::default()
+    let hooks = crate::server::ServerTransferHooks {
+        progress,
+        batch: batch_recording,
+        itemize: if wants_client_output {
+            Some(&mut itemize_sink as &mut dyn crate::server::ItemizeCallback)
+        } else {
+            None
         },
-    );
+        bytes_read: Some(Arc::clone(&bytes_read)),
+        ..Default::default()
+    };
+    let result = transfer_transport(reader, writer).and_then(|transport| {
+        crate::server::run_server_over_transport(server_config, handshake, transport, hooks)
+    });
 
     match result {
         Ok(server_stats) => {
