@@ -1,0 +1,69 @@
+# Temporary: hard links of a local copy on Windows, before and after the fix.
+# Not for master.
+name: Windows hard links check (temporary)
+
+on:
+  push:
+    branches: [test/windows-hard-links]
+
+permissions:
+  contents: read
+
+env:
+  # The commit before the fix.
+  BEFORE: 6478be91867e53faec66bc14a821222b07bd7cbc
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep the line ends of the sources
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-cargo-nextest-windows
+
+      # Only the test's own failure is expected here: with a build that fails,
+      # nextest ends with another code than 100.
+      - name: Without the fix, expected to fail
+        run: |
+          git checkout "$BEFORE" -- crates
+          git diff --cached --stat
+          code=0
+          cargo nextest run --locked -p bin --test local_copy_hard_links --no-fail-fast --no-capture || code=$?
+          git checkout HEAD -- crates
+          echo "nextest ended with $code"
+          test "$code" = 100
+
+      - name: With the fix
+        if: ${{ !cancelled() }}
+        run: |
+          git status --short
+          cargo nextest run --locked -p bin --test local_copy_hard_links --no-fail-fast --no-capture
+
+      - name: The test with each part of the fix taken out
+        env:
+          PYTHONUTF8: "1"
+        run: python tools/dev/mutate.py tools/ci/tmp-hard-link-reverts.toml
+
+      - name: What each revert broke
+        if: ${{ !cancelled() }}
+        run: grep -rhE "^ *row \|" target/mutate || true

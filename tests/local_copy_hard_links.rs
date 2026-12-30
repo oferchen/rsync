@@ -119,6 +119,7 @@ fn the_names_of_one_file_stay_together() {
             };
             let one = are_one_file(&root.join("dest"), &NAMES);
             let not_copied = not_copied(&root.join("dest"), &NAMES);
+            println!("row | {old:?} | {option} | one file {one} | not copied {not_copied:?} | {status}");
             if !(status.success() && one && not_copied.is_empty()) {
                 let stderr = String::from_utf8_lossy(&stderr);
                 wrong.push(format!(
@@ -170,6 +171,9 @@ fn a_kept_name_leaves_its_group() {
             let is_kept = fs::read(dest.join(kept)).is_ok_and(|data| data == b"mine");
             let one = are_one_file(&dest, &others);
             let not_copied = not_copied(&dest, &others);
+            println!(
+                "row | {kept} exists | {option} | kept {is_kept} | others one file {one} | not copied {not_copied:?} | {status}"
+            );
             if !(status.success() && is_kept && one && not_copied.is_empty()) {
                 let stderr = String::from_utf8_lossy(&stderr);
                 wrong.push(format!(

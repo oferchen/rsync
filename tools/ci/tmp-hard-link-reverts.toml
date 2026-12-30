@@ -1,0 +1,26 @@
+# Windows only: on Unix both calls do the same.
+nextest = ["-p", "bin", "--test", "local_copy_hard_links"]
+
+[[mutant]]
+name = "a finished file is recorded without its path"
+file = "crates/engine/src/local_copy/context_impl/state.rs"
+old = "        self.record_hard_link_for_path(source, metadata, destination);\n"
+new = "        self.record_hard_link(metadata, destination);\n"
+
+[[mutant]]
+name = "a delayed update is recorded without its path"
+file = "crates/engine/src/local_copy/context_impl/deferred_updates.rs"
+old = "self.record_hard_link_for_path(source, &metadata, &destination);"
+new = "self.record_hard_link(&metadata, &destination);"
+
+[[mutant]]
+name = "a later name does not see that the first one is staged"
+file = "crates/engine/src/local_copy/context_impl/deferred_updates.rs"
+old = "let leader = self.existing_hard_link_target_for_path(source, metadata)?;"
+new = "let leader = self.existing_hard_link_target(metadata)?; let _ = source;"
+
+[[mutant]]
+name = "a file that is kept leads the group"
+file = "crates/engine/src/local_copy/executor/file/copy/existing.rs"
+old = "record_regular_file_ignored_existing();\n            context.record_hard_link(metadata, destination);"
+new = "record_regular_file_ignored_existing();\n            context.record_hard_link_for_path(source, metadata, destination);"
