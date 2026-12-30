@@ -10,7 +10,7 @@ mod permissions;
 mod platform_warn;
 mod timestamps;
 
-pub use ownership::group_is_settable;
+pub use ownership::{group_changes, group_is_settable, owner_changes};
 #[cfg(all(unix, feature = "xattr"))]
 pub use permissions::apply_fake_super_stat;
 #[cfg(unix)]
@@ -728,15 +728,8 @@ pub fn metadata_unchanged(
         }
 
         // upstream: generator.c:580-581 - ownership_differs(file, sxp)
-        if options.owner()
-            && let Some(uid) = entry.uid()
-            && cached_meta.uid() != uid
-        {
-            return false;
-        }
-        if options.group()
-            && let Some(gid) = entry.gid()
-            && cached_meta.gid() != gid
+        if options.changes_owner(entry.uid(), Some(cached_meta.uid()))
+            || options.changes_group(entry.gid(), Some(cached_meta.gid()))
         {
             return false;
         }
@@ -807,19 +800,6 @@ pub fn metadata_unchanged(
         return false;
     }
 
-    #[cfg(unix)]
-    {
-        if let Some(uid) = options.owner_override()
-            && cached_meta.uid() != uid
-        {
-            return false;
-        }
-        if let Some(gid) = options.group_override()
-            && cached_meta.gid() != gid
-        {
-            return false;
-        }
-    }
     #[cfg(not(unix))]
     if options.owner_override().is_some() || options.group_override().is_some() {
         return false;

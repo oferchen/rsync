@@ -228,24 +228,20 @@ fn post_chown_bookkeeping(
 /// supplementary-group chown into a silent skip.
 #[cfg(unix)]
 pub(super) fn process_in_group(gid: u32) -> bool {
-    if crate::identity::effective_gid() == gid {
-        return true;
-    }
-    match platform::user_db::supplementary_groups() {
-        Ok(groups) => groups.contains(&gid),
-        Err(err) => {
-            warn_getgroups_failed(&err);
-            false
-        }
-    }
+    crate::identity::effective_gid() == gid || supplementary_groups().contains(&gid)
 }
 
-/// Reports a `getgroups` failure once per process, so the fallback does not
-/// repeat the line for every file.
+/// The supplementary groups of this process, read once as upstream does. A daemon
+/// and `--copy-as` have changed the user before the first file asks.
 #[cfg(unix)]
-fn warn_getgroups_failed(err: &io::Error) {
-    static WARNED: std::sync::Once = std::sync::Once::new();
-    WARNED.call_once(|| report_getgroups_failed(err));
+fn supplementary_groups() -> &'static [u32] {
+    static GROUPS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    GROUPS.get_or_init(|| {
+        platform::user_db::supplementary_groups().unwrap_or_else(|err| {
+            report_getgroups_failed(&err);
+            Vec::new()
+        })
+    })
 }
 
 /// Prints the warning and traces it at `Seccomp` 1, which only
@@ -315,6 +311,29 @@ pub fn group_is_settable(gid: u32, am_root: bool) -> bool {
         let _ = (gid, am_root);
         true
     }
+}
+
+/// Whether an entry whose owner is `found` gets another one, where `wanted` is
+/// the owner to preserve, if any.
+///
+/// Only root gives files to somebody else, so for any other user a different
+/// owner is no difference.
+///
+/// `am_root` is upstream's `am_root != 0`, so it is set for `--fake-super` too.
+/// See [`crate::MetadataOptions::acts_as_root`].
+///
+/// upstream: rsync 3.5.3 generator.c `ownership_differs()` and `itemize()`,
+/// rsync.c `set_file_attrs()`
+#[must_use]
+pub fn owner_changes(wanted: Option<u32>, found: Option<u32>, am_root: bool) -> bool {
+    am_root && wanted.is_some() && wanted != found
+}
+
+/// [`owner_changes`] for the group. One that this process may not set is no
+/// difference; see [`group_is_settable`].
+#[must_use]
+pub fn group_changes(wanted: Option<u32>, found: Option<u32>, am_root: bool) -> bool {
+    wanted != found && wanted.is_some_and(|gid| group_is_settable(gid, am_root))
 }
 
 /// Resolves the preserved owner of `entry` to a local uid.
@@ -1248,7 +1267,9 @@ mod post_chown_tests {
 /// leave ownership alone; gating on the euid did the opposite of both.
 #[cfg(all(test, unix))]
 mod super_mode_gate_tests {
-    use super::{gate_preserved_group, gate_preserved_owner, group_is_settable};
+    use super::{
+        gate_preserved_group, gate_preserved_owner, group_changes, group_is_settable, owner_changes,
+    };
     use crate::MetadataOptions;
 
     /// A gid this process is not a member of.
@@ -1282,5 +1303,42 @@ mod super_mode_gate_tests {
         );
         assert_eq!(gate_preserved_group(Some(gid), true), Some(gid));
         assert_eq!(gate_preserved_group(Some(gid), false), None);
+    }
+
+    /// WHY: an ordinary user's backup has that user's ids. If the ids of the
+    /// source counted, no file of another owner would ever match the last backup.
+    #[test]
+    fn only_ids_that_can_be_set_are_a_difference() {
+        let own = crate::identity::effective_gid();
+        let foreign = foreign_gid();
+        for am_root in [false, true] {
+            assert_eq!(owner_changes(Some(4001), Some(4002), am_root), am_root);
+            assert_eq!(group_changes(Some(foreign), Some(own), am_root), am_root);
+            assert!(group_changes(Some(own), Some(foreign), am_root));
+            assert!(!owner_changes(Some(4001), Some(4001), am_root));
+            assert!(!group_changes(Some(own), Some(own), am_root));
+            assert!(!owner_changes(None, Some(4002), am_root), "without -o");
+            assert!(!group_changes(None, Some(foreign), am_root), "without -g");
+        }
+    }
+
+    /// WHY: `--fake-super` records any owner, so there it is a difference.
+    #[test]
+    fn options_ask_for_the_ids_they_preserve() {
+        let options = MetadataOptions::new()
+            .preserve_owner(true)
+            .super_mode(Some(false));
+        assert!(!options.changes_owner(Some(4001), Some(4002)));
+        assert!(
+            options
+                .clone()
+                .fake_super(true)
+                .changes_owner(Some(4001), Some(4002))
+        );
+        let root = options.super_mode(Some(true));
+        assert!(root.changes_owner(Some(4001), Some(4002)));
+        assert!(!root.changes_group(Some(4001), Some(4002)), "without -g");
+        let chown = root.with_owner_override(Some(4002));
+        assert!(!chown.changes_owner(Some(4001), Some(4002)));
     }
 }

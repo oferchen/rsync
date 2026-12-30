@@ -629,6 +629,7 @@ fn change_set_detects_owner_override_mismatch() {
 
     let options = MetadataOptions::new()
         .preserve_owner(true)
+        .super_mode(Some(true))
         .with_owner_override(Some(override_uid));
     let change_set = LocalCopyChangeSet::for_file(
         &metadata,
@@ -663,6 +664,7 @@ fn change_set_detects_group_override_mismatch() {
 
     let options = MetadataOptions::new()
         .preserve_group(true)
+        .super_mode(Some(true))
         .with_group_override(Some(override_gid));
     let change_set = LocalCopyChangeSet::for_file(
         &metadata,
@@ -676,6 +678,51 @@ fn change_set_detects_group_override_mismatch() {
     );
 
     assert!(change_set.group_changed());
+}
+
+/// WHY: a second copy of somebody else's files changes nothing, so it must not
+/// show a row for every one of them.
+#[cfg(unix)]
+#[test]
+fn a_row_shows_only_ids_that_can_be_set() {
+    use std::os::unix::fs::MetadataExt;
+
+    /// No process is in this group.
+    const FOREIGN: u32 = 4_000_000_000;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let metadata = fs::metadata(temp.path()).expect("metadata");
+    let existing = fast_io::EntryMetadata::from(metadata.clone());
+    for root in [false, true] {
+        let options = MetadataOptions::new()
+            .super_mode(Some(root))
+            .with_owner_override(Some(metadata.uid() ^ 1))
+            .with_group_override(Some(FOREIGN));
+        let window = ModifyWindow::ZERO;
+        let file = LocalCopyChangeSet::for_file(
+            &metadata,
+            Some(&existing),
+            &options,
+            true,
+            false,
+            false,
+            false,
+            window,
+        );
+        let directory = LocalCopyChangeSet::for_existing_directory(
+            &metadata,
+            &existing,
+            &options,
+            false,
+            false,
+            false,
+            window,
+        );
+        for row in [file, directory] {
+            assert_eq!(row.owner_changed(), root, "root {root}");
+            assert_eq!(row.group_changed(), root, "root {root}");
+        }
+    }
 }
 
 #[cfg(unix)]

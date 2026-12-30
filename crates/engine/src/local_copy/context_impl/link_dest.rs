@@ -237,10 +237,10 @@ impl CopyContext<'_> {
             {
                 continue;
             }
-            if metadata_options.owner() && metadata.uid() != candidate_metadata.uid() {
-                continue;
-            }
-            if metadata_options.group() && metadata.gid() != candidate_metadata.gid() {
+            let (uid, gid) = (candidate_metadata.uid(), candidate_metadata.gid());
+            if metadata_options.changes_owner(Some(metadata.uid()), Some(uid))
+                || metadata_options.changes_group(Some(metadata.gid()), Some(gid))
+            {
                 continue;
             }
 

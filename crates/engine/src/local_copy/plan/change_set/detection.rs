@@ -465,58 +465,26 @@ fn permissions_changed(
     }
 }
 
-/// Returns `true` when the owner (uid) differs or an override is in effect.
+/// Whether the copy sets another owner. A new entry gets every owner it can.
 fn owner_changed(
     metadata_options: &MetadataOptions,
     metadata: &impl StatFields,
     existing: Option<&fast_io::EntryMetadata>,
     destination_previously_existed: bool,
 ) -> bool {
-    if let Some(override_uid) = metadata_options.owner_override() {
-        return existing.and_then(metadata_uid) != Some(override_uid);
-    }
-
-    if !metadata_options.owner() {
-        return false;
-    }
-
-    let new_uid = metadata_uid(metadata);
-    if !destination_previously_existed {
-        return new_uid.is_some();
-    }
-
-    match (new_uid, existing.and_then(metadata_uid)) {
-        (Some(new_value), Some(old_value)) => new_value != old_value,
-        (Some(_), None) => true,
-        _ => false,
-    }
+    let found = existing.filter(|_| destination_previously_existed);
+    metadata_options.changes_owner(metadata_uid(metadata), found.and_then(metadata_uid))
 }
 
-/// Returns `true` when the group (gid) differs or an override is in effect.
+/// Whether the copy sets another group, as [`owner_changed`] for the owner.
 fn group_changed(
     metadata_options: &MetadataOptions,
     metadata: &impl StatFields,
     existing: Option<&fast_io::EntryMetadata>,
     destination_previously_existed: bool,
 ) -> bool {
-    if let Some(override_gid) = metadata_options.group_override() {
-        return existing.and_then(metadata_gid) != Some(override_gid);
-    }
-
-    if !metadata_options.group() {
-        return false;
-    }
-
-    let new_gid = metadata_gid(metadata);
-    if !destination_previously_existed {
-        return new_gid.is_some();
-    }
-
-    match (new_gid, existing.and_then(metadata_gid)) {
-        (Some(new_value), Some(old_value)) => new_value != old_value,
-        (Some(_), None) => true,
-        _ => false,
-    }
+    let found = existing.filter(|_| destination_previously_existed);
+    metadata_options.changes_group(metadata_gid(metadata), found.and_then(metadata_gid))
 }
 
 /// The stat fields change detection compares, read the same way off the

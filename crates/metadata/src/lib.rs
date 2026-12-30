@@ -340,7 +340,6 @@ pub use acl_noop::{
 
 #[cfg(all(unix, feature = "xattr"))]
 pub use apply::apply_fake_super_stat;
-pub use apply::group_is_settable;
 pub use apply::set_crtime;
 pub use apply::set_directory_mtime;
 pub use apply::{
@@ -351,7 +350,7 @@ pub use apply::{
     apply_metadata_with_pre_transfer_stat, apply_symlink_metadata,
     apply_symlink_metadata_from_entry, apply_symlink_metadata_from_entry_with_pre_transfer,
     apply_symlink_metadata_with_options, apply_symlink_metadata_with_options_and_pre_transfer,
-    atime_needs_set, metadata_unchanged,
+    atime_needs_set, group_changes, group_is_settable, metadata_unchanged, owner_changes,
 };
 #[cfg(unix)]
 pub use apply::{

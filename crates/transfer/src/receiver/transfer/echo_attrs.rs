@@ -169,13 +169,11 @@ impl ReceiverContext {
         if am_root.is_fake() {
             steps.push(RefusedStep::FakeStat);
         } else {
-            let new_owner = am_root.is_privileged()
-                && flags.owner
-                && entry.uid().is_some_and(|uid| uid != found.uid());
-            let new_group = flags.group
-                && entry.gid().is_some_and(|gid| {
-                    gid != found.gid() && metadata::group_is_settable(gid, am_root.is_privileged())
-                });
+            let uid = entry.uid().filter(|_| flags.owner);
+            let gid = entry.gid().filter(|_| flags.group);
+            let is_root = am_root.is_privileged();
+            let new_owner = metadata::owner_changes(uid, Some(found.uid()), is_root);
+            let new_group = metadata::group_changes(gid, Some(found.gid()), is_root);
             if new_owner || new_group {
                 steps.push(if new_owner {
                     RefusedStep::Chown

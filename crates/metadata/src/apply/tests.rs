@@ -2518,6 +2518,7 @@ fn metadata_unchanged_returns_false_when_owner_override_differs() {
     let opts = MetadataOptions::new()
         .preserve_permissions(true)
         .preserve_times(true)
+        .super_mode(Some(true))
         .with_owner_override(Some(meta.uid() + 1));
 
     assert!(
@@ -2563,6 +2564,46 @@ fn metadata_unchanged_returns_true_when_group_override_matches() {
         ),
         "should return true when group override matches current gid"
     );
+}
+
+/// WHY: a push or pull asks this function whether a file of a reference directory
+/// can stand for the source's.
+///
+/// An ordinary user's backup never has the owner of
+/// somebody else's file, so counting it would copy the file at every backup.
+#[cfg(unix)]
+#[test]
+fn metadata_unchanged_counts_only_ids_that_can_be_set() {
+    use protocol::flist::FileEntry;
+
+    /// No process is in this group.
+    const FOREIGN: u32 = 4_000_000_000;
+
+    let temp = test_support::create_tempdir();
+    let dest = temp.path().join("ids.txt");
+    fs::write(&dest, b"data").expect("write dest");
+    let meta = fs::metadata(&dest).expect("metadata");
+    let (uid, gid) = (meta.uid(), meta.gid());
+    let found = fast_io::EntryMetadata::from(meta);
+
+    for (entry_uid, entry_gid) in [(uid ^ 1, gid), (uid, FOREIGN)] {
+        let mut entry = FileEntry::new_file("ids.txt".into(), 4, 0o644);
+        entry.set_uid(entry_uid);
+        entry.set_gid(entry_gid);
+        for root in [false, true] {
+            let options = MetadataOptions::new()
+                .preserve_permissions(false)
+                .preserve_times(false)
+                .preserve_owner(true)
+                .preserve_group(true)
+                .super_mode(Some(root));
+            assert_eq!(
+                metadata_unchanged(&entry, &options, &found, crate::ModifyWindow::ZERO),
+                !root,
+                "{entry_uid}:{entry_gid}, root {root}"
+            );
+        }
+    }
 }
 
 /// `metadata_unchanged` mirrors upstream `unchanged_attrs()`

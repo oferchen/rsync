@@ -1468,11 +1468,9 @@ impl ReceiverContext {
             // upstream: generator.c:642-643 - uid_ndx && am_root && uid differs,
             // where am_root honours --super / --no-super (options.c:703-704).
             let am_root = self.config.super_mode.unwrap_or_else(metadata::am_root);
-            if self.config.flags.owner
-                && am_root
-                && let Some(uid) = entry.uid()
-                && dest_meta.uid() != uid
-            {
+            let flags = &self.config.flags;
+            let uid = entry.uid().filter(|_| flags.owner);
+            if metadata::owner_changes(uid, Some(dest_meta.uid()), am_root) {
                 iflags |= ItemFlags::ITEM_REPORT_OWNER;
             }
             // upstream: generator.c:644-645 - `gid_ndx && !(file->flags &
@@ -1484,11 +1482,8 @@ impl ReceiverContext {
             // (rsync.c:668) nor reports the group as changed. Without this
             // test an unprivileged pull printed `g` on every file whose group
             // it could never set.
-            if self.config.flags.group
-                && let Some(gid) = entry.gid()
-                && dest_meta.gid() != gid
-                && metadata::group_is_settable(gid, am_root)
-            {
+            let gid = entry.gid().filter(|_| flags.group);
+            if metadata::group_changes(gid, Some(dest_meta.gid()), am_root) {
                 iflags |= ItemFlags::ITEM_REPORT_GROUP;
             }
         }
