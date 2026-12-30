@@ -20,7 +20,7 @@ use crate::local_copy::{
 use super::super::create_failure::full_fname;
 
 use super::super::{
-    emit_cannot_convert_filename, name_is_convertible, non_empty_path, symlink_target_is_safe,
+    check_convertible, emit_cannot_convert_filename, non_empty_path, symlink_target_is_safe,
     transcode_filename_component,
 };
 use super::support::{DirectoryEntry, is_device, is_fifo};
@@ -355,8 +355,12 @@ pub(crate) fn plan_directory_entries<'a>(
         // sets io_error before this directory's delete pass runs, so deletions
         // are suppressed exactly as upstream's build-then-generate order does;
         // the entry never enters the plan (no copy, no keep-name, no ndx).
-        if !name_is_convertible(file_name.as_os_str(), context.options().iconv()) {
-            emit_cannot_convert_filename(relative_path.as_os_str());
+        if let Err(error) = check_convertible(file_name.as_os_str(), context.options().iconv()) {
+            emit_cannot_convert_filename(
+                relative_path.as_os_str(),
+                error,
+                context.options().iconv(),
+            );
             context.record_flist_io_error();
             if let Some(buf) = &mut relative_buf {
                 buf.pop();

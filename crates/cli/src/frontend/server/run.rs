@@ -878,29 +878,19 @@ where
     // the two sides.
     if let Some(spec) = &long_flags.iconv {
         use core::client::IconvSetting;
-        match IconvSetting::parse(spec) {
-            Ok(setting) => {
-                // upstream: rsync.c:136-140 - a charset that cannot be opened
-                // ends the server with RERR_UNSUPPORTED before it reads the
-                // file list. The client already numbers its files in unsorted
-                // order (options.c:2516-2520), so serving it without a
-                // converter stores contents under other files' names.
-                if let Err(refusal) = setting.validate_server_charsets() {
-                    let code = core::exit_code::ExitCode::Unsupported;
-                    let who = Role::who_am_i(true, long_flags.is_sender, ProcessPhase::BeforeFork);
-                    let _ = logging::escape::write_terminal_line(stderr, &refusal);
-                    write_exit_trailer(stderr, program_brand, who, code);
-                    return code.as_i32();
-                }
-                config.connection.iconv = setting.resolve_converter();
-            }
-            Err(e) => {
-                write_server_error(
-                    stderr,
-                    program_brand,
-                    format!("invalid --iconv value '{spec}': {e}"),
-                );
-                return 1;
+        // upstream: rsync.c:136-140 - a charset that cannot be opened ends the
+        // server with RERR_UNSUPPORTED before it reads the file list. The client
+        // already numbers its files in unsorted order (options.c:2516-2520), so
+        // serving it without a converter stores contents under other files'
+        // names.
+        match IconvSetting::parse(spec).open_server_converter() {
+            Ok(converter) => config.connection.iconv = converter,
+            Err(refusal) => {
+                let code = core::exit_code::ExitCode::Unsupported;
+                let who = Role::who_am_i(true, long_flags.is_sender, ProcessPhase::BeforeFork);
+                let _ = logging::escape::write_terminal_line(stderr, &refusal.to_string());
+                write_exit_trailer(stderr, program_brand, who, code);
+                return code.as_i32();
             }
         }
     }

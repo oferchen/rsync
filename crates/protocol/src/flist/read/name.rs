@@ -125,7 +125,7 @@ impl FileListReader {
         let converter = self.iconv.as_ref().expect("iconv present");
         match converter.remote_to_local(&name) {
             Ok(converted) => Ok(converted.into_owned()),
-            Err(_) => {
+            Err(error) => {
                 // upstream: flist.c:1088-1091 - the FERROR_UTF8 message, which
                 // a server sends to its client, then `outbuf.len = 0` empties
                 // the name.
@@ -134,6 +134,7 @@ impl FileListReader {
                     &crate::iconv::cannot_convert_filename_message(
                         self.list_role().as_str(),
                         &name,
+                        error.fault,
                     ),
                 );
                 // upstream: flist.c:1087 sets `io_error |= IOERR_GENERAL` with

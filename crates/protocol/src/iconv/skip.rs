@@ -17,18 +17,18 @@
 //! - `log.c:666-691` `rwrite()` - the sink escapes the line through
 //!   `filtered_fwrite()`; `logging::escape` is oc's single port of it.
 
+use platform::iconv::Fault;
+
 /// Formats the upstream `cannot convert filename` diagnostic for `name_bytes`.
 ///
 /// `role` is the `who_am_i()` token: `"sender"`, `"receiver"`, or `"Receiver"`
 /// before the fork. The name is left raw: upstream passes it to `rprintf()`
 /// unescaped and `rwrite()` escapes the whole line once at the sink
 /// (log.c:666-691), so the caller emits the result through a sink that escapes
-/// it. The parenthetical is
-/// `strerror(EILSEQ)` - the errno `iconv(3)` sets when a byte sequence has no
-/// representation in the target charset.
+/// it. The parenthetical is the `strerror(errno)` of the failed conversion.
 #[must_use]
-pub fn cannot_convert_filename_message(role: &str, name_bytes: &[u8]) -> Vec<u8> {
-    diagnostic_line(role, "cannot convert filename: ", name_bytes)
+pub fn cannot_convert_filename_message(role: &str, name_bytes: &[u8], fault: Fault) -> Vec<u8> {
+    diagnostic_line(role, "cannot convert filename: ", name_bytes, fault)
 }
 
 /// What upstream's `full_fname()` prints around a name that is relative to its
@@ -83,43 +83,44 @@ impl FullFname {
 /// - `flist.c:1563-1568` `recv_file_entry()` - receiver: same message via
 ///   `full_fname(thisname)`.
 #[must_use]
-pub fn cannot_convert_symlink_message(role: &str, name_bytes: &[u8], fname: &FullFname) -> Vec<u8> {
+pub fn cannot_convert_symlink_message(
+    role: &str,
+    name_bytes: &[u8],
+    fname: &FullFname,
+    fault: Fault,
+) -> Vec<u8> {
     diagnostic_line(
         role,
         "cannot convert symlink data for: ",
         &fname.render(name_bytes),
+        fault,
     )
 }
 
-/// Builds `[role] <lead><name> (strerror(EILSEQ))` with `name` raw.
-fn diagnostic_line(role: &str, lead: &str, name: &[u8]) -> Vec<u8> {
+/// Builds `[role] <lead><name> (<strerror>)` with `name` raw.
+fn diagnostic_line(role: &str, lead: &str, name: &[u8], fault: Fault) -> Vec<u8> {
     let mut line = format!("[{role}] {lead}").into_bytes();
     line.extend_from_slice(name);
-    line.extend_from_slice(format!(" ({})", eilseq_strerror()).as_bytes());
+    line.extend_from_slice(format!(" ({})", strerror(fault)).as_bytes());
     line
 }
 
-/// Returns the platform `strerror(EILSEQ)` text used in the parenthetical of
-/// the `cannot convert filename` diagnostic.
-///
-/// `iconv(3)` sets `errno` to `EILSEQ` when an input byte sequence has no
-/// representation in the target charset; upstream prints `strerror(errno)`.
-/// The errno value differs per platform, so it is resolved from the OS.
-#[must_use]
-pub fn eilseq_strerror() -> String {
-    #[cfg(target_os = "linux")]
-    const EILSEQ: i32 = 84;
-    #[cfg(target_os = "macos")]
-    const EILSEQ: i32 = 92;
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    const EILSEQ: i32 = 84;
+/// Returns the text rsync prints for a failed conversion: `strerror(errno)`
+/// after `iconv(3)`.
+#[cfg(unix)]
+pub(super) fn strerror(fault: Fault) -> String {
+    logging::upstream_strerror(&fault.os_error())
+}
 
-    // Under Cygwin iconv reports its own EILSEQ (138), which no Win32 code
-    // maps to; the text is Cygwin's _sys_errlist[138] (winsup/cygwin/errno.cc).
-    #[cfg(windows)]
-    return String::from("Invalid or incomplete multibyte or wide character");
-    #[cfg(not(windows))]
-    logging::upstream_strerror(&std::io::Error::from_raw_os_error(EILSEQ))
+/// Under Cygwin iconv sets Cygwin's own errno values, which no Win32 code maps
+/// to. The texts are those of its `_sys_errlist` (winsup/cygwin/errno.cc).
+#[cfg(not(unix))]
+pub(super) fn strerror(fault: Fault) -> String {
+    match fault {
+        Fault::Invalid => "Invalid or incomplete multibyte or wide character",
+        Fault::Incomplete => "Invalid argument",
+    }
+    .to_owned()
 }
 
 #[cfg(test)]
@@ -134,17 +135,18 @@ mod tests {
     }
 
     #[test]
-    fn strerror_is_non_empty_without_os_error_suffix() {
-        let s = eilseq_strerror();
-        assert!(!s.is_empty());
-        assert!(!s.contains("os error"), "{s}");
+    fn strerror_names_each_fault_without_os_error_suffix() {
+        let invalid = strerror(Fault::Invalid);
+        assert!(!invalid.is_empty());
+        assert!(!invalid.contains("os error"), "{invalid}");
+        assert_eq!(strerror(Fault::Incomplete), "Invalid argument");
     }
 
     #[test]
     fn message_carries_the_name_raw_for_the_sink_to_escape() {
         // WHY: upstream escapes once, at rwrite() (log.c:666-691). A name
         // escaped here as well would be escaped twice at the sink.
-        let msg = cannot_convert_filename_message("sender", b"caf\xe9.txt");
+        let msg = cannot_convert_filename_message("sender", b"caf\xe9.txt", Fault::Invalid);
         assert!(
             msg.starts_with(b"[sender] cannot convert filename: caf\xe9.txt ("),
             "{}",
@@ -170,7 +172,12 @@ mod tests {
     fn symlink_message_shape_matches_upstream() {
         // upstream renders the referenced pathname via `full_fname()`, which
         // wraps it in double quotes; the wording is "symlink data for".
-        let msg = cannot_convert_symlink_message("receiver", b"link", &FullFname::default());
+        let msg = cannot_convert_symlink_message(
+            "receiver",
+            b"link",
+            &FullFname::default(),
+            Fault::Invalid,
+        );
         assert!(
             msg.starts_with(b"[receiver] cannot convert symlink data for: \"link\" ("),
             "{}",
@@ -183,7 +190,11 @@ mod tests {
     /// escapes a high byte and a control byte, and passes a tab.
     #[test]
     fn printed_name_escapes_high_and_control_bytes() {
-        let out = printed(&cannot_convert_filename_message("sender", b"caf\xe9\n\tx"));
+        let out = printed(&cannot_convert_filename_message(
+            "sender",
+            b"caf\xe9\n\tx",
+            Fault::Invalid,
+        ));
         assert!(
             out.starts_with(b"[sender] cannot convert filename: caf\\#351\\#012\tx ("),
             "{}",
@@ -196,7 +207,11 @@ mod tests {
     /// protocol-local escaper printed `a\#123b` unchanged here.
     #[test]
     fn printed_name_escapes_a_literal_octal_escape() {
-        let out = printed(&cannot_convert_filename_message("receiver", b"a\\#123b"));
+        let out = printed(&cannot_convert_filename_message(
+            "receiver",
+            b"a\\#123b",
+            Fault::Invalid,
+        ));
         assert!(
             out.starts_with(b"[receiver] cannot convert filename: a\\#134#123b ("),
             "{}",
@@ -210,7 +225,11 @@ mod tests {
     #[test]
     fn printed_name_honours_eight_bit_output() {
         logging::escape::set_eight_bit_output(true);
-        let out = printed(&cannot_convert_filename_message("sender", b"caf\xe9\x85"));
+        let out = printed(&cannot_convert_filename_message(
+            "sender",
+            b"caf\xe9\x85",
+            Fault::Invalid,
+        ));
         logging::escape::set_eight_bit_output(false);
         assert!(
             out.starts_with(b"[sender] cannot convert filename: caf\xe9\\#205 ("),

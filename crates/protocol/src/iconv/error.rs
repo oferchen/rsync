@@ -1,58 +1,55 @@
-//! Error types for encoding operations.
+//! Error types for charset conversion.
 
-/// Error type for encoding operations.
+use platform::iconv::Fault;
+
+/// A charset pair that the host cannot convert.
+///
+/// Its text is the line rsync prints before it exits with `RERR_UNSUPPORTED`.
+///
+/// upstream: rsync.c setup_iconv()
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum EncodingError {
-    /// The specified encoding is not supported.
-    #[error("unsupported encoding: {0}")]
-    UnsupportedEncoding(String),
-
-    /// Conversion between encodings failed.
-    #[error("conversion failed from {from} to {to}{}", if *.lossy { " (lossy conversion)" } else { "" })]
-    ConversionFailed {
-        /// Source encoding.
-        from: String,
-        /// Target encoding.
-        to: String,
-        /// Whether the conversion would be lossy.
-        lossy: bool,
-    },
+#[error("iconv_open(\"{to}\", \"{from}\") failed")]
+pub struct OpenError {
+    /// The charset to convert to.
+    pub to: String,
+    /// The charset to convert from.
+    pub from: String,
 }
 
-/// Legacy error type for encoding conversion failures.
+/// The process of rsync that converts a name at some point.
 ///
-/// This is maintained for backward compatibility. New code should use [`EncodingError`].
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("{message}")]
+/// A local copy converts twice, as rsync's two processes do: from the source's
+/// charset to UTF-8, and from UTF-8 to the destination's charset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConversionSide {
+    /// The process whose charset is the converter's local one.
+    Local,
+    /// The process whose charset is the converter's remote one.
+    Remote,
+}
+
+/// A name that has no exact form in the other charset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{}", super::skip::strerror(*.fault))]
 pub struct ConversionError {
-    /// Description of the error.
-    pub message: String,
-    /// The bytes that failed to convert (if applicable).
-    pub bytes: Option<Vec<u8>>,
+    /// Whose charset could not hold or read the name.
+    pub side: ConversionSide,
+    /// What is wrong with the name.
+    pub fault: Fault,
 }
 
 impl ConversionError {
-    /// Creates a new conversion error with the given message.
-    #[must_use]
-    pub fn new(message: impl Into<String>) -> Self {
+    pub(super) const fn local(fault: Fault) -> Self {
         Self {
-            message: message.into(),
-            bytes: None,
+            side: ConversionSide::Local,
+            fault,
         }
     }
 
-    /// Creates a new conversion error with associated byte data.
-    #[must_use]
-    pub fn with_bytes(message: impl Into<String>, bytes: Vec<u8>) -> Self {
+    pub(super) const fn remote(fault: Fault) -> Self {
         Self {
-            message: message.into(),
-            bytes: Some(bytes),
+            side: ConversionSide::Remote,
+            fault,
         }
-    }
-}
-
-impl From<EncodingError> for ConversionError {
-    fn from(err: EncodingError) -> Self {
-        Self::new(err.to_string())
     }
 }

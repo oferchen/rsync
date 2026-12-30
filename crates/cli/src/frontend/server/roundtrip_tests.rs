@@ -258,7 +258,7 @@ fn iconv_value_round_trips_and_forwards_the_remote_charset_only() {
     // joins with `=`, so `--iconv=utf-8,latin1` forwards `latin1`. The parser
     // must capture exactly that forwarded value.
     let config = ClientConfig::builder()
-        .iconv(IconvSetting::parse("utf-8,latin1").unwrap())
+        .iconv(IconvSetting::parse("utf-8,latin1"))
         .build();
 
     for role in [RemoteRole::Sender, RemoteRole::Receiver] {

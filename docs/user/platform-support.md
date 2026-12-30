@@ -211,6 +211,7 @@ hardware and workloads. Benchmarks run on Linux (primary) and macOS
 - No io_uring in default musl builds (feature not included in musl CI feature set).
 - ACL support requires Alpine-packaged `libacl` (provided in release cross images).
 - Static binary size is larger than glibc-linked equivalent.
+- `--iconv` and a daemon module's `charset` know the charsets of musl's `iconv`, which are fewer than those of glibc.
 
 ### aarch64 (all platforms)
 

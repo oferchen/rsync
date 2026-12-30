@@ -105,9 +105,9 @@ pub use self::config::EmbeddedSshOptions;
 pub use self::config::{
     AddressMode, BandwidthLimit, BindAddress, ClientConfig, ClientConfigBuilder, CompressRequest,
     CompressionSetting, ConfigConflict, DeleteMode, FilesFromPlan, FilesFromSource, FilterRuleKind,
-    FilterRuleSpec, HumanReadableMode, HumanReadableModeParseError, IconvParseError, IconvSetting,
-    ListedNames, ParseTcpFastOpenModeError, ReferenceDirectory, ReferenceDirectoryKind,
-    StrongChecksumAlgorithm, StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
+    FilterRuleSpec, HumanReadableMode, HumanReadableModeParseError, IconvSetting, ListedNames,
+    ParseTcpFastOpenModeError, ReferenceDirectory, ReferenceDirectoryKind, StrongChecksumAlgorithm,
+    StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
 };
 pub use self::error::{
     CLIENT_SERVER_PROTOCOL_EXIT_CODE, ClientError, FEATURE_UNAVAILABLE_EXIT_CODE,

@@ -558,11 +558,7 @@ fn inc_recurse_orphan_entry_is_reported_not_silently_emitted() {
 
     ctx.partition_file_list_for_inc_recurse();
 
-    let queued: Vec<&str> = ctx
-        .pending_flist_diagnostics
-        .iter()
-        .map(|(_, text)| text.as_str())
-        .collect();
+    let queued = ctx.queued_lines();
     assert!(
         queued.iter().any(|t| t.contains("link/file")),
         "the orphaned entry must be named on stderr, not emitted silently: {queued:?}"
@@ -3051,7 +3047,7 @@ fn a_refused_list_entry_is_a_failed_link_stat() {
     };
     assert_eq!(
         text,
-        "rsync: [sender] link_stat \"/src/x\" failed: No such file or directory (2)\n"
+        b"rsync: [sender] link_stat \"/src/x\" failed: No such file or directory (2)\n"
     );
     assert_eq!(ctx.io_error(), io_error_flags::IOERR_GENERAL);
 }
@@ -3848,12 +3844,7 @@ mod files_from {
             .iter()
             .map(|e| e.name().to_owned())
             .collect();
-        let lines = ctx
-            .pending_flist_diagnostics
-            .iter()
-            .map(|(_, text)| text.clone())
-            .collect();
-        (names, lines, ctx.io_error)
+        (names, ctx.queued_lines(), ctx.io_error)
     }
 
     /// The line rsync 3.5.2 prints when the sender cannot enter `dir`.
@@ -4578,12 +4569,7 @@ mod files_from {
                     }
                 })
                 .collect();
-            let printed: Vec<_> = ctx
-                .pending_flist_diagnostics
-                .iter()
-                .map(|(_, text)| text.clone())
-                .collect();
-            assert_eq!(printed, expected, "{cell}");
+            assert_eq!(ctx.queued_lines(), expected, "{cell}");
             let io_error = if now == Now::Gone {
                 IOERR_VANISHED
             } else {
@@ -4633,14 +4619,9 @@ mod files_from {
             std::fs::remove_file(src.join("d")).unwrap();
             std::fs::rename(src.join("aside"), src.join("d")).unwrap();
             ctx.report_line_without_parent(&entries[0], parents);
-            let printed: Vec<_> = ctx
-                .pending_flist_diagnostics
-                .iter()
-                .map(|(_, text)| text.clone())
-                .collect();
             let cause = io::Error::from_raw_os_error(fast_io::errno::ENOTDIR);
             assert_eq!(
-                printed,
+                ctx.queued_lines(),
                 [format!(
                     "rsync: [sender] readlink_stat(\"{}\") failed: {}\n",
                     src.join("d/f").display(),
@@ -5244,7 +5225,7 @@ mod files_from {
                 let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
                 let entry = super::filters::split_files_from_entry(&src, b"nodir/./f", true);
                 let built = ctx.build_file_list_with_base(&src, &[entry]);
-                (built, ctx.pending_flist_diagnostics)
+                (built, ctx.queued_lines())
             };
 
             // The source directory itself: the run ends.
@@ -5258,9 +5239,8 @@ mod files_from {
             );
 
             // The directory part of a line: the line is skipped.
-            let (built, diagnostics) = build(Path::new(root).join("src"));
+            let (built, lines) = build(Path::new(root).join("src"));
             assert_eq!(built.expect("the run goes on"), 0, "{root}");
-            let lines: Vec<&str> = diagnostics.iter().map(|(_, text)| &**text).collect();
             assert_eq!(
                 lines,
                 [format!(
@@ -8584,6 +8564,49 @@ fn flist_vanished_warning_downgrades_to_info_below_protocol_30() {
     }
 }
 
+/// WHY: only a frame shows a daemon's client which file was left out, and only
+/// the log shows it to the operator. The name goes out as it is on disk: the
+/// program that prints a line escapes it, and one escaped before would be
+/// escaped twice.
+///
+/// upstream: log.c rwrite() - `logit()`, then `send_msg()`.
+#[test]
+fn a_queued_name_reaches_the_daemon_log_and_the_client_raw_before_the_list() {
+    use super::daemon_log_tests::{Lines, RecordingLog};
+    use crate::progress::SharedDaemonLog;
+    use protocol::MessageCode;
+
+    let line = b"[sender] cannot convert filename: caf\xe9.txt (reason)";
+    let sent = [&line[..], b"\n"].concat();
+    let mut ctx = GeneratorContext::new_for_test(&test_handshake(), test_config());
+    let logged = Lines::default();
+    ctx.set_daemon_log_sink(SharedDaemonLog::new(RecordingLog(logged.clone())));
+    ctx.queue_flist_diagnostic(
+        super::protocol_io::SenderDiagnostic::ErrorXfer,
+        sent.clone(),
+    );
+
+    let mut buf = Vec::new();
+    {
+        let mut writer = crate::writer::ServerWriter::new_plain(&mut buf)
+            .activate_multiplex()
+            .unwrap();
+        ctx.flush_flist_diagnostics(&mut writer).unwrap();
+        writer.write_all(b"list").unwrap();
+        writer.flush().unwrap();
+    }
+
+    assert_eq!(*logged.lock().unwrap(), [line.to_vec()]);
+    assert_eq!(
+        decode_mux_frames(&buf),
+        [
+            (MessageCode::ErrorXfer, sent),
+            (MessageCode::Data, b"list".to_vec()),
+        ]
+    );
+    assert!(ctx.got_xfer_error());
+}
+
 /// Builds a generator context for the file-list banner gate tests.
 /// `inc_recurse` stands for the negotiated `CF_INC_RECURSE` bit.
 fn banner_ctx(client_mode: bool, recursive: bool, inc_recurse: bool) -> GeneratorContext {
@@ -11741,10 +11764,11 @@ mod one_file_system_mount_points {
     fn mount_notices(ctx: &GeneratorContext) -> Vec<String> {
         ctx.pending_flist_diagnostics
             .iter()
+            .map(|(kind, text)| (*kind, String::from_utf8_lossy(text).into_owned()))
             .filter(|(_, text)| text.contains("mount-point"))
             .map(|(kind, text)| {
-                assert_eq!(*kind, SenderDiagnostic::Info, "the notice is FINFO");
-                text.clone()
+                assert_eq!(kind, SenderDiagnostic::Info, "the notice is FINFO");
+                text
             })
             .collect()
     }
@@ -11953,11 +11977,7 @@ fn an_operand_that_cannot_be_entered_again_is_reported_and_removes_nothing() {
 
     assert_eq!(outcome.error_xfer, None, "one line only");
     assert!(root.join("moved/a").exists());
-    let lines: Vec<&str> = ctx
-        .pending_flist_diagnostics
-        .iter()
-        .map(|(_, text)| text.as_str())
-        .collect();
+    let lines = ctx.queued_lines();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
         lines[0].starts_with("rsync: [sender] change_dir ")
@@ -11981,9 +12001,9 @@ fn a_change_dir_line_drops_one_slash_of_the_operand() {
 
     assert_eq!(outcome.error_xfer, None, "one line only");
     assert_eq!(outcome.io_error, 0);
-    assert_eq!(ctx.pending_flist_diagnostics.len(), 1);
-    let (_, line) = &ctx.pending_flist_diagnostics[0];
-    assert!(line.contains("/one/\" failed: "), "{line:?}");
+    let lines = ctx.queued_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("/one/\" failed: "), "{lines:?}");
 }
 
 /// 3.5.2 enters the first of two operands again by its name (sender.c:427) and

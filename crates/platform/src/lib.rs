@@ -37,6 +37,8 @@ pub mod error;
 pub mod fd_pass;
 /// System group membership lookups.
 pub mod group;
+/// Character set conversion with the host's `iconv(3)`.
+pub mod iconv;
 /// Per-instant local timezone offset (mirrors upstream `timestring()`'s
 /// `localtime_r`), used to render file modtimes in local time.
 pub mod local_time;

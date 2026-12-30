@@ -12,9 +12,9 @@ use crate::progress::{DaemonFileLog, DaemonLogRow, SharedDaemonLog};
 use crate::writer::ServerWriter;
 use crate::writer::peer_sink::PeerDiagnostics;
 
-type Lines = Arc<Mutex<Vec<Vec<u8>>>>;
+pub(super) type Lines = Arc<Mutex<Vec<Vec<u8>>>>;
 
-struct RecordingLog(Lines);
+pub(super) struct RecordingLog(pub(super) Lines);
 
 impl DaemonFileLog for RecordingLog {
     fn on_entry(&self, _row: &DaemonLogRow) {}

@@ -23,8 +23,9 @@ zstd = ["compress/zstd", "dep:zstd"]
 zlib-ng = ["flate2/zlib-ng", "compress/zlib-ng"]
 # Pure Rust fallback - no C compiler required, slower than zlib-ng
 zlib-rs = ["flate2/zlib-rs"]
-# Filename encoding conversion (iconv)
-iconv = ["encoding_rs"]
+# Filename encoding conversion (iconv): the host's iconv(3) on Unix, encoding_rs
+# elsewhere
+iconv = ["dep:encoding_rs"]
 # Async codec support using tokio-util
 async = ["dep:bytes", "dep:tokio", "dep:tokio-util"]
 # EXPERIMENTAL (ASY, default-off): compiles the async multiplex read leaf
@@ -42,12 +43,12 @@ tracing = ["dep:tracing"]
 [dependencies]
 bytes = { version = "1.9", optional = true }
 compress = { path = "../compress" }
-encoding_rs = { version = "0.8", optional = true }
 # Default: miniz_oxide (pure Rust fallback). zlib-ng/zlib-rs override via features.
 flate2 = { workspace = true }
 logging = { path = "../logging" }
 md-5 = { workspace = true, features = ["std"] }
 memchr = { workspace = true }
+platform = { path = "../platform" }
 rustc-hash = { workspace = true }
 serde = { workspace = true, optional = true }
 thiserror = { workspace = true }
@@ -57,9 +58,11 @@ tokio = { workspace = true, features = ["io-util"], optional = true }
 tokio-util = { workspace = true, features = ["codec"], optional = true }
 tracing = { workspace = true, optional = true }
 
+[target.'cfg(not(unix))'.dependencies]
+encoding_rs = { version = "0.8", optional = true }
+
 [dev-dependencies]
 criterion = { workspace = true }
-platform = { path = "../platform" }
 proptest = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

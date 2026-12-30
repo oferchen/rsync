@@ -461,21 +461,14 @@ fn process_approved_module(
     let daemon_filter_rules = match build_daemon_filter_rules(module) {
         Ok(rules) => rules,
         Err(refusal) => {
-            let code = refusal.exit_code();
-            let cause = refusal.to_string();
             // upstream: exclude.c:136 - the cause is rprintf(FERROR) as is,
-            // then exit_cleanup(RERR_SYNTAX) logs the trailer through
-            // log_exit() (log.c:1220-1246). who_am_i() is still Receiver: the
-            // server arguments have not been parsed.
-            if let Some(log) = ctx.log_sink {
-                log_message(log, &rsync_info!(cause.clone()).with_role(Role::Daemon));
-                log_message(
-                    log,
-                    &rsync_error!(code.as_i32(), code.description())
-                        .with_role(Role::PreForkReceiver),
-                );
-            }
-            *ctx.session_exit_code = Some(SessionExit::RefusedWithCause { exit: code, cause });
+            // then exit_cleanup(RERR_SYNTAX) logs the trailer.
+            refuse_before_reply(
+                ctx.log_sink,
+                ctx.session_exit_code,
+                refusal.exit_code(),
+                refusal.to_string(),
+            );
             return Ok(());
         }
     };

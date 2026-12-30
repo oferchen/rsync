@@ -2407,12 +2407,9 @@ mod iconv_bridge {
             .connection
             .iconv
             .expect("--iconv=utf-8,latin1 must produce a converter on the receiver path");
-        // upstream: rsync.c:132-144 setup_iconv() - wire is always UTF-8. When the local
-        // charset matches the wire charset, this peer's converter is
-        // identity (no transcoding on the local->wire direction). The
+        // upstream: rsync.c:132-144 setup_iconv() - wire is always UTF-8. The
         // `remote` half of LOCAL,REMOTE is the peer's local charset and is
         // forwarded to the remote CLI separately, not consumed here.
-        assert!(converter.is_identity());
         assert_eq!(converter.local_encoding_name(), "UTF-8");
         assert_eq!(converter.remote_encoding_name(), "UTF-8");
     }
@@ -2451,9 +2448,10 @@ mod iconv_bridge {
             .connection
             .iconv
             .expect("--iconv=. must produce a locale-derived converter");
-        // converter_from_locale uses UTF-8 on both sides for portability,
-        // making it an identity converter on most modern systems.
-        assert!(converter.is_identity());
+        assert_eq!(
+            Some(converter),
+            IconvSetting::LocaleDefault.resolve_converter()
+        );
     }
 }
 

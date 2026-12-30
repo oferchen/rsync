@@ -54,6 +54,9 @@ struct ModuleRequestContext<'a> {
     /// upstream: clientserver.c:236 stores `remote_protocol` unchecked;
     /// compat.c:627-631 rejects it once the module request has been accepted.
     unsupported_peer_protocol: Option<u32>,
+    /// The converter of the module's `charset`, opened when the module was
+    /// selected and used only when the client sends `--iconv`.
+    charset: Option<FilenameConverter>,
     /// Set when the session must end the way upstream's forked child would
     /// `exit_cleanup()`, carrying that exit code.
     ///
@@ -760,6 +763,27 @@ fn handle_module_denied(
     )
 }
 
+/// Ends a session whose module setup failed the way upstream's
+/// `exit_cleanup()` does before the server arguments have been parsed: the
+/// cause and the trailer go to the daemon's log, and nothing to the client.
+///
+/// upstream: log.c:1220-1246 log_exit(). who_am_i() is still Receiver.
+fn refuse_before_reply(
+    log_sink: Option<&SharedLogSink>,
+    session_exit_code: &mut Option<SessionExit>,
+    exit: ExitCode,
+    cause: String,
+) {
+    if let Some(log) = log_sink {
+        log_message(log, &rsync_info!(cause.clone()).with_role(Role::Daemon));
+        log_message(
+            log,
+            &rsync_error!(exit.as_i32(), exit.description()).with_role(Role::PreForkReceiver),
+        );
+    }
+    *session_exit_code = Some(SessionExit::RefusedWithCause { exit, cause });
+}
+
 /// Handles a client's module access request.
 ///
 /// This is the main entry point for processing a module request. It performs:
@@ -851,6 +875,23 @@ fn respond_with_module_request(
     };
     let module = &selected_module;
 
+    // upstream: clientserver.c:799-804 - rsync_module() opens the module's
+    // charset first, before the access check and long before the chroot, which
+    // would hide the C library's charset files. One that cannot be opened ends
+    // the session with nothing sent, whether or not the client wants --iconv.
+    let charset = match resolve_module_charset_converter(module.charset.as_deref()) {
+        Ok(converter) => converter,
+        Err(refusal) => {
+            refuse_before_reply(
+                log_sink,
+                session_exit_code,
+                ExitCode::Unsupported,
+                refusal.to_string(),
+            );
+            return Ok(());
+        }
+    };
+
     let module_log = OnceCell::new();
     let mut ctx = ModuleRequestContext {
         reader,
@@ -866,6 +907,7 @@ fn respond_with_module_request(
         early_input_data,
         client_digests,
         unsupported_peer_protocol,
+        charset,
         session_exit_code,
         post_xfer_command: None,
         conn_state,

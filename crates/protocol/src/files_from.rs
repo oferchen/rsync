@@ -474,7 +474,7 @@ mod tests {
     #[cfg(feature = "iconv")]
     #[test]
     fn forward_with_identity_converter_matches_no_iconv() {
-        let identity = FilenameConverter::identity();
+        let identity = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
         let input = b"alpha.txt\nbeta.txt\n";
         let mut wire_with = Vec::new();
         let mut wire_without = Vec::new();
@@ -534,7 +534,7 @@ mod tests {
         // matches wire), so we instead read with a UTF-8/UTF-8 identity to
         // observe the post-write wire bytes as a String.
         let writer_iconv = FilenameConverter::new("ISO-8859-1", "UTF-8").expect("writer converter");
-        let reader_iconv = FilenameConverter::identity();
+        let reader_iconv = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
 
         let input: &[u8] = b"caf\xE9\nna\xEFve\n";
         let mut wire = Vec::new();

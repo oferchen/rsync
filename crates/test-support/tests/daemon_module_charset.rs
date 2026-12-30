@@ -69,7 +69,8 @@ impl Fixture {
         fs::write(
             &config,
             format!(
-                "use chroot = false\n[m]\n    path = {}\n    read only = false\n    charset = {charset}\n",
+                "use chroot = false\nlog file = {}\n[m]\n    path = {}\n    read only = false\n    charset = {charset}\n",
+                dir.path().join("log").display(),
                 dir.path().join("mod").display()
             ),
         )
@@ -205,11 +206,12 @@ fn a_remote_shell_server_numbers_files_by_the_first_argument_pass() {
     }
 }
 
-/// Without a converter the daemon would number its files in another order than
-/// the client, so the session has to end before anything is written
-/// (rsync.c:136-140 exits RERR_UNSUPPORTED).
+/// rsync 3.5.3 opens the charset as soon as the module is selected
+/// (clientserver.c rsync_module()), so one that cannot be opened ends every
+/// session with nothing sent. The reason is in the daemon's log only. Serving
+/// the module anyway would hide the mistake until a client sends `--iconv`.
 #[test]
-fn a_charset_that_cannot_be_opened_refuses_a_client_that_sends_iconv() {
+fn a_charset_that_cannot_be_opened_ends_every_session() {
     let fixture = Fixture::new("no-such-charset");
     fill(&fixture.path("src"));
     fill(&fixture.path("mod/served"));
@@ -217,22 +219,27 @@ fn a_charset_that_cannot_be_opened_refuses_a_client_that_sends_iconv() {
     fs::create_dir(fixture.path("pulled")).expect("mkdir");
     let src = format!("{}/", fixture.path("src").display());
     let pulled = format!("{}/", fixture.path("pulled").display());
-    for (from, to, written) in [
-        (src, fixture.url("pushed"), "mod/pushed"),
-        (fixture.url("served"), pulled, "pulled"),
-    ] {
-        let output = Command::new(test_support::oc_rsync_bin())
-            .args(["-r", "--iconv=utf-8", &from, &to])
-            .output()
-            .expect("run client");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(4), "{written}: {stderr}");
-        assert!(
-            stderr.contains(r#"iconv_open("UTF-8", "no-such-charset") failed"#),
-            "{written}: {stderr}"
-        );
-        assert!(tree(&fixture.path(written)).is_empty(), "{written}");
+    for iconv in [&["--iconv=utf-8"][..], &[]] {
+        for (from, to, written) in [
+            (&src, &fixture.url("pushed"), "mod/pushed"),
+            (&fixture.url("served"), &pulled, "pulled"),
+        ] {
+            let output = Command::new(test_support::oc_rsync_bin())
+                .arg("-r")
+                .args(iconv)
+                .args([from, to])
+                .output()
+                .expect("run client");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(5), "{written}: {stderr}");
+            assert!(!stderr.contains("no-such-charset"), "{written}: {stderr}");
+            assert!(tree(&fixture.path(written)).is_empty(), "{written}");
+        }
     }
+    let log = fs::read_to_string(fixture.path("log")).expect("read the daemon's log");
+    let reason = r#"iconv_open("UTF-8", "no-such-charset") failed"#;
+    assert_eq!(log.matches(reason).count(), 4, "{log}");
+    assert_eq!(log.matches("(code 4)").count(), 4, "{log}");
 }
 
 /// The module's charset still applies when the client asks for conversion, and

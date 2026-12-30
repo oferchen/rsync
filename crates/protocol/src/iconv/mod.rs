@@ -4,369 +4,193 @@
 //! filenames, this module handles the conversion. This mirrors rsync's `--iconv`
 //! option.
 //!
+//! On Unix the charsets are those of the host's `iconv(3)`, as for rsync. Other
+//! systems have no such call and use the tables of `encoding_rs`.
+//!
 //! # Examples
 //!
 //! ```no_run
-//! use protocol::iconv::{EncodingConverter, FilenameConverter};
+//! use protocol::iconv::FilenameConverter;
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # #[cfg(feature = "iconv")]
-//! # {
-//! // Using the new API (EncodingConverter)
-//! let converter = EncodingConverter::new("utf-8", "iso-8859-1")?;
-//! let remote = converter.to_remote("café.txt")?;
-//!
-//! // Using the legacy API (FilenameConverter)
-//! let converter = FilenameConverter::new("UTF-8", "ISO-8859-1")?;
+//! let converter = FilenameConverter::new("ISO-8859-1", "UTF-8")?;
 //! let local_name = converter.remote_to_local("café".as_bytes())?;
-//! # }
 //! # Ok(())
 //! # }
 //! ```
 
+mod charset;
 mod converter;
 mod error;
-mod pair;
 /// Diagnostics for filenames skipped because they cannot be transcoded.
 pub mod skip;
 /// `--debug=ICONV` producer emissions for charset setup.
 pub mod trace;
 
-pub use converter::{
-    ConversionOutcome, EncodingConverter, FilenameConverter, converter_from_locale,
-};
-pub use error::{ConversionError, EncodingError};
-pub use pair::EncodingPair;
+pub use converter::{ConversionOutcome, FilenameConverter};
+pub use error::{ConversionError, ConversionSide, OpenError};
 pub use skip::{FullFname, cannot_convert_filename_message, cannot_convert_symlink_message};
 pub use trace::{
     IconvRole, trace_conversion_warning, trace_msg_checking_charset,
     trace_msg_checking_via_isprint, trace_peer_charset,
 };
 
+/// Whether this build can convert names (upstream: `ICONV_OPTION`).
+///
+/// Other crates ask here instead of testing a feature of their own, which can
+/// be off while this crate converts.
+pub const SUPPORTED: bool = cfg!(feature = "iconv");
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn identity_converter_passes_through() {
-        let conv = FilenameConverter::identity();
-        assert!(conv.is_identity());
-
-        let input = b"hello.txt";
-        let result = conv.remote_to_local(input).unwrap();
-        assert_eq!(&*result, input);
-
-        let result = conv.local_to_remote(input).unwrap();
-        assert_eq!(&*result, input);
-    }
-
-    #[test]
-    fn default_is_identity() {
-        let conv = FilenameConverter::default();
-        assert!(conv.is_identity());
-    }
-
-    #[cfg(feature = "iconv")]
-    #[test]
-    fn utf8_to_latin1_conversion() {
-        let conv = FilenameConverter::new("ISO-8859-1", "UTF-8").unwrap();
-        assert!(!conv.is_identity());
-
-        // UTF-8 "café" -> ISO-8859-1
-        let utf8_bytes = "café".as_bytes();
-        let result = conv.remote_to_local(utf8_bytes).unwrap();
-
-        // In ISO-8859-1, "café" is: c(0x63) a(0x61) f(0x66) é(0xe9)
-        assert_eq!(&*result, &[0x63, 0x61, 0x66, 0xe9]);
-    }
-
-    #[cfg(feature = "iconv")]
-    #[test]
-    fn latin1_to_utf8_conversion() {
-        let conv = FilenameConverter::new("ISO-8859-1", "UTF-8").unwrap();
-
-        // ISO-8859-1 "café" -> UTF-8
-        let latin1_bytes = &[0x63, 0x61, 0x66, 0xe9];
-        let result = conv.local_to_remote(latin1_bytes).unwrap();
-
-        // In UTF-8, "café" is the standard UTF-8 encoding
-        assert_eq!(&*result, "café".as_bytes());
-    }
-
-    #[cfg(feature = "iconv")]
-    #[test]
-    fn unknown_encoding_returns_error() {
-        let result = FilenameConverter::new("INVALID-ENCODING", "UTF-8");
-        assert!(result.is_err());
-    }
-
-    #[cfg(feature = "iconv")]
-    #[test]
-    fn lenient_constructor_falls_back_to_utf8() {
-        let conv = FilenameConverter::new_lenient("INVALID-ENCODING", "ALSO-INVALID");
-        // Both fall back to UTF-8, so it's an identity converter
-        assert!(conv.is_identity());
-    }
-
-    #[test]
-    fn encoding_names_reported() {
-        let conv = FilenameConverter::identity();
-        assert_eq!(conv.local_encoding_name(), "UTF-8");
-        assert_eq!(conv.remote_encoding_name(), "UTF-8");
-    }
-
-    #[test]
-    fn test_encoding_pair_creation() {
-        let pair = EncodingPair::new("utf-8", "iso-8859-1");
-        assert_eq!(pair.local(), "utf-8");
-        assert_eq!(pair.remote(), "iso-8859-1");
-    }
-
-    #[test]
-    fn test_encoding_pair_accessors() {
-        let pair = EncodingPair::new("windows-1252", "utf-8");
-        assert_eq!(pair.local(), "windows-1252");
-        assert_eq!(pair.remote(), "utf-8");
-    }
-
-    #[test]
-    fn test_encoding_pair_equality() {
-        let pair1 = EncodingPair::new("utf-8", "iso-8859-1");
-        let pair2 = EncodingPair::new("utf-8", "iso-8859-1");
-        let pair3 = EncodingPair::new("utf-8", "utf-8");
-
-        assert_eq!(pair1, pair2);
-        assert_ne!(pair1, pair3);
-    }
-
-    #[test]
-    fn test_encoding_error_display() {
-        let err = EncodingError::UnsupportedEncoding("xyz".to_string());
-        assert_eq!(err.to_string(), "unsupported encoding: xyz");
-
-        let err = EncodingError::ConversionFailed {
-            from: "utf-8".to_string(),
-            to: "iso-8859-1".to_string(),
-            lossy: false,
-        };
-        assert_eq!(
-            err.to_string(),
-            "conversion failed from utf-8 to iso-8859-1"
-        );
-
-        let err = EncodingError::ConversionFailed {
-            from: "utf-8".to_string(),
-            to: "iso-8859-1".to_string(),
-            lossy: true,
-        };
-        assert_eq!(
-            err.to_string(),
-            "conversion failed from utf-8 to iso-8859-1 (lossy conversion)"
-        );
-    }
-
-    #[test]
-    fn test_utf8_identity_via_new_api() {
-        let converter = EncodingConverter::new("utf-8", "utf-8").unwrap();
-        assert!(converter.is_identity());
-
-        let result = converter.to_remote("hello.txt").unwrap();
-        assert_eq!(result, "hello.txt");
-
-        let result = converter.to_local(b"hello.txt").unwrap();
-        assert_eq!(result, "hello.txt");
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_latin1_to_utf8_via_new_api() {
-        let converter = EncodingConverter::new("utf-8", "iso-8859-1").unwrap();
-        assert!(!converter.is_identity());
-
-        // café in ISO-8859-1: [0x63, 0x61, 0x66, 0xe9]
-        let result = converter.to_local(&[0x63, 0x61, 0x66, 0xe9]).unwrap();
-        assert_eq!(result, "café");
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_utf8_to_latin1_via_new_api() {
-        let converter = EncodingConverter::new("utf-8", "iso-8859-1").unwrap();
-
-        // For the string API, use ASCII-only content which works with all encodings
-        let result = converter.to_remote("cafe.txt").unwrap();
-        assert_eq!(result, "cafe.txt");
-
-        // For non-ASCII, use the byte-oriented API instead
-        let result = converter.local_to_remote("café".as_bytes()).unwrap();
-        // café in ISO-8859-1 is [0x63, 0x61, 0x66, 0xe9]
-        assert_eq!(&*result, &[0x63, 0x61, 0x66, 0xe9]);
-    }
-
-    #[test]
-    fn test_unsupported_encoding_via_new_api() {
-        let result = EncodingConverter::new("invalid-encoding-xyz", "utf-8");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_empty_dot_encoding_defaults_to_utf8() {
-        let converter1 = EncodingConverter::new("", ".").unwrap();
-        assert!(converter1.is_identity());
-
-        let converter2 = EncodingConverter::new(".", "utf-8").unwrap();
-        assert!(converter2.is_identity());
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_round_trip_preserves_content() {
-        let converter = EncodingConverter::new("utf-8", "iso-8859-1").unwrap();
-
-        // ASCII-only content should round-trip perfectly
-        let original = "hello.txt";
-        let to_remote = converter.to_remote(original).unwrap();
-        let back_to_local = converter.to_local(to_remote.as_bytes()).unwrap();
-        assert_eq!(back_to_local, original);
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_ascii_only_works_with_any_encoding() {
-        let converter = EncodingConverter::new("utf-8", "iso-8859-1").unwrap();
-
-        let ascii_text = "hello_world_123.txt";
-        let result = converter.to_remote(ascii_text).unwrap();
-        assert_eq!(result, ascii_text);
-
-        let result = converter.to_local(ascii_text.as_bytes()).unwrap();
-        assert_eq!(result, ascii_text);
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_non_ascii_characters_converted() {
-        let converter = EncodingConverter::new("utf-8", "iso-8859-1").unwrap();
-
-        // Test with actual non-ASCII character
-        let latin1_bytes = &[0x63, 0x61, 0x66, 0xe9]; // café in ISO-8859-1
-        let result = converter.to_local(latin1_bytes).unwrap();
-        assert_eq!(result, "café");
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_is_identity_correct() {
-        let conv1 = EncodingConverter::new("utf-8", "utf-8").unwrap();
-        assert!(conv1.is_identity());
-
-        let conv2 = EncodingConverter::new("utf-8", "iso-8859-1").unwrap();
-        assert!(!conv2.is_identity());
-
-        let conv3 = EncodingConverter::new("utf8", "utf-8").unwrap();
-        assert!(conv3.is_identity()); // Aliases resolve to same encoding
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_lossy_conversion() {
-        let converter = EncodingConverter::new("iso-8859-1", "utf-8").unwrap();
-
-        // Characters in the ISO-8859-1 range should work fine
-        let result = converter.to_local(&[0x41, 0x42, 0x43]); // ABC
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), "ABC");
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_encoding_aliases_utf8() {
-        // UTF-8 aliases
-        let conv1 = EncodingConverter::new("utf-8", "utf-8").unwrap();
-        let conv2 = EncodingConverter::new("utf8", "utf-8").unwrap();
-        let conv3 = EncodingConverter::new("UTF-8", "utf8").unwrap();
-
-        assert!(conv1.is_identity());
-        assert!(conv2.is_identity());
-        assert!(conv3.is_identity());
-    }
-
-    #[test]
-    #[cfg(feature = "iconv")]
-    fn test_encoding_aliases_latin1() {
-        // Latin-1 aliases
-        let conv1 = EncodingConverter::new("iso-8859-1", "utf-8").unwrap();
-        let conv2 = EncodingConverter::new("latin1", "utf-8").unwrap();
-
-        assert!(!conv1.is_identity());
-        assert!(!conv2.is_identity());
-    }
-
-    #[test]
-    #[cfg(not(feature = "iconv"))]
-    fn test_stub_only_supports_utf8() {
-        // Without the iconv feature, only UTF-8 should work
-        let converter = EncodingConverter::new("utf-8", "utf-8").unwrap();
-        assert!(converter.is_identity());
-
-        let result = converter.to_remote("hello.txt").unwrap();
-        assert_eq!(result, "hello.txt");
-
-        let result = converter.to_local(b"hello.txt").unwrap();
-        assert_eq!(result, "hello.txt");
-
-        // Non-UTF-8 encodings should fail
-        let result = EncodingConverter::new("iso-8859-1", "utf-8");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_converter_from_locale_identity() {
-        let converter = converter_from_locale();
-        assert!(converter.is_identity());
-    }
-
-    #[test]
-    fn test_converter_equality() {
-        let conv1 = EncodingConverter::identity();
-        let conv2 = EncodingConverter::identity();
-        assert_eq!(conv1, conv2);
-    }
-
-    #[test]
-    fn lossy_identity_passes_through_without_replacement() {
-        let conv = FilenameConverter::identity();
-        let input = b"hello.txt";
-        let outcome = conv.remote_to_local_lossy(input);
-        assert_eq!(&*outcome.output, input);
-        assert!(!outcome.had_replacements);
-
-        let outcome = conv.local_to_remote_lossy(input);
-        assert_eq!(&*outcome.output, input);
+    fn utf8_names_pass_between_equal_charsets() {
+        let conv = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
+        let name = "café.txt".as_bytes();
+        assert_eq!(*conv.remote_to_local(name).expect("valid"), *name);
+        assert_eq!(*conv.local_to_remote(name).expect("valid"), *name);
+        let outcome = conv.local_to_remote_lossy(name);
+        assert_eq!(*outcome.output, *name);
         assert!(!outcome.had_replacements);
     }
 
+    /// WHY: rsync converts UTF-8 to UTF-8 too, and so refuses a name that is
+    /// not valid. A receiver that took such a name as it is would delete or
+    /// create other files than rsync.
     #[cfg(feature = "iconv")]
     #[test]
-    fn lossy_remote_to_local_valid_bytes_no_replacement() {
-        // UTF-8 "café" -> ISO-8859-1: should convert without replacements.
-        let conv = FilenameConverter::new("ISO-8859-1", "UTF-8").unwrap();
-        let utf8_bytes = "café".as_bytes();
-        let outcome = conv.remote_to_local_lossy(utf8_bytes);
-        assert_eq!(&*outcome.output, &[0x63, 0x61, 0x66, 0xe9]);
-        assert!(!outcome.had_replacements);
+    fn equal_charsets_still_check_the_name() {
+        use platform::iconv::Fault;
+
+        let conv = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
+        for (name, fault) in [
+            (&b"caf\xe9.txt"[..], Fault::Invalid),
+            (&b"caf\xe9"[..], Fault::Incomplete),
+        ] {
+            let local = ConversionError {
+                side: ConversionSide::Local,
+                fault,
+            };
+            assert_eq!(conv.local_to_remote(name), Err(local), "{name:?}");
+            assert_eq!(conv.remote_to_local(name), Err(local), "{name:?}");
+        }
     }
 
     #[cfg(feature = "iconv")]
     #[test]
-    fn lossy_local_to_remote_valid_bytes_no_replacement() {
-        // ISO-8859-1 "café" -> UTF-8: should convert without replacements.
-        let conv = FilenameConverter::new("ISO-8859-1", "UTF-8").unwrap();
-        let latin1_bytes = &[0x63, 0x61, 0x66, 0xe9];
-        let outcome = conv.local_to_remote_lossy(latin1_bytes);
-        assert_eq!(&*outcome.output, "café".as_bytes());
-        assert!(!outcome.had_replacements);
+    fn converts_in_both_directions() {
+        let conv = FilenameConverter::new("ISO-8859-1", "UTF-8").expect("converter");
+        let received = conv.remote_to_local("café".as_bytes()).expect("convert");
+        assert_eq!(*received, *b"caf\xe9");
+        let sent = conv.local_to_remote(b"caf\xe9").expect("convert");
+        assert_eq!(*sent, *"café".as_bytes());
+    }
+
+    /// WHY: the euro sign is in windows-1252 but not in ISO-8859-1. Treating
+    /// the two as one stores a name that other programs read as a control
+    /// character, where rsync refuses the name.
+    #[cfg(feature = "iconv")]
+    #[test]
+    fn iso_8859_1_and_us_ascii_are_not_windows_1252() {
+        for charset in ["ISO-8859-1", "US-ASCII"] {
+            let conv = FilenameConverter::new(charset, "UTF-8").expect("converter");
+            assert!(conv.remote_to_local("€".as_bytes()).is_err(), "{charset}");
+        }
+        let conv = FilenameConverter::new("US-ASCII", "UTF-8").expect("converter");
+        assert!(conv.remote_to_local("é".as_bytes()).is_err());
+        assert!(conv.local_to_remote(b"\xe9").is_err());
+        let conv = FilenameConverter::new("windows-1252", "UTF-8").expect("converter");
+        let received = conv.remote_to_local("€".as_bytes()).expect("convert");
+        assert_eq!(*received, *b"\x80");
+    }
+
+    /// WHY: rsync names the process that fails: the sender when the name is not
+    /// valid in its own charset, the receiver when its charset lacks a
+    /// character.
+    #[cfg(feature = "iconv")]
+    #[test]
+    fn a_failure_names_its_side() {
+        let conv = FilenameConverter::new("UTF-8", "ISO-8859-1").expect("converter");
+        let side = |name: &[u8]| conv.local_to_remote(name).expect_err("no form").side;
+        assert_eq!(side("€".as_bytes()), ConversionSide::Remote);
+        assert_eq!(side(b"\xff"), ConversionSide::Local);
+    }
+
+    /// WHY: rsync's receiver prints the name it got, which is UTF-8.
+    #[cfg(feature = "iconv")]
+    #[test]
+    fn the_wire_name_is_utf8() {
+        let conv = FilenameConverter::new("windows-1252", "ISO-8859-1").expect("converter");
+        assert_eq!(conv.wire_name(b"n\x80"), "n€".as_bytes());
+    }
+
+    /// WHY: a file name ends at a NUL byte, so `ab` in UTF-16 would become a
+    /// file `a` and replace the real one. Windows has no such charset.
+    #[cfg(all(unix, feature = "iconv"))]
+    #[test]
+    fn a_charset_that_writes_nul_bytes_is_refused_for_names() {
+        let conv = FilenameConverter::new("UTF-16LE", "UTF-8").expect("converter");
+        assert!(conv.remote_to_local(b"ab").is_err());
+    }
+
+    /// WHY: a CP1258 name must arrive whole. The last letter is held back until
+    /// the conversion is flushed.
+    #[cfg(all(feature = "iconv", target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn cp1258_names_keep_their_last_letter() {
+        let conv = FilenameConverter::new("CP1258", "UTF-8").expect("converter");
+        assert_eq!(*conv.local_to_remote(b"na").expect("convert"), *b"na");
+        assert_eq!(*conv.local_to_remote_lossy(b"na").output, *b"na");
+    }
+
+    #[test]
+    fn an_unknown_charset_gives_the_line_of_rsync() {
+        for (local, remote) in [("NOSUCH", "UTF-8"), ("UTF-8", "NOSUCH")] {
+            let error = FilenameConverter::new(local, remote).expect_err("unknown");
+            let line = r#"iconv_open("UTF-8", "NOSUCH") failed"#;
+            assert_eq!(error.to_string(), line);
+        }
+    }
+
+    #[test]
+    fn dot_and_the_empty_name_are_the_charset_of_the_locale() {
+        // A build without conversion opens UTF-8 only.
+        if cfg!(feature = "iconv") {
+            for name in [".", ""] {
+                let conv = FilenameConverter::new(name, "UTF-8").expect("converter");
+                assert_eq!(conv.local_encoding_name(), platform::locale::name_charset());
+                assert_eq!(conv.remote_encoding_name(), "UTF-8");
+            }
+        }
+    }
+
+    #[test]
+    fn converters_are_equal_by_their_charsets() {
+        let one = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
+        let two = FilenameConverter::new("UTF-8", "UTF-8").expect("converter");
+        assert_eq!(one, two);
+        assert_eq!(one, one.clone());
+    }
+
+    /// WHY: threads share one converter, and each name has to be converted as
+    /// if it were alone.
+    #[cfg(feature = "iconv")]
+    #[test]
+    fn threads_can_share_a_converter() {
+        let conv = FilenameConverter::new("ISO-8859-1", "UTF-8").expect("converter");
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..500 {
+                        assert!(conv.remote_to_local(b"caf\xc3").is_err());
+                        let name = conv.remote_to_local("café".as_bytes());
+                        assert_eq!(*name.expect("convert"), *b"caf\xe9");
+                    }
+                });
+            }
+        });
     }
 
     #[cfg(feature = "iconv")]
@@ -407,18 +231,6 @@ mod tests {
                 b'x', b't'
             ]
         );
-    }
-
-    #[cfg(feature = "iconv")]
-    #[test]
-    fn lossy_round_trip_ascii_preserves_content() {
-        let conv = FilenameConverter::new("UTF-8", "ISO-8859-1").unwrap();
-        let original = b"hello_world_123.txt";
-        let to_remote = conv.local_to_remote_lossy(original);
-        assert!(!to_remote.had_replacements);
-        let back = conv.remote_to_local_lossy(&to_remote.output);
-        assert!(!back.had_replacements);
-        assert_eq!(&*back.output, &original[..]);
     }
 
     #[cfg(feature = "iconv")]
@@ -509,28 +321,6 @@ mod tests {
                 })
                 .is_none(),
             "conversion warning must be suppressed at level 0"
-        );
-    }
-
-    #[cfg(feature = "iconv")]
-    #[test]
-    fn lossy_invalid_utf8_in_remote_passes_through_verbatim() {
-        // Remote is UTF-8 but the bytes are invalid UTF-8.
-        let conv = FilenameConverter::new("UTF-8", "UTF-8").unwrap();
-        // Identity converter returns input unchanged.
-        assert!(conv.is_identity());
-
-        // Non-identity: local=latin1, remote=UTF-8.
-        let conv = FilenameConverter::new("ISO-8859-1", "UTF-8").unwrap();
-        // Valid UTF-8 prefix + invalid byte (0xFF is never a valid UTF-8 byte).
-        let invalid_utf8 = &[b'f', b'i', b'l', b'e', 0xFF, b'.', b't', b'x', b't'];
-        let outcome = conv.remote_to_local_lossy(invalid_utf8);
-        assert!(outcome.had_replacements);
-        // Under ICB_INCLUDE_BAD the invalid 0xFF byte is copied verbatim
-        // (rsync.c:267), not turned into U+FFFD or '?'. ASCII surrounds it.
-        assert_eq!(
-            &*outcome.output,
-            &[b'f', b'i', b'l', b'e', 0xFF, b'.', b't', b'x', b't']
         );
     }
 

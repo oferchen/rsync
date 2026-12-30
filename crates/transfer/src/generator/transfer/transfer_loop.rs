@@ -1866,7 +1866,7 @@ impl GeneratorContext {
                 self.emit_sender_diagnostic(
                     writer,
                     super::super::protocol_io::SenderDiagnostic::ErrorXfer,
-                    &text,
+                    text,
                 )?;
             }
         }

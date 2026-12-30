@@ -710,7 +710,8 @@ where
     // upstream: rsync.c:136-145 setup_iconv() runs once the client knows its
     // role (main.c:686-700, after the transport is set up), so --help and
     // --version never reach it and its trailer names the sender or Receiver.
-    let iconv_setting = match resolve_iconv_setting(iconv.as_deref(), no_iconv) {
+    let local_copy = !has_remote_operand;
+    let iconv_setting = match resolve_iconv_setting(iconv.as_deref(), no_iconv, local_copy) {
         Ok(setting) => setting,
         Err(message) => return Err(fail_with_setup_error(message, client_role, stderr)),
     };

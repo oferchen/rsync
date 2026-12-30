@@ -14,17 +14,23 @@
 //! - `flist.c:2083-2113` `send_file_name()` - strict `ic_send` conversion + skip.
 //! - `flist.c:1080-1086` `recv_file_entry()` - the receiver mirrors this.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use protocol::CompatibilityFlags;
 use protocol::flist::DualFileList;
 use protocol::flist::FileEntry;
+use protocol::iconv::{ConversionError, FilenameConverter};
 
 use super::super::GeneratorContext;
 use super::super::io_error_flags;
+use super::super::protocol_io::SenderDiagnostic;
+use crate::full_fname::wire_names_in;
 
 impl GeneratorContext {
     /// Drops file-list entries whose name - or, when `CF_SYMLINK_ICONV` was
     /// negotiated, symlink TARGET - cannot be strictly transcoded to the remote
-    /// charset under `--iconv`, emitting the upstream diagnostic and recording
+    /// charset under `--iconv`, queueing the upstream diagnostic and recording
     /// `IOERR_GENERAL` (exit 23) for each.
     ///
     /// Runs after the filesystem walk populates `file_list`/`source_bases` and
@@ -44,9 +50,6 @@ impl GeneratorContext {
         let Some(converter) = self.config.connection.iconv.clone() else {
             return;
         };
-        if converter.is_identity() {
-            return;
-        }
 
         // upstream: compat.c:801-803 - the symlink TARGET is only strict-checked
         // (and thus only a drop condition) when `sender_symlink_iconv` is set,
@@ -62,68 +65,76 @@ impl GeneratorContext {
         self.source_bases = Vec::with_capacity(entries.len());
         let inodes = std::mem::take(&mut self.source_inodes);
 
-        let mut any_dropped = false;
         // Re-push surviving (entry, base) pairs directly to preserve the already
         // interned source base; going through `push_file_item` would re-derive a
         // base by treating the stored base as a full path, which is wrong.
         for (index, (entry, base)) in entries.into_iter().zip(bases).enumerate() {
-            if Self::entry_is_convertible(&converter, symlink_iconv, &entry) {
-                self.file_list.push(entry);
-                self.source_bases.push(base);
-                self.source_inodes.extend(inodes.get(index).copied());
-            } else {
-                any_dropped = true;
+            if let Err(refused) = check_entry(&converter, symlink_iconv, &entry) {
+                let line = self.refusal_line(&entry, &base, &refused);
+                self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, line);
+                self.add_io_error(io_error_flags::IOERR_GENERAL);
+                continue;
             }
-        }
-
-        if any_dropped {
-            // upstream: flist.c:2092 - io_error |= IOERR_GENERAL -> exit 23.
-            self.add_io_error(io_error_flags::IOERR_GENERAL);
+            self.file_list.push(entry);
+            self.source_bases.push(base);
+            self.source_inodes.extend(inodes.get(index).copied());
         }
     }
 
-    /// Returns whether `entry` survives strict `--iconv` transcoding, emitting
-    /// the matching upstream `FERROR_XFER` diagnostic when it does not.
-    ///
-    /// The name is checked first (upstream `send_file_name` returns before ever
-    /// reaching the symlink block on a name failure), so at most one message is
-    /// printed per entry, matching upstream.
-    fn entry_is_convertible(
-        converter: &protocol::iconv::FilenameConverter,
-        symlink_iconv: bool,
-        entry: &FileEntry,
-    ) -> bool {
+    /// The line that names an entry `check_entry` refused, with its raw name.
+    /// `base` is the source directory the name is relative to.
+    fn refusal_line(&self, entry: &FileEntry, base: &Arc<Path>, refused: &Refused) -> Vec<u8> {
         let name = entry.name_bytes();
-        if converter.local_to_remote(&name).is_err() {
-            // upstream: flist.c:2094 - FERROR_XFER "cannot convert filename".
-            logging::escape::eprint_terminal_line_bytes(
-                &protocol::iconv::cannot_convert_filename_message("sender", &name),
-            );
-            return false;
-        }
-
-        // upstream: flist.c:2101 - `if (symlink_len && sender_symlink_iconv)`.
-        if symlink_iconv
-            && entry.is_symlink()
-            && let Some(target) = entry.link_target()
-        {
-            let target_bytes = symlink_target_bytes(target);
-            if converter.local_to_remote(&target_bytes).is_err() {
-                // upstream: flist.c:2108 - FERROR_XFER "cannot convert symlink
-                // data for", keyed by the symlink's own path.
-                logging::escape::eprint_terminal_line_bytes(
-                    &protocol::iconv::cannot_convert_symlink_message(
-                        "sender",
-                        &name,
-                        &protocol::iconv::FullFname::default(),
-                    ),
-                );
-                return false;
+        let mut line = match refused {
+            Refused::Name(error) => {
+                protocol::iconv::cannot_convert_filename_message("sender", &name, error.fault)
             }
-        }
-
-        true
+            Refused::Target(error) => {
+                let dir = self.shown_base(base);
+                let names = wire_names_in(&self.config.connection, Some(&dir));
+                protocol::iconv::cannot_convert_symlink_message(
+                    "sender",
+                    &name,
+                    &names,
+                    error.fault,
+                )
+            }
+        };
+        line.push(b'\n');
+        line
     }
+}
+
+/// What of an entry has no form in the charset of the other side.
+#[derive(Debug)]
+enum Refused {
+    Name(ConversionError),
+    Target(ConversionError),
+}
+
+/// Checks that `entry` survives strict `--iconv` transcoding.
+///
+/// The name comes first and ends the check, so an entry gets one line at most.
+///
+/// upstream: flist.c `send_file_name()` - returns on a name failure before it
+/// reaches `if (symlink_len && sender_symlink_iconv)`.
+fn check_entry(
+    converter: &FilenameConverter,
+    symlink_iconv: bool,
+    entry: &FileEntry,
+) -> Result<(), Refused> {
+    converter
+        .local_to_remote(&entry.name_bytes())
+        .map_err(Refused::Name)?;
+    if symlink_iconv
+        && entry.is_symlink()
+        && let Some(target) = entry.link_target()
+    {
+        converter
+            .local_to_remote(&symlink_target_bytes(target))
+            .map_err(Refused::Target)?;
+    }
+    Ok(())
 }
 
 /// Returns the local-charset bytes of a symlink target for strict-convertibility
@@ -147,13 +158,9 @@ fn symlink_target_bytes(target: &std::path::Path) -> std::borrow::Cow<'_, [u8]> 
 #[cfg(all(test, feature = "iconv", unix))]
 mod drop_decision_tests {
     use super::*;
-    use protocol::flist::FileEntry;
-    use protocol::iconv::FilenameConverter;
 
     /// local=UTF-8, remote=ISO-8859-1: a `あ` (U+3042) byte sequence has no
-    /// Latin-1 / windows-1252 representation, so `local_to_remote` fails
-    /// strictly. (`€` is avoided because encoding_rs maps the ISO-8859-1 label
-    /// to windows-1252, which DOES contain `€` at 0x80.)
+    /// Latin-1 representation, so `local_to_remote` fails strictly.
     fn latin1_converter() -> FilenameConverter {
         FilenameConverter::new("UTF-8", "ISO-8859-1").expect("converter builds")
     }
@@ -166,7 +173,10 @@ mod drop_decision_tests {
     fn symlink_with_unconvertible_target_dropped_when_negotiated() {
         let conv = latin1_converter();
         let entry = FileEntry::new_symlink("link".into(), 0o777, "あ".into());
-        assert!(!GeneratorContext::entry_is_convertible(&conv, true, &entry));
+        assert!(matches!(
+            check_entry(&conv, true, &entry),
+            Err(Refused::Target(_))
+        ));
     }
 
     /// Without CF_SYMLINK_ICONV the target ships as raw local bytes and never
@@ -177,7 +187,7 @@ mod drop_decision_tests {
     fn symlink_with_unconvertible_target_kept_when_not_negotiated() {
         let conv = latin1_converter();
         let entry = FileEntry::new_symlink("link".into(), 0o777, "あ".into());
-        assert!(GeneratorContext::entry_is_convertible(&conv, false, &entry));
+        assert!(check_entry(&conv, false, &entry).is_ok());
     }
 
     /// An unconvertible NAME is always a drop cause, independent of the symlink
@@ -186,8 +196,25 @@ mod drop_decision_tests {
     fn unconvertible_name_always_dropped() {
         let conv = latin1_converter();
         let entry = FileEntry::new_file("あ".into(), 0, 0o100_644);
-        assert!(!GeneratorContext::entry_is_convertible(
-            &conv, false, &entry
+        assert!(matches!(
+            check_entry(&conv, false, &entry),
+            Err(Refused::Name(_))
+        ));
+    }
+
+    /// WHY: with equal charsets rsync still converts, and so checks, each name.
+    /// Without the check a name that is not valid goes out and the receiver
+    /// refuses it, after `--delete` has already run.
+    #[test]
+    fn equal_charsets_still_drop_an_invalid_name() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let conv = FilenameConverter::new("UTF-8", "UTF-8").expect("converter builds");
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        let entry = FileEntry::new_file(name.into(), 0, 0o100_644);
+        assert!(matches!(
+            check_entry(&conv, false, &entry),
+            Err(Refused::Name(_))
         ));
     }
 
@@ -196,6 +223,6 @@ mod drop_decision_tests {
     fn convertible_symlink_survives_with_gate_on() {
         let conv = latin1_converter();
         let entry = FileEntry::new_symlink("link".into(), 0o777, "sub/target".into());
-        assert!(GeneratorContext::entry_is_convertible(&conv, true, &entry));
+        assert!(check_entry(&conv, true, &entry).is_ok());
     }
 }
