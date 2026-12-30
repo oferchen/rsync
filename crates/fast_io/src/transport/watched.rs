@@ -106,7 +106,7 @@ fn awake() -> Duration {
     let mut ticks = 0;
     // SAFETY: it only writes the number, in units of 100 ns. std has no clock that
     // stops while the machine sleeps.
-    unsafe { QueryUnbiasedInterruptTime(&mut ticks) };
+    unsafe { QueryUnbiasedInterruptTime(&raw mut ticks) };
     Duration::from_nanos(ticks * 100)
 }
 
