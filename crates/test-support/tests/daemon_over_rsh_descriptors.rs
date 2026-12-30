@@ -116,10 +116,10 @@ impl Fixture {
             let old = noise(1000 + index as u64, FILE_LEN + 1);
             fs::write(dst.join(index.to_string()), old).expect("write old file");
         }
-        let (from, to) = if pull {
-            ("localhost::mod/src/", "dst/")
+        let operands = if pull {
+            ["localhost::mod/src/", "dst/"]
         } else {
-            ("src/", "localhost::mod/dst/")
+            ["src/", "localhost::mod/dst/"]
         };
         let mut command = Command::new(client);
         command
@@ -128,7 +128,7 @@ impl Fixture {
             .args(["-r", "--no-whole-file", "-B200", "--blocking-io", "-e"])
             .arg(shell)
             .arg(format!("--rsync-path={}", self.path("daemon").display()))
-            .args([from, to]);
+            .args(operands);
         run_deadlined(&mut command, BUDGET).expect("spawn the client")
     }
 }

@@ -263,7 +263,9 @@ impl DaemonStream {
     pub(crate) fn stdio_pair(&self) -> Option<&StdioPair> {
         match self {
             Self::Stdio(pair) => Some(pair),
-            _ => None,
+            Self::Plain(_) => None,
+            #[cfg(all(unix, feature = "quic"))]
+            Self::QuicRelay(_) => None,
         }
     }
 
@@ -505,7 +507,10 @@ mod tests {
             assert!(!transfer.wait(true, true, NOW).unwrap().readable);
             from_client.write_all(b"data").unwrap();
             let ready = transfer.wait(true, true, NOW).unwrap();
-            assert!(ready.readable && !ready.writable, "{nonblocking}: {ready:?}");
+            assert!(
+                ready.readable && !ready.writable,
+                "{nonblocking}: {ready:?}"
+            );
             let mut buf = [0u8; 8];
             assert_eq!(transfer.try_read(&mut buf).unwrap(), Some(4));
             assert_eq!(&buf[..4], b"data");

@@ -1337,7 +1337,7 @@ mod module_access_tests {
     #[cfg(unix)]
     #[test]
     fn a_session_polls_both_directions_unless_it_sends_with_zero_copy() {
-        use fast_io::ZeroCopyPolicy::{Auto, Enabled};
+        use fast_io::BackendPolicy::{Auto, Enabled};
 
         for (role, policy, polls) in [
             (ServerRole::Receiver, Auto, true),

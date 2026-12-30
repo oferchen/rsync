@@ -1049,7 +1049,11 @@ mod tests {
             };
             apply_common_server_flags(&config, &mut server_config);
             let carried = server_config.connection.bwlimit;
-            assert_eq!(carried.and_then(|limit| limit.rate()), Some(rate), "{role:?}");
+            assert_eq!(
+                carried.and_then(|limit| limit.rate()),
+                Some(rate),
+                "{role:?}"
+            );
         }
     }
 

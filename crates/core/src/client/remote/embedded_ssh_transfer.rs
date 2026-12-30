@@ -578,7 +578,13 @@ fn resolve_embedded_outcome(
                 bytes_received,
                 io_timeout,
             )),
-            None => Err(local_failure_error(&e, None, side, bytes_received, io_timeout)),
+            None => Err(local_failure_error(
+                &e,
+                None,
+                side,
+                bytes_received,
+                io_timeout,
+            )),
         },
     }
 }
@@ -1820,7 +1826,10 @@ mod outcome_tests {
     /// read would hold whole files in memory, up to the limit of a push.
     #[test]
     fn only_a_push_keeps_unread_input() {
-        assert!(matches!(unread_input(ServerRole::Receiver), UnreadInput::Wait));
+        assert!(matches!(
+            unread_input(ServerRole::Receiver),
+            UnreadInput::Wait
+        ));
         assert!(matches!(
             unread_input(ServerRole::Generator),
             UnreadInput::KeepUpTo(PUSH_UNREAD_LIMIT)

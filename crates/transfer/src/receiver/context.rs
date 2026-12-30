@@ -1136,7 +1136,8 @@ impl ReceiverContext {
     /// upstream: io.c io_start_buffering_out() - the output buffer holds 64 KiB,
     /// and the generator waits in perform_io() when it is full.
     pub(in crate::receiver) fn output_is_full(&self) -> bool {
-        self.unsent_output.load(std::sync::atomic::Ordering::Relaxed)
+        self.unsent_output
+            .load(std::sync::atomic::Ordering::Relaxed)
             >= protocol::iobuf::OUT_BUFFER_SIZE
     }
 

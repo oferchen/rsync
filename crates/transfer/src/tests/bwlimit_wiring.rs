@@ -62,7 +62,11 @@ fn the_receiving_side_throttles_where_it_can_go_on_reading() {
 fn a_blocking_connection_limits_the_sender_only() {
     for (role, limited) in [(ServerRole::Receiver, false), (ServerRole::Generator, true)] {
         let config = config_with_bwlimit(role, Some(components(64 * 1024)));
-        assert_eq!(bandwidth_limiter(&config, false).is_some(), limited, "{role:?}");
+        assert_eq!(
+            bandwidth_limiter(&config, false).is_some(),
+            limited,
+            "{role:?}"
+        );
     }
 }
 

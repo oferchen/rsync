@@ -346,7 +346,9 @@ fn run_server_over_ssh_connection(
             // child inherits our stderr (upstream: pipe.c:68-83 piped_child()),
             // so the error built here carries only the exit status.
             let child_exit = poll_cleanup_child(child_handle);
-            return Err(version_exchange_failure(&e, child_exit, local_role, io_timeout));
+            return Err(version_exchange_failure(
+                &e, child_exit, local_role, io_timeout,
+            ));
         }
     };
 
