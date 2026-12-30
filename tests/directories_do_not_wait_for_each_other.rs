@@ -67,8 +67,9 @@ fn tree(root: &Path) -> Tree {
             .clone();
         // A FIFO, and the one file no program here may open, are compared by
         // their size.
-        let data = Some(&path)
-            .filter(|_| meta.is_file())
+        let data = meta
+            .is_file()
+            .then_some(&path)
             .and_then(|path| fs::read(path).ok())
             .unwrap_or_else(|| meta.len().to_le_bytes().to_vec());
         found.insert(name, (data, meta.mtime(), first));

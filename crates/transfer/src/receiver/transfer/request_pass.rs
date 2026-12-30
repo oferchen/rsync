@@ -620,9 +620,8 @@ impl<'s> TransferPass<'s> {
             .into_iter()
             .flatten()
             .any(|list| list != self.list);
-        let limited = spans_lists
-            || !ctx.segment_echoes_owed.is_empty()
-            || writer.keeps_messages_back();
+        let limited =
+            spans_lists || !ctx.segment_echoes_owed.is_empty() || writer.keeps_messages_back();
         writer.limit_messages(limited.then(|| WINDOW.saturating_sub(used)));
     }
 

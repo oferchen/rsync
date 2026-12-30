@@ -159,7 +159,7 @@ impl ReceiverContext {
             DirSlot::Active { name, .. } => {
                 Some(dest_dir.join(crate::receiver::file_list::strip_leading_slashes(name)))
             }
-            _ => None,
+            DirSlot::Cleared => None,
         }
     }
 }
@@ -766,7 +766,7 @@ impl<'s> ListWalk<'s> {
         let group = |idx: usize| {
             ctx.file_list
                 .get(idx)
-                .and_then(|entry| entry.hardlink_idx())
+                .and_then(protocol::flist::FileEntry::hardlink_idx)
         };
         let unfinished: Vec<u32> = pass.unfinished_files().filter_map(group).collect();
         !unfinished.is_empty()
