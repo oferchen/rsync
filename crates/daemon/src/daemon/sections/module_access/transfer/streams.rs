@@ -357,8 +357,7 @@ struct FatalReportState {
 fn run_daemon_transfer(
     config: ServerConfig,
     handshake: HandshakeResult,
-    read_stream: &mut dyn Read,
-    write_stream: &mut dyn Write,
+    streams: &mut TransferStreams,
     daemon_log: Option<DaemonLog>,
     log_sink: Option<&SharedLogSink>,
     report: &FatalReportState,
@@ -382,12 +381,13 @@ fn run_daemon_transfer(
     run_server_with_handshake_adopting(
         config,
         handshake,
-        read_stream,
-        write_stream,
+        &mut *streams.read,
+        &mut *streams.write,
         ServerTransferHooks {
             daemon_log,
             fork_point: Some(Arc::clone(&report.fork_point)),
             fatal_report: Some(&fatal_report),
+            input_is_drained: streams.drain_handle.is_some(),
             ..ServerTransferHooks::default()
         },
     )
@@ -544,8 +544,7 @@ fn execute_transfer(
     ctx: &ModuleRequestContext<'_>,
     config: ServerConfig,
     handshake: HandshakeResult,
-    read_stream: &mut dyn Read,
-    write_stream: &mut dyn Write,
+    streams: &mut TransferStreams,
     role: ServerRole,
     module: &ModuleRuntime,
     auth_user: Option<&str>,
@@ -612,8 +611,7 @@ fn execute_transfer(
     let result = run_daemon_transfer(
         config,
         handshake,
-        read_stream,
-        write_stream,
+        streams,
         daemon_log,
         ctx.log_sink,
         &report,
@@ -698,6 +696,183 @@ fn execute_transfer(
             }
             Err(code)
         }
+    }
+}
+
+#[cfg(test)]
+mod request_limit_tests {
+    //! How far requests go ahead of the answers, with and without the drain
+    //! thread.
+
+    use std::num::NonZeroU32;
+    use std::sync::mpsc;
+
+    use core::server::{perform_handshake_with_max, run_server_with_handshake};
+
+    use super::*;
+
+    const FILES: usize = 64;
+    /// At [`BLOCK`] bytes a block, one request has about 2.2 KB of checksums.
+    const OLD_LEN: usize = 256 * 1024;
+    const BLOCK: u32 = 700;
+
+    /// Bytes written since the last read, and the most there were.
+    #[derive(Default)]
+    struct Ahead {
+        now: AtomicUsize,
+        most: AtomicUsize,
+    }
+
+    /// One end of a connection that holds any number of bytes, so that only the
+    /// limit decides how much is written before a read.
+    struct End {
+        output: Option<mpsc::Sender<Vec<u8>>>,
+        input: Option<mpsc::Receiver<Vec<u8>>>,
+        rest: io::Cursor<Vec<u8>>,
+        ahead: Arc<Ahead>,
+    }
+
+    impl Write for End {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if buf.is_empty() {
+                // An empty chunk would read as the end of the input.
+                return Ok(0);
+            }
+            let output = self.output.as_ref().expect("the writing half");
+            output
+                .send(buf.to_vec())
+                .map_err(|_| io::ErrorKind::BrokenPipe)?;
+            let now = self.ahead.now.fetch_add(buf.len(), Ordering::Relaxed) + buf.len();
+            self.ahead.most.fetch_max(now, Ordering::Relaxed);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Read for End {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.ahead.now.store(0, Ordering::Relaxed);
+            let read = self.rest.read(buf)?;
+            if read > 0 || buf.is_empty() {
+                return Ok(read);
+            }
+            let input = self.input.as_ref().expect("the reading half");
+            // A closed channel is the end of the input.
+            self.rest = io::Cursor::new(input.recv().unwrap_or_default());
+            self.rest.read(buf)
+        }
+    }
+
+    /// Two connected sides, each as its reading and its writing half.
+    fn connection() -> [(End, End, Arc<Ahead>); 2] {
+        let (to_second, from_first) = mpsc::channel();
+        let (to_first, from_second) = mpsc::channel();
+        [(from_second, to_second), (from_first, to_first)].map(|(input, output)| {
+            let ahead = Arc::new(Ahead::default());
+            let half = |output, input| End {
+                output,
+                input,
+                rest: io::Cursor::default(),
+                ahead: Arc::clone(&ahead),
+            };
+            let (read, write) = (half(None, Some(input)), half(Some(output), None));
+            (read, write, ahead)
+        })
+    }
+
+    /// Updates [`FILES`] files and returns the most bytes the receiving side
+    /// wrote before it read again.
+    fn most_requests_ahead(drain_handle: Option<DrainHandle>) -> usize {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        for path in [&src, &dst] {
+            std::fs::create_dir(path).expect("create dir");
+        }
+        for n in 0..FILES {
+            std::fs::write(src.join(format!("f{n:02}")), b"new").expect("new file");
+            std::fs::write(dst.join(format!("f{n:02}")), vec![b'o'; OLD_LEN]).expect("old file");
+        }
+        let mut source = src.into_os_string();
+        source.push("/");
+        let config = |role, path| {
+            ServerConfig::from_flag_string_and_args(role, "-rte.LsfxCIvu".to_owned(), vec![path])
+                .expect("config")
+        };
+        let sender_config = config(ServerRole::Generator, source);
+        let mut config = config(ServerRole::Receiver, dst.clone().into_os_string());
+        config.connection.client_mode = true;
+        config.block_size = NonZeroU32::new(BLOCK);
+
+        let [(read, write, ahead), (mut sender_read, mut sender_write, _)] = connection();
+        let sender = thread::spawn(move || {
+            let handshake = perform_handshake_with_max(
+                &mut sender_read,
+                &mut sender_write,
+                ProtocolVersion::V32,
+            )?;
+            run_server_with_handshake(
+                sender_config,
+                handshake,
+                &mut sender_read,
+                sender_write,
+                None,
+                None,
+                None,
+            )
+        });
+        let mut streams = TransferStreams {
+            read: Box::new(read),
+            write: Box::new(write),
+            supports_tcp_shutdown: false,
+            drain_handle,
+        };
+        let handshake = perform_handshake_with_max(
+            &mut *streams.read,
+            &mut *streams.write,
+            ProtocolVersion::V32,
+        )
+        .expect("version exchange");
+        run_daemon_transfer(
+            config,
+            handshake,
+            &mut streams,
+            None,
+            None,
+            &FatalReportState::default(),
+        )
+        .expect("the receiving side ends");
+        drop(streams);
+        sender.join().expect("sender").expect("the sender ends");
+        for n in 0..FILES {
+            let copied = std::fs::read(dst.join(format!("f{n:02}"))).expect("copy");
+            assert_eq!(copied, b"new", "file {n}");
+        }
+        ahead.most.load(Ordering::Relaxed)
+    }
+
+    /// WHY: nobody reads while this side writes, so more than a waiting sender
+    /// takes could stop both for good. A daemon over a remote shell and every
+    /// daemon on Windows is in this case.
+    #[test]
+    fn without_the_drain_thread_few_requests_go_ahead() {
+        let most = most_requests_ahead(None);
+        assert!(most <= 40_000, "{most} bytes went ahead");
+    }
+
+    /// WHY: with the drain thread no write can stop, and a small limit would
+    /// only make a push over a connection with a delay slower.
+    #[cfg(unix)]
+    #[test]
+    fn with_the_drain_thread_all_requests_go_ahead() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address");
+        let socket = TcpStream::connect(address).expect("connect");
+        let (_reader, handle) = DrainingReader::new(socket, None);
+        let most = most_requests_ahead(Some(handle));
+        assert!(most > 100_000, "only {most} bytes went ahead");
     }
 }
 

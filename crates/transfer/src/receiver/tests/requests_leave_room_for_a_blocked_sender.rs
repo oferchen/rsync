@@ -203,7 +203,10 @@ fn the_size_of_a_request_covers_the_attributes_it_asks_for() {
 
     let mut list = XattrList::new();
     for number in 0..500 {
-        list.push(XattrEntry::new(format!("user.a{number:03}"), vec![b'v'; 100]));
+        list.push(XattrEntry::new(
+            format!("user.a{number:03}"),
+            vec![b'v'; 100],
+        ));
     }
     let mut sent = FileEntry::new_file("f".into(), 3, 0o644);
     sent.set_xattr_list(list);

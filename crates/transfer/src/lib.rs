@@ -822,6 +822,7 @@ pub fn run_server_with_handshake<W: Write>(
             bytes_read: None,
             fork_point: None,
             fatal_report: None,
+            input_is_drained: false,
         },
     )
 }
@@ -879,6 +880,9 @@ pub struct ServerTransferHooks<'p, 'i> {
     /// the client as `MSG_ERROR` frames ahead of its `MSG_ERROR_EXIT`.
     /// upstream: clientserver.c:1218 `msgs2stderr = 0`, log.c:1220-1246 log_exit()
     pub fatal_report: Option<&'p FatalReport<'p>>,
+    /// Another thread takes the peer's output from the connection all the time,
+    /// so a peer never waits for this side to read while this side writes.
+    pub input_is_drained: bool,
 }
 
 /// Renders a fatal failure and its `RERR_*` as newline-terminated lines.
@@ -955,6 +959,7 @@ fn run_server_on_core(
         bytes_read,
         fork_point,
         fatal_report,
+        input_is_drained,
     } = hooks;
     // upstream: options.c:3031-3041 - `--append` implies `--inplace`, applied by the
     // same parse_arguments() every peer runs. This is the one path shared by
@@ -1267,12 +1272,13 @@ fn run_server_on_core(
     }
     // One thread writes the requests and reads the data, so a request must
     // never wait for a sender that waits for this side to read.
-    let request_bytes =
-        if config.role == ServerRole::Receiver && iobuf::Core::queue_blocked_output(&core) {
-            pipeline::REQUEST_BYTES_QUEUED
-        } else {
-            pipeline::REQUEST_BYTES_BLOCKING
-        };
+    let writes_always_end = config.role == ServerRole::Receiver
+        && (iobuf::Core::queue_blocked_output(&core) || input_is_drained);
+    let request_bytes = if writes_always_end {
+        pipeline::REQUEST_BYTES_QUEUED
+    } else {
+        pipeline::REQUEST_BYTES_BLOCKING
+    };
 
     // upstream: io.c:set_io_timeout() derives allowed_lull = (io_timeout + 1) / 2
     // (io.c:1395). Once configured, the generator/sender loop emits an empty

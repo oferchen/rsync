@@ -95,8 +95,8 @@ pub const MAX_PIPELINE_WINDOW: usize = 256;
 /// whenever it has room.
 pub const REQUEST_BYTES_BLOCKING: usize = protocol::iobuf::IN_BUFFER_SIZE;
 
-/// The same limit where a blocked request is queued and sent by later reads.
-/// It bounds the memory of that queue.
+/// The same limit where a blocked request is queued and sent by later reads, or
+/// where another thread reads meanwhile. It bounds the memory of that queue.
 pub const REQUEST_BYTES_QUEUED: usize = 1024 * 1024;
 
 /// Environment variable overriding the default pipeline window size.
