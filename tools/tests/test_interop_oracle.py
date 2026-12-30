@@ -142,21 +142,27 @@ class ExpectationTest(unittest.TestCase):
         self.addCleanup(os.unlink, path)
         return Path(path)
 
-    def test_rows_need_an_owner_task(self):
+    def test_rows_need_an_issue_or_a_dash_and_a_reason(self):
         with self.assertRaises(ValueError):
             oracle.load_expectations(self.write("basic/3.5.1/rsh/push/oc-client\n"))
         with self.assertRaises(ValueError):
             oracle.load_expectations(self.write("basic/3.5.1/rsh/push/oc-client someone\n"))
+        with self.assertRaises(ValueError):
+            oracle.load_expectations(self.write("basic/3.5.1/rsh/push/oc-client #12\n"))
+        with self.assertRaises(ValueError):
+            oracle.load_expectations(self.write("basic/3.5.1/rsh/push/oc-client issue-12 why\n"))
+        rows = oracle.load_expectations(self.write("a #12 why it differs\nb - no issue yet\n"))
+        self.assertEqual(rows, {"a": "#12", "b": "no issue yet"})
 
     def test_duplicate_rows_are_rejected(self):
-        row = "basic/3.5.1/rsh/push/oc-client task-1 x\n"
+        row = "basic/3.5.1/rsh/push/oc-client #1 x\n"
         with self.assertRaises(ValueError):
             oracle.load_expectations(self.write(row + row))
 
     def test_classification_contract(self):
         results = [oracle.Result("pass"), oracle.Result("xfail", {"rc": "1 -> 2"}),
                    oracle.Result("fail", {"rc": "1 -> 2"}), oracle.Result("xpass")]
-        expected = {"xfail": "task-1", "xpass": "task-2", "gone": "task-3"}
+        expected = {"xfail": "#1", "xpass": "#2", "gone": "#3"}
         v = oracle.classify(results, expected, {"pass", "xfail", "fail", "xpass"})
         self.assertEqual(v["PASS"], ["pass"])
         self.assertEqual(v["XFAIL"], ["xfail"])
@@ -173,11 +179,6 @@ class CatalogueTest(unittest.TestCase):
         known = {c.cell_id for c in cells.catalogue(cells.ALL_VERSIONS)}
         self.assertEqual(sorted(set(rows) - known), [])
 
-    def test_every_expectation_row_names_an_open_owner(self):
-        for cell_id, owner in oracle.load_expectations(
-                REPO / "tools" / "ci" / "interop_oracle_expect.txt").items():
-            self.assertRegex(owner, r"^task-\d+$", cell_id)
-
     def test_cells_are_limited_to_available_releases(self):
         ids = [c.cell_id for c in cells.catalogue({"3.5.1"})]
         self.assertTrue(ids)
@@ -191,7 +192,7 @@ class CatalogueTest(unittest.TestCase):
                          [c.cell_id for c in cells.catalogue({"3.0.9"})])
 
     def test_core_oc_client_push_cells_avoid_the_inc_recurse_race(self):
-        # task-2520 makes these cells pass or fail by timing; the defect is
+        # A race makes these cells pass or fail by timing; the defect is
         # carried by the dedicated inc-recurse-dirs cells instead.
         for c in cells.catalogue({"2.6.9", "3.5.1"}):
             racy = c.role == "oc-client" and c.direction == "push" and c.version != "2.6.9"
@@ -229,7 +230,7 @@ class CatalogueTest(unittest.TestCase):
         self.assertIn("dir-merge/2.6.9/rsh/push/oc-client", ids)
         self.assertIn("basic/2.6.3/rsh/push/oc-client", ids)
         # --append arrived in 2.6.7; 2.6.9 is the oldest peer that has it and
-        # is where task 2601 lives, so every one of its shapes must run.
+        # is where appending once failed, so every one of its shapes must run.
         self.assertNotIn("append/2.6.3/daemon/pull/oc-server", ids)
         for t in ("rsh", "daemon"):
             for d in ("push", "pull"):

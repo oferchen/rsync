@@ -9,8 +9,8 @@ core --stats counts. A tree-only check cannot see a wrong exit code, a
 dropped deletion count or a directory itemized as a file, so the comparison
 covers all four.
 
-Cells that currently diverge are listed in an expectation file with the task
-that owns the fix. A listed cell that fails is XFAIL. A listed cell that
+Cells that currently diverge are listed in an expectation file with the GitHub
+issue, or `-` where none is open, and the reason. A listed cell that fails is XFAIL. A listed cell that
 passes is XPASS and fails the run, so the fix that flips a cell must also
 delete its row. An unlisted cell that fails is FAIL.
 """
@@ -625,18 +625,18 @@ def run_cell(cell, oc: str, upstream: dict[str, str], scratch: Path, fixtures: P
 # --- expectations ---------------------------------------------------------
 
 def load_expectations(path: Path) -> dict[str, str]:
-    """Maps cell id to owner. Lines are `<cell-id> <owner> [reason...]`."""
+    """Maps cell id to `#issue` or, where the row has `-`, to its reason."""
     rows: dict[str, str] = {}
     for n, line in enumerate(path.read_text().splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         parts = line.split(None, 2)
-        if len(parts) < 2 or not parts[1].startswith("task-"):
-            raise ValueError(f"{path}:{n}: expected '<cell-id> task-N [reason]'")
+        if len(parts) < 3 or not re.fullmatch(r"#[1-9]\d*|-", parts[1]):
+            raise ValueError(f"{path}:{n}: expected '<cell-id> <#issue or -> <reason>'")
         if parts[0] in rows:
             raise ValueError(f"{path}:{n}: duplicate row {parts[0]}")
-        rows[parts[0]] = parts[1]
+        rows[parts[0]] = parts[2] if parts[1] == "-" else parts[1]
     return rows
 
 

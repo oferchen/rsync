@@ -1,41 +1,42 @@
 # Expected divergences for tools/ci/interop_oracle.py.
 #
 # One row per oracle cell that currently differs from the upstream->upstream
-# baseline of the same release: `<cell-id> task-N <reason>`. A listed cell
+# baseline of the same release: `<cell-id> <#issue> <reason>`, with `-` where no
+# issue is open. A listed cell
 # that fails is XFAIL. A listed cell that passes is XPASS and fails the run:
 # the fix that makes a cell match upstream deletes its row in the same change.
 # An unlisted failure fails the run. Regenerate only from a measured run.
-delete/3.1.3/daemon/push/oc-server task-2521 server sender never echoes NDX_DEL_STATS / deleted-count parity
-hardlinks/2.6.9/daemon/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/2.6.9/daemon/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/2.6.9/rsh/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/2.6.9/rsh/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.0.9/daemon/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.0.9/daemon/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.0.9/rsh/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.0.9/rsh/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.1.3/daemon/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.1.3/daemon/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.1.3/rsh/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.1.3/rsh/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.4.4/daemon/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.4.4/daemon/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.4.4/rsh/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.4.4/rsh/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.0/daemon/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.0/daemon/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.0/rsh/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.0/rsh/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.1/daemon/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.1/daemon/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.1/rsh/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.1/rsh/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.2/daemon/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.2/daemon/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.2/rsh/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.2/rsh/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.3/daemon/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.3/daemon/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.3/rsh/pull/oc-client task-2597 hard-link leader choice differs, so itemize names the other file
-hardlinks/3.5.3/rsh/push/oc-server task-2597 hard-link leader choice differs, so itemize names the other file
-non-utf8/3.5.1/rsh/pull/oc-client task-2522 itemize name not escaped at client stdout (log.c:691 filtered_fwrite); tracked by #205
+delete/3.1.3/daemon/push/oc-server - the deleted count differs
+hardlinks/2.6.9/daemon/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/2.6.9/daemon/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/2.6.9/rsh/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/2.6.9/rsh/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.0.9/daemon/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.0.9/daemon/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.0.9/rsh/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.0.9/rsh/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.1.3/daemon/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.1.3/daemon/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.1.3/rsh/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.1.3/rsh/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.4.4/daemon/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.4.4/daemon/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.4.4/rsh/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.4.4/rsh/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.0/daemon/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.0/daemon/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.0/rsh/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.0/rsh/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.1/daemon/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.1/daemon/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.1/rsh/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.1/rsh/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.2/daemon/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.2/daemon/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.2/rsh/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.2/rsh/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.3/daemon/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.3/daemon/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.3/rsh/pull/oc-client #8423 hard-link leader choice differs, so itemize names the other file
+hardlinks/3.5.3/rsh/push/oc-server #8423 hard-link leader choice differs, so itemize names the other file
+non-utf8/3.5.1/rsh/pull/oc-client - the client prints a non-UTF-8 name of the itemized list without escaping it
