@@ -526,6 +526,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 
 - A server's own `-M` option no longer makes it hang, and a server reads all its options and filter rules wherever they stand. It accepts with `-M` every long option that rsync 3.5.2 accepts there (#7402, #8188, #8353, #8893)
 - Embedded `ssh://`: host patterns, identities, `~` and the login name follow OpenSSH, remote errors and `-i` rows are shown, `StrictHostKeyChecking accept-new` works, and the exit code of the remote rsync is used (#6859, #7205, #7783, #7791, #7792, #7803, #7814, #7836, #7856, #7951, #7952, #8225)
+- A push over `ssh://` no longer stops for ever when the server sends much while the client is busy with a file, such as the lines of `--delete -v` for 60,000 files or the block sums of many files. When a server is more than 256 MiB ahead of what the client has read, the run ends with an error, exit 12. **Still open:** a pull over `ssh://` (#8605, #9850)
 - `--port`, `--sockopts`, `--contimeout`, several addresses of a host and a refused `RSYNC_CONNECT_PROG` work on daemon connections, and connection errors read as in rsync (#6863, #6865, #7431, #7437, #7447, #7456, #8295)
 - A host given as an IPv6 address in brackets, such as `[::1]:path`, goes to the remote shell. It was taken for a daemon and refused, exit 1 (#8895)
 - `ssh://` or `quic://` in a build without it, and `ssh://` with `--rsh`, give a clear error (#7166, #7175, #7181, #7186)
