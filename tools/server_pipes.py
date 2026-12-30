@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Temporary: a server behind a remote shell on the pipes such a shell gives it.
+
+usage: server_pipes.py rows NAME=PROGRAM...
+       server_pipes.py speed CLIENT NAME=PROGRAM...
+
+Pipes of the server:
+4k      4 KiB, opened for overlapped calls, as sshd of OpenSSH for Windows does
+64k     64 KiB, opened for calls that block, as a Rust program does
+
+rows: this script stands between a client and the server. Only the server has a
+timeout, of 5 seconds.
+none    a normal copy, to show that the script itself does no harm
+full    after 1 MB nothing more is read from the server, and nothing sent to it
+mute    there is no client, and the server never gets a byte
+slow1   after 1 MB the client takes 1 KiB a second for 20 seconds, then the rest
+slow2   the same with 2 KiB a second
+
+speed: CLIENT copies from and to each program. With `64k` the server gets the
+client's own pipes. With `4k` a Python program passes everything on, which costs
+the same for each server, so the difference in seconds says more than the ratio.
+"""
+
+import contextlib
+import hashlib
+import itertools
+import json
+import os
+import signal
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import _winapi
+    import msvcrt
+else:
+    import fcntl
+
+TIMEOUT = 5
+LIMIT = 30
+SIZE = 8_000_000
+STOP_AT = 1_000_000
+SLOW_SECONDS = 20
+PIPES = {"4k": (4096, True), "64k": (65536, False)}
+ROUNDS = 5
+NAMES = itertools.count()
+
+
+def write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view) :]
+
+
+def make_pipe(kind, server_reads):
+    """Returns this side's and the server's descriptor of a new pipe."""
+    size, overlapped = PIPES[kind]
+    if not WINDOWS:
+        reads, writes = os.pipe()
+        with contextlib.suppress(AttributeError, OSError):
+            fcntl.fcntl(writes, fcntl.F_SETPIPE_SZ, size)
+        return (writes, reads) if server_reads else (reads, writes)
+    name = rf"\\.\pipe\server-pipes-{os.getpid()}-{next(NAMES)}"
+    ours = _winapi.CreateNamedPipe(
+        name,
+        (_winapi.PIPE_ACCESS_OUTBOUND if server_reads else _winapi.PIPE_ACCESS_INBOUND)
+        | _winapi.FILE_FLAG_FIRST_PIPE_INSTANCE,
+        _winapi.PIPE_WAIT,
+        1,
+        size,
+        size,
+        0,
+        0,
+    )
+    theirs = _winapi.CreateFile(
+        name,
+        _winapi.GENERIC_READ if server_reads else _winapi.GENERIC_WRITE,
+        0,
+        0,
+        _winapi.OPEN_EXISTING,
+        _winapi.FILE_FLAG_OVERLAPPED if overlapped else 0,
+        0,
+    )
+    return (
+        msvcrt.open_osfhandle(ours, os.O_WRONLY if server_reads else os.O_RDONLY),
+        msvcrt.open_osfhandle(theirs, os.O_RDONLY if server_reads else os.O_WRONLY),
+    )
+
+
+def start_on_pipes(command, kind, **options):
+    """Starts `command`. Returns it, its input and its output."""
+    to_server, server_in = make_pipe(kind, True)
+    from_server, server_out = make_pipe(kind, False)
+    process = subprocess.Popen(command, stdin=server_in, stdout=server_out, **options)
+    os.close(server_in)
+    os.close(server_out)
+    return process, to_server, from_server
+
+
+def shell_command(*words):
+    """The command that starts this script as a remote shell."""
+    return " ".join([Path(sys.executable).as_posix(), Path(__file__).resolve().as_posix(), *words])
+
+
+def relay():
+    """A remote shell that hands its arguments and its two pipes to the script."""
+    link = socket.create_connection(("127.0.0.1", int(os.environ["PIPES_PORT"])))
+    link.sendall(json.dumps(sys.argv[2:]).encode() + b"\n")
+    if not WINDOWS:
+        # rsync may hand over pipes that do not block.
+        for fd in (0, 1):
+            os.set_blocking(fd, True)
+
+    def to_script():
+        while data := os.read(0, 65536):
+            link.sendall(data)
+        link.shutdown(socket.SHUT_WR)
+
+    threading.Thread(target=to_script, daemon=True).start()
+    while data := link.recv(65536):
+        write_all(1, data)
+
+
+def direct_shell(kind):
+    """A remote shell that starts the server here."""
+    # The kind and the host come first.
+    command = sys.argv[4:]
+    if kind == "64k":
+        sys.exit(subprocess.run(command, stdin=0, stdout=1).returncode)
+    if not WINDOWS:
+        for fd in (0, 1):
+            os.set_blocking(fd, True)
+    server, to_server, from_server = start_on_pipes(command, kind)
+
+    def feed():
+        with contextlib.suppress(OSError):
+            while data := os.read(0, 65536):
+                write_all(to_server, data)
+        os.close(to_server)
+
+    threading.Thread(target=feed, daemon=True).start()
+    while data := os.read(from_server, 65536):
+        write_all(1, data)
+    os._exit(server.wait())
+
+
+class Cell:
+    def __init__(self, program, kind, route, mode):
+        self.program, self.kind, self.route, self.mode = program, kind, route, mode
+        self.pull = route == "pull"
+        self.root = Path(tempfile.mkdtemp(prefix="pipes"))
+        for directory in ("src", "dst"):
+            (self.root / directory).mkdir()
+        (self.root / "src" / "f").write_bytes(os.urandom(SIZE))
+        self.stopped = threading.Event()
+        self.stopped_at = None
+        self.server = self.client = self.link = None
+
+    def stop(self):
+        if not self.stopped.is_set():
+            self.stopped_at = time.monotonic()
+            self.stopped.set()
+
+    def start_server(self, arguments):
+        self.server, self.to_fd, self.from_fd = start_on_pipes(
+            [self.program, *arguments],
+            self.kind,
+            cwd=self.root,
+            stderr=(self.root / "server.err").open("wb"),
+            start_new_session=True,
+        )
+
+    def start_client(self):
+        """Starts the client, takes its connection and starts the server it asks for."""
+        # One letter would be a drive on Windows.
+        operands = ["host:src/", "dst/"] if self.pull else ["src/", "host:dst/"]
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            listener.settimeout(LIMIT)
+            environment = {**os.environ, "PIPES_PORT": str(listener.getsockname()[1])}
+            self.client = subprocess.Popen(
+                [self.program, "-rt", f"-M--timeout={TIMEOUT}", "-e", shell_command("relay"), *operands],
+                cwd=self.root,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=(self.root / "client.err").open("wb"),
+                start_new_session=True,
+            )
+            self.link, _ = listener.accept()
+        self.link.settimeout(None)
+        line = b""
+        while not line.endswith(b"\n"):
+            line += self.link.recv(1)
+        # The host and the name of the program come first.
+        self.start_server(json.loads(line)[2:])
+
+    def to_server(self):
+        with contextlib.suppress(OSError):
+            while data := self.link.recv(65536):
+                if self.stopped.is_set():
+                    continue
+                write_all(self.to_fd, data)
+            if not self.stopped.is_set():
+                os.close(self.to_fd)
+
+    def from_server(self):
+        passed = 0
+        slow_until = None
+        with contextlib.suppress(OSError):
+            while not (self.stopped.is_set() and self.mode == "full"):
+                slow = self.mode.startswith("slow") and passed >= STOP_AT
+                if slow and slow_until is None:
+                    slow_until = time.monotonic() + SLOW_SECONDS
+                slow = slow and time.monotonic() < slow_until
+                if slow:
+                    time.sleep(1)
+                data = os.read(self.from_fd, 1024 * int(self.mode[-1]) if slow else 65536)
+                if not data:
+                    break
+                if self.link:
+                    self.link.sendall(data)
+                passed += len(data)
+                if self.mode == "full" and passed >= STOP_AT:
+                    self.stop()
+            if self.link and not self.stopped.is_set():
+                self.link.shutdown(socket.SHUT_WR)
+
+    def run(self):
+        """Returns what happened, and whether a normal copy was one."""
+        if self.mode == "mute":
+            side = ["--sender"] if self.pull else []
+            directory = "src/" if self.pull else "dst/"
+            self.start_server(["--server", *side, "-re.iLsfxCIvu", f"--timeout={TIMEOUT}", ".", directory])
+            self.stop()
+            threads = [self.from_server]
+        else:
+            try:
+                self.start_client()
+            except TimeoutError:
+                return self.end("the client did not start its remote shell", False)
+            threads = [self.to_server, self.from_server]
+        for target in threads:
+            threading.Thread(target=target, daemon=True).start()
+        if self.mode not in ("full", "mute"):
+            return self.finish_copy()
+        if not self.stopped.wait(LIMIT):
+            return self.end("the copy did not get to the stop", False)
+        try:
+            code = self.server.wait(LIMIT)
+        except subprocess.TimeoutExpired:
+            return self.end(f"STILL RUNNING {LIMIT} s after the stop", False)
+        took = time.monotonic() - self.stopped_at
+        return self.end(f"ended {took:.1f} s after the stop, code {code}", True)
+
+    def finish_copy(self):
+        try:
+            code = self.client.wait(3 * LIMIT)
+            self.server.wait(LIMIT)
+        except subprocess.TimeoutExpired:
+            return self.end("the copy did not end", False)
+        same = (self.root / "dst" / "f").exists()
+        same = same and (self.root / "dst" / "f").read_bytes() == (self.root / "src" / "f").read_bytes()
+        return self.end(f"copied {same}, client {code}, server {self.server.returncode}", same and code == 0)
+
+    def end(self, text, right):
+        if self.link:
+            # Lets relay() end, which outlives its client on Windows.
+            with contextlib.suppress(OSError):
+                self.link.shutdown(socket.SHUT_RDWR)
+        for process in (self.server, self.client):
+            if not process:
+                continue
+            if not WINDOWS:
+                # rsync forks, and the child outlives a parent that is killed.
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            elif process.poll() is None:
+                process.kill()
+            process.wait()
+        for name in ("server.err", "client.err"):
+            path = self.root / name
+            if name == "client.err" and right:
+                continue
+            lines = path.read_text(errors="replace").splitlines() if path.exists() else []
+            if lines:
+                text += f" | {name}: {' / '.join(lines)[-300:]}"
+        return text, right
+
+
+def rows(programs):
+    broken = False
+    for name, program in programs:
+        for kind in PIPES:
+            for route, modes in (("pull", ("none", "full", "mute", "slow1", "slow2")), ("push", ("none", "mute"))):
+                for mode in modes:
+                    text, right = Cell(program, kind, route, mode).run()
+                    print(f"row | {name} | {kind} | {route} | {mode} | {text}", flush=True)
+                    broken |= mode == "none" and not right
+    # The rows are to be read. Only a normal copy that fails makes them worthless.
+    sys.exit("a normal copy failed" if broken else 0)
+
+
+def make_trees(root):
+    """One file of 1 GiB, and 10,000 files of 1 KiB."""
+    big, small = root / "big", root / "small"
+    big.mkdir()
+    block = os.urandom(1 << 24)
+    with (big / "f").open("wb") as file:
+        for index in range(64):
+            file.write(index.to_bytes(8, "little") + block[8:])
+    for directory in range(100):
+        (small / f"d{directory:02}").mkdir(parents=True)
+        for index in range(100):
+            (small / f"d{directory:02}" / f"f{index:02}").write_bytes(os.urandom(1024))
+    return big, small
+
+
+def digest(tree):
+    total = hashlib.sha256()
+    for path in sorted(path for path in tree.rglob("*") if path.is_file()):
+        total.update(path.relative_to(tree).as_posix().encode())
+        with path.open("rb") as file:
+            while data := file.read(1 << 20):
+                total.update(data)
+    return total.hexdigest()
+
+
+def speed(client, programs):
+    root = Path(tempfile.mkdtemp(prefix="pipes"))
+    wrong = False
+    for tree in make_trees(root):
+        # Every run writes the same files again, so that the disk does not fill up.
+        options = ["-rI", "-W", *(["--inplace"] if tree.name == "big" else [])]
+        for kind in PIPES:
+            for route in ("pull", "push"):
+                copy = root / f"{tree.name}-{kind}-{route}"
+                seconds = {name: [] for name, _ in programs}
+                # The first round makes the files and does not count.
+                for turn in range(ROUNDS + 1):
+                    for name, program in programs if turn % 2 else programs[::-1]:
+                        source, target = f"{tree.name}/", f"{copy.name}/"
+                        operands = [f"host:{source}", target] if route == "pull" else [source, f"host:{target}"]
+                        command = [client, *options, "-e", shell_command("shell", kind), f"--rsync-path={program}"]
+                        began = time.perf_counter()
+                        subprocess.run([*command, *operands], cwd=root, stdin=subprocess.DEVNULL, check=True)
+                        if turn:
+                            seconds[name].append(time.perf_counter() - began)
+                same = digest(copy) == digest(tree)
+                wrong |= not same
+                medians = {name: statistics.median(times) for name, times in seconds.items()}
+                first, last = (medians[programs[index][0]] for index in (0, -1))
+                times = " | ".join(f"{name} {' '.join(f'{t:.2f}' for t in taken)}" for name, taken in seconds.items())
+                print(
+                    f"speed | {tree.name} | {kind} | {route} | same {same} | {first:.2f} s to {last:.2f} s,"
+                    f" ratio {last / first:.3f}, {last - first:+.2f} s | {times}",
+                    flush=True,
+                )
+    sys.exit("a copy differs" if wrong else 0)
+
+
+def named(items):
+    return [tuple(item.split("=", 1)) for item in items]
+
+
+if __name__ == "__main__":
+    what = sys.argv[1]
+    if what == "relay":
+        relay()
+    elif what == "shell":
+        direct_shell(sys.argv[2])
+    elif what == "rows":
+        rows(named(sys.argv[2:]))
+    elif what == "speed":
+        speed(sys.argv[2], named(sys.argv[3:]))
+    else:
+        sys.exit(__doc__)
