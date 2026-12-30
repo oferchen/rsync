@@ -769,6 +769,29 @@ pub fn link_dest_via_sandbox_or_fallback(
     }
 }
 
+/// Hard-links `old_path` to `new_path`, both named by the transfer.
+///
+/// A parent beneath the pinned destination is resolved without leaving it, any
+/// other through the ownership walk. Directories of the destination are held for
+/// the next link.
+///
+/// upstream: rsync 3.5.3 syscall.c `do_link_at_from()` with
+/// `operator_path_resolve` clear, as hlink.c `hard_link_one()` calls it.
+///
+/// # Errors
+///
+/// The `linkat(2)` error, or the walk's refusal (`ELOOP`).
+pub fn link_transfer_relative(old_path: &Path, new_path: &Path) -> io::Result<()> {
+    if let Some(linked) = crate::destination_at::link_held(old_path, new_path) {
+        return linked;
+    }
+    link_between_parents(
+        crate::ConfinedFallback::transfer_relative(),
+        old_path,
+        new_path,
+    )
+}
+
 /// `linkat()` between the parents `walk` resolves for each side; a side the
 /// walk leaves unconfined is named from the working directory.
 fn link_between_parents(

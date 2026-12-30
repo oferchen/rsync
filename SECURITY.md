@@ -59,7 +59,7 @@ These issues are open on `master`. Some of them are also named in the CVE eviden
 
 - **Daemon with `use chroot = no`**: a client can learn about files outside the module through a symlink that leaves it (#9424, #9475, #9572). Use `use chroot = yes`, or keep such symlinks out of the module.
 - **Daemon `exclude` and `filter`**: a client can reach some hidden files (#9143, #9145, #9285, #9319, #9410, #9441, #9475). Do not rely on these rules alone to protect a file; keep it out of the module.
-- **Trees that another user can change during the run**: some paths still follow a directory that is swapped for a symlink (#9240, #9481, #9492, #9589, #9627, #9640, #9705, #9708). Do not run a privileged copy on such a tree.
+- **Trees that another user can change during the run**: some paths still follow a directory that is swapped for a symlink (#9240, #9481, #9492, #9589, #9627, #9640, #9705, #9708). On Windows, `-H` links by path (#9896). Do not run a privileged copy on such a tree.
 - **`--confine-root`, also through `rrsync`**: see [Client](#client) for its limits (#9586, #9770).
 - **`--munge-links`** has no effect on a push or pull (#9382).
 
@@ -172,7 +172,7 @@ Evidence:
 - **CVE-2026-53792.** A zero block length is refused with upstream's wording (PR #7646). Upstream test: `checksum-zero-blocklen`.
 - **CVE-2026-53793.** The module is identified before the chroot (PR #7585), and the destination is entered through a port of `secure_relative_dirfd()` (PR #8010). Upstream tests: `chroot-*-inner-module`.
 - **CVE-2026-53794.** `0` now means the maximum limit, on the command line and from a client, as in rsync 3.5.1 and later (PRs #7285, #7693, #8011). Upstream test: `max-alloc-zero`.
-- **CVE-2026-53795.** Closed: staging, `--log-file`, reference directories, `--relative` parents, absolute rename endpoints and operator-named files go through one ownership walk (PRs #7393, #7398, #7404, #7415, #7419, #7421, #7422, #7424-#7426, #7439, #7441-#7443, #7459, #7463). Open: the two ends of a hard link are still resolved by path (#9082, #9492, #9493), and so is a reference file read as a basis (#9520). Upstream tests: `operator-path-*`, `link-dest-*`, `rename-mixed-parent-*`.
+- **CVE-2026-53795.** Closed: staging, `--log-file`, reference directories, `--relative` parents, absolute rename endpoints and operator-named files go through one ownership walk (PRs #7393, #7398, #7404, #7415, #7419, #7421, #7422, #7424-#7426, #7439, #7441-#7443, #7459, #7463). A local copy with `-H` resolves both names of a hard link beneath the held destination directory (#9894). Open: a push or pull with `-H` and a local `--link-dest` still resolve them by path (#9082, #9492, #9493), and so is a reference file read as a basis (#9520). Upstream tests: `operator-path-*`, `link-dest-*`, `rename-mixed-parent-*`.
 - **CVE-2026-53796.** Closed:
   - The local copy, the pull client and the remote-shell server enter the destination through the ownership walk, also when the run creates it or when it names a single file. A symlink of another user is refused with exit 3 (PRs #8071, #8890, #8899).
   - The directory that the walk accepted is held open. Data, temp files, metadata, backups, basis reads and `--fuzzy` scans start from it, so a destination swapped later does not redirect them (PRs #8201, #8207, #8228, #8233, #8712).

@@ -196,6 +196,22 @@ struct PinnedRoot {
     /// directory of an earlier root. upstream: `syscall.c:4189-4207`, the
     /// `dpc_dir_fd()` held ancestor cache.
     parents: std::sync::Arc<crate::HeldDir>,
+    /// The directories of the last hard link beneath this root.
+    links: std::sync::Arc<LinkDirs>,
+}
+
+/// The two directories of the last hard link, held apart so that a run of links
+/// between them opens neither again.
+///
+/// upstream: rsync 3.5.3 syscall.c `dpc_dir_fd()` holds the last directories of a
+/// name in the same way.
+#[cfg(unix)]
+#[derive(Debug, Default)]
+pub(crate) struct LinkDirs {
+    /// The directory of the name that was linked.
+    pub(crate) from: crate::HeldDir,
+    /// The directory of the new name.
+    pub(crate) to: crate::HeldDir,
 }
 
 /// Pin `root` by identity.
@@ -242,6 +258,7 @@ pub fn pin_session_root_fd(root: &Path) -> std::io::Result<()> {
         literal: root.to_path_buf(),
         fd: std::sync::Arc::new(fd),
         parents: std::sync::Arc::default(),
+        links: std::sync::Arc::default(),
     });
     Ok(())
 }
@@ -445,6 +462,7 @@ pub fn pin_destination_root(spelling: &Path, anchor: std::os::fd::OwnedFd) -> st
         literal: spelling.to_path_buf(),
         fd: std::sync::Arc::new(held.into()),
         parents: std::sync::Arc::default(),
+        links: std::sync::Arc::default(),
     });
     Ok(())
 }
@@ -557,6 +575,16 @@ pub fn pinned_destination_relative(
     let pinned = guard.as_ref()?;
     let relative = remainder_beneath(&pinned.literal, path)?;
     Some((std::sync::Arc::clone(&pinned.fd), relative))
+}
+
+/// The directories held for hard links in the pinned destination.
+#[cfg(unix)]
+pub(crate) fn destination_link_dirs() -> Option<std::sync::Arc<LinkDirs>> {
+    DESTINATION_ROOT_FD
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|pinned| std::sync::Arc::clone(&pinned.links))
 }
 
 /// The spelling of the pinned destination root when `path` lies beneath it.
