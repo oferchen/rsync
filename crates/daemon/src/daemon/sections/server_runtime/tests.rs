@@ -265,7 +265,7 @@ fn a_forked_session_ended_before_its_request_line_exits_255() {
     let (server, peer) = listener.accept().expect("accept");
     let context = ConnectionContext::new(
         Arc::new(Vec::new()),
-        Arc::new(Vec::new()),
+        Arc::new(Motd::default()),
         None,
         Arc::from(""),
         None,
@@ -320,7 +320,7 @@ fn a_forked_session_that_refuses_its_client_exits_like_upstream() {
         let (server, peer) = listener.accept().expect("accept");
         let context = ConnectionContext::new(
             Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
+            Arc::new(Motd::default()),
             None,
             Arc::from(""),
             None,
@@ -391,7 +391,7 @@ fn a_forked_session_refuses_an_unresolvable_daemon_id_before_the_greeting() {
         );
         let context = ConnectionContext::new(
             Arc::new(vec![module]),
-            Arc::new(Vec::new()),
+            Arc::new(Motd::default()),
             Some(log_sink),
             Arc::from(""),
             None,
@@ -446,7 +446,7 @@ fn a_forked_session_that_refuses_a_module_exits_255() {
     );
     let context = ConnectionContext::new(
         Arc::new(vec![module]),
-        Arc::new(Vec::new()),
+        Arc::new(Motd::default()),
         None,
         Arc::from(""),
         None,
@@ -2660,7 +2660,7 @@ fn quic_bind_explicit_address_that_fails_is_fatal_and_named() {
 fn quic_parity_context() -> ConnectionContext {
     ConnectionContext::new(
         Arc::new(Vec::new()),
-        Arc::new(Vec::new()),
+        Arc::new(Motd::default()),
         None,
         Arc::from(""),
         None,
