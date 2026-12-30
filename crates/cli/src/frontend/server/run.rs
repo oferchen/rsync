@@ -1148,6 +1148,10 @@ where
             .map(<[u8]>::to_vec)
             .collect()
     };
+    let give_up = {
+        let fork_point = std::sync::Arc::clone(&fork_point);
+        move |error: io::Error| end_without_transfer(program_brand, role, &fork_point, &error)
+    };
     // The protocol stream is descriptor 1 itself, not the caller's handle.
     let _ = stdout;
     let outcome = core::session::run_server_fds(
@@ -1157,6 +1161,7 @@ where
         None,
         Some(std::sync::Arc::clone(&fork_point)),
         Some(&fatal_report),
+        Box::new(give_up),
     );
     match outcome {
         // upstream: cleanup.c:229-237 - a clean finish still exits with the
@@ -1217,6 +1222,20 @@ where
             report_server_failure(stderr, program_brand, who, &e, signalled, false)
         }
     }
+}
+
+/// Ends the process with `error` while the transfer is stuck in a call that cannot
+/// be cancelled. As with a second signal, the temporary files are finished first.
+fn end_without_transfer(
+    brand: Brand,
+    role: core::server::ServerRole,
+    fork_point: &core::server::ForkPoint,
+    error: &io::Error,
+) {
+    core::signal::CleanupManager::global().finalize_partials();
+    let who = core::exit_code::server_who(role, fork_point, error);
+    let code = report_server_failure(&mut io::stderr(), brand, who, error, false, false);
+    std::process::exit(code)
 }
 
 /// Reports the failure that ended a server transfer and returns the exit code.

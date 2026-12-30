@@ -7,7 +7,7 @@
 use std::io::{Read, Write};
 
 use crate::server::{ServerConfig, ServerResult};
-use transfer::{FatalReport, TransferProgressCallback};
+use transfer::{FatalReport, GiveUp, TransferProgressCallback};
 
 /// Executes the native server over standard I/O.
 ///
@@ -32,7 +32,8 @@ pub fn run_server_stdio<'p>(
 ///
 /// `stdin` and `stdout` are handles on descriptors 0 and 1. `fatal_report`
 /// renders a fatal failure's lines when the server frames them for the client
-/// (upstream: compat.c:661-662 clears `msgs2stderr` below protocol 29).
+/// (upstream: compat.c:661-662 clears `msgs2stderr` below protocol 29). `give_up`
+/// ends the process when a blocked call cannot be cancelled.
 ///
 /// # Errors
 ///
@@ -45,6 +46,15 @@ pub fn run_server_fds<'p>(
     progress: Option<&'p mut dyn TransferProgressCallback>,
     fork_point: Option<std::sync::Arc<crate::server::ForkPoint>>,
     fatal_report: Option<&'p FatalReport<'p>>,
+    give_up: GiveUp,
 ) -> ServerResult {
-    transfer::run_server_fds(config, stdin, stdout, progress, fork_point, fatal_report)
+    transfer::run_server_fds(
+        config,
+        stdin,
+        stdout,
+        progress,
+        fork_point,
+        fatal_report,
+        give_up,
+    )
 }

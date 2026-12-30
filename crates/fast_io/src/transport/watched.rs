@@ -15,7 +15,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{BlockingStreams, Readiness, Transport};
-use crate::late_wait::LateWaits;
 
 /// How long one call may block.
 #[derive(Clone, Copy, Debug)]
@@ -36,15 +35,19 @@ const SMALL_WRITE: usize = 4 * 1024;
 /// More than the pipes and sockets on the way hold, as those always look fast.
 const PROVEN_FAST: usize = 2 * 1024 * 1024;
 
-/// How often a call that did not end is cancelled again. The thread may not have
-/// reached the system call the first time.
+/// How long to wait before a call that did not end is cancelled again. The thread
+/// may not have reached the system call the first time.
 const CANCEL_AGAIN: Duration = Duration::from_millis(10);
+
+/// How often a call is cancelled before the process ends without it. A driver
+/// need not obey.
+const CANCELS: u32 = 100;
 
 /// A call that is going on.
 struct Call {
-    limit: Duration,
-    end: Instant,
-    cancelled: bool,
+    /// On the clock of [`awake`].
+    end: Duration,
+    cancels: u32,
 }
 
 /// What the calls and the watching thread share.
@@ -56,21 +59,49 @@ struct State {
     closed: bool,
 }
 
+/// What the watching thread does next.
+#[derive(Debug, PartialEq)]
+enum Look {
+    Sleep(Duration),
+    Cancel,
+    GiveUp,
+}
+
 impl State {
-    /// How long to sleep before the next look, or `None` if the call has to be
-    /// cancelled now. After a `late` look the time says nothing about the peer,
-    /// as this process was stopped, so the call gets it once more.
-    fn next_look(&mut self, now: Instant, late: bool) -> Option<Duration> {
+    fn look(&mut self, now: Duration) -> Look {
         let Some(call) = &mut self.call else {
-            return Some(self.shortest);
+            return Look::Sleep(self.shortest);
         };
-        if late && !call.cancelled {
-            call.end = now + call.limit;
+        let left = call.end.saturating_sub(now);
+        if !left.is_zero() {
+            return Look::Sleep(left);
         }
-        let left = call.end.saturating_duration_since(now);
-        call.cancelled |= left.is_zero();
-        (!call.cancelled).then_some(left)
+        if call.cancels == CANCELS {
+            return Look::GiveUp;
+        }
+        call.cancels += 1;
+        Look::Cancel
     }
+}
+
+/// For how long the machine has been awake. While it sleeps no peer can answer,
+/// so that time counts for no limit.
+#[cfg(windows)]
+fn awake() -> Duration {
+    use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
+
+    let mut ticks = 0;
+    // SAFETY: it only writes the number, in units of 100 ns. std has no clock that
+    // stops while the machine sleeps.
+    unsafe { QueryUnbiasedInterruptTime(&mut ticks) };
+    Duration::from_nanos(ticks * 100)
+}
+
+/// Any clock will do for the tests.
+#[cfg(not(windows))]
+fn awake() -> Duration {
+    static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    START.elapsed()
 }
 
 struct Watch {
@@ -85,7 +116,8 @@ impl Watch {
     }
 
     /// Makes `call`. `None` means that it was cancelled after `limit`. A call that
-    /// succeeded although it was cancelled keeps its result.
+    /// succeeded although it was cancelled keeps its result: the system ends each
+    /// one either with its bytes or with the error, never with both.
     ///
     /// `call` must do nothing but the read or write that is to be cancelled.
     fn within<T>(
@@ -94,46 +126,49 @@ impl Watch {
         call: impl FnOnce() -> io::Result<T>,
     ) -> io::Result<Option<T>> {
         self.lock().call = Some(Call {
-            limit,
-            end: Instant::now() + limit,
-            cancelled: false,
+            end: awake() + limit,
+            cancels: 0,
         });
         let result = call();
-        let cancelled = self.lock().call.take().is_some_and(|call| call.cancelled);
+        let cancelled = self.lock().call.take().is_some_and(|call| call.cancels > 0);
         match result {
             Err(error) if cancelled && error.kind() == io::ErrorKind::TimedOut => Ok(None),
             other => other.map(Some),
         }
     }
 
-    /// Cancels each call that passes its limit, until the transport is gone.
+    /// Cancels each call that passes its limit, until the transport is gone. If one
+    /// does not end, `give_up` ends the process.
     ///
     /// `cancel` runs under the lock, which a call needs when it ends. So it never
     /// meets what the thread does next, such as a write to a file.
-    fn run(&self, cancel: impl Fn()) {
-        let mut waits = LateWaits::default();
-        let mut late = false;
+    fn run(&self, cancel: impl Fn(), give_up: impl FnOnce()) {
+        let mut give_up = Some(give_up);
         let mut state = self.lock();
         while !state.closed {
-            let sleep = match state.next_look(Instant::now(), late) {
-                Some(left) => left,
-                None => {
+            let sleep = match state.look(awake()) {
+                Look::Sleep(left) => left,
+                Look::Cancel => {
                     cancel();
                     CANCEL_AGAIN
                 }
+                Look::GiveUp => {
+                    if let Some(give_up) = give_up.take() {
+                        give_up();
+                    }
+                    CANCEL_AGAIN
+                }
             };
-            let began = Instant::now();
             state = self
                 .closed
                 .wait_timeout(state, sleep)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
-            late = waits.forgive(sleep, began.elapsed());
         }
     }
 }
 
-/// How much one write carries.
+/// How much one write carries: [`SMALL_WRITE`] or all that is there.
 ///
 /// A write returns when the peer has taken all of it, and until then nothing
 /// shows that the peer is alive. Small writes show that sooner for a slow peer,
@@ -156,7 +191,7 @@ impl Pace {
 
     /// Records a write of `n` bytes that `took` this long and may last `limit`.
     fn record(&mut self, n: usize, took: Duration, limit: Duration) {
-        self.fast = if took < limit / 8 {
+        self.fast = if took <= limit / 4 {
             (self.fast + n).min(PROVEN_FAST)
         } else {
             0
@@ -176,12 +211,13 @@ struct WatchedStreams<R, W> {
 
 impl<R: Read, W: Write> WatchedStreams<R, W> {
     /// Starts the thread that ends a call with `cancel`: the call then fails with
-    /// [`io::ErrorKind::TimedOut`].
+    /// [`io::ErrorKind::TimedOut`]. For `give_up` see [`Watch::run`].
     fn new(
         input: R,
         output: W,
         limits: CallLimits,
         cancel: impl Fn() + Send + 'static,
+        give_up: impl FnOnce() + Send + 'static,
     ) -> io::Result<Self> {
         let watch = Arc::new(Watch {
             state: Mutex::new(State {
@@ -194,7 +230,7 @@ impl<R: Read, W: Write> WatchedStreams<R, W> {
         let watching = Arc::clone(&watch);
         thread::Builder::new()
             .name("io-timeout".to_owned())
-            .spawn(move || watching.run(cancel))?;
+            .spawn(move || watching.run(cancel, give_up))?;
         Ok(Self {
             streams: BlockingStreams::new(input, output),
             limits,
@@ -263,10 +299,13 @@ impl<R, W> Drop for WatchedStreams<R, W> {
 }
 
 /// The transport over `input` and `output`, the standard handles of a server.
-/// Without `limits` its calls wait for ever.
 ///
-/// It must stay on the thread that makes it, as only the calls of that thread are
-/// cancelled.
+/// Without `limits` its calls wait for ever, and there is no thread. With them a
+/// call that lasts too long is cancelled. If the system does not obey, `give_up`
+/// is called on another thread. It must end the process.
+///
+/// The transport must stay on the thread that makes it, as only the calls of that
+/// thread are cancelled.
 ///
 /// # Errors
 ///
@@ -276,12 +315,25 @@ pub fn over_files(
     input: File,
     output: File,
     limits: Option<CallLimits>,
+    give_up: impl FnOnce() + Send + 'static,
+) -> io::Result<Box<dyn Transport>> {
+    let files = [input.try_clone()?, output.try_clone()?];
+    let cancel = || cancel_calls_of_this_thread(files);
+    over_streams(input, output, limits, cancel, give_up)
+}
+
+/// [`over_files`] for any streams. `cancel` is only made if it is needed.
+fn over_streams<C: Fn() + Send + 'static>(
+    input: impl Read + 'static,
+    output: impl Write + 'static,
+    limits: Option<CallLimits>,
+    cancel: impl FnOnce() -> io::Result<C>,
+    give_up: impl FnOnce() + Send + 'static,
 ) -> io::Result<Box<dyn Transport>> {
     let Some(limits) = limits else {
         return Ok(Box::new(BlockingStreams::new(input, output)));
     };
-    let cancel = cancel_calls_of_this_thread([input.try_clone()?, output.try_clone()?])?;
-    let streams = WatchedStreams::new(input, output, limits, cancel)?;
+    let streams = WatchedStreams::new(input, output, limits, cancel()?, give_up)?;
     Ok(Box::new(streams))
 }
 
@@ -365,6 +417,10 @@ mod tests {
         }
     }
 
+    fn never() {
+        panic!("a call that ends needs no more than a cancel");
+    }
+
     fn aborted() -> Answer {
         Err(io::ErrorKind::TimedOut.into())
     }
@@ -377,7 +433,7 @@ mod tests {
             // It can be called once more before the call has returned.
             let _ = answers.send(answer());
         };
-        WatchedStreams::new(input, io::sink(), SHORT, cancel).unwrap()
+        WatchedStreams::new(input, io::sink(), SHORT, cancel, never).unwrap()
     }
 
     /// WHY: a server whose client never sends anything waited in this read for
@@ -399,7 +455,7 @@ mod tests {
         let cancel = move || {
             let _ = answers.send(aborted());
         };
-        let mut t = WatchedStreams::new(io::empty(), output, SHORT, cancel).unwrap();
+        let mut t = WatchedStreams::new(io::empty(), output, SHORT, cancel, never).unwrap();
         let error = t.try_write(b"data").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
@@ -415,7 +471,7 @@ mod tests {
                 let _ = answers.send(aborted());
             }
         };
-        let mut t = WatchedStreams::new(input, io::sink(), SHORT, cancel).unwrap();
+        let mut t = WatchedStreams::new(input, io::sink(), SHORT, cancel, never).unwrap();
         assert_eq!(t.try_read(&mut [0; 8]).unwrap(), None);
     }
 
@@ -453,45 +509,94 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
             finishing.store(true, Ordering::SeqCst);
         };
-        let mut t = WatchedStreams::new(input, io::sink(), SHORT, cancel).unwrap();
+        let mut t = WatchedStreams::new(input, io::sink(), SHORT, cancel, never).unwrap();
         assert_eq!(t.try_read(&mut [0; 8]).unwrap(), None);
         assert!(finished.load(Ordering::SeqCst));
+        assert!(t.watch.lock().call.is_none(), "nothing is left to cancel");
     }
 
-    /// A state with a call of five seconds that began at `start`, or with none.
-    fn state(start: Option<Instant>) -> State {
-        State {
-            call: start.map(|start| Call {
-                limit: 5 * SECOND,
-                end: start + 5 * SECOND,
-                cancelled: false,
-            }),
-            shortest: 3 * SECOND,
-            closed: false,
+    /// WHY: a driver need not obey a cancel. Without an end `--timeout` would hang
+    /// again, now in another place.
+    #[test]
+    fn a_call_that_cannot_be_cancelled_ends_the_process() {
+        let (input, answers) = Held::new();
+        // The test cannot end here, so the last resort frees the call instead.
+        let give_up = move || answers.send(Ok(b"given up")).unwrap();
+        let mut t = WatchedStreams::new(input, io::sink(), SHORT, || {}, give_up).unwrap();
+        let mut buf = [0; 8];
+        assert_eq!(t.try_read(&mut buf).unwrap(), Some(8));
+        assert_eq!(&buf, b"given up");
+    }
+
+    /// Counts the calls that reach it, by how many bytes each one asks for.
+    struct Counted(Arc<Mutex<Vec<usize>>>);
+
+    impl Read for Counted {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().push(buf.len());
+            Ok(buf.len())
+        }
+    }
+
+    impl Write for Counted {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().push(buf.len());
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// WHY: a call for every 4 KiB made a large pull take up to 4.7 times as long.
+    /// Nobody who sets no `--timeout` may pay for it, and with one only the first
+    /// bytes may.
+    #[test]
+    fn a_buffer_costs_one_call() {
+        const WHOLE: usize = 64 * 1024;
+        let long = CallLimits {
+            read: Duration::from_secs(3600),
+            write: Duration::from_secs(3600),
+        };
+        for (limits, small) in [(None, 0), (Some(long), PROVEN_FAST / SMALL_WRITE)] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let stream = || Counted(Arc::clone(&calls));
+            let cancel = || {
+                assert!(limits.is_some(), "no thread without a limit");
+                Ok(never)
+            };
+            let mut t = over_streams(stream(), stream(), limits, cancel, never).unwrap();
+            for _ in 0..small {
+                assert_eq!(t.try_write(&[7; WHOLE]).unwrap(), Some(SMALL_WRITE));
+            }
+            calls.lock().unwrap().clear();
+            assert_eq!(t.try_write(&[7; WHOLE]).unwrap(), Some(WHOLE));
+            assert_eq!(t.try_read(&mut [0; WHOLE]).unwrap(), Some(WHOLE));
+            assert_eq!(*calls.lock().unwrap(), [WHOLE, WHOLE]);
         }
     }
 
     /// WHY: the thread is not woken for each call. It must not sleep past the end
-    /// of one that begins while it sleeps.
+    /// of one that begins while it sleeps, and it must come to an end with one that
+    /// stays.
     #[test]
-    fn the_thread_sleeps_no_longer_than_a_call_may_last() {
-        let start = Instant::now();
-        assert_eq!(state(None).next_look(start, false), Some(3 * SECOND));
-        let mut state = state(Some(start));
-        assert_eq!(state.next_look(start + SECOND, false), Some(4 * SECOND));
-        assert_eq!(state.next_look(start + 5 * SECOND, false), None);
-        assert_eq!(state.next_look(start + 6 * SECOND, true), None, "for good");
-    }
-
-    /// WHY: after a pause of the whole machine every limit has passed, and the
-    /// peer had no chance to answer.
-    #[test]
-    fn a_call_gets_its_time_again_after_a_late_look() {
-        let start = Instant::now();
-        let mut state = state(Some(start));
-        let woken = start + 900 * SECOND;
-        assert_eq!(state.next_look(woken, true), Some(5 * SECOND));
-        assert_eq!(state.next_look(woken + 5 * SECOND, false), None);
+    fn a_call_is_left_alone_until_its_end_and_cancelled_so_many_times() {
+        let mut state = State {
+            call: None,
+            shortest: 3 * SECOND,
+            closed: false,
+        };
+        assert_eq!(state.look(SECOND), Look::Sleep(3 * SECOND));
+        state.call = Some(Call {
+            end: 6 * SECOND,
+            cancels: 0,
+        });
+        assert_eq!(state.look(2 * SECOND), Look::Sleep(4 * SECOND));
+        for _ in 0..CANCELS {
+            assert_eq!(state.look(6 * SECOND), Look::Cancel);
+        }
+        assert_eq!(state.look(6 * SECOND), Look::GiveUp);
     }
 
     /// WHY: a slow client that still takes data must not be given up, and small
@@ -504,10 +609,10 @@ mod tests {
         let mut pace = Pace::default();
         for _ in 0..PROVEN_FAST / SMALL_WRITE {
             assert_eq!(pace.share(WHOLE), SMALL_WRITE);
-            pace.record(SMALL_WRITE, SECOND / 2, limit);
+            pace.record(SMALL_WRITE, 2 * SECOND, limit);
         }
         assert_eq!(pace.share(WHOLE), WHOLE);
-        pace.record(WHOLE, SECOND, limit);
+        pace.record(WHOLE, 3 * SECOND, limit);
         assert_eq!(pace.share(WHOLE), SMALL_WRITE, "it has become slow");
     }
 
@@ -522,7 +627,7 @@ mod tests {
         let (_client_reads, output) = io::pipe().unwrap();
         let input = File::from(OwnedHandle::from(input));
         let output = File::from(OwnedHandle::from(output));
-        let mut t = over_files(input, output, Some(SHORT)).unwrap();
+        let mut t = over_files(input, output, Some(SHORT), never).unwrap();
         assert_eq!(t.try_read(&mut [0; 8]).unwrap(), None);
         // Nobody reads, so the pipe is full at some time.
         let error = loop {

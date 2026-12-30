@@ -134,9 +134,7 @@ impl IoTimeout {
 
     /// Whether the receiving side has passed the point where rsync's forks.
     pub(crate) fn forked(&self) -> bool {
-        self.fork_point
-            .as_ref()
-            .is_some_and(|point| point.total_read_at_fork().is_some())
+        is_marked(self.fork_point.as_deref())
     }
 
     /// How long one wait may last: `ceil(timeout / 2)`, at most a minute, or
@@ -260,9 +258,23 @@ impl IoTimeout {
     }
 
     fn expired(&self, idle: Duration) -> io::Error {
-        let who = if self.forked() { "generator" } else { self.who };
-        TimeoutExpired::error(who, idle.as_secs())
+        expired(self.who, self.fork_point.as_deref(), idle)
     }
+}
+
+/// The timeout of the side `who`, which reports as `generator` once `fork_point` is
+/// marked, see [`IoTimeout::name_after_fork`].
+pub(crate) fn expired(
+    who: &'static str,
+    fork_point: Option<&ForkPoint>,
+    idle: Duration,
+) -> io::Error {
+    let who = if is_marked(fork_point) { "generator" } else { who };
+    TimeoutExpired::error(who, idle.as_secs())
+}
+
+fn is_marked(fork_point: Option<&ForkPoint>) -> bool {
+    fork_point.is_some_and(|point| point.total_read_at_fork().is_some())
 }
 
 #[cfg(test)]

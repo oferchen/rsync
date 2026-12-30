@@ -694,6 +694,8 @@ pub fn run_server_stdio<'p>(
 /// `fatal_report` renders a fatal failure's lines; it is called only when the
 /// server frames its error lines for the client, which then replace the
 /// caller's own stderr report.
+///
+/// `give_up` is for Windows, see [`GiveUp`].
 #[cfg(any(unix, windows))]
 pub fn run_server_fds<'p>(
     config: ServerConfig,
@@ -702,15 +704,29 @@ pub fn run_server_fds<'p>(
     progress: Option<&'p mut dyn TransferProgressCallback>,
     fork_point: Option<Arc<ForkPoint>>,
     fatal_report: Option<&'p FatalReport<'p>>,
+    give_up: GiveUp,
 ) -> ServerResult {
     let timeout = iobuf::IoTimeout::new(
         config.connection.io_timeout.map(u64::from),
         io_timeout_who(config.role),
     );
     #[cfg(unix)]
-    let transport = Box::new(fast_io::transport::FdTransport::pair(stdin, stdout)?);
+    let transport = {
+        // A call on a polled descriptor never blocks.
+        drop(give_up);
+        Box::new(fast_io::transport::FdTransport::pair(stdin, stdout)?)
+    };
     #[cfg(windows)]
-    let transport = fast_io::transport::over_files(stdin, stdout, timeout.call_limits())?;
+    let transport = {
+        let limits = timeout.call_limits();
+        let who = io_timeout_who(config.role);
+        let fork_point = fork_point.clone();
+        let give_up = move || {
+            let idle = limits.map(|limits| limits.write).unwrap_or_default();
+            give_up(iobuf::expired(who, fork_point.as_deref(), idle));
+        };
+        fast_io::transport::over_files(stdin, stdout, limits, give_up)?
+    };
     let core = iobuf::Core::new(transport, Vec::new(), timeout);
     let handshake = server_stdio_handshake(
         &config,
@@ -888,6 +904,13 @@ pub struct ServerTransferHooks<'p, 'i> {
 
 /// Renders a fatal failure and its `RERR_*` as newline-terminated lines.
 pub type FatalReport<'a> = dyn Fn(&io::Error, i32) -> Vec<Vec<u8>> + Sync + 'a;
+
+/// Ends the process with the given timeout, on a thread that is not the transfer's.
+///
+/// It is called when a read or write has passed `--timeout` and the system does not
+/// let it be cancelled, so that the transfer cannot end by itself. It must not
+/// return.
+pub type GiveUp = Box<dyn FnOnce(io::Error) + Send>;
 
 /// Runs a server transfer that may adopt a daemon-advertised `MSG_IO_TIMEOUT`.
 ///
