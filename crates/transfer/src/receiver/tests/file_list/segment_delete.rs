@@ -618,3 +618,33 @@ fn io_error_mid_walk_keeps_delay_victims_recorded_before_it() {
         }
     }
 }
+
+/// The `--hard-links` lookahead waits for the sender, so it runs only where an
+/// error that arrives later could still stop a deletion of the walk.
+///
+/// upstream: generator.c `generate_files()` (the lookahead, and when
+/// `delete_in_dir()` is called), `delete_in_dir()` (`!ignore_errors`).
+#[test]
+fn hard_link_lookahead_runs_only_where_an_error_can_stop_a_deletion() {
+    type Tweak = fn(&mut ServerConfig);
+    let cases: [(&str, Tweak, bool); 7] = [
+        ("--delete-during", |_| {}, true),
+        ("--delete-delay", |c| c.deletion.late_delete = true, true),
+        ("--dry-run", |c| c.flags.dry_run = true, true),
+        ("no -H", |c| c.flags.hard_links = false, false),
+        ("no --delete", |c| c.flags.delete = false, false),
+        (
+            "--ignore-errors",
+            |c| c.deletion.ignore_errors = true,
+            false,
+        ),
+        ("--list-only", |c| c.flags.list_only = true, false),
+    ];
+    for (name, tweak, wanted) in cases {
+        let ctx = receiver(config(Path::new("/unused"), |c| {
+            c.flags.hard_links = true;
+            tweak(c);
+        }));
+        assert_eq!(ctx.needs_hard_link_lookahead(), wanted, "{name}");
+    }
+}

@@ -795,6 +795,19 @@ impl ReceiverContext {
             && !self.config.deletion.delete_after
     }
 
+    /// True when a file-list error still to come can stop a deletion of the
+    /// walk, which is all the `--hard-links` lookahead can change here.
+    ///
+    /// upstream: generator.c `generate_files()` looks ahead with `--hard-links`
+    /// whatever the delete options are. Each wait costs round trips, so it is left
+    /// out where `delete_in_dir()` is not called or does not test the error.
+    pub(in crate::receiver) fn needs_hard_link_lookahead(&self) -> bool {
+        self.config.flags.hard_links
+            && self.deletes_during_walk()
+            && !self.config.flags.list_only
+            && !self.config.deletion.ignore_errors
+    }
+
     /// Deletes the extraneous entries of INC_RECURSE segment `segment_idx`'s
     /// parent directory, as that segment is about to be walked.
     ///

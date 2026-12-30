@@ -20,6 +20,8 @@
 //!   have no per-file cursor to pull segments through (the recorded-stream replay
 //!   driver and `receive_extra_file_lists`). The live pipelined drivers walk the
 //!   same segments through `ensure_flat_idx`.
+//! - [`ReceiverContext::lacks_hard_link_lookahead`] says when the walk has to read
+//!   further lists before it goes on, for upstream's `-H` lookahead.
 //!
 //! When INC_RECURSE is not negotiated, `flist_eof` is already set once
 //! `receive_file_list` returns, so every method here is an immediate no-op that
@@ -34,9 +36,15 @@
 use std::io::{self, Read};
 
 use protocol::codec::NdxCodecEnum;
+use protocol::flist::MIN_FILECNT_LOOKAHEAD;
 
 use super::super::ReceiverContext;
 use super::super::ndx_stream::{NdxStep, read_ndx_step};
+
+/// Entries the `--hard-links` lookahead keeps listed and unreleased.
+///
+/// upstream: generator.c `generate_files()` - `file_total < MIN_FILECNT_LOOKAHEAD/2`.
+const HARD_LINK_LOOKAHEAD: usize = MIN_FILECNT_LOOKAHEAD / 2;
 
 impl ReceiverContext {
     /// Reads and dispatches one frame off the sender's stream.
@@ -87,20 +95,60 @@ impl ReceiverContext {
             if self.flist_eof {
                 return Ok(false);
             }
-            match self.read_next_frame(reader, ndx_codec)? {
-                NdxStep::Segment(_)
-                | NdxStep::FlistEof
-                | NdxStep::DelStats
-                | NdxStep::SegmentEcho => {}
-                NdxStep::Done => {
-                    // The sender signalled completion before NDX_FLIST_EOF;
-                    // treat it as the end of the list.
-                    self.flist_eof = true;
-                    return Ok(false);
-                }
-                NdxStep::File(ndx) => return Err(unexpected_reply(ndx)),
-            }
+            self.read_list_frame(reader, ndx_codec)?;
         }
+    }
+
+    /// Reads one frame while no file reply is owed.
+    ///
+    /// `NDX_DONE` ahead of `NDX_FLIST_EOF` means the sender signalled
+    /// completion early, and is taken as the end of the list. A per-file
+    /// [`NdxStep::File`] is a protocol desync.
+    pub(in crate::receiver) fn read_list_frame<R: Read + ?Sized>(
+        &mut self,
+        reader: &mut R,
+        ndx_codec: &mut NdxCodecEnum,
+    ) -> io::Result<()> {
+        match self.read_next_frame(reader, ndx_codec)? {
+            NdxStep::Segment(_) | NdxStep::FlistEof | NdxStep::DelStats | NdxStep::SegmentEcho => {}
+            NdxStep::Done => self.flist_eof = true,
+            NdxStep::File(ndx) => return Err(unexpected_reply(ndx)),
+        }
+        Ok(())
+    }
+
+    /// Whether the walk has to read another frame before it goes on to the next
+    /// sub-list: fewer than [`HARD_LINK_LOOKAHEAD`] entries are listed and not yet
+    /// released, the list goes on, and `needs_hard_link_lookahead()` says that it
+    /// matters.
+    ///
+    /// The walk then deletes in a directory only after it has seen every file-list
+    /// error the sender raised within that window, so an unreadable source
+    /// directory a little further on still stops the deletion.
+    ///
+    /// It cannot stall: a sender keeps `MIN_FILECNT_LOOKAHEAD` entries, twice this
+    /// bound, queued past the lists it knows to be released, and each release is
+    /// flushed when it is written.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - generator.c `generate_files()` - `while (!flist_eof && file_total <
+    ///   MIN_FILECNT_LOOKAHEAD/2) wait_for_receiver();`
+    /// - flist.c `recv_file_list()`, `flist_free()` - `file_total` counts the lists
+    ///   not yet freed.
+    pub(in crate::receiver) fn lacks_hard_link_lookahead(&self) -> bool {
+        self.needs_hard_link_lookahead()
+            && !self.flist_eof
+            && self.unreleased_entries() < HARD_LINK_LOOKAHEAD
+    }
+
+    /// Entries of the segments whose `NDX_DONE` has not been written.
+    fn unreleased_entries(&self) -> usize {
+        let released = self
+            .ndx_segments
+            .get(self.segments_released_mid_walk)
+            .map_or(0, |segment| segment.0);
+        self.file_list.len() - released
     }
 
     /// Drains every remaining INC_RECURSE segment until `flist_eof` in one pass.
@@ -119,14 +167,7 @@ impl ReceiverContext {
         ndx_codec: &mut NdxCodecEnum,
     ) -> io::Result<()> {
         while !self.flist_eof {
-            match self.read_next_frame(reader, ndx_codec)? {
-                NdxStep::Segment(_)
-                | NdxStep::FlistEof
-                | NdxStep::DelStats
-                | NdxStep::SegmentEcho => {}
-                NdxStep::Done => self.flist_eof = true,
-                NdxStep::File(ndx) => return Err(unexpected_reply(ndx)),
-            }
+            self.read_list_frame(reader, ndx_codec)?;
         }
         Ok(())
     }
@@ -790,6 +831,57 @@ mod tests {
         assert!(!list[1].hlink_first());
         assert_eq!(list[1].hardlink_idx(), Some(2));
     }
+
+    /// The `-H` lookahead reads whole sub-lists until 500 entries are listed
+    /// and unreleased, counts again from the oldest unreleased list, and ends
+    /// with the list.
+    ///
+    /// WHY: the walk deletes in a directory right after this call, so reading
+    /// one list too few loses files whose source could not be read, and reading
+    /// on at 500 waits for round trips that upstream does not wait for. The
+    /// sizes sit on both sides of the bound: 499 reads on, 500 does not.
+    #[test]
+    fn hard_link_lookahead_stops_at_half_the_minimum_window() {
+        let mut start = 2;
+        let segments: Vec<_> = (0..)
+            .zip([499, 1, 300, 199, 2])
+            .map(|(dir, count)| {
+                let entries: Vec<_> = (0..count)
+                    .map(|i| {
+                        FileEntry::new_file(PathBuf::from(format!("d{dir}/f{i:03}")), 1, 0o100644)
+                    })
+                    .collect();
+                let segment = (dir, start, entries);
+                start += count + 1;
+                segment
+            })
+            .collect();
+        let mut reader = Cursor::new(encode_hardlink_segments(&segments));
+        let mut ctx = inc_recurse_hardlink_receiver();
+        ctx.dir_flist = DirFlist::with_active((0..5).map(|dir| format!("d{dir}")));
+        ctx.config.flags.delete = true;
+        let mut codec = create_ndx_codec(PROTOCOL);
+        let mut frames_read = 0;
+
+        // Segment 0 is the empty initial list; d0 is segment 1.
+        for (released, listed, frames, eof) in [
+            (0, 500, 2, false),
+            (0, 500, 2, false),
+            (2, 999, 4, false),
+            (3, 1001, 5, false),
+            (4, 1001, 6, true),
+        ] {
+            ctx.segments_released_mid_walk = released;
+            while ctx.lacks_hard_link_lookahead() {
+                ctx.read_list_frame(&mut reader, &mut codec).unwrap();
+                frames_read += 1;
+            }
+            assert_eq!(ctx.file_list().len(), listed, "released={released}");
+            assert_eq!(frames_read, frames, "released={released}");
+            assert_eq!(ctx.flist_eof, eof, "released={released}");
+        }
+    }
+
     /// A `dir_ndx` equal to, past, or absurdly beyond `dir_flist.used()` is
     /// untrusted wire data that references a directory the receiver never saw.
     ///
