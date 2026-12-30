@@ -622,7 +622,13 @@ impl ReceiverContext {
             // Any other redo commit backs up the destination like a first-pass
             // one. The generator's own negation (generator.c:3149) is the
             // `inplace_backup_config` gate above.
-            backup: if is_redo_pass && partial_mode == PartialMode::Partial {
+            //
+            // In place, the disk thread makes the backup for the generator, whose
+            // negation holds for every redo: the backup of the first pass has the
+            // old contents, and the file no longer does.
+            backup: if is_redo_pass
+                && (self.config.write.inplace || partial_mode == PartialMode::Partial)
+            {
                 None
             } else {
                 backup
