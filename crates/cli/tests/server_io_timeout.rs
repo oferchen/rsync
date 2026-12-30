@@ -48,10 +48,8 @@ fn run_server(extra: &[&str], bytes: &[u8], then: Then) -> (Option<i32>, String)
         .expect("spawn oc-rsync --server");
     let mut client = child.stdin.take().expect("server stdin");
     client.write_all(bytes).expect("send the client's bytes");
-    let held = match then {
-        Then::GoesSilent => Some(client),
-        Then::Closes => None,
-    };
+    // Dropped here, which closes the pipe, if it is not to be held.
+    let held = matches!(then, Then::GoesSilent).then_some(client);
     let status = child.wait().expect("wait for the server");
     drop(held);
     let mut stdout = Vec::new();
