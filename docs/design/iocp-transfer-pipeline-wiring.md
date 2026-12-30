@@ -1,5 +1,7 @@
 # IOCP wiring for the transfer disk-commit pipeline (#1868)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 This note captures the design that closes #1868: making the Windows
 disk-commit thread consume the IOCP infrastructure already in
 `crates/fast_io/src/iocp/`. The Linux side has consumed

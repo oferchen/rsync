@@ -1,5 +1,7 @@
 # WIN-G.c: Windows GNU Exception-Handling ABI Compatibility Status
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Audit of the `windows-gnu-eh` crate, its role in the oc-rsync dependency tree,
 and the broader implications of EH ABI choice for Windows FFI boundaries.
 

@@ -6,7 +6,7 @@
 //!
 //! - **Long paths (> 260 characters)**: NTFS supports paths up to ~32,767
 //!   characters when the `\\?\` prefix is used. Standard Win32 APIs without
-//!   the prefix are limited to `MAX_PATH` (260). The IOCP reader/writer use
+//!   the prefix are limited to `MAX_PATH` (260). The IOCP writer uses
 //!   `CreateFileW` which accepts the extended prefix.
 //! - **Case-insensitive filename matching**: NTFS is case-preserving but
 //!   case-insensitive by default. Two paths that differ only in case refer

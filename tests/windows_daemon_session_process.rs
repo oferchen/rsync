@@ -206,3 +206,67 @@ fn an_unset_use_chroot_serves_the_inner_path_below_the_outer_one() {
         "the outer directory must not be served"
     );
 }
+
+/// A daemon sends a file of which only parts are in the cache as it is.
+///
+/// The sender once took the completion of an earlier read for its own when a
+/// cached read was followed by one from the disk. It sent bytes it had not read
+/// and computed the file sum over them, so the client's check passed.
+#[cfg(windows)]
+#[test]
+fn a_pull_gets_a_partly_cached_file_as_it_is() {
+    use std::ffi::OsString;
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let module = dir.path().join("module");
+    std::fs::create_dir(&module).expect("module dir");
+    let contents = test_support::partly_cached::write_partly_cached(&module.join("big"))
+        .expect("write module file");
+    let conf = dir.path().join("rsyncd.conf");
+    std::fs::write(
+        &conf,
+        format!("[files]\npath = {}\nuse chroot = false\n", module.display()),
+    )
+    .expect("write config");
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let config = daemon::DaemonConfig::builder()
+        .disable_default_paths()
+        .arguments([
+            OsString::from("--config"),
+            conf.into_os_string(),
+            OsString::from("--port"),
+            OsString::from(port.to_string()),
+            OsString::from("--once"),
+            OsString::from("--no-detach"),
+        ])
+        .pre_bound_listener(listener)
+        .session_executable(env!("CARGO_BIN_EXE_oc-rsync"))
+        .build();
+    let daemon = std::thread::spawn(move || daemon::run_daemon(config));
+
+    let dest = dir.path().join("dest");
+    let output = Command::new(env!("CARGO_BIN_EXE_oc-rsync"))
+        .args(["-r", "-W"])
+        .arg(format!("rsync://127.0.0.1:{port}/files/"))
+        .arg(&dest)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run client");
+    assert!(
+        output.status.success(),
+        "pull failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    daemon
+        .join()
+        .expect("daemon thread")
+        .expect("daemon exits cleanly after --once");
+
+    let arrived = std::fs::read(dest.join("big")).expect("file pulled");
+    assert_eq!(arrived.len(), contents.len(), "length of the copy");
+    let first = contents.iter().zip(&arrived).position(|(a, b)| a != b);
+    assert_eq!(first, None, "first wrong byte of the copy");
+}

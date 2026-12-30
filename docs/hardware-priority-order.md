@@ -191,7 +191,7 @@ macOS in this codebase.
 
 | Order | Mechanism | Detection |
 |-------|-----------|-----------|
-| 1 | IOCP (overlapped I/O for files >= 64 KiB) | `is_iocp_available()` |
+| 1 | IOCP (overlapped writes on the receiver) | `is_iocp_available()` |
 | 2 | Standard buffered I/O | factory fallback |
 
 - Probe: `is_iocp_available()` in `crates/fast_io/src/iocp/config.rs`. Calls
@@ -201,7 +201,7 @@ macOS in this codebase.
   unprobed states).
 - Optional `FILE_SKIP_SET_EVENT_ON_HANDLE` optimisation is reported via
   `skip_event_optimization_available()`.
-- Threshold: files smaller than `IOCP_MIN_FILE_SIZE` (64 KiB) bypass IOCP.
+- Reads always use standard I/O; writes have no size threshold.
 - Stub: `crates/fast_io/src/iocp_stub.rs` (`is_iocp_available()` always
   returns `false` on non-Windows).
 

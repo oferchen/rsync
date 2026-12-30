@@ -3,70 +3,87 @@
 //!
 //! Upstream test: `testsuite/tests/path/symlink-dirlink-basis.py`. The scenarios
 //! update a destination file whose parent directory is a symlink to the real
-//! directory. With `--keep-dirlinks` the receiver must follow the parent
-//! symlink at chmod time instead of refusing it through the `secure_chmod_at`
-//! sandbox; that takes both the helper bypass and the compact `K` byte in the
-//! server-flag parser, so the receiver actually sets
-//! `MetadataOptions::keep_dirlinks`.
-//!
-//! These tests pin both halves of the chain together:
+//! directory. Two things must hold for that:
 //!   1. `ParsedServerFlags::parse` recognises the compact `K` byte for every
-//!      topology's flag string.
-//!   2. The parsed flag survives `MetadataOptions::with_keep_dirlinks`, which
-//!      is what `chmod_path_honoring_keep_dirlinks` consults at apply time.
+//!      topology's flag string, so the receiver keeps the symlink.
+//!   2. The attributes of the updated file land behind the symlink. The confined
+//!      walk follows a symlink that stays inside the destination, whatever the
+//!      flag says, so `K` is not part of `MetadataOptions`.
 //!
 //! Each topology mirrors the corresponding `Test N` block in the upstream
-//! script and asserts the wire-level + option-level invariants that gate the
-//! receiver's path through the bypass.
+//! script and asserts what the receiver reads from its flag string.
 //!
 //! Upstream sources of truth:
 //!   - `testsuite/tests/path/symlink-dirlink-basis.py`
 //!   - `options.c:735` (`-K` mapping)
 //!   - `generator.c:2153`
 //!     (`gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`)
+//!   - `syscall.c:3576` `ds_descend()`
 
-use metadata::MetadataOptions;
 use transfer::flags::ParsedServerFlags;
 
-/// Asserts that a compact flag string sets `keep_dirlinks` and that the
-/// parsed value round-trips through `MetadataOptions::with_keep_dirlinks`
-/// without being clobbered by an adjacent setter, matching the receiver's
-/// builder chain in `crates/transfer/src/receiver/transfer/setup.rs`.
-fn assert_keep_dirlinks_wired(flag_string: &str, label: &str) {
+/// Asserts that a compact flag string sets `keep_dirlinks`.
+fn assert_keep_dirlinks_parsed(flag_string: &str, label: &str) {
     let flags = ParsedServerFlags::parse(flag_string)
         .unwrap_or_else(|err| panic!("{label}: parse({flag_string:?}) failed: {err:?}"));
     assert!(
         flags.keep_dirlinks,
-        "{label}: compact flag string {flag_string:?} must set keep_dirlinks (the receiver \
-         constructs `MetadataOptions::with_keep_dirlinks(flags.keep_dirlinks)`; without the \
-         bit set the dirfd sandbox would refuse every chmod through the symlinked parent)"
+        "{label}: compact flag string {flag_string:?} must set keep_dirlinks, or the receiver \
+         replaces the symlink by a directory"
     );
+}
 
-    let opts = MetadataOptions::new()
-        .preserve_permissions(flags.perms)
-        .preserve_times(flags.times)
-        .with_keep_dirlinks(flags.keep_dirlinks);
-    assert!(
-        opts.keep_dirlinks(),
-        "{label}: MetadataOptions must report keep_dirlinks=true after the builder chain (the \
-         chmod_path_honoring_keep_dirlinks helper consults this exact accessor at apply time)"
-    );
+/// The mode of an updated file lands behind the symlinked parent, with the
+/// options the receiver builds from its flag string.
+///
+/// upstream: `rsync.c:556` `held_dfd_for()`, `syscall.c:3576` `ds_descend()`
+#[cfg(unix)]
+#[test]
+fn the_mode_of_a_file_lands_behind_an_inside_dirlink() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    for flag_string in ["-KRlptv", "-KRlptzv", "-Rlptv"] {
+        let flags = ParsedServerFlags::parse(flag_string).expect("parse");
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dest = temp.path().join("dest");
+        fs::create_dir_all(dest.join("real-dir")).expect("create real-dir");
+        std::os::unix::fs::symlink("real-dir", dest.join("dir")).expect("symlink");
+        for (path, mode) in [
+            (temp.path().join("source"), 0o640),
+            (dest.join("real-dir/file"), 0o600),
+        ] {
+            fs::write(&path, b"data").expect("write");
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod");
+        }
+        let root = metadata::DestinationRoot::new(dest.clone());
+        let options = metadata::MetadataOptions::new()
+            .preserve_permissions(flags.perms)
+            .preserve_times(flags.times)
+            .with_destination_root(Some(std::sync::Arc::new(root)));
+        let source = fs::metadata(temp.path().join("source")).expect("stat source");
+
+        metadata::apply_file_metadata_with_options(&dest.join("dir/file"), &source, &options)
+            .unwrap_or_else(|error| panic!("{flag_string}: {error}"));
+
+        let landed = fs::metadata(dest.join("real-dir/file")).expect("stat file");
+        assert_eq!(landed.permissions().mode() & 0o7777, 0o640, "{flag_string}");
+    }
 }
 
 /// Test 1 - basic directory symlink update through `-KRlptv`. The original
 /// reported scenario: `dir -> real-dir` on the receiver, and a small delta
-/// update must land on `real-dir/file` after running through the dirfd
-/// sandbox bypass.
+/// update must land on `real-dir/file`.
 #[test]
 fn topology_1_basic_dirlink_basis_through_compact_flags() {
-    assert_keep_dirlinks_wired("-KRlptv", "topology 1 (basic -KRlptv)");
+    assert_keep_dirlinks_parsed("-KRlptv", "topology 1 (basic -KRlptv)");
 }
 
 /// Test 2 - same as Test 1 plus compression (`-z`). The flag string the
 /// client emits gains the `z` byte; `keep_dirlinks` must still come through.
 #[test]
 fn topology_2_compressed_dirlink_basis() {
-    assert_keep_dirlinks_wired("-KRlptzv", "topology 2 (-KRlptzv with -z)");
+    assert_keep_dirlinks_parsed("-KRlptzv", "topology 2 (-KRlptzv with -z)");
 }
 
 /// Test 3 - nested directory symlinks (`nested -> nested_real`,
@@ -75,7 +92,7 @@ fn topology_2_compressed_dirlink_basis() {
 /// resolves through the same chmod helper.
 #[test]
 fn topology_3_nested_dirlink_basis() {
-    assert_keep_dirlinks_wired("-KRlptv", "topology 3 (nested dirlink)");
+    assert_keep_dirlinks_parsed("-KRlptv", "topology 3 (nested dirlink)");
 }
 
 /// Test 4 - `--backup` rename through a dirlink. Backup adds the long-form
@@ -86,7 +103,7 @@ fn topology_4_backup_dirlink_basis() {
     let flags =
         ParsedServerFlags::parse("-KRlptv").expect("topology 4: compact flag parse must succeed");
     assert!(flags.keep_dirlinks, "topology 4: keep_dirlinks must be set");
-    // Backup itself does not gate the bypass; just pin the standalone flag
+    // Backup itself does not depend on the symlink; just pin the standalone flag
     // surface so a future change cannot silently couple them.
     assert!(
         !flags.backup,
@@ -100,7 +117,7 @@ fn topology_4_backup_dirlink_basis() {
 /// `keep_dirlinks` here.
 #[test]
 fn topology_5_inplace_dirlink_basis() {
-    assert_keep_dirlinks_wired("-KRlptv", "topology 5 (inplace dirlink)");
+    assert_keep_dirlinks_parsed("-KRlptv", "topology 5 (inplace dirlink)");
 }
 
 /// Test 6 - top-level file transfer without any symlinked parent. The
@@ -114,32 +131,21 @@ fn topology_6_top_level_file_without_keep_dirlinks() {
     assert!(
         !flags.keep_dirlinks,
         "topology 6: top-level file transfer omits -K; the compact parser must not infer \
-         keep_dirlinks from sibling bytes (the symlinked-parent bypass is opt-in)"
-    );
-
-    let opts = MetadataOptions::new()
-        .preserve_permissions(flags.perms)
-        .preserve_times(flags.times)
-        .with_keep_dirlinks(flags.keep_dirlinks);
-    assert!(
-        !opts.keep_dirlinks(),
-        "topology 6: MetadataOptions must propagate the false flag; otherwise the receiver would \
-         silently follow destination symlinks even when the client did not ask for it"
+         keep_dirlinks from sibling bytes"
     );
 }
 
 /// Test 7 - `--partial-dir` with protocol 28. Compact flag string is the
-/// same; protocol selection is out-of-band. The receiver still needs to
-/// route the chmod through the bypass under `-K`.
+/// same; protocol selection is out-of-band. The receiver still needs `-K`.
 #[test]
 fn topology_7_proto28_partial_dir_dirlink_basis() {
-    assert_keep_dirlinks_wired("-KRlptv", "topology 7 (proto28 + --partial-dir)");
+    assert_keep_dirlinks_parsed("-KRlptv", "topology 7 (proto28 + --partial-dir)");
 }
 
 /// Test 8 - basic dirlink update at protocol 28. Same compact string and
-/// flag-table requirement as Test 1; pins that the bypass is not gated by
+/// flag-table requirement as Test 1; pins that `-K` is not gated by
 /// protocol version on the parser side.
 #[test]
 fn topology_8_proto28_dirlink_basis() {
-    assert_keep_dirlinks_wired("-KRlptv", "topology 8 (proto28 basic)");
+    assert_keep_dirlinks_parsed("-KRlptv", "topology 8 (proto28 basic)");
 }

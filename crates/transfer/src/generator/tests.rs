@@ -9805,6 +9805,36 @@ fn inc_recurse_dir_flist_is_bounded_by_max_alloc_across_sub_lists() {
     with_one_mib_max_alloc(|| send_sub_lists(&mut ctx, &[(0, half), (half, half)])).unwrap();
 }
 
+/// A source is opened like every other file: its length comes from the open
+/// handle, not from the file list, and other programs may go on writing to it
+/// while it is sent. On Windows a file of 1 MiB or more once took the listed
+/// length and refused every writer until it was sent.
+///
+/// upstream: sender.c send_files() - `do_fstat(fd, &st)` after the open sizes
+/// the transfer.
+#[test]
+fn an_open_source_has_its_current_length_and_stays_writable() {
+    use std::io::Read as _;
+
+    let temp = TempDir::new().unwrap();
+    let path = temp.path().join("log");
+    let length = 2 * 1024 * 1024 + 7;
+    fs::write(&path, vec![b'x'; length]).unwrap();
+    let ctx = GeneratorContext::new_for_test(&test_handshake(), test_config());
+
+    let (mut reader, _, opened) = ctx.open_source_unbuffered(&path).unwrap();
+
+    assert_eq!(opened.size, length as u64);
+    let mut writer = fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .expect("another program may write to the file");
+    writer.write_all(b"more").unwrap();
+    let mut sent = vec![0u8; length];
+    reader.read_exact(&mut sent).unwrap();
+    assert!(sent.iter().all(|&byte| byte == b'x'));
+}
+
 /// A network sender resolves `--files-from` entries through upstream's
 /// ownership walk: the flist stat, the directory scan and the content open.
 ///

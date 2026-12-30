@@ -44,6 +44,10 @@ pub enum CommitOp {
     /// (`backup.c:498-500`) and `finish_transfer()` ends the run
     /// on its exit line alone (`rsync.c:956-959`).
     BackupDir,
+    /// Creating a directory below the `--backup-dir`. The operand and the
+    /// destination are that directory; upstream prints it as it holds it,
+    /// without `full_fname()` (rsync 3.5.3 backup.c `copy_valid_path()`).
+    BackupMkdir,
     /// Refusing a backup because its name, or the name of a directory above
     /// it, is wanted both for a directory and for a suffixed backup file:
     /// `--backup-dir=bak --suffix=.d` sends `a` and `a.d/x` to `bak/a.d`.
@@ -103,8 +107,9 @@ impl CommitOp {
     /// - `receiver.c:715` - `fsync failed on %s`.
     /// - `receiver.c:573-574` - `lseek of %s returned %s, not %s`, with
     ///   `big_num()` of the failed lseek's -1, then the offset sought.
-    /// - `receiver.c:1479-1483` - `Unable to create partial-dir for %s --
-    ///   discarding %s.`, a plain `rprintf(FERROR)` naming the file by its
+    /// - rsync 3.5.3 backup.c `copy_valid_path()` - `backup mkdir %s failed`.
+    /// - rsync 3.5.3 receiver.c `recv_files()` - `Unable to create partial-dir
+    ///   for %s -- discarding %s.`, an `rprintf(FERROR_XFER)` naming the file by its
     ///   transfer name (`target`) with no errno. oc stages only a completed
     ///   file, the `--delay-updates` arm, so the second `%s` is always
     ///   `completed file`.
@@ -141,6 +146,10 @@ impl CommitOp {
             (Self::Backup, None) => {
                 format!("rsync: [receiver] keep_backup failed: {name}: {reason}")
             }
+            (Self::BackupMkdir, dir) => format!(
+                "rsync: [receiver] backup mkdir {} failed: {reason}",
+                dir.unwrap_or_default()
+            ),
             (Self::PartialDir, target) => format!(
                 "Unable to create partial-dir for {} -- discarding completed file.",
                 target.unwrap_or_default()
@@ -151,6 +160,18 @@ impl CommitOp {
             (Self::BackupDir, _) => return None,
         };
         Some(line)
+    }
+
+    /// The line for a failed backup when the file is left alone and the run
+    /// goes on, as with `--delay-updates`.
+    ///
+    /// It is [`Self::failure_line`], except that a `--backup-dir` that cannot be
+    /// made is named too: no exit line follows that would tell the user why the
+    /// file was not updated. rsync 3.5.3 prints nothing there and exits 0.
+    #[must_use]
+    pub fn skipped_backup_line(self, name: &str, target: Option<&Path>, reason: &str) -> String {
+        self.failure_line(name, target, reason, None)
+            .unwrap_or_else(|| format!("rsync: [receiver] backup mkdir {name} failed: {reason}"))
     }
 }
 
@@ -253,6 +274,22 @@ pub fn attach_commit_op_between(
     tag(op, operand, destination, None, source)
 }
 
+/// Tags a failure to make `dir`, a directory of a `--backup-dir` chain that
+/// starts at `backup_root`.
+///
+/// Upstream makes the root itself elsewhere and answers its failure without a
+/// message, so it is told apart from a directory below it.
+///
+/// upstream: rsync 3.5.3 backup.c `backup_name()` and `copy_valid_path()`.
+pub fn attach_backup_mkdir(backup_root: &Path, dir: &Path, source: io::Error) -> io::Error {
+    let op = if dir == backup_root {
+        CommitOp::BackupDir
+    } else {
+        CommitOp::BackupMkdir
+    };
+    attach_commit_op_between(op, dir, Some(dir), source)
+}
+
 fn tag(
     op: CommitOp,
     operand: &Path,
@@ -284,9 +321,6 @@ pub enum CommitDisposition {
     SkipFile,
     /// Report the line with this code, then stop with `RERR_FILEIO` (11).
     Abort(MessageCode),
-    /// Report a plain `FERROR` line and drop the file, which is not a transfer
-    /// error: the run's exit code is unchanged.
-    Discard,
     /// Not a commit-path operation: hand the error back untouched.
     Propagate,
 }
@@ -309,25 +343,31 @@ impl CommitDisposition {
     ///   failed `--fsync` (`receiver.c:714-716`).
     /// - `receiver.c:572-575` (append seek) and `receiver.c:690-692` (write)
     ///   are `rsyserr(FERROR_XFER, ...)` then `exit_cleanup(RERR_FILEIO)`.
-    /// - `receiver.c:1479-1485` - a failed staging-dir create is
-    ///   `rprintf(FERROR, ...)`, `do_unlink_at(fnametmp)` and `recv_ok = -1`;
-    ///   plain FERROR never sets `got_xfer_error`, so the run can still exit 0.
+    /// - rsync 3.5.3 receiver.c `recv_files()` - a failed staging-dir create is
+    ///   `rprintf(FERROR_XFER, ...)`, `do_unlink_at(fnametmp)` and
+    ///   `recv_ok = -1`: per-file. rsync 3.5.2 printed it at `FERROR` and
+    ///   exited 0.
     #[must_use]
     pub fn of(error: &io::Error) -> Self {
         match commit_op_failure(error) {
-            Some((CommitOp::Mkstemp | CommitOp::Open | CommitOp::Rename | CommitOp::Copy, _)) => {
-                Self::SkipFile
-            }
+            Some((
+                CommitOp::Mkstemp
+                | CommitOp::Open
+                | CommitOp::Rename
+                | CommitOp::Copy
+                | CommitOp::PartialDir,
+                _,
+            )) => Self::SkipFile,
             Some((
                 CommitOp::Backup
                 | CommitOp::BackupDir
+                | CommitOp::BackupMkdir
                 | CommitOp::BackupCollision
                 | CommitOp::Write
                 | CommitOp::Seek,
                 _,
             )) => Self::Abort(MessageCode::ErrorXfer),
             Some((CommitOp::Close | CommitOp::Fsync, _)) => Self::Abort(MessageCode::Error),
-            Some((CommitOp::PartialDir, _)) => Self::Discard,
             None => Self::Propagate,
         }
     }
@@ -404,38 +444,53 @@ mod tests {
         );
     }
 
-    /// A staging-dir failure discards the file without a transfer error; every
-    /// other commit stage is skip-or-abort.
-    ///
-    /// upstream: receiver.c:1479-1485.
+    /// Without an exit line behind it, a silent failure would leave the user
+    /// with an old file and no reason, so every backup failure gets a line.
     #[test]
-    fn a_partial_dir_failure_discards_without_a_transfer_error() {
-        let tagged = |op| {
-            attach_commit_op(
-                op,
-                Path::new("/d/.~tmp~"),
-                io::Error::from(io::ErrorKind::PermissionDenied),
-            )
-        };
-        assert_eq!(
-            CommitDisposition::of(&tagged(CommitOp::PartialDir)),
-            CommitDisposition::Discard
-        );
-        assert_eq!(
-            CommitDisposition::of(&tagged(CommitOp::Rename)),
-            CommitDisposition::SkipFile
-        );
+    fn a_skipped_backup_always_has_a_line() {
+        let (root, sub) = (Path::new("/w/bak"), Path::new("/w/bak/sub"));
+        for (dir, printed) in [(root, "\"/w/bak\""), (sub, "/w/bak/sub")] {
+            let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+            let error = attach_backup_mkdir(root, dir, denied);
+            let (op, operand) = commit_op_failure(&error).expect("tagged");
+            assert_eq!(
+                op.skipped_backup_line(
+                    &format!("\"{}\"", operand.display()),
+                    commit_op_destination(&error),
+                    "Permission denied (13)",
+                ),
+                format!("rsync: [receiver] backup mkdir {printed} failed: Permission denied (13)")
+            );
+            assert_eq!(
+                CommitDisposition::of(&error),
+                CommitDisposition::Abort(MessageCode::ErrorXfer),
+                "without --delay-updates the run still ends here"
+            );
+        }
     }
 
-    /// Only a skipped or discarded file lets the run go on; an abort, and any
-    /// error that is not a commit-path failure, ends it at that file.
+    /// A completed file whose staging directory cannot be made is not
+    /// delivered, so it must count as a transfer error like a failed rename.
+    ///
+    /// upstream: rsync 3.5.3 receiver.c `recv_files()` - `FERROR_XFER`.
+    #[test]
+    fn a_partial_dir_failure_skips_the_file_as_a_transfer_error() {
+        let error = attach_commit_op(
+            CommitOp::PartialDir,
+            Path::new("/d/.~tmp~"),
+            io::Error::from(io::ErrorKind::PermissionDenied),
+        );
+        assert_eq!(CommitDisposition::of(&error), CommitDisposition::SkipFile);
+    }
+
+    /// Only a skipped file lets the run go on; an abort, and any error that is
+    /// not a commit-path failure, ends it at that file.
     ///
     /// upstream: rsync.c:956-959 and receiver.c:690-692 `exit_cleanup()`,
-    /// against receiver.c:1479-1485 and rsync.c:999-1008, which continue.
+    /// against rsync.c:999-1008, which continues.
     #[test]
-    fn only_skip_and_discard_let_the_run_continue() {
+    fn only_a_skip_lets_the_run_continue() {
         assert!(!CommitDisposition::SkipFile.stops_run());
-        assert!(!CommitDisposition::Discard.stops_run());
         assert!(CommitDisposition::Abort(MessageCode::ErrorXfer).stops_run());
         assert!(CommitDisposition::Abort(MessageCode::Error).stops_run());
         assert!(CommitDisposition::Propagate.stops_run());

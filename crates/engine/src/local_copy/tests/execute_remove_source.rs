@@ -976,3 +976,134 @@ fn remove_source_files_removes_a_file_renamed_over_before_it_was_copied() {
     assert!(!root.join("op/b").exists(), "copied, so removed");
     assert_eq!(summary.sources_removed(), 3);
 }
+
+/// The directory of the entry is entered by name again (upstream:
+/// sender.c:427), so it is the new `op` that is looked at. Its file was never
+/// copied, so it stays, with exit 23: size, time and inode must all be those of
+/// the copied file, as in
+/// `remove_source_files_keeps_a_file_renamed_over_after_it_was_copied`.
+#[cfg(unix)]
+#[test]
+fn a_late_removal_keeps_the_file_of_a_replaced_start_directory() {
+    for files_from in [false, true] {
+        for content in [&b"unsent"[..], b"longer than before"] {
+            let temp = twin_source_trees();
+            let root = temp.path();
+            fs::create_dir(root.join("dst")).expect("create dst");
+            let new = root.join("other/a");
+            fs::write(&new, content).expect("write new");
+            let time = FileTime::from_unix_time(1_700_000_000, 0);
+            set_file_times(&new, time, time).expect("set times");
+            let operands = ["op/./a", "op/sub/./f", "dst"].map(|name| root.join(name).into());
+            let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+            let mut changed = false;
+            let mut handler = |record: LocalCopyRecord| {
+                if record.relative_path().ends_with("f") && !changed {
+                    changed = true;
+                    fs::rename(root.join("op"), root.join("moved")).expect("move op");
+                    fs::rename(root.join("other"), root.join("op")).expect("replace op");
+                }
+            };
+            let result = plan.execute_with_options_and_handler(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default()
+                    .relative_paths(true)
+                    .files_from(files_from)
+                    .delay_updates(true)
+                    .remove_source_files(true),
+                Some(&mut handler),
+            );
+
+            let cell = format!("files_from {files_from}, {} bytes", content.len());
+            assert!(changed, "{cell}: the source never changed");
+            assert_eq!(
+                fs::read(root.join("op/a")).expect("kept"),
+                content,
+                "{cell}"
+            );
+            assert!(root.join("moved/a").exists(), "{cell}: the old file");
+            assert_eq!(
+                fs::read(root.join("dst/a")).expect("a"),
+                b"listed",
+                "{cell}"
+            );
+            let error = result.expect_err("the kept source is an error");
+            assert_eq!(error.exit_code(), 23, "{cell}: {error}");
+        }
+    }
+}
+
+/// The start directory is gone, or a file, when the late removals enter it
+/// again. Each file that starts there is reported and stays where it is; a
+/// missing directory does not mean that its files were removed already.
+///
+/// The test runs itself once per case, to read what the copy prints.
+///
+/// upstream: sender.c:427-428, flist.c:710-718
+#[cfg(unix)]
+#[test]
+fn a_late_removal_reports_a_start_directory_it_cannot_enter() {
+    const CASE: &str = "OC_RSYNC_TEST_START_DIR";
+    if let Some(root) = std::env::var_os(CASE) {
+        return remove_late_from_a_lost_start(Path::new(&root));
+    }
+    let (_crate, module) = module_path!().split_once("::").expect("a module");
+    let test = format!("{module}::a_late_removal_reports_a_start_directory_it_cannot_enter");
+    for (case, reason) in [
+        ("gone", "No such file or directory (2)"),
+        ("file", "Not a directory (20)"),
+    ] {
+        let temp = twin_source_trees();
+        let root = temp.path().join(case);
+        fs::create_dir(&root).expect("create case");
+        for name in ["op", "other"] {
+            fs::rename(temp.path().join(name), root.join(name)).expect("move tree");
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test program"))
+            .args(["--exact", &test, "--nocapture"])
+            .env(CASE, &root)
+            .output()
+            .expect("run this test");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{case}: {stderr}");
+        let line = format!(
+            "rsync: [sender] change_dir \"{}\" failed: {reason}",
+            root.join("op").display()
+        );
+        let reports = stderr.lines().filter(|printed| *printed == line).count();
+        assert_eq!(reports, 2, "{case}: {stderr}");
+    }
+}
+
+/// Copies `op/a`, `op/b` and `other/sub/f`, and takes `op` away before the late
+/// removals. A file takes its place when `root` ends in `file`.
+#[cfg(unix)]
+fn remove_late_from_a_lost_start(root: &Path) {
+    fs::create_dir(root.join("dst")).expect("create dst");
+    let operands = ["op/./a", "op/./b", "other/sub/./f", "dst"].map(|name| root.join(name).into());
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    let mut handler = |record: LocalCopyRecord| {
+        if record.relative_path().ends_with("f") && root.join("op").is_dir() {
+            fs::rename(root.join("op"), root.join("moved")).expect("move op");
+            if root.ends_with("file") {
+                fs::write(root.join("op"), "a file").expect("replace op");
+            }
+        }
+    };
+    let error = plan
+        .execute_with_options_and_handler(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default()
+                .relative_paths(true)
+                .delay_updates(true)
+                .remove_source_files(true),
+            Some(&mut handler),
+        )
+        .expect_err("the directory cannot be entered");
+    assert_eq!(error.exit_code(), 23, "{error}");
+    for name in ["a", "b"] {
+        assert!(root.join("moved").join(name).exists(), "{name} is kept");
+        assert!(root.join("dst").join(name).exists(), "{name} is copied");
+    }
+    assert!(!root.join("other/sub/f").exists(), "copied and removed");
+}

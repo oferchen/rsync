@@ -342,21 +342,22 @@ pub use acl_noop::{
 pub use apply::apply_fake_super_stat;
 pub use apply::group_is_settable;
 pub use apply::set_crtime;
-#[cfg(unix)]
+pub use apply::set_directory_mtime;
 pub use apply::{
-    apply_dest_mode_pre_transfer, apply_file_metadata_with_fd,
-    apply_file_metadata_with_fd_if_changed, directory_dest_mode, init_orig_umask,
-    transfer_root_chmod_self_lock,
-};
-pub use apply::{
-    apply_directory_metadata, apply_directory_metadata_with_options, apply_file_metadata,
-    apply_file_metadata_if_changed, apply_file_metadata_with_options,
+    apply_backup_metadata, apply_directory_metadata, apply_directory_metadata_with_options,
+    apply_file_metadata, apply_file_metadata_if_changed, apply_file_metadata_with_options,
     apply_metadata_from_file_entry, apply_metadata_with_attrs_flags,
     apply_metadata_with_attrs_flags_and_pre_transfer, apply_metadata_with_cached_stat,
     apply_metadata_with_pre_transfer_stat, apply_symlink_metadata,
     apply_symlink_metadata_from_entry, apply_symlink_metadata_from_entry_with_pre_transfer,
     apply_symlink_metadata_with_options, apply_symlink_metadata_with_options_and_pre_transfer,
     atime_needs_set, metadata_unchanged,
+};
+#[cfg(unix)]
+pub use apply::{
+    apply_dest_mode_pre_transfer, apply_file_metadata_with_fd,
+    apply_file_metadata_with_fd_if_changed, directory_dest_mode, init_orig_umask,
+    set_transfer_directory_mode, transfer_root_chmod_self_lock, written_file_metadata,
 };
 
 pub use chmod::{ChmodError, ChmodModifiers, directory_transfer_mode, transfer_root_self_locks};

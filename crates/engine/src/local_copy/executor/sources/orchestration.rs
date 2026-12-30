@@ -894,6 +894,8 @@ pub(crate) fn copy_sources(
                     continue;
                 }
                 context.set_source_anchor(Some(source_confinement_anchor(source)));
+                #[cfg(unix)]
+                context.enter_start_dir(source);
                 // Without the held base no entry can be resolved through the
                 // ownership walk, so the operand fails rather than falling back
                 // to the path-following open the walk exists to replace.
@@ -905,14 +907,13 @@ pub(crate) fn copy_sources(
                 }
                 let result = process_single_source(
                     context,
-                    plan,
                     source,
                     destination_path,
                     destination_behaves_like_directory,
                     multiple_sources,
                     destination_root_created,
                 )
-                .or_else(|error| error.report_commit_failure(context.destination_root()));
+                .map_err(|error| error.report_commit_failure(context.destination_root()));
                 if let Err(error) = result {
                     if error.is_vanished_error() {
                         // upstream: flist.c:1751 - vanished files produce a warning
@@ -1224,7 +1225,6 @@ fn source_confinement_anchor(source: &SourceSpec) -> PathBuf {
 /// Processes a single source entry in the copy operation.
 fn process_single_source(
     context: &mut CopyContext,
-    plan: &LocalCopyPlan,
     source: &SourceSpec,
     destination_path: &Path,
     destination_behaves_like_directory: bool,
@@ -1334,6 +1334,8 @@ fn process_single_source(
         context.record_io_error();
         return Err(LocalCopyError::io("open directory", source_path, error));
     }
+    #[cfg(not(unix))]
+    let _ = multiple_sources;
 
     // upstream: flist.c:make_file() - skip files with bogus zero st_mode
     #[cfg(unix)]
@@ -1365,11 +1367,9 @@ fn process_single_source(
         metadata: metadata.clone(),
         file_type,
         relative_root: relative_root.clone(),
-        relative_parent,
         destination_path,
         destination_base,
         destination_behaves_like_directory,
-        multiple_sources,
         root_device,
     };
 
@@ -1456,7 +1456,7 @@ fn process_single_source(
             )?;
         }
     } else {
-        handle_non_directory_source(context, &proc_ctx, plan)?;
+        handle_non_directory_source(context, &proc_ctx)?;
     }
     context.take_entry_attrs();
 

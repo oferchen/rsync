@@ -1616,21 +1616,28 @@ impl ReceiverContext {
 
             // upstream: generator.c:3092-3097 - gen_entry_stat() then
             // gen_entry_set_times() only when mtime_differs(); a directory that
-            // can no longer be stat'd is left alone.
+            // can no longer be stat'd is left alone. Neither call follows a
+            // symlink that --keep-dirlinks kept at the directory's name.
             #[cfg(unix)]
             let needs_update =
-                super::dest_lstat(sandbox, dest_dir, &dir_path, true).is_ok_and(|meta| {
+                super::dest_lstat(sandbox, dest_dir, &dir_path, false).is_ok_and(|meta| {
                     let (secs, nanos) = (meta.mtime(), meta.mtime_nsec());
                     filetime::FileTime::from_unix_time(secs, nanos as u32) != mtime
                 });
             #[cfg(not(unix))]
-            let needs_update = fs::metadata(&dir_path)
-                .is_ok_and(|meta| fast_io::modified_filetime(&meta) != mtime);
+            let is_root = dir_path == dest_dir;
+            #[cfg(not(unix))]
+            let needs_update = if is_root {
+                fs::metadata(&dir_path)
+            } else {
+                fs::symlink_metadata(&dir_path)
+            }
+            .is_ok_and(|meta| fast_io::modified_filetime(&meta) != mtime);
 
             #[cfg(unix)]
             let set_mtime = || super::dest_set_mtime(sandbox, dest_dir, &dir_path, mtime);
             #[cfg(not(unix))]
-            let set_mtime = || fast_io::set_path_times(&dir_path, None, Some(mtime), true);
+            let set_mtime = || fast_io::set_path_times(&dir_path, None, Some(mtime), is_root);
             if needs_update && let Err(e) = set_mtime() {
                 debug_log!(
                     Recv,

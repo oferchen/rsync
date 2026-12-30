@@ -1,5 +1,7 @@
 # Windows IOCP benchmark plan: IOCP vs `std::fs::File`
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracking issues: oc-rsync #1899 (this plan), #1868 (io_uring matched
 workloads parent), #1717-#1721 (IOCP module implementation, present in
 `crates/fast_io/src/iocp/`). Branch: `docs/windows-iocp-bench-plan-1899`.

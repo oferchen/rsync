@@ -39,6 +39,7 @@ use crate::pipeline::receiver::DelayedUpdate;
 use crate::receiver::ReceiverContext;
 use crate::receiver::replay_error::ReplayStreamError;
 use crate::receiver::stats::TransferStats;
+use crate::temp_guard::{commit_op_destination, commit_op_failure};
 
 impl ReceiverContext {
     /// Runs the receiver role to completion.
@@ -267,10 +268,6 @@ impl ReceiverContext {
             } else {
                 None
             };
-            // A delayed rename that fails (e.g. EACCES under a Landlock
-            // sandbox without ACCESS_FS_REFER on kernels 5.13-5.18) sets
-            // IOERR_GENERAL so the transfer exits 23 (RERR_PARTIAL) instead
-            // of reporting success while the file was never updated.
             // The ladder reads the destination sandbox, the root it is anchored
             // on, and the metadata options applied to a `--backup-dir` parent
             // created on demand - the same three the disk-commit path supplies.
@@ -297,14 +294,15 @@ impl ReceiverContext {
                 self.hardlink_verified
                     .borrow_mut()
                     .remove(update.file_index);
+                // The line is what makes the run exit 23. An io_error bit would
+                // withhold deletions that upstream still makes.
                 // A diagnostic that cannot be delivered must not abort the
                 // transfer; upstream's rwrite() ignores the write result too.
                 let _ = self.emit_error_xfer_line(
                     writer,
-                    self.delayed_rename_failure_line(dest_dir, update, error),
+                    self.delayed_update_failure_line(dest_dir, update, error),
                 );
             }
-            self.flist_io_error |= sweep.io_error();
             // upstream: receiver.c:777-778 - the confirmation a staged file
             // withheld at commit time goes out only for the renames that landed.
             for &renamed in &sweep.renamed {
@@ -321,8 +319,8 @@ impl ReceiverContext {
         Ok(())
     }
 
-    /// Renders upstream's failed delayed-rename line, or its line for a backup
-    /// name that is both a directory and a suffixed backup.
+    /// Renders upstream's line for a delayed update that did not land: the
+    /// backup that failed, or else the rename.
     ///
     /// The destination goes through `full_fname()`; the staged name is printed
     /// as `partial_dir_fname()` returns it, relative to the destination root
@@ -330,16 +328,21 @@ impl ReceiverContext {
     ///
     /// upstream: receiver.c:770-772 - `rsyserr(FERROR_XFER, errno, "rename
     /// failed for %s (from %s)", full_fname(fname), partialptr)`.
-    fn delayed_rename_failure_line(
+    fn delayed_update_failure_line(
         &self,
         dest_dir: &Path,
         update: &DelayedUpdate,
         error: &io::Error,
     ) -> String {
-        if let Some(line) = self.backup_collision_line(error) {
-            return line;
-        }
         let relative = |path: &Path| path.strip_prefix(dest_dir).unwrap_or(path).to_path_buf();
+        if let Some((op, operand)) = commit_op_failure(error) {
+            let line = op.skipped_backup_line(
+                &self.full_fname(&relative(operand), Some(dest_dir)),
+                commit_op_destination(error).map(relative).as_deref(),
+                &logging::upstream_errno_text(error),
+            );
+            return line + "\n";
+        }
         format!(
             "rsync: [receiver] rename failed for {} (from {}): {}\n",
             self.full_fname(&relative(&update.final_path), Some(dest_dir)),
@@ -979,21 +982,17 @@ fn sweep_rename(old_path: &Path, new_path: &Path) -> io::Result<()> {
 /// When `backup_config` is `Some`, backs up the existing destination file
 /// before the rename (upstream: `receiver.c:581 make_backup(fname, False)`).
 ///
-/// A failure does not abort the sweep - remaining files are still renamed -
-/// but the two failure kinds part company, exactly as upstream's do:
+/// A failure does not abort the sweep: the remaining files are still renamed.
+/// It is returned in [`DelayedSweep::failed`] for the caller to report as an
+/// `FERROR_XFER` line, so the run exits 23 (`RERR_PARTIAL`):
 ///
-/// - A failed BACKUP skips the staged rename for that file
-///   (`receiver.c:755` - `if (make_backups > 0 && !make_backup(fname, False))
-///   continue;`). Renaming anyway would overwrite the very pre-image the
-///   backup was meant to preserve, leaving no copy of it anywhere. The
-///   diagnostic `make_backup()` prints is `FERROR`, which carries no
-///   exit-code bit (log.c:605-610), so the run's status is unchanged -
-///   measured against rsync 3.5.1.
-/// - A failed RENAME is `rsyserr(FERROR_XFER, ...)` (`receiver.c:770-773`),
-///   which sets `got_xfer_error` and forces exit 23 (`RERR_PARTIAL`). The
-///   failure is returned in [`DelayedSweep::failed`] for the caller to report
-///   to the peer, and [`DelayedSweep::io_error`] carries the bit
-///   (log.c:585-591, cleanup.c:229-237, main.c:1842-1843).
+/// - A failed BACKUP skips the staged rename for that file (rsync 3.5.3
+///   receiver.c `handle_delayed_updates()` - `if (make_backups > 0 &&
+///   !make_backup(fname, False)) continue;`). Renaming anyway would overwrite
+///   the very pre-image the backup was meant to preserve, leaving no copy of
+///   it anywhere. rsync 3.5.3 `make_backup()` prints its reasons at
+///   `FERROR_XFER`; rsync 3.5.2 did not, and exited 0.
+/// - A failed RENAME is `rsyserr(FERROR_XFER, ...)` (`receiver.c:770-773`).
 ///
 /// The rename half matters on Linux kernels 5.13-5.18: those have Landlock but
 /// lack `LANDLOCK_ACCESS_FS_REFER` (added in 5.19), so the cross-directory
@@ -1011,9 +1010,6 @@ pub(in crate::receiver) fn handle_delayed_updates(
     env: BackupEnv<'_>,
     partial_dir: Option<&Path>,
 ) -> DelayedSweep {
-    // Mirrors upstream's got_xfer_error: a failed rename here is a transfer
-    // error that must yield exit 23 (RERR_PARTIAL), not a silent 0. A failed
-    // backup is upstream's FERROR-only path and contributes no bit.
     let mut sweep = DelayedSweep::default();
 
     for update in delayed {
@@ -1029,8 +1025,8 @@ pub(in crate::receiver) fn handle_delayed_updates(
         // A rename-only backup here fails on exactly the shape the copy tier
         // exists for - a `--backup-dir` on another filesystem. The `EXDEV`
         // aborts the backup, the upstream skip below leaves the staged file in
-        // the partial dir, and the run still exits 0: the destination silently
-        // keeps its pre-transfer contents. Measured against rsync 3.5.0 over a
+        // the partial dir, and the destination keeps its pre-transfer
+        // contents. Measured against rsync 3.5.0 over a
         // daemon push with the backup dir on a separate mount.
         if let Some(ref bc) = backup_config {
             // upstream: backup.c:807 - `x_lstat(fname, ...) < 0` returns 3
@@ -1054,32 +1050,13 @@ pub(in crate::receiver) fn handle_delayed_updates(
                     );
                 }
                 Ok(None) => {}
-                // upstream: rsync 3.5.3 backup.c backup_suffix_collision() is
-                // FERROR_XFER, so this skipped file does lift the exit code.
-                Err(e)
-                    if matches!(
-                        crate::temp_guard::commit_op_failure(&e),
-                        Some((crate::temp_guard::CommitOp::BackupCollision, _))
-                    ) =>
-                {
-                    sweep.failed.push((update.clone(), e));
-                    continue;
-                }
                 Err(e) => {
                     // upstream: receiver.c:755 - `!make_backup(...)` skips
                     // straight to the next delayed entry. The staged file stays
                     // in the partial dir and the destination keeps its
                     // pre-transfer contents, so the pre-image the backup could
                     // not preserve is not destroyed instead.
-                    //
-                    // No io_error bit: make_backup() reports through FERROR,
-                    // which log.c:605-610 routes to stderr without setting
-                    // got_xfer_error, so upstream still exits 0 here.
-                    eprintln!(
-                        "rsync: backup failed for {}: {}",
-                        fast_io::plain_path(final_path).display(),
-                        logging::upstream_errno_text(&e)
-                    );
+                    sweep.failed.push((update.clone(), e));
                     continue;
                 }
             }
@@ -1130,21 +1107,9 @@ pub(in crate::receiver) struct DelayedSweep {
     /// Flat file indices whose staged file reached its final path, in sweep
     /// order: the `MSG_SUCCESS` confirmations owed to the sender.
     pub(in crate::receiver) renamed: Vec<usize>,
-    /// Entries whose final rename failed or whose backup name was refused,
-    /// with the error, for the caller to report; each one stays in its partial
-    /// dir.
+    /// Entries whose backup or final rename failed, with the error, for the
+    /// caller to report; each one stays in its partial dir.
     pub(in crate::receiver) failed: Vec<(DelayedUpdate, io::Error)>,
-}
-
-impl DelayedSweep {
-    /// `IOERR_GENERAL` when any entry failed, else 0.
-    pub(in crate::receiver) fn io_error(&self) -> i32 {
-        if self.failed.is_empty() {
-            0
-        } else {
-            crate::generator::io_error_flags::IOERR_GENERAL
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1820,12 +1785,10 @@ mod tests {
     /// WHY: on kernels 5.13-5.18 the Landlock sandbox lacks
     /// `ACCESS_FS_REFER`, so the cross-directory rename out of `.~tmp~` is
     /// denied with `EACCES`. A rename returning any error models that case;
-    /// swallowing it (no io_error, exit 0) would be silent data loss - the
+    /// swallowing it (not reported, exit 0) would be silent data loss - the
     /// file the user asked to update would simply not be updated.
     #[test]
     fn handle_delayed_updates_flags_error_on_rename_failure() {
-        use crate::generator::io_error_flags::IOERR_GENERAL;
-
         let dir = test_support::create_tempdir();
         let staging_dir = dir.path().join(".~tmp~");
         fs::create_dir(&staging_dir).unwrap();
@@ -1839,19 +1802,19 @@ mod tests {
         let final_bad = PathBuf::from("/nonexistent/path/bad.txt");
 
         let delayed = vec![
-            staged_update(staged_bad, final_bad),
+            staged_update(staged_bad, final_bad.clone()),
             staged_update(staged_good.clone(), final_good.clone()),
         ];
 
         // Should not panic or abort, but must report the failed rename.
-        let io_error =
-            handle_delayed_updates(&delayed, None, BackupEnv::default(), None).io_error();
+        let sweep = handle_delayed_updates(&delayed, None, BackupEnv::default(), None);
 
+        let failed: Vec<_> = sweep.failed.iter().map(|(u, _)| &u.final_path).collect();
         assert_eq!(
-            io_error & IOERR_GENERAL,
-            IOERR_GENERAL,
-            "a failed delayed rename must set IOERR_GENERAL so the transfer \
-             exits 23 (RERR_PARTIAL) instead of silently reporting success"
+            failed,
+            [&final_bad],
+            "a failed delayed rename must be returned for the report that makes \
+             the transfer exit 23 (RERR_PARTIAL)"
         );
 
         // The good file should still be renamed successfully (sweep continues).
@@ -1906,8 +1869,6 @@ mod tests {
     /// `do_rename_at()`, `send_msg_success(fname, ndx)` only on its else branch.
     #[test]
     fn a_failed_delayed_rename_withholds_its_source_removal() {
-        use crate::generator::io_error_flags::IOERR_GENERAL;
-
         let dir = test_support::create_tempdir();
         let dest = dir.path();
         let blocked = stage(dest, "blocked", 0);
@@ -1929,10 +1890,13 @@ mod tests {
         .expect("a failed rename is per-file, not fatal");
 
         assert_eq!(writer.0, vec![2], "only the landed file may be confirmed");
-        assert_eq!(ctx.flist_io_error & IOERR_GENERAL, IOERR_GENERAL);
         assert!(
             ctx.got_xfer_error.get(),
             "the failure is an FERROR_XFER, which forces exit 23"
+        );
+        assert_eq!(
+            ctx.flist_io_error, 0,
+            "an io_error bit would withhold deletions, which upstream still makes"
         );
         assert_eq!(fs::read_to_string(dest.join("landed")).unwrap(), "landed");
         assert_eq!(
@@ -1961,7 +1925,7 @@ mod tests {
             file_index: 0,
         };
 
-        let line = ctx.delayed_rename_failure_line(dest, &update, &io::Error::from_raw_os_error(1));
+        let line = ctx.delayed_update_failure_line(dest, &update, &io::Error::from_raw_os_error(1));
 
         assert_eq!(
             line,
@@ -2087,10 +2051,10 @@ mod tests {
         }
     }
 
-    /// Verifies a fully successful sweep returns 0, so a clean
+    /// Verifies a fully successful sweep reports no failure, so a clean
     /// `--delay-updates` finalization leaves the exit code untouched.
     #[test]
-    fn handle_delayed_updates_success_returns_zero() {
+    fn handle_delayed_updates_success_reports_no_failure() {
         let dir = test_support::create_tempdir();
         let staging_dir = dir.path().join(".~tmp~");
         fs::create_dir(&staging_dir).unwrap();
@@ -2099,28 +2063,22 @@ mod tests {
         fs::write(&staged, b"content").unwrap();
         let final_path = dir.path().join("a.txt");
 
-        let io_error = handle_delayed_updates(
+        let sweep = handle_delayed_updates(
             &[staged_update(staged, final_path)],
             None,
             BackupEnv::default(),
             None,
-        )
-        .io_error();
-
-        assert_eq!(
-            io_error, 0,
-            "a successful sweep must not flag any I/O error"
         );
+
+        assert!(sweep.failed.is_empty(), "{:?}", sweep.failed);
     }
 
     /// Verifies the sweep handles an empty delayed list gracefully and
     /// reports no error.
     #[test]
     fn handle_delayed_updates_empty_is_noop() {
-        assert_eq!(
-            handle_delayed_updates(&[], None, BackupEnv::default(), None).io_error(),
-            0
-        );
+        let sweep = handle_delayed_updates(&[], None, BackupEnv::default(), None);
+        assert!(sweep.failed.is_empty() && sweep.renamed.is_empty());
     }
 
     /// Verifies that `handle_delayed_updates` backs up a pre-existing
@@ -2383,7 +2341,7 @@ mod tests {
             suffix: OsString::from("~"),
         };
 
-        let io_error = {
+        let sweep = {
             let _exdev = ForceExdev::new();
             handle_delayed_updates(
                 &[staged_update(staged, final_path.clone())],
@@ -2391,7 +2349,6 @@ mod tests {
                 BackupEnv::default(),
                 None,
             )
-            .io_error()
         };
 
         let backup_path = backup_root.join("name1~");
@@ -2405,10 +2362,7 @@ mod tests {
             "new-content",
             "a cross-device backup must not suppress the staged rename"
         );
-        assert_eq!(
-            io_error, 0,
-            "a successful sweep contributes no io_error bit"
-        );
+        assert!(sweep.failed.is_empty(), "{:?}", sweep.failed);
     }
 
     /// Witnesses that the sweep enters the shared ladder at all.
@@ -2421,10 +2375,9 @@ mod tests {
     ///
     /// The sweep's own `create_dir_all` had no such step: it reports
     /// `AlreadyExists` for that shape, which fails the backup, which skips the
-    /// staged rename - so the destination is left un-updated and the run still
-    /// exits 0. That makes this the discriminating cell: it fails on any
-    /// implementation that does not route through the ladder, where the
-    /// cross-device cell above cannot.
+    /// staged rename - so the destination is left un-updated. That makes this the
+    /// discriminating cell: it fails on any implementation that does not route
+    /// through the ladder, where the cross-device cell above cannot.
     #[test]
     fn handle_delayed_updates_backup_clears_an_obstructed_backup_parent() {
         use crate::disk_commit::BackupConfig;
@@ -2454,13 +2407,12 @@ mod tests {
             suffix: OsString::from("~"),
         };
 
-        let io_error = handle_delayed_updates(
+        let sweep = handle_delayed_updates(
             &[staged_update(staged, final_path.clone())],
             Some(backup_config),
             BackupEnv::default(),
             None,
-        )
-        .io_error();
+        );
 
         assert_eq!(
             fs::read_to_string(backup_root.join("deep").join("name1~"))
@@ -2474,10 +2426,7 @@ mod tests {
             "new-content",
             "an obstructed backup parent must not suppress the staged rename"
         );
-        assert_eq!(
-            io_error, 0,
-            "a successful sweep contributes no io_error bit"
-        );
+        assert!(sweep.failed.is_empty(), "{:?}", sweep.failed);
     }
 
     /// Mirrors upstream `testsuite/backup.test:43` regex `backed up $fn
@@ -2671,12 +2620,11 @@ mod tests {
         let sweep =
             handle_delayed_updates(&updates, Some(backup_config), BackupEnv::default(), None);
 
-        assert_ne!(sweep.io_error(), 0, "the skipped file lifts the exit code");
         let [(update, error)] = sweep.failed.as_slice() else {
             panic!("only `a` is refused: {:?}", sweep.failed);
         };
         assert_eq!(update.final_path, dest_dir.join("a"));
-        let line = replay_client_ctx().delayed_rename_failure_line(&dest_dir, update, error);
+        let line = replay_client_ctx().delayed_update_failure_line(&dest_dir, update, error);
         assert!(
             line.ends_with("a.d\" is both a directory and a suffixed backup name\n"),
             "{line}"
@@ -2751,14 +2699,13 @@ mod tests {
             fsync: false,
         };
 
-        let io_error = handle_delayed_updates(
+        let sweep = handle_delayed_updates(
             &[staged_update(staged_path, final_path)],
             Some(backup_config),
             env,
             None,
-        )
-        .io_error();
-        assert_eq!(io_error, 0, "the sweep itself must succeed");
+        );
+        assert!(sweep.failed.is_empty(), "{:?}", sweep.failed);
 
         assert!(
             !outside.join("payload.bin~").exists(),

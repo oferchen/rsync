@@ -36,12 +36,13 @@ use super::{
     LocalCopyProgress, LocalCopyRecord, LocalCopyRecordHandler, LocalCopyReport, LocalCopySide,
     LocalCopySummary, MergeFileOrigin, MergeFileRegistry, NestedDirMerge, ReferenceDirectory,
     SparseWriteState, compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup,
-    create_backup_parents, delete_extraneous_entries, dir_merge_file_present,
-    filter_program_local_error, load_dir_merge_rules_recursive, map_metadata_error,
-    record_directory_subtree, refuse_backup_over_directory, remove_opened_source_if_requested,
-    resolve_dir_merge_path, should_skip_copy, skip_matched_sparse, symlink_target_is_safe,
-    trace_make_backup_copy, trace_make_backup_device, trace_make_backup_hlink,
-    trace_make_backup_rename, trace_make_backup_symlink, write_sparse_chunk,
+    create_backup_parents, delete_extraneous_entries, destination_directory_metadata,
+    dir_merge_file_present, filter_program_local_error, load_dir_merge_rules_recursive,
+    map_metadata_error, record_directory_subtree, refuse_backup_over_directory,
+    remove_opened_source_if_requested, resolve_dir_merge_path, should_skip_copy,
+    skip_matched_sparse, symlink_target_is_safe, trace_make_backup_copy, trace_make_backup_device,
+    trace_make_backup_hlink, trace_make_backup_rename, trace_make_backup_symlink,
+    write_sparse_chunk,
 };
 use super::{ScanRoot, SourceSpec};
 use crate::block_touch::BlockTouchTracker;
@@ -223,6 +224,18 @@ pub(crate) struct CopyContext<'a> {
     /// `filesfrom_owner_walk_active()` does not hold.
     #[cfg(unix)]
     files_from_base: Option<fast_io::FilesFromBase>,
+    /// Where the current operand's names start.
+    start_dir: StartDir,
+    /// `start_dir`, entered before the operand is listed
+    /// (`flist.c:3006-3014`), or the error doing so, which fails
+    /// every removal of the operand. `None` while `files_from_base` is it.
+    #[cfg(unix)]
+    held_start: Option<io::Result<HeldStart>>,
+    /// The start directory last entered for a removal at the end of the run.
+    #[cfg(unix)]
+    late_start: Option<HeldStart>,
+    /// The start directories that late removals refer to.
+    late_start_dirs: HashSet<Arc<Path>>,
     /// Number of leading path components in `relative` that represent the
     /// transfer root name (e.g. the source directory name when copying
     /// without a trailing slash).  These components inflate the depth
@@ -625,6 +638,70 @@ pub(crate) struct MetadataPathContext<'a> {
     pub(crate) destination_previously_existed: bool,
 }
 
+/// The directory an operand's names start at, by path: the part before `/./`,
+/// else the working directory. `None` for an absolute name, and when the held
+/// operand directory is where a removal starts.
+#[derive(Clone, Debug, Default)]
+// REASON: only Unix names a source entry from a directory.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) struct StartDir(Option<Arc<Path>>);
+
+/// Why the parent directory of a source file to remove was not found.
+#[derive(Debug)]
+pub(crate) enum RemovalParentError {
+    /// The start directory cannot be entered.
+    // REASON: only Unix enters one.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    ChangeDir(Arc<Path>, io::Error),
+    /// The name below it does not lead to a directory.
+    Resolve(io::Error),
+}
+
+impl From<io::Error> for RemovalParentError {
+    fn from(error: io::Error) -> Self {
+        Self::Resolve(error)
+    }
+}
+
+/// A start directory held open.
+#[cfg(unix)]
+struct HeldStart {
+    path: Arc<Path>,
+    dir: StartHandle,
+}
+
+#[cfg(unix)]
+enum StartHandle {
+    Listed(fast_io::FilesFromBase),
+    Entered(fast_io::EnteredDir),
+}
+
+#[cfg(unix)]
+impl HeldStart {
+    /// Enters `path`; `listed` when `--files-from` names resolve through the
+    /// ownership walk.
+    fn enter(path: &Arc<Path>, listed: bool) -> io::Result<Self> {
+        let dir = if listed {
+            StartHandle::Listed(fast_io::FilesFromBase::open(path)?)
+        } else {
+            StartHandle::Entered(fast_io::EnteredDir::enter(path)?)
+        };
+        Ok(Self {
+            path: Arc::clone(path),
+            dir,
+        })
+    }
+
+    fn parent_of(&self, source: &Path) -> io::Result<(std::os::fd::OwnedFd, OsString)> {
+        match &self.dir {
+            StartHandle::Listed(base) => base.parent_of(source),
+            StartHandle::Entered(dir) => {
+                dir.parent_of(source.strip_prefix(&self.path).unwrap_or(source))
+            }
+        }
+    }
+}
+
 /// Parameters for the metadata-and-finalize step after writing a file.
 ///
 /// Bundles the source metadata, option flags, and platform-specific handles
@@ -647,8 +724,12 @@ pub(crate) struct FinalizeMetadataParams<'a> {
     /// takes the entry being copied now.
     source_attrs: Option<SourceAttrs>,
 
+    /// Where the names of a delayed update's operand start; `None` takes the
+    /// operand being copied now.
+    start_dir: Option<StartDir>,
+
     #[cfg(unix)]
-    fd: Option<std::os::fd::BorrowedFd<'a>>,
+    file: Option<&'a fs::File>,
 
     #[cfg(all(unix, feature = "xattr"))]
     preserve_xattrs: bool,
@@ -673,8 +754,9 @@ impl<'a> FinalizeMetadataParams<'a> {
             path_context,
             pre_transfer_meta: None,
             source_attrs: None,
+            start_dir: None,
             #[cfg(unix)]
-            fd: None,
+            file: None,
             #[cfg(all(unix, feature = "xattr"))]
             preserve_xattrs,
             #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -682,10 +764,10 @@ impl<'a> FinalizeMetadataParams<'a> {
         }
     }
 
-    /// Attach an open file descriptor for fd-based metadata operations.
+    /// Attach the open destination for fd-based metadata operations.
     #[cfg(unix)]
-    pub(crate) const fn with_fd(mut self, fd: std::os::fd::BorrowedFd<'a>) -> Self {
-        self.fd = Some(fd);
+    pub(crate) const fn with_file(mut self, file: &'a fs::File) -> Self {
+        self.file = Some(file);
         self
     }
 
@@ -918,6 +1000,7 @@ pub(crate) struct DeferredUpdate {
     path_context: OwnedPathContext,
     destination: PathBuf,
     source_attrs: SourceAttrs,
+    start_dir: StartDir,
     #[cfg(all(unix, feature = "xattr"))]
     preserve_xattrs: bool,
     #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -934,6 +1017,7 @@ impl DeferredUpdate {
         path_context: OwnedPathContext,
         destination: PathBuf,
         source_attrs: SourceAttrs,
+        start_dir: StartDir,
         #[cfg(all(unix, feature = "xattr"))] preserve_xattrs: bool,
         #[cfg(all(any(unix, windows), feature = "acl"))] preserve_acls: bool,
     ) -> Self {
@@ -945,6 +1029,7 @@ impl DeferredUpdate {
             path_context,
             destination,
             source_attrs,
+            start_dir,
             #[cfg(all(unix, feature = "xattr"))]
             preserve_xattrs,
             #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -1924,6 +2009,7 @@ mod tests {
             &gone,
             &source_meta,
             &::metadata::MetadataOptions::new().preserve_permissions(false),
+            None,
             None,
         );
         assert!(other.is_err(), "the fixture must fail the stat");

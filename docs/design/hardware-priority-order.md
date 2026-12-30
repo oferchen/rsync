@@ -237,7 +237,7 @@ The disk-commit `Writer` enum on Windows dispatches to IOCP via the
 | Priority | Backend | Requirement |
 |----------|---------|-------------|
 | 1 | `IocpDiskBatch` (IOCP writer pump) | Vista+; available when `is_iocp_available` returns `true` (`crates/fast_io/src/iocp/config.rs:91`) |
-| 2 | Standard buffered `std::io::Write` | Always; used below the IOCP threshold or when `IocpPolicy::Disabled` |
+| 2 | Standard buffered `std::io::Write` | Always; used for every read, and for writes when `IocpPolicy::Disabled` |
 
 `is_iocp_available` probes by creating a test `CreateIoCompletionPort`
 and caches the outcome in an `AtomicU8` (`IOCP_STATUS` /
@@ -247,9 +247,9 @@ and caches the outcome in an `AtomicU8` (`IOCP_STATUS` /
 (`skip_event_optimization_available`,
 `crates/fast_io/src/iocp/config.rs:105`) and the status string is
 emitted by `iocp_availability_reason`
-(`crates/fast_io/src/iocp/config.rs:113`). Files below
-`IOCP_MIN_FILE_SIZE` (64 KiB) use standard I/O regardless of the
-policy because the async overhead exceeds the benefit. The
+(`crates/fast_io/src/iocp/config.rs:113`). The policy
+covers writes only and has no size threshold; files are read with
+standard I/O. The
 `IocpPolicy` enum (`Auto` / `Enabled` / `Disabled`) lives in
 `crates/fast_io/src/policy.rs`.
 

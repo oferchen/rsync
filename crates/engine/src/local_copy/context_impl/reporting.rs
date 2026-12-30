@@ -372,7 +372,8 @@ impl CopyContext<'_> {
     /// !omit_dir_times.
     pub(super) fn touch_up_dirs(&mut self) {
         let mut dirs = std::mem::take(&mut self.deferred_ops.finalized_dirs);
-        let preserve_times = self.metadata_options().times() && !self.omit_dir_times_enabled();
+        let metadata_options = self.metadata_options();
+        let preserve_times = metadata_options.times() && !self.omit_dir_times_enabled();
         // upstream: generator.c - skip retouching mtimes when make_backups &&
         // !backup_dir, since in-place backup file creation changes directory
         // mtimes on purpose. The perm restore is unaffected by backups.
@@ -407,27 +408,26 @@ impl CopyContext<'_> {
                 continue;
             };
             // upstream: generator.c:3092 - only re-set when mtime_differs(), so
-            // directories untouched by a late mutation are left alone.
-            let needs_update = match fast_io::destination_at::metadata(&dir.path) {
-                Ok(meta) => meta.modified_filetime() != mtime,
-                Err(_) => false,
-            };
+            // directories untouched by a late mutation are left alone. Neither
+            // call follows a symlink that --keep-dirlinks kept there.
+            let needs_update = destination_directory_metadata(self.entered_root(), &dir.path)
+                .is_ok_and(|meta| meta.modified_filetime() != mtime);
             if needs_update {
-                let _ = fast_io::destination_at::set_mtime(&dir.path, mtime);
+                let _ = ::metadata::set_directory_mtime(&dir.path, mtime, &metadata_options);
             }
         }
     }
 
     /// Changes the mode of a directory that may have been replaced since it was
-    /// seen. A symlink in its place is refused, except with `--keep-dirlinks`,
-    /// where the directory may lie behind one.
+    /// seen. The name is resolved as for every other attribute of the entry, so a
+    /// symlink in its place is refused, with `--keep-dirlinks` too.
+    ///
+    /// upstream: generator.c `gen_entry_chmod()`, syscall.c
+    /// `do_fchmodat_nofollow()`
     #[cfg(unix)]
     pub(super) fn set_directory_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
-        if self.keep_dirlinks_enabled() {
-            fast_io::destination_at::set_permissions(path, mode)
-        } else {
-            fast_io::destination_at::set_permissions_secure(path, mode)
-        }
+        ::metadata::set_transfer_directory_mode(path, mode, &self.metadata_options())
+            .map_err(|error| error.into_parts().2)
     }
 
     /// Executes all queued deferred deletions, unless I/O errors suppress them.
@@ -470,7 +470,8 @@ impl CopyContext<'_> {
         // moved. oc's decision-time gate lives at
         // `decide_and_defer_delayed_deletions`, which is the analogue of
         // `delete_in_dir` and is where the check belongs.
-        let preserve_times = self.metadata_options().times() && !self.omit_dir_times_enabled();
+        let metadata_options = self.metadata_options();
+        let preserve_times = metadata_options.times() && !self.omit_dir_times_enabled();
         let mut pending = std::mem::take(&mut self.deferred_ops.deletions);
         // The --delete-after pass is the one place a send-time error does
         // gate deletion: it rescans once the transfer is over. A
@@ -499,7 +500,7 @@ impl CopyContext<'_> {
             self.enforce_timeout()?;
             // Capture directory mtime before deletion modifies it.
             let saved_times = if preserve_times {
-                fast_io::destination_at::metadata(&entry.destination)
+                destination_directory_metadata(self.entered_root(), &entry.destination)
                     .ok()
                     .map(|m| m.modified_filetime())
             } else {
@@ -528,7 +529,8 @@ impl CopyContext<'_> {
             }
             // Restore directory mtime that deletion invalidated.
             if let Some(mtime) = saved_times {
-                let _ = fast_io::destination_at::set_mtime(&entry.destination, mtime);
+                let _ =
+                    ::metadata::set_directory_mtime(&entry.destination, mtime, &metadata_options);
             }
         }
         Ok(())

@@ -1,206 +1,255 @@
-//! `--delay-updates --backup`: a failed backup must NOT be followed by the
-//! staged rename.
+//! `--delay-updates --backup`: a file whose backup fails keeps its old
+//! contents, and the run says so with exit 23.
 //!
-//! upstream `receiver.c:755`:
+//! rsync 3.5.3, receiver.c `handle_delayed_updates()`:
 //!
 //! ```text
 //! if (make_backups > 0 && !make_backup(fname, False))
 //!         continue;
 //! ```
 //!
-//! The `continue` is the whole contract: when the backup cannot be placed, the
-//! delayed rename is skipped, the destination keeps its pre-transfer contents,
-//! and the staged file stays behind in the `.~tmp~` partial dir. oc renamed
-//! anyway, so the pre-image the backup was meant to preserve was overwritten
-//! and existed nowhere afterwards - and the `create_dir_all` that actually
-//! failed was discarded with `let _ =`, so the diagnostic named the derived
-//! `ENOENT` from the rename instead of the real `EACCES`.
+//! The rename is skipped, so the old file is not lost, and the new data stays
+//! in `.~tmp~`. `make_backup()` prints its reason at `FERROR_XFER`, so the run
+//! exits 23. oc-rsync exited 0 on a push and a pull: a script took a
+//! destination full of old files for an updated one.
 //!
-//! Measured against rsync 3.5.1 (push and pull, `--backup-dir` under a mode
-//! 555 directory): `rc=0`, `backup mkdir <dir> failed: Permission denied
-//! (13)` on stderr, destination file UNCHANGED, `dst/sub/.~tmp~` left in
-//! place. `make_backup()` reports through `FERROR`, which `log.c:605-610`
-//! routes to stderr without setting `got_xfer_error`, so the exit status stays
-//! 0 - the destination content, not the exit code, is what distinguishes a
-//! honoured backup failure from a swallowed one.
-//!
-//! ⚠ This must run over a REAL `--server` process: `handle_delayed_updates`
-//! belongs to the network receiver. A local transfer takes the engine's
-//! local-copy executor, which has its own backup path and would exercise none
-//! of this.
+//! Every route has its own receiver or its own way to report: a local copy
+//! uses the engine's executor, a push the server, a pull the client, and a
+//! daemon frames the message for its client.
 
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::net::{Ipv4Addr, TcpListener};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+use test_support::inetd_server::{InetdCommand, InetdServer};
+
+const OLD: &str = "pre-transfer contents\n";
+const NEW: &str = "replacement contents that are longer\n";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Local,
+    Push,
+    Pull,
+    DaemonPush,
+    DaemonPull,
+}
+
+const ROUTES: [Route; 5] = [
+    Route::Local,
+    Route::Push,
+    Route::Pull,
+    Route::DaemonPush,
+    Route::DaemonPull,
+];
 
 fn oc_rsync_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_oc-rsync"))
 }
 
-/// Root ignores the mode bits that make the backup `mkdir` fail, so the
-/// fixture would report the post-fix state on a broken binary. Skip instead of
-/// emitting a false pass on the root CI leg.
-fn running_as_root() -> bool {
-    std::process::Command::new("id")
-        .arg("-u")
-        .output()
-        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+fn set_mode(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
 }
 
-fn write_rsh_shim(dir: &Path) -> PathBuf {
-    let script = dir.join("fake_rsh.sh");
-    fs::write(
-        &script,
-        "#!/bin/sh\n\
-         while [ $# -gt 0 ]; do\n\
-         case \"$1\" in\n\
-         -*) shift ;;\n\
-         *) break ;;\n\
-         esac\n\
-         done\n\
-         shift || true\n\
-         exec \"$@\"\n",
-    )
-    .expect("write rsh shim");
-    let mut perms = fs::metadata(&script).expect("stat shim").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&script, perms).expect("chmod shim");
-    script
-}
-
-const OLD: &str = "pre-transfer contents\n";
-const NEW: &str = "replacement contents that are longer\n";
-
+/// `f` and `sub/f` are old in `dst`, `new` exists only in `src`.
 struct Fixture {
     _temp: tempfile::TempDir,
     root: PathBuf,
-    shim: PathBuf,
 }
 
-/// `src/sub/f` holds new content; `dst/sub/f` holds older, backdated content,
-/// so the quick check sees a genuine update and the sweep has something to
-/// back up.
-///
-/// The backup lives at `dst/bak/sub/f` (upstream clears the suffix when a
-/// `--backup-dir` is named, options.c:2918-2919), and `dst/bak` is mode 555: the leaf
-/// `mkdir` of `dst/bak/sub` is the step that fails with `EACCES`, which is
-/// upstream's `backup mkdir %s failed` (`backup.c:412-423`). Nesting the file
-/// one level down is load-bearing - a top-level file would need no new backup
-/// subdirectory and the fixture would never fail.
-fn fixture() -> Fixture {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path().to_path_buf();
-    fs::create_dir_all(root.join("src/sub")).expect("create src");
-    fs::create_dir_all(root.join("dst/sub")).expect("create dst");
-    fs::create_dir_all(root.join("dst/bak")).expect("create backup root");
-    fs::write(root.join("src/sub/f"), NEW).expect("write src");
-    fs::write(root.join("dst/sub/f"), OLD).expect("write dst");
-    test_support::file_times::set_file_mtime(
-        root.join("dst/sub/f"),
-        filetime::FileTime::from_unix_time(1_000_000, 0),
-    )
-    .expect("backdate dst");
-    let shim = write_rsh_shim(&root);
-    Fixture {
-        _temp: temp,
-        root,
-        shim,
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().to_path_buf();
+        for dir in ["src/sub", "dst/sub", "dst/bak"] {
+            fs::create_dir_all(root.join(dir)).expect("mkdir");
+        }
+        for name in ["f", "sub/f", "new"] {
+            fs::write(root.join("src").join(name), NEW).expect("write src");
+        }
+        for name in ["f", "sub/f"] {
+            let old = root.join("dst").join(name);
+            fs::write(&old, OLD).expect("write dst");
+            test_support::file_times::set_file_mtime(
+                &old,
+                filetime::FileTime::from_unix_time(1_000_000, 0),
+            )
+            .expect("backdate dst");
+        }
+        // The client runs `<rsh> <host> <command...>`; drop the host.
+        fs::write(root.join("rsh"), "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write rsh");
+        set_mode(&root.join("rsh"), 0o755);
+        let at = root.display();
+        fs::write(
+            root.join("conf"),
+            format!(
+                "use chroot = no\nread only = no\npid file = {at}/pid\nlog file = {at}/log\n\
+                 [src]\npath = {at}/src\n[dst]\npath = {at}/dst\n"
+            ),
+        )
+        .expect("write conf");
+        Self { _temp: temp, root }
+    }
+
+    /// Root ignores the mode bits that make the backup fail.
+    fn is_root(&self) -> bool {
+        fs::metadata(&self.root).expect("stat tempdir").uid() == 0
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.root.join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
+    }
+
+    /// Serves the modules `src` and `dst`, one per tree.
+    fn daemon(&self) -> InetdServer {
+        let command = InetdCommand::discarding_stderr(oc_rsync_binary())
+            .expect("open /dev/null")
+            .arg(format!("--config={}", self.root.join("conf").display()));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind listener");
+        InetdServer::start(listener, command).expect("start daemon")
+    }
+
+    /// Copies `src/` to `dst/` and returns the exit code with stderr.
+    fn run(&self, route: Route, backup_dir: &str) -> (Option<i32>, String) {
+        let binary = oc_rsync_binary();
+        let (mut src, mut dst) = (
+            format!("{}/src/", self.root.display()),
+            format!("{}/dst/", self.root.display()),
+        );
+        let daemon = matches!(route, Route::DaemonPush | Route::DaemonPull).then(|| self.daemon());
+        let module = |name: &str| {
+            let port = daemon.as_ref().expect("a daemon route").port();
+            format!("rsync://127.0.0.1:{port}/{name}/")
+        };
+        match route {
+            Route::Local => {}
+            Route::Push => dst.insert_str(0, "localhost:"),
+            Route::Pull => src.insert_str(0, "localhost:"),
+            Route::DaemonPush => dst = module("dst"),
+            Route::DaemonPull => src = module("src"),
+        }
+        let mut client = test_support::OcRsyncCliRunner::new()
+            .binary(&binary)
+            .args(["-r", "--delay-updates", "--backup", "--remove-source-files"])
+            .arg(format!("--backup-dir={backup_dir}"));
+        if matches!(route, Route::Push | Route::Pull) {
+            client = client
+                .arg("-e")
+                .arg(self.root.join("rsh"))
+                .arg(format!("--rsync-path={}", binary.display()));
+        }
+        let output = client.args([src, dst]).run().expect("the copy finishes");
+        if let Some(daemon) = daemon {
+            daemon.finish().expect("the daemon session ends");
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status, stderr)
+    }
+
+    /// Both old files and their sources stay, the rest of the run is done.
+    fn assert_only_the_updates_are_missing(&self, route: Route, stderr: &str) {
+        for name in ["f", "sub/f"] {
+            assert_eq!(
+                self.read(&format!("dst/{name}")),
+                OLD,
+                "{route:?}: {name} has no backup, so it must stay: {stderr}"
+            );
+            assert_eq!(
+                self.read(&format!("src/{name}")),
+                NEW,
+                "{route:?}: --remove-source-files must keep an undelivered {name}"
+            );
+        }
+        assert_eq!(self.read("dst/new"), NEW, "{route:?}: the run goes on");
+        // A local copy makes the backup before it copies, so it stages nothing.
+        if route != Route::Local {
+            assert_eq!(self.read("dst/.~tmp~/f"), NEW, "{route:?}");
+            assert_eq!(self.read("dst/sub/.~tmp~/f"), NEW, "{route:?}");
+        }
     }
 }
 
-/// Pushes through the shim against an external `--server` receiver.
-fn push(fx: &Fixture, backup_dir: &str) -> (Option<i32>, String) {
-    let binary = oc_rsync_binary();
-    let out = test_support::OcRsyncCliRunner::new()
-        .binary(&binary)
-        .args(["-r", "--delay-updates", "--backup"])
-        .arg(format!("--backup-dir={backup_dir}"))
-        .arg("--rsh")
-        .arg(&fx.shim)
-        .arg("--rsync-path")
-        .arg(&binary)
-        .arg(format!("{}/src/", fx.root.display()))
-        .arg(format!("bkhost:{}/dst/", fx.root.display()))
-        .run()
-        .expect("push did not finish");
-    (
-        out.status,
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-/// The headline. A backup that cannot be placed must leave the destination
-/// alone; overwriting it destroys the only copy of the pre-image.
 #[test]
-fn a_failed_backup_leaves_the_destination_untouched() {
-    if running_as_root() {
-        return;
+fn a_backup_directory_that_cannot_be_written_ends_with_exit_23() {
+    for route in ROUTES {
+        let fx = Fixture::new();
+        if fx.is_root() {
+            eprintln!("SKIPPED: root may write into a directory of mode 555");
+            return;
+        }
+        let bak = fx.root.join("dst/bak");
+        set_mode(&bak, 0o555);
+        let (status, stderr) = fx.run(route, "bak");
+        set_mode(&bak, 0o755);
+
+        assert_eq!(status, Some(23), "{route:?}: {stderr}");
+        fx.assert_only_the_updates_are_missing(route, &stderr);
+        // upstream: rsync 3.5.3 backup.c copy_valid_path() for the missing
+        // directory, make_backup_inner() for the file itself.
+        assert!(
+            stderr.contains(
+                "rsync: [receiver] backup mkdir bak/sub failed: Permission denied (13)\n"
+            ),
+            "{route:?}: {stderr}"
+        );
+        assert!(
+            stderr.lines().any(|line| {
+                line.starts_with("rsync: [receiver] keep_backup failed: \"")
+                    && line.ends_with(" -> \"bak/f\": Permission denied (13)")
+            }),
+            "{route:?}: {stderr}"
+        );
+        assert_eq!(
+            fs::read_dir(&bak).expect("read bak").count(),
+            0,
+            "{route:?}: the cell needs a backup that cannot be placed"
+        );
     }
-    let fx = fixture();
-    let bak = fx.root.join("dst/bak");
-    fs::set_permissions(&bak, fs::Permissions::from_mode(0o555)).expect("chmod backup root");
-
-    let (status, stderr) = push(&fx, "bak");
-
-    fs::set_permissions(&bak, fs::Permissions::from_mode(0o755)).expect("restore backup root");
-
-    assert_eq!(
-        fs::read_to_string(fx.root.join("dst/sub/f")).expect("read dst"),
-        OLD,
-        "upstream's receiver.c:755 `continue` skips the delayed rename when the \
-         backup fails; overwriting the destination here leaves the pre-image \
-         nowhere - not at dst/sub/f, and not in the backup dir either"
-    );
-    assert!(
-        fx.root.join("dst/sub/.~tmp~").exists(),
-        "upstream leaves the staged file in the partial dir when it skips the \
-         rename (measured against 3.5.1); an absent .~tmp~ means the rename ran"
-    );
-    assert!(
-        !fx.root.join("dst/bak/sub").exists(),
-        "the fixture is only meaningful while the backup genuinely cannot be \
-         placed"
-    );
-    assert!(
-        stderr.contains("backup failed for") && stderr.contains("Permission denied"),
-        "the diagnostic must name the error that actually stopped the backup. \
-         Swallowing the create_dir_all reported the rename's derived `No such \
-         file or directory` instead. stderr was: {stderr}"
-    );
-    // upstream: log.c:605-610 - make_backup()'s FERROR reaches stderr without
-    // setting got_xfer_error, so 3.5.0 exits 0 for this cell (measured, push
-    // and pull alike). Pinned so a future io_error bit here is a deliberate,
-    // visible divergence rather than a drift.
-    assert_eq!(status, Some(0), "stderr was: {stderr}");
 }
 
-/// Non-vacuity for the cell above: with a writable `--backup-dir` the SAME
-/// fixture backs up and renames, so "dst/sub/f is unchanged" cannot be passing
-/// because the transfer never moved anything.
+/// rsync 3.5.3 prints nothing for a `--backup-dir` that cannot be made and
+/// exits 0 with every old file in place. oc-rsync does not copy that.
 #[test]
-fn a_placeable_backup_still_updates_the_destination() {
-    if running_as_root() {
-        return;
+fn a_backup_directory_that_cannot_be_made_is_named_and_ends_with_exit_23() {
+    for route in ROUTES {
+        let fx = Fixture::new();
+        if fx.is_root() {
+            eprintln!("SKIPPED: root may write into a directory of mode 555");
+            return;
+        }
+        let closed = fx.root.join("dst/bak");
+        set_mode(&closed, 0o555);
+        let (status, stderr) = fx.run(route, "bak/new");
+        set_mode(&closed, 0o755);
+
+        assert_eq!(status, Some(23), "{route:?}: {stderr}");
+        fx.assert_only_the_updates_are_missing(route, &stderr);
+        let named = stderr
+            .lines()
+            .filter(|line| line.contains("backup mkdir") && line.contains("bak/new"))
+            .count();
+        assert_eq!(named, 2, "{route:?}: one line per file: {stderr}");
     }
-    let fx = fixture();
+}
 
-    let (status, stderr) = push(&fx, "bak");
+/// With a usable backup directory the same copies replace both files, so the
+/// tests above do not pass because nothing was copied.
+#[test]
+fn a_usable_backup_directory_updates_every_file() {
+    for route in ROUTES {
+        let fx = Fixture::new();
+        let (status, stderr) = fx.run(route, "bak");
 
-    assert_eq!(status, Some(0), "stderr was: {stderr}");
-    assert_eq!(
-        fs::read_to_string(fx.root.join("dst/sub/f")).expect("read dst"),
-        NEW,
-        "the delayed rename must still land when the backup succeeds"
-    );
-    assert_eq!(
-        fs::read_to_string(fx.root.join("dst/bak/sub/f")).expect("read backup"),
-        OLD,
-        "the pre-image belongs under the named backup dir"
-    );
-    assert!(
-        !fx.root.join("dst/sub/.~tmp~").exists(),
-        "the sweep removes the emptied staging dir on the success path"
-    );
+        assert_eq!(status, Some(0), "{route:?}: {stderr}");
+        for name in ["f", "sub/f"] {
+            assert_eq!(fx.read(&format!("dst/{name}")), NEW, "{route:?}");
+            assert_eq!(fx.read(&format!("dst/bak/{name}")), OLD, "{route:?}");
+        }
+        for staging in ["dst/.~tmp~", "dst/sub/.~tmp~"] {
+            assert!(!fx.root.join(staging).exists(), "{route:?}: {staging}");
+        }
+    }
 }

@@ -73,7 +73,7 @@ impl IocpWriter {
         config: &IocpConfig,
         disposition: u32,
     ) -> io::Result<Self> {
-        let wide_path = super::file_reader::to_wide_path(path)?;
+        let wide_path = to_wide_path(path)?;
 
         // SAFETY: CreateFileW with valid path and standard write flags.
         // FILE_FLAG_OVERLAPPED enables async I/O. The caller-controlled
@@ -364,6 +364,21 @@ impl Drop for IocpWriter {
 // The writer is used single-threaded but must be Send for trait bounds.
 #[allow(unsafe_code)]
 unsafe impl Send for IocpWriter {}
+
+/// Converts a Path to a wide (UTF-16) null-terminated string for Win32 APIs.
+///
+/// The input is first routed through [`crate::literal_path`], so `CreateFileW`
+/// opens exactly the file it names and accepts more than `MAX_PATH` characters.
+fn to_wide_path(path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    let prefixed = crate::literal_path(path)?;
+    let wide: Vec<u16> = prefixed
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    Ok(wide)
+}
 
 #[cfg(test)]
 mod tests {

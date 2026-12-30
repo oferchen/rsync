@@ -1,5 +1,7 @@
 # IoStrategy trait abstraction in `fast_io` (#1765)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 This note evaluates the proposal to introduce an `IoStrategy` trait in the
 `fast_io` crate with implementations for Linux (io_uring), Windows (IOCP), and
 a Std fallback - intended to replace the current `cfg`-gated dispatch with a

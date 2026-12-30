@@ -1,5 +1,7 @@
 # Windows long-path (`\\?\`) support audit (WPC-5)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Tracks parent #2869 (Windows real-world parity series). Feeds
 follow-up #2908 (WPC-6: implement the long-path normalisation helper
 and regression-test fixtures). Cross-references the WPC-13 Windows

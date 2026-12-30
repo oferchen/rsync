@@ -251,6 +251,19 @@ impl GeneratorContext {
                         .and_then(|root| root.parent_of(relative)),
                 );
             }
+            // `/` is entered here, as it is not held. An absolute `--relative`
+            // name is resolved in one walk (upstream: sender.c:127-146), one
+            // behind a leading `/./` like any other operand's. Under a
+            // confinement root the walk below judges both instead. A daemon is not
+            // here: it always has a module root, also for a module at `/`.
+            if *base == *Path::new("/") && self.confine_root().is_none() {
+                let entry = &self.file_list[ndx];
+                return Some(if entry.is_rooted() {
+                    fast_io::absolute_source_parent(&path)
+                } else {
+                    fast_io::EnteredDir::enter(&base).and_then(|dir| dir.parent_of(entry.path()))
+                });
+            }
         }
         Some(fast_io::owner_trusted_parent_kind(
             &path,

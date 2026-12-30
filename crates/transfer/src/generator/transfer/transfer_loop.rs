@@ -1124,7 +1124,7 @@ impl GeneratorContext {
                 // past the existing prefix; the sum_head's count/blength encode
                 // that flength. No block matching, no signature blocks.
                 let (source, _src_fd, opened): (Box<dyn Read>, Option<_>, _) =
-                    match self.open_source_unbuffered(&source_path, file_size) {
+                    match self.open_source_unbuffered(&source_path) {
                         Ok(triple) => triple,
                         // upstream: sender.c:422-424 - a device source without
                         // --copy-devices aborts with exit_cleanup(RERR_PROTOCOL).
@@ -1453,7 +1453,7 @@ impl GeneratorContext {
                             inode: Some(read.inode),
                         },
                     )),
-                    None => self.open_source_unbuffered(&source_path, file_size),
+                    None => self.open_source_unbuffered(&source_path),
                 };
                 let (source, src_fd, opened): (Box<dyn Read>, Option<_>, _) = match opened {
                     Ok(triple) => triple,
@@ -1792,7 +1792,12 @@ impl GeneratorContext {
         #[cfg(not(unix))]
         let source = self.reconstruct_source_path(flat_ndx);
         let entry = &self.file_list[flat_ndx];
-        let display_name = entry.path().clone();
+        // upstream: sender.c:429 - `f_name()` keeps the slash of an absolute name.
+        let display_name = if entry.is_rooted() {
+            Path::new("/").join(entry.path())
+        } else {
+            entry.path().clone()
+        };
         let recorded = RecordedSourceIdentity {
             size: entry.size(),
             mtime: entry.mtime(),

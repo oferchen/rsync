@@ -21,7 +21,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - The reference version is now upstream rsync 3.5.3; oc-rsync 0.6.4 followed rsync 3.4.4. The protocol stays 33. An entry that names 3.5.1 or 3.5.2 was compared with that version (#7305, #7321, #7331, #7607, #7994, #8383, #8384, #8386, #9774)
 - Taken over from 3.5.3: the three daemon login fixes, among them CVE-2026-155834 and CVE-2026-155835 (#9778). `use pam = yes` refuses the module, because oc-rsync has no PAM support (#9779). Two 3.5.3 fixes were already in: a refused `chmod` is tolerated without `-p` and `-E` (#8703), and a `--read-batch` file without a resend gives exit 23 (#8776)
 - Option checks of 3.5.3 (part of #9777): a size without a digit, such as `--bwlimit=` or `--max-size=`, is refused with exit 1. It was read as 0, so an empty `--bwlimit=` lifted the limit and an empty `--max-size=` left out every file. A `--stop-at` field that is too large is refused, `--bwlimit` stops at 2 TiB/s, a bad `--sockopts` value is reported and left out, and `--files-from` with a source and no destination lists the entries (#9792)
-- **Not there yet, exit codes and messages:** `--delay-updates` can exit 0 although files stay old (#9788), a pull can exit 24 instead of 23 (#9790), `--read-batch` does not say why a file was not written (#9785), a copied symlink backup has no munge prefix (#9791), and a push or pull with `--inplace --backup` stops with exit 11 at a backup that cannot be written, where 3.5.3 goes on and exits 23 (#9789)
+- **Not there yet, exit codes and messages:** a backup below a `--backup-dir` directory without write permission fails, where 3.5.3 opens the directory for a moment (#9788), `--read-batch` does not say why a file was not written (#9785), a copied symlink backup has no munge prefix (#9791), and a push or pull with `--inplace --backup` stops with exit 11 at a backup that cannot be written, where 3.5.3 goes on and exits 23 (#9789)
 - **Options of 3.5.3 that oc-rsync does not know:** `--fuzzy-tree`, `--ignore-non-existing-directory`, `--skip-dir-with`, `--update-links`, `--compare-dest-per-dir`, `--copy-dest-per-dir`, `--file-transfer-budget`, `--placement-log`, `--chmod-dest`, `--stream-source`, `--preserve-nodump` and `--time-only`. The SHA-3 and SHA-256 transfer checksums, `TCP_CONGESTION` in `--sockopts` and `unix:` host rules are missing too
 - CI: the interop matrix includes 3.5.3. References to rsync's source name lines of 3.5.3. The eight runs of rsync's own test suite, the benchmarks and the comparison tests still use 3.5.2 (#9774)
 
@@ -81,8 +81,8 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A relative `--partial-dir` that leads out of the destination (`../out`, or a symlink) is never used as a basis, and a file there is no longer overwritten or removed. With `--delay-updates`, moving a file there fails with exit 23; `--insecure-links` keeps the move. A daemon refuses such a partial file with exit 2 (#7483, #7704, #8758, #9103, #9106)
 - `--temp-dir`, `--backup-dir`, `--log-file`, `--password-file`, `--files-from`, `--early-input`, filter and batch files, and the daemon's config, motd, secrets and lock files are refused when a symlink owned by another user is on the path. Symlinks of root or of the running user are followed (#7398, #7404, #7422, #7424, #7425, #7426, #7439, #7441, #7442, #7443, #7493, #7494, #7496, #7740, #9091, #9108)
 - `--delay-updates` staging and `--backup` copies, also with `--inplace` and across filesystems, are confined to the destination, and so are the final rename and the time set on a kept partial file (#7535, #7538, #7659, #7808, #7812, #8137, #8233, #9099, #9108)
-- `--remove-source-files` removes beneath the source directory that was entered (CVE-2026-53800, #7564). See "Data loss" for a case that is still open
-- **Still open:** some steps can still follow a directory that is swapped during the run, or a symlink below `--partial-dir`, `-K` or `-H` (#9074, #9082, #9199, #9240, #9242, #9430, #9481, #9492, #9495, #9520, #9521, #9538, #9539, #9586, #9589, #9600, #9611, #9612, #9621, #9623, #9627, #9640, #9645, #9705, #9708). Do not copy into or from a tree that an untrusted user can change during the run
+- `--remove-source-files` removes beneath the source directory that was entered (CVE-2026-53800, #7564, #9709). A server with `--confine-root` can still delete through a symlink to another directory of the same root (#9586)
+- **Still open:** some steps can still follow a directory that is swapped during the run, or a symlink below `--partial-dir`, `-K` or `-H` (#9074, #9082, #9199, #9240, #9242, #9430, #9481, #9492, #9495, #9520, #9521, #9539, #9586, #9589, #9600, #9611, #9612, #9621, #9623, #9627, #9640, #9705, #9708). Do not copy into or from a tree that an untrusted user can change during the run
 - A push or pull whose destination lies below a symlink of another user is refused with exit 3 before anything is created (#8201, #8899)
 - A push over a remote shell or to a daemon resolves `--files-from` names through the same ownership check: a name behind another user's symlink is refused with exit 23. It was sent (#8233, #9326)
 - A local copy with `--files-from` takes a line such as `h::m` or `rsync://h/m` as a file name. It connected to the host that the list named (#9491)
@@ -90,6 +90,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A push or pull with `--delete-before`, or with `--delete-after --ignore-existing`, no longer deletes files behind a destination symlink that has the name of a source directory. With `--insecure-links` that reached files outside the destination (#9730, #9796)
 - A local copy no longer changes the mode of a directory outside the destination when a destination directory is replaced by a symlink during the run. A private directory (700) could become readable by others (#9763, #9798)
 - A push or pull with `--xattrs` no longer changes the time of the file a symlink points at. When the extended attributes of a symlink arrived, the receiver followed the symlink and set the time of a file outside the destination, also with `--omit-link-times`; with `--perms` the run then ended with exit 23. Only the symlink itself gets its attributes now, as with rsync 3.5.3 (#9843)
+- `-K` changes no attributes of a directory behind a destination symlink, as in rsync. Mode, time and owner of a directory outside the destination could change on every route, also through a daemon without a chroot. A mode that differs is reported, exit 23. With `--insecure-links` the mode still changes (#9538, #9645, part of #9159)
 
 #### Input from the other side
 
@@ -141,7 +142,9 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 
 #### Push, pull and local copy
 
-- `--remove-source-files` and `--remove-sent-files` no longer delete files of another directory when the source directory is replaced, or a symlink to it is re-pointed, during the run. **Still open:** with `-R`, files behind a directory symlink can be deleted (#7581, #9243, #9251, #9370, #9709)
+- Windows: a push, or a pull from an oc-rsync server on Windows, no longer risks sending wrong bytes for a file of 1 MiB or more, with exit 0. The fault was found by reading the code: a read could take the completion of an earlier read for its own. The sender now reads files on Windows as on every other platform (#9823)
+- Windows: after a write error the receiver waits for its other writes to end. After five seconds it reused their memory, although Windows could still read it (#9823)
+- `--remove-source-files` and `--remove-sent-files` no longer delete files of another directory when the source directory is replaced, or a symlink to it is re-pointed, during the run. (#7581, #9243, #9251, #9370)
 - With both options a source file is removed only if it is still the file that was copied, by device and inode number; otherwise it stays, with exit 23. rsync 3.5.2 compares size and time only. On FUSE size and time still decide, and some network filesystems may keep every source file (#9243)
 - An empty `--files-from` list copies nothing, as in rsync 3.5.2. The whole source directory was copied, and with `--remove-source-files` files that nobody listed were deleted (#9175)
 - An interrupted copy keeps the partial file with `-P --no-progress`, `--partial-dir=.` and `--partial-dir=DIR --no-partial`. It was deleted. `--inplace` or `--append` together with one of the last two is now refused with exit 1, as in rsync 3.5.2. `RSYNC_PARTIAL_DIR` no longer makes `--inplace` and `--append` fail (#9755, #9780)
@@ -160,6 +163,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A push or pull goes on after a symlink that may not be created behind a destination symlink, exit 23. A push ended there and left out later files (#9625)
 - A push, pull or `--read-batch` with `-r --ignore-existing` no longer leaves out a source directory without a message when something else has its name in the destination. New files below it are copied through a symlink that stays inside the destination, or reported with exit 23 (#9768, #9796). A local copy still leaves them out (#9577)
 - A pull with several `quic://` sources refuses a source on another host or port or of another user, exit 1, as for `rsync://`. It read all of them from the first host, exit 0, and `--remove-source-files` deleted files there that nobody had named. `::module/path` is accepted after a `quic://` source, and the case of the scheme does not matter (#9740)
+- `--remove-source-files` with `--relative`, or with `--files-from` and `-L`, `-k` or `--copy-unsafe-links`, keeps a file that was copied through a symlink out of the directory the symlink is in, exit 23. It was deleted, exit 0 (#9709)
 
 #### Local copy only
 
@@ -176,8 +180,10 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A local copy into a destination that is a symlink to a directory writes into that directory. On Windows nothing was copied (#9574)
 - With `--inplace --remove-source-files` the source stays when the length of the destination file cannot be set; rsync 3.5.2 removes it (#9567)
 - With several sources, a file whose name is a directory at the destination is no longer skipped without a message: an empty directory is replaced, others are reported with exit 23. With `-R`, `--files-from`, `-L`, `-k` or `--copy-unsafe-links` it is still skipped (#9201)
+- `--force FILE DIR` writes `DIR/FILE`, as rsync does. A local copy of a single file, symlink, device or FIFO deleted `DIR` with everything in it and put the entry in its place, exit 0; oc-rsync 0.6.4 does so too (#9832)
 - An existing file is no longer replaced by a directory when the copy would put more than one entry there; exit 3 (#8410)
 - `--relative` works below a parent directory whose owner may not read, write or search it. Nothing below it was copied, exit 23, and with `--perms` and a read-only parent in the source only the first of several sources arrived (#9752, #9761, #9798)
+- With `--files-from`, `--delay-updates` and `--remove-source-files`, every copied file is removed from the source again when the lines have different `/./` directories. When such a directory cannot be entered any more, its files stay, with a message and exit 23 (#9710)
 
 #### Deletion
 
@@ -217,6 +223,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A pull with `-X` receives long attribute values in full. oc-rsync 0.6.4 lost every value longer than 32 bytes, exit 0. Unchanged files, new directories and special files get them too (#7091, #7122, #9044)
 - With `-A`, every file of a transfer gets its own ACL, and `--fake-super` stores ACLs. They could be dropped, exit 0 (#6860, #7497, #7520, #7524, #8281, #9094)
 - A root receiver keeps attributes such as `security.*` and `trusted.*` (#8004)
+- A destination path with a symlink in it, such as `/data/backup` with `/data -> /disk1`, works for every kind of entry. Times and owners of symlinks, FIFOs and devices were not set, exit 23, and with `--backup-dir` and `--delete` the backup of a deleted private directory (700) got mode 755, exit 0 (#9355)
 
 #### Windows
 
@@ -497,6 +504,7 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - `--debug` and `-vvv` print rsync 3.5.2's traces for the filter, receiver and generator, and the `-vv` totals line counts as rsync does (#7226, #7412, #7637, #8252, #8347, #8709, #8921)
 - An unopenable source file is reported once, counted in `--stats` as rsync does, and no longer stops the deletions already decided (#6849, #6934, #7097, #8228)
 - A push or pull over a remote shell exits with 23 when a source file vanished and another file could not be written, as rsync 3.5.3 does. A pull exited with 24, so a script that accepts 24 missed the failed file. The last line for exit 24 begins with `rsync warning:` (#9790)
+- With `--delay-updates`, a file that stays old because its backup or its staging directory could not be made is named, and the run exits with 23, as in rsync 3.5.3. A push or pull exited 0. The other files are still updated, also when the `--backup-dir` itself cannot be made, where a local copy stopped with exit 11 (#9788)
 
 #### Remote shell and connections
 

@@ -2706,17 +2706,16 @@ fn commit_rename_follows_a_destination_symlink_leaving_the_tree_under_the_optout
     assert_eq!(fs::read(outside.join("f")).unwrap(), b"received");
 }
 
-/// A `--perms --times` config for `dest_dir`, optionally with
-/// `--keep-dirlinks`, and the begin message of a 0640 file stamped 1600000000.
+/// A `--perms --times` config for `dest_dir` and the begin message of a 0640
+/// file stamped 1600000000.
 #[cfg(unix)]
-fn success_attributes(dest_dir: &Path, keep_dirlinks: bool) -> (DiskCommitConfig, BeginMessage) {
+fn success_attributes(dest_dir: &Path) -> (DiskCommitConfig, BeginMessage) {
     let root = ::metadata::DestinationRoot::new(dest_dir.to_path_buf());
     let config = DiskCommitConfig {
         metadata_opts: Some(
             ::metadata::MetadataOptions::new()
                 .preserve_permissions(true)
                 .preserve_times(true)
-                .with_keep_dirlinks(keep_dirlinks)
                 .with_destination_root(Some(std::sync::Arc::new(root))),
         ),
         ..abort_partial_config(dest_dir)
@@ -2749,7 +2748,7 @@ fn attributes_reach_an_outside_temp_through_the_receivers_own_symlink() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let staging = fs::canonicalize(tmp.path()).expect("canon");
     let (dest_dir, target, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
-    let (config, begin) = success_attributes(&dest_dir, false);
+    let (config, begin) = success_attributes(&dest_dir);
 
     let failure = metadata::apply_file_metadata(&temp_path, &begin, &config, true);
 
@@ -2758,33 +2757,30 @@ fn attributes_reach_an_outside_temp_through_the_receivers_own_symlink() {
 }
 
 /// No attribute is set through another user's symlink in the `--temp-dir`
-/// path, with or without `--keep-dirlinks`, and the failure is rsync 3.5.2's
-/// stat line.
+/// path, and the failure is rsync 3.5.2's stat line.
 ///
 /// WHY: set_file_attrs() stats the temp through the ownership walk first and
-/// returns when that fails (rsync.c:537-544); `--keep-dirlinks` covers
-/// destination directories, not an operator's path.
+/// returns when that fails (rsync.c:537-544). `--keep-dirlinks` covers
+/// destination directories, not an operator's path, so it does not reach this
+/// step at all.
 #[cfg(unix)]
 #[test]
 fn attributes_do_not_reach_an_outside_temp_through_another_users_symlink() {
-    for keep_dirlinks in [false, true] {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let staging = fs::canonicalize(tmp.path()).expect("canon");
-        let (dest_dir, decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
-        let (config, begin) = success_attributes(&dest_dir, keep_dirlinks);
-        let before = mode_and_mtime(&decoy);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let (config, begin) = success_attributes(&dest_dir);
+    let before = mode_and_mtime(&decoy);
 
-        let failure = {
-            let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
-            metadata::apply_file_metadata(&temp_path, &begin, &config, true)
-        };
+    let failure = {
+        let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+        metadata::apply_file_metadata(&temp_path, &begin, &config, true)
+    };
 
-        let eloop =
-            logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
-        let line = format!("stat \"{}\" failed: {eloop}", temp_path.display());
-        assert_eq!(failure, Some((temp_path, line)));
-        assert_eq!(mode_and_mtime(&decoy), before, "-K {keep_dirlinks}");
-    }
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    let line = format!("stat \"{}\" failed: {eloop}", temp_path.display());
+    assert_eq!(failure, Some((temp_path, line)));
+    assert_eq!(mode_and_mtime(&decoy), before);
 }
 
 /// A received file whose `--temp-dir` becomes another user's symlink before
@@ -2807,7 +2803,7 @@ fn a_refused_commit_reports_the_failed_attribute_step_before_the_rename() {
     let tmpd = staging.join("tmpd");
     fs::create_dir(&dest_dir).unwrap();
     fs::create_dir(&tmpd).unwrap();
-    let (mut config, begin) = success_attributes(&dest_dir, false);
+    let (mut config, begin) = success_attributes(&dest_dir);
     config.temp_dir = Some(tmpd.clone());
 
     let (file_tx, file_rx) = crate::pipeline::spsc::channel(4);

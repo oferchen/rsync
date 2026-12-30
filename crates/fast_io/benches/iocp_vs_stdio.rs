@@ -60,9 +60,8 @@
 //!   only opt into IOCP for the very-large-file path
 //!   ([`IocpConfig::for_large_files`]).
 //! - IOCP regresses on the 4 KiB cell vs `bufwriter_64k`: expected and
-//!   acceptable; informs the [`IOCP_MIN_FILE_SIZE`] threshold in
-//!   `crates/fast_io/src/iocp/config.rs` (today 64 KiB) and the
-//!   automatic fallback in `writer_from_file`.
+//!   acceptable; informs whether small files should skip
+//!   [`IocpDiskBatch`] on the receiver, which has no size threshold.
 //!
 //! # CI gating
 //!
@@ -77,7 +76,6 @@
 //! [`IocpConfig`]: ../../src/iocp/config.rs
 //! [`IocpConfig::default`]: ../../src/iocp/config.rs
 //! [`IocpConfig::for_large_files`]: ../../src/iocp/config.rs
-//! [`IOCP_MIN_FILE_SIZE`]: ../../src/iocp/config.rs
 
 #[cfg(all(target_os = "windows", feature = "iocp"))]
 use std::fs::{File, OpenOptions};
@@ -99,9 +97,8 @@ use tempfile::TempDir;
 #[cfg(all(target_os = "windows", feature = "iocp"))]
 const FILE_COUNT: usize = 1000;
 
-/// Payload sizes. 4 KiB exercises the small-file path that the IOCP
-/// factory is supposed to skip via [`IOCP_MIN_FILE_SIZE`]; 64 KiB matches
-/// the default IOCP buffer; 1 MiB is the receiver-thread sweet spot for
+/// Payload sizes. 4 KiB exercises the small-file path; 64 KiB matches the
+/// default IOCP buffer; 1 MiB is the receiver-thread sweet spot for
 /// overlapped pipelining.
 #[cfg(all(target_os = "windows", feature = "iocp"))]
 const PAYLOAD_SIZES: [usize; 3] = [4 * 1024, 64 * 1024, 1024 * 1024];

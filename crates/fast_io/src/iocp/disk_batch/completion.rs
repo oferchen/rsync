@@ -12,8 +12,8 @@
 //! provisioning a limited-capacity volume.
 
 use std::io;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     ERROR_HANDLE_EOF, FALSE, RtlNtStatusToDosError, WAIT_TIMEOUT,
@@ -21,6 +21,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::IO::{GetQueuedCompletionStatusEx, OVERLAPPED_ENTRY};
 
 use crate::iocp::completion_port::CompletionPort;
+use crate::iocp::overlapped::OverlappedOp;
 
 /// Maximum entries dequeued by a single `GetQueuedCompletionStatusEx` call.
 ///
@@ -33,25 +34,11 @@ use crate::iocp::completion_port::CompletionPort;
 /// constant so a single drain call can reap the entire cohort.
 const COMPLETION_DRAIN_BATCH: usize = 64;
 
-/// Wait timeout for success-path completion drains, in milliseconds. On the
-/// success path the disk batch always knows how many completions are
-/// outstanding and every op the kernel accepted is guaranteed to post exactly
-/// one packet, so it waits indefinitely (`u32::MAX`) until every submitted
-/// write has been reaped.
+/// Wait timeout for completion drains, in milliseconds: none (`u32::MAX`). The
+/// disk batch always knows which operations are outstanding, and every one the
+/// kernel accepted posts exactly one packet. Giving up earlier would free a
+/// buffer that Windows can still read.
 const DRAIN_TIMEOUT_MS: u32 = u32::MAX;
-
-/// Per-wait timeout for the abort-drain path, in milliseconds. Bounds each
-/// individual `GetQueuedCompletionStatusEx` wait so the abort drain wakes up
-/// periodically to re-check the overall deadline instead of parking forever.
-const ABORT_DRAIN_WAIT_MS: u32 = 100;
-
-/// Overall wall-clock budget for the abort-drain path. On the error/abort
-/// path we are cleaning up residual outstanding ops whose completions the
-/// kernel *should* still post, but an unexpectedly wedged port or a miscounted
-/// residual would otherwise hang the disk-commit thread forever. Bounding the
-/// total wait converts a potential hang into a surfaced timeout while still
-/// giving the kernel ample time (seconds) to post the outstanding packets.
-const ABORT_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 
 /// Countdown for the test-only `WriteFile` fault injector. When non-zero,
 /// each submission decrements the counter; once it hits zero the next
@@ -299,65 +286,28 @@ pub(super) fn drain_completions(port: &CompletionPort, max: usize) -> io::Result
     }
 }
 
-/// Reaps exactly `outstanding` completion packets from the port, tolerating
-/// faulted completions, and returns the total bytes transferred across every
-/// reaped op.
+/// Ends a batch that failed: waits until every write that is still in flight has
+/// completed, and returns the bytes the successful ones wrote.
 ///
-/// Used only on the submission-error cleanup path: once one submission has
-/// failed synchronously the batch is doomed, but every op still in flight has
-/// already been accepted by the kernel and will post exactly one completion
-/// packet. Those packets must be reaped before the pinned `OverlappedOp`
-/// boxes are dropped, otherwise the kernel may still be writing into a freed
-/// buffer (use-after-free). Unlike [`drain_completions`], a faulted NTSTATUS
-/// on a completion is not propagated - it merely marks that op as done so the
-/// loop keeps waiting for the remaining outstanding ops. The caller returns
-/// the original submission error, so swallowing per-completion faults here
-/// does not hide the failure; it only guarantees the buffers outlive the
-/// kernel's writes. The returned byte count preserves partial progress the
-/// same way the success path does.
+/// Windows owns the buffer and the OVERLAPPED of every operation it accepted
+/// until it posts the completion packet, so nothing may be freed before. The
+/// wait has no limit, like the one of a batch that succeeds and like the
+/// `write()` of rsync. No packet is left behind for the next file, which shares
+/// the port.
 ///
-/// # Bounded wait
+/// The writes are not canceled: that could leave a hole in front of one that
+/// succeeded, and a kept partial file must be a prefix of the source as far as
+/// possible.
 ///
-/// Each `GetQueuedCompletionStatusEx` wait is capped at [`ABORT_DRAIN_WAIT_MS`]
-/// and the loop enforces an overall [`ABORT_DRAIN_BUDGET`] deadline. On the
-/// success path every accepted op is guaranteed to post a completion, but on
-/// this abort path a wedged completion port or a miscounted residual could
-/// otherwise park the disk-commit thread inside the wait forever. When the
-/// budget elapses with ops still outstanding the drain gives up, emits a
-/// throttled `tracing::warn!`, and returns the bytes reaped so far - the caller
-/// is already propagating the original abort error, so a bounded return
-/// converts a potential hang into a surfaced timeout without masking the
-/// primary failure.
-pub(super) fn drain_all_ignoring_completion_errors(
-    port: &CompletionPort,
-    outstanding: usize,
-) -> usize {
-    let deadline = Instant::now() + ABORT_DRAIN_BUDGET;
-    drain_all_ignoring_completion_errors_until(port, outstanding, deadline)
-}
-
-/// Deadline-bounded core of [`drain_all_ignoring_completion_errors`], split out
-/// so tests can drive a short deadline against a port that will never post a
-/// completion and assert the drain returns instead of hanging.
-fn drain_all_ignoring_completion_errors_until(
-    port: &CompletionPort,
-    mut outstanding: usize,
-    deadline: Instant,
-) -> usize {
+/// The caller surfaces the error that ended the batch; how a sibling ended only
+/// decides whether its bytes count.
+///
+/// If the port itself fails, the completions can no longer be observed. The
+/// operations that are left then keep their memory for the rest of the process.
+pub(super) fn reap_all(port: &CompletionPort, mut in_flight: Vec<Pin<Box<OverlappedOp>>>) -> usize {
     let mut bytes = 0usize;
-    while outstanding > 0 {
-        if Instant::now() >= deadline {
-            // The kernel still owes us `outstanding` completions but the budget
-            // is spent. Surface the timeout diagnostically; the caller returns
-            // the original abort error regardless.
-            tracing::warn!(
-                outstanding,
-                budget_ms = ABORT_DRAIN_BUDGET.as_millis() as u64,
-                "IOCP abort-drain timed out waiting for outstanding completions",
-            );
-            break;
-        }
-        let batch = outstanding.min(COMPLETION_DRAIN_BATCH);
+    while !in_flight.is_empty() {
+        let batch = in_flight.len().min(COMPLETION_DRAIN_BATCH);
         let mut entries: Vec<OVERLAPPED_ENTRY> = vec![zeroed_entry(); batch];
         let mut removed: u32 = 0;
         // SAFETY: `port.handle()` is owned by `port` and lives for the
@@ -369,44 +319,36 @@ fn drain_all_ignoring_completion_errors_until(
                 entries.as_mut_ptr(),
                 batch as u32,
                 &raw mut removed,
-                ABORT_DRAIN_WAIT_MS,
+                DRAIN_TIMEOUT_MS,
                 FALSE,
             )
         };
-
         if ok == FALSE {
-            let err = io::Error::last_os_error();
-            // Bounded-wait expiry with no entries: loop so the deadline check
-            // at the top can decide whether to keep waiting or give up. Any
-            // other failure means the port itself is unusable, so there is no
-            // way left to observe the remaining completions; stop to avoid
-            // spinning forever. This matches the pre-existing posture of the
-            // success path, where `drain_completions` also returns on such an
-            // error and the caller drops the in-flight queue.
-            if matches!(err.raw_os_error(), Some(c) if c as u32 == WAIT_TIMEOUT) {
-                continue;
-            }
-            break;
+            let error = io::Error::last_os_error();
+            tracing::warn!(
+                outstanding = in_flight.len(),
+                %error,
+                "IOCP port failed while writes were pending",
+            );
+            std::mem::forget(in_flight);
+            return bytes;
         }
 
-        let reaped = removed as usize;
-        if reaped == 0 {
-            continue;
-        }
-        for entry in entries.iter().take(reaped) {
-            if entry.lpOverlapped.is_null() {
+        for entry in entries.iter().take(removed as usize) {
+            let address = entry.lpOverlapped as usize;
+            let Some(index) = in_flight.iter().position(|op| op.address() == address) else {
                 continue;
-            }
-            // SAFETY: entry.lpOverlapped points at an OVERLAPPED we submitted;
-            // its pinned op is still alive in the caller's in-flight queue.
+            };
+            // SAFETY: the address is the OVERLAPPED of an op that `in_flight`
+            // still owns.
             #[allow(unsafe_code)]
             let internal = unsafe { (*entry.lpOverlapped).Internal };
+            in_flight.swap_remove(index);
             // Only credit bytes for completions that landed without a fault.
             if internal == 0 {
                 bytes += entry.dwNumberOfBytesTransferred as usize;
             }
         }
-        outstanding = outstanding.saturating_sub(reaped);
     }
     bytes
 }
@@ -447,6 +389,7 @@ mod tests {
     use windows_sys::Win32::Foundation::{
         ERROR_ACCESS_DENIED, ERROR_DISK_FULL, ERROR_OPERATION_ABORTED,
     };
+    use windows_sys::Win32::System::IO::{OVERLAPPED, PostQueuedCompletionStatus};
 
     // Common NTSTATUS values overlapped file I/O can surface, paired with the
     // Win32 error code the other writers (standard/io_uring) and upstream
@@ -478,33 +421,36 @@ mod tests {
         assert_eq!(err.raw_os_error(), Some(ERROR_DISK_FULL as i32));
     }
 
-    // The abort-drain must return once its deadline elapses instead of parking
-    // forever when the kernel never posts the outstanding completions. Drive a
-    // fresh port with a residual count but no submitted ops and an
-    // already-expired deadline. The deadline is the loop's only exit when
-    // nothing completes, so returning at all is the assertion: a loop that
-    // ignored it would hang until the test harness timeout.
-    #[test]
-    fn abort_drain_returns_on_deadline_instead_of_hanging() {
-        let port = CompletionPort::new(1).expect("create completion port");
-        let deadline = Instant::now()
-            .checked_sub(Duration::from_millis(1))
-            .unwrap();
-        let bytes = drain_all_ignoring_completion_errors_until(&port, 4, deadline);
-        assert_eq!(bytes, 0, "no completions were posted, so no bytes reaped");
+    /// Queues the packet Windows would post for `overlapped`.
+    fn post(port: &CompletionPort, bytes: u32, overlapped: *const OVERLAPPED) {
+        // SAFETY: the port is alive for the call and only stores the pointer;
+        // the test keeps the OVERLAPPED alive until the packet is reaped.
+        #[allow(unsafe_code)]
+        let ok =
+            unsafe { PostQueuedCompletionStatus(port.handle(), bytes, 0, overlapped.cast_mut()) };
+        assert_ne!(ok, FALSE, "post: {}", io::Error::last_os_error());
     }
 
-    // A deadline still in the future must also terminate: the drain waits in
-    // bounded slices, re-checks the deadline, and returns once it passes.
+    // An operation is freed when its own packet has arrived, not when as many
+    // packets have arrived as there are operations. Otherwise a packet of
+    // another operation would free a buffer that Windows still uses.
     #[test]
-    fn abort_drain_returns_after_a_future_deadline() {
+    fn reaping_matches_packets_by_address_and_counts_successes_only() {
         let port = CompletionPort::new(1).expect("create completion port");
-        let deadline = Instant::now() + Duration::from_millis(50);
-        let bytes = drain_all_ignoring_completion_errors_until(&port, 2, deadline);
-        assert_eq!(bytes, 0, "no completions were posted, so no bytes reaped");
-        assert!(
-            Instant::now() >= deadline,
-            "the drain waited for the deadline"
-        );
+        let other = OverlappedOp::new_write(0, b"other");
+        let written = OverlappedOp::new_write(0, b"done");
+        let mut failed = OverlappedOp::new_write(4, b"failed");
+        // SAFETY: only a field is changed; the operation is not moved.
+        #[allow(unsafe_code)]
+        unsafe {
+            (*failed.as_overlapped_ptr()).Internal = 0xC000_007F; // STATUS_DISK_FULL
+        }
+        post(&port, 5, &raw const other.overlapped);
+        post(&port, 6, &raw const failed.overlapped);
+        post(&port, 4, &raw const written.overlapped);
+
+        let bytes = reap_all(&port, vec![written, failed]);
+
+        assert_eq!(bytes, 4, "only the successful write of this batch counts");
     }
 }

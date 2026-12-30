@@ -126,19 +126,6 @@ impl MetadataOptions {
         self.destination_is_new
     }
 
-    /// Reports whether `--keep-dirlinks` is active.
-    ///
-    /// When this returns `true`, callers that would otherwise refuse to walk
-    /// through symlinked parents (e.g. the dirfd-anchored TOCTOU sandbox in
-    /// `fast_io::secure_chmod_at`) must bypass that guard, because the user
-    /// has explicitly opted into following dest-side symlinks-to-dirs.
-    ///
-    /// upstream: generator.c:2153 - `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`.
-    #[must_use]
-    pub const fn keep_dirlinks(&self) -> bool {
-        self.keep_dirlinks
-    }
-
     /// Returns `true` when at least one metadata preservation flag is active.
     ///
     /// When this returns `false`, `apply_metadata_with_cached_stat` is a no-op
@@ -196,17 +183,20 @@ impl MetadataOptions {
 
     /// How a path-based metadata apply resolves the destination's parent.
     ///
-    /// - `--keep-dirlinks`: the operator opted into following dest-side
-    ///   symlinked directories (`generator.c:2153`,
-    ///   `gen_entry_stat(fname, file, &sx.st, keep_dirlinks && is_dir)`), so the parent is
-    ///   resolved through the ambient namespace.
+    /// - `--insecure-links`, or a module's `insecure links`: the parent is
+    ///   resolved through the ambient namespace (`syscall.c:145-146`
+    ///   `secure_relpath_active()`).
     /// - Otherwise the op is anchored on a confined parent dirfd. When the
     ///   operator-named destination root is known, the path up to and
     ///   including it is operator territory and only the remainder is
     ///   confined - see [`crate::apply::ParentWalk::Confined`].
+    ///
+    /// `--keep-dirlinks` makes no difference here: the confined walk follows a
+    /// destination symlink that stays inside the tree, and upstream refuses the
+    /// others with it as well (`rsync.c:556` `held_dfd_for()`).
     pub(crate) fn parent_walk(&self) -> crate::apply::ParentWalk<'_> {
-        if self.keep_dirlinks() {
-            crate::apply::ParentWalk::Follow
+        if fast_io::confinement::session_optout_allowed() {
+            crate::apply::ParentWalk::Follow(self.destination_root.as_deref())
         } else {
             crate::apply::ParentWalk::Confined(self.destination_root.as_deref())
         }

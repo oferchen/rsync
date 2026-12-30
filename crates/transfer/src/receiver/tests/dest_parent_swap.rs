@@ -232,3 +232,101 @@ fn a_kept_symlink_that_moves_outside_is_refused_for_the_files_below() {
     assert_eq!(requested(), 0, "a symlink that leaves it is refused");
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
+
+/// The time an entry outside the destination has before a pass, and the one
+/// the sender asks for.
+const BAIT_TIME: i64 = 5_000_000;
+const SENT_TIME: i64 = 1_000_000;
+
+/// Creates the up-to-date entry `name` in `dir`: the passes then create nothing
+/// and only stamp it, so the attribute step alone decides what happens.
+fn plant_up_to_date(dir: &Path, name: &str) {
+    let path = dir.join(name);
+    if name == "link" {
+        symlink("target", &path).unwrap();
+    } else {
+        metadata::create_fifo_node_from_parts(&path, 0o600, false, false).unwrap();
+    }
+    let time = FileTime::from_unix_time(BAIT_TIME, 0);
+    test_support::file_times::set_symlink_file_times(&path, time, time).unwrap();
+}
+
+/// Runs the symlink and the special pass for `a/link` and `a/pipe` below
+/// `dest`, with the root the pipeline setup records. No sandbox is passed: it
+/// would refuse a swapped `a` before the attribute step is reached.
+fn stamp_below(dest: &Path, keep_dirlinks: bool) {
+    let mut link = FileEntry::new_symlink("a/link".into(), 0o777, "target".into());
+    let mut pipe = FileEntry::new_fifo("a/pipe".into(), 0o640);
+    link.set_mtime(SENT_TIME, 0);
+    pipe.set_mtime(SENT_TIME, 0);
+    let mut ctx = receiver(vec![link, pipe]);
+    ctx.config.flags.keep_dirlinks = keep_dirlinks;
+    ctx.destination_root = Some(std::sync::Arc::new(metadata::DestinationRoot::new(
+        dest.to_path_buf(),
+    )));
+    ctx.create_symlinks_in_range(0..1, dest, None, &mut TestDeletionWriter)
+        .unwrap();
+    ctx.create_specials_in_range(1..2, dest, None, None, None, &mut TestDeletionWriter)
+        .unwrap();
+}
+
+fn time_and_mode(path: &Path) -> (i64, u32) {
+    let meta = fs::symlink_metadata(path).unwrap();
+    (
+        test_support::file_times::mtime_of(&meta).unix_seconds(),
+        meta.permissions().mode() & 0o777,
+    )
+}
+
+/// Trusting the destination the operator typed must not extend below it: with
+/// `dest/a` swapped for a symlink out of the tree, the stamp of an entry in it
+/// is refused, with and without `--keep-dirlinks`.
+/// upstream: rsync.c:556 set_file_attrs() -> held_dfd_for().
+#[test]
+fn attributes_never_leave_the_tree_through_a_swapped_parent() {
+    for keep_dirlinks in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_sandbox, outside) = sandbox_then_swap(tmp.path());
+        plant_up_to_date(&outside, "link");
+        plant_up_to_date(&outside, "pipe");
+
+        stamp_below(&tmp.path().join("dest"), keep_dirlinks);
+
+        assert_eq!(
+            time_and_mode(&outside.join("link")).0,
+            BAIT_TIME,
+            "keep_dirlinks={keep_dirlinks}: a symlink outside the tree was re-timed"
+        );
+        assert_eq!(
+            time_and_mode(&outside.join("pipe")),
+            (BAIT_TIME, 0o600),
+            "keep_dirlinks={keep_dirlinks}: a FIFO outside the tree was changed"
+        );
+    }
+}
+
+/// Companion to the refusal above: the same pass does stamp the entries when
+/// `a` is intact, although the operator reached `dest` through a symlink.
+#[test]
+fn attributes_reach_entries_below_a_symlinked_destination_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("disk/dest/a");
+    fs::create_dir_all(&real).unwrap();
+    symlink(tmp.path().join("disk"), tmp.path().join("data")).unwrap();
+    plant_up_to_date(&real, "link");
+    plant_up_to_date(&real, "pipe");
+
+    stamp_below(&tmp.path().join("data/dest"), false);
+
+    assert_eq!(time_and_mode(&real.join("link")).0, SENT_TIME);
+    assert_eq!(time_and_mode(&real.join("pipe")), (SENT_TIME, 0o640));
+}
+
+/// `--chmod` leaves a symlink alone.
+/// upstream: flist.c:1244 `chmod_modes && !S_ISLNK(mode)`.
+#[test]
+fn chmod_does_not_reach_a_symlink() {
+    let mut ctx = receiver(Vec::new());
+    ctx.config.chmod = Some(metadata::ChmodModifiers::parse("g+w").unwrap());
+    assert!(ctx.symlink_metadata_options().chmod().is_none());
+}

@@ -24,7 +24,7 @@ Tracks WSD-3 under parent #3325 (Windows support depth series).
 
 | Feature | Status | Notes | Source file(s) |
 |---------|--------|-------|----------------|
-| IOCP completion port | Full | Async overlapped file reads/writes via `CreateIoCompletionPort` + `GetQueuedCompletionStatusEx`. Auto-sized depth (4 ops/CPU, clamped 8-64). Min file size 64 KB; smaller files use synchronous I/O. Linux equivalent: io_uring. | `crates/fast_io/src/iocp/` |
+| IOCP completion port | Full | Overlapped file writes on the receiver via `CreateIoCompletionPort` + `GetQueuedCompletionStatusEx`. Auto-sized depth (4 ops/CPU, clamped 8-64). Files are read with standard I/O. Linux equivalent: io_uring. | `crates/fast_io/src/iocp/` |
 | IOCP socket I/O | Full | `WSARecv`/`WSASend` with overlapped completion, shared pump thread with file I/O. Linux equivalent: io_uring socket_reader/socket_writer. | `crates/fast_io/src/iocp/socket.rs` |
 | TransmitFile (zero-copy) | Full | Synchronous `TransmitFile()` for file-to-socket DMA. Feature-gated (`transmitfile`). Falls back to `WSASend` on SMB/DFS/encrypted volumes. Linux equivalent: `sendfile(2)`. | `crates/fast_io/src/iocp/transmit_file.rs` |
 | CopyFileExW | Full | Kernel-level file copy with `COPY_FILE_NO_BUFFERING` for files > 4 MB. Bypasses system cache for large sequential transfers. Linux equivalent: `copy_file_range`. | `crates/fast_io/src/copy_file_ex.rs`, `crates/fast_io/src/platform_copy/dispatch.rs` |

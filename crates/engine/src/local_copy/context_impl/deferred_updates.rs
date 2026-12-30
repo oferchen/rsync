@@ -115,6 +115,7 @@ impl CopyContext<'_> {
             path_context,
             destination,
             source_attrs,
+            start_dir,
             #[cfg(all(unix, feature = "xattr"))]
             preserve_xattrs,
             #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -145,8 +146,9 @@ impl CopyContext<'_> {
                 // here.
                 pre_transfer_meta: None,
                 source_attrs: Some(source_attrs),
+                start_dir: Some(start_dir),
                 #[cfg(unix)]
-                fd: None, // No fd available for deferred updates
+                file: None, // No open file available for deferred updates
                 #[cfg(all(unix, feature = "xattr"))]
                 preserve_xattrs,
                 #[cfg(all(any(unix, windows), feature = "acl"))]

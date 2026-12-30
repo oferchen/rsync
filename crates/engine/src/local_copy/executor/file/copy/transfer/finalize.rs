@@ -75,6 +75,7 @@ pub(in crate::local_copy) fn finalize_guard_and_metadata(
                 },
                 destination_path,
                 context.take_entry_attrs(),
+                context.late_start_dir(),
                 #[cfg(all(unix, feature = "xattr"))]
                 preserve_xattrs,
                 #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -90,6 +91,8 @@ pub(in crate::local_copy) fn finalize_guard_and_metadata(
                 destination_path.display()
             );
             let cross_device = guard.commit()?;
+            #[cfg(all(test, target_os = "linux"))]
+            crate::local_copy::overrides::run_after_commit_hook(&destination_path);
             // After a cross-device commit the destination is a new inode created
             // by fs::copy - any open fd still refers to the now-unlinked temp
             // file. Invalidate it so metadata is applied via path-based syscalls
@@ -99,7 +102,7 @@ pub(in crate::local_copy) fn finalize_guard_and_metadata(
             if cross_device {
                 drop(writer_for_metadata.take());
             }
-            #[allow(unused_mut)] // REASON: mutated on unix for with_fd()
+            #[allow(unused_mut)] // REASON: mutated on unix for with_file()
             let mut params = FinalizeMetadataParams::new(
                 metadata,
                 metadata_options,
@@ -118,14 +121,13 @@ pub(in crate::local_copy) fn finalize_guard_and_metadata(
             .with_pre_transfer_meta(pre_transfer_meta);
             #[cfg(unix)]
             if let Some(ref w) = *writer_for_metadata {
-                use std::os::fd::AsFd;
-                params = params.with_fd(w.as_fd());
+                params = params.with_file(w);
             }
             context.apply_metadata_and_finalize(destination_path.as_path(), params)?;
             drop(writer_for_metadata.take());
         }
     } else {
-        #[allow(unused_mut)] // REASON: mutated on unix for with_fd()
+        #[allow(unused_mut)] // REASON: mutated on unix for with_file()
         let mut params = FinalizeMetadataParams::new(
             metadata,
             metadata_options,
@@ -144,8 +146,7 @@ pub(in crate::local_copy) fn finalize_guard_and_metadata(
         .with_pre_transfer_meta(pre_transfer_meta);
         #[cfg(unix)]
         if let Some(ref w) = *writer_for_metadata {
-            use std::os::fd::AsFd;
-            params = params.with_fd(w.as_fd());
+            params = params.with_file(w);
         }
         context.apply_metadata_and_finalize(destination, params)?;
         drop(writer_for_metadata.take());

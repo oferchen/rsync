@@ -61,6 +61,30 @@ where
     result
 }
 
+#[cfg(all(test, target_os = "linux"))]
+type AfterCommitHookFn = dyn FnOnce(&Path) + 'static;
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static AFTER_COMMIT_HOOK: RefCell<Option<Box<AfterCommitHookFn>>> =
+        const { RefCell::new(None) };
+}
+
+/// Lets a test change the file system once, right after the next written file
+/// got its final name and before its attributes are set.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn set_after_commit_hook(hook: impl FnOnce(&Path) + 'static) {
+    AFTER_COMMIT_HOOK.set(Some(Box::new(hook)));
+}
+
+/// Runs the hook of [`set_after_commit_hook`], if one is set.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn run_after_commit_hook(destination: &Path) {
+    if let Some(hook) = AFTER_COMMIT_HOOK.take() {
+        hook(destination);
+    }
+}
+
 /// Opens an alternate-basis copy source; in tests the open hook runs first.
 pub(super) fn open_alt_basis(source: &super::executor::AltCopySource) -> io::Result<fs::File> {
     #[cfg(test)]

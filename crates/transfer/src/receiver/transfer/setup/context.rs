@@ -482,17 +482,6 @@ impl ReceiverContext {
             .preserve_owner(self.config.flags.owner)
             .preserve_group(self.config.flags.group)
             .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-            // upstream: generator.c:2153 - `gen_entry_stat(fname, file, &sx.st,
-            // keep_dirlinks && is_dir)` follows a destination symlink-to-dir
-            // at stat time instead of rejecting it. The
-            // `chmod_path_honoring_keep_dirlinks` helper in
-            // `crates/metadata/src/apply/permissions.rs` consults this flag
-            // to route past the dirfd sandbox when the symlinked parent
-            // would otherwise surface `ELOOP`/`ENOTDIR`. Without this the
-            // SSH receiver runs with `keep_dirlinks: false` even when the
-            // client sent `K` in the compact flag string, breaking the
-            // `symlink-dirlink-basis` regression test.
-            .with_keep_dirlinks(self.config.flags.keep_dirlinks)
             // upstream: clientserver.c:1242-1243 - `fake super = yes` on the
             // daemon module forces fake-super metadata storage on the receiver
             // (ownership and special-file metadata go to user.rsync.%stat
@@ -526,6 +515,25 @@ impl ReceiverContext {
             // daemon uploads (upstream regression #829 / daemon-groupmap-wild).
             .with_user_mapping(self.config.user_mapping.clone())
             .with_group_mapping(self.config.group_mapping.clone())
+            // upstream: main.c:810 change_dir(dest_path) follows the operator's
+            // path once and every later name is relative to it. Without the
+            // root the applier confines the whole path and refuses a symlink
+            // the operator put above the destination.
+            .with_destination_root(self.destination_root.clone())
+    }
+
+    /// The options for a symlink, device or special file, which the generator
+    /// creates and stamps itself.
+    ///
+    /// They are the receiver's own options without `--chmod`. The list here
+    /// merges the client's with the module's `incoming chmod`, and a device or
+    /// special file needs the two apart: without `--perms` an existing entry
+    /// keeps its own bits and only the module's list changes them
+    /// (flist.c:1244-1245, generator.c:2375-2378, rsync.c:659-660). A symlink
+    /// takes neither.
+    #[cfg(any(unix, windows))]
+    pub(in crate::receiver) fn non_regular_metadata_options(&self) -> MetadataOptions {
+        self.build_metadata_options().with_chmod(None)
     }
 
     /// Collapses `..` and strips the daemon module root, yielding the name the
@@ -813,8 +821,6 @@ impl ReceiverContext {
         let checksum_algorithm = checksum_factory.signature_algorithm();
         let checksum_length = PHASE1_CHECKSUM_LENGTH;
 
-        let metadata_opts = self.build_metadata_options();
-
         let dest_arg = self.config.args.first();
         let trailing_slash = dest_arg.is_some_and(|arg| dest_arg_has_trailing_slash(arg));
         let dest = dest_arg.map_or_else(|| PathBuf::from("."), PathBuf::from);
@@ -1019,7 +1025,8 @@ impl ReceiverContext {
             Some(sandbox) => destination_root.sharing_held(sandbox.held_dir()),
             None => destination_root,
         };
-        let metadata_opts = metadata_opts.with_destination_root(Some(Arc::new(destination_root)));
+        self.destination_root = Some(Arc::new(destination_root));
+        let metadata_opts = self.build_metadata_options();
 
         if self.config.connection.iconv.is_some() {
             let names = self.wire_names(Some(&dest_dir));

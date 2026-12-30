@@ -64,14 +64,14 @@ fn execute_with_remove_source_files_preserves_unchanged_source() {
 fn execute_file_replaces_directory_when_force_enabled() {
     let temp = create_tempdir();
     let source = temp.path().join("source.txt");
-    let destination = temp.path().join("target");
+    let destination = temp.path().join("target").join("source.txt");
 
     fs::write(&source, b"replacement").expect("write source");
     fs::create_dir_all(&destination).expect("create conflicting directory");
 
     let operands = vec![
         source.into_os_string(),
-        destination.clone().into_os_string(),
+        temp.path().join("target").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 

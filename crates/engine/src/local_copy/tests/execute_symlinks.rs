@@ -33,10 +33,11 @@ fn execute_symlink_replaces_directory_when_force_enabled() {
 
     let link = temp.path().join("link");
     symlink(&target, &link).expect("create link");
-    let dest_link = temp.path().join("dest-link");
+    let dest_root = temp.path().join("dest");
+    let dest_link = dest_root.join("link");
     fs::create_dir_all(&dest_link).expect("create conflicting directory");
 
-    let operands = vec![link.into_os_string(), dest_link.clone().into_os_string()];
+    let operands = vec![link.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()

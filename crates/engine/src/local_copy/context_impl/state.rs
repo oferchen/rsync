@@ -74,6 +74,12 @@ impl<'a> CopyContext<'a> {
             source_roots: fast_io::SourceRoots::new(),
             #[cfg(unix)]
             files_from_base: None,
+            #[cfg(unix)]
+            held_start: None,
+            #[cfg(unix)]
+            late_start: None,
+            start_dir: StartDir::default(),
+            late_start_dirs: HashSet::new(),
             safety_depth_offset: 0,
             use_buffer_pool: true,
             buffer_pool,
@@ -466,29 +472,126 @@ impl<'a> CopyContext<'a> {
         }
         self.source_roots.held_root(path)?.err()
     }
-    /// The directory and leaf name to remove `source` by: resolved beneath the
-    /// held operand directory, or beneath the working directory (`/` for an
-    /// absolute path) when the operand has none.
+
+    /// Enters the directory that the names of the operand `source` start at.
     ///
-    /// upstream: `sender.c:86-207` `secure_sender_parent_fd()`.
+    /// Its files are removed from there. Their own directory is no starting
+    /// point, as the name can lead to it through a symlink that leaves the
+    /// source.
+    ///
+    /// upstream: `flist.c:2951-2965`, `:3006-3014`.
+    #[cfg(unix)]
+    pub(in crate::local_copy) fn enter_start_dir(&mut self, source: &SourceSpec) {
+        let listed = self.filesfrom_owner_walk_active();
+        let path = source
+            .dot_dir_anchor()
+            .or_else(|| (!source.path().is_absolute()).then(|| PathBuf::from(".")))
+            .filter(|_| {
+                self.remove_source_files_enabled()
+                    && (listed || self.options.sender_half().relative_paths_enabled())
+            });
+        if self.start_dir.0.as_deref() == path.as_deref() {
+            return;
+        }
+        self.start_dir = StartDir(path.map(Arc::from));
+        // `set_files_from_base()` holds the directory of a list.
+        self.held_start = self
+            .start_dir
+            .0
+            .as_ref()
+            .filter(|_| !listed)
+            .map(|path| HeldStart::enter(path, false));
+    }
+
+    /// Where the names of the current operand start.
+    pub(in crate::local_copy) fn start_dir(&self) -> StartDir {
+        self.start_dir.clone()
+    }
+
+    /// The name `source` has in the file list. `record_path` lacks the leading
+    /// slash that an absolute `--relative` name keeps.
+    ///
+    /// upstream: `flist.c:2964-2965`.
+    pub(in crate::local_copy) fn listed_name<'p>(
+        &self,
+        source: &'p Path,
+        start: &StartDir,
+        record_path: Option<&'p Path>,
+    ) -> &'p Path {
+        let absolute = start.0.is_none()
+            && source.is_absolute()
+            && self.options.sender_half().relative_paths_enabled();
+        record_path.filter(|_| !absolute).unwrap_or(source)
+    }
+
+    /// The start directory of the current operand, to be stored with a removal
+    /// at the end of the run. Each distinct path is stored once.
+    pub(in crate::local_copy) fn late_start_dir(&mut self) -> StartDir {
+        let Some(path) = &self.start_dir.0 else {
+            return StartDir::default();
+        };
+        if let Some(known) = self.late_start_dirs.get(path) {
+            return StartDir(Some(Arc::clone(known)));
+        }
+        self.late_start_dirs.insert(Arc::clone(path));
+        self.start_dir.clone()
+    }
+
+    /// The directory and leaf name to remove `source` by. `start` is the start
+    /// directory of its own operand, which need not be the current one; a
+    /// directory that is no longer held is entered again.
+    ///
+    /// upstream: `flist.c:678-719` `change_pathname()`, and
+    /// `sender.c:86-207` `secure_sender_parent_fd()`.
     #[cfg(unix)]
     pub(in crate::local_copy) fn source_removal_parent(
-        &self,
+        &mut self,
         source: &Path,
-    ) -> io::Result<(std::os::fd::OwnedFd, std::ffi::OsString)> {
+        start: &StartDir,
+    ) -> Result<(std::os::fd::OwnedFd, OsString), RemovalParentError> {
         use std::os::fd::AsFd;
-        if let Some(base) = self.files_from_base() {
-            return base.parent_of(source);
+        if let Some(path) = &start.0 {
+            if let Some(base) = self.files_from_base().filter(|base| base.path() == &**path) {
+                return Ok(base.parent_of(source)?);
+            }
+            let change_dir = |error| RemovalParentError::ChangeDir(Arc::clone(path), error);
+            if self.start_dir.0.as_ref() == Some(path)
+                && let Some(held) = &self.held_start
+            {
+                let held = held.as_ref().map_err(|error| {
+                    change_dir(
+                        error
+                            .raw_os_error()
+                            .map_or_else(|| error.kind().into(), io::Error::from_raw_os_error),
+                    )
+                })?;
+                return Ok(held.parent_of(source)?);
+            }
+            // Forgotten when it cannot be entered, so the next file tries again.
+            let late = match self.late_start.take() {
+                Some(late) if late.path == *path => late,
+                _ => HeldStart::enter(path, self.filesfrom_owner_walk_active())
+                    .map_err(change_dir)?,
+            };
+            let parent = late.parent_of(source);
+            self.late_start = Some(late);
+            return Ok(parent?);
         }
-        if let Some(held) = self.source_roots.held_root(source) {
+        if !self.options.sender_half().relative_paths_enabled()
+            && let Some(held) = self.source_roots.held_root(source)
+        {
             let held = held?;
-            return fast_io::source_parent_beneath(held.anchor.as_fd(), &held.relative);
+            return Ok(fast_io::source_parent_beneath(
+                held.anchor.as_fd(),
+                &held.relative,
+            )?);
         }
-        match source.strip_prefix("/") {
-            Ok(relative) => fast_io::EnteredDir::enter(Path::new("/"))?.parent_of(relative),
-            Err(_) => fast_io::EnteredDir::enter(Path::new("."))?.parent_of(source),
+        if source.is_absolute() {
+            return Ok(fast_io::absolute_source_parent(source)?);
         }
+        Ok(fast_io::EnteredDir::enter(Path::new("."))?.parent_of(source)?)
     }
+
     /// Returns the source-tree confinement anchor for the current operand.
     pub(in crate::local_copy) fn source_anchor(&self) -> Option<&Path> {
         self.source_anchor.as_deref()
@@ -624,14 +727,16 @@ impl<'a> CopyContext<'a> {
             path_context,
             pre_transfer_meta,
             source_attrs,
+            start_dir,
             #[cfg(unix)]
-            fd,
+            file,
             #[cfg(all(unix, feature = "xattr"))]
             preserve_xattrs,
             #[cfg(all(any(unix, windows), feature = "acl"))]
             preserve_acls,
         } = params;
         let source_attrs = source_attrs.unwrap_or_else(|| self.take_entry_attrs());
+        let start_dir = start_dir.unwrap_or_else(|| self.start_dir.clone());
         let opened = source_attrs.opened;
         #[cfg(not(unix))]
         let _ = pre_transfer_meta;
@@ -663,36 +768,40 @@ impl<'a> CopyContext<'a> {
         // the steps below share one result.
         #[cfg(unix)]
         let attrs = (|| {
+            use std::os::fd::AsFd;
+
             ::metadata::apply_dest_mode_pre_transfer(
                 destination,
                 metadata,
                 &metadata_options,
                 pre_transfer_meta,
+                file,
             )?;
 
-            // Use fd-based metadata operations when an open fd is available (Unix).
+            // Use fd-based metadata operations when the open file is available (Unix).
             // Stat the destination first to skip redundant chown/chmod/utimensat
             // when values already match - upstream rsync.c:set_file_attrs() does the
             // same comparison before calling chown/chmod.
             {
-                if let Some(fd) = fd {
-                    if let Ok(existing) = fast_io::destination_at::metadata(destination) {
+                let existing = ::metadata::written_file_metadata(destination, file);
+                if let Some(file) = file {
+                    if let Ok(existing) = existing {
                         ::metadata::apply_file_metadata_with_fd_if_changed(
                             destination,
                             metadata,
                             &existing,
                             &metadata_options,
-                            fd,
+                            file,
                         )
                     } else {
                         ::metadata::apply_file_metadata_with_fd(
                             destination,
                             metadata,
                             &metadata_options,
-                            fd,
+                            file.as_fd(),
                         )
                     }
-                } else if let Ok(existing) = fast_io::destination_at::metadata(destination) {
+                } else if let Ok(existing) = existing {
                     // Mirror the fd branch: hand the chain the destination's
                     // current stat. The `--chmod` dest_mode() composition (which
                     // `apply_dest_mode_pre_transfer` above already stamped) then
@@ -776,6 +885,7 @@ impl<'a> CopyContext<'a> {
             destination,
             metadata,
             opened,
+            &start_dir,
             relative,
             file_type,
         )?;

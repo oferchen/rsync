@@ -267,7 +267,7 @@ awk '!/^#/ && $2=="fail" {print $1}' tools/ci/upstream-3.5.2-expect.*.txt | sort
 | Devices, FIFOs (`-D`) | ✓ | ✓ | ✗ | |
 | Sparse files (`-S`) | ✓ | ✓ | ⚠ | On Windows only a local copy marks the file sparse. |
 | Daemon (`--daemon`) | ✓ | ✓ | ✗ | |
-| Async I/O | ✓ io_uring | ✗ | ⚠ IOCP | IOCP serves receiver writes and sender reads of 1 MiB and more, not sockets ([path map](docs/audits/windows-io-path-map.md)). |
+| Async I/O | ✓ io_uring | ✗ | ⚠ IOCP | IOCP serves receiver writes, not reads or sockets ([path map](docs/audits/windows-io-path-map.md)). |
 | Reflink / clone | ✓ `FICLONE` | ✓ `clonefile` | ⚠ ReFS only | |
 | Optimized copy | ✓ `copy_file_range` | ✓ `fcopyfile` | ✓ `CopyFileExW` | Each falls back to standard I/O. |
 

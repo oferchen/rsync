@@ -81,8 +81,11 @@ pub(in crate::receiver) fn dest_chmod(
     fast_io::fchmodat_via_sandbox_or_fallback(sandbox, dest_dir, relative, path, mode, true)
 }
 
-/// Set the mtime of the destination entry `path` through the sandbox,
+/// Set the mtime of the destination directory `path` through the sandbox,
 /// leaving its atime alone (upstream: syscall.c `do_utimensat_at()`).
+///
+/// Only the destination root is followed: below it a symlink kept by
+/// `--keep-dirlinks` gets the time itself (upstream: util1.c:126 `set_times()`).
 #[cfg(unix)]
 pub(in crate::receiver) fn dest_set_mtime(
     sandbox: Option<&fast_io::DirSandbox>,
@@ -98,7 +101,7 @@ pub(in crate::receiver) fn dest_set_mtime(
         path,
         None,
         Some(mtime),
-        true,
+        relative.as_os_str().is_empty(),
     )
 }
 

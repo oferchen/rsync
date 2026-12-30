@@ -1477,16 +1477,10 @@ impl GeneratorContext {
     /// (`stream_whole_file_transfer`, with its 256 KB staging buffer and
     /// `read_exact` calls) manages its own read buffer.
     ///
-    /// On Windows a file of 1 MB or more is read through the IOCP overlapped
-    /// reader, which needs its own overlapped handle and so opens the path
-    /// itself; Windows has no device sources to guard against and no
-    /// `O_NOFOLLOW` policy to bypass.
-    ///
     /// # NSV-1
     ///
-    /// Returns the concrete source `RawFd` alongside the reader (Unix only);
-    /// the IOCP reader owns its handle, so that arm yields `None`. The fd is
-    /// purely informational here - the byte stream is identical.
+    /// Returns the concrete source `RawFd` alongside the reader (Unix only).
+    /// The fd is purely informational here - the byte stream is identical.
     ///
     /// # Upstream Reference
     ///
@@ -1495,28 +1489,7 @@ impl GeneratorContext {
     pub(crate) fn open_source_unbuffered(
         &self,
         path: &std::path::Path,
-        file_size: u64,
     ) -> std::io::Result<(Box<dyn std::io::Read>, Option<SourceFd>, OpenedSource)> {
-        #[cfg(target_os = "windows")]
-        {
-            // 1 MB threshold: completion-port setup has fixed overhead that
-            // only pays off for larger reads.
-            const IOCP_READ_THRESHOLD: u64 = 1024 * 1024;
-            if !self.config.write.open_noatime
-                && file_size >= IOCP_READ_THRESHOLD
-                && self.config.write.io_uring_policy != fast_io::IoUringPolicy::Disabled
-                && let Ok(r) = fast_io::iocp_reader_from_path(path, fast_io::IocpPolicy::Auto)
-            {
-                let opened = OpenedSource {
-                    size: file_size,
-                    inode: None,
-                };
-                return Ok((Box::new(r), None, opened));
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        let _ = file_size;
-
         let mut f = self.source_open().open(path)?;
         let opened = self.fstat_source_guard(&mut f)?;
         #[cfg(unix)]

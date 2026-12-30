@@ -267,8 +267,11 @@ impl CopyContext<'_> {
                 );
                 self.settle_set_file_attrs(role, applied)?;
             } else {
-                let applied =
-                    apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options);
+                let applied = ::metadata::apply_backup_metadata(
+                    &backup_path,
+                    &source_meta,
+                    &metadata_options,
+                );
                 self.settle_set_file_attrs(role, applied)?;
                 // upstream: backup.c:880-885 - the copy tier reads the
                 // PRE-IMAGE's access ACL off the source leaf (`get_acl_fdat`)
@@ -438,6 +441,14 @@ impl CopyContext<'_> {
                     crate::local_copy::full_fname(root)
                 )
             }
+            Some((CommitOp::BackupMkdir, dir)) => {
+                format!(
+                    "backup mkdir {} failed",
+                    dir.strip_prefix(self.destination_root())
+                        .unwrap_or(dir)
+                        .display()
+                )
+            }
             Some((_, existing)) => {
                 let backup = commit_op_destination(error).unwrap_or(existing);
                 format!(
@@ -466,19 +477,14 @@ impl CopyContext<'_> {
         use crate::commit_failure::{commit_op_destination, commit_op_failure};
 
         let failure = error.into_commit_failure()?;
-        let line = commit_op_failure(&failure).and_then(|(op, operand)| {
+        if let Some((op, operand)) = commit_op_failure(&failure) {
             let backup = commit_op_destination(&failure);
-            op.failure_line(
+            logging::escape::eprint_terminal_line(&op.skipped_backup_line(
                 &crate::local_copy::full_fname(operand),
                 backup.map(|path| path.strip_prefix(self.destination_root()).unwrap_or(path)),
                 &crate::local_copy::upstream_io_error(&failure),
-                None,
-            )
-        });
-        let Some(line) = line else {
-            return Err(LocalCopyError::backup_dir_failed());
-        };
-        logging::escape::eprint_terminal_line(&line);
+            ));
+        }
         self.record_create_error();
         Ok(())
     }
@@ -591,7 +597,7 @@ impl CopyContext<'_> {
         {
             let metadata_options = self.metadata_options();
             let applied =
-                apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options);
+                ::metadata::apply_backup_metadata(&backup_path, &source_meta, &metadata_options);
             self.settle_set_file_attrs("generator", applied)?;
             // upstream: generator.c:2922 copy_xattrs() under --fake-super
             // re-records the source stat in `user.rsync.%stat`; no-op otherwise.

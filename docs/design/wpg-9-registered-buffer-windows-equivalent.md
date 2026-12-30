@@ -1,5 +1,7 @@
 # WPG-9 - registered-buffer equivalent on Windows (file side)
 
+> **Note:** `IocpReader`, its factory and `IOCP_MIN_FILE_SIZE` were removed after this was written (#9823). The sender reads files with standard I/O on every platform.
+
 Audit-only design for the P0 headline gap surfaced by WPG-7.c row 1:
 `IORING_OP_READ_FIXED` / `IORING_OP_WRITE_FIXED` have no direct Win32
 peer for **file** handles. RIO covers sockets only. This document

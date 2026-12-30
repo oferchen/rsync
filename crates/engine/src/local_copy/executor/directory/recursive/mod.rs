@@ -769,7 +769,7 @@ fn copy_directory_recursive_inner(
     // here or every write into it fails EACCES; apply_final_directory_metadata
     // re-lands the strict mode after the contents and touch_up_dirs restores
     // it last (generator.c:3089-3090).
-    if !context.mode().is_dry_run() {
+    if !metadata_applied_early && !context.mode().is_dry_run() {
         keep_preexisting_directory_writable(context, destination, metadata, dir_pre_transfer);
     }
 
@@ -814,7 +814,7 @@ fn copy_directory_recursive_inner(
             &mut ensure_directory,
             root_device,
         )
-        .or_else(|error| error.report_commit_failure(context.destination_root()));
+        .map_err(|error| error.report_commit_failure(context.destination_root()));
         match result {
             Ok(entry_kept) => {
                 if entry_kept {

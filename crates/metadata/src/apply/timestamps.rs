@@ -19,17 +19,14 @@ use std::os::fd::BorrowedFd;
 /// `None` in a slot maps to `UTIME_OMIT` (leave that timestamp unchanged).
 /// `follow_symlinks = false` selects `AT_SYMLINK_NOFOLLOW` for the leaf.
 ///
-/// When `--keep-dirlinks` is inactive (Unix), resolves the parent through
-/// [`super::confined_parent`] and anchors the `utimensat` on that dirfd so a symlink
-/// swapped into a receiver-created ancestor directory cannot redirect the
-/// write outside the module. Mirrors the chmod/chown symlink-race cutovers.
+/// On Unix, resolves the parent through [`super::confined_parent`] and anchors
+/// the `utimensat` on that dirfd so a symlink swapped into a receiver-created
+/// ancestor directory cannot redirect the write outside the module. Mirrors the
+/// chmod/chown symlink-race cutovers.
 ///
-/// When `--keep-dirlinks` is active the user opted into following dest-side
-/// symlinked directories, so the sandbox refusal is wrong: fall back to an
-/// open-free `utimensat(AT_FDCWD, ...)` that resolves symlinked parents
-/// through the ambient namespace like upstream `generator.c:2153`'s
-/// `gen_entry_stat()`. The syscall never opens the node, so a peerless FIFO cannot
-/// block it.
+/// Under `--insecure-links` the path is resolved as it is written, with an
+/// open-free `utimensat(AT_FDCWD, ...)`. The syscall never opens the node, so a
+/// peerless FIFO cannot block it.
 /// upstream: rsync.c:set_file_attrs()/util1.c:set_times() apply times through
 /// utimensat on the path (never opening the node); rsync 3.4.3+ resolves under
 /// the module dirfd (CVE-2026-29518).
@@ -58,6 +55,19 @@ fn set_times_via(
         );
     }
     fast_io::set_path_times(destination, atime, mtime, follow_symlinks)
+}
+
+/// Sets the mtime of a directory entry, following only the destination root.
+pub(super) fn set_directory_mtime(
+    destination: &Path,
+    mtime: FileTime,
+    parent_walk: super::ParentWalk<'_>,
+) -> std::io::Result<()> {
+    let follow = parent_walk.names_root(destination);
+    // Windows sets the time by path, so the parent is checked here.
+    #[cfg(windows)]
+    let destination = &*fast_io::destination_at::resolve_entry(destination)?;
+    set_times_via(destination, None, Some(mtime), follow, parent_walk, None)
 }
 
 /// Non-Unix counterpart to [`set_times_via`] using the [`filetime`] crate.
@@ -388,8 +398,14 @@ fn set_entry_times(
     context: &'static str,
     parent_dirfd: super::ParentDirFd<'_>,
 ) -> Result<(), MetadataError> {
-    // A symlink entry never lends its times to the file the link points at.
-    let no_follow = entry.is_device() || entry.is_special() || entry.is_symlink();
+    // Below the root a directory name is a symlink only under --keep-dirlinks,
+    // and upstream leaves the directory behind it alone. A symlink entry never
+    // lends its times to the file the link points at.
+    // upstream: util1.c:126 set_times()
+    let no_follow = entry.is_device()
+        || entry.is_special()
+        || entry.is_symlink()
+        || (entry.is_dir() && !parent_walk.names_root(destination));
     // upstream: rsync.c:751-752 - `atime = None` reproduces ATTRS_SKIP_ATIME,
     // leaving the destination's access time untouched (UTIME_OMIT). Special
     // files take the `AT_SYMLINK_NOFOLLOW` leaf (open-free node timestamping).
@@ -887,5 +903,52 @@ mod crtime_macos_tests {
             target_after, target_before,
             "FSOPT_NOFOLLOW must leave the target's crtime unchanged"
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::os::windows::fs::symlink_dir;
+
+    /// The final time of a directory must not land behind a link that leaves
+    /// the destination: a path through the link is refused, and at the link's
+    /// own name the link itself gets the time.
+    ///
+    /// upstream: syscall.c:3506-3580 `ds_descend()`
+    #[test]
+    fn a_directory_time_is_not_set_behind_a_leaving_link() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("dst");
+        let inside = root.join("real").join("d");
+        let outside = temp.path().join("out").join("d");
+        for dir in [&inside, &outside] {
+            fs::create_dir_all(dir).expect("directory");
+        }
+        symlink_dir(r"..\out", root.join("link")).expect("link");
+        fast_io::confinement::set_entered_destination(&root).expect("enter");
+        let modified = |dir: &Path| fast_io::modified_filetime(&fs::metadata(dir).expect("stat"));
+        let before = modified(&outside);
+        let time = FileTime::from_unix_time(1_000_000_000, 0);
+        let options = MetadataOptions::new();
+
+        let link = root.join("link");
+        let target = temp.path().join("out");
+        let target_before = modified(&target);
+
+        let refused = crate::set_directory_mtime(&link.join("d"), time, &options);
+        let stamped = crate::set_directory_mtime(&link, time, &options);
+        let allowed = crate::set_directory_mtime(&inside, time, &options);
+        fast_io::confinement::clear_entered_destination();
+
+        let error = refused.expect_err("behind the link");
+        assert!(fast_io::is_symlink_refusal(&error), "{error}");
+        assert_eq!(modified(&outside), before);
+        stamped.expect("the link itself");
+        assert_eq!(modified(&target), target_before);
+        let own = fs::symlink_metadata(&link).expect("stat the link");
+        assert_eq!(fast_io::modified_filetime(&own), time);
+        allowed.expect("inside");
+        assert_eq!(modified(&inside), time);
     }
 }

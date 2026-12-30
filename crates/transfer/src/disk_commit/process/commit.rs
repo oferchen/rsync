@@ -213,9 +213,9 @@ pub(super) fn commit_file(
         // The staging dir is created 0700 (util1.c:1747 `do_mkdir_at(dir,
         // 0700)`), not ACCESSPERMS like the backup-dir parents (backup.c:412).
         if let Some(parent) = staging_path.parent() {
-            // upstream: receiver.c:1479-1485 - a staging dir that cannot be
-            // made discards this file with a plain FERROR line and the run
-            // goes on.
+            // upstream: rsync 3.5.3 receiver.c recv_files() - a staging dir
+            // that cannot be made discards this file with an FERROR_XFER line
+            // and the run goes on.
             let tag_partial_dir = |e| {
                 crate::temp_guard::attach_commit_op_between(
                     crate::temp_guard::CommitOp::PartialDir,
@@ -1036,16 +1036,14 @@ pub(super) fn is_cross_device(e: &io::Error) -> bool {
 /// sibling `apply_backup_dir_attrs()` on the engine's backup-parent path, and
 /// the engine's own local-copy backup sites, which already do this.
 ///
-/// The apply itself is confined: `metadata::apply` issues
-/// `fast_io::secure_{chmod,chown,utimes}_at`, which re-resolve the parent per
-/// call, so nothing here re-opens `backup_path` with libc path resolution.
+/// The apply itself is confined, see [`metadata::apply_backup_metadata`].
 fn apply_copied_backup_metadata(
     backup_path: &Path,
     source_meta: &fs::Metadata,
     env: BackupEnv<'_>,
 ) {
     let options = env.metadata_opts.cloned().unwrap_or_default();
-    let _ = metadata::apply_file_metadata_with_options(backup_path, source_meta, &options);
+    let _ = metadata::apply_backup_metadata(backup_path, source_meta, &options);
 }
 
 fn backup_rename_or_copy(old_path: &Path, new_path: &Path, env: BackupEnv<'_>) -> io::Result<bool> {
@@ -1378,11 +1376,8 @@ fn backup_hardlink_tier(env: BackupEnv<'_>, old_path: &Path, new_path: &Path) ->
 /// alongside the destination, whose parent already exists, so upstream runs no
 /// `copy_valid_path` (backup.c:487) and a plain create suffices.
 ///
-/// A failure to make the `--backup-dir` itself is tagged
-/// [`CommitOp::BackupDir`](crate::temp_guard::CommitOp::BackupDir): upstream's
-/// `get_backup_name()` makes that directory with `make_path()` and returns NULL
-/// without a message when it cannot (backup.c:498-500), so the run ends on the
-/// exit line alone.
+/// A directory that cannot be made is tagged by
+/// [`attach_backup_mkdir`](crate::temp_guard::attach_backup_mkdir).
 fn create_backup_path_parents(
     parent: &Path,
     backup_config: &BackupConfig,
@@ -1391,11 +1386,6 @@ fn create_backup_path_parents(
     match backup_config.backup_dir.as_deref() {
         Some(backup_dir) => {
             let metadata_opts = env.metadata_opts.cloned().unwrap_or_default();
-            // Built only after a failure, so a successful backup pays nothing.
-            // `join` keeps an absolute `backup_dir` as is, like the helper's
-            // own resolution of the root.
-            let backup_root = || backup_config.dest_dir.join(backup_dir);
-            let mut root_failed = false;
             create_backup_dir_parents(
                 &backup_config.dest_dir,
                 backup_dir,
@@ -1404,22 +1394,14 @@ fn create_backup_path_parents(
                 &metadata_opts,
                 &backup_config.dir_cache,
                 |path| {
-                    let created = create_dir_all_sandboxed(env, path, 0o777);
-                    root_failed |= created.is_err() && path == backup_root();
-                    created
+                    create_dir_all_sandboxed(env, path, 0o777).map_err(|error| {
+                        // `join` keeps an absolute `backup_dir` as is, like the
+                        // helper's own resolution of the root.
+                        let backup_root = backup_config.dest_dir.join(backup_dir);
+                        crate::temp_guard::attach_backup_mkdir(&backup_root, path, error)
+                    })
                 },
             )
-            .map_err(|error| {
-                if root_failed {
-                    crate::temp_guard::attach_commit_op(
-                        crate::temp_guard::CommitOp::BackupDir,
-                        &backup_root(),
-                        error,
-                    )
-                } else {
-                    error
-                }
-            })
         }
         None if dest_exists(env, parent) => Ok(()),
         None => create_dir_all_sandboxed(env, parent, 0o777),

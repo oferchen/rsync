@@ -118,7 +118,7 @@ use context::DeletePassDir;
 pub(crate) use context::{
     CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, EntryParent,
     FinalizeMetadataParams, InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext,
-    SourceAttrs,
+    RemovalParentError, SourceAttrs, StartDir,
 };
 
 #[allow(unused_imports)] // REASON: convenience re-export; not all items used in every module

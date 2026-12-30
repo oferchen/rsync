@@ -1,9 +1,12 @@
-//! One stat of the opened source per file on a local copy.
+//! Two stats of an open file per file on a local copy: the source, and the
+//! file that was written.
 //!
 //! upstream: `sender.c:790` - `send_files()` stats each opened source once
 //! (`do_fstat`) and sizes the transfer from that. The receiver's own
 //! descriptor stats (`receiver.c:253`, `:1303`) need an existing basis, which
-//! a fresh destination does not have.
+//! a fresh destination does not have. `rsync.c:537-540` - `set_file_attrs()`
+//! then stats the new file by name. Here its open descriptor is asked, so that
+//! a directory swapped for a symlink cannot answer for another file.
 
 #![cfg(target_os = "linux")]
 
@@ -47,12 +50,12 @@ fn descriptor_stats(strace: &Path, root: &Path, files: usize) -> usize {
 }
 
 // WHY: a descriptor stat is a syscall per file on the hot path of a
-// many-file copy, and upstream makes one per source. The difference between
-// two tree sizes is the per-file cost alone, free of the run's fixed setup
-// stats, so it fails on any extra per-file stat - such as the size query the
-// macOS-only read hint used to make on every platform.
+// many-file copy. Upstream makes one per source, and one by name per new file.
+// The difference between two tree sizes is the per-file cost alone, free of the
+// run's fixed setup stats, so it fails on any extra per-file stat - such as the
+// size query the macOS-only read hint used to make on every platform.
 #[test]
-fn a_local_copy_stats_each_opened_source_once() {
+fn a_local_copy_stats_each_open_file_once() {
     let Some(strace) = locate_command_on_path("strace") else {
         eprintln!("SKIP {}: strace not on PATH", test_name!());
         return;
@@ -67,8 +70,8 @@ fn a_local_copy_stats_each_opened_source_once() {
     let large = descriptor_stats(&strace, large_dir.path(), LARGE);
     assert_eq!(
         large.checked_sub(small),
-        Some(LARGE - SMALL),
-        "each extra source file must add exactly one descriptor stat \
+        Some(2 * (LARGE - SMALL)),
+        "each extra file must add one stat of the source and one of the copy \
          ({small} for {SMALL} files, {large} for {LARGE})"
     );
 }

@@ -8,10 +8,10 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use crate::commit_failure::{CommitOp, attach_commit_op};
+use crate::commit_failure::{CommitOp, attach_backup_mkdir, attach_commit_op};
 use crate::local_copy::LocalCopyError;
 use crate::local_copy::context::BackupStrategy;
 #[cfg(not(unix))]
@@ -231,9 +231,7 @@ pub fn compute_backup_path(
 /// attribute copy is performed (upstream only runs `copy_valid_path` when
 /// `backup_dir` is set - backup.c:487).
 ///
-/// A failure to make the `--backup-dir` itself is tagged
-/// [`CommitOp::BackupDir`]: upstream's `finish_transfer()` ends the run on it
-/// without a message of its own.
+/// A directory that cannot be made is tagged by [`attach_backup_mkdir`].
 pub(crate) fn create_backup_parents(
     destination_root: &Path,
     backup_dir: Option<&Path>,
@@ -264,7 +262,6 @@ pub(crate) fn create_backup_parents(
     // The root is the one element `get_backup_name()` makes itself, so its
     // failure is told apart from a failure below it.
     let backup_root = backup_dir_root(destination_root, backup_dir);
-    let mut root_failed = false;
     create_backup_dir_parents(
         destination_root,
         backup_dir,
@@ -273,18 +270,10 @@ pub(crate) fn create_backup_parents(
         metadata_options,
         cache,
         |path| {
-            let created = create_backup_dir_confined(path);
-            root_failed |= created.is_err() && path == backup_root.as_path();
-            created
+            create_backup_dir_confined(path)
+                .map_err(|error| attach_backup_mkdir(&backup_root, path, error))
         },
     )
-    .map_err(|error| {
-        if root_failed {
-            attach_commit_op(CommitOp::BackupDir, &backup_root, error)
-        } else {
-            error
-        }
-    })
 }
 
 /// The directory a `--backup-dir` value names: itself when absolute, else
@@ -608,7 +597,18 @@ fn apply_backup_dir_attrs(
         // leg on for this one apply while every other leg keeps the caller's
         // options.
         let attrs_options = metadata_options.clone().preserve_permissions(true);
-        let _ = ::metadata::apply_file_metadata_with_options(created, &meta, &attrs_options);
+        // `..` leads out of the destination, and the walk below its root refuses
+        // it: the backup of a private directory would stay readable. Such a
+        // directory gets the walk that confines the whole path.
+        let climbs_out = backup_root
+            .strip_prefix(destination_root)
+            .is_ok_and(|tail| tail.components().any(|c| c == Component::ParentDir));
+        let attrs_options = if climbs_out {
+            attrs_options.with_destination_root(None)
+        } else {
+            attrs_options
+        };
+        let _ = ::metadata::apply_backup_metadata(created, &meta, &attrs_options);
     }
 }
 
@@ -1282,5 +1282,42 @@ mod tests {
         let file = dir.path().join("b.d");
         fs::write(&file, b"older backup").expect("write");
         refuse_backup_over_directory(with_dir, suffix, &file).expect("a file is replaced");
+    }
+    /// The mode of a new directory below `../bk` must be the private one of
+    /// the destination directory it stands for, also when the options name the
+    /// destination root, whose walk refuses `..`.
+    /// upstream: backup.c:459 `set_file_attrs()` under `operator_path_resolve`.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_directory_stays_private_below_a_backup_dir_with_dotdot() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = fs::canonicalize(dir.path())
+            .expect("canonicalize tempdir")
+            .join("dest");
+        fs::create_dir_all(dest.join("priv")).expect("create dest/priv");
+        fs::set_permissions(dest.join("priv"), fs::Permissions::from_mode(0o700))
+            .expect("chmod dest/priv");
+        let root = ::metadata::DestinationRoot::new(dest.clone());
+        let options = ::metadata::MetadataOptions::new()
+            .with_destination_root(Some(std::sync::Arc::new(root)));
+        for backup_dir in ["bk", "../bk"] {
+            let element = dest.join(backup_dir).join("priv");
+            create_backup_dir_parents(
+                &dest,
+                Path::new(backup_dir),
+                OsStr::new(""),
+                &element,
+                &options,
+                &BackupDirCache::default(),
+                |path| fs::create_dir_all(path),
+            )
+            .expect("create the backup directory");
+            let mode = fs::metadata(&element)
+                .expect("stat the backup directory")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o7777, 0o700, "--backup-dir={backup_dir}");
+        }
     }
 }
