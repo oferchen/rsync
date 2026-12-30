@@ -456,6 +456,24 @@ pub(crate) fn full_fname_dot_entry(dir: &Path, paths: FullFnamePaths<'_>) -> Str
     quote(&rendered, paths.module)
 }
 
+/// [`full_fname_path`] for a source argument, whose last `/` is kept.
+///
+/// `Path` components drop it, but upstream prints `argv[0]` as the user gave
+/// it.
+///
+/// # Upstream Reference
+///
+/// - `flist.c:2876-2880` `send_file_list()` - `full_fname(argv[0])`
+pub(crate) fn full_fname_operand(operand: &Path, paths: FullFnamePaths<'_>) -> String {
+    let mut rendered = paths
+        .render(operand)
+        .unwrap_or_else(|| fast_io::plain_path(operand).display().to_string());
+    if operand.as_os_str().as_encoded_bytes().ends_with(b"/") && !rendered.ends_with('/') {
+        rendered.push('/');
+    }
+    quote(&rendered, paths.module)
+}
+
 /// Formats the quoted name plus the optional ` (in MODULE)` suffix.
 fn quote(fname: &str, module: Option<&str>) -> String {
     let mut out = String::with_capacity(fname.len() + 2);
@@ -470,7 +488,9 @@ fn quote(fname: &str, module: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{FullFnamePaths, full_fname, full_fname_dot_entry, full_fname_path};
+    use super::{
+        FullFnamePaths, full_fname, full_fname_dot_entry, full_fname_operand, full_fname_path,
+    };
     use crate::config::ServedRoot;
     use std::path::{Path, PathBuf};
 
@@ -629,6 +649,28 @@ mod tests {
         assert_eq!(
             full_fname_path(&path, FullFnamePaths::daemon("mymod", &root, &curr)),
             "\"/sub/deep/denied.txt\" (in mymod)"
+        );
+    }
+
+    /// A source argument keeps the slash it was given, as `argv[0]` does; the
+    /// root itself does not get a second one.
+    #[test]
+    fn a_source_argument_keeps_its_last_slash() {
+        let below = FullFnamePaths::rooted_at(Path::new("/work"));
+        for (operand, expected) in [
+            ("/work/none/", "\"/work/none/\""),
+            ("/work/none", "\"/work/none\""),
+            ("/", "\"/\""),
+        ] {
+            assert_eq!(full_fname_operand(Path::new(operand), below), expected);
+        }
+        let root = served("/srv/mod", false);
+        assert_eq!(
+            full_fname_operand(
+                Path::new("/srv/mod/none/"),
+                FullFnamePaths::daemon("m", root, Path::new("/srv/mod"))
+            ),
+            "\"none/\" (in m)"
         );
     }
 

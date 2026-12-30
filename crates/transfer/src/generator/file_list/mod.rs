@@ -310,7 +310,7 @@ impl GeneratorContext {
         // when the list names nothing.
         if let Err(error) = self.enter_files_from_base(base_dir) {
             let dir = slashed(self.shown(base_dir));
-            let fname = crate::full_fname::full_fname_path(&dir, self.full_fname_paths());
+            let fname = crate::full_fname::full_fname_operand(&dir, self.full_fname_paths());
             return Err(super::FilesFromBaseError::into_io(fname, error));
         }
 
