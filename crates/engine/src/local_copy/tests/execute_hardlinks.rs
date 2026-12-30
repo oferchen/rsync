@@ -1096,3 +1096,54 @@ fn a_swapped_directory_does_not_lead_a_hard_link_outside() {
         assert_eq!(fs::read(at("out/a")).expect("read"), b"secret", "{case}");
     }
 }
+
+/// WHY: an old file at the second name is removed between two link calls. When
+/// its directory is replaced by a symlink in between, the outside file of that
+/// name must stay, and the name is still replaced in the directory it was in.
+///
+/// upstream: rsync 3.5.3 exits 0 with the new link in the moved directory.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_old_file_behind_a_swapped_directory_becomes_a_link() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    let temp = tempdir().expect("tempdir");
+    let at = |name: &str| temp.path().join(name);
+    for dir in ["src/p", "src/q", "dst/q", "out"] {
+        fs::create_dir_all(at(dir)).expect("create dir");
+    }
+    fs::write(at("src/p/a"), b"public").expect("write source");
+    fs::hard_link(at("src/p/a"), at("src/q/b")).expect("link source");
+    fs::write(at("dst/q/b"), b"old").expect("write destination");
+    fs::write(at("out/b"), b"secret").expect("write outside file");
+
+    let swapped = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&swapped);
+    let (dir, moved, out) = (at("dst/q"), at("moved"), at("out"));
+    let mut source = at("src").into_os_string();
+    source.push("/");
+    let plan = LocalCopyPlan::from_operands(&[source, at("dst").into_os_string()]).expect("plan");
+    let result = super::overrides::with_hard_link_override(
+        move |first, name| {
+            let linked = fast_io::link_transfer_relative(first, name);
+            if linked.is_err() && !seen.replace(true) {
+                fs::rename(&dir, &moved).expect("move the directory");
+                symlink(&out, &dir).expect("plant the symlink");
+            }
+            linked
+        },
+        || {
+            plan.execute_with_options(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default().recursive(true).hard_links(true),
+            )
+        },
+    );
+
+    assert!(swapped.get(), "nothing was swapped");
+    result.expect("the copy goes on in the directory it holds");
+    assert_eq!(fs::read(at("out/b")).expect("read"), b"secret");
+    assert_eq!(fs::metadata(at("out/b")).expect("stat").nlink(), 1);
+    let inode = |name: &str| fs::metadata(at(name)).expect(name).ino();
+    assert_eq!(inode("moved/b"), inode("dst/p/a"));
+}

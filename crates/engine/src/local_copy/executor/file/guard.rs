@@ -184,7 +184,18 @@ fn temp_suffix() -> String {
 /// Returns an error if the file exists but cannot be removed due to permissions
 /// or other I/O errors.
 pub fn remove_existing_destination(path: &Path) -> Result<(), LocalCopyError> {
-    match fast_io::destination_at::remove_file_secure(path) {
+    absent_after(path, fast_io::destination_at::remove_file_secure(path))
+}
+
+/// [`remove_existing_destination`] for a name that another name of the group is
+/// linked to next, in the directory held for the link.
+pub(crate) fn remove_file_before_link(path: &Path) -> Result<(), LocalCopyError> {
+    absent_after(path, fast_io::destination_at::remove_file_before_link(path))
+}
+
+/// The result of a removal: a file that was gone already is no error.
+fn absent_after(path: &Path, removed: io::Result<()>) -> Result<(), LocalCopyError> {
+    match removed {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(LocalCopyError::io(

@@ -330,6 +330,35 @@ pub(crate) fn link_held(old_path: &Path, new_path: &Path) -> Option<io::Result<(
     Some(linked)
 }
 
+/// Removes the file at a name that is to become a hard link.
+///
+/// It is removed from the directory held since the link failed with `EEXIST`.
+/// The next link is made in the same directory, whatever its name leads to by
+/// then. When none is held for `path`, this is [`remove_file_secure`].
+///
+/// upstream: rsync 3.5.3 generator.c `atomic_create()` replaces the file with
+/// `gen_entry_rename()`, in the directory that the generator holds.
+///
+/// # Errors
+///
+/// As [`remove_file_secure`].
+pub fn remove_file_before_link(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Some((_, relative)) = crate::confinement::pinned_destination_relative(path)
+        && let (Some(parent), Some(leaf)) = (relative.parent(), relative.file_name())
+        && let Some(held) = crate::confinement::destination_link_dirs()
+        && let Some(dir) = held.to.get(parent)
+    {
+        use std::os::fd::AsFd;
+        return crate::dir_sandbox::at_syscalls::unlinkat(
+            dir.as_fd(),
+            leaf,
+            crate::dir_sandbox::UnlinkFlags::File,
+        );
+    }
+    remove_file_secure(path)
+}
+
 /// `open(2)` of a destination entry whose directory components a peer can
 /// influence.
 ///

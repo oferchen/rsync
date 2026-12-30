@@ -413,6 +413,31 @@ fn a_run_of_hard_links_keeps_both_directories() {
     assert_outside_untouched(&base);
 }
 
+/// WHY: an old file goes between two tries to link its name. Both must act in
+/// one directory: by path, a directory swapped in between has the outside file
+/// deleted, or the name is not replaced.
+#[test]
+fn an_old_file_is_removed_where_the_link_is_made() {
+    let _guard = PinGuard;
+    let (_temp, base, dest) = linkable();
+    let (first, name) = (dest.join("p/a"), dest.join("q/a"));
+    fs::write(&name, b"old").expect("write q/a");
+    let taken = fast_io::link_transfer_relative(&first, &name).expect_err("the name is taken");
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    let moved = base.join("moved");
+    fs::rename(dest.join("q"), &moved).expect("move aside");
+    symlink(base.join("outside"), dest.join("q")).expect("plant symlink");
+
+    fast_io::destination_at::remove_file_before_link(&name).expect("remove the old file");
+    fast_io::link_transfer_relative(&first, &name).expect("link");
+
+    assert_eq!(
+        fs::metadata(moved.join("a")).expect("stat the link").ino(),
+        fs::metadata(&first).expect("stat").ino()
+    );
+    assert_outside_untouched(&base);
+}
+
 /// A held directory that was removed and made again under its name is opened
 /// anew, for either name.
 #[test]

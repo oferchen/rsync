@@ -31,7 +31,7 @@ use ::metadata::MetadataOptions;
 use ::metadata::apply_file_metadata_with_options;
 
 use super::super::super::super::CROSS_DEVICE_ERROR_CODE;
-use super::super::guard::remove_existing_destination;
+use super::super::guard::{remove_existing_destination, remove_file_before_link};
 
 /// Returns `true` when `destination` is already hardlinked to `target`.
 ///
@@ -425,7 +425,7 @@ pub(super) fn process_links(
             match create_hard_link(&existing_target, destination) {
                 Ok(()) => break,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    remove_existing_destination(destination)?;
+                    remove_file_before_link(destination)?;
                     if let Err(link_error) = create_hard_link(&existing_target, destination) {
                         // upstream: hlink.c:500-501 - rsyserr(FERROR_XFER, errno,
                         // "link %s => %s failed", ...) and the entry is skipped.
