@@ -167,7 +167,7 @@ fn serve_socket_session(
     // `getpeername` (clientname.c:79-82). A fabricated address here would
     // evaluate every `hosts allow` / `hosts deny` rule against the wrong peer.
     let peer_addr = match socket.peer_addr() {
-        Ok(addr) => addr,
+        Ok(addr) => normalize_peer_address(addr),
         // upstream: clientname.c:79-81 - `getpeername` failure is fatal
         // (`exit_cleanup(RERR_SOCKETIO)`), never a fallback address. Serving a
         // session whose peer cannot be named would evaluate the ACL against
@@ -233,7 +233,7 @@ fn serve_socket_session(
     // too. Per-module `forward lookup` still governs the access-control match
     // in `module_peer_hostname`.
     let peer_host = if reverse_lookup {
-        lookup_peer_host(peer_addr.ip(), log_sink.as_ref())
+        lookup_peer_host(peer_addr, log_sink.as_ref())
     } else {
         None
     };

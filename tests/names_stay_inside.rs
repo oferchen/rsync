@@ -196,7 +196,8 @@ fn run(mut command: Command) -> Outcome {
     }
 }
 
-/// An oc-rsync daemon whose sessions run in the given working directory.
+/// An oc-rsync daemon for one connection, whose session runs in the given
+/// working directory.
 #[cfg(unix)]
 struct Daemon(test_support::oc_daemon::OcDaemon);
 
@@ -205,6 +206,7 @@ impl Daemon {
     fn start(config: &Path, cwd: &Path) -> Self {
         Self(
             test_support::oc_daemon::OcDaemon::builder(config)
+                .arg("--once")
                 .current_dir(cwd)
                 .spawn()
                 .expect("start daemon"),
@@ -215,7 +217,14 @@ impl Daemon {
         self.0.port()
     }
 
-    fn finish(self) {}
+    /// Waits for the end of the session, which writes to its log after the
+    /// client has gone.
+    fn finish(self) {
+        // A refused transfer may end the session with an error.
+        if let Err(failure) = self.0.join().expect("the daemon returned") {
+            println!("daemon: {failure:?}");
+        }
+    }
 }
 
 /// Windows has no `fork`: the daemon runs in a thread of the test and starts a

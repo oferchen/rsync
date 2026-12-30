@@ -34,7 +34,7 @@ fn module_hostname_deny_fails_closed_when_dns_unresolved() {
     set_test_hostname_override(peer, None);
 
     let mut cache = None;
-    let resolved = module_peer_hostname(&module, &mut cache, peer, true);
+    let resolved = module_peer_hostname(&module, &mut cache, SocketAddr::new(peer, 0), true);
     assert!(
         resolved.is_none(),
         "simulated post-chroot DNS failure must produce None hostname"

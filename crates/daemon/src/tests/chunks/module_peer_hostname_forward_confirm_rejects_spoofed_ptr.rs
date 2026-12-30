@@ -23,7 +23,7 @@ fn module_peer_hostname_forward_confirm_rejects_spoofed_ptr() {
     );
 
     let mut cache = None;
-    let resolved = module_peer_hostname(&module, &mut cache, peer, true);
+    let resolved = module_peer_hostname(&module, &mut cache, SocketAddr::new(peer, 0), true);
     assert!(
         resolved.is_none(),
         "a PTR name that does not forward-resolve to the peer must be rejected"
@@ -37,7 +37,7 @@ fn module_peer_hostname_forward_confirm_rejects_spoofed_ptr() {
     // name is confirmed and the allow-rule matches.
     let mut cache = None;
     set_test_forward_override("trusted.example.com", &[peer]);
-    let resolved = module_peer_hostname(&module, &mut cache, peer, true);
+    let resolved = module_peer_hostname(&module, &mut cache, SocketAddr::new(peer, 0), true);
     assert_eq!(resolved, Some("trusted.example.com"));
     assert!(module.permits(peer, PeerHost::new(resolved, true)));
 

@@ -84,7 +84,7 @@ use handshake_deadline::{
 mod help;
 pub(crate) mod operator_file;
 pub(crate) mod peer_address;
-use peer_address::PeerAddress;
+use peer_address::{PeerAddress, normalize_peer_address};
 
 pub(crate) use self::at_error::AtError;
 

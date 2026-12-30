@@ -126,25 +126,6 @@ pub(crate) fn format_connection_status(active: usize) -> String {
     }
 }
 
-/// Normalizes a socket address by converting IPv4-mapped IPv6 addresses to pure IPv4.
-///
-/// When running in dual-stack mode and accepting IPv4 connections on an IPv6 listener,
-/// the kernel reports peer addresses as IPv4-mapped IPv6 (e.g., `::ffff:127.0.0.1`).
-/// This function converts such addresses back to their IPv4 equivalents for consistent
-/// logging and host matching.
-const fn normalize_peer_address(addr: SocketAddr) -> SocketAddr {
-    match addr.ip() {
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                SocketAddr::new(IpAddr::V4(v4), addr.port())
-            } else {
-                addr
-            }
-        }
-        IpAddr::V4(_) => addr,
-    }
-}
-
 /// Default TCP listen backlog when not overridden by `listen backlog` in the
 /// daemon configuration file.
 ///

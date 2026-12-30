@@ -38,7 +38,7 @@
 //! admitting every client under the canonical `hosts allow = 127.0.0.1`, and
 //! rejecting every legitimate client under an allow-list naming real subnets.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 
 /// The connecting peer as the daemon reports and checks it.
 ///
@@ -97,6 +97,14 @@ impl PeerAddress {
     /// `None` when the peer string names no address this platform can read.
     pub(crate) const fn ip(&self) -> Option<IpAddr> {
         self.ip
+    }
+
+    /// [`Self::ip`] with the scope id, as a socket address without a port.
+    pub(crate) fn socket_addr(&self) -> Option<SocketAddr> {
+        self.ip.map(|ip| match ip {
+            IpAddr::V4(_) => SocketAddr::new(ip, 0),
+            IpAddr::V6(v6) => SocketAddr::V6(SocketAddrV6::new(v6, 0, 0, self.scope_id)),
+        })
     }
 
     /// The peer's IPv6 scope id, 0 when it has none.
@@ -465,25 +473,24 @@ pub(in crate::daemon) fn remote_shell_peer_addr() -> RemoteShellPeer {
     )
 }
 
-/// Normalises an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) to plain IPv4.
+/// Rewrites an IPv4-mapped IPv6 peer (`::ffff:a.b.c.d`) to plain IPv4, and keeps
+/// every other address with its scope id.
 ///
-/// Without this a dual-stack listener reports `::ffff:192.0.2.1` for an IPv4
-/// client, which matches neither an IPv4 `hosts allow` pattern nor a reverse
-/// lookup, so the normalisation is part of the ACL contract rather than
-/// cosmetic.
+/// A dual-stack listener reports an IPv4 client that way. Without the rewrite it
+/// matches no IPv4 `hosts allow` pattern, and its name is looked up and confirmed
+/// as an IPv6 address.
 ///
 /// upstream: clientname.c:318-345 - `client_sockaddr()` rewrites a V4MAPPED
 /// `sockaddr_in6` into a `sockaddr_in` before any lookup or comparison.
-///
-/// Gated to Unix because its only caller is [`stdin_socket_peer`], which is
-/// itself Unix-only: a V4MAPPED peer can only arrive through the stdin socket
-/// this module reads. Without the gate the function is dead
-/// on Windows, and `-D warnings` (set in `_interop-windows.yml` and
-/// `_test-features.yml`) turns that into a build failure.
-#[cfg(unix)]
-fn normalize_v4_mapped(addr: IpAddr) -> IpAddr {
-    match addr {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(addr, IpAddr::V4),
+pub(in crate::daemon) const fn normalize_peer_address(addr: SocketAddr) -> SocketAddr {
+    match addr.ip() {
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                SocketAddr::new(IpAddr::V4(v4), addr.port())
+            } else {
+                addr
+            }
+        }
         IpAddr::V4(_) => addr,
     }
 }
@@ -516,9 +523,7 @@ pub(in crate::daemon) fn stdin_socket_peer(env_field: &str) -> std::io::Result<P
     let stdin = std::io::stdin();
     let peer = socket2::SockRef::from(&stdin).peer_addr()?;
     Ok(match peer.as_socket() {
-        Some(addr) => {
-            PeerAddress::from_socket(SocketAddr::new(normalize_v4_mapped(addr.ip()), addr.port()))
-        }
+        Some(addr) => PeerAddress::from_socket(normalize_peer_address(addr)),
         None => PeerAddress::from_remote_shell(
             platform::peer_name::peer_numeric_host(stdin.as_fd())?
                 .as_deref()
@@ -769,22 +774,30 @@ mod tests {
     /// upstream: clientname.c:318-345 - a V4MAPPED peer is rewritten to IPv4
     /// before any ACL comparison, so `hosts allow = 192.0.2.0/24` matches an
     /// IPv4 client arriving on a dual-stack listener.
-    /// Unix-only for the same reason the function is: it has no Windows caller.
-    #[cfg(unix)]
     #[test]
     fn v4_mapped_ipv6_normalises_to_ipv4() {
-        let mapped: IpAddr = "::ffff:192.0.2.128".parse().unwrap();
+        let mapped: SocketAddr = "[::ffff:192.0.2.128]:873".parse().unwrap();
         assert_eq!(
-            normalize_v4_mapped(mapped),
-            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 128))
+            normalize_peer_address(mapped),
+            "192.0.2.128:873".parse().unwrap()
         );
     }
 
-    #[cfg(unix)]
+    /// The scope id is part of a link-local peer: the confirmation of its name
+    /// and `hosts allow` compare it.
     #[test]
-    fn genuine_ipv6_is_left_alone() {
-        let v6: IpAddr = "2001:db8::1".parse().unwrap();
-        assert_eq!(normalize_v4_mapped(v6), v6);
+    fn genuine_ipv6_keeps_its_scope_id() {
+        let peer = SocketAddr::V6(SocketAddrV6::new("fe80::1".parse().unwrap(), 873, 0, 2));
+        assert_eq!(normalize_peer_address(peer), peer);
+        assert_eq!(
+            PeerAddress::from_socket(peer).socket_addr(),
+            Some(SocketAddr::V6(SocketAddrV6::new(
+                "fe80::1".parse().unwrap(),
+                0,
+                0,
+                2
+            )))
+        );
     }
 
     /// An `AF_UNIX` peer has no IP address. Upstream serves such a connection

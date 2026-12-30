@@ -9,8 +9,8 @@ fn log_connection(log: &SharedLogSink, host: &str, peer: &PeerAddress) {
 ///
 /// upstream: clientname.c:102-158 `client_name()` - every failure is an FLOG
 /// line written before the `connect from` line that names the host.
-fn lookup_peer_host(peer_ip: IpAddr, log: Option<&SharedLogSink>) -> Option<String> {
-    match resolve_peer_hostname(peer_ip) {
+fn lookup_peer_host(peer: SocketAddr, log: Option<&SharedLogSink>) -> Option<String> {
+    match resolve_peer_hostname(peer) {
         Ok(name) => Some(name),
         Err(failure) => {
             if let Some(log) = log {
@@ -28,8 +28,8 @@ fn lookup_peer_host(peer_ip: IpAddr, log: Option<&SharedLogSink>) -> Option<Stri
 /// upstream: clientname.c:118-125 - `client_name()` parses the string with
 /// `AI_NUMERICHOST` and logs `malformed address %s: %s` when that fails.
 fn lookup_remote_peer_host(peer: &PeerAddress, log: Option<&SharedLogSink>) -> Option<String> {
-    match peer.ip() {
-        Some(ip) => lookup_peer_host(ip, log),
+    match peer.socket_addr() {
+        Some(addr) => lookup_peer_host(addr, log),
         None => {
             if let (Some(log), Some(failure)) = (log, malformed_peer_address(peer.text())) {
                 log_name_lookup_failure(log, &failure);

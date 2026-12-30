@@ -831,8 +831,8 @@ fn respond_with_module_request(
     // resolves it per-module when `lp_reverse_lookup(i)` is set. The effective
     // per-module value is therefore the global default OR the module override.
     let module_reverse_lookup = reverse_lookup || module.reverse_lookup;
-    if let Some(ip) = peer.ip() {
-        module_peer_hostname(module, &mut hostname_cache, ip, module_reverse_lookup);
+    if let Some(addr) = peer.socket_addr() {
+        module_peer_hostname(module, &mut hostname_cache, addr, module_reverse_lookup);
     }
     // upstream: clientname.c:106-107 caches the session's lookup, so only a
     // module that turns `reverse lookup` on by itself makes `client_name()`

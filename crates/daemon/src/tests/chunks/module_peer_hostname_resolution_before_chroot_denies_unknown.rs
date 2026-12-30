@@ -35,7 +35,7 @@ fn module_peer_hostname_resolution_before_chroot_denies_unknown() {
     set_test_hostname_override(peer, None);
 
     let mut cache = None;
-    let resolved = module_peer_hostname(&module, &mut cache, peer, true);
+    let resolved = module_peer_hostname(&module, &mut cache, SocketAddr::new(peer, 0), true);
 
     // Resolution failed - hostname is None.
     assert!(
