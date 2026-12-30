@@ -40,10 +40,9 @@ All three layers run inside `apply_startup_hardening()` once PR #5581 merges. Un
 When the log says that the daemon does not hold `CAP_CHOWN`, the operator picks one of:
 
 ```ini
-# /etc/systemd/system/oc-rsyncd.service
+# systemctl edit oc-rsyncd.service
 [Service]
 AmbientCapabilities=CAP_CHOWN
-CapabilityBoundingSet=CAP_CHOWN
 ```
 
 ```sh
@@ -55,5 +54,9 @@ sudo setcap cap_chown=eip /usr/sbin/oc-rsyncd
 # docker / podman
 docker run --cap-add=CHOWN oc-rsync/oc-rsyncd:latest
 ```
+
+The systemd unit of the packages sets no `CapabilityBoundingSet=` and starts the daemon as root, so it holds every capability that is needed. The line above is for a unit with `User=`.
+
+**A `CapabilityBoundingSet=` of your own must keep `CAP_SETUID`, `CAP_SETGID` and `CAP_SYS_CHROOT`.** Without them a daemon started by root refuses every module with default settings, with `@ERROR: setgid failed` or `@ERROR: setgroups failed`. A module with `uid = root` also needs `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH`, `CAP_FOWNER` and `CAP_FSETID`, and a port below 1024 needs `CAP_NET_BIND_SERVICE`.
 
 The same pattern applies to every capability listed in the inventory above. Operators who configure a module that needs `CAP_FOWNER` or `CAP_DAC_READ_SEARCH` must extend the inventory entry to include their case.
