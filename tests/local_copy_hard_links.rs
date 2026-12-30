@@ -6,6 +6,7 @@
 //! number is not part of the metadata there.
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
@@ -41,14 +42,7 @@ impl Old {
             if matches!(self, Self::SameSize) {
                 data.resize(NEW.len(), b'.');
             }
-            let file = root.join(name);
-            fs::write(&file, data).expect("write old file");
-            let year_2001 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
-            fs::File::options()
-                .write(true)
-                .open(&file)
-                .and_then(|file| file.set_modified(year_2001))
-                .expect("backdate old file");
+            write_dated(&root.join(name), &data, 1_000_000_000);
         }
         if matches!(self, Self::OneFile) {
             for name in &NAMES[1..] {
@@ -56,6 +50,14 @@ impl Old {
             }
         }
     }
+}
+
+/// Writes a file with a time given in seconds since 1970.
+fn write_dated(path: &Path, data: &[u8], seconds: u64) {
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+    let mut file = fs::File::create(path).expect("create file");
+    file.write_all(data).expect("write file");
+    file.set_modified(time).expect("set the time");
 }
 
 /// Volume and file number: equal for two names of one file.
@@ -109,6 +111,58 @@ fn the_names_of_one_file_stay_together() {
                 let stderr = String::from_utf8_lossy(&stderr);
                 wrong.push(format!(
                     "{old:?}, {option}: one file {one}, old data in {stale:?}, {status}\n{stderr}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A name whose own data is kept is taken out of its group: it stays as it is,
+/// and the other names are one file with the new data. Linked to the kept file
+/// they would hold its old data, with exit 0.
+///
+/// Not on Unix yet, where a local copy still links them to the kept file (#9286).
+///
+/// upstream: generator.c recv_generator() calls handle_skipped_hlink() for
+/// `--ignore-existing` and `--update`
+#[cfg(windows)]
+#[test]
+fn a_kept_name_leaves_its_group() {
+    let mut wrong = Vec::new();
+    for option in ["--ignore-existing", "--update"] {
+        for kept in NAMES {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let root = temp.path();
+            for directory in ["src", "dest"] {
+                fs::create_dir(root.join(directory)).expect("create directory");
+            }
+            // Older than the kept file, for `--update`.
+            write_dated(&root.join("src/a"), NEW, 1_000_000_000);
+            for name in &NAMES[1..] {
+                fs::hard_link(root.join("src/a"), root.join("src").join(name)).expect("hard link");
+            }
+            write_dated(&root.join("dest").join(kept), b"mine", 1_100_000_000);
+            let mut command = Command::new(env!("CARGO_BIN_EXE_oc-rsync"));
+            command.current_dir(root);
+            command.args(["-rtH", option, "src/", "dest/"]);
+
+            let finished = run_deadlined(&mut command, BUDGET).expect("spawn oc-rsync");
+
+            let Deadlined::Finished { status, stderr, .. } = finished else {
+                panic!("the copy stalled: {command:?}");
+            };
+            let read = |name: &str| fs::read(root.join("dest").join(name)).expect("read copy");
+            let others: Vec<_> = NAMES.into_iter().filter(|name| *name != kept).collect();
+            let is_kept = read(kept) == b"mine";
+            let copied = others.iter().all(|name| read(name) == NEW);
+            let one = identity(&root.join("dest").join(others[0]))
+                == identity(&root.join("dest").join(others[1]));
+            if !(status.success() && is_kept && copied && one) {
+                let stderr = String::from_utf8_lossy(&stderr);
+                wrong.push(format!(
+                    "{option}, {kept} exists: kept {is_kept}, others copied {copied}, \
+                     one file {one}, {status}\n{stderr}"
                 ));
             }
         }
