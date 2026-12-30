@@ -2050,6 +2050,29 @@ is_known_failure() {
   is_known_failure_from_conf "$@"
 }
 
+# Prints the verdict of one cell and returns 0 for a pass, 1 for an unexpected
+# result and 2 for a known failure. A pass of a cell that known_failures.conf
+# lists is unexpected too: a rule that outlived its reason hides the next fault.
+# Arguments: exit status of the cell (0 = passed), then those of is_known_failure.
+cell_verdict() {
+  local status=$1
+  shift
+  local cell="$1:$2${3:+ (--protocol=$3)}"
+  if is_known_failure "$@"; then
+    if [[ "$status" -ne 0 ]]; then
+      echo "    SKIP (known limitation)"
+      return 2
+    fi
+    echo "    UNEXPECTED PASS: ${cell}: remove its rule from tools/ci/known_failures.conf"
+    return 1
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    echo "    UNEXPECTED FAIL: ${cell}"
+    return 1
+  fi
+  echo "    PASS"
+}
+
 # Dotted release version of an upstream rsync binary, read from its --version
 # banner. The install path is not authoritative: a directory named 3.4.4 may
 # hold any binary, and /usr/bin/rsync on macOS is openrsync.
@@ -2064,7 +2087,7 @@ upstream_release_version() {
 # verification that does not fit the comp_run_scenario pattern.
 # ============================================================================
 
-# Helper: check if a standalone test is a known failure and report accordingly.
+# Helper: run a standalone test and report its verdict (see cell_verdict).
 # Uses global $standalone_upstream_version so version-scoped known-failure
 # rules can tell which upstream release produced the failure.
 run_standalone_test() {
@@ -2073,19 +2096,9 @@ run_standalone_test() {
   shift 2
 
   echo "  [standalone] ${name}"
-  if $test_func "$@"; then
-    echo "    PASS"
-    return 0
-  else
-    if is_known_failure "standalone" "$name" "" \
-        "${standalone_upstream_version:-}"; then
-      echo "    SKIP (known limitation)"
-      return 2
-    else
-      echo "    UNEXPECTED FAIL: standalone:${name}"
-      return 1
-    fi
-  fi
+  local status=0
+  $test_func "$@" || status=$?
+  cell_verdict "$status" "standalone" "$name" "" "${standalone_upstream_version:-}"
 }
 
 # #876: write-batch / read-batch roundtrip
@@ -11750,6 +11763,18 @@ report_attribute_leg_gap() {
   echo "  [info] skipping ${leg} vs upstream ${version}: ${gap}"
 }
 
+# Counts the verdict of one cell in the counters of run_comprehensive_interop_case.
+# Arguments: those of cell_verdict.
+record_cell() {
+  local verdict=0
+  cell_verdict "$@" || verdict=$?
+  case "$verdict" in
+    0) passed=$((passed + 1)) ;;
+    2) known=$((known + 1)) ;;
+    *) unexpected=$((unexpected + 1)) ;;
+  esac
+}
+
 # Uses global $comp_src, $oc_client, $up_identity, $hard_timeout,
 # $HOST_ACL_OK, $HOST_XATTR_OK.
 run_comprehensive_interop_case() {
@@ -11904,7 +11929,7 @@ run_comprehensive_interop_case() {
     scenarios+=("inc-recursive|-av --inc-recursive|inc-recursive")
   fi
 
-  local total=0 passed=0 known=0 unexpected=0
+  local total=0 passed=0 known=0 unexpected=0 status=0
 
   # ACL / xattr legs gated on real capability: protocol >= 30, the upstream
   # binary must advertise the feature, AND the host filesystem must let us
@@ -11942,19 +11967,10 @@ run_comprehensive_interop_case() {
     [[ -n "$up_protocol_flag" ]] && flags="$flags $up_protocol_flag"
     total=$((total + 1))
     echo "  [upstream ${version}→oc] ${name}${sfx}"
-    if comp_run_scenario "$name" "$upstream_binary" "$flags" "$local_src" \
-        "rsync://127.0.0.1:${oc_port}/interop" "$od" "$olf" "$vtype"; then
-      echo "    PASS"
-      passed=$((passed + 1))
-    else
-      if is_known_failure "up" "$name" "$fp"; then
-        echo "    SKIP (known limitation)"
-        known=$((known + 1))
-      else
-        echo "    UNEXPECTED FAIL: up:${name} (fp=${fp:-native})"
-        unexpected=$((unexpected + 1))
-      fi
-    fi
+    status=0
+    comp_run_scenario "$name" "$upstream_binary" "$flags" "$local_src" \
+        "rsync://127.0.0.1:${oc_port}/interop" "$od" "$olf" "$vtype" || status=$?
+    record_cell "$status" "up" "$name" "$fp"
   done
 
   if [[ -n "$fp" ]]; then
@@ -11977,19 +11993,10 @@ run_comprehensive_interop_case() {
     [[ -n "$protocol_flag" ]] && flags="$flags $protocol_flag"
     total=$((total + 1))
     echo "  [oc→upstream ${version}] ${name}${sfx}"
-    if comp_run_scenario "$name" "$oc_client" "$flags" "$local_src" \
-        "rsync://127.0.0.1:${upstream_port}/interop" "$ud" "$ulf" "$vtype"; then
-      echo "    PASS"
-      passed=$((passed + 1))
-    else
-      if is_known_failure "oc" "$name" "$fp"; then
-        echo "    SKIP (known limitation)"
-        known=$((known + 1))
-      else
-        echo "    UNEXPECTED FAIL: oc:${name} (fp=${fp:-native})"
-        unexpected=$((unexpected + 1))
-      fi
-    fi
+    status=0
+    comp_run_scenario "$name" "$oc_client" "$flags" "$local_src" \
+        "rsync://127.0.0.1:${upstream_port}/interop" "$ud" "$ulf" "$vtype" || status=$?
+    record_cell "$status" "oc" "$name" "$fp"
   done
 
   if [[ -n "$fp" ]]; then
@@ -12012,18 +12019,9 @@ run_comprehensive_interop_case() {
     echo "  [oc-rsync SSH] remote-shell transfer to ${rhost}${sfx}"
     local ssh_dir="${workdir}/ssh-${tag}"
     mkdir -p "$ssh_dir"
-    if run_ssh_interop_test "$oc_client" "$local_src" "$ssh_dir" "$olf" "$rsh" "$rhost"; then
-      echo "    PASS"
-      passed=$((passed + 1))
-    else
-      if is_known_failure "oc" "ssh-transfer" "$fp"; then
-        echo "    SKIP (known limitation)"
-        known=$((known + 1))
-      else
-        echo "    UNEXPECTED FAIL: oc:ssh-transfer (fp=${fp:-native})"
-        unexpected=$((unexpected + 1))
-      fi
-    fi
+    status=0
+    run_ssh_interop_test "$oc_client" "$local_src" "$ssh_dir" "$olf" "$rsh" "$rhost" || status=$?
+    record_cell "$status" "oc" "ssh-transfer" "$fp"
   fi
 
   local fail=$((known + unexpected))
@@ -12304,18 +12302,14 @@ quic_make_big_tree() {
 
 # Records one cell outcome in the counters of run_quic_interop_tests.
 quic_record() {
-  local name=$1 ok=$2
+  local name=$1 ok=$2 verdict=0
   quic_total=$((quic_total + 1))
-  if [[ "$ok" == 0 ]]; then
-    echo "    PASS"
-    quic_passed=$((quic_passed + 1))
-  elif is_known_failure "quic" "$name" ""; then
-    echo "    SKIP (known limitation)"
-    quic_known=$((quic_known + 1))
-  else
-    echo "    UNEXPECTED FAIL: quic:${name}"
-    quic_unexpected=$((quic_unexpected + 1))
-  fi
+  cell_verdict "$ok" "quic" "$name" "" || verdict=$?
+  case "$verdict" in
+    0) quic_passed=$((quic_passed + 1)) ;;
+    2) quic_known=$((quic_known + 1)) ;;
+    *) quic_unexpected=$((quic_unexpected + 1)) ;;
+  esac
 }
 
 # Runs one transfer scenario over QUIC in every cipher family and
