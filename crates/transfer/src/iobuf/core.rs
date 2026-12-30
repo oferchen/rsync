@@ -368,13 +368,10 @@ impl<'a> Core<'a> {
             Some(limiter) => buf.len().min(limiter.write_max_bytes().max(1)),
             None => buf.len(),
         };
-        let written = self.transport.try_write(&buf[..len]).map_err(|error| {
-            match self.timeout.expiry(&error) {
-                Some(expired) => expired,
-                None if error.kind() == io::ErrorKind::WouldBlock => error,
-                None => super::PeerWriteError::wrap(error),
-            }
-        })?;
+        let written = self
+            .transport
+            .try_write(&buf[..len])
+            .map_err(|error| self.write_error(error))?;
         let n = match written {
             None => return Ok(None),
             Some(0) if len > 0 => return Err(io::ErrorKind::WriteZero.into()),
@@ -392,6 +389,15 @@ impl<'a> Core<'a> {
             self.resume_at = (!owed.is_zero()).then(|| now + owed);
         }
         Ok(Some(n))
+    }
+
+    /// The error of a write to the peer, or the timeout it stands for.
+    fn write_error(&self, error: io::Error) -> io::Error {
+        match self.timeout.expiry(&error) {
+            Some(expired) => expired,
+            None if error.kind() == io::ErrorKind::WouldBlock => error,
+            None => super::PeerWriteError::wrap(error),
+        }
     }
 
     /// How long the bandwidth limit still holds the next write back.
@@ -493,12 +499,26 @@ impl<'a> Core<'a> {
     /// Writes out what the role left behind when it ended. Input that arrives
     /// meanwhile is thrown away, as nothing reads it any more: a peer that is
     /// itself blocked on a write would otherwise never make room.
+    ///
+    /// A transport that writes from a thread of its own may still hold bytes when
+    /// the backlog is empty. Each one that leaves counts as output, so a peer
+    /// that takes them slowly is not given up.
     pub(crate) fn finish_output(core: &SharedCore<'a>) -> io::Result<()> {
         let mut core = core.borrow_mut();
+        let mut held = None;
         loop {
             core.send_backlog()?;
             if core.backlog.is_empty() {
-                return core.transport.flush();
+                let left = core
+                    .transport
+                    .finish_writes()
+                    .map_err(|error| core.write_error(error))?;
+                if left == 0 {
+                    return core.transport.flush();
+                }
+                if held.replace(left).is_some_and(|held| left < held) {
+                    core.timeout.mark_output();
+                }
             }
             while !core.input.is_empty() {
                 let n = core.input.readable().len();
@@ -983,6 +1003,86 @@ mod tests {
             );
             assert_eq!(*bounds.borrow(), vec![Some(Duration::from_secs(3)); 3]);
         }
+    }
+
+    /// A transport that has taken all output and hands it over in its own time:
+    /// one byte leaves in every second wait, on the clock of the test.
+    struct SlowHandOver {
+        clock: Rc<std::cell::Cell<Duration>>,
+        left: usize,
+        leaves: bool,
+        waits: u32,
+    }
+
+    impl Transport for SlowHandOver {
+        fn try_read(&mut self, _: &mut [u8]) -> io::Result<Option<usize>> {
+            Ok(None)
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+            Ok(Some(buf.len()))
+        }
+
+        fn wait(
+            &mut self,
+            _: bool,
+            output: bool,
+            timeout: Option<Duration>,
+        ) -> io::Result<fast_io::transport::Readiness> {
+            assert!(output);
+            self.waits += 1;
+            let bound = timeout.expect("--timeout bounds every wait");
+            self.clock.set(self.clock.get() + bound);
+            let leaves = self.leaves && self.waits.is_multiple_of(2);
+            self.left -= usize::from(leaves);
+            Ok(fast_io::transport::Readiness {
+                readable: false,
+                writable: leaves,
+            })
+        }
+
+        fn finish_writes(&mut self) -> io::Result<usize> {
+            Ok(self.left)
+        }
+    }
+
+    /// Finishes the output of a core whose transport still holds five bytes,
+    /// with `--timeout=10`. Returns the seconds that took as well.
+    fn finish_slowly(leaves: bool) -> (io::Result<()>, u64) {
+        let offset = Rc::new(std::cell::Cell::new(Duration::ZERO));
+        let base = std::time::Instant::now();
+        let reading = Rc::clone(&offset);
+        let clock: super::super::timeout::Clock = Rc::new(move || base + reading.get());
+        let core = Core::new(
+            Box::new(SlowHandOver {
+                clock: Rc::clone(&offset),
+                left: 5,
+                leaves,
+                waits: 0,
+            }),
+            Vec::new(),
+            IoTimeout::with_clock(Some(10), "sender", clock),
+        );
+        Core::start_buffering(&core, Arc::new(AtomicU64::new(0)));
+        let result = Core::finish_output(&core);
+        (result, offset.get().as_secs())
+    }
+
+    /// WHY: a transport that writes from a thread of its own has taken the last
+    /// bytes long before the peer has them. The process must not end before, and
+    /// a slow peer that still takes them must not run into `--timeout`.
+    #[test]
+    fn finishing_waits_as_long_as_the_transport_hands_bytes_over() {
+        let (result, seconds) = finish_slowly(true);
+        result.expect("every byte that leaves counts as output");
+        assert_eq!(seconds, 5 * 2 * 5, "five bytes, two waits of 5 s each");
+    }
+
+    /// WHY: a peer that takes nothing at the end is as gone as one in the middle.
+    #[test]
+    fn finishing_ends_by_the_timeout_when_nothing_leaves() {
+        let (result, _) = finish_slowly(false);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
     }
 
     /// A peer that sends nothing and takes output while it has room. Every wait

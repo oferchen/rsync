@@ -37,7 +37,7 @@ pub fn run_server_stdio<'p>(
 /// # Errors
 ///
 /// Propagates every error from the underlying server body unchanged.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn run_server_fds<'p>(
     config: ServerConfig,
     stdin: std::fs::File,

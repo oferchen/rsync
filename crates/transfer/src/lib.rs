@@ -679,6 +679,8 @@ pub fn run_server_stdio<'p>(
 /// descriptors, which the transport core polls together (upstream:
 /// main.c:1418-1419 sets both non-blocking for perform_io()).
 ///
+/// Windows cannot poll them, so there a thread reads and another writes.
+///
 /// `stdin` and `stdout` are handles on descriptors 0 and 1. Every byte from
 /// the version exchange on crosses the one transport core, so `--timeout`
 /// bounds the handshake as well as the transfer (upstream: io.c:341
@@ -687,12 +689,12 @@ pub fn run_server_stdio<'p>(
 /// # Errors
 ///
 /// As [`run_server_stdio`], plus the error switching the descriptors to
-/// non-blocking mode.
+/// non-blocking mode, or of starting a thread on Windows.
 ///
 /// `fatal_report` renders a fatal failure's lines; it is called only when the
 /// server frames its error lines for the client, which then replace the
 /// caller's own stderr report.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn run_server_fds<'p>(
     config: ServerConfig,
     stdin: std::fs::File,
@@ -701,7 +703,10 @@ pub fn run_server_fds<'p>(
     fork_point: Option<Arc<ForkPoint>>,
     fatal_report: Option<&'p FatalReport<'p>>,
 ) -> ServerResult {
+    #[cfg(unix)]
     let transport = fast_io::transport::FdTransport::pair(stdin, stdout)?;
+    #[cfg(windows)]
+    let transport = fast_io::transport::PipeTransport::new(stdin, stdout)?;
     let timeout = iobuf::IoTimeout::new(
         config.connection.io_timeout.map(u64::from),
         io_timeout_who(config.role),

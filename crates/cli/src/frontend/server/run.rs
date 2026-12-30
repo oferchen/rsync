@@ -275,10 +275,8 @@ where
     Err: Write,
 {
     // Route through the session-level driver facade
-    // (`core::session::run_server_stdio`), which runs the threaded server body.
+    // (`core::session::run_server_fds`), which runs the threaded server body.
     use core::server::{ServerConfig, ServerRole, ServerStats};
-    #[cfg(not(unix))]
-    use core::session::run_server_stdio;
 
     let program_brand =
         super::super::detect_program_name(args.first().map(OsString::as_os_str)).brand();
@@ -315,7 +313,6 @@ where
     // and 1 directly, through perform_io(). Unbuffered handles keep every byte
     // the client sends for the transport core, so nothing is stranded in a
     // std buffer.
-    #[cfg(unix)]
     let stdio = match ServerStdio::open() {
         Ok(stdio) => stdio,
         Err(e) => {
@@ -327,10 +324,7 @@ where
             return 1;
         }
     };
-    #[cfg(unix)]
     let mut stdin = &stdio.stdin;
-    #[cfg(not(unix))]
-    let mut stdin = io::stdin().lock();
 
     // When secluded-args is active, the client splits its argv: the
     // server-options head (--server, --sender, the packed compact flag
@@ -1112,7 +1106,7 @@ where
     // observes EOF on its read side without any half-close dance in our
     // userspace. `handle_goodbye()` (receiver/transfer/phases.rs:145 +
     // generator/transfer/goodbye.rs:47) has already exchanged NDX_DONE in
-    // both directions before `run_server_stdio` returns, so the protocol
+    // both directions before `run_server_fds` returns, so the protocol
     // handshake is complete; the only thing left is for the process to exit
     // and let the kernel close FDs.
     //
@@ -1154,24 +1148,12 @@ where
             .map(<[u8]>::to_vec)
             .collect()
     };
-    #[cfg(unix)]
-    let outcome = {
-        // The protocol stream is descriptor 1 itself, not the caller's handle.
-        let _ = stdout;
-        core::session::run_server_fds(
-            config,
-            stdio.stdin,
-            stdio.stdout,
-            None,
-            Some(std::sync::Arc::clone(&fork_point)),
-            Some(&fatal_report),
-        )
-    };
-    #[cfg(not(unix))]
-    let outcome = run_server_stdio(
+    // The protocol stream is descriptor 1 itself, not the caller's handle.
+    let _ = stdout;
+    let outcome = core::session::run_server_fds(
         config,
-        &mut stdin,
-        stdout,
+        stdio.stdin,
+        stdio.stdout,
         None,
         Some(std::sync::Arc::clone(&fork_point)),
         Some(&fatal_report),
@@ -2277,19 +2259,27 @@ mod landlock_surfacing_tests {
 }
 
 /// Unbuffered handles on the server's descriptors 0 and 1.
-#[cfg(unix)]
 struct ServerStdio {
     stdin: std::fs::File,
     stdout: std::fs::File,
 }
 
-#[cfg(unix)]
 impl ServerStdio {
+    #[cfg(unix)]
     fn open() -> io::Result<Self> {
         use std::os::fd::AsFd;
         Ok(Self {
             stdin: io::stdin().as_fd().try_clone_to_owned()?.into(),
             stdout: io::stdout().as_fd().try_clone_to_owned()?.into(),
+        })
+    }
+
+    #[cfg(windows)]
+    fn open() -> io::Result<Self> {
+        use std::os::windows::io::AsHandle;
+        Ok(Self {
+            stdin: io::stdin().as_handle().try_clone_to_owned()?.into(),
+            stdout: io::stdout().as_handle().try_clone_to_owned()?.into(),
         })
     }
 }

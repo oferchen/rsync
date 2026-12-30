@@ -7,12 +7,14 @@
 //! `[Receiver] io timeout after 2 seconds -- exiting` and exits 30.
 //!
 //! The client here sends its protocol version, or not even that, and then
-//! nothing, holding its end open, so only the timeout can end the server. The test waits for the
-//! exit; no duration is asserted (the exact cadence is pinned by the core's
-//! clock-seam tests).
-#![cfg(unix)]
+//! nothing, holding its end open, so only the timeout can end the server. The
+//! test waits for the exit; no duration is asserted (the exact cadence is
+//! pinned by the core's clock-seam tests).
+//!
+//! On Windows the server reads from a thread, which is still blocked when the
+//! server ends. It must not keep the process alive.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
 use test_support::oc_rsync_bin;
@@ -28,7 +30,8 @@ enum Then {
 }
 
 /// Runs `oc-rsync --server [extra] --timeout=1 . <dir>` against a client that
-/// sends `bytes`, returning the exit code and stderr.
+/// sends `bytes`, returning the exit code and stderr. The server's version must
+/// reach the client however the server ends.
 fn run_server(extra: &[&str], bytes: &[u8], then: Then) -> (Option<i32>, String) {
     let tmp = test_support::create_tempdir();
     let mut child = Command::new(oc_rsync_bin())
@@ -39,7 +42,7 @@ fn run_server(extra: &[&str], bytes: &[u8], then: Then) -> (Option<i32>, String)
         .arg(".")
         .arg(tmp.path())
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn oc-rsync --server");
@@ -51,9 +54,13 @@ fn run_server(extra: &[&str], bytes: &[u8], then: Then) -> (Option<i32>, String)
     };
     let status = child.wait().expect("wait for the server");
     drop(held);
+    let mut stdout = Vec::new();
+    let mut pipe = child.stdout.take().expect("server stdout");
+    pipe.read_to_end(&mut stdout).expect("read stdout");
     let mut stderr = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr)
-        .expect("read stderr");
+    let mut pipe = child.stderr.take().expect("server stderr");
+    pipe.read_to_string(&mut stderr).expect("read stderr");
+    assert!(stdout.len() >= VERSION.len(), "{stdout:?}, {stderr}");
     (status.code(), stderr)
 }
 
