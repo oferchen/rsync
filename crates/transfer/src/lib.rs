@@ -679,7 +679,7 @@ pub fn run_server_stdio<'p>(
 /// descriptors, which the transport core polls together (upstream:
 /// main.c:1418-1419 sets both non-blocking for perform_io()).
 ///
-/// Windows cannot poll them, so there a thread reads and another writes.
+/// Windows cannot poll them, so there a thread ends the calls that last too long.
 ///
 /// `stdin` and `stdout` are handles on descriptors 0 and 1. Every byte from
 /// the version exchange on crosses the one transport core, so `--timeout`
@@ -703,14 +703,14 @@ pub fn run_server_fds<'p>(
     fork_point: Option<Arc<ForkPoint>>,
     fatal_report: Option<&'p FatalReport<'p>>,
 ) -> ServerResult {
-    #[cfg(unix)]
-    let transport = Box::new(fast_io::transport::FdTransport::pair(stdin, stdout)?);
-    #[cfg(windows)]
-    let transport = fast_io::transport::over_files(stdin, stdout)?;
     let timeout = iobuf::IoTimeout::new(
         config.connection.io_timeout.map(u64::from),
         io_timeout_who(config.role),
     );
+    #[cfg(unix)]
+    let transport = Box::new(fast_io::transport::FdTransport::pair(stdin, stdout)?);
+    #[cfg(windows)]
+    let transport = fast_io::transport::over_files(stdin, stdout, timeout.call_limits())?;
     let core = iobuf::Core::new(transport, Vec::new(), timeout);
     let handshake = server_stdio_handshake(
         &config,
@@ -1533,8 +1533,7 @@ fn run_server_on_core(
     };
 
     // upstream: main.c do_server_sender(), do_server_recv() - io_flush(FULL_FLUSH)
-    // ends each role. A peer that has gone does not fail a role that is done. On
-    // Windows that covers the last bytes given to the writer thread too.
+    // ends each role.
     let outcome = outcome.and_then(|stats| match iobuf::Core::finish_output(&core) {
         Err(error) if !is_early_close_error(&error) => Err(error),
         _ => Ok(stats),

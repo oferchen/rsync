@@ -106,21 +106,6 @@ pub trait Transport {
         Ok(())
     }
 
-    /// How many bytes [`Transport::try_write`] has taken that are not yet handed
-    /// over to the system. A descriptor hands them over at once, so the default
-    /// is 0. While it is not, the process must not end.
-    ///
-    /// After an answer above 0 the next [`Transport::wait`] for output ends as
-    /// soon as fewer are left, and no longer when there is room. A write takes
-    /// that back.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error of a write that failed after its bytes were taken.
-    fn finish_writes(&mut self) -> io::Result<usize> {
-        Ok(0)
-    }
-
     /// Reads into `buf`, waiting until there is something to read.
     ///
     /// For the lines before a transfer, which are read one after the other.
@@ -462,9 +447,9 @@ mod unix {
 pub use windows::SocketTransport;
 
 #[cfg(any(windows, test))]
-mod pipe;
+mod watched;
 #[cfg(windows)]
-pub use pipe::over_files;
+pub use watched::{CallLimits, over_files};
 
 #[cfg(windows)]
 mod windows {

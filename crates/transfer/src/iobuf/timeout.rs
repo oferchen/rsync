@@ -149,6 +149,14 @@ impl IoTimeout {
         })
     }
 
+    /// How long one call on a connection that cannot be polled may block, so that
+    /// a wait ends as [`IoTimeout::wait_bound`] says. `None` without a timeout.
+    #[cfg(windows)]
+    pub(crate) fn call_limits(&self) -> Option<fast_io::transport::CallLimits> {
+        let limits = self.wait_bound().zip(self.limit());
+        limits.map(|(read, write)| fast_io::transport::CallLimits { read, write })
+    }
+
     /// Records transfer input (upstream: io.c:998 `last_io_in`).
     pub(crate) fn mark_input(&mut self) {
         if self.limit().is_some() {
