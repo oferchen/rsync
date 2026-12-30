@@ -816,20 +816,7 @@ impl ReceiverContext {
         &self,
         dest_dir: Option<&std::path::Path>,
     ) -> protocol::iconv::FullFname {
-        use crate::full_fname::FullFnamePaths;
-        let connection = &self.config.connection;
-        let module = connection.daemon_module.as_deref();
-        match (module, connection.served_root.as_ref(), dest_dir) {
-            (Some(_), served @ Some(_), dest) => FullFnamePaths::receiver(module, served, dest),
-            (_, _, Some(dest)) => {
-                // upstream: util1.c:1604 - change_dir() cleans `curr_dir`.
-                let dest = FullFnamePaths::non_daemon().curr_dir.join(dest);
-                let dest = filters::collapse_dot_dot_dirs(&dest);
-                return FullFnamePaths::rooted_at(&dest).wire_names();
-            }
-            _ => FullFnamePaths::non_daemon(),
-        }
-        .wire_names()
+        crate::full_fname::wire_names_in(&self.config.connection, dest_dir)
     }
 
     /// Creates a new receiver context from a completed handshake and server config.

@@ -174,8 +174,9 @@ pub struct GeneratorContext {
     /// and drained by
     /// [`flush_flist_diagnostics`](Self::flush_flist_diagnostics) once the
     /// orchestrator can reach the wire. Each entry already carries its trailing
-    /// newline, matching upstream's `rwrite()` payload.
-    pub(crate) pending_flist_diagnostics: Vec<(super::protocol_io::SenderDiagnostic, String)>,
+    /// newline, matching upstream's `rwrite()` payload. It is bytes, because a
+    /// file name in it need not be valid UTF-8.
+    pub(crate) pending_flist_diagnostics: Vec<(super::protocol_io::SenderDiagnostic, Vec<u8>)>,
     /// Incremental recursion (INC_RECURSE) state for segmented file list sending.
     pub(crate) incremental: IncrementalState,
     /// Whether the lazy on-demand INC_RECURSE flist producer is driving
@@ -1406,9 +1407,18 @@ impl GeneratorContext {
     pub(crate) fn queue_flist_diagnostic(
         &mut self,
         kind: super::protocol_io::SenderDiagnostic,
-        text: String,
+        text: impl Into<Vec<u8>>,
     ) {
-        self.pending_flist_diagnostics.push((kind, text));
+        self.pending_flist_diagnostics.push((kind, text.into()));
+    }
+
+    /// The texts of the queued diagnostics.
+    #[cfg(test)]
+    pub(crate) fn queued_lines(&self) -> Vec<String> {
+        self.pending_flist_diagnostics
+            .iter()
+            .map(|(_, text)| String::from_utf8_lossy(text).into_owned())
+            .collect()
     }
 
     /// Returns the current I/O error flags.

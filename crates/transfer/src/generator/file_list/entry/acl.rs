@@ -291,13 +291,8 @@ mod tests {
         let mut ctx = generator(false);
         let error = create(&ctx, &path, "f", &meta).unwrap_err();
         assert!(ctx.report_acl_drop(&error, true));
-        let lines: Vec<&str> = ctx
-            .pending_flist_diagnostics
-            .iter()
-            .map(|(_, text)| text.as_str())
-            .collect();
         assert_eq!(
-            lines,
+            ctx.queued_lines(),
             [
                 "rsync: [sender] get_acl: sys_acl_get_file(./f, ACL_TYPE_ACCESS): No such file or directory (2)\n"
             ]
@@ -315,13 +310,8 @@ mod tests {
         let mut ctx = generator(false);
         let error = create(&ctx, &path, "f/child", &meta).unwrap_err();
         assert!(ctx.report_acl_drop(&error, false));
-        let lines: Vec<&str> = ctx
-            .pending_flist_diagnostics
-            .iter()
-            .map(|(_, text)| text.as_str())
-            .collect();
         assert_eq!(
-            lines,
+            ctx.queued_lines(),
             [
                 "rsync: [sender] get_acl: sys_acl_get_file(f/child, ACL_TYPE_ACCESS): Not a directory (20)\n"
             ]
@@ -345,13 +335,8 @@ mod tests {
         let mut ctx = generator(false);
         let error = create(&ctx, &path, "d", &meta).unwrap_err();
         assert!(ctx.report_acl_drop(&error, false));
-        let lines: Vec<&str> = ctx
-            .pending_flist_diagnostics
-            .iter()
-            .map(|(_, text)| text.as_str())
-            .collect();
         assert_eq!(
-            lines,
+            ctx.queued_lines(),
             [
                 "rsync: [sender] get_acl: sys_acl_get_file(d, ACL_TYPE_DEFAULT): Permission denied (13)\n"
             ]

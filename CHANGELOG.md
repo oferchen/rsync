@@ -280,6 +280,8 @@ Read **Data loss and wrong data** and **Changed** before you upgrade from 0.6.4.
 - A daemon with a module that has `uid = 0`, or with an unknown `daemon uid` or `daemon gid`, starts and refuses the client instead. A bad `address` is reported when the listener binds, exit 10 (#8082, #9070, #9073, #9749, #9782)
 - Startup, command line and listener settings follow rsync 3.5.1: `--sockopts` is honoured and `--module` keys use rsync's names (#8083, #8084, #8086, #8140, #8141, #8158)
 - A module's `log file` is used only after access check and login. Refusals go to the daemon's log, and a refused client no longer creates the module's log file (#9070)
+- On a pull a daemon writes its error messages about files, such as one it cannot open, to its log too, and tells the client which name or symlink `--iconv` left out. The client saw only exit 23 for such a name (#9193, #9273)
+- Error messages of a push about files on the client show control characters in a name as `\#ooo`, as rsync does (#9273)
 - `open noatime = no` in a module turns off a client's `--open-noatime` (#9070)
 - The daemon picks the strongest login digest that both sides know. It took the first one the client listed (#8416)
 - A daemon's transfer process exits with the code of the transfer, and a daemon run over a remote shell exits like rsync when it refuses a client: 255, 4, 1 or 12 instead of 0 (#8360, #8829, #8835, #8848)

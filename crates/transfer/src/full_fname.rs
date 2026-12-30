@@ -102,7 +102,7 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
-use crate::config::ServedRoot;
+use crate::config::{ConnectionConfig, ServedRoot};
 use std::sync::OnceLock;
 
 /// The path context upstream keeps in globals, as seen by [`full_fname`].
@@ -398,6 +398,28 @@ pub(crate) fn full_fname(fname: &str, paths: FullFnamePaths<'_>) -> String {
         Some(rendered) => quote(&rendered, paths.module),
         None => quote(fname, paths.module),
     }
+}
+
+/// How `full_fname()` names an entry whose name is relative to `dir`, or to
+/// the starting directory while that is `None`.
+///
+/// For a caller that prints the raw bytes of the name.
+pub(crate) fn wire_names_in(
+    connection: &ConnectionConfig,
+    dir: Option<&Path>,
+) -> protocol::iconv::FullFname {
+    let module = connection.daemon_module.as_deref();
+    match (module, connection.served_root.as_ref(), dir) {
+        (Some(_), served @ Some(_), dir) => FullFnamePaths::receiver(module, served, dir),
+        (_, _, Some(dir)) => {
+            // upstream: util1.c:1604 - change_dir() cleans `curr_dir`.
+            let dir = FullFnamePaths::non_daemon().curr_dir.join(dir);
+            let dir = filters::collapse_dot_dot_dirs(&dir);
+            return FullFnamePaths::rooted_at(&dir).wire_names();
+        }
+        _ => FullFnamePaths::non_daemon(),
+    }
+    .wire_names()
 }
 
 /// [`full_fname`] for a [`Path`], using the platform's lossy display form.

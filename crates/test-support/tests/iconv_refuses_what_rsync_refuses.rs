@@ -58,13 +58,13 @@ impl Fixture {
         self.dir.path().join(name)
     }
 
-    /// Runs `oc-rsync -r --delete` with the source names in charset `from` and
+    /// Runs `oc-rsync -rl --delete` with the source names in charset `from` and
     /// the destination names in charset `to`.
     fn run(&self, route: Route, from: &str, to: &str) -> Output {
         let src = format!("{}/", self.path("src").display());
         let dst = format!("{}/", self.path("dst").display());
         let mut command = Command::new(oc_rsync_bin());
-        command.args(["-r", "--delete"]);
+        command.args(["-rl", "--delete"]);
         let mut daemon = None;
         match route {
             Route::Local => {
@@ -99,12 +99,28 @@ impl Fixture {
     fn serve(&self, daemon: &mut Option<OcDaemon>, dir: &str, charset: &str) -> String {
         let config = self.path("rsyncd.conf");
         let text = format!(
-            "use chroot = no\n[m]\npath = {}\nread only = no\ncharset = {charset}\n",
+            "use chroot = no\nlog file = {}\n[m]\npath = {}\nread only = no\ncharset = {charset}\n",
+            self.path("log").display(),
             self.path(dir).display()
         );
         fs::write(&config, text).expect("write rsyncd.conf");
         let running = daemon.insert(OcDaemon::builder(&config).spawn().expect("daemon"));
         format!("rsync://127.0.0.1:{}/m/", running.port())
+    }
+
+    /// Checks that `line` starts one line of the output and no more, and, when
+    /// a daemon sent the files, one line of its log.
+    fn assert_reported_once(&self, route: Route, output: &Output, line: &str) {
+        let cell = format!("{route:?} {line}: {output:?}");
+        let text = [output.stdout.as_slice(), &output.stderr].concat();
+        let text = String::from_utf8_lossy(&text);
+        assert_eq!(text.matches("cannot convert").count(), 1, "{cell}");
+        assert!(text.contains(line), "{cell}");
+        if matches!(route, Route::DaemonPull) {
+            let log = fs::read(self.path("log")).expect("read the daemon's log");
+            let log = String::from_utf8_lossy(&log);
+            assert_eq!(log.matches(line).count(), 1, "{cell} {log}");
+        }
     }
 
     fn destination_names(&self) -> Vec<Vec<u8>> {
@@ -158,7 +174,47 @@ fn a_local_copy_names_the_process_that_refuses() {
 #[test]
 fn a_name_that_is_not_valid_is_refused_between_equal_charsets() {
     for route in ROUTES {
-        assert_refused(route, "UTF-8", "UTF-8", b"caf\xe9.txt");
+        let text = assert_refused(route, "UTF-8", "UTF-8", b"caf\xe9.txt");
+        let line = "[sender] cannot convert filename: caf\\#351.txt (";
+        assert!(text.contains(line), "{route:?}: {text}");
+    }
+}
+
+/// WHY: the sender alone knows which file it leaves out. A client that is not
+/// told sees exit 23 without a reason, and the operator of a daemon looks for
+/// the line in its log. A second line would name a second fault.
+#[test]
+fn a_name_the_sender_cannot_convert_is_reported_once() {
+    for route in ROUTES {
+        let fixture = Fixture::new("né".as_bytes());
+        let output = fixture.run(route, "US-ASCII", "UTF-8");
+        assert_eq!(output.status.code(), Some(23), "{route:?}: {output:?}");
+        let line = "[sender] cannot convert filename: n";
+        fixture.assert_reported_once(route, &output, line);
+    }
+}
+
+/// The line names the symlink with the directory it is in, and a daemon names
+/// its module instead of its own path.
+///
+/// upstream: flist.c send_file_name() prints `full_fname()`.
+#[test]
+fn a_target_the_sender_cannot_convert_is_reported_once() {
+    for route in &ROUTES[1..] {
+        let fixture = Fixture::new(b"b");
+        let link = fixture.path("src/link");
+        std::os::unix::fs::symlink("né", &link).expect("symlink");
+        let output = fixture.run(*route, "US-ASCII", "UTF-8");
+        assert_eq!(output.status.code(), Some(23), "{route:?}: {output:?}");
+        let name = match route {
+            Route::DaemonPull => "\"link\" (in m)".to_owned(),
+            _ => format!("\"{}\"", link.display()),
+        };
+        let line = format!("[sender] cannot convert symlink data for: {name} (");
+        fixture.assert_reported_once(*route, &output, &line);
+        let names = fixture.destination_names();
+        assert!(names.contains(&b"old".to_vec()), "{route:?} {names:?}");
+        assert!(!names.contains(&b"link".to_vec()), "{route:?} {names:?}");
     }
 }
 

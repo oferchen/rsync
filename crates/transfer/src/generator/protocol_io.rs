@@ -415,7 +415,7 @@ impl GeneratorContext {
         if let Some(line) =
             engine::local_copy::xattr_reread::reread_failure_line(&read, &full, local)
         {
-            self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, &line)?;
+            self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, line)?;
         }
         // upstream: xattrs.c:695 names the file by its file-list name.
         let fname = self
@@ -425,7 +425,7 @@ impl GeneratorContext {
         self.emit_sender_diagnostic(
             writer,
             SenderDiagnostic::ErrorXfer,
-            &engine::local_copy::xattr_reread::reread_failed_line(local, &fname),
+            engine::local_copy::xattr_reread::reread_failed_line(local, &fname),
         )?;
         Ok(None)
     }
@@ -503,7 +503,7 @@ impl GeneratorContext {
     /// behind a daemon or SSH connection renders the line exactly once. Doing
     /// both would duplicate it over SSH, where the server's stderr is already
     /// forwarded. `text` carries its trailing newline, as upstream's payload
-    /// does.
+    /// does. A name in it goes out raw: whoever prints the line escapes it.
     ///
     /// This is the single place the server-vs-client and the protocol-30
     /// downgrade rules are applied; every sender diagnostic - per-file
@@ -511,6 +511,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
+    /// - `log.c` `rwrite()` - a daemon hands every message to `logit()` first,
+    ///   also one that `--quiet` drops
     /// - `log.c:626-642` - `am_server` sends the frame and returns
     /// - `log.c:628-633` - `MSG_WARNING` -> `MSG_INFO` downgrade below protocol 30
     /// - `log.c:606-607` - `case FERROR_XFER: got_xfer_error = 1;`, set before
@@ -520,8 +522,13 @@ impl GeneratorContext {
         &mut self,
         writer: &mut super::super::writer::ServerWriter<W>,
         kind: SenderDiagnostic,
-        text: &str,
+        text: impl AsRef<[u8]>,
     ) -> io::Result<()> {
+        let text = text.as_ref();
+        let line = text.strip_suffix(b"\n").unwrap_or(text);
+        if let Some(log) = &self.daemon_log_sink {
+            log.write(line);
+        }
         if kind == SenderDiagnostic::ErrorXfer {
             self.got_xfer_error = true;
         }
@@ -536,20 +543,17 @@ impl GeneratorContext {
             // upstream: log.c:618-626 - `rwrite()` sends FINFO to the "out"
             // stream (stdout) and FWARNING/FERROR_XFER to stderr, and `--quiet`
             // is applied on the FINFO arm only. Routing Info through the
-            // logging facility keeps both of those, where `eprint!` would put
-            // the line on the wrong stream and defeat `--quiet`.
+            // logging facility keeps both of those.
             match kind {
-                SenderDiagnostic::Info => {
-                    logging::info_log!(Misc, 0, "{}", text.trim_end_matches('\n'));
-                }
-                _ => eprint!("{text}"),
+                SenderDiagnostic::Info => logging::emit_line(logging::LogCode::Info, line),
+                _ => logging::escape::eprint_terminal_line_bytes(line),
             }
             return Ok(());
         }
         match kind {
-            SenderDiagnostic::Warning => writer.send_msg_warning(text.as_bytes()),
-            SenderDiagnostic::ErrorXfer => writer.send_msg_error_xfer(text.as_bytes()),
-            SenderDiagnostic::Info => writer.send_msg_info(text.as_bytes()),
+            SenderDiagnostic::Warning => writer.send_msg_warning(text),
+            SenderDiagnostic::ErrorXfer => writer.send_msg_error_xfer(text),
+            SenderDiagnostic::Info => writer.send_msg_info(text),
         }
     }
 
@@ -573,7 +577,7 @@ impl GeneratorContext {
         writer: &mut super::super::writer::ServerWriter<W>,
     ) -> io::Result<()> {
         for (kind, text) in std::mem::take(&mut self.pending_flist_diagnostics) {
-            self.emit_sender_diagnostic(writer, kind, &text)?;
+            self.emit_sender_diagnostic(writer, kind, text)?;
         }
         Ok(())
     }
@@ -625,7 +629,7 @@ impl GeneratorContext {
             self.emit_sender_diagnostic(
                 writer,
                 SenderDiagnostic::Warning,
-                &format!("file has vanished: {fname}\n"),
+                format!("file has vanished: {fname}\n"),
             )?;
         } else {
             self.io_error |= super::io_error_flags::IOERR_GENERAL;
@@ -634,7 +638,7 @@ impl GeneratorContext {
                 "rsync: [sender] send_files failed to open {fname}: {}\n",
                 engine::local_copy::upstream_io_error(error),
             );
-            self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, &text)?;
+            self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, text)?;
         }
         self.decline_file(writer, ndx)
     }
@@ -663,7 +667,7 @@ impl GeneratorContext {
             crate::full_fname::full_fname(path_display, self.full_fname_paths()),
             engine::local_copy::upstream_io_error(error),
         );
-        self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, &text)
+        self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, text)
     }
 
     /// Skips a source that has shrunk below its file-list length in append
@@ -692,7 +696,7 @@ impl GeneratorContext {
         self.emit_sender_diagnostic(
             writer,
             SenderDiagnostic::Warning,
-            &format!(
+            format!(
                 "skipped diminished file: {}\n",
                 crate::full_fname::full_fname(path_display, self.full_fname_paths()),
             ),
